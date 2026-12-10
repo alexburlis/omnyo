@@ -121,7 +121,7 @@ describe("PromptBoxInternal on a real iPadOS ProseMirror build", () => {
 
     render(<Harness />);
     await act(async () => {});
-    expect(screen.getByRole("button", { name: "review" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "review" })).toBeTruthy();
 
     fireEvent.keyDown(getPromptEditorElement(), {
       key: "Enter",

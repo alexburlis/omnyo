@@ -104,6 +104,11 @@ it("names each diff toolbar icon control in a hover tooltip", async () => {
     });
     expect((await screen.findByRole("tooltip")).textContent).toBe(name);
     fireEvent.pointerLeave(screen.getByRole("button", { name }));
+    fireEvent.pointerMove(document, {
+      clientX: 500,
+      clientY: 500,
+      pointerType: "mouse",
+    });
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
   }
 

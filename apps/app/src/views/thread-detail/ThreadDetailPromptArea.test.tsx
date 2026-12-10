@@ -1090,7 +1090,7 @@ describe("mobile Needs you", () => {
     expect(screen.getByTestId("submit-mode").textContent).toContain("blocked");
     expect(mocks.sendMessageMutateAsync).not.toHaveBeenCalled();
     fireEvent.click(
-      screen.getByRole("button", { name: "Reopen pending request" }),
+      screen.getByRole("button", { name: "Needs you: reopen pending request" }),
     );
     expect(mocks.pendingInteractionBanners).toHaveBeenLastCalledWith(
       expect.objectContaining({ expandFirstOnMobile: true }),
@@ -1267,7 +1267,7 @@ describe("Decision view hosting", () => {
       }),
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Reopen pending request" }),
+      screen.getByRole("button", { name: "Needs you: reopen pending request" }),
     );
     expect(screen.getByTestId("decision-expanded").textContent).toBe("true");
     expect(mocks.pendingInteractionBanners).not.toHaveBeenCalled();

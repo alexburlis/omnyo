@@ -136,11 +136,21 @@ it("delays hover by 700 ms and skips the delay for 500 ms after closing", () => 
     expect(first.getAttribute("data-state")).toBe("delayed-open");
 
     fireEvent.pointerLeave(first, { pointerType: "mouse" });
+    fireEvent.pointerMove(document, {
+      clientX: 500,
+      clientY: 500,
+      pointerType: "mouse",
+    });
     act(() => vi.advanceTimersByTime(499));
     fireEvent.pointerMove(second, { pointerType: "mouse" });
     expect(second.getAttribute("data-state")).toBe("instant-open");
 
     fireEvent.pointerLeave(second, { pointerType: "mouse" });
+    fireEvent.pointerMove(document, {
+      clientX: 500,
+      clientY: 500,
+      pointerType: "mouse",
+    });
     act(() => vi.advanceTimersByTime(500));
     fireEvent.pointerMove(first, { pointerType: "mouse" });
     expect(first.getAttribute("data-state")).toBe("closed");

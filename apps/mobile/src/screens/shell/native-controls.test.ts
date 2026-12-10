@@ -11,9 +11,11 @@ vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useMemo: (factory: () => unknown) => factory(),
   useEffect: () => {},
+  useRef: <T>(initialValue: T) => ({ current: initialValue }),
 }));
 
 vi.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: vi.fn() },
   Platform: {
     get Version() {
       return mocks.version;
