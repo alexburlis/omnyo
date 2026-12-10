@@ -1,7 +1,7 @@
 import { LOCAL_TIMELINE_HISTORY_READY } from "./useInitialTimelineWindow";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useThreadInitialLoadRevealed } from "@/components/thread/ThreadInitialLoad";
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body.js";
+import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body.js";
 
 const LOAD_OLDER_ROWS_DISTANCE_PX = 1_200;
 
@@ -28,7 +28,7 @@ export function useAutoLoadOlderRows({
   isLoadingOlderTimelineRows,
   onLoadOlderRows,
 }: UseAutoLoadOlderRowsArgs): AutoLoadOlderRows {
-  const bottomAnchor = useBottomAnchoredScroll();
+  const bottomAnchor = useBottomAnchoredScrollActions();
   const isInitialLoadRevealed = useThreadInitialLoadRevealed();
   const getScrollElement = bottomAnchor?.getScrollElement;
   const [autoLoadFailed, setAutoLoadFailed] = useState(false);

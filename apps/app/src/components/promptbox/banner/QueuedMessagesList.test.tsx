@@ -115,6 +115,12 @@ vi.mock("@/components/ui/bottom-anchored-scroll-body", () => ({
       : {
           getScrollElement: () => bottomAnchorMocks.scrollElement,
         },
+  useBottomAnchoredScrollActions: () =>
+    bottomAnchorMocks.scrollElement === null
+      ? null
+      : {
+          getScrollElement: () => bottomAnchorMocks.scrollElement,
+        },
 }));
 
 const noop = () => {};

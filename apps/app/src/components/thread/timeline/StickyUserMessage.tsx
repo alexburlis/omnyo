@@ -75,6 +75,19 @@ function toStickyLabel(
 }
 
 function findTopLevelRowElements(list: HTMLElement): HTMLElement[] {
+  const direct: HTMLElement[] = [];
+
+  for (const child of list.children) {
+    if (
+      child instanceof HTMLElement &&
+      child.hasAttribute("data-timeline-row-id")
+    ) {
+      direct.push(child);
+    }
+  }
+
+  if (direct.length > 0) return direct;
+
   return Array.from(
     list.querySelectorAll<HTMLElement>("[data-timeline-row-id]"),
   ).filter((row) => row.closest("[data-timeline-row-list]") === list);
@@ -111,6 +124,8 @@ export function StickyUserMessage({
   rows: readonly ThreadTimelineViewRow[];
 }) {
   const bottomAnchor = useBottomAnchoredScroll();
+  const getScrollElement = bottomAnchor?.getScrollElement;
+  const isAtBottom = bottomAnchor?.isAtBottom === true;
   const anchorRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -121,6 +136,14 @@ export function StickyUserMessage({
     () => new Map(Array.from(index.keys(), (id, position) => [id, position])),
     [index],
   );
+
+  const indexRef = useRef(index);
+  indexRef.current = index;
+  const rowOrderRef = useRef(rowOrder);
+  rowOrderRef.current = rowOrder;
+  const isAtBottomRef = useRef(isAtBottom);
+  isAtBottomRef.current = isAtBottom;
+  const scheduleRef = useRef<(() => void) | null>(null);
 
   const [current, setCurrent] = useState<StickyUserMessageCandidate | null>(
     null,
@@ -163,13 +186,25 @@ export function StickyUserMessage({
   }, []);
 
   useEffect(() => {
-    const scrollElement = bottomAnchor?.getScrollElement();
+    const scrollElement = getScrollElement?.();
 
     if (!scrollElement) return;
     let frame: number | null = null;
 
     const update = () => {
       frame = null;
+
+      if (isAtBottomRef.current) {
+        if (currentRef.current !== null) {
+          currentRef.current = null;
+          setStripMoves(false);
+          setAnimatedLabel(null);
+          setCurrent(null);
+        }
+
+        return;
+      }
+
       const list = getList();
 
       if (
@@ -193,12 +228,14 @@ export function StickyUserMessage({
         scrollPaddingTop +
         stripHeightRef.current;
 
-      const topRowId =
-        bottomAnchor?.isAtBottom !== true
-          ? findRowCrossingTop(findTopLevelRowElements(list), viewportTop)
-          : null;
+      const topRowId = findRowCrossingTop(
+        findTopLevelRowElements(list),
+        viewportTop,
+      );
 
-      const next = topRowId === null ? null : (index.get(topRowId) ?? null);
+      const next =
+        topRowId === null ? null : (indexRef.current.get(topRowId) ?? null);
+
       const previous = currentRef.current;
 
       if (previous?.id === next?.id && previous?.label === next?.label) return;
@@ -207,10 +244,12 @@ export function StickyUserMessage({
         performance.now() - userScrolledAtRef.current <=
         STICKY_USER_MESSAGE_USER_SCROLL_MS;
 
+      const order = rowOrderRef.current;
+
       const earlier =
         previous !== null &&
         next !== null &&
-        (rowOrder.get(next.id) ?? 0) < (rowOrder.get(previous.id) ?? 0);
+        (order.get(next.id) ?? 0) < (order.get(previous.id) ?? 0);
 
       currentRef.current = next;
       setStripMoves(userScrolled);
@@ -224,6 +263,8 @@ export function StickyUserMessage({
     const schedule = () => {
       if (frame === null) frame = window.requestAnimationFrame(update);
     };
+
+    scheduleRef.current = schedule;
 
     const markUserScroll = () => {
       userScrolledAtRef.current = performance.now();
@@ -240,7 +281,7 @@ export function StickyUserMessage({
       schedule();
     };
 
-    schedule();
+    if (!isAtBottomRef.current) schedule();
     scrollElement.addEventListener("scroll", handleScroll, { passive: true });
 
     for (const type of USER_SCROLL_EVENT_TYPES) {
@@ -255,6 +296,7 @@ export function StickyUserMessage({
     resizeObserver?.observe(scrollElement);
 
     return () => {
+      if (scheduleRef.current === schedule) scheduleRef.current = null;
       scrollElement.removeEventListener("scroll", handleScroll);
 
       for (const type of USER_SCROLL_EVENT_TYPES) {
@@ -265,13 +307,35 @@ export function StickyUserMessage({
 
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [bottomAnchor, getList, index, rowOrder]);
+  }, [getList, getScrollElement]);
+
+  useEffect(() => {
+    if (isAtBottom) {
+      if (currentRef.current !== null) {
+        currentRef.current = null;
+        setStripMoves(false);
+        setAnimatedLabel(null);
+        setCurrent(null);
+      }
+
+      return;
+    }
+
+    scheduleRef.current?.();
+  }, [index, isAtBottom]);
+
+  const shown = current ?? lastShown;
 
   useLayoutEffect(() => {
     const text = textRef.current;
 
-    setOverflowing(text !== null && text.scrollHeight > text.clientHeight + 1);
-  }, [current?.label, lastShown?.label]);
+    const nextOverflowing =
+      text !== null && text.scrollHeight > text.clientHeight + 1;
+
+    setOverflowing((previous) =>
+      previous === nextOverflowing ? previous : nextOverflowing,
+    );
+  }, [shown?.label]);
 
   const reveal = useCallback(
     (rowId: string) => {
@@ -287,9 +351,8 @@ export function StickyUserMessage({
     [bottomAnchor, getList],
   );
 
-  const shown = current ?? lastShown;
   const accessibleLabel = useThreadTitleDisplayText(shown?.label ?? "");
-  const shownRow = rows.find((row) => row.id === shown?.id);
+  const shownRow = shown ? rows.find((row) => row.id === shown.id) : undefined;
 
   return (
     <div

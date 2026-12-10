@@ -1154,18 +1154,6 @@
   }
 }
 
-@keyframes omnyo-working-halo {
-  0%,
-  100% {
-    opacity: 0.18;
-    transform: scale(0.7);
-  }
-  50% {
-    opacity: 0.5;
-    transform: scale(1.15);
-  }
-}
-
 @keyframes omnyo-working-sheen {
   0% {
     opacity: 0;
@@ -1244,9 +1232,11 @@
   position: absolute;
   inset: 0;
   border-radius: 9999px;
-  background: var(--timeline-accent);
-  filter: blur(4px);
-  animation: omnyo-working-halo 2.4s var(--motion-ease-in-out) infinite;
+  background: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--timeline-accent) 42%, transparent) 0%,
+    transparent 72%
+  );
 }
 
 .omnyo-working-orb-ring {
@@ -1293,8 +1283,10 @@
   animation-duration: 1.8s;
 }
 
-.omnyo-working-tab[data-activity="thinking"] .omnyo-working-orb-halo {
-  animation-duration: 3.2s;
+html[data-window-vibrancy]
+  [data-testid="rail-running-indicator"]
+  :is(.omnyo-working-orb-ring, .omnyo-working-orb-core) {
+  animation: none;
 }
 
 @keyframes omnyo-composer-glow-in {
@@ -1336,13 +1328,11 @@
     1rem 1rem;
 }
 
-[data-follow-up-composer-anchor]:is(
-  [data-composer-prompt-visible],
-  :has(
-    [data-composer-banner-attached]
-      > [data-omnyo-plugin-root]
-      > :not(:empty, [hidden])
-  )
+[data-follow-up-composer-anchor][data-composer-prompt-visible],
+[data-follow-up-composer-anchor]:has(
+  [data-composer-banner-attached]
+    > [data-omnyo-plugin-root]
+    > :not(:empty, [hidden])
 ) {
   position: relative;
   z-index: 20;
@@ -1362,6 +1352,15 @@
   backdrop-filter: var(--material-raised-filter);
   pointer-events: none;
   z-index: -1;
+}
+
+html[data-window-vibrancy]
+  [data-follow-up-composer-anchor]:has(
+    [data-composer-banner-attached]
+      > [data-omnyo-plugin-root]
+      > :not(:empty, [hidden])
+  )::before {
+  backdrop-filter: none;
 }
 
 [data-follow-up-composer-anchor][data-composer-prompt-visible]
@@ -1917,14 +1916,14 @@
     justify-content: safe flex-end;
   }
 
-  [data-page-content-column]:is(
-    :has(> .timeline-working):has(+ [data-scroll-footer]),
-    :has(
+  [data-page-content-column]:has(> .timeline-working):has(
       + [data-scroll-footer]
-        [data-omnyo-plugin="glance"][data-omnyo-plugin-slot-id="glance-ready/ready"]:not(
-          :empty
-        )
-    )
+    ),
+  [data-page-content-column]:has(
+    + [data-scroll-footer]
+      [data-omnyo-plugin="glance"][data-omnyo-plugin-slot-id="glance-ready/ready"]:not(
+        :empty
+      )
   ) {
     @apply pb-1;
   }

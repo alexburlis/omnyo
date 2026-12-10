@@ -1251,6 +1251,27 @@ export function AppLayout({ children }: AppLayoutProps) {
     document.title = documentTitle;
   }, [documentTitle]);
 
+  const setSidebarWidth = useCallback(
+    (nextWidth: number) => {
+      const clamped = clampSidebarWidth(nextWidth);
+      liveWidthRef.current = clamped;
+      store.set(sidebarWidthAtom, clamped);
+      dispatchBrowserViewBoundsSync();
+    },
+    [store],
+  );
+
+  const sidebarResizeValue = useMemo(
+    () => ({
+      width: sidebarWidth,
+      minWidth: SIDEBAR_MIN_WIDTH,
+      maxWidth: SIDEBAR_MAX_WIDTH,
+      defaultWidth: SIDEBAR_DEFAULT_WIDTH,
+      setWidth: setSidebarWidth,
+    }),
+    [setSidebarWidth, sidebarWidth],
+  );
+
   return (
     <SidebarThreadEntriesProvider navigation={sidebarNavigationQuery.data}>
       <ProjectActionsProvider>
@@ -1275,20 +1296,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                   <HistoryCommandHandlers />
                   <HistoryMouseButtonHandler />
                   <ActionHistoryCommandHandlers />
-                  <SidebarResizeProvider
-                    value={{
-                      width: sidebarWidth,
-                      minWidth: SIDEBAR_MIN_WIDTH,
-                      maxWidth: SIDEBAR_MAX_WIDTH,
-                      defaultWidth: SIDEBAR_DEFAULT_WIDTH,
-                      setWidth: (nextWidth) => {
-                        const clamped = clampSidebarWidth(nextWidth);
-                        liveWidthRef.current = clamped;
-                        store.set(sidebarWidthAtom, clamped);
-                        dispatchBrowserViewBoundsSync();
-                      },
-                    }}
-                  >
+                  <SidebarResizeProvider value={sidebarResizeValue}>
                     <AppShellFrame
                       mode={
                         isGlobalSettingsView

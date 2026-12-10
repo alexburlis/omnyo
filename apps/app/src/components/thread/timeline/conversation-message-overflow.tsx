@@ -6,7 +6,7 @@ import {
 } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body";
+import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body";
 
 interface UseOverflowMeasurementArgs {
   elementRef: RefObject<HTMLElement | null>;
@@ -156,7 +156,7 @@ function useContentHoldingToggle(
   expanding: boolean,
   onToggle: () => void,
 ): (event: MouseEvent<HTMLButtonElement>) => void {
-  const bottomAnchor = useBottomAnchoredScroll();
+  const bottomAnchor = useBottomAnchoredScrollActions();
 
   return (event) => {
     const scrollArea = bottomAnchor?.getScrollElement();

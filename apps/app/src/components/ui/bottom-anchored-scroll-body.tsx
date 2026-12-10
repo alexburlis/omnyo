@@ -1,5 +1,6 @@
 import {
   createContext,
+  use,
   useCallback,
   useContext,
   useEffect,
@@ -43,6 +44,11 @@ export interface BottomAnchorContextValue {
   ) => void;
   holdContentPosition: (args: HoldContentPositionArgs) => void;
 }
+
+export type BottomAnchorActionsContextValue = Omit<
+  BottomAnchorContextValue,
+  "isAtBottom"
+>;
 
 interface BottomAnchoredScrollBodyProps {
   children: ReactNode;
@@ -127,8 +133,19 @@ const TOP_LEVEL_TIMELINE_ROW_SELECTOR = `[data-timeline-row-list="top-level"] > 
 export const BottomAnchorContext =
   createContext<BottomAnchorContextValue | null>(null);
 
+export const BottomAnchorActionsContext =
+  createContext<BottomAnchorActionsContextValue | null>(null);
+
 export function useBottomAnchoredScroll(): BottomAnchorContextValue | null {
   return useContext(BottomAnchorContext);
+}
+
+export function useBottomAnchoredScrollActions(): BottomAnchorActionsContextValue | null {
+  const actions = useContext(BottomAnchorActionsContext);
+
+  if (actions !== null) return actions;
+
+  return use(BottomAnchorContext);
 }
 
 function maxScrollOffset(scrollArea: HTMLElement): number {
@@ -290,22 +307,41 @@ export function BottomAnchoredScrollBody({
   }, []);
 
   const writeScrollTop = useCallback(
-    (top: number) => {
+    (
+      top: number,
+      knownMetrics?: { scrollHeight: number; clientHeight: number },
+    ) => {
       const scrollArea = scrollAreaRef.current;
 
       if (!scrollArea) return;
       const previous = scrollArea.scrollTop;
+
+      const scrollHeight =
+        knownMetrics?.scrollHeight ?? scrollArea.scrollHeight;
+
+      const clientHeight =
+        knownMetrics?.clientHeight ?? scrollArea.clientHeight;
+
+      lastScrollHeightRef.current = scrollHeight;
+      lastClientHeightRef.current = clientHeight;
+      lastFooterHeightRef.current = footerHeightRef.current;
+
+      if (Math.abs(top - previous) < 0.5) {
+        expectedScrollTopRef.current = null;
+        lastScrollTopRef.current = previous;
+
+        return;
+      }
+
       scrollArea.scrollTop = top;
       const applied = scrollArea.scrollTop;
       lastScrollTopRef.current = applied;
-      lastFooterHeightRef.current = footerHeightRef.current;
-      syncScrollMetrics(scrollArea);
       expectedScrollTopRef.current =
         Math.abs(applied - previous) >= 0.5 ? applied : null;
 
       if (applied !== previous) notifyToolbarScrollEdge(scrollArea);
     },
-    [syncScrollMetrics],
+    [],
   );
 
   const hasUserScrollIntent = useCallback(() => {
@@ -406,11 +442,15 @@ export function BottomAnchoredScrollBody({
       hasOpenedAtBottomRef.current &&
       !prefersReducedMotion();
 
-    if (maxScrollOffset(scrollArea) > 0) hasOpenedAtBottomRef.current = true;
+    const scrollHeight = scrollArea.scrollHeight;
+    const clientHeight = scrollArea.clientHeight;
+    const target = Math.max(0, scrollHeight - clientHeight);
+
+    if (target > 0) hasOpenedAtBottomRef.current = true;
 
     if (!animate) {
       cancelFollow();
-      writeScrollTop(maxScrollOffset(scrollArea));
+      writeScrollTop(target, { scrollHeight, clientHeight });
 
       return;
     }
@@ -429,11 +469,16 @@ export function BottomAnchoredScrollBody({
         return;
       }
 
-      const target = maxScrollOffset(scrollArea);
-      const distance = target - scrollArea.scrollTop;
+      const stepScrollHeight = scrollArea.scrollHeight;
+      const stepClientHeight = scrollArea.clientHeight;
+      const stepTarget = Math.max(0, stepScrollHeight - stepClientHeight);
+      const distance = stepTarget - scrollArea.scrollTop;
 
       if (Math.abs(distance) <= 1) {
-        writeScrollTop(target);
+        writeScrollTop(stepTarget, {
+          scrollHeight: stepScrollHeight,
+          clientHeight: stepClientHeight,
+        });
 
         return;
       }
@@ -445,6 +490,10 @@ export function BottomAnchoredScrollBody({
       writeScrollTop(
         scrollArea.scrollTop +
           distance * (1 - Math.exp(-elapsed / FOLLOW_LATEST_TIME_CONSTANT_MS)),
+        {
+          scrollHeight: stepScrollHeight,
+          clientHeight: stepClientHeight,
+        },
       );
       followFrameRef.current = window.requestAnimationFrame(step);
     };
@@ -831,7 +880,14 @@ export function BottomAnchoredScrollBody({
     attach();
     cancelFollow();
 
-    if (scrollArea) writeScrollTop(maxScrollOffset(scrollArea));
+    if (scrollArea) {
+      const scrollHeight = scrollArea.scrollHeight;
+      const clientHeight = scrollArea.clientHeight;
+      writeScrollTop(Math.max(0, scrollHeight - clientHeight), {
+        scrollHeight,
+        clientHeight,
+      });
+    }
   }, [attach, cancelFollow, writeScrollTop]);
 
   const scrollElementIntoView = useCallback(
@@ -1140,6 +1196,17 @@ export function BottomAnchoredScrollBody({
               }
             }
 
+            if (scrollArea.clientHeight === 0) return;
+
+            if (
+              modeRef.current.kind === "following-bottom" &&
+              scrollArea.scrollHeight === lastScrollHeightRef.current &&
+              scrollArea.clientHeight === lastClientHeightRef.current &&
+              footerHeightRef.current === lastFooterHeightRef.current
+            ) {
+              return;
+            }
+
             onLayoutChange();
           });
 
@@ -1185,11 +1252,10 @@ export function BottomAnchoredScrollBody({
     };
   }, [syncScrollMetrics]);
 
-  const bottomAnchorContextValue = useMemo<BottomAnchorContextValue>(
+  const bottomAnchorActionsValue = useMemo<BottomAnchorActionsContextValue>(
     () => ({
       getScrollElement,
       initialRestoreRowId,
-      isAtBottom,
       scrollToBottom,
       scrollElementIntoView,
       scrollElementIntoViewClampedToMaxScroll,
@@ -1198,7 +1264,6 @@ export function BottomAnchoredScrollBody({
     [
       getScrollElement,
       initialRestoreRowId,
-      isAtBottom,
       scrollToBottom,
       scrollElementIntoView,
       scrollElementIntoViewClampedToMaxScroll,
@@ -1206,62 +1271,72 @@ export function BottomAnchoredScrollBody({
     ],
   );
 
+  const bottomAnchorContextValue = useMemo<BottomAnchorContextValue>(
+    () => ({
+      ...bottomAnchorActionsValue,
+      isAtBottom,
+    }),
+    [bottomAnchorActionsValue, isAtBottom],
+  );
+
   return (
-    <BottomAnchorContext.Provider value={bottomAnchorContextValue}>
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(auto,1fr)] overflow-hidden">
-        <div
-          ref={scrollAreaRef}
-          data-page-scroll-viewport=""
-          data-toolbar-scroll-edge=""
-          style={{ overflowAnchor: "none" }}
-          className={cn(
-            "thread-scrollbar @container/page col-start-1 row-start-1 min-h-0 overflow-x-hidden overflow-y-auto",
-            scrollAreaClassName,
-          )}
-        >
+    <BottomAnchorActionsContext.Provider value={bottomAnchorActionsValue}>
+      <BottomAnchorContext.Provider value={bottomAnchorContextValue}>
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(auto,1fr)] overflow-hidden">
           <div
-            ref={scrollContentRef}
-            className="flex min-h-full min-w-0 flex-col"
+            ref={scrollAreaRef}
+            data-page-scroll-viewport=""
+            data-toolbar-scroll-edge=""
+            style={{ overflowAnchor: "none" }}
+            className={cn(
+              "thread-scrollbar @container/page col-start-1 row-start-1 min-h-0 overflow-x-hidden overflow-y-auto",
+              scrollAreaClassName,
+            )}
           >
             <div
-              data-page-content-column=""
-              className={cn(
-                "mx-auto flex w-full min-w-0 flex-1 flex-col px-4 max-md:px-3 pb-4 pt-2",
-                maxWidthClassName,
-                contentClassName,
-              )}
-              style={PAGE_SHELL_CONTENT_STYLE}
+              ref={scrollContentRef}
+              className="flex min-h-full min-w-0 flex-col"
             >
-              {children}
-            </div>
-            {footer ? (
               <div
-                ref={footerRef}
-                data-scroll-footer=""
-                className="sticky bottom-0 z-20 shrink-0"
+                data-page-content-column=""
+                className={cn(
+                  "mx-auto flex w-full min-w-0 flex-1 flex-col px-4 max-md:px-3 pb-4 pt-2",
+                  maxWidthClassName,
+                  contentClassName,
+                )}
+                style={PAGE_SHELL_CONTENT_STYLE}
               >
-                {footer}
+                {children}
               </div>
-            ) : null}
+              {footer ? (
+                <div
+                  ref={footerRef}
+                  data-scroll-footer=""
+                  className="sticky bottom-0 z-20 shrink-0"
+                >
+                  {footer}
+                </div>
+              ) : null}
+            </div>
           </div>
+          {scrollOverlay ? (
+            <div
+              data-scroll-overlay=""
+              className="pointer-events-none z-30 col-start-1 row-start-1 flex min-h-0 min-w-0 items-center justify-end px-3 py-3"
+            >
+              <div className="pointer-events-auto">{scrollOverlay}</div>
+            </div>
+          ) : null}
+          {takeover ? (
+            <div
+              data-scroll-takeover=""
+              className="relative z-40 col-start-1 row-start-1 min-h-0 min-w-0 empty:hidden"
+            >
+              {takeover}
+            </div>
+          ) : null}
         </div>
-        {scrollOverlay ? (
-          <div
-            data-scroll-overlay=""
-            className="pointer-events-none z-30 col-start-1 row-start-1 flex min-h-0 min-w-0 items-center justify-end px-3 py-3"
-          >
-            <div className="pointer-events-auto">{scrollOverlay}</div>
-          </div>
-        ) : null}
-        {takeover ? (
-          <div
-            data-scroll-takeover=""
-            className="relative z-40 col-start-1 row-start-1 min-h-0 min-w-0 empty:hidden"
-          >
-            {takeover}
-          </div>
-        ) : null}
-      </div>
-    </BottomAnchorContext.Provider>
+      </BottomAnchorContext.Provider>
+    </BottomAnchorActionsContext.Provider>
   );
 }

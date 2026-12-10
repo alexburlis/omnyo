@@ -214,6 +214,16 @@ export function useListDiagnostics(list: RefObject<HTMLElement | null>) {
 
     if (element === null) return;
 
+    let diagnosticsEnabled = false;
+
+    try {
+      diagnosticsEnabled = localStorage.getItem(`${STORAGE_KEY}:enabled`) === "1";
+    } catch {
+      diagnosticsEnabled = false;
+    }
+
+    if (!diagnosticsEnabled) return;
+
     try {
       const previous = localStorage.getItem(STORAGE_KEY);
 

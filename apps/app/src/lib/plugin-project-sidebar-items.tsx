@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { memo, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { z } from "zod";
 import type {
   ExperimentalProjectSidebarGroup,
@@ -275,33 +275,136 @@ export function useProjectSidebarItems() {
   );
 }
 
-function Collector({
+function areArraysEqual<T>(
+  left: readonly T[] | undefined,
+  right: readonly T[] | undefined,
+  equal: (a: T, b: T) => boolean,
+): boolean {
+  if (left === right) return true;
+
+  if (left === undefined || right === undefined || left.length !== right.length)
+    return false;
+
+  for (let index = 0; index < left.length; index += 1) {
+    if (!equal(left[index]!, right[index]!)) return false;
+  }
+
+  return true;
+}
+
+function areSidebarItemsEqual(
+  left: ExperimentalProjectSidebarItem,
+  right: ExperimentalProjectSidebarItem,
+): boolean {
+  return (
+    left === right ||
+    (left.id === right.id &&
+      left.label === right.label &&
+      left.icon === right.icon &&
+      left.href === right.href &&
+      left.threadId === right.threadId &&
+      left.experimental_clickToToggle === right.experimental_clickToToggle &&
+      left.experimental_defaultCollapsed ===
+        right.experimental_defaultCollapsed &&
+      left.experimental_presentation === right.experimental_presentation &&
+      left.experimental_subtitle === right.experimental_subtitle &&
+      left.experimental_presence === right.experimental_presence &&
+      left.experimental_rowState === right.experimental_rowState &&
+      left.experimental_completedAt === right.experimental_completedAt &&
+      left.experimental_inboxScope === right.experimental_inboxScope &&
+      left.indicator === right.indicator &&
+      left.count === right.count &&
+      left.unread === right.unread &&
+      left.onRename === right.onRename &&
+      left.onReorder === right.onReorder &&
+      left.onDrop === right.onDrop &&
+      left.status?.icon === right.status?.icon &&
+      left.status?.label === right.status?.label &&
+      left.experimental_badge?.label === right.experimental_badge?.label &&
+      left.experimental_badge?.tone === right.experimental_badge?.tone &&
+      areArraysEqual(
+        left.experimental_claimedThreadIds,
+        right.experimental_claimedThreadIds,
+        (a, b) => a === b,
+      ) &&
+      areArraysEqual(
+        left.experimental_summaryBadges,
+        right.experimental_summaryBadges,
+        (a, b) =>
+          a.count === b.count && a.tone === b.tone && a.label === b.label,
+      ) &&
+      areArraysEqual(
+        left.menuItems,
+        right.menuItems,
+        (a, b) =>
+          a.id === b.id &&
+          a.label === b.label &&
+          a.icon === b.icon &&
+          a.destructive === b.destructive &&
+          a.run === b.run,
+      ) &&
+      areArraysEqual(left.children, right.children, areSidebarItemsEqual) &&
+      areArraysEqual(
+        left.experimental_finishedChildren,
+        right.experimental_finishedChildren,
+        areSidebarItemsEqual,
+      ))
+  );
+}
+
+function areSidebarGroupsEqual(
+  left: readonly ExperimentalProjectSidebarGroup[] | undefined,
+  right: readonly ExperimentalProjectSidebarGroup[],
+): boolean {
+  return areArraysEqual(
+    left,
+    right,
+    (a, b) =>
+      a.projectId === b.projectId &&
+      a.key === b.key &&
+      areArraysEqual(a.items, b.items, areSidebarItemsEqual),
+  );
+}
+
+const Collector = memo(function Collector({
   slot,
   projects,
 }: {
   slot: ExperimentalProjectSidebarItemsSlot;
   projects: readonly PluginSidebarProject[];
 }) {
-  const groups = groupsSchema.parse(slot.useItems({ projects }));
+  const rawGroups = slot.useItems({ projects });
+  const groups = useMemo(() => groupsSchema.parse(rawGroups), [rawGroups]);
   const key = `${slot.pluginId}/${slot.id}`;
-  useLayoutEffect(() => {
-    const allowedProjects = new Set(projects.map((project) => project.id));
-    collected.set(
-      key,
-      groups
-        .filter((group) => allowedProjects.has(group.projectId))
-        .map((group) => ({ ...group, key: `${key}/${group.projectId}` })),
-    );
-    publish();
 
-    return () => {
-      collected.delete(key);
-      publish();
-    };
+  const normalizedGroups = useMemo(() => {
+    const allowedProjects = new Set(projects.map((project) => project.id));
+
+    return groups
+      .filter((group) => allowedProjects.has(group.projectId))
+      .map((group) => ({ ...group, key: `${key}/${group.projectId}` }));
   }, [groups, key, projects]);
 
+  useLayoutEffect(() => {
+    if (areSidebarGroupsEqual(collected.get(key), normalizedGroups)) {
+      return;
+    }
+
+    collected.set(key, normalizedGroups);
+    publish();
+  }, [key, normalizedGroups]);
+
+  useLayoutEffect(
+    () => () => {
+      if (collected.delete(key)) {
+        publish();
+      }
+    },
+    [key],
+  );
+
   return null;
-}
+});
 
 export function ProjectSidebarItemsCollectors() {
   const { projects } = useSidebarThreads();

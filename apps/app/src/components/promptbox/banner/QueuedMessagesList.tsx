@@ -113,7 +113,7 @@ import { QueuedMessageStartOnMenu } from "@/components/promptbox/banner/QueuedMe
 import { useScrollOverflowState } from "@/components/thread/timeline/useScrollOverflowState";
 import { OverflowFade } from "@/components/ui/overflow-fade";
 import { InlineMessageEditorFrame } from "@/components/promptbox/InlineMessageEditorFrame";
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body";
+import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body";
 import {
   buildThreadMentionComponent,
   remarkThreadMentions,
@@ -1629,7 +1629,7 @@ function QueuedMessagesSurface({
   >(null);
 
   const inlineEditorActive = inlineEditor !== undefined;
-  const getScrollElement = useBottomAnchoredScroll()?.getScrollElement;
+  const getScrollElement = useBottomAnchoredScrollActions()?.getScrollElement;
   const surfaceRef = useRef<HTMLElement>(null);
   useQueueSurfaceExit(surfaceRef, presence === "exiting", onExitComplete);
   const listRef = useRef<HTMLUListElement>(null);

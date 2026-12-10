@@ -307,6 +307,51 @@ function toInboxRow(
   };
 }
 
+function hasSameItemActions(
+  left: ExperimentalNeedsYouItem["actions"],
+  right: ExperimentalNeedsYouItem["actions"],
+) {
+  if (left === right) return true;
+  const leftLength = left?.length ?? 0;
+  const rightLength = right?.length ?? 0;
+
+  if (leftLength !== rightLength) return false;
+
+  for (let index = 0; index < leftLength; index += 1) {
+    if (left?.[index]?.label !== right?.[index]?.label) return false;
+  }
+
+  return true;
+}
+
+function hasSameItems(
+  left: readonly ExperimentalNeedsYouItem[] | undefined,
+  right: readonly ExperimentalNeedsYouItem[],
+) {
+  if (left === undefined || left.length !== right.length) return false;
+
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+
+    if (
+      a.id !== b.id ||
+      a.space !== b.space ||
+      a.kind !== b.kind ||
+      a.title !== b.title ||
+      a.description !== b.description ||
+      a.projectId !== b.projectId ||
+      a.since !== b.since ||
+      a.code !== b.code ||
+      !hasSameItemActions(a.actions, b.actions)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export function NeedsYouHost({
   children,
   enabled,
@@ -357,11 +402,15 @@ export function NeedsYouHost({
   const publishItems = useCallback(
     (key: string, items: readonly ExperimentalNeedsYouItem[]) => {
       setPluginItems((current) => {
+        const previous = current.get(key);
+
         if (
-          current.get(key) === items ||
-          (items.length === 0 && !current.has(key))
-        )
+          previous === items ||
+          (items.length === 0 && previous === undefined) ||
+          (items.length > 0 && hasSameItems(previous, items))
+        ) {
           return current;
+        }
 
         const next = new Map(current);
 
@@ -386,7 +435,12 @@ export function NeedsYouHost({
     [inbox.snapshot, inbox.refresh, navigate, pluginItems, queryClient],
   );
 
-  const rows = allRows.filter((row) => !hidden.has(row.key));
+  const rows = useMemo(
+    () => allRows.filter((row) => !hidden.has(row.key)),
+    [allRows, hidden],
+  );
+
+  const counts = useMemo(() => countNeedsYou(rows), [rows]);
 
   const triageQueue = useMemo(
     () =>
@@ -421,7 +475,7 @@ export function NeedsYouHost({
     });
   }, [allRows]);
 
-  const archive = (row: NeedsYouRow) => {
+  const archive = useCallback((row: NeedsYouRow) => {
     if (pendingRef.current.has(row.key)) return;
 
     pendingRef.current.add(row.key);
@@ -460,26 +514,50 @@ export function NeedsYouHost({
         pendingRef.current.delete(row.key);
         setPending(new Set(pendingRef.current));
       });
-  };
+  }, []);
+
+  const generatedAt = inbox.snapshot?.generatedAt ?? null;
+  const loading = inbox.status === "loading";
+  const unavailable = inbox.status === "error";
+  const pageOpen = pathname === NEEDS_YOU_ROUTE_PATH;
+  const triageCount = triageQueue.length;
+  const refresh = inbox.refresh;
+
+  const needsYouValue = useMemo<NeedsYouState>(
+    () => ({
+      rows,
+      pending,
+      generatedAt,
+      loading,
+      unavailable,
+      refresh,
+      counts,
+      archive,
+      enabled,
+      pageOpen,
+      openPage,
+      startTriage,
+      triageCount,
+    }),
+    [
+      archive,
+      counts,
+      enabled,
+      generatedAt,
+      loading,
+      openPage,
+      pageOpen,
+      pending,
+      refresh,
+      rows,
+      startTriage,
+      triageCount,
+      unavailable,
+    ],
+  );
 
   return (
-    <NeedsYouContext.Provider
-      value={{
-        rows,
-        pending,
-        generatedAt: inbox.snapshot?.generatedAt ?? null,
-        loading: inbox.status === "loading",
-        unavailable: inbox.status === "error",
-        refresh: inbox.refresh,
-        counts: countNeedsYou(rows),
-        archive,
-        enabled,
-        pageOpen: pathname === NEEDS_YOU_ROUTE_PATH,
-        openPage,
-        startTriage,
-        triageCount: triageQueue.length,
-      }}
-    >
+    <NeedsYouContext.Provider value={needsYouValue}>
       {enabled
         ? needsYouSources.map((source) => (
             <PluginHookBoundary

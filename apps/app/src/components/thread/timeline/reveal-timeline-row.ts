@@ -1,10 +1,10 @@
-import type { BottomAnchorContextValue } from "@/components/ui/bottom-anchored-scroll-body.js";
+import type { BottomAnchorActionsContextValue } from "@/components/ui/bottom-anchored-scroll-body.js";
 
 const flashTimers = new WeakMap<HTMLElement, number>();
 
 export function revealTimelineRow(
   element: HTMLElement,
-  bottomAnchor: BottomAnchorContextValue | null,
+  bottomAnchor: BottomAnchorActionsContextValue | null,
   flash = true,
 ) {
   const options = { block: "start", inline: "nearest" } as const;
