@@ -112,7 +112,7 @@ interface PluginSlotBoundaryProps {
   children: ReactNode;
   fallback?: SlotCrashFallback;
   resetKey?: string;
-  onCrash?: (pluginId: string) => void;
+  onCrash?: (pluginId: string, thrown: Error) => void;
 }
 
 interface PluginSlotBoundaryState {
@@ -191,7 +191,7 @@ class PluginSlotBoundary extends Component<
     );
 
     try {
-      this.props.onCrash?.(this.props.pluginId);
+      this.props.onCrash?.(this.props.pluginId, error);
     } catch (notifyError) {
       console.warn(
         `[plugin:${this.props.pluginId}] slot crash notifier failed`,
@@ -279,7 +279,7 @@ interface PluginSlotMountProps {
   crashFallback?: SlotCrashFallback;
   crashResetKey?: string;
   instanceId?: string;
-  onCrash?: (pluginId: string) => void;
+  onCrash?: (pluginId: string, thrown: Error) => void;
   pendingFallback?: ReactNode;
 }
 

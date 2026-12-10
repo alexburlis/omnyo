@@ -1,6 +1,7 @@
 import { useCallback, type ReactNode } from "react";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { appToast } from "@/components/ui/app-toast";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { resolveReplacement } from "@/lib/plugin-slot-resolvers";
 import { usePluginSlots } from "@/lib/plugin-slots";
 import { PluginContext } from "./plugin-context";
@@ -39,9 +40,9 @@ export function PluginThreadView({
       : "Thread view";
 
   const handleCrash = useCallback(
-    (crashedPluginId: string) => {
-      appToast.error("Thread view plugin crashed", {
-        description: `${title} (${crashedPluginId}) stopped working.`,
+    (crashedPluginId: string, thrown: Error) => {
+      appToast.error(`Thread view plugin “${title}” crashed`, {
+        description: `${formatErrorForDisplay(thrown, "The plugin threw an unknown error")} (${crashedPluginId})`,
       });
     },
     [title],

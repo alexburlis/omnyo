@@ -173,6 +173,10 @@ describe("PluginThreadList", () => {
     );
     expect(screen.getByRole("alert").textContent).toContain("boom");
     expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith(
+      "Thread list plugin “Demo list” crashed",
+      { description: expect.stringContaining("boom") },
+    );
 
     shouldCrash = false;
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));

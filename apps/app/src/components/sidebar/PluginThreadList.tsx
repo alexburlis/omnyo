@@ -66,9 +66,9 @@ export function PluginThreadList({
   const title = registration?.title ?? "Thread list";
 
   const handleCrash = useCallback(
-    (crashedPluginId: string) => {
-      appToast.error("Thread list plugin crashed", {
-        description: `${title} (${crashedPluginId}) stopped working.`,
+    (crashedPluginId: string, thrown: Error) => {
+      appToast.error(`Thread list plugin “${title}” crashed`, {
+        description: `${formatErrorForDisplay(thrown, "The plugin threw an unknown error")} (${crashedPluginId})`,
       });
     },
     [title],

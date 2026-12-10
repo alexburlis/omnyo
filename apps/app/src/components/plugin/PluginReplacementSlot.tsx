@@ -29,7 +29,7 @@ export function PluginReplacementSlot<
   slotKind,
 }: {
   children: (registration: Registration, Original: ComponentType) => ReactNode;
-  onCrash?: (pluginId: string) => void;
+  onCrash?: (pluginId: string, thrown: Error) => void;
   original: ReactNode;
   replacement: ResolvedReplacement<Registration>;
   slotKind: string;
