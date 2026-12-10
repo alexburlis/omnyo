@@ -108,10 +108,16 @@ import {
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
 import { NativeThreadAttention } from "@/components/thread/user-questions/NativeThreadAttention";
-import { useDecisionViewPresentation } from "@/components/thread/decision-view/decision-view-store";
+import {
+  expandDecisionRequest,
+  useDecisionViewPresentation,
+} from "@/components/thread/decision-view/decision-view-store";
 import { DecisionMinimizedBar } from "@/components/thread/decision-view/DecisionMinimizedBar";
 import { useReadOnlyViewerPermission } from "@/components/thread/decision-view/use-read-only-viewer-permission";
-import { useThreadDecisionSummary } from "@/components/thread/decision-view/useThreadDecisionRequest";
+import {
+  proseAskDecisionKey,
+  useThreadDecisionSummary,
+} from "@/components/thread/decision-view/useThreadDecisionRequest";
 import { useThreadAttention } from "@/hooks/queries/thread-attention";
 import {
   type PluginComposerHost,
@@ -2475,6 +2481,8 @@ export function ThreadDetailPromptArea({
     (hasPendingInteraction || hasRequiredNativeQuestion) && !shouldHideComposer;
 
   const hostedDecisionKey = hostedDecision?.key ?? null;
+  const hostedDecisionKind = hostedDecision?.kind ?? null;
+  const hostedDecisionLabel = hostedDecision?.label ?? "Needs your answer";
   const hostedDecisionPrompt = hostedDecision?.prompt ?? "";
   const hostedDecisionAskedAt = hostedDecision?.askedAt ?? 0;
   const hostedInteractionId = hostedDecision?.interactionId ?? null;
@@ -2492,7 +2500,10 @@ export function ThreadDetailPromptArea({
 
     if (hostedDecisionKey !== null) {
       const otherBlockingInteractions = blockingPendingInteractions.filter(
-        (interaction) => interaction.id !== hostedInteractionId,
+        (interaction) =>
+          interaction.id !== hostedInteractionId &&
+          interaction.payload.kind !== "user_question" &&
+          interaction.payload.kind !== "approval",
       );
 
       return (
@@ -2500,6 +2511,8 @@ export function ThreadDetailPromptArea({
           <DecisionMinimizedBar
             key={hostedDecisionKey}
             threadId={thread.id}
+            label={hostedDecisionLabel}
+            actionLabel={hostedDecisionKind === "question" ? "Answer" : "Open"}
             prompt={hostedDecisionPrompt}
             providerName={providerName}
             askedAt={hostedDecisionAskedAt}
@@ -2551,6 +2564,8 @@ export function ThreadDetailPromptArea({
     hasRequiredNativeQuestion,
     hostedDecisionAskedAt,
     hostedDecisionKey,
+    hostedDecisionKind,
+    hostedDecisionLabel,
     hostedDecisionPrompt,
     hostedInteractionId,
     isStopRequested,
@@ -2631,6 +2646,25 @@ export function ThreadDetailPromptArea({
     [focusBottomPluginComposer, needsYouKey, promptDraft],
   );
 
+  const handleOpenProseAskDecision = useCallback(() => {
+    const needsYou = inboxReasonData.needsYou;
+
+    if (needsYou === null) return;
+
+    expandDecisionRequest(thread.id, {
+      key: proseAskDecisionKey(thread.id, needsYou.latch),
+      optional: true,
+    });
+  }, [inboxReasonData.needsYou, thread.id]);
+
+  const canOpenProseAskDecision =
+    decisionPresentation.hosted &&
+    !hasPendingInteraction &&
+    !hasRequiredNativeQuestion &&
+    readOnlyViewerPermission === null &&
+    inboxReasonData.needsYou !== null &&
+    inboxReasonData.needsYou.action.kind !== "open-chat";
+
   const canActOnNeedsYou =
     !shouldHideComposer &&
     !isHandoffSelection &&
@@ -2663,22 +2697,32 @@ export function ThreadDetailPromptArea({
             ? null
             : `${needsYouKey}:${inboxReasonData.needsYou?.text ?? ""}`;
 
+  const openMobileDecision =
+    hostedDecisionKey !== null
+      ? expandDecision
+      : canOpenProseAskDecision
+        ? handleOpenProseAskDecision
+        : null;
+
   const mobileNeedsYou = useMobileNeedsYouPresentation(
     thread.id,
     mobileNeedsYouKey,
+    openMobileDecision ?? undefined,
   );
 
   const hasMobileNeedsYou = mobileNeedsYouKey !== null;
   const firstMobilePayload = firstMobileInteraction?.payload;
 
   const mobileNeedsYouText =
-    firstMobilePayload?.kind === "user_question"
-      ? (firstMobilePayload.questions[0]?.prompt ?? "Your answer is needed")
-      : firstMobileInteraction !== undefined
-        ? "Review the pending request"
-        : (mobileNativeQuestions[0]?.question.prompt ??
-          inboxReasonData.needsYou?.text ??
-          "Your answer is needed");
+    hostedDecisionKey !== null && hostedDecisionPrompt.trim().length > 0
+      ? hostedDecisionPrompt
+      : firstMobilePayload?.kind === "user_question"
+        ? (firstMobilePayload.questions[0]?.prompt ?? "Your answer is needed")
+        : firstMobileInteraction !== undefined
+          ? "Review the pending request"
+          : (mobileNativeQuestions[0]?.question.prompt ??
+            inboxReasonData.needsYou?.text ??
+            "Your answer is needed");
 
   const archiveReadinessRow = useMobileArchiveReadinessRow(
     thread,
@@ -2695,7 +2739,7 @@ export function ThreadDetailPromptArea({
     hasMobileNeedsYou && mobileNeedsYou.presentation !== "chat" ? (
       <MobileNeedsYouRow
         text={mobileNeedsYouText}
-        onReply={mobileNeedsYou.reply}
+        onReply={openMobileDecision ?? mobileNeedsYou.reply}
         onDismiss={mobileNeedsYou.dismiss}
       />
     ) : null;
@@ -2704,6 +2748,7 @@ export function ThreadDetailPromptArea({
     shouldQueueFollowUpMessage(runtimeDisplayStatus) || isStopRequested;
 
   const mobileNativeOrProviderReply =
+    openMobileDecision === null &&
     hasMobileNeedsYou &&
     mobileNeedsYou.presentation === "reply" &&
     (orderedPendingInteractions.length > 0 ||
@@ -2733,6 +2778,7 @@ export function ThreadDetailPromptArea({
     ) : null;
 
   const mobileNeedsYouSheet =
+    openMobileDecision === null &&
     hasMobileNeedsYou &&
     orderedPendingInteractions.length === 0 &&
     mobileNativeQuestions.length === 0 ? (
@@ -2814,6 +2860,9 @@ export function ThreadDetailPromptArea({
                 canActOnNeedsYou ? handleEditExactAskReply : undefined
               }
               onFocusComposer={focusBottomPluginComposer}
+              onOpenDecision={
+                canOpenProseAskDecision ? handleOpenProseAskDecision : undefined
+              }
             />
           )
         }

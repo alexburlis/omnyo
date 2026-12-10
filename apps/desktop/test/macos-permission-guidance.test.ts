@@ -1,0 +1,393 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const electronTestState = vi.hoisted(() => {
+  type Handler = (...args: unknown[]) => unknown;
+
+  const instances: Array<{
+    id: number;
+    showInactive: ReturnType<typeof vi.fn>;
+    close: ReturnType<typeof vi.fn>;
+    destroy: ReturnType<typeof vi.fn>;
+    isDestroyed: ReturnType<typeof vi.fn>;
+    setAlwaysOnTop: ReturnType<typeof vi.fn>;
+    setVisibleOnAllWorkspaces: ReturnType<typeof vi.fn>;
+    setBounds: ReturnType<typeof vi.fn>;
+    loadURL: ReturnType<typeof vi.fn>;
+    once: ReturnType<typeof vi.fn>;
+    on: ReturnType<typeof vi.fn>;
+    emit: (event: string, ...args: unknown[]) => void;
+    webContents: {
+      id: number;
+      setWindowOpenHandler: (handler: Handler) => void;
+      openHandler: Handler | null;
+      on: (event: string, handler: Handler) => void;
+      once: (event: string, handler: Handler) => void;
+      emit: (event: string, ...args: unknown[]) => void;
+    };
+  }> = [];
+
+  const ipcHandlers = new Map<string, Set<Handler>>();
+  const openExternal = vi.fn();
+  const showItemInFolder = vi.fn();
+
+  class MockBrowserWindow {
+    id = 77;
+    showInactive = vi.fn();
+    close = vi.fn(() => {
+      this.destroyed = true;
+      this.emit("closed");
+    });
+    destroy = vi.fn();
+    private destroyed = false;
+    isDestroyed = vi.fn(() => this.destroyed);
+    setAlwaysOnTop = vi.fn();
+    setVisibleOnAllWorkspaces = vi.fn();
+    setBounds = vi.fn();
+    loadURL = vi.fn().mockResolvedValue(undefined);
+    private winHandlers = new Map<string, Handler[]>();
+    once = vi.fn((event: string, handler: Handler) => {
+      this.on(event, (...args: unknown[]) => {
+        const list = this.winHandlers.get(event) ?? [];
+        const index = list.indexOf(handler);
+
+        if (index !== -1) list.splice(index, 1);
+
+        return handler(...args);
+      });
+    });
+    on = vi.fn((event: string, handler: Handler) => {
+      const list = this.winHandlers.get(event) ?? [];
+      list.push(handler);
+      this.winHandlers.set(event, list);
+    });
+    emit = (event: string, ...args: unknown[]) => {
+      for (const handler of [...(this.winHandlers.get(event) ?? [])]) {
+        handler(...args);
+      }
+    };
+
+    private wcHandlers = new Map<string, Handler[]>();
+    webContents: {
+      id: number;
+      openHandler: Handler | null;
+      setWindowOpenHandler: (handler: Handler) => void;
+      on: (event: string, handler: Handler) => void;
+      once: (event: string, handler: Handler) => void;
+      emit: (event: string, ...args: unknown[]) => void;
+    };
+
+    constructor() {
+      const registerWcHandler = (event: string, handler: Handler) => {
+        const list = this.wcHandlers.get(event) ?? [];
+        list.push(handler);
+        this.wcHandlers.set(event, list);
+      };
+
+      this.webContents = {
+        id: 901 + instances.length,
+        openHandler: null,
+        setWindowOpenHandler: vi.fn((handler: Handler) => {
+          this.webContents.openHandler = handler;
+        }),
+        on: vi.fn((event: string, handler: Handler) => {
+          registerWcHandler(event, handler);
+        }),
+        once: vi.fn((event: string, handler: Handler) => {
+          registerWcHandler(event, (...args: unknown[]) => {
+            const list = this.wcHandlers.get(event) ?? [];
+            const index = list.indexOf(handler);
+
+            if (index !== -1) list.splice(index, 1);
+
+            return handler(...args);
+          });
+        }),
+        emit: (event: string, ...args: unknown[]) => {
+          for (const handler of [...(this.wcHandlers.get(event) ?? [])]) {
+            handler(...args);
+          }
+        },
+      };
+      instances.push(this);
+    }
+  }
+
+  return {
+    instances,
+    ipcHandlers,
+    openExternal,
+    showItemInFolder,
+    MockBrowserWindow,
+  };
+});
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+
+  return {
+    ...actual,
+    existsSync: vi.fn((candidate: string) =>
+      String(candidate).endsWith("/Applications/Omnyo.app"),
+    ),
+  };
+});
+
+vi.mock("../src/desktop-system-accent.js", () => ({
+  readSystemAccent: () => null,
+}));
+
+vi.mock("electron", () => {
+  const mockIcon = {
+    isEmpty: () => false,
+    resize: () => ({
+      isEmpty: () => false,
+      toDataURL: () => "data:image/png;base64,resized",
+    }),
+    toDataURL: () => "data:image/png;base64,fallback",
+  };
+
+  return {
+    BrowserWindow: electronTestState.MockBrowserWindow,
+    ipcMain: {
+      on: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => {
+        const set = electronTestState.ipcHandlers.get(channel) ?? new Set();
+        set.add(handler);
+        electronTestState.ipcHandlers.set(channel, set);
+      }),
+      removeListener: vi.fn(
+        (channel: string, handler: (...args: unknown[]) => unknown) => {
+          electronTestState.ipcHandlers.get(channel)?.delete(handler);
+        },
+      ),
+    },
+    nativeImage: {
+      createFromPath: vi.fn(() => mockIcon),
+      createFromDataURL: vi.fn(() => mockIcon),
+    },
+    screen: {
+      getCursorScreenPoint: vi.fn(() => ({ x: 400, y: 400 })),
+      getDisplayNearestPoint: vi.fn(() => ({
+        workArea: { x: 0, y: 0, width: 1440, height: 900 },
+      })),
+    },
+    shell: {
+      openExternal: electronTestState.openExternal,
+      showItemInFolder: electronTestState.showItemInFolder,
+    },
+  };
+});
+
+import {
+  computeMacosGuidanceBounds,
+  createMacosPermissionGuidanceController,
+  MACOS_GUIDANCE_PANEL_HEIGHT,
+  MACOS_GUIDANCE_PANEL_WIDTH,
+  MACOS_PRIVACY_PANE_META,
+  renderMacosPermissionGuidanceHtml,
+  resolveMacosAppBundleForDrag,
+} from "../src/macos-permission-guidance.js";
+import { OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL } from "../src/macos-permission-guidance-ipc.js";
+
+describe("macos permission guidance", () => {
+  it("resolves enclosing Omnyo app bundle from execPath and strips .app suffix", () => {
+    const resolved = resolveMacosAppBundleForDrag({
+      execPath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+      homeDir: "/Users/alex",
+      pathExists: (candidate) => candidate === "/Applications/Omnyo.app",
+    });
+
+    expect(resolved).toEqual({
+      bundlePath: "/Applications/Omnyo.app",
+      displayName: "Omnyo",
+    });
+
+    const nightly = resolveMacosAppBundleForDrag({
+      execPath:
+        "/Users/alex/Downloads/Omnyo Nightly.app/Contents/Frameworks/Omnyo Helper.app/Contents/MacOS/Omnyo Helper",
+      homeDir: "/Users/alex",
+      pathExists: (candidate) =>
+        candidate === "/Users/alex/Downloads/Omnyo Nightly.app" ||
+        candidate ===
+          "/Users/alex/Downloads/Omnyo Nightly.app/Contents/Frameworks/Omnyo Helper.app",
+    });
+
+    expect(nightly).toEqual({
+      bundlePath: "/Users/alex/Downloads/Omnyo Nightly.app",
+      displayName: "Omnyo Nightly",
+    });
+  });
+
+  it("falls back to /Applications or ~/Applications when running from dev Electron binary", () => {
+    const systemApp = resolveMacosAppBundleForDrag({
+      execPath:
+        "/tmp/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
+      homeDir: "/Users/alex",
+      pathExists: (candidate) => candidate === "/Applications/Omnyo.app",
+    });
+
+    expect(systemApp).toEqual({
+      bundlePath: "/Applications/Omnyo.app",
+      displayName: "Omnyo",
+    });
+
+    const userApp = resolveMacosAppBundleForDrag({
+      execPath: "/tmp/Electron.app/Contents/MacOS/Electron",
+      homeDir: "/Users/alex",
+      pathExists: (candidate) =>
+        candidate === "/Users/alex/Applications/Omnyo.app",
+    });
+
+    expect(userApp).toEqual({
+      bundlePath: "/Users/alex/Applications/Omnyo.app",
+      displayName: "Omnyo",
+    });
+
+    const missing = resolveMacosAppBundleForDrag({
+      execPath: "/tmp/Electron.app/Contents/MacOS/Electron",
+      homeDir: "/Users/alex",
+      pathExists: () => false,
+    });
+
+    expect(missing).toBeNull();
+  });
+
+  it("positions the floating panel near bottom-center within the active workArea", () => {
+    expect(
+      computeMacosGuidanceBounds({
+        workArea: { x: 100, y: 25, width: 1400, height: 875 },
+      }),
+    ).toEqual({
+      x: 100 + Math.round((1400 - MACOS_GUIDANCE_PANEL_WIDTH) / 2),
+      y: 25 + 875 - MACOS_GUIDANCE_PANEL_HEIGHT - 36,
+      width: MACOS_GUIDANCE_PANEL_WIDTH,
+      height: MACOS_GUIDANCE_PANEL_HEIGHT,
+    });
+
+    expect(
+      computeMacosGuidanceBounds({
+        workArea: { x: 0, y: 0, width: 400, height: 100 },
+      }),
+    ).toEqual({
+      x: 0,
+      y: 0,
+      width: MACOS_GUIDANCE_PANEL_WIDTH,
+      height: MACOS_GUIDANCE_PANEL_HEIGHT,
+    });
+  });
+
+  it("exposes System Settings deep links for every macOS privacy pane", () => {
+    expect(MACOS_PRIVACY_PANE_META.fullDiskAccess.url).toBe(
+      "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
+    );
+    expect(MACOS_PRIVACY_PANE_META.filesAndFolders.url).toBe(
+      "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+    );
+    expect(MACOS_PRIVACY_PANE_META.accessibility.url).toBe(
+      "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+    );
+    expect(MACOS_PRIVACY_PANE_META.screenRecording.url).toBe(
+      "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+    );
+    expect(MACOS_PRIVACY_PANE_META.microphone.url).toBe(
+      "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+    );
+    expect(MACOS_PRIVACY_PANE_META.automation.url).toBe(
+      "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
+    );
+  });
+
+  it("renders strict-CSP floating guidance markup with drag tile and escaped text", () => {
+    const html = renderMacosPermissionGuidanceHtml({
+      pane: "fullDiskAccess",
+      displayName: "Omnyo <Dev>",
+      iconDataUrl: "data:image/png;base64,abc",
+    });
+
+    expect(html).toContain(
+      `content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"`,
+    );
+    expect(html).not.toContain("<script");
+    expect(html).toContain('data-drag-app-tile="true"');
+    expect(html).toContain('draggable="true"');
+    expect(html).toContain('data-action="reveal"');
+    expect(html).toContain('data-action="dismiss"');
+    expect(html).toContain("Drag Omnyo &lt;Dev&gt; into Full Disk Access");
+  });
+});
+
+describe("createMacosPermissionGuidanceController", () => {
+  beforeEach(() => {
+    electronTestState.instances.length = 0;
+    electronTestState.ipcHandlers.clear();
+    electronTestState.openExternal.mockClear();
+    electronTestState.showItemInFolder.mockClear();
+  });
+
+  it("hardens navigation/popups, shows once across ready-to-show and did-finish-load, starts native drag, and cleans up on dismiss", () => {
+    const controller = createMacosPermissionGuidanceController({
+      preloadPath: "/tmp/macos-permission-guidance-preload.cjs",
+      iconPath: "/tmp/icon.png",
+    });
+
+    controller.openSettingsWithGuidance("fullDiskAccess");
+
+    expect(electronTestState.openExternal).toHaveBeenCalledWith(
+      MACOS_PRIVACY_PANE_META.fullDiskAccess.url,
+    );
+    expect(electronTestState.instances).toHaveLength(1);
+
+    const win = electronTestState.instances[0]!;
+    expect(win.webContents.setWindowOpenHandler).toHaveBeenCalledTimes(1);
+    expect(win.webContents.openHandler?.()).toEqual({ action: "deny" });
+
+    const externalNavEvent = { preventDefault: vi.fn() };
+    win.webContents.emit(
+      "will-navigate",
+      externalNavEvent,
+      "file:///Applications/Omnyo.app/",
+    );
+    expect(externalNavEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+    const htmlNavEvent = { preventDefault: vi.fn() };
+    win.webContents.emit(
+      "will-navigate",
+      htmlNavEvent,
+      "data:text/html;charset=utf-8,hi",
+    );
+    expect(htmlNavEvent.preventDefault).not.toHaveBeenCalled();
+
+    win.webContents.emit("did-finish-load");
+    win.emit("ready-to-show");
+    expect(win.showInactive).toHaveBeenCalledTimes(1);
+
+    const sender = {
+      id: win.webContents.id,
+      startDrag: vi.fn(),
+    };
+
+    const dragListeners = electronTestState.ipcHandlers.get(
+      OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL,
+    );
+
+    expect(dragListeners?.size).toBe(1);
+
+    for (const listener of dragListeners ?? []) {
+      listener({ sender });
+    }
+
+    expect(sender.startDrag).toHaveBeenCalledWith({
+      file: "/Applications/Omnyo.app",
+      icon: expect.objectContaining({
+        isEmpty: expect.any(Function),
+      }),
+    });
+
+    controller.dismiss();
+    expect(win.close).toHaveBeenCalledTimes(1);
+    expect(
+      electronTestState.ipcHandlers.get(
+        OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL,
+      )?.size ?? 0,
+    ).toBe(0);
+  });
+});

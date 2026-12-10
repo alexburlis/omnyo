@@ -11,8 +11,12 @@ import type {
   HostPlatform,
   ProviderCliStatusResponse,
 } from "@omnyo/host-daemon-contract";
-import type { SystemMachineProvider } from "@omnyo/server-contract";
+import type {
+  HostMacosPermissionsResponse,
+  SystemMachineProvider,
+} from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
+import { Notice } from "@omnyo/shared-ui/notice";
 import { Card } from "@omnyo/shared-ui/card";
 import {
   Collapsible,
@@ -88,6 +92,8 @@ import {
 } from "@/hooks/mutations/host-mutations";
 import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
 import { useHosts } from "@/hooks/queries/host-queries";
+import { useHostsMacosPermissions } from "@/hooks/queries/macos-permissions-queries";
+import { macosPermissionsAttentionIssue } from "@/hooks/useMachineAttention";
 import { useSystemMachineProviders } from "@/hooks/queries/machine-provider-queries";
 import { useServerMoveStatus } from "@/hooks/queries/server-move-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
@@ -153,6 +159,7 @@ export interface MachineDisplaySharedProps {
   waitingForHostCount?: number;
   providerStatus?: ProviderCliStatusResponse;
   providerRoster?: readonly ProviderInfo[];
+  macosPermissions?: HostMacosPermissionsResponse | null;
   now: number;
   onRename: () => void;
   onRemove: () => void;
@@ -558,6 +565,7 @@ export function MachineServerCard({
   waitingForHostCount = 0,
   providerStatus,
   providerRoster,
+  macosPermissions,
   now,
   onRename,
   onRemove,
@@ -605,6 +613,11 @@ export function MachineServerCard({
 
   const primaryAction = selectPrimaryRowAction(actions, host, machineProvider);
 
+  const permissionsAttention = macosPermissionsAttentionIssue(
+    host,
+    macosPermissions,
+  );
+
   const contextMenuItems: ResourceOverflowMenuItem[] = [
     {
       label: `Open ${host.name}`,
@@ -639,121 +652,144 @@ export function MachineServerCard({
       <ResourceContextMenu label={host.name} items={contextMenuItems}>
         <div
           data-machine-row
-        onClick={(event) => {
-          if (targetsResourceAction(event)) return;
-          navigate(detailPath);
-        }}
-        className="group grid cursor-pointer grid-cols-1 gap-3 p-3.5 @min-[36rem]/settings:grid-cols-[3.5rem_minmax(0,1fr)_auto] @min-[36rem]/settings:items-start"
-      >
-        <div className="flex h-12 w-14 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/30">
-          <MachineHardwareGraphic
-            kind={hardwareKind}
-            size="card"
-            online={isOnline}
-            active={runningThreadCount > 0}
-            isServer
-          />
-        </div>
-        <div className="min-w-0 space-y-1">
-          <div className="text-[11px] leading-none text-subtle-foreground">
-            Server
-          </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <Link
-              to={detailPath}
-              {...getSettingsRouteIntent(detailPath)}
-              aria-label={`Open ${host.name}`}
-              className="min-w-0 truncate rounded-sm text-sm font-medium text-foreground outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <MachineLabel
-                host={host}
-                machineProvider={machineProvider}
-                showIcon={false}
-              />
-            </Link>
-            {isThisMachine ? <SettingsBadge>this machine</SettingsBadge> : null}
-            {isDefaultTarget ? <SettingsBadge>default</SettingsBadge> : null}
-            {showTeammateAccess ? <MachineSharingBadge host={host} /> : null}
-            <MachineStatusDot
-              tone={machineStatusTone(host)}
-              label={machineStatusSummary(host)}
-              className="ml-1"
-              decorative
+          onClick={(event) => {
+            if (targetsResourceAction(event)) return;
+            navigate(detailPath);
+          }}
+          className="group grid cursor-pointer grid-cols-1 gap-3 p-3.5 @min-[36rem]/settings:grid-cols-[3.5rem_minmax(0,1fr)_auto] @min-[36rem]/settings:items-start"
+        >
+          <div className="flex h-12 w-14 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/30">
+            <MachineHardwareGraphic
+              kind={hardwareKind}
+              size="card"
+              online={isOnline}
+              active={runningThreadCount > 0}
+              isServer
             />
-            <span className="text-xs text-subtle-foreground">
-              {machineStatusLabel({ host, now })}
-            </span>
-            {platformLabel !== null ? (
-              <>
-                <span
-                  aria-hidden="true"
-                  className="text-xs text-subtle-foreground"
-                >
-                  ·
-                </span>
-                <span className="text-xs text-subtle-foreground">
-                  {platformLabel}
-                </span>
-              </>
-            ) : null}
           </div>
-          <MachineSecondaryLine
-            host={host}
-            detailPath={detailPath}
-            projectCount={projectCount}
-            runningThreadCount={runningThreadCount}
-            waitingThreadCount={waitingThreadCount}
-            waitingForHostCount={waitingForHostCount}
-            providerStatus={providerStatus}
-            providerRoster={providerRoster}
-          />
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 @min-[36rem]/settings:flex-nowrap @min-[36rem]/settings:justify-end">
-          <div
-            data-row-action
-            className="flex flex-wrap items-center gap-2 @min-[36rem]/settings:flex-nowrap"
-          >
-            {primaryAction ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="soft"
-                disabled={primaryAction.disabled}
-                onClick={primaryAction.onSelect}
+          <div className="min-w-0 space-y-1">
+            <div className="text-[11px] leading-none text-subtle-foreground">
+              Server
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <Link
+                to={detailPath}
+                {...getSettingsRouteIntent(detailPath)}
+                aria-label={`Open ${host.name}`}
+                className="min-w-0 truncate rounded-sm text-sm font-medium text-foreground outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
               >
-                {primaryAction.label}
-              </Button>
-            ) : null}
-            <label className="flex w-full cursor-pointer items-center gap-1.5 text-xs text-subtle-foreground @min-[36rem]/settings:w-auto">
-              <span>Runs agents</span>
-              <Switch
-                aria-label={`Run agents on ${host.name}`}
-                checked={host.availability !== "away"}
-                disabled={
-                  availabilityPending || onToggleAvailability === undefined
-                }
-                onCheckedChange={(checked) =>
-                  onToggleAvailability?.(checked ? "available" : "away")
-                }
+                <MachineLabel
+                  host={host}
+                  machineProvider={machineProvider}
+                  showIcon={false}
+                />
+              </Link>
+              {isThisMachine ? (
+                <SettingsBadge>this machine</SettingsBadge>
+              ) : null}
+              {isDefaultTarget ? <SettingsBadge>default</SettingsBadge> : null}
+              {showTeammateAccess ? <MachineSharingBadge host={host} /> : null}
+              <MachineStatusDot
+                tone={machineStatusTone(host)}
+                label={machineStatusSummary(host)}
+                className="ml-1"
+                decorative
               />
-            </label>
-            <MachinePermissionPicker
-              hostName={host.name}
-              value={host.maxPermissionMode}
-              disabled={permissionPending}
-              onChange={onUpdatePermission}
-            />
-            <ResourceOverflowMenu
-              label={`${host.name} actions`}
-              items={actions}
+              <span className="text-xs text-subtle-foreground">
+                {machineStatusLabel({ host, now })}
+              </span>
+              {platformLabel !== null ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="text-xs text-subtle-foreground"
+                  >
+                    ·
+                  </span>
+                  <span className="text-xs text-subtle-foreground">
+                    {platformLabel}
+                  </span>
+                </>
+              ) : null}
+            </div>
+            <MachineSecondaryLine
+              host={host}
+              detailPath={detailPath}
+              projectCount={projectCount}
+              runningThreadCount={runningThreadCount}
+              waitingThreadCount={waitingThreadCount}
+              waitingForHostCount={waitingForHostCount}
+              providerStatus={providerStatus}
+              providerRoster={providerRoster}
             />
           </div>
-          <span className="flex size-5 shrink-0 items-center justify-center">
-            <ResourceRowDetailChevron />
-          </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 @min-[36rem]/settings:flex-nowrap @min-[36rem]/settings:justify-end">
+            <div
+              data-row-action
+              className="flex flex-wrap items-center gap-2 @min-[36rem]/settings:flex-nowrap"
+            >
+              {primaryAction ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="soft"
+                  disabled={primaryAction.disabled}
+                  onClick={primaryAction.onSelect}
+                >
+                  {primaryAction.label}
+                </Button>
+              ) : null}
+              <label className="flex w-full cursor-pointer items-center gap-1.5 text-xs text-subtle-foreground @min-[36rem]/settings:w-auto">
+                <span>Runs agents</span>
+                <Switch
+                  aria-label={`Run agents on ${host.name}`}
+                  checked={host.availability !== "away"}
+                  disabled={
+                    availabilityPending || onToggleAvailability === undefined
+                  }
+                  onCheckedChange={(checked) =>
+                    onToggleAvailability?.(checked ? "available" : "away")
+                  }
+                />
+              </label>
+              <MachinePermissionPicker
+                hostName={host.name}
+                value={host.maxPermissionMode}
+                disabled={permissionPending}
+                onChange={onUpdatePermission}
+              />
+              <ResourceOverflowMenu
+                label={`${host.name} actions`}
+                items={actions}
+              />
+            </div>
+            <span className="flex size-5 shrink-0 items-center justify-center">
+              <ResourceRowDetailChevron />
+            </span>
+          </div>
         </div>
-      </div>
       </ResourceContextMenu>
+      {permissionsAttention !== null ? (
+        <div
+          data-row-action
+          className="border-t border-border/70 px-3.5 py-2 text-xs"
+        >
+          <Notice
+            variant="bare"
+            tone="warning"
+            actions={
+              <Button asChild size="xs" variant="soft">
+                <Link to={detailPath}>
+                  Review permissions
+                  <Icon name="ArrowRight" />
+                </Link>
+              </Button>
+            }
+          >
+            {permissionsAttention.label}
+          </Notice>
+        </div>
+      ) : null}
       <div
         data-row-action
         className="border-t border-border/70 px-3.5 py-2 text-xs"
@@ -777,6 +813,7 @@ export function MachineRowContent({
   waitingForHostCount = 0,
   providerStatus,
   providerRoster,
+  macosPermissions,
   now,
   onRename,
   onRemove,
@@ -822,6 +859,11 @@ export function MachineRowContent({
 
   const primaryAction = selectPrimaryRowAction(actions, host, machineProvider);
 
+  const permissionsAttention = macosPermissionsAttentionIssue(
+    host,
+    macosPermissions,
+  );
+
   const contextMenuItems: ResourceOverflowMenuItem[] = [
     {
       label: `Open ${host.name}`,
@@ -835,143 +877,164 @@ export function MachineRowContent({
     <ResourceContextMenu label={host.name} items={contextMenuItems}>
       <div
         data-machine-row
-      onClick={(event) => {
-        if (targetsResourceAction(event)) return;
-        navigate(detailPath);
-      }}
-      className={cn(
-        "group relative grid cursor-pointer grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-x-2 gap-y-2 px-3 py-2.5 first:rounded-t-xl last:rounded-b-xl hover:bg-state-hover @min-[36rem]/settings:grid-cols-[2rem_minmax(0,1fr)_auto] @min-[36rem]/settings:items-center @min-[36rem]/settings:gap-x-2.5",
-        LIST_HOVER_TRANSITION,
-      )}
-    >
-      {connectorBranch ? (
-        <>
-          <span
-            aria-hidden="true"
-            className={cn(
-              "pointer-events-none absolute top-0 -left-4 hidden border-l border-border @min-[36rem]/settings:block",
-              connectorBranch.isLast ? "bottom-1/2" : "bottom-0",
-            )}
-          />
-          <span
-            aria-hidden="true"
-            data-connector-branch={
-              connectorBranch.isOnline ? "solid" : "dashed"
-            }
-            className={cn(
-              "pointer-events-none absolute -left-4 top-1/2 hidden w-4 border-t border-border @min-[36rem]/settings:block",
-              !connectorBranch.isOnline && "border-dashed",
-            )}
-          />
-        </>
-      ) : null}
-
-      <div className="flex size-7 shrink-0 items-center justify-center @min-[36rem]/settings:size-8">
-        {host.type === "ephemeral" ? (
-          <MachineIcon
-            host={host}
-            machineProvider={machineProvider}
-            className={cn("size-4", !isOnline && "text-subtle-foreground")}
-          />
-        ) : (
-          <MachineHardwareGraphic
-            kind={hardwareKind}
-            size="row"
-            online={isOnline}
-            active={runningThreadCount > 0}
-          />
+        onClick={(event) => {
+          if (targetsResourceAction(event)) return;
+          navigate(detailPath);
+        }}
+        className={cn(
+          "group relative grid cursor-pointer grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-x-2 gap-y-2 px-3 py-2.5 first:rounded-t-xl last:rounded-b-xl hover:bg-state-hover @min-[36rem]/settings:grid-cols-[2rem_minmax(0,1fr)_auto] @min-[36rem]/settings:items-center @min-[36rem]/settings:gap-x-2.5",
+          LIST_HOVER_TRANSITION,
         )}
-      </div>
+      >
+        {connectorBranch ? (
+          <>
+            <span
+              aria-hidden="true"
+              className={cn(
+                "pointer-events-none absolute top-0 -left-4 hidden border-l border-border @min-[36rem]/settings:block",
+                connectorBranch.isLast ? "bottom-1/2" : "bottom-0",
+              )}
+            />
+            <span
+              aria-hidden="true"
+              data-connector-branch={
+                connectorBranch.isOnline ? "solid" : "dashed"
+              }
+              className={cn(
+                "pointer-events-none absolute -left-4 top-1/2 hidden w-4 border-t border-border @min-[36rem]/settings:block",
+                !connectorBranch.isOnline && "border-dashed",
+              )}
+            />
+          </>
+        ) : null}
 
-      <div className="min-w-0 space-y-0.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-          <Link
-            to={detailPath}
-            {...getSettingsRouteIntent(detailPath)}
-            aria-label={`Open ${host.name}`}
-            className="min-w-0 truncate rounded-sm text-sm font-medium text-foreground outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <MachineLabel
+        <div className="flex size-7 shrink-0 items-center justify-center @min-[36rem]/settings:size-8">
+          {host.type === "ephemeral" ? (
+            <MachineIcon
               host={host}
               machineProvider={machineProvider}
-              showIcon={false}
+              className={cn("size-4", !isOnline && "text-subtle-foreground")}
             />
-          </Link>
-          {isThisMachine ? <SettingsBadge>this machine</SettingsBadge> : null}
-          {isDefaultTarget ? <SettingsBadge>default</SettingsBadge> : null}
-          {host.type === "persistent" && host.availability === "away" ? (
-            <SettingsBadge>away</SettingsBadge>
-          ) : null}
-          {showTeammateAccess ? <MachineSharingBadge host={host} /> : null}
-          <MachineStatusDot
-            tone={machineStatusTone(host)}
-            label={machineStatusSummary(host)}
-            className="ml-1"
-            decorative
-          />
-          <span className="text-xs text-subtle-foreground">
-            {machineStatusLabel({ host, now })}
-          </span>
-          {platformLabel !== null ? (
-            <>
-              <span
-                aria-hidden="true"
-                className="text-xs text-subtle-foreground"
-              >
-                ·
-              </span>
-              <span className="text-xs text-subtle-foreground">
-                {platformLabel}
-              </span>
-            </>
-          ) : null}
+          ) : (
+            <MachineHardwareGraphic
+              kind={hardwareKind}
+              size="row"
+              online={isOnline}
+              active={runningThreadCount > 0}
+            />
+          )}
         </div>
-        <MachineSecondaryLine
-          host={host}
-          detailPath={detailPath}
-          projectCount={projectCount}
-          runningThreadCount={runningThreadCount}
-          waitingThreadCount={waitingThreadCount}
-          waitingForHostCount={waitingForHostCount}
-          providerStatus={providerStatus}
-          providerRoster={providerRoster}
-        />
-      </div>
 
-      <div className="col-start-2 flex flex-wrap items-center justify-between gap-1.5 @min-[36rem]/settings:col-start-3 @min-[36rem]/settings:flex-nowrap @min-[36rem]/settings:justify-end">
-        <div
-          data-row-action
-          className="flex flex-wrap items-center gap-1.5 @min-[36rem]/settings:flex-nowrap"
-        >
-          {primaryAction ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="soft"
-              disabled={primaryAction.disabled}
-              onClick={primaryAction.onSelect}
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <Link
+              to={detailPath}
+              {...getSettingsRouteIntent(detailPath)}
+              aria-label={`Open ${host.name}`}
+              className="min-w-0 truncate rounded-sm text-sm font-medium text-foreground outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
             >
-              {primaryAction.label}
-            </Button>
-          ) : null}
-          {host.type === "persistent" ? (
-            <MachinePermissionPicker
-              hostName={host.name}
-              value={host.maxPermissionMode}
-              disabled={permissionPending}
-              onChange={onUpdatePermission}
+              <MachineLabel
+                host={host}
+                machineProvider={machineProvider}
+                showIcon={false}
+              />
+            </Link>
+            {isThisMachine ? <SettingsBadge>this machine</SettingsBadge> : null}
+            {isDefaultTarget ? <SettingsBadge>default</SettingsBadge> : null}
+            {host.type === "persistent" && host.availability === "away" ? (
+              <SettingsBadge>away</SettingsBadge>
+            ) : null}
+            {showTeammateAccess ? <MachineSharingBadge host={host} /> : null}
+            <MachineStatusDot
+              tone={machineStatusTone(host)}
+              label={machineStatusSummary(host)}
+              className="ml-1"
+              decorative
             />
-          ) : null}
-          <ResourceOverflowMenu
-            label={`${host.name} actions`}
-            items={actions}
+            <span className="text-xs text-subtle-foreground">
+              {machineStatusLabel({ host, now })}
+            </span>
+            {platformLabel !== null ? (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="text-xs text-subtle-foreground"
+                >
+                  ·
+                </span>
+                <span className="text-xs text-subtle-foreground">
+                  {platformLabel}
+                </span>
+              </>
+            ) : null}
+          </div>
+          <MachineSecondaryLine
+            host={host}
+            detailPath={detailPath}
+            projectCount={projectCount}
+            runningThreadCount={runningThreadCount}
+            waitingThreadCount={waitingThreadCount}
+            waitingForHostCount={waitingForHostCount}
+            providerStatus={providerStatus}
+            providerRoster={providerRoster}
           />
         </div>
-        <span className="flex size-5 shrink-0 items-center justify-center">
-          <ResourceRowDetailChevron />
-        </span>
+
+        <div className="col-start-2 flex flex-wrap items-center justify-between gap-1.5 @min-[36rem]/settings:col-start-3 @min-[36rem]/settings:flex-nowrap @min-[36rem]/settings:justify-end">
+          <div
+            data-row-action
+            className="flex flex-wrap items-center gap-1.5 @min-[36rem]/settings:flex-nowrap"
+          >
+            {primaryAction ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="soft"
+                disabled={primaryAction.disabled}
+                onClick={primaryAction.onSelect}
+              >
+                {primaryAction.label}
+              </Button>
+            ) : null}
+            {host.type === "persistent" ? (
+              <MachinePermissionPicker
+                hostName={host.name}
+                value={host.maxPermissionMode}
+                disabled={permissionPending}
+                onChange={onUpdatePermission}
+              />
+            ) : null}
+            <ResourceOverflowMenu
+              label={`${host.name} actions`}
+              items={actions}
+            />
+          </div>
+          <span className="flex size-5 shrink-0 items-center justify-center">
+            <ResourceRowDetailChevron />
+          </span>
+        </div>
+        {permissionsAttention !== null ? (
+          <div
+            data-row-action
+            className="col-span-full border-t border-border/60 pt-2"
+          >
+            <Notice
+              variant="bare"
+              tone="warning"
+              actions={
+                <Button asChild size="xs" variant="soft">
+                  <Link to={detailPath}>
+                    Review permissions
+                    <Icon name="ArrowRight" />
+                  </Link>
+                </Button>
+              }
+            >
+              {permissionsAttention.label}
+            </Notice>
+          </div>
+        ) : null}
       </div>
-    </div>
     </ResourceContextMenu>
   );
 }
@@ -1062,6 +1125,11 @@ export function MachinesSettingsSection() {
   const [moveServerTarget, setMoveServerTarget] = useState<Host | null>(null);
 
   const hosts = hostsQuery.data;
+
+  const macosPermissionsByHost = useHostsMacosPermissions(hosts ?? [], {
+    enabled: !hostsQuery.isLoading,
+  });
+
   const serverPrimaryHostId = systemConfig.data?.primaryHostId ?? null;
   const serverMoveEnabled = systemConfig.data?.experiments.serverMove ?? false;
   const serverMove = serverMoveStatus.data?.move ?? null;
@@ -1244,6 +1312,7 @@ export function MachinesSettingsSection() {
             ? PLATFORM_LABELS[primaryHostPlatform]
             : null,
       projectCount: projectCountByHostId.get(host.id) ?? 0,
+      macosPermissions: macosPermissionsByHost.get(host.id) ?? null,
       runningThreadCount: threadSummary?.runningCount ?? 0,
       waitingThreadCount: threadSummary?.waitingCount ?? 0,
       waitingForHostCount: threadSummary?.waitingForHostCount ?? 0,

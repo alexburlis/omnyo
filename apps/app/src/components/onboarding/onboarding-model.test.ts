@@ -56,6 +56,42 @@ describe("onboardingSteps", () => {
     ]);
   });
 
+  it("places permissions right after agent on macOS and excludes it otherwise", () => {
+    expect(
+      onboardingSteps({
+        macosPermissions: true,
+        browserLogins: false,
+        chatImporterEnabled: false,
+        automationsEnabled: false,
+      }).map((step) => step.id),
+    ).toEqual([
+      "agent",
+      "permissions",
+      "projects",
+      "plugins",
+      "skills",
+      "devices",
+      "team-chat",
+      "analytics",
+    ]);
+    expect(
+      onboardingSteps({
+        macosPermissions: false,
+        browserLogins: false,
+        chatImporterEnabled: false,
+        automationsEnabled: false,
+      }).map((step) => step.id),
+    ).toEqual([
+      "agent",
+      "projects",
+      "plugins",
+      "skills",
+      "devices",
+      "team-chat",
+      "analytics",
+    ]);
+  });
+
   it("drops team-chat when the team-chat plugin is unavailable", () => {
     expect(
       onboardingSteps({

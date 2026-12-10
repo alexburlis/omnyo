@@ -415,6 +415,36 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
     },
   },
   "host.rtk_status": { installed: false },
+  "host.macos_permissions": {
+    platform: "darwin",
+    checkedAt: "2026-12-09T15:00:00.000Z",
+    overall: "ready",
+    fullDiskAccess: { status: "granted" },
+    launchAgentAttribution: {
+      status: "appBundle",
+      plistPath:
+        "/Users/me/Library/LaunchAgents/app.omnyo.private-coordinator.plist",
+      label: "app.omnyo.private-coordinator",
+      currentProgram: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+      appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+      appBundleInstalled: true,
+      plistUpdatedPendingRestart: false,
+      canRepairInApp: false,
+    },
+  },
+  "host.macos_permissions.repair_launch_agent": {
+    status: "restarting",
+    plistPath:
+      "/Users/me/Library/LaunchAgents/app.omnyo.private-coordinator.plist",
+    label: "app.omnyo.private-coordinator",
+    appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+    supervisorPath: "/Users/me/.omnyo/bin/launchd-supervisor.mjs",
+    backupPath:
+      "/Users/me/Library/LaunchAgents/app.omnyo.private-coordinator.plist.bak",
+  },
+  "host.macos_permissions.open_settings": {
+    opened: true,
+  },
   "host.detect_provider_clis": { providers: [] },
   "project.inspect": {
     path: "/home/me/project",
@@ -3892,7 +3922,10 @@ describe("bounded file read contract", () => {
     const smallWire = contract.encodeDaemonWirePayload(smallReply);
     expect(smallWire).toBeInstanceOf(Uint8Array);
     expect(
-      contract.isDaemonBulkPayload(smallReply, (smallWire as Uint8Array).byteLength),
+      contract.isDaemonBulkPayload(
+        smallReply,
+        (smallWire as Uint8Array).byteLength,
+      ),
     ).toBe(false);
     const decodedSmall = contract.decodeDaemonWirePayload(smallWire)?.message;
     expect(decodedSmall).toBeDefined();
@@ -3905,11 +3938,16 @@ describe("bounded file read contract", () => {
       throw new Error("Expected decoded small thumbnail response");
     }
 
-    expect({ ...decodedSmall.result, content: decodedSmall.result.content.byteLength }).toEqual({
+    expect({
+      ...decodedSmall.result,
+      content: decodedSmall.result.content.byteLength,
+    }).toEqual({
       ...smallResult,
       content: 20_000,
     });
-    expect(Buffer.compare(decodedSmall.result.content, smallResult.content)).toBe(0);
+    expect(
+      Buffer.compare(decodedSmall.result.content, smallResult.content),
+    ).toBe(0);
 
     const largeResult = {
       path: "/tmp/shot.png",
@@ -3928,7 +3966,10 @@ describe("bounded file read contract", () => {
 
     const largeWire = contract.encodeDaemonWirePayload(largeReply);
     expect(
-      contract.isDaemonBulkPayload(largeReply, (largeWire as Uint8Array).byteLength),
+      contract.isDaemonBulkPayload(
+        largeReply,
+        (largeWire as Uint8Array).byteLength,
+      ),
     ).toBe(true);
     const decodedLarge = contract.decodeDaemonWirePayload(largeWire)?.message;
     expect(decodedLarge).toBeDefined();
@@ -3941,11 +3982,16 @@ describe("bounded file read contract", () => {
       throw new Error("Expected decoded large thumbnail response");
     }
 
-    expect({ ...decodedLarge.result, content: decodedLarge.result.content.byteLength }).toEqual({
+    expect({
+      ...decodedLarge.result,
+      content: decodedLarge.result.content.byteLength,
+    }).toEqual({
       ...largeResult,
       content: 200_000,
     });
-    expect(Buffer.compare(decodedLarge.result.content, largeResult.content)).toBe(0);
+    expect(
+      Buffer.compare(decodedLarge.result.content, largeResult.content),
+    ).toBe(0);
   });
 });
 

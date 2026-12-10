@@ -10,6 +10,12 @@ import {
   providerCliDetectionResponseSchema,
 } from "./provider-detection.js";
 import {
+  macosLaunchAgentRepairResultSchema,
+  macosOpenPrivacySettingsResultSchema,
+  macosPermissionKindSchema,
+  macosPermissionsStatusSchema,
+} from "./macos-permissions.js";
+import {
   desktopBrowserCommandSchemas,
   desktopBrowserResultSchemas,
 } from "./desktop-browser.js";
@@ -604,7 +610,9 @@ const hostReadImageThumbnailResultSchema = z
     thumbnailMimeType: z.literal("image/webp").optional(),
     content: z
       .instanceof(Uint8Array)
-      .refine((content) => content.byteLength <= HOST_IMAGE_THUMBNAIL_MAX_BYTES),
+      .refine(
+        (content) => content.byteLength <= HOST_IMAGE_THUMBNAIL_MAX_BYTES,
+      ),
   })
   .strict();
 
@@ -2051,6 +2059,34 @@ export const hostDaemonCommandRegistry = {
     z.object({ type: z.literal("host.rtk_status") }).strict(),
     z.object({ installed: z.boolean() }).strict(),
     true,
+  ),
+  "host.macos_permissions": onlineRpc(
+    "host.macos_permissions",
+    z.object({ type: z.literal("host.macos_permissions") }).strict(),
+    macosPermissionsStatusSchema,
+    true,
+  ),
+  "host.macos_permissions.repair_launch_agent": onlineRpc(
+    "host.macos_permissions.repair_launch_agent",
+    z
+      .object({
+        type: z.literal("host.macos_permissions.repair_launch_agent"),
+        restart: z.boolean().default(true),
+      })
+      .strict(),
+    macosLaunchAgentRepairResultSchema,
+    false,
+  ),
+  "host.macos_permissions.open_settings": onlineRpc(
+    "host.macos_permissions.open_settings",
+    z
+      .object({
+        type: z.literal("host.macos_permissions.open_settings"),
+        permission: macosPermissionKindSchema,
+      })
+      .strict(),
+    macosOpenPrivacySettingsResultSchema,
+    false,
   ),
   "host.detect_provider_clis": onlineRpc(
     "host.detect_provider_clis",

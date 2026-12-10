@@ -22,6 +22,13 @@ import type {
   HostProviderCliStatusResponse,
   HostProviderCliDetectionResponse,
   HostRtkStatusResponse,
+  HostMacosDismissPermissionRequest,
+  HostMacosDismissPermissionResponse,
+  HostMacosLaunchAgentRepairRequest,
+  HostMacosLaunchAgentRepairResponse,
+  HostMacosOpenPrivacySettingsRequest,
+  HostMacosOpenPrivacySettingsResponse,
+  HostMacosPermissionsResponse,
   HostRetryUpdateResponse,
   DeleteOldServerCopyResponse,
   UpdateHostRequest,
@@ -80,6 +87,22 @@ export interface HostPathsExistArgs extends HostPathsExistRequest {
 }
 
 export interface HostPickFolderArgs extends HostPickFolderRequest {
+  hostId: string;
+  signal?: AbortSignal;
+}
+
+export interface HostMacosLaunchAgentRepairArgs {
+  hostId: string;
+  mode?: HostMacosLaunchAgentRepairRequest["mode"];
+  signal?: AbortSignal;
+}
+
+export interface HostMacosOpenPrivacySettingsArgs extends HostMacosOpenPrivacySettingsRequest {
+  hostId: string;
+  signal?: AbortSignal;
+}
+
+export interface HostMacosDismissPermissionArgs extends HostMacosDismissPermissionRequest {
   hostId: string;
   signal?: AbortSignal;
 }
@@ -180,6 +203,16 @@ export interface HostsArea {
     args: HostGetArgs,
   ): Promise<HostProviderCliDetectionResponse>;
   rtkStatus(args: HostGetArgs): Promise<HostRtkStatusResponse>;
+  macosPermissions(args: HostGetArgs): Promise<HostMacosPermissionsResponse>;
+  repairMacosLaunchAgent(
+    args: HostMacosLaunchAgentRepairArgs,
+  ): Promise<HostMacosLaunchAgentRepairResponse>;
+  openMacosPrivacySettings(
+    args: HostMacosOpenPrivacySettingsArgs,
+  ): Promise<HostMacosOpenPrivacySettingsResponse>;
+  dismissMacosPermissionIssue(
+    args: HostMacosDismissPermissionArgs,
+  ): Promise<HostMacosDismissPermissionResponse>;
   experimental_resume(args: HostActionArgs): Promise<Host>;
   experimental_retryCleanup(args: HostActionArgs): Promise<HostActionResult>;
   retryUpdate(args: HostRetryUpdateArgs): Promise<HostRetryUpdateResult>;
@@ -431,6 +464,54 @@ export function createHostsArea(args: CreateSdkAreaArgs): HostsArea {
       return transport.readJson(
         transport.api.v1.hosts[":id"].tools.rtk.$get(
           { param: { id: input.hostId } },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async macosPermissions(input) {
+      return transport.readJson(
+        transport.api.v1.hosts[":id"]["macos-permissions"].$get(
+          { param: { id: input.hostId } },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async repairMacosLaunchAgent(input) {
+      return transport.readJson(
+        transport.api.v1.hosts[":id"]["macos-permissions"][
+          "repair-launch-agent"
+        ].$post(
+          {
+            param: { id: input.hostId },
+            json: { mode: input.mode ?? "auto" },
+          },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async openMacosPrivacySettings(input) {
+      return transport.readJson(
+        transport.api.v1.hosts[":id"]["macos-permissions"][
+          "open-settings"
+        ].$post(
+          {
+            param: { id: input.hostId },
+            json: { permission: input.permission },
+          },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async dismissMacosPermissionIssue(input) {
+      return transport.readJson(
+        transport.api.v1.hosts[":id"]["macos-permissions"].dismiss.$post(
+          {
+            param: { id: input.hostId },
+            json:
+              input.permission === undefined
+                ? {}
+                : { permission: input.permission },
+          },
           ...signalRequestArgs(input.signal),
         ),
       );

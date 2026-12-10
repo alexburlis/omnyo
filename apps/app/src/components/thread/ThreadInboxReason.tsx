@@ -484,6 +484,7 @@ function NeedsYouLip({
   onPrimarySend,
   onEditExactReply,
   onFocusComposer,
+  onOpenDecision,
   onDismiss,
 }: {
   expandedByDefault?: boolean;
@@ -495,6 +496,7 @@ function NeedsYouLip({
   onPrimarySend?: (exactReply: string) => void;
   onEditExactReply?: (exactReply: string) => void;
   onFocusComposer?: () => void;
+  onOpenDecision?: () => void;
   onDismiss: () => void;
 }) {
   const [expandedKey, setExpandedKey] = useState<string | null>(
@@ -521,10 +523,9 @@ function NeedsYouLip({
       data-needs-you-layout={layout}
       role={role}
       className={cn(
-        "flex min-h-8 min-w-0 items-center gap-2 border border-attention/30 bg-[color-mix(in_oklab,var(--attention)_8%,var(--surface-raised-solid,var(--card)))] py-1.5 pl-3 pr-1.5",
-        layout === "attached"
-          ? "relative z-10 -mb-px rounded-t-xl border-b-0"
-          : "rounded-xl",
+        "flex min-h-8 min-w-0 items-center gap-2 py-1.5 pl-3 pr-1.5",
+        "bg-[color-mix(in_oklab,var(--attention)_8%,var(--surface-raised-solid,var(--card)))]",
+        layout === "standalone" && "rounded-xl border border-attention/30",
       )}
     >
       <span
@@ -596,6 +597,20 @@ function NeedsYouLip({
             {action.label}
           </Button>
         ) : null}
+        {action.kind !== "open-chat" && onOpenDecision ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            aria-label="Open decision screen"
+            disabled={sending}
+            className="text-muted-foreground hover:text-foreground"
+            onClick={onOpenDecision}
+          >
+            <Icon name="Maximize2" className="size-3" aria-hidden="true" />
+            Decision
+          </Button>
+        ) : null}
         <Button
           type="button"
           variant="ghost"
@@ -623,6 +638,7 @@ export interface ThreadInboxReasonProps {
   onSendExactReply?: (exactReply: string) => Promise<void>;
   onEditExactReply?: (exactReply: string) => void;
   onFocusComposer?: () => void;
+  onOpenDecision?: () => void;
 }
 
 export function ThreadInboxReason({
@@ -636,6 +652,7 @@ export function ThreadInboxReason({
   onSendExactReply,
   onEditExactReply,
   onFocusComposer,
+  onOpenDecision,
 }: ThreadInboxReasonProps) {
   const queryClient = useQueryClient();
 
@@ -738,6 +755,7 @@ export function ThreadInboxReason({
         onPrimarySend={onSendExactReply ? handlePrimarySend : undefined}
         onEditExactReply={onEditExactReply}
         onFocusComposer={onFocusComposer}
+        onOpenDecision={onOpenDecision}
         onDismiss={handleDismiss}
       />
     );
@@ -809,6 +827,7 @@ export function ThreadInboxReason({
           onPrimarySend={onSendExactReply ? handlePrimarySend : undefined}
           onEditExactReply={onEditExactReply}
           onFocusComposer={onFocusComposer}
+          onOpenDecision={onOpenDecision}
           onDismiss={handleDismiss}
         />
       ) : null}

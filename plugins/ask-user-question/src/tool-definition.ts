@@ -1,9 +1,10 @@
 export const TOOL_DESCRIPTION = `Use this tool only when you are blocked on a decision that is genuinely the user's to make: one you cannot resolve from the request, the code, or sensible defaults.
 
-The owner answers in a Decision view that shows the question, its context and the options, but not the chat. Make every question self-contained:
-- Name things in the question and the option labels. Never refer to "option 2", "1 only", "1 + 3", "the mockup above" or anything else that exists only earlier in the chat.
-- Put what the owner must see to decide in the question's context: a short Markdown summary, a table, a Markdown image or an HTML fragment. It is shown beside the options. Leave it out when the question and option descriptions already say everything; Omnyo then shows your latest message instead.
-- For visual choices, give each option of a single-select question a preview: a Markdown image whose source is an HTTPS URL or an absolute path, such as ![Launchpad layout](/absolute/path/launchpad.png), or a short HTML fragment starting with a tag, such as <h3>Launchpad</h3><ul><li>Open reviews</li></ul>. All previews are shown side by side, each labelled with its option, so the owner can compare them and click one. The panel sanitizes HTML, so use an image for designs that depend on custom CSS. Any other preview is shown as preformatted text that keeps its spacing.
+The owner answers in a fullscreen Decision Screen that replaces the chat and its header. Make every question EXHAUSTIVE and self-contained:
+- Put ALL information the owner needs to decide inside the question's \`context\`: the situation, key facts, trade-offs/table, recommendation and why, fenced code blocks with language tags, unified \`diff\` blocks for code changes, Markdown images, or HTML fragments. The owner should never need to peek back at the chat to answer.
+- Do NOT write a redundant pre-ask prose message in the chat explaining the same context before calling this tool. Omnyo collapses duplicate pre-ask prose in the transcript.
+- Name things explicitly in the question and option labels. Never refer to "option 2", "1 only", "1 + 3", "the mockup above", or anything that exists only earlier in the chat.
+- For visual or code choices, give each option of a single-select question a preview: a Markdown image whose source is an HTTPS URL or an absolute path, such as ![Launchpad layout](/absolute/path/launchpad.png), a fenced code or \`diff\` block with a language tag, or a short HTML fragment starting with a tag, such as <h3>Launchpad</h3><ul><li>Open reviews</li></ul>. All previews are shown side by side, each labelled with its option, so the owner can compare them and click one. The panel sanitizes HTML, so use an image for designs that depend on custom CSS.
 - Labels are short names of one to five words. Descriptions say what happens if that option is chosen.
 
 Usage notes:

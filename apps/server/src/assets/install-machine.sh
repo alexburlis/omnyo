@@ -1230,6 +1230,30 @@ if [ "$platform" = darwin ]; then
   escaped_app_runtime_npm_prefix=$(xml_escape "$app_runtime_npm_prefix")
   escaped_server=$(xml_escape "$server_url")
   escaped_data_dir=$(xml_escape "$data_dir")
+  if [ "${OMNYO_MACOS_APP_BUNDLE+set}" = set ]; then
+    macos_app_bundle=$OMNYO_MACOS_APP_BUNDLE
+  else
+    macos_app_bundle="/Applications/Omnyo.app"
+  fi
+  macos_app_exec="$macos_app_bundle/Contents/MacOS/Omnyo"
+  launchd_supervisor="${app_runtime_root:-}/dist/launchd-supervisor.mjs"
+  use_macos_app_wrapper=no
+  if [ -n "$macos_app_bundle" ] && [ -x "$macos_app_exec" ] && [ -n "${app_runtime_root:-}" ] && [ -f "$launchd_supervisor" ]; then
+    use_macos_app_wrapper=yes
+  fi
+  if [ "$use_macos_app_wrapper" = yes ]; then
+    escaped_macos_app_exec=$(xml_escape "$macos_app_exec")
+    escaped_launchd_supervisor=$(xml_escape "$launchd_supervisor")
+    program_arguments_xml="    <string>$escaped_macos_app_exec</string>
+    <string>$escaped_launchd_supervisor</string>
+    <string>--</string>
+    <string>$escaped_node_bin</string>"
+    extra_env_xml="    <key>ELECTRON_RUN_AS_NODE</key><string>1</string>
+"
+  else
+    program_arguments_xml="    <string>$escaped_node_bin</string>"
+    extra_env_xml=""
+  fi
   if [ -e "$service_file" ] || [ -L "$service_file" ]; then
     fail_step "The machine service already has an owner. Remove it with --uninstall, then enroll this machine again."
     exit 1
@@ -1242,7 +1266,7 @@ if [ "$platform" = darwin ]; then
   <key>Label</key><string>$service_label</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$escaped_node_bin</string>
+$program_arguments_xml
     <string>$escaped_app_runtime</string>
     <string>host-daemon</string>
     <string>--auto-update</string>
@@ -1253,7 +1277,7 @@ if [ "$platform" = darwin ]; then
   </array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>OMNYO_APP_NPM_PREFIX</key><string>$escaped_app_runtime_npm_prefix</string>
+${extra_env_xml}    <key>OMNYO_APP_NPM_PREFIX</key><string>$escaped_app_runtime_npm_prefix</string>
     <key>OMNYO_DATA_DIR</key><string>$escaped_data_dir</string>
   </dict>
   <key>RunAtLoad</key><true/>

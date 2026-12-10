@@ -374,6 +374,18 @@ server.listen(${preview.port}, '127.0.0.1');
     expect(instance.activityCount()).toBe(0);
   });
 
+  it("reports a failed exit without a run so the dead preview can be removed", async () => {
+    const preview = fixture(await freePort());
+    preview.argv = [process.execPath, "-e", "process.exit(17)"];
+    const { instance } = manager();
+    await instance.ensure(preview, []);
+
+    const observed = await instance.status(preview);
+    expect(observed.state).toBe("error");
+    expect(observed.detail).toContain("17");
+    expect(observed.runId).toBeNull();
+  });
+
   it("stops and restarts an online owned preview when force is true while remaining idempotent by default", async () => {
     const preview = fixture(await freePort());
     const { instance } = manager();

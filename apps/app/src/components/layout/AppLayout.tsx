@@ -43,6 +43,8 @@ import { appCommandTarget } from "@/lib/app-command-targets";
 import { CommandPalette } from "@/components/commands/CommandPalette";
 import { ThreadGroupCommandHandler } from "@/components/commands/ThreadGroupCommandHandler";
 import { NeedsYouHost } from "@/components/notifications/NeedsYouHost";
+import { MacosPermissionsCatcherBanner } from "@/components/permissions/MacosPermissionsCatcherBanner";
+import { useWindowTitleBarHostsRightPanelToggle } from "@/components/layout/WindowRightPanelToggle";
 import { NEEDS_YOU_ROUTE_PATH } from "@/lib/needs-you-model";
 import {
   resolveAutomationBreadcrumbs,
@@ -991,6 +993,9 @@ export function AppLayout({ children }: AppLayoutProps) {
     windowState: desktopWindowState,
   });
 
+  const titleBarHostsRightPanelToggle =
+    useWindowTitleBarHostsRightPanelToggle();
+
   const project = projectId
     ? projects?.find((candidate) => candidate.id === projectId)
     : undefined;
@@ -1296,6 +1301,16 @@ export function AppLayout({ children }: AppLayoutProps) {
                               meta={meta}
                             />
                           ) : null}
+                          <MacosPermissionsCatcherBanner
+                            padForTrafficLights={
+                              !showHeader && reserveMacosTrafficLights
+                            }
+                            padForRightToggle={
+                              !showHeader &&
+                              isRootView &&
+                              !titleBarHostsRightPanelToggle
+                            }
+                          />
                           <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
                             {children}
                           </main>

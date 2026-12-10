@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
 import { useMediaQuery } from "@omnyo/shared-ui/hooks/use-media-query";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -29,6 +30,7 @@ import {
 } from "./onboarding-model";
 import { OnboardingIntro } from "./OnboardingIntro";
 import { OnboardingMark } from "./OnboardingMark";
+import { OnboardingPermissionsStep } from "./OnboardingPermissionsStep";
 import { OnboardingStage, type OnboardingStageAgent } from "./OnboardingStage";
 import { RecommendedSkillsStep } from "./RecommendedSkillsStep";
 import acpLogoUrl from "../../../../../plugins/provider-acp-next/icons/acp.svg";
@@ -2022,6 +2024,50 @@ function BrowserFrame(chrome: StepChromeProps) {
 
 const STORY_HOST_ID = "story-host";
 
+const STORY_MACOS_PERMISSIONS: HostMacosPermissionsResponse = {
+  platform: "darwin",
+  checkedAt: "2026-12-09T12:00:00.000Z",
+  overall: "needsAttention",
+  fullDiskAccess: { status: "denied" },
+  launchAgentAttribution: {
+    status: "standaloneNode",
+    plistPath: "/Users/sawyer/Library/LaunchAgents/app.omnyo.coordinator.plist",
+    label: "app.omnyo.coordinator",
+    currentProgram: "/opt/homebrew/bin/node",
+    appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+    appBundleInstalled: true,
+    plistUpdatedPendingRestart: false,
+    canRepairInApp: true,
+  },
+  caughtIssues: [],
+  launchAgentRepair: {
+    pendingWhenIdle: false,
+    activeThreadCount: 0,
+  },
+};
+
+function PermissionsFrame(chrome: StepChromeProps) {
+  return (
+    <OnboardingPermissionsStep
+      chrome={{
+        compact: chrome.compact ?? false,
+        reserveMacosTrafficLights: false,
+        steps: ONBOARDING_STEPS,
+        previousStep: chrome.previousStep ?? null,
+        onSelectStep: chrome.onSelectStep ?? noop,
+        onSkipAll: chrome.onSkipAll ?? noop,
+      }}
+      hostId={STORY_HOST_ID}
+      permissions={STORY_MACOS_PERMISSIONS}
+      checking={false}
+      onRecheck={noop}
+      onBack={chrome.onBack ?? noop}
+      onContinue={chrome.onPrimary ?? noop}
+      onSkip={chrome.onSecondary ?? noop}
+    />
+  );
+}
+
 function SkillsFrame(chrome: StepChromeProps) {
   const queryClient = useQueryClient();
   useState(() => {
@@ -2079,6 +2125,8 @@ function stepFrame(step: OnboardingStepId, chrome: StepChromeProps): ReactNode {
   switch (step) {
     case "agent":
       return <ProviderChoicesFrame {...chrome} />;
+    case "permissions":
+      return <PermissionsFrame {...chrome} />;
     case "projects":
       return <ProjectsFrame {...chrome} />;
     case "chats":
@@ -2257,6 +2305,8 @@ export function StageWithManyAgents() {
 }
 
 export const WindowAgent = () => <WindowScreen step="agent" />;
+
+export const WindowPermissions = () => <WindowScreen step="permissions" />;
 
 export const WindowProjects = () => <WindowScreen step="projects" />;
 

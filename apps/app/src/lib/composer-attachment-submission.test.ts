@@ -51,6 +51,28 @@ describe("composer attachment submission", () => {
     submission.complete();
   });
 
+  it("restores the voice transcript if an attachment fails to upload", async () => {
+    const submission = prepareComposerAttachmentSubmission({
+      scope,
+      draft: { text: "Before", mentions: [], attachments: [] },
+      uploads: {
+        files: [new File(["report"], "report.pdf")],
+        wait: async () => ({ attachments: [], error: "Upload failed" }),
+        restore: vi.fn(),
+      },
+      pendingTranscript: async () => "spoken words",
+    });
+
+    await expect(submission.prepareInput?.()).rejects.toThrow("Upload failed");
+    const restore = vi.fn();
+    submission.restoreFailed(restore);
+    expect(restore).toHaveBeenCalledWith({
+      text: "Before spoken words",
+      mentions: [],
+      attachments: [],
+    });
+  });
+
   it("keeps the main draft independent from a conversation and tags prepared attachment input", async () => {
     const conversationScope = { ...scope, conversationKey: "canvas:region-a" };
     const main = getPromptDraftAccessor(scope);

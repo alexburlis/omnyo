@@ -386,12 +386,29 @@ export type OmnyoDesktopBrowserImportSourcesResult = {
 export type OmnyoDesktopBrowserImportCookiesResult =
   DesktopBrowserImportOutcome;
 
+export const omnyoDesktopMacosPrivacyPaneSchema = z.enum([
+  "fullDiskAccess",
+  "filesAndFolders",
+  "accessibility",
+  "screenRecording",
+  "microphone",
+  "automation",
+]);
+
+export type OmnyoDesktopMacosPrivacyPane = z.infer<
+  typeof omnyoDesktopMacosPrivacyPaneSchema
+>;
+
 export interface OmnyoDesktopBrowserApi {
   listImportSources?(): Promise<OmnyoDesktopBrowserImportSourcesResult>;
   importCookies?(
     request: OmnyoDesktopBrowserImportCookiesRequest,
   ): Promise<OmnyoDesktopBrowserImportCookiesResult>;
   openFullDiskAccessSettings?(): void;
+  openMacosPrivacySettings?(pane: OmnyoDesktopMacosPrivacyPane): void;
+  startMacosAppBundleDrag?(): void;
+  revealMacosAppBundle?(): void;
+  dismissMacosPermissionHelper?(): void;
   cookieSyncStatus?(): Promise<DesktopBrowserCookieSyncStatus>;
   configureCookieSync?(
     source: DesktopBrowserCookieSyncSource | null,

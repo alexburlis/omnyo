@@ -26,6 +26,7 @@ import {
   withAutoCompactionAt,
 } from "../../../src/services/threads/auto-compaction.js";
 import { readThreadContextWindowUsage } from "../../../src/services/threads/context-window-usage.js";
+import { setThreadWorkContributorStates } from "../../../src/services/threads/thread-work.js";
 import {
   readAutoCompactionMetadata,
   writeAutoCompactionMetadata,
@@ -371,7 +372,7 @@ async function publishWork(
   harness: TestAppHarness,
   threadId: string,
   contribution: unknown,
-): Promise<void> {
+) {
   const response = await harness.app.request(
     `/api/v1/threads/${threadId}/work`,
     {
@@ -382,12 +383,18 @@ async function publishWork(
   );
 
   expect(response.status, await response.clone().text()).toBe(200);
+  const work = threadWorkSummarySchema.parse(await response.json());
+
+  return work;
 }
 
 async function publishArchiveReady(
   harness: TestAppHarness,
   threadId: string,
 ): Promise<void> {
+  const contributors = new Map([["tidy", true]]);
+  setThreadWorkContributorStates(harness.db, () => contributors);
+
   await publishWork(harness, threadId, {
     kind: "signals",
     signals: {
@@ -423,7 +430,7 @@ async function publishArchiveReady(
   const work = await harness.app.request(`/api/v1/threads/${threadId}/work`);
   const { basis } = threadWorkSummarySchema.parse(await work.json());
 
-  await publishWork(harness, threadId, {
+  const assessed = await publishWork(harness, threadId, {
     kind: "assessment",
     assessment: {
       basis,
@@ -437,6 +444,10 @@ async function publishArchiveReady(
       archiveReady: true,
     },
   });
+
+  expect(assessed.primary.label, assessed.assessment.reason).toBe(
+    "ready-to-archive",
+  );
 }
 
 describe("automatic compaction before the prompt cache expires", () => {

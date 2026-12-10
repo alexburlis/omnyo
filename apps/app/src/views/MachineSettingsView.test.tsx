@@ -12,7 +12,11 @@ import {
   makeHost as makeHostFixture,
   makeThreadListEntry,
 } from "@omnyo/test-helpers/domain-fixtures";
-import type { SystemConfigResponse } from "@omnyo/server-contract";
+import type {
+  HostMacosPermissionsResponse,
+  SystemConfigResponse,
+} from "@omnyo/server-contract";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type {
   ProviderCliKey,
   ProviderCliStatus,
@@ -26,6 +30,7 @@ import {
 } from "@omnyo/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sdk } from "@/lib/sdk";
+import { DEFAULT_SOLO_TEAM_ME } from "@/lib/team";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { makeSystemConfig } from "@/test/fixtures/system-config";
 import { makeProviderInfo } from "@omnyo/test-helpers/domain-fixtures";
@@ -42,6 +47,10 @@ vi.mock("@/lib/sdk", () => ({
       delete: vi.fn(),
       experimental_deleteOldServerCopy: vi.fn(),
       list: vi.fn(),
+      macosPermissions: vi.fn(),
+      repairMacosLaunchAgent: vi.fn(),
+      openMacosPrivacySettings: vi.fn(),
+      dismissMacosPermissionIssue: vi.fn(),
       experimental_listProviders: vi.fn(),
       providerCliStatus: vi.fn(),
       experimental_resume: vi.fn(),
@@ -132,14 +141,16 @@ function renderView() {
   const { wrapper } = createQueryClientTestHarness();
 
   return render(
-    <MemoryRouter initialEntries={[`/settings/machines/${HOST_ID}`]}>
-      <Routes>
-        <Route
-          path="/settings/machines/:hostId"
-          element={<MachineSettingsView />}
-        />
-      </Routes>
-    </MemoryRouter>,
+    <TooltipProvider>
+      <MemoryRouter initialEntries={[`/settings/machines/${HOST_ID}`]}>
+        <Routes>
+          <Route
+            path="/settings/machines/:hostId"
+            element={<MachineSettingsView />}
+          />
+        </Routes>
+      </MemoryRouter>
+    </TooltipProvider>,
     { wrapper },
   );
 }
@@ -156,13 +167,23 @@ function stubSupportingFetches(): void {
   ]);
   vi.stubGlobal(
     "fetch",
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify({ projects: [] }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-    ),
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+
+      const body = url.includes("/api/v1/team/me")
+        ? DEFAULT_SOLO_TEAM_ME
+        : { projects: [] };
+
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }),
   );
 }
 
@@ -187,6 +208,33 @@ async function openMachineMenu(): Promise<void> {
   await screen.findByRole("menuitem", { name: "Rename" });
 }
 
+function macosPermissionsFixture(
+  overrides: Partial<HostMacosPermissionsResponse> = {},
+): HostMacosPermissionsResponse {
+  return {
+    platform: "linux",
+    checkedAt: "2026-12-09T12:00:00.000Z",
+    overall: "notApplicable",
+    fullDiskAccess: { status: "notApplicable" },
+    launchAgentAttribution: {
+      status: "notApplicable",
+      plistPath: null,
+      label: null,
+      currentProgram: null,
+      appBundlePath: null,
+      appBundleInstalled: false,
+      plistUpdatedPendingRestart: false,
+      canRepairInApp: false,
+    },
+    caughtIssues: [],
+    launchAgentRepair: {
+      pendingWhenIdle: false,
+      activeThreadCount: 0,
+    },
+    ...overrides,
+  };
+}
+
 beforeEach(() => {
   hostDaemon.localDaemonHostId = null;
   hostDaemon.platform = null;
@@ -194,6 +242,9 @@ beforeEach(() => {
     move: null,
     lastMove: null,
   });
+  vi.mocked(sdk.hosts.macosPermissions).mockResolvedValue(
+    macosPermissionsFixture(),
+  );
 });
 
 afterEach(() => {
@@ -762,5 +813,56 @@ describe("MachineSettingsView", () => {
     expect(
       await screen.findByText("Machine is no longer paired."),
     ).toBeDefined();
+  });
+
+  it("renders macOS permissions section only on darwin hosts", async () => {
+    vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
+    vi.mocked(sdk.hosts.list).mockResolvedValue([host()]);
+    stubSupportingFetches();
+
+    const first = renderView();
+
+    await screen.findByRole("heading", { name: "Machine information" });
+    await waitFor(() => {
+      expect(sdk.hosts.macosPermissions).toHaveBeenCalledWith({
+        hostId: HOST_ID,
+        signal: expect.any(AbortSignal),
+      });
+    });
+    expect(
+      screen.queryByRole("heading", { name: "macOS permissions" }),
+    ).toBeNull();
+    first.unmount();
+
+    vi.mocked(sdk.hosts.macosPermissions).mockResolvedValue(
+      macosPermissionsFixture({
+        platform: "darwin",
+        overall: "needsAttention",
+        fullDiskAccess: { status: "denied" },
+        launchAgentAttribution: {
+          status: "appBundle",
+          plistPath:
+            "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
+          label: "app.omnyo.coordinator",
+          currentProgram: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+          appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+          appBundleInstalled: true,
+          plistUpdatedPendingRestart: false,
+          canRepairInApp: false,
+        },
+        caughtIssues: [],
+        launchAgentRepair: {
+          pendingWhenIdle: false,
+          activeThreadCount: 0,
+        },
+      }),
+    );
+
+    renderView();
+
+    expect(
+      await screen.findByRole("heading", { name: "macOS permissions" }),
+    ).toBeDefined();
+    expect(screen.getByText("Required")).toBeDefined();
   });
 });

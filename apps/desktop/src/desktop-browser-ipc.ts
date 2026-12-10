@@ -90,6 +90,18 @@ export const OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_RUN_CHANNEL =
 export const OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL =
   "omnyo-desktop:browser:open-full-disk-access-settings";
 
+export const OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL =
+  "omnyo-desktop:browser:open-macos-privacy-settings";
+
+export const OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL =
+  "omnyo-desktop:browser:start-macos-app-drag";
+
+export const OMNYO_DESKTOP_BROWSER_REVEAL_MACOS_APP_BUNDLE_CHANNEL =
+  "omnyo-desktop:browser:reveal-macos-app-bundle";
+
+export const OMNYO_DESKTOP_BROWSER_DISMISS_MACOS_PERMISSION_HELPER_CHANNEL =
+  "omnyo-desktop:browser:dismiss-macos-permission-helper";
+
 export const OMNYO_DESKTOP_BROWSER_EVALUATE_CHANNEL =
   "omnyo-desktop:browser:evaluate";
 

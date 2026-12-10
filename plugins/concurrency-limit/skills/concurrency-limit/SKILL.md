@@ -15,7 +15,8 @@ omnyo concurrency-limit overflow [on|off] [--json]
 omnyo concurrency-limit needs <project-id> [<needs>|same-os] [--json]
 ```
 
-Automatic host limits allow one thread per available processor. A thread that
+Automatic host limits allow one thread per available processor. Standalone
+compaction in an existing chat can start at capacity. A thread that
 Omnyo is compacting automatically before its prompt cache expires does not count
 against a limit. Resolve the host with `omnyo machine list` before changing a
 host limit. Omit the value to inspect it;

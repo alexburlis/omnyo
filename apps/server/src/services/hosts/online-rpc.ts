@@ -32,6 +32,7 @@ import { ensureHostSessionReadyForWork } from "./host-lifecycle.js";
 import { inactiveHostUnavailableDetails } from "../lib/lifecycle-api-errors.js";
 import { isHostDisconnectHidden } from "./host-disconnect-display.js";
 import { LEASE_TIMEOUT_MS } from "../../constants.js";
+import { observeHostRpcErrorForMacosPermissions } from "./macos-permission-catcher.js";
 import { traceTurnRpc } from "../system/turn-trace.js";
 
 const HOST_DAEMON_REGISTRATION_WAIT_MS = 1_000;
@@ -368,6 +369,13 @@ async function callHostOnlineRpcWithRetry(
   });
 
   if (!response.ok) {
+    observeHostRpcErrorForMacosPermissions(deps, {
+      hostId: args.hostId,
+      command: args.command,
+      errorCode: response.errorCode,
+      errorMessage: response.errorMessage,
+    });
+
     throw new ApiError(502, response.errorCode, response.errorMessage, {
       retryable: false,
       details: {

@@ -15,7 +15,7 @@ export const threadQuestionInputSchema = z
   .object({
     key: nonBlank.max(120).nullable().default(null),
     prompt: nonBlank.max(2000),
-    context: z.string().max(4096).nullable().default(null),
+    context: z.string().max(32768).nullable().default(null),
     shortLabel: nonBlank.max(120).default("Question"),
     mode: z.enum(["required", "optional"]),
     multiSelect: z.boolean().default(false),

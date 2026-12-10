@@ -47,11 +47,14 @@ place and animates each move:
   failed result is red with a cross (the blocker or failure reason). Next,
   phase, freshness, Details and Archive stay out of it; Archive lives above the
   composer.
-- **In the title bar.** Otherwise a one-line pill shows the status dot and the
-  result, current reason or Toward line. The dot is blue (the composer's working
-  accent) while the chat works or waits, green when done, red when blocked or
-  failed and amber when it needs you. Clicking it opens the same summary below
-  the title bar; Escape or a click outside closes it.
+- **In the title bar.** Otherwise a compact pill shows the status dot and a
+  short status label such as Working, Waiting or Needs you; an idle chat shows
+  the dot alone. The result, current reason or Toward line is the pill's tooltip
+  and screen-reader text. The dot is blue (the composer's working accent) while
+  the chat works or waits, green when done, red when blocked or failed and amber
+  when it needs you. Only a chat that needs you tints the pill. Clicking it
+  opens the same summary below the title bar; Escape or a click outside closes
+  it.
 - **Loops.** While Pursue runs a loop on the chat, the pill adds a repeat icon
   with the time to the next check, and the side card and opened pill show a Loop
   section with the prompt, Edit and Stop loop.
@@ -64,8 +67,14 @@ without opening the chat card and disappears when the chat has new work. The inl
 phone card leaves Archive to this row and wraps its summary text.
 
 Blocked, failed and notice banners above the composer use the shared one-row
-`Notice`: a tone icon, the title, the reason, the next actor and Retry, Dismiss or
-Open failed chat on a single 32 px line that wraps only when the text needs it.
+`Notice`: a tone icon, the title, the reason and the actions on a single 32 px line
+that wraps only when the text needs it. A failure names its source: **Run failed**
+for this chat's own turn, **Child chat failed** for a delegated chat, and
+**Background job failed** for a job another plugin or script reported, such as a
+private release. Only actions that reach that source appear: Open chat and Retry
+for a child chat, Retry for this chat's run, and an icon Dismiss for either. A
+background job owns its failure, so its banner has no chat actions; the job clears
+it. Further failures sit behind a "+N more" toggle instead of taking extra lines.
 
 The side card counts as seen while it shows. The title bar pill counts only while
 its card is open. Older hosts keep the card above the composer.

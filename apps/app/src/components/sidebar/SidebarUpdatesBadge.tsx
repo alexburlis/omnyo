@@ -288,7 +288,10 @@ export function SidebarUpdatesBadge({
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Link
-                      to={getSettingsRoutePath("machines")}
+                      to={
+                        machineAttention.targetPath ??
+                        getSettingsRoutePath("machines")
+                      }
                       onClick={() => {
                         machineAttention.acknowledge();
                         onNavigate?.();
@@ -324,7 +327,10 @@ export function SidebarUpdatesBadge({
                 onSelect={() => {
                   machineAttention.acknowledge();
                   onNavigate?.();
-                  void navigate(getSettingsRoutePath("machines"));
+                  void navigate(
+                    machineAttention.targetPath ??
+                      getSettingsRoutePath("machines"),
+                  );
                 }}
               >
                 <Icon name="Laptop" aria-hidden />
@@ -432,7 +438,10 @@ export function SidebarUpdatesBadge({
             <Tooltip>
               <TooltipTrigger asChild>
                 <Link
-                  to={getSettingsRoutePath("machines")}
+                  to={
+                    machineAttention.targetPath ??
+                    getSettingsRoutePath("machines")
+                  }
                   onClick={() => {
                     machineAttention.acknowledge();
                     onNavigate?.();

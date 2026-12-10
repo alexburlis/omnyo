@@ -47,7 +47,7 @@ import { glidePromptBoxHeight } from "./prompt-box-height-glide";
 import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
 import { MobilePendingInteractionProvider } from "@/components/thread/pending-interactions/MobilePendingInteraction";
-import { ComposerBannerStack } from "./ComposerBannerStack";
+import { ComposerBannerBand, ComposerBannerStack } from "./ComposerBannerStack";
 import {
   ComposerWorkingDock,
   ComposerWorkingProvider,
@@ -1132,10 +1132,9 @@ function FollowUpPromptBoxWithComposer({
         <DefaultFollowUpComposer
           active={composer.threadRuntimeDisplayStatus === "active"}
           composerElement={composerElement}
-          composerLip={
-            hasPendingInteraction || showsMobileActionRow || isTerminalShown
-              ? null
-              : composerLip
+          composerLip={composerLip}
+          showsPrompt={
+            !hasPendingInteraction && !showsMobileActionRow && !isTerminalShown
           }
           hasPluginComposerScope={
             composerScope !== null && !suppressPluginComposerCustomizations
@@ -1174,6 +1173,7 @@ interface DefaultFollowUpComposerProps {
   active: boolean;
   composerElement: ReactNode;
   composerLip?: ReactNode;
+  showsPrompt: boolean;
   hasPluginComposerScope: boolean;
   isPrimaryComposer: boolean;
   onSectionPointerDown: (event: ReactPointerEvent) => void;
@@ -1201,6 +1201,7 @@ function DefaultFollowUpComposer({
   active,
   composerElement,
   composerLip = null,
+  showsPrompt,
   hasPluginComposerScope,
   isPrimaryComposer,
   onSectionPointerDown,
@@ -1249,13 +1250,7 @@ function DefaultFollowUpComposer({
             )}
           >
             {statusTray === null ? (
-              <ComposerBannerStack
-                className={cn(
-                  "empty:hidden md:after:content-['']",
-                  pendingInteraction !== null &&
-                    "has-[[data-queue-attached]]:mb-0",
-                )}
-              >
+              <ComposerBannerStack className="empty:hidden md:after:content-['']">
                 {showsPluginBanners ? (
                   <ComposerBannersSlot
                     placement="stack"
@@ -1342,11 +1337,16 @@ function DefaultFollowUpComposer({
             <ComposerWorkingDock
               showActivity={statusTray === null && mobileActionRow === null}
             >
-              {composerLip}
-              <div data-follow-up-composer-anchor="">
-                {showsPluginBanners ? (
-                  <ComposerBannersSlot placement="adjacent" />
-                ) : null}
+              <div
+                data-follow-up-composer-anchor=""
+                data-composer-prompt-visible={showsPrompt ? "" : undefined}
+              >
+                <ComposerBannerBand>
+                  {showsPrompt ? composerLip : null}
+                  {showsPluginBanners ? (
+                    <ComposerBannersSlot placement="adjacent" />
+                  ) : null}
+                </ComposerBannerBand>
                 {mobileActionRow === null ? null : (
                   <div
                     data-mobile-composer-action-row=""

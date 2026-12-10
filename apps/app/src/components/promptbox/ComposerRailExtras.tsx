@@ -12,7 +12,7 @@ import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 
 type RailLayoutMode = "inline" | "extras-collapsed" | "all-collapsed";
 
-const OVERFLOW_TRIGGER_WIDTH_PX = 32;
+const OVERFLOW_TRIGGER_WIDTH_PX = 28;
 
 const RAIL_GAP_PX = 4;
 
@@ -20,10 +20,12 @@ function resolveRailLayoutMode({
   containerWidth,
   pinnedWidth,
   extrasWidth,
+  overflowTriggerWidth,
 }: {
   containerWidth: number;
   pinnedWidth: number;
   extrasWidth: number;
+  overflowTriggerWidth: number;
 }): RailLayoutMode {
   if (pinnedWidth <= 0) {
     return extrasWidth > containerWidth + 1 ? "extras-collapsed" : "inline";
@@ -36,7 +38,7 @@ function resolveRailLayoutMode({
 
   if (
     extrasWidth > 0 &&
-    pinnedWidth + RAIL_GAP_PX + OVERFLOW_TRIGGER_WIDTH_PX <= containerWidth + 1
+    pinnedWidth + RAIL_GAP_PX + overflowTriggerWidth <= containerWidth + 1
   ) {
     return "extras-collapsed";
   }
@@ -87,6 +89,7 @@ function OverflowingComposerRailExtras({
   const containerRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef<HTMLDivElement>(null);
   const extrasRef = useRef<HTMLDivElement>(null);
+  const overflowTriggerRef = useRef<HTMLButtonElement>(null);
   const pinnedWidthRef = useRef(0);
   const extrasWidthRef = useRef(0);
   const [mode, setMode] = useState<RailLayoutMode>("inline");
@@ -120,6 +123,8 @@ function OverflowingComposerRailExtras({
         containerWidth: container.clientWidth,
         pinnedWidth: nextHasPinned ? pinnedWidthRef.current : 0,
         extrasWidth: extrasWidthRef.current,
+        overflowTriggerWidth:
+          overflowTriggerRef.current?.offsetWidth || OVERFLOW_TRIGGER_WIDTH_PX,
       });
 
       setMode(nextMode);
@@ -135,6 +140,9 @@ function OverflowingComposerRailExtras({
 
     if (extrasRef.current) observer.observe(extrasRef.current);
 
+    if (overflowTriggerRef.current)
+      observer.observe(overflowTriggerRef.current);
+
     return () => observer.disconnect();
   }, [hasPinnedProp, measuresExtrasInHidden, measuresPinnedInHidden, mode]);
 
@@ -142,7 +150,7 @@ function OverflowingComposerRailExtras({
     <div
       ref={containerRef}
       data-composer-rail-extras=""
-      className="relative flex min-w-0 flex-1 items-center justify-end"
+      className="relative flex min-w-7 flex-1 items-center justify-end [contain:inline-size] pointer-coarse:min-w-9 max-md:pointer-coarse:min-w-10"
     >
       {hasPinnedProp && mode !== "all-collapsed" ? (
         <div
@@ -165,6 +173,7 @@ function OverflowingComposerRailExtras({
           <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
               <Button
+                ref={overflowTriggerRef}
                 type="button"
                 size="icon"
                 variant="ghost"

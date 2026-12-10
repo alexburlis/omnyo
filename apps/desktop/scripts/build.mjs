@@ -168,6 +168,15 @@ await Promise.all([
   }),
   build({
     ...commonOptions,
+    entryPoints: [
+      resolve(packageRoot, "src", "macos-permission-guidance-preload.ts"),
+    ],
+    external: ["electron"],
+    format: "cjs",
+    outfile: resolve(distDir, "macos-permission-guidance-preload.cjs"),
+  }),
+  build({
+    ...commonOptions,
     entryPoints: [resolve(packageRoot, "src", "omnyo-app-bridge.mts")],
     external: ["omnyo-app", "omnyo-app/*"],
     format: "esm",

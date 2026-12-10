@@ -59,6 +59,9 @@ import {
   hostCloneDefaultPathQuerySchema,
   hostDirectoryQuerySchema,
   hostListQuerySchema,
+  hostMacosDismissPermissionRequestSchema,
+  hostMacosLaunchAgentRepairRequestSchema,
+  hostMacosOpenPrivacySettingsRequestSchema,
   hostPathsExistRequestSchema,
   hostPickFolderRequestSchema,
   hostProviderCliInstallRequestSchema,
@@ -73,6 +76,9 @@ import {
   type HostDiscoveredReposResponse,
   type HostEnrollmentCommandResponse,
   type HostGetResponse,
+  type HostMacosDismissPermissionResponse,
+  type HostMacosLaunchAgentRepairResponse,
+  type HostMacosOpenPrivacySettingsResponse,
   type HostPathsExistResponse,
   type HostPickFolderResponse,
   type HostProviderCliDetectionResponse,
@@ -81,6 +87,7 @@ import {
   type HostReconnectResponse,
   type HostRetryUpdateResponse,
   type HostRtkStatusResponse,
+  type HostMacosPermissionsResponse,
 } from "../api-types.js";
 
 export const desktopBrowsersRoutes = {
@@ -266,6 +273,25 @@ export const hostsRoutes = {
   rtkStatus: getRoute(
     "/hosts/:id/tools/rtk",
     jsonResponse<HostRtkStatusResponse>(),
+  ),
+  macosPermissions: getRoute(
+    "/hosts/:id/macos-permissions",
+    jsonResponse<HostMacosPermissionsResponse>(),
+  ),
+  repairMacosLaunchAgent: postRoute(
+    "/hosts/:id/macos-permissions/repair-launch-agent",
+    jsonRequest(hostMacosLaunchAgentRepairRequestSchema),
+    jsonResponse<HostMacosLaunchAgentRepairResponse>(),
+  ),
+  openMacosPrivacySettings: postRoute(
+    "/hosts/:id/macos-permissions/open-settings",
+    jsonRequest(hostMacosOpenPrivacySettingsRequestSchema),
+    jsonResponse<HostMacosOpenPrivacySettingsResponse>(),
+  ),
+  dismissMacosPermissionIssue: postRoute(
+    "/hosts/:id/macos-permissions/dismiss",
+    jsonRequest(hostMacosDismissPermissionRequestSchema),
+    jsonResponse<HostMacosDismissPermissionResponse>(),
   ),
   pickFolder: postRoute(
     "/hosts/:id/pick-folder",

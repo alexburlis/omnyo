@@ -17,6 +17,8 @@ import {
 } from "@/components/ui/page-shell.js";
 import { useThreadGit } from "./ThreadGitContext";
 import { useThreadInspector } from "./thread-inspector-context";
+import { resolveReplacement } from "@/lib/plugin-slot-resolvers";
+import { usePluginSlots } from "@/lib/plugin-slots";
 import { useChatWidthClassName } from "@/lib/chat-width-preference";
 import { useOptionalPaneContext } from "./PaneContext";
 import { ThreadTimelinePane } from "./ThreadTimelinePane";
@@ -106,6 +108,8 @@ function ThreadDetailSecondaryContentBody({
   const pane = useOptionalPaneContext();
   const git = useThreadGit();
   const inspector = useThreadInspector();
+  const { threadViews } = usePluginSlots();
+  const hasPluginThreadView = resolveReplacement(threadViews).kind === "plugin";
 
   const [localSubTab, setLocalSubTab] = useState<"details" | "comments">(
     "details",
@@ -149,17 +153,12 @@ function ThreadDetailSecondaryContentBody({
         drawerFallback={<ThreadMetadataLoadingSkeleton />}
         mainPanelId="thread-detail-timeline-panel"
         mainHeader={header}
+        mainTakeover={hasPluginThreadView ? undefined : takeover}
         main={
           <PluginThreadView
             threadId={timeline.threadId}
             projectId={metadata.thread.projectId}
-            defaultView={
-              <ThreadTimelinePane
-                {...timeline}
-                footer={footer}
-                takeover={takeover}
-              />
-            }
+            defaultView={<ThreadTimelinePane {...timeline} footer={footer} />}
             transcript={<ThreadTimelinePane {...timeline} footer={null} />}
             composer={
               <PageShellFooter

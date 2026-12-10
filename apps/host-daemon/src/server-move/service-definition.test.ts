@@ -501,6 +501,65 @@ describe("service definition rewrites", () => {
     ]);
   });
 
+  it("preserves an Omnyo.app launchd-supervisor prefix across server-url and start-arg transforms", () => {
+    const wrapped = [
+      "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+      "/Users/me/.omnyo/app/dist/launchd-supervisor.mjs",
+      "--caffeinate-s",
+      "--",
+      "/usr/local/bin/node",
+      "/Users/me/.omnyo-machines/npm/bin/omnyo-app",
+      "host-daemon",
+      "--auto-update",
+      "--host-daemon-port",
+      "38888",
+      "--server-url",
+      "http://127.0.0.1:38886",
+    ];
+
+    expect(readHostDaemonPortArgument(wrapped)).toBe(38_888);
+    expect(
+      replaceServerUrlArgument(wrapped, "https://new.example.test"),
+    ).toEqual([
+      "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+      "/Users/me/.omnyo/app/dist/launchd-supervisor.mjs",
+      "--caffeinate-s",
+      "--",
+      "/usr/local/bin/node",
+      "/Users/me/.omnyo-machines/npm/bin/omnyo-app",
+      "host-daemon",
+      "--auto-update",
+      "--host-daemon-port",
+      "38888",
+      "--server-url",
+      "https://new.example.test",
+    ]);
+    expect(
+      buildServerStartArguments(wrapped, {
+        dataDir: "/Users/me/.omnyo",
+        serverPort: 38_886,
+        hostDaemonPort: 38_888,
+        bindHost: "127.0.0.1",
+      }),
+    ).toEqual([
+      "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+      "/Users/me/.omnyo/app/dist/launchd-supervisor.mjs",
+      "--caffeinate-s",
+      "--",
+      "/usr/local/bin/node",
+      "/Users/me/.omnyo-machines/npm/bin/omnyo-app",
+      "start",
+      "--data-dir",
+      "/Users/me/.omnyo",
+      "--server-port",
+      "38886",
+      "--host-daemon-port",
+      "38888",
+      "--server-bind-host",
+      "127.0.0.1",
+    ]);
+  });
+
   it("escapes $ for systemd and refuses arguments with line breaks", () => {
     const unit = [
       "[Service]",

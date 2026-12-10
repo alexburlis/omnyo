@@ -29,3 +29,5 @@ export * from "./housekeeping.js";
 export * from "./provider-detection.js";
 
 export * from "./execution-isolation.js";
+
+export * from "./macos-permissions.js";

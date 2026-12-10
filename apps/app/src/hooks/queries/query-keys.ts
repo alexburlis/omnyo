@@ -740,6 +740,10 @@ export function hostProviderCliStatusQueryKey(hostId: string | null) {
   return ["hostProviderCliStatus", hostId] as const;
 }
 
+export function hostMacosPermissionsQueryKey(hostId: string | null) {
+  return ["hostMacosPermissions", hostId] as const;
+}
+
 export function systemProviderStatesQueryKey(
   args: Pick<SystemExecutionOptionsQueryKeyArgs, "environmentId" | "hostId">,
 ) {
