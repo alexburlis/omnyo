@@ -10,6 +10,12 @@ import {
   normalizePluginStylesheet,
 } from "./plugin-css-selectors";
 
+import { requestBrowserIdle } from "./plugin-frontend-boot-schedule";
+import {
+  isForegroundThreadOpenBusy,
+  whenForegroundThreadIdle,
+} from "./foreground-thread-priority";
+
 const CSS_MARKER = "data-omnyo-plugin-css";
 
 const CSS_PRELOAD_MARKER = "data-omnyo-plugin-css-preload";
@@ -140,6 +146,36 @@ function hostStylesheets(): CSSStyleSheet[] {
   );
 }
 
+function optimizePluginCssAfterPaint(
+  pluginId: string,
+  record: PluginCssRecord,
+  link: HTMLLinkElement,
+  sheet: CSSStyleSheet,
+): void {
+  if (sheet.cssRules.length === 0) return;
+
+  const optimize = () => {
+    if (record.stylesheet !== link || !link.isConnected) return;
+
+    if (isForegroundThreadOpenBusy()) {
+      void whenForegroundThreadIdle().then(afterPaint);
+
+      return;
+    }
+
+    normalizePluginStylesheet(sheet, pluginId);
+    dropHostDuplicatePluginRules(sheet, pluginId, hostStylesheets());
+  };
+
+  const afterPaint = () => {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => requestBrowserIdle(optimize));
+    });
+  };
+
+  afterPaint();
+}
+
 function activateStylesheet(
   pluginId: string,
   record: PluginCssRecord,
@@ -228,26 +264,16 @@ function activateStylesheet(
       return;
     }
 
-    const wasInactive = link.media === "not all";
+    const activeMedia = record.consumers > 0 ? "all" : "not all";
 
-    if (!wasInactive) {
-      link.media = "not all";
-    }
-
-    normalizePluginStylesheet(sheet, pluginId);
-    dropHostDuplicatePluginRules(sheet, pluginId, hostStylesheets());
-
-    if (record.consumers > 0) {
-      link.media = "all";
-    } else if (!wasInactive) {
-      link.media = "not all";
-    }
+    if (link.media !== activeMedia) link.media = activeMedia;
 
     previous?.remove();
     record.stylesheet = link;
     record.pendingStylesheet = null;
     record.loadedUrl = url;
     settle(url);
+    optimizePluginCssAfterPaint(pluginId, record, link, sheet);
   };
 
   deadlines.set(
