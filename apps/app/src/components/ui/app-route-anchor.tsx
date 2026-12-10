@@ -207,25 +207,34 @@ export function RouteNavigationProvider({
       const nextPathname = stripRoutePathSuffix(path);
       const target = paneContentForPathname(nextPathname);
       foregroundNavigationReleaseRef.current?.();
+      foregroundNavigationReleaseRef.current = null;
+
+      /**
+       * INVARIANT: only cold chat opens use the transition below, which keeps the
+       * old chat on screen while the new one loads. A running chat's stream of
+       * urgent updates starves a transition indefinitely, so spaces and panels,
+       * which have nothing to wait for, navigate in the tap commit.
+       */
+      if (target?.kind !== "thread") {
+        updateOptimisticPathname(null);
+        navigateImmediately(path, options);
+
+        return;
+      }
 
       const ready =
-        target?.kind === "thread" &&
-        (isThreadViewKept(target.threadId) ||
-          (queryClient !== undefined &&
-            getThreadOpenReadAuthority(target.threadId)?.projectIds.has(
-              target.projectId,
-            ) === true &&
-            hasThreadOpenDisplay(
-              queryClient,
-              target.projectId,
-              target.threadId,
-            )));
+        isThreadViewKept(target.threadId) ||
+        (queryClient !== undefined &&
+          getThreadOpenReadAuthority(target.threadId)?.projectIds.has(
+            target.projectId,
+          ) === true &&
+          hasThreadOpenDisplay(queryClient, target.projectId, target.threadId));
 
-      if (!ready && target?.kind === "thread" && queryClient !== undefined) {
+      if (!ready && queryClient !== undefined) {
         void prefetchThreadOpen(queryClient, target.threadId);
       }
 
-      if (ready || (target?.kind === "thread" && isCompact)) {
+      if (ready || isCompact) {
         const release = beginForegroundThreadOpen(nextPathname);
         foregroundNavigationReleaseRef.current = release;
         updateOptimisticPathname(null);

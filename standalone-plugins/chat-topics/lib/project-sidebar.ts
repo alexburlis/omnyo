@@ -62,14 +62,14 @@ export function isCoworkerGroupItem(
   );
 }
 
-/** Filters rendered project sidebar groups down to coworker items meant for top-of-Inbox grouping. */
-export function inboxCoworkerGroups(
+function filterGroupItems(
   groups: readonly ExperimentalProjectSidebarGroup[],
+  keep: (item: ExperimentalProjectSidebarItem, group: ExperimentalProjectSidebarGroup) => boolean,
 ): ExperimentalProjectSidebarGroup[] {
   const result: ExperimentalProjectSidebarGroup[] = [];
 
   for (const group of groups) {
-    const items = group.items.filter((item) => isCoworkerGroupItem(item, group));
+    const items = group.items.filter((item) => keep(item, group));
 
     if (items.length > 0) result.push({ ...group, items });
   }
@@ -77,13 +77,23 @@ export function inboxCoworkerGroups(
   return result;
 }
 
-/** Collects all thread IDs owned or claimed by Inbox coworker items so they stay out of loose Inbox cards. */
-export function inboxCoworkerClaims(
+/**
+ * Drops coworker items (state machines and other bots): they live in the Bots space,
+ * not in the chat list.
+ */
+export function withoutCoworkerItems(
+  groups: readonly ExperimentalProjectSidebarGroup[],
+): ExperimentalProjectSidebarGroup[] {
+  return filterGroupItems(groups, (item, group) => !isCoworkerGroupItem(item, group));
+}
+
+/** Collects all thread IDs owned or claimed by coworker items so their runs stay out of the chat list. */
+export function coworkerClaims(
   groups: readonly ExperimentalProjectSidebarGroup[],
 ): ReadonlySet<string> {
   const claimed = new Set<string>();
 
-  for (const group of inboxCoworkerGroups(groups)) {
+  for (const group of filterGroupItems(groups, isCoworkerGroupItem)) {
     collectClaimedIds(group.items, claimed);
   }
 

@@ -2414,11 +2414,6 @@
   color: var(--success-foreground, var(--success, #16a34a));
   background: color-mix(in oklab, var(--success, #22c55e) 14%, transparent);
 }
-.ctf-coworkers {
-  margin-bottom: 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
-}
 .ct-summary-badges {
   display: inline-flex;
   align-items: center;
