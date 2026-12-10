@@ -461,6 +461,7 @@ const report: {
   initialSnapshotState?: unknown;
   apiDiagnostics?: Record<string, unknown>;
   heldModule?: unknown;
+  backReadLifecycle?: Array<{ kind: string; ms: number }>;
   startupHold?: unknown;
 } = {
   schema: 1,
@@ -1715,9 +1716,52 @@ async function observePrivateRevisit(
   await checkpoint(kind);
   await evaluate(
     win,
-    "globalThis.__privateReadNodes={};globalThis.__startNativeReadProbe(performance.now());history.back();",
+    `(() => {
+      const elapsedFrom = performance.now();
+      const events = [];
+      const save = (kind, detail = {}) => {
+        if (events.length < 40) events.push({kind, ms: performance.now() - elapsedFrom, ...detail});
+      };
+      const scope = window.omnyoDesktop?.onReadReplicaScopeChange?.(revoked =>
+        save("native-scope-change", {revoked: revoked === true}));
+      const controller = new AbortController();
+      const opts = {capture: true, signal: controller.signal};
+      for (const name of ["popstate", "omnyo-app-route", "omnyo-saved-read-revoked", "omnyo-chat-read-painted"])
+        window.addEventListener(name, () => save(name, {target: location.pathname === ${JSON.stringify(href)}}), opts);
+      window.addEventListener("message", event => {
+        if (event.origin === location.origin && event.data?.type === "omnyo-saved-document" &&
+            ["content", "painted", "closed", "missing", "sidebar"].includes(event.data.kind))
+          save("saved-" + event.data.kind);
+      }, opts);
+      const observer = new MutationObserver(records => {
+        for (const record of records) {
+          for (const [kind, nodes] of [["added", record.addedNodes], ["removed", record.removedNodes]]) {
+            for (const frame of nodes) {
+              if (!frame.matches?.("iframe[data-native-saved-reader]")) continue;
+              save("frame-" + kind, {hidden: frame.style.visibility === "hidden"});
+              if (kind === "added") frame.addEventListener("load", () => {
+                const doc = frame.contentDocument;
+                save("frame-loaded", {localOrigin: !!doc && new URL(doc.baseURI).origin === location.origin,
+                  contextPresent: !!doc?.querySelector("#saved-context"), rows: doc?.querySelectorAll("article").length ?? 0});
+              }, opts);
+            }
+          }
+        }
+      });
+      observer.observe(document.body, {childList: true});
+      globalThis.__finishBackReadTrace = () => {
+        scope?.(); observer.disconnect(); controller.abort(); return events;
+      };
+      globalThis.__privateReadNodes = {};
+      globalThis.__startNativeReadProbe(elapsedFrom);
+      history.back();
+    })()`,
   );
   await collect(win, kind, false);
+  report.backReadLifecycle = await evaluate(
+    win,
+    "globalThis.__finishBackReadTrace()",
+  );
   await collectPrivateDigests(win, kind);
 
   if (await evaluate(win, "globalThis.__nativeChatReadProof?.imageMs===null"))
