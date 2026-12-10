@@ -20,12 +20,12 @@ describe("pulse header", () => {
     );
 
     assert.deepEqual(
-      cells.map((cell) => [cell.key, cell.count]),
+      cells.map((cell) => [cell.key, cell.count, cell.failedCount]),
       [
-        ["need", 3],
-        ["run", 5],
-        ["done", 7],
-        ["wait", 6],
+        ["need", 3, 1],
+        ["run", 5, 0],
+        ["done", 7, 0],
+        ["wait", 6, 0],
       ],
     );
   });

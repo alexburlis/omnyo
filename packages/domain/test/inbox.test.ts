@@ -6,10 +6,18 @@ import {
 } from "../src/thread-work.js";
 import {
   buildInboxSnapshot,
+  computeInboxCounts,
   displayedReceiptIds,
   INBOX_WAIT_MARKER_PATTERN,
+  inboxEntryAsksWhileWorking,
+  inboxEntryNeedsAttention,
+  inboxEntryNeedsYou,
+  inboxEntrySection,
   inboxSnapshotSchema,
+  isTriageableNeedsYouEntry,
   projectInboxFamily,
+  recountInboxSnapshot,
+  selectInboxNeedsYouEntries,
   type InboxChatFacts,
   type InboxFamilyFacts,
   type InboxReceiptFacts,
@@ -2162,5 +2170,168 @@ describe("newest-first inbox snapshot ordering", () => {
       mode: "older",
       threadIds: ["run-old"],
     });
+  });
+});
+
+describe("canonical inbox classification and counting", () => {
+  it("classifies needs-you, blocked, and asksWhileWorking as need without counting sub-chat or badge-only working questions", () => {
+    const needsYou = projectInboxFamily(
+      family({
+        rootId: "need",
+        chats: [
+          chat({ threadId: "need", requiredQuestions: [question("q1")] }),
+        ],
+      }),
+    );
+
+    const blocked = projectInboxFamily(
+      family({
+        rootId: "blocked",
+        chats: [chat({ threadId: "blocked", blockedLabel: "Waiting on user" })],
+      }),
+    );
+
+    const workingAsk = projectInboxFamily(
+      family({
+        rootId: "working-ask",
+        chats: [
+          chat({
+            threadId: "working-ask",
+            running: true,
+            runningLabel: "Working",
+            optionalQuestions: [question("q2")],
+          }),
+        ],
+      }),
+    );
+
+    const subChatAsk = projectInboxFamily(
+      family({
+        rootId: "subchat-ask",
+        chats: [
+          chat({ threadId: "subchat-ask", running: true }),
+          chat({
+            threadId: "child",
+            title: "Helper",
+            isRoot: false,
+            running: true,
+            optionalQuestions: [question("q3")],
+          }),
+        ],
+      }),
+    );
+
+    const badgeOnly = {
+      ...workingAsk,
+      threadId: "badge-only",
+      reason: { ...workingAsk.reason, threadId: "badge-only" },
+      card: null,
+    };
+
+    const failed = projectInboxFamily(
+      family({
+        rootId: "failed",
+        chats: [chat({ threadId: "failed", failure })],
+      }),
+    );
+
+    const finished = projectInboxFamily(
+      family({
+        rootId: "finished",
+        receipts: [receipt("r1", 1)],
+      }),
+    );
+
+    const ready = projectInboxFamily(
+      family({
+        rootId: "ready",
+        receipts: [receipt("r2", 1)],
+        assessment: {
+          ask: null,
+          recap: "Done",
+          fresh: true,
+          availability: "available",
+          reason: "Ready",
+          suggestion: false,
+          archiveReady: true,
+          archiveEligible: true,
+        },
+      }),
+    );
+
+    const waitingEntry = projectInboxFamily(
+      family({ rootId: "waiting", waits: [wait()] }),
+    );
+
+    const resting = projectInboxFamily(
+      family({ rootId: "resting", shelvedAt: 50 }),
+    );
+
+    expect(inboxEntrySection(needsYou)).toBe("need");
+    expect(inboxEntrySection(blocked)).toBe("need");
+    expect(inboxEntryAsksWhileWorking(workingAsk)).toBe(true);
+    expect(inboxEntrySection(workingAsk)).toBe("need");
+    expect(inboxEntryAsksWhileWorking(subChatAsk)).toBe(false);
+    expect(inboxEntrySection(subChatAsk)).toBe("run");
+    expect(inboxEntryAsksWhileWorking(badgeOnly)).toBe(false);
+    expect(inboxEntrySection(badgeOnly)).toBe("run");
+    expect(inboxEntrySection(failed)).toBe("failed");
+    expect(inboxEntrySection(finished)).toBe("finished");
+    expect(inboxEntrySection(ready)).toBe("ready");
+    expect(inboxEntrySection(waitingEntry)).toBe("waiting");
+    expect(inboxEntrySection(resting)).toBe("shelf");
+
+    expect(inboxEntryNeedsYou(needsYou)).toBe(true);
+    expect(inboxEntryNeedsYou(blocked)).toBe(true);
+    expect(inboxEntryNeedsYou(workingAsk)).toBe(true);
+    expect(inboxEntryNeedsYou(failed)).toBe(false);
+    expect(inboxEntryNeedsYou(subChatAsk)).toBe(false);
+
+    expect(inboxEntryNeedsAttention(failed)).toBe(true);
+    expect(inboxEntryNeedsAttention(blocked)).toBe(true);
+    expect(inboxEntryNeedsAttention(finished)).toBe(false);
+
+    expect(isTriageableNeedsYouEntry(needsYou)).toBe(true);
+    expect(isTriageableNeedsYouEntry(workingAsk)).toBe(true);
+    expect(isTriageableNeedsYouEntry(blocked)).toBe(false);
+    expect(isTriageableNeedsYouEntry(failed)).toBe(false);
+
+    const snapshot = buildInboxSnapshot({
+      entries: [
+        needsYou,
+        blocked,
+        workingAsk,
+        subChatAsk,
+        badgeOnly,
+        failed,
+        finished,
+        ready,
+        waitingEntry,
+        resting,
+      ],
+      now: 100,
+      revision: "canonical",
+      lastMove: null,
+    });
+
+    expect(snapshot.counts.needsYou).toBe(3);
+    expect(computeInboxCounts(snapshot)).toEqual(snapshot.counts);
+    expect(
+      selectInboxNeedsYouEntries(snapshot).map((entry) => entry.threadId),
+    ).toEqual(["need", "working-ask", "blocked", "failed"]);
+    expect(
+      selectInboxNeedsYouEntries(snapshot, {
+        excludeThreadIds: new Set(["blocked", "failed"]),
+      }).map((entry) => entry.threadId),
+    ).toEqual(["need", "working-ask"]);
+
+    const mutated = {
+      ...snapshot,
+      inbox: snapshot.inbox.filter((entry) => entry.threadId !== "blocked"),
+    };
+
+    const recounted = recountInboxSnapshot(mutated);
+    expect(recounted.counts.needsYou).toBe(2);
+    expect(recounted.counts.inbox).toBe(snapshot.inbox.length - 1);
   });
 });

@@ -1,3 +1,4 @@
+import { experimental_inboxClassification } from "@omnyo/plugin-sdk";
 import type { experimental_PluginBrowserSdk } from "@omnyo/plugin-sdk/app";
 import type { DotKind } from "../components/state-dot.tsx";
 import { upcomingDay, upcomingLabel } from "./feed.ts";
@@ -771,12 +772,7 @@ export function rowMark(
 }
 
 export function asksWhileWorking(entry: InboxEntry): boolean {
-  return (
-    entry.state === "working" &&
-    entry.card?.kind === "question" &&
-    entry.card.questionFrom === null &&
-    entry.reason.threadId === entry.threadId
-  );
+  return experimental_inboxClassification.asksWhileWorking(entry);
 }
 
 export function needsYouSubtitle(entry: InboxEntry): string | null {
@@ -804,22 +800,7 @@ export function needsYouSubtitle(entry: InboxEntry): string | null {
 export function inboxSection(
   entry: InboxEntry,
 ): "failed" | "need" | "finished" | "ready" | "run" | "waiting" | "shelf" {
-  switch (entry.state) {
-    case "failed":
-      return "failed";
-    case "needs-you":
-    case "blocked":
-      return "need";
-    case "finished":
-      return entry.archiveReady ? "ready" : "finished";
-    case "working":
-      return asksWhileWorking(entry) ? "need" : "run";
-    case "waiting":
-      return "waiting";
-    case "resting":
-    case "archive":
-      return "shelf";
-  }
+  return experimental_inboxClassification.section(entry);
 }
 
 export function shelvedOnly(entry: InboxEntry): boolean {
@@ -853,25 +834,7 @@ const CARD_ONLY = new Set<InboxList>(["inbox"]);
 const CARD_AND_WAIT = new Set<InboxList>(["inbox", "waiting"]);
 
 function recount(snapshot: InboxSnapshot): InboxSnapshot {
-  const { inbox, waiting, running } = snapshot;
-
-  return {
-    ...snapshot,
-    counts: {
-      needsYou: [...inbox, ...waiting, ...running].filter((entry) => entry.state === "needs-you")
-        .length,
-      inbox: inbox.length,
-      questions: inbox.filter((entry) => entry.card?.kind === "question").length,
-      running: running.length,
-      waiting: waiting.length,
-      onYou: waiting.flatMap((entry) =>
-        entry.waiting?.group === "on-you" ? [entry.waiting.reason ?? entry.title] : [],
-      ),
-      nextBackAt: earliest(
-        waiting.map((entry) => (entry.waiting?.guaranteed ? entry.waiting.returnAt : null)),
-      ),
-    },
-  };
+  return experimental_inboxClassification.recount(snapshot);
 }
 
 function mapLists(

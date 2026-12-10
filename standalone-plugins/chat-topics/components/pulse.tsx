@@ -25,6 +25,15 @@ export function Pulse({ cells, filter, onFilter }: PulseProps) {
       <div className="ctf-pulse-cells">
         {cells.map((cell) => {
           const pressed = filter === cell.key;
+          const needOnly = cell.count - cell.failedCount;
+
+          const title = pressed
+            ? "Show every section"
+            : cell.key === "need" && cell.failedCount > 0
+              ? needOnly > 0
+                ? `Show only Needs you and Failed (${needOnly} needs you, ${cell.failedCount} failed)`
+                : `Show only Failed (${cell.failedCount} failed)`
+              : `Show only ${cell.label}`;
 
           return (
             <button
@@ -33,9 +42,14 @@ export function Pulse({ cells, filter, onFilter }: PulseProps) {
               className="ctf-pulse-cell"
               data-pulse={cell.key}
               data-empty={cell.count === 0 ? "" : undefined}
+              data-failed-only={
+                cell.key === "need" && cell.failedCount > 0 && cell.count === cell.failedCount
+                  ? ""
+                  : undefined
+              }
               aria-pressed={pressed}
               aria-label={`${cell.label}, ${cell.count}${pressed ? ", showing only these" : ""}`}
-              title={pressed ? "Show every section" : `Show only ${cell.label}`}
+              title={title}
               disabled={cell.count === 0 && !pressed}
               onClick={() => onFilter(pressed ? null : cell.key)}
             >

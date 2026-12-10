@@ -2645,6 +2645,10 @@
 .ctf-pulse-cell[data-pulse="need"]:not([data-empty]) .ctf-pulse-count {
   color: color-mix(in oklab, var(--ctf-pulse-need) 80%, var(--foreground));
 }
+.ctf-pulse-cell[data-pulse="need"][data-failed-only] .ctf-pulse-icon,
+.ctf-pulse-cell[data-pulse="need"][data-failed-only] .ctf-pulse-count {
+  color: var(--destructive-text, var(--destructive));
+}
 .ctf-pulse-count {
   font-size: 13.5px;
   font-weight: 600;

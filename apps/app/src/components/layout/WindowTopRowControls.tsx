@@ -20,7 +20,10 @@ import {
   useOptionalSidebarActions,
 } from "@/components/ui/sidebar.js";
 import { appCommandTarget } from "@/lib/app-command-targets";
-import { NEEDS_YOU_ROUTE_PATH } from "@/lib/needs-you-model";
+import {
+  NEEDS_YOU_ROUTE_PATH,
+  NEEDS_YOU_SPACE_FILTERS,
+} from "@/lib/needs-you-model";
 import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
 import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -44,9 +47,7 @@ function NeedsYouPillConnected() {
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
 
-  const needs = needsYou.enabled
-    ? Math.max(0, needsYou.counts.total - needsYou.counts.failed)
-    : inbox.needs;
+  const needs = needsYou.enabled ? needsYou.counts.needs : inbox.needs;
 
   const failed = needsYou.enabled ? needsYou.counts.failed : inbox.failed;
 
@@ -54,6 +55,16 @@ function NeedsYouPillConnected() {
     needs === 0 && failed === 0
       ? "Needs you"
       : `Needs you: ${needs}. Failed: ${failed}.`;
+
+  const spaceBreakdown =
+    needsYou.enabled && needsYou.counts.total > needsYou.counts.bySpace.agents
+      ? NEEDS_YOU_SPACE_FILTERS.flatMap((filter) => {
+          if (filter.id === "all") return [];
+          const count = needsYou.counts.bySpace[filter.id];
+
+          return count > 0 ? [`${filter.label}: ${count}`] : [];
+        }).join(" · ")
+      : null;
 
   return (
     <Tooltip>
@@ -103,7 +114,12 @@ function NeedsYouPillConnected() {
           )}
         </RouteAnchor>
       </TooltipTrigger>
-      <TooltipContent className="px-1.5 py-1">{accessibleLabel}</TooltipContent>
+      <TooltipContent className="px-1.5 py-1">
+        <div>{accessibleLabel}</div>
+        {spaceBreakdown === null ? null : (
+          <div className="text-muted-foreground">{spaceBreakdown}</div>
+        )}
+      </TooltipContent>
     </Tooltip>
   );
 }

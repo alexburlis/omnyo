@@ -92,7 +92,6 @@ import {
   replyTarget,
   reportRequest,
   runEntry,
-  shelfRows,
   waitChoices,
   waitRequest,
   waitingChip,
@@ -115,16 +114,24 @@ import {
   type InboxRun,
   type KeyResult,
   type WaitChoice,
-  readyToArchive,
   finishedNotReady,
-  asksWhileWorking,
   inboxSection,
+  readyToArchive,
   rowMark,
   type RowMark,
   shelvedOnly,
   runningProgress,
   type RunningProgress,
 } from "../lib/inbox.ts";
+import {
+  buildInboxFeedItems,
+  countFeedSections,
+  feedItemKey,
+  feedItemSection,
+  isHiddenByCoworker,
+  type FeedItem as Item,
+  type FeedSection as Section,
+} from "../lib/inbox-feed-model.ts";
 import {
   arrangeInbox,
   cardChanges,
@@ -135,7 +142,6 @@ import {
   writeInboxStatusOrder,
   type InboxFocus,
   type InboxLayout,
-  type ShownCard,
 } from "../lib/inbox-layout.ts";
 import { setLocalInboxStatusOrder, useSyncedInboxStatusOrder } from "../lib/use-inbox-sync.ts";
 import type { ShelfPages } from "../lib/plugin-sdk-shelf.ts";
@@ -230,17 +236,6 @@ const STATE_DOT: Readonly<Record<InboxEntry["state"], DotKind>> = {
   archive: "done",
 };
 
-const STATE_PRIORITY: Readonly<Record<InboxEntry["state"], number>> = {
-  "needs-you": 0,
-  failed: 0.5,
-  blocked: 0.75,
-  working: 1,
-  waiting: 2,
-  finished: 3,
-  resting: 4,
-  archive: 5,
-};
-
 const INBOX_MENU_GROUP = "0_inbox";
 
 const MENU_ACTIONS: Readonly<
@@ -266,21 +261,9 @@ const PRIMARY_ICON: Readonly<Record<InboxPrimary["kind"], string>> = {
   "resume-all-at-reset": "Play",
 };
 
-type Section = "inbox" | "waiting" | "shelf" | "running";
-
 interface Cursor {
   section: Section;
   threadId: string;
-}
-
-interface Item {
-  key: string;
-  section: Section;
-  entry: InboxEntry;
-  shown: ShownCard | null;
-  family: ChatNode | null;
-  nested: boolean;
-  ready: boolean;
 }
 
 interface FeedContext {
@@ -331,9 +314,7 @@ const PEEK_OPEN_MS = 450;
 
 const PEEK_CLOSE_MS = 160;
 
-function keyOf(section: Section, threadId: string): string {
-  return `${section}:${threadId}`;
-}
+const keyOf = feedItemKey;
 
 function itemThreadId(item: Item): string {
   return item.family?.thread.id ?? item.entry.threadId;
@@ -363,11 +344,11 @@ function itemActivityAt(
 }
 
 function itemGroup(item: Item): InboxSectionKey | "on-you" {
-  if (item.section === "shelf") return "shelf";
+  const section = feedItemSection(item);
 
-  if (item.section === "waiting" && item.entry.waiting?.group === "on-you") return "on-you";
+  if (section === "waiting" && item.entry.waiting?.group === "on-you") return "on-you";
 
-  return inboxSection(item.entry);
+  return section;
 }
 
 function plural(count: number, word: string): string {
@@ -1875,7 +1856,7 @@ export function InboxFeed({
       snapshot === null
         ? NO_ENTRIES
         : [...snapshot.inbox, ...snapshot.running, ...snapshot.waiting].filter(
-            (entry) => !shelvedOnly(entry) && !coworkerClaims?.has(entry.threadId),
+            (entry) => !shelvedOnly(entry) && !isHiddenByCoworker(entry, coworkerClaims),
           ),
     [snapshot, coworkerClaims],
   );
@@ -1912,115 +1893,10 @@ export function InboxFeed({
 
   const cards = useMemo(() => (layout === null ? [] : shownCards(layout, live)), [layout, live]);
 
-  const { roots: rootItems, members: memberItems } = useMemo(() => {
-    const rowOf =
-      (fallback: Section) =>
-      (entry: InboxEntry): Item => {
-        const section: Section =
-          entry.state === "working" && !asksWhileWorking(entry)
-            ? "running"
-            : entry.state === "waiting"
-              ? "waiting"
-              : fallback;
-
-        return {
-          key: keyOf(section, entry.threadId),
-          section,
-          entry,
-          shown: null,
-          family: null,
-          nested: false,
-          ready: readyToArchive(entry),
-        };
-      };
-
-    const cardItems = cards.map((shown): Item => ({
-      ...rowOf("inbox")(shown.entry),
-      shown: shown.entry.card === null ? null : shown,
-    }));
-
-    const notClaimedByCoworker = (entry: InboxEntry) => !coworkerClaims?.has(entry.threadId);
-
-    const all =
-      snapshot === null
-        ? []
-        : [
-            ...cardItems.filter((item) => !item.ready && !coworkerClaims?.has(item.entry.threadId)),
-            ...snapshot.running.filter(notClaimedByCoworker).map(rowOf("running")),
-            ...snapshot.waiting.filter(notClaimedByCoworker).map(rowOf("waiting")),
-            ...cardItems.filter((item) => item.ready && !coworkerClaims?.has(item.entry.threadId)),
-            ...shelfRows(snapshot).filter(notClaimedByCoworker).map(rowOf("shelf")),
-          ];
-
-    const byThread = new Map<string, Item>();
-
-    for (const item of all)
-      if (!byThread.has(item.entry.threadId)) byThread.set(item.entry.threadId, item);
-    const families = new Map<string, ChatNode>();
-
-    for (const root of [...tree.roots, ...tree.shelf]) {
-      const pending = [root];
-
-      while (pending.length > 0) {
-        const member = pending.pop();
-
-        if (member === undefined) continue;
-        families.set(member.thread.id, root);
-        pending.push(...member.children);
-      }
-    }
-
-    const grouped = new Map<string, Item[]>();
-
-    for (const item of byThread.values()) {
-      const id = families.get(item.entry.threadId)?.thread.id ?? item.entry.threadId;
-      const group = grouped.get(id);
-
-      if (group === undefined) grouped.set(id, [item]);
-      else group.push(item);
-    }
-
-    const roots: Item[] = [];
-
-    for (const [id, group] of grouped) {
-      const node = families.get(id);
-
-      const own = group.filter(
-        (item) =>
-          node?.family.some((thread) => thread.id === item.entry.threadId) &&
-          (item.entry.threadId === id || item.entry.state !== "failed"),
-      );
-
-      const first = (own.length > 0 ? own : group).reduce<Item | undefined>(
-        (best, item) =>
-          best === undefined || STATE_PRIORITY[item.entry.state] < STATE_PRIORITY[best.entry.state]
-            ? item
-            : best,
-        undefined,
-      );
-
-      if (first === undefined) continue;
-
-      if (node === undefined || (group.length === 1 && first.entry.threadId === id)) {
-        roots.push(first);
-        continue;
-      }
-
-      roots.push({
-        ...first,
-        key: keyOf(first.section, id),
-        section: first.section,
-        family: node,
-        shown: own.length > 0 ? first.shown : null,
-        ready: first.ready,
-      });
-    }
-
-    return {
-      roots,
-      members: new Map([...byThread].map(([id, item]) => [id, { ...item, nested: true }])),
-    };
-  }, [snapshot, cards, tree]);
+  const { roots: rootItems, members: memberItems } = useMemo(
+    () => buildInboxFeedItems({ snapshot, cards, tree, coworkerClaims }),
+    [snapshot, cards, tree, coworkerClaims],
+  );
 
   const statusRows = useMemo(
     () =>
@@ -2048,26 +1924,7 @@ export function InboxFeed({
     if (statusOrderHydrated) pushStatusOrder(nextStatusOrder);
   }, [nextStatusOrder, statusOrder, snapshotReady, statusOrderHydrated, pushStatusOrder]);
 
-  const counts = useMemo((): PulseCounts => {
-    const totals = { need: 0, failed: 0, finished: 0, ready: 0, run: 0, waiting: 0, shelf: 0 };
-
-    for (const item of rootItems) {
-      if (item.section === "shelf") totals.shelf += 1;
-
-      if (item.section === "waiting") totals.waiting += 1;
-
-      if (item.nested) continue;
-
-      if (item.section === "running") totals.run += 1;
-      const section = inboxSection(item.entry);
-
-      if (section === "need" || section === "failed" || section === "ready") totals[section] += 1;
-
-      if (section === "finished" && item.section !== "shelf") totals.finished += 1;
-    }
-
-    return totals;
-  }, [rootItems]);
+  const counts = useMemo((): PulseCounts => countFeedSections(rootItems), [rootItems]);
 
   const pulse = useMemo(() => pulseCells(counts), [counts]);
   const activeFilter = snapshot === null ? filter : pulseFilter(filter, pulse);
@@ -2085,7 +1942,7 @@ export function InboxFeed({
   const running = useMemo(
     () =>
       runningRows(
-        rootItems.filter((item) => !item.nested && item.section === "running"),
+        rootItems.filter((item) => !item.nested && feedItemSection(item) === "run"),
         runningLimit,
         (item) => itemActivityAt(item, byId, tree),
       ),
@@ -3078,41 +2935,27 @@ export function InboxFeed({
     );
 
   const above = layout?.above.size ?? 0;
-  const shown = (key: InboxSectionKey, item: Item) => sectionOpen(key) && !item.nested;
+
+  const shown = (key: InboxSectionKey, item: Item) =>
+    sectionOpen(key) && !item.nested && feedItemSection(item) === key;
+
   const needCount = counts.need;
-
-  const needItems = items.filter(
-    (item) => shown("need", item) && inboxSection(item.entry) === "need",
-  );
-
+  const needItems = items.filter((item) => shown("need", item));
   const failedCount = counts.failed;
-
-  const failedItems = items.filter(
-    (item) => shown("failed", item) && inboxSection(item.entry) === "failed",
-  );
-
-  const isFinished = (item: Item) =>
-    item.section !== "shelf" && inboxSection(item.entry) === "finished";
-
+  const failedItems = items.filter((item) => shown("failed", item));
   const finishedCount = counts.finished;
-  const finishedItems = items.filter((item) => shown("finished", item) && isFinished(item));
+  const finishedItems = items.filter((item) => shown("finished", item));
   const readyCount = counts.ready;
-
-  const readyItems = items.filter(
-    (item) => shown("ready", item) && inboxSection(item.entry) === "ready",
-  );
+  const readyItems = items.filter((item) => shown("ready", item));
 
   const waitingLanes = WAITING_LANES.map((lane) => ({
     lane,
     rows: items.filter(
-      (item) =>
-        shown("waiting", item) &&
-        item.section === "waiting" &&
-        waitingLane(item.entry.waiting) === lane,
+      (item) => shown("waiting", item) && waitingLane(item.entry.waiting) === lane,
     ),
   })).filter(({ rows }) => rows.length > 0);
 
-  const shelf = items.filter((item) => !item.nested && item.section === "shelf");
+  const shelf = items.filter((item) => !item.nested && feedItemSection(item) === "shelf");
   const shelfCount = counts.shelf;
   const runningCount = counts.run;
   const waitingCount = counts.waiting;
@@ -3239,7 +3082,7 @@ export function InboxFeed({
       "Running",
       runningCount,
       <>
-        {members(items.filter((item) => !item.nested && item.section === "running"))}
+        {members(items.filter((item) => !item.nested && feedItemSection(item) === "run"))}
         {sectionOpen("run") && running.remaining > 0 ? (
           <button
             type="button"

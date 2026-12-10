@@ -24,6 +24,7 @@ Read the installed declarations for exact current signatures.
 - `experimental_truncateToWidth`
 - `experimental_telemetryReportSchema`
 - `ExperimentalTelemetryReport`
+- `experimental_inboxClassification` — canonical server/app/plugin inbox entry classifier, section keys (`InboxSectionKey`), Needs you triage selector, and snapshot count helpers (`asksWhileWorking`, `section`, `needsYou`, `needsAttention`, `isTriageable`, `selectNeedsYouEntries`, `computeCounts`, `recount`)
 - `experimental_pluginPackageJsonSchemaV1` — core's zod schema for a plugin's
   `package.json`; parse unknown package metadata with it before reading its
   `omnyo` declarations. It accepts canonical metadata and the original V1

@@ -25,8 +25,18 @@ import {
   SidebarInset,
   SidebarProvider,
 } from "@/components/ui/sidebar";
+import type { InboxEntry, InboxSnapshot } from "@omnyo/domain";
+import type { ExperimentalNeedsYouItem } from "@omnyo/plugin-sdk";
+import { NeedsYouHost } from "@/components/notifications/NeedsYouHost";
+import { INBOX_SNAPSHOT_QUERY_KEY } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
 import { sidebarNavigationQueryKey } from "@/hooks/queries/query-keys";
 import { NEEDS_YOU_ROUTE_PATH } from "@/lib/needs-you-model";
+import {
+  resetPluginSlotStoreForTest,
+  setPluginSlotRegistrations,
+} from "@/lib/plugin-slots";
+import { sdk } from "@/lib/sdk";
+import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import {
   makeProjectWithThreadsResponse,
   makeSidebarBootstrapResponse,
@@ -84,6 +94,7 @@ function TopRowHarness({
   threadsByProject = {},
   initialOpen = true,
   ownsWindowTopLeft = true,
+  inboxSnapshot = null,
 }: {
   threadsByProject?: {
     p1?: TestThread[];
@@ -91,6 +102,7 @@ function TopRowHarness({
   };
   initialOpen?: boolean;
   ownsWindowTopLeft?: boolean;
+  inboxSnapshot?: InboxSnapshot | null;
 }) {
   const [open, setOpen] = useState(initialOpen);
 
@@ -101,8 +113,32 @@ function TopRowHarness({
 
     installNavigationData(client, threadsByProject);
 
+    if (inboxSnapshot !== null) {
+      client.setQueryData(INBOX_SNAPSHOT_QUERY_KEY, inboxSnapshot);
+    }
+
     return client;
   });
+
+  const shell = (
+    <SidebarProvider
+      open={open}
+      onOpenChange={setOpen}
+      collapsedRailWidth="5.25rem"
+      framed
+    >
+      <Sidebar>
+        <WindowLeftColumnTopRow />
+      </Sidebar>
+      <SidebarInset>
+        <AppPageHeader
+          ownsWindowTopLeft={ownsWindowTopLeft}
+          center={<span>Pane title</span>}
+        />
+        <PathProbe />
+      </SidebarInset>
+    </SidebarProvider>
+  );
 
   return (
     <CompactViewportOverrideProvider isCompactViewport={false}>
@@ -111,23 +147,11 @@ function TopRowHarness({
           <TooltipProvider delayDuration={0}>
             <AppCommandProvider>
               <RouteNavigationProvider>
-                <SidebarProvider
-                  open={open}
-                  onOpenChange={setOpen}
-                  collapsedRailWidth="5.25rem"
-                  framed
-                >
-                  <Sidebar>
-                    <WindowLeftColumnTopRow />
-                  </Sidebar>
-                  <SidebarInset>
-                    <AppPageHeader
-                      ownsWindowTopLeft={ownsWindowTopLeft}
-                      center={<span>Pane title</span>}
-                    />
-                    <PathProbe />
-                  </SidebarInset>
-                </SidebarProvider>
+                {inboxSnapshot !== null ? (
+                  <NeedsYouHost enabled>{shell}</NeedsYouHost>
+                ) : (
+                  shell
+                )}
               </RouteNavigationProvider>
             </AppCommandProvider>
           </TooltipProvider>
@@ -139,6 +163,7 @@ function TopRowHarness({
 
 afterEach(() => {
   cleanup();
+  resetPluginSlotStoreForTest();
   vi.restoreAllMocks();
 });
 
@@ -264,5 +289,103 @@ describe("WindowTopRowControls & NeedsYouPill (M3)", () => {
     await waitFor(() =>
       expect(screen.getByTestId("path").textContent).toBe(NEEDS_YOU_ROUTE_PATH),
     );
+  });
+
+  it("counts blocked and working-question inbox entries and clarifies non-agent plugin counts in the tooltip", async () => {
+    const makeEntry = (
+      id: string,
+      state: InboxEntry["state"],
+      card: InboxEntry["card"] = null,
+    ): InboxEntry => ({
+      threadId: id,
+      projectId: "proj_1",
+      title: id,
+      state,
+      shelved: false,
+      automationId: null,
+      reason: { threadId: id, kind: "question", text: "Need input" },
+      recap: null,
+      archiveReady: false,
+      optionalQuestion: null,
+      pendingResults: 0,
+      view: "inbox",
+      card,
+      waiting: null,
+      running: null,
+      runs: null,
+      incident: null,
+      sortAt: 100,
+      latch: `latch_${id}`,
+    });
+
+    const snapshot: InboxSnapshot = {
+      revision: "rev_pill",
+      generatedAt: 100,
+      inbox: [
+        makeEntry("thr_blocked", "blocked"),
+        makeEntry("thr_working_ask", "working", {
+          kind: "question",
+          causes: [],
+          primary: { kind: "answer" },
+          actions: ["archive", "wait", "reply", "shelf"],
+          questionIds: ["q_opt"],
+          questionMode: "optional",
+          questionFrom: null,
+          snoozedQuestionUntil: null,
+          stillOnYou: null,
+          notAssessed: null,
+          failure: null,
+          since: 100,
+        }),
+        makeEntry("thr_failed", "failed"),
+      ],
+      waiting: [],
+      running: [],
+      shelf: [],
+      counts: {
+        needsYou: 2,
+        inbox: 3,
+        questions: 1,
+        running: 0,
+        waiting: 0,
+        onYou: [],
+        nextBackAt: null,
+      },
+      lastMove: null,
+    };
+
+    vi.spyOn(sdk.experimental_inbox, "snapshot").mockResolvedValue(snapshot);
+
+    const teamItems: readonly ExperimentalNeedsYouItem[] = [
+      {
+        id: "dm_1",
+        space: "team",
+        kind: "mention",
+        title: "DM from teammate",
+        open: vi.fn(),
+        dismiss: async () => () => {},
+      },
+    ];
+
+    setPluginSlotRegistrations(
+      "team-chat",
+      makePluginRegistrationSet({
+        needsYouSources: [{ id: "mentions", useItems: () => teamItems }],
+      }),
+    );
+
+    render(<TopRowHarness inboxSnapshot={snapshot} />);
+
+    const pill = await screen.findByTestId("needs-you-pill");
+    await waitFor(() =>
+      expect(pill.getAttribute("aria-label")).toBe("Needs you: 3. Failed: 1."),
+    );
+    expect(pill.querySelector("[data-needs-you-count]")?.textContent).toBe("3");
+    expect(pill.querySelector("[data-failed-count]")?.textContent).toBe("1");
+
+    fireEvent.pointerMove(pill, { pointerType: "mouse" });
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip.textContent).toContain("Needs you: 3. Failed: 1.");
+    expect(tooltip.textContent).toContain("Agents: 3 · Team: 1");
   });
 });

@@ -33,7 +33,10 @@ export type {
 
 export type * from "./machine-bootstrap.js";
 
-export { pluginPackageJsonSchema as experimental_pluginPackageJsonSchemaV1 } from "@omnyo/domain";
+export {
+  inboxClassification as experimental_inboxClassification,
+  pluginPackageJsonSchema as experimental_pluginPackageJsonSchemaV1,
+} from "@omnyo/domain";
 
 export {
   experimental_ALL_THREAD_EVENT_TYPES,

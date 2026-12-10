@@ -1,4 +1,9 @@
-import type { InboxCardKind, InboxSnapshot } from "@omnyo/domain";
+import {
+  inboxEntryNeedsYou,
+  inboxEntrySection,
+  type InboxCardKind,
+  type InboxSnapshot,
+} from "@omnyo/domain";
 
 export const HOME_NEEDS_ROW_LIMIT = 3;
 
@@ -134,12 +139,10 @@ function byNewestEntry(
 export function homeInboxSummary(snapshot: InboxSnapshot): HomeInboxSummary {
   const entries = [...snapshot.inbox, ...snapshot.running, ...snapshot.waiting];
 
-  const needing = entries
-    .filter((entry) => entry.state === "needs-you")
-    .sort(byNewestEntry);
+  const needing = snapshot.inbox.filter(inboxEntryNeedsYou).sort(byNewestEntry);
 
-  const failed = entries
-    .filter((entry) => entry.state === "failed")
+  const failed = snapshot.inbox
+    .filter((entry) => inboxEntrySection(entry) === "failed")
     .sort(byNewestEntry);
 
   const rows = (items: typeof entries) =>
@@ -154,7 +157,7 @@ export function homeInboxSummary(snapshot: InboxSnapshot): HomeInboxSummary {
   return {
     failed: failed.length,
     failedRows: rows(failed),
-    needs: snapshot.counts.needsYou,
+    needs: needing.length,
     needsRows: rows(needing),
     ready: entries.filter((entry) => entry.archiveReady).length,
   };
