@@ -1,4 +1,4 @@
-function themeInit(darkQuery, storageKey, colors) {
+function themeInit(storageKey, colors, defaultTheme) {
   var chosen = null;
 
   try {
@@ -7,12 +7,10 @@ function themeInit(darkQuery, storageKey, colors) {
     chosen = null;
   }
 
-  var picked = chosen === "dark" || chosen === "light";
-  var dark = picked ? chosen === "dark" : matchMedia(darkQuery).matches;
+  var theme = chosen === "dark" || chosen === "light" ? chosen : defaultTheme;
+  var dark = theme === "dark";
 
-  if (dark) document.documentElement.classList.add("dark");
-
-  if (!picked) return;
+  document.documentElement.classList.toggle("dark", dark);
 
   var metas = document.querySelectorAll('meta[name="theme-color"]');
 

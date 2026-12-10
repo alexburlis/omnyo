@@ -1,0 +1,271 @@
+.iphone-frame {
+  --ip-w: 260px;
+  --ip-band: calc(var(--ip-w) * 0.011);
+  --ip-bezel: calc(var(--ip-w) * 0.023);
+  --ip-radius: calc(var(--ip-w) * 0.165);
+  --ip-key: #3a3a3f;
+
+  position: relative;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 71.5 / 149.6;
+}
+
+.iphone-halo {
+  position: absolute;
+  inset: -14% -22% -12%;
+  z-index: 0;
+  background: radial-gradient(
+    ellipse 62% 56% at 50% 48%,
+    rgb(145 168 235 / 0.14),
+    rgb(95 115 170 / 0.05) 48%,
+    transparent 74%
+  );
+  pointer-events: none;
+}
+
+.iphone-gl {
+  position: absolute;
+  z-index: 1;
+  display: block;
+  pointer-events: none;
+}
+
+.iphone-frame:not([data-iphone-gl]) .iphone-gl {
+  display: none;
+}
+
+/* Fallback titanium chassis gradient and side hardware buttons when WebGL2 is unavailable. */
+.iphone-keys::before,
+.iphone-keys::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 0;
+  width: calc(var(--ip-w) * 0.012);
+}
+
+.iphone-keys::before {
+  left: calc(var(--ip-w) * -0.01);
+  background: linear-gradient(
+    transparent 20.5%,
+    var(--ip-key) 20.5% 25.8%,
+    transparent 25.8% 29.8%,
+    var(--ip-key) 29.8% 37.5%,
+    transparent 37.5% 39.8%,
+    var(--ip-key) 39.8% 47.5%,
+    transparent 47.5%
+  );
+}
+
+.iphone-keys::after {
+  right: calc(var(--ip-w) * -0.01);
+  background: linear-gradient(
+    transparent 30%,
+    var(--ip-key) 30% 44.5%,
+    transparent 44.5% 58.5%,
+    var(--ip-key) 58.5% 69%,
+    transparent 69%
+  );
+}
+
+.iphone-frame[data-iphone-gl] .iphone-keys {
+  display: none;
+}
+
+.iphone-shell {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--ip-radius);
+  background: linear-gradient(
+    140deg,
+    #6c6c72,
+    #2b2b2f 26%,
+    #5c5c62 50%,
+    #1e1e21 76%,
+    #4a4a50
+  );
+  box-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 0.14),
+    0 18px 34px -14px rgb(0 0 0 / 0.72),
+    0 42px 84px -26px rgb(0 0 0 / 0.78);
+}
+
+.iphone-frame[data-iphone-gl] .iphone-shell {
+  background: transparent;
+  box-shadow: none;
+}
+
+.iphone-bezel {
+  position: absolute;
+  inset: var(--ip-band);
+  border-radius: calc(var(--ip-radius) - var(--ip-band));
+  background: #020203;
+  box-shadow:
+    inset 0 0 0 0.75px rgb(0 0 0 / 0.9),
+    inset 0 0 calc(var(--ip-band) * 1.6) rgb(255 255 255 / 0.05);
+}
+
+.iphone-screen {
+  container-type: inline-size;
+  position: absolute;
+  inset: var(--ip-bezel);
+  overflow: hidden;
+  border-radius: calc(var(--ip-radius) - var(--ip-band) - var(--ip-bezel));
+  background: #000;
+}
+
+.iphone-screen > .desk-screen {
+  width: 100%;
+  height: 100%;
+}
+
+/* Fallback subtle diagonal glass sheen when WebGL2 reflection is unavailable. */
+.iphone-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: linear-gradient(
+    115deg,
+    rgb(255 255 255 / 0.14),
+    transparent 32% 64%,
+    rgb(255 255 255 / 0.05)
+  );
+  pointer-events: none;
+}
+
+.iphone-frame[data-iphone-reflect] .iphone-screen::after {
+  display: none;
+}
+
+.iphone-reflect {
+  position: absolute;
+  inset: var(--ip-band);
+  z-index: 5;
+  width: calc(100% - var(--ip-band) * 2);
+  height: calc(100% - var(--ip-band) * 2);
+  border-radius: calc(var(--ip-radius) - var(--ip-band));
+  pointer-events: none;
+}
+
+.iphone-frame:not([data-iphone-reflect]) .iphone-reflect {
+  display: none;
+}
+
+.iphone-status {
+  --ip-ink: #14151a;
+
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 4;
+  display: flex;
+  height: 14.68cqi;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ip-ink);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
+    system-ui, sans-serif;
+  font-size: 4.23cqi;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
+}
+
+html.dark .iphone-status,
+html.dark .iphone-home {
+  --ip-ink: #f5f5f7;
+}
+
+.iphone-time,
+.iphone-signals {
+  display: flex;
+  width: 34.33cqi;
+  align-items: center;
+  justify-content: center;
+  gap: 1.49cqi;
+}
+
+.iphone-time {
+  padding-left: 2.49cqi;
+}
+
+.iphone-signals {
+  padding-right: 2.49cqi;
+}
+
+.iphone-bars {
+  width: 4.48cqi;
+  height: 2.99cqi;
+}
+
+.iphone-wifi {
+  width: 4.23cqi;
+  height: 2.99cqi;
+}
+
+.iphone-battery {
+  width: 6.97cqi;
+  height: 3.23cqi;
+}
+
+.iphone-island {
+  position: absolute;
+  top: 2.74cqi;
+  left: 50%;
+  z-index: 5;
+  width: 31.34cqi;
+  height: 9.2cqi;
+  border-radius: 999px;
+  background: #000;
+  translate: -50% 0;
+  pointer-events: none;
+}
+
+.iphone-lens {
+  position: absolute;
+  top: 50%;
+  right: 3.23cqi;
+  width: 2.74cqi;
+  height: 2.74cqi;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      circle at 34% 32%,
+      rgb(150 170 255 / 0.55) 0 0.8px,
+      transparent 1.6px
+    ),
+    radial-gradient(
+      circle at 50% 50%,
+      #1b2233 0,
+      #0b0e16 52%,
+      #050608 70%,
+      #000 100%
+    );
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.04);
+  translate: 0 -50%;
+}
+
+.iphone-home {
+  --ip-ink: #14151a;
+
+  position: absolute;
+  bottom: 1.99cqi;
+  left: 50%;
+  z-index: 4;
+  width: 34.83cqi;
+  height: 1.24cqi;
+  border-radius: 999px;
+  background: var(--ip-ink);
+  opacity: 0.9;
+  translate: -50% 0;
+  pointer-events: none;
+}

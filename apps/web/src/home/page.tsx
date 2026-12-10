@@ -203,11 +203,22 @@ function Product({ hero }: { hero: ReactNode }) {
   const [active, setActive] = useState(0);
   const [run, setRun] = useState(0);
   const [warmDesk, setWarmDesk] = useState(false);
+  const [isPhone, setIsPhone] = useState(false);
   const current = STEPS[active] ?? STEPS[0];
   const sectionRef = useRef<HTMLElement>(null);
   const pinRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const stepperRef = useRef<BeatStepper | null>(null);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 820px)");
+    const sync = () => setIsPhone(query.matches);
+
+    sync();
+    query.addEventListener("change", sync);
+
+    return () => query.removeEventListener("change", sync);
+  }, []);
 
   useEffect(() => {
     if (active > 0) setWarmDesk(true);
@@ -362,8 +373,13 @@ function Product({ hero }: { hero: ReactNode }) {
       </section>
       <div className="mac-layer">
         <div className="mac-pinned">
-          <MacBook className="walk-mac">
-            <Desk scene={current.id} run={run} warm={warmDesk} />
+          <MacBook className="walk-mac" scene={current.id} phone={isPhone}>
+            <Desk
+              scene={current.id}
+              run={run}
+              warm={warmDesk}
+              device={isPhone ? "phone" : "mac"}
+            />
           </MacBook>
         </div>
       </div>

@@ -19,6 +19,9 @@ import {
 
 import { MAC } from "./dimensions";
 import { buildMac, DECK } from "./model";
+import { createScreenLightAtlas, type ScreenScene } from "./screen-light";
+
+export type { ScreenScene };
 
 const RAD = Math.PI / 180;
 
@@ -30,8 +33,8 @@ const OPEN = Math.PI / 2 + LEAN;
 /** A long lens: the front of the base reads only a little wider than the lid, as in a product photograph. */
 const DISTANCE = 1100;
 
-/** A ceiling on the drawing buffer, so a very large window does not ask the GPU for a 4K multisampled target. */
-const MAX_PIXELS = 4_000_000;
+/** A ceiling on the drawing buffer so MSAA keeps crisp edges at native Retina density on desktop displays. */
+const MAX_PIXELS = 10_000_000;
 
 /** The pose the Mac waits in beside the hero copy: turned toward the text and seen a little from above. */
 const HERO = {
@@ -48,7 +51,20 @@ const ENTER = {
   sink: 26,
 } as const;
 
+/** The overhead dark-studio pose matching the walkthrough section; slowly opens further after landing. */
+const WALK = {
+  open: 124 * RAD,
+  openSettled: 135 * RAD,
+  settleMs: 1600,
+  pitch: 68 * RAD,
+  y: -18,
+  z: 24,
+  scale: 0.73,
+} as const;
+
 const LOOK = { yaw: 3.2 * RAD, pitch: 1.8 * RAD, ms: 380 } as const;
+
+const SCENE_MIX_MS = 340;
 
 type Panel = readonly [
   width: number,
@@ -195,10 +211,12 @@ export function createMac3D({
   host,
   canvas,
   lid,
+  scene: initialScene = "import",
 }: {
   host: HTMLElement;
   canvas: HTMLCanvasElement;
   lid: HTMLElement;
+  scene?: ScreenScene;
 }) {
   const renderer = new WebGLRenderer({
     canvas,
@@ -215,6 +233,11 @@ export function createMac3D({
 
   let dark = root.classList.contains("dark");
   const environment = studio(renderer);
+
+  const screenLights = createScreenLightAtlas(
+    renderer.capabilities.getMaxAnisotropy(),
+  );
+
   const scene = new Scene();
   const camera = new PerspectiveCamera();
 
@@ -249,16 +272,27 @@ export function createMac3D({
   let shadowAngle = NaN;
   mac.rig.add(key, key.target);
 
+  const rim = new DirectionalLight(0xdce6f5, 0);
+  rim.position.set(0, 180, -360);
+  rim.target.position.set(0, 160, -10);
+  mac.machine.add(rim, rim.target);
+
   const displayLight = new PointLight(0xf3f5fa);
   displayLight.position.set(0, MAC.screenHeight * 0.52, 18);
   mac.lid.add(displayLight);
   scene.add(mac.rig);
 
   let needsRender = true;
+  let curScene: ScreenScene = initialScene;
+  let prevScene: ScreenScene = initialScene;
+  let sceneMix = 1;
+  let sceneMixedAt = 0;
+  let texA = screenLights.get(initialScene, dark);
+  let texB = texA;
 
   const dress = () => {
-    scene.environmentIntensity = dark ? 0.9 : 1.12;
-
+    texA = screenLights.get(prevScene, dark);
+    texB = screenLights.get(curScene, dark);
     mac.setDark(dark);
     needsRender = true;
   };
@@ -271,6 +305,10 @@ export function createMac3D({
   const corner = new Vector3();
   const facing = new Vector3();
   const toward = new Vector3();
+  const lidOrigin = new Vector3();
+  const lidUp = new Vector3();
+  const lidNormal = new Vector3();
+  const camMachPos = new Vector3();
   const quad = [0, 0, 0, 0, 0, 0, 0, 0];
 
   const frame = {
@@ -287,6 +325,8 @@ export function createMac3D({
   const look = { x: 0, y: 0, toX: 0, toY: 0 };
 
   let progress = 0;
+  let walkSettle = 0;
+  let walkSettleAt = 0;
   let disposed = false;
   let born = 0;
   let entered = false;
@@ -341,6 +381,7 @@ export function createMac3D({
       (frame.height / 2 - (frame.top + frame.lidHeight / 2)) / scale;
 
     mac.hinge.rotation.x = Math.PI / 2 - OPEN;
+    mac.rig.scale.setScalar(1);
     mac.rig.rotation.set(0, 0, 0);
     mac.rig.position.set(0, DECK, MAC.depth * 0.45);
     mac.rig.updateMatrixWorld(true);
@@ -422,6 +463,20 @@ export function createMac3D({
     const now = performance.now();
     const still = isStill();
     const away = still ? 0 : 1 - clamp(progress);
+    const walk = 1 - away;
+
+    if (still) {
+      walkSettle = walk >= 0.5 ? 1 : 0;
+      walkSettleAt = 0;
+    } else if (walk >= 0.92) {
+      if (walkSettleAt === 0) walkSettleAt = now;
+      walkSettle = clamp((now - walkSettleAt) / WALK.settleMs);
+    } else if (walk < 0.85) {
+      walkSettle = 0;
+      walkSettleAt = 0;
+    }
+
+    const settling = !still && walk >= 0.92 && walkSettle < 1;
 
     const waking = !entered;
 
@@ -441,9 +496,13 @@ export function createMac3D({
     look.y += (look.toY - look.y) * follow;
     drawnAt = now;
 
+    const blending = sceneMix < 1;
+
     if (
       !waking &&
       !needsRender &&
+      !blending &&
+      !settling &&
       Math.abs(away - lastAway) <= 1e-6 &&
       Math.abs(look.x - lastLookX) <= 1e-6 &&
       Math.abs(look.y - lastLookY) <= 1e-6
@@ -456,21 +515,38 @@ export function createMac3D({
     lastLookX = look.x;
     lastLookY = look.y;
 
+    if (blending) sceneMix = clamp((now - sceneMixedAt) / SCENE_MIX_MS);
+
     const alive = away * eased;
+    const walkLight = smooth(walk);
 
     const yaw = HERO.yaw * away + look.x * LOOK.yaw * alive;
 
     const pitch =
+      WALK.pitch * walk +
       HERO.pitch * away +
       look.y * LOOK.pitch * alive +
       ENTER.pitch * (1 - eased);
 
-    const open = OPEN + (HERO.open - OPEN) * away;
+    const openEase = 1 - (1 - walkSettle) ** 3;
+
+    const extraOpen =
+      (WALK.openSettled - WALK.open) *
+      smooth(clamp((walk - 0.85) / 0.15)) *
+      openEase;
+
+    const open = (WALK.open + extraOpen) * walk + HERO.open * away;
 
     mac.hinge.rotation.x =
       Math.PI / 2 - (ENTER.shut + (open - ENTER.shut) * eased);
+    mac.rig.scale.setScalar(1 + (WALK.scale - 1) * walk);
     mac.rig.rotation.set(pitch, yaw, 0);
-    mac.rig.position.set(0, DECK - ENTER.sink * (1 - eased), MAC.depth * 0.45);
+    mac.rig.position.set(
+      0,
+      DECK + WALK.y * walk - ENTER.sink * (1 - eased),
+      MAC.depth * 0.45 + WALK.z * walk,
+    );
+    mac.rig.updateMatrixWorld(true);
 
     const hingeDelta = Math.abs(mac.hinge.rotation.x - shadowAngle);
 
@@ -480,27 +556,46 @@ export function createMac3D({
       Math.abs(look.toY - look.y) <= 0.0005;
 
     if (
-      !Number.isFinite(shadowAngle) ||
-      hingeDelta > 0.04 ||
-      (((waking && entered) || away < 0.0005 || settledShadow) &&
-        hingeDelta > 0.0005)
+      walkLight < 0.98 &&
+      (!Number.isFinite(shadowAngle) ||
+        hingeDelta > 0.04 ||
+        (((waking && entered) || away < 0.0005 || settledShadow) &&
+          hingeDelta > 0.0005))
     ) {
       shadowAngle = mac.hinge.rotation.x;
       renderer.shadowMap.needsUpdate = true;
     }
 
     const screenOn = smooth(clamp((enter - 0.46) / 0.4));
-    displayLight.intensity = (dark ? 1250 : 8200) * screenOn;
+    scene.environmentIntensity =
+      (dark ? 0.82 : 1.12) * (1 - walkLight) + 0.055 * walkLight;
+    key.intensity = 1.25 * (1 - walkLight);
+    rim.intensity = 0.75 * walkLight;
+    displayLight.intensity = (dark ? 850 : 7800) * screenOn * (1 - walkLight);
+
+    mac.lid.localToWorld(lidOrigin.set(0, 0, 0.03));
+    mac.machine.worldToLocal(lidOrigin);
+    mac.lid.localToWorld(lidUp.set(0, 1, 0.03));
+    mac.machine.worldToLocal(lidUp).sub(lidOrigin).normalize();
+    mac.lid.localToWorld(lidNormal.set(0, 0, 1.03));
+    mac.machine.worldToLocal(lidNormal).sub(lidOrigin).normalize();
+    mac.machine.worldToLocal(camMachPos.copy(camera.position));
+
+    mac.updateLighting({
+      walkMix: walkLight,
+      screenOn,
+      screenMix: smooth(sceneMix),
+      screenA: texA,
+      screenB: texB,
+      lidOrigin,
+      lidUp,
+      lidNormal,
+      camMachPos,
+    });
+
     renderer.render(scene, camera);
 
     if (waking) wake(enter, screenOn);
-
-    if (away < 0.0005 && entered) {
-      setLid("", "");
-      setGlass("");
-
-      return;
-    }
 
     const half = MAC.width / 2;
 
@@ -514,7 +609,7 @@ export function createMac3D({
     facing.set(0, 0, 1).transformDirection(mac.lid.matrixWorld);
 
     const incidence = facing.dot(toward);
-    setGlass(clamp(1 - incidence).toFixed(2));
+    setGlass((clamp(1 - incidence) * (1 - walkLight * 0.85)).toFixed(2));
 
     const matrix =
       incidence > 0.03
@@ -525,9 +620,11 @@ export function createMac3D({
     setLid(matrix ?? "", matrix ? "" : "0");
   };
 
-  /** The resting hero glides as one composited layer. Only a change of 3D pose needs another render. */
+  /** The resting hero glides as one composited layer. Only a change of 3D pose or scene light fade needs another render. */
   const moving = () =>
     !entered ||
+    sceneMix < 1 ||
+    (!isStill() && progress >= 0.92 && walkSettle < 1) ||
     (!isStill() &&
       progress < 0.99 &&
       Math.max(Math.abs(look.toX - look.x), Math.abs(look.toY - look.y)) >
@@ -610,33 +707,58 @@ export function createMac3D({
   tick();
   host.dataset.gl = "";
 
-  return () => {
-    disposed = true;
-    styled.disconnect();
-    themed.disconnect();
-    sized.disconnect();
-    shown.disconnect();
-    cancelAnimationFrame(raf);
-    reduce.removeEventListener("change", redraw);
-    narrow.removeEventListener("change", refit);
-    canvas.removeEventListener("webglcontextrestored", redraw);
-    window.removeEventListener("pointermove", point);
-    document.removeEventListener("visibilitychange", run);
-    delete host.dataset.gl;
-    delete host.dataset.on;
-    rig?.style.removeProperty("--mac-in");
-    rig?.style.removeProperty("--mac-on");
-    lid.style.transform = "";
-    lid.style.opacity = "";
-    glass?.style.removeProperty("--glass-angle");
-    lastLidTransform = "";
-    lastLidOpacity = "";
-    lastGlassAngle = "";
-    lastMacIn = "";
-    lastMacOn = "";
-    key.shadow.dispose();
-    mac.dispose();
-    environment.dispose();
-    renderer.dispose();
+  const setScene = (next: ScreenScene) => {
+    if (next === curScene) return;
+    prevScene = curScene;
+    curScene = next;
+    texA = screenLights.get(prevScene, dark);
+    texB = screenLights.get(curScene, dark);
+
+    if (reduce.matches || host.closest(".is-reduced") !== null) {
+      sceneMix = 1;
+      texA = texB;
+    } else {
+      sceneMix = 0;
+      sceneMixedAt = performance.now();
+    }
+
+    needsRender = true;
+    run();
+  };
+
+  return {
+    setScene,
+    dispose: () => {
+      disposed = true;
+      styled.disconnect();
+      themed.disconnect();
+      sized.disconnect();
+      shown.disconnect();
+      cancelAnimationFrame(raf);
+      reduce.removeEventListener("change", redraw);
+      narrow.removeEventListener("change", refit);
+      canvas.removeEventListener("webglcontextrestored", redraw);
+      window.removeEventListener("pointermove", point);
+      document.removeEventListener("visibilitychange", run);
+      delete host.dataset.gl;
+      delete host.dataset.on;
+      rig?.style.removeProperty("--mac-in");
+      rig?.style.removeProperty("--mac-on");
+      lid.style.transform = "";
+      lid.style.opacity = "";
+      glass?.style.removeProperty("--glass-angle");
+      lastLidTransform = "";
+      lastLidOpacity = "";
+      lastGlassAngle = "";
+      lastMacIn = "";
+      lastMacOn = "";
+      key.shadow.dispose();
+      key.dispose();
+      rim.dispose();
+      screenLights.dispose();
+      mac.dispose();
+      environment.dispose();
+      renderer.dispose();
+    },
   };
 }

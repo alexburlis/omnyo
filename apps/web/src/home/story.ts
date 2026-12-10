@@ -1453,7 +1453,7 @@ export function startStory(
           : null,
       );
 
-      if (visible) {
+      if (visible && element !== scenes.app) {
         setVar(element, "--bg", bgColor);
         setVar(element, "--fg", fgColor);
         setNumber(element, "--stage-mix", toneMix);

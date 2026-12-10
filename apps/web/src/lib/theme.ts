@@ -2,6 +2,8 @@ import themeInitSource from "./theme-init.js?raw";
 
 export type Theme = "light" | "dark";
 
+export const DEFAULT_THEME: Theme = "dark";
+
 export const DARK_SCHEME_QUERY = "(prefers-color-scheme: dark)";
 
 export const THEME_STORAGE_KEY = "omnyo.theme";
@@ -12,9 +14,9 @@ export const THEME_COLORS: Readonly<Record<Theme, string>> = {
 };
 
 export const THEME_INIT = `(${themeInitSource})(${[
-  DARK_SCHEME_QUERY,
   THEME_STORAGE_KEY,
   THEME_COLORS,
+  DEFAULT_THEME,
 ]
   .map((value) => JSON.stringify(value))
   .join(",")})`;
@@ -23,9 +25,6 @@ const listeners = new Set<() => void>();
 
 export const currentTheme = (): Theme =>
   document.documentElement.classList.contains("dark") ? "dark" : "light";
-
-const systemTheme = (): Theme =>
-  matchMedia(DARK_SCHEME_QUERY).matches ? "dark" : "light";
 
 function chosenTheme(): Theme | null {
   try {
@@ -46,7 +45,7 @@ function storeChoice(theme: Theme | null): void {
   }
 }
 
-function showTheme(theme: Theme, chosen: boolean): void {
+function showTheme(theme: Theme): void {
   const changed = currentTheme() !== theme;
 
   document.documentElement.classList.toggle("dark", theme === "dark");
@@ -54,8 +53,7 @@ function showTheme(theme: Theme, chosen: boolean): void {
   for (const meta of document.querySelectorAll<HTMLMetaElement>(
     'meta[name="theme-color"]',
   )) {
-    const scheme: Theme = meta.media.includes("dark") ? "dark" : "light";
-    meta.content = THEME_COLORS[chosen ? theme : scheme];
+    meta.content = THEME_COLORS[theme];
   }
 
   if (!changed) return;
@@ -64,10 +62,8 @@ function showTheme(theme: Theme, chosen: boolean): void {
 }
 
 export function setTheme(theme: Theme): void {
-  const chosen = theme !== systemTheme();
-
-  storeChoice(chosen ? theme : null);
-  showTheme(theme, chosen);
+  storeChoice(theme === DEFAULT_THEME ? null : theme);
+  showTheme(theme);
 }
 
 export function subscribeTheme(listener: () => void): () => void {
@@ -77,11 +73,8 @@ export function subscribeTheme(listener: () => void): () => void {
 }
 
 export function watchTheme(): () => void {
-  const media = matchMedia(DARK_SCHEME_QUERY);
-
   const sync = () => {
-    const chosen = chosenTheme();
-    showTheme(chosen ?? systemTheme(), chosen !== null);
+    showTheme(chosenTheme() ?? DEFAULT_THEME);
   };
 
   const syncStorage = (event: StorageEvent) => {
@@ -89,11 +82,9 @@ export function watchTheme(): () => void {
   };
 
   sync();
-  media.addEventListener("change", sync);
   window.addEventListener("storage", syncStorage);
 
   return () => {
-    media.removeEventListener("change", sync);
     window.removeEventListener("storage", syncStorage);
   };
 }

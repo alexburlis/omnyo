@@ -8,7 +8,7 @@
      apps/app/src/components/ui/theme.css so the in-page app mocks keep the
      app's neutral look. They sit on the paper canvas like real windows.
    Dark mode swaps both layers' anchors in the `.dark` block; the class is set
-   pre-paint by THEME_INIT in __root.tsx from the system color scheme.
+   in SSR and synced pre-paint by THEME_INIT in __root.tsx (defaulting to dark).
    All color-mix() interpolation is done `in oklab`, never `in oklch`, so a
    chromatic mix keeps its hue. */
 

@@ -70,6 +70,8 @@ const DESIGN_WIDTH = 1152;
 
 const COMPACT_WIDTH = 540;
 
+const PHONE_WIDTH = 390;
+
 const COMPACT_BELOW = 520;
 
 type Agent = "claude-code" | "codex";
@@ -1440,18 +1442,21 @@ const SCENES: Record<DeskScene, ComponentType> = {
 const ALL_SCENES: readonly DeskScene[] = ["import", "answer", "check", "board"];
 
 /**
- * A fixed-size macOS desktop scaled to whatever screen it is given, so every viewport sees the same layout.
- * `run` restarts the scene's choreography.
+ * A fixed-size macOS desktop (or iPhone screen on narrow viewports) scaled to fit its frame,
+ * so every viewport sees the same layout. `run` restarts the scene's choreography.
  */
 export function Desk({
   scene,
   run,
   warm = false,
+  device = "mac",
 }: {
   scene: DeskScene;
   run: number;
   warm?: boolean;
+  device?: "mac" | "phone";
 }) {
+  const isPhone = device === "phone";
   const ref = useRef<HTMLDivElement>(null);
   const runRef = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
@@ -1519,12 +1524,15 @@ export function Desk({
 
       if (width === 0) return;
 
-      const small = width < COMPACT_BELOW;
+      const small = isPhone || width < COMPACT_BELOW;
 
       setCompact(small);
       screen.style.setProperty(
         "--desk-fit",
-        String(width / (small ? COMPACT_WIDTH : DESIGN_WIDTH)),
+        String(
+          width /
+            (isPhone ? PHONE_WIDTH : small ? COMPACT_WIDTH : DESIGN_WIDTH),
+        ),
       );
     };
 
@@ -1535,7 +1543,7 @@ export function Desk({
     observer.observe(screen);
 
     return () => observer.disconnect();
-  }, []);
+  }, [isPhone]);
 
   const panelsToRender = mounted.includes(scene)
     ? mounted
@@ -1544,11 +1552,11 @@ export function Desk({
   return (
     <div
       ref={ref}
-      className={`desk-screen is-${scene}${compact ? " is-compact" : ""}`}
+      className={`desk-screen is-${scene}${compact || isPhone ? " is-compact" : ""}${isPhone ? " is-phone" : ""}`}
       aria-hidden="true"
     >
       <div className="desk">
-        <MenuBar />
+        {isPhone ? null : <MenuBar />}
         <div className="walk-window" data-anchor="product-frame">
           <div className="dk">
             <div className="dk-run" ref={runRef}>

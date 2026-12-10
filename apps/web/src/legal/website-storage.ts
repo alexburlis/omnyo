@@ -79,7 +79,7 @@ export const WEBSITE_STORAGE: readonly StorageGroup[] = [
   {
     id: "display",
     title: "Necessary: your light or dark choice",
-    when: "Set only when you switch to the mode your device does not use. Switching back to your device’s mode deletes it. It holds only “light” or “dark” and never leaves your browser.",
+    when: "Set only when you switch to light mode. Switching back to dark mode deletes it. It holds only “light” and never leaves your browser.",
     basis: "Needed to keep the display setting you chose (§25(2) no. 2 TDDDG).",
     items: [
       {

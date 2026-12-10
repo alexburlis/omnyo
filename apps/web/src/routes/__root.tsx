@@ -155,12 +155,12 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   });
 
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className="dark" suppressHydrationWarning>
       <head>
         <meta
           name="theme-color"
           media="(prefers-color-scheme: light)"
-          content={THEME_COLORS.light}
+          content={THEME_COLORS.dark}
         />
         <meta
           name="theme-color"

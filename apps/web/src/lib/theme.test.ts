@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  DEFAULT_THEME,
   THEME_COLORS,
   THEME_INIT,
   THEME_STORAGE_KEY,
@@ -26,12 +27,14 @@ function fakeBrowser({
   osDark,
   stored = null,
   storageThrows = false,
+  initialDark = true,
 }: {
   osDark: boolean;
   stored?: string | null;
   storageThrows?: boolean;
+  initialDark?: boolean;
 }) {
-  const classes = new Set<string>();
+  const classes = new Set<string>(initialDark ? ["dark"] : []);
   const values = new Map<string, string>();
   const schemeListeners = new Set<() => void>();
   const windowListeners = new Set<(event: { key: string | null }) => void>();
@@ -149,18 +152,21 @@ afterEach(() => {
 });
 
 describe("THEME_INIT", () => {
-  it("follows the system when no theme was chosen", () => {
-    expect(runThemeInit(fakeBrowser({ osDark: true })).classes).toEqual(
-      new Set(["dark"]),
-    );
-    expect(runThemeInit(fakeBrowser({ osDark: false })).classes).toEqual(
-      new Set(),
-    );
+  it("defaults to dark regardless of system preference when no theme was chosen", () => {
+    expect(DEFAULT_THEME).toBe("dark");
+    expect(
+      runThemeInit(fakeBrowser({ osDark: true, initialDark: false })).classes,
+    ).toEqual(new Set(["dark"]));
+    expect(
+      runThemeInit(fakeBrowser({ osDark: false, initialDark: false })).classes,
+    ).toEqual(new Set(["dark"]));
     expect(landingCss).toMatch(/\n\.dark \{\n  color-scheme: dark;\n  --bg: /u);
   });
 
-  it("applies a chosen theme over the system and tints the browser to match", () => {
-    const dark = runThemeInit(fakeBrowser({ osDark: false, stored: "dark" }));
+  it("applies a chosen theme over the default and tints the browser to match", () => {
+    const dark = runThemeInit(
+      fakeBrowser({ osDark: false, stored: "dark", initialDark: false }),
+    );
 
     expect(dark.classes).toEqual(new Set(["dark"]));
     expect(dark.metas.map((meta) => meta.content)).toEqual([
@@ -168,7 +174,9 @@ describe("THEME_INIT", () => {
       THEME_COLORS.dark,
     ]);
 
-    const light = runThemeInit(fakeBrowser({ osDark: true, stored: "light" }));
+    const light = runThemeInit(
+      fakeBrowser({ osDark: true, stored: "light", initialDark: true }),
+    );
 
     expect(light.classes).toEqual(new Set());
     expect(light.metas.map((meta) => meta.content)).toEqual([
@@ -177,42 +185,46 @@ describe("THEME_INIT", () => {
     ]);
   });
 
-  it("falls back to the system when storage is blocked or holds another value", () => {
+  it("falls back to dark when storage is blocked or holds another value", () => {
     expect(
-      runThemeInit(fakeBrowser({ osDark: true, storageThrows: true })).classes,
+      runThemeInit(
+        fakeBrowser({ osDark: false, storageThrows: true, initialDark: false }),
+      ).classes,
     ).toEqual(new Set(["dark"]));
     expect(
-      runThemeInit(fakeBrowser({ osDark: false, stored: "sepia" })).classes,
-    ).toEqual(new Set());
+      runThemeInit(
+        fakeBrowser({ osDark: false, stored: "sepia", initialDark: false }),
+      ).classes,
+    ).toEqual(new Set(["dark"]));
   });
 });
 
 describe("setTheme", () => {
-  it("stores only a choice that differs from the system", () => {
-    const browser = install(fakeBrowser({ osDark: false }));
+  it("stores only a non-default choice and updates theme-color metas", () => {
+    const browser = install(fakeBrowser({ osDark: false, initialDark: true }));
     const notified = vi.fn();
     const stop = subscribeTheme(notified);
-
-    setTheme("dark");
-
-    expect(currentTheme()).toBe("dark");
-    expect(browser.values.get(THEME_STORAGE_KEY)).toBe("dark");
-    expect(browser.metas.map((meta) => meta.content)).toEqual([
-      THEME_COLORS.dark,
-      THEME_COLORS.dark,
-    ]);
 
     setTheme("light");
 
     expect(currentTheme()).toBe("light");
-    expect(browser.values.has(THEME_STORAGE_KEY)).toBe(false);
+    expect(browser.values.get(THEME_STORAGE_KEY)).toBe("light");
     expect(browser.metas.map((meta) => meta.content)).toEqual([
       THEME_COLORS.light,
+      THEME_COLORS.light,
+    ]);
+
+    setTheme("dark");
+
+    expect(currentTheme()).toBe("dark");
+    expect(browser.values.has(THEME_STORAGE_KEY)).toBe(false);
+    expect(browser.metas.map((meta) => meta.content)).toEqual([
+      THEME_COLORS.dark,
       THEME_COLORS.dark,
     ]);
     expect(notified).toHaveBeenCalledTimes(2);
 
-    setTheme("light");
+    setTheme("dark");
 
     expect(notified).toHaveBeenCalledTimes(2);
     stop();
@@ -220,49 +232,49 @@ describe("setTheme", () => {
 
   it("still switches the page when storage is blocked", () => {
     const browser = install(
-      fakeBrowser({ osDark: false, storageThrows: true }),
+      fakeBrowser({ osDark: false, storageThrows: true, initialDark: true }),
     );
 
-    setTheme("dark");
+    setTheme("light");
 
-    expect(browser.classes).toEqual(new Set(["dark"]));
+    expect(browser.classes).toEqual(new Set());
   });
 });
 
 describe("watchTheme", () => {
-  it("follows system changes until a theme is chosen", () => {
-    const browser = install(fakeBrowser({ osDark: false }));
+  it("stays dark regardless of system changes and honors explicit choices", () => {
+    const browser = install(fakeBrowser({ osDark: false, initialDark: false }));
     const stop = watchTheme();
 
+    expect(currentTheme()).toBe("dark");
     browser.setOsDark(true);
+    browser.setOsDark(false);
     expect(currentTheme()).toBe("dark");
 
     setTheme("light");
-    browser.setOsDark(false);
     browser.setOsDark(true);
     expect(currentTheme()).toBe("light");
 
     stop();
     browser.values.delete(THEME_STORAGE_KEY);
-    browser.setOsDark(false);
     browser.setOsDark(true);
     expect(currentTheme()).toBe("light");
   });
 
   it("picks up a choice made in another tab", () => {
-    const browser = install(fakeBrowser({ osDark: false }));
+    const browser = install(fakeBrowser({ osDark: false, initialDark: true }));
     const stop = watchTheme();
 
-    browser.values.set(THEME_STORAGE_KEY, "dark");
+    browser.values.set(THEME_STORAGE_KEY, "light");
     browser.storageEvent("unrelated");
-    expect(currentTheme()).toBe("light");
+    expect(currentTheme()).toBe("dark");
 
     browser.storageEvent(THEME_STORAGE_KEY);
-    expect(currentTheme()).toBe("dark");
+    expect(currentTheme()).toBe("light");
 
     browser.values.clear();
     browser.storageEvent(null);
-    expect(currentTheme()).toBe("light");
+    expect(currentTheme()).toBe("dark");
     stop();
   });
 });

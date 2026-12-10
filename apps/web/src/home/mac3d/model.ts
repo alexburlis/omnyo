@@ -1,6 +1,7 @@
 import {
   CanvasTexture,
   CylinderGeometry,
+  DataTexture,
   Group,
   LinearFilter,
   Mesh,
@@ -8,8 +9,10 @@ import {
   MeshStandardMaterial,
   PlaneGeometry,
   RepeatWrapping,
+  RGBAFormat,
   SRGBColorSpace,
   ShaderChunk,
+  Vector3,
   type BufferGeometry,
   type Material,
   type Texture,
@@ -392,7 +395,243 @@ export function buildMac(anisotropy: number, environment: Texture) {
     return item;
   };
 
+  const fallbackScreen = keep(
+    new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, RGBAFormat),
+  );
+
+  fallbackScreen.colorSpace = SRGBColorSpace;
+  fallbackScreen.needsUpdate = true;
+
+  const screenUniforms = {
+    uWalkMix: { value: 0 },
+    uScreenOn: { value: 1 },
+    uDark: { value: 0 },
+    uScreenMix: { value: 1 },
+    uScreenA: { value: fallbackScreen as Texture },
+    uScreenB: { value: fallbackScreen as Texture },
+    uLidOrigin: { value: new Vector3() },
+    uLidUp: { value: new Vector3(0, 1, 0) },
+    uLidNormal: { value: new Vector3(0, 0, 1) },
+    uCamMachPos: { value: new Vector3(0, 200, 1000) },
+  };
+
+  const SCREEN_GLSL = `
+    uniform float uWalkMix;
+    uniform float uScreenOn;
+    uniform float uDark;
+    uniform float uScreenMix;
+    uniform sampler2D uScreenA;
+    uniform sampler2D uScreenB;
+    uniform vec3 uLidOrigin;
+    uniform vec3 uLidUp;
+    uniform vec3 uLidNormal;
+    uniform vec3 uCamMachPos;
+    vec3 sampleScreenAtlas(vec2 uv, float blurMix) {
+      float u = clamp(uv.x, 0.015, 0.985);
+      float v = clamp(uv.y, 0.0, 1.0);
+      float vSharp = mix(0.525, 0.975, v);
+      float vBroad = mix(0.025, 0.475, v);
+      vec3 colA = mix(texture2D(uScreenA, vec2(u, vSharp)).rgb, texture2D(uScreenA, vec2(u, vBroad)).rgb, blurMix);
+      vec3 colB = mix(texture2D(uScreenB, vec2(u, vSharp)).rgb, texture2D(uScreenB, vec2(u, vBroad)).rgb, blurMix);
+      return mix(colA, colB, uScreenMix);
+    }
+    vec3 evalScreenBand(
+      float bv,
+      float bw,
+      float screenWidth,
+      float screenBottom,
+      float screenHeight,
+      vec3 pos,
+      vec3 N,
+      vec3 V,
+      vec3 R,
+      float denom,
+      float effRough,
+      float bevelSharp,
+      vec3 F0
+    ) {
+      vec3 pBand = uLidOrigin + uLidUp * (screenBottom + bv * screenHeight);
+      float tRay = clamp(dot(pBand - pos, uLidNormal) / min(denom, -0.05), 2.0, 420.0);
+      float tProj = clamp(max(pBand.y - pos.y, 4.0) / max(R.y, 0.25), 2.0, 380.0);
+      float rayBlend = smoothstep(-0.04, -0.22, denom);
+      float tBand = mix(tProj, tRay, rayBlend);
+      float hitX = pos.x + R.x * tBand;
+      float bu = clamp((hitX - uLidOrigin.x) / screenWidth + 0.5, 0.015, 0.985);
+      vec3 S = pBand + vec3((bu - 0.5) * screenWidth, 0.0, 0.0);
+      vec3 Lvec = S - pos;
+      float sDist = length(Lvec);
+      vec3 L = Lvec / max(sDist, 1.0);
+      vec3 H = normalize(L + V);
+      float NoH = max(dot(N, H), 0.0);
+      float NoL = max(dot(N, L), 0.0);
+      float VoH = max(dot(V, H), 0.0);
+      float emitCos = max(dot(uLidNormal, -L), 0.0);
+      float bandRough = mix(effRough, min(effRough, 0.22), bevelSharp * 0.72);
+      float alpha = bandRough * bandRough;
+      float a2 = alpha * alpha;
+      float dDenom = NoH * NoH * (a2 - 1.0) + 1.0;
+      float D = a2 / max(3.14159265 * dDenom * dDenom, 0.001);
+      vec3 F = F0 + (1.0 - F0) * pow(1.0 - VoH, 5.0);
+      float distFalloff = 1.0 / (1.0 + pow(sDist / 82.0, 2.0));
+      float blurMix = clamp(bandRough * 1.15 + sDist / 300.0 + 0.08, 0.20, 0.98);
+      vec3 sCol = sampleScreenAtlas(vec2(bu, bv), blurMix);
+      float bevelGain = 1.0 + bevelSharp * 0.38;
+      return sCol * F * D * NoL * emitCos * distFalloff * (bw * bevelGain);
+    }
+  `;
+
+  type ScreenLightOptions = {
+    specGain: number;
+    diffGain: number;
+    zDecay: number;
+    specRough: string;
+    metal: string;
+    mirrorGain?: number;
+    hingeOcclude?: boolean;
+    bevelBoost?: boolean;
+    fadeBottom?: boolean;
+  };
+
+  const injectScreenLight = (
+    shader: {
+      uniforms: Record<string, { value: unknown }>;
+      vertexShader: string;
+      fragmentShader: string;
+    },
+    {
+      specGain,
+      diffGain,
+      zDecay,
+      specRough,
+      metal,
+      mirrorGain = 0,
+      hingeOcclude = false,
+      bevelBoost = false,
+      fadeBottom = true,
+    }: ScreenLightOptions,
+  ) => {
+    const screenBottom = MAC.lidHeight - MAC.screenTop - MAC.screenHeight;
+    Object.assign(shader.uniforms, screenUniforms);
+    shader.vertexShader =
+      "varying vec3 vMachPos;\nvarying vec3 vMachNormal;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvMachPos = position;\nvMachNormal = normalize(normal);",
+      );
+    shader.fragmentShader =
+      `varying vec3 vMachPos;\nvarying vec3 vMachNormal;\n${SCREEN_GLSL}\n` +
+      shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `float lightPower = max(uWalkMix, mix(0.12, 0.22, uDark)) * uScreenOn;
+        if (lightPower > 0.001) {
+          vec3 N = normalize(vMachNormal);
+          vec3 V = normalize(uCamMachPos - vMachPos);
+          vec3 R = reflect(-V, N);
+          float denom = dot(R, uLidNormal);
+          float effRough = clamp(${specRough}, 0.12, 0.88);
+          vec3 dndu = dFdx(N);
+          vec3 dndv = dFdy(N);
+          float variance = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 0.5);
+          float geoRough = sqrt(clamp(effRough * effRough + variance * 0.45, 0.035, 0.92));
+          float bevelSharp = ${bevelBoost ? "smoothstep(0.96, 0.52, N.y)" : "0.0"};
+          vec3 F0 = mix(vec3(0.042), diffuseColor.rgb, ${metal});
+          float themeGain = mix(1.0, 3.25, uDark);
+
+          vec3 specAccum =
+            evalScreenBand(0.09, 0.50, ${MAC.screenWidth.toFixed(1)}, ${screenBottom.toFixed(1)}, ${MAC.screenHeight.toFixed(1)}, vMachPos, N, V, R, denom, geoRough, bevelSharp, F0) +
+            evalScreenBand(0.36, 0.34, ${MAC.screenWidth.toFixed(1)}, ${screenBottom.toFixed(1)}, ${MAC.screenHeight.toFixed(1)}, vMachPos, N, V, R, denom, geoRough, bevelSharp, F0) +
+            evalScreenBand(0.72, 0.16, ${MAC.screenWidth.toFixed(1)}, ${screenBottom.toFixed(1)}, ${MAC.screenHeight.toFixed(1)}, vMachPos, N, V, R, denom, geoRough, bevelSharp, F0);
+          vec3 specLight = specAccum * (${specGain.toFixed(3)} * themeGain);
+
+          float diffU = clamp(vMachPos.x / ${MAC.screenWidth.toFixed(1)} + 0.5, 0.04, 0.96);
+          vec3 pLow = uLidOrigin + uLidUp * (${(screenBottom + MAC.screenHeight * 0.2).toFixed(1)}) + vec3(vMachPos.x * 0.72, 0.0, 0.0);
+          vec3 pHigh = uLidOrigin + uLidUp * (${(screenBottom + MAC.screenHeight * 0.62).toFixed(1)}) + vec3(vMachPos.x * 0.72, 0.0, 0.0);
+          vec3 d1 = pLow - vMachPos;
+          vec3 d2 = pHigh - vMachPos;
+          float r1 = length(d1);
+          float r2 = length(d2);
+          vec3 L1 = d1 / max(r1, 1.0);
+          vec3 L2 = d2 / max(r2, 1.0);
+          float w1 = max(dot(N, L1), 0.0) * max(dot(uLidNormal, -L1), 0.0) / (1.0 + pow(r1 / 92.0, 1.8));
+          float w2 = max(dot(N, L2), 0.0) * max(dot(uLidNormal, -L2), 0.0) / (1.0 + pow(r2 / 110.0, 1.8));
+          vec3 cLow =
+            sampleScreenAtlas(vec2(clamp(diffU - 0.13, 0.02, 0.98), 0.20), 0.92) * 0.25 +
+            sampleScreenAtlas(vec2(diffU, 0.20), 0.92) * 0.50 +
+            sampleScreenAtlas(vec2(clamp(diffU + 0.13, 0.02, 0.98), 0.20), 0.92) * 0.25;
+          vec3 cHigh =
+            sampleScreenAtlas(vec2(clamp(diffU - 0.13, 0.02, 0.98), 0.62), 0.98) * 0.25 +
+            sampleScreenAtlas(vec2(diffU, 0.62), 0.98) * 0.50 +
+            sampleScreenAtlas(vec2(clamp(diffU + 0.13, 0.02, 0.98), 0.62), 0.98) * 0.25;
+          float dZ = max(vMachPos.z + 18.0, 14.0);
+          float spanFactor = (atan(${(MAC.screenWidth / 2).toFixed(1)} - vMachPos.x, dZ) + atan(${(MAC.screenWidth / 2).toFixed(1)} + vMachPos.x, dZ)) / 3.14159265;
+          float zDecay = exp(-max(vMachPos.z - 12.0, 0.0) * ${zDecay.toFixed(4)});
+          vec3 diffLight = (cLow * w1 * 0.62 + cHigh * w2 * 0.55) * spanFactor * diffuseColor.rgb * (${diffGain.toFixed(3)} * zDecay * themeGain);
+
+          vec3 mirrorLight = vec3(0.0);
+          if (${mirrorGain.toFixed(3)} > 0.001) {
+            float mU = clamp(vMachPos.x / ${MAC.screenWidth.toFixed(1)} + 0.5, 0.03, 0.97);
+            float mV1 = clamp(vMachPos.z / 170.0 + 0.14, 0.14, 0.50);
+            float mV2 = clamp(mV1 + 0.22, 0.24, 0.72);
+            float mBlur = clamp(geoRough * 1.15 + 0.18, 0.32, 0.94);
+            vec3 mCol = mix(sampleScreenAtlas(vec2(mU, mV1), mBlur), sampleScreenAtlas(vec2(mU, mV2), min(mBlur + 0.14, 0.98)), 0.40);
+            float mFresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+            vec3 mRefl = mix(F0, vec3(0.42, 0.45, 0.50), 0.28 + 0.48 * mFresnel);
+            float mDecay = exp(-max(vMachPos.z - 2.0, 0.0) / 42.0) * max(N.y, 0.0);
+            mirrorLight = mCol * mRefl * (mDecay * spanFactor) * (${mirrorGain.toFixed(3)} * themeGain);
+          }
+
+          float hingeAO = 1.0;
+          if (${hingeOcclude ? "1" : "0"} > 0) {
+            float clutchMask = 1.0 - smoothstep(${(MAC.width / 2 - HINGE.ear - 2.0).toFixed(1)}, ${(MAC.width / 2 - HINGE.ear + 2.0).toFixed(1)}, abs(vMachPos.x));
+            hingeAO = mix(smoothstep(0.0, 2.8, vMachPos.z), smoothstep(1.2, 7.5, vMachPos.z), clutchMask);
+            hingeAO = mix(1.0, 0.22 + 0.78 * hingeAO, uWalkMix);
+          }
+
+          outgoingLight += (specLight + diffLight + mirrorLight) * (hingeAO * lightPower);
+        }
+        #include <opaque_fragment>`,
+      );
+
+    if (fadeBottom) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <dithering_fragment>",
+        `#include <dithering_fragment>
+        float walkFade = 1.0 - uWalkMix * smoothstep(160.0, 226.0, vMachPos.z);
+        gl_FragColor *= walkFade;`,
+      );
+    }
+  };
+
+  const injectBottomFade = (shader: {
+    uniforms: Record<string, { value: unknown }>;
+    vertexShader: string;
+    fragmentShader: string;
+  }) => {
+    shader.uniforms.uWalkMix = screenUniforms.uWalkMix;
+    shader.vertexShader =
+      "varying vec3 vFadePos;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvFadePos = position;",
+      );
+    shader.fragmentShader =
+      "varying vec3 vFadePos;\nuniform float uWalkMix;\n" +
+      shader.fragmentShader.replace(
+        "#include <dithering_fragment>",
+        `#include <dithering_fragment>
+        gl_FragColor *= 1.0 - uWalkMix * smoothstep(160.0, 226.0, vFadePos.z);`,
+      );
+  };
+
   const body = keep(
+    new MeshStandardMaterial({
+      color: 0x454545,
+      metalness: 0.83,
+      roughness: 0.39,
+    }),
+  );
+
+  const shellMetal = keep(
     new MeshStandardMaterial({
       color: 0x454545,
       metalness: 0.83,
@@ -448,8 +687,19 @@ export function buildMac(anisotropy: number, environment: Texture) {
       );
   };
 
-  pad.onBeforeCompile = studioReflection;
-  pad.customProgramCacheKey = () => "mac-studio";
+  pad.onBeforeCompile = (shader, renderer) => {
+    studioReflection(shader, renderer);
+    injectScreenLight(shader, {
+      specGain: 0.32,
+      diffGain: 0.03,
+      zDecay: 0.015,
+      specRough: "0.14",
+      metal: "0.0",
+      mirrorGain: 0.16,
+    });
+  };
+
+  pad.customProgramCacheKey = () => "mac-pad-lit";
 
   const finish: MeshStandardMaterial["onBeforeCompile"] = (
     shader,
@@ -475,10 +725,56 @@ export function buildMac(anisotropy: number, environment: Texture) {
       );
   };
 
-  body.onBeforeCompile = finish;
-  body.customProgramCacheKey = () => "mac-finish";
+  body.onBeforeCompile = (shader, renderer) => {
+    finish(shader, renderer);
+    shader.uniforms.uWalkMix = screenUniforms.uWalkMix;
+    shader.uniforms.uScreenOn = screenUniforms.uScreenOn;
+    shader.vertexShader =
+      "varying vec3 vLidNormal;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvLidNormal = normalize(normal);",
+      );
+    shader.fragmentShader =
+      "varying vec3 vLidNormal;\nuniform float uWalkMix;\nuniform float uScreenOn;\n" +
+      shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `if (uWalkMix > 0.001) {
+          float fwY = clamp(fwidth(vMetalPoint.y), 0.35, 2.5);
+          float fwX = clamp(fwidth(abs(vMetalPoint.x)), 0.35, 2.5);
+          float fwZ = clamp(fwidth(vMetalPoint.z), 0.25, 1.5);
+          float topRim = smoothstep(${(MAC.lidHeight - 2.6).toFixed(1)} - fwY, ${MAC.lidHeight.toFixed(1)}, vMetalPoint.y)
+            * smoothstep(-1.6 - fwZ, 0.0, vMetalPoint.z)
+            * smoothstep(0.12, 0.88, max(vLidNormal.y, 0.0) * 0.85 + max(vLidNormal.z, 0.0) * 0.50);
+          float sideRim = smoothstep(${(MAC.width / 2 - 2.4).toFixed(2)} - fwX, ${(MAC.width / 2).toFixed(2)}, abs(vMetalPoint.x))
+            * smoothstep(-1.6 - fwZ, 0.0, vMetalPoint.z)
+            * smoothstep(14.0, ${(MAC.lidHeight - 4.0).toFixed(1)}, vMetalPoint.y)
+            * smoothstep(0.14, 0.86, abs(vLidNormal.x) * 0.72 + max(vLidNormal.z, 0.0) * 0.48);
+          outgoingLight += (vec3(0.16, 0.172, 0.192) * topRim + vec3(0.075, 0.082, 0.096) * sideRim) * uWalkMix * (0.35 + 0.65 * uScreenOn);
+        }
+        #include <opaque_fragment>`,
+      );
+  };
 
-  const deckMetal = keep(body.clone());
+  body.customProgramCacheKey = () => "mac-lid-body";
+
+  shellMetal.onBeforeCompile = (shader, renderer) => {
+    finish(shader, renderer);
+    injectScreenLight(shader, {
+      specGain: 0.56,
+      diffGain: 0.36,
+      zDecay: 0.013,
+      specRough: "roughnessFactor * 0.66",
+      metal: "metalnessFactor",
+      mirrorGain: 0.68,
+      hingeOcclude: true,
+      bevelBoost: true,
+    });
+  };
+
+  shellMetal.customProgramCacheKey = () => "mac-shell-lit";
+
+  const deckMetal = keep(shellMetal.clone());
   const bores = keep(grilleTile(anisotropy));
 
   const grilleInner = WELL_WIDTH / 2 + 1;
@@ -487,6 +783,16 @@ export function buildMac(anisotropy: number, environment: Texture) {
   const grilleHalfWidth = (grilleOuter - grilleInner) / 2;
   deckMetal.onBeforeCompile = (shader, renderer) => {
     finish(shader, renderer);
+    injectScreenLight(shader, {
+      specGain: 0.72,
+      diffGain: 0.46,
+      zDecay: 0.012,
+      specRough: "roughnessFactor * 0.62",
+      metal: "metalnessFactor",
+      mirrorGain: 0.85,
+      hingeOcclude: true,
+      bevelBoost: true,
+    });
     shader.uniforms.speakerBores = { value: bores };
     shader.fragmentShader =
       "uniform sampler2D speakerBores;\n" +
@@ -503,7 +809,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
       );
   };
 
-  deckMetal.customProgramCacheKey = () => "mac-deck";
+  deckMetal.customProgramCacheKey = () => "mac-deck-lit";
 
   const glass = keep(
     new MeshStandardMaterial({
@@ -525,23 +831,61 @@ export function buildMac(anisotropy: number, environment: Texture) {
     }),
   );
 
-  cap.onBeforeCompile = studioReflection;
-  cap.customProgramCacheKey = () => "mac-studio";
+  cap.onBeforeCompile = (shader, renderer) => {
+    studioReflection(shader, renderer);
+    injectScreenLight(shader, {
+      specGain: 0.85,
+      diffGain: 0.1,
+      zDecay: 0.024,
+      specRough: "0.18",
+      metal: "0.0",
+    });
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+        diffuseColor.rgb *= mix(1.0, 0.36, uWalkMix);`,
+      )
+      .replace(
+        "#include <opaque_fragment>",
+        `if (uWalkMix > 0.001) {
+          vec3 cN = normalize(vMachNormal);
+          float bevelU = clamp(vMachPos.x / ${MAC.screenWidth.toFixed(1)} + 0.5, 0.04, 0.96);
+          vec3 bevelCol = sampleScreenAtlas(vec2(bevelU, 0.26), 0.65);
+          float rearBevel = pow(max(-cN.z, 0.0), 1.5) * smoothstep(${(DECK - 0.35).toFixed(2)}, ${(DECK + KEY_HEIGHT).toFixed(2)}, vMachPos.y);
+          float bevelDecay = exp(-max(vMachPos.z - 16.0, 0.0) * 0.028);
+          outgoingLight += bevelCol * rearBevel * bevelDecay * (0.22 * mix(1.0, 3.25, uDark) * uWalkMix * uScreenOn);
+          float keyAO = 0.14 + 0.86 * smoothstep(${(DECK - 1.4).toFixed(2)}, ${(DECK + KEY_HEIGHT - 0.12).toFixed(2)}, vMachPos.y);
+          outgoingLight *= mix(1.0, keyAO, uWalkMix);
+        }
+        #include <opaque_fragment>`,
+      );
+  };
 
-  const well = keep(body.clone());
+  cap.customProgramCacheKey = () => "mac-cap-lit";
+
+  const well = keep(shellMetal.clone());
   well.roughness = 0.54;
   well.onBeforeCompile = (shader, renderer) => {
     finish(shader, renderer);
+    injectScreenLight(shader, {
+      specGain: 0.04,
+      diffGain: 0.03,
+      zDecay: 0.026,
+      specRough: "roughnessFactor * 0.9",
+      metal: "metalnessFactor",
+    });
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <color_fragment>",
       `#include <color_fragment>
        vec2 edge = vec2(${(WELL_WIDTH / 2).toFixed(2)} - abs(vMetalPoint.x),
          ${(WELL_DEPTH / 2).toFixed(2)} - abs(vMetalPoint.z - ${(WELL_Z + WELL_DEPTH / 2).toFixed(2)}));
-       diffuseColor.rgb *= mix(0.95, 0.62, smoothstep(0.0, 3.5, min(edge.x, edge.y)));`,
+       diffuseColor.rgb *= mix(0.95, 0.62, smoothstep(0.0, 3.5, min(edge.x, edge.y)));
+       diffuseColor.rgb *= mix(1.0, 0.28, uWalkMix);`,
     );
   };
 
-  well.customProgramCacheKey = () => "mac-well";
+  well.customProgramCacheKey = () => "mac-well-lit";
 
   const plastic = keep(
     new MeshStandardMaterial({
@@ -553,9 +897,24 @@ export function buildMac(anisotropy: number, environment: Texture) {
     }),
   );
 
+  plastic.onBeforeCompile = (shader) => {
+    injectScreenLight(shader, {
+      specGain: 0.1,
+      diffGain: 0.04,
+      zDecay: 0.016,
+      specRough: "roughnessFactor",
+      metal: "0.0",
+    });
+  };
+
+  plastic.customProgramCacheKey = () => "mac-plastic-lit";
+
   const ink = keep(
     new MeshStandardMaterial({ color: 0x040506, roughness: 0.85 }),
   );
+
+  ink.onBeforeCompile = injectBottomFade;
+  ink.customProgramCacheKey = () => "mac-ink-fade";
 
   const badge = keep(
     new MeshStandardMaterial({
@@ -577,6 +936,77 @@ export function buildMac(anisotropy: number, environment: Texture) {
       toneMapped: false,
     }),
   );
+
+  legend.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, screenUniforms);
+    shader.vertexShader =
+      "varying vec3 vLegendPos;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvLegendPos = position;",
+      );
+    shader.fragmentShader =
+      `varying vec3 vLegendPos;\n${SCREEN_GLSL}\n` +
+      shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `if (uWalkMix > 0.001) {
+          float u = clamp(vLegendPos.x / ${MAC.screenWidth.toFixed(1)} + 0.5, 0.04, 0.96);
+          vec3 c = mix(sampleScreenAtlas(vec2(u, 0.22), 1.0), sampleScreenAtlas(vec2(u, 0.54), 1.0), 0.45);
+          float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          float lumNorm = mix(lum, min(lum * 4.5, 1.0), uDark);
+          float zFalloff = exp(-max(vLegendPos.z - 22.0, 0.0) * 0.026);
+          float litAlpha = clamp((0.56 * zFalloff + 0.03) * (0.35 + 0.65 * pow(clamp(lumNorm, 0.0, 1.0), 0.45)) * uScreenOn, 0.0, 0.92);
+          float finalGain = mix(1.0, litAlpha, uWalkMix);
+          outgoingLight *= mix(vec3(1.0), mix(vec3(0.82, 0.88, 1.0), c / max(lum, 0.08), 0.25), uWalkMix * 0.65);
+          diffuseColor.a *= finalGain;
+        }
+        #include <opaque_fragment>`,
+      );
+  };
+
+  legend.customProgramCacheKey = () => "mac-legend-lit";
+
+  const floorGlow = keep(
+    new MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+
+  floorGlow.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, screenUniforms);
+    shader.vertexShader =
+      "varying vec3 vFloorPos;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvFloorPos = position;",
+      );
+    shader.fragmentShader =
+      `varying vec3 vFloorPos;\n${SCREEN_GLSL}\n` +
+      shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `float power = uWalkMix * uScreenOn;
+        if (power <= 0.001) discard;
+        float halfW = ${(MAC.width / 2).toFixed(2)};
+        float outX = max(abs(vFloorPos.x) - (halfW - 4.0), 0.0);
+        float zDist = (vFloorPos.z - 92.0) / 104.0;
+        float flank = exp(-outX * outX / (92.0 * 92.0)) * exp(-zDist * zDist);
+        float edgeStop = smoothstep(-4.0, 32.0, vFloorPos.z) * (1.0 - smoothstep(140.0, 216.0, vFloorPos.z));
+        float xOuter = 1.0 - smoothstep(halfW + 90.0, halfW + 178.0, abs(vFloorPos.x));
+        float sideU = vFloorPos.x < 0.0 ? 0.14 : 0.86;
+        vec3 col = mix(sampleScreenAtlas(vec2(sideU, 0.24), 1.0), sampleScreenAtlas(vec2(sideU, 0.56), 1.0), 0.45);
+        float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        float lumNorm = mix(lum, min(lum * 4.5, 1.0), uDark);
+        vec3 coolTint = mix(vec3(0.76, 0.82, 0.92), col / max(lum, 0.08), 0.32);
+        float glow = flank * edgeStop * xOuter * (0.48 + 0.52 * lumNorm);
+        outgoingLight = coolTint * mix(0.068, 0.062, uDark);
+        diffuseColor.a = clamp(glow * power, 0.0, 1.0);
+        #include <opaque_fragment>`,
+      );
+  };
+
+  floorGlow.customProgramCacheKey = () => "mac-floor-glow";
 
   const shade = keep(
     new MeshBasicMaterial({
@@ -605,6 +1035,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
     item.renderOrder = order;
     item.castShadow =
       material === body ||
+      material === shellMetal ||
       material === deckMetal ||
       material === cap ||
       material === plastic;
@@ -695,7 +1126,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
 
   shell.translate(0, 0, halfDepth);
   deck.translate(0, 0, halfDepth);
-  machine.add(mesh(shell, body), mesh(deck, deckMetal));
+  machine.add(mesh(shell, shellMetal), mesh(deck, deckMetal));
 
   machine.add(
     mesh(
@@ -751,6 +1182,23 @@ export function buildMac(anisotropy: number, environment: Texture) {
         metalness: 0.78,
         roughness: 0.34,
       });
+
+      ring.onBeforeCompile = (shader) => {
+        injectScreenLight(shader, {
+          specGain: 0.12,
+          diffGain: 0.04,
+          zDecay: 0.014,
+          specRough: "roughnessFactor * 0.7",
+          metal: "metalnessFactor",
+        });
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+          diffuseColor.rgb *= mix(1.0, 0.4, uWalkMix);`,
+        );
+      };
+
+      ring.customProgramCacheKey = () => "mac-ring-lit";
 
       const y = DECK + KEY_HEIGHT + 0.025;
       machine.add(
@@ -870,6 +1318,16 @@ export function buildMac(anisotropy: number, environment: Texture) {
   machine.add(
     mesh(
       lie(
+        new PlaneGeometry(MAC.width * 2.05, MAC.depth * 1.45),
+        0,
+        0.01,
+        halfDepth,
+      ),
+      floorGlow,
+      -3,
+    ),
+    mesh(
+      lie(
         new PlaneGeometry(MAC.width + 130, MAC.depth + 120),
         0,
         0.02,
@@ -895,7 +1353,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
     MAC.lidHeight / 2,
     [MAC.lidFoot, MAC.lidFoot, MAC.corner, MAC.corner],
     [...fillet(1.9, -MAC.lidDepth, "bottom", 6), ...fillet(0.3, 0, "top", 3)],
-    14,
+    24,
   );
 
   cover.rotateX(Math.PI / 2);
@@ -910,7 +1368,7 @@ export function buildMac(anisotropy: number, environment: Texture) {
     halfWidth - rim,
     MAC.lidHeight / 2 - rim,
     [foot, foot, top, top],
-    14,
+    24,
   );
 
   pane.rotateX(Math.PI / 2);
@@ -932,8 +1390,51 @@ export function buildMac(anisotropy: number, environment: Texture) {
   machine.position.set(0, -DECK, -MAC.depth * 0.45);
   rig.add(machine);
 
+  let heroDark = false;
+
+  const syncShadows = () => {
+    const heroFade = 1 - screenUniforms.uWalkMix.value;
+    shade.opacity = (heroDark ? 0.72 : 0.36) * heroFade;
+    contact.opacity = 0.88 * heroFade;
+  };
+
   const setDark = (dark: boolean) => {
-    shade.opacity = dark ? 0.72 : 0.36;
+    heroDark = dark;
+    screenUniforms.uDark.value = dark ? 1 : 0;
+    syncShadows();
+  };
+
+  const updateLighting = ({
+    walkMix,
+    screenOn,
+    screenMix,
+    screenA,
+    screenB,
+    lidOrigin,
+    lidUp,
+    lidNormal,
+    camMachPos,
+  }: {
+    walkMix: number;
+    screenOn: number;
+    screenMix: number;
+    screenA: Texture;
+    screenB: Texture;
+    lidOrigin: Vector3;
+    lidUp: Vector3;
+    lidNormal: Vector3;
+    camMachPos: Vector3;
+  }) => {
+    screenUniforms.uWalkMix.value = walkMix;
+    screenUniforms.uScreenOn.value = screenOn;
+    screenUniforms.uScreenMix.value = screenMix;
+    screenUniforms.uScreenA.value = screenA;
+    screenUniforms.uScreenB.value = screenB;
+    screenUniforms.uLidOrigin.value.copy(lidOrigin);
+    screenUniforms.uLidUp.value.copy(lidUp);
+    screenUniforms.uLidNormal.value.copy(lidNormal);
+    screenUniforms.uCamMachPos.value.copy(camMachPos);
+    syncShadows();
   };
 
   const dispose = () => {
@@ -942,5 +1443,5 @@ export function buildMac(anisotropy: number, environment: Texture) {
     });
   };
 
-  return { rig, hinge, lid, setDark, dispose };
+  return { rig, machine, hinge, lid, setDark, updateLighting, dispose };
 }

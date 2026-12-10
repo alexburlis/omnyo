@@ -2286,6 +2286,24 @@
   width: 540px;
 }
 
+.desk-screen.is-phone .desk {
+  box-sizing: border-box;
+  width: 390px;
+  aspect-ratio: auto;
+  height: 100%;
+  padding-top: 56px;
+  padding-bottom: 18px;
+  background: var(--dk-chrome);
+}
+
+.is-phone .dk-lights {
+  display: none;
+}
+
+.is-phone .dk-top {
+  padding: 0 10px;
+}
+
 .is-compact .desk-menubar {
   height: 26px;
   padding: 0 10px 0 12px;

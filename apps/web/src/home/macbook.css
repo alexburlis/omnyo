@@ -106,6 +106,8 @@ html:not(.dark) .mac {
   left: calc((1 - var(--mac-lid)) * 50%);
   width: calc(var(--mac-lid) * 100%);
   transform-origin: 0 0;
+  outline: 1px solid transparent;
+  backface-visibility: hidden;
   will-change: transform;
 }
 
@@ -120,6 +122,7 @@ html:not(.dark) .mac {
   position: absolute;
   z-index: 1;
   overflow: visible;
+  outline: 1px solid transparent;
   background: #030304;
 }
 
@@ -247,7 +250,14 @@ html:not(.dark) .mac {
   --mac-k: 0;
 }
 
+.mac[data-device="phone"] {
+  aspect-ratio: 71.5 / 149.6;
+}
+
 @media (max-width: 820px) {
+  .mac {
+    aspect-ratio: 71.5 / 149.6;
+  }
   .mac-rig {
     --mac-k: 0;
   }
