@@ -5,7 +5,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCachedQueryData } from "@/hooks/queries/useCachedQueryData";
 import {
   threadQueryKey,
   threadQueuedMessagesQueryKey,
@@ -58,15 +59,11 @@ export function usePendingTimelineMessages(threadId: string) {
     readTurnStartSubmissions,
   );
 
-  const { data: queue } = useQuery<ThreadQueuedMessage[]>({
-    queryKey: threadQueuedMessagesQueryKey(threadId),
-    enabled: false,
-  });
+  const queue = useCachedQueryData<ThreadQueuedMessage[]>(
+    threadQueuedMessagesQueryKey(threadId),
+  );
 
-  const { data: thread } = useQuery<ThreadResponse>({
-    queryKey: threadQueryKey(threadId),
-    enabled: false,
-  });
+  const thread = useCachedQueryData<ThreadResponse>(threadQueryKey(threadId));
 
   const status = thread?.runtime.displayStatus;
   const queuePaused = thread?.work?.primary.reason.code === "queue-paused";
