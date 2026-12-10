@@ -525,6 +525,56 @@ describe("MarkdownPreview", () => {
     expect(container.querySelector("ol")?.getAttribute("start")).toBe("2");
   });
 
+  it("renders GitHub alert blockquotes as labelled alerts", () => {
+    const { container } = render(
+      <MarkdownPreview
+        content={
+          "Done.\n\n> [!NOTE]\n> No release was performed; restart to load `main`.\n\n> [!caution]\n>\n> Second paragraph."
+        }
+      />,
+    );
+
+    const alerts = container.querySelectorAll("[data-markdown-alert]");
+
+    expect(
+      [...alerts].map((alert) => alert.getAttribute("data-markdown-alert")),
+    ).toEqual(["note", "caution"]);
+    expect(alerts[0]?.textContent?.replace(/\s+/gu, " ").trim()).toBe(
+      "Note No release was performed; restart to load main.",
+    );
+    expect(alerts[1]?.textContent?.replace(/\s+/gu, " ").trim()).toBe(
+      "Caution Second paragraph.",
+    );
+    expect(container.textContent).not.toContain("[!");
+  });
+
+  it("keeps GitHub alerts through soft-break and sanitized HTML paths", () => {
+    const { container } = render(
+      <MarkdownPreview
+        allowHtml
+        content={"> [!WARNING]\n> Press <kbd>Enter</kbd>."}
+        threadMentions={{ mentions: [], preserveSoftBreaks: true }}
+      />,
+    );
+
+    const alert = container.querySelector("[data-markdown-alert]");
+
+    expect(alert?.getAttribute("data-markdown-alert")).toBe("warning");
+    expect(alert?.querySelector("br")).toBeNull();
+    expect(alert?.textContent?.replace(/\s+/gu, " ").trim()).toBe(
+      "Warning Press Enter.",
+    );
+  });
+
+  it("leaves a blockquote with text after the alert marker as a quote", () => {
+    const { container } = render(
+      <MarkdownPreview content={"> [!NOTE] inline text\n\n> [!OTHER]\n> x"} />,
+    );
+
+    expect(container.querySelector("[data-markdown-alert]")).toBeNull();
+    expect(container.textContent).toContain("[!NOTE] inline text");
+  });
+
   it("HTML-escapes fenced code so it cannot inject markup", () => {
     const { container } = render(
       <MarkdownPreview

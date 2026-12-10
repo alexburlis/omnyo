@@ -46,6 +46,10 @@ const MARKDOWN_HTML_REHYPE_PLUGINS: MarkdownRehypePlugins = [
           "title",
           "ariaLabel",
         ],
+        blockquote: [
+          ...(defaultSchema.attributes?.blockquote ?? []),
+          "dataMarkdownAlert",
+        ],
         code: [
           ...(defaultSchema.attributes?.code ?? []),
           "dataCodeFenceOffset",

@@ -48,6 +48,11 @@ import type {
 import { LazyMarkdownHtml } from "./lazy-markdown-html";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import {
+  readMarkdownAlertKind,
+  remarkMarkdownAlerts,
+  type MarkdownAlertKind,
+} from "./markdown-alerts.js";
 import remarkMath from "remark-math";
 import { ImageLightbox, getWrappedImageIndex } from "./image-lightbox.js";
 import { InlineImageGalleryContext } from "./inline-image-gallery-context.js";
@@ -231,7 +236,9 @@ type MarkdownPreviewPropsEqual = (
 type MarkdownAnchorEvent = ReactMouseEvent<HTMLAnchorElement>;
 
 type MarkdownBlockquoteProps = ComponentPropsWithoutRef<"blockquote"> &
-  ExtraProps;
+  ExtraProps & {
+    "data-markdown-alert"?: string;
+  };
 
 type MarkdownCodeProps = ComponentPropsWithoutRef<"code"> &
   ExtraProps &
@@ -1215,7 +1222,59 @@ function MarkdownListItem({ children }: MarkdownListItemProps) {
   return <li className="mb-1 text-foreground">{children}</li>;
 }
 
-function MarkdownBlockquote({ children }: MarkdownBlockquoteProps) {
+const MARKDOWN_ALERT_PRESENTATION: Record<
+  MarkdownAlertKind,
+  { icon: string; label: string; tone: string }
+> = {
+  note: { icon: "Info", label: "Note", tone: "border-primary text-primary" },
+  tip: {
+    icon: "Zap",
+    label: "Tip",
+    tone: "border-success text-success-foreground",
+  },
+  important: {
+    icon: "MessageSquare",
+    label: "Important",
+    tone: "border-primary text-primary",
+  },
+  warning: {
+    icon: "AlertTriangle",
+    label: "Warning",
+    tone: "border-warning text-warning-text",
+  },
+  caution: {
+    icon: "AlertCircle",
+    label: "Caution",
+    tone: "border-destructive text-destructive-text",
+  },
+};
+
+function MarkdownBlockquote({
+  children,
+  "data-markdown-alert": alert,
+}: MarkdownBlockquoteProps) {
+  const alertKind = readMarkdownAlertKind(alert);
+
+  if (alertKind !== null) {
+    const { icon, label, tone } = MARKDOWN_ALERT_PRESENTATION[alertKind];
+
+    return (
+      <blockquote
+        className={cn(
+          "my-2 rounded-r-md border-l-2 bg-surface-recessed py-2 pr-3 pl-3",
+          tone,
+        )}
+        data-markdown-alert={alertKind}
+      >
+        <p className="mb-1 flex items-center gap-1.5 font-medium">
+          <Icon name={icon} className="size-3.5" aria-hidden="true" />
+          {label}
+        </p>
+        <div className="text-foreground [&>:last-child]:mb-0">{children}</div>
+      </blockquote>
+    );
+  }
+
   return (
     <blockquote className="my-2 border-l-2 border-surface-selected-border pl-3 text-muted-foreground">
       {children}
@@ -2505,6 +2564,8 @@ function MarkdownPreviewComponent({
     ) {
       plugins.push(remarkBreaks);
     }
+
+    plugins.push(remarkMarkdownAlerts);
 
     if (threadMentions !== undefined) {
       plugins.push(remarkThreadMentions);
