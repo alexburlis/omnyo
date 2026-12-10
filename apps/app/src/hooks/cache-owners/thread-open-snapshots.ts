@@ -381,13 +381,20 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
   let disposed = false;
 
   const flush = () => {
-    timer = null;
-
     if (disposed) return;
     whenIdle(() => {
+      if (disposed) return;
+
+      if (isForegroundThreadOpenBusy()) {
+        void whenForegroundThreadIdle().then(flush);
+
+        return;
+      }
+
+      timer = null;
       const origin = currentOrigin();
 
-      if (disposed || origin === null) return;
+      if (origin === null) return;
       const records: SnapshotRecord[] = [];
 
       for (const threadId of pending) {

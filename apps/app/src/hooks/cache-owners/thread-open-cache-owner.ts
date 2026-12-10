@@ -451,7 +451,15 @@ interface PendingDisplayWrite {
   cancel: () => void;
   origin: string;
   threadId: string;
-  writeMarker: object;
+  candidates: Map<
+    ThreadTimelineResponse,
+    {
+      queryClient?: QueryClient;
+      targetCount: number;
+      surfaceKey: string;
+      historySnapshot: string;
+    }
+  >;
 }
 
 const pendingDisplayWrites = new Map<string, PendingDisplayWrite>();
@@ -1024,21 +1032,6 @@ function computePersistedDisplayMaxBytes(
   );
 }
 
-function hasPersistableDisplayRow(
-  rows: readonly TimelineRow[],
-  maxBytes: number,
-): boolean {
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    const row = rows[index];
-
-    if (!row || !isCompletedDisplayRow(row)) continue;
-
-    return 2 + (utf8Bytes([row]) - 2) <= maxBytes;
-  }
-
-  return false;
-}
-
 export function schedulePersistedThreadTimelineDisplay({
   origin,
   response,
@@ -1056,34 +1049,23 @@ export function schedulePersistedThreadTimelineDisplay({
 }): void {
   const historySnapshot = response.timelinePage.historySnapshot;
 
-  if (!historySnapshot) return;
+  if (!historySnapshot || !response.rows.length) return;
 
   const targetCount = queryClient
     ? (threadOpenPreloadTargetsByClient.get(queryClient)?.size ?? 1)
     : 1;
 
-  const preflightRecord = buildEmptyPersistedDisplayRecord({
-    origin,
-    runtimeId,
-    threadId,
-    historySnapshot,
-    surfaceKey,
-    contextBoundarySeq: response.contextBoundarySeq,
-    now: Date.now(),
-  });
-
-  const preflightMaxBytes = computePersistedDisplayMaxBytes(
-    preflightRecord,
-    runtimeId,
-    targetCount,
-  );
-
-  if (!hasPersistableDisplayRow(response.rows, preflightMaxBytes)) return;
-
+  const candidate = { queryClient, targetCount, surfaceKey, historySnapshot };
   const scope = persistedDisplayScope(origin, runtimeId, threadId);
-  pendingDisplayWrites.get(scope)?.cancel();
-  const writeMarker = {};
-  let cancelled = false;
+  const previous = pendingDisplayWrites.get(scope);
+
+  if (previous) {
+    previous.candidates.delete(response);
+    previous.candidates.set(response, candidate);
+
+    return;
+  }
+
   let cancelIdle: () => void = () => {};
 
   const scheduleExecution = (): (() => void) => {
@@ -1101,88 +1083,79 @@ export function schedulePersistedThreadTimelineDisplay({
   };
 
   const callback = () => {
-    if (
-      cancelled ||
-      pendingDisplayWrites.get(scope)?.writeMarker !== writeMarker
-    )
-      return;
+    if (pendingDisplayWrites.get(scope) !== job) return;
 
     if (isForegroundThreadOpenBusy()) {
       void whenForegroundThreadIdle().then(() => {
-        if (
-          cancelled ||
-          pendingDisplayWrites.get(scope)?.writeMarker !== writeMarker
-        ) {
-          return;
-        }
-
-        cancelIdle = scheduleExecution();
+        if (pendingDisplayWrites.get(scope) === job)
+          cancelIdle = scheduleExecution();
       });
 
       return;
     }
 
     pendingDisplayWrites.delete(scope);
-
     const persistedRuntime = readDisplayCache().runtimeId;
-
-    if (
-      persistedRuntime !== runtimeId &&
-      (queryClient === undefined ||
-        getThreadOpenRuntimeId(queryClient) !== runtimeId)
-    )
-      return;
-    const cache = cacheForRuntime(runtimeId);
-
-    if (cache.runtimeId !== runtimeId) return;
     const now = Date.now();
 
-    const emptyRecord = buildEmptyPersistedDisplayRecord({
-      origin,
-      runtimeId,
-      threadId,
-      historySnapshot,
-      surfaceKey,
-      contextBoundarySeq: response.contextBoundarySeq,
-      now,
-    });
+    for (const [timeline, options] of Array.from(job.candidates).reverse()) {
+      if (
+        persistedRuntime !== runtimeId &&
+        (!options.queryClient ||
+          getThreadOpenRuntimeId(options.queryClient) !== runtimeId)
+      )
+        continue;
 
-    const rows = selectPersistedDisplayRows(
-      response.rows,
-      computePersistedDisplayMaxBytes(emptyRecord, runtimeId, targetCount),
-    );
+      const emptyRecord = buildEmptyPersistedDisplayRecord({
+        origin,
+        runtimeId,
+        threadId,
+        historySnapshot: options.historySnapshot,
+        surfaceKey: options.surfaceKey,
+        contextBoundarySeq: timeline.contextBoundarySeq,
+        now,
+      });
 
-    if (rows.length === 0) return;
-
-    const record: PersistedDisplayRecord = {
-      ...emptyRecord,
-      rows,
-    };
-
-    persistDisplayRecords(
-      runtimeId,
-      [
-        record,
-        ...cache.records.filter(
-          (candidate) =>
-            candidate.origin !== origin || candidate.threadId !== threadId,
+      const rows = selectPersistedDisplayRows(
+        timeline.rows,
+        computePersistedDisplayMaxBytes(
+          emptyRecord,
+          runtimeId,
+          options.targetCount,
         ),
-      ],
-      now,
-    );
+      );
+
+      if (!rows.length) continue;
+      const cache = cacheForRuntime(runtimeId);
+
+      if (cache.runtimeId !== runtimeId) return;
+      persistDisplayRecords(
+        runtimeId,
+        [
+          { ...emptyRecord, rows },
+          ...cache.records.filter(
+            (item) => item.origin !== origin || item.threadId !== threadId,
+          ),
+        ],
+        now,
+      );
+
+      return;
+    }
   };
 
-  cancelIdle = scheduleExecution();
-
-  pendingDisplayWrites.set(scope, {
+  const job: PendingDisplayWrite = {
     cancel: () => {
-      cancelled = true;
       cancelIdle();
+      job.candidates.clear();
     },
     origin,
     threadId,
-    writeMarker,
-  });
+    candidates: new Map([[response, candidate]]),
+  };
+
+  pendingDisplayWrites.set(scope, job);
+  cancelIdle = scheduleExecution();
 
   while (
     pendingDisplayWrites.size >
