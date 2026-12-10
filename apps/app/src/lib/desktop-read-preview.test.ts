@@ -258,3 +258,77 @@ it("removes a saved overlay when the normal app changes to another route", async
   window.dispatchEvent(new Event("omnyo-app-route"));
   expect(document.querySelector("iframe")).toBeNull();
 });
+
+it("reads fresh native proofs on Back after the first workspace handoff", async () => {
+  const desktop = api();
+  vi.stubGlobal("omnyoDesktop", desktop);
+  installDesktopReadPreview(template);
+  await tick();
+  const root = document.createElement("div");
+  root.dataset.chatReadThread = "thr_t";
+  root.dataset.chatReadPainted = route;
+  root.innerHTML = "<div data-message-column>Current chat</div>";
+  root.getBoundingClientRect = () => new DOMRect(0, 0, 300, 300);
+  document.body.append(root);
+  window.dispatchEvent(
+    new CustomEvent("omnyo-chat-read-painted", { detail: { path: route } }),
+  );
+  expect(document.querySelector("iframe")).toBeNull();
+  history.pushState(null, "", "/settings");
+  window.dispatchEvent(new Event("omnyo-app-route"));
+  root.remove();
+  history.replaceState(null, "", route);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  window.dispatchEvent(new Event("omnyo-app-route"));
+  await tick();
+  expect(desktop.readReplicaGrant).toHaveBeenCalledTimes(2);
+  expect(desktop.getReadReplicaScope).toHaveBeenCalledTimes(2);
+  const frame = document.querySelector("iframe")!;
+  expect(frame.srcdoc).toContain('"routePath":"' + route + '"');
+  expect(frame.style.visibility).toBe("hidden");
+  window.dispatchEvent(
+    new MessageEvent("message", {
+      source: frame.contentWindow,
+      origin: location.origin,
+      data: { type: "omnyo-saved-document", kind: "content", path: route },
+    }),
+  );
+  expect(frame.style.visibility).toBe("");
+});
+
+it("rejects stale authorization that resolves after leaving the returning chat", async () => {
+  history.replaceState(null, "", "/settings");
+  const desktop = api();
+  let finish!: (value: ReturnType<typeof grant>) => void;
+  desktop.readReplicaGrant.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  vi.stubGlobal("omnyoDesktop", desktop);
+  installDesktopReadPreview(template);
+  history.replaceState(null, "", route);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect(desktop.readReplicaGrant).toHaveBeenCalledOnce();
+  history.replaceState(null, "", "/settings");
+  window.dispatchEvent(new Event("omnyo-app-route"));
+  finish(grant());
+  await tick();
+  expect(document.querySelector("iframe")).toBeNull();
+});
+
+it("cannot reopen saved data through Back after explicit access loss", async () => {
+  const desktop = api();
+  vi.stubGlobal("omnyoDesktop", desktop);
+  installDesktopReadPreview(template);
+  await tick();
+  history.pushState(null, "", "/settings");
+  window.dispatchEvent(new Event("omnyo-app-route"));
+  window.dispatchEvent(new Event("omnyo-saved-read-revoked"));
+  history.replaceState(null, "", route);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await tick();
+  expect(desktop.readReplicaGrant).toHaveBeenCalledOnce();
+  expect(document.querySelector("iframe")).toBeNull();
+});
