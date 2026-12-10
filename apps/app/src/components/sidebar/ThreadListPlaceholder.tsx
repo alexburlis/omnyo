@@ -2,11 +2,18 @@ import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { ErrorDetail } from "@/components/ui/error-detail";
 
 export type ThreadListPlaceholderState =
   | { kind: "loading" }
   | { kind: "missing"; onReload: () => void }
-  | { kind: "crashed"; pluginTitle: string; onReload: () => void };
+  | {
+      kind: "crashed";
+      pluginTitle: string;
+      /** The error the plugin's list threw, as display text. */
+      error: string;
+      onReload: () => void;
+    };
 
 function LoadingRow({ textWidthClassName }: { textWidthClassName: string }) {
   return (
@@ -64,8 +71,9 @@ export function ThreadListPlaceholder({
       role="alert"
       placeholder="crashed"
       icon="AlertTriangle"
-      title={`${state.pluginTitle} stopped working.`}
-      detail="Your threads are safe. Reload the list to show them again."
+      title={`Thread list plugin “${state.pluginTitle}” crashed.`}
+      detail="Your threads are safe."
+      error={state.error}
       actionLabel="Reload"
       onAction={state.onReload}
     />
@@ -78,6 +86,7 @@ function ThreadListProblem({
   icon,
   title,
   detail,
+  error,
   actionLabel,
   onAction,
 }: {
@@ -86,6 +95,7 @@ function ThreadListProblem({
   icon: "MessageSquare" | "AlertTriangle";
   title: string;
   detail: string;
+  error?: string;
   actionLabel: string;
   onAction: () => void;
 }) {
@@ -114,6 +124,7 @@ function ThreadListProblem({
             <span className="text-xs text-muted-foreground">{detail}</span>
           </div>
         </div>
+        {error === undefined ? null : <ErrorDetail text={error} />}
         <Button
           type="button"
           variant="soft"

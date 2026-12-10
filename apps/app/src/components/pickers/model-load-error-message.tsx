@@ -106,7 +106,7 @@ export function ModelLoadErrorMessage({
         {reason === null ? null : (
           <span
             className={cn(
-              "mt-0.5 line-clamp-3 block break-words [overflow-wrap:anywhere]",
+              "mt-0.5 block select-text break-words [overflow-wrap:anywhere]",
               reasonIsDetail
                 ? "text-muted-foreground"
                 : "font-medium text-warning-text",

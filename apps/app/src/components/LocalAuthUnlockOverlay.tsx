@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import {
   isLocalAuthRequired,
   subscribeLocalAuthRequired,
@@ -51,8 +52,10 @@ export function LocalAuthUnlockOverlay() {
       }
 
       window.location.reload();
-    } catch {
-      setErrorMessage("Could not reach the local Omnyo server.");
+    } catch (cause) {
+      setErrorMessage(
+        `Couldn't reach the local Omnyo server: ${formatErrorForDisplay(cause, "the request failed")}.`,
+      );
     } finally {
       setSubmitting(false);
     }

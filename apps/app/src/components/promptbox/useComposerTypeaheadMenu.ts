@@ -59,6 +59,7 @@ export interface TypeaheadMentionConfig {
   isLoading: boolean;
   isRefreshing: boolean;
   isError: boolean;
+  errorMessage?: string | null;
   onQueryChange: (
     query: string | null,
     trigger: PluginMentionTrigger | null,

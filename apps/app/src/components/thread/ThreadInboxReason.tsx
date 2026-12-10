@@ -30,6 +30,8 @@ import {
   type StatusTone,
 } from "@omnyo/shared-ui/status-row";
 import { RouteAnchor } from "@/components/ui/app-route-anchor";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { getThreadRoutePath } from "@/lib/route-paths";
 import { formatScheduledTime } from "@/lib/relative-time";
 import { sdk } from "@/lib/sdk";
@@ -930,7 +932,18 @@ export function ThreadInboxReason({
                   error={
                     failed ? (
                       <span role="alert">
-                        Couldn’t update this wait. Try again.
+                        <span className="block">
+                          {waitAction.variables?.action === "happened"
+                            ? "Couldn’t mark this wait as happened."
+                            : "Couldn’t cancel this wait."}
+                        </span>
+                        <ErrorDetail
+                          className="mt-1"
+                          text={formatErrorForDisplay(
+                            waitAction.error,
+                            "The server rejected the update",
+                          )}
+                        />
                       </span>
                     ) : undefined
                   }

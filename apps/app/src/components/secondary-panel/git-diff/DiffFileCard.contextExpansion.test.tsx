@@ -223,6 +223,8 @@ describe("DiffFileCard context expansion", () => {
       await screen.findByRole("button", { name: "Expand context" }),
     );
     const retryButton = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByText("Couldn't load surrounding context.")).toBeTruthy();
+    expect(screen.getByText("offline")).toBeTruthy();
     expect(onRequestFileContents).toHaveBeenCalledTimes(2);
 
     shouldFail = false;

@@ -29,7 +29,7 @@ export function renderWithProviders(
     queryDefaults,
     store: providedStore,
     router = false,
-    tooltip = false,
+    tooltip = true,
     compactViewport,
     ...renderOptions
   }: RenderWithProvidersOptions = {},

@@ -221,6 +221,7 @@ interface UseProjectThreadSubsetResult {
 interface UseThreadMentionCandidatesResult {
   data: ThreadListResponse | undefined;
   isError: boolean;
+  error: unknown;
   isFetching: boolean;
   isLoading: boolean;
 }
@@ -751,6 +752,7 @@ export function useThreadMentionCandidates({
     return {
       data: derivedCandidates,
       isError: false,
+      error: null,
       isFetching: false,
       isLoading: false,
     };
@@ -761,6 +763,7 @@ export function useThreadMentionCandidates({
   return {
     data: threadsQuery.data,
     isError: threadsQuery.isError,
+    error: threadsQuery.error,
     isFetching: threadsQuery.isFetching || waitingForBootstrap,
     isLoading: threadsQuery.isLoading || waitingForBootstrap,
   };

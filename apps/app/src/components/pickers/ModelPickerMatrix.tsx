@@ -46,6 +46,7 @@ import {
 } from "./favorite-bars";
 import { favoriteUnavailableReason } from "./model-favorites";
 import {
+  formatModelLoadErrorSummary,
   formatModelLoadErrorTitle,
   ModelLoadErrorMessage,
 } from "./model-load-error-message";
@@ -740,7 +741,7 @@ function MatrixGroupBody({
                 : { installUrl: group.installUrl })}
             />
           ) : body.kind === "error" ? (
-            "Could not load models."
+            formatModelLoadErrorSummary({ providerLabel: group.label })
           ) : (
             "No models available"
           )}

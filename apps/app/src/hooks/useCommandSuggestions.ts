@@ -6,6 +6,7 @@ import {
   toProviderCommandSuggestion,
   type ProviderCommandSuggestion,
 } from "@omnyo/client-core";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { useProjectCommandCatalog } from "./queries/project-queries";
 import { useSystemConfig } from "./queries/system-queries";
 
@@ -246,7 +247,10 @@ export function useCommandSuggestions(
         "code" in catalogFailure &&
         catalogFailure.code === "host_unavailable"
         ? "Machine unavailable. Reconnect it to update commands."
-        : "Failed to load commands"
+        : formatErrorForDisplay(
+            catalogFailure,
+            "The command catalog did not load",
+          )
       : null,
     isUpdating: isPreparing,
     hasMore: false,

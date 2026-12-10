@@ -13,84 +13,83 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import type { ThreadContinueState } from "@omnyo/server-contract";
 import type { ModelPickerOption } from "@/components/pickers/model-picker-option";
 import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import {
   useContinueThread,
   useThreadContinuation,
 } from "@/hooks/queries/thread-continuation-queries";
 
+/**
+ * What the banner says about a failure: a title naming what failed, the raw
+ * error text (always shown in full), and a next step only when the user has
+ * something specific to do.
+ */
+interface RecoveryCopy {
+  title: string;
+  error: string | null;
+  hint: string | null;
+}
+
 export type ThreadRecoveryPhase =
   | { kind: "hidden" }
   | { kind: "starting" }
   | { kind: "load-error" }
-  | {
+  | (RecoveryCopy & {
       kind: "auto-retrying";
-      headline: string;
-      detail: string | null;
-      cause: string | null;
       retryAt: number | null;
       attempt: number | null;
       canRetryNow: boolean;
       currentModel: string | null;
       permissionMode: ThreadContinueState["permissionMode"];
-    }
-  | {
+    })
+  | (RecoveryCopy & {
       kind: "ready";
-      headline: string;
-      detail: string | null;
-      cause: string | null;
       currentModel: string | null;
       permissionMode: ThreadContinueState["permissionMode"];
-    }
-  | {
-      kind: "unavailable";
-      headline: string;
-      detail: string | null;
-      cause: string | null;
-    };
+    })
+  | (RecoveryCopy & { kind: "unavailable" });
 
-function normalizeComparableText(text: string | null | undefined): string {
-  return (text ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+const GENERIC_FAILURE_LABEL = "Run failed";
+
+const MAX_TITLE_LENGTH = 120;
+
+function nonEmpty(text: string | null | undefined): string | null {
+  const trimmed = text?.trim();
+
+  return trimmed ? trimmed : null;
 }
 
-function conciseErrorDetail(args: {
-  message: string | null | undefined;
-  cause: string | null | undefined;
-  fallbackErrorText: string | null | undefined;
-}): { detail: string | null; extraCause: string | null } {
-  const rawCause = args.cause?.trim() || null;
-  const rawMessage = args.message?.trim() || null;
-  const rawFallback = args.fallbackErrorText?.trim() || null;
+/**
+ * Picks the title and error block. A categorized failure keeps its label as
+ * the title and shows the error below it. An uncategorized one promotes a
+ * short one-line error to the title, so the banner never reads only
+ * "Run failed"; longer errors stay in the error block under the label.
+ */
+function recoveryCopy(args: {
+  label: string | null | undefined;
+  fallbackLabel: string;
+  cause: string | null;
+  hint: string | null;
+}): RecoveryCopy {
+  const label = nonEmpty(args.label);
 
-  const primary = rawCause ?? rawMessage ?? rawFallback ?? null;
+  const hint =
+    args.hint !== null && args.hint === args.cause ? null : args.hint;
 
-  if (primary === null) {
-    return { detail: null, extraCause: null };
+  if (label !== null && label !== GENERIC_FAILURE_LABEL) {
+    return { title: label, error: args.cause, hint };
   }
 
-  const singleLine = primary.split(/\r?\n/)[0]?.trim() ?? primary;
+  if (args.cause === null) {
+    return { title: label ?? args.fallbackLabel, error: null, hint };
+  }
 
-  const condensed =
-    singleLine.length > 180
-      ? `${singleLine.slice(0, 177).trimEnd()}…`
-      : singleLine;
+  if (!/[\r\n]/u.test(args.cause) && args.cause.length <= MAX_TITLE_LENGTH) {
+    return { title: args.cause, error: null, hint };
+  }
 
-  const hasMoreInCause =
-    rawCause !== null &&
-    normalizeComparableText(rawCause) !== normalizeComparableText(condensed);
-
-  const hasDistinctMessage =
-    rawMessage !== null &&
-    rawCause !== null &&
-    normalizeComparableText(rawMessage) !== normalizeComparableText(rawCause) &&
-    !normalizeComparableText(rawMessage).startsWith(
-      "no automatic retry is scheduled",
-    );
-
-  return {
-    detail: hasDistinctMessage ? rawMessage : condensed,
-    extraCause:
-      hasMoreInCause || hasDistinctMessage ? (rawCause ?? primary) : null,
-  };
+  return { title: label ?? args.fallbackLabel, error: args.cause, hint };
 }
 
 /**
@@ -112,39 +111,46 @@ export function deriveThreadRecoveryPhase(args: {
   }
 
   const state = args.state;
+  const fallbackError = nonEmpty(args.fallbackErrorText);
 
   if (state === undefined) {
     return {
       kind: "ready",
-      headline: "Run failed",
-      detail: args.fallbackErrorText?.trim() || "Ready to continue.",
-      cause: null,
+      ...recoveryCopy({
+        label: null,
+        fallbackLabel: GENERIC_FAILURE_LABEL,
+        cause: fallbackError,
+        hint: null,
+      }),
       currentModel: null,
       permissionMode: null,
     };
   }
 
-  const { detail, extraCause } = conciseErrorDetail({
-    message: state.message,
-    cause: state.cause,
-    fallbackErrorText: args.fallbackErrorText,
-  });
+  const cause = nonEmpty(state.cause) ?? fallbackError;
+  const hint = nonEmpty(state.message);
 
   if (state.action === "unavailable") {
     return {
       kind: "unavailable",
-      headline: state.failureLabel ?? "Recovery unavailable",
-      detail,
-      cause: extraCause ?? (state.cause?.trim() || null),
+      ...recoveryCopy({
+        label: state.failureLabel,
+        fallbackLabel: "Can’t continue this chat",
+        cause,
+        hint,
+      }),
     };
   }
 
   if (state.pending) {
     return {
       kind: "auto-retrying",
-      headline: state.failureLabel ?? "Automatic recovery",
-      detail,
-      cause: extraCause,
+      ...recoveryCopy({
+        label: state.failureLabel,
+        fallbackLabel: "Retrying automatically",
+        cause,
+        hint,
+      }),
       retryAt: state.retryAt ?? null,
       attempt: state.retryAttempt ?? null,
       canRetryNow: state.canRetryNow,
@@ -156,20 +162,18 @@ export function deriveThreadRecoveryPhase(args: {
   const canAttempt =
     (state.available || state.canRetryNow) && state.action !== "none";
 
-  if (!canAttempt) {
-    return {
-      kind: "unavailable",
-      headline: state.failureLabel ?? "Run failed",
-      detail,
-      cause: extraCause,
-    };
-  }
+  const copy = recoveryCopy({
+    label: state.failureLabel,
+    fallbackLabel: GENERIC_FAILURE_LABEL,
+    cause,
+    hint,
+  });
+
+  if (!canAttempt) return { kind: "unavailable", ...copy };
 
   return {
     kind: "ready",
-    headline: state.failureLabel ?? "Run failed",
-    detail,
-    cause: extraCause,
+    ...copy,
     currentModel: state.model ?? null,
     permissionMode: state.permissionMode ?? null,
   };
@@ -188,6 +192,12 @@ function retryCountdownLabel(at: number, now: number): string {
   const hours = Math.floor(minutes / 60);
 
   return `Retrying in ${hours}h ${minutes % 60}m`;
+}
+
+function errorText(error: unknown): string | null {
+  return error === null || error === undefined
+    ? null
+    : formatErrorForDisplay(error);
 }
 
 export function ThreadContinueControl({
@@ -212,7 +222,6 @@ export function ThreadContinueControl({
   const state = useThreadContinuation(threadId, errored);
   const continuation = useContinueThread();
   const [actionError, setActionError] = useState<string | null>(null);
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [modelSearch, setModelSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -274,72 +283,6 @@ export function ThreadContinueControl({
     return null;
   }
 
-  if (phase.kind === "load-error") {
-    return (
-      <PromptStackCard
-        ariaLabel="Thread recovery"
-        className="py-1.5 pl-3.5 pr-1.5"
-      >
-        <div
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5"
-          data-testid="thread-continue-control"
-          role="alert"
-        >
-          <span className="min-w-0 flex-1 text-muted-foreground">
-            Could not load recovery status.
-          </span>
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => void state.refetch()}
-            >
-              Refresh
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="default"
-              disabled={continuation.isPending}
-              onClick={() => {
-                setActionError(null);
-                continuation.mutate(
-                  { threadId, now: true },
-                  {
-                    onError: () =>
-                      setActionError(
-                        "Could not continue this chat. Try again.",
-                      ),
-                  },
-                );
-              }}
-            >
-              Continue now
-            </Button>
-          </div>
-          {actionError !== null ? (
-            <p role="alert" className="basis-full text-destructive-text">
-              {actionError}
-            </p>
-          ) : null}
-        </div>
-      </PromptStackCard>
-    );
-  }
-
-  const isAutoRetrying = phase.kind === "auto-retrying";
-  const isUnavailable = phase.kind === "unavailable";
-
-  const canAttempt =
-    phase.kind === "ready" ||
-    (phase.kind === "auto-retrying" && phase.canRetryNow);
-
-  const currentModel =
-    phase.kind === "ready" || phase.kind === "auto-retrying"
-      ? (phase.currentModel ?? model ?? null)
-      : null;
-
   const submitContinue = (nextModel?: string) => {
     setActionError(null);
     setModelPickerOpen(false);
@@ -360,11 +303,80 @@ export function ThreadContinueControl({
             setActionError(result.message);
           }
         },
-        onError: () =>
-          setActionError("Could not continue this chat. Try again."),
+        onError: (error) =>
+          setActionError(
+            errorText(error) ?? "Omnyo could not restart this chat.",
+          ),
       },
     );
   };
+
+  const actionErrorRow =
+    actionError !== null ? (
+      <p role="alert" className="text-destructive-text">
+        Retry failed: {actionError}
+      </p>
+    ) : null;
+
+  if (phase.kind === "load-error") {
+    const loadError = errorText(state.error);
+
+    return (
+      <PromptStackCard
+        ariaLabel="Thread recovery"
+        className="border-destructive/25 bg-destructive/[0.04] py-1.5 pl-3.5 pr-1.5"
+      >
+        <Notice
+          variant="bare"
+          tone="error"
+          role="alert"
+          data-testid="thread-continue-control"
+          heading="This chat stopped, and its recovery status didn’t load"
+          actions={
+            <>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => void state.refetch()}
+              >
+                Reload status
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                disabled={continuation.isPending}
+                onClick={() => submitContinue()}
+              >
+                <Icon name="RotateCcw" aria-hidden="true" />
+                <span>Retry</span>
+              </Button>
+            </>
+          }
+          footer={
+            loadError !== null || actionErrorRow !== null ? (
+              <div className="space-y-1 pl-5.5 pt-0.5">
+                {loadError !== null ? <ErrorDetail text={loadError} /> : null}
+                {actionErrorRow}
+              </div>
+            ) : null
+          }
+        />
+      </PromptStackCard>
+    );
+  }
+
+  const isAutoRetrying = phase.kind === "auto-retrying";
+
+  const canAttempt =
+    phase.kind === "ready" ||
+    (phase.kind === "auto-retrying" && phase.canRetryNow);
+
+  const currentModel =
+    phase.kind === "ready" || phase.kind === "auto-retrying"
+      ? (phase.currentModel ?? model ?? null)
+      : null;
 
   const hasCatalogModelSwitch = combinedModelOptions.length > 0;
 
@@ -383,20 +395,14 @@ export function ThreadContinueControl({
         )?.label
       : undefined;
 
-  const showDetailsToggle = Boolean(phase.cause) && !isUnavailable;
-
-  const hasFooter =
-    (Boolean(phase.cause) && (isUnavailable || detailsOpen)) ||
-    actionError !== null;
+  const hasFooter = phase.error !== null || actionError !== null;
 
   return (
     <PromptStackCard
       ariaLabel="Thread recovery"
       className={cn(
         "py-1.5 pl-3.5 pr-1.5",
-        !isAutoRetrying &&
-          !isUnavailable &&
-          "border-destructive/25 bg-destructive/[0.04]",
+        !isAutoRetrying && "border-destructive/25 bg-destructive/[0.04]",
       )}
     >
       <Notice
@@ -405,40 +411,17 @@ export function ThreadContinueControl({
         icon={isAutoRetrying ? "Clock" : "AlertCircle"}
         role={isAutoRetrying ? "status" : "alert"}
         data-testid="thread-continue-control"
-        heading={phase.headline}
+        heading={phase.title}
         meta={
-          isAutoRetrying || showDetailsToggle ? (
-            <>
-              {isAutoRetrying ? (
-                <span className="tabular-nums">
-                  {phase.retryAt !== null
-                    ? retryCountdownLabel(phase.retryAt, now)
-                    : "Automatic retry"}
-                  {phase.attempt !== null && phase.attempt > 1
-                    ? ` · attempt ${phase.attempt}`
-                    : ""}
-                </span>
-              ) : null}
-              {isAutoRetrying && showDetailsToggle ? " " : null}
-              {showDetailsToggle ? (
-                <button
-                  type="button"
-                  aria-expanded={detailsOpen}
-                  onClick={() => setDetailsOpen((open) => !open)}
-                  className="inline-flex cursor-pointer items-center gap-0.5 whitespace-nowrap align-top text-subtle-foreground hover:text-foreground"
-                >
-                  <span>Technical details</span>
-                  <Icon
-                    name="ChevronDown"
-                    className={cn(
-                      "size-3 transition-transform",
-                      detailsOpen && "rotate-180",
-                    )}
-                    aria-hidden="true"
-                  />
-                </button>
-              ) : null}
-            </>
+          isAutoRetrying ? (
+            <span className="tabular-nums">
+              {phase.retryAt !== null
+                ? retryCountdownLabel(phase.retryAt, now)
+                : "Automatic retry"}
+              {phase.attempt !== null && phase.attempt > 1
+                ? ` · attempt ${phase.attempt}`
+                : ""}
+            </span>
           ) : null
         }
         actions={
@@ -456,12 +439,7 @@ export function ThreadContinueControl({
                       variant="soft"
                       disabled={continuation.isPending}
                     >
-                      <Icon
-                        name="Sparkles"
-                        className="text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                      <span>Continue with a different model</span>
+                      <span>Retry with another model</span>
                       <Icon
                         name="ChevronDown"
                         className="text-muted-foreground"
@@ -473,7 +451,7 @@ export function ThreadContinueControl({
                     align="end"
                     side="top"
                     sideOffset={8}
-                    mobileTitle="Continue with a different model"
+                    mobileTitle="Retry with another model"
                     autoFocusRef={
                       combinedModelOptions.length > 6
                         ? searchInputRef
@@ -485,7 +463,7 @@ export function ThreadContinueControl({
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between px-1.5 pt-0.5">
                           <span className="text-xs font-medium text-foreground">
-                            Switch model &amp; continue
+                            Retry with another model
                           </span>
                           {approvalLabel ? (
                             <span className="text-2xs text-muted-foreground">
@@ -547,7 +525,7 @@ export function ThreadContinueControl({
                     ) : (
                       <div className="space-y-2.5 p-1">
                         <p className="text-xs font-medium text-foreground">
-                          Switch model &amp; continue
+                          Retry with another model
                         </p>
                         <div className="flex flex-wrap items-center gap-2">
                           {modelControl}
@@ -560,7 +538,7 @@ export function ThreadContinueControl({
                             }
                             onClick={() => submitContinue(model)}
                           >
-                            Continue with selected model
+                            Retry with selected model
                           </Button>
                         </div>
                       </div>
@@ -578,41 +556,23 @@ export function ThreadContinueControl({
                 onClick={() => submitContinue()}
               >
                 <Icon name="RotateCcw" aria-hidden="true" />
-                <span>Continue now</span>
+                <span>{isAutoRetrying ? "Retry now" : "Retry"}</span>
               </Button>
             </>
           ) : null
         }
         footer={
           hasFooter ? (
-            <div className="space-y-1">
-              {phase.cause && isUnavailable ? (
-                <p className="basis-full whitespace-pre-line pl-5.5 text-subtle-foreground">
-                  {phase.cause}
-                </p>
-              ) : null}
-
-              {phase.cause && !isUnavailable && detailsOpen ? (
-                <pre className="basis-full max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-surface-sunken px-2.5 py-2 font-mono text-2xs text-muted-foreground">
-                  {phase.cause}
-                </pre>
-              ) : null}
-
-              {actionError !== null ? (
-                <p
-                  role="alert"
-                  className="basis-full pl-5.5 text-destructive-text"
-                >
-                  {actionError}
-                </p>
-              ) : null}
+            <div className="space-y-1 pl-5.5 pt-0.5">
+              {phase.error !== null ? <ErrorDetail text={phase.error} /> : null}
+              {actionErrorRow}
             </div>
           ) : null
         }
       >
-        {phase.detail ? (
+        {phase.hint !== null ? (
           <span className="whitespace-pre-line text-muted-foreground">
-            {phase.detail}
+            {phase.hint}
           </span>
         ) : null}
       </Notice>

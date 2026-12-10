@@ -37,6 +37,8 @@ import {
 } from "@/hooks/mutations/project-mutations";
 import { selectHosts, useHosts } from "@/hooks/queries/host-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { useQuickCreateProject } from "@/hooks/useQuickCreateProject";
 import { getSettingsProjectRoutePath } from "@/lib/route-paths";
@@ -213,50 +215,53 @@ function SortableProjectRow({
             LIST_HOVER_TRANSITION,
           )}
         >
-        <Link
-          to={detailPath}
-          {...getSettingsRouteIntent(detailPath)}
-          aria-label={`Open ${project.name} settings`}
-          className="min-w-0 flex-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <Icon
-                name="FolderGit"
-                className="size-4 shrink-0 text-muted-foreground"
-              />
-              <span className="min-w-0 truncate text-sm font-medium text-foreground">
-                {project.name}
-              </span>
-              {needsSetup ? <SettingsBadge>needs setup</SettingsBadge> : null}
-              {allOffline ? <SettingsBadge>offline</SettingsBadge> : null}
-            </div>
-            <div className="min-w-0 space-y-0.5 text-xs text-subtle-foreground">
-              {remoteLabel === null ? (
-                <div className="italic">No git remote</div>
-              ) : (
-                <div className="truncate">{remoteLabel}</div>
-              )}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                <span
-                  className={cn("shrink-0", needsSetup && "text-warning-text")}
-                >
-                  {machineLabel(summary)}
+          <Link
+            to={detailPath}
+            {...getSettingsRouteIntent(detailPath)}
+            aria-label={`Open ${project.name} settings`}
+            className="min-w-0 flex-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Icon
+                  name="FolderGit"
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+                <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                  {project.name}
                 </span>
-                <span className="shrink-0">
-                  {pluralize(project.threads.length, "thread")}
-                </span>
+                {needsSetup ? <SettingsBadge>needs setup</SettingsBadge> : null}
+                {allOffline ? <SettingsBadge>offline</SettingsBadge> : null}
+              </div>
+              <div className="min-w-0 space-y-0.5 text-xs text-subtle-foreground">
+                {remoteLabel === null ? (
+                  <div className="italic">No git remote</div>
+                ) : (
+                  <div className="truncate">{remoteLabel}</div>
+                )}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                  <span
+                    className={cn(
+                      "shrink-0",
+                      needsSetup && "text-warning-text",
+                    )}
+                  >
+                    {machineLabel(summary)}
+                  </span>
+                  <span className="shrink-0">
+                    {pluralize(project.threads.length, "thread")}
+                  </span>
+                </div>
               </div>
             </div>
+          </Link>
+          <div className="flex shrink-0 items-center gap-1">
+            <ResourceOverflowMenu
+              label={`${project.name} actions`}
+              items={overflowItems}
+            />
+            <ResourceRowDetailChevron />
           </div>
-        </Link>
-        <div className="flex shrink-0 items-center gap-1">
-          <ResourceOverflowMenu
-            label={`${project.name} actions`}
-            items={overflowItems}
-          />
-          <ResourceRowDetailChevron />
-        </div>
         </div>
       </ResourceContextMenu>
     </SettingsRow>
@@ -329,9 +334,17 @@ export function ProjectsSettingsSection() {
         }
       >
         {sidebarNavigationQuery.isError ? (
-          <p className="text-sm text-destructive-text" role="alert">
-            Couldn't load projects.
-          </p>
+          <div className="space-y-1.5" role="alert">
+            <p className="text-sm text-destructive-text">
+              Couldn't load your projects.
+            </p>
+            <ErrorDetail
+              text={formatErrorForDisplay(
+                sidebarNavigationQuery.error,
+                "No error message returned.",
+              )}
+            />
+          </div>
         ) : projects === undefined ? (
           <p className="text-sm text-muted-foreground">Loading…</p>
         ) : projects.length === 0 ? (

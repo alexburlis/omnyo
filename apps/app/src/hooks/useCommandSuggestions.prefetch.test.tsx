@@ -198,7 +198,9 @@ describe("useCommandSuggestions prepared catalog", () => {
     );
 
     await waitFor(() =>
-      expect(result.current.errorMessage).toBe("Failed to load commands"),
+      expect(result.current.errorMessage).toContain(
+        "Command discovery timed out",
+      ),
     );
     expect(result.current.suggestions.map((item) => item.name)).toEqual([
       "security",

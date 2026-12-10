@@ -502,9 +502,11 @@ it("keeps an uncached waiting chat accessible and reports a navigation failure",
   );
   expect(screen.getByText(callback.reason)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open waiting chat" }));
-  expect(await screen.findByRole("alert")).toHaveProperty(
-    "textContent",
-    "The chat could not be opened.",
+  const alert = await screen.findByRole("alert");
+
+  expect(alert.textContent).toContain("Couldn’t open this chat.");
+  expect(alert.querySelector("[data-error-detail]")?.textContent).toContain(
+    "Chat unavailable",
   );
   expect(sdk.threads.get).toHaveBeenCalledWith({ threadId: "thr_one" });
   client.clear();

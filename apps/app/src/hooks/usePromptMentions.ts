@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import {
   buildProjectMentionSuggestions,
   buildSectionMentionSuggestions,
@@ -49,6 +50,7 @@ interface UsePromptMentionsResult {
   isLoading: boolean;
   isRefreshing: boolean;
   isError: boolean;
+  errorMessage: string | null;
 }
 
 function buildProjectNamesById(
@@ -322,8 +324,14 @@ export function usePromptMentions(
     !threadsQuery.isLoading &&
     !threadsQuery.isFetching;
 
-  const isError =
-    (includeBuiltInSources && pathSearch.isError) || isThreadError;
+  const pathError = includeBuiltInSources && pathSearch.isError;
+  const isError = pathError || isThreadError;
+
+  const errorMessage = pathError
+    ? formatErrorForDisplay(pathSearch.error, "File search failed")
+    : isThreadError
+      ? formatErrorForDisplay(threadsQuery.error, "Chat search failed")
+      : null;
 
   return {
     query,
@@ -333,5 +341,6 @@ export function usePromptMentions(
     isLoading,
     isRefreshing,
     isError,
+    errorMessage,
   };
 }

@@ -24,6 +24,8 @@ import {
 } from "@omnyo/shared-ui/resource-list";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { sdk } from "@/lib/sdk";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { SettingsSection } from "@/components/ui/settings-section";
 import { getSettingsSectionRoutePath } from "@/components/settings/settings-sections";
 import { MachineEnvironmentImportDialog } from "@/components/settings/MachineEnvironmentImportDialog";
@@ -126,7 +128,11 @@ export function ScopedMachineEnvironmentSettings({
       scopeControl={scopeControl}
       inheritedVariables={query.data?.inheritedVariables ?? []}
       environment={query.data ?? null}
-      loadFailed={query.isError}
+      loadError={
+        query.isError
+          ? formatErrorForDisplay(query.error, "No error message returned.")
+          : null
+      }
       gitCredentialsEnabled={settings?.machineGitCredentialsEnabled ?? true}
       gitSwitchDisabled={!settings}
       onSave={save}
@@ -151,7 +157,7 @@ export function MachineEnvironmentSettingsContent({
   projectScope = false,
   scopeControl,
   inheritedVariables = [],
-  loadFailed = false,
+  loadError = null,
   gitCredentialsEnabled,
   gitSwitchDisabled = false,
   onSave,
@@ -163,7 +169,7 @@ export function MachineEnvironmentSettingsContent({
   projectScope?: boolean;
   scopeControl?: ReactNode;
   inheritedVariables?: readonly MachineEnvironmentVariable[];
-  loadFailed?: boolean;
+  loadError?: string | null;
   gitCredentialsEnabled: boolean;
   gitSwitchDisabled?: boolean;
   onSave: (rows: readonly DraftRow[]) => Promise<void>;
@@ -211,11 +217,9 @@ export function MachineEnvironmentSettingsContent({
       setVisible(new Set());
       setError(null);
     },
-    onError: () => {
+    onError: (cause) => {
       onSaveFailed?.();
-      setError(
-        "Some changes could not be saved. Your edits are retained; try saving again.",
-      );
+      setError(formatErrorForDisplay(cause, "No error message returned."));
     },
   });
 
@@ -315,14 +319,14 @@ export function MachineEnvironmentSettingsContent({
     >
       <div className="space-y-5">
         {scopeControl}
-        {environment === null && !loadFailed && (
+        {environment === null && loadError === null && (
           <div className="min-h-4">
             <DelayedLoading>
               <p className="text-xs text-subtle-foreground">Loading…</p>
             </DelayedLoading>
           </div>
         )}
-        {(environment !== null || loadFailed) && (
+        {(environment !== null || loadError !== null) && (
           <MachineEnvironmentAutomaticRow
             git={git}
             enabled={gitCredentialsEnabled}
@@ -395,15 +399,21 @@ export function MachineEnvironmentSettingsContent({
             ),
           )}
       </div>
-      {loadFailed && (
-        <p role="alert" className="text-xs text-destructive-text">
-          Could not load machine variables. Try refreshing this page.
-        </p>
+      {loadError !== null && (
+        <div role="alert" className="space-y-1.5">
+          <p className="text-xs text-destructive-text">
+            Couldn't load the machine variables.
+          </p>
+          <ErrorDetail text={loadError} />
+        </div>
       )}
-      {error && (
-        <p role="alert" className="text-xs text-destructive-text">
-          {error}
-        </p>
+      {error !== null && (
+        <div role="alert" className="space-y-1.5">
+          <p className="text-xs text-destructive-text">
+            Couldn't save the variables. Your edits are kept.
+          </p>
+          <ErrorDetail text={error} />
+        </div>
       )}
       {environment !== null && (
         <div className="flex flex-wrap items-center gap-2">
@@ -529,7 +539,9 @@ export function MachineEnvironmentAutomaticRow({
         ]
       : [
           {
-            label: enabled ? "Disable automatic GH_TOKEN" : "Enable automatic GH_TOKEN",
+            label: enabled
+              ? "Disable automatic GH_TOKEN"
+              : "Enable automatic GH_TOKEN",
             icon: "Power" as const,
             disabled: switchDisabled,
             onSelect: () => onSetEnabled(!enabled),
@@ -544,83 +556,83 @@ export function MachineEnvironmentAutomaticRow({
       shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
     >
       <div className="@container/variable space-y-2">
-      <div className={ROW_GRID_CLASS_NAME}>
-        <Input
-          className={`col-span-2 font-mono @min-[32rem]/variable:col-span-1 ${DIMMED_TRANSITION_CLASS_NAME} ${dimmed ? "opacity-50" : ""}`}
-          aria-label="Automatic variable name"
-          value="GH_TOKEN"
-          readOnly
-        />
-        <Input
-          className={`font-mono ${DIMMED_TRANSITION_CLASS_NAME} ${dimmed ? "opacity-50" : ""}`}
-          aria-label="Automatic GH_TOKEN value"
-          value={git?.status === "logged in" ? "••••••••" : ""}
-          placeholder={
-            git?.status === "disabled"
-              ? "Disabled"
-              : missing
-                ? "Not available"
-                : "Checking…"
-          }
-          readOnly
-        />
-        <div className="flex size-8 items-center justify-center">
-          {projectScope ? (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-8 text-subtle-foreground"
-              aria-label="Override GH_TOKEN"
-              disabled={overrideDisabled}
-              onClick={onOverride}
-            >
-              <Icon name="Edit" className="size-4" />
-            </Button>
-          ) : (
-            <Switch
-              aria-label="Automatic GH_TOKEN"
-              checked={enabled}
-              disabled={switchDisabled}
-              onCheckedChange={onSetEnabled}
-            />
-          )}
+        <div className={ROW_GRID_CLASS_NAME}>
+          <Input
+            className={`col-span-2 font-mono @min-[32rem]/variable:col-span-1 ${DIMMED_TRANSITION_CLASS_NAME} ${dimmed ? "opacity-50" : ""}`}
+            aria-label="Automatic variable name"
+            value="GH_TOKEN"
+            readOnly
+          />
+          <Input
+            className={`font-mono ${DIMMED_TRANSITION_CLASS_NAME} ${dimmed ? "opacity-50" : ""}`}
+            aria-label="Automatic GH_TOKEN value"
+            value={git?.status === "logged in" ? "••••••••" : ""}
+            placeholder={
+              git?.status === "disabled"
+                ? "Disabled"
+                : missing
+                  ? "Not available"
+                  : "Checking…"
+            }
+            readOnly
+          />
+          <div className="flex size-8 items-center justify-center">
+            {projectScope ? (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8 text-subtle-foreground"
+                aria-label="Override GH_TOKEN"
+                disabled={overrideDisabled}
+                onClick={onOverride}
+              >
+                <Icon name="Edit" className="size-4" />
+              </Button>
+            ) : (
+              <Switch
+                aria-label="Automatic GH_TOKEN"
+                checked={enabled}
+                disabled={switchDisabled}
+                onCheckedChange={onSetEnabled}
+              />
+            )}
+          </div>
         </div>
-      </div>
-      <p
-        className={`${ROW_CAPTION_CLASS_NAME} ${DIMMED_TRANSITION_CLASS_NAME} ${dimmed ? "opacity-50" : ""}`}
-      >
-        <RowScope>Automatic</RowScope>
-        <span
-          role={missing && !overridden ? "alert" : "status"}
-          className={
-            missing && !overridden ? "text-destructive-text" : undefined
-          }
+        <p
+          className={`${ROW_CAPTION_CLASS_NAME} ${DIMMED_TRANSITION_CLASS_NAME} ${dimmed ? "opacity-50" : ""}`}
         >
-          {overridden ? (
-            "Overridden by the GH_TOKEN variable below."
-          ) : missing ? (
-            "GitHub is not logged in. Run gh auth login on the server, or add your own GH_TOKEN."
-          ) : git?.status === "logged in" ? (
-            <>
-              Forwarded to other machines using{" "}
-              <code>gh auth token --hostname github.com</code>. The primary
-              machine uses its local Git authentication.
-            </>
-          ) : git?.status === "disabled" ? (
-            "Disabled — no automatic GitHub credentials are sent to other machines."
-          ) : git?.status === "overridden" ? (
-            "The server’s GitHub login will be used after saving."
-          ) : (
-            "Checking the server’s GitHub login…"
-          )}
-          {projectScope ? (
-            <>
-              {" Managed in "}
-              <GlobalSettingsLink />.
-            </>
-          ) : null}
-        </span>
-      </p>
+          <RowScope>Automatic</RowScope>
+          <span
+            role={missing && !overridden ? "alert" : "status"}
+            className={
+              missing && !overridden ? "text-destructive-text" : undefined
+            }
+          >
+            {overridden ? (
+              "Overridden by the GH_TOKEN variable below."
+            ) : missing ? (
+              "GitHub is not logged in. Run gh auth login on the server, or add your own GH_TOKEN."
+            ) : git?.status === "logged in" ? (
+              <>
+                Forwarded to other machines using{" "}
+                <code>gh auth token --hostname github.com</code>. The primary
+                machine uses its local Git authentication.
+              </>
+            ) : git?.status === "disabled" ? (
+              "Disabled — no automatic GitHub credentials are sent to other machines."
+            ) : git?.status === "overridden" ? (
+              "The server’s GitHub login will be used after saving."
+            ) : (
+              "Checking the server’s GitHub login…"
+            )}
+            {projectScope ? (
+              <>
+                {" Managed in "}
+                <GlobalSettingsLink />.
+              </>
+            ) : null}
+          </span>
+        </p>
       </div>
     </ResourceContextMenu>
   );
@@ -657,38 +669,38 @@ export function MachineEnvironmentInheritedRow({
       ]}
     >
       <div className="@container/variable space-y-2">
-      <div className={ROW_GRID_CLASS_NAME}>
-        <Input
-          className="col-span-2 font-mono @min-[32rem]/variable:col-span-1"
-          aria-label={`Global variable ${variable.name}`}
-          value={variable.name}
-          readOnly
-        />
-        <Input
-          className="font-mono"
-          aria-label={`Global value for ${variable.name}`}
-          value="••••••••"
-          readOnly
-        />
-        <Button
-          size="icon"
-          variant="ghost"
-          className="size-8 text-subtle-foreground"
-          aria-label={`Override ${variable.name}`}
-          disabled={disabled}
-          onClick={onOverride}
-        >
-          <Icon name="Edit" className="size-4" />
-        </Button>
-      </div>
-      <p className={ROW_CAPTION_CLASS_NAME}>
-        <RowScope>Global</RowScope>
-        {variable.note ?? (
-          <>
-            Inherited from <GlobalSettingsLink />.
-          </>
-        )}
-      </p>
+        <div className={ROW_GRID_CLASS_NAME}>
+          <Input
+            className="col-span-2 font-mono @min-[32rem]/variable:col-span-1"
+            aria-label={`Global variable ${variable.name}`}
+            value={variable.name}
+            readOnly
+          />
+          <Input
+            className="font-mono"
+            aria-label={`Global value for ${variable.name}`}
+            value="••••••••"
+            readOnly
+          />
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-8 text-subtle-foreground"
+            aria-label={`Override ${variable.name}`}
+            disabled={disabled}
+            onClick={onOverride}
+          >
+            <Icon name="Edit" className="size-4" />
+          </Button>
+        </div>
+        <p className={ROW_CAPTION_CLASS_NAME}>
+          <RowScope>Global</RowScope>
+          {variable.note ?? (
+            <>
+              Inherited from <GlobalSettingsLink />.
+            </>
+          )}
+        </p>
       </div>
     </ResourceContextMenu>
   );
@@ -770,59 +782,59 @@ export function MachineEnvironmentVariableRow({
       shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
     >
       <div className="@container/variable space-y-2">
-      <div className={ROW_GRID_CLASS_NAME}>
-        <Input
-          className="col-span-2 font-mono @min-[32rem]/variable:col-span-1"
-          aria-label={`Variable name ${index + 1}`}
-          placeholder="KEY"
-          value={row.name}
-          disabled={disabled}
-          readOnly={row.nameLocked}
-          aria-invalid={error !== null}
-          onBlur={onBlur}
-          onChange={(event) => onNameChange(event.target.value)}
-        />
-        <div className="relative min-w-0">
+        <div className={ROW_GRID_CLASS_NAME}>
           <Input
-            className="min-w-0 pr-9 font-mono"
-            aria-label={`Value for ${row.name || `variable ${index + 1}`}`}
-            type={revealed ? "text" : "password"}
-            placeholder={
-              row.value === null ? "Saved secret · enter to replace" : "VALUE"
-            }
-            value={row.value ?? ""}
-            autoComplete="off"
+            className="col-span-2 font-mono @min-[32rem]/variable:col-span-1"
+            aria-label={`Variable name ${index + 1}`}
+            placeholder="KEY"
+            value={row.name}
             disabled={disabled}
-            onChange={(event) => onValueChange(event.target.value)}
+            readOnly={row.nameLocked}
+            aria-invalid={error !== null}
+            onBlur={onBlur}
+            onChange={(event) => onNameChange(event.target.value)}
           />
+          <div className="relative min-w-0">
+            <Input
+              className="min-w-0 pr-9 font-mono"
+              aria-label={`Value for ${row.name || `variable ${index + 1}`}`}
+              type={revealed ? "text" : "password"}
+              placeholder={
+                row.value === null ? "Saved secret · enter to replace" : "VALUE"
+              }
+              value={row.value ?? ""}
+              autoComplete="off"
+              disabled={disabled}
+              onChange={(event) => onValueChange(event.target.value)}
+            />
+            <Button
+              size="icon"
+              variant="ghost"
+              className="absolute inset-y-0 right-0 my-auto size-8 text-subtle-foreground"
+              aria-label={`${revealed ? "Hide" : "Show"} ${row.name || "value"}`}
+              disabled={disabled || row.value === null}
+              onClick={onToggleReveal}
+            >
+              <Icon name={revealed ? "EyeOff" : "Eye"} className="size-4" />
+            </Button>
+          </div>
           <Button
             size="icon"
+            className="size-8 text-subtle-foreground"
             variant="ghost"
-            className="absolute inset-y-0 right-0 my-auto size-8 text-subtle-foreground"
-            aria-label={`${revealed ? "Hide" : "Show"} ${row.name || "value"}`}
-            disabled={disabled || row.value === null}
-            onClick={onToggleReveal}
+            aria-label={`Remove ${row.name || "variable"}`}
+            disabled={disabled}
+            onClick={onRemove}
           >
-            <Icon name={revealed ? "EyeOff" : "Eye"} className="size-4" />
+            <Icon name="X" className="size-4" />
           </Button>
         </div>
-        <Button
-          size="icon"
-          className="size-8 text-subtle-foreground"
-          variant="ghost"
-          aria-label={`Remove ${row.name || "variable"}`}
-          disabled={disabled}
-          onClick={onRemove}
-        >
-          <Icon name="X" className="size-4" />
-        </Button>
-      </div>
-      {caption && <p className={ROW_CAPTION_CLASS_NAME}>{caption}</p>}
-      {error && (
-        <p role="alert" className="text-xs text-destructive-text">
-          {error}
-        </p>
-      )}
+        {caption && <p className={ROW_CAPTION_CLASS_NAME}>{caption}</p>}
+        {error && (
+          <p role="alert" className="text-xs text-destructive-text">
+            {error}
+          </p>
+        )}
       </div>
     </ResourceContextMenu>
   );

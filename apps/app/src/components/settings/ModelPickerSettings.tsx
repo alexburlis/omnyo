@@ -58,7 +58,12 @@ import {
   useDisabledProviderLabels,
   useModelPickerCatalogs,
 } from "@/components/pickers/useModelPickerCatalogs";
-import { useSystemExecutionOptions } from "@/hooks/queries/system-queries";
+import {
+  useSystemExecutionOptions,
+  useUiPreferences,
+} from "@/hooks/queries/system-queries";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { resolveModelPickerRows } from "@/hooks/thread-creation-options/model-catalog-selection";
 import { formatModelLabel } from "@/hooks/thread-creation-options/selection-state";
 import { useUiPreferencesLoadState } from "@/lib/ui-preferences/UiPreferencesSync";
@@ -585,6 +590,7 @@ export function ModelPickerSettings({
   generalSettings,
 }: ModelPickerSettingsProps) {
   const preferences = useUiPreferencesLoadState();
+  const preferencesQuery = useUiPreferences();
   const favorites = useModelPickerFavorites();
   const hidden = useModelPickerHiddenModels();
   const disabledProviders = useDisabledProviderLabels();
@@ -699,9 +705,17 @@ export function ModelPickerSettings({
         description={FAVORITES_DESCRIPTION}
       >
         {preferences === "failed" ? (
-          <p className="text-sm text-destructive-text" role="alert">
-            Couldn't load preferences.
-          </p>
+          <div className="space-y-1.5" role="alert">
+            <p className="text-sm text-destructive-text">
+              Couldn't load your saved model preferences.
+            </p>
+            <ErrorDetail
+              text={formatErrorForDisplay(
+                preferencesQuery.error,
+                "No error message returned.",
+              )}
+            />
+          </div>
         ) : (
           <p className="text-sm text-muted-foreground">Loading…</p>
         )}

@@ -1337,6 +1337,7 @@ export function PromptBoxInternal({
   const { onSubmit: onModifierSubmit } = modifierSubmitAction;
 
   const {
+    errorMessage: mentionErrorMessage,
     onQueryChange: onMentionQueryChange,
     resolveLink: mentionResolveLink,
   } = typeahead.mention;
@@ -4404,6 +4405,7 @@ export function PromptBoxInternal({
                     state={typeaheadMenuState}
                     commandQuery={activeCommandQuery}
                     commandErrorMessage={commandErrorMessage}
+                    mentionErrorMessage={mentionErrorMessage}
                     selectedIndex={isFindSkillsSelected ? -1 : selectedIndex}
                     hasExplicitSelection={hasExplicitSelection}
                     findSkills={

@@ -29,6 +29,37 @@ afterEach(() => {
 });
 
 describe("MentionMenu", () => {
+  it("shows the real command catalog error in full instead of a hover title", () => {
+    const message =
+      "Command discovery timed out after 30s while reading the project skills directory";
+
+    render(
+      <MentionMenu
+        state={{ trigger: "command", state: { kind: "error" } }}
+        commandErrorMessage={message}
+        selectedIndex={0}
+        onApply={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Couldn’t load commands.")).toBeTruthy();
+    expect(document.querySelector("[data-error-detail]")?.textContent).toBe(
+      message,
+    );
+  });
+
+  it("names a failed mention search", () => {
+    render(
+      <MentionMenu
+        state={{ trigger: "mention", state: { kind: "error" } }}
+        selectedIndex={0}
+        onApply={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Couldn’t search mentions.")).toBeTruthy();
+  });
+
   it("bounds initial command rows and realizes a keyboard-selected result beyond the first page", () => {
     const suggestions: ProviderCommandSuggestion[] = Array.from(
       { length: 85 },

@@ -8,6 +8,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TimelineRow } from "@omnyo/server-contract";
 import {
@@ -47,13 +48,15 @@ function renderRow(
   return render(
     <MemoryRouter>
       <Wrapper>
-        <ThreadTimelineRows
-          initialExpanded={initialExpanded}
-          threadId="thr_main"
-          timelineRows={[row]}
-          threadRuntimeDisplayStatus="idle"
-          workspaceRootPath={undefined}
-        />
+        <TooltipProvider>
+          <ThreadTimelineRows
+            initialExpanded={initialExpanded}
+            threadId="thr_main"
+            timelineRows={[row]}
+            threadRuntimeDisplayStatus="idle"
+            workspaceRootPath={undefined}
+          />
+        </TooltipProvider>
       </Wrapper>
     </MemoryRouter>,
   );
@@ -417,5 +420,25 @@ describe("deferred timeline details", () => {
 
     expect(await screen.findByText(/LINT OUTPUT FROM SERVER/)).toBeTruthy();
     expect(timelineTurnSummaryDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the real server error when a turn's details fail to load", async () => {
+    timelineTurnSummaryDetails.mockRejectedValue(
+      new Error("Host agent offline"),
+    );
+
+    renderExpandedRow(
+      turnRow({ sourceSeqEnd: 40, threadId: "thr_main", turnId: "turn_1" }),
+    );
+
+    expect(
+      await screen.findByText(
+        "Couldn't load the details of this turn.",
+        {},
+        { timeout: 5_000 },
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Host agent offline")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 });

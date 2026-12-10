@@ -257,7 +257,7 @@ export interface NewThreadComposerState {
   selectProject: (projectId: string) => Promise<void>;
   isProjectless: boolean;
   projects: readonly SidebarProject[] | undefined;
-  sidebarNavigationError: boolean;
+  sidebarNavigationError: Error | null;
   currentProject: SidebarProject | undefined;
   projectSources: SidebarProject["sources"];
   connectedHostIds: ReadonlySet<string>;
@@ -2696,7 +2696,7 @@ export function NewThreadComposer({
         selectProject: handleProjectChange,
         isProjectless,
         projects,
-        sidebarNavigationError: sidebarNavigationQuery.isError,
+        sidebarNavigationError: sidebarNavigationQuery.error,
         currentProject,
         projectSources,
         connectedHostIds,

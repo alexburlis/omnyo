@@ -282,11 +282,13 @@ describe("PluginsOverview", () => {
     });
 
     expect(
-      within(banner).getByText("This version is incompatible with Omnyo."),
+      within(banner).getByText(
+        "Plugin “Automations” isn’t compatible with this version of Omnyo",
+      ),
     ).toBeTruthy();
 
-    expect(banner.textContent).not.toContain(
-      "/Users/example/plugins/automations",
+    expect(banner.textContent).toContain(
+      "Incompatible plugin at /Users/example/plugins/automations.",
     );
     fireEvent.change(
       screen.getByRole("textbox", { name: "Search installed plugins" }),

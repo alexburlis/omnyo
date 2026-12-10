@@ -241,6 +241,10 @@ describe("ThreadTimelinePanelContent", () => {
       />,
     );
     await waitFor(() => expect(screen.getByRole("alert")).not.toBeNull());
+    expect(
+      screen.getByText("Couldn't load earlier messages in this conversation."),
+    ).not.toBeNull();
+    expect(screen.getByText("unavailable")).not.toBeNull();
     expect(load).toHaveBeenCalledTimes(1);
   });
   it("shows a background-only working indicator while runtime is idle", () => {

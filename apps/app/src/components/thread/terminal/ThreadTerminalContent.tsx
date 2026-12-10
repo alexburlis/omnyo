@@ -1,4 +1,5 @@
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
+import { ErrorDetail } from "@/components/ui/error-detail";
 import type { MarkdownPreviewLinkHandler } from "@/components/ui/markdown-link";
 import {
   ThreadTerminalView,
@@ -27,14 +28,19 @@ export function ThreadTerminalContent({
     return null;
   }
 
-  if (controller.hasTerminalQueryError) {
+  if (controller.terminalQueryError !== null) {
     return (
       <div role="alert" className="flex h-full items-center justify-center">
         <EmptyStateBlock
           icon="AlertCircle"
           tone="error"
-          title="Couldn’t load terminals"
-          description="Omnyo couldn’t read this chat’s terminal sessions."
+          title="Couldn’t load this chat’s terminals"
+          description={
+            <ErrorDetail
+              text={controller.terminalQueryError}
+              className="text-left"
+            />
+          }
         />
       </div>
     );

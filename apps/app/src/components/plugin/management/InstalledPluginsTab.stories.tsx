@@ -40,7 +40,8 @@ const PLUGINS = [
     rootDir: "/Users/ada/code/issue-sync",
     description: "Mirror tracker issues into Omnyo chats.",
     status: "error",
-    statusDetail: "The plugin couldn't start. Try reloading it.",
+    statusDetail:
+      "Cannot find module './dist/index.js' imported from /Users/ada/code/issue-sync/plugin.json",
   }),
   makePluginListItem({
     id: "keep-awake",

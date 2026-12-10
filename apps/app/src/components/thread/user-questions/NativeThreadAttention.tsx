@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { QuestionForm } from "@/components/ui/question-form";
 import type { ThreadCallback, ThreadQuestion } from "@omnyo/domain";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { sdk } from "@/lib/sdk";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
@@ -311,12 +313,21 @@ function AttentionThreadLink({
                 }),
               ),
             )
-            .catch(() => setError("The chat could not be opened."));
+            .catch((caught: unknown) =>
+              setError(
+                formatErrorForDisplay(caught, "The server did not respond"),
+              ),
+            );
         }}
       >
         {title}
       </button>
-      {error ? <div role="alert">{error}</div> : null}
+      {error ? (
+        <div role="alert" className="mt-1 space-y-1">
+          <div>Couldn’t open this chat.</div>
+          <ErrorDetail text={error} />
+        </div>
+      ) : null}
     </>
   );
 }

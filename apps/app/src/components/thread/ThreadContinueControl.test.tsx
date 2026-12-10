@@ -36,38 +36,50 @@ function recovery(overrides: Partial<ThreadContinueState> = {}) {
       available: true,
       pending: false,
       action: "retry",
-      message: "No automatic retry is scheduled. Continue when ready.",
+      message: null,
       ...overrides,
     }),
   };
 }
 
 describe("Thread recovery banner", () => {
-  it("keeps one recovery explanation with collapsible technical details", () => {
-    recovery({
-      cause: "Line one failed\nStack frame details here",
-    });
+  it("names an uncategorized failure by its error instead of a generic label", () => {
+    recovery({ cause: "The agent did not start a turn for this message" });
     render(<ThreadContinueControl threadId="thr-recovery" errored />);
-    expect(screen.getByText("Run failed")).toBeDefined();
     expect(
-      screen.queryByRole("button", { name: "Technical details" }),
-    ).not.toBeNull();
+      screen.getByText("The agent did not start a turn for this message"),
+    ).toBeDefined();
+    expect(screen.queryByText("Run failed")).toBeNull();
+    expect(screen.queryByText(/Continue when ready/)).toBeNull();
 
-    const detailsToggle = screen.getByRole("button", {
-      name: "Technical details",
-    });
-
-    expect(detailsToggle.getAttribute("aria-expanded")).toBe("false");
-    expect(detailsToggle.closest("details")).toBeNull();
-    fireEvent.click(detailsToggle);
-    expect(detailsToggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText(/Stack frame details here/)).toBeDefined();
-
-    fireEvent.click(screen.getByRole("button", { name: "Continue now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(mocks.continuation.mutate).toHaveBeenCalledWith(
       { threadId: "thr-recovery", now: true },
       expect.any(Object),
     );
+  });
+
+  it("shows a long error in full without a disclosure, with a copy action", () => {
+    recovery({ cause: "Line one failed\nStack frame details here" });
+    render(<ThreadContinueControl threadId="thr-recovery" errored />);
+    expect(screen.getByText("Run failed")).toBeDefined();
+    expect(screen.getByText(/Stack frame details here/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: /details/i })).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy error" })).toBeDefined();
+  });
+
+  it("keeps a categorized label as the title and the raw error beneath it", () => {
+    recovery({
+      failureLabel: "Sign-in required",
+      cause: "401 Unauthorized: token expired",
+      message: "Sign in to your provider to continue.",
+    });
+    render(<ThreadContinueControl threadId="thr-recovery" errored />);
+    expect(screen.getByText("Sign-in required")).toBeDefined();
+    expect(
+      screen.getByText("Sign in to your provider to continue."),
+    ).toBeDefined();
+    expect(screen.getByText("401 Unauthorized: token expired")).toBeDefined();
   });
 
   it("offers an immediate attempt while a durable retry waits", () => {
@@ -80,9 +92,9 @@ describe("Thread recovery banner", () => {
       message: "Rate limited. Next attempt scheduled.",
     });
     render(<ThreadContinueControl threadId="thr-recovery" errored />);
-    expect(screen.getByText("Automatic recovery")).toBeDefined();
+    expect(screen.getByText("Retrying automatically")).toBeDefined();
     expect(screen.getByText(/Retrying in 1h/)).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Continue now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
     expect(mocks.continuation.mutate).toHaveBeenCalledWith(
       { threadId: "thr-recovery", now: true },
       expect.any(Object),
@@ -98,7 +110,7 @@ describe("Thread recovery banner", () => {
       message: "Recovery is starting.",
     });
     render(<ThreadContinueControl threadId="thr-recovery" errored />);
-    expect(screen.queryByRole("button", { name: "Continue now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
   });
 
   it("distinguishes a due retry from a recovery waiting for a machine", () => {
@@ -139,7 +151,7 @@ describe("Thread recovery banner", () => {
       screen.getByText("Choose a workspace or start a new chat."),
     ).toBeDefined();
     expect(screen.getByText("The workspace was removed.")).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Continue now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
   });
 
   it("switches model and continues in one click from the model popover", () => {
@@ -172,7 +184,7 @@ describe("Thread recovery banner", () => {
     );
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Continue with a different model/i }),
+      screen.getByRole("button", { name: /Retry with another model/i }),
     );
     const filter = screen.getByRole("textbox", { name: "Filter models" });
     fireEvent.change(filter, { target: { value: "opus" } });
@@ -196,10 +208,10 @@ describe("Thread recovery banner", () => {
       />,
     );
     fireEvent.click(
-      screen.getByRole("button", { name: /Continue with a different model/i }),
+      screen.getByRole("button", { name: /Retry with another model/i }),
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Continue with selected model" }),
+      screen.getByRole("button", { name: "Retry with selected model" }),
     );
     expect(mocks.continuation.mutate).toHaveBeenCalledWith(
       { threadId: "thr-recovery", now: true, model: "alternate" },

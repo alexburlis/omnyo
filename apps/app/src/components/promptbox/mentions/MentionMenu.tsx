@@ -21,6 +21,7 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { Pill } from "@omnyo/shared-ui/pill";
 import { SECTION_TITLE_CLASS } from "@omnyo/shared-ui/section-header";
 import { TruncateStart } from "@/components/ui/truncate-start.js";
+import { ErrorDetail } from "@/components/ui/error-detail";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   ThreadTitle,
@@ -51,6 +52,7 @@ interface MentionMenuProps {
   state: TypeaheadMenuState;
   commandQuery?: string;
   commandErrorMessage?: string | null;
+  mentionErrorMessage?: string | null;
   selectedIndex: number;
   hasExplicitSelection?: boolean;
   onApply: (item: TypeaheadSuggestion) => void;
@@ -754,6 +756,7 @@ export function MentionMenu({
   state,
   commandQuery = "",
   commandErrorMessage,
+  mentionErrorMessage,
   selectedIndex,
   hasExplicitSelection = false,
   onApply,
@@ -871,25 +874,26 @@ export function MentionMenu({
         ) : innerState.kind === "error" ? (
           <MenuStatusRow
             onDismiss={onDismiss}
-            className="text-destructive-text"
+            className="h-auto min-h-11 py-1.5 text-destructive-text"
           >
             <Icon
               name="AlertCircle"
-              className="size-3.5 shrink-0"
+              className="size-3.5 shrink-0 self-start mt-0.5"
               aria-hidden="true"
             />
-            <span
-              className="truncate"
-              title={
-                state.trigger === "command"
-                  ? (commandErrorMessage ?? undefined)
-                  : undefined
-              }
-            >
-              {state.trigger === "command"
-                ? (commandErrorMessage ?? "Failed to load commands")
-                : "Failed to load suggestions"}
-            </span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <span>
+                {state.trigger === "command"
+                  ? "Couldn’t load commands."
+                  : "Couldn’t search mentions."}
+              </span>
+              {state.trigger === "command" && commandErrorMessage ? (
+                <ErrorDetail text={commandErrorMessage} />
+              ) : null}
+              {state.trigger !== "command" && mentionErrorMessage ? (
+                <ErrorDetail text={mentionErrorMessage} />
+              ) : null}
+            </div>
           </MenuStatusRow>
         ) : state.trigger === "command" ? (
           <CommandResults
