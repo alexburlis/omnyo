@@ -237,7 +237,7 @@ function ItemRow({
   const isCoworkerChild = depth > 0 && (parentIsCoworker || rowState !== undefined);
   const summaryBadges = coworker ? resolveSummaryBadges(item, children, true) : [];
   const completedAt = parseFinishedCompletedAt(item);
-  const subtitle = coworker || isCoworkerChild ? undefined : item.experimental_subtitle;
+  const subtitle = coworker ? undefined : item.experimental_subtitle;
   const badge = coworker || isCoworkerChild ? undefined : item.experimental_badge;
 
   const nameEdit = useInlineTextEdit({

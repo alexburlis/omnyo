@@ -209,7 +209,9 @@ describe("state machine sidebar groups", () => {
         ],
       });
 
-      expect(groups[0]?.items[0]?.children?.[0]?.label).toBe(`OMNYO-19 · ${expected}`);
+      const run = groups[0]?.items[0]?.children?.[0];
+      expect(run?.label).toBe("OMNYO-19 · ?(assets/startup-shell-BYrEtISR)");
+      expect(run?.experimental_subtitle).toBe(expected);
     },
   );
 
@@ -391,6 +393,7 @@ describe("state machine sidebar groups", () => {
     expect(
       coworker.children?.map((child) => ({
         label: child.label,
+        subtitle: child.experimental_subtitle,
         rowState: child.experimental_rowState,
         completedAt: child.experimental_completedAt,
         hasChildren: Boolean(child.children?.length),
@@ -400,6 +403,7 @@ describe("state machine sidebar groups", () => {
     ).toEqual([
       {
         label: "OMNYO-M · PR #412 merge gate",
+        subtitle: undefined,
         rowState: "checkoff",
         completedAt: undefined,
         hasChildren: false,
@@ -407,7 +411,8 @@ describe("state machine sidebar groups", () => {
         status: undefined,
       },
       {
-        label: "OMNYO-N · Replication timed out",
+        label: "OMNYO-N · Repro harness timeout",
+        subtitle: "Replication timed out",
         rowState: "needs-input",
         completedAt: undefined,
         hasChildren: false,
@@ -416,6 +421,7 @@ describe("state machine sidebar groups", () => {
       },
       {
         label: "OMNYO-P · Fixing type narrowing",
+        subtitle: undefined,
         rowState: "running",
         completedAt: undefined,
         hasChildren: false,
@@ -424,6 +430,7 @@ describe("state machine sidebar groups", () => {
       },
       {
         label: "OMNYO-A · Old resolved fix",
+        subtitle: undefined,
         rowState: "done",
         completedAt: 22,
         hasChildren: false,
