@@ -10,7 +10,11 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import type { InboxActRequest, InboxEntry } from "@omnyo/domain";
+import {
+  isTriageableNeedsYouEntry,
+  type InboxActRequest,
+  type InboxEntry,
+} from "@omnyo/domain";
 import type { ExperimentalNeedsYouItem } from "@omnyo/plugin-sdk";
 import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
 import { PluginHookBoundary } from "@/components/plugin/PluginHookBoundary";
@@ -134,7 +138,7 @@ function toInboxRow(
     entry.card?.causes.filter((cause) => cause.summary.length > 0) ?? [];
 
   const open = () => {
-    if (entry.state === "needs-you") {
+    if (isTriageableNeedsYouEntry(entry)) {
       clearMinimizedDecisionRequests(target);
       void navigate(
         buildNeedsYouTriagePath({

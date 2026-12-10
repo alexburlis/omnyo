@@ -427,6 +427,38 @@ describe("homeInboxSummary", () => {
       brief(homeInboxSummary(snapshot([entry("Shelved", RESULT_READY, true)]))),
     ).toEqual({ needs: 0, titles: [], ready: 0 });
   });
+
+  it("includes blocked and working root-question inbox entries in needs and needsRows", () => {
+    const blocked = entry("Blocked thread", PROBLEM, false, 5, "blocked");
+
+    const workingAsk: InboxEntry = {
+      ...entry("Working ask", QUESTION, false, 10, "working"),
+      reason: { threadId: "Working ask", kind: "question", text: "Pick one" },
+      card: {
+        kind: "question",
+        causes: [],
+        primary: { kind: "answer" },
+        actions: ["archive", "wait", "reply", "shelf"],
+        questionIds: ["q1"],
+        questionMode: "optional",
+        questionFrom: null,
+        snoozedQuestionUntil: null,
+        stillOnYou: null,
+        notAssessed: null,
+        failure: null,
+        since: 10,
+      },
+    };
+
+    const summary = homeInboxSummary(snapshot([blocked, workingAsk]));
+
+    expect(summary.needs).toBe(2);
+    expect(summary.needsRows.map((row) => row.title)).toEqual([
+      "Working ask",
+      "Blocked thread",
+    ]);
+    expect(summary.failed).toBe(0);
+  });
 });
 
 async function settledGreeting(): Promise<string | null> {

@@ -1,0 +1,261 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { experimental_inboxClassification } from "@omnyo/plugin-sdk";
+import { buildTree } from "../lib/grouping.ts";
+import {
+  buildInboxFeedItems,
+  countFeedSections,
+  feedItemSection,
+  isHiddenByCoworker,
+} from "../lib/inbox-feed-model.ts";
+import { card, entry, question, snapshot, waiting } from "./inbox-fixtures.ts";
+import { chat } from "./work-fixtures.ts";
+
+describe("inbox-feed-model", () => {
+  it("promotes a handoff predecessor that needs attention to top-level Needs you and matches canonical counts", () => {
+    const sourceEntry = entry("thr_source", {
+      state: "needs-you",
+      shelved: true,
+      card: question("q_source"),
+      reason: { kind: "question", text: "Restore tool or defer?", threadId: "thr_source" },
+    });
+
+    const headEntry = entry("thr_head", {
+      view: "running",
+      state: "working",
+      card: null,
+      running: { label: "Working", progress: null },
+      reason: { kind: "activity", text: "Working", threadId: "thr_head" },
+    });
+
+    const snap = snapshot({ inbox: [sourceEntry], running: [headEntry] });
+
+    const tree = buildTree([
+      chat("thr_source", "needs-you", { createdAt: 1, latestAttentionAt: 10, shelvedAt: 2 }),
+      chat("thr_mid", "open", {
+        originKind: "handoff",
+        sourceThreadId: "thr_source",
+        createdAt: 3,
+      }),
+      chat("thr_head", "working", {
+        originKind: "handoff",
+        sourceThreadId: "thr_mid",
+        createdAt: 4,
+      }),
+    ]);
+
+    const { roots, members } = buildInboxFeedItems({
+      snapshot: snap,
+      cards: [{ entry: sourceEntry }],
+      tree,
+    });
+
+    const counts = countFeedSections(roots);
+
+    assert.deepEqual(
+      roots.map((item) => [item.entry.threadId, feedItemSection(item)]),
+      [
+        ["thr_source", "need"],
+        ["thr_head", "run"],
+      ],
+    );
+    assert.equal(counts.need, 1);
+    assert.equal(counts.run, 1);
+    assert.equal(members.has("thr_source"), false);
+    assert.deepEqual(
+      roots
+        .filter((item) => feedItemSection(item) === "need" || feedItemSection(item) === "failed")
+        .map((item) => item.entry.threadId),
+      experimental_inboxClassification.selectNeedsYouEntries(snap).map((item) => item.threadId),
+    );
+  });
+
+  it("keeps a quiet superseded handoff predecessor folded under its continuation head", () => {
+    const sourceEntry = entry("thr_source", {
+      state: "finished",
+      reason: { kind: "recap", text: "Continued in thr_head", threadId: "thr_head" },
+      card: card({ kind: "your-call" }),
+    });
+
+    const headEntry = entry("thr_head", {
+      view: "running",
+      state: "working",
+      card: null,
+      running: { label: "Working", progress: null },
+      reason: { kind: "activity", text: "Working", threadId: "thr_head" },
+    });
+
+    const snap = snapshot({ inbox: [sourceEntry], running: [headEntry] });
+
+    const tree = buildTree([
+      chat("thr_source", "open", { createdAt: 1 }),
+      chat("thr_head", "working", {
+        originKind: "handoff",
+        sourceThreadId: "thr_source",
+        createdAt: 2,
+      }),
+    ]);
+
+    const { roots, members } = buildInboxFeedItems({
+      snapshot: snap,
+      cards: [{ entry: sourceEntry }],
+      tree,
+    });
+
+    assert.deepEqual(
+      roots.map((item) => [item.entry.threadId, feedItemSection(item)]),
+      [["thr_head", "run"]],
+    );
+    assert.equal(members.has("thr_source"), true);
+    assert.equal(countFeedSections(roots).finished, 0);
+    assert.equal(countFeedSections(roots).run, 1);
+  });
+
+  it("surfaces coworker-claimed attention entries while hiding routine coworker activity", () => {
+    const claimedNeeds = entry("thr_cw_need", {
+      state: "needs-you",
+      card: question("q_cw"),
+    });
+
+    const claimedFailed = entry("thr_cw_fail", {
+      state: "failed",
+      card: card(
+        { kind: "resume", targetThreadId: "thr_cw_fail", targetTitle: null },
+        { kind: "problem" },
+      ),
+    });
+
+    const claimedBlocked = entry("thr_cw_blk", {
+      state: "blocked",
+      card: card({ kind: "reply", waiterTitles: [] }, { kind: "problem" }),
+    });
+
+    const claimedWorking = entry("thr_cw_run", {
+      view: "running",
+      state: "working",
+      card: null,
+    });
+
+    const claimedWaiting = waiting("thr_cw_wait");
+    const claimedFinished = entry("thr_cw_done", { state: "finished" });
+
+    const claimedShelf = entry("thr_cw_shelf", {
+      view: "resting",
+      state: "resting",
+      shelved: true,
+      card: null,
+    });
+
+    const claims = new Set([
+      "thr_cw_need",
+      "thr_cw_fail",
+      "thr_cw_blk",
+      "thr_cw_run",
+      "thr_cw_wait",
+      "thr_cw_done",
+      "thr_cw_shelf",
+    ]);
+
+    assert.equal(isHiddenByCoworker(claimedNeeds, claims), false);
+    assert.equal(isHiddenByCoworker(claimedFailed, claims), false);
+    assert.equal(isHiddenByCoworker(claimedBlocked, claims), false);
+    assert.equal(isHiddenByCoworker(claimedWorking, claims), true);
+    assert.equal(isHiddenByCoworker(claimedWaiting, claims), true);
+    assert.equal(isHiddenByCoworker(claimedFinished, claims), true);
+    assert.equal(isHiddenByCoworker(claimedShelf, claims), true);
+
+    const snap = snapshot({
+      inbox: [claimedNeeds, claimedFailed, claimedBlocked, claimedFinished],
+      running: [claimedWorking],
+      waiting: [claimedWaiting],
+      shelf: [claimedShelf],
+    });
+
+    const tree = buildTree([]);
+
+    const { roots } = buildInboxFeedItems({
+      snapshot: snap,
+      cards: [claimedNeeds, claimedFailed, claimedBlocked, claimedFinished].map((item) => ({
+        entry: item,
+      })),
+      tree,
+      coworkerClaims: claims,
+    });
+
+    const counts = countFeedSections(roots);
+
+    assert.deepEqual(counts, {
+      need: 2,
+      failed: 1,
+      finished: 0,
+      ready: 0,
+      run: 0,
+      waiting: 0,
+      shelf: 0,
+    });
+    assert.deepEqual(
+      roots.map((item) => item.entry.threadId).sort(),
+      experimental_inboxClassification
+        .selectNeedsYouEntries(snap)
+        .map((item) => item.threadId)
+        .sort(),
+    );
+  });
+
+  it("counts shelved blocked entries only in shelf and matches root count to PulseCounts sum", () => {
+    const workingAsk = entry("thr_work_ask", {
+      state: "working",
+      view: "inbox",
+      reason: { kind: "question", text: "Pick one?", threadId: "thr_work_ask" },
+      card: question("q_opt", { questionMode: "optional", questionFrom: null }),
+    });
+
+    const blocked = entry("thr_blocked", {
+      state: "blocked",
+      view: "inbox",
+      card: card({ kind: "reply", waiterTitles: [] }, { kind: "problem" }),
+    });
+
+    const failed = entry("thr_failed", {
+      state: "failed",
+      view: "inbox",
+      card: card(
+        { kind: "resume", targetThreadId: "thr_failed", targetTitle: null },
+        { kind: "problem" },
+      ),
+    });
+
+    const shelvedBlocked = entry("thr_shelved_blocked", {
+      state: "blocked",
+      view: "resting",
+      shelved: true,
+      card: null,
+    });
+
+    const snap = snapshot({
+      inbox: [workingAsk, blocked, failed],
+      shelf: [shelvedBlocked],
+    });
+
+    const { roots } = buildInboxFeedItems({
+      snapshot: snap,
+      cards: [{ entry: workingAsk }, { entry: blocked }, { entry: failed }],
+      tree: buildTree([]),
+    });
+
+    const counts = countFeedSections(roots);
+
+    assert.deepEqual(counts, {
+      need: 2,
+      failed: 1,
+      finished: 0,
+      ready: 0,
+      run: 0,
+      waiting: 0,
+      shelf: 1,
+    });
+
+    const totalCounted = Object.values(counts).reduce((sum, value) => sum + value, 0);
+    assert.equal(totalCounted, roots.length);
+  });
+});

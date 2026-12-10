@@ -10,6 +10,7 @@ export interface PulseCell {
   key: PulseKey;
   label: string;
   count: number;
+  failedCount: number;
   share: number;
 }
 
@@ -47,6 +48,7 @@ export function pulseCells(counts: PulseCounts): PulseCell[] {
     key,
     label: PULSE_LABEL[key],
     count: totals[index] ?? 0,
+    failedCount: key === "need" ? counts.failed : 0,
     share: scale === 0 ? 0 : (raw[index] ?? 0) / scale,
   }));
 }

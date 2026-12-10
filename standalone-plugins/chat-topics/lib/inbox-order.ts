@@ -1,16 +1,9 @@
+import { experimental_inboxClassification } from "@omnyo/plugin-sdk";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 import { readStored, removeStored, writeStored } from "./storage.ts";
 
-export const INBOX_SECTION_KEYS = [
-  "need",
-  "failed",
-  "finished",
-  "ready",
-  "run",
-  "waiting",
-  "shelf",
-] as const;
+export const INBOX_SECTION_KEYS = experimental_inboxClassification.sectionKeys;
 
 export type InboxSectionKey = (typeof INBOX_SECTION_KEYS)[number];
 

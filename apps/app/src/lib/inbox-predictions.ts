@@ -1,4 +1,9 @@
-import type { InboxActRequest, InboxEntry, InboxSnapshot } from "@omnyo/domain";
+import {
+  recountInboxSnapshot,
+  type InboxActRequest,
+  type InboxEntry,
+  type InboxSnapshot,
+} from "@omnyo/domain";
 
 export type InboxPredict = (snapshot: InboxSnapshot) => InboxSnapshot;
 
@@ -67,29 +72,7 @@ function earliest(values: readonly (number | null)[]): number | null {
 }
 
 export function recountInbox(snapshot: InboxSnapshot): InboxSnapshot {
-  const { inbox, waiting, running } = snapshot;
-
-  return {
-    ...snapshot,
-    counts: {
-      needsYou: inbox.filter((entry) => entry.state === "needs-you").length,
-      inbox: inbox.length,
-      questions: inbox.filter((entry) => entry.card?.kind === "question")
-        .length,
-      running: running.length,
-      waiting: waiting.length,
-      onYou: waiting.flatMap((entry) =>
-        entry.waiting?.group === "on-you"
-          ? [entry.waiting.reason ?? entry.title]
-          : [],
-      ),
-      nextBackAt: earliest(
-        waiting.map((entry) =>
-          entry.waiting?.guaranteed ? entry.waiting.returnAt : null,
-        ),
-      ),
-    },
-  };
+  return recountInboxSnapshot(snapshot);
 }
 
 function mapLists(

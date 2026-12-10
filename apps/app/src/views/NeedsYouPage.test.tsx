@@ -470,4 +470,92 @@ describe("Needs you", () => {
       "/projects/proj_1/threads/thr_problem",
     );
   });
+
+  it("includes blocked and working root-question inbox entries under Agents waiting and routes each appropriately", async () => {
+    const workingAsk: InboxEntry = {
+      ...entry("thr_working_ask", "Confirm deploy window", "working"),
+      sortAt: 300,
+      card: {
+        kind: "question",
+        causes: [],
+        primary: { kind: "answer" },
+        actions: ["archive", "wait", "reply", "shelf"],
+        questionIds: ["q_opt"],
+        questionMode: "optional",
+        questionFrom: null,
+        snoozedQuestionUntil: null,
+        stillOnYou: null,
+        notAssessed: null,
+        failure: null,
+        since: 300,
+      },
+    };
+
+    const blocked: InboxEntry = {
+      ...entry("thr_blocked", "Approve external prerequisite", "blocked"),
+      sortAt: 200,
+      card: {
+        kind: "problem",
+        causes: [],
+        primary: { kind: "reply", waiterTitles: [] },
+        actions: ["archive", "reply", "shelf"],
+        questionIds: [],
+        questionMode: null,
+        questionFrom: null,
+        snoozedQuestionUntil: null,
+        stillOnYou: null,
+        notAssessed: null,
+        failure: null,
+        since: 200,
+      },
+    };
+
+    inbox.snapshot = {
+      revision: "rev_unified",
+      generatedAt: Date.now(),
+      inbox: [workingAsk, blocked],
+      waiting: [],
+      running: [],
+      shelf: [],
+      counts: {
+        needsYou: 2,
+        inbox: 2,
+        questions: 1,
+        running: 0,
+        waiting: 0,
+        onYou: [],
+        nextBackAt: null,
+      },
+      lastMove: null,
+    };
+
+    renderPage();
+
+    const waitingSection = await screen.findByRole("region", {
+      name: "Agents waiting",
+    });
+
+    expect(screen.getByRole("button", { name: "All, 2" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Agents, 2" })).toBeTruthy();
+
+    const workingRow = within(waitingSection)
+      .getByText("Confirm deploy window")
+      .closest("li");
+
+    const blockedRow = within(waitingSection)
+      .getByText("Approve external prerequisite")
+      .closest("li");
+
+    if (!workingRow || !blockedRow) throw new Error("Missing expected rows");
+
+    fireEvent.click(within(workingRow).getByRole("button", { name: "Open" }));
+    expect(screen.getByTestId("route").textContent).toBe(
+      "/projects/proj_1/threads/thr_working_ask?triage=needs-you",
+    );
+
+    fireEvent.click(within(blockedRow).getByRole("button", { name: "Open" }));
+    expect(screen.getByTestId("route").textContent).toBe(
+      "/projects/proj_1/threads/thr_blocked",
+    );
+  });
 });

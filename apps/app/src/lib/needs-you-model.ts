@@ -1,4 +1,8 @@
-import type { InboxEntry, InboxSnapshot } from "@omnyo/domain";
+import {
+  selectInboxNeedsYouEntries,
+  type InboxEntry,
+  type InboxSnapshot,
+} from "@omnyo/domain";
 import type {
   ExperimentalNeedsYouItem,
   ExperimentalNeedsYouKind,
@@ -41,28 +45,27 @@ export interface NeedsYouRow extends ExperimentalNeedsYouItem {
 export function inboxNeedsYouEntries(
   snapshot: InboxSnapshot | null,
 ): InboxEntry[] {
-  return (
-    snapshot?.inbox.filter(
-      (entry) => entry.state === "needs-you" || entry.state === "failed",
-    ) ?? []
-  );
+  return selectInboxNeedsYouEntries(snapshot);
 }
 
 export function countNeedsYou(
   rows: readonly Pick<NeedsYouRow, "kind" | "space">[],
 ): {
   total: number;
+  needs: number;
   failed: number;
   bySpace: Record<ExperimentalNeedsYouSpace, number>;
 } {
   const bySpace = { agents: 0, team: 0, work: 0, canvas: 0, tools: 0 };
+  let needs = 0;
   let failed = 0;
 
   for (const row of rows) {
     bySpace[row.space] += 1;
 
     if (row.kind === "failed") failed += 1;
+    else needs += 1;
   }
 
-  return { total: rows.length, failed, bySpace };
+  return { total: rows.length, needs, failed, bySpace };
 }

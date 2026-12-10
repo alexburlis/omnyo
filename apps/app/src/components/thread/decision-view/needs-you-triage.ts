@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import type { InboxEntry } from "@omnyo/domain";
+import { isTriageableNeedsYouEntry, type InboxEntry } from "@omnyo/domain";
 import { appToast } from "@/components/ui/app-toast";
 import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
 import {
@@ -63,7 +63,7 @@ function targetOf(entry: InboxEntry): NeedsYouTriageTarget {
 
 function sortNeedsYouEntries(entries: readonly InboxEntry[]): InboxEntry[] {
   return [...entries]
-    .filter((entry) => entry.state === "needs-you")
+    .filter(isTriageableNeedsYouEntry)
     .sort(
       (left, right) =>
         Math.max(right.card?.since ?? 0, right.sortAt) -

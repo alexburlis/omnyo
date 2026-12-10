@@ -1864,6 +1864,116 @@ function groupRuns(entries: readonly InboxEntry[]): InboxEntry[] {
   return rest;
 }
 
+export const INBOX_SECTION_KEYS = [
+  "need",
+  "failed",
+  "finished",
+  "ready",
+  "run",
+  "waiting",
+  "shelf",
+] as const;
+
+export type InboxSectionKey = (typeof INBOX_SECTION_KEYS)[number];
+
+export function inboxEntryAsksWhileWorking(entry: InboxEntry): boolean {
+  return (
+    entry.state === "working" &&
+    entry.card?.kind === "question" &&
+    entry.card.questionFrom === null &&
+    entry.reason.threadId === entry.threadId
+  );
+}
+
+export function inboxEntrySection(entry: InboxEntry): InboxSectionKey {
+  switch (entry.state) {
+    case "failed":
+      return "failed";
+    case "needs-you":
+    case "blocked":
+      return "need";
+    case "finished":
+      return entry.archiveReady ? "ready" : "finished";
+    case "working":
+      return inboxEntryAsksWhileWorking(entry) ? "need" : "run";
+    case "waiting":
+      return "waiting";
+    case "resting":
+    case "archive":
+      return "shelf";
+  }
+}
+
+export function inboxEntryNeedsYou(entry: InboxEntry): boolean {
+  return inboxEntrySection(entry) === "need";
+}
+
+export function inboxEntryNeedsAttention(entry: InboxEntry): boolean {
+  const section = inboxEntrySection(entry);
+
+  return section === "need" || section === "failed";
+}
+
+export function isTriageableNeedsYouEntry(entry: InboxEntry): boolean {
+  return entry.state === "needs-you" || inboxEntryAsksWhileWorking(entry);
+}
+
+export function selectInboxNeedsYouEntries(
+  snapshot: InboxSnapshot | null,
+  options?: { excludeThreadIds?: ReadonlySet<string> },
+): InboxEntry[] {
+  return (
+    snapshot?.inbox.filter(
+      (entry) =>
+        inboxEntryNeedsAttention(entry) &&
+        !options?.excludeThreadIds?.has(entry.threadId),
+    ) ?? []
+  );
+}
+
+export function computeInboxCounts(
+  lists: Pick<InboxSnapshot, "inbox" | "waiting" | "running">,
+): InboxCounts {
+  const { inbox, waiting, running } = lists;
+
+  return {
+    needsYou: inbox.filter(inboxEntryNeedsYou).length,
+    inbox: inbox.length,
+    questions: inbox.filter((entry) => entry.card?.kind === "question").length,
+    running: running.length,
+    waiting: waiting.length,
+    onYou: waiting.flatMap((entry) =>
+      entry.waiting?.group === "on-you"
+        ? [entry.waiting.reason ?? entry.title]
+        : [],
+    ),
+    nextBackAt: earliest(
+      waiting.map((entry) =>
+        entry.waiting?.guaranteed ? entry.waiting.returnAt : null,
+      ),
+    ),
+  };
+}
+
+export function recountInboxSnapshot(snapshot: InboxSnapshot): InboxSnapshot {
+  return {
+    ...snapshot,
+    counts: computeInboxCounts(snapshot),
+  };
+}
+
+export const inboxClassification = {
+  sectionKeys: INBOX_SECTION_KEYS,
+  asksWhileWorking: inboxEntryAsksWhileWorking,
+  section: inboxEntrySection,
+  needsYou: inboxEntryNeedsYou,
+  needsAttention: inboxEntryNeedsAttention,
+  isTriageable: isTriageableNeedsYouEntry,
+  selectNeedsYouEntries: selectInboxNeedsYouEntries,
+  computeCounts: computeInboxCounts,
+  recount: recountInboxSnapshot,
+} as const;
+
 export function buildInboxSnapshot(args: {
   entries: readonly InboxEntry[];
   now: number;
@@ -1886,12 +1996,6 @@ export function buildInboxSnapshot(args: {
     .filter((item) => item.shelved)
     .sort(compareNewestFirst);
 
-  const nextBackAt = earliest(
-    waiting.map((item) =>
-      item.waiting?.guaranteed ? item.waiting.returnAt : null,
-    ),
-  );
-
   return {
     revision: args.revision,
     generatedAt: args.now,
@@ -1899,17 +2003,7 @@ export function buildInboxSnapshot(args: {
     waiting,
     running,
     shelf,
-    counts: {
-      needsYou: inbox.filter((item) => item.state === "needs-you").length,
-      inbox: inbox.length,
-      questions: inbox.filter((item) => item.card?.kind === "question").length,
-      running: running.length,
-      waiting: waiting.length,
-      onYou: waiting
-        .filter((item) => item.waiting?.group === "on-you")
-        .map((item) => item.waiting?.reason ?? item.title),
-      nextBackAt,
-    },
+    counts: computeInboxCounts({ inbox, waiting, running }),
     lastMove: args.lastMove,
   };
 }
