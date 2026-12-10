@@ -1,3 +1,4 @@
+import { useEarlyLiveThumbnail } from "@/lib/useEarlyLiveThumbnail";
 import { useContext, useEffect, useState, type ImgHTMLAttributes } from "react";
 import { useThreadThumbnail } from "@/lib/enrolled-thumbnail-store";
 import type { TimelineConversationAttachments } from "@omnyo/server-contract";
@@ -153,14 +154,16 @@ function ConversationThumbnail({
   srcSet,
   ...attrs
 }: ImgHTMLAttributes<HTMLImageElement> & { threadId?: string }) {
-  const replica = useThreadThumbnail(threadId, src);
+  const saved = useThreadThumbnail(threadId, src);
+  const live = useEarlyLiveThumbnail(threadId, src, srcSet, attrs.sizes);
+  const replica = saved ?? live?.url;
 
   return (
     <img
       {...attrs}
       data-enrolled-thumbnail-src={src}
-      src={replica ?? src}
-      srcSet={replica ? undefined : srcSet}
+      src={replica ?? (live?.kind === "pending" ? undefined : src)}
+      srcSet={replica || live ? undefined : srcSet}
     />
   );
 }

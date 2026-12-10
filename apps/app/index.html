@@ -34,7 +34,7 @@
         if (threadRoute) {
           // Launch independent, authenticated reads while the route code downloads.
           // The first matching SDK request takes ownership of each response.
-          parts = "systemConfig,uiPreferences,serverMove";
+          parts = "systemConfig";
           var threadPath = "/api/v1/threads/" + threadRoute[1];
           var timeline =
             threadPath +
@@ -54,11 +54,29 @@
             "/api/v1/server/runtime",
             "/api/v1/sidebar-bootstrap",
             "/api/v1/team/me",
+            "/api/v1/preferences/ui",
           ]) {
             var response = fetch(path, options);
             response.catch(function () {});
             reads.set(key(new URL(path, location.origin)), response);
           }
+          setTimeout(function () {
+            reads.clear();
+          }, 20000);
+          window.__omnyoPeekRouteRead = function (url) {
+            if (
+              url.origin !== location.origin ||
+              location.pathname !== initialPath ||
+              Date.now() - boot.startedAt > 20000
+            )
+              return null;
+            var response = reads.get(key(url));
+            return response
+              ? response.then(function (value) {
+                  return value.clone();
+                })
+              : null;
+          };
           window.__omnyoTakeRouteRead = function (url) {
             if (
               url.origin !== location.origin ||
@@ -104,6 +122,7 @@
           );
         boot.promise.catch(function () {});
         window.__omnyoBootV1 = boot;
+        window.dispatchEvent(new Event("omnyo-route-reads-ready"));
       })();
     </script>
     <script>

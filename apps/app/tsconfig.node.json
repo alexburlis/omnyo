@@ -11,6 +11,8 @@
     "src/types/omnyo-desktop.d.ts",
     "vite.config.ts",
     "vite-desktop-read-preview.ts",
+    "vite-early-live-read.ts",
+    "src/lib/early-live-read.ts",
     "src/lib/desktop-read-preview.ts",
     "vite.dev.config.ts",
     "vite-bundle-stats.ts",

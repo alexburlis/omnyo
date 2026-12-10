@@ -31,6 +31,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
   Reflect.deleteProperty(window, "__omnyoTakeRouteRead");
+  Reflect.deleteProperty(window, "__omnyoPeekRouteRead");
   Reflect.deleteProperty(window, "__omnyoBootV1");
   Reflect.deleteProperty(window, "omnyo");
 });
@@ -83,7 +84,7 @@ describe("index.html startup read", () => {
 
     expect((await window.__omnyoTakeRouteRead?.(timeline))?.ok).toBe(true);
     expect(window.__omnyoTakeRouteRead?.(timeline)).toBeNull();
-    expect(fetchSpy.mock.calls).toHaveLength(6);
+    expect(fetchSpy.mock.calls).toHaveLength(7);
     expect(
       await window.__omnyoTakeRouteRead?.(
         new URL("/api/v1/team/me", location.origin),
@@ -133,4 +134,32 @@ describe("index.html startup read", () => {
     const page = readInlinePageBoot(Reflect.get(window, "__omnyoBootV1"));
     expect(await page?.outcome).toEqual({ kind: "failed" });
   });
+});
+
+it("shares a preview clone and one canonical response with unchanged headers inside the route lifetime", async () => {
+  history.replaceState(null, "", "/threads/thr_fixture");
+
+  const request = vi.fn(
+    async (_input: string) =>
+      new Response("private-body", { headers: { "x-fixture": "same" } }),
+  );
+
+  vi.stubGlobal("fetch", request);
+  new Function(bootScript())();
+  const url = new URL("/api/v1/server/runtime", location.origin);
+  const preview = await window.__omnyoPeekRouteRead?.(url);
+  const canonical = await window.__omnyoTakeRouteRead?.(url);
+  expect(await preview?.text()).toBe("private-body");
+  expect(await canonical?.text()).toBe("private-body");
+  expect(canonical?.headers.get("x-fixture")).toBe("same");
+  expect(
+    request.mock.calls.filter((args) => args[0] === "/api/v1/server/runtime"),
+  ).toHaveLength(1);
+  expect(window.__omnyoTakeRouteRead?.(url)).toBeNull();
+  const start = Reflect.get(Reflect.get(window, "__omnyoBootV1"), "startedAt");
+  vi.spyOn(Date, "now").mockReturnValue(start + 20001);
+  expect(
+    window.__omnyoPeekRouteRead?.(new URL("/api/v1/team/me", location.origin)),
+  ).toBeNull();
+  vi.restoreAllMocks();
 });

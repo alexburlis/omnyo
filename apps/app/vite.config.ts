@@ -4,6 +4,7 @@ import { defineConfig, type UserConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { bundleStats } from "./vite-bundle-stats.js";
+import { earlyLiveRead } from "./vite-early-live-read.js";
 import { desktopReadPreview } from "./vite-desktop-read-preview.js";
 import { enrolledOfflineShell } from "./vite-enrolled-offline-shell.js";
 import { splitPrefetch } from "./vite-split-prefetch.js";
@@ -22,6 +23,7 @@ const appDir = dirname(fileURLToPath(import.meta.url));
 export const sharedViteConfig = {
   plugins: [
     desktopReadPreview(),
+    earlyLiveRead(),
     sharedUiEnvSeam(),
     cachedWorkerBundles(),
     react(),
