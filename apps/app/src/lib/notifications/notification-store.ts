@@ -100,6 +100,21 @@ export function dismissNotification(id: string): void {
   emit();
 }
 
+export function restoreNotifications(items: readonly AppNotification[]): void {
+  if (items.length === 0) return;
+  const existingIds = new Set(notifications.map((item) => item.id));
+
+  const merged = [
+    ...items.filter((item) => !existingIds.has(item.id)),
+    ...notifications,
+  ]
+    .sort((left, right) => right.createdAt - left.createdAt)
+    .slice(0, MAX_NOTIFICATIONS);
+
+  notifications = merged;
+  emit();
+}
+
 export function clearNotifications(): void {
   if (notifications.length === 0) {
     return;

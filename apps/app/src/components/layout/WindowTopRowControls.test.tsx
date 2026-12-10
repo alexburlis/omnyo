@@ -192,7 +192,10 @@ describe("WindowTopRowControls & NeedsYouPill (M3)", () => {
     view.unmount();
 
     render(<TopRowHarness threadsByProject={{}} />);
-    expect(screen.queryByTestId("needs-you-pill")).toBeNull();
+    const emptyPill = screen.getByTestId("needs-you-pill");
+    expect(emptyPill.getAttribute("aria-label")).toBe("Needs you");
+    expect(emptyPill.querySelector("[data-needs-you-count]")).toBeNull();
+    expect(emptyPill.querySelector("[data-failed-count]")).toBeNull();
   });
 
   it("hides only the 0 segment when either needs or failed is non-zero", () => {

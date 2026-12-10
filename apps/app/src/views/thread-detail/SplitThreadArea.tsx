@@ -1649,6 +1649,11 @@ function SplitTree(props: SplitTreeProps) {
         <Fragment key={paneKey(child)}>
           {index > 0 ? (
             <SplitDivider
+              ariaLabel={
+                node.dir === "row"
+                  ? "Resize split panes"
+                  : "Resize stacked panes"
+              }
               boundaryIndex={index}
               childCount={node.children.length}
               dir={node.dir}

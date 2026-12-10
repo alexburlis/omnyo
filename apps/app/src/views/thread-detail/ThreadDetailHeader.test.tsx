@@ -804,12 +804,12 @@ describe("ThreadDetailHeader", () => {
       </PaneContext.Provider>,
     );
 
-    const title = screen.getByText("Focused thread").closest("p");
+    const title = screen.getByText("Focused thread").closest("h1");
     expect(title?.className).toContain("[-webkit-app-region:no-drag]");
 
     fireEvent.doubleClick(screen.getByText("Focused thread"));
     const input = await screen.findByRole("textbox", { name: "Thread name" });
-    expect(input.closest("p")?.className).toContain(
+    expect(input.closest("h1")?.className).toContain(
       "[-webkit-app-region:no-drag]",
     );
   });
@@ -1021,7 +1021,6 @@ describe("ThreadDetailHeader", () => {
         "Open in",
         "Thread actions",
         "Archive chat",
-        "Pane menu",
         "Show right panel",
       ]);
       expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();

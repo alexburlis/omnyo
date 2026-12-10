@@ -918,6 +918,32 @@ describe("AppLayout sidebar resize drag", () => {
     expect(document.body.classList.contains("sidebar-resizing")).toBe(false);
   });
 
+  it("reverts live resize width when Escape is pressed during drag", () => {
+    window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, "320");
+    renderLayout();
+
+    const gap = document.querySelector('[data-sidebar="gap"]');
+    const panel = document.querySelector('[data-sidebar="panel"]');
+    const handle = document.querySelector('[data-testid="resize-handle"]');
+
+    if (!handle) throw new Error("missing handle");
+    act(() => {
+      fireEvent.mouseDown(handle, { clientX: 320 });
+    });
+    act(() => {
+      fireEvent.mouseMove(window, { clientX: 380 });
+    });
+    flushFrames();
+    expect(widthVar(gap)).toBe("380px");
+
+    act(() => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+    expect(widthVar(gap)).toBe("320px");
+    expect(widthVar(panel)).toBe("320px");
+    expect(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe("320");
+  });
+
   it("mounts the drag-guard overlay after the app root and gives it the resize cursor", () => {
     renderLayout();
     const root = getRoot();

@@ -1,6 +1,7 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import { useContext, useState } from "react";
 import { useInRouterContext } from "react-router-dom";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -20,28 +21,39 @@ import {
 } from "@/components/ui/sidebar.js";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { NEEDS_YOU_ROUTE_PATH } from "@/lib/needs-you-model";
+import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
+import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   getOmnyoDesktopInfo,
   MACOS_WINDOW_DRAG_CLASS,
   MACOS_WINDOW_NO_DRAG_CLASS,
+  shouldReserveMacosTrafficLights,
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
 
 const TOP_ROW_ICON_BUTTON_CLASS = cn(
   "h-7 w-7 shrink-0 rounded-[8px] p-0",
-  "text-(--chrome-foreground) ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2",
+  "text-(--chrome-foreground) hover:bg-sidebar-accent hover:text-sidebar-foreground",
+  FOCUS_RING_CLASS,
 );
 
 function NeedsYouPillConnected() {
   const { inbox } = useProjectRailCatalog();
+  const needsYou = useNeedsYou();
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
 
-  const { needs, failed } = inbox;
+  const needs = needsYou.enabled
+    ? Math.max(0, needsYou.counts.total - needsYou.counts.failed)
+    : inbox.needs;
 
-  if (needs === 0 && failed === 0) return null;
+  const failed = needsYou.enabled ? needsYou.counts.failed : inbox.failed;
 
-  const accessibleLabel = `Needs you: ${needs}. Failed: ${failed}.`;
+  const accessibleLabel =
+    needs === 0 && failed === 0
+      ? "Needs you"
+      : `Needs you: ${needs}. Failed: ${failed}.`;
 
   return (
     <Tooltip>
@@ -51,34 +63,44 @@ function NeedsYouPillConnected() {
           data-testid="needs-you-pill"
           aria-label={accessibleLabel}
           className={cn(
-            "inline-flex h-[26px] shrink-0 items-center gap-2 rounded-[13px] border border-border-hairline bg-(--canvas) px-2.5 text-xs leading-none font-semibold text-foreground tabular-nums transition-colors hover:bg-state-hover focus-visible:outline-2 focus-visible:outline-ring",
+            "inline-flex h-[26px] shrink-0 items-center gap-2 rounded-[13px] border border-border-hairline bg-(--canvas) px-2 text-xs leading-none font-semibold text-foreground tabular-nums transition-colors hover:bg-state-hover",
+            FOCUS_RING_CLASS,
+            needs === 0 &&
+              failed === 0 &&
+              "w-[26px] justify-center px-0 text-muted-foreground",
             usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
           )}
         >
-          {needs > 0 ? (
-            <span
-              data-needs-you-count=""
-              className="inline-flex items-center gap-1"
-            >
-              <span
-                aria-hidden="true"
-                className="size-1.5 rounded-full bg-attention"
-              />
-              <span>{needs}</span>
-            </span>
-          ) : null}
-          {failed > 0 ? (
-            <span
-              data-failed-count=""
-              className="inline-flex items-center gap-1"
-            >
-              <span
-                aria-hidden="true"
-                className="size-1.5 rounded-full bg-destructive"
-              />
-              <span>{failed}</span>
-            </span>
-          ) : null}
+          {needs === 0 && failed === 0 ? (
+            <Icon name="Bell" className="size-3.5" aria-hidden="true" />
+          ) : (
+            <>
+              {needs > 0 ? (
+                <span
+                  data-needs-you-count=""
+                  className="inline-flex items-center gap-1"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full bg-attention"
+                  />
+                  <span>{needs}</span>
+                </span>
+              ) : null}
+              {failed > 0 ? (
+                <span
+                  data-failed-count=""
+                  className="inline-flex items-center gap-1"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full bg-destructive"
+                  />
+                  <span>{failed}</span>
+                </span>
+              ) : null}
+            </>
+          )}
         </RouteAnchor>
       </TooltipTrigger>
       <TooltipContent className="px-1.5 py-1">{accessibleLabel}</TooltipContent>
@@ -204,17 +226,24 @@ export function WindowTopRowControls({
 
 export function WindowLeftColumnTopRow() {
   const isSidebarShowing = useOptionalIsSidebarShowing() ?? false;
+  const isCompactViewport = useIsCompactViewport();
+  const isFullScreen = useDesktopIsFullScreen();
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
 
-  if (!isSidebarShowing) return null;
+  const reserveTrafficLights = shouldReserveMacosTrafficLights({
+    desktopInfo,
+    windowState: { isFullScreen },
+  });
+
+  if (isCompactViewport) return null;
 
   return (
     <div
       data-testid="window-left-top-row"
       className={cn(
-        "flex h-14 shrink-0 items-center pt-2",
-        isSidebarShowing && "pl-[84px] pr-3",
+        "flex h-14 shrink-0 items-center pt-2 pr-3",
+        reserveTrafficLights ? "pl-[84px]" : "pl-3",
         usesDesktopChrome && MACOS_WINDOW_DRAG_CLASS,
       )}
     >

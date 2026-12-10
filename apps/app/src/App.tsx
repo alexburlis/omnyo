@@ -31,12 +31,14 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
   useParams,
 } from "react-router-dom";
 import { useAtomValue } from "jotai";
 import { splitLayoutAtom } from "./lib/split-layout/atoms";
 import { holdsPluginDetailRoute } from "./lib/split-layout/openPaneContentInSplit";
 import { AppLayout } from "./components/layout/AppLayout";
+import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import { NEEDS_YOU_ROUTE_PATH } from "./lib/needs-you-model";
 import { AuthCallbackView } from "./views/AuthCallbackView";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
@@ -451,6 +453,7 @@ export function AppRoutes() {
   const pluginSession = usePluginPageSession();
   const { isThreadView } = useRouteState();
   const location = useLocation();
+  const navigate = useNavigate();
   const isCompactViewport = useIsCompactViewport();
   const isRootComposeView = location.pathname === APP_ROOT_ROUTE_PATH;
 
@@ -523,135 +526,144 @@ export function AppRoutes() {
     <AppLayout>
       {isCompactViewport ? null : <DesktopRouteWarmup />}
       <Suspense fallback={null}>
-        <WorkspaceRoutes key={pluginSession}>
-          <Route
-            path="/settings/usage"
-            element={
-              <Navigate
-                to={getPluginConfigurationRoutePath({
-                  pluginId: "omnyo--provider-usage",
-                })}
-                replace
-              />
-            }
-          />
-          {settingsRoutePaths.map((path) => (
-            <Route key={path} path={path} element={<SettingsRoute />} />
-          ))}
-          <Route
-            path={LEGACY_PROJECT_SETTINGS_ROUTE_PATH}
-            element={<LegacyProjectSettingsRedirect />}
-          />
-          <Route
-            path={PROJECT_ARCHIVED_ROUTE_PATH}
-            element={<Navigate to={getSettingsRoutePath("archived")} replace />}
-          />
-          <Route
-            path={PROJECTLESS_ARCHIVED_ROUTE_PATH}
-            element={<Navigate to={getSettingsRoutePath("archived")} replace />}
-          />
-          <Route
-            path={LEGACY_TOOLS_AUTOMATIONS_ROUTE_PATH}
-            element={<LegacyAutomationCollectionRedirect />}
-          />
-          <Route
-            path={LEGACY_TOOLS_AUTOMATION_BROWSE_ROUTE_PATH}
-            element={<LegacyAutomationCollectionRedirect />}
-          />
-          <Route
-            path={LEGACY_TOOLS_AUTOMATION_DETAIL_ROUTE_PATH}
-            element={<LegacyAutomationDetailRedirect />}
-          />
-          <Route
-            path={LEGACY_TOOLS_AUTOMATION_EDIT_ROUTE_PATH}
-            element={<LegacyAutomationDetailRedirect />}
-          />
-          <Route
-            path={LEGACY_AUTOMATIONS_ROUTE_PATH}
-            element={<LegacyAutomationCollectionRedirect />}
-          />
-          <Route
-            path={LEGACY_AUTOMATION_DETAIL_ROUTE_PATH}
-            element={<LegacyAutomationDetailRedirect />}
-          />
-          <Route
-            path={TOOLS_ROUTE_PATH}
-            element={
-              <NavigatePreservingLocation pathname={PLUGINS_ROUTE_PATH} />
-            }
-          />
-          <Route
-            path={TOOLS_PLUGINS_ROUTE_PATH}
-            element={<LegacyPluginsPathRedirect />}
-          />
-          <Route
-            path={TOOLS_PLUGIN_BROWSE_ROUTE_PATH}
-            element={<LegacyPluginsPathRedirect />}
-          />
-          <Route
-            path={TOOLS_PLUGIN_DETAIL_ROUTE_PATH}
-            element={<LegacyPluginsPathRedirect />}
-          />
-          <Route
-            path={TOOLS_SKILLS_ROUTE_PATH}
-            element={<LegacySkillsPathRedirect />}
-          />
-          <Route
-            path={TOOLS_SKILL_DETAIL_ROUTE_PATH}
-            element={<LegacySkillsPathRedirect />}
-          />
-          <Route
-            path={LEGACY_TOOLS_SKILL_DETAIL_ROUTE_PATH}
-            element={<LegacySkillsPathRedirect />}
-          />
-          <Route
-            path={TOOLS_REGISTRY_SKILLS_ROUTE_PATH}
-            element={<LegacySkillsPathRedirect />}
-          />
-          <Route
-            path={TOOLS_REGISTRY_SKILL_DETAIL_ROUTE_PATH}
-            element={<LegacySkillsPathRedirect />}
-          />
-          <Route
-            path={LEGACY_TOOLS_PREFIX_ROUTE_PATH}
-            element={<LegacyToolsPathRedirect />}
-          />
-          <Route
-            path={LEGACY_TOOLS_SPLAT_ROUTE_PATH}
-            element={<LegacyToolsPathRedirect />}
-          />
-          <Route
-            path={SKILLS_ROUTE_PATH}
-            element={<LegacySkillsPathRedirect />}
-          />
-          <Route
-            path={SKILL_DETAIL_ROUTE_PATH}
-            element={<LegacySkillsPathRedirect />}
-          />
-          <Route
-            path={REGISTRY_SKILLS_ROUTE_PATH}
-            element={<LegacySkillsPathRedirect />}
-          />
-          <Route
-            path={REGISTRY_SKILL_DETAIL_ROUTE_PATH}
-            element={<LegacySkillsPathRedirect />}
-          />
-          <Route
-            path="/plugins/skill-discovery/marketplace"
-            element={<LegacySkillMarketplaceRedirect />}
-          />
-          <Route path={PLUGINS_ROUTE_PATH} element={workspaceRouteElement} />
-          <Route
-            path={PLUGIN_DETAIL_ROUTE_PATH}
-            element={workspaceRouteElement}
-          />
-          <Route path={NEEDS_YOU_ROUTE_PATH} element={<NeedsYouRoute />} />
-          <Route
-            path={NATIVE_SHELL_ROUTE_PATH}
-            element={<NativeShellRoute />}
-          />
-          <Route path="*" element={workspaceRouteElement} />
-        </WorkspaceRoutes>
+        <RouteErrorBoundary
+          resetKey={`${location.pathname}${location.search}:${pluginSession}`}
+          onGoHome={() => navigate(APP_ROOT_ROUTE_PATH)}
+        >
+          <WorkspaceRoutes key={pluginSession}>
+            <Route
+              path="/settings/usage"
+              element={
+                <Navigate
+                  to={getPluginConfigurationRoutePath({
+                    pluginId: "omnyo--provider-usage",
+                  })}
+                  replace
+                />
+              }
+            />
+            {settingsRoutePaths.map((path) => (
+              <Route key={path} path={path} element={<SettingsRoute />} />
+            ))}
+            <Route
+              path={LEGACY_PROJECT_SETTINGS_ROUTE_PATH}
+              element={<LegacyProjectSettingsRedirect />}
+            />
+            <Route
+              path={PROJECT_ARCHIVED_ROUTE_PATH}
+              element={
+                <Navigate to={getSettingsRoutePath("archived")} replace />
+              }
+            />
+            <Route
+              path={PROJECTLESS_ARCHIVED_ROUTE_PATH}
+              element={
+                <Navigate to={getSettingsRoutePath("archived")} replace />
+              }
+            />
+            <Route
+              path={LEGACY_TOOLS_AUTOMATIONS_ROUTE_PATH}
+              element={<LegacyAutomationCollectionRedirect />}
+            />
+            <Route
+              path={LEGACY_TOOLS_AUTOMATION_BROWSE_ROUTE_PATH}
+              element={<LegacyAutomationCollectionRedirect />}
+            />
+            <Route
+              path={LEGACY_TOOLS_AUTOMATION_DETAIL_ROUTE_PATH}
+              element={<LegacyAutomationDetailRedirect />}
+            />
+            <Route
+              path={LEGACY_TOOLS_AUTOMATION_EDIT_ROUTE_PATH}
+              element={<LegacyAutomationDetailRedirect />}
+            />
+            <Route
+              path={LEGACY_AUTOMATIONS_ROUTE_PATH}
+              element={<LegacyAutomationCollectionRedirect />}
+            />
+            <Route
+              path={LEGACY_AUTOMATION_DETAIL_ROUTE_PATH}
+              element={<LegacyAutomationDetailRedirect />}
+            />
+            <Route
+              path={TOOLS_ROUTE_PATH}
+              element={
+                <NavigatePreservingLocation pathname={PLUGINS_ROUTE_PATH} />
+              }
+            />
+            <Route
+              path={TOOLS_PLUGINS_ROUTE_PATH}
+              element={<LegacyPluginsPathRedirect />}
+            />
+            <Route
+              path={TOOLS_PLUGIN_BROWSE_ROUTE_PATH}
+              element={<LegacyPluginsPathRedirect />}
+            />
+            <Route
+              path={TOOLS_PLUGIN_DETAIL_ROUTE_PATH}
+              element={<LegacyPluginsPathRedirect />}
+            />
+            <Route
+              path={TOOLS_SKILLS_ROUTE_PATH}
+              element={<LegacySkillsPathRedirect />}
+            />
+            <Route
+              path={TOOLS_SKILL_DETAIL_ROUTE_PATH}
+              element={<LegacySkillsPathRedirect />}
+            />
+            <Route
+              path={LEGACY_TOOLS_SKILL_DETAIL_ROUTE_PATH}
+              element={<LegacySkillsPathRedirect />}
+            />
+            <Route
+              path={TOOLS_REGISTRY_SKILLS_ROUTE_PATH}
+              element={<LegacySkillsPathRedirect />}
+            />
+            <Route
+              path={TOOLS_REGISTRY_SKILL_DETAIL_ROUTE_PATH}
+              element={<LegacySkillsPathRedirect />}
+            />
+            <Route
+              path={LEGACY_TOOLS_PREFIX_ROUTE_PATH}
+              element={<LegacyToolsPathRedirect />}
+            />
+            <Route
+              path={LEGACY_TOOLS_SPLAT_ROUTE_PATH}
+              element={<LegacyToolsPathRedirect />}
+            />
+            <Route
+              path={SKILLS_ROUTE_PATH}
+              element={<LegacySkillsPathRedirect />}
+            />
+            <Route
+              path={SKILL_DETAIL_ROUTE_PATH}
+              element={<LegacySkillsPathRedirect />}
+            />
+            <Route
+              path={REGISTRY_SKILLS_ROUTE_PATH}
+              element={<LegacySkillsPathRedirect />}
+            />
+            <Route
+              path={REGISTRY_SKILL_DETAIL_ROUTE_PATH}
+              element={<LegacySkillsPathRedirect />}
+            />
+            <Route
+              path="/plugins/skill-discovery/marketplace"
+              element={<LegacySkillMarketplaceRedirect />}
+            />
+            <Route path={PLUGINS_ROUTE_PATH} element={workspaceRouteElement} />
+            <Route
+              path={PLUGIN_DETAIL_ROUTE_PATH}
+              element={workspaceRouteElement}
+            />
+            <Route path={NEEDS_YOU_ROUTE_PATH} element={<NeedsYouRoute />} />
+            <Route
+              path={NATIVE_SHELL_ROUTE_PATH}
+              element={<NativeShellRoute />}
+            />
+            <Route path="*" element={workspaceRouteElement} />
+          </WorkspaceRoutes>
+        </RouteErrorBoundary>
         <RouteContentPaintSignal />
       </Suspense>
     </AppLayout>

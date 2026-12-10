@@ -751,17 +751,17 @@ function KidRow({ node, thread, context }: KidRowProps) {
               <ThreadUsage usage={context.usage} threadId={thread.id} status={thread.status} />
             </span>
             <RenameAlert edit={titleEdit} />
-            {titleEdit.isEditing ? null : (
-              <RowAgeSlot
-                at={threadActivityAt(thread)}
-                verb="Last activity"
-                onOpenBeside={
-                  context.touch ? undefined : () => context.openThread(thread.id, "beside")
-                }
-              />
-            )}
             <ContinuationMark node={node} />
           </a>
+          {titleEdit.isEditing ? null : (
+            <RowAgeSlot
+              at={threadActivityAt(thread)}
+              verb="Last activity"
+              onOpenBeside={
+                context.touch ? undefined : () => context.openThread(thread.id, "beside")
+              }
+            />
+          )}
           <RowRail
             kids={
               node.children.length === 0 ? null : (
@@ -1155,15 +1155,15 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               ) : null}
               {titleEdit.editor ?? <span className="ctf-title">{entry.title}</span>}
               <RenameAlert edit={titleEdit} />
-              {thread === undefined || titleEdit.isEditing ? null : (
-                <RowAgeSlot
-                  at={itemActivityAt(item, context.byId, context.tree)}
-                  verb="Last activity"
-                  onOpenBeside={context.touch ? undefined : () => context.open(item, "beside")}
-                />
-              )}
               {node === undefined ? null : <ContinuationMark node={node} />}
             </ItemLink>
+            {thread === undefined || titleEdit.isEditing ? null : (
+              <RowAgeSlot
+                at={itemActivityAt(item, context.byId, context.tree)}
+                verb="Last activity"
+                onOpenBeside={context.touch ? undefined : () => context.open(item, "beside")}
+              />
+            )}
             <RowMenu
               thread={thread}
               tag={tag}
@@ -1173,8 +1173,8 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               extra={menuItems}
               action={
                 entry.state === "failed" ||
-                card.kind === "problem" ||
-                entry.reason.kind === "failure"
+                entry.reason.kind === "failure" ||
+                card.kind === "problem"
                   ? retryRowButton(item, card.failure?.threadId ?? threadId, entry.title, context)
                   : peekRowButton(item, entry.title, context)
               }
@@ -1412,16 +1412,16 @@ function FeedRow({
               ) : null}
               {titleEdit.editor ?? <span className="ctf-title">{title}</span>}
               <RenameAlert edit={titleEdit} />
-              {thread === undefined || titleEdit.isEditing ? null : (
-                <RowAgeSlot
-                  at={itemActivityAt(item, context.byId, context.tree)}
-                  verb="Last activity"
-                  onOpenBeside={context.touch ? undefined : () => context.open(item, "beside")}
-                />
-              )}
               {wait?.chip == null ? null : <WaitChip chip={wait.chip} title={wait.label} />}
               {node === undefined ? null : <ContinuationMark node={node} />}
             </ItemLink>
+            {thread === undefined || titleEdit.isEditing ? null : (
+              <RowAgeSlot
+                at={itemActivityAt(item, context.byId, context.tree)}
+                verb="Last activity"
+                onOpenBeside={context.touch ? undefined : () => context.open(item, "beside")}
+              />
+            )}
             <RowMenu
               thread={thread}
               tag={tag}

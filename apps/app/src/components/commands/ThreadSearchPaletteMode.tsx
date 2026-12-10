@@ -12,6 +12,7 @@ import {
 import { useAtom, useAtomValue, useStore } from "jotai";
 import { isMacKeyboardPlatform } from "@omnyo/domain";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   Tooltip,
@@ -633,6 +634,26 @@ export function ThreadSearchPaletteMode({
           message={emptyMessage}
           className="justify-center px-3 py-4"
         />
+      ) : hasLoadError && emptyMessage !== null ? (
+        <div role="alert" className="space-y-2 px-3 py-4 text-center text-sm">
+          <p className="text-destructive-text">{emptyMessage}</p>
+          <Button
+            type="button"
+            variant="soft"
+            size="xs"
+            onClick={() => {
+              if (result.isRecent) {
+                for (const queryResult of recentQueries) {
+                  if (queryResult.isError) void queryResult.refetch();
+                }
+              } else {
+                void threadSearch.refetch();
+              }
+            }}
+          >
+            Try again
+          </Button>
+        </div>
       ) : (
         <PaletteStatusMessage>{emptyMessage}</PaletteStatusMessage>
       )}

@@ -195,7 +195,7 @@
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):not(:has([data-ct-trailing])) {
     --ct-age-inset: 20px;
   }
-  .ct-age-slot {
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row) > .ct-age-slot {
     position: relative;
     display: block;
     flex: none;
@@ -203,7 +203,7 @@
     width: 0;
     margin-inline-start: -6px;
   }
-  :is(.ctf-row-link, .ctf-kid) > .ct-age-slot {
+  :is(.ctf-row-main, .ctf-kid-row) > .ct-age-slot {
     margin-inline-start: -8px;
   }
   .ct-age-slot > .ct-age {
@@ -228,8 +228,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
     border-radius: 6px;
     color: var(--muted-foreground);
     background: transparent;
@@ -237,6 +237,10 @@
     cursor: pointer;
     opacity: 0;
     pointer-events: none;
+  }
+  .ct-age-slot > .ct-open-beside:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
   .ct-age-slot > .ct-open-beside:hover {
     color: var(--foreground);

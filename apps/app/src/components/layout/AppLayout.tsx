@@ -44,6 +44,7 @@ import { CommandPalette } from "@/components/commands/CommandPalette";
 import { ThreadGroupCommandHandler } from "@/components/commands/ThreadGroupCommandHandler";
 import { NeedsYouHost } from "@/components/notifications/NeedsYouHost";
 import { MacosPermissionsCatcherBanner } from "@/components/permissions/MacosPermissionsCatcherBanner";
+import { ServerConnectionBanner } from "./ServerConnectionBanner";
 import { NEEDS_YOU_ROUTE_PATH } from "@/lib/needs-you-model";
 import {
   resolveAutomationBreadcrumbs,
@@ -118,6 +119,7 @@ import {
 } from "@/lib/route-paths";
 import { useQuickCreateProjectController } from "@/hooks/useQuickCreateProject";
 import { IframeDragGuardOverlay } from "@/lib/iframe-drag-guard";
+import { SidebarResizeProvider } from "@/components/sidebar/SidebarChrome";
 import { dispatchBrowserViewBoundsSync } from "@/lib/browser-view-bounds-sync";
 import { useFaviconBadge } from "@/lib/favicon-color-preference";
 import { shouldShowFaviconAttentionDot } from "./faviconAttentionDot";
@@ -518,7 +520,7 @@ function AppHeader({
   ) : hasCenterContent ? (
     <div className="min-w-0 flex-1">
       {headerTitle ? (
-        <p className="truncate text-sm font-semibold">{headerTitle}</p>
+        <h1 className="truncate text-sm font-semibold">{headerTitle}</h1>
       ) : null}
     </div>
   ) : null;
@@ -933,6 +935,7 @@ export function AppLayout({ children }: AppLayoutProps) {
         })
       : null;
 
+  const sidebarWidth = useAtomValue(sidebarWidthAtom);
   const [isSidebarResizing, setIsSidebarResizing] = useState(false);
   const startXRef = useRef(0);
   const startWidthRef = useRef(0);
@@ -1169,20 +1172,28 @@ export function AppLayout({ children }: AppLayoutProps) {
     [store],
   );
 
-  const finishSidebarResize = useCallback(() => {
-    if (animationFrameRef.current !== null) {
-      window.cancelAnimationFrame(animationFrameRef.current);
-      animationFrameRef.current = null;
-    }
+  const finishSidebarResize = useCallback(
+    (commit = true) => {
+      if (animationFrameRef.current !== null) {
+        window.cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
+      }
 
-    flushSync(() => {
-      store.set(sidebarWidthAtom, liveWidthRef.current);
-      store.set(sidebarLiveWidthAtom, null);
-    });
-    dispatchBrowserViewBoundsSync();
-    setIsSidebarResizing(false);
-    resetSidebarResizeDocumentState();
-  }, [store]);
+      flushSync(() => {
+        if (commit) {
+          store.set(sidebarWidthAtom, liveWidthRef.current);
+        } else {
+          liveWidthRef.current = startWidthRef.current;
+        }
+
+        store.set(sidebarLiveWidthAtom, null);
+      });
+      dispatchBrowserViewBoundsSync();
+      setIsSidebarResizing(false);
+      resetSidebarResizeDocumentState();
+    },
+    [store],
+  );
 
   useEffect(() => {
     if (!isSidebarResizing) return;
@@ -1205,21 +1216,24 @@ export function AppLayout({ children }: AppLayoutProps) {
       }
     };
 
+    const handleMouseUp = () => finishSidebarResize(true);
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        finishSidebarResize();
+        event.preventDefault();
+        finishSidebarResize(false);
       }
     };
 
     window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", finishSidebarResize);
-    window.addEventListener("blur", finishSidebarResize);
+    window.addEventListener("mouseup", handleMouseUp);
+    window.addEventListener("blur", handleMouseUp);
     window.addEventListener("keydown", handleKeyDown);
 
     return () => {
       window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", finishSidebarResize);
-      window.removeEventListener("blur", finishSidebarResize);
+      window.removeEventListener("mouseup", handleMouseUp);
+      window.removeEventListener("blur", handleMouseUp);
       window.removeEventListener("keydown", handleKeyDown);
 
       if (animationFrameRef.current !== null) {
@@ -1261,60 +1275,80 @@ export function AppLayout({ children }: AppLayoutProps) {
                   <HistoryCommandHandlers />
                   <HistoryMouseButtonHandler />
                   <ActionHistoryCommandHandlers />
-                  <AppShellFrame
-                    mode={
-                      isGlobalSettingsView
-                        ? "settings"
-                        : isPluginsWorkspace
-                          ? "plugins"
-                          : "app"
-                    }
-                    pluginSidebar={activePluginSidebar}
-                    onResizeMouseDown={handleResizeMouseDown}
-                    onResetSidebarWidth={() =>
-                      store.set(sidebarWidthAtom, SIDEBAR_DEFAULT_WIDTH)
-                    }
-                    isResizing={isSidebarResizing}
-                    settingsToggleRoutePath={
-                      isGlobalSettingsView ? appRoutePath : settingsRoutePath
-                    }
+                  <SidebarResizeProvider
+                    value={{
+                      width: sidebarWidth,
+                      minWidth: SIDEBAR_MIN_WIDTH,
+                      maxWidth: SIDEBAR_MAX_WIDTH,
+                      defaultWidth: SIDEBAR_DEFAULT_WIDTH,
+                      setWidth: (nextWidth) => {
+                        const clamped = clampSidebarWidth(nextWidth);
+                        liveWidthRef.current = clamped;
+                        store.set(sidebarWidthAtom, clamped);
+                        dispatchBrowserViewBoundsSync();
+                      },
+                    }}
                   >
-                    <ToolbarScrollEdgeContext.Provider value={toolbarScrolled}>
-                      <PageRefreshActivityProvider>
-                        <div
-                          ref={setContentShell}
-                          data-testid="app-layout-content-shell"
-                          data-app-content-shell=""
-                          className="relative flex h-full min-h-0 min-w-0 w-full flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] group-data-[framed]/sidebar-wrapper:pt-0 group-data-[framed]/sidebar-wrapper:pr-0 group-data-[framed]/sidebar-wrapper:pb-0 group-data-[framed]/sidebar-wrapper:pl-0"
-                        >
-                          <MacosPermissionsCatcherBanner
-                            padForTrafficLights={reserveMacosTrafficLights}
-                          />
-                          {isChatOnlyMember ? null : (
-                            <OwnerOnlyUsageCountNotice />
-                          )}
-                          {showHeader ? (
-                            <AppHeader
-                              usesDesktopChrome={usesDesktopChrome}
-                              usesProjectChromeStyle={
-                                isRootView || isArchivedView
-                              }
-                              projectId={projectId}
-                              project={project}
-                              meta={meta}
-                            />
-                          ) : null}
-                          <main
-                            id="main-content"
-                            tabIndex={-1}
-                            className="flex min-h-0 flex-1 flex-col p-4 outline-none md:p-5"
+                    <AppShellFrame
+                      mode={
+                        isGlobalSettingsView
+                          ? "settings"
+                          : isPluginsWorkspace
+                            ? "plugins"
+                            : "app"
+                      }
+                      pluginSidebar={activePluginSidebar}
+                      onResizeMouseDown={handleResizeMouseDown}
+                      onResetSidebarWidth={() =>
+                        store.set(sidebarWidthAtom, SIDEBAR_DEFAULT_WIDTH)
+                      }
+                      isResizing={isSidebarResizing}
+                      settingsToggleRoutePath={
+                        isGlobalSettingsView ? appRoutePath : settingsRoutePath
+                      }
+                    >
+                      <ToolbarScrollEdgeContext.Provider
+                        value={toolbarScrolled}
+                      >
+                        <PageRefreshActivityProvider>
+                          <div
+                            ref={setContentShell}
+                            data-testid="app-layout-content-shell"
+                            data-app-content-shell=""
+                            className="relative flex h-full min-h-0 min-w-0 w-full flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))] pl-[env(safe-area-inset-left)] group-data-[framed]/sidebar-wrapper:pt-0 group-data-[framed]/sidebar-wrapper:pr-0 group-data-[framed]/sidebar-wrapper:pb-0 group-data-[framed]/sidebar-wrapper:pl-0"
                           >
-                            {children}
-                          </main>
-                        </div>
-                      </PageRefreshActivityProvider>
-                    </ToolbarScrollEdgeContext.Provider>
-                  </AppShellFrame>
+                            {restoreIOSViewportOnKeyboardDismissal ? null : (
+                              <ServerConnectionBanner />
+                            )}
+                            <MacosPermissionsCatcherBanner
+                              padForTrafficLights={reserveMacosTrafficLights}
+                            />
+                            {isChatOnlyMember ? null : (
+                              <OwnerOnlyUsageCountNotice />
+                            )}
+                            {showHeader ? (
+                              <AppHeader
+                                usesDesktopChrome={usesDesktopChrome}
+                                usesProjectChromeStyle={
+                                  isRootView || isArchivedView
+                                }
+                                projectId={projectId}
+                                project={project}
+                                meta={meta}
+                              />
+                            ) : null}
+                            <main
+                              id="main-content"
+                              tabIndex={-1}
+                              className="flex min-h-0 flex-1 flex-col p-4 outline-none md:p-5"
+                            >
+                              {children}
+                            </main>
+                          </div>
+                        </PageRefreshActivityProvider>
+                      </ToolbarScrollEdgeContext.Provider>
+                    </AppShellFrame>
+                  </SidebarResizeProvider>
                   <SidebarTriggerOverlay
                     reserveMacosTrafficLights={reserveMacosTrafficLights}
                     usesDesktopChrome={usesDesktopChrome}

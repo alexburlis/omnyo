@@ -93,7 +93,7 @@ export function PluginRowSignalView({
           variant="ghost"
           size="icon"
           className={cn(
-            "shrink-0 rounded-full",
+            "relative shrink-0 rounded-full after:content-[''] after:absolute after:-inset-1 pointer-coarse:after:-inset-2.5",
             statusPresentation === "badge"
               ? "size-4 bg-card ring-2 ring-card hover:bg-card"
               : "size-7",

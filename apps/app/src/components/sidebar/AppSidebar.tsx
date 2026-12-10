@@ -34,7 +34,7 @@ import {
 import { SidebarPluginAttentionGlyph } from "./SidebarPluginAttentionGlyph";
 import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
 import { MobileBottomRail } from "./MobileBottomRail";
-import { SidebarResizeHandle, SidebarTopReserveRow } from "./SidebarChrome";
+import { SidebarResizeHandle } from "./SidebarChrome";
 import { SIDEBAR_FOOTER_ACTION_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
 import {
   getThreadRoutePath,
@@ -69,10 +69,7 @@ import {
   useSidebarFooterState,
 } from "./SidebarFooterState";
 import { LazySidebarFooterCustomize } from "./LazySidebarFooterCustomize";
-import {
-  NavRailNewThreadButton,
-  type NavRailCustomizeState,
-} from "./AppNavRail";
+import { type NavRailCustomizeState } from "./AppNavRail";
 import { useIsChatOnlyMember, useTeamMe } from "@/lib/team";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Button } from "@omnyo/shared-ui/button";
@@ -301,27 +298,12 @@ export function AppSidebar({
         setNavigationCustomizing={setNavigationCustomizing}
       />
       {isCompactViewport ? (
-        <>
-          <SidebarTopReserveRow
-            testId="app-sidebar-top-reserve-row"
-            headerSlot={
-              isChatOnlyMember ? null : (
-                <div
-                  data-testid="nav-rail-header"
-                  data-sidebar-header-slot=""
-                  className="flex h-full min-w-0 flex-1 items-center gap-1"
-                >
-                  <NavRailNewThreadButton />
-                </div>
-              )
-            }
-          />
-          <SidebarListHeader
-            app="agents"
-            isChatOnlyMember={isChatOnlyMember}
-            onNewChat={handleNewChat}
-          />
-        </>
+        <SidebarListHeader
+          app="agents"
+          testId="app-sidebar-top-reserve-row"
+          isChatOnlyMember={isChatOnlyMember}
+          onNewChat={handleNewChat}
+        />
       ) : (
         <SidebarListHeader
           app="agents"
@@ -347,7 +329,7 @@ export function AppSidebar({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="size-5 shrink-0"
+                    className={cn("size-6 pointer-coarse:size-9 shrink-0")}
                     aria-label="Dismiss add computer card"
                     onClick={() => {
                       setAddComputerDismissed(true);

@@ -1757,17 +1757,33 @@ describe("SplitThreadArea", () => {
     expect(document.querySelector("[data-split-resize-snap-guide]")).toBeNull();
   });
 
-  it("keeps workspace separators out of the tab order", () => {
-    renderSplitArea({
+  it("supports keyboard resizing on workspace separators", () => {
+    const store = renderSplitArea({
       path: threadPath("thr-a"),
       layout: twoPaneLayout("pane-1"),
     });
 
     const separator = screen.getByRole("separator");
+    expect(separator.tabIndex).toBe(0);
+    expect(separator.getAttribute("aria-valuenow")).toBe("50");
+
     fireEvent.keyDown(separator, { key: "ArrowRight" });
 
-    expect(separator.tabIndex).toBe(-1);
-    expect(document.querySelector("[data-split-resize-snap-guide]")).toBeNull();
+    const root = store.get(splitLayoutAtom)?.root;
+    expect(root?.type).toBe("split");
+
+    if (root?.type === "split") {
+      expect(root.sizes[0]).toBeCloseTo(0.53, 2);
+      expect(root.sizes[1]).toBeCloseTo(0.47, 2);
+    }
+
+    fireEvent.keyDown(separator, { key: "Home" });
+    const resetRoot = store.get(splitLayoutAtom)?.root;
+
+    if (resetRoot?.type === "split") {
+      expect(resetRoot.sizes[0]).toBeCloseTo(0.5, 2);
+      expect(resetRoot.sizes[1]).toBeCloseTo(0.5, 2);
+    }
   });
 
   it("gives a top-to-bottom split a full-width drag target without thickening its seam", () => {

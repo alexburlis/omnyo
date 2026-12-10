@@ -265,3 +265,25 @@ it.each([false, true])(
     expect(getNotificationCenterState().open).toBe(false);
   },
 );
+
+it("offers an Undo action after clearing all notifications", async () => {
+  vi.useFakeTimers();
+  render(<NotificationCenter />);
+  act(() => {
+    appToast.message("First notice");
+    appToast.message("Second notice");
+    openNotificationCenter();
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+  expect(getNotifications()).toHaveLength(0);
+  expect(screen.getByRole("status").textContent).toContain(
+    "Notifications cleared.",
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(getNotifications()).toHaveLength(2);
+});

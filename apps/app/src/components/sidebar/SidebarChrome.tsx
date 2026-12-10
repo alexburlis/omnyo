@@ -1,8 +1,12 @@
 import {
+  createContext,
+  useContext,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -65,6 +69,32 @@ export function SidebarTopReserveRow({
   );
 }
 
+export interface SidebarResizeContextValue {
+  width: number;
+  minWidth: number;
+  maxWidth: number;
+  defaultWidth: number;
+  setWidth: (width: number) => void;
+}
+
+const SidebarResizeContext = createContext<SidebarResizeContextValue | null>(
+  null,
+);
+
+export function SidebarResizeProvider({
+  value,
+  children,
+}: {
+  value: SidebarResizeContextValue;
+  children: ReactNode;
+}) {
+  return (
+    <SidebarResizeContext.Provider value={value}>
+      {children}
+    </SidebarResizeContext.Provider>
+  );
+}
+
 export function SidebarResizeHandle({
   isResizing,
   onMouseDown,
@@ -78,16 +108,57 @@ export function SidebarResizeHandle({
 }) {
   const sidebarShowing = useOptionalIsSidebarShowing();
   const sidebarActions = useOptionalSidebarActions();
+  const resizeContext = useContext(SidebarResizeContext);
+
+  const minWidth = resizeContext?.minWidth ?? 240;
+  const maxWidth = resizeContext?.maxWidth ?? 460;
+  const defaultWidth = resizeContext?.defaultWidth ?? 320;
+  const currentWidth = resizeContext?.width ?? defaultWidth;
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? 40 : 12;
+
+    if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+      if (!resizeContext) return;
+      event.preventDefault();
+      resizeContext.setWidth(Math.max(minWidth, currentWidth - step));
+    } else if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+      if (!resizeContext) return;
+      event.preventDefault();
+      resizeContext.setWidth(Math.min(maxWidth, currentWidth + step));
+    } else if (event.key === "Home") {
+      if (!resizeContext) return;
+      event.preventDefault();
+      resizeContext.setWidth(minWidth);
+    } else if (event.key === "End") {
+      if (!resizeContext) return;
+      event.preventDefault();
+      resizeContext.setWidth(maxWidth);
+    } else if (event.key === "Enter" && onResetWidth) {
+      event.preventDefault();
+      onResetWidth();
+    }
+  };
 
   const handle = (
     <div
+      role="separator"
+      tabIndex={0}
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      aria-valuemin={minWidth}
+      aria-valuemax={maxWidth}
+      aria-valuenow={Math.round(currentWidth)}
       data-testid={testId}
       className={cn(
         "absolute -right-1.5 top-0 z-30 hidden h-full w-3 cursor-col-resize md:block",
-        "before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-transparent before:transition-colors hover:before:bg-sidebar-border",
+        "before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-transparent before:transition-colors hover:before:bg-sidebar-border focus-visible:before:w-0.5 focus-visible:before:bg-sidebar-ring",
+        FOCUS_RING_CLASS,
         isResizing && "before:bg-sidebar-border",
       )}
       onMouseDown={onMouseDown}
+      onDoubleClick={onResetWidth}
+      onKeyDown={handleKeyDown}
     />
   );
 

@@ -28,6 +28,7 @@ import {
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
 import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { scrollPageToTop } from "@/lib/page-scroll-to-top";
 import {
@@ -151,7 +152,8 @@ export function AppPageHeader({
           "border-b-[0.5px] border-border-hairline bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)] backdrop-blur-[20px] backdrop-saturate-[180%]",
         "@container/page-header relative shrink-0 select-none",
         isWorkspacePaneHeader ? "px-2" : "px-4",
-        showsPaneFocusRing && "shadow-[inset_0_-2px_0_0_var(--ring)]",
+        showsPaneFocusRing &&
+          "shadow-[inset_0_-2px_0_0_var(--ring),inset_0_2px_0_0_var(--ring)]",
         usesDesktopChrome && isWindowDragRegion && MACOS_WINDOW_DRAG_CLASS,
         className,
       )}
@@ -160,7 +162,7 @@ export function AppPageHeader({
         <button
           type="button"
           aria-label="Scroll to top"
-          className="absolute inset-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          className={cn("absolute inset-0", INSET_FOCUS_RING_CLASS)}
           onClick={handleScrollToTop}
         />
       ) : null}

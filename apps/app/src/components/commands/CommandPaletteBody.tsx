@@ -12,6 +12,8 @@ import { useNavigate } from "react-router-dom";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { appToast } from "@/components/ui/app-toast";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import {
   PALETTE_ACTION_BUCKETS,
   type PaletteAction,
@@ -105,7 +107,15 @@ function PluginPaletteProviderCollector({
         run: () => {
           const run = runnersRef.current.get(item.id);
 
-          if (run) Promise.resolve(run()).catch(() => {});
+          if (run) {
+            void Promise.resolve()
+              .then(run)
+              .catch((error: unknown) => {
+                appToast.error("Could not run action", {
+                  description: formatErrorForDisplay(error),
+                });
+              });
+          }
         },
       })),
 

@@ -1,3 +1,4 @@
+import { Button } from "@omnyo/shared-ui/button";
 import { ProjectSidebarItemsCollectors } from "@/lib/plugin-project-sidebar-items";
 import { useCallback, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -96,10 +97,12 @@ export function PluginThreadList({
 
   if (replacement.kind === "preferences-error") {
     return (
-      <div role="alert" className="p-3 text-sm">
+      <div role="alert" className="space-y-2 p-3 text-sm">
         <p>Couldn’t load chat list preferences.</p>
-        <button
+        <Button
           type="button"
+          variant="soft"
+          size="xs"
           onClick={() =>
             void queryClient.refetchQueries({
               queryKey: uiPreferencesQueryKey(),
@@ -107,7 +110,7 @@ export function PluginThreadList({
           }
         >
           Retry
-        </button>
+        </Button>
       </div>
     );
   }

@@ -15,6 +15,7 @@ export const NEEDS_YOU_SPACE_FILTERS = [
   { id: "team", label: "Team" },
   { id: "work", label: "Work" },
   { id: "canvas", label: "Canvas" },
+  { id: "tools", label: "Tools" },
 ] as const;
 
 export type NeedsYouSpaceFilter =

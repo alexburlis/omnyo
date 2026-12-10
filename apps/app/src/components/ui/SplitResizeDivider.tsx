@@ -129,6 +129,7 @@ export function SplitResizeDivider({
         hitTarget.removeEventListener("pointerup", onUp);
         hitTarget.removeEventListener("pointercancel", onCancel);
         hitTarget.removeEventListener("lostpointercapture", onLostCapture);
+        window.removeEventListener("keydown", onKeyDown);
 
         if (hitTarget.hasPointerCapture?.(pointerId)) {
           hitTarget.releasePointerCapture(pointerId);
@@ -181,10 +182,18 @@ export function SplitResizeDivider({
         finish(false);
       };
 
+      const onKeyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key === "Escape") {
+          keyEvent.preventDefault();
+          finish(false);
+        }
+      };
+
       hitTarget.addEventListener("pointermove", onMove);
       hitTarget.addEventListener("pointerup", onUp);
       hitTarget.addEventListener("pointercancel", onCancel);
       hitTarget.addEventListener("lostpointercapture", onLostCapture);
+      window.addEventListener("keydown", onKeyDown);
       finishResizeRef.current = () => finish(false);
       onResizeDragChange?.(horizontal ? "col-resize" : "row-resize");
     },
@@ -200,16 +209,73 @@ export function SplitResizeDivider({
     ],
   );
 
+  const handleKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (hidden || ariaHidden) return;
+      const divider = event.currentTarget;
+      const previous = divider.previousElementSibling;
+      const next = divider.nextElementSibling;
+
+      if (
+        !(previous instanceof HTMLElement) ||
+        !(next instanceof HTMLElement)
+      ) {
+        return;
+      }
+
+      const prevSize = horizontal
+        ? previous.getBoundingClientRect().width
+        : previous.getBoundingClientRect().height;
+
+      const nextSize = horizontal
+        ? next.getBoundingClientRect().width
+        : next.getBoundingClientRect().height;
+
+      const total = prevSize + nextSize;
+
+      const currentFraction =
+        total > 0 ? Math.min(0.85, Math.max(0.15, prevSize / total)) : 0.5;
+
+      const step = event.shiftKey ? 0.1 : 0.03;
+
+      if (
+        (horizontal && event.key === "ArrowLeft") ||
+        (!horizontal && event.key === "ArrowUp")
+      ) {
+        event.preventDefault();
+        onResize(Math.max(0.15, currentFraction - step));
+      } else if (
+        (horizontal && event.key === "ArrowRight") ||
+        (!horizontal && event.key === "ArrowDown")
+      ) {
+        event.preventDefault();
+        onResize(Math.min(0.85, currentFraction + step));
+      } else if (event.key === "Home" || event.key === "Enter") {
+        event.preventDefault();
+        onResize(0.5);
+      }
+    },
+    [ariaHidden, hidden, horizontal, onResize],
+  );
+
   return (
     <div
       role="separator"
+      tabIndex={hidden || ariaHidden ? -1 : 0}
       data-split-resize-grid-boundary={boundaryIndex}
       data-split-resize-grid-count={childCount}
       aria-hidden={ariaHidden}
-      aria-label={ariaLabel}
+      aria-label={
+        ariaLabel ??
+        (horizontal ? "Resize split panes" : "Resize stacked panes")
+      }
       aria-orientation={horizontal ? "vertical" : "horizontal"}
+      aria-valuemin={15}
+      aria-valuemax={85}
+      aria-valuenow={50}
+      onKeyDown={handleKeyDown}
       className={cn(
-        "group relative z-[25] shrink-0 bg-border-seam transition-colors data-[dragging]:bg-ring/40",
+        "group relative z-[25] shrink-0 bg-border-seam transition-colors data-[dragging]:bg-ring/40 focus-visible:bg-ring focus-visible:outline-2 focus-visible:outline-ring",
         hidden && "invisible pointer-events-none",
         horizontal ? "w-px cursor-col-resize" : "h-px cursor-row-resize",
         className,

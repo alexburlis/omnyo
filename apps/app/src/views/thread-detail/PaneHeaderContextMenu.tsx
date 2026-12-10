@@ -1,10 +1,12 @@
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@omnyo/shared-ui/popover";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@omnyo/shared-ui/dropdown-menu";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -13,12 +15,6 @@ import {
   ContextMenuShortcut,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
-import {
-  MENU_CONTENT_SIZE_CLASSES,
-  MENU_ITEM_BASE_CLASS,
-  MENU_ITEM_NEUTRAL_STATE_CLASS,
-  MENU_SHORTCUT_BASE_CLASS,
-} from "@omnyo/shared-ui/menu-styles";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { HEADER_PANE_ACTION_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
@@ -34,18 +30,12 @@ import { SecondaryPanelHostLayoutContext } from "@/components/secondary-panel/Se
 import { useContext, useState } from "react";
 import { useOptionalPaneContext, usePaneContext } from "./PaneContext";
 
-const MENU_ITEM_CLASS = cn(
-  MENU_ITEM_BASE_CLASS,
-  MENU_ITEM_NEUTRAL_STATE_CLASS,
-  "w-full text-left hover:bg-(--system-accent) hover:text-(--system-accent-foreground) focus-visible:bg-(--system-accent) focus-visible:text-(--system-accent-foreground)",
-);
-
 export function PaneHeaderMenuItems({
   surface,
   separatorBefore = false,
   onSelectComplete,
 }: {
-  surface: "context" | "popover";
+  surface: "context" | "dropdown";
   separatorBefore?: boolean;
   onSelectComplete?: () => void;
 }) {
@@ -74,59 +64,45 @@ export function PaneHeaderMenuItems({
     callback?.();
   };
 
-  if (surface === "popover") {
+  if (surface === "dropdown") {
     return (
       <>
         {onNewTab ? (
-          <button
-            type="button"
-            className={MENU_ITEM_CLASS}
-            onClick={() => run(onNewTab)}
-          >
+          <DropdownMenuItem onSelect={() => run(onNewTab)}>
             <Icon name="Plus" aria-hidden="true" />
-            <span>New tab</span>
+            New tab
             {newTabShortcut ? (
-              <span className={MENU_SHORTCUT_BASE_CLASS}>
+              <DropdownMenuShortcut>
                 {newTabShortcut.label}
-              </span>
+              </DropdownMenuShortcut>
             ) : null}
-          </button>
+          </DropdownMenuItem>
         ) : null}
         {onSplitRight ? (
-          <button
-            type="button"
+          <DropdownMenuItem
             disabled={!canSplitRight}
-            className={MENU_ITEM_CLASS}
-            onClick={() => run(onSplitRight)}
+            onSelect={() => run(onSplitRight)}
           >
             <Icon name="Columns2" aria-hidden="true" />
-            <span>Split right</span>
-          </button>
+            Split right
+          </DropdownMenuItem>
         ) : null}
         {hasCloseOtherTabs ? (
-          <button
-            type="button"
-            className={MENU_ITEM_CLASS}
-            onClick={() => run(onCloseOtherTabs)}
-          >
+          <DropdownMenuItem onSelect={() => run(onCloseOtherTabs)}>
             <Icon name="X" aria-hidden="true" />
-            <span>Close other tabs</span>
-          </button>
+            Close other tabs
+          </DropdownMenuItem>
         ) : null}
         {hasClosePane ? (
-          <button
-            type="button"
-            className={MENU_ITEM_CLASS}
-            onClick={() => run(onRequestClose ?? undefined)}
-          >
+          <DropdownMenuItem onSelect={() => run(onRequestClose ?? undefined)}>
             <Icon name="CloseThreadPane" aria-hidden="true" />
-            <span>Close pane</span>
+            Close pane
             {closePaneShortcut ? (
-              <span className={MENU_SHORTCUT_BASE_CLASS}>
+              <DropdownMenuShortcut>
                 {closePaneShortcut.label}
-              </span>
+              </DropdownMenuShortcut>
             ) : null}
-          </button>
+          </DropdownMenuItem>
         ) : null}
       </>
     );
@@ -225,11 +201,14 @@ export function PaneHeaderControls({
   onToggleSecondaryPanel?: () => void;
 }) {
   const {
+    tabs = [],
     isLastPane = true,
     isSplitPane,
     isRightPanelOpen: contextRightPanelOpen = false,
     onToggleRightPanel: contextToggleRightPanel = null,
     onRequestClose: contextOnRequestClose,
+    onNewTab,
+    onCloseOtherTabs,
     onSplitRight,
     canSplitRight = true,
   } = usePaneContext();
@@ -252,6 +231,12 @@ export function PaneHeaderControls({
     (isSplitPane ? (hostLayout?.onToggle ?? null) : contextToggleRightPanel);
 
   const showClosePane = isSplitPane && onRequestClose !== null;
+
+  const hasMenuActions =
+    Boolean(onNewTab) ||
+    Boolean(onSplitRight) ||
+    (tabs.length > 1 && Boolean(onCloseOtherTabs)) ||
+    showClosePane;
 
   if (isCompactViewport) {
     return (
@@ -284,48 +269,65 @@ export function PaneHeaderControls({
 
   return (
     <>
-      <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-        <PopoverTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            data-testid="pane-menu-button"
-            className={cn(
-              "size-7 rounded-md p-0",
-              CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
-            )}
-            aria-label="Pane menu"
+      {hasMenuActions ? (
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  data-testid="pane-menu-button"
+                  className={cn(
+                    "size-7 rounded-md p-0",
+                    CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+                  )}
+                  aria-label="Pane menu"
+                >
+                  <Icon
+                    name="MoreHorizontal"
+                    className="size-4"
+                    aria-hidden="true"
+                  />
+                </Button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent>Pane menu</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent
+            align="end"
+            sideOffset={6}
+            size="compact"
+            className="w-52"
           >
-            <Icon name="MoreHorizontal" className="size-4" aria-hidden="true" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent
-          align="end"
-          sideOffset={6}
-          className={cn("w-52 p-1", MENU_CONTENT_SIZE_CLASSES.compact)}
-        >
-          <PaneHeaderMenuItems
-            surface="popover"
-            onSelectComplete={() => setMenuOpen(false)}
-          />
-        </PopoverContent>
-      </Popover>
+            <PaneHeaderMenuItems
+              surface="dropdown"
+              onSelectComplete={() => setMenuOpen(false)}
+            />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
       {showClosePane ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={cn(
-            "size-7 rounded-md p-0",
-            HEADER_PANE_ACTION_ICON_BUTTON_CLASS,
-            CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
-          )}
-          aria-label="Close pane"
-          onClick={onRequestClose}
-        >
-          <Icon name={closeIconName} />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className={cn(
+                "size-7 rounded-md p-0",
+                HEADER_PANE_ACTION_ICON_BUTTON_CLASS,
+                CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+              )}
+              aria-label="Close pane"
+              onClick={onRequestClose}
+            >
+              <Icon name={closeIconName} aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Close pane</TooltipContent>
+        </Tooltip>
       ) : null}
       {isLastPane && (onSplitRight !== undefined || !isRightPanelOpen) ? (
         <>

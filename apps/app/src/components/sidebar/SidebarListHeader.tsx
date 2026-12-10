@@ -169,7 +169,7 @@ export function SidebarListHeader({
             : `Switch project, ${scopedProject.name}`
         }
         className={cn(
-          "flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[8px] px-1.5 text-left text-[13px] font-semibold text-sidebar-foreground transition-colors outline-none",
+          "flex h-7 pointer-coarse:h-9 min-w-0 flex-1 items-center gap-1.5 rounded-[8px] px-1.5 text-left text-[13px] font-semibold text-sidebar-foreground transition-colors outline-none",
           "hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-sidebar-ring",
         )}
       >
@@ -220,7 +220,7 @@ export function SidebarListHeader({
     <div
       data-testid={testId ?? "sidebar-list-header"}
       data-sidebar-project-scope={scopedProject?.id}
-      className="flex h-[42px] shrink-0 items-center gap-1 pr-2 pl-2"
+      className="flex h-[42px] pointer-coarse:h-11 shrink-0 items-center gap-1 pr-2 pl-2"
     >
       <DropdownMenu>
         {scopedMenuProps !== null ? (
@@ -323,7 +323,7 @@ export function SidebarListHeader({
             }
             {...appCommandTarget("thread.search")}
             aria-keyshortcuts={searchShortcut?.ariaKeyshortcuts}
-            className="size-7 shrink-0 rounded-[7px] text-muted-foreground hover:text-sidebar-foreground"
+            className="size-7 pointer-coarse:size-9 shrink-0 rounded-[7px] text-muted-foreground hover:text-sidebar-foreground"
             onClick={handleSearch}
           >
             <Icon name="Search" className="size-4" aria-hidden="true" />
@@ -349,7 +349,7 @@ export function SidebarListHeader({
                 }
                 {...appCommandTarget("thread.new")}
                 aria-keyshortcuts={newChatShortcut?.ariaKeyshortcuts}
-                className="size-7 shrink-0 rounded-[7px] text-muted-foreground hover:text-sidebar-foreground"
+                className="size-7 pointer-coarse:size-9 shrink-0 rounded-[7px] text-muted-foreground hover:text-sidebar-foreground"
                 onClick={handleNewChat}
               >
                 <Icon

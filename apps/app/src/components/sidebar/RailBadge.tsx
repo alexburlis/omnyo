@@ -24,7 +24,9 @@ export function RailBadge({
       className={cn(
         "pointer-events-none absolute -top-px -right-px rounded-full ring-2 ring-(--omnyo-rail-surface)",
         kind === "tool"
-          ? "size-[7px] bg-attention"
+          ? badge?.tone === "failed"
+            ? "size-[7px] bg-destructive"
+            : "size-[7px] bg-attention"
           : badge?.tone === "failed"
             ? "bg-destructive text-white"
             : "bg-attention text-[color-mix(in_oklch,var(--attention)_20%,var(--ink))] dark:text-[color-mix(in_oklch,var(--attention)_20%,var(--canvas))]",

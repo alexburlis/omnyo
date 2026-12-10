@@ -462,21 +462,6 @@ const ChatRow = memo(function ChatRow({
             ) : null}
             <ThreadUsage usage={usage} threadId={thread.id} status={thread.status} />
           </span>
-          {isRenaming ? null : (
-            <RowAgeSlot
-              at={threadActivityAt(thread)}
-              verb="Last activity"
-              onOpenBeside={
-                compact
-                  ? undefined
-                  : () => {
-                      onHintEnd();
-                      navigate.toThread(thread.id, chatTapOptions("beside"));
-                      onNavigate();
-                    }
-              }
-            />
-          )}
           <ContinuationMark node={node} />
           {thread.isPinned && section !== "pinned" ? (
             <Icon name="Pin" className="ct-pin size-3" data-ct-trailing="" aria-label="Pinned" />
@@ -487,6 +472,21 @@ const ChatRow = memo(function ChatRow({
             </kbd>
           ) : null}
         </a>
+        {isRenaming ? null : (
+          <RowAgeSlot
+            at={threadActivityAt(thread)}
+            verb="Last activity"
+            onOpenBeside={
+              compact
+                ? undefined
+                : () => {
+                    onHintEnd();
+                    navigate.toThread(thread.id, chatTapOptions("beside"));
+                    onNavigate();
+                  }
+            }
+          />
+        )}
         {rowFailure !== null ? (
           <span
             role="alert"

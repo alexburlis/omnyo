@@ -133,6 +133,7 @@ export function BotsSidebar({
   }, [load]);
 
   const currentData = state.scopeKey === scopeKey ? state.data : null;
+  const currentError = state.scopeKey === scopeKey ? state.error : null;
 
   const projectName = useMemo(() => {
     if (projectId === null) return "All projects";
@@ -164,13 +165,18 @@ export function BotsSidebar({
     })).filter((section) => section.items.length > 0);
   }, [currentData]);
 
+  const normalizedPathname =
+    typeof window !== "undefined"
+      ? window.location.pathname.replace(/\/+$/u, "")
+      : null;
+
   const activeSubPath = subPath.replace(/^\/+|\/+$/gu, "");
 
   const activeRoutePath = activeSubPath
     ? `/plugins/automations/automations/${activeSubPath}`
     : "/plugins/automations/automations";
 
-  if (currentData === null && state.error === null) {
+  if (currentData === null && currentError === null) {
     return (
       <div className="px-3 py-4 text-xs text-muted-foreground" role="status">
         Loading bots…
@@ -180,35 +186,55 @@ export function BotsSidebar({
 
   return (
     <div className="flex flex-col gap-3 px-2 py-2" data-testid="bots-sidebar">
-      {state.error !== null ? (
-        <p role="alert" className="px-2 text-xs text-destructive-text">
-          {state.error}
-        </p>
+      {currentError !== null ? (
+        <div className="space-y-1.5 px-2">
+          <p role="alert" className="text-xs text-destructive-text">
+            {currentError}
+          </p>
+          <button
+            type="button"
+            onClick={load}
+            className="rounded-md bg-state-hover px-2 py-1 text-xs font-medium text-foreground hover:bg-state-active focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            Retry
+          </button>
+        </div>
       ) : null}
       {errorSources.map((source) => (
-        <p
-          key={source.source}
-          role="alert"
-          className="px-2 text-xs text-destructive-text"
-        >
-          {source.message ?? `${source.source} unavailable`}
-        </p>
+        <div key={source.source} className="space-y-1.5 px-2">
+          <p role="alert" className="text-xs text-destructive-text">
+            {source.message ?? `${source.source} unavailable`}
+          </p>
+          <button
+            type="button"
+            onClick={load}
+            className="rounded-md bg-state-hover px-2 py-1 text-xs font-medium text-foreground hover:bg-state-active focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            Retry
+          </button>
+        </div>
       ))}
-      {currentData !== null && currentData.bots.length === 0 ? (
+      {currentData !== null &&
+      currentData.bots.length === 0 &&
+      errorSources.length === 0 ? (
         <p className="px-2 py-4 text-xs text-muted-foreground">
           {`No bots in ${projectName} yet.`}
         </p>
       ) : (
         grouped.map((section) => (
           <section key={section.status} aria-label={section.label}>
-            <h3 className="flex items-center justify-between px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
+            <h2 className="flex items-center justify-between px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
               <span>{section.label}</span>
               <span className="tabular-nums">{section.items.length}</span>
-            </h3>
+            </h2>
             <ul className="flex flex-col gap-0.5">
               {section.items.map((bot) => {
                 const kind = KIND_META[bot.source];
-                const isActive = activeRoutePath === bot.openPath;
+                const normalizedBotPath = bot.openPath.replace(/\/+$/u, "");
+
+                const isActive =
+                  activeRoutePath === normalizedBotPath ||
+                  normalizedPathname === normalizedBotPath;
 
                 return (
                   <li key={bot.id}>
@@ -225,13 +251,14 @@ export function BotsSidebar({
                         });
                         onNavigate();
                       }}
-                      className={`group flex min-h-[34px] items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-sm leading-tight transition-colors hover:bg-state-hover ${
+                      className={`group flex min-h-[34px] items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-sm leading-tight transition-colors hover:bg-state-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring ${
                         isActive
                           ? "bg-muted font-medium text-foreground"
                           : "text-foreground"
                       }`}
                     >
                       <span
+                        role="img"
                         className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground"
                         title={kind.label}
                         aria-label={kind.label}

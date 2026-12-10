@@ -36,11 +36,13 @@ import {
   clearNotifications,
   closeNotificationCenter,
   dismissNotification,
+  restoreNotifications,
   toggleNotificationCenter,
   useNotificationCenterState,
   useNotifications,
   type AppNotification,
 } from "@/lib/notifications/notification-store";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 
 interface NotificationRowProps {
   focused: boolean;
@@ -49,8 +51,10 @@ interface NotificationRowProps {
   onOpenAction?: () => void;
 }
 
-const ROW_ACTION_CLASS =
-  "size-6 rounded-md p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground";
+const ROW_ACTION_CLASS = cn(
+  "size-6 rounded-md p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground",
+  INSET_FOCUS_RING_CLASS,
+);
 
 const ROW_ACTIONS_REVEAL_CLASS = cn(
   "absolute top-2.5 right-2.5 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/notification:opacity-100 notification-focus-visible:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:-mt-0.5 [@media(hover:none)]:shrink-0",
@@ -93,12 +97,25 @@ function NotificationCopyButton({
   );
 }
 
+function clearAllWithPersistentDismiss(
+  notifications: readonly AppNotification[],
+) {
+  for (const notification of notifications) {
+    if (notification.persistent && notification.toastId !== null) {
+      appToast.dismiss(notification.toastId);
+    }
+  }
+
+  clearNotifications();
+}
+
 function NotificationRow({
   focused,
   notification,
   now,
+  onClearAll,
   onOpenAction,
-}: NotificationRowProps) {
+}: NotificationRowProps & { onClearAll: () => void }) {
   const rowRef = useRef<HTMLLIElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const actionButtonsRef = useRef(new Map<string, HTMLButtonElement | null>());
@@ -222,7 +239,7 @@ function NotificationRow({
               className={ROW_ACTION_CLASS}
               onClick={dismissItem}
             >
-              <Icon name="X" className="size-3.5" />
+              <Icon name="X" className="size-3.5" aria-hidden="true" />
             </button>
           </div>
         </li>
@@ -257,10 +274,7 @@ function NotificationRow({
           Dismiss
         </ContextMenuItem>
         <ContextMenuSeparator />
-        <ContextMenuItem
-          variant="destructive"
-          onSelect={() => clearNotifications()}
-        >
+        <ContextMenuItem variant="destructive" onSelect={onClearAll}>
           <Icon name="Trash2" aria-hidden />
           Clear all notifications
         </ContextMenuItem>
@@ -362,6 +376,22 @@ export function NotificationHistory({
   const notifications = useNotifications();
   const now = Date.now();
 
+  const [lastCleared, setLastCleared] = useState<
+    readonly AppNotification[] | null
+  >(null);
+
+  const handleClearAll = () => {
+    if (notifications.length === 0) return;
+    setLastCleared(notifications);
+    clearAllWithPersistentDismiss(notifications);
+  };
+
+  useEffect(() => {
+    if (notifications.length > 0 && lastCleared !== null) {
+      setLastCleared(null);
+    }
+  }, [lastCleared, notifications.length]);
+
   return (
     <>
       <div className="flex items-center justify-between gap-2 border-b-[0.5px] border-(--material-line) py-2 pr-2 pl-3.5">
@@ -379,14 +409,7 @@ export function NotificationHistory({
             icon="Trash2"
             label="Clear all"
             disabled={notifications.length === 0}
-            onClick={() => {
-              for (const notification of notifications) {
-                if (notification.persistent && notification.toastId !== null)
-                  appToast.dismiss(notification.toastId);
-              }
-
-              clearNotifications();
-            }}
+            onClick={handleClearAll}
           />
           {onClose ? (
             <HeaderAction
@@ -398,6 +421,25 @@ export function NotificationHistory({
           ) : null}
         </div>
       </div>
+      {lastCleared !== null && notifications.length === 0 ? (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 border-b-[0.5px] border-(--material-line) px-3.5 py-2 text-xs text-muted-foreground"
+        >
+          <span>Notifications cleared.</span>
+          <Button
+            type="button"
+            variant="soft"
+            size="xs"
+            onClick={() => {
+              restoreNotifications(lastCleared);
+              setLastCleared(null);
+            }}
+          >
+            Undo
+          </Button>
+        </div>
+      ) : null}
       {notifications.length === 0 ? (
         <EmptyStateBlock
           icon="Bell"
@@ -413,6 +455,7 @@ export function NotificationHistory({
               focused={notification.id === focusedId}
               notification={notification}
               now={now}
+              onClearAll={handleClearAll}
               onOpenAction={onClose}
             />
           ))}

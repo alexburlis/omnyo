@@ -302,27 +302,51 @@ export function ThreadDetailHeader({
               "-my-1 -ml-2 rounded-md px-2 py-1 transition-colors",
           )}
         >
-          <p
-            data-testid="thread-header-title"
-            className={cn(
-              "relative min-w-0 transition-colors",
-              isCompactViewport
-                ? "text-sm font-normal"
-                : "text-[13.5px] font-semibold",
-              !isEditing &&
-                !isSplitPaneHeader &&
-                !isCompactViewport &&
-                "shrink truncate",
-              isEditing && "overflow-visible",
-              isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
-              usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-              beginPaneDrag && !isEditing && "touch-none select-none",
-            )}
-            onDoubleClick={handleTitleDoubleClick}
-            onPointerDown={beginPaneDrag ? handleTitlePointerDown : undefined}
-          >
-            {isEditing ? editor : <ThreadTitle title={threadTitle} />}
-          </p>
+          {!isSplitPane || isFocused ? (
+            <h1
+              data-testid="thread-header-title"
+              className={cn(
+                "relative min-w-0 transition-colors",
+                isCompactViewport
+                  ? "text-sm font-normal"
+                  : "text-[13.5px] font-semibold",
+                !isEditing &&
+                  !isSplitPaneHeader &&
+                  !isCompactViewport &&
+                  "shrink truncate",
+                isEditing && "overflow-visible",
+                isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
+                usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
+                beginPaneDrag && !isEditing && "touch-none select-none",
+              )}
+              onDoubleClick={handleTitleDoubleClick}
+              onPointerDown={beginPaneDrag ? handleTitlePointerDown : undefined}
+            >
+              {isEditing ? editor : <ThreadTitle title={threadTitle} />}
+            </h1>
+          ) : (
+            <h2
+              data-testid="thread-header-title"
+              className={cn(
+                "relative min-w-0 transition-colors",
+                isCompactViewport
+                  ? "text-sm font-normal"
+                  : "text-[13.5px] font-semibold",
+                !isEditing &&
+                  !isSplitPaneHeader &&
+                  !isCompactViewport &&
+                  "shrink truncate",
+                isEditing && "overflow-visible",
+                isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
+                usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
+                beginPaneDrag && !isEditing && "touch-none select-none",
+              )}
+              onDoubleClick={handleTitleDoubleClick}
+              onPointerDown={beginPaneDrag ? handleTitlePointerDown : undefined}
+            >
+              {isEditing ? editor : <ThreadTitle title={threadTitle} />}
+            </h2>
+          )}
           {isSplitPaneHeader || isCompactViewport || isEditing ? null : (
             <ThreadHeaderContext
               checkout={checkout}

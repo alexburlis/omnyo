@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useStore } from "jotai";
+import { Button } from "@omnyo/shared-ui/button";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -39,7 +41,7 @@ const ELAPSED_TICK_MS = 30_000;
 
 export function RailRunningIndicator() {
   const catalog = useProjectRailCatalog();
-  const { snapshot } = useInboxSnapshot({ enabled: true });
+  const { snapshot, status, refresh } = useInboxSnapshot({ enabled: true });
   const setSidebarScope = useSetSidebarScope();
   const routeNavigation = useOptionalRouteNavigation();
   const routerNavigate = useNavigate();
@@ -48,11 +50,10 @@ export function RailRunningIndicator() {
 
   const [pinned, setPinned] = useState(false);
   const [hovering, setHovering] = useState(false);
-  const [focusOpen, setFocusOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const open = pinned || hovering || focusOpen;
+  const open = pinned || hovering;
   const runningCount = catalog.inbox.running;
 
   useEffect(() => {
@@ -88,7 +89,6 @@ export function RailRunningIndicator() {
     cancelScheduledClose();
     setPinned(false);
     setHovering(false);
-    setFocusOpen(false);
   };
 
   const threadsById = useMemo(() => {
@@ -178,16 +178,6 @@ export function RailRunningIndicator() {
             setHovering(true);
           }}
           onPointerLeave={scheduleHoverClose}
-          onFocus={() => setFocusOpen(true)}
-          onBlur={(event) => {
-            const next = event.relatedTarget;
-
-            if (next instanceof Node && event.currentTarget.contains(next)) {
-              return;
-            }
-
-            setFocusOpen(false);
-          }}
           onClick={() => {
             cancelScheduledClose();
             setPinned((current) => !current);
@@ -233,7 +223,9 @@ export function RailRunningIndicator() {
         aria-label="Running now"
         data-testid="rail-running-popover"
         className="w-[288px] p-0"
-        onOpenAutoFocus={(event) => event.preventDefault()}
+        onOpenAutoFocus={(event) => {
+          if (!pinned) event.preventDefault();
+        }}
         onPointerEnter={cancelScheduledClose}
         onPointerLeave={scheduleHoverClose}
         onInteractOutside={closeAll}
@@ -247,11 +239,30 @@ export function RailRunningIndicator() {
         </div>
         <div className="max-h-72 overflow-y-auto p-1.5">
           {groupedRunning.length === 0 ? (
-            <p className="px-2 py-4 text-center text-xs text-muted-foreground">
-              {runningCount === 0
-                ? "No running chats."
-                : "Loading running chats…"}
-            </p>
+            runningCount === 0 ? (
+              <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                No running chats.
+              </p>
+            ) : status === "error" ? (
+              <div
+                role="alert"
+                className="flex flex-col items-center gap-2 px-2 py-4 text-center text-xs text-destructive-text"
+              >
+                <p>Couldn’t load running chats.</p>
+                <Button
+                  type="button"
+                  variant="soft"
+                  size="xs"
+                  onClick={refresh}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                Loading running chats…
+              </p>
+            )
           ) : (
             groupedRunning.map((group) => (
               <div key={group.projectId} className="mb-1.5 last:mb-0">
@@ -331,7 +342,10 @@ export function RailRunningIndicator() {
 
                         closeAll();
                       }}
-                      className="flex h-8 items-center gap-2 rounded-[8px] px-2 text-xs text-foreground transition-colors hover:bg-state-hover"
+                      className={cn(
+                        "flex h-8 items-center gap-2 rounded-[8px] px-2 text-xs text-foreground hover:bg-state-hover",
+                        INSET_FOCUS_RING_CLASS,
+                      )}
                     >
                       <span
                         aria-hidden="true"

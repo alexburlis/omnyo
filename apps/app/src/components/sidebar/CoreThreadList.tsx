@@ -1,3 +1,4 @@
+import { Button } from "@omnyo/shared-ui/button";
 import { useGrantedThreadReadOnly } from "@/hooks/cache-owners/thread-open-read-authority";
 import { GrantedReadStatus } from "@/components/thread/GrantedReadStatus";
 import { useLocation } from "react-router-dom";
@@ -26,10 +27,12 @@ export function CoreThreadList({ onNavigate }: { onNavigate: () => void }) {
     (!grantedRead && legacy && team.isError)
   ) {
     return (
-      <div role="alert" className="p-3 text-sm">
+      <div role="alert" className="space-y-2 p-3 text-sm">
         <p>Couldn’t load chats.</p>
-        <button
+        <Button
           type="button"
+          variant="soft"
+          size="xs"
           onClick={() => {
             void navigation.refetch();
 
@@ -37,7 +40,7 @@ export function CoreThreadList({ onNavigate }: { onNavigate: () => void }) {
           }}
         >
           Retry
-        </button>
+        </Button>
       </div>
     );
   }

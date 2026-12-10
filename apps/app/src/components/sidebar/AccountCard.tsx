@@ -1,6 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
+import {
+  DISCLOSURE_CHEVRON_TRANSITION,
+  LIST_HOVER_TRANSITION,
+} from "@omnyo/shared-ui/motion";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { openAppUpdateResultDetails } from "@/components/app-update/app-update-details-store";
@@ -39,8 +44,11 @@ const THEME_OPTIONS: readonly { value: ThemePreference; label: string }[] = [
   { value: "dark", label: "Dark" },
 ];
 
-const CARD_ROW_CLASS =
-  "flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring";
+const CARD_ROW_CLASS = cn(
+  "flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 pointer-coarse:min-h-9 text-left text-xs text-foreground hover:bg-state-hover",
+  LIST_HOVER_TRANSITION,
+  INSET_FOCUS_RING_CLASS,
+);
 
 function isReportBugSlot(slot: PluginSidebarFooterItemSlot): boolean {
   return slot.pluginId === "omnyo--report-bug" || slot.id === "report-bug";
@@ -65,6 +73,8 @@ export function AccountCard({
   const [openDisclosureKey, setOpenDisclosureKey] = useState<string | null>(
     null,
   );
+
+  const themeButtonRef = useRef<HTMLButtonElement>(null);
 
   const [themeOpen, setThemeOpen] = useState(false);
 
@@ -347,8 +357,12 @@ export function AccountCard({
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
                   {isDisclosure ? (
                     <Icon
-                      name={isExpanded ? "ChevronDown" : "ChevronRight"}
-                      className="size-3.5 shrink-0 text-muted-foreground"
+                      name="ChevronRight"
+                      className={cn(
+                        DISCLOSURE_CHEVRON_TRANSITION,
+                        isExpanded && "rotate-90",
+                        "size-3.5 shrink-0 text-muted-foreground",
+                      )}
                       aria-hidden="true"
                     />
                   ) : null}
@@ -397,6 +411,7 @@ export function AccountCard({
 
         <div>
           <button
+            ref={themeButtonRef}
             type="button"
             className={CARD_ROW_CLASS}
             aria-haspopup="menu"
@@ -414,8 +429,12 @@ export function AccountCard({
                 ?.label ?? "System"}
             </span>
             <Icon
-              name={themeOpen ? "ChevronDown" : "ChevronRight"}
-              className="size-3.5 shrink-0 text-muted-foreground"
+              name="ChevronRight"
+              className={cn(
+                DISCLOSURE_CHEVRON_TRANSITION,
+                themeOpen && "rotate-90",
+                "size-3.5 shrink-0 text-muted-foreground",
+              )}
               aria-hidden="true"
             />
           </button>
@@ -424,6 +443,42 @@ export function AccountCard({
               role="menu"
               aria-label="Theme"
               className="mt-0.5 flex flex-col gap-0.5 pl-6 pr-1 pb-1"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setThemeOpen(false);
+                  themeButtonRef.current?.focus();
+
+                  return;
+                }
+
+                const items = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                    '[role="menuitemradio"]:not(:disabled)',
+                  ),
+                );
+
+                if (items.length === 0) return;
+
+                const index = items.indexOf(
+                  document.activeElement as HTMLButtonElement,
+                );
+
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  items[(index + 1) % items.length]?.focus();
+                } else if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  items[(index - 1 + items.length) % items.length]?.focus();
+                } else if (event.key === "Home") {
+                  event.preventDefault();
+                  items[0]?.focus();
+                } else if (event.key === "End") {
+                  event.preventDefault();
+                  items[items.length - 1]?.focus();
+                }
+              }}
             >
               {THEME_OPTIONS.map((option) => {
                 const selected = themePreference === option.value;

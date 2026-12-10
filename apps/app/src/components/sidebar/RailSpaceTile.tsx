@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/app-route-anchor";
 import { SPACE_OPEN_APP_COMMAND_IDS } from "@omnyo/domain";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -194,12 +195,13 @@ export function RailSpaceTile({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <span className="relative flex">
+        <span role="none" className="relative flex">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 role="tab"
                 aria-selected={isShowing}
+                tabIndex={isShowing ? 0 : -1}
                 variant="ghost"
                 size="icon"
                 aria-label={accessibleName}
@@ -228,7 +230,7 @@ export function RailSpaceTile({
                 )}
                 onClick={(event) => open(classifyOpenIntent(event))}
                 className={cn(
-                  "group/space relative z-10 h-[50px] w-[70px] shrink-0 flex-col gap-0.5 rounded-[12px] p-0 transition-colors outline-none",
+                  "group/space relative z-10 h-[50px] w-[70px] shrink-0 flex-col gap-0.5 rounded-[12px] p-0 transition-colors",
                   isShowing
                     ? "text-foreground hover:bg-transparent"
                     : cn(
@@ -236,7 +238,8 @@ export function RailSpaceTile({
                         isOpenInAnotherPane &&
                           "shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--ink)_15%,transparent)]",
                       ),
-                  "pointer-fine:active:not-data-[state=open]:bg-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+                  "pointer-fine:active:not-data-[state=open]:bg-none",
+                  INSET_FOCUS_RING_CLASS,
                 )}
               >
                 <span
@@ -255,7 +258,7 @@ export function RailSpaceTile({
                 </span>
                 <span
                   className={cn(
-                    "text-(length:--omnyo-rail-caption-size) leading-none",
+                    "max-w-full truncate px-1 text-(length:--omnyo-rail-caption-size) leading-none",
                     isShowing ? "font-semibold" : "font-medium",
                   )}
                 >

@@ -43,6 +43,23 @@ function notificationFocus(state: unknown): string | null {
 
 function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
   const { archive, pending } = useNeedsYou();
+  const [runningAction, setRunningAction] = useState<string | null>(null);
+  const rowBusy = pending.has(row.key) || runningAction !== null;
+
+  const runRowAction = (label: string, run: () => unknown) => {
+    if (runningAction !== null) return;
+    setRunningAction(label);
+    void Promise.resolve()
+      .then(run)
+      .catch((error: unknown) => {
+        appToast.error("Could not complete the action", {
+          description: formatErrorForDisplay(error),
+        });
+      })
+      .finally(() => {
+        setRunningAction((current) => (current === label ? null : current));
+      });
+  };
 
   const handleRowKey = (event: KeyboardEvent<HTMLLIElement>) => {
     if (event.key === "Enter" && event.target === event.currentTarget) {
@@ -103,15 +120,8 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
                 variant="ghost"
                 size="sm"
                 type="button"
-                onClick={() => {
-                  void Promise.resolve()
-                    .then(action.run)
-                    .catch((error: unknown) => {
-                      appToast.error("Could not complete the action", {
-                        description: formatErrorForDisplay(error),
-                      });
-                    });
-                }}
+                disabled={rowBusy}
+                onClick={() => runRowAction(action.label, action.run)}
               >
                 {action.label === "Retry" ? (
                   <Icon name="RotateCcw" aria-hidden className="size-3.5" />
@@ -126,7 +136,7 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
               variant="ghost"
               size="sm"
               type="button"
-              disabled={pending.has(row.key)}
+              disabled={rowBusy}
               onClick={() => archive(row)}
             >
               Archive
@@ -142,15 +152,8 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
         {row.actions?.map((action) => (
           <ContextMenuItem
             key={action.label}
-            onSelect={() => {
-              void Promise.resolve()
-                .then(action.run)
-                .catch((error: unknown) => {
-                  appToast.error("Could not complete the action", {
-                    description: formatErrorForDisplay(error),
-                  });
-                });
-            }}
+            disabled={rowBusy}
+            onSelect={() => runRowAction(action.label, action.run)}
           >
             <Icon name="Play" aria-hidden />
             {action.label}
@@ -175,10 +178,7 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
           Copy details
         </ContextMenuItem>
         <ContextMenuSeparator />
-        <ContextMenuItem
-          disabled={pending.has(row.key)}
-          onSelect={() => archive(row)}
-        >
+        <ContextMenuItem disabled={rowBusy} onSelect={() => archive(row)}>
           <Icon name="Archive" aria-hidden />
           Archive
         </ContextMenuItem>
@@ -306,6 +306,21 @@ export default function NeedsYouPage() {
                   <p role="status" className="text-sm text-muted-foreground">
                     Loading inbox…
                   </p>
+                ) : filter !== "all" && rows.length > 0 ? (
+                  <EmptyStateBlock
+                    icon="Bell"
+                    title={`No ${NEEDS_YOU_SPACE_FILTERS.find((entry) => entry.id === filter)?.label ?? filter} items need you`}
+                    action={
+                      <Button
+                        type="button"
+                        variant="soft"
+                        size="sm"
+                        onClick={() => setFilter("all")}
+                      >
+                        Show all
+                      </Button>
+                    }
+                  />
                 ) : (
                   <EmptyStateBlock icon="Bell" title="You’re caught up" />
                 )
@@ -343,7 +358,21 @@ export default function NeedsYouPage() {
                           variant="ghost"
                           size="xs"
                           disabled={continueAll.isPending}
-                          onClick={() => continueAll.mutate()}
+                          onClick={() =>
+                            continueAll.mutate(undefined, {
+                              onSuccess: () => {
+                                appToast.success("Retried failed chats");
+                              },
+                              onError: (error: unknown) => {
+                                appToast.error(
+                                  "Could not retry all failed chats",
+                                  {
+                                    description: formatErrorForDisplay(error),
+                                  },
+                                );
+                              },
+                            })
+                          }
                         >
                           Retry all
                         </Button>

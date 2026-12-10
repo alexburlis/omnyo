@@ -12,6 +12,10 @@ import {
   threadListIndicatorStateForThread,
 } from "@omnyo/client-core";
 import type { ThreadListEntry } from "@omnyo/domain";
+import {
+  FOCUS_RING_CLASS,
+  INSET_FOCUS_RING_CLASS,
+} from "@omnyo/shared-ui/focus-ring";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -240,8 +244,14 @@ function estimateTabNaturalWidth(title: string): number {
 
 const URGENCY_DOT_CLASS: Record<Exclude<PaneTabUrgency, null>, string> = {
   failed: "bg-destructive",
-  needs: "bg-amber-500",
-  running: "bg-sky-500",
+  needs: "bg-attention",
+  running: "bg-timeline-accent",
+};
+
+const URGENCY_SR_LABEL: Record<Exclude<PaneTabUrgency, null>, string> = {
+  failed: "Failed",
+  needs: "Needs attention",
+  running: "Running",
 };
 
 interface PaneTabStripProps {
@@ -356,12 +366,58 @@ export function PaneTabStrip({
     [hiddenTabs, presentations],
   );
 
+  const focusTabByOffset = (
+    container: HTMLElement,
+    delta: -1 | 1 | "first" | "last",
+  ) => {
+    const tabButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '[role="tab"]:not(:disabled)',
+      ),
+    );
+
+    if (tabButtons.length === 0) return;
+    let nextButton: HTMLButtonElement | undefined;
+
+    if (delta === "first") {
+      nextButton = tabButtons[0];
+    } else if (delta === "last") {
+      nextButton = tabButtons[tabButtons.length - 1];
+    } else {
+      const index = tabButtons.indexOf(
+        document.activeElement as HTMLButtonElement,
+      );
+
+      nextButton =
+        index === -1
+          ? tabButtons[0]
+          : tabButtons[(index + delta + tabButtons.length) % tabButtons.length];
+    }
+
+    nextButton?.focus();
+  };
+
   return (
     <div
       ref={containerRef}
       role="tablist"
       aria-label="Pane tabs"
       data-testid="pane-tab-strip"
+      onKeyDown={(event) => {
+        if (event.key === "ArrowRight") {
+          event.preventDefault();
+          focusTabByOffset(event.currentTarget, 1);
+        } else if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          focusTabByOffset(event.currentTarget, -1);
+        } else if (event.key === "Home") {
+          event.preventDefault();
+          focusTabByOffset(event.currentTarget, "first");
+        } else if (event.key === "End") {
+          event.preventDefault();
+          focusTabByOffset(event.currentTarget, "last");
+        }
+      }}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden",
         MACOS_APP_REGION_NO_DRAG_CLASS,
@@ -374,6 +430,7 @@ export function PaneTabStrip({
         return (
           <div
             key={tab.tabId}
+            role="none"
             ref={isActive ? activeTabRef : undefined}
             data-pane-tab-id={tab.tabId}
             data-active={isActive ? "true" : "false"}
@@ -405,13 +462,29 @@ export function PaneTabStrip({
               type="button"
               role="tab"
               aria-selected={isActive}
+              tabIndex={isActive ? 0 : -1}
               onClick={() => onSelectTab?.(tab.tabId)}
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-[5px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className={cn(
+                "flex min-w-0 flex-1 cursor-pointer items-center gap-[5px] rounded-sm text-left",
+                INSET_FOCUS_RING_CLASS,
+              )}
             >
               {info.leading}
               <span className="truncate text-[13px] leading-none">
                 {info.title}
               </span>
+              {info.urgency === "failed" ? (
+                <Icon
+                  name="AlertCircle"
+                  className="size-3 shrink-0 text-destructive-text"
+                  aria-hidden="true"
+                />
+              ) : null}
+              {info.urgency !== null ? (
+                <span className="sr-only">
+                  {` (${URGENCY_SR_LABEL[info.urgency]})`}
+                </span>
+              ) : null}
             </button>
             <button
               type="button"
@@ -421,7 +494,8 @@ export function PaneTabStrip({
                 onCloseTab?.(tab.tabId);
               }}
               className={cn(
-                "ml-1 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-opacity hover:bg-state-active hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "relative ml-1 inline-flex size-5 pointer-coarse:size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-opacity after:content-[''] after:absolute after:-inset-1 hover:bg-state-active hover:text-foreground focus-visible:opacity-100",
+                INSET_FOCUS_RING_CLASS,
                 isActive
                   ? "opacity-100"
                   : "opacity-0 group-hover/pane-tab:opacity-100 group-focus-within/pane-tab:opacity-100",
@@ -439,11 +513,24 @@ export function PaneTabStrip({
               type="button"
               data-testid="pane-tab-overflow-chip"
               data-urgent-dot={mostUrgentHiddenTone ?? undefined}
-              aria-label={`${hiddenTabs.length} more tabs`}
-              className="relative inline-flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-xs font-semibold tabular-nums text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={
+                mostUrgentHiddenTone !== null
+                  ? `${hiddenTabs.length} more tabs (${URGENCY_SR_LABEL[mostUrgentHiddenTone]})`
+                  : `${hiddenTabs.length} more tabs`
+              }
+              className={cn(
+                "relative inline-flex h-7 min-w-7 pointer-coarse:h-9 pointer-coarse:min-w-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-xs font-semibold tabular-nums text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground",
+                INSET_FOCUS_RING_CLASS,
+              )}
             >
               <span>+{hiddenTabs.length}</span>
-              {mostUrgentHiddenTone !== null ? (
+              {mostUrgentHiddenTone === "failed" ? (
+                <Icon
+                  name="AlertCircle"
+                  aria-hidden="true"
+                  className="size-3 shrink-0 text-destructive-text"
+                />
+              ) : mostUrgentHiddenTone !== null ? (
                 <span
                   aria-hidden="true"
                   className={cn(
@@ -459,6 +546,33 @@ export function PaneTabStrip({
               role="menu"
               aria-label="Hidden pane tabs"
               className="flex flex-col gap-0.5"
+              onKeyDown={(event) => {
+                const items = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                    '[role="menuitem"]:not(:disabled)',
+                  ),
+                );
+
+                if (items.length === 0) return;
+
+                const index = items.indexOf(
+                  document.activeElement as HTMLButtonElement,
+                );
+
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  items[(index + 1) % items.length]?.focus();
+                } else if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  items[(index - 1 + items.length) % items.length]?.focus();
+                } else if (event.key === "Home") {
+                  event.preventDefault();
+                  items[0]?.focus();
+                } else if (event.key === "End") {
+                  event.preventDefault();
+                  items[items.length - 1]?.focus();
+                }
+              }}
             >
               {hiddenTabs.map((tab) => {
                 const info = presentations.get(tab.tabId)!;
@@ -466,6 +580,7 @@ export function PaneTabStrip({
                 return (
                   <div
                     key={tab.tabId}
+                    role="none"
                     className="group flex items-center gap-1 rounded-md px-2 py-1.5 text-xs hover:bg-state-hover"
                   >
                     <button
@@ -475,11 +590,20 @@ export function PaneTabStrip({
                         setOverflowOpen(false);
                         onSelectTab?.(tab.tabId);
                       }}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-foreground focus-visible:outline-none"
+                      className={cn(
+                        "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm text-left text-foreground",
+                        INSET_FOCUS_RING_CLASS,
+                      )}
                     >
                       {info.leading}
                       <span className="truncate">{info.title}</span>
-                      {info.urgency !== null ? (
+                      {info.urgency === "failed" ? (
+                        <Icon
+                          name="AlertCircle"
+                          aria-hidden="true"
+                          className="ml-auto size-3 shrink-0 text-destructive-text"
+                        />
+                      ) : info.urgency !== null ? (
                         <span
                           aria-hidden="true"
                           className={cn(
@@ -488,12 +612,20 @@ export function PaneTabStrip({
                           )}
                         />
                       ) : null}
+                      {info.urgency !== null ? (
+                        <span className="sr-only">
+                          {` (${URGENCY_SR_LABEL[info.urgency]})`}
+                        </span>
+                      ) : null}
                     </button>
                     <button
                       type="button"
                       aria-label={`Close ${info.title}`}
                       onClick={() => onCloseTab?.(tab.tabId)}
-                      className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+                      className={cn(
+                        "inline-flex size-5 pointer-coarse:size-8 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground",
+                        FOCUS_RING_CLASS,
+                      )}
                     >
                       <Icon name="X" className="size-3" aria-hidden="true" />
                     </button>

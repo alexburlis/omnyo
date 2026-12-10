@@ -39,6 +39,7 @@ import {
   PopoverContent,
 } from "@omnyo/shared-ui/popover";
 import { useSidebarSortable } from "@omnyo/shared-ui/sortable-motion";
+import { usePrefersReducedMotion } from "@omnyo/shared-ui/motion";
 import { useSidebarReorderDnd } from "@omnyo/shared-ui/use-sidebar-reorder-dnd";
 import {
   Tooltip,
@@ -787,9 +788,7 @@ export function AppNavRail({
   const committedSpaceIndexRef = useRef<number>(-1);
   const isThumbAnimatedRef = useRef(false);
 
-  const prefersReducedMotion =
-    typeof window !== "undefined" &&
-    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+  const prefersReducedMotion = usePrefersReducedMotion();
 
   const isSameScope = committedScopeKeyRef.current === scopeKey;
 
@@ -979,6 +978,7 @@ export function AppNavRail({
                 role="tablist"
                 aria-label="Apps"
                 aria-orientation="vertical"
+                data-on-fill=""
                 onKeyDown={handleTrackKeyDown}
                 className={cn(
                   "relative flex w-[76px] shrink-0 flex-col gap-[2px] rounded-[15px] bg-(--rail-track) p-[3px]",
@@ -1020,7 +1020,11 @@ export function AppNavRail({
                         ? railAttentionBadge(scopedCounts)
                         : space.id === "team"
                           ? badges.get("team-chat/chat")
-                          : undefined
+                          : space.id === "bots"
+                            ? badges.get("automations/automations")
+                            : space.id === "work"
+                              ? badges.get("tasks/tasks")
+                              : undefined
                     }
                     onOpenSpace={handleOpenSpace}
                     rememberedRoute={sidebarSpaceRoute(
@@ -1146,17 +1150,19 @@ export function AppNavRail({
                   </PopoverContent>
                 </div>
               )}
-              {!isCompactViewport ? (
+              {!isCompactViewport || !isChatOnlyMember ? (
                 <div
                   ref={footerRef}
                   data-testid="nav-rail-foot"
                   className="mt-auto flex flex-col items-center gap-1.5 pt-2"
                 >
                   {isChatOnlyMember ? null : <RailRunningIndicator />}
-                  <RailAccountButton
-                    isSettingsActive={isSettingsActive}
-                    settingsToggleRoutePath={settingsToggleRoutePath}
-                  />
+                  {!isCompactViewport ? (
+                    <RailAccountButton
+                      isSettingsActive={isSettingsActive}
+                      settingsToggleRoutePath={settingsToggleRoutePath}
+                    />
+                  ) : null}
                 </div>
               ) : null}
             </Popover>

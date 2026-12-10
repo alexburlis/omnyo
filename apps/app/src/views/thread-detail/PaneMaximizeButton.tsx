@@ -30,6 +30,7 @@ import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useRef } from "react";
 import type { SplitSide } from "@/lib/split-layout";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { usePaneContext } from "./PaneContext";
 
@@ -203,6 +204,33 @@ export function PaneArrangementButton({
         align="end"
         sideOffset={6}
         className={cn(MENU_CONTENT_SIZE_CLASSES.wide, "space-y-1 p-[5px]")}
+        onKeyDown={(event) => {
+          const items = Array.from(
+            event.currentTarget.querySelectorAll<HTMLButtonElement>(
+              '[role="menuitem"]:not(:disabled)',
+            ),
+          );
+
+          if (items.length === 0) return;
+
+          const index = items.indexOf(
+            document.activeElement as HTMLButtonElement,
+          );
+
+          if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+            event.preventDefault();
+            items[(index + 1) % items.length]?.focus();
+          } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+            event.preventDefault();
+            items[(index - 1 + items.length) % items.length]?.focus();
+          } else if (event.key === "Home") {
+            event.preventDefault();
+            items[0]?.focus();
+          } else if (event.key === "End") {
+            event.preventDefault();
+            items[items.length - 1]?.focus();
+          }
+        }}
         {...contentHoverProps}
       >
         <button
@@ -235,7 +263,10 @@ export function PaneArrangementButton({
                       type="button"
                       role="menuitem"
                       aria-label={action.label}
-                      className="flex h-11 cursor-pointer items-center justify-center rounded-md text-subtle-foreground outline-none transition-colors hover:bg-state-hover hover:text-foreground focus-visible:bg-state-hover focus-visible:text-foreground focus-visible:outline-none"
+                      className={cn(
+                        "flex h-11 cursor-pointer items-center justify-center rounded-md text-subtle-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:bg-state-hover focus-visible:text-foreground",
+                        INSET_FOCUS_RING_CLASS,
+                      )}
                       onClick={() => {
                         handleOpenChange(false);
                         onMoveToSide(action.side);

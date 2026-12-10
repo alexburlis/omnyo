@@ -3,6 +3,7 @@ import {
   classifyOpenIntent,
   type OpenIntent,
 } from "@/components/ui/app-route-anchor";
+import { isMacKeyboardPlatform, keyboardPlatform } from "@omnyo/domain";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
 import { Button } from "@omnyo/shared-ui/button";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -430,7 +431,9 @@ export function RailToolsLauncher({
           </Button>
         </div>
         <p className="px-2 text-xs text-subtle-foreground pointer-coarse:hidden">
-          ↑ ↓ Move · ↩ Open · ⌘↩ Open beside · ⌥↩ Pin
+          {isMacKeyboardPlatform(keyboardPlatform())
+            ? "↑ ↓ Move · ↩ Open · ⌘↩ Open beside · ⌥↩ Pin"
+            : "↑ ↓ Move · ↩ Open · Ctrl+↩ Open beside · Alt+↩ Pin"}
         </p>
         <span className="sr-only" role="status">
           {announcement}

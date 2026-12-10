@@ -16,6 +16,10 @@ import {
   type KeyboardCommandId,
 } from "@omnyo/domain";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  FOCUS_RING_CLASS,
+  INSET_FOCUS_RING_CLASS,
+} from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { appToast } from "@/components/ui/app-toast";
@@ -264,14 +268,60 @@ export function AppCommandShortcutOverlay() {
   const suspendShortcuts = useSuspendAppShortcuts();
   const editor = useAppShortcutEditor();
   const [editing, setEditing] = useState<EditingState | null>(null);
+  const [toggledOpen, setToggledOpen] = useState(false);
   const [targets, setTargets] = useState<readonly ShortcutTarget[]>([]);
   const [sheetCollapsed, setSheetCollapsed] = useState(readSheetCollapsed);
 
   const [hoveredCommand, setHoveredCommand] =
     useState<KeyboardCommandId | null>(null);
 
-  const active = held || editing !== null;
+  const active = held || toggledOpen || editing !== null;
   const swallowGestureUntilRef = useRef(0);
+
+  useEffect(() => {
+    const isEditableElement = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Element)) return false;
+
+      return (
+        target.closest(
+          'input, textarea, select, [contenteditable="true"], [role="textbox"]',
+        ) !== null
+      );
+    };
+
+    const handleToggleKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) return;
+
+      const isQuestionToggle =
+        event.key === "?" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !isEditableElement(event.target);
+
+      const isSlashToggle =
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key === "/";
+
+      if (isQuestionToggle || isSlashToggle) {
+        event.preventDefault();
+        setToggledOpen((current) => !current);
+
+        return;
+      }
+
+      if (event.key === "Escape" && toggledOpen && editing === null) {
+        event.preventDefault();
+        setToggledOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleToggleKey);
+
+    return () => window.removeEventListener("keydown", handleToggleKey);
+  }, [editing, toggledOpen]);
 
   const { defaults, isDesktop, overrides, platform, setPendingAssignment } =
     editor;
@@ -614,7 +664,10 @@ function ShortcutSheet({
     return (
       <div className="pointer-events-none fixed inset-x-0 bottom-6 z-90 flex justify-center">
         <button
-          className="pointer-events-auto flex items-center gap-2 rounded-full bg-popover/95 py-1.5 pr-3 pl-2 text-xs text-foreground shadow-lg ring-1 ring-border backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2 duration-(--motion-duration-base)"
+          className={cn(
+            "pointer-events-auto flex items-center gap-2 rounded-full bg-popover/95 py-1.5 pr-3 pl-2 text-xs text-foreground shadow-lg ring-1 ring-border backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2 duration-(--motion-duration-base)",
+            FOCUS_RING_CLASS,
+          )}
           onClick={() => onCollapsedChange(false)}
           type="button"
         >
@@ -671,7 +724,8 @@ function ShortcutSheet({
                     <li key={row.command}>
                       <button
                         className={cn(
-                          "flex w-full items-center gap-3 rounded-md px-1.5 py-1 text-left text-xs text-foreground hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none",
+                          "flex w-full items-center gap-3 rounded-md px-1.5 py-1 text-left text-xs text-foreground hover:bg-state-hover focus-visible:bg-state-hover",
+                          INSET_FOCUS_RING_CLASS,
                           editingCommand === row.command &&
                             "bg-surface-selected hover:bg-surface-selected",
                         )}
@@ -813,9 +867,38 @@ function ShortcutEditorPopover({
       const plain =
         !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 
+      if (event.key === "Tab" && panelRef.current) {
+        const focusables = Array.from(
+          panelRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+
+        if (focusables.length > 0) {
+          const currentIndex = focusables.indexOf(
+            document.activeElement as HTMLElement,
+          );
+
+          const nextIndex = event.shiftKey
+            ? currentIndex <= 0
+              ? focusables.length - 1
+              : currentIndex - 1
+            : currentIndex === -1 || currentIndex >= focusables.length - 1
+              ? 0
+              : currentIndex + 1;
+
+          event.preventDefault();
+          event.stopPropagation();
+          focusables[nextIndex]?.focus();
+        }
+
+        return;
+      }
+
       if (
-        event.key === "Tab" ||
-        (focusInPanel && plain && (event.key === "Enter" || event.key === " "))
+        focusInPanel &&
+        plain &&
+        (event.key === "Enter" || event.key === " ")
       ) {
         return;
       }
@@ -885,6 +968,7 @@ function ShortcutEditorPopover({
   return (
     <div
       aria-label={`Change the shortcut for ${label}`}
+      aria-modal="true"
       className="fixed z-95 rounded-2xl bg-popover/95 p-3 text-popover-foreground shadow-xl ring-1 ring-border backdrop-blur-xl outline-none animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-base)"
       data-testid="app-shortcut-editor"
       ref={panelRef}
