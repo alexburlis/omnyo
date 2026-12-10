@@ -222,11 +222,11 @@ export function installEarlyLiveRead(template: string): void {
       if (timer !== undefined) clearTimeout(timer);
       offNative?.();
       window.removeEventListener("pagehide", revoke);
-      window.removeEventListener("popstate", revoke);
-      window.removeEventListener("hashchange", revoke);
-      window.removeEventListener("omnyo-app-route", revoke);
+      window.removeEventListener("popstate", routeChanged);
+      window.removeEventListener("hashchange", routeChanged);
+      window.removeEventListener("omnyo-app-route", routeChanged);
       window.removeEventListener("omnyo-saved-read-revoked", revoke);
-      window.removeEventListener("storage", revoke);
+      window.removeEventListener("storage", storageChanged);
       document.removeEventListener("visibilitychange", hidden);
     }
 
@@ -239,6 +239,14 @@ export function installEarlyLiveRead(template: string): void {
 
   function revoke() {
     close();
+  }
+
+  function routeChanged() {
+    if (location.pathname !== path || location.search || location.hash) close();
+  }
+
+  function storageChanged(event: StorageEvent) {
+    if (event.key === null || event.key === "omnyo.sidebar.scope") close();
   }
 
   function hidden() {
@@ -1046,11 +1054,11 @@ export function installEarlyLiveRead(template: string): void {
 
   window.addEventListener("omnyo-route-reads-ready", start);
   window.addEventListener("pagehide", revoke);
-  window.addEventListener("popstate", revoke);
-  window.addEventListener("hashchange", revoke);
-  window.addEventListener("omnyo-app-route", revoke);
+  window.addEventListener("popstate", routeChanged);
+  window.addEventListener("hashchange", routeChanged);
+  window.addEventListener("omnyo-app-route", routeChanged);
   window.addEventListener("omnyo-saved-read-revoked", revoke);
-  window.addEventListener("storage", revoke);
+  window.addEventListener("storage", storageChanged);
   window.addEventListener("omnyo-chat-read-painted", handoff);
   document.addEventListener("load", retryHandoff, true);
   document.addEventListener("error", imageFailed, true);

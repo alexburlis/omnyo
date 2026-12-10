@@ -160,6 +160,79 @@ async function frame() {
   return { iframe, doc };
 }
 
+it("accepts pending live responses after same-route foreground initialization", async () => {
+  setup();
+  window.dispatchEvent(new Event("omnyo-app-route"));
+  const { doc } = await frame();
+
+  expect(doc.querySelector("article")?.textContent).toBe("Actual first screen");
+  expect(doc.querySelector("nav a")?.getAttribute("href")).toBe(path);
+});
+
+it.each(["omnyo-app-route", "popstate", "hashchange"])(
+  "preserves the same route on %s initialization and releases on navigation",
+  async (eventName) => {
+    setup();
+    const { iframe, doc } = await frame();
+    const article = doc.querySelector("article");
+
+    window.dispatchEvent(new Event(eventName));
+    expect(iframe.isConnected).toBe(true);
+    expect(doc.querySelector("article")).toBe(article);
+    expect(article?.textContent).toBe("Actual first screen");
+
+    history.replaceState(null, "", "/projects/p/threads/thr_other");
+    window.dispatchEvent(new Event(eventName));
+    expect(iframe.isConnected).toBe(false);
+    expect(window.__omnyoEarlyLiveImages).toBeUndefined();
+  },
+);
+
+it.each(["?view=other", "#message"])(
+  "releases content when the route gains %s",
+  async (suffix) => {
+    setup();
+    const { iframe } = await frame();
+
+    history.replaceState(null, "", path + suffix);
+    window.dispatchEvent(new Event("omnyo-app-route"));
+    expect(iframe.isConnected).toBe(false);
+  },
+);
+
+it("preserves live content across unrelated storage events but still honors explicit revocation", async () => {
+  setup();
+  const { iframe, doc } = await frame();
+  const article = doc.querySelector("article");
+
+  window.dispatchEvent(
+    new StorageEvent("storage", {
+      key: "omnyo.theme",
+      newValue: "dark",
+      storageArea: localStorage,
+    }),
+  );
+  expect(iframe.isConnected).toBe(true);
+  expect(doc.querySelector("article")).toBe(article);
+
+  window.dispatchEvent(new Event("omnyo-saved-read-revoked"));
+  expect(iframe.isConnected).toBe(false);
+  expect(window.__omnyoEarlyLiveImages).toBeUndefined();
+});
+
+it.each(["omnyo.sidebar.scope", null])(
+  "releases content when persisted sidebar scope changes (%s)",
+  async (key) => {
+    setup();
+    const { iframe } = await frame();
+
+    window.dispatchEvent(
+      new StorageEvent("storage", { key, storageArea: localStorage }),
+    );
+    expect(iframe.isConnected).toBe(false);
+  },
+);
+
 it("does not block authenticated text on sidebar preferences, and preserves message nodes when preferences arrive", async () => {
   let resolve!: (value: Response) => void;
   setup({
