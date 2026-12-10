@@ -662,6 +662,24 @@ export function PluginSettingsForm({ pluginId }: { pluginId: string }) {
   );
   const view = viewQuery.data ?? null;
 
+  if (viewQuery.isError && view === null) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+        <p className="text-destructive-text">
+          Couldn’t load plugin configuration.
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          onClick={() => void viewQuery.refetch()}
+        >
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
   if (view === null || Object.keys(view.schema).length === 0) return null;
 
   const { ungrouped, groups } = groupPluginSettings(view.schema);
@@ -785,9 +803,17 @@ export function PluginSettingsPage({
 
   if (listQuery.data === undefined && listQuery.isError) {
     return (
-      <p className="text-sm text-muted-foreground" role="status">
-        Could not load plugin settings.
-      </p>
+      <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+        <p className="text-muted-foreground">Could not load plugin settings.</p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void listQuery.refetch()}
+        >
+          Try again
+        </Button>
+      </div>
     );
   }
 
@@ -891,7 +917,7 @@ function PluginSettingsContent({
           className="mr-[13px]"
           checked={enabled}
           onCheckedChange={(next) => toggle.mutate(next)}
-          aria-label={`${enabled ? "Disable" : "Enable"} ${plugin.id}`}
+          aria-label={`${enabled ? "Disable" : "Enable"} ${plugin.name ?? plugin.id}`}
         />
       </header>
       <ResourceDetailStack className="mt-6">

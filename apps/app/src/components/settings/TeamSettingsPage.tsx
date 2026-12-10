@@ -43,10 +43,7 @@ import {
   type TeamMemberAssignableRole,
   type TeamMemberOperation,
 } from "@/hooks/cache-owners/team-cache-owner";
-import {
-  copyToClipboard,
-  copyToClipboardWithToast,
-} from "@/lib/clipboard";
+import { copyToClipboard, copyToClipboardWithToast } from "@/lib/clipboard";
 import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { GitHubAppSettingsSection } from "@/components/settings/GitHubAppSettingsSection";
@@ -725,6 +722,7 @@ export function TeamSettingsPage() {
               <Button
                 type="submit"
                 size="sm"
+                variant="outline"
                 disabled={effectiveWorkspaceName.trim().length === 0}
               >
                 Save
@@ -812,6 +810,7 @@ export function TeamSettingsPage() {
             <Button
               type="submit"
               size="sm"
+              variant="outline"
               disabled={
                 effectiveDisplayName.trim().length === 0 ||
                 effectiveHandle.trim().length === 0

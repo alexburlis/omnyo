@@ -108,6 +108,7 @@ function PairedPhoneUpdates({ children }: { children: ReactNode }) {
 
 function ConfirmPhoneLogin() {
   const [code, setCode] = useState("");
+  const trimmedCode = code.trim();
 
   const confirm = useMutation({
     mutationFn: (value: string) =>
@@ -129,7 +130,7 @@ function ConfirmPhoneLogin() {
       className="space-y-2"
       onSubmit={(event) => {
         event.preventDefault();
-        confirm.mutate(code.trim().toUpperCase());
+        confirm.mutate(trimmedCode.toUpperCase());
       }}
     >
       <label className="text-sm" htmlFor="phone-update-code">
@@ -142,12 +143,11 @@ function ConfirmPhoneLogin() {
         autoCapitalize="characters"
         autoComplete="off"
         spellCheck={false}
-        maxLength={12}
       />
       <Button
         type="submit"
         size="sm"
-        disabled={confirm.isPending || !/^[0-9a-f]{12}$/iu.test(code)}
+        disabled={confirm.isPending || !/^[0-9a-f]{12}$/iu.test(trimmedCode)}
       >
         Sign in this phone
       </Button>

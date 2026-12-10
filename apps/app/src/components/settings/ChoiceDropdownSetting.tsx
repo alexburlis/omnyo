@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
@@ -37,8 +37,14 @@ export function ChoiceDropdownSetting({
   disabled?: boolean;
   children?: ReactNode;
 }) {
+  const labelId = useId();
+
   return (
-    <SettingsWithControl label={label} description={description}>
+    <SettingsWithControl
+      label={label}
+      labelId={labelId}
+      description={description}
+    >
       <div className="flex w-full min-w-0 items-center gap-2 @min-[36rem]/settings:w-auto">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -46,7 +52,17 @@ export function ChoiceDropdownSetting({
               variant="outline"
               size="sm"
               className="min-w-0 flex-1 justify-between @min-[36rem]/settings:w-40 @min-[36rem]/settings:flex-none"
-              aria-label={triggerAriaLabel}
+              aria-label={
+                triggerAriaLabel && triggerAriaLabel !== label
+                  ? triggerAriaLabel
+                  : undefined
+              }
+              aria-labelledby={
+                triggerAriaLabel && triggerAriaLabel !== label
+                  ? undefined
+                  : labelId
+              }
+              aria-description={selected.title}
               disabled={disabled}
             >
               <span className="min-w-0 truncate">{selected.title}</span>

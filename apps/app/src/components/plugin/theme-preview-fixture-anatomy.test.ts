@@ -291,7 +291,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       file: "apps/app/src/components/settings/AppearanceSettingsPage.tsx",
       mustContain: [
         '<SettingsSection title="Appearance">',
-        '<SettingsWithControl label="Theme">',
+        'label="Theme"',
         'label="Palette"',
         "Palettes change Omnyo's colors, including syntax colors in diffs and file previews.",
         'label="Favicon color"',

@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { HostDirectoryListing } from "@omnyo/server-contract";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sdk } from "@/lib/sdk";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
@@ -16,6 +17,16 @@ import {
   getFolderNameValidationMessage,
   joinHostPath,
 } from "./RemotePathBrowser";
+
+function renderRemotePathBrowser(ui: React.ReactElement) {
+  const { wrapper: Wrapper } = createQueryClientTestHarness();
+
+  return render(
+    <TooltipProvider>
+      <Wrapper>{ui}</Wrapper>
+    </TooltipProvider>,
+  );
+}
 
 vi.mock("@/lib/sdk", () => ({
   OmnyoHttpError: class OmnyoHttpError extends Error {},
@@ -80,16 +91,13 @@ describe("getFolderNameValidationMessage", () => {
 describe("RemotePathBrowser new folder", () => {
   it("hides folder creation for existing-folder pickers", async () => {
     directory.mockResolvedValue(listing("/home/me", ["existing"]));
-    const { wrapper: Wrapper } = createQueryClientTestHarness();
 
-    render(
-      <Wrapper>
-        <RemotePathBrowser
-          hostId="host_atum"
-          allowCreateFolder={false}
-          onDirectoryChange={vi.fn()}
-        />
-      </Wrapper>,
+    renderRemotePathBrowser(
+      <RemotePathBrowser
+        hostId="host_atum"
+        allowCreateFolder={false}
+        onDirectoryChange={vi.fn()}
+      />,
     );
 
     await screen.findByText("existing");
@@ -108,16 +116,13 @@ describe("RemotePathBrowser new folder", () => {
         ? nextDirectory
         : Promise.resolve(listing("/home/me", ["next"])),
     );
-    const { wrapper: Wrapper } = createQueryClientTestHarness();
 
-    render(
-      <Wrapper>
-        <RemotePathBrowser
-          hostId="host_atum"
-          allowCreateFolder
-          onDirectoryChange={vi.fn()}
-        />
-      </Wrapper>,
+    renderRemotePathBrowser(
+      <RemotePathBrowser
+        hostId="host_atum"
+        allowCreateFolder
+        onDirectoryChange={vi.fn()}
+      />,
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "Open next" }));
@@ -147,16 +152,13 @@ describe("RemotePathBrowser new folder", () => {
     );
     mkdir.mockResolvedValue({ ok: true });
     const onDirectoryChange = vi.fn();
-    const { wrapper: Wrapper } = createQueryClientTestHarness();
 
-    render(
-      <Wrapper>
-        <RemotePathBrowser
-          hostId="host_atum"
-          allowCreateFolder
-          onDirectoryChange={onDirectoryChange}
-        />
-      </Wrapper>,
+    renderRemotePathBrowser(
+      <RemotePathBrowser
+        hostId="host_atum"
+        allowCreateFolder
+        onDirectoryChange={onDirectoryChange}
+      />,
     );
 
     await screen.findByText("existing");
@@ -187,16 +189,13 @@ describe("RemotePathBrowser new folder", () => {
     directory.mockResolvedValue(listing("/home/me", ["existing"]));
     mkdir.mockReturnValue(pendingMkdir);
     const onDirectoryChange = vi.fn();
-    const { wrapper: Wrapper } = createQueryClientTestHarness();
 
-    render(
-      <Wrapper>
-        <RemotePathBrowser
-          hostId="host_atum"
-          allowCreateFolder
-          onDirectoryChange={onDirectoryChange}
-        />
-      </Wrapper>,
+    renderRemotePathBrowser(
+      <RemotePathBrowser
+        hostId="host_atum"
+        allowCreateFolder
+        onDirectoryChange={onDirectoryChange}
+      />,
     );
 
     await screen.findByText("existing");
@@ -232,16 +231,13 @@ describe("RemotePathBrowser new folder", () => {
     directory.mockResolvedValue(listing("/home/me", ["existing"]));
     mkdir.mockRejectedValue(new Error("EEXIST: file already exists"));
     const onDirectoryChange = vi.fn();
-    const { wrapper: Wrapper } = createQueryClientTestHarness();
 
-    render(
-      <Wrapper>
-        <RemotePathBrowser
-          hostId="host_atum"
-          allowCreateFolder
-          onDirectoryChange={onDirectoryChange}
-        />
-      </Wrapper>,
+    renderRemotePathBrowser(
+      <RemotePathBrowser
+        hostId="host_atum"
+        allowCreateFolder
+        onDirectoryChange={onDirectoryChange}
+      />,
     );
 
     await screen.findByText("existing");
@@ -273,17 +269,14 @@ describe("RemotePathBrowser entry list", () => {
         : Promise.resolve(listing("/home/me", ["docs", "repo"])),
     );
     const onDirectoryChange = vi.fn();
-    const { wrapper: Wrapper } = createQueryClientTestHarness();
 
-    render(
-      <Wrapper>
-        <RemotePathBrowser
-          hostId="host_atum"
-          allowCreateFolder
-          selectInitialFolder={false}
-          onDirectoryChange={onDirectoryChange}
-        />
-      </Wrapper>,
+    renderRemotePathBrowser(
+      <RemotePathBrowser
+        hostId="host_atum"
+        allowCreateFolder
+        selectInitialFolder={false}
+        onDirectoryChange={onDirectoryChange}
+      />,
     );
 
     await screen.findByRole("button", { name: "repo" });
@@ -344,16 +337,13 @@ describe("RemotePathBrowser entry list", () => {
         ),
       ),
     );
-    const { wrapper: Wrapper } = createQueryClientTestHarness();
 
-    const { container } = render(
-      <Wrapper>
-        <RemotePathBrowser
-          hostId="host_atum"
-          allowCreateFolder={false}
-          onDirectoryChange={vi.fn()}
-        />
-      </Wrapper>,
+    const { container } = renderRemotePathBrowser(
+      <RemotePathBrowser
+        hostId="host_atum"
+        allowCreateFolder={false}
+        onDirectoryChange={vi.fn()}
+      />,
     );
 
     await screen.findByText("file_00000");
@@ -383,16 +373,13 @@ describe("RemotePathBrowser entry list", () => {
     );
 
     directory.mockResolvedValue(listing("/home/me/manyfiles", names));
-    const { wrapper: Wrapper } = createQueryClientTestHarness();
 
-    const { container } = render(
-      <Wrapper>
-        <RemotePathBrowser
-          hostId="host_atum"
-          allowCreateFolder={false}
-          onDirectoryChange={vi.fn()}
-        />
-      </Wrapper>,
+    const { container } = renderRemotePathBrowser(
+      <RemotePathBrowser
+        hostId="host_atum"
+        allowCreateFolder={false}
+        onDirectoryChange={vi.fn()}
+      />,
     );
 
     await screen.findByText("file_00000");

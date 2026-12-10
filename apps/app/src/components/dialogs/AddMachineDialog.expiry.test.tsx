@@ -55,12 +55,14 @@ describe("MachineLaunchCommand", () => {
         onRegenerate={() => {}}
       />,
     );
+    expect(screen.getByText("Command expires in 15:00")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe(
-      "Command expires in 15:00",
+      "Command expires in over 5 minutes",
     );
     act(() => void vi.advanceTimersByTime(61_000));
+    expect(screen.getByText("Command expires in 13:59")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe(
-      "Command expires in 13:59",
+      "Command expires in over 5 minutes",
     );
     expect(screen.getByText(COMMAND)).toBeTruthy();
   });
@@ -129,8 +131,9 @@ describe("MachineLaunchCommand", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByText(COMMAND)).toBeNull();
+    expect(screen.getByText("Command expires in 10:00")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe(
-      "Command expires in 10:00",
+      "Command expires in over 5 minutes",
     );
 
     await act(async () => {

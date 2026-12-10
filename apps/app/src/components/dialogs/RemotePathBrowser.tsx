@@ -648,6 +648,7 @@ export function RemotePathBrowser({
             onKeyDown={(event) => {
               if (event.key !== "Escape") return;
               event.preventDefault();
+              event.stopPropagation();
 
               if (!interactionDisabled) closeEditor();
             }}

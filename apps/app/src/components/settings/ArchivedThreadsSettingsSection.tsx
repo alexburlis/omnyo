@@ -58,18 +58,20 @@ interface ArchiveFilterMenuProps<T extends string> {
 }
 
 function ArchiveFilterMenu<T extends string>({
+  ariaLabel,
   icon,
   label,
   onChange,
   options,
   value,
-}: ArchiveFilterMenuProps<T>) {
+}: ArchiveFilterMenuProps<T> & { ariaLabel: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
           variant="outline"
+          aria-label={ariaLabel}
           className="h-8 min-w-36 justify-between gap-2 px-3 text-xs font-normal"
         >
           <span className="flex min-w-0 items-center gap-2">
@@ -202,10 +204,14 @@ export function ArchivedThreadsSettingsSection() {
     KIND_OPTIONS.find((option) => option.value === kind)?.label ??
     "All threads";
 
+  const activeQuery = searchIsActive ? threadSearch : archivedThreadsQuery;
+
   const isInitialLoading = searchIsActive
     ? threadSearch.isDebouncing ||
       (threadSearch.isLoading && threadSearch.data === undefined)
     : archivedThreadsQuery.isPending;
+
+  const hasLoadError = activeQuery.isError && archivedThreads.length === 0;
 
   return (
     <section className="space-y-5">
@@ -233,6 +239,7 @@ export function ArchivedThreadsSettingsSection() {
           />
         </div>
         <ArchiveFilterMenu
+          ariaLabel={`Filter archived thread type: ${selectedKindLabel}`}
           icon="SlidersHorizontal"
           label={selectedKindLabel}
           onChange={setKind}
@@ -262,6 +269,23 @@ export function ArchivedThreadsSettingsSection() {
               <Skeleton aria-hidden className="h-3 w-24" />
             </div>
           ))}
+        </div>
+      ) : hasLoadError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/8 px-4 py-3 text-sm"
+        >
+          <p className="text-destructive-text">
+            Couldn’t load archived threads.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void activeQuery.refetch()}
+          >
+            Try again
+          </Button>
         </div>
       ) : archivedThreads.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border">
@@ -326,45 +350,48 @@ export function ArchivedThreadsSettingsSection() {
                     thread={threadListEntryActionTarget(thread)}
                   >
                     <div className="flex min-h-14 items-center gap-3 px-4 py-2.5">
-                    <RouteAnchor
-                      className="min-w-0 flex-1"
-                      href={getThreadRoutePath({
-                        projectId: thread.projectId,
-                        threadId: thread.id,
-                      })}
-                    >
-                      <span className="flex min-w-0 items-center gap-2 text-sm">
-                        <ThreadTitle title={getThreadDisplayTitle(thread)} />
-                        {thread.parentThreadId !== null ? (
-                          <Pill variant="outline" className="shrink-0">
-                            <span className="inline-flex items-center gap-1 align-middle">
-                              <Icon
-                                name="ChildThread"
-                                className="size-3"
-                                aria-hidden
-                              />
-                              {CHILD_THREAD_NOUN}
-                            </span>
-                          </Pill>
-                        ) : null}
-                      </span>
-                      {thread.archivedAt !== null ? (
-                        <span className="mt-0.5 block text-xs text-subtle-foreground">
-                          Archived{" "}
-                          {formatRelativeTime({
-                            timestamp: thread.archivedAt,
-                            now: Date.now(),
-                          })}
+                      <RouteAnchor
+                        className="min-w-0 flex-1"
+                        href={getThreadRoutePath({
+                          projectId: thread.projectId,
+                          threadId: thread.id,
+                        })}
+                      >
+                        <span className="flex min-w-0 items-center gap-2 text-sm">
+                          <ThreadTitle title={getThreadDisplayTitle(thread)} />
+                          {thread.parentThreadId !== null ? (
+                            <Pill variant="outline" className="shrink-0">
+                              <span className="inline-flex items-center gap-1 align-middle">
+                                <Icon
+                                  name="ChildThread"
+                                  className="size-3"
+                                  aria-hidden
+                                />
+                                {CHILD_THREAD_NOUN}
+                              </span>
+                            </Pill>
+                          ) : null}
                         </span>
-                      ) : null}
-                    </RouteAnchor>
-                    <ThreadUnarchiveButton
-                      variant="secondary"
-                      isPending={false}
-                      onUnarchive={() =>
-                        unarchiveThread.mutate({ id: thread.id })
-                      }
-                    />
+                        {thread.archivedAt !== null ? (
+                          <span className="mt-0.5 block text-xs text-subtle-foreground">
+                            Archived{" "}
+                            {formatRelativeTime({
+                              timestamp: thread.archivedAt,
+                              now: Date.now(),
+                            })}
+                          </span>
+                        ) : null}
+                      </RouteAnchor>
+                      <ThreadUnarchiveButton
+                        variant="secondary"
+                        isPending={
+                          unarchiveThread.isPending &&
+                          unarchiveThread.variables?.id === thread.id
+                        }
+                        onUnarchive={() =>
+                          unarchiveThread.mutate({ id: thread.id })
+                        }
+                      />
                     </div>
                   </ThreadActionsContextMenu>
                 ))}

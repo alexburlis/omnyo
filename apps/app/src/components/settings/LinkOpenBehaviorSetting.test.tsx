@@ -74,7 +74,7 @@ describe("LinkOpenBehaviorSetting", () => {
       </Provider>,
     );
 
-    expect(screen.getByText("Links")).toBeTruthy();
+    expect(screen.getByText("Browser links")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("radio", { name: "External browser" }));
     expect(window.localStorage.getItem("omnyo.openLinksInAppBrowser")).toBe(

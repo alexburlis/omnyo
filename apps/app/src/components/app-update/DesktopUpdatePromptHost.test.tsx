@@ -136,6 +136,10 @@ describe("DesktopUpdatePromptHost", () => {
     expect(await screen.findByText("Desktop relaunch paused")).toBeDefined();
     expect(screen.getByText("2 chats are still running.")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Force relaunch" }));
+    expect(desktop.installUpdate).toHaveBeenCalledTimes(1);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Confirm force relaunch" }),
+    );
     expect(desktop.installUpdate).toHaveBeenCalledWith({ force: true });
   });
 

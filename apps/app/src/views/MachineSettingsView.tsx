@@ -763,10 +763,7 @@ export function MachineSettingsView() {
           if (!open && !renameHost.isPending) setRenameOpen(false);
         }}
         onRename={(target, name) =>
-          renameHost.mutate(
-            { hostId: target.id, name },
-            { onSuccess: () => setRenameOpen(false) },
-          )
+          renameHost.mutateAsync({ hostId: target.id, name })
         }
       />
 

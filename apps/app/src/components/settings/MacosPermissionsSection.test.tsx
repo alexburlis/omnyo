@@ -73,8 +73,8 @@ describe("MacosPermissionsSection", () => {
 
     expect(screen.getByText("Granted")).toBeTruthy();
     expect(screen.getByText("Signed app")).toBeTruthy();
-    expect(screen.queryByText("LaunchAgent switch needed.")).toBeNull();
-    expect(screen.queryByText("Coordinator restart needed.")).toBeNull();
+    expect(screen.queryByText("Background service switch needed.")).toBeNull();
+    expect(screen.queryByText("Server restart needed.")).toBeNull();
   });
 
   it("opens System Settings via desktop IPC or server RPC on this machine and hides it remotely", async () => {
@@ -218,7 +218,7 @@ describe("MacosPermissionsSection", () => {
     );
 
     expect(screen.getByText("Needs switch")).toBeTruthy();
-    expect(screen.getByText("LaunchAgent switch needed.")).toBeTruthy();
+    expect(screen.getByText("Background service switch needed.")).toBeTruthy();
     expect(screen.getByText("Recent blocked permissions")).toBeTruthy();
     expect(screen.getByText("Accessibility")).toBeTruthy();
     expect(screen.getByText("3×")).toBeTruthy();

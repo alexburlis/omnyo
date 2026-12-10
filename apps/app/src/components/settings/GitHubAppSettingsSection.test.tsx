@@ -382,8 +382,9 @@ describe("GitHubAppSettingsSection", () => {
     );
 
     const keyInput = screen.getByLabelText("Private key (PEM)");
-    expect(keyInput.getAttribute("type")).toBe("password");
-    expect((keyInput as HTMLInputElement).value).toBe("");
+    expect(keyInput.tagName).toBe("TEXTAREA");
+    expect(keyInput.getAttribute("spellcheck")).toBe("false");
+    expect((keyInput as HTMLTextAreaElement).value).toBe("");
 
     fireEvent.change(screen.getByLabelText("App ID"), {
       target: { value: "123456" },
@@ -433,6 +434,12 @@ describe("GitHubAppSettingsSection", () => {
     customPutMode = "succeed";
     fireEvent.click(
       screen.getByRole("button", { name: "Disconnect custom App" }),
+    );
+    const confirmDialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", {
+        name: "Disconnect custom App",
+      }),
     );
     await screen.findByText("Not connected");
   });

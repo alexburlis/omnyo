@@ -852,8 +852,19 @@ function ShortcutEditorPopover({
   }, [assign, conflict, onClose]);
 
   useEffect(() => {
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
     setError(null);
     panelRef.current?.focus({ preventScroll: true });
+
+    return () => {
+      if (previouslyFocused !== null && previouslyFocused.isConnected) {
+        previouslyFocused.focus({ preventScroll: true });
+      }
+    };
   }, [command]);
 
   useEffect(() => {

@@ -70,7 +70,7 @@ function attributionPresentation(
         tone: "success",
         statusLabel: "Signed app",
         detail:
-          "Background service launches under Omnyo.app so macOS TCC permissions inherit properly.",
+          "Background service launches under Omnyo.app so macOS privacy permissions inherit properly.",
       };
     case "standaloneNode":
       if (repairPhase === "scheduled_when_idle") {
@@ -80,7 +80,7 @@ function attributionPresentation(
           detail:
             activeThreadCount > 0
               ? `Restart is queued and will run automatically once ${activeThreadCount} active chat${activeThreadCount === 1 ? "" : "s"} finish.`
-              : `Waiting to reload the ${hostName} LaunchAgent under Omnyo.app.`,
+              : `Waiting to reload the ${hostName} background service under Omnyo.app.`,
         };
       }
 
@@ -89,7 +89,7 @@ function attributionPresentation(
           tone: "pending",
           statusLabel: "Restarting…",
           detail:
-            "Reloading the background LaunchAgent under Omnyo.app and waiting for reconnection.",
+            "Reloading the background service under Omnyo.app and waiting for reconnection.",
         };
       }
 
@@ -99,10 +99,10 @@ function attributionPresentation(
           ? "Restart required"
           : "Needs switch",
         detail: attribution.plistUpdatedPendingRestart
-          ? `The LaunchAgent plist for ${hostName} is updated; restart it to apply Omnyo.app attribution.`
+          ? `The background service configuration for ${hostName} is updated; restart it to apply Omnyo.app permissions.`
           : attribution.appBundleInstalled
-            ? "LaunchAgent runs standalone node directly, so macOS ignores Omnyo's Full Disk Access for spawned commands."
-            : "Install Omnyo in /Applications/Omnyo.app so the background LaunchAgent can inherit macOS grants.",
+            ? "The background service runs standalone Node directly, so macOS ignores Omnyo's Full Disk Access for spawned commands."
+            : "Install Omnyo in /Applications/Omnyo.app so the background service can inherit macOS permissions.",
       };
     case "directProcess":
     case "notApplicable":
@@ -110,7 +110,7 @@ function attributionPresentation(
         tone: "neutral",
         statusLabel: "Direct process",
         detail:
-          "Running without a LaunchAgent plist; child commands inherit grants from the launching app.",
+          "Running without a background service configuration; child commands inherit permissions from the launching app.",
       };
   }
 }
@@ -341,10 +341,10 @@ export function MacosPermissionsSection({
           tone="warning"
           heading={
             repairPhase === "scheduled_when_idle"
-              ? "Coordinator restart queued."
+              ? "Server restart queued."
               : attribution.plistUpdatedPendingRestart
-                ? "Coordinator restart needed."
-                : "LaunchAgent switch needed."
+                ? "Server restart needed."
+                : "Background service switch needed."
           }
           actions={
             attribution.canRepairInApp && canRepairLaunchAgent ? (

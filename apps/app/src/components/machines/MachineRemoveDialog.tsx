@@ -105,6 +105,16 @@ export function MachineRemoveDialog({
           <DialogFooter>
             <Button
               type="button"
+              variant="outline"
+              onClick={() => {
+                removeHost.reset();
+                onOpenChange(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
               variant="destructive"
               onClick={() => {
                 const targetToRemove = target;

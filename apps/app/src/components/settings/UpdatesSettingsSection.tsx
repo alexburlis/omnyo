@@ -23,6 +23,7 @@ import {
 import { MobileUpdateLogin } from "./MobileUpdateLogin";
 import { Button, type ButtonProps } from "@omnyo/shared-ui/button";
 import { Collapsible, CollapsibleContent } from "@omnyo/shared-ui/collapsible";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -79,6 +80,7 @@ import {
   ConfirmDeleteDialogContent,
 } from "@omnyo/shared-ui/confirm-delete-dialog";
 import { appToast } from "@/components/ui/app-toast";
+import { ErrorDetail } from "@/components/ui/error-detail";
 import { OmnyoLogo } from "@/components/ui/omnyo-logo";
 import {
   SettingsSection,
@@ -822,12 +824,12 @@ function InAppUpdateRow({
       name,
       cancelButton,
       <RowStateCaption state="failed">Update blocked</RowStateCaption>,
-      <span>
-        {status.blocked.message}{" "}
+      <div className="space-y-1.5">
+        <span>{status.blocked.message}</span>
         {status.blocked.code ? (
-          <code className="font-mono">{status.blocked.code}</code>
+          <ErrorDetail text={status.blocked.code} />
         ) : null}
-      </span>,
+      </div>,
     );
   }
 
@@ -851,15 +853,12 @@ function InAppUpdateRow({
         name,
         <RowStateControl live state="failed" />,
         <RowStateCaption state="failed">Update blocked</RowStateCaption>,
-        <span>
-          {status.blocked.message}
+        <div className="space-y-1.5">
+          <span>{status.blocked.message}</span>
           {status.blocked.code ? (
-            <>
-              {" "}
-              <code className="font-mono">{status.blocked.code}</code>
-            </>
+            <ErrorDetail text={status.blocked.code} />
           ) : null}
-        </span>,
+        </div>,
       );
 
     return row(
@@ -869,10 +868,12 @@ function InAppUpdateRow({
         {appUpdateProgressLabel(status)}
       </RowStateCaption>,
       activity.code ? (
-        <span>
-          {activity.output.at(-1)}{" "}
-          <code className="font-mono">{activity.code}</code>
-        </span>
+        <div className="space-y-1.5">
+          {activity.output.at(-1) ? (
+            <span>{activity.output.at(-1)}</span>
+          ) : null}
+          <ErrorDetail text={activity.code} />
+        </div>
       ) : activity.step === appUpdateProgressLabel(status) ? undefined : (
         activity.step
       ),
@@ -991,15 +992,12 @@ function InAppUpdateRow({
       name,
       null,
       undefined,
-      <span>
-        {status.blocked.message}
+      <div className="space-y-1.5">
+        <span>{status.blocked.message}</span>
         {status.blocked.code ? (
-          <>
-            {" "}
-            <code className="font-mono">{status.blocked.code}</code>
-          </>
+          <ErrorDetail text={status.blocked.code} />
         ) : null}
-      </span>,
+      </div>,
     );
   }
 
@@ -1212,7 +1210,9 @@ function ProviderAvatar({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span
+        <button
+          type="button"
+          aria-label={`Show ${item.status.displayName} update details`}
           data-provider-avatar={item.provider}
           data-provider-activity={
             item.failure !== null ? "failed" : (item.activity ?? undefined)
@@ -1220,6 +1220,7 @@ function ProviderAvatar({
           data-provider-manual={manual ? "" : undefined}
           className={cn(
             "relative z-10 -ml-1.5 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full ring-2 ring-card first:ml-0",
+            FOCUS_RING_CLASS,
             manual
               ? "bg-card outline-1 -outline-offset-1 outline-subtle-foreground outline-dashed"
               : "bg-muted",
@@ -1243,7 +1244,7 @@ function ProviderAvatar({
               className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-destructive ring-2 ring-card"
             />
           ) : null}
-        </span>
+        </button>
       </TooltipTrigger>
       <TooltipContent>
         {item.status.displayName}

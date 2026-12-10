@@ -470,7 +470,7 @@ describe("PluginsOverview", () => {
     fireEvent.click(createPlugin);
     expect(screen.getByTestId("inline-composer")).toBeTruthy();
 
-    const goBack = screen.getByRole("button", { name: "Go back" });
+    const goBack = screen.getByRole("button", { name: "Back" });
     await waitFor(() =>
       expect(goBack.getAttribute("aria-disabled")).toBeNull(),
     );
@@ -816,7 +816,7 @@ describe("PluginsOverview", () => {
       for (const observer of observers) observer.check();
     });
     expect(
-      screen.getByRole("switch", { name: "Enable plugin-39" }),
+      screen.getByRole("switch", { name: "Enable Plugin 39" }),
     ).toBeTruthy();
     expect(
       document.querySelector("[data-resource-infinite-sentinel]"),
@@ -1043,7 +1043,7 @@ describe("PluginsOverview", () => {
     expect(await screen.findByText("Automations")).toBeTruthy();
     expect(screen.getByText("Inactive Builtin")).toBeTruthy();
     expect(
-      screen.getByRole("switch", { name: "Enable inactive-builtin" }),
+      screen.getByRole("switch", { name: "Enable Inactive Builtin" }),
     ).toBeTruthy();
     expect(screen.getByText("Inactive Catalog Plugin")).toBeTruthy();
     expect(screen.getByText("Inactive Local Plugin")).toBeTruthy();

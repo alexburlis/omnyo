@@ -19,6 +19,7 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
 import { Switch } from "@omnyo/shared-ui/switch";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { appToast } from "@/components/ui/app-toast";
 import {
   areAppShortcutsEqual,
   getCommandShortcut,
@@ -486,6 +487,7 @@ export function KeyboardSettingsSection() {
     pendingCommand,
     platform,
     resetCommands,
+    restoreOverrides,
     setPendingAssignment,
   } = useAppShortcutEditor();
 
@@ -601,9 +603,16 @@ export function KeyboardSettingsSection() {
       action={
         <Button
           disabled={disabled || !hasOverrides}
-          onClick={() =>
-            resetCommands(customizedCommands.map((row) => row.command))
-          }
+          onClick={() => {
+            const previousOverrides = overrides;
+            resetCommands(customizedCommands.map((row) => row.command));
+            appToast.success("Reset custom shortcuts", {
+              action: {
+                label: "Undo",
+                onClick: () => restoreOverrides(previousOverrides),
+              },
+            });
+          }}
           size="sm"
           type="button"
           variant="outline"

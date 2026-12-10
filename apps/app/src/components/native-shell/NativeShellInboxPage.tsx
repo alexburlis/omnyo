@@ -1,3 +1,5 @@
+import { Button } from "@omnyo/shared-ui/button";
+import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import {
   resolveThreadListIndicator,
@@ -20,10 +22,39 @@ import {
 } from "./native-shell-model";
 
 export function NativeShellInboxPage() {
-  const { data: catalog } = useSidebarNavigation();
+  const { data: catalog, isPending, isError, refetch } = useSidebarNavigation();
 
   if (catalog === undefined) {
-    return <NativeShellPage title="Inbox" testId="native-shell-inbox" />;
+    return (
+      <NativeShellPage title="Inbox" testId="native-shell-inbox">
+        {isError ? (
+          <div
+            role="alert"
+            className="flex flex-col items-start gap-2 px-4 py-6 text-sm"
+          >
+            <p className="text-destructive-text">
+              Inbox updates could not be loaded.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void refetch()}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <div className="px-4 py-6 text-sm text-muted-foreground">
+            <DelayedLoading>
+              <p role="status">
+                {isPending ? "Loading inbox…" : "Refreshing inbox…"}
+              </p>
+            </DelayedLoading>
+          </div>
+        )}
+      </NativeShellPage>
+    );
   }
 
   const sections = inboxSections(catalogThreads(catalog));

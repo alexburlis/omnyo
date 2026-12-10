@@ -142,7 +142,7 @@ describe("new branch prefix setting", () => {
     expect(onChange).toHaveBeenCalledWith("");
   });
 
-  it("restores the saved value when saving fails", async () => {
+  it("preserves the draft and reports an error when saving fails", async () => {
     const failedSave = Promise.reject(new Error("write failed"));
     void failedSave.catch(() => undefined);
     const onChange = vi.fn(() => failedSave);
@@ -150,10 +150,13 @@ describe("new branch prefix setting", () => {
     const input = branchPrefixInput();
     fireEvent.change(input, { target: { value: "team/" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(input.value).toBe("omnyo/"));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain("Couldn't save"),
+    );
+    expect(input.value).toBe("team/");
   });
 
-  it("refuses an invalid prefix and restores the saved value", () => {
+  it("refuses to save an invalid prefix while preserving the draft", () => {
     const onChange = vi.fn();
     renderSection({ onManagedBranchPrefixChange: onChange });
     const input = branchPrefixInput();
@@ -161,7 +164,7 @@ describe("new branch prefix setting", () => {
     expect(input.getAttribute("aria-invalid")).toBe("true");
     fireEvent.blur(input);
     expect(onChange).not.toHaveBeenCalled();
-    expect(input.value).toBe("omnyo/");
+    expect(input.value).toBe("bad prefix/");
   });
 
   it("reverts the draft on Escape", () => {

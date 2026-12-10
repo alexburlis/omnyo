@@ -29,7 +29,13 @@ export function UpdateOmnyoNowDialog({
     status.available === null ? null : formatAppUpdateTarget(status.available);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && apply.isPending) return;
+        onOpenChange(next);
+      }}
+    >
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
@@ -43,6 +49,7 @@ export function UpdateOmnyoNowDialog({
           <Button
             type="button"
             variant="outline"
+            disabled={apply.isPending}
             onClick={() => onOpenChange(false)}
           >
             Cancel

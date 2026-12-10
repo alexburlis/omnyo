@@ -206,6 +206,20 @@ export function useAppShortcutEditor() {
     [applyOverrides],
   );
 
+  const restoreOverrides = useCallback(
+    (previousOverrides: AppKeybindingOverrides) => {
+      const current = latestSettingsRef.current;
+      setPendingAssignment(null);
+      applyOverrides(
+        previousOverrides,
+        null,
+        current.overrides,
+        current.serverOverridesKey,
+      );
+    },
+    [applyOverrides],
+  );
+
   const pendingCommand = isKeyboardSettingsPending
     ? pendingCommandRef.current
     : null;
@@ -225,6 +239,7 @@ export function useAppShortcutEditor() {
     pendingCommand,
     platform,
     resetCommands,
+    restoreOverrides,
     setPendingAssignment,
   };
 }

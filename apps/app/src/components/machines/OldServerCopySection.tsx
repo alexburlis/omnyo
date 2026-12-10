@@ -61,7 +61,6 @@ export function OldServerCopySection({
       />
       <ConfirmDeleteDialog
         nativePresentation={false}
-        modal={false}
         open={confirmOpen}
         onOpenChange={(open) => {
           if (!open && !deleteOldCopy.isPending) {
@@ -87,6 +86,17 @@ export function OldServerCopySection({
           </p>
         ) : null}
         <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={deleteOldCopy.isPending}
+            onClick={() => {
+              deleteOldCopy.reset();
+              setConfirmOpen(false);
+            }}
+          >
+            Cancel
+          </Button>
           <Button
             type="button"
             variant="destructive"

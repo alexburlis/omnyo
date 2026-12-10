@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
+import { Input } from "@omnyo/shared-ui/input";
 import { useThemePreference } from "@/hooks/useTheme";
 import {
   isNativeIosShell,
@@ -14,10 +16,13 @@ import {
 } from "./settings-sections";
 import { VersionOverview } from "./VersionOverview";
 
-const GROUPS = [
-  SETTINGS_NAV_SECTIONS.slice(0, 6),
-  SETTINGS_NAV_SECTIONS.slice(6, 11),
-  SETTINGS_NAV_SECTIONS.slice(11),
+const GROUPS: readonly {
+  heading: string;
+  sections: readonly SettingsNavSection[];
+}[] = [
+  { heading: "Preferences", sections: SETTINGS_NAV_SECTIONS.slice(0, 6) },
+  { heading: "Workspace", sections: SETTINGS_NAV_SECTIONS.slice(6, 11) },
+  { heading: "Updates & plugins", sections: SETTINGS_NAV_SECTIONS.slice(11) },
 ];
 
 const ROW_CLASS =
@@ -51,8 +56,10 @@ function RowContent({
 }
 
 export function SettingsRootList() {
+  const [filter, setFilter] = useState("");
   const preference = useThemePreference();
   const isMember = useTeamMe().data?.role === "member";
+  const normalizedFilter = filter.trim().toLocaleLowerCase();
 
   const appearance = { system: "System", light: "Light", dark: "Dark" }[
     preference
@@ -80,7 +87,23 @@ export function SettingsRootList() {
   return (
     <div data-settings-root-list="" className="space-y-5 pb-4">
       <VersionOverview className="bg-card px-4 py-3" />
-      {isNativeIosShell() && canOpenNativeScreen() ? (
+      <div className="relative">
+        <Icon
+          name="Search"
+          aria-hidden="true"
+          className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
+        />
+        <Input
+          aria-label="Filter settings"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+          placeholder="Filter settings…"
+          className="h-9 bg-card pl-8 text-sm"
+        />
+      </div>
+      {isNativeIosShell() &&
+      canOpenNativeScreen() &&
+      normalizedFilter === "" ? (
         <div className="overflow-hidden rounded-xl bg-card">
           <button
             type="button"
@@ -91,17 +114,29 @@ export function SettingsRootList() {
           </button>
         </div>
       ) : null}
-      {GROUPS.map((group, index) => {
-        const visible = isMember
-          ? group.filter((section) =>
+      {GROUPS.map((group) => {
+        const roleAllowed = isMember
+          ? group.sections.filter((section) =>
               isMemberAllowedSettingsSection(section.id),
             )
-          : group;
+          : group.sections;
+
+        const visible =
+          normalizedFilter === ""
+            ? roleAllowed
+            : roleAllowed.filter((section) =>
+                section.label.toLocaleLowerCase().includes(normalizedFilter),
+              );
 
         return visible.length === 0 ? null : (
-          <div key={index} className="overflow-hidden rounded-xl bg-card">
-            {visible.map(row)}
-          </div>
+          <section key={group.heading} className="space-y-1.5">
+            <h3 className="px-4 text-xs font-medium text-subtle-foreground">
+              {group.heading}
+            </h3>
+            <div className="overflow-hidden rounded-xl bg-card">
+              {visible.map(row)}
+            </div>
+          </section>
         );
       })}
     </div>

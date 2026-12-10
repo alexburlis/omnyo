@@ -274,7 +274,7 @@ export function InstalledPluginRow({
             <Switch
               checked={enabled}
               onCheckedChange={(next) => toggle.mutate(next)}
-              aria-label={`${enabled ? "Disable" : "Enable"} ${plugin.id}${
+              aria-label={`${enabled ? "Disable" : "Enable"} ${plugin.name ?? plugin.id}${
                 notRunning ? ` (${plugin.status}, not running)` : ""
               }`}
             />

@@ -114,7 +114,8 @@ export function SettingsDetailRow({
 export type SettingsControlPlacement = "inline" | "below" | "trailing";
 
 interface SettingsWithControlProps {
-  label: string;
+  label?: string;
+  labelId?: string;
   labelBadge?: string;
   description?: ReactNode;
   controlPlacement?: SettingsControlPlacement;
@@ -131,6 +132,7 @@ export function SettingsBadge({ children }: { children: ReactNode }) {
 
 export function SettingsWithControl({
   label,
+  labelId,
   labelBadge,
   description,
   controlPlacement = "inline",
@@ -158,7 +160,10 @@ export function SettingsWithControl({
       >
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <p className="min-w-0 text-sm font-normal text-foreground">
+            <p
+              id={labelId}
+              className="min-w-0 text-sm font-normal text-foreground"
+            >
               {label}
             </p>
             {labelBadge ? <SettingsBadge>{labelBadge}</SettingsBadge> : null}

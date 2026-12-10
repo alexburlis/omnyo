@@ -259,7 +259,7 @@ export function BrowserSettingsSectionContent({
   return (
     <>
       {desktopBrowser !== null ? (
-        <SettingsSection title="Links">
+        <SettingsSection title="Browser links">
           <ConnectedLinkOpenBehaviorSetting />
         </SettingsSection>
       ) : null}

@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import type { ProjectSource } from "@omnyo/domain";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sdk } from "@/lib/sdk";
 import {
@@ -53,17 +54,19 @@ function renderDialog(target: ProjectMachineSetupDialogTarget) {
   const onComplete = vi.fn();
   const onOpenChange = vi.fn();
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <ProjectMachineSetupDialog
-        target={target}
-        onOpenChange={onOpenChange}
-        onComplete={onComplete}
-      />
-    </QueryClientProvider>,
+    <TooltipProvider>
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <ProjectMachineSetupDialog
+          target={target}
+          onOpenChange={onOpenChange}
+          onComplete={onComplete}
+        />
+      </QueryClientProvider>
+    </TooltipProvider>,
   );
 
   return { onComplete, onOpenChange };

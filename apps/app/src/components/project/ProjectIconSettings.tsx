@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { ProjectResponse } from "@omnyo/server-contract";
 import { projectCustomIconSchema } from "@omnyo/domain";
 import { Button } from "@omnyo/shared-ui/button";
+import { FileDropZone } from "@omnyo/shared-ui/file-drop-zone";
 import {
   ProjectFace,
   useConnectedHostIds,
@@ -63,7 +64,6 @@ export async function readCustomProjectIcon(file: File): Promise<string> {
 }
 
 export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
-  const input = useRef<HTMLInputElement>(null);
   const update = useUpdateProject({ showErrorToast: false });
   const connectedHostIds = useConnectedHostIds();
   const [preparing, setPreparing] = useState(false);
@@ -105,49 +105,27 @@ export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
   };
 
   return (
-    <SettingsRow className="flex-wrap">
-      <span
-        className="size-10 shrink-0 overflow-hidden rounded-md"
-        aria-hidden="true"
-      >
-        <ProjectFace
-          project={project}
-          connectedHostIds={connectedHostIds}
-          variant="tile"
-        />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium">Project icon</p>
-        {error === null ? null : (
-          <div role="alert" className="space-y-1 pt-0.5">
-            <p className="text-xs text-destructive-text">{error.headline}</p>
-            <ErrorDetail text={error.detail} />
-          </div>
-        )}
-      </div>
-      <input
-        ref={input}
-        type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon,image/vnd.microsoft.icon"
-        aria-label="Choose project icon"
-        className="hidden"
-        disabled={preparing}
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-
-          if (file !== undefined) void save(file);
-        }}
-      />
-      <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:shrink-0">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={preparing}
-          onClick={() => input.current?.click()}
+    <SettingsRow className="flex-col items-stretch gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <span
+          className="size-10 shrink-0 overflow-hidden rounded-md"
+          aria-hidden="true"
         >
-          {preparing ? "Preparing…" : "Change icon"}
-        </Button>
+          <ProjectFace
+            project={project}
+            connectedHostIds={connectedHostIds}
+            variant="tile"
+          />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium">Project icon</p>
+          {error === null ? null : (
+            <div role="alert" className="space-y-1 pt-0.5">
+              <p className="text-xs text-destructive-text">{error.headline}</p>
+              <ErrorDetail text={error.detail} />
+            </div>
+          )}
+        </div>
         {project.customIcon || project.customIconUrl ? (
           <Button
             variant="ghost"
@@ -174,6 +152,23 @@ export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
           </Button>
         ) : null}
       </div>
+      <FileDropZone
+        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon,image/vnd.microsoft.icon"
+        maxBytes={5 * 1024 * 1024}
+        file={null}
+        onFileSelect={(chosen) => void save(chosen)}
+        onFileReject={(message) =>
+          setError({
+            headline: "Couldn't prepare this image as an icon.",
+            detail: message,
+          })
+        }
+        disabled={preparing}
+        busy={preparing}
+        title="Drop a custom icon image here"
+        hint="PNG, JPEG, WebP, GIF, SVG or ICO up to 5 MB"
+        className="py-4"
+      />
     </SettingsRow>
   );
 }

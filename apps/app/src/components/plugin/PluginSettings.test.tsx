@@ -758,7 +758,7 @@ describe("PluginSettingsPage", () => {
     );
 
     const disable = await screen.findByRole("switch", {
-      name: "Disable linear",
+      name: "Disable Linear",
     });
 
     expect(
@@ -779,7 +779,7 @@ describe("PluginSettingsPage", () => {
     });
 
     const enable = await screen.findByRole("switch", {
-      name: "Enable linear",
+      name: "Enable Linear",
     });
 
     expect(screen.queryByRole("heading", { name: "Configuration" })).toBeNull();
@@ -802,7 +802,7 @@ describe("PluginSettingsPage", () => {
       ).toBe(true);
     });
     expect(
-      await screen.findByRole("switch", { name: "Disable linear" }),
+      await screen.findByRole("switch", { name: "Disable Linear" }),
     ).toBeTruthy();
     expect(
       await screen.findByRole("heading", { name: "Configuration" }),
@@ -836,13 +836,13 @@ describe("PluginSettingsPage", () => {
     );
 
     const disableSwitch = await screen.findByRole("switch", {
-      name: "Disable linear",
+      name: "Disable Linear",
     });
 
     fireEvent.click(disableSwitch);
 
     const enableSwitch = await screen.findByRole("switch", {
-      name: "Enable linear",
+      name: "Enable Linear",
     });
 
     expect(enableSwitch.hasAttribute("disabled")).toBe(false);
@@ -854,7 +854,7 @@ describe("PluginSettingsPage", () => {
     });
 
     expect(
-      await screen.findByRole("switch", { name: "Disable linear" }),
+      await screen.findByRole("switch", { name: "Disable Linear" }),
     ).toBeTruthy();
     expect(
       await screen.findByRole("heading", { name: "Configuration" }),
@@ -996,7 +996,7 @@ describe("PluginSettingsPage", () => {
     );
 
     expect(
-      await screen.findByRole("switch", { name: "Disable linear" }),
+      await screen.findByRole("switch", { name: "Disable Linear" }),
     ).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Configuration" })).toBeNull();
     expect(

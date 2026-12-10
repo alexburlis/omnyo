@@ -7,6 +7,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { OnboardingFlow } from "./OnboardingFlow";
 
 const mocks = vi.hoisted(() => ({
@@ -203,6 +204,7 @@ afterEach(() => {
 describe("OnboardingFlow Team Chat & Analytics steps", () => {
   it("does not enable Team Chat or open Slack import when skipped", () => {
     const onClose = vi.fn();
+    const { wrapper } = createQueryClientTestHarness();
 
     render(
       <OnboardingFlow
@@ -210,6 +212,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
         entry="replay"
         onClose={onClose}
       />,
+      { wrapper },
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Skip" }));
@@ -218,13 +221,14 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(screen.getByText("Help improve Omnyo")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Don't help" }));
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("reverts provisionally enabled Team Chat and skips Slack import if user enables Slack import then clicks Skip", async () => {
     const onClose = vi.fn();
+    const { wrapper } = createQueryClientTestHarness();
 
     render(
       <OnboardingFlow
@@ -232,6 +236,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
         entry="replay"
         onClose={onClose}
       />,
+      { wrapper },
     );
 
     await act(async () => {
@@ -256,13 +261,14 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(screen.getByText("Help improve Omnyo")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Don't help" }));
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("also reverts provisionally enabled Team Chat if user clicks top-right Skip setup", async () => {
     const onClose = vi.fn();
+    const { wrapper } = createQueryClientTestHarness();
 
     render(
       <OnboardingFlow
@@ -270,6 +276,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
         entry="replay"
         onClose={onClose}
       />,
+      { wrapper },
     );
 
     await act(async () => {
@@ -295,6 +302,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
 
   it("opens the Slack importer after finishing on analytics when Team Chat + Slack import are enabled", async () => {
     const onClose = vi.fn();
+    const { wrapper } = createQueryClientTestHarness();
 
     const view = render(
       <OnboardingFlow
@@ -302,6 +310,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
         entry="replay"
         onClose={onClose}
       />,
+      { wrapper },
     );
 
     await act(async () => {
@@ -342,6 +351,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
 
   it("grants extended analytics and finishes when clicking Help us Improve", async () => {
     const onClose = vi.fn();
+    const { wrapper } = createQueryClientTestHarness();
 
     render(
       <OnboardingFlow
@@ -349,6 +359,7 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
         entry="first_run"
         onClose={onClose}
       />,
+      { wrapper },
     );
 
     await act(async () => {
@@ -363,8 +374,9 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("finishes onboarding without granting extended analytics when clicking Don't help", async () => {
+  it("finishes onboarding without granting extended analytics when clicking Not now", async () => {
     const onClose = vi.fn();
+    const { wrapper } = createQueryClientTestHarness();
 
     render(
       <OnboardingFlow
@@ -372,10 +384,11 @@ describe("OnboardingFlow Team Chat & Analytics steps", () => {
         entry="first_run"
         onClose={onClose}
       />,
+      { wrapper },
     );
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Don't help" }));
+      fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     });
 
     expect(mocks.chooseUsagePrivacy).not.toHaveBeenCalled();

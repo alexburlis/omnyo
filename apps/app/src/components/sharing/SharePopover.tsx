@@ -894,7 +894,7 @@ export function SharePopover({
                               {display.initials}
                             </AvatarFallback>
                           </Avatar>
-                          <span className="truncate text-xs font-medium text-foreground">
+                          <span className="block truncate text-xs font-medium text-foreground">
                             {display.name}
                           </span>
                         </div>

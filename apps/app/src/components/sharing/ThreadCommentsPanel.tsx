@@ -76,6 +76,11 @@ export function ThreadCommentsPanel({
   const [draft, setDraft] = useState("");
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingBody, setEditingBody] = useState("");
+
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(
+    null,
+  );
+
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -171,6 +176,8 @@ export function ThreadCommentsPanel({
     }
 
     setErrorMessage(null);
+    const previousEditingId = comment.id;
+    const previousEditingBody = editingBody;
     setEditingCommentId(null);
     setEditingBody("");
 
@@ -181,6 +188,8 @@ export function ThreadCommentsPanel({
       });
     } catch (error) {
       if (!isAmbiguousSharingError(error)) {
+        setEditingCommentId(previousEditingId);
+        setEditingBody(previousEditingBody);
         setErrorMessage(getSharingErrorMessage(error));
       }
     }
@@ -188,6 +197,7 @@ export function ThreadCommentsPanel({
 
   const handleDelete = async (commentId: string) => {
     setErrorMessage(null);
+    setConfirmingDeleteId(null);
 
     if (editingCommentId === commentId) {
       handleCancelEdit();
@@ -255,9 +265,19 @@ export function ThreadCommentsPanel({
             Loading comments...
           </p>
         ) : commentsQuery.isError && activeComments.length === 0 ? (
-          <p className="py-2 text-xs text-destructive-text">
-            {getSharingErrorMessage(commentsQuery.error)}
-          </p>
+          <div className="flex items-center justify-between gap-2 py-2">
+            <p className="text-xs text-destructive-text">
+              {getSharingErrorMessage(commentsQuery.error)}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => void commentsQuery.refetch()}
+            >
+              Try again
+            </Button>
+          </div>
         ) : activeComments.length === 0 ? (
           <p className="py-4 text-xs text-muted-foreground">
             {canComment
@@ -341,20 +361,44 @@ export function ThreadCommentsPanel({
                       ) : null}
 
                       {canDeleteRow && !isEditing ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          disabled={isRowBusy}
-                          aria-label={`Delete comment by ${display.name}`}
-                          onClick={() => handleDelete(comment.id)}
-                        >
-                          <Icon
-                            name="Trash2"
-                            className="size-3"
-                            aria-hidden="true"
-                          />
-                        </Button>
+                        confirmingDeleteId === comment.id ? (
+                          <>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              disabled={isRowBusy}
+                              onClick={() => setConfirmingDeleteId(null)}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="destructive"
+                              size="xs"
+                              disabled={isRowBusy}
+                              aria-label={`Confirm delete comment by ${display.name}`}
+                              onClick={() => handleDelete(comment.id)}
+                            >
+                              Delete
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            disabled={isRowBusy}
+                            aria-label={`Delete comment by ${display.name}`}
+                            onClick={() => setConfirmingDeleteId(comment.id)}
+                          >
+                            <Icon
+                              name="Trash2"
+                              className="size-3"
+                              aria-hidden="true"
+                            />
+                          </Button>
+                        )
                       ) : null}
                     </div>
                   </div>

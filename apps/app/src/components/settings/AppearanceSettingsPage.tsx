@@ -15,7 +15,7 @@ import {
   SETTINGS_COMPACT_DROPDOWN_TRIGGER_CLASS,
   SETTINGS_DROPDOWN_CONTENT_CLASS,
 } from "./settings-dropdown";
-import { useRef, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   builtInThemes,
@@ -189,9 +189,12 @@ function FaviconColorSettingsControl({
   faviconColor,
   onFaviconColorChange,
 }: FaviconColorSettingsControlProps) {
+  const labelId = useId();
+
   return (
     <SettingsWithControl
       label="Favicon color"
+      labelId={labelId}
       description="Tint browser tabs to tell instances apart."
     >
       <DropdownMenu>
@@ -200,7 +203,8 @@ function FaviconColorSettingsControl({
             variant="outline"
             size="sm"
             className={SETTINGS_COMPACT_DROPDOWN_TRIGGER_CLASS}
-            aria-label="Favicon color"
+            aria-labelledby={labelId}
+            aria-description={FAVICON_COLOR_LABELS[faviconColor]}
             disabled={disabled}
           >
             <span className="flex min-w-0 items-center gap-2">
@@ -258,6 +262,8 @@ export function AppearanceSettingsSection({
   themePreference,
 }: AppearanceSettingsSectionProps) {
   const paletteSelectedRef = useRef(false);
+  const themeLabelId = useId();
+  const paletteLabelId = useId();
 
   const previewPalette = (themeId: string | null) => {
     if (themeId === null && paletteSelectedRef.current) return;
@@ -273,14 +279,15 @@ export function AppearanceSettingsSection({
     <div className="space-y-6">
       <SettingsSection title="Appearance">
         <div className={SETTINGS_ROW_STACK_CLASS}>
-          <SettingsWithControl label="Theme">
+          <SettingsWithControl label="Theme" labelId={themeLabelId}>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="outline"
                   size="sm"
                   className={SETTINGS_COMPACT_DROPDOWN_TRIGGER_CLASS}
-                  aria-label="Theme"
+                  aria-labelledby={themeLabelId}
+                  aria-description={THEME_PREFERENCE_LABELS[themePreference]}
                 >
                   {THEME_PREFERENCE_LABELS[themePreference]}
                   <Icon
@@ -317,6 +324,7 @@ export function AppearanceSettingsSection({
             <>
               <SettingsWithControl
                 label="Palette"
+                labelId={paletteLabelId}
                 description={PALETTE_SETTING_DESCRIPTION}
               >
                 <DropdownMenu
@@ -340,7 +348,11 @@ export function AppearanceSettingsSection({
                       variant="outline"
                       size="sm"
                       className={SETTINGS_COMPACT_DROPDOWN_TRIGGER_CLASS}
-                      aria-label="Palette"
+                      aria-labelledby={paletteLabelId}
+                      aria-description={appPaletteLabel(
+                        appearance,
+                        pluginThemes,
+                      )}
                       disabled={appearanceDisabled}
                     >
                       <span className="min-w-0 truncate">

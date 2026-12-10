@@ -17,7 +17,7 @@ interface MachineRenameDialogProps {
   pending: boolean;
   errorMessage: string | null;
   onOpenChange: (open: boolean) => void;
-  onRename: (host: Host, name: string) => void;
+  onRename: (host: Host, name: string) => Promise<unknown> | void;
 }
 
 export function MachineRenameDialog({
@@ -58,19 +58,24 @@ function MachineRenameDialogContent({
   pending: boolean;
   errorMessage: string | null;
   onClose: () => void;
-  onRename: (host: Host, name: string) => void;
+  onRename: (host: Host, name: string) => Promise<unknown> | void;
   inputRef: RefObject<HTMLInputElement | null>;
 }) {
   const [nextName, setNextName] = useState(target.name);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
+    if (pending) return;
 
     const trimmed = nextName.trim();
 
     if (trimmed.length === 0) return;
-    onClose();
-    onRename(target, trimmed);
+
+    try {
+      await onRename(target, trimmed);
+      onClose();
+    } catch {}
   };
 
   return (

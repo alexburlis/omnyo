@@ -303,6 +303,12 @@ function AddPluginDialogContent({
     },
   });
 
+  const submitDisabled =
+    request === null ||
+    install.isPending ||
+    (thirdParty && planQuery.isPending) ||
+    (thirdParty && plan === undefined);
+
   return (
     <>
       <DialogHeader>
@@ -317,106 +323,110 @@ function AddPluginDialogContent({
               : "Install this plugin, bundled with Omnyo."}
         </DialogDescription>
       </DialogHeader>
-      <div className="space-y-3">
-        {initial !== null ? (
-          <div className="space-y-1.5 rounded-md border border-border bg-muted/30 px-3 py-2">
-            <div className="flex items-center gap-2.5">
-              <CatalogEntryIcon entry={initial} className="size-6" />
-              <span className="text-sm font-medium text-foreground">
-                {initial.displayName}
-              </span>
-              <span className="ml-auto font-mono text-xs text-subtle-foreground">
-                {initial.entryId}
-              </span>
-            </div>
-            <p className="overflow-x-auto whitespace-nowrap font-mono text-2xs text-subtle-foreground">
-              {initial.source}
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            <label
-              htmlFor="add-plugin-source"
-              className="text-xs font-medium text-foreground"
-            >
-              Source
-            </label>
-            <Input
-              id="add-plugin-source"
-              value={sourceText}
-              autoFocus
-              placeholder="https://github.com/owner/omnyo-plugin-name"
-              aria-label="Plugin source"
-              aria-describedby="add-plugin-source-hint"
-              className="h-8 font-mono text-xs"
-              onChange={(event) => setSourceText(event.target.value)}
-            />
-            <p
-              id="add-plugin-source-hint"
-              className="text-xs text-muted-foreground"
-            >
-              A GitHub repository URL,{" "}
-              <code className="font-mono">npm:package[@version]</code> or a
-              local folder such as{" "}
-              <code className="font-mono">./local/path</code>.
-            </p>
-          </div>
-        )}
+      <form
+        className="space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault();
 
-        {thirdParty ? (
-          <ThirdPartySourceDisclosure
-            plan={plan}
-            pending={planQuery.isPending}
-            error={planQuery.error}
-            onRetry={() => void planQuery.refetch()}
-          />
-        ) : null}
-
-        {install.isError ? (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-md border border-surface-destructive-border bg-surface-destructive px-3 py-2 text-xs text-destructive-text"
-          >
-            <Icon
-              name="AlertCircle"
-              aria-hidden
-              className="mt-0.5 size-3.5 shrink-0"
-            />
-            <p className="max-h-40 min-w-0 overflow-y-auto whitespace-pre-wrap break-words leading-5">
-              {pluginAdminErrorMessage(install.error)}
-            </p>
-          </div>
-        ) : null}
-
-        <FullTrustWarning />
-      </div>
-      <DialogFooter className="gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => onOpenChange(false)}
-        >
-          Cancel
-        </Button>
-        <Button
-          type="button"
-          disabled={
-            request === null ||
-            install.isPending ||
-            (thirdParty && planQuery.isPending) ||
-            (thirdParty && plan === undefined)
+          if (!submitDisabled && request !== null) {
+            install.mutate(request);
           }
-          aria-busy={install.isPending}
-          onClick={() => {
-            if (request !== null) install.mutate(request);
-          }}
-        >
-          {install.isPending ? (
-            <Icon name="Spinner" className="animate-spin" />
+        }}
+      >
+        <div className="space-y-3">
+          {initial !== null ? (
+            <div className="space-y-1.5 rounded-md border border-border bg-muted/30 px-3 py-2">
+              <div className="flex items-center gap-2.5">
+                <CatalogEntryIcon entry={initial} className="size-6" />
+                <span className="text-sm font-medium text-foreground">
+                  {initial.displayName}
+                </span>
+                <span className="ml-auto font-mono text-xs text-subtle-foreground">
+                  {initial.entryId}
+                </span>
+              </div>
+              <p className="overflow-x-auto whitespace-nowrap font-mono text-2xs text-subtle-foreground">
+                {initial.source}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="add-plugin-source"
+                className="text-xs font-medium text-foreground"
+              >
+                Source
+              </label>
+              <Input
+                id="add-plugin-source"
+                value={sourceText}
+                autoFocus
+                placeholder="https://github.com/owner/omnyo-plugin-name"
+                aria-label="Plugin source"
+                aria-describedby="add-plugin-source-hint"
+                className="h-8 font-mono text-xs"
+                onChange={(event) => setSourceText(event.target.value)}
+              />
+              <p
+                id="add-plugin-source-hint"
+                className="text-xs text-muted-foreground"
+              >
+                A GitHub repository URL,{" "}
+                <code className="font-mono">npm:package[@version]</code> or a
+                local folder such as{" "}
+                <code className="font-mono">./local/path</code>.
+              </p>
+            </div>
+          )}
+
+          {thirdParty ? (
+            <ThirdPartySourceDisclosure
+              plan={plan}
+              pending={planQuery.isPending}
+              error={planQuery.error}
+              onRetry={() => void planQuery.refetch()}
+            />
           ) : null}
-          {`Install ${initial?.displayName ?? "plugin"}`}
-        </Button>
-      </DialogFooter>
+
+          {install.isError ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-surface-destructive-border bg-surface-destructive px-3 py-2 text-xs text-destructive-text"
+            >
+              <Icon
+                name="AlertCircle"
+                aria-hidden
+                className="mt-0.5 size-3.5 shrink-0"
+              />
+              <p className="max-h-40 min-w-0 overflow-y-auto whitespace-pre-wrap break-words leading-5">
+                {pluginAdminErrorMessage(install.error)}
+              </p>
+            </div>
+          ) : null}
+
+          <FullTrustWarning />
+        </div>
+        <DialogFooter className="gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={install.isPending}
+            onClick={() => onOpenChange(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            disabled={submitDisabled}
+            aria-busy={install.isPending}
+          >
+            {install.isPending ? (
+              <Icon name="Spinner" className="animate-spin" />
+            ) : null}
+            {`Install ${initial?.displayName ?? "plugin"}`}
+          </Button>
+        </DialogFooter>
+      </form>
     </>
   );
 }

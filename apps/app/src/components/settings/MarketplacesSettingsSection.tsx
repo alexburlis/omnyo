@@ -168,7 +168,22 @@ export function MarketplacesSettingsSection() {
       description="Omnyo reads plugin catalogs from these marketplaces. Adding one validates and caches its catalog; it never installs, updates, or runs plugin code."
       bodyClassName="border-0 bg-transparent p-0"
     >
-      <div className="space-y-1.5">
+      <form
+        className="space-y-1.5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const trimmedSource = source.trim();
+
+          if (trimmedSource.length === 0 || add.isPending) return;
+          add.mutate({
+            source: trimmedSource,
+            subdirectory:
+              isGitSource && subdirectory.trim().length > 0
+                ? subdirectory.trim()
+                : null,
+          });
+        }}
+      >
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1 space-y-1.5">
             <Input
@@ -189,18 +204,9 @@ export function MarketplacesSettingsSection() {
             ) : null}
           </div>
           <Button
-            type="button"
+            type="submit"
             size="sm"
-            disabled={source.trim().length === 0}
-            onClick={() =>
-              add.mutate({
-                source: source.trim(),
-                subdirectory:
-                  isGitSource && subdirectory.trim().length > 0
-                    ? subdirectory.trim()
-                    : null,
-              })
-            }
+            disabled={source.trim().length === 0 || add.isPending}
           >
             Add
           </Button>
@@ -213,7 +219,7 @@ export function MarketplacesSettingsSection() {
             ? " Set a subdirectory when the repository keeps marketplace.json outside its root."
             : null}
         </p>
-      </div>
+      </form>
 
       <ul className="space-y-2 pt-3">
         {marketplaces.map((marketplace) => {

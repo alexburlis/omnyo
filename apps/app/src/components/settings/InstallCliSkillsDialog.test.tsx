@@ -4,8 +4,28 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Host } from "@omnyo/domain";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import type { CliSkillMachineStatus } from "@omnyo/server-contract";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InstallCliSkillsDialog } from "./InstallCliSkillsDialog";
+
+function renderInstallDialog(
+  hostList: Host[],
+  onInstall: ReturnType<typeof vi.fn>,
+) {
+  return render(
+    <TooltipProvider>
+      <InstallCliSkillsDialog
+        open={true}
+        onOpenChange={() => undefined}
+        hosts={hostList}
+        statusByHostId={statuses}
+        onCancel={() => undefined}
+        onInstall={onInstall}
+        pending={false}
+      />
+    </TooltipProvider>,
+  );
+}
 
 afterEach(() => {
   cleanup();
@@ -44,17 +64,7 @@ function checkbox(name: string): HTMLInputElement {
 describe("InstallCliSkillsDialog", () => {
   it("installs only the machines left selected", () => {
     const onInstall = vi.fn();
-    render(
-      <InstallCliSkillsDialog
-        open={true}
-        onOpenChange={() => undefined}
-        hosts={hosts}
-        statusByHostId={statuses}
-        onCancel={() => undefined}
-        onInstall={onInstall}
-        pending={false}
-      />,
-    );
+    renderInstallDialog(hosts, onInstall);
 
     fireEvent.click(checkbox("Studio"));
     fireEvent.click(screen.getByRole("button", { name: "Install" }));
@@ -64,17 +74,7 @@ describe("InstallCliSkillsDialog", () => {
 
   it("cannot select a disconnected machine or install with nothing selected", () => {
     const onInstall = vi.fn();
-    render(
-      <InstallCliSkillsDialog
-        open={true}
-        onOpenChange={() => undefined}
-        hosts={hosts}
-        statusByHostId={statuses}
-        onCancel={() => undefined}
-        onInstall={onInstall}
-        pending={false}
-      />,
-    );
+    renderInstallDialog(hosts, onInstall);
 
     expect(checkbox("Old Box").hasAttribute("disabled")).toBe(true);
     fireEvent.click(checkbox("Laptop"));
@@ -88,16 +88,9 @@ describe("InstallCliSkillsDialog", () => {
 
   it("drops the machine list entirely when there is nothing to choose", () => {
     const onInstall = vi.fn();
-    render(
-      <InstallCliSkillsDialog
-        open={true}
-        onOpenChange={() => undefined}
-        hosts={[host({ id: "host-laptop", name: "Laptop" })]}
-        statusByHostId={statuses}
-        onCancel={() => undefined}
-        onInstall={onInstall}
-        pending={false}
-      />,
+    renderInstallDialog(
+      [host({ id: "host-laptop", name: "Laptop" })],
+      onInstall,
     );
 
     expect(screen.queryAllByRole("checkbox")).toEqual([]);

@@ -10,6 +10,10 @@ import {
 import type { TeamMeResponse } from "@omnyo/server-contract";
 import { Badge } from "@omnyo/shared-ui/badge";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ConfirmDeleteDialog,
+  ConfirmDeleteDialogContent,
+} from "@omnyo/shared-ui/confirm-delete-dialog";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
 import { CollapsibleSection } from "@omnyo/shared-ui/section-header";
@@ -137,6 +141,7 @@ export function GitHubAppSettingsSection({
   const [checkingStatus, setCheckingStatus] = useState(false);
 
   const [customOpen, setCustomOpen] = useState(false);
+  const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
   const [appIdDraft, setAppIdDraft] = useState("");
   const [appSlugDraft, setAppSlugDraft] = useState("");
   const [installationIdDraft, setInstallationIdDraft] = useState("");
@@ -526,19 +531,26 @@ export function GitHubAppSettingsSection({
                 <span className="text-xs font-medium text-subtle-foreground">
                   Private key (PEM)
                 </span>
-                <Input
-                  type="password"
+                <Textarea
                   aria-label="Private key (PEM)"
+                  rows={4}
+                  spellCheck={false}
                   autoComplete="off"
                   value={privateKeyDraft}
                   onChange={(event) => setPrivateKeyDraft(event.target.value)}
                   placeholder="Paste new PEM key (never displayed once saved)"
                   disabled={busy}
+                  className="font-mono text-xs"
                 />
               </label>
 
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="submit" size="sm" disabled={busy}>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant={status?.connected ? "default" : "outline"}
+                  disabled={busy}
+                >
                   Save custom App
                 </Button>
                 {status?.mode === "custom" ? (
@@ -547,7 +559,7 @@ export function GitHubAppSettingsSection({
                     size="sm"
                     variant="destructive"
                     disabled={busy}
-                    onClick={() => void handleDisconnectCustom()}
+                    onClick={() => setConfirmDisconnectOpen(true)}
                   >
                     Disconnect custom App
                   </Button>
@@ -557,6 +569,26 @@ export function GitHubAppSettingsSection({
           </CollapsibleSection>
         ) : null}
       </div>
+      <ConfirmDeleteDialog
+        open={confirmDisconnectOpen}
+        onOpenChange={(open) => {
+          if (!open && !removeCustomMutation.isPending) {
+            setConfirmDisconnectOpen(false);
+          }
+        }}
+      >
+        <ConfirmDeleteDialogContent
+          title="Disconnect custom GitHub App?"
+          description="Repositories using this custom GitHub App will no longer sync pull requests through it."
+          confirmLabel="Disconnect custom App"
+          pending={removeCustomMutation.isPending}
+          onCancel={() => setConfirmDisconnectOpen(false)}
+          onConfirm={() => {
+            setConfirmDisconnectOpen(false);
+            void handleDisconnectCustom();
+          }}
+        />
+      </ConfirmDeleteDialog>
     </SettingsSection>
   );
 }

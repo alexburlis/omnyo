@@ -1717,7 +1717,11 @@ export function BrowserStep({
     );
 
   if (selected === null)
-    return (
+    return error ? (
+      <p role="alert" className="text-sm text-destructive-text">
+        {error}
+      </p>
+    ) : (
       <p className="text-sm text-muted-foreground">
         No browser on this computer can share its logins yet.
       </p>

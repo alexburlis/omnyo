@@ -228,11 +228,11 @@ export function OnboardingPermissionsStep({
                 attribution.status === "appBundle"
                   ? "Running under Omnyo.app so agents inherit Full Disk Access."
                   : repairPhase === "scheduled_when_idle"
-                    ? "LaunchAgent restart is queued and will run automatically once active chats finish."
+                    ? "Background service restart is queued and will run automatically once active chats finish."
                     : attribution.plistUpdatedPendingRestart
-                      ? "LaunchAgent plist is updated; restart it to apply Omnyo.app attribution."
+                      ? "Background service configuration is updated; restart it to apply Omnyo.app permissions."
                       : attribution.appBundleInstalled
-                        ? "Background LaunchAgent runs standalone node directly, so macOS ignores Omnyo's grant for agent commands."
+                        ? "The background service runs standalone Node directly, so macOS ignores Omnyo's grant for agent commands."
                         : "Install Omnyo in /Applications/Omnyo.app so background agents inherit Full Disk Access."
               }
               actions={
@@ -297,7 +297,7 @@ export function OnboardingPermissionsStep({
         {attribution?.status === "standaloneNode" ? (
           <Notice
             tone="warning"
-            heading="LaunchAgent switch recommended."
+            heading="Background service switch recommended."
             actions={
               attribution.canRepairInApp && canRepairLaunchAgent ? (
                 <Button
@@ -321,8 +321,8 @@ export function OnboardingPermissionsStep({
             }
           >
             {attribution.canRepairInApp
-              ? "Switch the Omnyo LaunchAgent under Omnyo.app right here — no Terminal commands required."
-              : "Install Omnyo in /Applications/Omnyo.app, then switch the LaunchAgent here."}
+              ? "Switch the Omnyo background service under Omnyo.app right here — no Terminal commands required."
+              : "Install Omnyo in /Applications/Omnyo.app, then switch the background service here."}
           </Notice>
         ) : null}
 

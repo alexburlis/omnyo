@@ -70,7 +70,15 @@ export function relaunchIntoDesktopUpdate(
         description: busy.cleanMessage,
         action: {
           label: "Force relaunch",
-          onClick: () => relaunchIntoDesktopUpdate(api, { force: true }),
+          onClick: () => {
+            appToast.error("Confirm force relaunch?", {
+              description: `${busy.cleanMessage} Force relaunch will pause them while Desktop restarts.`,
+              action: {
+                label: "Confirm force relaunch",
+                onClick: () => relaunchIntoDesktopUpdate(api, { force: true }),
+              },
+            });
+          },
         },
       });
 

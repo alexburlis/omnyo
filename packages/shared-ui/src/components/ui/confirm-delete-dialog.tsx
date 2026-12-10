@@ -39,7 +39,7 @@ function WebConfirmDeleteDialogContent({
   confirmLabel,
   pending,
   confirmDisabled = false,
-  intent = "deliberate",
+  intent = "consequence",
   size,
   onConfirm,
   onCancel,
@@ -194,7 +194,10 @@ function NativeConfirmContent({
           {
             id: "confirm",
             label: props.confirmLabel,
-            style: props.intent === "consequence" ? "destructive" : "default",
+            style:
+              (props.intent ?? "consequence") === "consequence"
+                ? "destructive"
+                : "default",
           },
         ],
       });

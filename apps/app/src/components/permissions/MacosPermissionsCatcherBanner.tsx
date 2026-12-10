@@ -217,14 +217,14 @@ function describeStaticAlert(
     return {
       heading: `macOS permissions blocked on ${hostName}`,
       message:
-        "Allow Full Disk Access in System Settings and switch the background LaunchAgent to Omnyo.app.",
+        "Allow Full Disk Access in System Settings and switch the background service to Omnyo.app.",
     };
   }
 
   if (attribution.status === "standaloneNode") {
     if (repairPhase === "scheduled_when_idle") {
       return {
-        heading: `LaunchAgent restart queued on ${hostName}`,
+        heading: `Background service restart queued on ${hostName}`,
         message:
           activeCount > 0
             ? `Restart will run automatically once ${activeCount} active chat${activeCount === 1 ? "" : "s"} finish.`
@@ -236,17 +236,17 @@ function describeStaticAlert(
       return {
         heading: `Switching background service on ${hostName}`,
         message:
-          "Reloading LaunchAgent under Omnyo.app so agents inherit macOS grants.",
+          "Reloading background service under Omnyo.app so agents inherit macOS permissions.",
       };
     }
 
     return {
       heading: attribution.plistUpdatedPendingRestart
-        ? `Coordinator restart needed on ${hostName}`
+        ? `Server restart needed on ${hostName}`
         : `Background service needs Omnyo.app on ${hostName}`,
       message: attribution.plistUpdatedPendingRestart
-        ? "Reload the updated LaunchAgent so spawned commands inherit Full Disk Access."
-        : "Background LaunchAgent runs standalone node directly, so macOS ignores Omnyo's grant for agent commands.",
+        ? "Reload the updated background service so spawned commands inherit Full Disk Access."
+        : "The background service runs standalone Node directly, so macOS ignores Omnyo's grant for agent commands.",
     };
   }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { OmnyoDesktopBrowserApi } from "@omnyo/desktop-contract";
 import {
   DESKTOP_BROWSER_IMPORT_FAILURE_COPY,
@@ -15,8 +15,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@omnyo/shared-ui/dialog";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { LIST_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
+import { RadioGroup, RadioGroupItem } from "@omnyo/shared-ui/radio-group";
 import { BrowserSourceIcon } from "./BrowserSourceIcon";
 import {
   canCloseDialog,
@@ -55,6 +57,7 @@ export function BrowserImportDialog({
   onClose,
   onImported,
 }: BrowserImportDialogProps) {
+  const radioGroupId = useId();
   const [source, setSource] = useState(initialSource);
 
   const [step, setStep] = useState<BrowserImportDialogStep>(() =>
@@ -238,37 +241,32 @@ export function BrowserImportDialog({
                 Which profile's cookies should be copied into the Omnyo browser?
               </DialogDescription>
             </DialogHeader>
-            <div
-              role="radiogroup"
+            <RadioGroup
+              value={sourceProfileDirectory ?? ""}
+              onValueChange={setSourceProfileDirectory}
               aria-label="Source profile"
               className="flex flex-col gap-1.5"
             >
-              {source.profiles.map((profile) => {
+              {source.profiles.map((profile, index) => {
                 const selected = profile.directory === sourceProfileDirectory;
+                const itemId = `${radioGroupId}-${index}`;
 
                 return (
-                  <button
+                  <label
                     key={profile.directory}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
+                    htmlFor={itemId}
                     className={cn(
                       TILE_CLASS,
+                      "cursor-pointer",
+                      FOCUS_RING_CLASS,
                       selected ? TILE_SELECTED_CLASS : TILE_IDLE_CLASS,
                     )}
-                    onClick={() => setSourceProfileDirectory(profile.directory)}
                   >
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "flex size-3.5 shrink-0 items-center justify-center rounded-full border",
-                        selected ? "border-foreground" : "border-border",
-                      )}
-                    >
-                      {selected ? (
-                        <span className="size-1.5 rounded-full bg-foreground" />
-                      ) : null}
-                    </span>
+                    <RadioGroupItem
+                      id={itemId}
+                      value={profile.directory}
+                      className="shrink-0"
+                    />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium text-foreground">
                         {profile.name}
@@ -279,10 +277,10 @@ export function BrowserImportDialog({
                         </span>
                       ) : null}
                     </span>
-                  </button>
+                  </label>
                 );
               })}
-            </div>
+            </RadioGroup>
             <p className="text-xs text-subtle-foreground">
               {source.name} must stay closed during the import. macOS may ask
               for Keychain access to its encryption key; choose Allow.

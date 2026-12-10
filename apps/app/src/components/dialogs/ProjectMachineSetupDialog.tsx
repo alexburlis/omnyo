@@ -15,6 +15,7 @@ import {
 } from "@omnyo/shared-ui/dialog";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
+import { RadioGroup, RadioGroupItem } from "@omnyo/shared-ui/radio-group";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { RemotePathBrowser } from "@/components/dialogs/RemotePathBrowser";
 import { useAddProjectSource } from "@/hooks/mutations/project-mutations";
@@ -231,6 +232,7 @@ function ProjectMachineSetupDialogContent({
             commitClonePathEdit();
           } else if (event.key === "Escape") {
             event.preventDefault();
+            event.stopPropagation();
             setIsEditingClonePath(false);
           }
         }}
@@ -278,34 +280,43 @@ function ProjectMachineSetupDialogContent({
       </DialogHeader>
       <form className="space-y-4" onSubmit={handleSubmit}>
         {hasRemote ? (
-          <div
-            role="radiogroup"
+          <RadioGroup
+            value={option}
+            onValueChange={(next) => {
+              if (next === "clone" || next === "folder") selectOption(next);
+            }}
+            disabled={pending}
             aria-label="Setup method"
             className="flex flex-col gap-2"
           >
             <SetupOptionCard
+              id="setup-option-clone"
+              value="clone"
               selected={option === "clone"}
               disabled={pending}
-              onSelect={() => selectOption("clone")}
               title="Clone from the project remote"
+              summary={
+                <p className="break-all text-xs text-muted-foreground">
+                  {target.gitRemoteUrl}
+                </p>
+              }
             >
-              <p className="break-all text-xs text-muted-foreground">
-                {target.gitRemoteUrl}
-              </p>
               {option === "clone" ? cloneDestination : null}
             </SetupOptionCard>
             <SetupOptionCard
+              id="setup-option-folder"
+              value="folder"
               selected={option === "folder"}
               disabled={pending}
-              onSelect={() => selectOption("folder")}
               title={`Use an existing folder on ${target.hostName}`}
-            >
-              <p className="text-xs text-muted-foreground">
-                Browse {target.hostName}'s files and point at a checkout you
-                already have.
-              </p>
-            </SetupOptionCard>
-          </div>
+              summary={
+                <p className="text-xs text-muted-foreground">
+                  Browse {target.hostName}'s files and point at a checkout you
+                  already have.
+                </p>
+              }
+            />
+          </RadioGroup>
         ) : null}
         {option === "folder" ? (
           <RemotePathBrowser
@@ -359,54 +370,45 @@ function ProjectMachineSetupDialogContent({
 }
 
 interface SetupOptionCardProps {
+  id: string;
+  value: SetupOption;
   selected: boolean;
   disabled: boolean;
-  onSelect: () => void;
   title: string;
-  children: ReactNode;
+  summary: ReactNode;
+  children?: ReactNode;
 }
 
 function SetupOptionCard({
+  id,
+  value,
   selected,
   disabled,
-  onSelect,
   title,
+  summary,
   children,
 }: SetupOptionCardProps) {
   return (
     <div
-      role="radio"
-      aria-checked={selected}
-      aria-label={title}
-      tabIndex={disabled ? -1 : 0}
       className={cn(
         "flex items-start gap-3 rounded-md border p-3",
         selected ? "border-primary" : "border-border",
-        !disabled && "cursor-pointer",
       )}
-      onClick={() => {
-        if (!disabled) onSelect();
-      }}
-      onKeyDown={(event) => {
-        if (disabled) return;
-
-        if (event.key === " " || event.key === "Enter") {
-          event.preventDefault();
-          onSelect();
-        }
-      }}
     >
-      <span
-        aria-hidden
-        className={cn(
-          "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
-          selected ? "border-primary" : "border-muted-foreground",
-        )}
-      >
-        {selected ? <span className="size-2 rounded-full bg-primary" /> : null}
-      </span>
+      <RadioGroupItem
+        id={id}
+        value={value}
+        disabled={disabled}
+        className="mt-0.5 shrink-0"
+      />
       <div className="min-w-0 flex-1 space-y-1">
-        <p className="text-sm font-medium">{title}</p>
+        <label
+          htmlFor={id}
+          className={cn("block space-y-1", !disabled && "cursor-pointer")}
+        >
+          <p className="text-sm font-medium">{title}</p>
+          {summary}
+        </label>
         {children}
       </div>
     </div>

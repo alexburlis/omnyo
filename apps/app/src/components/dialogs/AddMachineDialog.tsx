@@ -42,7 +42,7 @@ export function AddMachineDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={close} modal={false}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         {open && <AddMachineContent onOpenChange={close} />}
       </DialogContent>
@@ -447,6 +447,18 @@ const MACHINE_LAUNCH_PLATFORMS: readonly SegmentedControlOption<MachineLaunchPla
 
 const EXPIRY_WARNING_MS = 60_000;
 
+function coarseExpiryAnnouncement(remainingMs: number): string {
+  if (remainingMs <= EXPIRY_WARNING_MS) {
+    return "Command expires in under 1 minute";
+  }
+
+  if (remainingMs <= 5 * 60_000) {
+    return "Command expires in under 5 minutes";
+  }
+
+  return "Command expires in over 5 minutes";
+}
+
 export function MachineLaunchCommand({
   command,
   windowsCommand,
@@ -555,17 +567,22 @@ export function MachineLaunchCommand({
             </Button>
           </>
         ) : (
-          <span
-            role="status"
-            className={cn(
-              "text-xs tabular-nums",
-              remaining <= EXPIRY_WARNING_MS
-                ? "font-medium text-warning-text"
-                : "text-subtle-foreground",
-            )}
-          >
-            Command expires in {formatCountdown(remaining)}
-          </span>
+          <>
+            <span role="status" className="sr-only">
+              {coarseExpiryAnnouncement(remaining)}
+            </span>
+            <span
+              aria-hidden="true"
+              className={cn(
+                "text-xs tabular-nums",
+                remaining <= EXPIRY_WARNING_MS
+                  ? "font-medium text-warning-text"
+                  : "text-subtle-foreground",
+              )}
+            >
+              Command expires in {formatCountdown(remaining)}
+            </span>
+          </>
         )}
         <div className="ml-auto flex items-center gap-2">
           {shortCommand === null ? null : (

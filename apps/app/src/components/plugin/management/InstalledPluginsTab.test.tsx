@@ -95,7 +95,7 @@ describe("InstalledPluginRow", () => {
     expect(
       screen
         .getByRole("switch", {
-          name: "Disable notify (incompatible, not running)",
+          name: "Disable Notify (incompatible, not running)",
         })
         .getAttribute("aria-checked"),
     ).toBe("true");
@@ -156,13 +156,13 @@ describe("InstalledPluginRow", () => {
     renderRow(plugin());
 
     const switchControl = screen.getByRole("switch", {
-      name: "Disable notify",
+      name: "Disable Notify",
     });
 
     fireEvent.click(switchControl);
 
     const toggledControl = await screen.findByRole("switch", {
-      name: "Enable notify",
+      name: "Enable Notify",
     });
 
     expect(toggledControl.hasAttribute("disabled")).toBe(false);
@@ -175,7 +175,7 @@ describe("InstalledPluginRow", () => {
     );
 
     expect(
-      await screen.findByRole("switch", { name: "Disable notify" }),
+      await screen.findByRole("switch", { name: "Disable Notify" }),
     ).toBeTruthy();
   });
 });

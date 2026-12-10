@@ -16,7 +16,7 @@ import {
   SETTINGS_COMPACT_DROPDOWN_TRIGGER_CLASS,
   SETTINGS_DROPDOWN_CONTENT_CLASS,
 } from "./settings-dropdown";
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   defaultAppSettings,
   managedBranchPrefixSchema,
@@ -100,23 +100,28 @@ function ManagedBranchPrefixSetting({
 }: ManagedBranchPrefixSettingProps) {
   const [draft, setDraft] = useState(value);
   const [committedValue, setCommittedValue] = useState(value);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   if (value !== committedValue) {
     setCommittedValue(value);
     setDraft(value);
+    setSaveError(null);
   }
 
   const valid = managedBranchPrefixSchema.safeParse(draft).success;
 
   const commit = () => {
     if (!valid) {
-      setDraft(value);
-
       return;
     }
 
     if (draft !== value) {
-      void Promise.resolve(onChange(draft)).catch(() => setDraft(value));
+      setSaveError(null);
+      void Promise.resolve(onChange(draft)).catch(() =>
+        setSaveError(
+          "Couldn't save this branch prefix. Press Escape to revert.",
+        ),
+      );
     }
   };
 
@@ -124,12 +129,16 @@ function ManagedBranchPrefixSetting({
     <SettingsWithControl
       label={MANAGED_BRANCH_PREFIX_SETTING_LABEL}
       description={
-        valid ? (
-          `Omnyo puts this in front of every branch it creates for a worktree, such as ${draft}${MANAGED_BRANCH_PREFIX_EXAMPLE_SLUG}. Leave it empty for no prefix.`
-        ) : (
+        !valid ? (
           <span className="text-destructive-text" role="alert">
             This prefix cannot start a valid git branch name.
           </span>
+        ) : saveError ? (
+          <span className="text-destructive-text" role="alert">
+            {saveError}
+          </span>
+        ) : (
+          `Omnyo puts this in front of every branch it creates for a worktree, such as ${draft}${MANAGED_BRANCH_PREFIX_EXAMPLE_SLUG}. Leave it empty for no prefix.`
         )
       }
       controlPlacement="below"
@@ -144,7 +153,10 @@ function ManagedBranchPrefixSetting({
           "h-8 font-mono text-xs pointer-coarse:text-base",
           !valid && "border-destructive focus-visible:ring-destructive",
         )}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setSaveError(null);
+        }}
         onBlur={commit}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
@@ -155,6 +167,7 @@ function ManagedBranchPrefixSetting({
           if (event.key === "Escape") {
             event.preventDefault();
             setDraft(value);
+            setSaveError(null);
           }
         }}
       />
@@ -175,6 +188,8 @@ export function GeneralSettingsSection({
   onOpenLinksInAppBrowserChange,
   onRewriteLocalhostLinksChange,
 }: GeneralSettingsSectionProps) {
+  const followUpBehaviorLabelId = useId();
+
   const localhostRewriteDescription = localhostLinkRewriteDescription(
     typeof window === "undefined" ? undefined : window.location.hostname,
   );
@@ -209,6 +224,7 @@ export function GeneralSettingsSection({
 
           <SettingsWithControl
             label={FOLLOW_UP_BEHAVIOR_SETTING_LABEL}
+            labelId={followUpBehaviorLabelId}
             description="What Enter does in the prompt box while the thread runs."
           >
             <DropdownMenu>
@@ -218,7 +234,10 @@ export function GeneralSettingsSection({
                   size="sm"
                   className={SETTINGS_COMPACT_DROPDOWN_TRIGGER_CLASS}
                   disabled={disabled}
-                  aria-label={FOLLOW_UP_BEHAVIOR_SETTING_LABEL}
+                  aria-labelledby={followUpBehaviorLabelId}
+                  aria-description={
+                    settings.steerActiveThreadOnEnter ? "Steer" : "Queue"
+                  }
                 >
                   {settings.steerActiveThreadOnEnter ? "Steer" : "Queue"}
                   <Icon

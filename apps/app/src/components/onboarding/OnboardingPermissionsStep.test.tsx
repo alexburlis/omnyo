@@ -177,7 +177,9 @@ describe("OnboardingPermissionsStep", () => {
     );
 
     expect(screen.getByText("Needs switch")).toBeTruthy();
-    expect(screen.getByText("LaunchAgent switch recommended.")).toBeTruthy();
+    expect(
+      screen.getByText("Background service switch recommended."),
+    ).toBeTruthy();
     expect(screen.queryByText(/migrate-macos-coordinator-tcc/u)).toBeNull();
     expect(screen.queryByText(/Copy command/u)).toBeNull();
 

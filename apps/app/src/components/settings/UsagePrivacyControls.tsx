@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@omnyo/shared-ui/button";
+import {
+  ConfirmDeleteDialog,
+  ConfirmDeleteDialogContent,
+} from "@omnyo/shared-ui/confirm-delete-dialog";
 import { Switch } from "@omnyo/shared-ui/switch";
 import { SettingsWithControl } from "@/components/ui/settings-section";
 import {
@@ -127,24 +131,52 @@ export function useUsagePrivacy() {
   return { ...query, busy: eraseBusy, error, choose, erase };
 }
 
+function formatUsagePrivacyReason(reason: string): string {
+  switch (reason) {
+    case "granted":
+      return "Enabled";
+    case "declined":
+      return "Disabled";
+    case "consent-required":
+      return "Off until enabled";
+    case "default":
+    case "notice":
+      return "Enabled by default";
+    default:
+      return reason.replace(/-/gu, " ");
+  }
+}
+
 export function UsagePrivacyControls({ disabled }: { disabled: boolean }) {
   const usage = useUsagePrivacy();
   const [preview, setPreview] = useState<string | null>(null);
+  const [confirmEraseOpen, setConfirmEraseOpen] = useState(false);
+  const [confirmDialogMounted, setConfirmDialogMounted] = useState(false);
 
   if (!usage.data)
-    return (
-      <p role="status">
-        {usage.isError
-          ? "Privacy settings could not be loaded."
-          : "Loading privacy settings…"}
-      </p>
+    return usage.isError ? (
+      <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+        <p className="text-destructive-text">
+          Privacy settings could not be loaded.
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void usage.refetch()}
+        >
+          Try again
+        </Button>
+      </div>
+    ) : (
+      <p role="status">Loading privacy settings…</p>
     );
 
   return (
     <>
       <SettingsWithControl
         label="Weekly activity count"
-        description={`Anonymous weekly count when you send a chat or message. On by default — turn off anytime. Current state: ${usage.data.count.reason}.`}
+        description={`Anonymous weekly count when you send a chat or message. On by default — turn off anytime. Current state: ${formatUsagePrivacyReason(usage.data.count.reason)}.`}
       >
         <Switch
           aria-label="Weekly activity count"
@@ -155,7 +187,7 @@ export function UsagePrivacyControls({ disabled }: { disabled: boolean }) {
       </SettingsWithControl>
       <SettingsWithControl
         label="Extended analytics"
-        description={`Optional for this client. Shares app usage, settings, and Customize Omnyo prompts — not your agent chats or project files. Raw records expire after 30 days. Current state: ${usage.data.product.reason}.`}
+        description={`Optional for this client. Shares app usage, settings, and Customize Omnyo prompts — not your agent chats or project files. Raw records expire after 30 days. Current state: ${formatUsagePrivacyReason(usage.data.product.reason)}.`}
       >
         <Switch
           aria-label="Extended analytics"
@@ -168,7 +200,10 @@ export function UsagePrivacyControls({ disabled }: { disabled: boolean }) {
         <Button
           variant="outline"
           disabled={usage.busy || readClientUsageConsent().proofs.length === 0}
-          onClick={() => void usage.erase()}
+          onClick={() => {
+            setConfirmDialogMounted(true);
+            setConfirmEraseOpen(true);
+          }}
         >
           Erase this client’s analytics
         </Button>
@@ -183,6 +218,26 @@ export function UsagePrivacyControls({ disabled }: { disabled: boolean }) {
           Preview reported fields
         </Button>
       </div>
+      {confirmDialogMounted ? (
+        <ConfirmDeleteDialog
+          open={confirmEraseOpen}
+          onOpenChange={(open) => {
+            if (!open && !usage.busy) setConfirmEraseOpen(false);
+          }}
+        >
+          <ConfirmDeleteDialogContent
+            title="Erase this client’s analytics?"
+            description="Deletes this client’s saved analytics receipts and requests erasure of its recorded product usage data."
+            confirmLabel="Erase analytics"
+            pending={usage.busy}
+            onCancel={() => setConfirmEraseOpen(false)}
+            onConfirm={() => {
+              setConfirmEraseOpen(false);
+              void usage.erase();
+            }}
+          />
+        </ConfirmDeleteDialog>
+      ) : null}
       {preview ? (
         <p>These synthetic examples send nothing to the collector.</p>
       ) : null}

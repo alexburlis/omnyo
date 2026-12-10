@@ -409,6 +409,11 @@ describe("ThreadCommentsPanel", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Delete comment by Bob Builder" }),
     );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Confirm delete comment by Bob Builder",
+      }),
+    );
     await waitFor(() => {
       expect(screen.queryByText("Teammate comment")).toBeNull();
     });

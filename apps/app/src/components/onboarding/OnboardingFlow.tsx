@@ -484,7 +484,7 @@ function AgentStepContainer({
         start: { mode: "command", command },
         target: { kind: "host_path", hostId, cwd: null },
       });
-    } catch {
+    } catch (error) {
       recordTelemetryEvent({
         name: "onboarding_sign_in",
         properties: {
@@ -492,6 +492,13 @@ function AgentStepContainer({
           outcome: "failed",
           failure_reason: "start_rejected",
         },
+      });
+      setSignInFlow({ kind: "failed", providerId });
+      appToast.error("Couldn't start sign-in.", {
+        description:
+          error instanceof Error && error.message.length > 0
+            ? error.message
+            : undefined,
       });
 
       return;
@@ -746,6 +753,11 @@ function AgentStepContainer({
     }
   };
 
+  const loadError =
+    (pluginListQuery.isError && installedPlugins === undefined) ||
+    (statesQuery.isError && states === undefined) ||
+    detectionQuery.isError;
+
   return (
     <OnboardingLayout
       {...chrome}
@@ -753,9 +765,11 @@ function AgentStepContainer({
       title="Choose your coding agents"
       description="Choose the providers you want to use. Detected agents are selected for you."
       footerNote={
-        setupApplied && !selectedAgentReady(states)
-          ? "Install and sign in to an agent to start a chat."
-          : null
+        loadError
+          ? "Could not finish checking installed agents. Retry or skip for now."
+          : setupApplied && !selectedAgentReady(states)
+            ? "Install and sign in to an agent to start a chat."
+            : null
       }
       primaryLabel="Continue"
       primaryDisabled={
@@ -767,8 +781,16 @@ function AgentStepContainer({
       }
       primaryBusy={savingProviders}
       onPrimary={() => void saveProviders()}
-      secondaryLabel={setupApplied ? "Skip for now" : undefined}
-      onSecondary={() => void saveProviders(true)}
+      secondaryLabel={setupApplied || loadError ? "Skip for now" : undefined}
+      onSecondary={() => {
+        if (installedPlugins === undefined) {
+          onContinue(false);
+
+          return;
+        }
+
+        void saveProviders(true);
+      }}
     >
       <AgentStep
         machineName={hostName}
@@ -1068,7 +1090,7 @@ function PluginsStepContainer({
             description: plugin.description,
             icon: plugin.icon,
             enabled: targets.get(plugin.id) ?? plugin.enabled,
-            pending: false,
+            pending: targets.has(plugin.id),
           })),
         }));
 
@@ -1314,7 +1336,7 @@ function AutomationsStepContainer({
           scheduleLabel: starter.scheduleLabel,
           icon: STARTER_ICONS[starter.id],
           enabled: isStarterEnabled(starter.id),
-          pending: false,
+          pending: optimisticTargets.has(starter.id),
         }))}
         sentry={
           sentryQuery.data === true && project !== null
@@ -1681,7 +1703,7 @@ function AnalyticsStepContainer({
       title="Help improve Omnyo"
       description="Optional. Share usage data so we can make Omnyo better."
       primaryLabel="Help us Improve"
-      secondaryLabel="Don't help"
+      secondaryLabel="Not now"
       primaryBusy={pending}
       primaryDisabled={pending}
       onPrimary={() => {

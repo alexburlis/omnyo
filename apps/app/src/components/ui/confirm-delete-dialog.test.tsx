@@ -15,9 +15,7 @@ import {
   ConfirmDeleteDialogContent,
 } from "@omnyo/shared-ui/confirm-delete-dialog";
 
-function mountConfirmation(
-  intent: "deliberate" | "consequence" = "deliberate",
-) {
+function mountConfirmation(intent?: "deliberate" | "consequence") {
   const onConfirm = vi.fn();
 
   function Harness() {
@@ -52,7 +50,7 @@ afterEach(cleanup);
 
 describe("shared confirmation behavior", () => {
   it("always offers Cancel and sends the default action to the deliberate confirm button", async () => {
-    const onConfirm = mountConfirmation();
+    const onConfirm = mountConfirmation("deliberate");
     const dialog = screen.getByRole("dialog");
     const buttons = within(dialog).getAllByRole("button");
     expect(buttons.map((button) => button.textContent)).toEqual([
@@ -65,6 +63,18 @@ describe("shared confirmation behavior", () => {
     await waitFor(() => expect(document.activeElement).toBe(confirm));
     fireEvent.click(confirm);
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("defaults omitted intent to consequence without a default button", async () => {
+    const onConfirm = mountConfirmation();
+    const dialog = screen.getByRole("dialog");
+    const confirm = within(dialog).getByRole("button", { name: "Remove item" });
+    expect(confirm.className).toContain("destructive");
+    expect(confirm.hasAttribute("data-confirm-default")).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(dialog));
+
+    fireEvent.keyDown(dialog, { key: "Enter" });
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 
   it("gives consequence confirmations no default button", async () => {
