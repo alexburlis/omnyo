@@ -2,6 +2,7 @@ import "./AppPageHeader.css";
 import { isNativeIosShell } from "@/lib/native-shell/native-shell";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { ToolbarScrollEdgeContext } from "./useToolbarScrollEdge";
+import { WindowTopRowControls } from "./WindowTopRowControls";
 import { useContext, useRef, useState, type ReactNode, type Ref } from "react";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
 import {
@@ -97,12 +98,15 @@ export function AppPageHeader({
     windowState: desktopWindowState,
   });
 
+  const showsPaneTopControls =
+    ownsWindowTopLeft && !isCompactViewport && !isSidebarShowing;
+
   const windowTopLeftReserveClassName =
     ownsWindowTopLeft && (isCompactViewport || !isSidebarShowing)
       ? !sidebarKeepsCollapsedRail &&
         (reserveMacosTrafficLights
           ? MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
-          : BROWSER_COLLAPSED_HEADER_RESERVE_CLASS)
+          : isCompactViewport && BROWSER_COLLAPSED_HEADER_RESERVE_CLASS)
       : false;
 
   return (
@@ -183,6 +187,9 @@ export function AppPageHeader({
             "[html[data-native-tab-leading=pair]_&]:pl-[88px]",
         )}
       >
+        {showsPaneTopControls ? (
+          <WindowTopRowControls placement="pane-header" />
+        ) : null}
         {center ? (
           <div
             data-app-page-header-center=""

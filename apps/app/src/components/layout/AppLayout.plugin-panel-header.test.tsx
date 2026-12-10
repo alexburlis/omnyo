@@ -57,10 +57,6 @@ vi.mock("@/components/sidebar/AppSidebar", () => ({
   AppSidebar: () => <aside data-testid="app-sidebar" />,
 }));
 
-vi.mock("./AppFooter", () => ({
-  AppFooter: () => <footer data-testid="app-footer" />,
-}));
-
 vi.mock("@/hooks/queries/system-queries", () => ({
   useUiPreferences: () => ({ data: undefined, isError: false }),
   useSystemConfig: () => ({
@@ -303,72 +299,16 @@ describe("AppLayout plugin panel header", () => {
     expect(screen.queryByTestId("app-sidebar-trigger-overlay")).toBeNull();
   });
 
-  it("moves the trigger and history controls into a window title bar beside the macOS rail", () => {
+  it("omits both the legacy window title bar and the floating desktop trigger beside a framed sidebar", () => {
     viewportState.macosChrome = true;
     renderPluginPanelRoute();
 
-    const titleBar = screen.getByTestId("app-window-title-bar");
     expect(screen.getByTestId("app-layout-root").dataset.framed).toBe("");
-    expect(
-      titleBar.contains(
-        screen.getByRole("button", { name: /^Toggle sidebar/ }),
-      ),
-    ).toBe(true);
-    expect(
-      titleBar.contains(screen.getByRole("button", { name: "Go back" })),
-    ).toBe(true);
+    expect(screen.queryByTestId("app-window-title-bar")).toBeNull();
     expect(screen.queryByTestId("app-desktop-sidebar-trigger")).toBeNull();
   });
 
-  it("orders the title bar controls as sidebar toggle, back, then forward", () => {
-    renderPluginPanelRoute();
-
-    const titleBar = screen.getByTestId("app-window-title-bar");
-
-    const [sidebar, back, forward] = [
-      screen.getByRole("button", { name: /^Toggle sidebar/ }),
-      screen.getByRole("button", { name: "Go back" }),
-      screen.getByRole("button", { name: "Go forward" }),
-    ];
-
-    expect(titleBar.contains(sidebar)).toBe(true);
-    expect(
-      sidebar.compareDocumentPosition(back) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      back.compareDocumentPosition(forward) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-  });
-
-  it("keeps chat chrome out of the title bar on thread routes", () => {
-    render(
-      <MemoryRouter initialEntries={["/projects/proj_1/threads/thr_1"]}>
-        <AppLayout>
-          <div>Thread body</div>
-        </AppLayout>
-      </MemoryRouter>,
-    );
-
-    const titleBar = screen.getByTestId("app-window-title-bar");
-    expect(titleBar.querySelector("[data-page-title-bar-chrome]")).toBeNull();
-    expect(screen.queryByTestId("app-title-bar-page-chrome")).toBeNull();
-    expect(titleBar.querySelector("[data-page-title-bar-actions]")).toBeNull();
-    expect(screen.queryByTestId("app-title-bar-page-actions")).toBeNull();
-    expect(screen.queryByTestId("app-top-rail-breadcrumbs")).toBeNull();
-  });
-
-  it("keeps plugin chrome out of the title bar", () => {
-    renderPluginPanelRoute();
-
-    const titleBar = screen.getByTestId("app-window-title-bar");
-    expect(titleBar.querySelector("[data-page-title-bar-chrome]")).toBeNull();
-    expect(screen.queryByTestId("app-title-bar-page-chrome")).toBeNull();
-    expect(titleBar.querySelector("[data-page-title-bar-actions]")).toBeNull();
-    expect(screen.queryByTestId("app-title-bar-page-actions")).toBeNull();
-    expect(screen.queryByTestId("app-top-rail-breadcrumbs")).toBeNull();
-  });
-
-  it("keeps the breadcrumbs on routes without page chrome", () => {
+  it("renders neither app-window-title-bar nor breadcrumbs on wide framed routes", () => {
     render(
       <MemoryRouter initialEntries={["/"]}>
         <AppLayout>
@@ -377,42 +317,13 @@ describe("AppLayout plugin panel header", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByTestId("app-top-rail-breadcrumbs")).toBeTruthy();
+    expect(screen.queryByTestId("app-window-title-bar")).toBeNull();
     expect(screen.queryByTestId("app-title-bar-page-chrome")).toBeNull();
     expect(screen.queryByTestId("app-title-bar-page-actions")).toBeNull();
+    expect(screen.queryByTestId("app-top-rail-breadcrumbs")).toBeNull();
   });
 
-  it("leaves inspector controls out of the title bar while their page changes state", () => {
-    viewportState.macosChrome = true;
-
-    function RightPanelPage({ isOpen }: { isOpen: boolean }) {
-      useWindowRightPanel({ isOpen, enabled: true });
-
-      return null;
-    }
-
-    function renderRoute(page: ReactNode) {
-      return (
-        <MemoryRouter initialEntries={["/plugins/helm-wiki/wiki"]}>
-          <AppLayout>{page}</AppLayout>
-        </MemoryRouter>
-      );
-    }
-
-    const view = render(renderRoute(null));
-    expect(screen.queryByTestId("window-right-panel-toggle")).toBeNull();
-
-    view.rerender(renderRoute(<RightPanelPage isOpen={false} />));
-    expect(screen.queryByTestId("window-right-panel-toggle")).toBeNull();
-
-    view.rerender(renderRoute(<RightPanelPage isOpen />));
-    expect(screen.queryByTestId("window-right-panel-toggle")).toBeNull();
-
-    view.rerender(renderRoute(null));
-    expect(screen.queryByTestId("window-right-panel-toggle")).toBeNull();
-  });
-
-  it("keeps the title bar without inspector chrome on wide web, Windows, and Linux windows", () => {
+  it("leaves inspector controls out of the top frame on wide web, Windows, and Linux windows", () => {
     function RightPanelPage() {
       useWindowRightPanel({ isOpen: false, enabled: true });
 
@@ -427,7 +338,7 @@ describe("AppLayout plugin panel header", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByTestId("app-window-title-bar")).toBeTruthy();
+    expect(screen.queryByTestId("app-window-title-bar")).toBeNull();
     expect(screen.queryByTestId("window-right-panel-toggle")).toBeNull();
     expect(screen.queryByTestId("app-sidebar-trigger-overlay")).toBeNull();
     expect(screen.getByTestId("app-layout-root").dataset.framed).toBe("");

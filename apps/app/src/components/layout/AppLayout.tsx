@@ -32,7 +32,6 @@ import {
   SidebarProvider,
   SidebarTrigger,
   useIsMobileSidebarOpen,
-  useIsSidebarFramed,
 } from "@/components/ui/sidebar.js";
 import {
   resolveThreadTitleDisplayText,
@@ -93,7 +92,6 @@ import {
   MACOS_CHROME_CONTROL_AXIS_CLASS,
   MACOS_CHROME_CONTROL_NO_DRAG_CLASS,
   MACOS_TRAFFIC_LIGHT_RESERVE_OFFSET_CLASS,
-  MACOS_TRAFFIC_LIGHT_RESERVE_PADDING_CLASS,
   MACOS_WINDOW_DRAG_CLASS,
   shouldReserveMacosTrafficLights,
   shouldUseMacosDesktopChrome,
@@ -126,16 +124,11 @@ import { shouldShowFaviconAttentionDot } from "./faviconAttentionDot";
 import { AppShellFrame } from "./AppShellFrame";
 
 import { NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH } from "@/components/sidebar/navRailWidth";
-import { SidebarHistoryNavigationControls } from "@/components/sidebar/SidebarHistoryNavigationControls";
-import { ScopedProjectTitle } from "@/components/sidebar/ScopedProject";
-import { TITLE_BAR_SEGMENT_CLASS } from "./title-bar-segment";
-import { PluginTitleBarCenter } from "@/components/plugin/PluginTitleBarCenter";
 import {
   hasOpenModal,
   useAppCommandHandler,
   useDesktopMenuTitle,
   useAppCommandShortcut,
-  useIsAppCommandModifierHeld,
 } from "@/components/commands/AppCommandProvider";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { useMobileVisualViewportHeight } from "./useMobileVisualViewportHeight";
@@ -250,22 +243,14 @@ const sidebarOpenAtom = atomWithStorage<boolean>(
 
 interface SidebarStateBridgeProps {
   framed: boolean;
-  usesDesktopChrome: boolean;
   children: ReactNode;
 }
-
-const MACOS_TITLE_BAR_HEIGHT_CLASS =
-  "[--omnyo-window-title-bar-height:calc(var(--omnyo-macos-traffic-light-axis)*2)]";
 
 type SidebarResizeMouseEvent = ReactMouseEvent<HTMLDivElement>;
 
 type SidebarOpenChangeHandler = (open: boolean) => void;
 
-function SidebarStateBridge({
-  framed,
-  usesDesktopChrome,
-  children,
-}: SidebarStateBridgeProps) {
+function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
   const [appOpen, setAppOpen] = useAtom(sidebarOpenAtom);
 
   const { open, setOpen, instantTransition } = usePluginPageSidebarState(
@@ -311,7 +296,6 @@ function SidebarStateBridge({
       width={`${sidebarLiveWidth ?? sidebarWidth}px`}
       collapsedRailWidth={NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH}
       framed={framed}
-      className={usesDesktopChrome ? MACOS_TITLE_BAR_HEIGHT_CLASS : undefined}
       data-testid="app-layout-root"
       defaultOpenMobile={launchesIntoInbox}
       open={open}
@@ -328,33 +312,11 @@ function resetSidebarResizeDocumentState(): void {
 }
 
 interface SidebarTriggerOverlayProps {
-  hostsPageChrome: boolean;
   reserveMacosTrafficLights: boolean;
   usesDesktopChrome: boolean;
 }
 
-function TitleBarShortcutHints({
-  sidebarShortcut,
-}: {
-  sidebarShortcut: ReturnType<typeof useAppCommandShortcut>;
-}) {
-  const back = useAppCommandShortcut("history.back");
-  const forward = useAppCommandShortcut("history.forward");
-
-  return (
-    <span
-      data-title-bar-shortcut-hints=""
-      className="pointer-events-none absolute left-full ml-2 flex items-center gap-1"
-    >
-      <AppCommandShortcutHint shortcut={sidebarShortcut} />
-      <AppCommandShortcutHint shortcut={back} />
-      <AppCommandShortcutHint shortcut={forward} />
-    </span>
-  );
-}
-
 function SidebarTriggerOverlay({
-  hostsPageChrome,
   reserveMacosTrafficLights,
   usesDesktopChrome,
 }: SidebarTriggerOverlayProps) {
@@ -364,7 +326,7 @@ function SidebarTriggerOverlay({
   const { canGoBack, goBack } = useRouteStateHistoryNavigation();
   const tab = document.documentElement.dataset.nativeTabBar;
   const tabRoot = matchPath("/native/*", pathname) !== null;
-  const isFramed = useIsSidebarFramed();
+  const isFramed = !isCompactViewport;
   useWindowVibrancyAttribute(isFramed);
 
   const panelShelfState = usePanelShelfState({
@@ -373,7 +335,6 @@ function SidebarTriggerOverlay({
   });
 
   const shortcut = useAppCommandShortcut("sidebar.toggle");
-  const isShortcutModifierHeld = useIsAppCommandModifierHeld();
 
   const triggerProps = {
     "aria-label": shortcut
@@ -405,65 +366,7 @@ function SidebarTriggerOverlay({
   }, [showsNativeTabLeadingPair]);
 
   if (isFramed) {
-    return (
-      <div
-        data-testid="app-window-title-bar"
-        style={{ zIndex: APP_OVERLAY_LAYER.sidebarTrigger }}
-        className={cn(
-          "fixed top-[env(safe-area-inset-top)] right-[env(safe-area-inset-right)] left-[env(safe-area-inset-left)]",
-          "grid h-(--omnyo-window-title-bar-height) grid-cols-[minmax(min-content,1fr)_auto_minmax(max-content,1fr)] items-center gap-3",
-          reserveMacosTrafficLights
-            ? "[--omnyo-macos-chrome-control-y:calc(var(--omnyo-macos-traffic-light-axis)_-_var(--omnyo-window-title-bar-height)/2)]"
-            : "[--omnyo-macos-chrome-control-y:0px]",
-          MACOS_WINDOW_DRAG_CLASS,
-        )}
-      >
-        <div
-          className={cn(
-            "flex min-w-0 items-center",
-            reserveMacosTrafficLights
-              ? MACOS_TRAFFIC_LIGHT_RESERVE_PADDING_CLASS
-              : BROWSER_SIDEBAR_TRIGGER_INSET_CLASS,
-          )}
-        >
-          <div
-            className={cn(
-              "flex shrink-0 items-center gap-(--omnyo-chrome-control-gap)",
-              MACOS_CHROME_CONTROL_NO_DRAG_CLASS,
-            )}
-          >
-            <SidebarTrigger
-              {...triggerProps}
-              className={TITLE_BAR_SEGMENT_CLASS}
-            />
-            <SidebarHistoryNavigationControls showShortcutHints={false} />
-            <TitleBarShortcutHints sidebarShortcut={shortcut} />
-          </div>
-          {hostsPageChrome ? null : (
-            <nav
-              aria-label="Breadcrumb"
-              data-testid="app-top-rail-breadcrumbs"
-              className={cn(
-                "ml-3 flex min-w-0 flex-1 items-center gap-1.5 [contain:inline-size]",
-                MACOS_CHROME_CONTROL_AXIS_CLASS,
-                isShortcutModifierHeld && "invisible",
-              )}
-            >
-              <ScopedProjectTitle className="shrink-[2]" />
-            </nav>
-          )}
-        </div>
-        <div
-          className={cn(
-            "flex items-center gap-2",
-            MACOS_CHROME_CONTROL_AXIS_CLASS,
-          )}
-        >
-          <PluginTitleBarCenter />
-        </div>
-        <div className="col-start-3" />
-      </div>
-    );
+    return null;
   }
 
   if (usesDesktopChrome) {
@@ -1290,10 +1193,7 @@ export function AppLayout({ children }: AppLayoutProps) {
           <ActionHistoryProvider>
             <ThreadActionsProvider>
               <NeedsYouHost enabled={!isChatOnlyMember}>
-                <SidebarStateBridge
-                  framed
-                  usesDesktopChrome={usesDesktopChrome}
-                >
+                <SidebarStateBridge framed>
                   {canonicalThreadRoutePath !== null ? (
                     <Navigate
                       to={{
@@ -1364,7 +1264,6 @@ export function AppLayout({ children }: AppLayoutProps) {
                     </ToolbarScrollEdgeContext.Provider>
                   </AppShellFrame>
                   <SidebarTriggerOverlay
-                    hostsPageChrome={isThreadView || pluginPanelMatch !== null}
                     reserveMacosTrafficLights={reserveMacosTrafficLights}
                     usesDesktopChrome={usesDesktopChrome}
                   />

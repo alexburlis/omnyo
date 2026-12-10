@@ -521,7 +521,7 @@ afterEach(() => {
 });
 
 describe("AppNavRail", () => {
-  it("hosts the Task Manager plugin card alongside the desktop rail tools", () => {
+  it("keeps the Task Manager plugin card out of the desktop rail destinations", () => {
     setPluginSlotRegistrations(
       "chat-topics",
       registrationSet({
@@ -533,13 +533,11 @@ describe("AppNavRail", () => {
     renderRail(THREAD_PATH);
     const destinations = screen.getByTestId("nav-rail-destinations");
 
-    const taskManager = within(destinations).getByRole("button", {
-      name: "Task Manager",
-    });
-
     expect(
-      taskManager.closest('[data-footer-region="sidebar"]'),
-    ).not.toBeNull();
+      within(destinations).queryByRole("button", {
+        name: "Task Manager",
+      }),
+    ).toBeNull();
   });
 
   it("opens Add project with a folder dropped anywhere on the rail", async () => {

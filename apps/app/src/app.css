@@ -46,14 +46,12 @@
    */
   :root {
     --omnyo-app-chrome-row-height: 3rem;
-    --omnyo-window-title-bar-height: 2.5rem;
-    --omnyo-macos-traffic-light-axis: 26px;
+    --omnyo-macos-traffic-light-axis: 32px;
     --omnyo-chrome-control-gap: 0.25rem;
     --omnyo-panel-chrome-padding: 1rem;
     --omnyo-shell-height: 100dvh;
     --omnyo-window-frame-top: 0px;
     --omnyo-window-frame-lip: 0px;
-    --omnyo-app-footer-height: 36px;
     --omnyo-ios-bottom-trim: 0px;
     --omnyo-sidebar-rail-padding: 8px;
     --omnyo-sidebar-control-size: 28px;
@@ -66,12 +64,6 @@
           var(--omnyo-sidebar-rail-padding)
       )
     );
-  }
-
-  @media (max-width: 767px) {
-    :root {
-      --omnyo-app-footer-height: 0px;
-    }
   }
 
   @media (width < 48rem) and (pointer: coarse) {

@@ -27,6 +27,7 @@ import {
   QuestionPendingStatus,
   useAppQuestionFormController,
 } from "@/components/ui/question-form";
+import { WindowTopRowControls } from "@/components/layout/WindowTopRowControls";
 import {
   useOptionalIsSidebarShowing,
   useSidebarKeepsCollapsedRail,
@@ -319,12 +320,15 @@ function DecisionHeader({
     windowState: desktopWindowState,
   });
 
+  const showsPaneTopControls =
+    ownsWindowTopLeft && !isCompactViewport && !isSidebarShowing;
+
   const windowTopLeftReserveClassName =
     ownsWindowTopLeft && (isCompactViewport || !isSidebarShowing)
       ? !sidebarKeepsCollapsedRail &&
         (reserveMacosTrafficLights
           ? MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
-          : BROWSER_COLLAPSED_HEADER_RESERVE_CLASS)
+          : isCompactViewport && BROWSER_COLLAPSED_HEADER_RESERVE_CLASS)
       : false;
 
   return (
@@ -346,6 +350,9 @@ function DecisionHeader({
             "[html[data-native-tab-leading=pair]_&]:pl-[88px]",
         )}
       >
+        {showsPaneTopControls ? (
+          <WindowTopRowControls placement="pane-header" />
+        ) : null}
         <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold text-foreground">
           <DecisionAttentionDot hasError={hasError} />
           {label}

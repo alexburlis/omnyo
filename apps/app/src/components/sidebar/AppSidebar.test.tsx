@@ -151,7 +151,6 @@ vi.mock("@/components/plugin/PluginSidebarFooterItems", () => ({
 
 vi.mock("@/components/plugin/PluginSidebarFooterCards", () => ({
   PluginSidebarFooterCards: () => null,
-  PluginFooterCenterCards: () => null,
   PluginFooterSidebarCards: () => null,
 }));
 

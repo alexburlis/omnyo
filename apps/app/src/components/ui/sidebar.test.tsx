@@ -465,7 +465,7 @@ describe("framed desktop sidebar", () => {
       true,
     );
     expect(wrapper.className).toContain(
-      "[--omnyo-window-frame-top:calc(var(--omnyo-window-title-bar-height)_+_env(safe-area-inset-top))]",
+      "[--omnyo-window-frame-top:calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-top))]",
     );
     expect(wrapper.classList.contains("pb-(--omnyo-window-frame-bottom)")).toBe(
       true,
@@ -474,10 +474,10 @@ describe("framed desktop sidebar", () => {
       false,
     );
     expect(wrapper.className).toContain(
-      "[--omnyo-window-frame-bottom:calc(max(var(--omnyo-window-frame-lip),var(--omnyo-app-footer-height))_+_env(safe-area-inset-bottom))]",
+      "[--omnyo-window-frame-bottom:calc(var(--omnyo-window-frame-lip)_+_env(safe-area-inset-bottom))]",
     );
     expect(screen.getByTestId("panel").className).toContain(
-      "var(--omnyo-shell-height)_-_var(--omnyo-window-frame-top)_-_var(--omnyo-window-frame-bottom)",
+      "var(--omnyo-shell-height)_-_env(safe-area-inset-top)_-_var(--omnyo-window-frame-bottom)",
     );
 
     for (const edge of [
@@ -510,7 +510,7 @@ describe("framed desktop sidebar", () => {
 });
 
 describe("app footer room", () => {
-  it("shortens the desktop panel, gap and inset by the app footer height", () => {
+  it("uses full shell height without app footer subtraction on unframed desktop sidebars", () => {
     render(
       <CompactViewportOverrideProvider isCompactViewport={false}>
         <SidebarProvider data-testid="wrapper">
@@ -522,10 +522,13 @@ describe("app footer room", () => {
 
     const wrapper = screen.getByTestId("wrapper");
     expect(wrapper.classList.contains("pb-(--omnyo-app-footer-height)")).toBe(
-      true,
+      false,
     );
     expect(screen.getByTestId("panel").className).toContain(
-      "h-[calc(var(--omnyo-shell-height)_-_var(--omnyo-app-footer-height))]",
+      "h-(--omnyo-shell-height)",
+    );
+    expect(screen.getByTestId("panel").className).not.toContain(
+      "--omnyo-app-footer-height",
     );
 
     for (const inFlow of [

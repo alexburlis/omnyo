@@ -9,7 +9,6 @@ const provedRoots = {
   "apps/app/src/components/git-diff/GitDiffCardHeader.tsx": 1,
   "apps/app/src/components/layout/AccountContextMenu.tsx": 1,
   "apps/app/src/components/layout/AppBreadcrumbs.tsx": 2,
-  "apps/app/src/components/layout/AppFooter.tsx": 3,
   "apps/app/src/components/layout/PaneScopeChip.tsx": 1,
   "apps/app/src/components/layout/WindowRightPanelToggle.tsx": 1,
   "apps/app/src/components/notifications/NotificationCenter.tsx": 1,

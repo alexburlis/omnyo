@@ -104,7 +104,7 @@ describe("MobileBottomRail", () => {
     expect(rail.children).toHaveLength(1);
     expect(actions).not.toBeNull();
     expect(within(rail).getByText("usage:footer")).toBeDefined();
-    expect(within(rail).getByText("live:footer")).toBeDefined();
+    expect(within(rail).queryByText("live:footer")).toBeNull();
     expect(
       within(actions as HTMLElement).getByText("task-manager:footer:true"),
     ).toBeDefined();

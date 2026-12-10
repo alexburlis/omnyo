@@ -117,12 +117,12 @@ describe("AppToaster", () => {
     );
   });
 
-  it("places desktop toasts at the bottom right above the status bar and the safe area", async () => {
+  it("places desktop toasts at the bottom right above the safe area", async () => {
     const toaster = await renderToaster(false);
     expect(toaster?.getAttribute("data-x-position")).toBe("right");
     expect(toaster?.getAttribute("data-y-position")).toBe("bottom");
     expect(toaster?.style.getPropertyValue("--offset-bottom")).toBe(
-      "calc(var(--omnyo-app-footer-height, 0px) + env(safe-area-inset-bottom) + 1rem)",
+      "calc(env(safe-area-inset-bottom) + 1rem)",
     );
     expect(toaster?.style.getPropertyValue("--offset-right")).toBe(
       "calc(env(safe-area-inset-right) + 1rem)",

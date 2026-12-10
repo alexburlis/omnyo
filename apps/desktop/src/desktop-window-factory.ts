@@ -46,13 +46,11 @@ type DesktopWindowEvents = DesktopWindowNavigationEvents & {
 
 type DesktopWindowIcon = BrowserWindowConstructorOptions["icon"];
 
-export const MACOS_WINDOW_TOOLBAR_HEIGHT = 52;
-
-const MACOS_TRAFFIC_LIGHT_DIAGONAL_INSET = 18;
+export const MACOS_WINDOW_TOOLBAR_HEIGHT = 64;
 
 const MACOS_TRAFFIC_LIGHT_POSITION = {
-  x: MACOS_TRAFFIC_LIGHT_DIAGONAL_INSET,
-  y: MACOS_TRAFFIC_LIGHT_DIAGONAL_INSET,
+  x: 18,
+  y: 24,
 };
 
 interface DesktopWindowOpenDetails {

@@ -110,22 +110,6 @@ vi.mock("./AppLayoutSidebar", async () => {
   };
 });
 
-vi.mock("./AppFooter", () => ({
-  AppFooter: ({
-    isSettingsActive,
-    settingsToggleRoutePath,
-  }: {
-    isSettingsActive: boolean;
-    settingsToggleRoutePath: string;
-  }) => (
-    <footer
-      data-testid="app-footer"
-      data-settings-active={isSettingsActive}
-      data-settings-route={settingsToggleRoutePath}
-    />
-  ),
-}));
-
 vi.mock("@/hooks/queries/system-queries", () => ({
   useSystemVersion: () => ({ data: undefined, isError: false }),
   useSystemConfig: () => ({
@@ -828,27 +812,13 @@ describe("AppLayout sidebar state is scoped to this tab", () => {
   });
 });
 
-describe("AppLayout app footer", () => {
-  it("renders the app footer inside the app root after the content, with the settings route", () => {
+describe("AppLayout window chrome without title bar or footer", () => {
+  it("renders neither app-window-title-bar nor app-footer on desktop", () => {
     renderLayout(APP_ROUTE);
 
-    const root = getRoot();
-    const footer = screen.getByTestId("app-footer");
-    const inset = document.querySelector('[data-sidebar="inset"]');
-
-    expect(root.contains(footer)).toBe(true);
-    expect(inset?.contains(footer)).toBe(false);
-    expect(
-      (inset?.compareDocumentPosition(footer) ?? 0) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).not.toBe(0);
-    expect(footer.dataset.settingsActive).toBe("false");
-
-    fireEvent.click(screen.getByRole("link", { name: SETTINGS_ROUTE }));
-
-    expect(screen.getByTestId("app-footer").dataset.settingsActive).toBe(
-      "true",
-    );
+    expect(screen.queryByTestId("app-window-title-bar")).toBeNull();
+    expect(screen.queryByTestId("app-footer")).toBeNull();
+    expect(screen.queryByTestId("window-tab-strip")).toBeNull();
   });
 });
 

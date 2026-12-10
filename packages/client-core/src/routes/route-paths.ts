@@ -4,6 +4,8 @@ export const APP_ROOT_ROUTE_PATH = "/";
 
 export const AUTH_CALLBACK_ROUTE_PATH = "/auth/callback";
 
+export const NEEDS_YOU_ROUTE_PATH = "/needs-you";
+
 export const SETTINGS_ROUTE_PATH = "/settings";
 
 export const SETTINGS_SECTION_ROUTE_PATH = "/settings/:section";
@@ -300,6 +302,7 @@ export function parseMessageLink(href: string): MessageLinkTarget | null {
 export const ROUTE_PATTERNS: readonly string[] = [
   APP_ROOT_ROUTE_PATH,
   AUTH_CALLBACK_ROUTE_PATH,
+  NEEDS_YOU_ROUTE_PATH,
   SETTINGS_ROUTE_PATH,
   SETTINGS_SECTION_ROUTE_PATH,
   SETTINGS_PROJECT_ROUTE_PATH,

@@ -1,7 +1,6 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { SidebarFooterStateProvider } from "@/components/sidebar/SidebarFooterState";
 import { SidebarInset } from "@/components/ui/sidebar.js";
-import { AppFooter } from "./AppFooter";
 import {
   AppLayoutSidebar,
   type ActivePluginPageSidebar,
@@ -44,10 +43,6 @@ export function AppShellFrame({
         settingsToggleRoutePath={settingsToggleRoutePath}
       />
       <SidebarInset>{children}</SidebarInset>
-      <AppFooter
-        isSettingsActive={mode === "settings"}
-        settingsToggleRoutePath={settingsToggleRoutePath}
-      />
     </SidebarFooterStateProvider>
   );
 }

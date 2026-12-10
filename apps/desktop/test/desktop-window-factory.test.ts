@@ -480,7 +480,7 @@ describe("desktop window factory", () => {
     expect(
       createdWindows[0]?.options.webPreferences?.additionalArguments,
     ).toEqual(["--omnyo-window-vibrancy=sidebar"]);
-    expect(createdWindows[0]?.sheetOffset).toBe(52);
+    expect(createdWindows[0]?.sheetOffset).toBe(64);
     expect(
       createdWindows[0]?.webContents.listenerCount("did-change-theme-color"),
     ).toBe(0);
@@ -505,7 +505,7 @@ describe("desktop window factory", () => {
     ]);
     expect(createdWindows[0]?.options.trafficLightPosition).toEqual({
       x: 18,
-      y: 18,
+      y: 24,
     });
     expect(createdWindows[0]?.loadedUrls).toEqual(["http://127.0.0.1:38886"]);
     expect(createdWindows[1]?.loadedUrls).toEqual(["http://127.0.0.1:38886"]);

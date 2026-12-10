@@ -53,7 +53,7 @@ export function selectProjectRailCatalog(
   const { ordered: projects } = arrangeByStoredOrder({
     items: [...catalog.projects, catalog.personalProject],
     getId: (project) => project.id,
-    storedOrder: catalog.orderedProjectIds,
+    storedOrder: catalog.orderedProjectIds ?? [],
   });
 
   const threads = projects.flatMap((project) => project.threads);

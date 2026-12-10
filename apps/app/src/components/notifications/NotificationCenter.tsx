@@ -142,87 +142,90 @@ function NotificationRow({
             focused && "bg-state-hover",
           )}
         >
-      <div
-        className={cn(
-          "flex size-7 shrink-0 items-center justify-center rounded-full",
-          TONE_BADGE_CLASS[notification.tone],
-        )}
-      >
-        <Icon
-          name={iconForTone(notification.tone)}
-          aria-hidden
-          className={cn(
-            "size-3.5",
-            notification.tone === "loading" && "animate-spin",
-          )}
-        />
-      </div>
-      <div className="min-w-0 flex-1 pt-0.5">
-        <div ref={bodyRef}>
-          <div className="flex min-w-0 items-baseline gap-2">
-            <div className="min-w-0 flex-1 break-words text-sm font-medium leading-5">
-              {notification.title}
-            </div>
-            <div
+          <div
+            className={cn(
+              "flex size-7 shrink-0 items-center justify-center rounded-full",
+              TONE_BADGE_CLASS[notification.tone],
+            )}
+          >
+            <Icon
+              name={iconForTone(notification.tone)}
+              aria-hidden
               className={cn(
-                "shrink-0 text-xs leading-5 text-subtle-foreground tabular-nums",
-                ROW_TIME_HIDE_CLASS,
+                "size-3.5",
+                notification.tone === "loading" && "animate-spin",
               )}
+            />
+          </div>
+          <div className="min-w-0 flex-1 pt-0.5">
+            <div ref={bodyRef}>
+              <div className="flex min-w-0 items-baseline gap-2">
+                <div className="min-w-0 flex-1 break-words text-sm font-medium leading-5">
+                  {notification.title}
+                </div>
+                <div
+                  className={cn(
+                    "shrink-0 text-xs leading-5 text-subtle-foreground tabular-nums",
+                    ROW_TIME_HIDE_CLASS,
+                  )}
+                >
+                  {formatRelativeTime({
+                    timestamp: notification.createdAt,
+                    now,
+                  })}
+                </div>
+              </div>
+              {notification.description === null ? null : (
+                <div className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">
+                  {notification.description}
+                </div>
+              )}
+            </div>
+            {notification.actions.length === 0 ? null : (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {notification.actions.map((action) => (
+                  <Button
+                    key={action.kind}
+                    ref={(node) => {
+                      actionButtonsRef.current.set(action.kind, node);
+                    }}
+                    type="button"
+                    size="xs"
+                    variant="soft"
+                    onClick={(event) => {
+                      action.run(event);
+
+                      if (action.kind === "undo") {
+                        dismissNotification(notification.id);
+
+                        return;
+                      }
+
+                      if (action.kind === "open") onOpenAction?.();
+                    }}
+                  >
+                    {action.label}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className={ROW_ACTIONS_REVEAL_CLASS}>
+            <NotificationCopyButton
+              bodyRef={bodyRef}
+              notification={notification}
+              now={now}
+            />
+            <button
+              type="button"
+              aria-label="Dismiss notification"
+              className={ROW_ACTION_CLASS}
+              onClick={dismissItem}
             >
-              {formatRelativeTime({ timestamp: notification.createdAt, now })}
-            </div>
+              <Icon name="X" className="size-3.5" />
+            </button>
           </div>
-          {notification.description === null ? null : (
-            <div className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">
-              {notification.description}
-            </div>
-          )}
-        </div>
-        {notification.actions.length === 0 ? null : (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            {notification.actions.map((action) => (
-              <Button
-                key={action.kind}
-                ref={(node) => {
-                  actionButtonsRef.current.set(action.kind, node);
-                }}
-                type="button"
-                size="xs"
-                variant="soft"
-                onClick={(event) => {
-                  action.run(event);
-
-                  if (action.kind === "undo") {
-                    dismissNotification(notification.id);
-
-                    return;
-                  }
-
-                  if (action.kind === "open") onOpenAction?.();
-                }}
-              >
-                {action.label}
-              </Button>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className={ROW_ACTIONS_REVEAL_CLASS}>
-        <NotificationCopyButton
-          bodyRef={bodyRef}
-          notification={notification}
-          now={now}
-        />
-        <button
-          type="button"
-          aria-label="Dismiss notification"
-          className={ROW_ACTION_CLASS}
-          onClick={dismissItem}
-        >
-          <Icon name="X" className="size-3.5" />
-        </button>
-      </div>
-    </li>
+        </li>
       </ContextMenuTrigger>
       <ContextMenuContent aria-label={truncateMenuLabel(titleLabel)}>
         {notification.actions.map((action) => (
@@ -323,7 +326,7 @@ export function NotificationCenter() {
       <PopoverAnchor asChild>
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed right-[calc(env(safe-area-inset-right)_+_1rem)] bottom-[calc(var(--omnyo-app-footer-height,0px)_+_env(safe-area-inset-bottom)_+_1rem)] size-0"
+          className="pointer-events-none fixed right-[calc(env(safe-area-inset-right)_+_1rem)] bottom-[calc(env(safe-area-inset-bottom)_+_1rem)] size-0"
         />
       </PopoverAnchor>
       <PopoverContent

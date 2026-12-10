@@ -75,10 +75,6 @@ vi.mock("@/components/sidebar/AppSidebar", () => ({
   AppSidebar: () => <aside data-testid="app-sidebar" />,
 }));
 
-vi.mock("./AppFooter", () => ({
-  AppFooter: () => <footer data-testid="app-footer" />,
-}));
-
 vi.mock("@/hooks/queries/system-queries", () => ({
   useUiPreferences: () => ({ data: undefined, isError: false }),
   useSystemConfig: () => ({

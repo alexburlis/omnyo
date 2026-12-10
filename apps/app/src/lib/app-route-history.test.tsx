@@ -199,7 +199,7 @@ async function clickAndExpectPath(label: string, path: string) {
 }
 
 async function expectSidebarButtonState(
-  label: "Go back" | "Go forward",
+  label: "Back" | "Forward",
   disabled: boolean,
 ) {
   await waitFor(() => {
@@ -283,30 +283,30 @@ describe("useRouteStateHistoryNavigation", () => {
       </MemoryRouter>,
     );
 
-    await expectSidebarButtonState("Go back", true);
-    await expectSidebarButtonState("Go forward", true);
+    await expectSidebarButtonState("Back", true);
+    await expectSidebarButtonState("Forward", true);
 
     await clickAndExpectPath("/skills", "/skills");
 
-    await expectSidebarButtonState("Go back", false);
-    await expectSidebarButtonState("Go forward", true);
+    await expectSidebarButtonState("Back", false);
+    await expectSidebarButtonState("Forward", true);
 
     await clickAndExpectPath(TOOL_SKILL_DETAIL_ROUTE, TOOL_SKILL_DETAIL_ROUTE);
-    fireEvent.contextMenu(screen.getByRole("button", { name: "Go back" }), {
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Back" }), {
       button: 2,
     });
 
     const backMenu = await screen.findByRole("menu", {
-      name: "Go back options",
+      name: "Back options",
     });
 
     expect(backMenu.textContent).toContain("History");
-    fireEvent.click(screen.getByRole("menuitem", { name: /^Go back/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Back/ }));
     await waitFor(() => {
       expect(screen.getByTestId("path").textContent).toBe("/skills");
     });
 
-    await expectSidebarButtonState("Go forward", false);
+    await expectSidebarButtonState("Forward", false);
   });
 
   it("redirects remounted automation edit routes without duplicate history entries", async () => {

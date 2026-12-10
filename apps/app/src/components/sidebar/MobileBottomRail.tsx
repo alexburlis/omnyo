@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { FooterStatusLine } from "@/components/plugin/FooterStatusLine";
 import {
-  PluginFooterCenterCards,
   PluginFooterSidebarCards,
   PluginSidebarFooterCards,
 } from "@/components/plugin/PluginSidebarFooterCards";
@@ -33,7 +32,6 @@ export function MobileBottomRail({
           <FooterStatusLine fadePx={12}>
             <div className="flex h-full items-center gap-1.5 pl-0.5 empty:hidden">
               <PluginSidebarFooterCards placement="status" />
-              <PluginFooterCenterCards />
             </div>
           </FooterStatusLine>
           <div

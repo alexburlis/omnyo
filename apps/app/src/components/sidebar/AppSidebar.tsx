@@ -6,6 +6,8 @@ import {
   type ReactNode,
 } from "react";
 import { SidebarScopeHeader } from "./SidebarScopeHeader";
+import { WindowLeftColumnTopRow } from "@/components/layout/WindowTopRowControls";
+import { PluginFooterSidebarCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { PluginSidebarEntry } from "@/components/plugin/PluginSidebarEntry";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { THREAD_JUMP_APP_COMMAND_IDS } from "@omnyo/domain";
@@ -292,9 +294,17 @@ export function AppSidebar({
             <div
               data-testid="nav-rail-header"
               data-sidebar-header-slot=""
-              className="flex h-full min-w-0 flex-1 items-center"
+              className="flex h-full min-w-0 flex-1 items-center gap-1"
             >
               <NavRailNewThreadButton />
+              {!isCompactViewport ? (
+                <div
+                  data-footer-region="sidebar"
+                  className="contents [&_.ct-task-toggle]:size-7"
+                >
+                  <PluginFooterSidebarCards />
+                </div>
+              ) : null}
             </div>
           )
         }
@@ -403,6 +413,7 @@ export function AppSidebar({
         splitEnabled
       >
         <Sidebar ref={sidebarRef}>
+          <WindowLeftColumnTopRow />
           <div
             className={cn(
               "grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)]",

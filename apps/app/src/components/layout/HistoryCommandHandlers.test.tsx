@@ -189,7 +189,7 @@ describe("HistoryCommandHandlers", () => {
     await waitFor(() =>
       expect(
         screen
-          .getByRole("button", { name: "Go back" })
+          .getByRole("button", { name: "Back" })
           .getAttribute("aria-disabled") === "true",
       ).toBe(false),
     );
@@ -202,7 +202,7 @@ describe("HistoryCommandHandlers", () => {
     await waitFor(() =>
       expect(
         screen
-          .getByRole("button", { name: "Go forward" })
+          .getByRole("button", { name: "Forward" })
           .getAttribute("aria-disabled") === "true",
       ).toBe(false),
     );
@@ -214,7 +214,7 @@ describe("HistoryCommandHandlers", () => {
     await waitFor(() =>
       expect(
         screen
-          .getByRole("button", { name: "Go forward" })
+          .getByRole("button", { name: "Forward" })
           .getAttribute("aria-disabled") === "true",
       ).toBe(true),
     );
@@ -224,8 +224,8 @@ describe("HistoryCommandHandlers", () => {
   it("shows each sidebar arrow's shortcut in its tooltip", async () => {
     renderAt(A);
     open(B);
-    const back = screen.getByRole("button", { name: "Go back" });
-    const forward = screen.getByRole("button", { name: "Go forward" });
+    const back = screen.getByRole("button", { name: "Back" });
+    const forward = screen.getByRole("button", { name: "Forward" });
     const backDefinition = mocks.backBinding.shortcut;
     const forwardDefinition = mocks.forwardBinding.shortcut;
 
@@ -255,7 +255,7 @@ describe("HistoryCommandHandlers", () => {
 
     await waitFor(() => {
       const [tooltip] = screen.queryAllByRole("tooltip");
-      expect(tooltip?.textContent?.trim()).toBe(backShortcut.label);
+      expect(tooltip?.textContent?.trim()).toBe(`Back ${backShortcut.label}`);
       expect(tooltip?.querySelector("kbd")?.textContent).toBe(
         backShortcut.label,
       );

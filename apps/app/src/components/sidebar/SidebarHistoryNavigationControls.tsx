@@ -44,7 +44,7 @@ interface SidebarHistoryNavButtonProps {
 }
 
 const SIDEBAR_HISTORY_NAV_BUTTON_CLASS = cn(
-  "h-7 w-7 rounded-lg pointer-coarse:h-8 pointer-coarse:w-9",
+  "h-7 w-7 rounded-[8px] pointer-coarse:h-8 pointer-coarse:w-9",
   "text-(--chrome-foreground) ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2",
 );
 
@@ -84,13 +84,15 @@ function SidebarHistoryNavButton({
               </Button>
             </TooltipTrigger>
             <TooltipContent className="px-1.5 py-1">
+              {label}
               {shortcut ? (
-                <kbd className="font-sans leading-4 tabular-nums">
-                  {shortcut.label}
-                </kbd>
-              ) : (
-                label
-              )}
+                <>
+                  {" "}
+                  <kbd className="font-sans leading-4 tabular-nums">
+                    {shortcut.label}
+                  </kbd>
+                </>
+              ) : null}
             </TooltipContent>
           </Tooltip>
         </span>
@@ -176,7 +178,7 @@ export function SidebarHistoryNavigationControls({
       <SidebarHistoryNavButton
         command="history.back"
         icon="ChevronLeft"
-        label="Go back"
+        label="Back"
         disabled={!canGoBack}
         entries={backEntries}
         onClick={handleBack}
@@ -185,7 +187,7 @@ export function SidebarHistoryNavigationControls({
       <SidebarHistoryNavButton
         command="history.forward"
         icon="ChevronRight"
-        label="Go forward"
+        label="Forward"
         disabled={!canGoForward}
         entries={forwardEntries}
         onClick={handleForward}

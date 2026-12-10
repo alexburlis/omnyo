@@ -29,10 +29,7 @@ import {
   useSettings,
 } from "@/lib/plugin-sdk-hooks";
 import { resetAllCrashedPluginSlotsForTest } from "./PluginSlotMount";
-import {
-  PluginFooterCenterCards,
-  PluginSidebarFooterCards,
-} from "./PluginSidebarFooterCards";
+import { PluginSidebarFooterCards } from "./PluginSidebarFooterCards";
 import { makePluginRegistrationSet as registrationSet } from "@/test/fixtures/plugins";
 import { SidebarThreadEntriesTestProvider } from "@/test/sidebarThreadEntriesTestProvider";
 
@@ -240,7 +237,6 @@ describe("PluginSidebarFooterCards", () => {
         </section>
         <section aria-label="App footer">
           <PluginSidebarFooterCards placement="footer" />
-          <PluginFooterCenterCards />
         </section>
       </MemoryRouter>,
     );
@@ -262,7 +258,6 @@ describe("PluginSidebarFooterCards", () => {
       Array.from(group.querySelectorAll("span"), (span) => span.textContent),
     ).toEqual(["Usage in footer", "Resources in footer"]);
     expect(within(group).getAllByRole("separator")).toHaveLength(1);
-    expect(within(footer).getByText("Office in footer")).toBeDefined();
     expect(within(group).queryByText("Office in footer")).toBeNull();
   });
 

@@ -65,7 +65,6 @@ import {
 import {
   CHROME_ROW_HEIGHT_CLASS,
   getOmnyoDesktopInfo,
-  MACOS_CHROME_CONTROL_AXIS_CLASS,
   MACOS_WINDOW_DRAG_CLASS,
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
@@ -146,7 +145,6 @@ import {
   railBadgeLabel,
 } from "./rail-badge-data";
 import { useRailPluginBadges } from "./useRailPluginBadges";
-import { PluginFooterSidebarCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { RailToolsLauncher } from "./RailToolsLauncher";
 import { useRailToolPins } from "./useRailToolPins";
 import { useRailToolFold } from "./useRailToolFold";
@@ -892,11 +890,6 @@ export function AppNavRail({
                           />
                         ))
                       )}
-                      {!isCompactViewport && (
-                        <div data-footer-region="sidebar" className="contents">
-                          <PluginFooterSidebarCards />
-                        </div>
-                      )}
                       <RailToolsLauncher
                         tools={toolItems}
                         pinnedKeys={pinnedKeys}
@@ -1070,7 +1063,6 @@ export function NavRailNewThreadButton() {
   const { items, actions, isShortcutModifierHeld } = useSidebarNavigation();
   const split = useSidebarNavigationSplit(NEW_THREAD_NAVIGATION_ITEM_ID);
   const openBesideLabel = useOpenBesideLabel();
-  const [desktopInfo] = useState(getOmnyoDesktopInfo);
 
   const item = items.find(
     (candidate) => candidate.action.kind === "new-thread",
@@ -1086,12 +1078,7 @@ export function NavRailNewThreadButton() {
           type="button"
           size="sm"
           variant="ghost"
-          className={cn(
-            PROJECT_LIST_ACTION_BUTTON_CLASS,
-            "w-auto flex-1",
-            shouldUseMacosDesktopChrome(desktopInfo) &&
-              MACOS_CHROME_CONTROL_AXIS_CLASS,
-          )}
+          className={cn(PROJECT_LIST_ACTION_BUTTON_CLASS, "w-auto flex-1")}
           disabled={item.isDisabled}
           {...appCommandTarget("thread.new")}
           aria-keyshortcuts={item.shortcut?.ariaKeyShortcuts}

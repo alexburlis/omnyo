@@ -15,10 +15,11 @@ import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
 import { QuickCreateProjectProvider } from "@/hooks/useQuickCreateProject";
 import { ProjectActionsProvider } from "@/components/project/ProjectActionsProvider";
 import { ThreadActionsProvider } from "@/components/thread/ThreadActionsProvider";
-import { AppFooter } from "@/components/layout/AppFooter";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
+import { MobileBottomRail } from "@/components/sidebar/MobileBottomRail";
+import { PluginSidebarFooterItems } from "@/components/plugin/PluginSidebarFooterItems";
 import { SidebarFooterStateProvider } from "@/components/sidebar/SidebarFooterState";
-import { SidebarProvider } from "@/components/ui/sidebar";
+import { SidebarMenu, SidebarProvider } from "@/components/ui/sidebar";
 import { MessageActionBar } from "@/components/thread/timeline/MessageActionBar";
 import { buildMessageActions } from "@/components/thread/timeline/message-actions";
 import {
@@ -129,6 +130,7 @@ function renderAppSidebar() {
       threads: [],
     },
     projects: [],
+    orderedProjectIds: [],
   });
 
   return render(
@@ -150,10 +152,6 @@ function renderAppSidebar() {
                             renderRail={() => null}
                             railFooter={null}
                             alternateBody={null}
-                          />
-                          <AppFooter
-                            isSettingsActive={false}
-                            settingsToggleRoutePath="/settings"
                           />
                         </SidebarFooterStateProvider>
                       </SidebarProvider>
@@ -207,36 +205,73 @@ describe("docs anatomy manifest", () => {
     expect(info).toBeLessThan(diff);
   });
 
-  it("matches the desktop shell's section order, with the app footer after the sidebar", () => {
+  it("matches the desktop shell's sidebar section order without an app footer", () => {
     registerTestPlugin();
     const { container } = renderAppSidebar();
 
     const sectionSelectors: Record<string, string> = {
       "top-reserve": '[data-testid="app-sidebar-top-reserve-row"]',
       "thread-list": '[data-sidebar="content"]',
-      footer: "[data-app-footer]",
     };
 
     expect(container.querySelector('[data-sidebar="footer"]')).toBeNull();
+    expect(container.querySelector("[data-app-footer]")).toBeNull();
 
-    expect(Object.keys(sectionSelectors).sort()).toEqual(
-      [...manifest.appSidebar].sort(),
+    expect(
+      manifest.appSidebar.filter((key: string) => key !== "footer"),
+    ).toEqual(["top-reserve", "thread-list"]);
+
+    const sections = ["top-reserve", "thread-list"].map(
+      (key): [string, Element] => {
+        const element = container.querySelector(sectionSelectors[key]);
+        expect(element, `missing sidebar section "${key}"`).not.toBeNull();
+
+        return [key, element as Element];
+      },
     );
-
-    const sections = manifest.appSidebar.map((key): [string, Element] => {
-      const element = container.querySelector(sectionSelectors[key]);
-      expect(element, `missing sidebar section "${key}"`).not.toBeNull();
-
-      return [key, element as Element];
-    });
 
     expectDocumentOrder(sections);
   });
 
-  it("matches the app footer's item order", () => {
+  it("matches the mobile rail footer item order", () => {
     registerTestPlugin();
-    const { container } = renderAppSidebar();
-    const footer = container.querySelector("[data-app-footer]");
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+
+    const { container } = render(
+      <MemoryRouter initialEntries={["/"]}>
+        <JotaiProvider>
+          <QueryClientProvider client={queryClient}>
+            <TooltipProvider delayDuration={0}>
+              <AppCommandProvider>
+                <SidebarProvider>
+                  <SidebarFooterStateProvider>
+                    <MobileBottomRail settings={null}>
+                      <SidebarMenu aria-label="Footer actions">
+                        <PluginSidebarFooterItems
+                          placement="footer"
+                          onCustomize={() => {}}
+                          activeDisclosureKey={null}
+                          onDisclosureCommand={() => {}}
+                          onNavigate={() => {}}
+                        />
+                      </SidebarMenu>
+                    </MobileBottomRail>
+                  </SidebarFooterStateProvider>
+                </SidebarProvider>
+              </AppCommandProvider>
+            </TooltipProvider>
+          </QueryClientProvider>
+        </JotaiProvider>
+      </MemoryRouter>,
+    );
+
+    const footer = container.querySelector(
+      '[data-testid="sidebar-bottom-rail"]',
+    );
+
     expect(footer).not.toBeNull();
 
     const footerSelectors: Record<string, () => Element | null> = {

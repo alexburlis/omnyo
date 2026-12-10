@@ -13,8 +13,7 @@ const COMPACT_TOAST_OFFSET: NonNullable<ToasterProps["offset"]> = {
 
 const DESKTOP_TOAST_OFFSET: NonNullable<ToasterProps["offset"]> = {
   right: "calc(env(safe-area-inset-right) + 1rem)",
-  bottom:
-    "calc(var(--omnyo-app-footer-height, 0px) + env(safe-area-inset-bottom) + 1rem)",
+  bottom: "calc(env(safe-area-inset-bottom) + 1rem)",
 };
 
 const TOAST_SWIPE_DIRECTIONS: NonNullable<ToasterProps["swipeDirections"]> = [

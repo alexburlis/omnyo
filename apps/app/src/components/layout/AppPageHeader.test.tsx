@@ -67,10 +67,12 @@ afterEach(() => {
 });
 
 describe("AppPageHeader window top-left reserve", () => {
-  it("reserves the browser trigger slot when the sidebar slides fully away", () => {
-    expect(renderHeaderReserve({})).toEqual([
-      BROWSER_COLLAPSED_HEADER_RESERVE_CLASS,
-    ]);
+  it("renders inline top-row controls instead of empty reserve on non-macOS desktop", () => {
+    expect(renderHeaderReserve({})).toEqual([]);
+    expect(screen.getByTestId("window-top-row-controls")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Show sidebar" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Forward" })).toBeDefined();
   });
 
   it("reserves nothing beside a collapsed rail, which keeps the trigger", () => {

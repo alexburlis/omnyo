@@ -120,17 +120,6 @@ export function PluginSidebarFooterCards({
   );
 }
 
-export function PluginFooterCenterCards() {
-  const { sidebarFooterCards } = usePluginSlots();
-
-  return otherCards(sidebarFooterCards).map((slot, index) => (
-    <Fragment key={`${slot.pluginId}/${slot.id}/${slot.generation}`}>
-      {index > 0 ? <FooterDivider /> : null}
-      <PluginSidebarFooterCard slot={slot} placement="footer" />
-    </Fragment>
-  ));
-}
-
 export function PluginFooterSidebarCards() {
   const { sidebarFooterCards } = usePluginSlots();
 

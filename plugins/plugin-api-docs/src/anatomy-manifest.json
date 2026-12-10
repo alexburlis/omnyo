@@ -1,5 +1,5 @@
 {
-  "$comment": "Shared UI-anatomy contract between the Plugin Guide surface fixtures (wireframes.tsx) and the real app. Ordered regions are rendered by both sides. On desktop the appSidebar footer region is the app footer that spans the window below the sidebar and content (AppFooter); on compact viewports it stays inside the sidebar drawer. surfaceFixtures records authoritative source anchors plus the minimum deterministic fidelity and states for interaction-heavy fixtures.",
+  "$comment": "Shared UI-anatomy contract between the Plugin Guide surface fixtures (wireframes.tsx) and the real app. Ordered regions are rendered by both sides. surfaceFixtures records authoritative source anchors plus the minimum deterministic fidelity and states for interaction-heavy fixtures.",
   "appSidebar": ["top-reserve", "thread-list", "footer"],
   "sidebarFooter": ["plugin-footer-items"],
   "messageActionBar": ["copy", "edit", "plugin-actions"],
@@ -248,12 +248,17 @@
           ]
         },
         {
-          "path": "apps/app/src/components/layout/AppFooter.tsx",
+          "path": "apps/app/src/components/sidebar/AppSidebar.tsx",
           "anchors": [
-            "<PluginSidebarFooterCards placement=\"footer\" />",
             "<PluginSidebarFooterItems",
-            "<PluginSidebarFooterDisclosure",
-            "side=\"top\""
+            "<PluginSidebarFooterDisclosure"
+          ]
+        },
+        {
+          "path": "apps/app/src/components/sidebar/MobileBottomRail.tsx",
+          "anchors": [
+            "<PluginSidebarFooterCards placement=\"status\" />",
+            "<PluginFooterSidebarCards />"
           ]
         }
       ]
