@@ -92,6 +92,33 @@ async function waitForFile(path, timeoutMs = 5000) {
   throw new Error(`Timed out waiting for file: ${path}`);
 }
 
+async function waitForWaitingLabels(
+  queueDir,
+  expectedLabels,
+  timeoutMs = 5000,
+) {
+  const deadline = Date.now() + timeoutMs;
+  let lastLabels = [];
+
+  while (Date.now() < deadline) {
+    const status = await runStatusJson(queueDir);
+    lastLabels = status.waiting.map((entry) => entry.label);
+
+    if (
+      lastLabels.length === expectedLabels.length &&
+      expectedLabels.every((label, index) => lastLabels[index] === label)
+    ) {
+      return status;
+    }
+
+    await new Promise((done) => setTimeout(done, 25));
+  }
+
+  throw new Error(
+    `Timed out waiting for queue waiters ${JSON.stringify(expectedLabels)} (saw ${JSON.stringify(lastLabels)})`,
+  );
+}
+
 test("concurrent contenders in distinct scopes run strictly sequentially in FIFO order without overlap", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "omnyo-queue-fifo-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -146,7 +173,7 @@ test("concurrent contenders in distinct scopes run strictly sequentially in FIFO
     [process.execPath, "-e", workerScript, eventsPath, "job-2"],
   );
 
-  await new Promise((done) => setTimeout(done, 80));
+  await waitForWaitingLabels(queueDir, ["job-2"]);
 
   const third = runQueued(
     queueDir,
@@ -154,17 +181,7 @@ test("concurrent contenders in distinct scopes run strictly sequentially in FIFO
     [process.execPath, "-e", workerScript, eventsPath, "job-3"],
   );
 
-  const waitDeadline = Date.now() + 5000;
-
-  while (Date.now() < waitDeadline) {
-    const st = await runStatusJson(queueDir);
-
-    if (st.waiting.length === 2) {
-      break;
-    }
-
-    await new Promise((done) => setTimeout(done, 25));
-  }
+  await waitForWaitingLabels(queueDir, ["job-2", "job-3"]);
 
   await writeFile(firstRelease, "go");
 
@@ -255,7 +272,7 @@ test("same-scope supersede aborts active older job and collapses older queued wa
     ],
   );
 
-  await new Promise((done) => setTimeout(done, 40));
+  await waitForWaitingLabels(queueDir, ["same-wt-queued-1"]);
 
   const latestQueued = runQueued(
     queueDir,
@@ -453,7 +470,7 @@ test("no-preempt protects active publish phase from both release and same-scope 
     ],
   );
 
-  await new Promise((done) => setTimeout(done, 50));
+  await waitForWaitingLabels(queueDir, ["normal-waiter"]);
 
   const nextRelease = runQueued(
     queueDir,
@@ -473,9 +490,11 @@ test("no-preempt protects active publish phase from both release and same-scope 
     ],
   );
 
-  await new Promise((done) => setTimeout(done, 60));
+  const status = await waitForWaitingLabels(queueDir, [
+    "publish-1.0.337",
+    "normal-waiter",
+  ]);
 
-  const status = await runStatusJson(queueDir);
   assert.equal(status.owner?.label, "publish-1.0.336");
   assert.equal(status.owner?.preemptible, false);
   assert.deepEqual(
