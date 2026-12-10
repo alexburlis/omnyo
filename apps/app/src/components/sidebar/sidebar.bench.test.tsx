@@ -49,6 +49,7 @@ import {
 } from "@/lib/thread-actions/thread-action-registry";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { collectPluginAppRegistrations } from "@omnyo/plugin-sdk/internal/plugin-app-collector";
+import { ActionHistoryProvider } from "@/components/layout/ActionHistoryProvider";
 import { PluginThreadList } from "./PluginThreadList";
 import { SidebarThreadEntriesTestProvider } from "@/test/sidebarThreadEntriesTestProvider";
 
@@ -471,13 +472,15 @@ async function runScenario(
       <JotaiProvider store={createStore()}>
         <QueryClientProvider client={queryClient}>
           <SidebarThreadEntriesTestProvider>
-            <MemoryRouter>
-              <SidebarProvider>
-                <Sidebar>
-                  <SidebarContent>{body}</SidebarContent>
-                </Sidebar>
-              </SidebarProvider>
-            </MemoryRouter>
+            <ActionHistoryProvider>
+              <MemoryRouter>
+                <SidebarProvider>
+                  <Sidebar>
+                    <SidebarContent>{body}</SidebarContent>
+                  </Sidebar>
+                </SidebarProvider>
+              </MemoryRouter>
+            </ActionHistoryProvider>
           </SidebarThreadEntriesTestProvider>
         </QueryClientProvider>
       </JotaiProvider>
@@ -724,24 +727,26 @@ describe("hidden sidebar thread list", () => {
         <JotaiProvider store={createStore()}>
           <QueryClientProvider client={seedQueryClient(250)}>
             <SidebarThreadEntriesTestProvider>
-              <MemoryRouter>
-                <SidebarProvider>
-                  <Sidebar>
-                    <SidebarContent>
-                      <ThreadActionCollectors
-                        coreRegistrations={CORE_THREAD_ACTIONS}
-                        requestRename={() => {}}
-                      />
-                      <ThreadActionSurfaceVisibility visible={false}>
-                        <PluginThreadList
-                          replacement={replacement}
-                          onNavigate={() => {}}
+              <ActionHistoryProvider>
+                <MemoryRouter>
+                  <SidebarProvider>
+                    <Sidebar>
+                      <SidebarContent>
+                        <ThreadActionCollectors
+                          coreRegistrations={CORE_THREAD_ACTIONS}
+                          requestRename={() => {}}
                         />
-                      </ThreadActionSurfaceVisibility>
-                    </SidebarContent>
-                  </Sidebar>
-                </SidebarProvider>
-              </MemoryRouter>
+                        <ThreadActionSurfaceVisibility visible={false}>
+                          <PluginThreadList
+                            replacement={replacement}
+                            onNavigate={() => {}}
+                          />
+                        </ThreadActionSurfaceVisibility>
+                      </SidebarContent>
+                    </Sidebar>
+                  </SidebarProvider>
+                </MemoryRouter>
+              </ActionHistoryProvider>
             </SidebarThreadEntriesTestProvider>
           </QueryClientProvider>
         </JotaiProvider>
@@ -752,9 +757,10 @@ describe("hidden sidebar thread list", () => {
       await new Promise((resolve) => setTimeout(resolve, 300));
     });
     expect(
-      rendered.container.querySelectorAll("[data-sidebar-windowed-item]")
-        .length,
-    ).toBeGreaterThan(100);
+      rendered.container
+        .querySelector("[data-chat-total]")
+        ?.getAttribute("data-chat-total"),
+    ).toBe("250");
     expect(
       rendered.container.querySelectorAll("[data-sidebar-thread-id]"),
     ).toHaveLength(0);

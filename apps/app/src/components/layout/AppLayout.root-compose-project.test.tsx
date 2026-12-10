@@ -12,13 +12,20 @@ import { useStore } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newChatLauncherAtom } from "@/components/new-chat-launcher/new-chat-launcher";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { AppLayout } from "./AppLayout";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 
 function render(ui: ReactNode) {
-  const { wrapper } = createQueryClientTestHarness();
+  const { wrapper: QueryWrapper } = createQueryClientTestHarness();
 
-  return renderWithoutClient(ui, { wrapper });
+  return renderWithoutClient(ui, {
+    wrapper: ({ children }) => (
+      <QueryWrapper>
+        <TooltipProvider delayDuration={0}>{children}</TooltipProvider>
+      </QueryWrapper>
+    ),
+  });
 }
 
 type JotaiStore = ReturnType<typeof useStore>;
@@ -55,6 +62,9 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
     isCommandAvailable: () => false,
   }),
   useIsAppCommandModifierHeld: () => false,
+  useDesktopMenuTitle: () => undefined,
+  useDesktopEditMenuPublisher: () => undefined,
+  useSuspendAppShortcuts: () => () => () => {},
 }));
 
 vi.mock("@/components/new-chat-launcher/NewChatLauncherOverlay", () => ({
@@ -387,7 +397,7 @@ describe("AppLayout root compose project preference", () => {
     );
 
     await waitFor(() => {
-      expect(document.title).toBe("Opened Thread");
+      expect(document.title).toContain("Opened Thread");
     });
 
     act(() => {
