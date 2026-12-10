@@ -23,7 +23,6 @@ import {
   ContextMenuTrigger,
   isContainerContextMenuTarget,
 } from "@omnyo/shared-ui/context-menu";
-import { useAtomValue } from "jotai";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   Popover,
@@ -39,7 +38,6 @@ import {
 import {
   AppPageHeader,
   HEADER_ICON_BUTTON_CLASS,
-  HEADER_PANE_ACTION_ICON_BUTTON_CLASS,
 } from "@/components/layout/AppPageHeader";
 import {
   getOmnyoDesktopInfo,
@@ -55,7 +53,8 @@ import {
   CopyProjectNameMenuItem,
   ProjectActionsMenuItems,
 } from "@/components/project/ProjectActionsMenu";
-import { PaneHeaderMenuItems } from "./PaneHeaderContextMenu";
+import { ThreadCompanionToolbarSlot } from "@/components/thread-companion/ThreadCompanions";
+import { ProjectIcon } from "@/components/sidebar/ProjectFace";
 import type { WorkspaceCheckoutDisplay } from "@/lib/workspace-checkout-display";
 import {
   useAppCommandHandler,
@@ -70,21 +69,18 @@ import { getThreadLifecycle } from "@/lib/thread-lifecycle";
 import { SecondaryPanelHostLayoutContext } from "@/components/secondary-panel/SecondaryPanelHostLayoutContext";
 import { SharePopover } from "@/components/sharing/SharePopover";
 import { useTeamMe } from "@/lib/team";
-import { WindowRightPanelToggle } from "@/components/layout/WindowRightPanelToggle";
-import { ThreadCompanionToolbarSlot } from "@/components/thread-companion/ThreadCompanions";
-import { ProjectIcon } from "@/components/sidebar/ProjectFace";
 
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
-import { dimInactiveSplitsAtom } from "@/lib/split-layout/atoms";
-import {
-  CONTEXT_INACTIVE_TEXT_CLASS,
-  CONTEXT_SELECTION_SURFACE_CLASS,
-} from "@omnyo/shared-ui/context-selection";
+import { CONTEXT_INACTIVE_TEXT_CLASS } from "@omnyo/shared-ui/context-selection";
 import { usePaneContext } from "./PaneContext";
-import { PaneMaximizeButton } from "./PaneMaximizeButton";
+import {
+  PaneHeaderControls,
+  PaneHeaderMenuItems,
+} from "./PaneHeaderContextMenu";
+import { PaneTabStrip } from "./PaneTabStrip";
 
 const NARROW_SPLIT_HEADER_MAX_WIDTH = 560;
 
@@ -161,7 +157,6 @@ export function ThreadDetailHeader({
   };
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
-  const dimsInactiveSplits = useAtomValue(dimInactiveSplitsAtom);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
   const headerRef = useRef<HTMLElement>(null!);
 
@@ -171,9 +166,11 @@ export function ThreadDetailHeader({
     isSplitPane,
     isTopRow,
     ownsWindowTopLeft,
-    reservesWindowPanelToggle,
-    secondaryPanelHost,
+    reportSinglePaneRightPanel,
+    tabs = [],
   } = usePaneContext();
+
+  const hasMultipleTabs = !isCompactViewport && tabs.length >= 2;
 
   useAppCommandHandler("thread.rename", () => {
     if (!isFocused) return false;
@@ -182,8 +179,13 @@ export function ThreadDetailHeader({
     return true;
   });
 
-  const isWindowPanelOpen =
-    useContext(SecondaryPanelHostLayoutContext)?.isOpen === true;
+  const hostLayout = useContext(SecondaryPanelHostLayoutContext);
+
+  const effectiveSecondaryPanelOpen =
+    hostLayout?.isOpen ?? isSecondaryPanelOpen;
+
+  const effectiveToggleSecondaryPanel =
+    hostLayout?.onToggle ?? onToggleSecondaryPanel;
 
   const isSplitPaneHeader = beginPaneDrag !== undefined;
   const [measuredPaneWidth, setMeasuredPaneWidth] = useState(0);
@@ -237,7 +239,7 @@ export function ThreadDetailHeader({
     else startEditing();
   };
 
-  const showRightPanelToggle = secondaryPanelHost === null;
+  void reportSinglePaneRightPanel;
 
   const menu =
     actionsMenu == null ? null : (
@@ -256,8 +258,6 @@ export function ThreadDetailHeader({
         })}
       </span>
     );
-
-  const showsClosePane = onClosePane !== undefined && isSplitPane;
 
   const workflowActions = isCompactViewport ? null : (
     <div
@@ -300,7 +300,6 @@ export function ThreadDetailHeader({
               "flex flex-1 items-center gap-1",
             isSplitPaneHeader &&
               "-my-1 -ml-2 rounded-md px-2 py-1 transition-colors",
-            isSplitPaneHeader && isFocused && CONTEXT_SELECTION_SURFACE_CLASS,
           )}
         >
           <p
@@ -315,10 +314,7 @@ export function ThreadDetailHeader({
                 !isCompactViewport &&
                 "shrink truncate",
               isEditing && "overflow-visible",
-              isSplitPaneHeader &&
-                !isFocused &&
-                dimsInactiveSplits &&
-                CONTEXT_INACTIVE_TEXT_CLASS,
+              isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
               usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
               beginPaneDrag && !isEditing && "touch-none select-none",
             )}
@@ -374,7 +370,9 @@ export function ThreadDetailHeader({
     </ContextMenu>
   );
 
-  const center = (
+  const center = hasMultipleTabs ? (
+    <PaneTabStrip />
+  ) : (
     <>
       {isCompactViewport ? null : (
         <span className="contents @max-[12rem]/page-header:hidden">
@@ -388,7 +386,7 @@ export function ThreadDetailHeader({
 
   const actions = (
     <>
-      {workflowActions}
+      {hasMultipleTabs ? null : workflowActions}
       {isCompactViewport ? (
         <MobileNeedsYouHeaderButton threadId={threadId} />
       ) : null}
@@ -397,52 +395,30 @@ export function ThreadDetailHeader({
         threadId={threadId}
         open={shareOpen}
         onOpenChange={setShareOpen}
-        trigger={isCompactViewport ? "hidden" : "when-shared"}
+        trigger={
+          isCompactViewport || hasMultipleTabs ? "hidden" : "when-shared"
+        }
       />
-      {isCompactViewport ? null : menu}
+      {isCompactViewport || hasMultipleTabs ? null : menu}
       <div
         className={cn(
           "ml-1 flex shrink-0 items-center gap-0.5",
           !isCompactViewport &&
+            !hasMultipleTabs &&
             "before:mr-1 before:h-4 before:w-px before:shrink-0 before:bg-border before:content-[''] @max-[17rem]/page-header:ml-0 @max-[17rem]/page-header:before:hidden",
         )}
         data-thread-header-pane-actions=""
       >
-        <PaneMaximizeButton
-          className={
-            isCompactViewport ? undefined : "@max-[17rem]/page-header:hidden"
-          }
-        />
-        {showsClosePane ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={cn(
-              HEADER_PANE_ACTION_ICON_BUTTON_CLASS,
-              CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
-            )}
-            aria-label="Close pane"
-            onClick={onClosePane}
-          >
-            <Icon name="CloseThreadPane" />
-          </Button>
-        ) : null}
         <ThreadArchiveHeaderButton
           threadId={threadId}
           compact={isCompactViewport}
         />
-        {showRightPanelToggle ? (
-          <WindowRightPanelToggle
-            isOpen={isSecondaryPanelOpen}
-            onToggle={onToggleSecondaryPanel}
-          />
-        ) : null}
-        {reservesWindowPanelToggle &&
-        !isWindowPanelOpen &&
-        !showRightPanelToggle ? (
-          <span aria-hidden className={HEADER_ICON_BUTTON_CLASS} />
-        ) : null}
+        <PaneHeaderControls
+          closeIconName="CloseThreadPane"
+          isSecondaryPanelOpen={effectiveSecondaryPanelOpen}
+          onRequestClose={onClosePane}
+          onToggleSecondaryPanel={effectiveToggleSecondaryPanel}
+        />
       </div>
     </>
   );

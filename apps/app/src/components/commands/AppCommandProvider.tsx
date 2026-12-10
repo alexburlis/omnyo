@@ -100,6 +100,7 @@ const EMPTY_CONTEXT: AppCommandContext = {
   promptAvailable: false,
   splitActive: false,
   chatSelection: false,
+  rightPanelFocused: false,
   webSurface: false,
   macPlatform: false,
   windowsPlatform: false,
@@ -336,6 +337,9 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       next.browserFocus =
         target instanceof HTMLElement &&
         target.closest("[data-app-browser]") !== null;
+      next.rightPanelFocused =
+        target instanceof HTMLElement &&
+        target.closest("[data-right-panel]") !== null;
       next.webSurface = !isDesktop;
       next.macPlatform = keyboardPlatform(browserPlatform()) === "mac";
       next.windowsPlatform = keyboardPlatform(browserPlatform()) === "windows";
@@ -548,7 +552,22 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
     if (!desktop?.onAppCommand) return;
 
     return desktop.onAppCommand((command) => {
-      runOutsideKeyboard(command, document.activeElement);
+      const target = document.activeElement;
+
+      const rightPanelFocused =
+        target instanceof HTMLElement &&
+        target.closest("[data-right-panel]") !== null;
+
+      const resolvedCommand: KeyboardCommandId =
+        rightPanelFocused && command === "pane.tab.new"
+          ? "panel.newTab"
+          : rightPanelFocused && command === "pane.tab.reopen"
+            ? "panel.reopenClosedTab"
+            : rightPanelFocused && command === "pane.tab.close"
+              ? "panel.close"
+              : command;
+
+      runOutsideKeyboard(resolvedCommand, target);
     });
   }, [runOutsideKeyboard]);
 
@@ -580,10 +599,25 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
           railTarget?.getAttribute("aria-label") ??
           undefined;
 
+        const companionCommand =
+          command === "pane.tab.new"
+            ? "panel.newTab"
+            : command === "pane.tab.reopen"
+              ? "panel.reopenClosedTab"
+              : command === "pane.tab.close"
+                ? "panel.close"
+                : null;
+
         commands[command] = {
           enabled:
             shortcutSuspensionsRef.current === 0 &&
-            isCommandAvailable(command, document.activeElement, true),
+            (isCommandAvailable(command, document.activeElement, true) ||
+              (companionCommand !== null &&
+                isCommandAvailable(
+                  companionCommand,
+                  document.activeElement,
+                  true,
+                ))),
           ...(title ? { title } : {}),
         };
       }

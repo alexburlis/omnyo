@@ -19,7 +19,7 @@ import {
   resolveThread,
 } from "@/lib/thread-cache-resolution";
 import { getThreadRoutePath } from "@/lib/route-paths";
-import { countPanes, listPanes } from "@/lib/split-layout";
+import { countPanes, getActiveContent, listPanes } from "@/lib/split-layout";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import { canonicalAppOrigin } from "@/lib/canonical-app-origin";
 import { describeThreadAction } from "@/lib/thread-title";
@@ -93,19 +93,22 @@ function useSplitAvailability(): SplitAvailability {
     (pane) => pane.paneId === layout?.focusedPaneId,
   );
 
+  const focusedContent = focusedPane ? getActiveContent(focusedPane) : null;
+
   const focusedThreadId =
     panes.length === 0
       ? (threadId ?? null)
-      : focusedPane?.content.kind === "thread"
-        ? focusedPane.content.threadId
+      : focusedContent?.kind === "thread"
+        ? focusedContent.threadId
         : null;
 
   const otherPaneThreadIdsKey = panes
-    .flatMap((pane) =>
-      pane !== focusedPane && pane.content.kind === "thread"
-        ? [pane.content.threadId]
-        : [],
-    )
+    .flatMap((pane) => {
+      if (pane === focusedPane) return [];
+      const content = getActiveContent(pane);
+
+      return content.kind === "thread" ? [content.threadId] : [];
+    })
     .join("\n");
 
   return useMemo(

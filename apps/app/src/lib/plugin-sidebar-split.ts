@@ -17,6 +17,7 @@ import { useSidebarThreadEntry } from "./plugin-sidebar-hooks";
 import {
   computePaneRects,
   countPanes,
+  getActiveContent,
   listPanes,
   type PaneContent,
   type SplitLayout,
@@ -33,6 +34,8 @@ export function toPluginSidebarSplitLayout(
     panes: listPanes(layout.root).flatMap((pane) => {
       const rect = rects.get(pane.paneId);
 
+      const activeContent = getActiveContent(pane);
+
       return rect === undefined
         ? []
         : [
@@ -40,7 +43,7 @@ export function toPluginSidebarSplitLayout(
               paneId: pane.paneId,
               rect: { x: rect.x, y: rect.y, width: rect.w, height: rect.h },
               threadId:
-                pane.content.kind === "thread" ? pane.content.threadId : null,
+                activeContent.kind === "thread" ? activeContent.threadId : null,
               isFocused: pane.paneId === layout.focusedPaneId,
             },
           ];

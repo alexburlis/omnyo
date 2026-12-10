@@ -4,7 +4,9 @@ import {
   MAX_PANES,
   countPanes,
   computePaneRects,
+  createPaneNode,
   findPane,
+  getActiveContent,
   listPanes,
   movePane,
   removePane,
@@ -78,13 +80,15 @@ function groupContent(groupId: string): PaneContent {
 }
 
 export function sidebarPaneNode(paneId: string, groupId: string): PaneNode {
-  return { type: "pane", paneId, content: groupContent(groupId) };
+  return createPaneNode(paneId, groupContent(groupId));
 }
 
 export function sidebarPaneGroupId(pane: PaneNode): string | null {
-  return pane.content.kind === "plugin-panel" &&
-    pane.content.pluginId === SIDEBAR_SPLIT_PLUGIN_ID
-    ? pane.content.panelPath
+  const content = getActiveContent(pane);
+
+  return content.kind === "plugin-panel" &&
+    content.pluginId === SIDEBAR_SPLIT_PLUGIN_ID
+    ? content.panelPath
     : null;
 }
 
@@ -109,6 +113,7 @@ export function createSidebarSplitState(
       },
     },
     layout: {
+      version: 2,
       root: sidebarPaneNode(ids.paneId, ids.groupId),
       focusedPaneId: ids.paneId,
     },
@@ -894,13 +899,41 @@ const paneContentSchema = z
   })
   .strict();
 
-const paneNodeSchema = z
-  .object({
-    type: z.literal("pane"),
-    paneId: z.string().min(1),
-    content: paneContentSchema,
-  })
-  .strict();
+const paneNodeSchema: z.ZodType<PaneNode> = z.union([
+  z
+    .object({
+      type: z.literal("pane"),
+      paneId: z.string().min(1),
+      tabs: z
+        .array(
+          z
+            .object({
+              tabId: z.string().min(1),
+              content: paneContentSchema,
+            })
+            .strict(),
+        )
+        .min(1),
+      activeTabId: z.string().min(1),
+    })
+    .strict()
+    .transform(({ type, paneId, tabs, activeTabId }): PaneNode => ({
+      type,
+      paneId,
+      tabs,
+      activeTabId: tabs.some((t) => t.tabId === activeTabId)
+        ? activeTabId
+        : tabs[0]!.tabId,
+    })),
+  z
+    .object({
+      type: z.literal("pane"),
+      paneId: z.string().min(1),
+      content: paneContentSchema,
+    })
+    .strict()
+    .transform(({ paneId, content }) => createPaneNode(paneId, content)),
+]);
 
 const layoutNodeSchema: z.ZodType<LayoutNode> = z.lazy(() =>
   z.union([
@@ -1034,7 +1067,11 @@ const sidebarSplitStateSchema = z
   .transform((storedState): SidebarSplitState => ({
     version: storedState.version,
     groups: storedState.groups,
-    layout: storedState.layout,
+    layout: {
+      version: 2,
+      root: storedState.layout.root,
+      focusedPaneId: storedState.layout.focusedPaneId,
+    },
     maximizedPaneId:
       storedState.maximizedPaneId !== undefined &&
       storedState.maximizedPaneId !== null &&

@@ -74,6 +74,7 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandShortcut: () => null,
   useIndexedAppCommandHandlers: () => undefined,
   useIsAppCommandModifierHeld: () => false,
+  useDesktopMenuTitle: () => undefined,
 }));
 
 vi.mock("./ThreadDetailView", () => ({
@@ -156,13 +157,24 @@ function twoPaneLayout(focusedPaneId: "pane-1" | "pane-2"): SplitLayout {
   });
 
   return {
+    version: 2,
     root: {
       type: "split",
       dir: "row",
       sizes: [0.5, 0.5],
       children: [
-        { type: "pane", paneId: "pane-1", content: content("thr-a") },
-        { type: "pane", paneId: "pane-2", content: content("thr-b") },
+        {
+          type: "pane",
+          paneId: "pane-1",
+          tabs: [{ tabId: "tab-1", content: content("thr-a") }],
+          activeTabId: "tab-1",
+        },
+        {
+          type: "pane",
+          paneId: "pane-2",
+          tabs: [{ tabId: "tab-2", content: content("thr-b") }],
+          activeTabId: "tab-2",
+        },
       ],
     },
     focusedPaneId,

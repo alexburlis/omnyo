@@ -21,6 +21,7 @@ import { resolveReplacement } from "@/lib/plugin-slot-resolvers";
 import { usePluginSlots } from "@/lib/plugin-slots";
 import { useChatWidthClassName } from "@/lib/chat-width-preference";
 import { useOptionalPaneContext } from "./PaneContext";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import { ThreadTimelinePane } from "./ThreadTimelinePane";
 
 const ThreadDetailInspector = defineSplit<ThreadDetailInspectorProps>({
@@ -137,6 +138,8 @@ function ThreadDetailSecondaryContentBody({
     />
   );
 
+  const isInactiveSplitBody = pane?.isSplitPane === true && !pane.isFocused;
+
   return (
     <div
       className={threadPageFrameClassName(isBoundedPane)}
@@ -153,22 +156,36 @@ function ThreadDetailSecondaryContentBody({
         drawerFallback={<ThreadMetadataLoadingSkeleton />}
         mainPanelId="thread-detail-timeline-panel"
         mainHeader={header}
-        mainTakeover={hasPluginThreadView ? undefined : takeover}
+        mainTakeover={
+          hasPluginThreadView ? undefined : isInactiveSplitBody ? (
+            <div className="contents opacity-[0.82]">{takeover}</div>
+          ) : (
+            takeover
+          )
+        }
         main={
-          <PluginThreadView
-            threadId={timeline.threadId}
-            projectId={metadata.thread.projectId}
-            defaultView={<ThreadTimelinePane {...timeline} footer={footer} />}
-            transcript={<ThreadTimelinePane {...timeline} footer={null} />}
-            composer={
-              <PageShellFooter
-                footerClassName="chat-prompt-box"
-                maxWidthClassName={chatWidthClassName}
-              >
-                {footer}
-              </PageShellFooter>
-            }
-          />
+          <div
+            data-pane-inactive-content={isInactiveSplitBody ? "" : undefined}
+            className={cn(
+              "flex min-h-0 flex-1 flex-col",
+              isInactiveSplitBody && "opacity-[0.82]",
+            )}
+          >
+            <PluginThreadView
+              threadId={timeline.threadId}
+              projectId={metadata.thread.projectId}
+              defaultView={<ThreadTimelinePane {...timeline} footer={footer} />}
+              transcript={<ThreadTimelinePane {...timeline} footer={null} />}
+              composer={
+                <PageShellFooter
+                  footerClassName="chat-prompt-box"
+                  maxWidthClassName={chatWidthClassName}
+                >
+                  {footer}
+                </PageShellFooter>
+              }
+            />
+          </div>
         }
         collapse={{
           active: isConversationCollapsed,
@@ -186,11 +203,7 @@ function ThreadDetailSecondaryContentBody({
           <LazyThreadSecondaryPanel
             {...threadSecondaryPanelProps}
             appearance="inspector"
-            inlinePanelToggle={
-              pane?.secondaryPanelHost || isConversationCollapsed
-                ? "button"
-                : "hidden"
-            }
+            inlinePanelToggle="button"
             drawerFallback={<ThreadMetadataLoadingSkeleton />}
             renderBrowserDeck={(activeBrowserTabId, pane) =>
               renderBrowserDeck?.({

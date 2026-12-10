@@ -19,9 +19,12 @@ import {
   useIsAppCommandModifierHeld,
 } from "./AppCommandProvider";
 
+import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
+
 const testState = vi.hoisted(() => ({
   calls: [] as string[],
   showKeyboardHints: true,
+  desktopInfo: null as OmnyoDesktopInfo | null,
   keybindings: [
     {
       command: "thread.new" as const,
@@ -195,6 +198,102 @@ const testState = vi.hoisted(() => ({
         none: [],
       },
     },
+    {
+      command: "pane.tab.new" as const,
+      desktopOnly: true,
+      shortcut: {
+        key: "t",
+        mod: true,
+        meta: false,
+        control: false,
+        alt: false,
+        shift: false,
+      },
+      when: {
+        all: ["mainSurface" as const],
+        none: ["modalOpen" as const, "rightPanelFocused" as const],
+      },
+    },
+    {
+      command: "pane.tab.close" as const,
+      desktopOnly: true,
+      shortcut: {
+        key: "w",
+        mod: true,
+        meta: false,
+        control: false,
+        alt: false,
+        shift: false,
+      },
+      when: {
+        all: ["mainSurface" as const],
+        none: ["modalOpen" as const, "rightPanelFocused" as const],
+      },
+    },
+    {
+      command: "pane.tab.reopen" as const,
+      desktopOnly: true,
+      shortcut: {
+        key: "t",
+        mod: true,
+        meta: false,
+        control: false,
+        alt: false,
+        shift: true,
+      },
+      when: {
+        all: ["mainSurface" as const],
+        none: ["modalOpen" as const, "rightPanelFocused" as const],
+      },
+    },
+    {
+      command: "panel.newTab" as const,
+      desktopOnly: true,
+      shortcut: {
+        key: "t",
+        mod: true,
+        meta: false,
+        control: false,
+        alt: false,
+        shift: false,
+      },
+      when: {
+        all: ["mainSurface" as const, "rightPanelFocused" as const],
+        none: ["modalOpen" as const],
+      },
+    },
+    {
+      command: "panel.close" as const,
+      desktopOnly: true,
+      shortcut: {
+        key: "w",
+        mod: true,
+        meta: false,
+        control: false,
+        alt: false,
+        shift: false,
+      },
+      when: {
+        all: ["mainSurface" as const, "rightPanelFocused" as const],
+        none: ["modalOpen" as const],
+      },
+    },
+    {
+      command: "panel.reopenClosedTab" as const,
+      desktopOnly: true,
+      shortcut: {
+        key: "t",
+        mod: true,
+        meta: false,
+        control: false,
+        alt: false,
+        shift: true,
+      },
+      when: {
+        all: ["mainSurface" as const, "rightPanelFocused" as const],
+        none: ["modalOpen" as const],
+      },
+    },
   ],
 }));
 
@@ -211,7 +310,7 @@ vi.mock("@/hooks/queries/system-queries", () => ({
 }));
 
 vi.mock("@/lib/omnyo-desktop", () => ({
-  getOmnyoDesktopInfo: () => null,
+  getOmnyoDesktopInfo: () => testState.desktopInfo,
 }));
 
 interface HandlerProps {
@@ -704,5 +803,125 @@ describe("AppCommandProvider", () => {
 
     expect(event.defaultPrevented).toBe(false);
     expect(testState.calls).toEqual([]);
+  });
+
+  it("routes desktop Cmd+W / Cmd+T / Cmd+Shift+T by rightPanelFocused and keeps web unbound", () => {
+    function PaneTabShortcutProbe() {
+      const shortcut = useAppCommandShortcut("pane.tab.new");
+
+      return (
+        <span data-testid="pane-tab-new-shortcut">
+          {shortcut?.label ?? "none"}
+        </span>
+      );
+    }
+
+    testState.desktopInfo = null;
+
+    const { rerender } = renderProvider(
+      <>
+        <PaneTabShortcutProbe />
+        <Handler command="pane.tab.new" name="pane.tab.new" result={true} />
+        <Handler command="panel.newTab" name="panel.newTab" result={true} />
+        <div data-testid="main-target" tabIndex={0} />
+      </>,
+    );
+
+    expect(screen.getByTestId("pane-tab-new-shortcut").textContent).toBe(
+      "none",
+    );
+
+    const webNewTab = new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      key: "t",
+    });
+
+    screen.getByTestId("main-target").dispatchEvent(webNewTab);
+    expect(webNewTab.defaultPrevented).toBe(false);
+    expect(testState.calls).toEqual([]);
+
+    testState.desktopInfo = {
+      lastCheckedAt: null,
+      latestVersion: null,
+      pendingVersion: null,
+      platform: "linux",
+      updateAvailable: false,
+      updateDownloaded: false,
+      version: "0.0.0-test",
+    };
+
+    rerender(
+      <MemoryRouter>
+        <AppCommandProvider>
+          <PaneTabShortcutProbe />
+          <Handler command="pane.tab.new" name="pane.tab.new" result={true} />
+          <Handler
+            command="pane.tab.close"
+            name="pane.tab.close"
+            result={true}
+          />
+          <Handler
+            command="pane.tab.reopen"
+            name="pane.tab.reopen"
+            result={true}
+          />
+          <Handler command="panel.newTab" name="panel.newTab" result={true} />
+          <Handler command="panel.close" name="panel.close" result={true} />
+          <Handler
+            command="panel.reopenClosedTab"
+            name="panel.reopenClosedTab"
+            result={true}
+          />
+          <button type="button" data-testid="pane-btn">
+            Pane button
+          </button>
+          <aside data-right-panel="">
+            <button type="button" data-testid="panel-btn">
+              Panel button
+            </button>
+          </aside>
+        </AppCommandProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("pane-tab-new-shortcut").textContent).not.toBe(
+      "none",
+    );
+
+    for (const [key, shiftKey, paneCmd, panelCmd] of [
+      ["t", false, "pane.tab.new", "panel.newTab"],
+      ["w", false, "pane.tab.close", "panel.close"],
+      ["t", true, "pane.tab.reopen", "panel.reopenClosedTab"],
+    ] as const) {
+      testState.calls.length = 0;
+
+      const onPane = new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+        key,
+        shiftKey,
+      });
+
+      screen.getByTestId("pane-btn").dispatchEvent(onPane);
+      expect(onPane.defaultPrevented).toBe(true);
+      expect(testState.calls).toEqual([paneCmd]);
+
+      testState.calls.length = 0;
+
+      const onPanel = new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+        key,
+        shiftKey,
+      });
+
+      screen.getByTestId("panel-btn").dispatchEvent(onPanel);
+      expect(onPanel.defaultPrevented).toBe(true);
+      expect(testState.calls).toEqual([panelCmd]);
+    }
   });
 });

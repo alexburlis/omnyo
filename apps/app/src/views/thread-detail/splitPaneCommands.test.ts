@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { LayoutNode, PaneNode } from "@/lib/split-layout";
+import {
+  createPaneNode,
+  type LayoutNode,
+  type PaneNode,
+} from "@/lib/split-layout";
 import { getAdjacentPaneId, getDirectionalPaneId } from "./splitPaneCommands";
 
 function pane(paneId: string): PaneNode {
-  return {
-    type: "pane",
-    paneId,
-    content: { kind: "thread", projectId: "project-1", threadId: paneId },
-  };
+  return createPaneNode(paneId, {
+    kind: "thread",
+    projectId: "project-1",
+    threadId: paneId,
+  });
 }
 
 const PANES = Array.from({ length: 8 }, (_, index) =>

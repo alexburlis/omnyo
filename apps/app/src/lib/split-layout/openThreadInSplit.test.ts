@@ -1,14 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { openThreadInSplit } from "./openThreadInSplit";
-import type { SplitLayout } from "./index";
+import { createPaneNode, type SplitLayout } from "./index";
 
 function layout(threadId = "thread-1"): SplitLayout {
   return {
-    root: {
-      type: "pane",
-      paneId: "pane-1",
-      content: { kind: "thread", projectId: "project-1", threadId },
-    },
+    version: 2,
+    root: createPaneNode("pane-1", {
+      kind: "thread",
+      projectId: "project-1",
+      threadId,
+    }),
     focusedPaneId: "pane-1",
   };
 }

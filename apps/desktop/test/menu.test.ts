@@ -8,7 +8,7 @@ vi.mock("electron", () => ({
   shell: { openExternal: vi.fn() },
 }));
 
-import { Menu, shell } from "electron";
+import { shell } from "electron";
 
 import {
   buildApplicationMenuTemplate,
@@ -156,46 +156,37 @@ describe("application menu", () => {
     const reopen = submenu.find((item) => item.label === "Reopen Closed Tab");
 
     expect(reopen?.accelerator).toBe("CommandOrControl+Shift+T");
+    expect(reopen?.registerAccelerator).toBe(false);
     reopen?.click?.({} as never, {} as BaseWindow, {} as never);
-    expect(reopenClosedTab).toHaveBeenCalledWith("panel.reopenClosedTab");
+    expect(reopenClosedTab).toHaveBeenCalledWith("pane.tab.reopen");
   });
 
-  it("closes a native panel when Electron omits its window", () => {
-    vi.mocked(Menu.sendActionToFirstResponder).mockClear();
-    const closeWindowOrSideTab = vi.fn();
-
-    const template = buildApplicationMenuTemplate(
-      menuArgs(() => {}, { closeWindowOrSideTab }),
-    );
+  it("exposes Close Window as the close role on Cmd/Ctrl+Shift+W", () => {
+    const template = buildApplicationMenuTemplate(menuArgs(() => {}));
 
     const fileMenu = template.find((item) => item.label === "File");
     const submenu = fileMenu?.submenu as MenuItemConstructorOptions[];
     const closeWindow = submenu.find((item) => item.label === "Close Window");
 
-    closeWindow?.click?.({} as never, null as never, {} as never);
-
-    expect(Menu.sendActionToFirstResponder).toHaveBeenCalledWith(
-      "performClose:",
-    );
-    expect(closeWindowOrSideTab).not.toHaveBeenCalled();
+    expect(closeWindow?.role).toBe("close");
+    expect(closeWindow?.accelerator).toBe("CommandOrControl+Shift+W");
   });
 
-  it("forwards an undefined window for detached DevTools", () => {
-    vi.mocked(Menu.sendActionToFirstResponder).mockClear();
-    const closeWindowOrSideTab = vi.fn();
+  it("configures Close Tab with Cmd/Ctrl+W without a global accelerator and dispatches to renderer", () => {
+    const dispatchCommand = vi.fn();
 
     const template = buildApplicationMenuTemplate(
-      menuArgs(() => {}, { closeWindowOrSideTab }),
+      menuArgs(() => {}, { dispatchCommand }),
     );
 
     const fileMenu = template.find((item) => item.label === "File");
     const submenu = fileMenu?.submenu as MenuItemConstructorOptions[];
-    const closeWindow = submenu.find((item) => item.label === "Close Window");
+    const closeTab = submenu.find((item) => item.label === "Close Tab");
 
-    closeWindow?.click?.({} as never, undefined, {} as never);
-
-    expect(closeWindowOrSideTab).toHaveBeenCalledWith(undefined);
-    expect(Menu.sendActionToFirstResponder).not.toHaveBeenCalled();
+    expect(closeTab?.accelerator).toBe("CommandOrControl+W");
+    expect(closeTab?.registerAccelerator).toBe(false);
+    closeTab?.click?.({} as never, {} as BaseWindow, {} as never);
+    expect(dispatchCommand).toHaveBeenCalledWith("pane.tab.close");
   });
 
   it("routes zoom shortcuts to the focused page's clamped zoom", () => {
@@ -399,8 +390,6 @@ describe("application menu", () => {
   });
 
   it("builds a native Linux menu with the Linux DevTools accelerator", () => {
-    vi.mocked(Menu.sendActionToFirstResponder).mockClear();
-
     const template = buildApplicationMenuTemplate(
       menuArgs(() => {}, { isMac: false }),
     );
@@ -427,8 +416,8 @@ describe("application menu", () => {
         ?.accelerator,
     ).toBe("Control+Shift+I");
 
-    closeWindow?.click?.({} as never, null as never, {} as never);
-    expect(Menu.sendActionToFirstResponder).not.toHaveBeenCalled();
+    expect(closeWindow?.role).toBe("close");
+    expect(closeWindow?.accelerator).toBe("CommandOrControl+Shift+W");
   });
   it("generates the complete native menu and omits development tools in production", () => {
     const template = buildApplicationMenuTemplate(

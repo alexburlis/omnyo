@@ -10,21 +10,38 @@ import {
 } from "react";
 import type { ThreadRoutePathArgs } from "@/lib/route-paths";
 import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
-import type { SplitSide } from "@/lib/split-layout";
+import type { PaneTab, SplitSide } from "@/lib/split-layout";
 
 export interface PaneNavigationOptions {
   replace?: boolean;
 }
 
+export interface PaneRightPanelState {
+  isOpen: boolean;
+  onToggle: () => void;
+}
+
 export interface PaneContextValue {
   paneId: string;
+  tabs?: readonly PaneTab[];
+  activeTabId?: string;
+  paneCount?: number;
+  isLastPane?: boolean;
   isFocused: boolean;
   isSplitPane: boolean;
+  isRightPanelOpen?: boolean;
+  onToggleRightPanel?: (() => void) | null;
   secondaryPanelHost: PaneSecondaryPanelRegistration | null;
   reservesWindowPanelToggle: boolean;
   onRequestClose: (() => void) | null;
-  isMaximized: boolean;
-  onToggleMaximize: (() => void) | null;
+  onSelectTab?: (tabId: string) => void;
+  onCloseTab?: (tabId: string) => void;
+  onCloseOtherTabs?: () => void;
+  onNewTab?: () => void;
+  onSplitRight?: () => void;
+  canSplitRight?: boolean;
+  isMaximized?: boolean;
+  onToggleMaximize?: (() => void) | null;
   onMoveToSide?: (side: SplitSide) => void;
   isBoundedPane: boolean;
   isTopRow: boolean;
@@ -34,6 +51,7 @@ export interface PaneContextValue {
     options?: PaneNavigationOptions,
   ) => void;
   beginPaneDrag?: (event: ReactPointerEvent, label: string) => void;
+  reportSinglePaneRightPanel?: (state: PaneRightPanelState | null) => void;
 }
 
 export interface PaneSecondaryPanelViewModel {
@@ -159,13 +177,17 @@ export function DefaultPaneContextProvider({
   const value = useMemo<PaneContextValue>(
     () => ({
       paneId: "main",
+      tabs: [],
+      activeTabId: "",
+      paneCount: 1,
+      isLastPane: true,
       isFocused,
       isSplitPane: false,
+      isRightPanelOpen: false,
+      onToggleRightPanel: null,
       secondaryPanelHost: null,
       reservesWindowPanelToggle: false,
       onRequestClose,
-      isMaximized: false,
-      onToggleMaximize: null,
       isBoundedPane: false,
       isTopRow: true,
       ownsWindowTopLeft: true,

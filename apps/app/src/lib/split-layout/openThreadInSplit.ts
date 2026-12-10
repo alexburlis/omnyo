@@ -5,8 +5,8 @@ import {
   countPanes,
   findPaneByThread,
   MAX_PANES,
+  moveFocusToItem,
   replacePaneContent,
-  setFocus,
   splitPane,
   type PaneContent,
   type SplitLayout,
@@ -49,7 +49,11 @@ export function openThreadInSplit({
   const existing = findPaneByThread(layout.root, projectId, threadId);
 
   if (existing !== null) {
-    const next = setFocus(layout, existing.paneId);
+    const next = moveFocusToItem(layout, {
+      kind: "thread",
+      projectId,
+      threadId,
+    });
 
     if (next !== layout) {
       store.set(splitLayoutAtom, next);

@@ -5,7 +5,12 @@ import { act, renderHook } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import type { ReactNode } from "react";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
-import { countPanes, findPaneByThread, listPanes } from "@/lib/split-layout";
+import {
+  countPanes,
+  createPaneNode,
+  findPaneByThread,
+  listPanes,
+} from "@/lib/split-layout";
 import type { LayoutNode, PaneContent, SplitLayout } from "@/lib/split-layout";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import { useThreadRowSplitDrag } from "./useThreadRowSplitDrag";
@@ -29,15 +34,16 @@ function content(threadId: string): PaneContent {
 }
 
 function pane(paneId: string, threadId: string): LayoutNode {
-  return { type: "pane", paneId, content: content(threadId) };
+  return createPaneNode(paneId, content(threadId));
 }
 
 function singlePane(): SplitLayout {
-  return { root: pane("pane-1", "t1"), focusedPaneId: "pane-1" };
+  return { version: 2, root: pane("pane-1", "t1"), focusedPaneId: "pane-1" };
 }
 
 function twoPanes(): SplitLayout {
   return {
+    version: 2,
     root: {
       type: "split",
       dir: "row",
@@ -50,6 +56,7 @@ function twoPanes(): SplitLayout {
 
 function eightPanes(): SplitLayout {
   return {
+    version: 2,
     root: {
       type: "split",
       dir: "row",

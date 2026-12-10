@@ -265,6 +265,7 @@ const defaultRequestRename = vi.fn();
 
 function twoPaneLayout(focusedPaneId: string): SplitLayout {
   return {
+    version: 2,
     root: {
       type: "split",
       dir: "row",
@@ -273,20 +274,32 @@ function twoPaneLayout(focusedPaneId: string): SplitLayout {
         {
           type: "pane",
           paneId: "pane_other",
-          content: {
-            kind: "thread",
-            projectId: "proj_a",
-            threadId: "thr_other",
-          },
+          tabs: [
+            {
+              tabId: "tab-1",
+              content: {
+                kind: "thread",
+                projectId: "proj_a",
+                threadId: "thr_other",
+              },
+            },
+          ],
+          activeTabId: "tab-1",
         },
         {
           type: "pane",
           paneId: "pane_target",
-          content: {
-            kind: "thread",
-            projectId: baseThread.projectId,
-            threadId: baseThread.id,
-          },
+          tabs: [
+            {
+              tabId: "tab-2",
+              content: {
+                kind: "thread",
+                projectId: baseThread.projectId,
+                threadId: baseThread.id,
+              },
+            },
+          ],
+          activeTabId: "tab-2",
         },
       ],
     },

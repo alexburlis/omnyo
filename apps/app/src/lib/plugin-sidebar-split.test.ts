@@ -1,23 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { toPluginSidebarSplitLayout } from "./plugin-sidebar-split";
-import type { SplitLayout } from "./split-layout";
+import { createPaneNode, type SplitLayout } from "./split-layout";
 
 const twoPanes: SplitLayout = {
+  version: 2,
   root: {
     type: "split",
     dir: "row",
     sizes: [0.5, 0.5],
     children: [
-      {
-        type: "pane",
-        paneId: "pane_a",
-        content: { kind: "thread", projectId: "proj_1", threadId: "thr_a" },
-      },
-      {
-        type: "pane",
-        paneId: "pane_b",
-        content: { kind: "thread", projectId: "proj_1", threadId: "thr_b" },
-      },
+      createPaneNode("pane_a", {
+        kind: "thread",
+        projectId: "proj_1",
+        threadId: "thr_a",
+      }),
+      createPaneNode("pane_b", {
+        kind: "thread",
+        projectId: "proj_1",
+        threadId: "thr_b",
+      }),
     ],
   },
   focusedPaneId: "pane_b",
@@ -28,6 +29,7 @@ describe("toPluginSidebarSplitLayout", () => {
     expect(toPluginSidebarSplitLayout(null)).toBeNull();
     expect(
       toPluginSidebarSplitLayout({
+        version: 2,
         root:
           twoPanes.root.type === "split"
             ? twoPanes.root.children[0]!

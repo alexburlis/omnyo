@@ -68,6 +68,7 @@ function persistedStateWithPaneCount(count: number): SidebarSplitState {
     version: 1,
     groups,
     layout: {
+      version: 2,
       root: {
         type: "split",
         dir: "row",

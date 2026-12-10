@@ -44,7 +44,6 @@ import { CommandPalette } from "@/components/commands/CommandPalette";
 import { ThreadGroupCommandHandler } from "@/components/commands/ThreadGroupCommandHandler";
 import { NeedsYouHost } from "@/components/notifications/NeedsYouHost";
 import { MacosPermissionsCatcherBanner } from "@/components/permissions/MacosPermissionsCatcherBanner";
-import { useWindowTitleBarHostsRightPanelToggle } from "@/components/layout/WindowRightPanelToggle";
 import { NEEDS_YOU_ROUTE_PATH } from "@/lib/needs-you-model";
 import {
   resolveAutomationBreadcrumbs,
@@ -151,7 +150,7 @@ import { useRouteStateHistoryNavigation } from "@/lib/app-route-history";
 import { useOpenThreadInLayout } from "@/views/thread-detail/useOpenThreadInLayout";
 import { useDesktopOpenThread } from "@/hooks/useDesktopOpenThread";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
-import { listPanes } from "@/lib/split-layout";
+import { getActiveContent, listPanes } from "@/lib/split-layout";
 import { holdsPluginDetailRoute } from "@/lib/split-layout/openPaneContentInSplit";
 import {
   paneContentForPathname,
@@ -884,11 +883,14 @@ export function AppLayout({ children }: AppLayoutProps) {
           ) ?? null)
         : null;
 
+    const focusedContent =
+      focusedPane === null ? null : getActiveContent(focusedPane);
+
     if (
       location.pathname !== NEEDS_YOU_ROUTE_PATH &&
-      focusedPane?.content.kind === "plugin-panel"
+      focusedContent?.kind === "plugin-panel"
     ) {
-      const focusedPanelContent = focusedPane.content;
+      const focusedPanelContent = focusedContent;
 
       const focusedEntry = navPanelChrome.find(
         (candidate) =>
@@ -996,9 +998,6 @@ export function AppLayout({ children }: AppLayoutProps) {
     desktopInfo,
     windowState: desktopWindowState,
   });
-
-  const titleBarHostsRightPanelToggle =
-    useWindowTitleBarHostsRightPanelToggle();
 
   const project = projectId
     ? projects?.find((candidate) => candidate.id === projectId)
@@ -1309,11 +1308,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                             padForTrafficLights={
                               !showHeader && reserveMacosTrafficLights
                             }
-                            padForRightToggle={
-                              !showHeader &&
-                              isRootView &&
-                              !titleBarHostsRightPanelToggle
-                            }
+                            padForRightToggle={!showHeader && isRootView}
                           />
                           <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
                             {children}

@@ -13,7 +13,6 @@ import {
   Fragment,
   memo,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -35,30 +34,44 @@ import { useThread } from "@/hooks/queries/thread-queries";
 import { useSplitWorkspaceActive } from "@/hooks/useSplitWorkspaceActive";
 import { visibleChatIdsAtom } from "@/lib/visible-chat-haptics";
 import {
+  activateTab,
+  captureClosedPaneEntry,
+  captureClosedTabEntry,
+  closeOtherTabs,
+  closeTab,
+  computePaneRects,
+  countPanes,
+  createPaneNode,
+  cycleTab,
+  findPane,
+  getActiveContent,
+  isSameExactPaneContent,
+  isSamePaneContent,
+  listPanes,
+  MAX_PANES,
+  movePane,
+  openTab,
+  pushClosedEntry,
+  removePane,
+  reopenClosed,
+  resizeSplit,
+  setFocus,
+  splitPane,
+  swapPanes,
+} from "@/lib/split-layout";
+import {
+  closedPaneHistoryAtom,
   dimInactiveSplitsAtom,
   maximizedPaneIdAtom,
   splitLayoutAtom,
 } from "@/lib/split-layout/atoms";
-import {
-  computePaneRects,
-  countPanes,
-  findPane,
-  isSameExactPaneContent,
-  isSamePaneContent,
-  listPanes,
-  movePane,
-  removePane,
-  replacePaneContent,
-  resizeSplit,
-  setFocus,
-  swapPanes,
-} from "@/lib/split-layout";
 import { SplitResizeDivider as SplitDivider } from "@/components/ui/SplitResizeDivider";
 import { PageRefreshActivityProvider } from "@/lib/page-refresh-activity";
 import type {
   LayoutNode,
   PaneContent,
   PaneNode,
+  PaneTab,
   SplitLayout,
   SplitPath,
   SplitSide,
@@ -80,6 +93,7 @@ import {
   useOptionalPaneContext,
   type PaneContextValue,
   type PaneNavigationOptions,
+  type PaneRightPanelState,
   type PaneSecondaryPanelRegistration,
   type PaneSecondaryPanelRegistry,
 } from "./PaneContext";
@@ -95,7 +109,6 @@ import {
 } from "@/lib/plugin-page-breadcrumbs";
 import {
   AppPageHeader,
-  HEADER_ICON_BUTTON_CLASS,
   HEADER_PANE_ACTION_ICON_BUTTON_CLASS,
 } from "@/components/layout/AppPageHeader";
 import { AppBreadcrumbs } from "@/components/layout/AppBreadcrumbs";
@@ -104,6 +117,7 @@ import { resolveAutomationBreadcrumbs } from "@/components/tools/tools-navigatio
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import {
   PluginPanelHeaderActions,
@@ -127,14 +141,13 @@ import {
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
 import { SplitWorkspaceSecondaryPanelHost } from "./SplitWorkspaceSecondaryPanelHost";
-import { SecondaryPanelHostLayoutContext } from "@/components/secondary-panel/SecondaryPanelHostLayoutContext";
-import {
-  CONTEXT_INACTIVE_TEXT_CLASS,
-  CONTEXT_SELECTION_SURFACE_CLASS,
-} from "@omnyo/shared-ui/context-selection";
+import { CONTEXT_INACTIVE_TEXT_CLASS } from "@omnyo/shared-ui/context-selection";
 import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
-import { PaneMaximizeButton } from "./PaneMaximizeButton";
-import { PaneHeaderContextMenu } from "./PaneHeaderContextMenu";
+import {
+  PaneHeaderContextMenu,
+  PaneHeaderControls,
+} from "./PaneHeaderContextMenu";
+import { PaneTabStrip } from "./PaneTabStrip";
 import { wsManager } from "@/lib/ws";
 import { useImmediateRouteNavigate } from "@/components/ui/app-route-anchor";
 import { PluginDetailOpenerBoundary } from "@/components/plugin/plugin-detail-opener";
@@ -393,7 +406,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
               effectiveMaximizedPaneId === null ||
               pane.paneId === effectiveMaximizedPaneId,
           )
-          .map((pane) => pane.content)
+          .map((pane) => getActiveContent(pane))
       : [currentContent];
 
     setVisibleChatIds(
@@ -525,6 +538,9 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
     paneId: string;
   } | null>(null);
 
+  const [singlePaneRightPanel, setSinglePaneRightPanel] =
+    useState<PaneRightPanelState | null>(null);
+
   useEffect(() => {
     if (keyboardFocusRequest === null) return;
     const paneId = keyboardFocusRequest.paneId;
@@ -580,7 +596,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
         root.querySelector<HTMLElement>("[data-pane-content]") ?? root;
 
       const control =
-        pane.content.kind === "thread"
+        getActiveContent(pane).kind === "thread"
           ? null
           : content.querySelector<HTMLElement>(
               "input:not(:disabled), textarea:not(:disabled), [contenteditable='true'], button:not(:disabled), a[href], [tabindex='0']",
@@ -632,7 +648,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
       }
 
       if (pane !== null) {
-        navigate(paneContentRoute(pane.content), { replace: true });
+        navigate(paneContentRoute(getActiveContent(pane)), { replace: true });
       }
     },
     [navigate, setMaximizedPaneId, store],
@@ -646,14 +662,30 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
         return;
       }
 
+      const closedEntry = captureClosedPaneEntry(current, paneId);
+
       if (countPanes(current.root) === 1) {
         const pane = findPane(current.root, paneId);
 
-        if (pane === null || pane.content.kind === "new-thread") return;
-        store.set(
-          splitLayoutAtom,
-          replacePaneContent(current, paneId, { kind: "new-thread" }),
+        if (pane === null) return;
+        const active = getActiveContent(pane);
+
+        if (pane.tabs.length === 1 && active.kind === "new-thread") return;
+        store.set(closedPaneHistoryAtom, (prev) =>
+          pushClosedEntry(prev, closedEntry),
         );
+
+        const resetLayout: SplitLayout = {
+          version: 2,
+          root: createPaneNode(paneId, { kind: "new-thread" }),
+          focusedPaneId: paneId,
+        };
+
+        store.set(splitLayoutAtom, {
+          ...current,
+          root: current.root.type === "pane" ? resetLayout.root : current.root,
+          focusedPaneId: paneId,
+        });
         setMaximizedPaneId(null);
         navigate(paneContentRoute({ kind: "new-thread" }), { replace: true });
 
@@ -666,6 +698,9 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
         return;
       }
 
+      store.set(closedPaneHistoryAtom, (prev) =>
+        pushClosedEntry(prev, closedEntry),
+      );
       store.set(splitLayoutAtom, next);
 
       if (store.get(maximizedPaneIdAtom) === paneId) {
@@ -681,6 +716,147 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
       }
     },
     [navigate, setMaximizedPaneId, store],
+  );
+
+  const activatePaneTab = useCallback(
+    (paneId: string, tabId: string) => {
+      const current = store.get(splitLayoutAtom);
+
+      if (current === null) return;
+      const next = activateTab(current, paneId, tabId);
+
+      if (next === current) return;
+      store.set(splitLayoutAtom, next);
+      const route = focusedPaneRoute(next);
+
+      if (route !== null) {
+        navigate(route, { replace: true });
+      }
+    },
+    [navigate, store],
+  );
+
+  const closePaneTab = useCallback(
+    (paneId: string, tabId?: string) => {
+      const current = store.get(splitLayoutAtom);
+
+      if (current === null) return;
+      const closedEntry = captureClosedTabEntry(current, paneId, tabId);
+      const next = closeTab(current, paneId, tabId);
+
+      if (next === current) return;
+      store.set(closedPaneHistoryAtom, (prev) =>
+        pushClosedEntry(prev, closedEntry),
+      );
+      store.set(splitLayoutAtom, next);
+
+      if (
+        store.get(maximizedPaneIdAtom) === paneId &&
+        findPane(next.root, paneId) === null
+      ) {
+        setMaximizedPaneId(null);
+      }
+
+      const prevRoute = focusedPaneRoute(current);
+      const nextRoute = focusedPaneRoute(next);
+
+      if (nextRoute !== null && nextRoute !== prevRoute) {
+        navigate(nextRoute, { replace: true });
+      }
+    },
+    [navigate, setMaximizedPaneId, store],
+  );
+
+  const closeOtherPaneTabs = useCallback(
+    (paneId: string) => {
+      const current = store.get(splitLayoutAtom);
+
+      if (current === null) return;
+      const next = closeOtherTabs(current, paneId);
+
+      if (next === current) return;
+      store.set(splitLayoutAtom, next);
+    },
+    [store],
+  );
+
+  const openNewTabInPane = useCallback(
+    (paneId: string) => {
+      const current = store.get(splitLayoutAtom);
+
+      if (current === null) return;
+      const next = openTab(current, paneId, { kind: "new-thread" });
+
+      if (next === current) return;
+      store.set(splitLayoutAtom, next);
+      const route = focusedPaneRoute(next);
+
+      if (route !== null) {
+        navigate(route, { replace: true });
+      }
+    },
+    [navigate, store],
+  );
+
+  const splitRightFromPane = useCallback(
+    (paneId: string) => {
+      const current = store.get(splitLayoutAtom);
+
+      if (current === null || countPanes(current.root) >= MAX_PANES) return;
+      const next = splitPane(current, paneId, "right", { kind: "new-thread" });
+
+      if (next === current) return;
+      store.set(splitLayoutAtom, next);
+      const route = focusedPaneRoute(next);
+
+      if (route !== null) {
+        navigate(route, { replace: true });
+      }
+    },
+    [navigate, store],
+  );
+
+  const reopenClosedInWindow = useCallback((): boolean => {
+    const current = store.get(splitLayoutAtom);
+    const stack = store.get(closedPaneHistoryAtom);
+
+    if (current === null || stack.length === 0) return false;
+
+    const { layout: nextLayout, stack: nextStack } = reopenClosed(
+      current,
+      stack,
+    );
+
+    store.set(closedPaneHistoryAtom, nextStack);
+
+    if (nextLayout !== current) {
+      store.set(splitLayoutAtom, nextLayout);
+      const route = focusedPaneRoute(nextLayout);
+
+      if (route !== null) {
+        navigate(route, { replace: true });
+      }
+    }
+
+    return true;
+  }, [navigate, store]);
+
+  const cyclePaneTab = useCallback(
+    (paneId: string, delta: 1 | -1) => {
+      const current = store.get(splitLayoutAtom);
+
+      if (current === null) return;
+      const next = cycleTab(current, paneId, delta);
+
+      if (next === current) return;
+      store.set(splitLayoutAtom, next);
+      const route = focusedPaneRoute(next);
+
+      if (route !== null) {
+        navigate(route, { replace: true });
+      }
+    },
+    [navigate, store],
   );
 
   const toggleMaximizePane = useCallback(
@@ -990,6 +1166,8 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
   const commandHandlers = (
     <SplitPaneCommandHandlers
       closePane={closePane}
+      closePaneTab={closePaneTab}
+      cyclePaneTab={cyclePaneTab}
       focusPane={(paneId) => {
         focusPane(paneId);
         setKeyboardFocusRequest({ paneId });
@@ -997,7 +1175,9 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
       isSplitActive={isSplitActive}
       layout={layout}
       maximizedPaneId={effectiveMaximizedPaneId}
+      openNewTabInPane={openNewTabInPane}
       panes={panes}
+      reopenClosedInWindow={reopenClosedInWindow}
       toggleMaximizePane={toggleMaximizePane}
     />
   );
@@ -1005,22 +1185,36 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
   const firstPane = panes[0];
 
   if (panes.length === 1 && firstPane !== undefined) {
+    const firstContent = getActiveContent(firstPane);
+
     return (
       <>
         {commandHandlers}
         <WorkspacePaneContent
-          content={firstPane.content}
+          content={firstContent}
+          tabs={firstPane.tabs}
+          activeTabId={firstPane.activeTabId}
           paneId={firstPane.paneId}
+          paneCount={1}
+          isLastPane
           isFocused
           isSplitPane={false}
           timelineEnabled
           secondaryPanelRegistry={null}
           reservesWindowPanelToggle={false}
+          singlePaneRightPanel={singlePaneRightPanel}
+          reportSinglePaneRightPanel={setSinglePaneRightPanel}
           onClosePane={
-            firstPane.content.kind === "new-thread" ? null : closePane
+            firstContent.kind === "new-thread" && firstPane.tabs.length === 1
+              ? null
+              : closePane
           }
-          isMaximized={false}
-          onToggleMaximizePane={null}
+          onSelectTab={activatePaneTab}
+          onCloseTab={closePaneTab}
+          onCloseOtherTabs={closeOtherPaneTabs}
+          onNewTab={openNewTabInPane}
+          onSplitRight={splitRightFromPane}
+          canSplitRight
           isBoundedPane={false}
           isTopRow
           ownsWindowTopLeft
@@ -1046,6 +1240,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
           <SplitTree
             node={layout.root}
             path={EMPTY_PATH}
+            paneCount={panes.length}
             isTopRow
             isLeftEdge
             isRightEdge
@@ -1059,6 +1254,11 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
             }}
             onFocusWithinPane={focusPane}
             onClosePane={closePane}
+            onSelectTab={activatePaneTab}
+            onCloseTab={closePaneTab}
+            onCloseOtherTabs={closeOtherPaneTabs}
+            onNewTab={openNewTabInPane}
+            onSplitRight={splitRightFromPane}
             onToggleMaximizePane={toggleMaximizePane}
             onMovePaneToSide={movePaneToSide}
             onResize={resize}
@@ -1074,21 +1274,29 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
 
 interface SplitPaneCommandHandlersProps {
   closePane: (paneId: string) => void;
+  closePaneTab: (paneId: string, tabId?: string) => void;
+  cyclePaneTab: (paneId: string, delta: 1 | -1) => void;
   focusPane: (paneId: string) => void;
   isSplitActive: boolean;
   layout: SplitLayout;
   maximizedPaneId: string | null;
+  openNewTabInPane: (paneId: string) => void;
   panes: readonly PaneNode[];
+  reopenClosedInWindow: () => boolean;
   toggleMaximizePane: (paneId: string) => void;
 }
 
 function SplitPaneCommandHandlers({
   closePane,
+  closePaneTab,
+  cyclePaneTab,
   focusPane,
   isSplitActive,
   layout,
   maximizedPaneId,
+  openNewTabInPane,
   panes,
+  reopenClosedInWindow,
   toggleMaximizePane,
 }: SplitPaneCommandHandlersProps) {
   useAppCommandContext("splitActive", isSplitActive);
@@ -1160,6 +1368,33 @@ function SplitPaneCommandHandlers({
 
     return true;
   });
+  useAppCommandHandler("pane.tab.new", () => {
+    openNewTabInPane(layout.focusedPaneId);
+
+    return true;
+  });
+  useAppCommandHandler("pane.tab.close", () => {
+    closePaneTab(layout.focusedPaneId);
+
+    return true;
+  });
+  useAppCommandHandler("pane.tab.reopen", () => reopenClosedInWindow());
+  useAppCommandHandler("pane.tab.next", () => {
+    const focused = findPane(layout.root, layout.focusedPaneId);
+
+    if (focused === null || focused.tabs.length <= 1) return false;
+    cyclePaneTab(layout.focusedPaneId, 1);
+
+    return true;
+  });
+  useAppCommandHandler("pane.tab.previous", () => {
+    const focused = findPane(layout.root, layout.focusedPaneId);
+
+    if (focused === null || focused.tabs.length <= 1) return false;
+    cyclePaneTab(layout.focusedPaneId, -1);
+
+    return true;
+  });
 
   return null;
 }
@@ -1167,6 +1402,7 @@ function SplitPaneCommandHandlers({
 interface SplitTreeProps {
   node: LayoutNode;
   path: SplitPath;
+  paneCount: number;
   dimsInactiveSplits: boolean;
   isTopRow: boolean;
   isLeftEdge: boolean;
@@ -1177,6 +1413,11 @@ interface SplitTreeProps {
   onFocusPane: (paneId: string) => void;
   onFocusWithinPane: (paneId: string) => void;
   onClosePane: (paneId: string) => void;
+  onSelectTab: (paneId: string, tabId: string) => void;
+  onCloseTab: (paneId: string, tabId: string) => void;
+  onCloseOtherTabs: (paneId: string) => void;
+  onNewTab: (paneId: string) => void;
+  onSplitRight: (paneId: string) => void;
   onToggleMaximizePane: (paneId: string) => void;
   onMovePaneToSide: (paneId: string, side: SplitSide) => void;
   onResize: (
@@ -1197,6 +1438,7 @@ function SplitTree(props: SplitTreeProps) {
     const isFocused = node.paneId === focusedPaneId;
     const isMaximized = node.paneId === props.maximizedPaneId;
     const isHiddenByMaximize = props.maximizedPaneId !== null && !isMaximized;
+    const activeContent = getActiveContent(node);
 
     return (
       <div
@@ -1218,25 +1460,35 @@ function SplitTree(props: SplitTreeProps) {
         data-focused={isFocused ? "true" : "false"}
         data-maximized={isMaximized ? "true" : undefined}
       >
-        {node.content.kind === "thread" ? (
+        {activeContent.kind === "thread" ? (
           <PaneStaleWatcher
-            key={node.content.threadId}
-            threadId={node.content.threadId}
+            key={activeContent.threadId}
+            threadId={activeContent.threadId}
             onStale={() => props.onPruneStalePane(node.paneId)}
           />
         ) : null}
         <WorkspacePaneContent
-          content={node.content}
+          content={activeContent}
+          tabs={node.tabs}
+          activeTabId={node.activeTabId}
           paneId={node.paneId}
+          paneCount={props.paneCount}
+          isLastPane={isMaximized || (isTopRow && isRightEdge)}
           isFocused={isFocused}
+          isMaximized={isMaximized}
           isSplitPane
           timelineEnabled={!isHiddenByMaximize}
           secondaryPanelRegistry={props.secondaryPanelRegistry}
           reservesWindowPanelToggle={isMaximized || (isTopRow && isRightEdge)}
           onClosePane={props.onClosePane}
-          isMaximized={isMaximized}
-          onToggleMaximizePane={props.onToggleMaximizePane}
-          onMovePaneToSide={props.onMovePaneToSide}
+          onSelectTab={props.onSelectTab}
+          onCloseTab={props.onCloseTab}
+          onCloseOtherTabs={props.onCloseOtherTabs}
+          onNewTab={props.onNewTab}
+          onSplitRight={props.onSplitRight}
+          onToggleMaximize={props.onToggleMaximizePane}
+          onMoveToSide={props.onMovePaneToSide}
+          canSplitRight={props.paneCount < MAX_PANES}
           isBoundedPane
           isTopRow={isMaximized || isTopRow}
           ownsWindowTopLeft={
@@ -1250,12 +1502,7 @@ function SplitTree(props: SplitTreeProps) {
         <div
           aria-hidden
           data-pane-focus-scrim=""
-          className={cn(
-            "pointer-events-none absolute inset-0 z-20 transition-colors",
-            isFocused || !props.dimsInactiveSplits
-              ? "bg-transparent"
-              : "bg-background/30",
-          )}
+          className="pointer-events-none absolute inset-0 z-20 bg-transparent"
         />
       </div>
     );
@@ -1306,16 +1553,28 @@ function SplitTree(props: SplitTreeProps) {
 
 interface WorkspacePaneContentProps {
   content: PaneContent;
+  tabs: readonly PaneTab[];
+  activeTabId: string;
   paneId: string;
+  paneCount: number;
+  isLastPane: boolean;
   isFocused: boolean;
+  isMaximized?: boolean;
   isSplitPane: boolean;
   timelineEnabled: boolean;
   secondaryPanelRegistry: PaneSecondaryPanelRegistry | null;
   reservesWindowPanelToggle: boolean;
+  singlePaneRightPanel?: PaneRightPanelState | null;
+  reportSinglePaneRightPanel?: (state: PaneRightPanelState | null) => void;
   onClosePane: ((paneId: string) => void) | null;
-  isMaximized: boolean;
-  onToggleMaximizePane: ((paneId: string) => void) | null;
-  onMovePaneToSide?: (paneId: string, side: SplitSide) => void;
+  onSelectTab: (paneId: string, tabId: string) => void;
+  onCloseTab: (paneId: string, tabId: string) => void;
+  onCloseOtherTabs: (paneId: string) => void;
+  onNewTab: (paneId: string) => void;
+  onSplitRight: (paneId: string) => void;
+  onToggleMaximize?: (paneId: string) => void;
+  onMoveToSide?: (paneId: string, side: SplitSide) => void;
+  canSplitRight: boolean;
   isBoundedPane: boolean;
   isTopRow: boolean;
   ownsWindowTopLeft: boolean;
@@ -1325,16 +1584,28 @@ interface WorkspacePaneContentProps {
 
 const WorkspacePaneContent = memo(function WorkspacePaneContent({
   content,
+  tabs,
+  activeTabId,
   paneId,
+  paneCount,
+  isLastPane,
   isFocused,
+  isMaximized = false,
   isSplitPane,
   timelineEnabled,
   secondaryPanelRegistry,
   reservesWindowPanelToggle,
+  singlePaneRightPanel,
+  reportSinglePaneRightPanel,
   onClosePane,
-  isMaximized,
-  onToggleMaximizePane,
-  onMovePaneToSide,
+  onSelectTab,
+  onCloseTab,
+  onCloseOtherTabs,
+  onNewTab,
+  onSplitRight,
+  onToggleMaximize,
+  onMoveToSide,
+  canSplitRight,
   isBoundedPane,
   isTopRow,
   ownsWindowTopLeft,
@@ -1346,18 +1617,26 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
     [onClosePane, paneId],
   );
 
-  const onToggleMaximize = useMemo(
-    () =>
-      onToggleMaximizePane === null ? null : () => onToggleMaximizePane(paneId),
-    [onToggleMaximizePane, paneId],
+  const handleSelectTab = useCallback(
+    (tabId: string) => onSelectTab(paneId, tabId),
+    [onSelectTab, paneId],
   );
 
-  const onMoveToSide = useMemo(
-    () =>
-      onMovePaneToSide === undefined
-        ? undefined
-        : (side: SplitSide) => onMovePaneToSide(paneId, side),
-    [onMovePaneToSide, paneId],
+  const handleCloseTab = useCallback(
+    (tabId: string) => onCloseTab(paneId, tabId),
+    [onCloseTab, paneId],
+  );
+
+  const handleCloseOtherTabs = useCallback(
+    () => onCloseOtherTabs(paneId),
+    [onCloseOtherTabs, paneId],
+  );
+
+  const handleNewTab = useCallback(() => onNewTab(paneId), [onNewTab, paneId]);
+
+  const handleSplitRight = useCallback(
+    () => onSplitRight(paneId),
+    [onSplitRight, paneId],
   );
 
   const navigateInPane = useCallback(
@@ -1386,38 +1665,90 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
     [paneId, secondaryPanelRegistry],
   );
 
+  const isRightPanelOpen = isSplitPane
+    ? false
+    : (singlePaneRightPanel?.isOpen ?? false);
+
+  const onToggleRightPanel = isSplitPane
+    ? null
+    : (singlePaneRightPanel?.onToggle ?? null);
+
+  const handleToggleMaximize = useMemo(
+    () =>
+      onToggleMaximize !== undefined
+        ? () => onToggleMaximize(paneId)
+        : undefined,
+    [onToggleMaximize, paneId],
+  );
+
+  const handleMoveToSide = useMemo(
+    () =>
+      onMoveToSide !== undefined
+        ? (side: SplitSide) => onMoveToSide(paneId, side)
+        : undefined,
+    [onMoveToSide, paneId],
+  );
+
   const value = useMemo<PaneContextValue>(
     () => ({
       paneId,
+      tabs,
+      activeTabId,
+      paneCount,
+      isLastPane,
       isFocused,
+      isMaximized,
       isSplitPane,
+      isRightPanelOpen,
+      onToggleRightPanel,
       secondaryPanelHost,
       reservesWindowPanelToggle,
       onRequestClose,
-      isMaximized,
-      onToggleMaximize,
-      onMoveToSide,
+      onToggleMaximize: handleToggleMaximize,
+      onMoveToSide: handleMoveToSide,
+      onSelectTab: handleSelectTab,
+      onCloseTab: handleCloseTab,
+      onCloseOtherTabs: handleCloseOtherTabs,
+      onNewTab: handleNewTab,
+      onSplitRight: handleSplitRight,
+      canSplitRight,
       isBoundedPane,
       isTopRow,
       ownsWindowTopLeft,
       navigateInPane,
       beginPaneDrag,
+      reportSinglePaneRightPanel: isSplitPane
+        ? undefined
+        : reportSinglePaneRightPanel,
     }),
     [
+      activeTabId,
       beginPaneDrag,
+      canSplitRight,
+      handleCloseOtherTabs,
+      handleCloseTab,
+      handleMoveToSide,
+      handleNewTab,
+      handleSelectTab,
+      handleSplitRight,
+      handleToggleMaximize,
       isBoundedPane,
       isFocused,
+      isLastPane,
+      isMaximized,
+      isRightPanelOpen,
       isSplitPane,
       isTopRow,
-      ownsWindowTopLeft,
       navigateInPane,
       onRequestClose,
-      isMaximized,
-      onToggleMaximize,
-      onMoveToSide,
+      onToggleRightPanel,
+      ownsWindowTopLeft,
+      paneCount,
       paneId,
+      reportSinglePaneRightPanel,
       reservesWindowPanelToggle,
       secondaryPanelHost,
+      tabs,
     ],
   );
 
@@ -1619,15 +1950,15 @@ function NonThreadPaneContent({
   ownsWindowTopLeft: boolean;
 }) {
   const navPanelChrome = usePluginNavPanelChrome();
-  const dimsInactiveSplits = useAtomValue(dimInactiveSplitsAtom);
+  const isCompactViewport = useIsCompactViewport();
 
-  const { reservesWindowPanelToggle, isFocused } = useOptionalPaneContext() ?? {
-    reservesWindowPanelToggle: false,
-    isFocused: true,
-  };
+  const paneContext = useOptionalPaneContext();
+  const isFocused = paneContext?.isFocused ?? true;
+  const isSplitPane = paneContext?.isSplitPane ?? false;
+  const tabs = paneContext?.tabs ?? [];
+  const hasMultipleTabs = !isCompactViewport && tabs.length >= 2;
+  const isInactiveSplitBody = isSplitPane && !isFocused;
 
-  const hostLayout = useContext(SecondaryPanelHostLayoutContext);
-  const showsWindowPanelToggle = hostLayout?.pinsCornerToggle === true;
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
 
@@ -1667,49 +1998,30 @@ function NonThreadPaneContent({
     if (event.button === 0) beginPaneDrag?.(event, label);
   };
 
-  const paneActions = (
-    <>
-      <PaneMaximizeButton />
-      {onRequestClose ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={cn(
-            HEADER_PANE_ACTION_ICON_BUTTON_CLASS,
-            CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
-          )}
-          aria-label="Close pane"
-          onClick={onRequestClose}
-        >
-          <Icon
-            name={
-              content.kind === "new-thread"
-                ? "CloseThreadPane"
-                : "ClosePluginPane"
-            }
-          />
-        </Button>
-      ) : null}
-    </>
+  void onRequestClose;
+
+  const closeIconName =
+    content.kind === "new-thread" ? "CloseThreadPane" : "ClosePluginPane";
+
+  const paneControls = (
+    <div
+      className="flex shrink-0 items-center gap-0.5"
+      data-thread-header-pane-actions=""
+    >
+      <PaneHeaderControls closeIconName={closeIconName} />
+    </div>
   );
 
-  const actions = (
-    <>
-      {panel ? (
-        <PluginPanelHeaderActions
-          panel={panel}
-          subPath={content.kind === "plugin-panel" ? content.subPath : ""}
-          paneActions={paneActions}
-        />
-      ) : (
-        paneActions
-      )}
-      {reservesWindowPanelToggle && showsWindowPanelToggle ? (
-        <span aria-hidden className={HEADER_ICON_BUTTON_CLASS} />
-      ) : null}
-    </>
-  );
+  const actions =
+    hasMultipleTabs || !panel ? (
+      paneControls
+    ) : (
+      <PluginPanelHeaderActions
+        panel={panel}
+        subPath={content.kind === "plugin-panel" ? content.subPath : ""}
+        paneActions={paneControls}
+      />
+    );
 
   const contentMarkup = (
     <div
@@ -1733,75 +2045,79 @@ function NonThreadPaneContent({
           }
           panel={panel}
           subPath={content.kind === "plugin-panel" ? content.subPath : ""}
-          paneActions={paneActions}
         />
-      ) : isBoundedPane ? (
+      ) : isBoundedPane || !isCompactViewport ? (
         <AppPageHeader
           isWindowDragRegion={isTopRow}
           ownsWindowTopLeft={ownsWindowTopLeft}
           className={isBoundedPane ? "z-[21]" : undefined}
           center={
-            <PaneHeaderContextMenu
-              label={`${label} options`}
-              shouldOpen={(event) =>
-                isContainerContextMenuTarget(
-                  event.target,
-                  'button, a, [role="button"], [role="link"], [data-pane-scope-chip]',
-                )
-              }
-            >
-              <div
-                data-pane-header-focus-tab={
-                  isBoundedPane && isFocused ? "" : undefined
+            hasMultipleTabs ? (
+              <PaneTabStrip />
+            ) : (
+              <PaneHeaderContextMenu
+                label={`${label} options`}
+                shouldOpen={(event) =>
+                  isContainerContextMenuTarget(
+                    event.target,
+                    'button, a, [role="button"], [role="link"], [data-pane-scope-chip]',
+                  )
                 }
-                className={cn(
-                  "relative flex min-w-0 flex-1 items-center",
-                  isBoundedPane && "-my-1 -ml-2 rounded-md px-2 py-1",
-                  isBoundedPane && isFocused && CONTEXT_SELECTION_SURFACE_CLASS,
-                  beginPaneDrag &&
-                    cn(
-                      "touch-none select-none",
-                      usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-                    ),
-                )}
-                onPointerDown={beginPaneDrag ? handlePointerDown : undefined}
               >
-                {headerBreadcrumbs ? (
-                  <AppBreadcrumbs
-                    breadcrumbs={headerBreadcrumbs}
-                    usesDesktopChrome={usesDesktopChrome}
-                  />
-                ) : panelChrome ? (
-                  <PluginPanelHeaderCenter chrome={panelChrome} />
-                ) : (
-                  <p
-                    className={cn(
-                      "relative truncate text-sm font-normal transition-colors",
-                      isBoundedPane &&
-                        !isFocused &&
-                        dimsInactiveSplits &&
-                        CONTEXT_INACTIVE_TEXT_CLASS,
-                    )}
-                  >
-                    {content.kind === "plugin-detail"
-                      ? "Extension"
-                      : "New chat"}
-                  </p>
-                )}
-              </div>
-            </PaneHeaderContextMenu>
+                <div
+                  data-pane-header-focus-tab={
+                    isBoundedPane && isFocused ? "" : undefined
+                  }
+                  className={cn(
+                    "relative flex min-w-0 flex-1 items-center",
+                    isBoundedPane && "-my-1 -ml-2 rounded-md px-2 py-1",
+                    isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
+                    beginPaneDrag &&
+                      cn(
+                        "touch-none select-none",
+                        usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
+                      ),
+                  )}
+                  onPointerDown={beginPaneDrag ? handlePointerDown : undefined}
+                >
+                  {headerBreadcrumbs ? (
+                    <AppBreadcrumbs
+                      breadcrumbs={headerBreadcrumbs}
+                      usesDesktopChrome={usesDesktopChrome}
+                    />
+                  ) : panelChrome ? (
+                    <PluginPanelHeaderCenter chrome={panelChrome} />
+                  ) : (
+                    <p
+                      className={cn(
+                        "relative truncate text-sm font-normal transition-colors",
+                        isSplitPane &&
+                          !isFocused &&
+                          CONTEXT_INACTIVE_TEXT_CLASS,
+                      )}
+                    >
+                      {content.kind === "plugin-detail"
+                        ? "Extension"
+                        : "New chat"}
+                    </p>
+                  )}
+                </div>
+              </PaneHeaderContextMenu>
+            )
           }
           actions={actions}
         />
       ) : null}
       <div
         data-pane-content=""
+        data-pane-inactive-content={isInactiveSplitBody ? "" : undefined}
         className={cn(
           "flex min-h-0 min-w-0 flex-1 flex-col",
           content.kind === "plugin-detail"
             ? "px-4 py-4 @max-[25rem]/pane-host:px-0 md:py-5 @min-[25rem]/pane-host:md:px-5"
             : "p-4 md:p-5",
           isBoundedPane && content.kind === "plugin-panel" && "isolate",
+          isInactiveSplitBody && "opacity-[0.82]",
         )}
       >
         {content.kind === "new-thread" ? (

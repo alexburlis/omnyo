@@ -1,17 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_CLOSED_PANE_ENTRIES,
   MAX_PANES,
+  closeOtherTabs,
+  closeTab,
   countPanes,
+  createPaneNode,
   findPane,
   findPaneByThread,
+  findTabByContent,
+  getActiveContent,
   listPanes,
   movePane,
+  openTab,
+  pushClosedEntry,
   removePane,
+  reopenClosed,
   replacePaneContent,
   resizeSplit,
   setFocus,
   splitPane,
   swapPanes,
+  captureClosedPaneEntry,
+  captureClosedTabEntry,
 } from "./ops";
 import type { PaneContent, PaneNode, SplitLayout } from "./types";
 
@@ -20,11 +31,11 @@ function threadContent(threadId: string, projectId = "project-1"): PaneContent {
 }
 
 function pane(paneId: string, threadId = paneId): PaneNode {
-  return { type: "pane", paneId, content: threadContent(threadId) };
+  return createPaneNode(paneId, threadContent(threadId));
 }
 
 function singlePaneLayout(): SplitLayout {
-  return { root: pane("pane-1"), focusedPaneId: "pane-1" };
+  return { version: 2, root: pane("pane-1"), focusedPaneId: "pane-1" };
 }
 
 function layoutAtPaneCount(count: number): SplitLayout {
@@ -156,8 +167,10 @@ describe("split layout operations", () => {
     const swapped = swapPanes(replaced, "pane-1", "pane-2");
 
     expect(replaced.focusedPaneId).toBe("pane-1");
-    expect(findPane(swapped.root, "pane-2")?.content).toBe(replacement);
-    expect(findPane(swapped.root, "pane-1")?.content).toEqual(
+    expect(getActiveContent(findPane(swapped.root, "pane-2")!)).toBe(
+      replacement,
+    );
+    expect(getActiveContent(findPane(swapped.root, "pane-1")!)).toEqual(
       threadContent("thread-2"),
     );
     expect(swapped.focusedPaneId).toBe("pane-2");
@@ -200,7 +213,9 @@ describe("split layout operations", () => {
 
     expect(countPanes(moved.root)).toBe(MAX_PANES);
     expect(after).toBe(before);
-    expect(after?.content).toBe(before?.content);
+    expect(after ? getActiveContent(after) : undefined).toBe(
+      before ? getActiveContent(before) : undefined,
+    );
     expect(moved.focusedPaneId).toBe("pane-8");
     expectValidFocus(moved);
     expect(movePane(moved, "pane-8", "pane-8", "right")).toBe(moved);
@@ -246,5 +261,146 @@ describe("split layout operations", () => {
 
     expect(resizeSplit(high, [], 1, 0.5)).toBe(high);
     expect(resizeSplit(high, [0], 0, 0.5)).toBe(high);
+  });
+
+  it("opens new tabs right after the active tab and focuses existing tabs", () => {
+    const initial = singlePaneLayout();
+    const twoTabs = openTab(initial, "pane-1", threadContent("thread-2"));
+    const threeTabs = openTab(twoTabs, "pane-1", threadContent("thread-3"));
+
+    const paneAfterSwitch = findPane({ ...threeTabs.root }, "pane-1")!;
+
+    const switchedToFirst: SplitLayout = {
+      ...threeTabs,
+      root: {
+        ...paneAfterSwitch,
+        activeTabId: paneAfterSwitch.tabs[0]!.tabId,
+      },
+    };
+
+    const insertedAfterFirst = openTab(
+      switchedToFirst,
+      "pane-1",
+      threadContent("thread-inserted"),
+    );
+
+    const updatedPane = findPane(insertedAfterFirst.root, "pane-1")!;
+    expect(updatedPane.tabs.map((tab) => tab.content)).toEqual([
+      threadContent("pane-1"),
+      threadContent("thread-inserted"),
+      threadContent("thread-2"),
+      threadContent("thread-3"),
+    ]);
+
+    const refocused = openTab(
+      insertedAfterFirst,
+      "pane-1",
+      threadContent("thread-2"),
+    );
+
+    const refocusedPane = findPane(refocused.root, "pane-1")!;
+    expect(refocusedPane.tabs).toHaveLength(4);
+    expect(
+      findTabByContent(refocused.root, threadContent("thread-2"))?.tab.tabId,
+    ).toBe(refocusedPane.activeTabId);
+  });
+
+  it("closes active tabs right-else-left, closes empty panes, and supports closeOtherTabs", () => {
+    let layout = openTab(
+      singlePaneLayout(),
+      "pane-1",
+      threadContent("thread-2"),
+    );
+
+    layout = openTab(layout, "pane-1", threadContent("thread-3"));
+    const p = findPane(layout.root, "pane-1")!;
+
+    const middleActive: SplitLayout = {
+      ...layout,
+      root: { ...p, activeTabId: p.tabs[1]!.tabId },
+    };
+
+    const closedMiddle = closeTab(middleActive, "pane-1");
+    expect(
+      findPane(closedMiddle.root, "pane-1")!.tabs.map((t) => t.content),
+    ).toEqual([threadContent("pane-1"), threadContent("thread-3")]);
+    expect(getActiveContent(findPane(closedMiddle.root, "pane-1")!)).toEqual(
+      threadContent("thread-3"),
+    );
+
+    const closedLastTab = closeTab(closedMiddle, "pane-1");
+    expect(getActiveContent(findPane(closedLastTab.root, "pane-1")!)).toEqual(
+      threadContent("pane-1"),
+    );
+
+    const twoPanes = splitPane(
+      openTab(singlePaneLayout(), "pane-1", threadContent("thread-extra")),
+      "pane-1",
+      "right",
+      threadContent("thread-right"),
+    );
+
+    const closedOnlyTabInRightPane = closeTab(twoPanes, "pane-2");
+    expect(countPanes(closedOnlyTabInRightPane.root)).toBe(1);
+    expect(closedOnlyTabInRightPane.focusedPaneId).toBe("pane-1");
+
+    const onlyActive = closeOtherTabs(twoPanes, "pane-1");
+    expect(findPane(onlyActive.root, "pane-1")!.tabs).toHaveLength(1);
+  });
+
+  it("captures and reopens closed tabs at old index and closed panes beside former neighbor up to 20", () => {
+    const base = splitPane(
+      singlePaneLayout(),
+      "pane-1",
+      "right",
+      threadContent("thread-right"),
+    );
+
+    const paneEntry = captureClosedPaneEntry(base, "pane-2");
+    const afterClosePane = removePane(base, "pane-2");
+    const reopenedPane = reopenClosed(afterClosePane, [paneEntry!]);
+    expect(countPanes(reopenedPane.layout.root)).toBe(2);
+    expect(reopenedPane.stack).toEqual([]);
+    expect(listPanes(reopenedPane.layout.root).map(getActiveContent)).toEqual([
+      threadContent("pane-1"),
+      threadContent("thread-right"),
+    ]);
+
+    const withTabs = openTab(
+      openTab(singlePaneLayout(), "pane-1", threadContent("t2")),
+      "pane-1",
+      threadContent("t3"),
+    );
+
+    const secondTabId = findPane(withTabs.root, "pane-1")!.tabs[1]!.tabId;
+    const tabEntry = captureClosedTabEntry(withTabs, "pane-1", secondTabId);
+    const afterCloseTab = closeTab(withTabs, "pane-1", secondTabId);
+    const reopenedTab = reopenClosed(afterCloseTab, [tabEntry!]);
+    expect(
+      findPane(reopenedTab.layout.root, "pane-1")!.tabs.map((t) => t.content),
+    ).toEqual([
+      threadContent("pane-1"),
+      threadContent("t2"),
+      threadContent("t3"),
+    ]);
+
+    let stack: ReturnType<typeof pushClosedEntry> = [];
+
+    for (let index = 0; index < MAX_CLOSED_PANE_ENTRIES + 5; index += 1) {
+      stack = pushClosedEntry(stack, {
+        kind: "tab",
+        paneId: "pane-1",
+        leftNeighborPaneId: null,
+        index: 0,
+        tab: { tabId: `tab-${index}`, content: threadContent(`t-${index}`) },
+      });
+    }
+
+    const bottom = stack[0];
+    const top = stack.at(-1);
+
+    expect(stack).toHaveLength(MAX_CLOSED_PANE_ENTRIES);
+    expect(bottom?.kind === "tab" ? bottom.tab.tabId : null).toBe("tab-5");
+    expect(top?.kind === "tab" ? top.tab.tabId : null).toBe("tab-24");
   });
 });

@@ -20,8 +20,8 @@ import {
   findPaneByContent,
   listPanes,
   MAX_PANES,
+  moveFocusToItem,
   replacePaneContent,
-  setFocus,
   splitPane,
   type PaneContent,
   type SplitLayout,
@@ -221,7 +221,7 @@ export function beginSidebarPaneContentSplitDrag({
 
       const next =
         existing !== null
-          ? setFocus(layout, existing.paneId)
+          ? moveFocusToItem(layout, content)
           : atLimit || target.zone === "center"
             ? replacePaneContent(layout, paneId, content)
             : splitPane(layout, paneId, target.zone, content);

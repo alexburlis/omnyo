@@ -9,7 +9,12 @@ import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
-import { listPanes, type PaneNode } from "@/lib/split-layout";
+import {
+  createPaneNode,
+  getActiveContent,
+  listPanes,
+  type PaneNode,
+} from "@/lib/split-layout";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { renderWithProviders } from "@/test/renderWithProviders";
@@ -36,11 +41,11 @@ const target = {
 } as const;
 
 function makePane(index: number): PaneNode {
-  return {
-    type: "pane",
-    paneId: `pane-${index}`,
-    content: { kind: "thread", projectId: "proj_1", threadId: `thr_${index}` },
-  };
+  return createPaneNode(`pane-${index}`, {
+    kind: "thread",
+    projectId: "proj_1",
+    threadId: `thr_${index}`,
+  });
 }
 
 function setup({
@@ -60,6 +65,7 @@ function setup({
   if (first === undefined) throw new Error("At least one pane is required");
 
   store.set(splitLayoutAtom, {
+    version: 2,
     root:
       panes.length === 1
         ? first
@@ -168,13 +174,18 @@ it("opens a plugin row's exact subpath beside the focused chat", () => {
   const { button, read } = setup();
   fireEvent.click(button);
   const { layout, panes } = read();
-  expect(panes.map((pane) => pane.content)).toEqual([
-    makePane(1).content,
+  expect(panes.map(getActiveContent)).toEqual([
+    getActiveContent(makePane(1)),
     target,
   ]);
-  expect(
-    panes.find((pane) => pane.paneId === layout.focusedPaneId)?.content,
-  ).toEqual(target);
+
+  const focusedPane = panes.find(
+    (pane) => pane.paneId === layout.focusedPaneId,
+  );
+
+  expect(focusedPane ? getActiveContent(focusedPane) : undefined).toEqual(
+    target,
+  );
 });
 
 it("uses the focused pane at the limit and keeps the pane count", () => {
@@ -184,7 +195,7 @@ it("uses the focused pane at the limit and keeps the pane count", () => {
   );
   fireEvent.click(button);
   expect(read().panes).toHaveLength(8);
-  expect(read().panes[0]?.content).toEqual(target);
+  expect(getActiveContent(read().panes[0]!)).toEqual(target);
   expect(read().layout.focusedPaneId).toBe("pane-1");
 });
 
@@ -207,7 +218,7 @@ it("drops the same plugin subpath into an existing split zone", () => {
   expect(config.shouldEngage(50, 70)).toBe(true);
   expect(config.decide("pane-1", "left")?.label).toBe("Split left");
   act(() => config.onDrop({ paneId: "pane-1", zone: "left" }));
-  expect(read().panes[0]?.content).toEqual(target);
+  expect(getActiveContent(read().panes[0]!)).toEqual(target);
 });
 
 it("replaces the focused pane on a plugin drop at the limit", () => {
@@ -223,8 +234,10 @@ it("replaces the focused pane on a plugin drop at the limit", () => {
   expect(config.decide("pane-8", "left")?.label).toBe("Replace this chat");
   act(() => config.onDrop({ paneId: "pane-8", zone: "center" }));
   expect(read().panes).toHaveLength(8);
-  expect(read().panes[0]?.content).toEqual(target);
-  expect(read().panes[7]?.content).toEqual(makePane(8).content);
+  expect(getActiveContent(read().panes[0]!)).toEqual(target);
+  expect(getActiveContent(read().panes[7]!)).toEqual(
+    getActiveContent(makePane(8)),
+  );
 });
 
 it.each([{ compact: true }, { registered: false }])(
@@ -255,8 +268,8 @@ it("adds Team and Work beside the first chat with successive edge drops", () => 
     act(() => config.onDrop({ paneId, zone: "right" }));
   }
 
-  expect(read().panes.map(({ content }) => content)).toEqual([
-    makePane(1).content,
+  expect(read().panes.map(getActiveContent)).toEqual([
+    getActiveContent(makePane(1)),
     target,
     {
       kind: "plugin-panel",

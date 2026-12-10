@@ -9,7 +9,12 @@ import {
 import type { LayoutNode, PaneNode } from "./types";
 
 function pane(paneId: string): PaneNode {
-  return { type: "pane", paneId, content: { kind: "new-thread" } };
+  return {
+    type: "pane",
+    paneId,
+    tabs: [{ tabId: "tab-1", content: { kind: "new-thread" } }],
+    activeTabId: "tab-1",
+  };
 }
 
 function paneWidths(

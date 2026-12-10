@@ -1,7 +1,13 @@
 import { PaneScopeChip } from "@/components/layout/PaneScopeChip";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
-import { PaneHeaderContextMenu } from "@/views/thread-detail/PaneHeaderContextMenu";
+import {
+  PaneHeaderContextMenu,
+  PaneHeaderControls,
+} from "@/views/thread-detail/PaneHeaderContextMenu";
+import { PaneTabStrip } from "@/views/thread-detail/PaneTabStrip";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Component, type ReactNode } from "react";
 import type { PluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
@@ -10,6 +16,7 @@ import { PluginItemIcon } from "./PluginIcon";
 import { PluginContext } from "./plugin-context";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { getPluginPagePanelStateId } from "./plugin-page-panel-state";
+import { CONTEXT_INACTIVE_TEXT_CLASS } from "@omnyo/shared-ui/context-selection";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
 import { PluginPageFocusButton } from "@/components/layout/PluginPageFocusButton";
 
@@ -67,7 +74,12 @@ export function PluginPanelHeaderCenter({
           className="text-muted-foreground"
         />
       )}
-      <p className="truncate text-sm font-semibold">
+      <p
+        className={cn(
+          "truncate text-sm font-semibold transition-colors",
+          pane?.isSplitPane && !pane.isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
+        )}
+      >
         {space?.label ?? chrome.title}
       </p>
       {split ? (
@@ -146,36 +158,51 @@ export function PluginPanelPageHeader({
 }: {
   center: ReactNode;
   panel: PluginNavPanelSlot | undefined;
-  paneActions: ReactNode;
+  paneActions?: ReactNode;
   paneId?: string;
   subPath: string;
 }) {
+  const pane = useOptionalPaneContext();
+  const isCompactViewport = useIsCompactViewport();
+  const hasMultipleTabs = !isCompactViewport && (pane?.tabs?.length ?? 0) >= 2;
+
   const pageActions = (
-    <>
-      <PluginPageFocusButton />
-      {paneActions}
-    </>
+    <div
+      className="flex shrink-0 items-center gap-0.5"
+      data-thread-header-pane-actions=""
+    >
+      {hasMultipleTabs ? null : <PluginPageFocusButton />}
+      {pane !== null && !isCompactViewport ? (
+        <PaneHeaderControls closeIconName="ClosePluginPane" />
+      ) : (
+        paneActions
+      )}
+    </div>
   );
 
   return (
     <AppPageHeader
       center={
-        <PaneHeaderContextMenu
-          label="Panel options"
-          shouldOpen={(event) =>
-            isContainerContextMenuTarget(
-              event.target,
-              'button, a, [role="button"], [role="link"], [data-pane-scope-chip]',
-            )
-          }
-        >
-          <div className="relative flex min-w-0 flex-1 items-center">
-            {center}
-          </div>
-        </PaneHeaderContextMenu>
+        hasMultipleTabs ? (
+          <PaneTabStrip />
+        ) : (
+          <PaneHeaderContextMenu
+            label="Panel options"
+            shouldOpen={(event) =>
+              isContainerContextMenuTarget(
+                event.target,
+                'button, a, [role="button"], [role="link"], [data-pane-scope-chip]',
+              )
+            }
+          >
+            <div className="relative flex min-w-0 flex-1 items-center">
+              {center}
+            </div>
+          </PaneHeaderContextMenu>
+        )
       }
       actions={
-        panel === undefined ? (
+        panel === undefined || hasMultipleTabs ? (
           pageActions
         ) : (
           <PluginPanelHeaderActions

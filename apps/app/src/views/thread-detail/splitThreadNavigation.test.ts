@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   findPaneByContent,
   findPaneByThread,
+  getActiveContent,
   listPanes,
   MAX_PANES,
   splitPane,
@@ -75,7 +76,8 @@ describe("mixed page navigation", () => {
     });
 
     expect(listPanes(after.root)).toHaveLength(3);
-    expect(findPaneByContent(after.root, plugin)?.content).toEqual({
+    const pluginPane = findPaneByContent(after.root, plugin);
+    expect(pluginPane ? getActiveContent(pluginPane) : undefined).toEqual({
       ...plugin,
       subPath: "work/today.md",
     });

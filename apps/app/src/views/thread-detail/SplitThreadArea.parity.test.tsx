@@ -26,6 +26,7 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandShortcut: () => null,
   useIndexedAppCommandHandlers: () => undefined,
   useIsAppCommandModifierHeld: () => false,
+  useDesktopMenuTitle: () => undefined,
 }));
 
 vi.mock("@/hooks/queries/thread-queries", () => ({
@@ -50,7 +51,12 @@ function content(threadId: string): PaneContent {
 }
 
 function pane(paneId: string, threadId: string): LayoutNode {
-  return { type: "pane", paneId, content: content(threadId) };
+  return {
+    type: "pane",
+    paneId,
+    tabs: [{ tabId: "tab-1", content: content(threadId) }],
+    activeTabId: "tab-1",
+  };
 }
 
 function renderArea(layout: SplitLayout) {
@@ -85,6 +91,7 @@ afterEach(() => {
 describe("SplitThreadArea single-pane parity", () => {
   it("renders the single pane with no wrapper element around the thread view", () => {
     const { container, getAllByTestId } = renderArea({
+      version: 2,
       root: pane("pane-1", "t1"),
       focusedPaneId: "pane-1",
     });

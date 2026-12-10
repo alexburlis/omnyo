@@ -5,8 +5,8 @@ import {
   countPanes,
   findPaneByContent,
   MAX_PANES,
+  moveFocusToItem,
   replacePaneContent,
-  setFocus,
   splitPane,
   type PaneContent,
   type SplitLayout,
@@ -47,7 +47,7 @@ export function openPaneContentInSplit({
 
   const next =
     existing !== null
-      ? setFocus(layout, existing.paneId)
+      ? moveFocusToItem(layout, content)
       : countPanes(layout.root) >= MAX_PANES
         ? replacePaneContent(layout, layout.focusedPaneId, content)
         : splitPane(layout, layout.focusedPaneId, "right", content);

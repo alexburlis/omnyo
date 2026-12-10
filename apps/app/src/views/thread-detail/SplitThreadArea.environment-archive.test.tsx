@@ -48,6 +48,7 @@ vi.mock("@/hooks/useRealtimeSubscription", () => ({
 }));
 
 vi.mock("@/lib/sdk", () => ({
+  OmnyoHttpError: class OmnyoHttpError extends Error {},
   sdk: {
     environments: {
       archiveThreads: () =>
@@ -79,6 +80,7 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandShortcut: () => null,
   useIndexedAppCommandHandlers: () => undefined,
   useIsAppCommandModifierHeld: () => false,
+  useDesktopMenuTitle: () => undefined,
 }));
 
 vi.mock("./ThreadDetailView", () => ({
@@ -99,6 +101,7 @@ function threadContent(threadId: string) {
 }
 
 const LAYOUT: SplitLayout = {
+  version: 2,
   root: {
     type: "split",
     dir: "row",
@@ -107,9 +110,15 @@ const LAYOUT: SplitLayout = {
       {
         type: "pane",
         paneId: "pane-other",
-        content: threadContent("thr-other"),
+        tabs: [{ tabId: "tab-1", content: threadContent("thr-other") }],
+        activeTabId: "tab-1",
       },
-      { type: "pane", paneId: "pane-env", content: threadContent("thr-env") },
+      {
+        type: "pane",
+        paneId: "pane-env",
+        tabs: [{ tabId: "tab-2", content: threadContent("thr-env") }],
+        activeTabId: "tab-2",
+      },
     ],
   },
   focusedPaneId: "pane-env",

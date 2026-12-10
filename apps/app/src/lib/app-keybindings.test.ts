@@ -44,6 +44,7 @@ const CONTEXT: AppCommandContext = {
   promptAvailable: false,
   splitActive: false,
   chatSelection: false,
+  rightPanelFocused: false,
   webSurface: false,
   macPlatform: false,
   windowsPlatform: false,

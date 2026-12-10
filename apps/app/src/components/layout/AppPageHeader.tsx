@@ -1,5 +1,6 @@
 import "./AppPageHeader.css";
 import { isNativeIosShell } from "@/lib/native-shell/native-shell";
+import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { ToolbarScrollEdgeContext } from "./useToolbarScrollEdge";
 import { useContext, useRef, useState, type ReactNode, type Ref } from "react";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
@@ -67,6 +68,12 @@ export function AppPageHeader({
   const sharesWindowTitleRow = !useIsSidebarFramed();
   const sidebarKeepsCollapsedRail = useSidebarKeepsCollapsedRail();
   const isCompactViewport = useIsCompactViewport();
+  const paneContext = useOptionalPaneContext();
+  const isWorkspacePaneHeader = paneContext !== null && !isCompactViewport;
+
+  const showsPaneFocusRing =
+    paneContext !== null && paneContext.isSplitPane && paneContext.isFocused;
+
   const localHeaderRef = useRef<HTMLElement>(null);
   const toolbarScrolled = useContext(ToolbarScrollEdgeContext);
 
@@ -102,6 +109,7 @@ export function AppPageHeader({
     <header
       ref={composedHeaderRef}
       data-app-page-header=""
+      data-pane-focus-ring={showsPaneFocusRing ? "" : undefined}
       data-type-scale="chrome"
       data-scroll-under={scrollUnder ? "" : undefined}
       data-scrolled={scrollUnder && toolbarScrolled ? "" : undefined}
@@ -127,7 +135,9 @@ export function AppPageHeader({
         dense &&
           !sharesWindowTitleRow &&
           !isCompactViewport &&
+          !isWorkspacePaneHeader &&
           DENSE_ROW_HEIGHT_CLASS,
+        isWorkspacePaneHeader && "h-12 [--omnyo-app-chrome-row-height:3rem]",
         isCompactViewport && !scrollUnder && HEADER_SEAM_CLASS,
         !isCompactViewport && "bg-background",
         isCompactViewport && !scrollUnder && APP_PAGE_HEADER_SURFACE_CLASS,
@@ -135,7 +145,9 @@ export function AppPageHeader({
         scrollUnder &&
           toolbarScrolled &&
           "border-b-[0.5px] border-border-hairline bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)] backdrop-blur-[20px] backdrop-saturate-[180%]",
-        "@container/page-header relative shrink-0 select-none px-4",
+        "@container/page-header relative shrink-0 select-none",
+        isWorkspacePaneHeader ? "px-2" : "px-4",
+        showsPaneFocusRing && "shadow-[inset_0_-2px_0_0_var(--ring)]",
         usesDesktopChrome && isWindowDragRegion && MACOS_WINDOW_DRAG_CLASS,
         className,
       )}
@@ -159,7 +171,8 @@ export function AppPageHeader({
         data-testid="app-page-header-content-row"
         className={cn(
           CHROME_ROW_CLASS,
-          "relative z-10 gap-1 md:gap-2",
+          "relative z-10",
+          isWorkspacePaneHeader ? "gap-0.5" : "gap-1 md:gap-2",
           isCompactViewport && "pointer-events-none",
           usesDesktopChrome &&
             sharesWindowTitleRow &&

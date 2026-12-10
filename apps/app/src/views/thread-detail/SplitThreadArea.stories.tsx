@@ -141,6 +141,7 @@ const activeTimeline = storyTimeline(
 );
 
 const splitLayout: SplitLayout = {
+  version: 2,
   root: {
     type: "split",
     dir: "row",
@@ -149,20 +150,32 @@ const splitLayout: SplitLayout = {
       {
         type: "pane",
         paneId: "pane-idle",
-        content: {
-          kind: "thread",
-          projectId: PROJECT_ID,
-          threadId: IDLE_THREAD_ID,
-        },
+        tabs: [
+          {
+            tabId: "tab-1",
+            content: {
+              kind: "thread",
+              projectId: PROJECT_ID,
+              threadId: IDLE_THREAD_ID,
+            },
+          },
+        ],
+        activeTabId: "tab-1",
       },
       {
         type: "pane",
         paneId: "pane-active",
-        content: {
-          kind: "thread",
-          projectId: PROJECT_ID,
-          threadId: ACTIVE_THREAD_ID,
-        },
+        tabs: [
+          {
+            tabId: "tab-2",
+            content: {
+              kind: "thread",
+              projectId: PROJECT_ID,
+              threadId: ACTIVE_THREAD_ID,
+            },
+          },
+        ],
+        activeTabId: "tab-2",
       },
     ],
   },

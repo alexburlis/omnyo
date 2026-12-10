@@ -8,17 +8,23 @@ import {
   MAXIMIZED_PANE_STORAGE_KEY,
   splitLayoutAtom,
 } from "./atoms";
-import { countPanes, findPaneByThread, splitPane } from "./ops";
-import { serializeSplitLayout, SPLIT_LAYOUT_STORAGE_KEY } from "./persistence";
+import { countPanes, createPaneNode, findPaneByThread, splitPane } from "./ops";
+import {
+  deserializeSplitLayout,
+  LEGACY_WINDOW_TABS_STORAGE_KEY,
+  serializeSplitLayout,
+  SPLIT_LAYOUT_STORAGE_KEY,
+} from "./persistence";
 import type { SplitLayout } from "./types";
 
 function singlePane(threadId: string): SplitLayout {
   return {
-    root: {
-      type: "pane",
-      paneId: "pane-1",
-      content: { kind: "thread", projectId: "project-1", threadId },
-    },
+    version: 2,
+    root: createPaneNode("pane-1", {
+      kind: "thread",
+      projectId: "project-1",
+      threadId,
+    }),
     focusedPaneId: "pane-1",
   };
 }
@@ -189,5 +195,55 @@ describe("closePanesForThreadsAtom", () => {
       focusedRoute: null,
     });
     expect(countPanes(store.get(splitLayoutAtom)!.root)).toBe(2);
+  });
+
+  it("migrates legacy omnyo.windowTabs on read and deletes the legacy key", () => {
+    window.localStorage.clear();
+    window.localStorage.setItem(
+      SPLIT_LAYOUT_STORAGE_KEY,
+      serializeSplitLayout(singlePane("thread-1")),
+    );
+    window.localStorage.setItem(
+      LEGACY_WINDOW_TABS_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        state: {
+          activeTabId: "wt-1",
+          tabs: [
+            {
+              id: "wt-1",
+              url: "/projects/project-1/threads/thread-1",
+              title: "One",
+            },
+            {
+              id: "wt-2",
+              url: "/projects/project-1/threads/thread-2",
+              title: "Two",
+            },
+          ],
+        },
+      }),
+    );
+
+    const migrated = hydrateLayoutOnLoad();
+    expect(
+      window.localStorage.getItem(LEGACY_WINDOW_TABS_STORAGE_KEY),
+    ).toBeNull();
+    expect(migrated?.root.type).toBe("pane");
+
+    if (migrated?.root.type === "pane") {
+      expect(
+        migrated.root.tabs.map((tab) =>
+          tab.content.kind === "thread" ? tab.content.threadId : null,
+        ),
+      ).toEqual(["thread-1", "thread-2"]);
+    }
+
+    expect(
+      deserializeSplitLayout(
+        window.localStorage.getItem(SPLIT_LAYOUT_STORAGE_KEY),
+      ),
+    ).toEqual(migrated);
+    window.localStorage.clear();
   });
 });

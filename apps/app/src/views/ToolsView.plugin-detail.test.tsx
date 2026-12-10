@@ -2192,15 +2192,22 @@ describe("detail disable workspace cleanup", () => {
       const store = createStore();
 
       const layout = {
+        version: 2 as const,
         root: {
           type: "pane" as const,
           paneId: "github",
-          content: {
-            kind: "plugin-panel" as const,
-            pluginId: "github",
-            panelPath: "main",
-            subPath: "",
-          },
+          tabs: [
+            {
+              tabId: "tab-1",
+              content: {
+                kind: "plugin-panel" as const,
+                pluginId: "github",
+                panelPath: "main",
+                subPath: "",
+              },
+            },
+          ],
+          activeTabId: "tab-1",
         },
         focusedPaneId: "github",
       };

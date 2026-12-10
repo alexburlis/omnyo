@@ -2,34 +2,25 @@ import type { ThreadRoutePathArgs } from "@/lib/route-paths";
 import type { ThreadOpenSplit, ThreadPaneAction } from "@omnyo/server-contract";
 import {
   countPanes,
+  createPaneNode,
   findPane,
-  findPaneByContent,
   findPaneByThread,
+  findTabByContent,
+  getActiveContent,
   isSamePaneContent,
   MAX_PANES,
+  moveFocusToItem,
+  paneContentForPathname,
+  paneContentRoute,
   replacePaneContent,
-  setFocus,
   splitPane,
 } from "@/lib/split-layout";
 import { decideThreadDrop, type SplitZone } from "@/lib/split-drag";
 import type { PaneContent, SplitLayout } from "@/lib/split-layout";
-import { matchPath } from "react-router-dom";
-import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
-import {
-  APP_ROOT_ROUTE_PATH,
-  getPluginDetailRoutePath,
-  getPluginPanelRoutePath,
-  getRootComposeRoutePath,
-  getThreadRoutePath,
-  PLUGIN_DETAIL_ROUTE_PATH,
-  PLUGIN_PANEL_ROUTE_PATH,
-} from "@/lib/route-paths";
 
 const FIRST_PANE_ID = "pane-1";
 
-const SPLITTABLE_THREAD_ROUTE_PATH = "/projects/:projectId/threads/:threadId";
-
-const SPLITTABLE_PERSONAL_THREAD_ROUTE_PATH = "/threads/:threadId";
+export { paneContentForPathname, paneContentRoute };
 
 export function threadPaneContent(thread: ThreadRoutePathArgs): PaneContent {
   return {
@@ -43,91 +34,20 @@ export function createSinglePaneLayout(
   thread: ThreadRoutePathArgs,
 ): SplitLayout {
   return {
-    root: {
-      type: "pane",
-      paneId: FIRST_PANE_ID,
-      content: threadPaneContent(thread),
-    },
+    version: 2,
+    root: createPaneNode(FIRST_PANE_ID, threadPaneContent(thread)),
     focusedPaneId: FIRST_PANE_ID,
   };
 }
 
-function createSinglePaneContentLayout(content: PaneContent): SplitLayout {
+export function createSinglePaneContentLayout(
+  content: PaneContent,
+): SplitLayout {
   return {
-    root: { type: "pane", paneId: FIRST_PANE_ID, content },
+    version: 2,
+    root: createPaneNode(FIRST_PANE_ID, content),
     focusedPaneId: FIRST_PANE_ID,
   };
-}
-
-export function paneContentRoute(content: PaneContent): string {
-  if (content.kind === "thread") {
-    return getThreadRoutePath(content);
-  }
-
-  if (content.kind === "new-thread") {
-    return getRootComposeRoutePath();
-  }
-
-  if (content.kind === "plugin-detail") {
-    return getPluginDetailRoutePath({ pluginId: content.pluginId });
-  }
-
-  return getPluginPanelRoutePath({
-    pluginId: content.pluginId,
-    path: content.panelPath,
-    subPath: content.subPath,
-  });
-}
-
-export function paneContentForPathname(pathname: string): PaneContent | null {
-  if (pathname === APP_ROOT_ROUTE_PATH) {
-    return { kind: "new-thread" };
-  }
-
-  const thread = matchPath(
-    { path: SPLITTABLE_THREAD_ROUTE_PATH, end: false },
-    pathname,
-  );
-
-  if (thread?.params.projectId && thread.params.threadId) {
-    return {
-      kind: "thread",
-      projectId: thread.params.projectId,
-      threadId: thread.params.threadId,
-    };
-  }
-
-  const personalThread = matchPath(
-    { path: SPLITTABLE_PERSONAL_THREAD_ROUTE_PATH, end: false },
-    pathname,
-  );
-
-  if (personalThread?.params.threadId) {
-    return {
-      kind: "thread",
-      projectId: PERSONAL_PROJECT_ID,
-      threadId: personalThread.params.threadId,
-    };
-  }
-
-  const detail = matchPath(PLUGIN_DETAIL_ROUTE_PATH, pathname);
-
-  if (detail?.params.pluginId) {
-    return { kind: "plugin-detail", pluginId: detail.params.pluginId };
-  }
-
-  const panel = matchPath(PLUGIN_PANEL_ROUTE_PATH, pathname);
-
-  if (panel?.params.pluginId && panel.params.panelPath) {
-    return {
-      kind: "plugin-panel",
-      pluginId: panel.params.pluginId,
-      panelPath: panel.params.panelPath,
-      subPath: panel.params["*"] ?? "",
-    };
-  }
-
-  return null;
 }
 
 export function reconcileLayoutForContent(
@@ -138,19 +58,10 @@ export function reconcileLayoutForContent(
     return createSinglePaneContentLayout(content);
   }
 
-  const existing = findPaneByContent(layout.root, content);
+  const existing = findTabByContent(layout.root, content);
 
   if (existing !== null) {
-    const withRouteState =
-      existing.content.kind === "plugin-panel" &&
-      content.kind === "plugin-panel" &&
-      existing.content.subPath !== content.subPath
-        ? replacePaneContent(layout, existing.paneId, content)
-        : layout;
-
-    return withRouteState.focusedPaneId === existing.paneId
-      ? withRouteState
-      : setFocus(withRouteState, existing.paneId);
+    return moveFocusToItem(layout, content);
   }
 
   return replacePaneContent(layout, layout.focusedPaneId, content);
@@ -164,7 +75,10 @@ export function replaceOriginPaneContent(
 ): SplitLayout | null {
   const pane = findPane(layout.root, paneId);
 
-  if (pane === null || !isSamePaneContent(pane.content, originContent)) {
+  if (
+    pane === null ||
+    !isSamePaneContent(getActiveContent(pane), originContent)
+  ) {
     return null;
   }
 
@@ -177,7 +91,7 @@ export function replaceOriginPaneContent(
 export function focusedPaneRoute(layout: SplitLayout): string | null {
   const focused = findPane(layout.root, layout.focusedPaneId);
 
-  return focused === null ? null : paneContentRoute(focused.content);
+  return focused === null ? null : paneContentRoute(getActiveContent(focused));
 }
 
 function threadOpenSplitZone(split: ThreadOpenSplit): SplitZone {
@@ -193,11 +107,8 @@ export function applyThreadOpenToLayout(
     return createSinglePaneLayout(thread);
   }
 
-  const existing = findPaneByThread(
-    layout.root,
-    thread.projectId,
-    thread.threadId,
-  );
+  const content = threadPaneContent(thread);
+  const existing = findTabByContent(layout.root, content);
 
   const decision = decideThreadDrop({
     zone: threadOpenSplitZone(split),
@@ -206,12 +117,8 @@ export function applyThreadOpenToLayout(
   });
 
   if (existing !== null) {
-    return layout.focusedPaneId === existing.paneId
-      ? layout
-      : setFocus(layout, existing.paneId);
+    return moveFocusToItem(layout, content);
   }
-
-  const content = threadPaneContent(thread);
 
   return decision.zone === "center"
     ? replacePaneContent(layout, layout.focusedPaneId, content)
@@ -236,12 +143,11 @@ export function applyThreadPaneActionToLayout(
     return { layout, maximizedPaneId, dimInactiveSplits: null };
   }
 
+  const content = threadPaneContent(thread);
+
   if (action === "spotlight" || action === "clear-spotlight") {
     return {
-      layout:
-        layout.focusedPaneId === pane.paneId
-          ? layout
-          : setFocus(layout, pane.paneId),
+      layout: moveFocusToItem(layout, content),
       maximizedPaneId,
       dimInactiveSplits: action === "spotlight",
     };
@@ -260,10 +166,7 @@ export function applyThreadPaneActionToLayout(
   }
 
   return {
-    layout:
-      layout.focusedPaneId === pane.paneId
-        ? layout
-        : setFocus(layout, pane.paneId),
+    layout: moveFocusToItem(layout, content),
     maximizedPaneId: pane.paneId,
     dimInactiveSplits: null,
   };

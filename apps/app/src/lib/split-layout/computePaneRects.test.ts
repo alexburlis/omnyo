@@ -7,7 +7,12 @@ function content(threadId: string): PaneContent {
 }
 
 function pane(paneId: string): LayoutNode {
-  return { type: "pane", paneId, content: content(paneId) };
+  return {
+    type: "pane",
+    paneId,
+    tabs: [{ tabId: "tab-1", content: content(paneId) }],
+    activeTabId: "tab-1",
+  };
 }
 
 function expectRect(actual: PaneRect | undefined, expected: PaneRect): void {

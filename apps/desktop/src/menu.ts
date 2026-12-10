@@ -183,6 +183,16 @@ export function buildApplicationMenuTemplate(
       if (item.kind === "separator") return [{ type: "separator" }];
 
       if (item.kind === "role") {
+        if (item.role === "close") {
+          return [
+            {
+              label: "Close Window",
+              role: "close",
+              accelerator: "CommandOrControl+Shift+W",
+            },
+          ];
+        }
+
         if (
           !args.isMac &&
           [
@@ -313,6 +323,12 @@ export function buildApplicationMenuTemplate(
         else usedAccelerators.add(canonical);
       }
 
+      const noGlobalAccelerator =
+        id === "window.reload" ||
+        id === "pane.tab.new" ||
+        id === "pane.tab.reopen" ||
+        id === "pane.tab.close";
+
       return [
         {
           id,
@@ -327,7 +343,7 @@ export function buildApplicationMenuTemplate(
             ? { type: "checkbox", checked: state.checked }
             : {}),
           accelerator,
-          ...(id === "window.reload" ? { registerAccelerator: false } : {}),
+          ...(noGlobalAccelerator ? { registerAccelerator: false } : {}),
           click(_item, window) {
             if (
               edit?.target === "text" &&

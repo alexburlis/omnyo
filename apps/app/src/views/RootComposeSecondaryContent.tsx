@@ -81,7 +81,9 @@ export function RootComposeSecondaryContent({
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
 
   const rendersWindowDragStrip =
-    usesDesktopChrome && paneContext?.isTopRow !== false;
+    usesDesktopChrome &&
+    paneContext?.isTopRow !== false &&
+    (paneContext === null || isCompactHomeLayout);
 
   const { renderBrowserDeck, ...threadSecondaryPanelProps } = secondaryPanel;
 

@@ -1,7 +1,9 @@
 import type {
+  ClosedPaneHistoryEntry,
   LayoutNode,
   PaneContent,
   PaneNode,
+  PaneTab,
   SplitLayout,
   SplitNode,
   SplitPath,
@@ -10,11 +12,19 @@ import type {
 
 export const MAX_PANES = 8;
 
+export const MAX_CLOSED_PANE_ENTRIES = 20;
+
 const MIN_SIZE = 0.15;
 
 const MAX_SIZE = 0.85;
 
 const SIZE_EPSILON = 1e-12;
+
+export interface PaneTabLocation {
+  pane: PaneNode;
+  tab: PaneTab;
+  tabIndex: number;
+}
 
 export function clampSplitPairFraction(fraction: number): number {
   return Math.min(MAX_SIZE, Math.max(MIN_SIZE, fraction));
@@ -36,6 +46,50 @@ export function countPanes(root: LayoutNode): number {
   return root.children.reduce((count, child) => count + countPanes(child), 0);
 }
 
+export function getActiveTab(pane: PaneNode): PaneTab {
+  return (
+    pane.tabs.find((tab) => tab.tabId === pane.activeTabId) ?? pane.tabs[0]!
+  );
+}
+
+export function getActiveContent(pane: PaneNode): PaneContent {
+  return getActiveTab(pane).content;
+}
+
+export function nextTabId(
+  root: LayoutNode,
+  extraIds: ReadonlySet<string> = new Set(),
+): string {
+  const existingIds = new Set<string>(extraIds);
+
+  for (const pane of listPanes(root)) {
+    for (const tab of pane.tabs) {
+      existingIds.add(tab.tabId);
+    }
+  }
+
+  let sequence = 1;
+
+  while (existingIds.has(`tab-${sequence}`)) {
+    sequence += 1;
+  }
+
+  return `tab-${sequence}`;
+}
+
+export function createPaneNode(
+  paneId: string,
+  content: PaneContent,
+  tabId = `${paneId}-tab-1`,
+): PaneNode {
+  return {
+    type: "pane",
+    paneId,
+    tabs: [{ tabId, content }],
+    activeTabId: tabId,
+  };
+}
+
 export function findPane(root: LayoutNode, paneId: string): PaneNode | null {
   if (root.type === "pane") {
     return root.paneId === paneId ? root : null;
@@ -50,21 +104,6 @@ export function findPane(root: LayoutNode, paneId: string): PaneNode | null {
   }
 
   return null;
-}
-
-export function findPaneByThread(
-  root: LayoutNode,
-  projectId: string,
-  threadId: string,
-): PaneNode | null {
-  return (
-    listPanes(root).find(
-      (pane) =>
-        pane.content.kind === "thread" &&
-        pane.content.projectId === projectId &&
-        pane.content.threadId === threadId,
-    ) ?? null
-  );
 }
 
 export function isSamePaneContent(
@@ -110,14 +149,54 @@ export function isSameExactPaneContent(
   return true;
 }
 
+export function findTabByContent(
+  root: LayoutNode,
+  content: PaneContent,
+): PaneTabLocation | null {
+  for (const pane of listPanes(root)) {
+    const activeIndex = pane.tabs.findIndex(
+      (tab) => tab.tabId === pane.activeTabId,
+    );
+
+    if (activeIndex !== -1) {
+      const activeTab = pane.tabs[activeIndex];
+
+      if (
+        activeTab !== undefined &&
+        isSamePaneContent(activeTab.content, content)
+      ) {
+        return { pane, tab: activeTab, tabIndex: activeIndex };
+      }
+    }
+
+    for (let index = 0; index < pane.tabs.length; index += 1) {
+      const tab = pane.tabs[index];
+
+      if (tab !== undefined && isSamePaneContent(tab.content, content)) {
+        return { pane, tab, tabIndex: index };
+      }
+    }
+  }
+
+  return null;
+}
+
+export function findPaneByThread(
+  root: LayoutNode,
+  projectId: string,
+  threadId: string,
+): PaneNode | null {
+  return (
+    findTabByContent(root, { kind: "thread", projectId, threadId })?.pane ??
+    null
+  );
+}
+
 export function findPaneByContent(
   root: LayoutNode,
   content: PaneContent,
 ): PaneNode | null {
-  return (
-    listPanes(root).find((pane) => isSamePaneContent(pane.content, content)) ??
-    null
-  );
+  return findTabByContent(root, content)?.pane ?? null;
 }
 
 function replacePaneNode(
@@ -209,6 +288,70 @@ function insertPane(
   };
 }
 
+export function splitPaneNode(
+  layout: SplitLayout,
+  targetPaneId: string,
+  side: SplitSide,
+  pane: PaneNode,
+): SplitLayout {
+  if (
+    countPanes(layout.root) >= MAX_PANES ||
+    findPane(layout.root, targetPaneId) === null
+  ) {
+    return layout;
+  }
+
+  const existingIds = new Set(
+    listPanes(layout.root).map((item) => item.paneId),
+  );
+
+  const resolvedPaneId = existingIds.has(pane.paneId)
+    ? nextPaneId(layout.root)
+    : pane.paneId;
+
+  const usedTabIds = new Set<string>();
+  const resolvedTabs: PaneTab[] = [];
+  let resolvedActiveTabId = pane.activeTabId;
+
+  for (const tab of pane.tabs) {
+    const taken =
+      findTabIdInRoot(layout.root, tab.tabId) || usedTabIds.has(tab.tabId);
+
+    const resolvedTabId = taken
+      ? nextTabId(layout.root, usedTabIds)
+      : tab.tabId;
+
+    usedTabIds.add(resolvedTabId);
+
+    if (tab.tabId === pane.activeTabId) {
+      resolvedActiveTabId = resolvedTabId;
+    }
+
+    resolvedTabs.push({ ...tab, tabId: resolvedTabId });
+  }
+
+  const normalizedPane: PaneNode = {
+    type: "pane",
+    paneId: resolvedPaneId,
+    tabs: resolvedTabs,
+    activeTabId:
+      resolvedTabs.find((tab) => tab.tabId === resolvedActiveTabId)?.tabId ??
+      resolvedTabs[0]!.tabId,
+  };
+
+  return {
+    version: 2,
+    root: insertPane(layout.root, targetPaneId, side, normalizedPane),
+    focusedPaneId: normalizedPane.paneId,
+  };
+}
+
+function findTabIdInRoot(root: LayoutNode, tabId: string): boolean {
+  return listPanes(root).some((pane) =>
+    pane.tabs.some((tab) => tab.tabId === tabId),
+  );
+}
+
 export function splitPane(
   layout: SplitLayout,
   targetPaneId: string,
@@ -222,13 +365,14 @@ export function splitPane(
     return layout;
   }
 
-  const pane: PaneNode = {
-    type: "pane",
-    paneId: nextPaneId(layout.root),
+  const pane = createPaneNode(
+    nextPaneId(layout.root),
     content,
-  };
+    nextTabId(layout.root),
+  );
 
   return {
+    version: 2,
     root: insertPane(layout.root, targetPaneId, side, pane),
     focusedPaneId: pane.paneId,
   };
@@ -241,17 +385,536 @@ export function replacePaneContent(
 ): SplitLayout {
   const pane = findPane(layout.root, paneId);
 
+  if (pane === null) {
+    return layout;
+  }
+
+  const activeTab = getActiveTab(pane);
+
   if (
-    pane === null ||
-    (layout.focusedPaneId === paneId &&
-      isSameExactPaneContent(pane.content, content))
+    layout.focusedPaneId === paneId &&
+    isSameExactPaneContent(activeTab.content, content)
   ) {
     return layout;
   }
 
+  const tabs = pane.tabs.map((tab) =>
+    tab.tabId === activeTab.tabId ? { ...tab, content } : tab,
+  );
+
   return {
-    root: replacePaneNode(layout.root, paneId, { ...pane, content }),
+    version: 2,
+    root: replacePaneNode(layout.root, paneId, {
+      ...pane,
+      tabs,
+      activeTabId: activeTab.tabId,
+    }),
     focusedPaneId: paneId,
+  };
+}
+
+/** Open or add a tab right after the active tab in `paneId` and activate it. */
+export function openTab(
+  layout: SplitLayout,
+  paneId: string,
+  content: PaneContent,
+): SplitLayout {
+  const existing = findTabByContent(layout.root, content);
+
+  if (existing !== null) {
+    return moveFocusToItem(layout, content);
+  }
+
+  const pane = findPane(layout.root, paneId);
+
+  if (pane === null) {
+    return layout;
+  }
+
+  const tabId = nextTabId(layout.root);
+  const newTab: PaneTab = { tabId, content };
+
+  const activeIndex = pane.tabs.findIndex(
+    (tab) => tab.tabId === pane.activeTabId,
+  );
+
+  const insertAt = activeIndex === -1 ? pane.tabs.length : activeIndex + 1;
+  const tabs = [...pane.tabs];
+  tabs.splice(insertAt, 0, newTab);
+
+  return {
+    version: 2,
+    root: replacePaneNode(layout.root, paneId, {
+      ...pane,
+      tabs,
+      activeTabId: tabId,
+    }),
+    focusedPaneId: paneId,
+  };
+}
+
+/** Focus the pane and activate the tab holding `content` if already open. */
+export function moveFocusToItem(
+  layout: SplitLayout,
+  content: PaneContent,
+): SplitLayout {
+  const found = findTabByContent(layout.root, content);
+
+  if (found === null) {
+    return layout;
+  }
+
+  const { pane, tab } = found;
+  const needsContentUpdate = !isSameExactPaneContent(tab.content, content);
+
+  if (
+    !needsContentUpdate &&
+    pane.activeTabId === tab.tabId &&
+    layout.focusedPaneId === pane.paneId
+  ) {
+    return layout;
+  }
+
+  const nextTabs = needsContentUpdate
+    ? pane.tabs.map((candidate) =>
+        candidate.tabId === tab.tabId ? { ...candidate, content } : candidate,
+      )
+    : pane.tabs;
+
+  return {
+    version: 2,
+    root:
+      needsContentUpdate || pane.activeTabId !== tab.tabId
+        ? replacePaneNode(layout.root, pane.paneId, {
+            ...pane,
+            tabs: nextTabs,
+            activeTabId: tab.tabId,
+          })
+        : layout.root,
+    focusedPaneId: pane.paneId,
+  };
+}
+
+export function activateTab(
+  layout: SplitLayout,
+  paneId: string,
+  tabId: string,
+): SplitLayout {
+  const pane = findPane(layout.root, paneId);
+
+  if (pane === null || !pane.tabs.some((tab) => tab.tabId === tabId)) {
+    return layout;
+  }
+
+  if (pane.activeTabId === tabId && layout.focusedPaneId === paneId) {
+    return layout;
+  }
+
+  return {
+    version: 2,
+    root:
+      pane.activeTabId === tabId
+        ? layout.root
+        : replacePaneNode(layout.root, paneId, {
+            ...pane,
+            activeTabId: tabId,
+          }),
+    focusedPaneId: paneId,
+  };
+}
+
+export function cycleTab(
+  layout: SplitLayout,
+  paneId: string,
+  delta: 1 | -1,
+): SplitLayout {
+  const pane = findPane(layout.root, paneId);
+
+  if (pane === null || pane.tabs.length <= 1) {
+    return layout;
+  }
+
+  const currentIndex = pane.tabs.findIndex(
+    (tab) => tab.tabId === pane.activeTabId,
+  );
+
+  const safeIndex = currentIndex === -1 ? 0 : currentIndex;
+
+  const targetTab =
+    pane.tabs[(safeIndex + delta + pane.tabs.length) % pane.tabs.length];
+
+  return targetTab === undefined
+    ? layout
+    : activateTab(layout, paneId, targetTab.tabId);
+}
+
+/**
+ * Close `tabId` (defaulting to the active tab) in `paneId`: activates the tab
+ * to the right else to the left; closing the last tab closes the pane; closing
+ * the last pane leaves `{ kind: "new-thread" }`.
+ */
+export function closeTab(
+  layout: SplitLayout,
+  paneId: string,
+  tabId?: string,
+): SplitLayout {
+  const pane = findPane(layout.root, paneId);
+
+  if (pane === null) {
+    return layout;
+  }
+
+  const targetId = tabId ?? pane.activeTabId;
+  const targetIndex = pane.tabs.findIndex((tab) => tab.tabId === targetId);
+
+  if (targetIndex === -1) {
+    return layout;
+  }
+
+  if (pane.tabs.length > 1) {
+    const nextTabs = pane.tabs.filter((tab) => tab.tabId !== targetId);
+
+    const nextActiveTabId =
+      pane.activeTabId === targetId
+        ? (nextTabs[Math.min(targetIndex, nextTabs.length - 1)]?.tabId ??
+          nextTabs[0]!.tabId)
+        : pane.activeTabId;
+
+    return {
+      version: 2,
+      root: replacePaneNode(layout.root, paneId, {
+        ...pane,
+        tabs: nextTabs,
+        activeTabId: nextActiveTabId,
+      }),
+      focusedPaneId: layout.focusedPaneId,
+    };
+  }
+
+  if (countPanes(layout.root) > 1) {
+    return removePane(layout, paneId);
+  }
+
+  const onlyTab = pane.tabs[0]!;
+
+  if (onlyTab.content.kind === "new-thread") {
+    return layout;
+  }
+
+  return replacePaneContent(layout, paneId, { kind: "new-thread" });
+}
+
+export function closeOtherTabs(
+  layout: SplitLayout,
+  paneId: string,
+  keepTabId?: string,
+): SplitLayout {
+  const pane = findPane(layout.root, paneId);
+
+  if (pane === null || pane.tabs.length <= 1) {
+    return layout;
+  }
+
+  const targetId = keepTabId ?? pane.activeTabId;
+  const kept = pane.tabs.find((tab) => tab.tabId === targetId);
+
+  if (kept === undefined) {
+    return layout;
+  }
+
+  return {
+    version: 2,
+    root: replacePaneNode(layout.root, paneId, {
+      ...pane,
+      tabs: [kept],
+      activeTabId: kept.tabId,
+    }),
+    focusedPaneId: paneId,
+  };
+}
+
+export function captureClosedTabEntry(
+  layout: SplitLayout,
+  paneId: string,
+  tabId?: string,
+): ClosedPaneHistoryEntry | null {
+  const panes = listPanes(layout.root);
+  const paneIndex = panes.findIndex((candidate) => candidate.paneId === paneId);
+  const pane = paneIndex === -1 ? undefined : panes[paneIndex];
+
+  if (pane === undefined) {
+    return null;
+  }
+
+  const leftNeighborPaneId =
+    paneIndex > 0 ? panes[paneIndex - 1]!.paneId : null;
+
+  const resolvedTabId = tabId ?? pane.activeTabId;
+  const tabIndex = pane.tabs.findIndex((tab) => tab.tabId === resolvedTabId);
+  const tab = tabIndex === -1 ? undefined : pane.tabs[tabIndex];
+
+  if (tab === undefined) {
+    return null;
+  }
+
+  if (
+    pane.tabs.length === 1 &&
+    countPanes(layout.root) === 1 &&
+    tab.content.kind === "new-thread"
+  ) {
+    return null;
+  }
+
+  if (pane.tabs.length === 1 && countPanes(layout.root) > 1) {
+    return {
+      kind: "pane",
+      pane,
+      leftNeighborPaneId,
+    };
+  }
+
+  return {
+    kind: "tab",
+    paneId,
+    leftNeighborPaneId,
+    index: tabIndex,
+    tab,
+  };
+}
+
+export function captureClosedPaneEntry(
+  layout: SplitLayout,
+  paneId: string,
+): ClosedPaneHistoryEntry | null {
+  const panes = listPanes(layout.root);
+  const paneIndex = panes.findIndex((candidate) => candidate.paneId === paneId);
+  const pane = paneIndex === -1 ? undefined : panes[paneIndex];
+
+  if (pane === undefined) {
+    return null;
+  }
+
+  const leftNeighborPaneId =
+    paneIndex > 0 ? panes[paneIndex - 1]!.paneId : null;
+
+  if (
+    panes.length === 1 &&
+    pane.tabs.length === 1 &&
+    pane.tabs[0]?.content.kind === "new-thread"
+  ) {
+    return null;
+  }
+
+  return {
+    kind: "pane",
+    pane,
+    leftNeighborPaneId,
+  };
+}
+
+export function pushClosedEntry(
+  stack: readonly ClosedPaneHistoryEntry[],
+  entry: ClosedPaneHistoryEntry | null,
+): ClosedPaneHistoryEntry[] {
+  if (entry === null) {
+    return [...stack];
+  }
+
+  return [...stack, entry].slice(-MAX_CLOSED_PANE_ENTRIES);
+}
+
+function insertTabAtIndex(
+  layout: SplitLayout,
+  paneId: string,
+  tab: PaneTab,
+  index: number,
+): SplitLayout {
+  const existing = findTabByContent(layout.root, tab.content);
+
+  if (existing !== null) {
+    return moveFocusToItem(layout, tab.content);
+  }
+
+  const pane = findPane(layout.root, paneId);
+
+  if (pane === null) {
+    return layout;
+  }
+
+  const tabId = findTabIdInRoot(layout.root, tab.tabId)
+    ? nextTabId(layout.root)
+    : tab.tabId;
+
+  const restoredTab: PaneTab = { ...tab, tabId };
+
+  if (
+    countPanes(layout.root) === 1 &&
+    pane.tabs.length === 1 &&
+    pane.tabs[0]?.content.kind === "new-thread" &&
+    tab.content.kind !== "new-thread"
+  ) {
+    return replacePaneContent(layout, paneId, tab.content);
+  }
+
+  const tabs = [...pane.tabs];
+  const targetIndex = Math.max(0, Math.min(index, tabs.length));
+  tabs.splice(targetIndex, 0, restoredTab);
+
+  return {
+    version: 2,
+    root: replacePaneNode(layout.root, paneId, {
+      ...pane,
+      tabs,
+      activeTabId: restoredTab.tabId,
+    }),
+    focusedPaneId: paneId,
+  };
+}
+
+export function reopenClosed(
+  layout: SplitLayout,
+  stack: readonly ClosedPaneHistoryEntry[],
+): { layout: SplitLayout; stack: ClosedPaneHistoryEntry[] } {
+  const entry = stack.at(-1);
+
+  if (entry === undefined) {
+    return { layout, stack: [...stack] };
+  }
+
+  const nextStack = stack.slice(0, -1);
+
+  if (entry.kind === "tab") {
+    if (findPane(layout.root, entry.paneId) !== null) {
+      return {
+        layout: insertTabAtIndex(layout, entry.paneId, entry.tab, entry.index),
+        stack: nextStack,
+      };
+    }
+
+    const restoredPane: PaneNode = {
+      type: "pane",
+      paneId: entry.paneId,
+      tabs: [entry.tab],
+      activeTabId: entry.tab.tabId,
+    };
+
+    return reopenPaneEntry(
+      layout,
+      {
+        kind: "pane",
+        pane: restoredPane,
+        leftNeighborPaneId: entry.leftNeighborPaneId,
+      },
+      nextStack,
+    );
+  }
+
+  return reopenPaneEntry(layout, entry, nextStack);
+}
+
+function reopenPaneEntry(
+  layout: SplitLayout,
+  entry: Extract<ClosedPaneHistoryEntry, { kind: "pane" }>,
+  nextStack: ClosedPaneHistoryEntry[],
+): { layout: SplitLayout; stack: ClosedPaneHistoryEntry[] } {
+  const panes = listPanes(layout.root);
+
+  if (
+    panes.length === 1 &&
+    panes[0]?.tabs.length === 1 &&
+    panes[0].tabs[0]?.content.kind === "new-thread" &&
+    entry.pane.tabs.some((tab) => tab.content.kind !== "new-thread")
+  ) {
+    const targetPane = panes[0];
+
+    const uniqueTabs = entry.pane.tabs.filter(
+      (tab, idx, arr) =>
+        arr.findIndex((other) =>
+          isSamePaneContent(other.content, tab.content),
+        ) === idx,
+    );
+
+    const active =
+      uniqueTabs.find((tab) => tab.tabId === entry.pane.activeTabId) ??
+      uniqueTabs[0];
+
+    if (active !== undefined) {
+      return {
+        layout: {
+          version: 2,
+          root: {
+            ...targetPane,
+            tabs: uniqueTabs,
+            activeTabId: active.tabId,
+          },
+          focusedPaneId: targetPane.paneId,
+        },
+        stack: nextStack,
+      };
+    }
+  }
+
+  const dedupedTabs = entry.pane.tabs.filter(
+    (tab) => findTabByContent(layout.root, tab.content) === null,
+  );
+
+  if (dedupedTabs.length === 0) {
+    const firstExisting = entry.pane.tabs[0];
+
+    return {
+      layout:
+        firstExisting !== undefined
+          ? moveFocusToItem(layout, firstExisting.content)
+          : layout,
+      stack: nextStack,
+    };
+  }
+
+  if (countPanes(layout.root) >= MAX_PANES) {
+    let nextLayout = layout;
+
+    for (const tab of dedupedTabs) {
+      nextLayout = openTab(nextLayout, nextLayout.focusedPaneId, tab.content);
+    }
+
+    return { layout: nextLayout, stack: nextStack };
+  }
+
+  const paneToInsert: PaneNode = {
+    ...entry.pane,
+    tabs: dedupedTabs,
+    activeTabId:
+      dedupedTabs.find((tab) => tab.tabId === entry.pane.activeTabId)?.tabId ??
+      dedupedTabs[0]!.tabId,
+  };
+
+  if (
+    entry.leftNeighborPaneId !== null &&
+    findPane(layout.root, entry.leftNeighborPaneId) !== null
+  ) {
+    return {
+      layout: splitPaneNode(
+        layout,
+        entry.leftNeighborPaneId,
+        "right",
+        paneToInsert,
+      ),
+      stack: nextStack,
+    };
+  }
+
+  const leftmostPane = panes[0];
+
+  if (entry.leftNeighborPaneId === null && leftmostPane !== undefined) {
+    return {
+      layout: splitPaneNode(layout, leftmostPane.paneId, "left", paneToInsert),
+      stack: nextStack,
+    };
+  }
+
+  return {
+    layout: splitPaneNode(layout, layout.focusedPaneId, "right", paneToInsert),
+    stack: nextStack,
   };
 }
 
@@ -333,6 +996,7 @@ export function removePane(layout: SplitLayout, paneId: string): SplitLayout {
     panesAfter[Math.min(removedIndex, panesAfter.length - 1)];
 
   return {
+    version: 2,
     root: result.node,
     focusedPaneId:
       layout.focusedPaneId === paneId && fallbackPane !== undefined
@@ -362,6 +1026,7 @@ export function movePane(
   }
 
   return {
+    version: 2,
     root: insertPane(result.node, targetPaneId, side, result.detached),
     focusedPaneId: paneId,
   };
@@ -385,13 +1050,16 @@ export function swapPanes(
 
   const withFirstSwap = replacePaneNode(layout.root, paneId, {
     ...pane,
-    content: targetPane.content,
+    tabs: targetPane.tabs,
+    activeTabId: targetPane.activeTabId,
   });
 
   return {
+    version: 2,
     root: replacePaneNode(withFirstSwap, targetPaneId, {
       ...targetPane,
-      content: pane.content,
+      tabs: pane.tabs,
+      activeTabId: pane.activeTabId,
     }),
     focusedPaneId: targetPaneId,
   };

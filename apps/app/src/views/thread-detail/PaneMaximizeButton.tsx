@@ -91,13 +91,13 @@ export function PaneMaximizeButton({ className }: { className?: string }) {
   const { isMaximized, onToggleMaximize, onMoveToSide } = usePaneContext();
   const shortcut = useAppCommandShortcut("pane.maximize.toggle");
 
-  if (onToggleMaximize === null) return null;
+  if (!onToggleMaximize) return null;
 
   return (
     <PaneArrangementButton
       className={className}
       command="pane.maximize.toggle"
-      isFullScreen={isMaximized}
+      isFullScreen={Boolean(isMaximized)}
       onMoveToSide={onMoveToSide ?? undefined}
       onToggleFullScreen={onToggleMaximize}
       shortcut={shortcut ?? undefined}
@@ -224,7 +224,10 @@ export function PaneArrangementButton({
           <div>
             <div role="separator" className={MENU_SEPARATOR_BASE_CLASS} />
             <div className={MENU_LABEL_BASE_CLASS}>Move</div>
-            <div className="grid grid-cols-4 gap-1 px-1 pb-0.5" aria-label="Move pane">
+            <div
+              className="grid grid-cols-4 gap-1 px-1 pb-0.5"
+              aria-label="Move pane"
+            >
               {ARRANGEMENT_ACTIONS.map((action) => (
                 <Tooltip key={action.side}>
                   <TooltipTrigger asChild>

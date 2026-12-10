@@ -38,7 +38,6 @@ import { encodeReuseValue } from "@/components/pickers/environment-picker-value"
 import { useProjectMachineSetup } from "./new-chat/useProjectMachineSetup";
 import { HEADER_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
 import { RIGHT_PANEL_TOGGLE_ICON_NAME } from "@/components/secondary-panel/panelToggleControlState";
-import { useWindowTitleBarHostsRightPanelToggle } from "@/components/layout/WindowRightPanelToggle";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import type { SecondaryPanelPaneRenderContext } from "@/components/secondary-panel/secondaryPanelTab";
@@ -1159,11 +1158,8 @@ function RootComposeSurface({
     [openWorkspaceFile],
   );
 
-  const titleBarHostsRightPanelToggle =
-    useWindowTitleBarHostsRightPanelToggle();
-
   const showPinnedToggle =
-    !titleBarHostsRightPanelToggle &&
+    (paneContext === null || isCompactViewport) &&
     (paneContext?.secondaryPanelHost ?? null) === null &&
     (!isSecondaryPanelOpen || isCompactViewport);
 

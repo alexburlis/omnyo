@@ -246,6 +246,7 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
     appCommandHandlers.set(command, handler);
   },
   useAppCommandShortcut: () => null,
+  useDesktopMenuTitle: () => undefined,
 }));
 
 const boardPanelCache = vi.hoisted(() => ({
@@ -839,39 +840,36 @@ describe("PluginPanelRightPanelHost", () => {
     },
   );
 
-  it("finds the in-card toggle target once the window leaves the title bar layout", async () => {
-    titleBarState.hostsRightPanelToggle = true;
-
+  it("portals the right-panel toggle into an in-card portal target", async () => {
     const panelStateId = getPluginPagePanelStateId({
       panelPath: "board",
       pluginId: "demo",
     });
 
-    function WindowWidthHarness() {
-      const [framed, setFramed] = useState(true);
+    function PortalHarness() {
+      const [showTarget, setShowTarget] = useState(false);
 
       return (
         <>
           <button
             type="button"
             onClick={() => {
-              titleBarState.hostsRightPanelToggle = false;
-              setFramed(false);
+              setShowTarget(true);
             }}
           >
-            Narrow the window
+            Mount portal target
           </button>
           <PluginPanelRightPanelHost
             panelPath="board"
             pluginId="demo"
             subPath=""
           >
-            {framed ? null : (
+            {showTarget ? (
               <div
                 data-testid="compact-toggle-target"
                 data-plugin-right-panel-toggle-portal={panelStateId}
               />
-            )}
+            ) : null}
           </PluginPanelRightPanelHost>
         </>
       );
@@ -883,7 +881,7 @@ describe("PluginPanelRightPanelHost", () => {
           <TooltipProvider>
             <MemoryRouter initialEntries={["/plugins/demo/board"]}>
               <RouteNavigationProvider>
-                <WindowWidthHarness />
+                <PortalHarness />
               </RouteNavigationProvider>
             </MemoryRouter>
           </TooltipProvider>
@@ -894,7 +892,9 @@ describe("PluginPanelRightPanelHost", () => {
     expect(
       screen.queryByRole("button", { name: "Show right panel" }),
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Narrow the window" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Mount portal target" }),
+    );
 
     const target = await screen.findByTestId("compact-toggle-target");
     await waitFor(() =>

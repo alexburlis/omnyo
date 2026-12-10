@@ -348,7 +348,7 @@ describe("ThreadDetailHeader", () => {
     await waitFor(() => expect(screen.queryByText("Shelved")).toBeNull());
   });
 
-  it("keeps the open inspector control in the thread header", () => {
+  it("hides the desktop header toggle while the right panel is open", () => {
     render(
       <PaneContext.Provider value={PANE_CONTEXT}>
         <ThreadDetailHeader
@@ -362,8 +362,11 @@ describe("ThreadDetailHeader", () => {
     );
 
     expect(
+      screen.queryByRole("button", { name: "Show right panel" }),
+    ).toBeNull();
+    expect(
       screen.queryByRole("button", { name: "Hide right panel" }),
-    ).not.toBeNull();
+    ).toBeNull();
   });
 
   it("retains the compact trigger while the open shelf hides page actions", () => {
@@ -418,14 +421,14 @@ describe("ThreadDetailHeader", () => {
     },
   );
 
-  it("keeps thread Full Screen in a split header while its panel is open", () => {
+  it("shows Pane menu and Close pane in a split header while its panel is open", () => {
     render(
       <PaneContext.Provider
         value={{
           ...PANE_CONTEXT,
           isSplitPane: true,
           secondaryPanelHost: { clear: vi.fn(), publish: vi.fn() },
-          onToggleMaximize: vi.fn(),
+          onRequestClose: vi.fn(),
         }}
       >
         <ThreadDetailHeader
@@ -438,9 +441,12 @@ describe("ThreadDetailHeader", () => {
       </PaneContext.Provider>,
     );
 
+    expect(screen.getByRole("button", { name: "Pane menu" })).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Close pane" })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /Maximize pane/ })).toBeNull();
     expect(
-      screen.getByRole("button", { name: /Maximize pane/ }),
-    ).not.toBeNull();
+      screen.queryByRole("button", { name: "Show right panel" }),
+    ).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Hide right panel" }),
     ).toBeNull();
@@ -1015,6 +1021,7 @@ describe("ThreadDetailHeader", () => {
         "Open in",
         "Thread actions",
         "Archive chat",
+        "Pane menu",
         "Show right panel",
       ]);
       expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
@@ -1412,7 +1419,7 @@ it("renders the fixed Archive chat button left of the panel toggle and archives 
   expect(mocks.unarchiveThread).toHaveBeenCalledWith(archivedThread);
 });
 
-it("leaves Archive chat and Full Screen to their menus and drops the pane-action seam in headers under 17rem", async () => {
+it("leaves Archive chat to its menu and drops the pane-action seam in headers under 17rem", async () => {
   queryHarness.queryClient.setQueryData(
     threadQueryKey(THREAD_ID),
     makeThreadResponse({ id: THREAD_ID }),
@@ -1421,7 +1428,7 @@ it("leaves Archive chat and Full Screen to their menus and drops the pane-action
   const splitContext: PaneContextValue = {
     ...PANE_CONTEXT,
     isSplitPane: true,
-    onToggleMaximize: vi.fn(),
+    onRequestClose: vi.fn(),
     beginPaneDrag: vi.fn(),
   };
 
@@ -1444,8 +1451,8 @@ it("leaves Archive chat and Full Screen to their menus and drops the pane-action
 
   expect(archiveButton.classList).toContain("@max-[17rem]/page-header:hidden");
   expect(
-    screen.getByRole("button", { name: /Maximize pane/ }).classList,
-  ).toContain("@max-[17rem]/page-header:hidden");
+    screen.getByRole("button", { name: "Pane menu" }).classList,
+  ).not.toContain("@max-[17rem]/page-header:hidden");
   expect(
     screen.getByRole("button", { name: "Close pane" }).classList,
   ).not.toContain("@max-[17rem]/page-header:hidden");

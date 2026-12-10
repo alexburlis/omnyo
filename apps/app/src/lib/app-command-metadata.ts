@@ -278,6 +278,31 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
         "Close the focused chat pane when more than one is open.",
       ),
       command(
+        "pane.tab.new",
+        "New pane tab",
+        "Open New chat in a new tab in the focused pane.",
+      ),
+      command(
+        "pane.tab.close",
+        "Close pane tab",
+        "Close the active tab in the focused pane.",
+      ),
+      command(
+        "pane.tab.reopen",
+        "Reopen closed pane tab",
+        "Reopen the most recently closed tab or pane.",
+      ),
+      command(
+        "pane.tab.next",
+        "Next pane tab",
+        "Show the next tab in the focused pane.",
+      ),
+      command(
+        "pane.tab.previous",
+        "Previous pane tab",
+        "Show the previous tab in the focused pane.",
+      ),
+      command(
         "logs.openServerDaemon",
         "Open server and daemon logs",
         "Open the desktop log viewer for the Omnyo server and host daemon.",

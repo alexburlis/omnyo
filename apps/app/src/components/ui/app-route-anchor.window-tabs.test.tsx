@@ -52,10 +52,21 @@ function storeWithOneTab(): Store {
     activeTabId: "tab-current",
   });
   store.set(splitLayoutAtom, {
+    version: 2,
     root: {
       type: "pane",
       paneId: "pane-1",
-      content: { kind: "thread", projectId: "prj-a", threadId: "thr-current" },
+      tabs: [
+        {
+          tabId: "tab-1",
+          content: {
+            kind: "thread",
+            projectId: "prj-a",
+            threadId: "thr-current",
+          },
+        },
+      ],
+      activeTabId: "tab-1",
     },
     focusedPaneId: "pane-1",
   });

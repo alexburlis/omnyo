@@ -16,7 +16,11 @@ import {
 import { createStore } from "jotai";
 import { paletteThreadLifecyclesAtom } from "@/lib/command-palette/palette-preferences";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
-import { MAX_PANES, type SplitLayout } from "@/lib/split-layout";
+import {
+  MAX_PANES,
+  createPaneNode,
+  type SplitLayout,
+} from "@/lib/split-layout";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -422,11 +426,12 @@ afterEach(() => {
 
 describe("CommandPalette", () => {
   const splitLayout: SplitLayout = {
-    root: {
-      type: "pane",
-      paneId: "origin",
-      content: { kind: "thread", projectId: "project-1", threadId: "origin" },
-    },
+    version: 2,
+    root: createPaneNode("origin", {
+      kind: "thread",
+      projectId: "project-1",
+      threadId: "origin",
+    }),
     focusedPaneId: "origin",
   };
 
@@ -484,19 +489,18 @@ describe("CommandPalette", () => {
       const layout: SplitLayout =
         reason === "pane limit"
           ? {
+              version: 2,
               root: {
                 type: "split",
                 dir: "row",
                 sizes: Array(MAX_PANES).fill(1 / MAX_PANES),
-                children: Array.from({ length: MAX_PANES }, (_, index) => ({
-                  type: "pane",
-                  paneId: `pane-${index}`,
-                  content: {
+                children: Array.from({ length: MAX_PANES }, (_, index) =>
+                  createPaneNode(`pane-${index}`, {
                     kind: "thread",
                     projectId: "project-1",
                     threadId: `other-${index}`,
-                  },
-                })),
+                  }),
+                ),
               },
               focusedPaneId: "pane-0",
             }

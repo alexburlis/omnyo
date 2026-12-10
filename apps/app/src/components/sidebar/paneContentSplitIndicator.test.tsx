@@ -5,7 +5,12 @@ import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import { useMemo, type ReactNode } from "react";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
-import type { LayoutNode, PaneContent, SplitLayout } from "@/lib/split-layout";
+import {
+  createPaneNode,
+  type LayoutNode,
+  type PaneContent,
+  type SplitLayout,
+} from "@/lib/split-layout";
 import { usePaneContentSplitIndicator } from "./paneContentSplitIndicator";
 
 const { compactState } = vi.hoisted(() => ({
@@ -21,11 +26,12 @@ function content(threadId: string): PaneContent {
 }
 
 function pane(paneId: string, threadId: string): LayoutNode {
-  return { type: "pane", paneId, content: content(threadId) };
+  return createPaneNode(paneId, content(threadId));
 }
 
 function twoPanes(focused: string): SplitLayout {
   return {
+    version: 2,
     root: {
       type: "split",
       dir: "row",
@@ -38,6 +44,7 @@ function twoPanes(focused: string): SplitLayout {
 
 function split(sizes: [number, number], focusedPaneId: string): SplitLayout {
   return {
+    version: 2,
     root: {
       type: "split",
       dir: "row",
@@ -49,7 +56,11 @@ function split(sizes: [number, number], focusedPaneId: string): SplitLayout {
 }
 
 function singlePane(threadId: string): SplitLayout {
-  return { root: pane("pane-1", threadId), focusedPaneId: "pane-1" };
+  return {
+    version: 2,
+    root: pane("pane-1", threadId),
+    focusedPaneId: "pane-1",
+  };
 }
 
 const rowRenders = vi.fn<(threadId: string) => void>();

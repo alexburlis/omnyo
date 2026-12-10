@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
-import { listPanes, type PaneNode, type SplitLayout } from "@/lib/split-layout";
+import {
+  createPaneNode,
+  getActiveContent,
+  listPanes,
+  type PaneNode,
+  type SplitLayout,
+} from "@/lib/split-layout";
 
 type SplitDragStart = Parameters<
   typeof import("@/lib/split-drag").beginSplitDrag
@@ -526,9 +532,11 @@ describe("AppNavRail", () => {
     );
     renderRail(THREAD_PATH);
     const destinations = screen.getByTestId("nav-rail-destinations");
+
     const taskManager = within(destinations).getByRole("button", {
       name: "Task Manager",
     });
+
     expect(
       taskManager.closest('[data-footer-region="sidebar"]'),
     ).not.toBeNull();
@@ -1540,17 +1548,16 @@ it("keeps the Agents capsule on all projects while each project shows its own at
 });
 
 function splitFixture(count = 1): SplitLayout {
-  const panes: PaneNode[] = Array.from({ length: count }, (_, index) => ({
-    type: "pane",
-    paneId: `pane_${index}`,
-    content: {
+  const panes: PaneNode[] = Array.from({ length: count }, (_, index) =>
+    createPaneNode(`pane_${index}`, {
       kind: "thread",
       projectId: "proj_one",
       threadId: `thr_${index}`,
-    },
-  }));
+    }),
+  );
 
   return {
+    version: 2,
     root:
       panes.length === 1
         ? panes[0]!
@@ -1604,11 +1611,14 @@ describe("space Open beside", () => {
       fireEvent.click(railButton(space), { metaKey: true });
       const layout = store.get(splitLayoutAtom)!;
       expect(listPanes(layout.root)).toHaveLength(2);
-      expect(
-        listPanes(layout.root).find(
-          (pane) => pane.paneId === layout.focusedPaneId,
-        )?.content,
-      ).toEqual(content);
+
+      const focusedPane = listPanes(layout.root).find(
+        (pane) => pane.paneId === layout.focusedPaneId,
+      );
+
+      expect(focusedPane ? getActiveContent(focusedPane) : undefined).toEqual(
+        content,
+      );
     },
   );
   it("opens a new-chat pane from Agents and keeps the menu available", () => {
@@ -1616,7 +1626,7 @@ describe("space Open beside", () => {
     fireEvent.contextMenu(railButton("Agents"));
     fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
     expect(
-      listPanes(store.get(splitLayoutAtom)!.root).map((pane) => pane.content),
+      listPanes(store.get(splitLayoutAtom)!.root).map(getActiveContent),
     ).toContainEqual({ kind: "new-thread" });
   });
   it("uses the remembered route as the space drag payload", () => {
@@ -1638,7 +1648,7 @@ describe("space Open beside", () => {
       drag!.onDrop({ paneId: "pane_0", zone: "right" });
     });
     expect(
-      listPanes(store.get(splitLayoutAtom)!.root).map((pane) => pane.content),
+      listPanes(store.get(splitLayoutAtom)!.root).map(getActiveContent),
     ).toContainEqual({
       kind: "plugin-panel",
       pluginId: "team-chat",
@@ -1659,11 +1669,12 @@ describe("space Open beside", () => {
     );
     const layout = store.get(splitLayoutAtom)!;
     expect(listPanes(layout.root)).toHaveLength(8);
-    expect(
-      listPanes(layout.root).find(
-        (pane) => pane.paneId === layout.focusedPaneId,
-      )?.content,
-    ).toEqual({
+
+    const focusedPane = listPanes(layout.root).find(
+      (pane) => pane.paneId === layout.focusedPaneId,
+    );
+
+    expect(focusedPane ? getActiveContent(focusedPane) : undefined).toEqual({
       kind: "plugin-panel",
       pluginId: "team-chat",
       panelPath: "chat",

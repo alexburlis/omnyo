@@ -1607,6 +1607,7 @@ function ThreadSecondaryPanelContent({
   const asideMarkup = (
     <aside
       ref={panelRef}
+      data-right-panel=""
       data-thread-inspector={isInspector ? "" : undefined}
       tabIndex={-1}
       aria-hidden={!isOpen}

@@ -1,4 +1,3 @@
-import { preloadThreadSecondaryPanel } from "@/components/secondary-panel/lazySecondaryPanelComponents";
 import {
   useCallback,
   useEffect,
@@ -15,17 +14,9 @@ import {
   PanelResizeHandle,
   type ImperativePanelGroupHandle,
 } from "react-resizable-panels";
-import { Button } from "@omnyo/shared-ui/button";
 import { EmptyStatePanel } from "@omnyo/shared-ui/empty-state";
-import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { HEADER_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
-import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
-import { appCommandTarget } from "@/lib/app-command-targets";
-import {
-  useAppCommandHandler,
-  useAppCommandShortcut,
-} from "@/components/commands/AppCommandProvider";
+import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
 import { secondaryPanelWidthPercentAtom } from "@/components/secondary-panel/threadSecondaryPanelAtoms";
 import {
   SecondaryPanelMinimumContext,
@@ -35,18 +26,13 @@ import {
   SecondaryPanelHostLayoutContext,
   type SecondaryPanelHostLayout,
 } from "@/components/secondary-panel/SecondaryPanelHostLayoutContext";
-import { RIGHT_PANEL_TOGGLE_ICON_NAME } from "@/components/secondary-panel/panelToggleControlState";
-import {
-  useWindowRightPanel,
-  useWindowTitleBarHostsRightPanelToggle,
-} from "@/components/layout/WindowRightPanelToggle";
+import { useWindowRightPanel } from "@/components/layout/WindowRightPanelToggle";
 import {
   PANEL_RESIZE_HANDLE_LAYER_CLASS,
   PANEL_RESIZE_HANDLE_TRANSITION_CLASS,
   PANEL_RESIZE_HIT_TARGET_CLASS,
   usePanelCollapseTransitionsReady,
 } from "@/components/secondary-panel/panelTransitionTokens";
-import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
 import { PluginComposerHostProvider } from "@/components/plugin/plugin-composer-host";
 import { usePanelResizeSnap } from "@/components/secondary-panel/usePanelResizeSnap";
 import {
@@ -97,7 +83,6 @@ export function SplitWorkspaceSecondaryPanelHost({
 
   const panelGroupRef = useRef<ImperativePanelGroupHandle | null>(null);
   const panelWidthPercent = useAtomValue(secondaryPanelWidthPercentAtom);
-  const shortcut = useAppCommandShortcut("panel.toggle");
 
   const [isPanelVisible, setIsPanelVisible] = useState<boolean | null>(null);
   const isOpen = isPanelVisible ?? model?.isOpen ?? false;
@@ -180,7 +165,7 @@ export function SplitWorkspaceSecondaryPanelHost({
     panelWidthPercent,
   ]);
 
-  const toggleWindowPanel = () => {
+  const toggleWindowPanel = useCallback(() => {
     if (model !== null) {
       model.onToggle();
 
@@ -188,7 +173,7 @@ export function SplitWorkspaceSecondaryPanelHost({
     }
 
     setIsPanelVisible((current) => !(current ?? false));
-  };
+  }, [model]);
 
   useAppCommandHandler("panel.toggle", () => {
     if (model !== null) return false;
@@ -197,9 +182,6 @@ export function SplitWorkspaceSecondaryPanelHost({
     return true;
   });
   useWindowRightPanel({ isOpen, enabled: model === null });
-
-  const titleBarHostsRightPanelToggle =
-    useWindowTitleBarHostsRightPanelToggle();
 
   const setPanelWidthPercent = useSetAtom(secondaryPanelWidthPercentAtom);
   const lastEmptyPanelSizeRef = useRef(0);
@@ -235,19 +217,14 @@ export function SplitWorkspaceSecondaryPanelHost({
     setIsPanelVisible(false);
   };
 
-  const toggleLabel = isOpen ? "Hide right panel" : "Show right panel";
-  const toggleIconName = RIGHT_PANEL_TOGGLE_ICON_NAME;
-
-  const showsCornerToggle =
-    !titleBarHostsRightPanelToggle &&
-    !isPaneMaximized &&
-    !(isOpen && model !== null);
-
-  const pinsCornerToggle = showsCornerToggle && !isOpen;
-
   const hostLayout = useMemo<SecondaryPanelHostLayout>(
-    () => ({ isOpen, isSuppressed: isPaneMaximized, pinsCornerToggle }),
-    [isOpen, isPaneMaximized, pinsCornerToggle],
+    () => ({
+      isOpen,
+      isSuppressed: isPaneMaximized,
+      pinsCornerToggle: false,
+      onToggle: toggleWindowPanel,
+    }),
+    [isOpen, isPaneMaximized, toggleWindowPanel],
   );
 
   return (
@@ -261,37 +238,6 @@ export function SplitWorkspaceSecondaryPanelHost({
             : ""
         }
       >
-        <div
-          data-testid="split-workspace-panel-toggle"
-          className={cn(
-            "absolute right-4 top-2.5 z-40",
-            !showsCornerToggle && "hidden",
-            MACOS_APP_REGION_NO_DRAG_CLASS,
-          )}
-        >
-          <AppCommandShortcutHint
-            shortcut={shortcut}
-            className="absolute right-0 top-full mt-1"
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={HEADER_ICON_BUTTON_CLASS}
-            {...appCommandTarget("panel.toggle")}
-            aria-label={
-              shortcut ? `${toggleLabel} (${shortcut.label})` : toggleLabel
-            }
-            aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-            aria-expanded={isOpen}
-            onPointerEnter={preloadThreadSecondaryPanel}
-            onFocus={preloadThreadSecondaryPanel}
-            onPointerDown={preloadThreadSecondaryPanel}
-            onClick={toggleWindowPanel}
-          >
-            <Icon name={toggleIconName} />
-          </Button>
-        </div>
         <PanelGroup
           ref={panelGroupRef}
           data-split-resize-grid-root=""
@@ -359,6 +305,7 @@ export function SplitWorkspaceSecondaryPanelHost({
                   className="min-w-0 overflow-clip"
                 >
                   <div
+                    data-right-panel=""
                     data-testid="split-workspace-empty-panel-state"
                     className="flex h-full min-h-0 flex-col overflow-hidden bg-background p-4 pt-12"
                   >

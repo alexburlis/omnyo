@@ -24,7 +24,8 @@ export type AppMenuNode =
         | "togglefullscreen"
         | "minimize"
         | "zoom"
-        | "front";
+        | "front"
+        | "close";
     }
   | { kind: "separator" }
   | { kind: "submenu"; title: string; items: readonly AppMenuNode[] }
@@ -83,13 +84,14 @@ export const APP_MENU_LAYOUT: readonly {
     items: [
       command("thread.new", "New Chat"),
       command("window.new", "New Window"),
-      command("panel.newTab", "New Tab"),
+      command("pane.tab.new", "New Tab"),
       command("file.quickOpen", "Open Quickly…"),
-      command("panel.reopenClosedTab", "Reopen Closed Tab"),
+      command("pane.tab.reopen", "Reopen Closed Tab"),
       command("workspace.openPreferred", "Open in Preferred App"),
       command("terminal.open", "Open Terminal"),
       separator,
-      command("panel.close", "Close Window"),
+      command("pane.tab.close", "Close Tab"),
+      role("close"),
       command("pane.close", "Close Pane"),
     ],
   },
@@ -250,6 +252,12 @@ export const MENU_EXCLUDED_COMMANDS: Readonly<
   "panel.previousNewTabItem": "Only available in the New Tab list",
   "panel.nextNewTabItem": "Only available in the New Tab list",
   "browser.reload": "Conflicts with window reload",
+  "pane.tab.next": "Cycles tabs inside the focused pane via shortcut",
+  "pane.tab.previous": "Cycles tabs inside the focused pane via shortcut",
+  "panel.newTab": "Right panel New Tab shares the File menu item",
+  "panel.reopenClosedTab":
+    "Right panel Reopen Closed Tab shares the File menu item",
+  "panel.close": "Right panel Close Tab shares the File menu item",
   "windowTab.new": "Window tabs run in the title bar, not the menu",
   "windowTab.close": "Window tabs run in the title bar, not the menu",
   "windowTab.next": "Window tabs run in the title bar, not the menu",

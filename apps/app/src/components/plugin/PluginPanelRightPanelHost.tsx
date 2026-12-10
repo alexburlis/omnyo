@@ -30,10 +30,7 @@ import { PluginIcon, PluginItemIcon } from "@/components/plugin/PluginIcon";
 import { PluginPageLoad } from "./PluginPageLoad";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import { RIGHT_PANEL_TOGGLE_ICON_NAME } from "@/components/secondary-panel/panelToggleControlState";
-import {
-  useWindowRightPanel,
-  useWindowTitleBarHostsRightPanelToggle,
-} from "@/components/layout/WindowRightPanelToggle";
+import { useWindowRightPanel } from "@/components/layout/WindowRightPanelToggle";
 import { SecondaryPanelLayout } from "@/components/secondary-panel/SecondaryPanelLayout";
 import {
   LazyFilePreviewTabContent,
@@ -703,15 +700,58 @@ export function PluginPanelRightPanelHost({
   });
   useWindowRightPanel({ isOpen, enabled: isFocused && panel !== null });
 
-  const titleBarHostsRightPanelToggle =
-    useWindowTitleBarHostsRightPanelToggle();
-
   const [togglePortalTarget, setTogglePortalTarget] =
     useState<HTMLElement | null>(null);
 
+  const reportSinglePaneRightPanel = paneContext?.reportSinglePaneRightPanel;
+
   useLayoutEffect(() => {
-    setTogglePortalTarget(findPluginRightPanelTogglePortal(panelStateId));
-  }, [panel, panelStateId, titleBarHostsRightPanelToggle]);
+    const syncPortalTarget = () => {
+      const next = findPluginRightPanelTogglePortal(panelStateId);
+      setTogglePortalTarget((current) => (current === next ? current : next));
+    };
+
+    syncPortalTarget();
+
+    if (
+      typeof MutationObserver === "undefined" ||
+      typeof document === "undefined"
+    ) {
+      return;
+    }
+
+    const observer = new MutationObserver(syncPortalTarget);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-plugin-right-panel-toggle-portal"],
+    });
+
+    return () => observer.disconnect();
+  }, [panel, panelStateId]);
+
+  useEffect(() => {
+    if (
+      !isFocused ||
+      panel === null ||
+      isHostedBySplitWorkspace ||
+      reportSinglePaneRightPanel === undefined
+    ) {
+      return;
+    }
+
+    reportSinglePaneRightPanel({ isOpen, onToggle: togglePanel });
+
+    return () => reportSinglePaneRightPanel(null);
+  }, [
+    isFocused,
+    isHostedBySplitWorkspace,
+    isOpen,
+    panel,
+    reportSinglePaneRightPanel,
+    togglePanel,
+  ]);
 
   const pluginDetailTabs = useMemo<readonly SecondaryPanelRenderableTab[]>(
     () =>
@@ -1070,9 +1110,9 @@ export function PluginPanelRightPanelHost({
     <>
       {panel !== null &&
       togglePortalTarget !== null &&
-      !titleBarHostsRightPanelToggle &&
       !isOpen &&
-      !isHostedBySplitWorkspace
+      !isHostedBySplitWorkspace &&
+      paneContext === null
         ? createPortal(
             <PluginChromePortalContent>
               <Tooltip>

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { AppRoutes } from "./App";
 import { splitLayoutAtom } from "./lib/split-layout/atoms";
-import type { SplitLayout } from "./lib/split-layout";
+import { createPaneNode, type SplitLayout } from "./lib/split-layout";
 
 const mounts = vi.hoisted(() => ({ workspace: 0, plugins: 0 }));
 
@@ -46,21 +46,21 @@ vi.mock("./views/SplitWorkspaceRoute", () => ({
 const THREAD_ROUTE = "/projects/proj_1/threads/thr_1";
 
 const SPLIT_WITH_PLUGIN_DETAIL: SplitLayout = {
+  version: 2,
   root: {
     type: "split",
     dir: "row",
     sizes: [0.4, 0.6],
     children: [
-      {
-        type: "pane",
-        paneId: "pane-1",
-        content: { kind: "plugin-detail", pluginId: "chat-topics" },
-      },
-      {
-        type: "pane",
-        paneId: "pane-2",
-        content: { kind: "thread", projectId: "proj_1", threadId: "thr_1" },
-      },
+      createPaneNode("pane-1", {
+        kind: "plugin-detail",
+        pluginId: "chat-topics",
+      }),
+      createPaneNode("pane-2", {
+        kind: "thread",
+        projectId: "proj_1",
+        threadId: "thr_1",
+      }),
     ],
   },
   focusedPaneId: "pane-2",

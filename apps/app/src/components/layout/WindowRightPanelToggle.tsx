@@ -21,10 +21,6 @@ function preloadRightPanel(): void {
     .catch(() => undefined);
 }
 
-export function useWindowTitleBarHostsRightPanelToggle(): boolean {
-  return false;
-}
-
 export function useWindowRightPanel({
   isOpen,
   enabled,

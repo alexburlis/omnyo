@@ -18,10 +18,16 @@ export type PaneContent =
       pluginId: string;
     };
 
+export interface PaneTab {
+  tabId: string;
+  content: PaneContent;
+}
+
 export interface PaneNode {
   type: "pane";
   paneId: string;
-  content: PaneContent;
+  tabs: PaneTab[];
+  activeTabId: string;
 }
 
 export interface SplitNode {
@@ -34,9 +40,24 @@ export interface SplitNode {
 export type LayoutNode = PaneNode | SplitNode;
 
 export interface SplitLayout {
+  version: 2;
   root: LayoutNode;
   focusedPaneId: string;
 }
+
+export type ClosedPaneHistoryEntry =
+  | {
+      kind: "tab";
+      paneId: string;
+      leftNeighborPaneId: string | null;
+      index: number;
+      tab: PaneTab;
+    }
+  | {
+      kind: "pane";
+      pane: PaneNode;
+      leftNeighborPaneId: string | null;
+    };
 
 export type SplitSide = "left" | "right" | "top" | "bottom";
 
