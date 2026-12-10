@@ -11,6 +11,7 @@ import {
 } from "@omnyo/shared-ui/context-menu";
 import { DiffStatsTally } from "@/components/ui/diff-stats-tally.js";
 import { FilePathLink } from "@/components/ui/file-path-link.js";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { OpenInEditorButton } from "@/components/ui/open-in-editor-button.js";
@@ -85,7 +86,8 @@ export function GitDiffCardRawToggle({
     <button
       type="button"
       className={cn(
-        "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-pressed:bg-state-active aria-pressed:text-foreground",
+        "inline-flex size-5 pointer-coarse:size-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground aria-pressed:bg-state-active aria-pressed:text-foreground",
+        FOCUS_RING_CLASS,
         CONTROL_HOVER_TRANSITION,
       )}
       onClick={onToggle}

@@ -41,6 +41,7 @@ export interface ThreadTerminalController {
   isPanelOpen: boolean;
   shouldMountTerminalView: boolean;
   terminalBodyMessage: string;
+  onRetryTerminalQuery?: () => void;
 }
 
 interface TerminalTitleRenameRequest {
@@ -213,6 +214,12 @@ export function useThreadTerminalController({
 
   const terminalBodyMessage = "No terminals";
 
+  const refetchTerminals = terminalsQuery.refetch;
+
+  const onRetryTerminalQuery = useCallback(() => {
+    void refetchTerminals();
+  }, [refetchTerminals]);
+
   return {
     activeSession,
     handleActiveTerminalSessionChange,
@@ -227,5 +234,6 @@ export function useThreadTerminalController({
     isPanelOpen,
     shouldMountTerminalView,
     terminalBodyMessage,
+    onRetryTerminalQuery,
   };
 }

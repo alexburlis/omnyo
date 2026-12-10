@@ -169,6 +169,14 @@ function ImageUploadPreview({
             }
           />
           {retry ? "Failed" : "Uploading"}
+          {retry && error ? (
+            <span
+              title={error}
+              className="max-w-12 truncate text-[10px] text-destructive-text"
+            >
+              · {error}
+            </span>
+          ) : null}
           {retry ? (
             <button
               type="button"
@@ -248,7 +256,9 @@ function FileUploadPreview({
         name={file.name}
         status={
           retry ? (
-            <span className="text-destructive-text">Upload failed</span>
+            <span className="text-destructive-text" title={error ?? undefined}>
+              {error ? `Failed · ${error}` : "Upload failed"}
+            </span>
           ) : (
             "Uploading…"
           )
@@ -326,9 +336,14 @@ export function AttachmentPreview({
 
   const attachmentCount = attachments.length;
 
-  const failedCount = pendingUploads.filter(
+  const failedUploads = pendingUploads.filter(
     (upload) => upload.status === "failed",
-  ).length;
+  );
+
+  const failedCount = failedUploads.length;
+
+  const firstFailedError =
+    failedUploads.find((upload) => Boolean(upload.error))?.error ?? null;
 
   const uploadingCount = pendingUploads.length - failedCount;
 
@@ -341,7 +356,10 @@ export function AttachmentPreview({
       {compact ? (
         <span
           data-promptbox-attachments=""
-          role={uploadingCount > 0 ? "status" : "img"}
+          role={
+            failedCount > 0 ? "alert" : uploadingCount > 0 ? "status" : "img"
+          }
+          aria-description={firstFailedError ?? undefined}
           aria-label={[
             attachmentCount > 0
               ? `${attachmentCount} ${attachmentCount === 1 ? "attachment" : "attachments"}`
@@ -351,9 +369,17 @@ export function AttachmentPreview({
           ]
             .filter(Boolean)
             .join(", ")}
-          className="ml-3 inline-flex h-7 shrink-0 items-center gap-0.5 rounded-md bg-surface-recessed px-1.5 text-xs text-muted-foreground"
+          className={cn(
+            "ml-3 inline-flex h-7 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-xs",
+            failedCount > 0
+              ? "border border-surface-destructive-border bg-surface-destructive text-destructive-text"
+              : "bg-surface-recessed text-muted-foreground",
+          )}
         >
-          <Icon name="Paperclip" className="size-3.5" />
+          <Icon
+            name={failedCount > 0 ? "AlertCircle" : "Paperclip"}
+            className="size-3.5"
+          />
           <span aria-hidden="true">
             {attachmentCount + pendingUploads.length}
           </span>
@@ -455,7 +481,9 @@ export function AttachmentPreview({
                     </ContextMenuTrigger>
                     <ContextMenuContent
                       size="compact"
-                      aria-label={truncateMenuLabel(`${attachment.name} options`)}
+                      aria-label={truncateMenuLabel(
+                        `${attachment.name} options`,
+                      )}
                     >
                       <ContextMenuItem
                         onSelect={() => onExpandedImageIndexChange(index)}

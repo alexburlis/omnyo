@@ -684,6 +684,8 @@ describe("ThreadDecisionViewLayer", () => {
 
     expect(triageNav.textContent).toContain("1 of 2");
 
+    fireEvent.click(screen.getByRole("radio", { name: /^Allow once/u }));
+
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /^Allow/u }));
     });
@@ -724,6 +726,8 @@ describe("ThreadDecisionViewLayer", () => {
     expect(
       screen.queryByRole("navigation", { name: "Needs you triage" }),
     ).toBeNull();
+
+    fireEvent.click(screen.getByRole("radio", { name: /^Allow once/u }));
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /^Allow/u }));

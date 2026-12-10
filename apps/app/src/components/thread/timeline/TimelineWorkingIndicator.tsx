@@ -35,35 +35,40 @@ function WorkingTodoStepMarker({
 }: {
   status: ThreadTimelinePendingTodos["items"][number]["status"];
 }) {
-  switch (status) {
-    case "completed":
-      return (
+  const statusLabel =
+    status === "completed"
+      ? "Completed: "
+      : status === "in_progress"
+        ? "In progress: "
+        : "Pending: ";
+
+  return (
+    <>
+      <span className="sr-only">{statusLabel}</span>
+      {status === "completed" ? (
         <span
           aria-hidden="true"
           className="w-3 shrink-0 text-center font-semibold text-success-foreground"
         >
           ✓
         </span>
-      );
-    case "in_progress":
-      return (
+      ) : status === "in_progress" ? (
         <span
           aria-hidden="true"
           className="flex w-3 shrink-0 items-center justify-center"
         >
           <span className="size-1.5 rounded-full bg-amber-500 dark:bg-amber-400" />
         </span>
-      );
-    case "pending":
-      return (
+      ) : (
         <span
           aria-hidden="true"
           className="flex w-3 shrink-0 items-center justify-center"
         >
           <span className="size-1.5 rounded-full border border-muted-foreground/75 bg-transparent" />
         </span>
-      );
-  }
+      )}
+    </>
+  );
 }
 
 export function TimelineWorkingIndicator({
@@ -123,7 +128,10 @@ export function TimelineWorkingIndicator({
           <TimelineTitleView title={stepTitle} />
         </span>
         {elapsedText === null ? null : (
-          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+          <span
+            aria-hidden="true"
+            className="shrink-0 text-xs tabular-nums text-muted-foreground"
+          >
             {elapsedText}
           </span>
         )}
@@ -131,11 +139,12 @@ export function TimelineWorkingIndicator({
     );
 
     return (
-      <div
-        className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2"
-        role={statusInComposer ? undefined : "status"}
-        aria-live={statusInComposer ? undefined : "polite"}
-      >
+      <div className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2">
+        {statusInComposer ? null : (
+          <span role="status" aria-live="polite" className="sr-only">
+            {`${completedCount} of ${todoItems.length} steps completed: ${activeStepText ?? resolvedLabel}`}
+          </span>
+        )}
         {hasDetails ? (
           <ExpandableTimelineRow
             expansionKey={reasoningId}
@@ -200,11 +209,12 @@ export function TimelineWorkingIndicator({
     };
 
     return (
-      <div
-        className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2"
-        role={statusInComposer ? undefined : "status"}
-        aria-live={statusInComposer ? undefined : "polite"}
-      >
+      <div className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2">
+        {statusInComposer ? null : (
+          <span role="status" aria-live="polite" className="sr-only">
+            {`Status: ${resolvedLabel}`}
+          </span>
+        )}
         <ExpandableTimelineRow
           expansionKey={reasoningId}
           expandable={hasDetails}
@@ -229,11 +239,10 @@ export function TimelineWorkingIndicator({
   }
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2"
-    >
+    <div className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2">
+      <span role="status" aria-live="polite" className="sr-only">
+        {`Status: ${resolvedLabel}`}
+      </span>
       <TimelineWorkingStatus label={displayLabel} />
     </div>
   );

@@ -28,6 +28,7 @@ import {
   resetPluginLogoStoreForTest,
   setPluginLogoUrls,
 } from "@/lib/plugin-logos";
+import { modifierSubmitShortcutLabel } from "@/components/promptbox/modifier-submit-shortcut";
 import {
   markPluginFrontendsSettled,
   resetPluginFrontendBootStateForTest,
@@ -312,6 +313,20 @@ describe("ThreadPendingInteractionBanner request family", () => {
         resolution: expect.objectContaining({ decision: "deny" }),
       }),
     );
+
+    cleanup();
+    renderBanner({
+      ...planReview,
+      payload: {
+        ...planReview.payload,
+        availableDecisions: ["allow_once", "allow_for_session", "deny"],
+      },
+    });
+    expect(screen.getByRole("button", { name: "Approve plan" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Approve & auto-accept edits" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Keep planning" })).toBeTruthy();
   });
 
   it("allows collapsing a plan review and opens the next plan request independently", () => {
@@ -772,7 +787,7 @@ describe("ThreadPendingInteractionBanner collapsed strip", () => {
         banner.querySelector(
           "[data-question-form-actions] [data-question-submit-hint]",
         )?.textContent,
-      ).toBe("⌘↩");
+      ).toBe(modifierSubmitShortcutLabel());
       expect(
         banner.querySelectorAll("[data-question-form-prompt]"),
       ).toHaveLength(1);

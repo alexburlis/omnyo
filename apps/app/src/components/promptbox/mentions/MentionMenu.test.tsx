@@ -84,13 +84,15 @@ describe("MentionMenu", () => {
       <MentionMenu state={state} selectedIndex={0} onApply={onApply} />,
     );
 
-    expect(screen.getAllByRole("button")).toHaveLength(40);
+    expect(screen.getAllByRole("option")).toHaveLength(40);
     view.rerender(
       <MentionMenu state={state} selectedIndex={80} onApply={onApply} />,
     );
     const selected = screen.getByText("skill-80").closest("button")!;
     fireEvent.mouseDown(selected);
     expect(onApply).toHaveBeenCalledWith(suggestions[80]);
+    fireEvent.click(selected);
+    expect(onApply).toHaveBeenCalledTimes(1);
   });
 
   it("renders serialized thread mentions in thread titles as non-interactive pills", () => {

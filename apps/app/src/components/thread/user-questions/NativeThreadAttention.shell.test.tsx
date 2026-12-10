@@ -7,6 +7,7 @@ import type { ThreadQuestion } from "@omnyo/domain";
 import { afterEach, expect, it, vi } from "vitest";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { threadAttentionQueryKey } from "@/hooks/cache-owners/thread-attention-cache-owner";
+import { modifierSubmitShortcutLabel } from "@/components/promptbox/modifier-submit-shortcut";
 import { NativeThreadAttention } from "./NativeThreadAttention";
 
 vi.mock("@/lib/sdk", () => ({
@@ -83,7 +84,7 @@ it("renders the real native question shell with its shortcut and the waiting sta
 
   const banner = screen.getByTestId("native-question-banner");
   expect(banner.querySelector("[data-question-submit-hint]")?.textContent).toBe(
-    "⌘↩",
+    modifierSubmitShortcutLabel(),
   );
   expect(banner.querySelectorAll("[data-question-form-prompt]")).toHaveLength(
     1,

@@ -28,6 +28,7 @@ import {
   type CodeOverflowModeChangeHandler,
 } from "@/lib/code-overflow-mode";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import type { GitDiffStats } from "../git-diff/git-diff-parsing";
 import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
 import {
@@ -172,7 +173,7 @@ function GitDiffFileFilterInput({
         autoCorrect="off"
         spellCheck={false}
         className={cn(
-          "h-8 rounded-lg border-border pl-12 pr-8 text-xs focus-visible:ring-0 max-md:pointer-coarse:h-10 max-md:pointer-coarse:text-base",
+          "h-8 rounded-lg border-border pl-12 pr-8 pointer-coarse:pr-10 text-xs focus-visible:ring-0 max-md:pointer-coarse:h-10 max-md:pointer-coarse:text-base",
         )}
         placeholder="Filter files, e.g. *.md, docs/**, !*.test.ts"
         value={value}
@@ -187,7 +188,10 @@ function GitDiffFileFilterInput({
       {value ? (
         <button
           type="button"
-          className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center text-muted-foreground hover:text-foreground"
+          className={cn(
+            "absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground pointer-coarse:size-9",
+            FOCUS_RING_CLASS,
+          )}
           aria-label="Clear file filter"
           onClick={() => {
             onChange("");

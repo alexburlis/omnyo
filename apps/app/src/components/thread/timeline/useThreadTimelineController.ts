@@ -1246,6 +1246,7 @@ export function useThreadTimelineController({
     isLoadingOlderTimelineRows,
     loadOlderTimelineRows,
     pendingTodos: latestTimeline?.pendingTodos ?? null,
+    refetchLatestTimeline,
     timelineError,
     timelineLoading,
     isReadOnlyDisplay: hasDisplaySnapshot || grantedReadOnly,

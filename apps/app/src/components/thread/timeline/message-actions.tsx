@@ -403,7 +403,7 @@ function MessageActionSheet({
       </CompactLongPressMenu>
       <button
         type="button"
-        className="sr-only"
+        className="sr-only focus:not-sr-only focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 rounded px-1.5 py-0.5 text-xs bg-background text-foreground"
         aria-haspopup="menu"
         onClick={() => setOpen(true)}
       >

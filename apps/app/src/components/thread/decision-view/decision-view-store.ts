@@ -1,9 +1,11 @@
 import { useCallback, useLayoutEffect, useSyncExternalStore } from "react";
+import type { PendingInteractionApprovalDecision } from "@omnyo/domain";
 
 interface ThreadDecisionViewState {
   hosts: number;
   minimizedKeys: ReadonlySet<string>;
   expandedOptionalKey: string | null;
+  errorKeys: ReadonlySet<string>;
 }
 
 export interface DecisionViewRequestIdentity {
@@ -22,9 +24,24 @@ const EMPTY_STATE: ThreadDecisionViewState = {
   hosts: 0,
   minimizedKeys: new Set(),
   expandedOptionalKey: null,
+  errorKeys: new Set(),
 };
 
 const states = new Map<string, ThreadDecisionViewState>();
+
+export interface ApprovalDecisionDraft {
+  selected: PendingInteractionApprovalDecision | null;
+  note: string;
+}
+
+export interface ProseAskDecisionDraft {
+  replyText: string;
+  useQuickAction: boolean;
+}
+
+const approvalDrafts = new Map<string, ApprovalDecisionDraft>();
+
+const proseAskDrafts = new Map<string, ProseAskDecisionDraft>();
 
 const listeners = new Set<() => void>();
 
@@ -44,7 +61,8 @@ function updateState(
   if (
     next.hosts === 0 &&
     next.minimizedKeys.size === 0 &&
-    next.expandedOptionalKey === null
+    next.expandedOptionalKey === null &&
+    next.errorKeys.size === 0
   )
     states.delete(threadId);
   else states.set(threadId, next);
@@ -58,8 +76,72 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+export function readApprovalDecisionDraft(
+  requestKey: string,
+): ApprovalDecisionDraft | undefined {
+  return approvalDrafts.get(requestKey);
+}
+
+export function writeApprovalDecisionDraft(
+  requestKey: string,
+  draft: ApprovalDecisionDraft,
+): void {
+  approvalDrafts.set(requestKey, draft);
+}
+
+export function readProseAskDraft(
+  requestKey: string,
+): ProseAskDecisionDraft | undefined {
+  return proseAskDrafts.get(requestKey);
+}
+
+export function writeProseAskDraft(
+  requestKey: string,
+  draft: ProseAskDecisionDraft,
+): void {
+  proseAskDrafts.set(requestKey, draft);
+}
+
+export function clearDecisionDraft(requestKey: string): void {
+  approvalDrafts.delete(requestKey);
+  proseAskDrafts.delete(requestKey);
+}
+
+export function setDecisionRequestError(
+  threadId: string,
+  requestKey: string,
+  hasError: boolean,
+): void {
+  updateState(threadId, (current) => {
+    const alreadyHas = current.errorKeys.has(requestKey);
+
+    if (alreadyHas === hasError) return current;
+    const errorKeys = new Set(current.errorKeys);
+
+    if (hasError) errorKeys.add(requestKey);
+    else errorKeys.delete(requestKey);
+
+    return { ...current, errorKeys };
+  });
+}
+
+export function useDecisionRequestHasError(
+  threadId: string,
+  requestKey: string | null,
+): boolean {
+  const state = useSyncExternalStore(
+    subscribe,
+    () => readState(threadId),
+    () => readState(threadId),
+  );
+
+  return requestKey !== null && state.errorKeys.has(requestKey);
+}
+
 export function resetDecisionViewStoreForTests(): void {
   states.clear();
+  approvalDrafts.clear();
+  proseAskDrafts.clear();
 
   for (const listener of listeners) listener();
 }

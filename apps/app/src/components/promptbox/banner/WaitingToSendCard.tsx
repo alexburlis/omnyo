@@ -89,6 +89,10 @@ export function useOutboxCreatedChatId(pendingChatId: string): string | null {
 }
 
 export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
+  const [confirmingDiscardId, setConfirmingDiscardId] = useState<string | null>(
+    null,
+  );
+
   if (entries.length === 0) {
     return null;
   }
@@ -104,9 +108,13 @@ export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
           const paused = entry.state.kind === "paused";
           const files = attachmentLabel(entry);
 
+          const isConfirmingDiscard =
+            confirmingDiscardId === entry.submissionId;
+
           return (
             <div
               key={entry.submissionId}
+              role={paused ? "alert" : "status"}
               data-waiting-to-send={entry.state.kind}
               className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 text-xs leading-5"
             >
@@ -170,6 +178,7 @@ export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
                     size="xs"
                     variant="soft"
                     onClick={() => {
+                      setConfirmingDiscardId(null);
                       void retryOutboxEntry(entry.submissionId).catch(
                         reportOutboxActionFailure,
                       );
@@ -178,19 +187,41 @@ export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
                     <Icon name="RotateCcw" aria-hidden="true" />
                     Try again
                   </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    className="text-muted-foreground"
-                    onClick={() => {
-                      void discardOutboxEntry(entry.submissionId).catch(
-                        reportOutboxActionFailure,
-                      );
-                    }}
-                  >
-                    Discard
-                  </Button>
+                  {isConfirmingDiscard ? (
+                    <>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="destructive"
+                        onClick={() => {
+                          setConfirmingDiscardId(null);
+                          void discardOutboxEntry(entry.submissionId).catch(
+                            reportOutboxActionFailure,
+                          );
+                        }}
+                      >
+                        Confirm discard
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => setConfirmingDiscardId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      className="text-muted-foreground"
+                      onClick={() => setConfirmingDiscardId(entry.submissionId)}
+                    >
+                      Discard
+                    </Button>
+                  )}
                 </div>
               ) : null}
             </div>

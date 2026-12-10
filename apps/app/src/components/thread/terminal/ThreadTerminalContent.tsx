@@ -1,3 +1,4 @@
+import { Button } from "@omnyo/shared-ui/button";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { ErrorDetail } from "@/components/ui/error-detail";
 import type { MarkdownPreviewLinkHandler } from "@/components/ui/markdown-link";
@@ -30,7 +31,10 @@ export function ThreadTerminalContent({
 
   if (controller.terminalQueryError !== null) {
     return (
-      <div role="alert" className="flex h-full items-center justify-center">
+      <div
+        role="alert"
+        className="flex h-full flex-col items-center justify-center gap-3"
+      >
         <EmptyStateBlock
           icon="AlertCircle"
           tone="error"
@@ -42,6 +46,16 @@ export function ThreadTerminalContent({
             />
           }
         />
+        {controller.onRetryTerminalQuery ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="soft"
+            onClick={controller.onRetryTerminalQuery}
+          >
+            Try again
+          </Button>
+        ) : null}
       </div>
     );
   }

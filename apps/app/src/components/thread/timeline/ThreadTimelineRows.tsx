@@ -965,6 +965,7 @@ function CollapsedDecisionProseRow({
         </div>
         <button
           type="button"
+          aria-expanded={false}
           onClick={() => setShowRaw(true)}
           className={cn(
             "shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground",
@@ -992,6 +993,7 @@ function CollapsedDecisionProseRow({
         {showRaw ? (
           <button
             type="button"
+            aria-expanded={true}
             onClick={() => setShowRaw(false)}
             className={cn(
               "shrink-0 rounded px-1.5 py-0.5 font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground",

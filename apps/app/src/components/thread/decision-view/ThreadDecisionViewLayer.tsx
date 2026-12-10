@@ -12,9 +12,11 @@ import {
   markProseDecisionCollapsed,
 } from "./decision-duplicate-prose";
 import {
+  setDecisionRequestError,
   useDecisionViewPresentation,
   useRegisterDecisionViewHost,
 } from "./decision-view-store";
+import { modifierSubmitShortcutLabel } from "@/components/promptbox/modifier-submit-shortcut";
 import { DECISION_MINIBAR_ANSWER_SELECTOR } from "./DecisionMinimizedBar";
 import { DecisionView } from "./DecisionView";
 import {
@@ -90,9 +92,15 @@ export function ThreadDecisionViewLayer({
   const triage = useNeedsYouTriage(threadId);
   const triageRef = useLatestRef(triage);
 
+  const activeRequestKeyRef = useRef<string | null>(null);
+
   const handleResolved = useCallback(() => {
+    if (activeRequestKeyRef.current !== null) {
+      setDecisionRequestError(threadId, activeRequestKeyRef.current, false);
+    }
+
     triageRef.current?.advanceAfterResolve();
-  }, [triageRef]);
+  }, [threadId, triageRef]);
 
   const request = useThreadDecisionRequest(threadId, {
     includeOptional: true,
@@ -101,6 +109,8 @@ export function ThreadDecisionViewLayer({
     enabled: hostEnabled,
     onResolved: handleResolved,
   });
+
+  activeRequestKeyRef.current = request?.key ?? null;
 
   const presentation = useDecisionViewPresentation(
     threadId,
@@ -114,7 +124,7 @@ export function ThreadDecisionViewLayer({
   if (request === null || !presentation.expanded) return null;
 
   return (
-    <ThreadQuestionFormHost active submitHint="⌘↩">
+    <ThreadQuestionFormHost active submitHint={modifierSubmitShortcutLabel()}>
       <ExpandedDecisionView
         key={request.key}
         request={request}
@@ -244,6 +254,10 @@ function ExpandedDecisionView({
     context.timeline?.timelineRows,
     request.askedAt,
   );
+
+  useEffect(() => {
+    setDecisionRequestError(threadId, request.key, request.error !== null);
+  }, [request.error, request.key, threadId]);
 
   useEffect(() => {
     if (preDecisionAssistantId !== null) {

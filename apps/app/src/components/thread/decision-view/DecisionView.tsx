@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type {
   PendingInteractionApprovalDecision,
   PendingInteractionApprovalSubject,
@@ -54,6 +54,14 @@ import {
   type DecisionContextSource,
 } from "./DecisionContextPane";
 import { DecisionAttentionDot } from "./DecisionMinimizedBar";
+import {
+  clearDecisionDraft,
+  readApprovalDecisionDraft,
+  readProseAskDraft,
+  writeApprovalDecisionDraft,
+  writeProseAskDraft,
+} from "./decision-view-store";
+import { modifierSubmitShortcutLabel } from "@/components/promptbox/modifier-submit-shortcut";
 import type { NeedsYouTriageController } from "./needs-you-triage";
 import { ThreadWaitingStatus } from "./ThreadWaitingStatus";
 import { useDecisionContextSource } from "./useDecisionContextSource";
@@ -168,7 +176,6 @@ function approvalDecisionCopy(
       return {
         label: "Allow once",
         description: "Run this exact action once.",
-        recommended: true,
       };
     case "allow_for_session":
       return {
@@ -371,7 +378,10 @@ function DecisionHeader({
               aria-label="Previous Needs you item"
               disabled={triage.prevTarget === null}
               onClick={() => triage.goToAdjacent(-1)}
-              className="grid size-4 place-items-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-40"
+              className={cn(
+                "grid size-6 pointer-coarse:size-9 place-items-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-40",
+                FOCUS_RING_CLASS,
+              )}
             >
               <Icon name="ChevronLeft" className="size-3" />
             </button>
@@ -383,7 +393,10 @@ function DecisionHeader({
               aria-label="Next Needs you item"
               disabled={triage.nextTarget === null}
               onClick={() => triage.goToAdjacent(1)}
-              className="grid size-4 place-items-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-40"
+              className={cn(
+                "grid size-6 pointer-coarse:size-9 place-items-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-40",
+                FOCUS_RING_CLASS,
+              )}
             >
               <Icon name="ChevronRight" className="size-3" />
             </button>
@@ -655,16 +668,37 @@ function ApprovalOrPlanDecisionScreen({
     (left, right) => APPROVAL_OPTION_ORDER[left] - APPROVAL_OPTION_ORDER[right],
   );
 
-  const [selected, setSelected] = useState<PendingInteractionApprovalDecision>(
-    () => orderedDecisions[0] ?? "allow_once",
-  );
+  const radioRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const initialDraft = readApprovalDecisionDraft(request.key);
 
-  const [note, setNote] = useState("");
+  const [selected, setSelected] =
+    useState<PendingInteractionApprovalDecision | null>(() =>
+      initialDraft !== undefined
+        ? initialDraft.selected
+        : request.kind === "plan_review"
+          ? (orderedDecisions[0] ?? "allow_once")
+          : null,
+    );
+
+  const [note, setNote] = useState(() => initialDraft?.note ?? "");
   const [voiceBusy, setVoiceBusy] = useState(false);
 
-  const effectiveSelected = orderedDecisions.includes(selected)
-    ? selected
-    : (orderedDecisions[0] ?? "allow_once");
+  const updateSelected = (next: PendingInteractionApprovalDecision | null) => {
+    setSelected(next);
+    writeApprovalDecisionDraft(request.key, { selected: next, note });
+  };
+
+  const updateNote = (next: string) => {
+    setNote(next);
+    writeApprovalDecisionDraft(request.key, { selected, note: next });
+  };
+
+  const effectiveSelected: PendingInteractionApprovalDecision | null =
+    selected !== null && orderedDecisions.includes(selected)
+      ? selected
+      : request.kind === "plan_review"
+        ? (orderedDecisions[0] ?? "allow_once")
+        : null;
 
   const title =
     request.kind === "plan_review"
@@ -675,7 +709,12 @@ function ApprovalOrPlanDecisionScreen({
 
   const submitDecision = (decision: PendingInteractionApprovalDecision) => {
     if (request.busy || voiceBusy) return;
-    void request.decide(decision, note).catch(() => {});
+    void request
+      .decide(decision, note)
+      .then(() => {
+        clearDecisionDraft(request.key);
+      })
+      .catch(() => {});
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -694,6 +733,7 @@ function ApprovalOrPlanDecisionScreen({
       !event.shiftKey &&
       !event.altKey
     ) {
+      if (effectiveSelected === null) return;
       event.preventDefault();
       submitDecision(effectiveSelected);
 
@@ -721,9 +761,48 @@ function ApprovalOrPlanDecisionScreen({
 
       if (choice !== undefined) {
         event.preventDefault();
-        setSelected(choice);
+        updateSelected(choice);
       }
     }
+  };
+
+  const handleRadioGroupKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (orderedDecisions.length === 0) return;
+
+    const currentIndex =
+      effectiveSelected !== null
+        ? orderedDecisions.indexOf(effectiveSelected)
+        : 0;
+
+    let nextIndex = -1;
+
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowRight":
+        nextIndex = (currentIndex + 1) % orderedDecisions.length;
+        break;
+      case "ArrowUp":
+      case "ArrowLeft":
+        nextIndex =
+          (currentIndex - 1 + orderedDecisions.length) %
+          orderedDecisions.length;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = orderedDecisions.length - 1;
+        break;
+      default:
+        return;
+    }
+
+    const nextDecision = orderedDecisions[nextIndex];
+
+    if (nextDecision === undefined) return;
+    event.preventDefault();
+    updateSelected(nextDecision);
+    radioRefs.current[nextIndex]?.focus();
   };
 
   const contextPane =
@@ -744,7 +823,10 @@ function ApprovalOrPlanDecisionScreen({
       />
     );
 
-  const selectedCopy = approvalDecisionCopy(effectiveSelected, subjectKind);
+  const selectedCopy =
+    effectiveSelected !== null
+      ? approvalDecisionCopy(effectiveSelected, subjectKind)
+      : null;
 
   const controls = (
     <div className="flex flex-col gap-2.5">
@@ -754,20 +836,28 @@ function ApprovalOrPlanDecisionScreen({
       <div
         role="radiogroup"
         aria-label={title}
+        onKeyDown={handleRadioGroupKeyDown}
         className="flex flex-col gap-1.5"
       >
         {orderedDecisions.map((decision, index) => {
           const copy = approvalDecisionCopy(decision, subjectKind);
           const checked = effectiveSelected === decision;
 
+          const isFocusable =
+            checked || (effectiveSelected === null && index === 0);
+
           return (
             <button
               key={decision}
+              ref={(element) => {
+                radioRefs.current[index] = element;
+              }}
               type="button"
               role="radio"
               aria-checked={checked}
+              tabIndex={isFocusable ? 0 : -1}
               disabled={request.busy || voiceBusy}
-              onClick={() => setSelected(decision)}
+              onClick={() => updateSelected(decision)}
               className={cn(
                 "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-0.5 rounded-xl border py-2 pl-3 pr-2.5 text-left disabled:cursor-default",
                 CONTROL_HOVER_TRANSITION,
@@ -814,7 +904,7 @@ function ApprovalOrPlanDecisionScreen({
             ? "Optional steering note or requested changes…"
             : "Optional note if denying or amending…"
         }
-        onValueChange={setNote}
+        onValueChange={updateNote}
         onVoiceInputActiveChange={setVoiceBusy}
         onKeyDown={(event) => {
           if (
@@ -825,6 +915,7 @@ function ApprovalOrPlanDecisionScreen({
             return;
           }
 
+          if (effectiveSelected === null) return;
           event.preventDefault();
           submitDecision(effectiveSelected);
         }}
@@ -839,6 +930,7 @@ function ApprovalOrPlanDecisionScreen({
   );
 
   const isCompactViewport = useIsCompactViewport();
+  const submitShortcutLabel = modifierSubmitShortcutLabel();
 
   const footer = (
     <div
@@ -865,19 +957,21 @@ function ApprovalOrPlanDecisionScreen({
           aria-hidden="true"
           className="text-xs text-subtle-foreground pointer-coarse:hidden"
         >
-          ⌘↩
+          {submitShortcutLabel}
         </span>
         <Button
           type="button"
           size="default"
           variant={effectiveSelected === "deny" ? "destructive" : "default"}
-          disabled={request.busy || voiceBusy}
-          onClick={() => submitDecision(effectiveSelected)}
+          disabled={effectiveSelected === null || request.busy || voiceBusy}
+          onClick={() => {
+            if (effectiveSelected !== null) submitDecision(effectiveSelected);
+          }}
         >
           {request.busy ? (
             <Icon name="Spinner" className="size-3.5 animate-spin" />
           ) : null}
-          {selectedCopy.label}
+          {selectedCopy?.label ?? "Confirm decision"}
         </Button>
       </div>
     </div>
@@ -965,29 +1059,57 @@ function ProseAskDecisionScreen({
 
   const { action } = request.needsYou;
   const hasQuickAction = action.kind === "approve" || action.kind === "manual";
-  const [replyText, setReplyText] = useState("");
+  const initialDraft = readProseAskDraft(request.key);
+
+  const [replyText, setReplyText] = useState(
+    () => initialDraft?.replyText ?? "",
+  );
+
+  const [useQuickAction, setUseQuickAction] = useState(() =>
+    initialDraft !== undefined ? initialDraft.useQuickAction : hasQuickAction,
+  );
+
   const [voiceBusy, setVoiceBusy] = useState(false);
 
   const trimmedReply = replyText.trim();
-  const canSend = trimmedReply.length > 0 || hasQuickAction;
+  const isQuickActionSelected = hasQuickAction && useQuickAction;
+  const canSend = trimmedReply.length > 0 || isQuickActionSelected;
 
-  const effectivePayload =
-    trimmedReply.length > 0
-      ? trimmedReply
-      : hasQuickAction
-        ? action.exactReply
-        : "";
+  const effectivePayload = isQuickActionSelected
+    ? action.exactReply
+    : trimmedReply;
 
-  const submitLabel =
-    trimmedReply.length > 0
-      ? "Send reply"
-      : hasQuickAction
-        ? action.label
-        : "Send reply";
+  const submitLabel = isQuickActionSelected ? action.label : "Send reply";
+
+  const updateReplyText = (next: string) => {
+    setReplyText(next);
+
+    const nextUseQuickAction = next.trim().length > 0 ? false : useQuickAction;
+
+    if (next.trim().length > 0 && useQuickAction) {
+      setUseQuickAction(false);
+    }
+
+    writeProseAskDraft(request.key, {
+      replyText: next,
+      useQuickAction: nextUseQuickAction,
+    });
+  };
+
+  const selectQuickAction = () => {
+    if (!hasQuickAction) return;
+    setUseQuickAction(true);
+    writeProseAskDraft(request.key, { replyText, useQuickAction: true });
+  };
 
   const handleSend = () => {
     if (!canSend || request.busy || voiceBusy) return;
-    void request.sendReply(effectivePayload).catch(() => {});
+    void request
+      .sendReply(effectivePayload)
+      .then(() => {
+        clearDecisionDraft(request.key);
+      })
+      .catch(() => {});
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -1011,6 +1133,8 @@ function ProseAskDecisionScreen({
     }
   };
 
+  const submitShortcutLabel = modifierSubmitShortcutLabel();
+
   const controls = (
     <div className="flex flex-col gap-2.5">
       <div className="text-[17px] font-semibold leading-[23px] tracking-[-0.012em] text-foreground text-pretty">
@@ -1019,16 +1143,15 @@ function ProseAskDecisionScreen({
       {hasQuickAction ? (
         <button
           type="button"
+          role="radio"
+          aria-checked={isQuickActionSelected}
           disabled={request.busy || voiceBusy}
-          onClick={() => {
-            setReplyText("");
-            void request.sendReply(action.exactReply).catch(() => {});
-          }}
+          onClick={selectQuickAction}
           className={cn(
             "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-0.5 rounded-xl border py-2 pl-3 pr-2.5 text-left",
             CONTROL_HOVER_TRANSITION,
             FOCUS_RING_CLASS,
-            trimmedReply.length === 0
+            isQuickActionSelected
               ? "border-surface-selected-border bg-surface-selected shadow-[inset_0_0_0_0.5px_var(--surface-selected-border)]"
               : "border-(--material-line) bg-surface-raised hover:bg-surface-recessed",
           )}
@@ -1037,17 +1160,17 @@ function ProseAskDecisionScreen({
             aria-hidden="true"
             className={cn(
               "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border-[1.5px]",
-              trimmedReply.length === 0 ? "border-primary" : "border-input",
+              isQuickActionSelected ? "border-primary" : "border-input",
             )}
           >
-            {trimmedReply.length === 0 ? (
+            {isQuickActionSelected ? (
               <span className="size-1.5 rounded-full bg-primary" />
             ) : null}
           </span>
           <span className="text-sm font-medium leading-5 text-foreground">
             {action.label}
           </span>
-          <KeyHint>⌘↩</KeyHint>
+          <KeyHint>{submitShortcutLabel}</KeyHint>
           <span className="col-start-2 text-xs leading-[17px] text-muted-foreground">
             Sends: “{action.exactReply}”
           </span>
@@ -1061,7 +1184,7 @@ function ProseAskDecisionScreen({
         placeholder={
           hasQuickAction ? "Or write your own reply…" : "Write your reply…"
         }
-        onValueChange={setReplyText}
+        onValueChange={updateReplyText}
         onVoiceInputActiveChange={setVoiceBusy}
         onKeyDown={(event) => {
           if (
@@ -1102,6 +1225,7 @@ function ProseAskDecisionScreen({
         variant="ghost"
         disabled={request.busy || voiceBusy}
         onClick={() => {
+          clearDecisionDraft(request.key);
           request.dismiss();
           onMinimize();
         }}
@@ -1113,7 +1237,7 @@ function ProseAskDecisionScreen({
           aria-hidden="true"
           className="text-xs text-subtle-foreground pointer-coarse:hidden"
         >
-          ⌘↩
+          {submitShortcutLabel}
         </span>
         <Button
           type="button"
@@ -1276,7 +1400,14 @@ export function DecisionBody({
           </div>
         </div>
         <div className="shrink-0 border-t border-border-hairline">
-          <div className="mx-auto w-full max-w-[640px] px-5 py-2">
+          <div
+            className={cn(
+              "mx-auto w-full max-w-[640px]",
+              isCompactViewport
+                ? "px-5 pt-2 pb-[max(0.5rem,var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))))]"
+                : "px-5 py-2",
+            )}
+          >
             {actions}
           </div>
         </div>

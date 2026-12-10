@@ -1906,6 +1906,10 @@ export function ThreadTerminalView({
               ref={containerRef}
               className="h-full min-h-0 w-full overflow-hidden"
             />
+            <span className="sr-only">
+              Terminal active. Use the panel toggle shortcut or click outside
+              the terminal to move keyboard focus back to the app.
+            </span>
             {connectionNoticeText !== null ? (
               <div
                 role="status"

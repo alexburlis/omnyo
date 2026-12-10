@@ -13,10 +13,13 @@ import {
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import type { Environment } from "@omnyo/domain";
 import type { ContinueThreadInOwnChatRequest } from "@omnyo/server-contract";
-import { useImmediateRouteNavigate } from "@/components/ui/app-route-anchor";
+import {
+  RouteAnchor,
+  useImmediateRouteNavigate,
+} from "@/components/ui/app-route-anchor";
 import { useHosts } from "@/hooks/queries/host-queries";
 import { useSystemProviders } from "@/hooks/queries/system-queries";
-import { getThreadRoutePath } from "@/lib/route-paths";
+import { getSettingsRoutePath, getThreadRoutePath } from "@/lib/route-paths";
 import { sdk } from "@/lib/sdk";
 import { createSubmissionId } from "@/lib/send-outbox/send-outbox-entry";
 import { getSharingErrorMessage, useContinueInOwnChat } from "@/lib/sharing";
@@ -296,8 +299,14 @@ export function ContinueInOwnChatBar({
 
         {targetOptions.length === 0 && !isTargetsLoading ? (
           <p className="text-xs leading-5 text-muted-foreground">
-            Connect a machine in Settings to continue this conversation in your
-            own chat.
+            Connect a machine in{" "}
+            <RouteAnchor
+              href={getSettingsRoutePath("machines")}
+              className="text-foreground underline underline-offset-2 hover:text-primary"
+            >
+              Settings
+            </RouteAnchor>{" "}
+            to continue this conversation in your own chat.
           </p>
         ) : (
           <form

@@ -1011,249 +1011,254 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
               "z-20 rounded-xl border border-border bg-background opacity-90 shadow-lift",
           )}
         >
-      <div className="flex items-center gap-1.5">
-        <Button
-          ref={setActivatorNodeRef}
-          type="button"
-          variant="ghost"
-          className={cn(
-            "relative -ml-2 flex h-7 w-5 shrink-0 touch-none items-center justify-center rounded-md px-0.5 text-muted-foreground disabled:opacity-100",
-            !dragDisabled && "cursor-grab active:cursor-grabbing",
-          )}
-          disabled={dragDisabled}
-          aria-label={`Reorder queued message ${index + 1}`}
-          {...attributes}
-          {...listeners}
-        >
-          <span
-            aria-hidden="true"
-            data-queued-message-position=""
-            className={cn(
-              "absolute text-2xs tabular-nums text-subtle-foreground",
-              !dragDisabled &&
-                "group-hover/dispatch-row:opacity-0 group-focus-within/dispatch-row:opacity-0 [@media(hover:none)]:opacity-0",
-              isDragging && "opacity-0",
-            )}
-          >
-            {index + 1}
-          </span>
-          <Icon
-            name="DragDropVertical"
-            className={cn(
-              "size-3.5 shrink-0 opacity-0",
-              !dragDisabled &&
-                "group-hover/dispatch-row:opacity-100 group-focus-within/dispatch-row:opacity-100 [@media(hover:none)]:opacity-100",
-              isDragging && "opacity-100",
-            )}
-            aria-hidden="true"
-          />
-        </Button>
-        <div
-          className={cn(
-            "min-w-0 flex-1 py-1",
-            (senderLabel !== null || hasWaitLine || isProcessing) && "py-1.5",
-          )}
-        >
-          <div className="flex min-w-0 items-center gap-1">
-            <QueuedMessagePreview
-              compact={compact}
-              queuedMessage={queuedMessage}
-              resolveMentionLink={resolveMentionLink}
-            />
-            {attachmentCount > 0 ? (
-              <span
-                data-queued-message-attachment=""
-                className={cn(
-                  "ml-auto inline-flex shrink-0 items-center gap-0.5 text-2xs text-subtle-foreground opacity-70",
-                  !isProcessing &&
-                    "group-hover/dispatch-row:opacity-0 group-focus-within/dispatch-row:opacity-0 [@media(hover:none)]:opacity-0",
-                )}
-                role="img"
-                aria-label={
-                  attachmentCount === 1
-                    ? "1 attachment"
-                    : `${attachmentCount} attachments`
-                }
-              >
-                <Icon name="FileAttachment" className="size-3.5" aria-hidden />
-                <span aria-hidden>{attachmentCount}</span>
-              </span>
-            ) : null}
-          </div>
-          {senderLabel !== null || isProcessing || hasWaitLine ? (
-            <div
-              data-queued-message-metadata=""
-              className="mt-0.5 flex min-w-0 items-center gap-1 text-2xs text-subtle-foreground"
-            >
-              {senderLabel === null ? null : (
-                <span
-                  data-queued-message-sender=""
-                  className={cn(
-                    "inline-flex min-w-0 items-center gap-1",
-                    (isProcessing || hasWaitLine) && "max-w-[40%] shrink-0",
-                  )}
-                  title={`From ${senderLabel}`}
-                >
-                  <span className="shrink-0">From</span>
-                  {queuedMessage.senderThreadId !== null ? (
-                    <span
-                      className="flex min-w-0 [&>.prompt-mention-pill]:text-2xs"
-                      onClick={(event) => event.stopPropagation()}
-                      onPointerDown={(event) => event.stopPropagation()}
-                    >
-                      <PromptMentionPill
-                        interactive
-                        resource={{
-                          kind: "thread",
-                          threadId: queuedMessage.senderThreadId,
-                          label: senderLabel,
-                        }}
-                        serializedText={`@thread:${queuedMessage.senderThreadId}`}
-                      />
-                    </span>
-                  ) : (
-                    <span className="min-w-0 truncate">{senderLabel}</span>
-                  )}
-                </span>
-              )}
-              {senderLabel !== null && (isProcessing || hasWaitLine) ? (
-                <span aria-hidden className="shrink-0">
-                  ·
-                </span>
-              ) : null}
-              {isProcessing ? (
-                <QueuedMessageProcessingLine label={processingLabel} />
-              ) : hasWaitLine ? (
-                <QueuedMessageWaitLine
-                  pluginDisplayName={pluginDisplayName}
-                  queuedMessage={queuedMessage}
-                />
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-        {isProcessing ? null : (
-          <>
-            <div
-              ref={actionsRef}
-              data-queued-message-actions=""
-              className={cn(
-                PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
-                "pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 items-center gap-0.5 rounded-md opacity-0 md:flex",
-                toggleGutter ? "right-16" : "right-2.5",
-                mobileActionsExpanded
-                  ? "flex pointer-events-auto opacity-100"
-                  : "max-md:hidden",
-                "group-hover/dispatch-row:pointer-events-auto group-hover/dispatch-row:opacity-100 group-focus-within/dispatch-row:pointer-events-auto group-focus-within/dispatch-row:opacity-100",
-              )}
-            >
-              {startOnThreadId === null ? null : (
-                <QueuedMessageStartOnMenu
-                  threadId={startOnThreadId}
-                  compact={compact}
-                  disabled={actionDisabled}
-                />
-              )}
-              {sendAllowed ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      className={cn(
-                        "shrink-0 text-muted-foreground hover:text-destructive-text max-md:text-destructive-text",
-                        compact ? "size-7" : "size-8",
-                      )}
-                      disabled={actionDisabled || sendDisabled}
-                      onClick={() => onSend(queuedMessage.id)}
-                      aria-label={sendAriaLabel}
-                    >
-                      <Icon name="Sent" className="size-4" aria-hidden />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent className="pointer-events-none max-md:hidden">
-                    {sendLabel}
-                  </TooltipContent>
-                </Tooltip>
-              ) : null}
-              {queuedMessage.editable ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      className={cn(
-                        "shrink-0 text-muted-foreground",
-                        compact ? "size-7" : "size-8",
-                      )}
-                      disabled={actionDisabled}
-                      onClick={() =>
-                        onEdit({
-                          queuedMessageId: queuedMessage.id,
-                          queuedMessageIndex: index,
-                        })
-                      }
-                      aria-label={`Edit queued message ${index + 1}`}
-                    >
-                      <Icon name="Edit" className="size-4" aria-hidden />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent className="pointer-events-none max-md:hidden">
-                    Edit
-                  </TooltipContent>
-                </Tooltip>
-              ) : null}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    className={cn(
-                      "shrink-0 text-muted-foreground hover:text-destructive-text max-md:text-destructive-text",
-                      compact ? "size-7" : "size-8",
-                    )}
-                    disabled={actionDisabled}
-                    onClick={() => onDelete(queuedMessage.id)}
-                    aria-label={`Delete queued message ${index + 1}`}
-                  >
-                    <Icon name="Trash2" className="size-4" aria-hidden />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent className="pointer-events-none max-md:hidden">
-                  Delete
-                </TooltipContent>
-              </Tooltip>
-            </div>
-
+          <div className="flex items-center gap-1.5">
             <Button
+              ref={setActivatorNodeRef}
               type="button"
-              size="icon"
               variant="ghost"
               className={cn(
-                PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
-                "pointer-events-none absolute top-1/2 z-20 shrink-0 -translate-y-1/2 text-muted-foreground opacity-0 md:[@media(hover:hover)]:hidden",
-                toggleGutter ? "right-16" : "right-2.5",
-                "group-hover/dispatch-row:pointer-events-auto group-hover/dispatch-row:opacity-100 group-focus-within/dispatch-row:pointer-events-auto group-focus-within/dispatch-row:opacity-100",
-                "[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
-                compact ? "size-7" : "size-8",
-                mobileActionsExpanded && "hidden",
+                "relative -ml-2 flex h-7 w-5 shrink-0 touch-none items-center justify-center rounded-md px-0.5 text-muted-foreground disabled:opacity-100",
+                !dragDisabled && "cursor-grab active:cursor-grabbing",
               )}
-              disabled={actionDisabled}
-              aria-label={`Queued message ${index + 1} actions`}
-              aria-expanded={mobileActionsExpanded}
-              onClick={(event) => {
-                focusActionsOnExpandRef.current = event.detail === 0;
-                onExpandMobileActions(queuedMessage.id);
-              }}
+              disabled={dragDisabled}
+              aria-label={`Reorder queued message ${index + 1}`}
+              {...attributes}
+              {...listeners}
             >
-              <Icon name="MoreHorizontal" className="size-4" aria-hidden />
+              <span
+                aria-hidden="true"
+                data-queued-message-position=""
+                className={cn(
+                  "absolute text-2xs tabular-nums text-subtle-foreground",
+                  !dragDisabled &&
+                    "group-hover/dispatch-row:opacity-0 group-focus-within/dispatch-row:opacity-0 [@media(hover:none)]:opacity-0",
+                  isDragging && "opacity-0",
+                )}
+              >
+                {index + 1}
+              </span>
+              <Icon
+                name="DragDropVertical"
+                className={cn(
+                  "size-3.5 shrink-0 opacity-0",
+                  !dragDisabled &&
+                    "group-hover/dispatch-row:opacity-100 group-focus-within/dispatch-row:opacity-100 [@media(hover:none)]:opacity-100",
+                  isDragging && "opacity-100",
+                )}
+                aria-hidden="true"
+              />
             </Button>
-          </>
-        )}
-      </div>
+            <div
+              className={cn(
+                "min-w-0 flex-1 py-1",
+                (senderLabel !== null || hasWaitLine || isProcessing) &&
+                  "py-1.5",
+              )}
+            >
+              <div className="flex min-w-0 items-center gap-1">
+                <QueuedMessagePreview
+                  compact={compact}
+                  queuedMessage={queuedMessage}
+                  resolveMentionLink={resolveMentionLink}
+                />
+                {attachmentCount > 0 ? (
+                  <span
+                    data-queued-message-attachment=""
+                    className={cn(
+                      "ml-auto inline-flex shrink-0 items-center gap-0.5 text-2xs text-subtle-foreground opacity-70",
+                      !isProcessing &&
+                        "group-hover/dispatch-row:opacity-0 group-focus-within/dispatch-row:opacity-0 [@media(hover:none)]:opacity-0",
+                    )}
+                    role="img"
+                    aria-label={
+                      attachmentCount === 1
+                        ? "1 attachment"
+                        : `${attachmentCount} attachments`
+                    }
+                  >
+                    <Icon
+                      name="FileAttachment"
+                      className="size-3.5"
+                      aria-hidden
+                    />
+                    <span aria-hidden>{attachmentCount}</span>
+                  </span>
+                ) : null}
+              </div>
+              {senderLabel !== null || isProcessing || hasWaitLine ? (
+                <div
+                  data-queued-message-metadata=""
+                  className="mt-0.5 flex min-w-0 items-center gap-1 text-2xs text-subtle-foreground"
+                >
+                  {senderLabel === null ? null : (
+                    <span
+                      data-queued-message-sender=""
+                      className={cn(
+                        "inline-flex min-w-0 items-center gap-1",
+                        (isProcessing || hasWaitLine) && "max-w-[40%] shrink-0",
+                      )}
+                      title={`From ${senderLabel}`}
+                    >
+                      <span className="shrink-0">From</span>
+                      {queuedMessage.senderThreadId !== null ? (
+                        <span
+                          className="flex min-w-0 [&>.prompt-mention-pill]:text-2xs"
+                          onClick={(event) => event.stopPropagation()}
+                          onPointerDown={(event) => event.stopPropagation()}
+                        >
+                          <PromptMentionPill
+                            interactive
+                            resource={{
+                              kind: "thread",
+                              threadId: queuedMessage.senderThreadId,
+                              label: senderLabel,
+                            }}
+                            serializedText={`@thread:${queuedMessage.senderThreadId}`}
+                          />
+                        </span>
+                      ) : (
+                        <span className="min-w-0 truncate">{senderLabel}</span>
+                      )}
+                    </span>
+                  )}
+                  {senderLabel !== null && (isProcessing || hasWaitLine) ? (
+                    <span aria-hidden className="shrink-0">
+                      ·
+                    </span>
+                  ) : null}
+                  {isProcessing ? (
+                    <QueuedMessageProcessingLine label={processingLabel} />
+                  ) : hasWaitLine ? (
+                    <QueuedMessageWaitLine
+                      pluginDisplayName={pluginDisplayName}
+                      queuedMessage={queuedMessage}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            {isProcessing ? null : (
+              <>
+                <div
+                  ref={actionsRef}
+                  data-queued-message-actions=""
+                  className={cn(
+                    PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
+                    "pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 items-center gap-0.5 rounded-md opacity-0 md:flex",
+                    toggleGutter ? "right-16" : "right-2.5",
+                    mobileActionsExpanded
+                      ? "flex pointer-events-auto opacity-100"
+                      : "max-md:hidden",
+                    "group-hover/dispatch-row:pointer-events-auto group-hover/dispatch-row:opacity-100 group-focus-within/dispatch-row:pointer-events-auto group-focus-within/dispatch-row:opacity-100",
+                  )}
+                >
+                  {startOnThreadId === null ? null : (
+                    <QueuedMessageStartOnMenu
+                      threadId={startOnThreadId}
+                      compact={compact}
+                      disabled={actionDisabled}
+                    />
+                  )}
+                  {sendAllowed ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className={cn(
+                            "shrink-0 text-muted-foreground hover:text-foreground max-md:text-foreground",
+                            compact ? "size-7" : "size-8",
+                          )}
+                          disabled={actionDisabled || sendDisabled}
+                          onClick={() => onSend(queuedMessage.id)}
+                          aria-label={sendAriaLabel}
+                        >
+                          <Icon name="Sent" className="size-4" aria-hidden />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent className="pointer-events-none max-md:hidden">
+                        {sendLabel}
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : null}
+                  {queuedMessage.editable ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className={cn(
+                            "shrink-0 text-muted-foreground",
+                            compact ? "size-7" : "size-8",
+                          )}
+                          disabled={actionDisabled}
+                          onClick={() =>
+                            onEdit({
+                              queuedMessageId: queuedMessage.id,
+                              queuedMessageIndex: index,
+                            })
+                          }
+                          aria-label={`Edit queued message ${index + 1}`}
+                        >
+                          <Icon name="Edit" className="size-4" aria-hidden />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent className="pointer-events-none max-md:hidden">
+                        Edit
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : null}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className={cn(
+                          "shrink-0 text-muted-foreground hover:text-destructive-text max-md:text-destructive-text",
+                          compact ? "size-7" : "size-8",
+                        )}
+                        disabled={actionDisabled}
+                        onClick={() => onDelete(queuedMessage.id)}
+                        aria-label={`Delete queued message ${index + 1}`}
+                      >
+                        <Icon name="Trash2" className="size-4" aria-hidden />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent className="pointer-events-none max-md:hidden">
+                      Delete
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className={cn(
+                    PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
+                    "pointer-events-none absolute top-1/2 z-20 shrink-0 -translate-y-1/2 text-muted-foreground opacity-0 md:[@media(hover:hover)]:hidden",
+                    toggleGutter ? "right-16" : "right-2.5",
+                    "group-hover/dispatch-row:pointer-events-auto group-hover/dispatch-row:opacity-100 group-focus-within/dispatch-row:pointer-events-auto group-focus-within/dispatch-row:opacity-100",
+                    "[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
+                    compact ? "size-7" : "size-8",
+                    mobileActionsExpanded && "hidden",
+                  )}
+                  disabled={actionDisabled}
+                  aria-label={`Queued message ${index + 1} actions`}
+                  aria-expanded={mobileActionsExpanded}
+                  onClick={(event) => {
+                    focusActionsOnExpandRef.current = event.detail === 0;
+                    onExpandMobileActions(queuedMessage.id);
+                  }}
+                >
+                  <Icon name="MoreHorizontal" className="size-4" aria-hidden />
+                </Button>
+              </>
+            )}
+          </div>
         </li>
       </ContextMenuTrigger>
       <ContextMenuContent size="compact" aria-label="Queued message actions">

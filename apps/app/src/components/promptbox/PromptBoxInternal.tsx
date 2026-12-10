@@ -51,6 +51,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -3626,8 +3627,15 @@ export function PromptBoxInternal({
     [],
   );
 
+  const typeaheadListboxId = useId();
+  const typeaheadOptionIdPrefix = useId();
+
   const showStop = Boolean(
     isRunning && onStop && !canSubmit && !isAttaching && !showVoiceActionGroup,
+  );
+
+  const showInlineStop = Boolean(
+    isRunning && onStop && canSubmit && !isAttaching && !showVoiceActionGroup,
   );
 
   const canStartVoiceInput =
@@ -4009,7 +4017,10 @@ export function PromptBoxInternal({
         }
 
         if (
-          (event.key === "Enter" || event.key === "Tab") &&
+          (event.key === "Enter" || (event.key === "Tab" && !event.shiftKey)) &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
           isFindSkillsSelected
         ) {
           event.preventDefault();
@@ -4019,7 +4030,10 @@ export function PromptBoxInternal({
         }
 
         if (
-          (event.key === "Enter" || event.key === "Tab") &&
+          (event.key === "Enter" || (event.key === "Tab" && !event.shiftKey)) &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
           activeSuggestions.length > 0
         ) {
           event.preventDefault();
@@ -4284,6 +4298,53 @@ export function PromptBoxInternal({
     voiceTakesEscape,
   ]);
 
+  const hasResultsTypeahead =
+    showTypeaheadMenu && typeaheadMenuState.state.kind === "results";
+
+  const activeOptionId =
+    hasResultsTypeahead &&
+    !isFindSkillsSelected &&
+    selectedIndex >= 0 &&
+    selectedIndex < activeSuggestions.length
+      ? `${typeaheadOptionIdPrefix}-${selectedIndex}`
+      : null;
+
+  useEffect(() => {
+    const dom = editor?.view.dom;
+
+    if (!dom) return;
+
+    if (showTypeaheadMenu) {
+      dom.setAttribute("role", "combobox");
+      dom.setAttribute("aria-haspopup", "listbox");
+      dom.setAttribute("aria-expanded", "true");
+
+      if (hasResultsTypeahead) {
+        dom.setAttribute("aria-controls", typeaheadListboxId);
+      } else {
+        dom.removeAttribute("aria-controls");
+      }
+
+      if (activeOptionId !== null) {
+        dom.setAttribute("aria-activedescendant", activeOptionId);
+      } else {
+        dom.removeAttribute("aria-activedescendant");
+      }
+    } else {
+      dom.setAttribute("role", "textbox");
+      dom.removeAttribute("aria-haspopup");
+      dom.removeAttribute("aria-expanded");
+      dom.removeAttribute("aria-controls");
+      dom.removeAttribute("aria-activedescendant");
+    }
+  }, [
+    activeOptionId,
+    editor,
+    hasResultsTypeahead,
+    showTypeaheadMenu,
+    typeaheadListboxId,
+  ]);
+
   const suggestionCard =
     suggestionCardMode && suggestionVisible && suggestion !== null ? (
       <ComposerSuggestionCard
@@ -4369,6 +4430,7 @@ export function PromptBoxInternal({
         <input
           ref={attachmentInputRef}
           type="file"
+          aria-label="Attach files"
           multiple
           className="hidden"
           onChange={handleAttachmentInputChange}
@@ -4518,6 +4580,8 @@ export function PromptBoxInternal({
                 ) : (
                   <MentionMenu
                     state={typeaheadMenuState}
+                    listboxId={typeaheadListboxId}
+                    optionIdPrefix={typeaheadOptionIdPrefix}
                     commandQuery={activeCommandQuery}
                     commandErrorMessage={commandErrorMessage}
                     mentionErrorMessage={mentionErrorMessage}
@@ -4558,12 +4622,14 @@ export function PromptBoxInternal({
                     onUpdateAttachments ? removeAttachment : undefined
                   }
                 />
-
-                {attachmentError || hasUnclearImages ? (
-                  <div className="mx-3 mb-1 mt-1 text-xs text-destructive-text">
-                    {attachmentError ?? UNCLEAR_IMAGE_MESSAGE}
-                  </div>
-                ) : null}
+              </div>
+            ) : null}
+            {attachmentError || hasUnclearImages ? (
+              <div
+                role="alert"
+                className="mx-3 mb-1 mt-1 text-xs text-destructive-text"
+              >
+                {attachmentError ?? UNCLEAR_IMAGE_MESSAGE}
               </div>
             ) : null}
 
@@ -4624,7 +4690,6 @@ export function PromptBoxInternal({
                         : "translate-y-0 opacity-100 duration-(--motion-duration-base)",
                     )}
                     inert={showVoiceActionGroup ? true : undefined}
-                    aria-live="polite"
                   >
                     {plusMenu === "inline" ? (
                       <ComposerPlusMenuSlot
@@ -4751,50 +4816,73 @@ export function PromptBoxInternal({
                         <Icon name="Mic" className="size-4" />
                       </VoiceInputButton>
                     ) : (
-                      <ComposerSendMenu
-                        actions={canSubmit ? menuActions : undefined}
-                        isPointerCoarse={isPointerCoarse}
-                        includePluginContributions={
-                          !suppressPluginComposerCustomizations
-                        }
-                        queue={swapSubmitActions}
-                        hasInput={hasSubmittableInput}
-                        canSubmit={canSubmit}
-                        canSend={canSubmit || canSendSuggestion}
-                        onSubmit={
-                          showModifierSubmitAction && onModifierSubmit
-                            ? submitModifierPrompt
-                            : undefined
-                        }
-                      >
-                        <PromptSubmitButton
-                          canSubmit={canSubmit || canSendSuggestion}
-                          icon={submitIcon}
-                          label={canSendSuggestion ? undefined : submitLabel}
-                          className={cn(
-                            showCompactLayout
-                              ? COMPACT_PROMPT_SEND_BUTTON_CLASS
-                              : ["ml-1", COMPOSER_SEND_BUTTON_CLASS],
-                          )}
-                          disabledReason={
-                            !canSubmit && !canSendSuggestion
-                              ? uploadsBlockSubmission
-                                ? attachmentUploadTitle
-                                : submitDisabledReason
+                      <>
+                        {showInlineStop ? (
+                          <Button
+                            data-promptbox-inline-stop=""
+                            type="button"
+                            size="icon"
+                            variant="secondary"
+                            aria-label="Stop run"
+                            onClick={onStop}
+                            className={cn(
+                              showCompactLayout
+                                ? COMPACT_PROMPT_ACTION_BUTTON_CLASS
+                                : COMPOSER_TOOL_BUTTON_CLASS,
+                              "bg-surface-recessed text-foreground hover:bg-state-active",
+                            )}
+                          >
+                            <Icon
+                              name="Square"
+                              className="size-3.5 fill-current [&_*]:stroke-0"
+                            />
+                          </Button>
+                        ) : null}
+                        <ComposerSendMenu
+                          actions={canSubmit ? menuActions : undefined}
+                          isPointerCoarse={isPointerCoarse}
+                          includePluginContributions={
+                            !suppressPluginComposerCustomizations
+                          }
+                          queue={swapSubmitActions}
+                          hasInput={hasSubmittableInput}
+                          canSubmit={canSubmit}
+                          canSend={canSubmit || canSendSuggestion}
+                          onSubmit={
+                            showModifierSubmitAction && onModifierSubmit
+                              ? submitModifierPrompt
                               : undefined
                           }
-                          isBusy={isSubmitting || uploadsBlockSubmission}
-                          isCompact={showCompactLayout}
-                          onPointerDown={handleSubmitPointerDown}
-                          onClick={handleSubmitClick}
-                          onTouchSubmit={handleTouchSubmit}
-                          title={
-                            canSendSuggestion
-                              ? "Send suggestion"
-                              : effectiveSubmitTitle
-                          }
-                        />
-                      </ComposerSendMenu>
+                        >
+                          <PromptSubmitButton
+                            canSubmit={canSubmit || canSendSuggestion}
+                            icon={submitIcon}
+                            label={canSendSuggestion ? undefined : submitLabel}
+                            className={cn(
+                              showCompactLayout
+                                ? COMPACT_PROMPT_SEND_BUTTON_CLASS
+                                : ["ml-1", COMPOSER_SEND_BUTTON_CLASS],
+                            )}
+                            disabledReason={
+                              !canSubmit && !canSendSuggestion
+                                ? uploadsBlockSubmission
+                                  ? attachmentUploadTitle
+                                  : submitDisabledReason
+                                : undefined
+                            }
+                            isBusy={isSubmitting || uploadsBlockSubmission}
+                            isCompact={showCompactLayout}
+                            onPointerDown={handleSubmitPointerDown}
+                            onClick={handleSubmitClick}
+                            onTouchSubmit={handleTouchSubmit}
+                            title={
+                              canSendSuggestion
+                                ? "Send suggestion"
+                                : effectiveSubmitTitle
+                            }
+                          />
+                        </ComposerSendMenu>
+                      </>
                     )}
                   </div>
                 </div>

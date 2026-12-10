@@ -27,6 +27,8 @@ import {
   usePendingChat,
   type PendingChatMessage,
 } from "@/lib/pending-chat-creations";
+import { RouteAnchor } from "@/components/ui/app-route-anchor";
+import { getProjectComposeRoutePath } from "@/lib/route-paths";
 import { takeTypeAhead } from "@/lib/typed-ahead";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { arriveFromHomeSend } from "@/views/home-orientation/home-send-transition";
@@ -157,6 +159,18 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
               />
             )}
           </div>
+          {pending.status === "failed" ? (
+            <div className="mt-2">
+              <RouteAnchor
+                href={getProjectComposeRoutePath({
+                  projectId: request.projectId,
+                })}
+                className="text-xs font-medium text-foreground underline"
+              >
+                Return to New chat
+              </RouteAnchor>
+            </div>
+          ) : null}
         </ConversationTimeline>
       </PageShell>
     </div>

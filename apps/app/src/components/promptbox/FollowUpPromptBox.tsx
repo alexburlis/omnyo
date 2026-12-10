@@ -1292,7 +1292,10 @@ function DefaultFollowUpComposer({
                           {working.label}
                         </span>
                         {working.startedAt === null ? null : (
-                          <span className="shrink-0 tabular-nums">
+                          <span
+                            aria-hidden="true"
+                            className="shrink-0 tabular-nums"
+                          >
                             <LiveDurationText startedAt={working.startedAt} />
                           </span>
                         )}

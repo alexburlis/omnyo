@@ -102,6 +102,7 @@ import { blocksTurn } from "@/components/thread/pending-interactions/interaction
 import { NativeThreadAttention } from "@/components/thread/user-questions/NativeThreadAttention";
 import {
   expandDecisionRequest,
+  useDecisionRequestHasError,
   useDecisionViewPresentation,
 } from "@/components/thread/decision-view/decision-view-store";
 import { DecisionMinimizedBar } from "@/components/thread/decision-view/DecisionMinimizedBar";
@@ -2468,6 +2469,12 @@ export function ThreadDetailPromptArea({
   const hostedDecisionPrompt = hostedDecision?.prompt ?? "";
   const hostedDecisionAskedAt = hostedDecision?.askedAt ?? 0;
   const hostedInteractionId = hostedDecision?.interactionId ?? null;
+
+  const hostedDecisionHasError = useDecisionRequestHasError(
+    thread.id,
+    hostedDecisionKey,
+  );
+
   const expandDecision = decisionPresentation.expand;
 
   const pendingInteractionNode = useMemo(() => {
@@ -2498,6 +2505,7 @@ export function ThreadDetailPromptArea({
             prompt={hostedDecisionPrompt}
             providerName={providerName}
             askedAt={hostedDecisionAskedAt}
+            hasError={hostedDecisionHasError}
             onAnswer={expandDecision}
             onStop={stopInteractionHandler}
             stopPending={isStopRequested}
@@ -2545,6 +2553,7 @@ export function ThreadDetailPromptArea({
     handleStopThread,
     hasRequiredNativeQuestion,
     hostedDecisionAskedAt,
+    hostedDecisionHasError,
     hostedDecisionKey,
     hostedDecisionKind,
     hostedDecisionLabel,

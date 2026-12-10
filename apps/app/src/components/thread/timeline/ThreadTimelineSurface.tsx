@@ -88,6 +88,7 @@ export interface ThreadTimelineSurfaceProps {
   onOpenLink?: ThreadTimelineLinkHandler;
   onOpenLocalFileLink?: ThreadTimelineLocalFileLinkHandler;
   onOpenPluginPanel?: ThreadTimelineOpenPluginPanelHandler;
+  onRetry?: () => void;
   onTitleAction?: TimelineTitleActionResolver;
   projectId?: string;
   resolveMentionLink?: PromptMentionLinkResolver;
@@ -180,6 +181,7 @@ export function ThreadTimelineSurface({
   onOpenLink,
   onOpenLocalFileLink,
   onOpenPluginPanel,
+  onRetry,
   onTitleAction,
   projectId,
   resolveMentionLink,
@@ -309,7 +311,27 @@ export function ThreadTimelineSurface({
                   {timelineErrorText ? (
                     <ErrorDetail text={timelineErrorText} className="w-full" />
                   ) : null}
+                  {onRetry ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="soft"
+                      onClick={onRetry}
+                    >
+                      Try again
+                    </Button>
+                  ) : null}
                 </div>
+              ) : null}
+              {!timelineError &&
+              !hasOlderTimelineRows &&
+              timelineRowsWithPendingStop.length === 0 &&
+              messagesAwaitingCompaction.length === 0 &&
+              !isOngoingIndicatorVisible &&
+              !hostConnectionNotice ? (
+                <p className="py-8 text-center text-xs text-subtle-foreground">
+                  No messages yet. Send a message below to start.
+                </p>
               ) : null}
               {timelineRowsWithPendingStop.length > 0 ? (
                 <ThreadTimelineRows

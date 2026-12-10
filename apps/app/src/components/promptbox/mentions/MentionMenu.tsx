@@ -18,6 +18,8 @@ import { PromptMentionIcon } from "@/components/promptbox/mentions/PromptMention
 import { shouldLoadMoreCommandResults } from "@/components/promptbox/mentions/mention-menu-scroll";
 import { PluginIcon } from "@/components/plugin/PluginIcon";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
+import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { Pill } from "@omnyo/shared-ui/pill";
 import { SECTION_TITLE_CLASS } from "@omnyo/shared-ui/section-header";
 import { TruncateStart } from "@/components/ui/truncate-start.js";
@@ -50,6 +52,8 @@ export type TypeaheadSuggestion =
 
 interface MentionMenuProps {
   state: TypeaheadMenuState;
+  listboxId?: string;
+  optionIdPrefix?: string;
   commandQuery?: string;
   commandErrorMessage?: string | null;
   mentionErrorMessage?: string | null;
@@ -63,6 +67,8 @@ interface MentionMenuProps {
 
 interface MentionResultsProps {
   results: OrderedMentionSuggestions;
+  listboxId?: string;
+  optionIdPrefix?: string;
   refreshing: boolean;
   selectedIndex: number;
   onApply: (item: TypeaheadSuggestion) => void;
@@ -72,6 +78,8 @@ interface MentionResultsProps {
 
 interface CommandResultsProps {
   suggestions: readonly ProviderCommandSuggestion[];
+  listboxId?: string;
+  optionIdPrefix?: string;
   commandQuery: string;
   selectedIndex: number;
   hasExplicitSelection: boolean;
@@ -298,6 +306,7 @@ function MutedTrailingPath({ children }: { children: string }) {
 
 interface SuggestionRowProps {
   index: number;
+  optionId?: string;
   selectedIndex: number;
   icon: ReactNode;
   primary: ReactNode;
@@ -312,6 +321,7 @@ interface SuggestionRowProps {
 
 function SuggestionRow({
   index,
+  optionId,
   selectedIndex,
   icon,
   primary,
@@ -324,21 +334,37 @@ function SuggestionRow({
   itemRefs,
 }: SuggestionRowProps) {
   const isSelected = index === selectedIndex;
+  const mouseDownAppliedRef = useRef(false);
 
   return (
     <button
       ref={(element) => {
         itemRefs.current[index] = element;
       }}
+      id={optionId}
       type="button"
+      role="option"
+      aria-selected={isSelected}
       data-recent-unseen={highlightUnseen ? "true" : undefined}
       onPointerEnter={onPointerEnter}
       onMouseDown={(event) => {
         event.preventDefault();
+        mouseDownAppliedRef.current = true;
+        onApply();
+      }}
+      onClick={() => {
+        if (mouseDownAppliedRef.current) {
+          mouseDownAppliedRef.current = false;
+
+          return;
+        }
+
         onApply();
       }}
       className={cn(
-        "w-full scroll-mt-7 rounded px-2 py-1.5 text-left text-xs transition-colors duration-200",
+        "w-full scroll-mt-7 rounded px-2 py-1.5 text-left text-xs",
+        CONTROL_HOVER_TRANSITION,
+        FOCUS_RING_CLASS,
         isSelected
           ? "bg-state-active text-foreground"
           : highlightUnseen
@@ -404,13 +430,16 @@ function MenuStatusRow({
   children,
   onDismiss,
   className,
+  role,
 }: {
   children: ReactNode;
   onDismiss?: () => void;
   className?: string;
+  role?: "alert" | "status";
 }) {
   return (
     <div
+      role={role}
       className={cn(
         "text-xs",
         onDismiss
@@ -460,6 +489,8 @@ function MenuSectionHeader({
 
 function MentionResults({
   results,
+  listboxId,
+  optionIdPrefix,
   refreshing,
   selectedIndex,
   onApply,
@@ -475,7 +506,7 @@ function MentionResults({
   }
 
   return (
-    <div className="pb-1">
+    <div id={listboxId} role="listbox" aria-label="Mentions" className="pb-1">
       {results.groups.map((group, groupIndex) => (
         <div key={group.key}>
           <MenuSectionHeader
@@ -515,6 +546,9 @@ function MentionResults({
 
               const rowProps = {
                 index,
+                optionId: optionIdPrefix
+                  ? `${optionIdPrefix}-${index}`
+                  : undefined,
                 selectedIndex,
                 icon: (
                   <PromptMentionIcon
@@ -571,6 +605,8 @@ const PASSIVE_FIRST_ROW_SEEN_MS = 600;
 
 function CommandResults({
   suggestions,
+  listboxId,
+  optionIdPrefix,
   commandQuery,
   selectedIndex,
   hasExplicitSelection,
@@ -641,7 +677,7 @@ function CommandResults({
   }
 
   return (
-    <div className="pb-1">
+    <div id={listboxId} role="listbox" aria-label="Commands" className="pb-1">
       {sections.map((section, sectionIndex) => (
         <div key={section.kind}>
           <MenuSectionHeader
@@ -679,6 +715,9 @@ function CommandResults({
                 <SuggestionRow
                   key={getCommandKey(item)}
                   index={index}
+                  optionId={
+                    optionIdPrefix ? `${optionIdPrefix}-${index}` : undefined
+                  }
                   selectedIndex={selectedIndex}
                   highlightUnseen={isUnseen}
                   onPointerEnter={() => {
@@ -754,6 +793,8 @@ function commandSuggestions(
 
 export function MentionMenu({
   state,
+  listboxId,
+  optionIdPrefix,
   commandQuery = "",
   commandErrorMessage,
   mentionErrorMessage,
@@ -873,6 +914,7 @@ export function MentionMenu({
           </MenuStatusRow>
         ) : innerState.kind === "error" ? (
           <MenuStatusRow
+            role="alert"
             onDismiss={onDismiss}
             className="h-auto min-h-11 py-1.5 text-destructive-text"
           >
@@ -898,6 +940,8 @@ export function MentionMenu({
         ) : state.trigger === "command" ? (
           <CommandResults
             suggestions={visibleCommands}
+            listboxId={listboxId}
+            optionIdPrefix={optionIdPrefix}
             commandQuery={commandQuery}
             selectedIndex={selectedIndex}
             hasExplicitSelection={hasExplicitSelection}
@@ -908,6 +952,8 @@ export function MentionMenu({
         ) : (
           <MentionResults
             results={mentionResults(state)}
+            listboxId={listboxId}
+            optionIdPrefix={optionIdPrefix}
             refreshing={mentionResultsRefreshing(state)}
             selectedIndex={selectedIndex}
             onApply={onApply}

@@ -621,7 +621,7 @@ async function selectPromptAction(label: string) {
 }
 
 async function selectCommandSuggestion(label: string) {
-  const suggestion = await screen.findByRole("button", { name: label });
+  const suggestion = await screen.findByRole("option", { name: label });
   fireEvent.mouseDown(suggestion, { button: 0 });
 }
 
@@ -861,7 +861,7 @@ describe("PromptBoxInternal composer popups", () => {
       const editor = getPromptEditorElement();
 
       if (method === "keyboard") {
-        const installed = screen.getByRole("button", {
+        const installed = screen.getByRole("option", {
           name: /review-existing/,
         });
 
@@ -2629,13 +2629,13 @@ describe("PromptBoxInternal escape", () => {
       />,
     );
     await focusPromptEnd(promptBoxRef);
-    await screen.findByRole("button", { name: "review" });
+    await screen.findByRole("option", { name: "review" });
 
     fireEvent.keyDown(getPromptEditorElement(), { key: "Escape" });
 
     expect(onEscape).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "review" })).toBeNull(),
+      expect(screen.queryByRole("option", { name: "review" })).toBeNull(),
     );
 
     fireEvent.keyDown(getPromptEditorElement(), { key: "Escape" });
@@ -4226,7 +4226,7 @@ describe("PromptBoxInternal mention triggers", () => {
     await waitFor(() =>
       expect(onMentionQueryChange).toHaveBeenCalledWith("fix login", "@"),
     );
-    await screen.findByRole("button", { name: /Fix login bug/u });
+    await screen.findByRole("option", { name: /Fix login bug/u });
 
     fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
 
@@ -4306,7 +4306,7 @@ describe("PromptBoxInternal mention triggers", () => {
       await act(async () => promptBoxRef.current?.insertTextAtCursor(" bug"));
 
       expect(
-        await screen.findByRole("button", { name: /Fix login bug/u }),
+        await screen.findByRole("option", { name: /Fix login bug/u }),
       ).not.toBeNull();
       expect(onMentionQueryChange).toHaveBeenLastCalledWith(
         "fix login bug",
@@ -4368,7 +4368,7 @@ describe("PromptBoxInternal mention triggers", () => {
     deleteBeforeCaret(4);
 
     expect(
-      await screen.findByRole("button", { name: /Fix login bug/u }),
+      await screen.findByRole("option", { name: /Fix login bug/u }),
     ).not.toBeNull();
     expect(onMentionQueryChange).toHaveBeenLastCalledWith("fix login", "@");
   });
@@ -4414,7 +4414,7 @@ describe("PromptBoxInternal mention triggers", () => {
     );
 
     await focusPromptEnd(promptBoxRef);
-    await screen.findByRole("button", { name: /Fix login bug/u });
+    await screen.findByRole("option", { name: /Fix login bug/u });
 
     fireEvent.keyDown(getPromptEditorElement(), { key: "Escape" });
     deleteBeforeCaret(3);
@@ -4506,13 +4506,13 @@ describe("PromptBoxInternal mention triggers", () => {
     });
 
     await focusPromptEnd(promptBoxRef);
-    await screen.findByRole("button", { name: /Fix login bug/u });
+    await screen.findByRole("option", { name: /Fix login bug/u });
 
     fireEvent.keyDown(getPromptEditorElement(), { key: "Escape" });
     await act(async () => promptBoxRef.current?.insertTextAtCursor("rt"));
 
     await waitFor(() => expect(latestValue(changes)).toBe("@asdf qwe rt"));
-    expect(screen.queryByRole("button", { name: /Fix login bug/u })).toBeNull();
+    expect(screen.queryByRole("option", { name: /Fix login bug/u })).toBeNull();
   });
 
   it("dismisses a coarse-pointer occurrence from a 44px close target", () =>
@@ -4533,7 +4533,7 @@ describe("PromptBoxInternal mention triggers", () => {
 
       await waitFor(() =>
         expect(
-          screen.queryByRole("button", { name: /Fix login bug/u }),
+          screen.queryByRole("option", { name: /Fix login bug/u }),
         ).toBeNull(),
       );
       expect(getPromptEditorElement().textContent).toBe("@fix");
@@ -4570,7 +4570,7 @@ describe("PromptBoxInternal mention triggers", () => {
       }
 
       render(<RetriggerHarness />);
-      await screen.findByRole("button", { name: /Fix login bug/u });
+      await screen.findByRole("option", { name: /Fix login bug/u });
       fireEvent.click(
         screen.getByRole("button", { name: "Close suggestions" }),
       );
@@ -4585,7 +4585,7 @@ describe("PromptBoxInternal mention triggers", () => {
         screen.getByRole("button", { name: "Retype occurrence" }),
       );
 
-      await screen.findByRole("button", { name: /Fix login bug/u });
+      await screen.findByRole("option", { name: /Fix login bug/u });
     }));
 
   it("reports the queued editor typeahead's open state and measured height", async () => {
@@ -4706,7 +4706,7 @@ describe("PromptBoxInternal mention triggers", () => {
     });
 
     await focusPromptEnd(promptBoxRef);
-    const row = await screen.findByRole("button", { name: /Fix login bug/u });
+    const row = await screen.findByRole("option", { name: /Fix login bug/u });
     expect(row.querySelector('[data-icon="FileText"]')).not.toBeNull();
     fireEvent.mouseDown(row, { button: 0 });
 
@@ -4767,7 +4767,7 @@ describe("PromptBoxInternal mention triggers", () => {
 
     await focusPromptEnd(promptBoxRef);
 
-    const suggestion = await screen.findByRole("button", {
+    const suggestion = await screen.findByRole("option", {
       name: /#42 Fix login bug/u,
     });
 
@@ -4850,7 +4850,7 @@ describe("PromptBoxInternal mention triggers", () => {
 
     expect(
       within(menu)
-        .getAllByRole("button")
+        .getAllByRole("option")
         .map((button) => button.getAttribute("title")),
     ).toEqual([
       "Shared context · parent",
@@ -4897,7 +4897,7 @@ describe("PromptBoxInternal mention triggers", () => {
       throw new Error("Expected mention menu");
     }
 
-    const [pathButton, threadButton] = within(menu).getAllByRole("button");
+    const [pathButton, threadButton] = within(menu).getAllByRole("option");
     expect(pathButton.textContent).toContain("app.ts");
     expect(threadButton.textContent).toContain("App thread");
     expect(pathButton.className).toContain("bg-state-active");
@@ -4988,7 +4988,7 @@ describe("PromptBoxInternal mention triggers", () => {
     const view = render(<Harness mentionSuggestions={initialSuggestions} />);
     await focusPromptEnd(promptBoxRef);
 
-    const sectionButton = await screen.findByRole("button", {
+    const sectionButton = await screen.findByRole("option", {
       name: "Atlas planning",
     });
 
@@ -5002,7 +5002,7 @@ describe("PromptBoxInternal mention triggers", () => {
         mentionSuggestions={[...initialSuggestions, delayedExactSuggestion]}
       />,
     );
-    await screen.findByRole("button", { name: "Atlas" });
+    await screen.findByRole("option", { name: "Atlas" });
     await waitFor(() =>
       expect(sectionButton.className).toContain("bg-state-active"),
     );
@@ -6364,7 +6364,7 @@ describe("PromptBoxInternal command typeahead navigation", () => {
       throw new Error("Expected command menu");
     }
 
-    const buttons = within(menu).getAllByRole("button");
+    const buttons = within(menu).getAllByRole("option");
     expect(buttons.map((button) => button.textContent)).toEqual([
       "compact",
       "review",
@@ -6376,7 +6376,7 @@ describe("PromptBoxInternal command typeahead navigation", () => {
     const editor = getPromptEditorElement();
 
     for (const name of ["compact", "review", "deploy", "plan", "interview"]) {
-      const button = within(menu).getByRole("button", { name });
+      const button = within(menu).getByRole("option", { name });
       await waitFor(() =>
         expect(button.className).toContain("bg-state-active"),
       );
@@ -6416,7 +6416,7 @@ describe("PromptBoxInternal command typeahead navigation", () => {
 
     expect(
       within(menu)
-        .getAllByRole("button")
+        .getAllByRole("option")
         .map((button) => button.textContent),
     ).toEqual(["plan", "plan-b", "plugin:plan", "planner", "planning-doc"]);
     expect(
@@ -6427,7 +6427,7 @@ describe("PromptBoxInternal command typeahead navigation", () => {
 
     await waitFor(() =>
       expect(
-        within(menu).getByRole("button", { name: "plan" }).className,
+        within(menu).getByRole("option", { name: "plan" }).className,
       ).toContain("bg-state-active"),
     );
 
@@ -6827,12 +6827,12 @@ describe("PromptBoxInternal launcher slots", () => {
       screen.queryByRole("dialog", { name: "Change this part of Omnyo" });
 
     await focusPromptEnd(promptBoxRef);
-    await screen.findByRole("button", { name: "review" });
+    await screen.findByRole("option", { name: "review" });
 
     fireEvent.keyDown(getPromptEditorElement(), { key: "Escape" });
 
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "review" })).toBeNull(),
+      expect(screen.queryByRole("option", { name: "review" })).toBeNull(),
     );
     expect(dialog()).not.toBeNull();
     expect(document.activeElement).toBe(getPromptEditorElement());

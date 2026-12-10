@@ -868,7 +868,14 @@ function labelForApprovalDecision(
   subjectKind: PendingInteractionApprovalSubject["kind"],
 ): string {
   if (subjectKind === "plan") {
-    return decision === "deny" ? "Keep planning" : "Approve plan";
+    switch (decision) {
+      case "allow_once":
+        return "Approve plan";
+      case "allow_for_session":
+        return "Approve & auto-accept edits";
+      case "deny":
+        return "Keep planning";
+    }
   }
 
   switch (decision) {

@@ -803,17 +803,28 @@ function LoadingThreadDetailView(
   );
 }
 
-function ThreadLoadFailure({ error }: { error: unknown }) {
+function ThreadLoadFailure({
+  error,
+  onRetry,
+}: {
+  error: unknown;
+  onRetry?: () => void;
+}) {
   return (
     <div
       role="alert"
-      className="flex w-full max-w-xl flex-col gap-2 px-4 py-6 text-sm text-destructive-text"
+      className="flex w-full max-w-xl flex-col items-start gap-2 px-4 py-6 text-sm text-destructive-text"
     >
       <p>Couldn't load this thread.</p>
       {error ? (
         <ErrorDetail
           text={formatErrorForDisplay(error, "The server did not say why.")}
         />
+      ) : null}
+      {onRetry ? (
+        <Button type="button" size="xs" variant="soft" onClick={onRetry}>
+          Try again
+        </Button>
       ) : null}
     </div>
   );
@@ -861,6 +872,7 @@ function ThreadDetailViewContent(
     isLoadingError,
     isPlaceholderData,
     error,
+    refetch: refetchThread,
   } = useThread(threadId, {
     enabled: hasThreadDetailBootstrapSettled,
     refetchOnMount: didThreadDetailBootstrapRefreshAfterMount(
@@ -869,6 +881,11 @@ function ThreadDetailViewContent(
       ? false
       : true,
   });
+
+  const handleRetryThreadLoad = useCallback(() => {
+    void threadDetailBootstrapQuery.refetch();
+    void refetchThread();
+  }, [refetchThread, threadDetailBootstrapQuery]);
 
   const confirmedThreadNotFound =
     (threadDetailBootstrapQuery.error instanceof OmnyoHttpError &&
@@ -1229,6 +1246,7 @@ function ThreadDetailViewContent(
     loadOlderTimelineRows,
     modelFallback,
     pendingTodos,
+    refetchLatestTimeline,
     timelineError,
     timelineLoading,
     isReadOnlyDisplay,
@@ -2973,7 +2991,10 @@ function ThreadDetailViewContent(
         <GrantedReadStatus />
         {isThreadBootstrapUnavailable ||
         threadQueryState.status === "unavailable" ? (
-          <ThreadLoadFailure error={threadLoadError} />
+          <ThreadLoadFailure
+            error={threadLoadError}
+            onRetry={handleRetryThreadLoad}
+          />
         ) : null}
         {readOnlyTimelineRows.length > 0 ? (
           <div
@@ -2999,6 +3020,9 @@ function ThreadDetailViewContent(
                         "The server did not say why.",
                       )
                 }
+                onRetry={() => {
+                  void refetchLatestTimeline();
+                }}
                 projectId={projectId}
                 includePluginMessageActions={false}
                 showOngoingIndicator={false}
@@ -3021,7 +3045,10 @@ function ThreadDetailViewContent(
     return (
       <PageShell contentClassName="min-h-full items-center justify-center">
         {threadLoadError ? (
-          <ThreadLoadFailure error={threadLoadError} />
+          <ThreadLoadFailure
+            error={threadLoadError}
+            onRetry={handleRetryThreadLoad}
+          />
         ) : (
           <p className="py-12 text-center text-sm text-destructive-text">
             Not found
@@ -3666,6 +3693,9 @@ function ThreadDetailViewContent(
                 onOpenLink: handleOpenTimelineLink,
                 onOpenLocalFileLink: handleOpenTimelineLocalFileLink,
                 onOpenPluginPanel: handleOpenTimelinePluginPanel,
+                onRetry: () => {
+                  void refetchLatestTimeline();
+                },
                 onTitleAction: handleTimelineTitleAction,
                 projectId,
                 resolveMentionLink,

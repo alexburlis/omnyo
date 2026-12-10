@@ -101,6 +101,8 @@ describe("WaitingToSendCard", () => {
     expect(screen.getByText("Thread not found")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(outbox.discardOutboxEntry).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm discard" }));
 
     expect(outbox.retryOutboxEntry).toHaveBeenCalledWith(
       "sub_00000000000000000000000000000002",

@@ -35,6 +35,7 @@ import {
 import type { ThreadInboxNeedsYou } from "@/components/thread/ThreadInboxReason";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
 import { shellHaptic } from "@/lib/native-shell/native-shell";
+import { appToast } from "@/components/ui/app-toast";
 
 export interface QuestionDecisionRequest {
   kind: "question";
@@ -487,13 +488,22 @@ export function useThreadDecisionRequest(
         const trimmedNote = note?.trim() ?? "";
 
         if (trimmedNote.length > 0) {
-          await sendMessageMutation
-            .mutateAsync({
+          try {
+            await sendMessageMutation.mutateAsync({
               id: threadId,
               input: [{ type: "text", text: trimmedNote, mentions: [] }],
               mode: "queue-if-active",
-            })
-            .catch(() => {});
+            });
+          } catch (noteError) {
+            shellHaptic("error");
+            appToast.error("Decision saved, but your note couldn’t be sent.", {
+              description: getMutationErrorMessage({
+                error: noteError,
+                fallbackMessage: "The server did not accept the message.",
+                lifecycleOperation: "send_message",
+              }),
+            });
+          }
         }
 
         onResolved?.(kind);

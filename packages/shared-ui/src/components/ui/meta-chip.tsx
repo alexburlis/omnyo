@@ -35,7 +35,7 @@ export function MetaChip({
           data-type-scale="chrome"
           aria-label={description}
           className={cn(
-            "inline-flex h-5 shrink-0 cursor-default items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-xs font-medium tabular-nums [&_[data-icon-root]]:size-3.5 [&_[data-icon-root]]:shrink-0",
+            "relative inline-flex h-5 shrink-0 cursor-default items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-xs font-medium tabular-nums before:absolute before:-inset-1 before:content-[''] pointer-coarse:before:-inset-2 [&_[data-icon-root]]:size-3.5 [&_[data-icon-root]]:shrink-0",
             label === undefined && "w-5 justify-center px-0",
             META_CHIP_TONE_CLASS[tone],
             FOCUS_RING_CLASS,

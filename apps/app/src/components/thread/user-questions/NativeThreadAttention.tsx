@@ -43,7 +43,7 @@ export function NativeThreadAttention({
   if (snapshot.error)
     return (
       <div role="alert" className="text-xs text-destructive-text">
-        Questions and callback status could not be loaded.
+        Questions and waiting updates could not be loaded.
       </div>
     );
 
@@ -294,14 +294,17 @@ function AttentionThreadLink({
   title: string;
 }) {
   const activate = useActivatedRouteNavigate();
+  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   return (
     <>
       <button
         type="button"
-        className="text-foreground underline decoration-dotted"
+        disabled={pending}
+        className="text-foreground underline decoration-dotted disabled:opacity-50"
         onClick={() => {
+          setPending(true);
           setError(null);
           void sdk.threads
             .get({ threadId })
@@ -317,7 +320,8 @@ function AttentionThreadLink({
               setError(
                 formatErrorForDisplay(caught, "The server did not respond"),
               ),
-            );
+            )
+            .finally(() => setPending(false));
         }}
       >
         {title}

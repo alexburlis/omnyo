@@ -12,6 +12,8 @@ import {
   type Ref,
 } from "react";
 import { RouteAnchor } from "@/components/ui/app-route-anchor";
+import { modifierSubmitShortcutLabel } from "@/components/promptbox/modifier-submit-shortcut";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -153,7 +155,8 @@ export function PendingInteractionShell({
   ) : null;
 
   const headerIconButtonClass = cn(
-    "flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground pointer-coarse:size-8 hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+    "flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground pointer-coarse:size-9 hover:bg-state-hover hover:text-foreground",
+    FOCUS_RING_CLASS,
     CONTROL_PRESS_TRANSITION,
     CONTROL_PRESS_FEEDBACK,
   );
@@ -182,12 +185,8 @@ export function PendingInteractionShell({
   const errorNode = errorMessage ? (
     <div
       id={errorId}
-      aria-live="polite"
-      className={
-        isExpanded
-          ? "mx-3 mb-2.5 rounded-md border border-surface-destructive-border bg-surface-destructive px-2 py-1 text-xs text-destructive-text"
-          : "sr-only"
-      }
+      role="alert"
+      className="mx-3 mb-2.5 rounded-md border border-surface-destructive-border bg-surface-destructive px-2 py-1 text-xs text-destructive-text"
     >
       {errorMessage}
     </div>
@@ -220,7 +219,11 @@ export function PendingInteractionShell({
     >
       <ThreadQuestionFormHost
         active={isExpanded}
-        submitHint={questionForm && !isCompactViewport ? "⌘↩" : undefined}
+        submitHint={
+          questionForm && !isCompactViewport
+            ? modifierSubmitShortcutLabel()
+            : undefined
+        }
       >
         <div
           {...(isCompactViewport ? { id: contentId, hidden: !isExpanded } : {})}
@@ -274,7 +277,9 @@ export function PendingInteractionShell({
               aria-controls={contentId}
               aria-expanded={isExpanded}
               aria-label={label}
-              aria-describedby={errorMessage ? errorId : undefined}
+              aria-describedby={
+                errorMessage && !isExpanded ? errorId : undefined
+              }
               onClick={handleToggle}
               className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-2xl pl-3 pr-2 text-left pointer-coarse:min-h-9 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
@@ -287,6 +292,7 @@ export function PendingInteractionShell({
             </button>
             {headerActions}
           </div>
+          {!isExpanded ? errorNode : null}
         </section>
         <ResponsiveDrawerShell
           open={isExpanded}
@@ -434,15 +440,20 @@ function BreakableLabel({ label }: { label: string }) {
 }
 
 function AttentionDot({ hasError }: { hasError: boolean }) {
+  if (hasError) {
+    return (
+      <Icon
+        name="AlertCircle"
+        aria-hidden="true"
+        className="size-3.5 shrink-0 text-destructive-text"
+      />
+    );
+  }
+
   return (
     <span
       aria-hidden="true"
-      className={cn(
-        "size-2 shrink-0 rounded-full ring-[3px]",
-        hasError
-          ? "bg-destructive-text ring-surface-destructive"
-          : "bg-attention ring-surface-attention",
-      )}
+      className="size-2 shrink-0 rounded-full ring-[3px] bg-attention ring-surface-attention"
     />
   );
 }
