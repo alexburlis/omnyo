@@ -1070,7 +1070,30 @@ function probe(href: string) {
       let raf=0,dirty=true,candidates=[],rootObserved=false,tasks=null;
       const watched=new WeakSet(),observers=[],mediaMatches=new WeakMap();
       const mediaKey=(src)=>{try{const u=new URL(src,location.href);if(u.origin!==location.origin)return null;u.searchParams.delete('thumbnailWidth');u.searchParams.delete('thumbnailMode');u.searchParams.sort();return u.pathname+'?'+u.searchParams.toString();}catch{return null;}};
-      const privateImageMatches=(image)=>{if(!image?.complete||image.naturalWidth<=32||image.naturalHeight<=32)return false;if(expectedMediaRows.length&&!expectedMediaRows.includes(image.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')))return false;if(mediaKey(image.getAttribute('data-enrolled-thumbnail-src')||image.getAttribute('data-markdown-image-original-src')||image.currentSrc)===mediaKey(expectedMediaPath))return true;const cached=mediaMatches.get(image);if(cached!==undefined)return cached===true;mediaMatches.set(image,null);if(!/^(blob:|data:)/.test(image.currentSrc))return false;fetch(image.currentSrc).then(r=>r.arrayBuffer()).then(bytes=>crypto.subtle.digest('SHA-256',bytes)).then(bytes=>{const hash=Array.from(new Uint8Array(bytes)).map(v=>v.toString(16).padStart(2,'0')).join('');mediaMatches.set(image,hash===expectedMediaDigest);dirty=true;}).catch(()=>mediaMatches.set(image,false));return false;};
+      const hasExpectedSource=image=>{
+        const key=mediaKey(expectedMediaPath);
+        return key!==null&&[image.getAttribute('data-enrolled-thumbnail-src'),image.getAttribute('data-markdown-image-original-src'),image.currentSrc,image.getAttribute('src')].some(src=>src&&mediaKey(src)===key);
+      };
+      const privateImageMatches=image=>{
+        if(!image?.complete||image.naturalWidth<=32||image.naturalHeight<=32)return false;
+        if(expectedMediaRows.length&&!expectedMediaRows.includes(image.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')))return false;
+        if(hasExpectedSource(image))return true;
+        const src=image.currentSrc;
+        if(!/^(blob:|data:)/.test(src))return false;
+        const cached=mediaMatches.get(image);
+        if(cached?.src===src)return cached.matches===true;
+        const pending={src,matches:null};
+        mediaMatches.set(image,pending);
+        fetch(src).then(r=>r.arrayBuffer()).then(bytes=>crypto.subtle.digest('SHA-256',bytes)).then(bytes=>{
+          pending.matches=Array.from(new Uint8Array(bytes)).map(v=>v.toString(16).padStart(2,'0')).join('')===expectedMediaDigest;
+          dirty=true;
+        }).catch(()=>{pending.matches=false;});
+        return false;
+      };
+      globalThis.__privateExpectedImageInRows=rows=>{
+        const imgs=rows.flatMap(row=>[...row.querySelectorAll('img')]);
+        return imgs.find(hasExpectedSource)??imgs.find(privateImageMatches)??null;
+      };
       const clip=(el,rect)=>{const view=el.ownerDocument.defaultView;let r={left:Math.max(0,rect.left),top:Math.max(0,rect.top),right:Math.min(view.innerWidth,rect.right),bottom:Math.min(view.innerHeight,rect.bottom)};for(let p=el.parentElement;p;p=p.parentElement){const s=view.getComputedStyle(p);if(/hidden|clip|auto|scroll/.test(s.overflowX+s.overflowY)){const c=p.getBoundingClientRect();r={left:Math.max(r.left,c.left),right:Math.min(r.right,c.right),top:Math.max(r.top,c.top),bottom:Math.min(r.bottom,c.bottom)};}}return r;};
       const checkVisible=(el,frame)=>{
         if(!el||!el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
@@ -1662,7 +1685,7 @@ async function jumpToPrivateImage(win: BrowserWindow, kind: string) {
       report.privateStep = "image-jump-action";
 
       const action = await inspect(
-        `(()=>{if(${count}===0)globalThis.__startNativeReadProbe(performance.now());const ids=${JSON.stringify(ids)};const docs=[document,...[...document.querySelectorAll('iframe[data-native-saved-reader],iframe[data-early-live-read]')].map(f=>f.contentDocument).filter(Boolean)];const row=docs.flatMap(doc=>[...doc.querySelectorAll('[data-timeline-row-id]')]).find(el=>ids.includes(el.getAttribute('data-timeline-row-id')));if(row){const target=row.querySelector('img[data-markdown-image]')??row.querySelector('img')??row;const rect=target.getBoundingClientRect();globalThis.__privateImageAction={at:performance.now(),kind:'scroll',alreadyVisible:rect.bottom>0&&rect.top<innerHeight};target.scrollIntoView({block:'center'});return 'scroll';}const earlier=docs.flatMap(doc=>[...doc.querySelectorAll('button')]).find(button=>button.textContent.trim()==='Earlier messages'&&button.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));if(earlier){globalThis.__privateImageAction={at:performance.now(),kind:'earlier',alreadyVisible:false};earlier.click();return 'earlier';}const viewport=docs.map(doc=>doc.querySelector('[data-page-scroll-viewport]')??doc.querySelector('main[aria-label="Saved conversation"]')).find(Boolean);viewport?.scrollTo({top:0,behavior:'instant'});})()`,
+        `(()=>{if(${count}===0)globalThis.__startNativeReadProbe(performance.now());const ids=${JSON.stringify(ids)};const docs=[document,...[...document.querySelectorAll('iframe[data-native-saved-reader],iframe[data-early-live-read]')].map(f=>f.contentDocument).filter(Boolean)];const rows=docs.flatMap(doc=>[...doc.querySelectorAll('[data-timeline-row-id]')]).filter(el=>ids.includes(el.getAttribute('data-timeline-row-id')));if(rows.length){const target=globalThis.__privateExpectedImageInRows(rows)??rows[0];const rect=target.getBoundingClientRect();globalThis.__privateImageAction={at:performance.now(),kind:'scroll',alreadyVisible:rect.bottom>0&&rect.top<innerHeight};target.scrollIntoView({block:'center'});return 'scroll';}const earlier=docs.flatMap(doc=>[...doc.querySelectorAll('button')]).find(button=>button.textContent.trim()==='Earlier messages'&&button.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));if(earlier){globalThis.__privateImageAction={at:performance.now(),kind:'earlier',alreadyVisible:false};earlier.click();return 'earlier';}const viewport=docs.map(doc=>doc.querySelector('[data-page-scroll-viewport]')??doc.querySelector('main[aria-label="Saved conversation"]')).find(Boolean);viewport?.scrollTo({top:0,behavior:'instant'});})()`,
       );
 
       report.privateStep = "image-jump-observe";
