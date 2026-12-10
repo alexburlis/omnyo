@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -415,6 +415,60 @@ describe("bundled plugin replacement review", () => {
       await expect(
         onMain(await candidate(runtime), "c".repeat(40)),
       ).rejects.toThrow("fixture/a.ts");
+    });
+
+    it("checks a standalone-plugins entry against origin/main", async () => {
+      const repository = await mkdtemp(
+        join(tmpdir(), "omnyo-standalone-repo-"),
+      );
+
+      scratch.push(repository);
+
+      const runtime = join(
+        repository,
+        "standalone-plugins/fixture/.bundled-runtime",
+      );
+
+      await mkdir(runtime, { recursive: true });
+      await writeFile(join(repository, ".gitignore"), ".bundled-runtime\n");
+
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-C", repository, ...args], {
+          encoding: "utf8",
+        }).trim();
+
+      git("init", "-q");
+      git("config", "commit.gpgsign", "false");
+      await writeFile(
+        join(repository, "standalone-plugins/fixture/a.ts"),
+        "one\n",
+      );
+      git("add", "-A");
+      git("-c", "user.name=T", "-c", "user.email=t@e.c", "commit", "-qm", "a");
+      const commit = git("rev-parse", "HEAD");
+      const origin = await mkdtemp(join(tmpdir(), "omnyo-plugin-origin-"));
+      scratch.push(origin);
+      execFileSync("git", ["init", "-q", "--bare", origin]);
+      git("remote", "add", "origin", origin);
+      git("push", "-q", "origin", "HEAD:refs/heads/main");
+
+      const source = await readBundledPluginCandidateSource({
+        directory: runtime,
+        pluginName: "fixture",
+      });
+
+      expect(source).toEqual({
+        kind: "clean",
+        root: "standalone-plugins/fixture",
+        repository: await realpath(repository),
+        commit,
+      });
+      expect(bundledPluginSourceIdentity(source)).toEqual({
+        schema: 1,
+        sourceCommit: commit,
+        path: "standalone-plugins/fixture",
+      });
+      await expect(onMain(source, "c".repeat(40))).resolves.toBeUndefined();
     });
 
     it("refuses a candidate outside any checkout", async () => {
