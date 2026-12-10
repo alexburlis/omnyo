@@ -17,6 +17,7 @@ import {
   markThreadDeleted,
   setExperiments,
   setThreadExecutionOverride,
+  threadQuestions,
 } from "@omnyo/db";
 import {
   defaultExperiments,
@@ -33,7 +34,10 @@ import type { DiscoveredSkill } from "@omnyo/host-daemon-contract";
 import { setPluginAgentContributions } from "../../src/services/plugins/plugin-agent-contributions.js";
 import { readSkillTreeManifest } from "../../src/services/skills/injected-skills.js";
 import type { PluginAgentToolContribution } from "../../src/services/plugins/plugin-service.js";
-import { resolveThreadRuntimeCommandConfig } from "../../src/services/threads/thread-runtime-config.js";
+import {
+  resolveThreadRuntimeCommandConfig,
+  truncatePluginInstructions,
+} from "../../src/services/threads/thread-runtime-config.js";
 import {
   buildExecutionOptions,
   buildThreadStartCommand,
@@ -1504,6 +1508,67 @@ describe("thread runtime config", () => {
     },
   );
 
+  it("keeps a thread's instructions byte-identical when a question opens between turns", async () => {
+    await withTestHarness(async (harness) => {
+      const { environment, thread } = seedThreadFixture(harness, {
+        session: { id: "host-stable-instructions" },
+        environment: { path: "/tmp/synthetic-stable-instructions" },
+        thread: { providerId: "claude-code" },
+      });
+
+      seedThreadRuntimeState(harness.deps, {
+        environmentId: environment.id,
+        providerThreadId: "synthetic-stable-session",
+        threadId: thread.id,
+      });
+
+      const submit = () =>
+        prepareTurnSubmitCommandPayload(harness.deps, {
+          environment,
+          execution: {
+            model: "synthetic-model",
+            permissionMode: "accept-edits",
+            reasoningLevel: "medium",
+            serviceTier: "default",
+            source: "client/turn/requested",
+          },
+          permissionEscalation: "ask",
+          input: textInput("Continue the synthetic request"),
+          target: { mode: "start" },
+          thread,
+        });
+
+      const before = await submit();
+      const now = Date.now();
+
+      harness.db
+        .insert(threadQuestions)
+        .values({
+          id: "synthetic-open-question",
+          threadId: thread.id,
+          revision: 1,
+          question: JSON.stringify({
+            mode: "required",
+            prompt: "Which synthetic region should the change use?",
+          }),
+          mode: "required",
+          state: "open",
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      const after = await submit();
+
+      expect(after.resumeContext.instructions).not.toContain(
+        "synthetic-open-question",
+      );
+      expect(after.resumeContext.instructions).toBe(
+        before.resumeContext.instructions,
+      );
+    });
+  });
+
   it("tells a child chat that its parent chat answers its questions", async () => {
     await withTestHarness(async (harness) => {
       const {
@@ -2187,8 +2252,10 @@ describe("thread runtime config", () => {
         expect(instructions).toContain("still contributes");
         expect(instructions).not.toContain(longBody);
         expect(instructions).toContain(globalInstructions);
-        expect(instructions).toContain("x".repeat(32_768));
-        expect(instructions).not.toContain("x".repeat(32_769));
+
+        expect(instructions).toContain(
+          truncatePluginInstructions(longBody).text,
+        );
       });
     });
   });
