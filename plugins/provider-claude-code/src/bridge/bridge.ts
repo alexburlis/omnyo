@@ -1017,6 +1017,10 @@ function modelConfirmationCode(error: unknown): string {
           return "claude_model_confirmation_transport";
       }
     }
+
+    if (error.message === "Query closed before response received") {
+      return "claude_model_confirmation_transport";
+    }
   }
 
   return "claude_model_confirmation_unknown";
