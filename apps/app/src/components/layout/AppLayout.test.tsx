@@ -95,13 +95,26 @@ vi.mock("./AppLayoutSidebar", async () => {
   return {
     AppLayoutSidebar: ({
       mode,
+      pluginSidebar,
       onResizeMouseDown,
     }: {
       mode: string;
+      pluginSidebar?: {
+        panel: { pluginId: string; id: string };
+        subPath: string;
+      } | null;
       onResizeMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
     }) => (
       <Sidebar>
-        <div data-testid="sidebar-body" data-mode={mode}>
+        <div
+          data-testid="sidebar-body"
+          data-mode={mode}
+          data-plugin-sidebar={
+            pluginSidebar
+              ? `${pluginSidebar.panel.pluginId}/${pluginSidebar.panel.id}`
+              : ""
+          }
+        >
           App sidebar
         </div>
         <div data-testid="resize-handle" onMouseDown={onResizeMouseDown} />
@@ -1046,5 +1059,90 @@ describe("compact Settings stack", () => {
     expect(screen.getByTestId("settings-header-proof").textContent).toBe(
       "Settings",
     );
+  });
+});
+
+describe("sticky plugin sidebar (D20)", () => {
+  afterEach(() => {
+    cleanup();
+    resetPluginSlotStoreForTest();
+  });
+
+  it("keeps the active app list across /needs-you, sidebarless tool pages, and Settings, resetting to Agents at /", () => {
+    setPluginSlotRegistrations(
+      "tasks",
+      makePluginRegistrationSet({
+        navPanels: [
+          {
+            id: "board",
+            path: "board",
+            title: "Work",
+            icon: "ListTodo",
+            component: () => <div>Work content</div>,
+            experimental_sidebar: () => <div>Work list</div>,
+          },
+        ],
+      }),
+    );
+
+    setPluginSlotRegistrations(
+      "docs",
+      makePluginRegistrationSet({
+        navPanels: [
+          {
+            id: "notes",
+            path: "notes",
+            title: "Docs",
+            icon: "FileText",
+            component: () => <div>Docs tool content</div>,
+          },
+        ],
+      }),
+    );
+
+    const routes = [
+      "/plugins/tasks/board",
+      "/needs-you",
+      "/plugins/docs/notes",
+      "/settings/general",
+      "/",
+    ];
+
+    render(
+      <MemoryRouter initialEntries={["/plugins/tasks/board"]}>
+        <AppCommandProvider>
+          <AppLayout>
+            {routes.map((route) => (
+              <Link key={route} to={route}>
+                Go {route}
+              </Link>
+            ))}
+          </AppLayout>
+        </AppCommandProvider>
+      </MemoryRouter>,
+    );
+
+    const sidebarBody = () => screen.getByTestId("sidebar-body");
+
+    expect(sidebarBody().dataset.mode).toBe("app");
+    expect(sidebarBody().dataset.pluginSidebar).toBe("tasks/board");
+
+    fireEvent.click(screen.getByRole("link", { name: "Go /needs-you" }));
+    expect(sidebarBody().dataset.mode).toBe("app");
+    expect(sidebarBody().dataset.pluginSidebar).toBe("tasks/board");
+
+    fireEvent.click(
+      screen.getByRole("link", { name: "Go /plugins/docs/notes" }),
+    );
+    expect(sidebarBody().dataset.mode).toBe("app");
+    expect(sidebarBody().dataset.pluginSidebar).toBe("tasks/board");
+
+    fireEvent.click(screen.getByRole("link", { name: "Go /settings/general" }));
+    expect(sidebarBody().dataset.mode).toBe("settings");
+    expect(sidebarBody().dataset.pluginSidebar).toBe("tasks/board");
+
+    fireEvent.click(screen.getByRole("link", { name: "Go /" }));
+    expect(sidebarBody().dataset.mode).toBe("app");
+    expect(sidebarBody().dataset.pluginSidebar).toBe("");
   });
 });

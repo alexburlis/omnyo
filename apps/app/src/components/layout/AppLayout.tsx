@@ -122,6 +122,7 @@ import { dispatchBrowserViewBoundsSync } from "@/lib/browser-view-bounds-sync";
 import { useFaviconBadge } from "@/lib/favicon-color-preference";
 import { shouldShowFaviconAttentionDot } from "./faviconAttentionDot";
 import { AppShellFrame } from "./AppShellFrame";
+import type { ActivePluginPageSidebar } from "./AppLayoutSidebar";
 
 import { NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH } from "@/components/sidebar/navRailWidth";
 import {
@@ -772,7 +773,19 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   const pluginPanel = pluginPanelEntry?.panel ?? undefined;
 
-  const activePluginSidebar = useMemo(() => {
+  const resolvedAppList = useMemo<
+    | { kind: "agents" }
+    | { kind: "plugin"; sidebar: ActivePluginPageSidebar }
+    | { kind: "keep" }
+  >(() => {
+    if (
+      location.pathname === NEEDS_YOU_ROUTE_PATH ||
+      isGlobalSettingsView ||
+      isPluginsWorkspace
+    ) {
+      return { kind: "keep" };
+    }
+
     const routePaneContent = paneContentForPathname(location.pathname);
 
     const reconciledSplitLayout =
@@ -790,41 +803,79 @@ export function AppLayout({ children }: AppLayoutProps) {
     const focusedContent =
       focusedPane === null ? null : getActiveContent(focusedPane);
 
-    if (
-      location.pathname !== NEEDS_YOU_ROUTE_PATH &&
-      focusedContent?.kind === "plugin-panel"
-    ) {
-      const focusedPanelContent = focusedContent;
-
-      const focusedEntry = navPanelChrome.find(
-        (candidate) =>
-          candidate.chrome.pluginId === focusedPanelContent.pluginId &&
-          candidate.chrome.path === focusedPanelContent.panelPath,
-      );
-
-      if (focusedEntry?.panel?.experimental_sidebar) {
-        return {
-          panel: focusedEntry.panel,
-          subPath: focusedPanelContent.subPath,
-        };
+    if (focusedContent !== null) {
+      if (
+        focusedContent.kind === "thread" ||
+        focusedContent.kind === "new-thread"
+      ) {
+        return { kind: "agents" };
       }
+
+      if (focusedContent.kind === "plugin-panel") {
+        const focusedEntry = navPanelChrome.find(
+          (candidate) =>
+            candidate.chrome.pluginId === focusedContent.pluginId &&
+            candidate.chrome.path === focusedContent.panelPath,
+        );
+
+        return focusedEntry?.panel?.experimental_sidebar
+          ? {
+              kind: "plugin",
+              sidebar: {
+                panel: focusedEntry.panel,
+                subPath: focusedContent.subPath,
+              },
+            }
+          : { kind: "keep" };
+      }
+
+      return { kind: "keep" };
     }
 
     if (sidebarPluginPanel?.experimental_sidebar) {
       return {
-        panel: sidebarPluginPanel,
-        subPath: sidebarPluginMatch?.params["*"] ?? "",
+        kind: "plugin",
+        sidebar: {
+          panel: sidebarPluginPanel,
+          subPath: sidebarPluginMatch?.params["*"] ?? "",
+        },
       };
     }
 
-    return null;
+    if (sidebarPluginPanel !== undefined) {
+      return { kind: "keep" };
+    }
+
+    return { kind: "agents" };
   }, [
+    isGlobalSettingsView,
+    isPluginsWorkspace,
     location.pathname,
     navPanelChrome,
     sidebarPluginPanel,
     sidebarPluginMatch,
     splitLayout,
   ]);
+
+  const [lastAppPluginSidebar, setLastAppPluginSidebar] =
+    useState<ActivePluginPageSidebar | null>(null);
+
+  if (resolvedAppList.kind === "agents" && lastAppPluginSidebar !== null) {
+    setLastAppPluginSidebar(null);
+  } else if (
+    resolvedAppList.kind === "plugin" &&
+    (lastAppPluginSidebar?.panel !== resolvedAppList.sidebar.panel ||
+      lastAppPluginSidebar?.subPath !== resolvedAppList.sidebar.subPath)
+  ) {
+    setLastAppPluginSidebar(resolvedAppList.sidebar);
+  }
+
+  const activePluginSidebar =
+    resolvedAppList.kind === "plugin"
+      ? resolvedAppList.sidebar
+      : resolvedAppList.kind === "agents"
+        ? null
+        : lastAppPluginSidebar;
 
   const sidebarNavigationQuery = useSidebarNavigation();
 

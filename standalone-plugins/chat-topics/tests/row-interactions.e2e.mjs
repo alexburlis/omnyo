@@ -381,6 +381,10 @@ try {
               : null,
           experimental_ProjectIcon: () => null,
           experimental_ThreadAttention: () => null,
+          experimental_useWindowOpenItems: () => ({
+            focusedThreadId: null,
+            openThreadIds: new Set(),
+          }),
           experimental_THREAD_ACTION_GROUPS: { organize: "organize" },
         },
         radixContextMenu: contextMenu,
@@ -948,6 +952,7 @@ try {
       useSidebarThreadDraft: (threadId) => ({ hasUnsubmittedDraft: threadId === "pinned" }),
       useSidebarThreadShortcut: () => null,
       experimental_useSidebarThreadSplit: () => ({ splitProps: {} }),
+      experimental_useWindowOpenItems: () => ({ focusedThreadId: null, openThreadIds: new Set() }),
       experimental_useThreadActions: () => [],
       experimental_ThreadActionsContextMenu: ({ children }) => children,
       experimental_ThreadActionsMenu: ({ trigger }) => {

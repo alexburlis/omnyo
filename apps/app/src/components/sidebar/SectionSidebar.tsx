@@ -1,7 +1,9 @@
-import type {
-  ComponentProps,
-  MouseEvent as ReactMouseEvent,
-  ReactNode,
+import {
+  useLayoutEffect,
+  useRef,
+  type ComponentProps,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 import { Link, useInRouterContext, useNavigate } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
@@ -22,6 +24,7 @@ import {
   useIsSidebarCompactViewport,
 } from "@/components/ui/sidebar.js";
 import { SidebarListHeader } from "./SidebarListHeader";
+import { attachListMemoryScroll } from "./listMemory";
 import type { SidebarSpace } from "./sidebarScope";
 import {
   SidebarResizeHandle,
@@ -182,17 +185,26 @@ export function SectionSidebar({
   isResizing,
   onResizeMouseDown,
   onResetSidebarWidth,
+  scrollMemoryKey,
   testIdPrefix,
 }: {
   children: ReactNode;
   isResizing: boolean;
   onResizeMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
   onResetSidebarWidth?: () => void;
+  scrollMemoryKey?: string;
   testIdPrefix: string;
 }) {
   const isCompactViewport = useIsSidebarCompactViewport();
   const isPluginSidebar = testIdPrefix.startsWith("plugin-");
   const pluginApp = PLUGIN_SIDEBAR_APPS[testIdPrefix] ?? "plugins";
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (scrollMemoryKey === undefined) return;
+
+    return attachListMemoryScroll(scrollRef.current, scrollMemoryKey);
+  }, [scrollMemoryKey]);
 
   return (
     <div
@@ -218,7 +230,7 @@ export function SectionSidebar({
           testId={`${testIdPrefix}-sidebar-top-reserve-row`}
         />
       )}
-      <SidebarContent>
+      <SidebarContent ref={scrollRef}>
         <div className="min-w-0 px-2">{children}</div>
       </SidebarContent>
       <SidebarResizeHandle

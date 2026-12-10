@@ -1,7 +1,9 @@
 import { useCallback, useMemo } from "react";
 import { useAtomValue } from "jotai";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { useRouteState } from "@/hooks/useRouteState";
 import type {
+  ExperimentalWindowOpenItems,
   PluginSidebarSplitLayout,
   PluginSidebarSplitPane,
   PluginSidebarThreadSplit,
@@ -59,6 +61,46 @@ export function useSidebarSplitLayout(): PluginSidebarSplitLayout | null {
     () => (isCompact ? null : toPluginSidebarSplitLayout(layout)),
     [isCompact, layout],
   );
+}
+
+const EMPTY_OPEN_THREADS: ReadonlySet<string> = new Set();
+
+export function useWindowOpenItems(): ExperimentalWindowOpenItems {
+  const layout = useAtomValue(splitLayoutAtom);
+  const { threadId: routeThreadId } = useRouteState();
+
+  return useMemo<ExperimentalWindowOpenItems>(() => {
+    if (layout === null) {
+      return {
+        focusedThreadId: routeThreadId ?? null,
+        openThreadIds: routeThreadId
+          ? new Set([routeThreadId])
+          : EMPTY_OPEN_THREADS,
+      };
+    }
+
+    const panes = listPanes(layout.root);
+
+    const focusedPane = panes.find(
+      (pane) => pane.paneId === layout.focusedPaneId,
+    );
+
+    const active = focusedPane ? getActiveContent(focusedPane) : null;
+
+    const focusedThreadId = active?.kind === "thread" ? active.threadId : null;
+
+    const openThreadIds = new Set<string>();
+
+    for (const pane of panes) {
+      for (const tab of pane.tabs) {
+        if (tab.content.kind === "thread") {
+          openThreadIds.add(tab.content.threadId);
+        }
+      }
+    }
+
+    return { focusedThreadId, openThreadIds };
+  }, [layout, routeThreadId]);
 }
 
 const NO_SPLIT: PluginSidebarThreadSplit = {

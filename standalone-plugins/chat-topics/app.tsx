@@ -10,6 +10,7 @@ import {
   experimental_useSidebarThreadSplit,
   experimental_useAppNavigate,
   experimental_useProjectSidebarItems,
+  experimental_useWindowOpenItems,
   useSdk,
   useSidebarThreadDraft,
   useSidebarThreadShortcut,
@@ -281,6 +282,7 @@ interface ChatRowProps {
   tags: readonly Tag[];
   onTag: (threadId: string, tagId: string | null) => Promise<void>;
   active: boolean;
+  openInPane?: boolean;
   compact: boolean;
   scoped: boolean;
   expanded: boolean;
@@ -300,6 +302,7 @@ const ChatRow = memo(function ChatRow({
   tags,
   onTag,
   active,
+  openInPane = false,
   compact,
   scoped,
   expanded,
@@ -376,6 +379,7 @@ const ChatRow = memo(function ChatRow({
         className={`ct-row omnyo-sidebar-hover-actions-row${active ? " omnyo-sidebar-selected-row" : ""}`}
         data-sidebar-row-presentation="owned"
         data-active={active}
+        data-open-in-pane={openInPane ? "" : undefined}
         data-state={shelved ? "shelf" : asking ? "need" : node.state}
         data-asking={asking}
         data-unread={unread}
@@ -428,9 +432,9 @@ const ChatRow = memo(function ChatRow({
               return;
             }
 
-            openFromClick(event, (split) => {
+            openFromClick(event, (_split, openIntent) => {
               onHintEnd();
-              navigate.toThread(thread.id, chatTapOptions(split));
+              navigate.toThread(thread.id, chatTapOptions(openIntent));
               onNavigate();
             });
           }}
@@ -442,6 +446,16 @@ const ChatRow = memo(function ChatRow({
             <StateDot kind="run" label="Working" agents={childCount} />
           ) : null}
           {!scoped && unread ? <span className="ct-unread-dot" aria-hidden /> : null}
+          {thread.originPluginId !== null ? (
+            <span
+              className="ct-bot-mark"
+              data-bot-origin=""
+              title="Started by a bot"
+              aria-label="Started by a bot"
+            >
+              <Icon name="Bot" className="size-3 shrink-0" aria-hidden />
+            </span>
+          ) : null}
           <span className="ct-row-text">
             {titleEdit.editor ?? <span className="omnyo-thread-title ct-row-title">{title}</span>}
             {!isRenaming && summary !== null ? (
@@ -449,7 +463,21 @@ const ChatRow = memo(function ChatRow({
             ) : null}
             <ThreadUsage usage={usage} threadId={thread.id} status={thread.status} />
           </span>
-          {isRenaming ? null : <RowAgeSlot at={threadActivityAt(thread)} verb="Last activity" />}
+          {isRenaming ? null : (
+            <RowAgeSlot
+              at={threadActivityAt(thread)}
+              verb="Last activity"
+              onOpenBeside={
+                compact
+                  ? undefined
+                  : () => {
+                      onHintEnd();
+                      navigate.toThread(thread.id, chatTapOptions("beside"));
+                      onNavigate();
+                    }
+              }
+            />
+          )}
           <ContinuationMark node={node} />
           {thread.isPinned && section !== "pinned" ? (
             <Icon name="Pin" className="ct-pin size-3" data-ct-trailing="" aria-label="Pinned" />
@@ -620,6 +648,8 @@ function ChatList(props: PluginThreadListProps) {
   const scope = parsedScope.success ? (parsedScope.data.experimental_scope ?? null) : null;
   const scopeProjectId = scope?.kind === "project" ? scope.projectId : null;
   const scopeKey = scope === null ? null : (scopeProjectId ?? "inbox");
+  const { focusedThreadId, openThreadIds } = experimental_useWindowOpenItems();
+  const effectiveActiveThreadId = focusedThreadId ?? activeThreadId;
 
   const [storedView, setStoredView] = useState<ViewMode>(() =>
     readStored(VIEW_KEY, z.enum(["projects", "inbox"]), "projects"),
@@ -668,7 +698,7 @@ function ChatList(props: PluginThreadListProps) {
     [groupThreads, claims, view, shelfReorder.order],
   );
 
-  const { expanded, toggle: toggleSubchats } = useSubchatExpansion(tree, activeThreadId);
+  const { expanded, toggle: toggleSubchats } = useSubchatExpansion(tree, effectiveActiveThreadId);
 
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
@@ -1038,22 +1068,16 @@ function ChatList(props: PluginThreadListProps) {
   };
 
   useEffect(() => {
-    lastActive.current = null;
-
-    if (scrollRef.current !== null) scrollRef.current.scrollTop = 0;
-  }, [scopeKey]);
-
-  useEffect(() => {
-    if (activeThreadId === null || activeThreadId === lastActive.current) return;
+    if (effectiveActiveThreadId === null || effectiveActiveThreadId === lastActive.current) return;
 
     const index = items.findIndex(
-      (item) => item.kind === "chat" && item.thread.id === activeThreadId,
+      (item) => item.kind === "chat" && item.thread.id === effectiveActiveThreadId,
     );
 
     if (index < 0) return;
-    lastActive.current = activeThreadId;
+    lastActive.current = effectiveActiveThreadId;
     virtualizer.scrollToIndex(index, { align: "auto" });
-  }, [activeThreadId, items, virtualizer]);
+  }, [effectiveActiveThreadId, items, virtualizer]);
 
   const total = useMemo(
     () =>
@@ -1170,13 +1194,14 @@ function ChatList(props: PluginThreadListProps) {
           ) : view === "inbox" ? (
             <InboxFeed
               list={scrollRef}
+              scopeKey={scopeKey ?? view}
               pulseSlot={pulseSlot}
               threads={threads}
               byId={byId}
               projectNames={projectNames}
               coworkerGroups={coworkerGroups}
               coworkerClaims={coworkerClaims}
-              activeThreadId={activeThreadId}
+              activeThreadId={effectiveActiveThreadId}
               touch={props.isCompactViewport}
               usage={usage}
               isSectionFolded={isInboxSectionFolded}
@@ -1243,7 +1268,11 @@ function ChatList(props: PluginThreadListProps) {
                         tag={tagOf(item.thread.id)}
                         tags={tags}
                         onTag={setTag}
-                        active={item.thread.id === activeThreadId}
+                        active={item.thread.id === effectiveActiveThreadId}
+                        openInPane={
+                          item.thread.id !== effectiveActiveThreadId &&
+                          openThreadIds.has(item.thread.id)
+                        }
                         compact={props.isCompactViewport}
                         scoped={scopeProjectId !== null}
                         expanded={expanded.has(item.thread.id)}

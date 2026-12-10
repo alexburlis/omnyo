@@ -15,12 +15,14 @@ import { toast as sonnerToast } from "sonner";
 import {
   experimental_Icon as Icon,
   experimental_ProjectIcon as ProjectIcon,
-  experimental_useSidebarThreadSplit,
   experimental_useAppNavigate,
+  experimental_useSidebarThreadSplit,
+  experimental_useWindowOpenItems,
   useComposer,
   useSidebarThreadShortcut,
 } from "@omnyo/plugin-sdk/app";
 import type {
+  ExperimentalAppOpenIntent,
   ExperimentalProjectSidebarGroup,
   PluginSidebarThread,
   PluginThreadActionsInlineItem,
@@ -40,6 +42,7 @@ import {
   type PulseCounts,
   type PulseKey,
 } from "../lib/pulse.ts";
+import { openIntentFromClick, readPulseFilter, writePulseFilter } from "../lib/list-memory.ts";
 import { answerModel, resolveAnswer, type AnswerModel } from "../lib/questions.ts";
 import { useQuestions } from "../lib/use-questions.ts";
 import { transitionPeek, type AnswerFlights } from "../lib/ui-machines.ts";
@@ -292,6 +295,8 @@ interface FeedContext {
   touch: boolean;
   cursorKey: string | null;
   activeThreadId: string | null;
+  focusedThreadId: string | null;
+  openThreadIds: ReadonlySet<string>;
   pending: ReadonlySet<string>;
   changes: ReadonlyMap<string, number>;
   overlay: Overlay | null;
@@ -301,7 +306,7 @@ interface FeedContext {
   tags: readonly Tag[];
   tagOf: (threadId: string) => Tag | null;
   pickTag: (threadId: string, tagId: string | null) => void;
-  open: (item: Item, split: boolean) => void;
+  open: (item: Item, split: boolean | ExperimentalAppOpenIntent) => void;
   primary: (item: Item, focused: boolean) => void;
   command: (name: InboxCommand, item: Item, focused: boolean) => void;
   pick: (choice: ChoiceItem, item: Item) => void;
@@ -311,7 +316,7 @@ interface FeedContext {
   stop: (item: Item) => void;
   retry: (item: Item, targetThreadId: string) => void;
   member: (item: Item, run: InboxRun) => void;
-  openThread: (threadId: string, split?: boolean) => void;
+  openThread: (threadId: string, split?: boolean | ExperimentalAppOpenIntent) => void;
   prefetchThread: (threadId: string) => void;
   shelfDrag: ShelfDrag;
   shelfRoots: ReadonlySet<string>;
@@ -371,17 +376,27 @@ function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
-export function openFromClick(event: MouseEvent<Element>, open: (split: boolean) => void) {
-  if (event.button !== 0 || event.shiftKey || (event.altKey && !event.metaKey && !event.ctrlKey))
-    return;
+export { openIntentFromClick, readPulseFilter, writePulseFilter };
+
+export function openFromClick(
+  event: MouseEvent<Element>,
+  open: (split: boolean, openIntent: ExperimentalAppOpenIntent) => void,
+) {
+  const intent = openIntentFromClick(event);
+
+  if (intent === null) return;
+
   event.preventDefault();
-  open(event.metaKey || event.ctrlKey);
+  open(intent === "beside", intent);
 }
 
 const ROW_CLICK_EXCLUDED =
   "a, button, input, textarea, select, [role], [contenteditable], .ctf-card-body";
 
-function openRowFromClick(event: MouseEvent<HTMLDivElement>, open: (split: boolean) => void) {
+function openRowFromClick(
+  event: MouseEvent<HTMLDivElement>,
+  open: (split: boolean, openIntent: ExperimentalAppOpenIntent) => void,
+) {
   const target = event.target;
 
   if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
@@ -391,6 +406,7 @@ function openRowFromClick(event: MouseEvent<HTMLDivElement>, open: (split: boole
   if (excluded !== null && event.currentTarget.contains(excluded)) return;
 
   if (!(window.getSelection()?.isCollapsed ?? true)) return;
+
   openFromClick(event, open);
 }
 
@@ -665,7 +681,13 @@ interface KidRowProps {
 
 function KidRow({ node, thread, context }: KidRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const active = context.activeThreadId === thread.id;
+
+  const active =
+    context.focusedThreadId !== null
+      ? context.focusedThreadId === thread.id
+      : context.activeThreadId === thread.id;
+
+  const openInPane = !active && context.openThreadIds.has(thread.id);
   const selected = useChatSelected(thread.id);
   const dot = nodeDot(node);
   const line = rowLine(node);
@@ -688,6 +710,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
           className="ct-kid-row ctf-kid-row"
           data-state={node.state}
           data-active={active}
+          data-open-in-pane={openInPane ? "" : undefined}
           data-menu-open={menuOpen}
           data-continuation={node.continuation ? "earlier" : undefined}
         >
@@ -706,7 +729,9 @@ function KidRow({ node, thread, context }: KidRowProps) {
             onPointerDown={prefetchHandlers.onPointerDown}
             onFocus={prefetchHandlers.onFocus}
             onClick={(event) =>
-              openFromClick(event, (split) => context.openThread(thread.id, split))
+              openFromClick(event, (_split, openIntent) =>
+                context.openThread(thread.id, openIntent),
+              )
             }
           >
             <StateDot kind={dot} label={why} agents={familyChildCount(node)} />
@@ -714,12 +739,28 @@ function KidRow({ node, thread, context }: KidRowProps) {
               <StateDot kind="run" label="Working" agents={familyChildCount(node)} />
             ) : null}
             <span className="ctf-kid-text">
+              {thread.originPluginId !== null ? (
+                <span
+                  className="ct-bot-mark"
+                  data-bot-origin=""
+                  title="Started by a bot"
+                  aria-label="Started by a bot"
+                >
+                  <Icon name="Bot" className="size-3 shrink-0" aria-hidden />
+                </span>
+              ) : null}
               {titleEdit.editor ?? <span className="ctf-kid-title">{thread.displayTitle}</span>}
               <ThreadUsage usage={context.usage} threadId={thread.id} status={thread.status} />
             </span>
             <RenameAlert edit={titleEdit} />
             {titleEdit.isEditing ? null : (
-              <RowAgeSlot at={threadActivityAt(thread)} verb="Last activity" />
+              <RowAgeSlot
+                at={threadActivityAt(thread)}
+                verb="Last activity"
+                onOpenBeside={
+                  context.touch ? undefined : () => context.openThread(thread.id, "beside")
+                }
+              />
             )}
             <ContinuationMark node={node} />
           </a>
@@ -766,7 +807,12 @@ function ItemLink({ item, label, summary, editing, context, children, ...trigger
   const targetThreadId = item.family === null ? openTarget(item.entry, context.threads) : threadId;
   const shortcut = useSidebarThreadShortcut(threadId);
   const { splitProps } = experimental_useSidebarThreadSplit(threadId);
-  const active = context.activeThreadId === threadId;
+
+  const active =
+    context.focusedThreadId !== null
+      ? context.focusedThreadId === threadId
+      : context.activeThreadId === threadId;
+
   const selected = useChatSelected(threadId);
 
   const prefetchHandlers = useThreadPrefetchHandlers({
@@ -809,7 +855,9 @@ function ItemLink({ item, label, summary, editing, context, children, ...trigger
       aria-description={summary ?? undefined}
       title={summary === null || peekable(item.entry, item.section) ? undefined : summary}
       aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-      onClick={(event) => openFromClick(event, (split) => context.open(item, split))}
+      onClick={(event) =>
+        openFromClick(event, (_split, openIntent) => context.open(item, openIntent))
+      }
     >
       {children}
     </a>
@@ -978,7 +1026,10 @@ function InboxReason({ entry, context }: { entry: InboxEntry; context: FeedConte
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            context.openThread(entry.reason.threadId, event.metaKey || event.ctrlKey);
+            context.openThread(
+              entry.reason.threadId,
+              openIntentFromClick(event) ?? (event.metaKey || event.ctrlKey ? "beside" : "here"),
+            );
           }}
         >
           {entry.reason.text}
@@ -1024,6 +1075,14 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
   const changedAt = context.changes.get(threadId);
   const project = context.projectNames.get(entry.projectId);
   const kind = entry.state === "blocked" ? "Blocked" : cardKind(card);
+
+  const active =
+    context.focusedThreadId !== null
+      ? context.focusedThreadId === threadId
+      : context.activeThreadId === threadId;
+
+  const openInPane = !active && context.openThreadIds.has(threadId);
+
   const inNeedSection = inboxSection(entry) === "need";
   const needSubtitle = inNeedSection ? needsYouSubtitle(entry) : null;
   const summary = inNeedSection ? needSubtitle : cardSummary(card, context.now);
@@ -1053,7 +1112,8 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
         data-kind={card.kind}
         data-state={STATE_DOT[entry.state]}
         data-cursor={focused}
-        data-active={context.activeThreadId === threadId}
+        data-active={active}
+        data-open-in-pane={openInPane ? "" : undefined}
         data-menu-open={menuOpen}
         data-continuation={node?.continuation ? "earlier" : undefined}
         data-tag={tag?.id}
@@ -1062,7 +1122,9 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
       >
         <div
           className="ctf-row-surface"
-          onClick={(event) => openRowFromClick(event, (split) => context.open(item, split))}
+          onClick={(event) =>
+            openRowFromClick(event, (_split, openIntent) => context.open(item, openIntent))
+          }
           onPointerEnter={(event) =>
             context.peekEnter(item, event.currentTarget, event.pointerType)
           }
@@ -1083,12 +1145,23 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
                 projectId={entry.projectId}
                 mark={rowMark(STATE_DOT[entry.state], entry)}
               />
+              {thread?.originPluginId !== null && thread?.originPluginId !== undefined ? (
+                <span
+                  className="ct-bot-mark"
+                  data-bot-origin=""
+                  title="Started by a bot"
+                  aria-label="Started by a bot"
+                >
+                  <Icon name="Bot" className="size-3 shrink-0" aria-hidden />
+                </span>
+              ) : null}
               {titleEdit.editor ?? <span className="ctf-title">{entry.title}</span>}
               <RenameAlert edit={titleEdit} />
               {thread === undefined || titleEdit.isEditing ? null : (
                 <RowAgeSlot
                   at={itemActivityAt(item, context.byId, context.tree)}
                   verb="Last activity"
+                  onOpenBeside={context.touch ? undefined : () => context.open(item, "beside")}
                 />
               )}
               {node === undefined ? null : <ContinuationMark node={node} />}
@@ -1273,6 +1346,13 @@ function FeedRow({
   const shelfRoot = !item.nested && item.section === "shelf" && context.shelfRoots.has(threadId);
   const menuItems = reportEventMenuItems(item, context);
 
+  const active =
+    context.focusedThreadId !== null
+      ? context.focusedThreadId === threadId
+      : context.activeThreadId === threadId;
+
+  const openInPane = !active && context.openThreadIds.has(threadId);
+
   return (
     <ThreadMenu
       thread={thread}
@@ -1289,7 +1369,8 @@ function FeedRow({
         data-state={dot}
         data-chat-motion-key={item.key}
         data-cursor={context.cursorKey === item.key}
-        data-active={context.activeThreadId === threadId}
+        data-active={active}
+        data-open-in-pane={openInPane ? "" : undefined}
         data-menu-open={menuOpen}
         data-continuation={node?.continuation ? "earlier" : undefined}
         data-tag={tag?.id}
@@ -1302,7 +1383,9 @@ function FeedRow({
       >
         <div
           className="ctf-row-surface"
-          onClick={(event) => openRowFromClick(event, (split) => context.open(item, split))}
+          onClick={(event) =>
+            openRowFromClick(event, (_split, openIntent) => context.open(item, openIntent))
+          }
           onPointerEnter={(event) =>
             context.peekEnter(item, event.currentTarget, event.pointerType)
           }
@@ -1319,12 +1402,23 @@ function FeedRow({
               context={context}
             >
               <RowProject projectId={entry.projectId} mark={rowMark(dot, entry)} />
+              {thread?.originPluginId !== null && thread?.originPluginId !== undefined ? (
+                <span
+                  className="ct-bot-mark"
+                  data-bot-origin=""
+                  title="Started by a bot"
+                  aria-label="Started by a bot"
+                >
+                  <Icon name="Bot" className="size-3 shrink-0" aria-hidden />
+                </span>
+              ) : null}
               {titleEdit.editor ?? <span className="ctf-title">{title}</span>}
               <RenameAlert edit={titleEdit} />
               {thread === undefined || titleEdit.isEditing ? null : (
                 <RowAgeSlot
                   at={itemActivityAt(item, context.byId, context.tree)}
                   verb="Last activity"
+                  onOpenBeside={context.touch ? undefined : () => context.open(item, "beside")}
                 />
               )}
               {wait?.chip == null ? null : <WaitChip chip={wait.chip} title={wait.label} />}
@@ -1574,7 +1668,16 @@ function SubGroup({ label, motionKey }: { label: string; motionKey: string }) {
   );
 }
 
+function resolveOpenIntent(open: boolean | ExperimentalAppOpenIntent): ExperimentalAppOpenIntent {
+  if (open === true) return "beside";
+
+  if (open === false) return "here";
+
+  return open;
+}
+
 export interface InboxFeedProps {
+  scopeKey?: string;
   list: RefObject<HTMLElement | null>;
   pulseSlot: HTMLElement | null;
   threads: readonly PluginSidebarThread[];
@@ -1595,6 +1698,7 @@ export interface InboxFeedProps {
 }
 
 export function InboxFeed({
+  scopeKey = "inbox",
   list,
   pulseSlot,
   threads,
@@ -1613,6 +1717,9 @@ export function InboxFeed({
   onToggleSection,
   onNavigate,
 }: InboxFeedProps) {
+  const { focusedThreadId, openThreadIds } = experimental_useWindowOpenItems();
+  const effectiveActiveThreadId = focusedThreadId ?? activeThreadId;
+
   const inbox = useInbox();
   const runningExpanded = useRunningExpanded();
   const runningLimit = useRunningRowsLimit();
@@ -1623,7 +1730,22 @@ export function InboxFeed({
   const runningReveal = useRunningReveal();
   const runningSection = useRef<HTMLElement>(null);
   const [arriving, setArriving] = useState<InboxSectionKey | null>(null);
-  const [filter, setFilter] = useState<PulseKey | null>(null);
+  const prevScopeKeyRef = useRef(scopeKey);
+  const [filter, setFilter] = useState<PulseKey | null>(() => readPulseFilter(scopeKey));
+
+  if (prevScopeKeyRef.current !== scopeKey) {
+    prevScopeKeyRef.current = scopeKey;
+    setFilter(readPulseFilter(scopeKey));
+  }
+
+  const updateFilter = useCallback(
+    (next: PulseKey | null) => {
+      setFilter(next);
+      writePulseFilter(scopeKey, next);
+    },
+    [scopeKey],
+  );
+
   const glance = useGlanceCards();
   const questions = useQuestions(threads);
   const [peek, dispatchPeek] = useReducer(transitionPeek, { kind: "closed" });
@@ -2131,7 +2253,12 @@ export function InboxFeed({
   }, [snapshot, cursor, current, items, scheduleFocus]);
 
   const select = useCallback(
-    (item: Item, show: boolean, split: boolean, userInitiated = true) => {
+    (
+      item: Item,
+      show: boolean,
+      open: boolean | ExperimentalAppOpenIntent = false,
+      userInitiated = true,
+    ) => {
       const threadId = itemThreadId(item);
       const section = item.section;
       const entry = item.entry;
@@ -2140,9 +2267,11 @@ export function InboxFeed({
       setOverlay(null);
 
       if (show) {
+        const intent = resolveOpenIntent(open);
+
         navigate.toThread(
           item.family === null ? openTarget(entry, threads) : threadId,
-          userInitiated ? chatTapOptions(split) : { split },
+          userInitiated ? chatTapOptions(intent) : { split: intent === "beside", open: intent },
         );
         onNavigate();
       }
@@ -2363,8 +2492,17 @@ export function InboxFeed({
     else if (outcome.kind === "failed") setNotice(formatFailedOutcomeNotice(outcome));
   };
 
-  const openThread = (threadId: string, split = false, userInitiated = true) => {
-    navigate.toThread(threadId, userInitiated ? chatTapOptions(split) : { split });
+  const openThread = (
+    threadId: string,
+    open: boolean | ExperimentalAppOpenIntent = false,
+    userInitiated = true,
+  ) => {
+    const intent = resolveOpenIntent(open);
+
+    navigate.toThread(
+      threadId,
+      userInitiated ? chatTapOptions(intent) : { split: intent === "beside", open: intent },
+    );
     onNavigate();
   };
 
@@ -2882,7 +3020,9 @@ export function InboxFeed({
     now,
     touch,
     cursorKey,
-    activeThreadId,
+    activeThreadId: effectiveActiveThreadId,
+    focusedThreadId,
+    openThreadIds,
     pending,
     changes,
     overlay: activeOverlay,
@@ -2892,7 +3032,7 @@ export function InboxFeed({
     tags,
     tagOf,
     pickTag,
-    open: (item, split) => select(item, true, split),
+    open: (item, open) => select(item, true, open),
     primary: (item, focused) => void primary(item, focused),
     command: (name, item, focused) => void command(name, item, focused),
     pick: (choice, item) => {
@@ -3164,7 +3304,7 @@ export function InboxFeed({
       {pulseSlot === null
         ? null
         : createPortal(
-            <Pulse cells={pulse} filter={activeFilter} onFilter={setFilter} />,
+            <Pulse cells={pulse} filter={activeFilter} onFilter={updateFilter} />,
             pulseSlot,
           )}
       <Peek

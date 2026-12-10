@@ -55,6 +55,7 @@ import {
   type experimental_PluginBrowserSdk,
   type PluginEnvironmentProvidersState,
   type PluginSidebarSplitLayout,
+  type ExperimentalWindowOpenItems,
   type PluginSidebarThreadDraftState,
   type PluginSidebarThreadPullRequestState,
   type PluginSidebarThreadRowStatus,
@@ -313,6 +314,7 @@ interface SlotEnv {
     Record<string, ReturnType<PluginSdkApp["experimental_useThreadWork"]>>
   >;
   inboxSnapshot: ReturnType<PluginSdkApp["experimental_useInboxSnapshot"]>;
+  windowOpenItems: ExperimentalWindowOpenItems;
   projectSidebarItems: readonly import("../app-contract.js").ExperimentalProjectSidebarGroup[];
   sidebarThreads: PluginSidebarThreadsState;
   chatSelection: TestChatSelectionStore;
@@ -1595,6 +1597,10 @@ const testPluginSdkApp = {
     "experimental_useInboxSnapshot",
     "inboxSnapshot",
   ),
+  experimental_useWindowOpenItems: slotPropHook(
+    "experimental_useWindowOpenItems",
+    "windowOpenItems",
+  ),
   experimental_useThreadWork: function useThreadWork(threadId) {
     const work = useSlotEnv("experimental_useThreadWork").threadWork;
 
@@ -2404,6 +2410,7 @@ export interface RenderSlotOptions<
   inboxSnapshot?: Partial<
     ReturnType<PluginSdkApp["experimental_useInboxSnapshot"]>
   >;
+  windowOpenItems?: Partial<ExperimentalWindowOpenItems>;
   projectSidebarItems?: readonly import("../app-contract.js").ExperimentalProjectSidebarGroup[];
   sidebarThreads?: Partial<PluginSidebarThreadsState>;
   /** The chats `experimental_useChatSelection()` starts with. Omitted → none. */
@@ -3301,6 +3308,11 @@ export function renderSlot<
         (options.inboxSnapshot?.snapshot ? "ready" : "loading"),
       stale: options.inboxSnapshot?.stale ?? false,
       refresh: options.inboxSnapshot?.refresh ?? (() => {}),
+    },
+    windowOpenItems: {
+      focusedThreadId: options.windowOpenItems?.focusedThreadId ?? null,
+      openThreadIds:
+        options.windowOpenItems?.openThreadIds ?? new Set<string>(),
     },
     projectSidebarItems: options.projectSidebarItems ?? [],
     sidebarThreads,

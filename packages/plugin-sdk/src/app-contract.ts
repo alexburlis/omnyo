@@ -2280,6 +2280,11 @@ export interface PluginSidebarSplitPane {
  * should show where its threads are open; a row wants
  * `experimental_useSidebarThreadSplit` instead.
  */
+export interface ExperimentalWindowOpenItems {
+  focusedThreadId: string | null;
+  openThreadIds: ReadonlySet<string>;
+}
+
 export interface PluginSidebarSplitLayout {
   panes: readonly {
     paneId: string;
@@ -4882,6 +4887,11 @@ export interface PluginSdkApp {
    * Experimental: see docs/api_to_audit.md.
    */
   experimental_useChatSelection(): readonly string[];
+  /**
+   * Which threads are currently open across panes and tabs in this window.
+   * Experimental: see docs/api_to_audit.md.
+   */
+  experimental_useWindowOpenItems(): ExperimentalWindowOpenItems;
   /**
    * Publish the active thread list's multi-selection, in display order, so
    * Omnyo's commands and menus can act on it; pass an empty array when it

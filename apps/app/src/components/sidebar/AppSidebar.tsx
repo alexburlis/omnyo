@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -58,7 +59,11 @@ import {
 import { useRouteNavigate } from "@/components/ui/app-route-anchor";
 import { lookupCachedThread } from "@/lib/thread-cache-resolution";
 import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
-import { useSidebarScopeFollowsLocation } from "./sidebarScope";
+import {
+  useSidebarScope,
+  useSidebarScopeFollowsLocation,
+} from "./sidebarScope";
+import { attachListMemoryScroll } from "./listMemory";
 import {
   useSidebarFooterBuiltInActions,
   useSidebarFooterState,
@@ -164,7 +169,16 @@ export function AppSidebar({
   const isAppCommandModifierHeld = useIsAppCommandModifierHeld();
   const commandRunner = useAppCommandRunner();
 
+  const sidebarScope = useSidebarScope();
+  const agentsMemoryKey = `${sidebarScope.kind === "inbox" ? "inbox" : sidebarScope.projectId}:agents`;
+
   useSidebarScopeFollowsLocation();
+
+  useLayoutEffect(() => {
+    if (isBodyHidden) return;
+
+    return attachListMemoryScroll(scrollRef.current, agentsMemoryKey);
+  }, [agentsMemoryKey, isBodyHidden]);
 
   const handleNewChat = useCallback(() => {
     closeOnMobile();

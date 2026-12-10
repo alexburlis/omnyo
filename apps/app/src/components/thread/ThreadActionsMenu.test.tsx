@@ -469,7 +469,9 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       route: "/",
       layout: null,
       desktop: [
-        "Open in split",
+        "Open hereClick",
+        "Open in new tab⌥ Click",
+        "Open beside⌘ Click",
         "New chat in environment",
         "Copy link",
         "---",
@@ -506,7 +508,9 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       route: "/",
       layout: null,
       desktop: [
-        "Open in split",
+        "Open hereClick",
+        "Open in new tab⌥ Click",
+        "Open beside⌘ Click",
         "New chat in environment",
         "Copy link",
         "---",
@@ -551,7 +555,9 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       route: "/",
       layout: null,
       desktop: [
-        "Open in split",
+        "Open hereClick",
+        "Open in new tab⌥ Click",
+        "Open beside⌘ Click",
         "Copy link",
         "---",
         "Rename",
@@ -585,6 +591,8 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       }),
       layout: null,
       desktop: [
+        "Open hereClick",
+        "Open in new tab⌥ Click",
         "New chat in environment",
         "Copy link",
         "---",
@@ -621,7 +629,9 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       route: getThreadRoutePath({ projectId: "proj_a", threadId: "thr_other" }),
       layout: twoPaneLayout("pane_other"),
       desktop: [
-        "Focus split",
+        "Open hereClick",
+        "Open in new tab⌥ Click",
+        "Open beside⌘ Click",
         "New chat in environment",
         "Copy link",
         "---",
@@ -661,6 +671,8 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       }),
       layout: twoPaneLayout("pane_target"),
       desktop: [
+        "Open hereClick",
+        "Open in new tab⌥ Click",
         "New chat in environment",
         "Copy link",
         "---",
@@ -1098,6 +1110,8 @@ describe("thread action registrations", () => {
     expect(
       screen.getAllByRole("listitem").map((item) => item.textContent),
     ).toEqual([
+      "omnyo--core/openHere",
+      "omnyo--core/openInTab",
       "omnyo--core/split",
       "omnyo--core/newThreadInEnvironment",
       "omnyo--core/copyLink",

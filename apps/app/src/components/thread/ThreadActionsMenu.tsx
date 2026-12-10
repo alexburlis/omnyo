@@ -50,6 +50,12 @@ const THREAD_ACTION_COMMAND_IDS = [...THREAD_ACTION_COMMANDS.values()];
 
 const NO_SHORTCUTS: ReadonlyMap<string, string> = new Map();
 
+const THREAD_ACTION_STATIC_HINTS: readonly [string, string][] = [
+  ["omnyo--core/openHere", "Click"],
+  ["omnyo--core/openInTab", "⌥ Click"],
+  ["omnyo--core/split", "⌘ Click"],
+];
+
 function useThreadActionShortcuts(
   isDrawer: boolean,
 ): ReadonlyMap<string, string> {
@@ -57,7 +63,7 @@ function useThreadActionShortcuts(
 
   return useMemo(() => {
     if (isDrawer) return NO_SHORTCUTS;
-    const labels = new Map<string, string>();
+    const labels = new Map<string, string>(THREAD_ACTION_STATIC_HINTS);
 
     for (const [key, command] of THREAD_ACTION_COMMANDS) {
       const presentation = presentations.get(command);

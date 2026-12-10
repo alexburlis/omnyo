@@ -310,21 +310,51 @@ export const CORE_THREAD_ACTIONS: readonly PluginThreadActionRegistration<unknow
       },
     }),
     coreThreadAction({
+      id: "openHere",
+      group: GROUPS.open,
+      order: 1,
+      title: "Open here",
+      icon: "MessageSquare",
+      useData: useSplitAvailability,
+      item: ({ thread, data, navigate }) =>
+        !data.available
+          ? null
+          : {
+              label: "Open here",
+              icon: "MessageSquare",
+              run: () => navigate.toThread(thread.id, { open: "here" }),
+            },
+    }),
+    coreThreadAction({
+      id: "openInTab",
+      group: GROUPS.open,
+      order: 2,
+      title: "Open in new tab",
+      icon: "MessageCirclePlus",
+      useData: useSplitAvailability,
+      item: ({ thread, data, navigate }) =>
+        !data.available
+          ? null
+          : {
+              label: "Open in new tab",
+              icon: "MessageCirclePlus",
+              run: () => navigate.toThread(thread.id, { open: "tab" }),
+            },
+    }),
+    coreThreadAction({
       id: "split",
       group: GROUPS.open,
       order: 10,
-      title: "Open in split",
+      title: "Open beside",
       icon: "Columns2",
       useData: useSplitAvailability,
       item: ({ thread, data, navigate }) =>
         !data.available || data.focusedThreadId === thread.id
           ? null
           : {
-              label: data.otherPaneThreadIds.has(thread.id)
-                ? "Focus split"
-                : "Open in split",
+              label: "Open beside",
               icon: "Columns2",
-              run: () => navigate.toThread(thread.id, { split: true }),
+              run: () => navigate.toThread(thread.id, { open: "beside" }),
             },
     }),
     coreThreadAction({

@@ -290,6 +290,10 @@ export const experimental_useChatSelection = runtimeFunction(
   "experimental_useChatSelection",
 );
 
+export const experimental_useWindowOpenItems = runtimeFunction(
+  "experimental_useWindowOpenItems",
+);
+
 export const experimental_setChatSelection = runtimeFunction(
   "experimental_setChatSelection",
 );

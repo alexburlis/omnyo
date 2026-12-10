@@ -220,6 +220,28 @@
     color: var(--muted-foreground);
     opacity: 0;
   }
+  .ct-age-slot > .ct-open-beside {
+    position: absolute;
+    inset-block: 0;
+    right: var(--ct-age-inset, 0px);
+    margin-block: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    color: var(--muted-foreground);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .ct-age-slot > .ct-open-beside:hover {
+    color: var(--foreground);
+    background: color-mix(in oklab, var(--foreground) 8%, transparent);
+  }
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):is(
       :hover,
       :has(:focus-visible),
@@ -234,6 +256,19 @@
     .ct-age-slot
     > .ct-age {
     opacity: 1;
+  }
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):is(:hover, :has(:focus-visible))
+    .ct-age-slot:has(> .ct-open-beside)
+    > .ct-age {
+    opacity: 0;
+    pointer-events: none;
+  }
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):is(:hover, :has(:focus-visible))
+    .ct-age-slot
+    > .ct-open-beside,
+  .ct-age-slot > .ct-open-beside:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
   }
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):is(
       :hover,
@@ -557,6 +592,18 @@
 
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
+}
+.ct-row[data-open-in-pane],
+.ctf-kid-row[data-open-in-pane],
+.ctf-row[data-open-in-pane] > .ctf-row-surface {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink, var(--foreground)) 15%, transparent);
+}
+.ct-bot-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
 }
 .ct-row[data-depth]:not([data-depth="0"])::before {
   content: "";
@@ -2822,8 +2869,11 @@
 }
 .ctf-pulse-cells {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, auto));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--rail-track, color-mix(in oklab, var(--foreground) 5%, transparent));
 }
 @container (max-width: 211px) {
   .ctf-pulse-cells {
@@ -2835,8 +2885,8 @@
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
-  padding: 4px 4px 5px;
-  border-radius: 8px;
+  padding: 4px 5px;
+  border-radius: 7px;
   text-align: start;
   color: var(--foreground);
   cursor: pointer;
@@ -2845,8 +2895,11 @@
   background: color-mix(in oklab, var(--foreground) 6%, transparent);
 }
 .ctf-pulse-cell[aria-pressed="true"] {
-  background: color-mix(in oklab, var(--ctf-pulse-tone) 14%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ctf-pulse-tone) 34%, transparent);
+  background: var(--rail-thumb, var(--background));
+  box-shadow: var(
+    --rail-thumb-shadow,
+    inset 0 0 0 0.5px color-mix(in oklab, var(--ink, var(--foreground)) 10%, transparent)
+  );
 }
 .ctf-pulse-cell:disabled {
   cursor: default;
@@ -2855,15 +2908,24 @@
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-.ctf-pulse-count {
-  font-size: 15px;
-  font-weight: 650;
-  line-height: 18px;
-  letter-spacing: -0.01em;
-  font-variant-numeric: tabular-nums;
+.ctf-pulse-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
+.ctf-pulse-icon {
+  color: var(--muted-foreground);
+}
+.ctf-pulse-cell[data-pulse="need"]:not([data-empty]) .ctf-pulse-icon,
 .ctf-pulse-cell[data-pulse="need"]:not([data-empty]) .ctf-pulse-count {
   color: color-mix(in oklab, var(--ctf-pulse-need) 80%, var(--foreground));
+}
+.ctf-pulse-count {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
 }
 .ctf-pulse-cell[data-empty] .ctf-pulse-count {
   color: var(--subtle-foreground, var(--muted-foreground));
@@ -2871,8 +2933,8 @@
 .ctf-pulse-label {
   max-width: 100%;
   overflow: hidden;
-  font-size: 10.5px;
-  line-height: 13px;
+  font-size: 9.5px;
+  line-height: 12px;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--muted-foreground);

@@ -1,4 +1,12 @@
+import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { pulseSummary, type PulseCell, type PulseKey } from "../lib/pulse.ts";
+
+const PULSE_ICON: Readonly<Record<PulseKey, string>> = {
+  need: "AlertCircle",
+  run: "Loading",
+  done: "CircleCheck",
+  wait: "CircleDashed",
+};
 
 interface PulseProps {
   cells: readonly PulseCell[];
@@ -14,19 +22,6 @@ export function Pulse({ cells, filter, onFilter }: PulseProps) {
       aria-label={`Chats by state: ${pulseSummary(cells)}`}
       data-pulse-filter={filter ?? undefined}
     >
-      <div className="ctf-pulse-bar" aria-hidden>
-        {cells.map((cell) =>
-          cell.count === 0 ? null : (
-            <span
-              key={cell.key}
-              className="ctf-pulse-segment"
-              data-pulse={cell.key}
-              data-dim={filter !== null && filter !== cell.key ? "" : undefined}
-              style={{ flexGrow: cell.share }}
-            />
-          ),
-        )}
-      </div>
       <div className="ctf-pulse-cells">
         {cells.map((cell) => {
           const pressed = filter === cell.key;
@@ -44,7 +39,14 @@ export function Pulse({ cells, filter, onFilter }: PulseProps) {
               disabled={cell.count === 0 && !pressed}
               onClick={() => onFilter(pressed ? null : cell.key)}
             >
-              <span className="ctf-pulse-count">{cell.count}</span>
+              <span className="ctf-pulse-top">
+                <Icon
+                  name={PULSE_ICON[cell.key]}
+                  className="ctf-pulse-icon size-3 shrink-0"
+                  aria-hidden
+                />
+                <span className="ctf-pulse-count">{cell.count}</span>
+              </span>
               <span className="ctf-pulse-label">{cell.label}</span>
             </button>
           );

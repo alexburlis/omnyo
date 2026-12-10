@@ -68,6 +68,7 @@ import {
 import {
   useSidebarSplitLayout,
   useSidebarThreadSplit,
+  useWindowOpenItems,
 } from "./plugin-sidebar-split";
 import { experimental_THREAD_ACTION_GROUPS } from "@omnyo/plugin-sdk";
 import {
@@ -152,6 +153,7 @@ export const pluginSdkAppImplementation = {
   experimental_Diff: PluginDiff,
   experimental_useSidebarThreads: useSidebarThreads,
   experimental_useChatSelection: useChatSelection,
+  experimental_useWindowOpenItems: useWindowOpenItems,
   experimental_setChatSelection: setChatSelection,
   experimental_useThreadGroupActions: useThreadGroupActions,
   experimental_useThreadActions: useThreadActionEntries,
