@@ -21,7 +21,7 @@ import {
   setPluginSettingsValues,
   type DbConnection,
 } from "@omnyo/db";
-import type { Logger } from "@omnyo/logger";
+import type { Logger } from "@omnyo/config/logger-runtime";
 import { registerPluginRoutes } from "../../../src/routes/plugins.js";
 import { createPluginInstallJobs } from "../../../src/services/plugins/plugin-install-jobs.js";
 import { createAiServiceRegistry } from "../../../src/services/ai/ai-service-registry.js";

@@ -4,8 +4,12 @@ import { createServer, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
-import { HEARTBEAT_REQUEST } from "@omnyo/tunnel-contract";
-import { decodeFrame, encodeFrame, type Frame } from "@omnyo/tunnel-contract";
+import { HEARTBEAT_REQUEST } from "@omnyo/tunnel-client/contract";
+import {
+  decodeFrame,
+  encodeFrame,
+  type Frame,
+} from "@omnyo/tunnel-client/contract";
 import {
   MAX_HIGH_QUEUE_BYTES,
   TunnelSession,
@@ -641,7 +645,11 @@ describe("tunnel outbound priority scheduler", () => {
         .map((item) => item.frame.streamId);
 
       const tail = bulkChunkOrder.slice(4);
-      const transitions = tail.filter((id, idx) => idx > 0 && id !== tail[idx - 1]);
+
+      const transitions = tail.filter(
+        (id, idx) => idx > 0 && id !== tail[idx - 1],
+      );
+
       expect(transitions.length).toBeGreaterThanOrEqual(2);
     } finally {
       session.dispose();

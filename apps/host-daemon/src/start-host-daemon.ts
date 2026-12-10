@@ -5,7 +5,7 @@ import { hostDaemonIsolationConfigurationSchema } from "@omnyo/host-daemon-contr
 import { loadHostDaemonStartConfig } from "@omnyo/config/host-daemon";
 import { isLoopbackServerUrl } from "@omnyo/config/local-auth";
 import { admitConfiguredOmnyoStateWrites } from "@omnyo/config/omnyo-state-startup";
-import { createLogger } from "@omnyo/logger";
+import { createLogger } from "@omnyo/config/logger-runtime";
 import {
   enableProcessLauncherWorker,
   setDefaultWorkloadQosClamp,

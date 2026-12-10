@@ -7,7 +7,7 @@ import type {
   EnvironmentProvisionCommand,
   HostDaemonCommandResult,
 } from "@omnyo/host-daemon-contract";
-import type { ProvisionWorkspaceArgs } from "@omnyo/host-workspace";
+import type { ProvisionWorkspaceArgs } from "../workspace/index.js";
 import {
   type CommandDispatchOptions,
   type CommandOf,

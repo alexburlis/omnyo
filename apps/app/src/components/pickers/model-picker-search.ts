@@ -1,4 +1,4 @@
-import { fuzzyMatchText } from "@omnyo/fuzzy-match";
+import { fuzzyMatchText } from "@/lib/fuzzy-match-text";
 import type { ReasoningLevel } from "@omnyo/domain";
 import { stripModelBrandPrefix } from "./model-brand-prefix";
 import type { ModelPickerOption } from "./model-picker-option";

@@ -8,7 +8,7 @@ import {
   PROTOCOL_VERSION,
   type Frame,
   type OpenHttpFrame,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { HostDaemonConnectTunnelIdentity } from "@omnyo/host-daemon-contract";

@@ -41,7 +41,6 @@
     "@omnyo/connect-client": "workspace:*",
     "@omnyo/shared-ui": "workspace:*",
     "@omnyo/tunnel-client": "workspace:*",
-    "@omnyo/tunnel-contract": "workspace:*",
     "qrcode": "^1.5.4",
     "ws": "^8.18.0",
     "zod": "^4.3.6"

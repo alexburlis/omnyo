@@ -25,7 +25,7 @@ import {
   type DbConnection,
 } from "@omnyo/db";
 import { PLUGIN_SDK_VERSION } from "@omnyo/domain";
-import type { Logger } from "@omnyo/logger";
+import type { Logger } from "@omnyo/config/logger-runtime";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { pluginListResponseSchema } from "@omnyo/server-contract";

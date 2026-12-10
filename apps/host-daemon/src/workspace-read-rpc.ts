@@ -2,7 +2,7 @@ import {
   provisionWorkspace,
   readWorkspaceGitActivity,
   WorkspaceError,
-} from "@omnyo/host-workspace";
+} from "./workspace/index.js";
 import {
   browseHostDirectory,
   checkHostPathsExist,

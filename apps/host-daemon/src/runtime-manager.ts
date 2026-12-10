@@ -10,7 +10,7 @@ import {
   type ReapedIdleProviderSession,
   type RuntimeOpenBackgroundWork,
 } from "@omnyo/agent-runtime";
-import type { Logger } from "@omnyo/logger";
+import type { Logger } from "@omnyo/config/logger-runtime";
 import { sliceUtf16Tail } from "@omnyo/domain/text-utils";
 import type {
   RetainedProviderSession,
@@ -30,12 +30,12 @@ import type {
   DataDirSkillsWatchError,
   HostWatcher,
   InjectedSkillsObservedChange,
-} from "@omnyo/host-watcher";
+} from "./watcher/index.js";
 import {
   WorkspaceError,
   type HostWorkspace,
   type ProvisionWorkspaceArgs,
-} from "@omnyo/host-workspace";
+} from "./workspace/index.js";
 import {
   cleanupInjectedSkillStagingDirs,
   EMPTY_SKILL_CATALOG_HASH,

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createConnection, migrate, type DbConnection } from "@omnyo/db";
 import { encodeClientTurnRequestIdNumber } from "@omnyo/domain";
-import type { Logger } from "@omnyo/logger";
+import type { Logger } from "@omnyo/config/logger-runtime";
 import { RESERVED_AGENT_TOOL_NAMES } from "@omnyo/plugin-sdk/internal/host-policy";
 import { createAiServiceRegistry } from "../../../src/services/ai/ai-service-registry.js";
 import {

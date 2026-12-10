@@ -17,7 +17,7 @@ import {
   PROTOCOL_VERSION,
   TUNNEL_PROTOCOL_QUERY_PARAM,
   TUNNEL_REPLACED_CLOSE_REASON,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import type {
   LogFieldValue,
   RelayLogger,

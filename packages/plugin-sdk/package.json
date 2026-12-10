@@ -143,7 +143,6 @@
   "types": "./bundled-types/omnyo-plugin-sdk.d.ts",
   "scripts": {
     "build": "node scripts/build-runtime.mjs",
-    "build:runtime": "node scripts/build-runtime.mjs",
     "build:types": "node -e \"\"",
     "clean": "rimraf bundled-types dist tsconfig.tsbuildinfo",
     "prepack": "pnpm --workspace-root exec turbo run build:types build --filter=@omnyo/plugin-sdk",

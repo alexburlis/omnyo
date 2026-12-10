@@ -7,7 +7,11 @@ import {
   createFakePluginHost,
   type FakePluginHost,
 } from "@omnyo/plugin-sdk/testing";
-import { decodeFrame, encodeFrame, type Frame } from "@omnyo/tunnel-contract";
+import {
+  decodeFrame,
+  encodeFrame,
+  type Frame,
+} from "@omnyo/tunnel-client/contract";
 import {
   headersForLoopbackRequest,
   isBareOmnyoRealtimeWs,

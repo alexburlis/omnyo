@@ -2,7 +2,11 @@ import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
-import { decodeFrame, encodeFrame, type Frame } from "@omnyo/tunnel-contract";
+import {
+  decodeFrame,
+  encodeFrame,
+  type Frame,
+} from "@omnyo/tunnel-client/contract";
 import { TunnelSession } from "../src/session.js";
 
 const PAYLOAD_BYTES = 1024 * 1024;

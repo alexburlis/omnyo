@@ -28,7 +28,7 @@ export * from "./prompt/effective-prompt-mode.js";
 
 export * from "./prompt/permission-mode-options.js";
 
-export * from "./prompt/mentions/plugin-mention-triggers.js";
+export * from "@omnyo/domain/plugin-mention-triggers";
 
 export * from "./prompt/mentions/types.js";
 

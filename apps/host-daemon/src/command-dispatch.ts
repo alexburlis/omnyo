@@ -63,7 +63,7 @@ import {
   startThread,
   submitTurn,
 } from "./command-handlers/thread.js";
-import { WorkspaceError } from "@omnyo/host-workspace";
+import { WorkspaceError } from "./workspace/index.js";
 import {
   cloneProject,
   resolveProjectCloneDefaultPath,

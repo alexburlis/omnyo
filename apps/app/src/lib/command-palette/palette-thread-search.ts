@@ -1,5 +1,5 @@
 import { PERSONAL_PROJECT_ID, type ThreadListEntry } from "@omnyo/domain";
-import { fuzzyMatchText } from "@omnyo/fuzzy-match";
+import { fuzzyMatchText } from "@/lib/fuzzy-match-text";
 import type {
   ThreadSearchMatch,
   ThreadSearchResponse,

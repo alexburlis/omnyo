@@ -15,6 +15,11 @@ import {
 } from "@omnyo/domain/plugin-interaction-limits";
 import { PROVIDER_FORK_VALUES } from "@omnyo/domain/provider-fork";
 import {
+  DEFAULT_PLUGIN_MENTION_TRIGGER,
+  PLUGIN_MENTION_TRIGGER_VALUES,
+  isPluginMentionTrigger,
+} from "@omnyo/domain/plugin-mention-triggers";
+import {
   COMPLETED_TURN_DISPLAY_VALUES,
   DEFAULT_COMPLETED_TURN_DISPLAY,
 } from "@omnyo/domain/completed-turn-display";
@@ -565,26 +570,11 @@ export function coerceStoredPluginSettingValue(
   return (coerced as PluginSettingValue | undefined) ?? descriptor.default;
 }
 
-export const PLUGIN_MENTION_TRIGGER_VALUES = [
-  "@",
-  "#",
-  "$",
-  "!",
-  "~",
-] as const satisfies readonly PluginMentionTrigger[];
+export { isPluginMentionTrigger, PLUGIN_MENTION_TRIGGER_VALUES };
 
 const DEFAULT_PLUGIN_MENTION_TRIGGERS = [
-  "@",
+  DEFAULT_PLUGIN_MENTION_TRIGGER,
 ] as const satisfies readonly PluginMentionTrigger[];
-
-export function isPluginMentionTrigger(
-  value: unknown,
-): value is PluginMentionTrigger {
-  return (
-    typeof value === "string" &&
-    (PLUGIN_MENTION_TRIGGER_VALUES as readonly string[]).includes(value)
-  );
-}
 
 function normalizeMentionProviderTriggers(
   providerId: string,

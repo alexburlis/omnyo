@@ -110,7 +110,7 @@ export async function echoOrigin(
 }
 
 import { teamServerUpdateRequiredResponse } from "../src/tunnel/offline.js";
-import { PROTOCOL_VERSION } from "@omnyo/tunnel-contract";
+import { PROTOCOL_VERSION } from "@omnyo/tunnel-client/contract";
 
 export class FakeTunnels implements TunnelRegistry {
   readonly attachments: TunnelAttachment[] = [];

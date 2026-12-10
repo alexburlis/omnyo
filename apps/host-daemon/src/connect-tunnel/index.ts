@@ -2,7 +2,7 @@ import { WebSocket as NodeWebSocket } from "ws";
 import {
   PROTOCOL_VERSION,
   TUNNEL_PROTOCOL_QUERY_PARAM,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import {
   humanizeTransportError,
   ReconnectBackoff,

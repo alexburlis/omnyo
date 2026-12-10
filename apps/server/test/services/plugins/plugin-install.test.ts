@@ -32,7 +32,7 @@ import {
   type DbConnection,
 } from "@omnyo/db";
 import { ROOT_PLUGIN_SOURCE_SELECTION } from "@omnyo/server-contract";
-import type { Logger } from "@omnyo/logger";
+import type { Logger } from "@omnyo/config/logger-runtime";
 import {
   resolvePrivateSdkArtifact,
   scaffoldPlugin,

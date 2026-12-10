@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from "node:http";
 import type { Socket } from "node:net";
-import type { HeaderPair } from "@omnyo/tunnel-contract";
+import type { HeaderPair } from "@omnyo/tunnel-client/contract";
 import type { WebSocket } from "ws";
 import type { ClientIpSourceMode, RelayConfig } from "./config.js";
 import type { RelayDatabase } from "./db.js";

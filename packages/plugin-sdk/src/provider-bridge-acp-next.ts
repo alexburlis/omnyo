@@ -1,6 +1,5 @@
 /**
- * `@omnyo/plugin-sdk/provider-bridge/acp-next` — the current ACP bridge kit.
- * The original `provider-bridge/acp` import uses the same implementation.
+ * `@omnyo/plugin-sdk/provider-bridge/acp-next` — the ACP bridge kit.
  * This entry also exposes `experimental_registerAcpDialect`.
  *
  * The Agent Client Protocol (https://agentclientprotocol.com) is one wire

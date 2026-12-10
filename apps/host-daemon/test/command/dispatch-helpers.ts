@@ -29,7 +29,7 @@ import type {
   HostWorkspace,
   ProvisionWorkspaceArgs,
   PullRequestActionOptions,
-} from "@omnyo/host-workspace";
+} from "../../src/workspace/index.js";
 import { RuntimeManager } from "../../src/runtime-manager.js";
 import type { CommandDispatchOptions } from "../../src/command-dispatch-support.js";
 import { WorkspaceReadCoalescer } from "../../src/workspace-read-coalescer.js";

@@ -69,6 +69,16 @@ it("scopes live sidebar rows to the principal even without an execution host", a
   });
 });
 
+function createDeferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+
+  const promise = new Promise<void>((res) => {
+    resolve = res;
+  });
+
+  return { promise, resolve };
+}
+
 it("serves the authenticated chat catalog while Connect pairing status is held open", async () => {
   await withTestHarness(async (harness) => {
     const installed = await harness.pluginService.install("builtin:connect", {
@@ -76,8 +86,8 @@ it("serves the authenticated chat catalog while Connect pairing status is held o
     });
 
     expect(installed.status).toBe("running");
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
+    const entered = createDeferred();
+    const release = createDeferred();
 
     const invoke = harness.pluginService.invokeRpcHandler.bind(
       harness.pluginService,

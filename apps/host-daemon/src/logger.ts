@@ -1,4 +1,4 @@
-import type { Logger } from "@omnyo/logger";
+import type { Logger } from "@omnyo/config/logger-runtime";
 
 export type HostDaemonLogger = Pick<
   Logger,

@@ -6,7 +6,7 @@ import {
   encodeFrame,
   type Frame,
   type HeaderPair,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import { TunnelSession } from "@omnyo/tunnel-client";
 import {
   startTestServer,

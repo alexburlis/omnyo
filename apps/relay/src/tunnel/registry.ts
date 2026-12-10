@@ -10,9 +10,11 @@ import {
   TUNNEL_REPLACED_CLOSE_REASON,
   decodeFrame,
   encodeFrame,
+  sanitizeWsCloseCode,
+  truncateWsCloseReason,
   type Frame,
   type HeaderPair,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import {
   MAX_STREAMS_PER_TUNNEL,
   RETURN_GRACE_MS,
@@ -80,8 +82,6 @@ const PRESENCE_INTERVAL_MIN_MS = 25 * 60_000;
 const PRESENCE_INTERVAL_JITTER_MS = 10 * 60_000;
 
 const OVERFLOW_TERMINATE_AFTER_MS = 5_000;
-
-const MAX_CLOSE_REASON_BYTES = 123;
 
 const MAX_STREAM_ID = 0xffffffff;
 
@@ -194,26 +194,8 @@ interface LostTunnel {
   waiters: Set<() => void>;
 }
 
-function closeReason(reason: string): string {
-  const encoder = new TextEncoder();
-  let end = Math.min(reason.length, MAX_CLOSE_REASON_BYTES);
-
-  while (
-    end > 0 &&
-    encoder.encode(reason.slice(0, end)).length > MAX_CLOSE_REASON_BYTES
-  ) {
-    end -= 1;
-  }
-
-  return reason.slice(0, end);
-}
-
 function safeCloseCode(code: number): number {
-  return code === CLEAN_CLOSE_CODE ||
-    code === STREAM_OVERFLOW_CLOSE_CODE ||
-    (code >= 3000 && code <= 4999)
-    ? code
-    : CLEAN_CLOSE_CODE;
+  return sanitizeWsCloseCode(code, [STREAM_OVERFLOW_CLOSE_CODE]);
 }
 
 function ownerKey(owner: TunnelOwner): string {
@@ -237,7 +219,7 @@ function closeSocket(socket: WebSocket, code: number, reason: string): void {
   }
 
   try {
-    socket.close(code, closeReason(reason));
+    socket.close(code, truncateWsCloseReason(reason));
   } catch {
     socket.terminate();
   }
@@ -598,7 +580,7 @@ export function createTunnelRegistry(
           type: "close-stream",
           streamId: stream.id,
           code: end.tunnelCode ?? CLEAN_CLOSE_CODE,
-          reason: closeReason(end.message),
+          reason: truncateWsCloseReason(end.message),
         }),
       );
     }
@@ -1302,7 +1284,7 @@ export function createTunnelRegistry(
           type: "close-stream",
           streamId: stream.id,
           code: safeCloseCode(code),
-          reason: closeReason(reason.toString()),
+          reason: truncateWsCloseReason(reason.toString()),
         }),
       );
     });

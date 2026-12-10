@@ -12,15 +12,18 @@ vi.mock("better-auth", async (importOriginal) => {
     ...actual,
     betterAuth(options: Parameters<typeof actual.betterAuth>[0]) {
       const instance = actual.betterAuth(options);
-      const originalVerifyApiKey = instance.api.verifyApiKey;
 
-      instance.api.verifyApiKey = (async (...args: unknown[]) => {
+      const apiWithVerifyApiKey = instance.api as unknown as {
+        verifyApiKey: (...callArgs: unknown[]) => unknown;
+      };
+
+      const originalVerifyApiKey = apiWithVerifyApiKey.verifyApiKey;
+
+      apiWithVerifyApiKey.verifyApiKey = async (...args: unknown[]) => {
         verifyApiKeySpy(...args);
 
-        return (originalVerifyApiKey as (...callArgs: unknown[]) => unknown)(
-          ...args,
-        );
-      }) as typeof instance.api.verifyApiKey;
+        return originalVerifyApiKey(...args);
+      };
 
       return instance;
     },

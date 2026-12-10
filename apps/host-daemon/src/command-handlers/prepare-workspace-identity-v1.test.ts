@@ -26,7 +26,7 @@ import {
   EMPTY_PROVIDER_NATIVE_ROOTS,
   EMPTY_PROVIDER_RESOLVED_NATIVE_ROOTS,
 } from "@omnyo/domain";
-import type { HostWorkspace } from "@omnyo/host-workspace";
+import type { HostWorkspace } from "../workspace/index.js";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 
 const roots: string[] = [];

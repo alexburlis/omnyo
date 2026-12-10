@@ -4,11 +4,7 @@ import { describe, expect, it } from "vitest";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 
-const SCANNED_DIRS = [
-  "apps/host-daemon/src",
-  "packages/host-workspace/src",
-  "packages/process-utils/src",
-];
+const SCANNED_DIRS = ["apps/host-daemon/src", "packages/process-utils/src"];
 
 const WINDOWS_ONLY_PROCESS_FILES = new Set([
   "packages/process-utils/src/windows-host-job.ts",

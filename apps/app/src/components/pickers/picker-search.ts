@@ -1,4 +1,4 @@
-import { fuzzyMatchText } from "@omnyo/fuzzy-match";
+import { fuzzyMatchText } from "@/lib/fuzzy-match-text";
 
 interface SearchPickerOptionsArgs<T> {
   options: readonly T[];

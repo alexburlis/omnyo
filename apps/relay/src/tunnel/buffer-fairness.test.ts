@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { TunnelSession, type StreamOriginResult } from "@omnyo/tunnel-client";
-import { TUNNEL_PROTOCOL_QUERY_PARAM } from "@omnyo/tunnel-contract";
+import { TUNNEL_PROTOCOL_QUERY_PARAM } from "@omnyo/tunnel-client/contract";
 import type {
   LogFieldValue,
   RelayLogger,

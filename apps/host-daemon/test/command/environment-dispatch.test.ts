@@ -1,6 +1,9 @@
 import fs from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { WorkspaceError, type HostWorkspace } from "@omnyo/host-workspace";
+import {
+  WorkspaceError,
+  type HostWorkspace,
+} from "../../src/workspace/index.js";
 import { dispatchCommand } from "../../src/command-dispatch.js";
 import type { EventSinkInput } from "../../src/event-sink.js";
 import {

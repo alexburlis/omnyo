@@ -2,7 +2,11 @@ import { EventEmitter } from "node:events";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WebSocket as NodeWebSocket } from "ws";
-import { decodeFrame, encodeFrame, type Frame } from "@omnyo/tunnel-contract";
+import {
+  decodeFrame,
+  encodeFrame,
+  type Frame,
+} from "@omnyo/tunnel-client/contract";
 import { TunnelSession } from "../src/session.js";
 
 const CHUNK_BYTES = 64 * 1024;

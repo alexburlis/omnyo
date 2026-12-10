@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createConnection, migrate } from "@omnyo/db";
-import type { Logger } from "@omnyo/logger";
+import type { Logger } from "@omnyo/config/logger-runtime";
 import { openSecretVault } from "../../../src/services/secret-storage/index.js";
 import { createPluginRuntime } from "../../../src/services/plugins/plugin-runtime.js";
 import { createPluginSecretStores } from "../../../src/services/plugins/plugin-secrets.js";

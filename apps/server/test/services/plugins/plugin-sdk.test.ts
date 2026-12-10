@@ -16,7 +16,7 @@ import {
   type DbConnection,
 } from "@omnyo/db";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
-import type { Logger } from "@omnyo/logger";
+import type { Logger } from "@omnyo/config/logger-runtime";
 import { createAiServiceRegistry } from "../../../src/services/ai/ai-service-registry.js";
 import {
   createPluginService,

@@ -10,7 +10,7 @@ import { WebSocketServer } from "ws";
 import {
   TUNNEL_PROTOCOL_QUERY_PARAM,
   type HeaderPair,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import {
   TUNNEL_SOCKET_SERVER_OPTIONS,
   VISITOR_SOCKET_SERVER_OPTIONS,

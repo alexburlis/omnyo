@@ -6,7 +6,7 @@ import {
   HEARTBEAT_RESPONSE,
   MAX_CONTROL_FRAME_PAYLOAD_BYTES,
   TUNNEL_REPLACED_CLOSE_REASON,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import type {
   LogFieldValue,
   RelayLogger,

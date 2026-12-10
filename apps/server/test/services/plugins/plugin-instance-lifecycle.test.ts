@@ -13,7 +13,7 @@ import {
   getPendingInteraction,
 } from "@omnyo/db";
 
-import type { Logger } from "@omnyo/logger";
+import type { Logger } from "@omnyo/config/logger-runtime";
 import { createAiServiceRegistry } from "../../../src/services/ai/ai-service-registry.js";
 import {
   invokeServerAccessProvider,

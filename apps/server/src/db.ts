@@ -12,7 +12,7 @@ import type {
   SlowDbQueryLogger,
   WalCheckpointWarning,
 } from "@omnyo/db";
-import type { Logger } from "@omnyo/logger";
+import type { Logger } from "@omnyo/config/logger-runtime";
 
 interface WalCheckpointWarningLogger {
   warn(fields: WalCheckpointWarning, message: string): void;

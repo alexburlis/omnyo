@@ -4,7 +4,7 @@ import {
   provisionWorkspace,
   type HostWorkspace,
   type ProvisionWorkspaceArgs,
-} from "@omnyo/host-workspace";
+} from "./workspace/index.js";
 import type {
   HostDaemonEnvironmentChange,
   HostDaemonWatchSet,
@@ -16,7 +16,7 @@ import type {
   ThreadStorageWatchError,
   WorkspaceStatusWatchChangeKind,
   WorkspaceWatchError,
-} from "@omnyo/host-watcher";
+} from "./watcher/index.js";
 import { userExecutableProcessOptions } from "./user-executable-env.js";
 
 type StopWatching = () => void | Promise<void>;

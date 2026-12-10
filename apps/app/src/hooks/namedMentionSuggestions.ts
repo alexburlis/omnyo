@@ -1,4 +1,4 @@
-import { fuzzyMatchText } from "@omnyo/fuzzy-match";
+import { fuzzyMatchText } from "@/lib/fuzzy-match-text";
 import type { PromptMentionSuggestion } from "@omnyo/client-core";
 import { compareCodepoint } from "@omnyo/client-core";
 

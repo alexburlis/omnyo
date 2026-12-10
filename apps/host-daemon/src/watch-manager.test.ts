@@ -4,8 +4,8 @@ import type {
   WatchThreadStorageArgs,
   WatchWorkspaceArgs,
   WorkspaceWatchError,
-} from "@omnyo/host-watcher";
-import type { HostWorkspace } from "@omnyo/host-workspace";
+} from "./watcher/index.js";
+import type { HostWorkspace } from "./workspace/index.js";
 import {
   createDeferredPromise,
   makeWorkspaceMergeBase,

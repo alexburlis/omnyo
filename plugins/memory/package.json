@@ -45,7 +45,6 @@
     "omnyo-plugin"
   ],
   "scripts": {
-    "build": "node --conditions=source --import tsx ../../scripts/build-official-plugins.mjs memory",
     "test": "vitest run --config vitest.config.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "oxlint --ignore-pattern node_modules --ignore-pattern dist .",

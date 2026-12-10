@@ -1,4 +1,4 @@
-import type { HeaderPair } from "@omnyo/tunnel-contract";
+import type { HeaderPair } from "@omnyo/tunnel-client/contract";
 import { TUNNEL_PROOF_HEADER } from "./proof.js";
 
 const SKIP_REQUEST_HEADERS = new Set([

@@ -7,7 +7,7 @@ import {
   EMPTY_PROVIDER_NATIVE_ROOTS,
   EMPTY_PROVIDER_RESOLVED_NATIVE_ROOTS,
 } from "@omnyo/domain";
-import { createHostWatcher } from "@omnyo/host-watcher";
+import { createHostWatcher } from "./watcher/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   drainIsolatedFilesystemReaders,

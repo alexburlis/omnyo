@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import type { HostWorkspace } from "@omnyo/host-workspace";
+import type { HostWorkspace } from "./workspace/index.js";
 import type {
   HostDaemonExecutionContext,
   HostDaemonBridgeLaunch,

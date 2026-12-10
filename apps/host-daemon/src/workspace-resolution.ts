@@ -5,7 +5,7 @@ import type {
   WorkspaceResolutionFailureCode,
 } from "@omnyo/host-daemon-contract";
 import { workspaceResolutionFailureCodeSchema } from "@omnyo/host-daemon-contract";
-import { WorkspaceError } from "@omnyo/host-workspace";
+import { WorkspaceError } from "./workspace/index.js";
 import type { RuntimeEntry, RuntimeManager } from "./runtime-manager.js";
 import {
   CommandDispatchError,

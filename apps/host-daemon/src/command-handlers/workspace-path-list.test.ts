@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runGit } from "@omnyo/host-workspace";
+import { runGit } from "../workspace/index.js";
 import { listWorkspacePaths } from "./file-list.js";
 import { listHostFiles, listHostPaths } from "./host-files.js";
 

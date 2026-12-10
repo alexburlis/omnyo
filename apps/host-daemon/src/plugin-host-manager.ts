@@ -9,7 +9,7 @@ import type {
   HostDaemonOnlineRpcCommand,
   HostDaemonOnlineRpcResult,
 } from "@omnyo/host-daemon-contract";
-import type { HostPathWatchChange, HostWatcher } from "@omnyo/host-watcher";
+import type { HostPathWatchChange, HostWatcher } from "./watcher/index.js";
 import { jsonValueSchema, type JsonValue } from "@omnyo/domain";
 import { z } from "zod";
 import {

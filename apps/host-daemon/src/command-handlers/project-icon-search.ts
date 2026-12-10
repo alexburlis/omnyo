@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { detectGitRepo, runGit } from "@omnyo/host-workspace";
+import { detectGitRepo, runGit } from "../workspace/index.js";
 
 const ICON_NAME = /^(?:icon|favicon|app-icon|appicon)\.(?:png|svg|ico)$/iu;
 

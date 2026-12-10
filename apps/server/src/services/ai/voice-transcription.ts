@@ -8,7 +8,7 @@ import {
   readAllowedTransportCode,
   readLocalVoiceFailureCode,
 } from "@omnyo/process-utils/error-reporting-privacy";
-import type { AiServiceRegistration } from "../ai-services.js";
+import type { AiServiceRegistration } from "./ai-service-registry.js";
 import {
   AiTaskEmptyResultError,
   isAiTaskAvailable,

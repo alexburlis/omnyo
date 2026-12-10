@@ -4,7 +4,7 @@ import type { CustomProviderModel } from "@omnyo/config/managed-app-config";
 import type { DbConnection } from "@omnyo/db";
 import type { SecretVault } from "./services/secret-storage/index.js";
 import type { FeatureFlags, ProviderNativeSkillRoots } from "@omnyo/domain";
-import type { Logger } from "@omnyo/logger";
+import type { Logger } from "@omnyo/config/logger-runtime";
 import type { PendingInteractionLifecycle } from "./services/interactions/pending-interactions.js";
 import type { MachineAuthService } from "./services/machine-auth.js";
 import type { AppUpdateService } from "./services/system/app-update.js";

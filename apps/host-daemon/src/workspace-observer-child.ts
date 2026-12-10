@@ -1,7 +1,4 @@
-import {
-  createHostWatcher,
-  setParcelWatcherBackend,
-} from "@omnyo/host-watcher";
+import { createHostWatcher, setParcelWatcherBackend } from "./watcher/index.js";
 import parcelWatcher from "@parcel/watcher";
 import { enableInheritedProcessGroup } from "@omnyo/process-utils";
 import { WatchManager } from "./watch-manager.js";

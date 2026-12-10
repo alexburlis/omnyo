@@ -1,4 +1,4 @@
-import type { HeaderPair } from "@omnyo/tunnel-contract";
+import type { HeaderPair } from "@omnyo/tunnel-client/contract";
 import { brandTile, eyebrow, page } from "../account/html.js";
 import { TUNNEL_OFFLINE_HEADER } from "../gate/protocol-headers.js";
 

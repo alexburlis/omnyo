@@ -8,7 +8,7 @@ import {
   decodeFrame,
   encodeFrame,
   type Frame,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import { TunnelSession } from "../src/session.js";
 
 class FakeTunnel extends EventEmitter {

@@ -95,6 +95,11 @@
       "types": "./src/plugin-interaction-limits.ts",
       "default": "./src/plugin-interaction-limits.ts"
     },
+    "./plugin-mention-triggers": {
+      "source": "./src/plugin-mention-triggers.ts",
+      "types": "./src/plugin-mention-triggers.ts",
+      "default": "./src/plugin-mention-triggers.ts"
+    },
     "./project": {
       "source": "./src/project.ts",
       "types": "./src/project.ts",

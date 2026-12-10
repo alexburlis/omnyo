@@ -14,9 +14,10 @@ const workspaceRoot = resolve(here, "..", "..", "..");
 
 const hostWatcherEntry = resolve(
   workspaceRoot,
-  "packages",
-  "host-watcher",
+  "apps",
+  "host-daemon",
   "src",
+  "watcher",
   "index.ts",
 );
 

@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { encodeFrame, type Frame } from "@omnyo/tunnel-contract";
+import { encodeFrame, type Frame } from "@omnyo/tunnel-client/contract";
 import { TunnelSession, type StreamOriginResult } from "../src/session.js";
 
 describe("tunnel session disposal", () => {

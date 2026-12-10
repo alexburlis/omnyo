@@ -4,7 +4,7 @@ import {
   type HostDaemonOnlineRpcRequestMessage,
   type HostDaemonOnlineRpcResponseMessage,
 } from "@omnyo/host-daemon-contract";
-import { WorkspaceError } from "@omnyo/host-workspace";
+import { WorkspaceError } from "../../src/workspace/index.js";
 import {
   encodeClientTurnRequestIdNumber,
   type ClientTurnRequestId,

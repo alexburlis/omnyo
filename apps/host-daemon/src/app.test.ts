@@ -18,7 +18,7 @@ import {
   type HostDaemonInteractiveRequestResponse,
   type HostDaemonContributedEnvEntry,
 } from "@omnyo/host-daemon-contract";
-import type { HostWatcher } from "@omnyo/host-watcher";
+import type { HostWatcher } from "./watcher/index.js";
 import { setProcessErrorReportingEnabled } from "@omnyo/process-utils/error-reporting";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { afterEach, describe, expect, it, vi } from "vitest";

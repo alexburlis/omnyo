@@ -326,7 +326,7 @@ lifecycle.
 
 Host production code may import public `@omnyo/plugin-sdk` entrypoints, Node
 APIs, and ordinary third-party dependencies. It must not import private
-monorepo packages such as `@omnyo/domain`, `@omnyo/host-workspace`, or any other
+monorepo packages such as `@omnyo/domain`, `@omnyo/server-contract`, or any other
 `@omnyo/*` package; the host artifact build rejects those imports anywhere in its
 dependency graph, including type-only imports and relative paths that resolve
 into a private package. Keep shared contract types plugin-local and validate

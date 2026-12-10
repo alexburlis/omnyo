@@ -28,7 +28,7 @@ import { TunnelSession } from "@omnyo/tunnel-client";
 import {
   PROTOCOL_VERSION,
   TUNNEL_PROTOCOL_QUERY_PARAM,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import {

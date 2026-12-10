@@ -22,7 +22,7 @@
     "@omnyo/domain": "workspace:*",
     "@omnyo/process-utils": "workspace:*",
     "@omnyo/server-contract": "workspace:*",
-    "@omnyo/tunnel-contract": "workspace:*",
+    "@omnyo/tunnel-client": "workspace:*",
     "acme-client": "5.4.0",
     "better-auth": "^1.7.14",
     "better-sqlite3": "12.10.0",
@@ -34,7 +34,6 @@
   },
   "devDependencies": {
     "@omnyo/tsconfig": "workspace:*",
-    "@omnyo/tunnel-client": "workspace:*",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.0.0",
     "@types/ws": "^8.18.1",

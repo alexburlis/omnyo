@@ -11,7 +11,7 @@ import {
   decodeFrame,
   encodeFrame,
   type Frame,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import type {
   LogFieldValue,
   RelayLogger,

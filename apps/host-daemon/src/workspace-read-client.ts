@@ -1,4 +1,4 @@
-import type { HostWatcher, CatalogCacheScope } from "@omnyo/host-watcher";
+import type { HostWatcher, CatalogCacheScope } from "./watcher/index.js";
 import { CatalogWatchOwner } from "./catalog-watch-owner.js";
 import type { ChildProcess } from "node:child_process";
 import { Socket } from "node:net";
@@ -14,7 +14,7 @@ import {
   WorkspaceError,
   type HostWorkspace,
   type ProvisionWorkspaceArgs,
-} from "@omnyo/host-workspace";
+} from "./workspace/index.js";
 import {
   parseHostDaemonOnlineRpcResultForCommand,
   type HostDaemonOnlineRpcResult,

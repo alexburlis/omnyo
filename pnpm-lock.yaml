@@ -203,9 +203,6 @@ importers:
       '@omnyo/domain':
         specifier: workspace:*
         version: link:../../packages/domain
-      '@omnyo/fuzzy-match':
-        specifier: workspace:*
-        version: link:../../packages/fuzzy-match
       '@omnyo/host-daemon-contract':
         specifier: workspace:*
         version: link:../../packages/host-daemon-contract
@@ -329,6 +326,9 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
+      fzf:
+        specifier: ^0.5.2
+        version: 0.5.2
       jotai:
         specifier: ^2.19.0
         version: 2.19.0(@babel/core@7.29.6)(@babel/template@7.29.7)(@types/react@19.2.13)(react@19.2.4)
@@ -722,21 +722,9 @@ importers:
       '@omnyo/domain':
         specifier: workspace:*
         version: link:../../packages/domain
-      '@omnyo/fuzzy-match':
-        specifier: workspace:*
-        version: link:../../packages/fuzzy-match
       '@omnyo/host-daemon-contract':
         specifier: workspace:*
         version: link:../../packages/host-daemon-contract
-      '@omnyo/host-watcher':
-        specifier: workspace:*
-        version: link:../../packages/host-watcher
-      '@omnyo/host-workspace':
-        specifier: workspace:*
-        version: link:../../packages/host-workspace
-      '@omnyo/logger':
-        specifier: workspace:*
-        version: link:../../packages/logger
       '@omnyo/process-utils':
         specifier: workspace:*
         version: link:../../packages/process-utils
@@ -752,15 +740,15 @@ importers:
       '@omnyo/tunnel-client':
         specifier: workspace:*
         version: link:../../packages/tunnel-client
-      '@omnyo/tunnel-contract':
-        specifier: workspace:*
-        version: link:../../packages/tunnel-contract
       '@parcel/watcher':
         specifier: 2.5.6
         version: 2.5.6
       fs-native-extensions:
         specifier: 1.5.0
         version: 1.5.0
+      fzf:
+        specifier: ^0.5.2
+        version: 0.5.2
       gray-matter:
         specifier: ^4.0.3
         version: 4.0.3
@@ -1042,9 +1030,9 @@ importers:
       '@omnyo/server-contract':
         specifier: workspace:*
         version: link:../../packages/server-contract
-      '@omnyo/tunnel-contract':
+      '@omnyo/tunnel-client':
         specifier: workspace:*
-        version: link:../../packages/tunnel-contract
+        version: link:../../packages/tunnel-client
       acme-client:
         specifier: 5.4.0
         version: 5.4.0
@@ -1073,9 +1061,6 @@ importers:
       '@omnyo/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig
-      '@omnyo/tunnel-client':
-        specifier: workspace:*
-        version: link:../../packages/tunnel-client
       '@types/better-sqlite3':
         specifier: ^7.6.12
         version: 7.6.13
@@ -1124,9 +1109,6 @@ importers:
       '@omnyo/host-daemon-contract':
         specifier: workspace:*
         version: link:../../packages/host-daemon-contract
-      '@omnyo/logger':
-        specifier: workspace:*
-        version: link:../../packages/logger
       '@omnyo/plugin-build':
         specifier: workspace:*
         version: link:../../packages/plugin-build
@@ -1151,6 +1133,9 @@ importers:
       '@omnyo/thread-view':
         specifier: workspace:*
         version: link:../../packages/thread-view
+      '@omnyo/tunnel-client':
+        specifier: workspace:*
+        version: link:../../packages/tunnel-client
       '@opentelemetry/api':
         specifier: 1.9.1
         version: 1.9.1
@@ -1227,12 +1212,6 @@ importers:
       '@omnyo/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig
-      '@omnyo/tunnel-client':
-        specifier: workspace:*
-        version: link:../../packages/tunnel-client
-      '@omnyo/tunnel-contract':
-        specifier: workspace:*
-        version: link:../../packages/tunnel-contract
       '@types/better-sqlite3':
         specifier: ^7.6.12
         version: 7.6.13
@@ -1743,6 +1722,15 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.10
+      pino:
+        specifier: ^9.6.0
+        version: 9.14.0
+      pino-pretty:
+        specifier: ^13.0.0
+        version: 13.1.3
+      pino-roll:
+        specifier: ^4.0.0
+        version: 4.0.0
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -1875,25 +1863,6 @@ importers:
         specifier: npm:typescript@^7.0.2
         version: typescript@7.0.2
 
-  packages/fuzzy-match:
-    dependencies:
-      fzf:
-        specifier: ^0.5.2
-        version: 0.5.2
-    devDependencies:
-      '@omnyo/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      typescript:
-        specifier: npm:@typescript/typescript6@^6.0.2
-        version: '@typescript/typescript6@6.0.2'
-      typescript-7:
-        specifier: npm:typescript@^7.0.2
-        version: typescript@7.0.2
-      vitest:
-        specifier: 4.1.11
-        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@24.12.4)(@vitest/coverage-v8@4.1.11)(jsdom@29.0.1(@noble/hashes@2.4.0))(msw@2.12.14(@types/node@24.12.4)(@typescript/typescript6@6.0.2))(vite@8.1.6(@types/node@24.12.4)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.1)(yaml@2.8.3))
-
   packages/host-daemon-contract:
     dependencies:
       '@omnyo/domain':
@@ -1912,90 +1881,6 @@ importers:
       '@omnyo/test-helpers':
         specifier: workspace:*
         version: link:../test-helpers
-      '@omnyo/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.10
-      typescript:
-        specifier: npm:@typescript/typescript6@^6.0.2
-        version: '@typescript/typescript6@6.0.2'
-      typescript-7:
-        specifier: npm:typescript@^7.0.2
-        version: typescript@7.0.2
-
-  packages/host-watcher:
-    dependencies:
-      '@omnyo/domain':
-        specifier: workspace:*
-        version: link:../domain
-      '@omnyo/process-utils':
-        specifier: workspace:*
-        version: link:../process-utils
-      '@parcel/watcher':
-        specifier: 2.5.6
-        version: 2.5.6
-    devDependencies:
-      '@omnyo/test-helpers':
-        specifier: workspace:*
-        version: link:../test-helpers
-      '@omnyo/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.10
-      typescript:
-        specifier: npm:@typescript/typescript6@^6.0.2
-        version: '@typescript/typescript6@6.0.2'
-      typescript-7:
-        specifier: npm:typescript@^7.0.2
-        version: typescript@7.0.2
-
-  packages/host-workspace:
-    dependencies:
-      '@omnyo/domain':
-        specifier: workspace:*
-        version: link:../domain
-      '@omnyo/process-utils':
-        specifier: workspace:*
-        version: link:../process-utils
-      omnyo-environment-provider-host:
-        specifier: workspace:*
-        version: link:../environment-provider-host
-    devDependencies:
-      '@omnyo/test-helpers':
-        specifier: workspace:*
-        version: link:../test-helpers
-      '@omnyo/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.10
-      typescript:
-        specifier: npm:@typescript/typescript6@^6.0.2
-        version: '@typescript/typescript6@6.0.2'
-      typescript-7:
-        specifier: npm:typescript@^7.0.2
-        version: typescript@7.0.2
-
-  packages/logger:
-    dependencies:
-      '@omnyo/config':
-        specifier: workspace:*
-        version: link:../config
-      pino:
-        specifier: ^9.6.0
-        version: 9.14.0
-      pino-pretty:
-        specifier: ^13.0.0
-        version: 13.1.3
-      pino-roll:
-        specifier: ^4.0.0
-        version: 4.0.0
-    devDependencies:
       '@omnyo/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
@@ -2889,9 +2774,6 @@ importers:
 
   packages/tunnel-client:
     dependencies:
-      '@omnyo/tunnel-contract':
-        specifier: workspace:*
-        version: link:../tunnel-contract
       hono:
         specifier: ^4.13.18
         version: 4.13.18
@@ -2908,24 +2790,6 @@ importers:
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
-      typescript:
-        specifier: npm:@typescript/typescript6@^6.0.2
-        version: '@typescript/typescript6@6.0.2'
-      typescript-7:
-        specifier: npm:typescript@^7.0.2
-        version: typescript@7.0.2
-      vitest:
-        specifier: 4.1.11
-        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@22.19.10)(@vitest/coverage-v8@4.1.11)(jsdom@29.0.1(@noble/hashes@2.4.0))(msw@2.12.14(@types/node@22.19.10)(@typescript/typescript6@6.0.2))(vite@8.1.6(@types/node@22.19.10)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.1)(yaml@2.8.3))
-
-  packages/tunnel-contract:
-    devDependencies:
-      '@omnyo/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.10
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -3496,9 +3360,6 @@ importers:
       '@omnyo/tunnel-client':
         specifier: workspace:*
         version: link:../../packages/tunnel-client
-      '@omnyo/tunnel-contract':
-        specifier: workspace:*
-        version: link:../../packages/tunnel-contract
       qrcode:
         specifier: ^1.5.4
         version: 1.5.4

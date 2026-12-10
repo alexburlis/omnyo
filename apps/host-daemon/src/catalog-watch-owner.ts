@@ -3,7 +3,7 @@ import {
   type CatalogWatch,
   type CatalogCacheScope,
   type HostWatcher,
-} from "@omnyo/host-watcher";
+} from "./watcher/index.js";
 
 interface Interest {
   scope: CatalogCacheScope;

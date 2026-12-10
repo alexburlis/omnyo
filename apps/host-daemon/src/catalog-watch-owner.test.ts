@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createHostWatcher, type WatchPathRootArgs } from "@omnyo/host-watcher";
+import { createHostWatcher, type WatchPathRootArgs } from "./watcher/index.js";
 import { expect, it, vi } from "vitest";
 import { CatalogWatchOwner } from "./catalog-watch-owner.js";
 

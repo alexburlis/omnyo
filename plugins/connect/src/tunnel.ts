@@ -11,7 +11,7 @@ import {
   PROTOCOL_VERSION,
   TUNNEL_PROTOCOL_QUERY_PARAM,
   TUNNEL_REPLACED_CLOSE_REASON,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import {
   humanizeTransportError,
   ReconnectBackoff,
@@ -42,7 +42,10 @@ const TUNNEL_REPLACED_RETRY_MS = 5 * 60_000;
 const NETWORK_WATCH_INTERVAL_MS = 5_000;
 
 export function computeNetworkFingerprint(
-  interfaces: Record<string, NetworkInterfaceInfo[] | undefined> = networkInterfaces(),
+  interfaces: Record<
+    string,
+    NetworkInterfaceInfo[] | undefined
+  > = networkInterfaces(),
 ): string {
   const entries: string[] = [];
 
@@ -410,7 +413,9 @@ export class ConnectTunnel {
     if (this.identity === null || !this.enabled) return;
 
     if (this.tunnelState.kind === "connected") {
-      this.options.log.info("network interface change detected; probing tunnel");
+      this.options.log.info(
+        "network interface change detected; probing tunnel",
+      );
       this.tunnelState.session.probeNow();
 
       return;

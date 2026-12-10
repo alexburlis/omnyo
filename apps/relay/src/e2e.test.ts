@@ -17,7 +17,7 @@ import { TunnelSession, type StreamOriginResult } from "@omnyo/tunnel-client";
 import {
   PROTOCOL_VERSION,
   TUNNEL_PROTOCOL_QUERY_PARAM,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import { createFileCertificateStore } from "./acme.js";
 import {
   type GitHubOAuthStub,

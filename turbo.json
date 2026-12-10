@@ -141,9 +141,6 @@
       "outputs": ["dist/**"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/desktop-contract/package.json",
-        "$TURBO_ROOT$/packages/desktop-contract/src/**",
-        "$TURBO_ROOT$/packages/desktop-contract/tsconfig*.json",
         "$TURBO_ROOT$/plugins/omnyo-guide/skills/**",
         "$TURBO_ROOT$/packages/tsconfig/*.json",
         "$TURBO_ROOT$/pnpm-workspace.yaml",
@@ -413,7 +410,7 @@
         "@omnyo/server#generate:omnyo-official-marketplace",
         "@omnyo/templates#generate:templates",
         "@omnyo/plugin-build#generate",
-        "@omnyo/plugin-sdk#build:runtime"
+        "@omnyo/plugin-sdk#build"
       ],
       "cache": false,
       "persistent": true,
@@ -636,11 +633,6 @@
       "outputs": [".vitest-report/**"]
     },
     "@omnyo/server-archive#test": {
-      "dependsOn": ["//#ensure-native-modules", "topo"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest*.ts"],
-      "outputs": [".vitest-report/**"]
-    },
-    "@omnyo/host-workspace#test": {
       "dependsOn": ["//#ensure-native-modules", "topo"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest*.ts"],
       "outputs": [".vitest-report/**"]
@@ -1076,17 +1068,6 @@
       ],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest*.ts"],
       "outputs": [".vitest-report/**"]
-    },
-    "@omnyo/plugin-sdk#build:runtime": {
-      "env": ["OMNYO_DISABLE_PUBLIC_COLLECTION"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/scripts/build-utils.mjs",
-        "$TURBO_ROOT$/scripts/public-beta-collection.mjs",
-        "$TURBO_ROOT$/packages/plugin-build/src/zod-locale-stub.mjs"
-      ],
-      "outputs": ["dist/**"],
-      "dependsOn": ["topo"]
     },
     // ---- In-repo plugins typecheck against the SDK's bundled .d.ts ----------
     // Either through a tsconfig `paths` map or through the workspace symlink's

@@ -1,4 +1,4 @@
-import { fuzzyMatchText } from "@omnyo/fuzzy-match";
+import { fuzzyMatchText } from "@/lib/fuzzy-match-text";
 import { PERSONAL_PROJECT_ID, type Thread } from "@omnyo/domain";
 import type {
   PromptMentionSuggestion,

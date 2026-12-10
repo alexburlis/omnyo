@@ -3,7 +3,11 @@ import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
-import { decodeFrame, encodeFrame, type Frame } from "@omnyo/tunnel-contract";
+import {
+  decodeFrame,
+  encodeFrame,
+  type Frame,
+} from "@omnyo/tunnel-client/contract";
 import {
   TUNNEL_PROOF_HEADER,
   TunnelSession,

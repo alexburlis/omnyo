@@ -2838,12 +2838,18 @@ describe("finished subtitles", () => {
       ],
     };
 
+    const testRpc: PluginRpcTestHandlers<GlanceRpcContract> = {
+      ...rpc,
+      "work.retryFailure": retrySpy,
+      "work.dismissFailure": dismissSpy,
+    };
+
     const slot = renderSlot(
       composerReadiness(),
       {},
       {
         pluginId: "glance",
-        rpc: { ...rpc, "work.retryFailure": retrySpy, "work.dismissFailure": dismissSpy },
+        rpc: testRpc,
         composer: { scope: { kind: "thread", threadId: "thr_release" } },
         sidebarThreads: { threads: [thread("thr_release")] },
         experimental_threadWork: { thr_release: failedWork },

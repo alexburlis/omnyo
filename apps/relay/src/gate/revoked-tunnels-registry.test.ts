@@ -11,7 +11,7 @@ import {
   TUNNEL_PROTOCOL_QUERY_PARAM,
   decodeFrame,
   encodeFrame,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import { parseRelayConfig } from "../config.js";
 import type { RelayDeps, TunnelRegistry } from "../contracts.js";
 import { type RelayDatabase, openRelayDatabase } from "../db.js";

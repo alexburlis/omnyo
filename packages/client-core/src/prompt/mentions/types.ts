@@ -4,7 +4,7 @@ import type {
   ProviderCommandSource,
 } from "@omnyo/server-contract";
 import type { PromptMentionCommandTrigger } from "@omnyo/domain";
-import type { PluginMentionTrigger } from "./plugin-mention-triggers.js";
+import type { PluginMentionTrigger } from "@omnyo/domain/plugin-mention-triggers";
 import type { OrderedMentionSuggestions } from "./mention-candidates.js";
 
 export {

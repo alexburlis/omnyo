@@ -11,12 +11,12 @@ import {
 import type { ThreadEvent } from "@omnyo/domain";
 import { threadScope, turnScope } from "@omnyo/domain";
 import type { HostDaemonInjectedSkillSource } from "@omnyo/host-daemon-contract";
-import type { HostWatcher } from "@omnyo/host-watcher";
+import type { HostWatcher } from "./watcher/index.js";
 import {
   provisionWorkspace,
   type HostWorkspace,
   type ProvisionWorkspaceArgs,
-} from "@omnyo/host-workspace";
+} from "./workspace/index.js";
 import {
   createDeferredPromise,
   makeWorkspaceMergeBase,

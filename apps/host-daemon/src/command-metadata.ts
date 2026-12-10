@@ -21,7 +21,7 @@ import {
   type CatalogCacheScope,
   type CatalogWatch,
   type HostWatcher,
-} from "@omnyo/host-watcher";
+} from "./watcher/index.js";
 import type { HostDaemonOnlineRpcResult } from "@omnyo/host-daemon-contract";
 import { CatalogWatchOwner } from "./catalog-watch-owner.js";
 import { discoverProviderCommands } from "./command-discovery.js";

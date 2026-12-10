@@ -180,7 +180,7 @@ it.skipIf(!process.env.OMNYO_FRONTEND_MEASUREMENT_OUTPUT)(
       data: { itemId: "heavy-answer", delta: heavyText + "\n" },
     });
 
-    const coverageThreads = [];
+    const coverageThreads: ReturnType<typeof createThread>[] = [];
 
     if (coverageFixture) {
       for (let index = 2; index <= 53; index++) {

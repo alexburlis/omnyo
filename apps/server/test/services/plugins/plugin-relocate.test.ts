@@ -18,7 +18,7 @@ import {
   upsertInstalledPlugin,
   type DbConnection,
 } from "@omnyo/db";
-import type { Logger } from "@omnyo/logger";
+import type { Logger } from "@omnyo/config/logger-runtime";
 import {
   buildPluginServer,
   resolvePluginBuildToolchain,

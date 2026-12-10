@@ -9,7 +9,7 @@ import {
   decodeFrame,
   encodeFrame,
   type Frame,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import type { TunnelRegistry } from "../contracts.js";
 import { openRelayDatabase, type RelayDatabase } from "../db.js";
 import { meteredBody } from "../gate/streams.js";

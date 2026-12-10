@@ -51,7 +51,7 @@ The filesystem exceptions in `.oxlintrc.json` cover plugin installation and
 catalogs, skills staged on the server, coordinator moves, encrypted machine
 environment storage, bootstrap and distribution artifacts, server themes,
 primary-host identity, data-directory agent instructions and startup. These
-exceptions retain the ban on importing host-workspace and host-watcher modules.
+exceptions retain the ban on importing host-daemon workspace and watcher modules.
 The stopped identity controller and its entry read only bound server profile and
 artifact inputs through the existing maintenance and archive owners.
 The finite worker bridge artifact owner reads its protected selection and verified

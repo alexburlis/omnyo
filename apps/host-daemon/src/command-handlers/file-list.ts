@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { fuzzyMatchPaths } from "@omnyo/fuzzy-match";
-import { detectGitRepo, runGit } from "@omnyo/host-workspace";
+import { fuzzyMatchPaths } from "../fuzzy-match-paths.js";
+import { detectGitRepo, runGit } from "../workspace/index.js";
 import type {
   HostPathEntry,
   HostPathEntryKind,

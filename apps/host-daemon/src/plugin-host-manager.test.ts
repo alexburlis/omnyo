@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HostDaemonOnlineRpcCommand } from "@omnyo/host-daemon-contract";
-import type { WatchPathRootArgs } from "@omnyo/host-watcher";
+import type { WatchPathRootArgs } from "./watcher/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PluginHostManager } from "./plugin-host-manager.js";
 import {

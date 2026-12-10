@@ -1,4 +1,4 @@
-import type { HeaderPair } from "@omnyo/tunnel-contract";
+import type { HeaderPair } from "@omnyo/tunnel-client/contract";
 
 export const TUNNEL_TARGET_HEADER = "x-omnyo-tunnel-target";
 

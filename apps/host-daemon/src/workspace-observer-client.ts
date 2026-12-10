@@ -8,7 +8,7 @@ import type {
   WatchWorkspaceArgs,
   WatchPathRootArgs,
   WatchThreadStorageArgs,
-} from "@omnyo/host-watcher";
+} from "./watcher/index.js";
 import type { HostDaemonWatchSet } from "@omnyo/host-daemon-contract";
 import type { HostDaemonLogger } from "./logger.js";
 import { readProviderProcessMemory } from "./memory-pressure.js";

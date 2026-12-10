@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { FileLockTimeoutError, withFileLock } from "@omnyo/config/file-lock";
 import { enableInheritedProcessGroup } from "@omnyo/process-utils";
-import { provisionWorkspace } from "@omnyo/host-workspace";
+import { provisionWorkspace } from "./workspace/index.js";
 import { CommandMetadataCatalog } from "./command-metadata.js";
 import { readWorkspaceAgentContext } from "./command-handlers/workspace-agent-context.js";
 import { collectLocalSkillSource } from "./injected-skills.js";

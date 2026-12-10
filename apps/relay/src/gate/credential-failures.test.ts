@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION } from "@omnyo/tunnel-contract";
+import { PROTOCOL_VERSION } from "@omnyo/tunnel-client/contract";
 import { and, count, eq } from "drizzle-orm";
 import { auditLog } from "../connect-db/index.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

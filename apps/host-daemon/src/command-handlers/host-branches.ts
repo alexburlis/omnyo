@@ -15,7 +15,7 @@ import {
   readDefaultBranchRefs,
   type GitProcessOptions,
   withGitRefMutationLock,
-} from "@omnyo/host-workspace";
+} from "../workspace/index.js";
 import type { HostDaemonOnlineRpcResult } from "@omnyo/host-daemon-contract";
 import { CommandDispatchError } from "../command-errors.js";
 import type {

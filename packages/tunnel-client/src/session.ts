@@ -13,11 +13,20 @@ import {
   MAX_WS_DATA_BYTES,
   decodeFrame,
   encodeFrame,
+  sanitizeWsCloseCode as sanitizeContractWsCloseCode,
+  truncateWsCloseReason,
   type Frame,
   type HeaderPair,
   type OpenHttpFrame,
   type OpenWsFrame,
-} from "@omnyo/tunnel-contract";
+} from "./contract.js";
+
+export function sanitizeWsCloseCode(code: number): number {
+  return sanitizeContractWsCloseCode(code);
+}
+
+export { truncateWsCloseReason };
+
 import { headersForLoopbackRequest } from "./headers.js";
 import type { TunnelClientLogger } from "./logger.js";
 import { getTunnelProof } from "./proof.js";
@@ -49,8 +58,6 @@ export const MAX_WS_STREAM_BUFFERED_BYTES = 8 * 1024 * 1024;
 export const MAX_TOTAL_BUFFERED_BYTES = 64 * 1024 * 1024;
 
 export const MAX_CONCURRENT_STREAMS = 256;
-
-const MAX_WS_CLOSE_REASON_BYTES = 123;
 
 const UNREGISTERED_PORT_BODY = "this port is not shared";
 
@@ -87,35 +94,12 @@ interface QueuedSend {
 
 const textEncoder = new TextEncoder();
 
-export function sanitizeWsCloseCode(code: number): number {
-  return code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
-}
-
 function wireWsCloseCode(code: number): number {
   return (code >= 1000 && code <= 1003) ||
     (code >= 1007 && code <= 1014) ||
     (code >= 3000 && code <= 4999)
     ? code
     : 1000;
-}
-
-export function truncateWsCloseReason(reason: string): string {
-  if (Buffer.byteLength(reason, "utf8") <= MAX_WS_CLOSE_REASON_BYTES) {
-    return reason;
-  }
-
-  let out = "";
-  let bytes = 0;
-
-  for (const char of reason) {
-    const size = Buffer.byteLength(char, "utf8");
-
-    if (bytes + size > MAX_WS_CLOSE_REASON_BYTES) break;
-    out += char;
-    bytes += size;
-  }
-
-  return out;
 }
 
 function safeCloseWs(
@@ -682,7 +666,10 @@ export class TunnelSession {
     }
 
     if (entry !== undefined) {
-      this.bulkQueuedBytes = Math.max(0, this.bulkQueuedBytes - entry.byteLength);
+      this.bulkQueuedBytes = Math.max(
+        0,
+        this.bulkQueuedBytes - entry.byteLength,
+      );
     }
 
     return entry;

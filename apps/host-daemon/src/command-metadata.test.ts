@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
-import { createHostWatcher, type WatchPathRootArgs } from "@omnyo/host-watcher";
+import { createHostWatcher, type WatchPathRootArgs } from "./watcher/index.js";
 import {
   EMPTY_PROVIDER_NATIVE_ROOTS,
   EMPTY_PROVIDER_RESOLVED_NATIVE_ROOTS,

@@ -10,7 +10,7 @@ import type {
   HostDaemonDaemonWsMessage,
   TerminalForegroundResult,
 } from "@omnyo/host-daemon-contract";
-import type { HostWorkspace } from "@omnyo/host-workspace";
+import type { HostWorkspace } from "../workspace/index.js";
 import {
   createDeferredPromise,
   makeWorkspaceMergeBase,

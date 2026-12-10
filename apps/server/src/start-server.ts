@@ -32,7 +32,7 @@ import type { ServerConfig } from "@omnyo/config/server";
 import { readOrCreateLocalAuthToken } from "@omnyo/config/local-auth";
 import { isLoopbackHostname } from "@omnyo/config/loopback";
 import { toOptionalString } from "@omnyo/config/strings";
-import { createLogger } from "@omnyo/logger";
+import { createLogger } from "@omnyo/config/logger-runtime";
 import {
   buildUncaughtExceptionDiagnostic,
   captureProcessError,

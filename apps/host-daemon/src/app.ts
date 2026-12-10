@@ -99,7 +99,7 @@ import {
   readWorkerRuntimeVersion,
   resolvePackagedOmnyoAppRoot,
 } from "./server-move/package-layout.js";
-import type { HostWatcher } from "@omnyo/host-watcher";
+import type { HostWatcher } from "./watcher/index.js";
 import { PluginHostManager } from "./plugin-host-manager.js";
 import { writeMachineSuspensionMarker } from "./suspension-marker.js";
 import {

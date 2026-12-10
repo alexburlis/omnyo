@@ -11,7 +11,7 @@ import {
   readGitBlob,
   WorkspaceError,
   type GitProcessOptions,
-} from "@omnyo/host-workspace";
+} from "../workspace/index.js";
 import { isPathWithinDirectory } from "@omnyo/process-utils";
 import {
   CommandDispatchError,
@@ -700,7 +700,8 @@ export async function readFileChunkForTransport(
 
       try {
         const result = await readChunkFromHandle(cached.handle, args);
-        reachedEofOrChanged = args.offset + result.content.length >= result.sizeBytes;
+        reachedEofOrChanged =
+          args.offset + result.content.length >= result.sizeBytes;
 
         return result;
       } catch (error) {

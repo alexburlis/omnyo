@@ -13,7 +13,7 @@ import {
   TUNNEL_PROTOCOL_QUERY_PARAM,
   TEAM_ROLE_PROTOCOL_VERSION,
   type HeaderPair,
-} from "@omnyo/tunnel-contract";
+} from "@omnyo/tunnel-client/contract";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   RELAY_RATE_LIMITS,

@@ -34,6 +34,11 @@
       "types": "./src/logger.ts",
       "default": "./src/logger.ts"
     },
+    "./logger-runtime": {
+      "source": "./src/logger-runtime.ts",
+      "types": "./src/logger-runtime.ts",
+      "default": "./src/logger-runtime.ts"
+    },
     "./cli": {
       "source": "./src/cli.ts",
       "types": "./src/cli.ts",
@@ -211,9 +216,28 @@
     "fs-native-extensions": "1.5.0",
     "zod": "4.6.7"
   },
+  "peerDependencies": {
+    "pino": "^9.6.0",
+    "pino-pretty": "^13.0.0",
+    "pino-roll": "^4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "pino": {
+      "optional": true
+    },
+    "pino-pretty": {
+      "optional": true
+    },
+    "pino-roll": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@omnyo/tsconfig": "workspace:*",
     "@types/node": "^22.0.0",
+    "pino": "^9.6.0",
+    "pino-pretty": "^13.0.0",
+    "pino-roll": "^4.0.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-7": "npm:typescript@^7.0.2"
   }

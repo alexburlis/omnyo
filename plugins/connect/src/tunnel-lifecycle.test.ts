@@ -3,7 +3,7 @@ import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { ShareHostResolver } from "./hosts.js";
 import { ShareRegistry } from "./shares.js";
 import { TEST_ACCOUNT } from "./testing/fake-account.js";
-import { HEARTBEAT_RESPONSE } from "@omnyo/tunnel-contract";
+import { HEARTBEAT_RESPONSE } from "@omnyo/tunnel-client/contract";
 
 interface FakeWebSocketOptions {
   handshakeTimeout?: number;
@@ -679,10 +679,13 @@ describe("ConnectTunnel socket lifecycle", () => {
     vi.useFakeTimers();
     let fingerprint = "en0:IPv4:192.168.1.10";
 
-    const { fakeHost, tunnel } = createTunnelFixture(async () => SERVER_CREDENTIAL, {
-      getNetworkFingerprint: () => fingerprint,
-      networkCheckIntervalMs: 1_000,
-    });
+    const { fakeHost, tunnel } = createTunnelFixture(
+      async () => SERVER_CREDENTIAL,
+      {
+        getNetworkFingerprint: () => fingerprint,
+        networkCheckIntervalMs: 1_000,
+      },
+    );
 
     try {
       await tunnel.start();
@@ -709,10 +712,13 @@ describe("ConnectTunnel socket lifecycle", () => {
     vi.useFakeTimers();
     let fingerprint = "en0:IPv4:192.168.1.10";
 
-    const { fakeHost, tunnel } = createTunnelFixture(async () => SERVER_CREDENTIAL, {
-      getNetworkFingerprint: () => fingerprint,
-      networkCheckIntervalMs: 1_000,
-    });
+    const { fakeHost, tunnel } = createTunnelFixture(
+      async () => SERVER_CREDENTIAL,
+      {
+        getNetworkFingerprint: () => fingerprint,
+        networkCheckIntervalMs: 1_000,
+      },
+    );
 
     try {
       await tunnel.start();

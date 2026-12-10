@@ -4,7 +4,7 @@ import {
   runGit,
   WorkspaceError,
   type GitProcessOptions,
-} from "@omnyo/host-workspace";
+} from "../workspace/index.js";
 import { ExpectedCommandDispatchError } from "../command-errors.js";
 
 const PROJECT_CLONE_TIMEOUT_MS = 20 * 60 * 1000;
