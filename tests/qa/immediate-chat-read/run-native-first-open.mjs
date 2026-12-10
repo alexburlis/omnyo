@@ -277,7 +277,11 @@ try {
     if (!row.imageOnly) {
       metrics.push(["text", row.textMs], ["title", row.titleMs]);
 
-      if (row.kind.startsWith("private-"))
+      if (
+        row.kind.startsWith("private-") ||
+        row.kind === "startup-shell-held" ||
+        typeof row.sidebarFirstVisibleMs === "number"
+      )
         metrics.push(["firstSidebar", row.sidebarFirstVisibleMs]);
     }
 
