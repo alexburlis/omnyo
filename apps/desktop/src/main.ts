@@ -9,6 +9,7 @@ import {
 } from "./desktop-read-grant-enrollment.js";
 import { desktopWindowIsFocused } from "./desktop-window-chrome-state.js";
 import { registerDesktopNativeMenuIpc } from "./desktop-native-menu-ipc.js";
+import { createSettingsOpener } from "./desktop-open-settings.js";
 import {
   parseSkillPackImportLink,
   SkillPackImportQueue,
@@ -1547,6 +1548,22 @@ function dispatchFocusedWindowCommand(
   );
 }
 
+const openSettingsInApplicationWindow = createSettingsOpener({
+  getApplicationWindow: getFocusedApplicationWindow,
+  getCurrentWindowUrl: () => currentWindowUrl,
+  isAppLoaded: () => omnyoAppLoaded,
+  sendOpenSettings(browserWindow) {
+    sendToApplicationRenderer(
+      browserWindow,
+      OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
+      "settings.open",
+    );
+  },
+  createWindow: (initialUrl) =>
+    createApplicationWindow({ initialUrl, stateKey: null }),
+  logWarning: (message) => desktopLogger.warn(message),
+});
+
 /** The focused window's summary, else any window's: Help stays filled while Settings or DevTools has focus. */
 function focusedVersionSummary(): OmnyoDesktopVersionSummary | undefined {
   return (
@@ -1623,19 +1640,7 @@ function refreshApplicationMenu(): void {
     reopenClosedTab() {
       dispatchFocusedWindowCommand("panel.reopenClosedTab");
     },
-    openSettings() {
-      // INVARIANT: macOS keeps running with no windows, so Settings opens a fresh app window.
-      if (getFocusedApplicationWindow() === null && currentWindowUrl !== null) {
-        void createApplicationWindow({
-          initialUrl: new URL("/settings", currentWindowUrl).href,
-          stateKey: null,
-        });
-
-        return;
-      }
-
-      dispatchFocusedWindowCommand("settings.open");
-    },
+    openSettings: openSettingsInApplicationWindow,
     zoomFocusedPage(command) {
       zoomWebContents(electronWebContents.getFocusedWebContents(), command);
     },
