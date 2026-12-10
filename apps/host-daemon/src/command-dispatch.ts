@@ -86,6 +86,12 @@ import {
   openMacosPrivacySettings,
   repairMacosLaunchAgent,
 } from "./macos-launch-agent-repair.js";
+import {
+  applyMacosSpotlightExclusions,
+  inspectMacosSpotlight,
+  openMacosSpotlightSettings,
+  restoreMacosSpotlightBackup,
+} from "./macos-spotlight.js";
 
 const THREAD_STOP_ACTIVE_TURN_WAIT_MS = 5_000;
 
@@ -790,6 +796,31 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
   "host.macos_permissions.open_settings": async (command, options) =>
     openMacosPrivacySettings({
       permission: command.permission,
+      env: options.runtimeManager.getShellEnv(),
+    }),
+  "host.macos_spotlight": async (_command, options) =>
+    inspectMacosSpotlight({
+      dataDir: options.dataDir,
+      env: options.runtimeManager.getShellEnv(),
+    }),
+  "host.macos_spotlight.apply": async (command, options) =>
+    applyMacosSpotlightExclusions({
+      dataDir: options.dataDir,
+      ...(command.paths === null ? {} : { paths: command.paths }),
+      enableIndexing: command.enableIndexing,
+      rebuildIndex: command.rebuildIndex,
+      env: options.runtimeManager.getShellEnv(),
+    }),
+  "host.macos_spotlight.restore": async (command, options) =>
+    restoreMacosSpotlightBackup({
+      dataDir: options.dataDir,
+      ...(command.backupPath === null
+        ? {}
+        : { backupPath: command.backupPath }),
+      env: options.runtimeManager.getShellEnv(),
+    }),
+  "host.macos_spotlight.open_settings": async (_command, options) =>
+    openMacosSpotlightSettings({
       env: options.runtimeManager.getShellEnv(),
     }),
   "host.detect_provider_clis": async (command, options) => {

@@ -5376,6 +5376,129 @@ describe("PromptBoxInternal prompt actions", () => {
     expect(getPromptEditorElement().closest(".select-none")).toBeNull();
   });
 
+  it.each([
+    ["the leading group overflows", 120, 0, true],
+    ["a leading control spills past its own box", 60, 40, true],
+    ["everything fits", 60, 0, false],
+  ])(
+    "stacks the toolbar groups on their own lines only when %s",
+    (_case, leadingContentWidth, buttonSpill, narrow) => {
+      const widthOf = (element: Element, scroll: boolean) => {
+        if (element.hasAttribute("data-promptbox-action-row")) return 200;
+
+        if (element.hasAttribute("data-promptbox-expanded-only")) {
+          return scroll ? leadingContentWidth : 60;
+        }
+
+        if (
+          element.tagName === "BUTTON" &&
+          element.closest("[data-promptbox-expanded-only]") !== null
+        ) {
+          return scroll ? 28 + buttonSpill : 28;
+        }
+
+        return 0;
+      };
+
+      const clientWidth = vi
+        .spyOn(HTMLElement.prototype, "clientWidth", "get")
+        .mockImplementation(function (this: HTMLElement) {
+          return widthOf(this, false);
+        });
+
+      const scrollWidth = vi
+        .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+        .mockImplementation(function (this: HTMLElement) {
+          return widthOf(this, true);
+        });
+
+      try {
+        renderPromptBox("", {
+          props: { footerStart: <button type="button">Model</button> },
+        });
+        const actionRow = document.querySelector("[data-promptbox-action-row]");
+
+        const [start, end] = document.querySelectorAll(
+          "[data-promptbox-action-row] > [data-promptbox-standard-actions]",
+        );
+
+        expect(actionRow?.classList.contains("flex-wrap")).toBe(narrow);
+        expect(start?.classList.contains("basis-full")).toBe(narrow);
+        expect(start?.classList.contains("flex-1")).toBe(!narrow);
+        expect(end?.classList.contains("basis-full")).toBe(narrow);
+        expect(end?.classList.contains("shrink-0")).toBe(!narrow);
+      } finally {
+        clientWidth.mockRestore();
+        scrollWidth.mockRestore();
+      }
+    },
+  );
+
+  it("waits for a resize report before stacking the toolbar again after a release", () => {
+    let rowWidth = 200;
+    let leadingOverflows = true;
+    const observers: Array<() => void> = [];
+
+    const widthOf = (element: Element, scroll: boolean) => {
+      if (element.hasAttribute("data-promptbox-action-row")) return rowWidth;
+
+      if (element.hasAttribute("data-promptbox-expanded-only")) {
+        return scroll && leadingOverflows ? 120 : 60;
+      }
+
+      return 0;
+    };
+
+    const clientWidth = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return widthOf(this, false);
+      });
+
+    const scrollWidth = vi
+      .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return widthOf(this, true);
+      });
+
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          observers.push(callback);
+        }
+
+        observe() {}
+
+        unobserve() {}
+
+        disconnect() {}
+      },
+    );
+
+    const reportResize = () => act(() => observers.at(-1)?.());
+
+    try {
+      renderPromptBox("", {
+        props: { footerStart: <button type="button">Model</button> },
+      });
+      const actionRow = document.querySelector("[data-promptbox-action-row]");
+      expect(actionRow?.classList.contains("flex-wrap")).toBe(true);
+
+      rowWidth = 240;
+      reportResize();
+      expect(actionRow?.classList.contains("flex-wrap")).toBe(false);
+
+      leadingOverflows = false;
+      reportResize();
+      expect(actionRow?.classList.contains("flex-wrap")).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      clientWidth.mockRestore();
+      scrollWidth.mockRestore();
+    }
+  });
+
   it("keeps the custom caret reveal for composer-handled text pastes", async () => {
     const { changes, promptBoxRef } = renderPromptBox("");
 

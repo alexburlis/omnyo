@@ -1040,6 +1040,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
         <SplitWorkspaceSecondaryPanelHost
           focusedPaneId={effectiveMaximizedPaneId ?? layout.focusedPaneId}
           isPaneMaximized={effectiveMaximizedPaneId !== null}
+          layoutRoot={layout.root}
           registry={secondaryPanelRegistry}
         >
           <SplitTree
@@ -1715,6 +1716,7 @@ function NonThreadPaneContent({
       className={cn(
         "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
         !isBoundedPane && content.kind === "new-thread" && "-m-4 md:-m-5",
+        content.kind === "plugin-detail" && "@container/pane-host",
       )}
     >
       {!isBoundedPane && content.kind === "plugin-panel" ? (
@@ -1795,7 +1797,10 @@ function NonThreadPaneContent({
       <div
         data-pane-content=""
         className={cn(
-          "flex min-h-0 min-w-0 flex-1 flex-col p-4 md:p-5",
+          "flex min-h-0 min-w-0 flex-1 flex-col",
+          content.kind === "plugin-detail"
+            ? "px-4 py-4 @max-[25rem]/pane-host:px-0 md:py-5 @min-[25rem]/pane-host:md:px-5"
+            : "p-4 md:p-5",
           isBoundedPane && content.kind === "plugin-panel" && "isolate",
         )}
       >

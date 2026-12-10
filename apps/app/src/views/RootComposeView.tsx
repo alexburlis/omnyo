@@ -1,4 +1,6 @@
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { getPanelTabHistoryKey } from "@/components/secondary-panel/recentlyClosedPanelTabs";
 import {
   appendQuoteAndAttachmentsToDraft,
@@ -1139,9 +1141,7 @@ function RootComposeSurface({
   const rootPanelMetadataContent = useMemo(
     () => (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-1">
-        <EmptyStatePanel>
-          No thread details available.
-        </EmptyStatePanel>
+        <EmptyStatePanel>No thread details available.</EmptyStatePanel>
       </div>
     ),
     [],
@@ -1190,9 +1190,18 @@ function RootComposeSurface({
   if (!projects && sidebarNavigationError) {
     return (
       <PageShell contentClassName="min-h-full items-center justify-center">
-        <p className="py-12 text-center text-sm text-destructive-text">
-          Failed to load projects.
-        </p>
+        <div
+          role="alert"
+          className="flex w-full max-w-xl flex-col gap-2 px-4 py-12 text-sm text-destructive-text"
+        >
+          <p>Couldn't load your projects.</p>
+          <ErrorDetail
+            text={formatErrorForDisplay(
+              sidebarNavigationError,
+              "The server did not say why.",
+            )}
+          />
+        </div>
       </PageShell>
     );
   }

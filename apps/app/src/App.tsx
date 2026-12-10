@@ -33,6 +33,9 @@ import {
   useLocation,
   useParams,
 } from "react-router-dom";
+import { useAtomValue } from "jotai";
+import { splitLayoutAtom } from "./lib/split-layout/atoms";
+import { holdsPluginDetailRoute } from "./lib/split-layout/openPaneContentInSplit";
 import { AppLayout } from "./components/layout/AppLayout";
 import { NEEDS_YOU_ROUTE_PATH } from "./lib/needs-you-model";
 import { AuthCallbackView } from "./views/AuthCallbackView";
@@ -79,6 +82,7 @@ import {
   LEGACY_PROJECT_SETTINGS_ROUTE_PATH,
   PLUGIN_DETAIL_ROUTE_PATH,
   PLUGINS_ROUTE_PATH,
+  isPluginsRoutePath,
   REGISTRY_SKILL_DETAIL_ROUTE_PATH,
   REGISTRY_SKILLS_ROUTE_PATH,
   SKILL_DETAIL_ROUTE_PATH,
@@ -403,7 +407,11 @@ export function HashNavigationScroll() {
 function WorkspaceRoutes({ children }: { children: ReactNode }) {
   const router = useContext(RouterLocationContext);
   const { location } = router;
-  const workspace = isWorkspaceRoutePath(location.pathname);
+  const splitLayout = useAtomValue(splitLayoutAtom);
+
+  const workspace =
+    isWorkspaceRoutePath(location.pathname) ||
+    holdsPluginDetailRoute(splitLayout, location.pathname);
 
   const [lastWorkspace, setLastWorkspace] = useState<typeof router | null>(
     null,
@@ -506,6 +514,10 @@ export function AppRoutes() {
 
     return () => window.clearTimeout(timer);
   }, [deferRootComposePreload, isRootComposeView]);
+
+  const workspaceRouteElement = (
+    <WorkspaceOrPluginsRoute isThreadView={isThreadView} />
+  );
 
   return (
     <AppLayout>
@@ -628,27 +640,17 @@ export function AppRoutes() {
             path="/plugins/skill-discovery/marketplace"
             element={<LegacySkillMarketplaceRedirect />}
           />
-          <Route path={PLUGINS_ROUTE_PATH} element={<PluginsRoute />} />
-          <Route path={PLUGIN_DETAIL_ROUTE_PATH} element={<PluginsRoute />} />
+          <Route path={PLUGINS_ROUTE_PATH} element={workspaceRouteElement} />
+          <Route
+            path={PLUGIN_DETAIL_ROUTE_PATH}
+            element={workspaceRouteElement}
+          />
           <Route path={NEEDS_YOU_ROUTE_PATH} element={<NeedsYouRoute />} />
           <Route
             path={NATIVE_SHELL_ROUTE_PATH}
             element={<NativeShellRoute />}
           />
-          <Route
-            path="*"
-            element={
-              <Suspense
-                fallback={
-                  <RouteLoadingSkeleton isBoundedPane={false}>
-                    {isThreadView ? <ThreadTimelineLoadingSkeleton /> : null}
-                  </RouteLoadingSkeleton>
-                }
-              >
-                <SplitWorkspaceRoute />
-              </Suspense>
-            }
-          />
+          <Route path="*" element={workspaceRouteElement} />
         </WorkspaceRoutes>
         <RouteContentPaintSignal />
       </Suspense>
@@ -750,6 +752,30 @@ function RouteContentPaintSignal() {
   }, []);
 
   return null;
+}
+
+function WorkspaceOrPluginsRoute({ isThreadView }: { isThreadView: boolean }) {
+  const { pathname } = useLocation();
+  const splitLayout = useAtomValue(splitLayoutAtom);
+
+  if (
+    isPluginsRoutePath(pathname) &&
+    !holdsPluginDetailRoute(splitLayout, pathname)
+  ) {
+    return <PluginsRoute />;
+  }
+
+  return (
+    <Suspense
+      fallback={
+        <RouteLoadingSkeleton isBoundedPane={false}>
+          {isThreadView ? <ThreadTimelineLoadingSkeleton /> : null}
+        </RouteLoadingSkeleton>
+      }
+    >
+      <SplitWorkspaceRoute />
+    </Suspense>
+  );
 }
 
 function PluginsRoute() {

@@ -48,9 +48,11 @@ function resolveRailLayoutMode({
 
 export function ComposerRailExtras({
   pinned,
+  fillsRow = false,
   children,
 }: {
   pinned?: ReactNode;
+  fillsRow?: boolean;
   children: ReactNode;
 }) {
   const isCompactViewport = useIsCompactViewport();
@@ -70,7 +72,7 @@ export function ComposerRailExtras({
   }
 
   return (
-    <OverflowingComposerRailExtras pinned={pinned}>
+    <OverflowingComposerRailExtras pinned={pinned} fillsRow={fillsRow}>
       {children}
     </OverflowingComposerRailExtras>
   );
@@ -78,9 +80,11 @@ export function ComposerRailExtras({
 
 function OverflowingComposerRailExtras({
   pinned,
+  fillsRow,
   children,
 }: {
   pinned?: ReactNode;
+  fillsRow: boolean;
   children: ReactNode;
 }) {
   const hasPinnedProp =
@@ -95,6 +99,14 @@ function OverflowingComposerRailExtras({
   const [mode, setMode] = useState<RailLayoutMode>("inline");
   const [hasPinnedContent, setHasPinnedContent] = useState(false);
   const [open, setOpen] = useState(false);
+  const [measuredFillsRow, setMeasuredFillsRow] = useState(fillsRow);
+
+  if (measuredFillsRow !== fillsRow) {
+    setMeasuredFillsRow(fillsRow);
+    setMode("inline");
+    setOpen(false);
+  }
+
   const measuresExtrasInHidden = mode !== "inline" && !open;
 
   const measuresPinnedInHidden =

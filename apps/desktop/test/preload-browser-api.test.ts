@@ -30,6 +30,7 @@ import {
   OMNYO_DESKTOP_BROWSER_GO_FORWARD_CHANNEL,
   OMNYO_DESKTOP_BROWSER_NAVIGATE_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_OPEN_MACOS_SPOTLIGHT_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_TAB_CHANNEL,
   OMNYO_DESKTOP_BROWSER_RELOAD_CHANNEL,
   OMNYO_DESKTOP_BROWSER_REVEAL_MACOS_APP_BUNDLE_CHANNEL,
@@ -39,6 +40,7 @@ import {
   OMNYO_DESKTOP_BROWSER_SET_VISIBLE_WITHOUT_FOCUS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_SNAPSHOT_CHANNEL,
   OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_START_MACOS_SPOTLIGHT_DRAG_CHANNEL,
   OMNYO_DESKTOP_BROWSER_STATE_CHANNEL,
   OMNYO_DESKTOP_BROWSER_STOP_CHANNEL,
   OMNYO_DESKTOP_BROWSER_STOP_FIND_IN_PAGE_CHANNEL,
@@ -301,6 +303,7 @@ describe("desktop preload browser API", () => {
       "onState",
       "openFullDiskAccessSettings",
       "openMacosPrivacySettings",
+      "openMacosSpotlightSettings",
       "releaseControl",
       "reload",
       "revealMacosAppBundle",
@@ -310,6 +313,7 @@ describe("desktop preload browser API", () => {
       "setVisible",
       "setVisibleWithoutFocus",
       "startMacosAppBundleDrag",
+      "startMacosSpotlightFoldersDrag",
       "stop",
       "stopFindInPage",
     ]);
@@ -332,7 +336,9 @@ describe("desktop preload browser API", () => {
     api.browser.findInPage?.(findRequest);
     api.browser.stopFindInPage?.(stopFindRequest);
     api.browser.openMacosPrivacySettings?.("fullDiskAccess");
+    api.browser.openMacosSpotlightSettings?.();
     api.browser.startMacosAppBundleDrag?.();
+    api.browser.startMacosSpotlightFoldersDrag?.(["/Users/alex/projects"]);
     api.browser.revealMacosAppBundle?.();
     api.browser.dismissMacosPermissionHelper?.();
     expect(api.focusWindow).toBeTypeOf("function");
@@ -409,8 +415,16 @@ describe("desktop preload browser API", () => {
         payload: "fullDiskAccess",
       },
       {
+        channel: OMNYO_DESKTOP_BROWSER_OPEN_MACOS_SPOTLIGHT_SETTINGS_CHANNEL,
+        payload: undefined,
+      },
+      {
         channel: OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,
         payload: undefined,
+      },
+      {
+        channel: OMNYO_DESKTOP_BROWSER_START_MACOS_SPOTLIGHT_DRAG_CHANNEL,
+        payload: { paths: ["/Users/alex/projects"] },
       },
       {
         channel: OMNYO_DESKTOP_BROWSER_REVEAL_MACOS_APP_BUNDLE_CHANNEL,

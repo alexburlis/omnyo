@@ -263,7 +263,8 @@ function ComposerWorkingTab({
         {state.startedAt === null ? null : (
           <span
             aria-hidden="true"
-            className="shrink-0 leading-4 whitespace-nowrap tabular-nums text-muted-foreground"
+            data-composer-working-elapsed=""
+            className="shrink-0 leading-4 whitespace-nowrap tabular-nums text-muted-foreground @max-[12rem]/promptbox-shell:hidden"
           >
             <LiveDurationText startedAt={state.startedAt} />
           </span>

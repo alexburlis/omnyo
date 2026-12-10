@@ -399,6 +399,16 @@ export type OmnyoDesktopMacosPrivacyPane = z.infer<
   typeof omnyoDesktopMacosPrivacyPaneSchema
 >;
 
+export const omnyoDesktopMacosSpotlightDragSchema = z
+  .object({
+    paths: z.array(z.string().min(1)).min(1).max(256),
+  })
+  .strict();
+
+export type OmnyoDesktopMacosSpotlightDragRequest = z.infer<
+  typeof omnyoDesktopMacosSpotlightDragSchema
+>;
+
 export interface OmnyoDesktopBrowserApi {
   listImportSources?(): Promise<OmnyoDesktopBrowserImportSourcesResult>;
   importCookies?(
@@ -406,7 +416,9 @@ export interface OmnyoDesktopBrowserApi {
   ): Promise<OmnyoDesktopBrowserImportCookiesResult>;
   openFullDiskAccessSettings?(): void;
   openMacosPrivacySettings?(pane: OmnyoDesktopMacosPrivacyPane): void;
+  openMacosSpotlightSettings?(): void;
   startMacosAppBundleDrag?(): void;
+  startMacosSpotlightFoldersDrag?(paths: readonly string[]): void;
   revealMacosAppBundle?(): void;
   dismissMacosPermissionHelper?(): void;
   cookieSyncStatus?(): Promise<DesktopBrowserCookieSyncStatus>;

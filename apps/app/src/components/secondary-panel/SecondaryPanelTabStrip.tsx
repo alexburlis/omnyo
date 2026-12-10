@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  type FocusEventHandler,
   type MouseEventHandler,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
@@ -90,6 +91,102 @@ const INITIAL_OVERFLOW_STATE: TabStripOverflowState = {
   canScrollRight: false,
 };
 
+const LABEL_DROP_MAX_ROW_WIDTH_PX = 256;
+
+type TabStripLabelMode = "all-labels" | "active-label" | "icons";
+
+const NARROWER_LABEL_MODE: Record<TabStripLabelMode, TabStripLabelMode | null> =
+  {
+    "all-labels": "active-label",
+    "active-label": "icons",
+    icons: null,
+  };
+
+const WIDER_LABEL_MODE: Record<TabStripLabelMode, TabStripLabelMode | null> = {
+  "all-labels": null,
+  "active-label": "all-labels",
+  icons: "active-label",
+};
+
+function showsTabIconOnly(
+  labelMode: TabStripLabelMode,
+  tab: SecondaryPanelRenderableTab,
+  isActive: boolean,
+): boolean {
+  if (tab.leadingVisual === null || tab.leadingVisual === undefined) {
+    return false;
+  }
+
+  return labelMode === "icons" || (labelMode === "active-label" && !isActive);
+}
+
+function measureTrailingFreeSpace(strip: HTMLElement): number {
+  const row = strip.parentElement;
+  const lastItem = row?.lastElementChild ?? null;
+
+  if (row === null || lastItem === null) {
+    return 0;
+  }
+
+  const paddingRight =
+    Number.parseFloat(window.getComputedStyle(row).paddingRight) || 0;
+
+  return Math.max(
+    0,
+    row.getBoundingClientRect().right -
+      paddingRight -
+      lastItem.getBoundingClientRect().right,
+  );
+}
+
+interface IconSlotLayout {
+  pitch: number;
+  viewportWidth: number;
+}
+
+function measureIconSlotLayout(
+  strip: HTMLElement,
+  content: HTMLElement,
+  scrollButtons: readonly (HTMLElement | null)[],
+): IconSlotLayout | null {
+  const items = Array.from(
+    content.querySelectorAll<HTMLElement>(
+      ":scope > [data-secondary-panel-tab]",
+    ),
+  );
+
+  const [first, second] = items;
+
+  if (first === undefined || second === undefined) {
+    return null;
+  }
+
+  const pillWidth = first.offsetWidth;
+  const pitch = second.offsetLeft - first.offsetLeft;
+
+  if (
+    pillWidth <= 0 ||
+    pitch <= pillWidth ||
+    items.some((item) => item.offsetWidth !== pillWidth)
+  ) {
+    return null;
+  }
+
+  const gap = pitch - pillWidth;
+
+  const scrollButtonsWidth = scrollButtons.reduce(
+    (total, button) => total + (button?.offsetWidth ?? 0),
+    0,
+  );
+
+  const availableWidth =
+    strip.clientWidth + measureTrailingFreeSpace(strip) - scrollButtonsWidth;
+
+  const wholeSlots = Math.max(1, Math.floor((availableWidth + gap) / pitch));
+
+  return { pitch, viewportWidth: wholeSlots * pitch - gap };
+}
+
 export interface SecondaryPanelTabStripProps {
   tone?: OverflowFadeTone;
   activeTabId: string | null;
@@ -127,6 +224,7 @@ export function secondaryPanelTabsToClose(
 }
 
 interface SortablePanelTabProps {
+  iconOnly: boolean;
   isActive: boolean;
   activeTabRef: RefObject<HTMLDivElement | null>;
   contextMenuDisabled: boolean;
@@ -161,8 +259,31 @@ export function SecondaryPanelTabStrip({
     INITIAL_OVERFLOW_STATE,
   );
 
+  const [labelMode, setLabelMode] = useState<TabStripLabelMode>("all-labels");
+  const labelModeRef = useRef<TabStripLabelMode>("all-labels");
+
+  const labelModeWidthsRef = useRef<Partial<Record<TabStripLabelMode, number>>>(
+    {},
+  );
+
+  const labelSignature = useMemo(
+    () =>
+      JSON.stringify([
+        activeTabId,
+        tabs.map((tab) => [tab.tab.id, tab.label, tab.statusLabel]),
+      ]),
+    [activeTabId, tabs],
+  );
+
+  const [iconSlotLayout, setIconSlotLayout] = useState<IconSlotLayout | null>(
+    null,
+  );
+
+  const iconSlotPitchRef = useRef<number | null>(null);
+  const labelSignatureRef = useRef(labelSignature);
   const maxScrollLeftRef = useRef(0);
   const hasOverflowRef = useRef(false);
+  const viewportWidthRef = useRef<number | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
 
@@ -223,6 +344,58 @@ export function SecondaryPanelTabStrip({
     );
   }, []);
 
+  const resolveLabelMode = useCallback(() => {
+    const strip = stripRef.current;
+    const content = contentRef.current;
+
+    if (strip === null || content === null) {
+      return;
+    }
+
+    const mode = labelModeRef.current;
+    const requiredWidth = content.scrollWidth;
+    labelModeWidthsRef.current[mode] = requiredWidth;
+
+    const rowWidth =
+      strip.parentElement?.clientWidth ?? Number.POSITIVE_INFINITY;
+
+    if (rowWidth >= LABEL_DROP_MAX_ROW_WIDTH_PX) {
+      if (mode !== "all-labels") {
+        setLabelMode("all-labels");
+      }
+
+      return;
+    }
+
+    if (requiredWidth > strip.clientWidth + EDGE_EPSILON_PX) {
+      const narrowerMode = NARROWER_LABEL_MODE[mode];
+
+      if (narrowerMode !== null) {
+        setLabelMode(narrowerMode);
+      }
+
+      return;
+    }
+
+    const widerMode = WIDER_LABEL_MODE[mode];
+
+    if (widerMode === null) {
+      return;
+    }
+
+    const widerRequiredWidth = labelModeWidthsRef.current[widerMode];
+
+    const availableWidth =
+      strip.clientWidth + measureTrailingFreeSpace(strip) - EDGE_EPSILON_PX;
+
+    if (
+      widerRequiredWidth === undefined ||
+      widerRequiredWidth <= availableWidth
+    ) {
+      setLabelMode(widerMode);
+    }
+  }, []);
+
   const measureCapacity = useCallback(() => {
     const strip = stripRef.current;
     const viewport = viewportRef.current;
@@ -239,8 +412,56 @@ export function SecondaryPanelTabStrip({
     maxScrollLeftRef.current = hasOverflow
       ? Math.max(0, viewport.scrollWidth - viewport.clientWidth)
       : 0;
+
+    const viewportWidth = viewport.clientWidth;
+
+    if (
+      viewportWidthRef.current !== null &&
+      viewportWidthRef.current !== viewportWidth
+    ) {
+      activeTabRef.current?.scrollIntoView({
+        inline: "nearest",
+        block: "nearest",
+      });
+    }
+
+    viewportWidthRef.current = viewportWidth;
+
+    const nextIconSlotLayout =
+      hasOverflow && labelModeRef.current === "icons"
+        ? measureIconSlotLayout(strip, content, [
+            leftScrollButtonRef.current,
+            rightScrollButtonRef.current,
+          ])
+        : null;
+
+    iconSlotPitchRef.current = nextIconSlotLayout?.pitch ?? null;
+    setIconSlotLayout((prev) =>
+      prev?.pitch === nextIconSlotLayout?.pitch &&
+      prev?.viewportWidth === nextIconSlotLayout?.viewportWidth
+        ? prev
+        : nextIconSlotLayout,
+    );
     applyEdgeFlags();
-  }, [applyEdgeFlags]);
+    resolveLabelMode();
+  }, [applyEdgeFlags, resolveLabelMode]);
+
+  useLayoutEffect(() => {
+    labelModeRef.current = labelMode;
+
+    if (labelSignatureRef.current !== labelSignature) {
+      labelSignatureRef.current = labelSignature;
+      labelModeWidthsRef.current = {};
+
+      if (labelMode !== "all-labels") {
+        setLabelMode("all-labels");
+
+        return;
+      }
+    }
+
+    measureCapacity();
+  }, [labelMode, labelSignature, measureCapacity]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -265,9 +486,22 @@ export function SecondaryPanelTabStrip({
 
     if (stripRef.current !== null) {
       resizeObserver.observe(stripRef.current);
+
+      if (stripRef.current.parentElement !== null) {
+        resizeObserver.observe(stripRef.current.parentElement);
+      }
     }
 
     resizeObserver.observe(viewport);
+
+    for (const button of [
+      leftScrollButtonRef.current,
+      rightScrollButtonRef.current,
+    ]) {
+      if (button !== null) {
+        resizeObserver.observe(button);
+      }
+    }
 
     if (contentRef.current !== null) {
       resizeObserver.observe(contentRef.current);
@@ -334,6 +568,8 @@ export function SecondaryPanelTabStrip({
       return;
     }
 
+    let pendingSlotDelta = 0;
+
     const handleWheel = (event: WheelEvent) => {
       if (
         event.deltaY === 0 ||
@@ -356,6 +592,36 @@ export function SecondaryPanelTabStrip({
           : scrollLeft > EDGE_EPSILON_PX;
 
       if (!canScrollInWheelDirection) {
+        pendingSlotDelta = 0;
+
+        return;
+      }
+
+      event.preventDefault();
+
+      const pitch = iconSlotPitchRef.current;
+
+      if (pitch !== null) {
+        pendingSlotDelta =
+          Math.sign(pendingSlotDelta) === -Math.sign(event.deltaY)
+            ? event.deltaY
+            : pendingSlotDelta + event.deltaY;
+
+        if (Math.abs(pendingSlotDelta) < pitch / 2) {
+          return;
+        }
+
+        const direction = Math.sign(pendingSlotDelta);
+
+        pendingSlotDelta = 0;
+        viewport.scrollLeft = Math.min(
+          maxScrollLeft,
+          Math.max(
+            0,
+            Math.round(scrollLeft / pitch) * pitch + direction * pitch,
+          ),
+        );
+
         return;
       }
 
@@ -363,7 +629,6 @@ export function SecondaryPanelTabStrip({
         maxScrollLeft,
         Math.max(0, scrollLeft + event.deltaY),
       );
-      event.preventDefault();
     };
 
     viewport.addEventListener("wheel", handleWheel, { passive: false });
@@ -375,7 +640,7 @@ export function SecondaryPanelTabStrip({
 
   const scrollByStep = useCallback((direction: -1 | 1) => {
     viewportRef.current?.scrollBy({
-      left: direction * CHEVRON_SCROLL_STEP_PX,
+      left: direction * (iconSlotPitchRef.current ?? CHEVRON_SCROLL_STEP_PX),
       behavior: prefersReducedMotion() ? "auto" : "smooth",
     });
   }, []);
@@ -412,6 +677,29 @@ export function SecondaryPanelTabStrip({
       onReorderTab({ activeTabId, overTabId });
     },
     [clearDragClickSuppressionSoon, onReorderTab],
+  );
+
+  const handleTabFocus = useCallback<FocusEventHandler<HTMLDivElement>>(
+    (event) => {
+      const { target } = event;
+
+      if (
+        !(target instanceof HTMLElement) ||
+        !target.matches(":focus-visible")
+      ) {
+        return;
+      }
+
+      const tabElement = target.closest("[data-secondary-panel-tab]");
+
+      if (tabElement === null) {
+        return;
+      }
+
+      tabElement.scrollIntoView({ inline: "nearest", block: "nearest" });
+      applyEdgeFlags();
+    },
+    [applyEdgeFlags],
   );
 
   const handleClickCapture = useCallback<MouseEventHandler<HTMLDivElement>>(
@@ -454,6 +742,7 @@ export function SecondaryPanelTabStrip({
     : null;
 
   const reservesScrollSlots = overflow.canScrollLeft || overflow.canScrollRight;
+  const snapsToIconSlots = iconSlotLayout !== null && draggingTabId === null;
 
   const dndTabs = useMemo(
     () => (
@@ -474,6 +763,11 @@ export function SecondaryPanelTabStrip({
               activeTabRef={activeTabRef}
               contextMenuDisabled={isCompactViewport}
               dragDisabled={dragDisabled}
+              iconOnly={showsTabIconOnly(
+                labelMode,
+                tab,
+                tab.tab.id === activeTabId,
+              )}
               isActive={tab.tab.id === activeTabId}
               noDragClass={noDragClass}
               onBeginTabDrag={onBeginTabDrag}
@@ -487,6 +781,11 @@ export function SecondaryPanelTabStrip({
           <DragOverlay dropAnimation={dropAnimation}>
             {draggingTab === null ? null : (
               <PanelTab
+                iconOnly={showsTabIconOnly(
+                  labelMode,
+                  draggingTab,
+                  draggingTab.tab.id === activeTabId,
+                )}
                 isActive={draggingTab.tab.id === activeTabId}
                 tab={draggingTab}
               />
@@ -511,6 +810,7 @@ export function SecondaryPanelTabStrip({
       draggingTab,
       activeTabId,
       dropAnimation,
+      labelMode,
     ],
   );
 
@@ -529,13 +829,23 @@ export function SecondaryPanelTabStrip({
         className={chevronNoDragClass}
         onClick={() => scrollByStep(-1)}
       />
-      <div data-secondary-panel-tab-scroll-region className="relative min-w-0">
+      <div
+        data-secondary-panel-tab-scroll-region
+        className="relative min-w-0"
+        style={
+          iconSlotLayout === null
+            ? undefined
+            : { width: iconSlotLayout.viewportWidth }
+        }
+      >
         <OverflowFade
           placement="left"
           tone={tone}
           className={cn(
             "z-10",
-            overflow.canScrollLeft ? "opacity-100" : "opacity-0",
+            overflow.canScrollLeft && iconSlotLayout === null
+              ? "opacity-100"
+              : "opacity-0",
           )}
         />
         <OverflowFade
@@ -543,7 +853,9 @@ export function SecondaryPanelTabStrip({
           tone={tone}
           className={cn(
             "z-10",
-            overflow.canScrollRight ? "opacity-100" : "opacity-0",
+            overflow.canScrollRight && iconSlotLayout === null
+              ? "opacity-100"
+              : "opacity-0",
           )}
         />
         <div
@@ -551,13 +863,18 @@ export function SecondaryPanelTabStrip({
           onClickCapture={handleClickCapture}
           className={cn(
             "no-scrollbar min-w-0 overflow-x-auto overflow-y-hidden",
+            snapsToIconSlots && "snap-x snap-mandatory",
             usesDesktopChrome && MACOS_APP_REGION_NO_DRAG_CLASS,
           )}
         >
           <div
             ref={contentRef}
             data-secondary-panel-tab-content
-            className="flex w-max items-center gap-1"
+            onFocus={handleTabFocus}
+            className={cn(
+              "flex w-max items-center gap-1 [&_button]:ring-inset",
+              snapsToIconSlots && "[&>*]:snap-start",
+            )}
           >
             {dndTabs}
           </div>
@@ -580,6 +897,7 @@ function SortablePanelTab({
   activeTabRef,
   contextMenuDisabled,
   dragDisabled,
+  iconOnly,
   isActive,
   noDragClass,
   onBeginTabDrag,
@@ -642,15 +960,26 @@ function SortablePanelTab({
       <ContextMenuTrigger asChild disabled={contextMenuDisabled}>
         <div
           ref={setTabRef}
+          data-secondary-panel-tab
           style={style}
+          title={iconOnly ? panelTabTitle(tab) : undefined}
           className={cn("shrink-0", isDragging && "opacity-40", noDragClass)}
           onPointerDown={(event) => {
             onBeginTabDrag?.(tabId, event);
             sortablePointerDown?.(event);
           }}
+          onAuxClick={(event) => {
+            if (event.button !== 1 || !iconOnly || isActive || tab.isPinned) {
+              return;
+            }
+
+            event.preventDefault();
+            event.stopPropagation();
+            tab.onClose();
+          }}
           {...sortableListeners}
         >
-          <PanelTab tab={tab} isActive={isActive} />
+          <PanelTab tab={tab} isActive={isActive} iconOnly={iconOnly} />
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent
@@ -760,21 +1089,32 @@ function TabStripScrollButton({
   );
 }
 
+function panelTabTitle(tab: SecondaryPanelRenderableTab): string {
+  return tab.statusLabel === null
+    ? tab.label
+    : `${tab.label} (${tab.statusLabel})`;
+}
+
 function PanelTab({
   tab,
   isActive,
+  iconOnly,
 }: {
   tab: SecondaryPanelRenderableTab;
   isActive: boolean;
+  iconOnly: boolean;
 }) {
-  const title =
-    tab.statusLabel === null ? tab.label : `${tab.label} (${tab.statusLabel})`;
+  const title = panelTabTitle(tab);
 
   return (
     <TabPill
       label={tab.label}
+      ariaLabel={iconOnly ? title : undefined}
+      iconOnly={iconOnly}
       leadingVisual={tab.leadingVisual}
-      secondaryLabel={tab.statusLabel === null ? null : `(${tab.statusLabel})`}
+      secondaryLabel={
+        iconOnly || tab.statusLabel === null ? null : `(${tab.statusLabel})`
+      }
       title={title}
       isActive={isActive}
       onSelect={tab.onSelect}
@@ -786,7 +1126,7 @@ function PanelTab({
         tab.tab.kind === "attachment-file-preview"
       }
       closeAction={
-        tab.isPinned
+        tab.isPinned || (iconOnly && !isActive)
           ? null
           : {
               onClose: tab.onClose,

@@ -321,3 +321,49 @@ it("keeps pinned status chips inline without remounting while collapsing extras 
   expect(screen.queryByRole("button", { name: "Compact history" })).toBeNull();
   expect(pinnedMounts).toBe(mountsBeforeEmpty);
 });
+
+it("restores inline controls when a narrow row hands the rail back to content sizing", () => {
+  let fillsRow = true;
+
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+    function (this: HTMLElement) {
+      if (fillsRow) return 100;
+
+      return this.querySelector('[aria-label="More composer controls"]')
+        ? 32
+        : 300;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(300);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+
+  const { rerender } = render(
+    <ComposerRailExtras fillsRow>
+      <button type="button">Compact history</button>
+    </ComposerRailExtras>,
+  );
+
+  expect(
+    screen.getByRole("button", { name: "More composer controls" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Compact history" })).toBeNull();
+
+  fillsRow = false;
+  rerender(
+    <ComposerRailExtras fillsRow={false}>
+      <button type="button">Compact history</button>
+    </ComposerRailExtras>,
+  );
+
+  expect(
+    screen.queryByRole("button", { name: "More composer controls" }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "Compact history" })).toBeTruthy();
+});

@@ -1,5 +1,6 @@
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import {
   usePluginSlots,
   type PluginMachineProviderInputsSlot,
@@ -84,14 +85,17 @@ export function useMachineProviderInputs({
 
   const value = activeState?.value ?? defaultValue;
 
-  const reportCrash = useCallback(() => {
-    if (provider === null) return;
-    setState({
-      scopeKey,
-      value,
-      blockedReason: `${provider.displayName} input control crashed.`,
-    });
-  }, [provider, scopeKey, value]);
+  const reportCrash = useCallback(
+    (_pluginId: string, thrown: Error) => {
+      if (provider === null) return;
+      setState({
+        scopeKey,
+        value,
+        blockedReason: `${provider.displayName} input control crashed: ${formatErrorForDisplay(thrown, "unknown error")}`,
+      });
+    },
+    [provider, scopeKey, value],
+  );
 
   const handleChange = useCallback(
     (next: PluginMachineProviderInputsChange) => {

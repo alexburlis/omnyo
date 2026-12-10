@@ -528,16 +528,18 @@ describe("ModelPickerSettings", () => {
     );
     renderSettings({ favorites: [solFast], ready: false });
 
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "Couldn't load preferences.",
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "Couldn't load your saved model preferences.",
     );
+    expect(within(alert).getByText("Internal Server Error")).toBeTruthy();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
 
     expect(sdk.system.uiPreferences.list).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("alert").textContent).toBe(
-      "Couldn't load preferences.",
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Couldn't load your saved model preferences.",
     );
     expect(screen.queryByText("Loading…")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Remove / })).toBeNull();

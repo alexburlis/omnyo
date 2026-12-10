@@ -2650,7 +2650,11 @@ describe("automations server plugin harness", () => {
     expect(harness.sdk.callsTo("threads.spawn")).toHaveLength(1);
     expect(harness.sdk.callsTo("threads.spawn")[0]?.[0]).toMatchObject({
       projectId: PROJECT_ID,
-      prompt: `[omnyo automation due:${automation.id}]\n\nsummarize the inbox`,
+      prompt: expect.stringMatching(
+        new RegExp(
+          `^\\[omnyo automation due:${automation.id} · started .+\\]\\n\\nsummarize the inbox$`,
+        ),
+      ),
       title: "Sweep",
       origin: "plugin",
       originPluginId: "automations",

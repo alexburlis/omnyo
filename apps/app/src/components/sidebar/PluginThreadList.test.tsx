@@ -214,9 +214,14 @@ describe("PluginThreadList", () => {
       container.querySelector('[data-thread-list-placeholder="crashed"]'),
     ).not.toBeNull();
     expect(screen.getByRole("alert").textContent).toContain(
-      "Demo list stopped working.",
+      "Thread list plugin “Demo list” crashed.",
     );
+    expect(screen.getByRole("alert").textContent).toContain("boom");
     expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith(
+      "Thread list plugin “Demo list” crashed",
+      { description: expect.stringContaining("boom") },
+    );
 
     shouldCrash = false;
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));

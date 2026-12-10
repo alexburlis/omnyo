@@ -6,17 +6,24 @@ import {
   ProjectFace,
   useConnectedHostIds,
 } from "@/components/sidebar/ProjectFace";
+import { ErrorDetail } from "@/components/ui/error-detail";
 import { SettingsRow } from "@/components/ui/settings-section";
 import { useUpdateProject } from "@/hooks/mutations/project-mutations";
+import { formatErrorForDisplay } from "@/lib/http-error";
 
 export async function readCustomProjectIcon(file: File): Promise<string> {
   if (
     !/^image\/(png|jpeg|webp|gif|svg\+xml|x-icon|vnd.microsoft.icon)$/u.test(
       file.type,
-    ) ||
-    file.size > 5 * 1024 * 1024
+    )
   ) {
-    throw new Error("Choose an image smaller than 5 MB.");
+    throw new Error(
+      `This file type (${file.type || "unknown"}) isn't a supported icon. Use a PNG, JPEG, WebP, GIF, SVG or ICO image.`,
+    );
+  }
+
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error("This image is larger than 5 MB.");
   }
 
   const url = URL.createObjectURL(file);
@@ -36,7 +43,8 @@ export async function readCustomProjectIcon(file: File): Promise<string> {
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
     const context = canvas.getContext("2d");
 
-    if (context === null) throw new Error("Couldn't prepare this image.");
+    if (context === null)
+      throw new Error("This browser couldn't open a canvas to resize it.");
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
 
     const result = projectCustomIconSchema.safeParse(
@@ -44,7 +52,9 @@ export async function readCustomProjectIcon(file: File): Promise<string> {
     );
 
     if (!result.success)
-      throw new Error("Couldn't prepare this image. Try another image.");
+      throw new Error(
+        "The resized image doesn't meet the project icon format.",
+      );
 
     return result.data;
   } finally {
@@ -57,7 +67,11 @@ export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
   const update = useUpdateProject({ showErrorToast: false });
   const connectedHostIds = useConnectedHostIds();
   const [preparing, setPreparing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const [error, setError] = useState<{
+    headline: string;
+    detail: string;
+  } | null>(null);
 
   const save = async (file: File) => {
     setError(null);
@@ -67,10 +81,11 @@ export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
 
     try {
       customIcon = await readCustomProjectIcon(file);
-    } catch {
-      setError(
-        "Couldn't save this icon. Choose an image smaller than 5 MB and try again.",
-      );
+    } catch (cause) {
+      setError({
+        headline: "Couldn't prepare this image as an icon.",
+        detail: formatErrorForDisplay(cause, "The image could not be read."),
+      });
 
       return;
     } finally {
@@ -80,10 +95,11 @@ export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
     update.mutate(
       { id: project.id, customIcon },
       {
-        onError: () =>
-          setError(
-            "Couldn't save this icon. Choose an image smaller than 5 MB and try again.",
-          ),
+        onError: (cause) =>
+          setError({
+            headline: "Couldn't save this icon.",
+            detail: formatErrorForDisplay(cause, "No error message returned."),
+          }),
       },
     );
   };
@@ -103,9 +119,10 @@ export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium">Project icon</p>
         {error === null ? null : (
-          <p role="alert" className="text-xs text-destructive-text">
-            {error}
-          </p>
+          <div role="alert" className="space-y-1 pt-0.5">
+            <p className="text-xs text-destructive-text">{error.headline}</p>
+            <ErrorDetail text={error.detail} />
+          </div>
         )}
       </div>
       <input
@@ -141,8 +158,14 @@ export function ProjectIconSettings({ project }: { project: ProjectResponse }) {
               update.mutate(
                 { id: project.id, customIcon: null },
                 {
-                  onError: () =>
-                    setError("Couldn't reset this icon. Try again."),
+                  onError: (cause) =>
+                    setError({
+                      headline: "Couldn't reset this icon.",
+                      detail: formatErrorForDisplay(
+                        cause,
+                        "No error message returned.",
+                      ),
+                    }),
                 },
               );
             }}

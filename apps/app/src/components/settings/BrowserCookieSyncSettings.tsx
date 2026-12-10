@@ -8,10 +8,12 @@ import {
 } from "@omnyo/host-daemon-contract";
 import { Button } from "@omnyo/shared-ui/button";
 import { Switch } from "@omnyo/shared-ui/switch";
+import { ErrorDetail } from "@/components/ui/error-detail";
 import {
   SettingsRow,
   SettingsWithControl,
 } from "@/components/ui/settings-section";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { formatRelativeTime } from "@/lib/relative-time";
 import {
   formatCookieCount,
@@ -22,6 +24,17 @@ import {
 import { ChoiceDropdownSetting } from "./ChoiceDropdownSetting";
 
 const STATUS_REFRESH_INTERVAL_MS = 30_000;
+
+type CookieSyncError = { headline: string; detail: string };
+
+function CookieSyncErrorBanner({ error }: { error: CookieSyncError }) {
+  return (
+    <div role="alert" className="space-y-1.5">
+      <p className="text-sm text-destructive-text">{error.headline}</p>
+      <ErrorDetail text={error.detail} />
+    </div>
+  );
+}
 
 function sourceLabel(
   selected: DesktopBrowserCookieSyncSource,
@@ -68,7 +81,7 @@ export function BrowserCookieSyncSettings({
 
   const [picking, setPicking] = useState(false);
   const [syncPending, setSyncPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<CookieSyncError | null>(null);
 
   useEffect(() => {
     const readStatus = desktopBrowser.cookieSyncStatus;
@@ -81,8 +94,15 @@ export function BrowserCookieSyncSettings({
         .then((next) => {
           if (active) setStatus(next);
         })
-        .catch(() => {
-          if (active) setError("Could not read the sync status.");
+        .catch((cause: unknown) => {
+          if (active)
+            setError({
+              headline: "Couldn't read the login sync status.",
+              detail: formatErrorForDisplay(
+                cause,
+                "No error message returned.",
+              ),
+            });
         });
     };
 
@@ -113,10 +133,13 @@ export function BrowserCookieSyncSettings({
         setStatus(next);
         setPicking(false);
       })
-      .catch(() => {
+      .catch((cause: unknown) => {
         setStatus(previousStatus);
         setPicking(previousPicking);
-        setError("Could not update login sync.");
+        setError({
+          headline: "Couldn't update login sync.",
+          detail: formatErrorForDisplay(cause, "No error message returned."),
+        });
       });
   };
 
@@ -130,16 +153,19 @@ export function BrowserCookieSyncSettings({
       .then((next) => {
         setStatus(next);
       })
-      .catch(() => setError("Could not update login sync."))
+      .catch((cause: unknown) =>
+        setError({
+          headline: "Couldn't sync logins.",
+          detail: formatErrorForDisplay(cause, "No error message returned."),
+        }),
+      )
       .finally(() => setSyncPending(false));
   };
 
   if (sourceList === null) return null;
 
   if (!desktopBrowser.cookieSyncStatus || status === null)
-    return error ? (
-      <p className="text-sm text-destructive-text">{error}</p>
-    ) : null;
+    return error ? <CookieSyncErrorBanner error={error} /> : null;
 
   const { sources, recommended } = sourceList;
   const enabled = status.source !== null;
@@ -218,7 +244,7 @@ export function BrowserCookieSyncSettings({
           <p
             className={
               status.lastRun?.ok === false
-                ? "min-w-0 flex-1 truncate text-xs text-warning-text"
+                ? "min-w-0 flex-1 text-xs text-warning-text"
                 : "min-w-0 flex-1 truncate text-xs text-subtle-foreground"
             }
           >
@@ -236,7 +262,7 @@ export function BrowserCookieSyncSettings({
           </Button>
         </SettingsRow>
       ) : null}
-      {error ? <p className="text-sm text-destructive-text">{error}</p> : null}
+      {error ? <CookieSyncErrorBanner error={error} /> : null}
     </div>
   );
 }

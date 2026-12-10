@@ -216,4 +216,34 @@ describe("ThreadInboxReason compact waits", () => {
       }),
     );
   });
+
+  it("shows what failed and the real error when cancelling a wait fails", async () => {
+    const release = chatWait("release", "Release build result", [
+      { key: "chat:thr_release", kind: "chat", label: "Release", met: false },
+    ]);
+
+    mocks.waits.mockResolvedValue({ waits: [release] });
+    mocks.actOnInbox.mockRejectedValue(new Error("Wait already resolved"));
+    show(
+      entry({
+        state: "waiting",
+        recap: null,
+        reason: { kind: "wait", text: release.forText, threadId: "root" },
+      }),
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Cancel wait: Release build result",
+      }),
+    );
+
+    const alert = await screen.findByRole("alert");
+
+    expect(alert.textContent).toContain("Couldn’t cancel this wait.");
+    expect(alert.textContent).not.toContain("Try again");
+    expect(alert.querySelector("[data-error-detail]")?.textContent).toContain(
+      "Wait already resolved",
+    );
+  });
 });

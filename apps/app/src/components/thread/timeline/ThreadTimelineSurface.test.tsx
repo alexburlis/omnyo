@@ -131,6 +131,30 @@ it("switches from running a command to writing as the latest reply streams", () 
   expect(screen.queryByText(/^Running pnpm test ·/u)).toBeNull();
 });
 
+describe("ThreadTimelineSurface load failure", () => {
+  it("names the failure and shows the real error text", () => {
+    render(
+      <ThreadTimelineSurface
+        activeThinking={null}
+        contextBoundarySeq={null}
+        isThreadTimelinePending={false}
+        showOngoingIndicator={false}
+        threadId="thread-1"
+        threadRuntimeDisplayStatus="idle"
+        timelineError
+        timelineErrorText="Host agent offline (HTTP 502)"
+        timelineRows={[]}
+        workspaceRootPath={undefined}
+      />,
+    );
+
+    expect(
+      screen.getByText("Couldn't load this thread's messages."),
+    ).toBeTruthy();
+    expect(screen.getByText("Host agent offline (HTTP 502)")).toBeTruthy();
+  });
+});
+
 describe("ThreadTimelineSurface catch-up indicator", () => {
   const props = {
     activeThinking: null,

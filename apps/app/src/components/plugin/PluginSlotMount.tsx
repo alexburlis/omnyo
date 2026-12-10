@@ -18,8 +18,11 @@ import {
 
 const crashedSlotInstances = new Map<
   string,
-  { resetKey: string | undefined; error?: Error }
+  { resetKey: string | undefined; error?: Error; thrown?: Error }
 >();
+
+/** What a slot shows when its plugin crashed; a function receives the thrown error. */
+type SlotCrashFallback = ReactNode | ((thrown: Error | undefined) => ReactNode);
 
 function isSlotInstanceCrashed(
   instanceKey: string,
@@ -107,14 +110,15 @@ interface PluginSlotBoundaryProps {
   appOverlay?: { slotId: string; bundleHash: string | undefined };
   instanceKey: string;
   children: ReactNode;
-  fallback?: ReactNode;
+  fallback?: SlotCrashFallback;
   resetKey?: string;
-  onCrash?: (pluginId: string) => void;
+  onCrash?: (pluginId: string, thrown: Error) => void;
 }
 
 interface PluginSlotBoundaryState {
   crashed: boolean;
   resetKey: string | undefined;
+  thrown?: Error | undefined;
 }
 
 class PluginSlotBoundary extends Component<
@@ -139,11 +143,14 @@ class PluginSlotBoundary extends Component<
     this.state = {
       crashed: isSlotInstanceCrashed(props.instanceKey, props.resetKey),
       resetKey: props.resetKey,
+      thrown: crashedSlotInstances.get(props.instanceKey)?.thrown,
     };
   }
 
-  static getDerivedStateFromError(): Pick<PluginSlotBoundaryState, "crashed"> {
-    return { crashed: true };
+  static getDerivedStateFromError(
+    thrown: Error,
+  ): Pick<PluginSlotBoundaryState, "crashed" | "thrown"> {
+    return { crashed: true, thrown };
   }
 
   static getDerivedStateFromProps(
@@ -157,6 +164,7 @@ class PluginSlotBoundary extends Component<
     return {
       crashed: isSlotInstanceCrashed(props.instanceKey, props.resetKey),
       resetKey: props.resetKey,
+      thrown: crashedSlotInstances.get(props.instanceKey)?.thrown,
     };
   }
 
@@ -170,6 +178,7 @@ class PluginSlotBoundary extends Component<
 
     crashedSlotInstances.set(this.props.instanceKey, {
       resetKey: this.props.resetKey,
+      thrown: error,
       ...(failure && { error: failure }),
     });
 
@@ -182,7 +191,7 @@ class PluginSlotBoundary extends Component<
     );
 
     try {
-      this.props.onCrash?.(this.props.pluginId);
+      this.props.onCrash?.(this.props.pluginId, error);
     } catch (notifyError) {
       console.warn(
         `[plugin:${this.props.pluginId}] slot crash notifier failed`,
@@ -227,11 +236,18 @@ class PluginSlotBoundary extends Component<
         );
       }
 
-      return this.props.fallback === undefined ? (
-        <CrashedPluginChip pluginId={this.props.pluginId} />
-      ) : (
-        this.props.fallback
-      );
+      const { fallback } = this.props;
+
+      if (fallback === undefined) {
+        return <CrashedPluginChip pluginId={this.props.pluginId} />;
+      }
+
+      return typeof fallback === "function"
+        ? fallback(
+            this.state.thrown ??
+              crashedSlotInstances.get(this.props.instanceKey)?.thrown,
+          )
+        : fallback;
     }
 
     return (
@@ -260,10 +276,10 @@ interface PluginSlotMountProps {
   slotId: string;
   appOverlayBundleHash?: string | undefined;
   children: ReactNode;
-  crashFallback?: ReactNode;
+  crashFallback?: SlotCrashFallback;
   crashResetKey?: string;
   instanceId?: string;
-  onCrash?: (pluginId: string) => void;
+  onCrash?: (pluginId: string, thrown: Error) => void;
   pendingFallback?: ReactNode;
 }
 

@@ -120,7 +120,8 @@ it("retains a secret replacement when saving fails", async () => {
     target: { value: "replacement" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save variables" }));
-  await screen.findByText(/Some changes could not be saved/);
+  await screen.findByText(/Couldn't save the variables/);
+  expect(screen.getByText("offline")).toBeTruthy();
   expect(screen.getByDisplayValue("replacement")).toBeTruthy();
 });
 

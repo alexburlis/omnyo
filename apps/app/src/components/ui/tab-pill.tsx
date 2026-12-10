@@ -2,7 +2,7 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { COARSE_POINTER_TEXT_SM_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { LIST_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { CONTEXT_SELECTION_SURFACE_CLASS } from "@omnyo/shared-ui/context-selection";
 import {
   Tooltip,
@@ -21,6 +21,12 @@ const TAB_PILL_AFFORDANCE_SURFACE_CLASS =
 const TAB_PILL_AFFORDANCE_ICON_CLASS = "size-3.5 max-md:pointer-coarse:size-4";
 
 const TAB_PILL_CLOSE_BUTTON_CLASS = `pointer-events-none absolute left-1 top-1/2 z-10 -translate-y-1/2 ${TAB_PILL_AFFORDANCE_BUTTON_BASE_CLASS} opacity-0 hover:opacity-100 group-hover/tab-pill:pointer-events-auto group-hover/tab-pill:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 disabled:opacity-30 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100`;
+
+const TAB_PILL_HELD_CLOSE_BUTTON_CLASS =
+  "hover:opacity-0 group-hover/tab-pill:pointer-events-none group-hover/tab-pill:opacity-0";
+
+const TAB_PILL_ICON_ONLY_CLOSE_BUTTON_CLASS =
+  "[@media(hover:none)]:not-focus-visible:pointer-events-none [@media(hover:none)]:not-focus-visible:opacity-0";
 
 const TAB_PILL_LARGE_COARSE_POINTER_CLOSE_BUTTON_CLASS =
   "max-md:pointer-coarse:left-0 max-md:pointer-coarse:min-h-9 max-md:pointer-coarse:min-w-9";
@@ -65,8 +71,14 @@ export function TabPill({
   closeAction,
   enlargeCloseTargetOnCoarsePointer = false,
 }: TabPillProps) {
+  const [isHoverCloseArmed, setIsHoverCloseArmed] = useState(true);
+
+  const holdsHoverClose =
+    iconOnly && isActive && closeAction !== null && !isHoverCloseArmed;
+
   return (
     <div
+      onPointerEnter={() => setIsHoverCloseArmed(true)}
       onAuxClick={(event) => {
         if (event.button !== 1 || closeAction === null) {
           return;
@@ -87,7 +99,13 @@ export function TabPill({
     >
       <button
         type="button"
-        onClick={onSelect}
+        onClick={(event) => {
+          if (iconOnly && !isActive && event.detail > 0) {
+            setIsHoverCloseArmed(false);
+          }
+
+          onSelect();
+        }}
         aria-label={ariaLabel}
         aria-keyshortcuts={ariaKeyshortcuts}
         aria-pressed={isActive}
@@ -118,6 +136,11 @@ export function TabPill({
                 (compact
                   ? "group-hover/tab-pill:opacity-0 group-focus-within/tab-pill:opacity-0"
                   : "group-hover/tab-pill:opacity-0 tab-pill-close-focus-visible:opacity-0 [@media(hover:none)]:opacity-0"),
+              holdsHoverClose && "group-hover/tab-pill:opacity-100",
+              iconOnly &&
+                !compact &&
+                closeAction &&
+                "[@media(hover:none)]:opacity-100",
               compact &&
                 closeAction &&
                 (isActive
@@ -152,6 +175,8 @@ export function TabPill({
           closeAction={closeAction}
           compact={compact}
           enlargeCloseTargetOnCoarsePointer={enlargeCloseTargetOnCoarsePointer}
+          holdsHoverClose={holdsHoverClose}
+          iconOnly={iconOnly}
           isActive={isActive}
         />
       ) : null}
@@ -163,11 +188,15 @@ function TabPillCloseButton({
   closeAction,
   compact,
   enlargeCloseTargetOnCoarsePointer,
+  holdsHoverClose,
+  iconOnly,
   isActive,
 }: {
   closeAction: TabPillCloseAction;
   compact: boolean;
   enlargeCloseTargetOnCoarsePointer: boolean;
+  holdsHoverClose: boolean;
+  iconOnly: boolean;
   isActive: boolean;
 }) {
   const button = (
@@ -185,6 +214,8 @@ function TabPillCloseButton({
         compact && !isActive && "[@media(hover:none)]:hidden",
         enlargeCloseTargetOnCoarsePointer &&
           TAB_PILL_LARGE_COARSE_POINTER_CLOSE_BUTTON_CLASS,
+        holdsHoverClose && TAB_PILL_HELD_CLOSE_BUTTON_CLASS,
+        iconOnly && !compact && TAB_PILL_ICON_ONLY_CLOSE_BUTTON_CLASS,
       )}
     >
       <span

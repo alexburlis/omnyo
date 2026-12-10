@@ -49,7 +49,7 @@ const EXITED_SESSION: TerminalSession = {
 
 interface MakeControllerArgs {
   activeSession: TerminalSession | null;
-  hasTerminalQueryError: boolean;
+  terminalQueryError: string | null;
   isPanelOpen: boolean;
   terminalBodyMessage: string;
 }
@@ -65,7 +65,7 @@ function noopTitleChange(_title: string): void {}
 
 function makeController({
   activeSession,
-  hasTerminalQueryError,
+  terminalQueryError,
   isPanelOpen,
   terminalBodyMessage,
 }: MakeControllerArgs): ThreadTerminalController {
@@ -73,7 +73,7 @@ function makeController({
     activeSession,
     handleActiveTerminalSessionChange: noopSessionChange,
     handleActiveTerminalTitleChange: noopTitleChange,
-    hasTerminalQueryError,
+    terminalQueryError,
     isPanelOpen,
     shouldMountTerminalView: isPanelOpen,
     terminalBodyMessage,
@@ -85,7 +85,7 @@ function terminalController(
 ): ThreadTerminalController {
   return makeController({
     activeSession,
-    hasTerminalQueryError: false,
+    terminalQueryError: null,
     isPanelOpen: true,
     terminalBodyMessage: "No terminals",
   });
@@ -101,21 +101,21 @@ const reconnectingController = terminalController(RUNNING_SESSION);
 
 const emptyController = makeController({
   activeSession: null,
-  hasTerminalQueryError: false,
+  terminalQueryError: null,
   isPanelOpen: true,
   terminalBodyMessage: "No terminals",
 });
 
 const loadingController = makeController({
   activeSession: null,
-  hasTerminalQueryError: false,
+  terminalQueryError: null,
   isPanelOpen: true,
   terminalBodyMessage: "Starting terminal...",
 });
 
 const queryErrorController = makeController({
   activeSession: null,
-  hasTerminalQueryError: true,
+  terminalQueryError: "Host unreachable (HTTP 502)",
   isPanelOpen: true,
   terminalBodyMessage: "No terminals",
 });

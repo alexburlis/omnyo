@@ -30,6 +30,11 @@ import {
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import type { GitDiffStats } from "../git-diff/git-diff-parsing";
 import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@omnyo/shared-ui/tooltip";
 
 const GIT_DIFF_SELECTOR_MENU_MIN_WIDTH = "20rem";
 
@@ -254,8 +259,18 @@ export function GitDiffToolbar({
   const isFiltering = Boolean(fileFilter?.trim());
   const filteredFilesLabel = `${stats.filesCount} of ${totalFilesCount}${isTruncated ? "+" : ""} files`;
 
+  const fileFilterLabel =
+    fileFilter === null ? "Filter files" : "Close file filter";
+
+  const collapseAllLabel = areAllFilesCollapsed
+    ? "Expand all files"
+    : "Collapse all files";
+
+  const lineOverflowLabel =
+    lineOverflowMode === "wrap" ? "Disable diff line wrap" : "Wrap diff lines";
+
   return (
-    <div ref={rootRef} className="px-4 pb-3 pt-3">
+    <div ref={rootRef} className="@container/git-diff-toolbar px-4 pb-3 pt-3">
       <div
         className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
         data-testid="git-diff-toolbar-layout"
@@ -273,7 +288,7 @@ export function GitDiffToolbar({
           />
         </div>
         <div
-          className="flex min-w-0 flex-1 basis-auto items-center gap-3"
+          className="flex min-w-0 flex-1 basis-auto items-center gap-3 @max-[23rem]/git-diff-toolbar:flex-wrap @max-[23rem]/git-diff-toolbar:gap-y-2"
           data-testid="git-diff-toolbar-details"
         >
           <span
@@ -330,66 +345,73 @@ export function GitDiffToolbar({
             className="ml-auto flex min-w-0 shrink-0 items-center justify-end gap-1"
             data-testid="git-diff-toolbar-actions"
           >
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={cn(
-                COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS,
-                "text-muted-foreground",
-              )}
-              onClick={() =>
-                onFileFilterChange(fileFilter === null ? "" : null)
-              }
-              aria-label={
-                fileFilter === null ? "Filter files" : "Close file filter"
-              }
-              aria-pressed={fileFilter !== null}
-            >
-              <Icon name="Filter" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={cn(
-                COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS,
-                "text-muted-foreground",
-              )}
-              onClick={onToggleAllCollapsed}
-              disabled={isCollapseAllDisabled}
-              aria-label={
-                areAllFilesCollapsed ? "Expand all files" : "Collapse all files"
-              }
-            >
-              {areAllFilesCollapsed ? (
-                <Icon name="ChevronsDown" />
-              ) : (
-                <Icon name="ChevronsUp" />
-              )}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={cn(
-                COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS,
-                "text-muted-foreground",
-              )}
-              onClick={() =>
-                onLineOverflowModeChange(
-                  getNextCodeOverflowMode(lineOverflowMode),
-                )
-              }
-              aria-label={
-                lineOverflowMode === "wrap"
-                  ? "Disable diff line wrap"
-                  : "Wrap diff lines"
-              }
-              aria-pressed={lineOverflowMode === "wrap"}
-            >
-              <Icon name="TextWrap" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className={cn(
+                    COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS,
+                    "text-muted-foreground",
+                  )}
+                  onClick={() =>
+                    onFileFilterChange(fileFilter === null ? "" : null)
+                  }
+                  aria-label={fileFilterLabel}
+                  aria-pressed={fileFilter !== null}
+                >
+                  <Icon name="Filter" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{fileFilterLabel}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className={cn(
+                    COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS,
+                    "text-muted-foreground",
+                  )}
+                  onClick={onToggleAllCollapsed}
+                  disabled={isCollapseAllDisabled}
+                  aria-label={collapseAllLabel}
+                >
+                  {areAllFilesCollapsed ? (
+                    <Icon name="ChevronsDown" />
+                  ) : (
+                    <Icon name="ChevronsUp" />
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{collapseAllLabel}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className={cn(
+                    COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS,
+                    "text-muted-foreground",
+                  )}
+                  onClick={() =>
+                    onLineOverflowModeChange(
+                      getNextCodeOverflowMode(lineOverflowMode),
+                    )
+                  }
+                  aria-label={lineOverflowLabel}
+                  aria-pressed={lineOverflowMode === "wrap"}
+                >
+                  <Icon name="TextWrap" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{lineOverflowLabel}</TooltipContent>
+            </Tooltip>
             <SegmentedControl
               value={displayMode}
               onValueChange={onDisplayModeChange}
@@ -401,12 +423,14 @@ export function GitDiffToolbar({
                   label: null,
                   icon: "Rows2",
                   ariaLabel: "Stacked diff view",
+                  title: "Stacked diff view",
                 },
                 {
                   value: "split",
                   label: null,
                   icon: "Columns2",
                   ariaLabel: "Split diff view",
+                  title: "Split diff view",
                 },
               ]}
             />

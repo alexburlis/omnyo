@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type {
@@ -28,6 +28,46 @@ import { readSystemAccent } from "./desktop-system-accent.js";
 export const MACOS_GUIDANCE_PANEL_WIDTH = 520;
 
 export const MACOS_GUIDANCE_PANEL_HEIGHT = 124;
+
+export const MACOS_SPOTLIGHT_SETTINGS_URL =
+  "x-apple.systempreferences:com.apple.Spotlight-Settings.extension";
+
+export function resolveMacosSpotlightDragPaths(
+  rawPaths: readonly string[],
+  isDirectory: (targetPath: string) => boolean = (targetPath) => {
+    try {
+      return statSync(targetPath).isDirectory();
+    } catch {
+      return false;
+    }
+  },
+): string[] {
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+
+  for (const rawPath of rawPaths) {
+    const trimmed = rawPath.trim();
+
+    if (
+      trimmed.length === 0 ||
+      !trimmed.startsWith("/") ||
+      /[\r\n\0]/u.test(trimmed)
+    ) {
+      continue;
+    }
+
+    const normalized = trimmed === "/" ? "/" : trimmed.replace(/\/+$/u, "");
+
+    if (seen.has(normalized) || !isDirectory(normalized)) {
+      continue;
+    }
+
+    seen.add(normalized);
+    resolved.push(normalized);
+  }
+
+  return resolved;
+}
 
 /** Valid 1x1 PNG fallback so macOS NSDraggingItem always receives a non-empty image. */
 const FALLBACK_DRAG_ICON_DATA_URL =
@@ -426,7 +466,12 @@ export function renderMacosPermissionGuidanceHtml({
 
 export interface MacosPermissionGuidanceController {
   openSettingsWithGuidance(pane: OmnyoDesktopMacosPrivacyPane): void;
+  openSpotlightSettings(): boolean;
   startAppBundleDrag(sender: WebContents): boolean;
+  startSpotlightFoldersDrag(
+    sender: WebContents,
+    rawPaths: readonly string[],
+  ): boolean;
   revealAppBundle(): boolean;
   dismiss(): void;
   isGuidanceWindow(browserWindow: BrowserWindow): boolean;
@@ -488,6 +533,49 @@ export function createMacosPermissionGuidanceController({
     } catch (error) {
       logWarning?.(
         `Could not start native app drag: ${error instanceof Error ? error.message : String(error)}`,
+      );
+
+      return false;
+    }
+  }
+
+  function openSpotlightSettings(): boolean {
+    if (process.platform !== "darwin") {
+      return false;
+    }
+
+    void shell.openExternal(MACOS_SPOTLIGHT_SETTINGS_URL);
+
+    return true;
+  }
+
+  function startSpotlightFoldersDrag(
+    sender: WebContents,
+    rawPaths: readonly string[],
+  ): boolean {
+    if (process.platform !== "darwin") {
+      return false;
+    }
+
+    const validPaths = resolveMacosSpotlightDragPaths(rawPaths);
+    const firstPath = validPaths[0];
+
+    if (firstPath === undefined) {
+      return false;
+    }
+
+    try {
+      const { image } = loadDragIcon();
+      sender.startDrag({
+        file: firstPath,
+        files: validPaths,
+        icon: image,
+      });
+
+      return true;
+    } catch (error) {
+      logWarning?.(
+        `Could not start Spotlight folders drag: ${error instanceof Error ? error.message : String(error)}`,
       );
 
       return false;
@@ -689,7 +777,9 @@ export function createMacosPermissionGuidanceController({
 
   return {
     openSettingsWithGuidance,
+    openSpotlightSettings,
     startAppBundleDrag,
+    startSpotlightFoldersDrag,
     revealAppBundle,
     dismiss,
     isGuidanceWindow,

@@ -117,7 +117,10 @@ describe("AddPluginDialog", () => {
             attempts += 1;
 
             return attempts === 1
-              ? jsonResponse({ error: "Source unavailable" }, status)
+              ? jsonResponse(
+                  { error: "GitHub returned an error for acme/plugins" },
+                  status,
+                )
               : jsonResponse({ plan: installPlanFor(url) });
           }
 
@@ -135,7 +138,11 @@ describe("AddPluginDialog", () => {
         iconTinted: false,
         source: "git:https://github.com/acme/plugins.git",
       });
-      await screen.findByRole("alert");
+      const alert = await screen.findByRole("alert");
+
+      expect(alert.textContent).toContain(
+        "GitHub returned an error for acme/plugins",
+      );
 
       const install = screen.getByRole("button", {
         name: "Install Acme Notes",

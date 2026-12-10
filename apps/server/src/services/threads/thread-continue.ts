@@ -207,6 +207,7 @@ export function getThreadContinueState(
 
   if (thread.status !== "error") return base;
 
+  /** A step the retry buttons cannot take for the user, or null so the banner shows the failure instead of restating its buttons. */
   const nextAction =
     category === "unauthorized"
       ? "Sign in to your provider to continue."
@@ -216,7 +217,7 @@ export function getThreadContinueState(
           ? "Revise the request to continue."
           : category === "context-window-exceeded"
             ? "Compact the chat or start a new one to continue."
-            : "Continue when ready, or switch models.";
+            : null;
 
   const available = {
     ...base,

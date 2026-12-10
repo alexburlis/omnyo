@@ -12,7 +12,7 @@ import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { DiffLoadingSkeleton } from "@/components/code/code-loading-skeletons";
 import { OmnyoDiffSplit } from "@/components/code/OmnyoDiffSplit";
 import { useRequestPierreWorkerPool } from "@/lib/pierre-worker-pool-gate";
-import { Alert, AlertDescription, AlertTitle } from "@omnyo/shared-ui/alert";
+import { Notice } from "@omnyo/shared-ui/notice";
 import { Button } from "@omnyo/shared-ui/button";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
@@ -391,15 +391,18 @@ export function GitDiffTabContent({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {diffFilesResponse.truncated ? (
-        <Alert className="mx-4 mb-2 w-auto" role="status">
-          <Icon name="Info" aria-hidden />
-          <AlertTitle>
-            Showing the first {diffFilesResponse.files.length} changed files
-          </AlertTitle>
-          <AlertDescription>
-            There are more changes than this panel can list.
-          </AlertDescription>
-        </Alert>
+        <Notice
+          role="status"
+          icon="Info"
+          heading={`Showing the first ${diffFilesResponse.files.length} changed files`}
+          meta={
+            <span className="@max-[20rem]:sr-only">
+              There are more changes than this panel can list.
+            </span>
+          }
+          title={`Showing the first ${diffFilesResponse.files.length} changed files. There are more changes than this panel can list.`}
+          className="@container mx-4 mb-2"
+        />
       ) : null}
       <DiffFilesPanel
         environmentId={environmentId}

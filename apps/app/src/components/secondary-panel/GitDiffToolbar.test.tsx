@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -18,7 +19,7 @@ function renderToolbar(
   onDisplayModeChange = (_mode: "unified" | "split") => {},
 ) {
   return render(
-    <TooltipProvider>
+    <TooltipProvider delayDuration={0}>
       <GitDiffToolbar
         selectionValue="working-tree"
         selectionOptions={[{ value: "working-tree", label: "All changes" }]}
@@ -72,4 +73,53 @@ it("exposes accessible radio options and keyboard switching for the diff view", 
   expect(onChange).toHaveBeenCalledWith("split");
   fireEvent.keyDown(stacked, { key: "ArrowRight" });
   expect(document.activeElement).toBe(split);
+});
+
+it("lets the summary take its own row in a narrow toolbar", () => {
+  const { container } = renderToolbar(false);
+  const details = screen.getByTestId("git-diff-toolbar-details");
+
+  expect(
+    container.firstElementChild?.classList.contains(
+      "@container/git-diff-toolbar",
+    ),
+  ).toBe(true);
+  expect(
+    details.classList.contains("@max-[23rem]/git-diff-toolbar:flex-wrap"),
+  ).toBe(true);
+  expect(details.classList.contains("flex-wrap")).toBe(false);
+  expect(
+    screen
+      .getByTestId("git-diff-toolbar-actions")
+      .classList.contains("ml-auto"),
+  ).toBe(true);
+});
+
+it("names each diff toolbar icon control in a hover tooltip", async () => {
+  renderToolbar(false);
+
+  for (const name of ["Filter files", "Wrap diff lines"]) {
+    fireEvent.pointerMove(screen.getByRole("button", { name }), {
+      pointerType: "mouse",
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toBe(name);
+    fireEvent.pointerLeave(screen.getByRole("button", { name }));
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  }
+
+  expect(
+    screen
+      .getByRole("button", { name: "Collapse all files" })
+      .getAttribute("data-state"),
+  ).toBe("closed");
+  expect(
+    screen
+      .getByRole("radio", { name: "Stacked diff view" })
+      .getAttribute("title"),
+  ).toBe("Stacked diff view");
+  expect(
+    screen
+      .getByRole("radio", { name: "Split diff view" })
+      .getAttribute("title"),
+  ).toBe("Split diff view");
 });

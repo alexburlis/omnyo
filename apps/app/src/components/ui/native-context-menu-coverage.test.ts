@@ -61,7 +61,7 @@ const provedRoots = {
   "apps/app/src/views/RootComposeStartingChats.tsx": 1,
   "apps/app/src/views/home-orientation/HomeOrientation.tsx": 1,
   "apps/app/src/views/thread-detail/PaneHeaderContextMenu.tsx": 1,
-  "apps/app/src/views/thread-detail/ThreadDetailHeader.tsx": 4,
+  "apps/app/src/views/thread-detail/ThreadDetailHeader.tsx": 2,
   "plugins/docs/app.tsx": 2,
   "plugins/git/FileRow.tsx": 1,
   "plugins/monaco-editor/components/FileTreePanel.tsx": 2,

@@ -11,6 +11,7 @@ import { uiPreferencesQueryKey } from "@/hooks/queries/query-keys";
 import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
 import { useRouteState } from "@/hooks/useRouteState";
 import { appToast } from "@/components/ui/app-toast";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
 import { schedulePluginFrontendReconcile } from "@/lib/plugin-frontend-lazy";
 import { CoreThreadList } from "./CoreThreadList";
@@ -66,9 +67,9 @@ export function PluginThreadList({
   const title = registration?.title ?? "Thread list";
 
   const handleCrash = useCallback(
-    (crashedPluginId: string) => {
-      appToast.error("Thread list plugin crashed", {
-        description: `${title} (${crashedPluginId}) stopped working.`,
+    (crashedPluginId: string, thrown: Error) => {
+      appToast.error(`Thread list plugin “${title}” crashed`, {
+        description: `${formatErrorForDisplay(thrown, "The plugin threw an unknown error")} (${crashedPluginId})`,
       });
     },
     [title],
@@ -137,15 +138,19 @@ export function PluginThreadList({
         pluginId={registration.pluginId}
         slotKind={THREAD_LIST_SLOT_KIND}
         slotId={registration.id}
-        crashFallback={
+        crashFallback={(thrown) => (
           <ThreadListPlaceholder
             state={{
               kind: "crashed",
               pluginTitle: title,
+              error: formatErrorForDisplay(
+                thrown,
+                "The plugin threw an unknown error",
+              ),
               onReload: handleReload,
             }}
           />
-        }
+        )}
         onCrash={handleCrash}
         pendingFallback={
           replacement.kind === "plugin" && replacement.corePendingFallback ? (

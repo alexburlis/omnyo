@@ -5,14 +5,18 @@ import type { PluginListItem } from "@/hooks/queries/plugin-settings-queries";
 export interface PluginRuntimeStatusPresentation {
   icon: IconName;
   label: string;
+  /** What failed, in user terms, naming the plugin. */
+  headline: string;
   tone: "error" | "warning" | "muted";
   condition: string;
   recovery: string;
+  /** The server's own status text, shown in full. */
+  errorDetail: string | null;
 }
 
 type PluginRuntimeStatusDefinition = Omit<
   PluginRuntimeStatusPresentation,
-  "condition" | "recovery"
+  "condition" | "recovery" | "headline" | "errorDetail"
 >;
 
 const PLUGIN_RUNTIME_STATUS_DEFINITIONS: Record<
@@ -51,7 +55,7 @@ function pluginRuntimeRecovery(plugin: PluginListItem): string {
 
       return plugin.source.startsWith("path:")
         ? "Fix the plugin, then reload."
-        : "Try reloading it.";
+        : "";
     case "incompatible":
       return plugin.provenance === "builtin"
         ? "Update Omnyo."
@@ -64,7 +68,9 @@ function pluginRuntimeRecovery(plugin: PluginListItem): string {
         ? "Update or reinstall Omnyo."
         : "Reinstall from its source.";
     case "needs-configuration":
-      return plugin.hasSettings ? "" : "Then reload.";
+      return plugin.hasSettings
+        ? ""
+        : "Complete the required settings, then reload.";
     case "degraded":
       return "Wait, then reload.";
     default:
@@ -84,19 +90,44 @@ function pluginRuntimeCondition(plugin: PluginListItem): string {
       return "This version is incompatible with Omnyo.";
     case "missing":
       return "Plugin files are missing.";
-    case "needs-configuration": {
-      const detail = plugin.statusDetail?.trim();
-
-      return detail && detail.length <= 60
-        ? detail
-        : "Complete the required settings.";
-    }
-
+    case "needs-configuration":
+      return "Complete the required settings.";
     case "degraded":
       return "A service is still stopping.";
     default:
       return "";
   }
+}
+
+function pluginRuntimeHeadline(plugin: PluginListItem): string {
+  const name = `Plugin “${plugin.name ?? plugin.id}”`;
+
+  switch (plugin.status) {
+    case "starting":
+      return `${name} is starting`;
+    case "error":
+      return configuredPathUnavailable(plugin)
+        ? `${name} can’t find its configured folder`
+        : `${name} failed to start`;
+    case "incompatible":
+      return `${name} isn’t compatible with this version of Omnyo`;
+    case "missing":
+      return `${name} is missing its files`;
+    case "needs-configuration":
+      return `${name} needs configuration`;
+    case "degraded":
+      return `${name} has a service that is still stopping`;
+    default:
+      return name;
+  }
+}
+
+function pluginRuntimeErrorDetail(plugin: PluginListItem): string | null {
+  if (plugin.status === "starting") return null;
+
+  const detail = plugin.statusDetail?.trim();
+
+  return detail ? detail : null;
 }
 
 export function pluginRuntimeStatusPresentation(
@@ -108,8 +139,10 @@ export function pluginRuntimeStatusPresentation(
 
   return {
     ...definition,
+    headline: pluginRuntimeHeadline(plugin),
     condition: pluginRuntimeCondition(plugin),
     recovery: pluginRuntimeRecovery(plugin),
+    errorDetail: pluginRuntimeErrorDetail(plugin),
   };
 }
 

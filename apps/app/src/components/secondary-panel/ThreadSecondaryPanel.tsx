@@ -60,7 +60,12 @@ import type {
   SecondaryPanelRenderableTab,
   SecondaryPanelTabReorderHandler,
 } from "./secondaryPanelTab";
-import { useEnvironmentDiffFiles } from "@/hooks/queries/environment-queries";
+import {
+  useEnvironment,
+  useEnvironmentDiffFiles,
+} from "@/hooks/queries/environment-queries";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { useGitDiffLineOverflowModePreference } from "@/lib/git-diff-view-preferences";
 import type { DiffPresentation } from "@/components/code/code-rendering";
 import { useGitDiffPanelState } from "./git-diff/useGitDiffPanelState";
@@ -396,6 +401,49 @@ export interface ThreadSecondaryPanelProps {
   isConversationCollapsed: boolean;
   onToggleConversationCollapse: () => void;
   renderAsDrawer: boolean;
+}
+
+/**
+ * The Git eligibility check is the environment lookup in the thread view; this
+ * reads the same cached query so the failure's own message is shown.
+ */
+function GitDiffEligibilityError({
+  environmentId,
+  onRetry,
+}: {
+  environmentId: string | undefined;
+  onRetry: (() => void) | undefined;
+}) {
+  const environmentQuery = useEnvironment(environmentId);
+
+  return (
+    <div role="status">
+      <EmptyStateBlock
+        icon="FolderGit"
+        tone="error"
+        title="Couldn’t check this workspace for Git"
+        description={
+          <div className="w-full text-left">
+            <ErrorDetail
+              text={formatErrorForDisplay(
+                environmentQuery.error,
+                "No error message returned.",
+              )}
+            />
+          </div>
+        }
+        actions={
+          onRetry ? (
+            <Button type="button" size="sm" onClick={onRetry}>
+              <Icon name="RotateCcw" aria-hidden />
+              Retry
+            </Button>
+          ) : undefined
+        }
+        className="py-14"
+      />
+    </div>
+  );
 }
 
 export function ThreadSecondaryPanel(props: ThreadSecondaryPanelProps) {
@@ -1386,27 +1434,10 @@ function ThreadSecondaryPanelContent({
             </div>
           ) : isSurfaceDiffEligibilityPending ? (
             resolvedGitDiffTabStatus === "error" ? (
-              <div role="status">
-                <EmptyStateBlock
-                  icon="FolderGit"
-                  tone="error"
-                  title="Couldn’t check this workspace for Git"
-                  description="Omnyo couldn’t tell whether this workspace is a Git repository, so it can’t show changes yet."
-                  actions={
-                    onRetryGitDiffEligibility ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={onRetryGitDiffEligibility}
-                      >
-                        <Icon name="RotateCcw" aria-hidden />
-                        Retry
-                      </Button>
-                    ) : undefined
-                  }
-                  className="py-14"
-                />
-              </div>
+              <GitDiffEligibilityError
+                environmentId={environmentId}
+                onRetry={onRetryGitDiffEligibility}
+              />
             ) : (
               <GitDiffLoadingSkeleton />
             )

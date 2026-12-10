@@ -1610,10 +1610,9 @@ describe("PluginDetail banner precedence", () => {
 
     const alerts = screen.getAllByRole("alert");
     expect(alerts).toHaveLength(1);
-    expect(alerts[0]?.textContent).toContain("Degraded");
-    expect(alerts[0]?.textContent).toContain("A service is still stopping.");
+    expect(alerts[0]?.textContent).toContain("service that is still stopping");
     expect(alerts[0]?.textContent).toContain("Wait, then reload.");
-    expect(alerts[0]?.textContent).not.toContain("issue-sync");
+    expect(alerts[0]?.textContent).toContain("service issue-sync did not stop");
     expect(alerts[0]?.textContent).not.toContain("handler");
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
@@ -1699,9 +1698,8 @@ describe("PluginDetail runtime health", () => {
 
   it("shows startup as a neutral status without failure recovery", () => {
     renderRuntimeStatus("starting", { statusDetail: null });
-    expect(screen.getByRole("status").textContent).toContain("Starting");
     expect(screen.getByRole("status").textContent).toContain(
-      "The plugin is starting.",
+      "Plugin “GitHub” is starting",
     );
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
@@ -1711,10 +1709,9 @@ describe("PluginDetail runtime health", () => {
     const { container } = renderRuntimeStatus("error");
     const alert = screen.getByRole("alert");
 
-    expect(alert.textContent).toContain("Failed");
-    expect(alert.textContent).toContain("The plugin couldn't start.");
-    expect(alert.textContent).not.toContain("runtime reported");
-    expect(alert.textContent).toContain("Try reloading it.");
+    expect(alert.textContent).toContain("Plugin “GitHub” failed to start");
+    expect(alert.textContent).toContain("The runtime reported a problem.");
+    expect(alert.textContent).not.toContain("Try reloading it.");
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
 
     const about = container.querySelector(
@@ -1738,10 +1735,9 @@ describe("PluginDetail runtime health", () => {
     const alerts = screen.getAllByRole("alert");
     expect(alerts).toHaveLength(1);
     const alertText = alerts[0]?.textContent;
-    expect(alertText).toContain("Degraded");
-    expect(alertText).toContain("A service is still stopping.");
+    expect(alertText).toContain("service that is still stopping");
     expect(alertText).toContain("Wait, then reload.");
-    expect(alertText).not.toContain("issue-sync");
+    expect(alertText).toContain("service issue-sync did not stop");
     expect(alertText).not.toContain("handler");
     expect(alertText).not.toContain("Restart Omnyo");
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
@@ -1750,10 +1746,10 @@ describe("PluginDetail runtime health", () => {
   it.each([
     [
       "incompatible",
-      "This version is incompatible with Omnyo.",
+      "isn’t compatible with this version of Omnyo",
       "Update Omnyo.",
     ],
-    ["missing", "Plugin files are missing.", "Update or reinstall Omnyo."],
+    ["missing", "is missing its files", "Update or reinstall Omnyo."],
   ] as const)(
     "explains the %s condition and a supported recovery without offering Reload",
     (status, condition, recovery) => {
@@ -1762,7 +1758,7 @@ describe("PluginDetail runtime health", () => {
       const alert = screen.getByRole("alert");
       expect(alert.textContent).toContain(condition);
       expect(alert.textContent).toContain(recovery);
-      expect(alert.textContent).not.toContain("runtime reported");
+      expect(alert.textContent).toContain("The runtime reported a problem.");
       expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
     },
   );
@@ -1774,7 +1770,10 @@ describe("PluginDetail runtime health", () => {
     });
 
     const alert = screen.getByRole("alert");
-    expect(alert.querySelector("p")?.textContent).toBe("Needs configuration");
+    expect(alert.querySelector("p")?.textContent).toContain(
+      "Plugin “GitHub” needs configuration",
+    );
+    expect(alert.textContent).toContain("An API token is required.");
 
     const settingsLink = within(alert).getByRole("link", {
       name: "Open settings",
@@ -1794,7 +1793,9 @@ describe("PluginDetail runtime health", () => {
     expect(alert.textContent).toContain(
       "Set GITHUB_TOKEN in the server environment.",
     );
-    expect(alert.textContent).toContain("Then reload.");
+    expect(alert.textContent).toContain(
+      "Complete the required settings, then reload.",
+    );
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
     expect(
       within(alert).queryByRole("link", { name: "Open settings" }),

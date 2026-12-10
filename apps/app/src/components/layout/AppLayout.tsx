@@ -152,6 +152,7 @@ import { useOpenThreadInLayout } from "@/views/thread-detail/useOpenThreadInLayo
 import { useDesktopOpenThread } from "@/hooks/useDesktopOpenThread";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import { listPanes } from "@/lib/split-layout";
+import { holdsPluginDetailRoute } from "@/lib/split-layout/openPaneContentInSplit";
 import {
   paneContentForPathname,
   reconcileLayoutForContent,
@@ -826,7 +827,11 @@ export function AppLayout({ children }: AppLayoutProps) {
   const isGlobalSettingsView =
     matchPath(`${SETTINGS_ROUTE_PATH}/*`, location.pathname) !== null;
 
-  const isPluginsWorkspace = isPluginsRoutePath(location.pathname);
+  const splitLayout = useAtomValue(splitLayoutAtom);
+
+  const isPluginsWorkspace =
+    isPluginsRoutePath(location.pathname) &&
+    !holdsPluginDetailRoute(splitLayout, location.pathname);
 
   const backToAppRoutePath = isGlobalSettingsView
     ? appRoutePath
@@ -863,7 +868,6 @@ export function AppLayout({ children }: AppLayoutProps) {
     : undefined;
 
   const pluginPanel = pluginPanelEntry?.panel ?? undefined;
-  const splitLayout = useAtomValue(splitLayoutAtom);
 
   const activePluginSidebar = useMemo(() => {
     const routePaneContent = paneContentForPathname(location.pathname);

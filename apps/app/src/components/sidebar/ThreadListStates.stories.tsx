@@ -380,7 +380,12 @@ const PLACEHOLDER_STATES: readonly {
   { label: "No list plugin", state: { kind: "missing", onReload: () => {} } },
   {
     label: "List crashed",
-    state: { kind: "crashed", pluginTitle: "Thread list", onReload: () => {} },
+    state: {
+      kind: "crashed",
+      pluginTitle: "Thread list",
+      error: "TypeError: Cannot read properties of undefined (reading 'map')",
+      onReload: () => {},
+    },
   },
 ];
 

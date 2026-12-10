@@ -339,4 +339,66 @@ describe("OnboardingPermissionsStep", () => {
       vi.useRealTimers();
     }
   });
+
+  it("renders one-click Spotlight exclusions on macOS onboarding when spotlight status is provided", async () => {
+    const applyMacosSpotlight = vi.fn().mockResolvedValue({
+      status: "applied",
+      indexingEnabled: true,
+      addedPaths: ["/Users/alex/projects"],
+      alreadyExcludedPaths: [],
+      totalExclusions: 1,
+      backupPath:
+        "/Users/alex/.omnyo/backups/spotlight/VolumeConfiguration.plist",
+      restartedMds: true,
+    });
+
+    const onRecheckSpotlight = vi.fn();
+
+    render(
+      <OnboardingPermissionsStep
+        chrome={chrome}
+        hostId="host_mac"
+        permissions={makePermissions()}
+        checking={false}
+        onRecheck={vi.fn()}
+        spotlight={{
+          platform: "darwin",
+          checkedAt: "2026-12-09T12:00:00.000Z",
+          indexingState: "enabled",
+          exclusionsReadable: false,
+          existingExclusions: [],
+          recommendedFolders: [
+            {
+              path: "/Users/alex/projects",
+              label: "~/projects",
+              category: "code",
+              reason: "Code repositories",
+              excluded: false,
+            },
+          ],
+          pendingCount: 1,
+          latestBackup: null,
+          canApplyInApp: true,
+        }}
+        spotlightChecking={false}
+        onRecheckSpotlight={onRecheckSpotlight}
+        spotlightApi={{ applyMacosSpotlight }}
+        onBack={vi.fn()}
+        onContinue={vi.fn()}
+        onSkip={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Exclude folders" }));
+
+    await waitFor(() => {
+      expect(applyMacosSpotlight).toHaveBeenCalledWith({
+        hostId: "host_mac",
+        enableIndexing: true,
+        rebuildIndex: false,
+      });
+    });
+
+    expect(onRecheckSpotlight).toHaveBeenCalledOnce();
+  });
 });

@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it } from "vitest";
 import { threadsQueryKey } from "@/hooks/queries/query-keys";
 import {
@@ -83,6 +84,7 @@ describe("Queued message sources", () => {
             onDelete={noop}
           />
         </QueryClientProvider>,
+        { wrapper: TooltipProvider },
       );
 
       fireEvent.click(

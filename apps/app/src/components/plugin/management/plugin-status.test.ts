@@ -155,8 +155,45 @@ describe("pluginRuntimeStatusPresentation", () => {
     ).toMatchObject({
       label: "Failed",
       condition: "The plugin couldn't start.",
-      recovery: "Try reloading it.",
+      recovery: "",
     });
+  });
+
+  it("names the plugin in the headline and carries the full status detail", () => {
+    const detail = `Cannot find module '@example/sdk'. ${"Require stack: /plugins/linear/index.js ".repeat(4)}`;
+
+    expect(
+      pluginRuntimeStatusPresentation(
+        plugin({}, { status: "error", name: "Linear", statusDetail: detail }),
+      ),
+    ).toMatchObject({
+      headline: "Plugin “Linear” failed to start",
+      errorDetail: detail.trim(),
+    });
+
+    for (const status of ["incompatible", "missing", "degraded"] as const) {
+      expect(
+        pluginRuntimeStatusPresentation(
+          plugin({}, { status, statusDetail: `${status} detail` }),
+        )?.errorDetail,
+      ).toBe(`${status} detail`);
+    }
+
+    expect(
+      pluginRuntimeStatusPresentation(
+        plugin({}, { status: "error", statusDetail: null }),
+      )?.errorDetail,
+    ).toBeNull();
+  });
+
+  it("keeps a long needs-configuration detail instead of dropping it", () => {
+    const detail = "Set the LINEAR_API_KEY environment variable ".repeat(3);
+
+    expect(
+      pluginRuntimeStatusPresentation(
+        plugin({}, { status: "needs-configuration", statusDetail: detail }),
+      )?.errorDetail,
+    ).toBe(detail.trim());
   });
 
   it("gives missing bundled and installed plugins source-appropriate recovery", () => {

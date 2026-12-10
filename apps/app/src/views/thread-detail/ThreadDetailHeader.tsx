@@ -376,7 +376,11 @@ export function ThreadDetailHeader({
 
   const center = (
     <>
-      {isCompactViewport ? null : <ThreadProjectGlyph threadId={threadId} />}
+      {isCompactViewport ? null : (
+        <span className="contents @max-[12rem]/page-header:hidden">
+          <ThreadProjectGlyph threadId={threadId} />
+        </span>
+      )}
       {threadHeaderContextMenu}
       {isCompactViewport ? null : <ThreadShelvedBadge threadId={threadId} />}
     </>
@@ -400,11 +404,15 @@ export function ThreadDetailHeader({
         className={cn(
           "ml-1 flex shrink-0 items-center gap-0.5",
           !isCompactViewport &&
-            "before:mr-1 before:h-4 before:w-px before:shrink-0 before:bg-border before:content-['']",
+            "before:mr-1 before:h-4 before:w-px before:shrink-0 before:bg-border before:content-[''] @max-[17rem]/page-header:ml-0 @max-[17rem]/page-header:before:hidden",
         )}
         data-thread-header-pane-actions=""
       >
-        <PaneMaximizeButton />
+        <PaneMaximizeButton
+          className={
+            isCompactViewport ? undefined : "@max-[17rem]/page-header:hidden"
+          }
+        />
         {showsClosePane ? (
           <Button
             type="button"
@@ -673,6 +681,7 @@ function ThreadArchiveHeaderButton({
         "rounded-md p-0",
         HEADER_ICON_BUTTON_CLASS,
         CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+        !compact && "@max-[17rem]/page-header:hidden",
       )}
       aria-label={label}
       aria-keyshortcuts={!isArchived ? shortcut?.ariaKeyshortcuts : undefined}

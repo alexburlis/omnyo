@@ -1,12 +1,23 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
+import {
+  cleanup,
+  fireEvent,
+  render as renderWithoutProviders,
+  screen,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { PluginRowSignalView } from "./PluginRowSignal";
 import { displayPluginVersion } from "./plugin-ui";
 import { focusWithKeyboard } from "@/test/keyboard-focus";
 
 afterEach(cleanup);
+
+function render(ui: ReactElement) {
+  return renderWithoutProviders(ui, { wrapper: TooltipProvider });
+}
 
 describe("PluginRowSignalView", () => {
   it("uses the shared update-action icon", () => {

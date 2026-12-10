@@ -288,6 +288,9 @@ describe("QueuedMessagesList", () => {
 
     expandQueue();
     expect(getByText("Provider unavailable")).toBeTruthy();
+    expect(getByText("Provider unavailable").className).not.toContain(
+      "truncate",
+    );
     const button = getByRole("button", { name: "Send queued message 1 now" });
     expect(button.hasAttribute("disabled")).toBe(false);
     fireEvent.click(button);

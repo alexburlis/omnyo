@@ -794,8 +794,10 @@ function QueuedMessageWaitLine({
       data-queued-message-wait=""
       data-queued-message-failed={failed ? "" : undefined}
       className={cn(
-        "flex min-w-0 items-center gap-1 text-2xs",
-        failed ? "text-destructive-text" : "text-subtle-foreground",
+        "flex min-w-0 gap-1 text-2xs",
+        failed
+          ? "items-start text-destructive-text"
+          : "items-center text-subtle-foreground",
       )}
     >
       {icon !== null ? (
@@ -815,7 +817,16 @@ function QueuedMessageWaitLine({
           className="size-3"
         />
       ) : null}
-      <span className="min-w-0 truncate">{label}</span>
+      <span
+        className={cn(
+          "min-w-0",
+          failed
+            ? "select-text whitespace-normal break-words [overflow-wrap:anywhere]"
+            : "truncate",
+        )}
+      >
+        {label}
+      </span>
       {countdown === null ? null : (
         <span className="shrink-0 tabular-nums">· {countdown}</span>
       )}

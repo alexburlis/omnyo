@@ -445,6 +445,49 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
   "host.macos_permissions.open_settings": {
     opened: true,
   },
+  "host.macos_spotlight": {
+    platform: "darwin",
+    checkedAt: "2026-12-09T15:00:00.000Z",
+    indexingState: "enabled",
+    exclusionsReadable: false,
+    existingExclusions: ["/Users/me/projects"],
+    recommendedFolders: [
+      {
+        path: "/Users/me/projects",
+        label: "~/projects",
+        category: "code",
+        reason: "Code repositories, node_modules, and build outputs",
+        excluded: true,
+      },
+    ],
+    pendingCount: 0,
+    latestBackup: {
+      backupPath:
+        "/Users/me/.omnyo/backups/spotlight/VolumeConfiguration.2026-12-09T15-00-00-000Z.plist",
+      createdAt: "2026-12-09T15:00:00.000Z",
+      excludedCount: 1,
+    },
+    canApplyInApp: true,
+  },
+  "host.macos_spotlight.apply": {
+    status: "applied",
+    indexingEnabled: true,
+    addedPaths: ["/Users/me/projects"],
+    alreadyExcludedPaths: [],
+    totalExclusions: 1,
+    backupPath:
+      "/Users/me/.omnyo/backups/spotlight/VolumeConfiguration.2026-12-09T15-00-00-000Z.plist",
+    restartedMds: true,
+  },
+  "host.macos_spotlight.restore": {
+    status: "restored",
+    restoredFromBackupPath:
+      "/Users/me/.omnyo/backups/spotlight/VolumeConfiguration.2026-12-09T15-00-00-000Z.plist",
+    restartedMds: true,
+  },
+  "host.macos_spotlight.open_settings": {
+    opened: true,
+  },
   "host.detect_provider_clis": { providers: [] },
   "project.inspect": {
     path: "/home/me/project",

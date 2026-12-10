@@ -13,6 +13,8 @@ import { Button } from "@omnyo/shared-ui/button";
 import { ConversationTimeline } from "@/components/ui/conversation.js";
 import { HeightTransition } from "@/components/ui/height-transition.js";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { cn } from "@omnyo/shared-ui/lib/utils";
+import { ErrorDetail } from "@/components/ui/error-detail";
 import { isRouteLoadingSkeletonMounted } from "@/components/ui/route-loading-skeleton";
 import { toUserAttachmentImageSrc } from "@/lib/user-attachment-images";
 import {
@@ -66,6 +68,8 @@ export interface ThreadTimelineSurfaceProps {
   isLoadingOlderTimelineRows?: boolean;
   isThreadTimelinePending: boolean;
   timelineError: boolean;
+  /** The real error text shown under the failure headline. */
+  timelineErrorText?: string;
   loadingContent?: ReactNode;
   leadingContent?: ReactNode;
   onForkMessage?: ThreadTimelineForkMessageHandler;
@@ -156,6 +160,7 @@ export function ThreadTimelineSurface({
   isLoadingOlderTimelineRows = false,
   isThreadTimelinePending,
   timelineError,
+  timelineErrorText,
   loadingContent,
   leadingContent,
   onForkMessage,
@@ -283,10 +288,18 @@ export function ThreadTimelineSurface({
           ) : (
             <>
               {timelineError ? (
-                <TimelineStatusIndicator
-                  label="Failed to load timeline"
-                  className={timelineErrorClassName}
-                />
+                <div
+                  role="alert"
+                  className={cn(
+                    "flex flex-col items-start gap-2 text-sm",
+                    timelineErrorClassName,
+                  )}
+                >
+                  <p>Couldn't load this thread's messages.</p>
+                  {timelineErrorText ? (
+                    <ErrorDetail text={timelineErrorText} className="w-full" />
+                  ) : null}
+                </div>
               ) : null}
               {timelineRowsWithPendingStop.length > 0 ? (
                 <ThreadTimelineRows

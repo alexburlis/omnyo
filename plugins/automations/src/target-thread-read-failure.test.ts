@@ -241,7 +241,11 @@ describe("target threads whose last turn failed", () => {
       input: [
         {
           type: "text",
-          text: `[omnyo automation due:${first.id}]\n\nrun the check`,
+          text: expect.stringMatching(
+            new RegExp(
+              `^\\[omnyo automation due:${first.id} · started .+\\]\\n\\nrun the check$`,
+            ),
+          ),
         },
       ],
     });

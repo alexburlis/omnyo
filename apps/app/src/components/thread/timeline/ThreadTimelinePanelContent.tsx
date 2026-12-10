@@ -10,6 +10,8 @@ import { ThreadTimelinePanelLoadingSkeleton } from "./ThreadChatLoading";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import { ConversationTimeline } from "@/components/ui/conversation.js";
 import { useThread } from "@/hooks/queries/thread-queries";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { OmnyoHttpError } from "@/lib/sdk";
 import {
   ThreadTimelineSurface,
@@ -57,9 +59,13 @@ export function ThreadTimelinePanelContent({
   timeline,
   workspaceRootPath,
 }: ThreadTimelinePanelContentProps) {
-  const [conversationSearch, setConversationSearch] = useState({
+  const [conversationSearch, setConversationSearch] = useState<{
+    pages: number;
+    error: string | null;
+    loading: boolean;
+  }>({
     pages: 0,
-    failed: false,
+    error: null,
     loading: false,
   });
 
@@ -115,7 +121,7 @@ export function ThreadTimelinePanelContent({
     if (
       !canFindEarlierConversation ||
       conversationSearchPending.current ||
-      conversationSearch.failed ||
+      conversationSearch.error !== null ||
       conversationSearch.pages >= 20 ||
       resolvedTimeline.isLoadingOlderTimelineRows
     )
@@ -128,14 +134,14 @@ export function ThreadTimelinePanelContent({
         () => {
           setConversationSearch((current) => ({
             pages: current.pages + 1,
-            failed: false,
+            error: null,
             loading: false,
           }));
         },
-        () => {
+        (error: unknown) => {
           setConversationSearch((current) => ({
             ...current,
-            failed: true,
+            error: formatErrorForDisplay(error, "Unknown error"),
             loading: false,
           }));
         },
@@ -157,10 +163,13 @@ export function ThreadTimelinePanelContent({
         <div role="status">Loading this conversation…</div>
       ) : null}
       {canFindEarlierConversation &&
-      (conversationSearch.failed || conversationSearch.pages >= 20) ? (
-        <div>
-          {conversationSearch.failed ? (
-            <div role="alert">Earlier messages could not load.</div>
+      (conversationSearch.error !== null || conversationSearch.pages >= 20) ? (
+        <div className="flex flex-col items-start gap-2">
+          {conversationSearch.error !== null ? (
+            <div role="alert" className="flex w-full flex-col gap-2">
+              <p>Couldn't load earlier messages in this conversation.</p>
+              <ErrorDetail text={conversationSearch.error} />
+            </div>
           ) : null}
           <Button
             variant="ghost"
@@ -168,7 +177,7 @@ export function ThreadTimelinePanelContent({
             onClick={() => {
               setConversationSearch({
                 pages: 0,
-                failed: false,
+                error: null,
                 loading: false,
               });
             }}
@@ -194,9 +203,7 @@ export function ThreadTimelinePanelContent({
     return (
       <ConversationTimeline className="flex-1">
         {leadingContent}
-        <EmptyStatePanel>
-          This thread is no longer available.
-        </EmptyStatePanel>
+        <EmptyStatePanel>This thread is no longer available.</EmptyStatePanel>
       </ConversationTimeline>
     );
   }
@@ -220,6 +227,14 @@ export function ThreadTimelinePanelContent({
       }
       timelineError={
         Boolean(resolvedTimeline.timelineError) && timelineRows.length === 0
+      }
+      timelineErrorText={
+        resolvedTimeline.timelineError
+          ? formatErrorForDisplay(
+              resolvedTimeline.timelineError,
+              "The server did not say why.",
+            )
+          : undefined
       }
       loadingContent={<ThreadTimelinePanelLoadingSkeleton />}
       leadingContent={scopedLeadingContent}

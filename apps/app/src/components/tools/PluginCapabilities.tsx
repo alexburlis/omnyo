@@ -607,22 +607,18 @@ function PluginRuntimeStatusAlert({
     (plugin.status === "missing" && plugin.source.startsWith("path:")) ||
     (plugin.status === "needs-configuration" && !plugin.hasSettings);
 
-  const detail = [runtimeStatus.condition, runtimeStatus.recovery]
-    .filter((part): part is string => part !== null && part.length > 0)
-    .map((part) => {
-      const capitalized = `${part.charAt(0).toUpperCase()}${part.slice(1)}`;
-
-      return /[.!?]$/u.test(capitalized) ? capitalized : `${capitalized}.`;
-    })
-    .join(" ");
+  const detail =
+    runtimeStatus.recovery ||
+    (plugin.status === "needs-configuration" ? runtimeStatus.condition : "");
 
   return (
     <PluginBannerBar
       role={plugin.status === "starting" ? "status" : "alert"}
       tone={runtimeStatus.tone === "error" ? "destructive" : runtimeStatus.tone}
       icon={runtimeStatus.icon}
-      title={runtimeStatus.label}
-      detail={canOpenSettings ? undefined : detail}
+      title={runtimeStatus.headline}
+      detail={canOpenSettings || detail.length === 0 ? undefined : detail}
+      errorText={runtimeStatus.errorDetail}
       separator={plugin.status !== "degraded"}
       action={
         canOpenSettings || canReload ? (

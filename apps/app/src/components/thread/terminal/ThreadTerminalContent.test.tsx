@@ -32,12 +32,13 @@ const session: TerminalSession = makeTerminalSession({
 function controller(
   isPanelOpen: boolean,
   shouldMountTerminalView: boolean = isPanelOpen,
+  terminalQueryError: string | null = null,
 ): ThreadTerminalController {
   return {
     activeSession: session,
     handleActiveTerminalSessionChange: () => undefined,
     handleActiveTerminalTitleChange: () => undefined,
-    hasTerminalQueryError: false,
+    terminalQueryError,
     isPanelOpen,
     shouldMountTerminalView,
     terminalBodyMessage: "No terminals",
@@ -110,6 +111,21 @@ describe("ThreadTerminalContent", () => {
       />,
     );
 
+    expect(rendered.queryByTestId("terminal-view")).toBeNull();
+  });
+
+  it("shows the real terminal-list error text when the query failed", () => {
+    const rendered = render(
+      <ThreadTerminalContent
+        autoFocus={false}
+        controller={controller(true, true, "Host unreachable (HTTP 502)")}
+      />,
+    );
+
+    expect(
+      rendered.getByText("Couldn’t load this chat’s terminals"),
+    ).toBeTruthy();
+    expect(rendered.getByText("Host unreachable (HTTP 502)")).toBeTruthy();
     expect(rendered.queryByTestId("terminal-view")).toBeNull();
   });
 });

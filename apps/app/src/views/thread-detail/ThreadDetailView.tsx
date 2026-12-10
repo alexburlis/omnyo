@@ -78,6 +78,8 @@ import type {
 } from "@omnyo/server-contract";
 import { appToast } from "@/components/ui/app-toast";
 import { OmnyoHttpError } from "@/lib/sdk";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import {
   buildLocalFileContextMenuItems,
   matchingFileOpeners,
@@ -826,6 +828,22 @@ function LoadingThreadDetailView(
         <ThreadDetailViewInternal {...props} />
       )}
     </ThreadInitialLoad>
+  );
+}
+
+function ThreadLoadFailure({ error }: { error: unknown }) {
+  return (
+    <div
+      role="alert"
+      className="flex w-full max-w-xl flex-col gap-2 px-4 py-6 text-sm text-destructive-text"
+    >
+      <p>Couldn't load this thread.</p>
+      {error ? (
+        <ErrorDetail
+          text={formatErrorForDisplay(error, "The server did not say why.")}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -2953,6 +2971,8 @@ function ThreadDetailViewContent(
     );
   }
 
+  const threadLoadError = error ?? threadDetailBootstrapQuery.error;
+
   const isThreadBootstrapUnavailable =
     threadDetailBootstrapQuery.isError &&
     threadDetailBootstrapQuery.data === undefined &&
@@ -2977,12 +2997,7 @@ function ThreadDetailViewContent(
         <GrantedReadStatus />
         {isThreadBootstrapUnavailable ||
         threadQueryState.status === "unavailable" ? (
-          <p
-            className="py-3 text-center text-sm text-destructive-text"
-            role="alert"
-          >
-            Failed to load thread.
-          </p>
+          <ThreadLoadFailure error={threadLoadError} />
         ) : null}
         {timelineRows.length > 0 ? (
           <div
@@ -3000,6 +3015,14 @@ function ThreadDetailViewContent(
                 contextBoundarySeq={null}
                 isThreadTimelinePending={false}
                 timelineError={timelineError !== null}
+                timelineErrorText={
+                  timelineError === null
+                    ? undefined
+                    : formatErrorForDisplay(
+                        timelineError,
+                        "The server did not say why.",
+                      )
+                }
                 projectId={projectId}
                 includePluginMessageActions={false}
                 showOngoingIndicator={false}
@@ -3021,9 +3044,13 @@ function ThreadDetailViewContent(
   if (!thread || thread.projectId !== projectId) {
     return (
       <PageShell contentClassName="min-h-full items-center justify-center">
-        <p className="py-12 text-center text-sm text-destructive-text">
-          {error ? "Failed to load thread." : "Not found"}
-        </p>
+        {threadLoadError ? (
+          <ThreadLoadFailure error={threadLoadError} />
+        ) : (
+          <p className="py-12 text-center text-sm text-destructive-text">
+            Not found
+          </p>
+        )}
       </PageShell>
     );
   }
@@ -3631,6 +3658,12 @@ function ThreadDetailViewContent(
                 isLoadingOlderTimelineRows,
                 isThreadTimelinePending,
                 timelineError: Boolean(timelineError),
+                timelineErrorText: timelineError
+                  ? formatErrorForDisplay(
+                      timelineError,
+                      "The server did not say why.",
+                    )
+                  : undefined,
                 onForkMessage: isForkAvailable ? handleForkMessage : undefined,
                 onEditMessage: canEditSentMessages
                   ? handleEditSentMessage

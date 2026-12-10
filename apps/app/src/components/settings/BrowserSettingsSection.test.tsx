@@ -399,6 +399,36 @@ describe("BrowserCookieSyncSettings status", () => {
     expect(cookieSyncStatus).toHaveBeenCalledOnce();
   });
 
+  it("shows the real error when reading the sync status or syncing fails", async () => {
+    const synced = {
+      source: {
+        sourceId: "chrome" as const,
+        sourceProfileDirectory: "Profile 1",
+      },
+      running: false,
+      lastRun: null,
+      nextRunAt: null,
+    };
+
+    const runCookieSync = vi.fn(async () => {
+      throw new Error("keychain denied");
+    });
+
+    render(
+      <BrowserSettingsSectionContent
+        desktopBrowser={makeDesktopBrowser({
+          cookieSyncStatus: vi.fn(async () => synced),
+          runCookieSync,
+        })}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sync now" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Couldn't sync logins.");
+    expect(within(alert).getByText("keychain denied")).toBeDefined();
+  });
+
   it("shows a background sync that finishes while the section stays open", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 

@@ -149,7 +149,7 @@ describe("PaneMaximizeButton", () => {
 
     expect(
       screen.getByRole("menuitem", { name: /Maximize pane/ }).className,
-    ).toContain("cursor-pointer");
+    ).toContain("cursor-default");
 
     fireEvent.click(screen.getByRole("menuitem", { name: "Move left" }));
     expect(onMoveToSide).toHaveBeenCalledWith("left");

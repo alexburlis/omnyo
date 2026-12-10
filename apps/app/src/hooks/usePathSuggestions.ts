@@ -43,6 +43,7 @@ interface UsePathSuggestionsResult {
   isLoading: boolean;
   isRefreshing: boolean;
   isError: boolean;
+  error: unknown;
   isDebouncing: boolean;
 }
 
@@ -260,11 +261,18 @@ export function usePathSuggestions(
     ((isWorkspaceQueryEnabled && workspaceQuery.isError) ||
       (isThreadStorageQueryEnabled && threadStorageQuery.isError));
 
+  const error = !isError
+    ? null
+    : isWorkspaceQueryEnabled && workspaceQuery.isError
+      ? workspaceQuery.error
+      : threadStorageQuery.error;
+
   return {
     suggestions,
     isLoading,
     isRefreshing,
     isError,
+    error,
     isDebouncing,
   };
 }

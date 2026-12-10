@@ -24,6 +24,8 @@ import {
   buildFastInlineImageSources,
   buildFastLightboxImageUrl,
 } from "@/lib/file-content-urls";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { prefetchImageUrl } from "@/lib/image-prefetch";
 import {
   formatGitDiffFileLabel,
@@ -90,7 +92,7 @@ type DiffFileEnrichmentState =
       newImageUrl: string | null;
     }
   | { status: "unavailable" }
-  | { status: "error" };
+  | { status: "error"; message: string };
 
 type DiffContextExpansionStatus =
   | "unavailable"
@@ -102,6 +104,8 @@ type DiffContextExpansionStatus =
 
 interface DiffContextExpansionState {
   status: DiffContextExpansionStatus;
+  /** The failure message while `status` is "error", otherwise null. */
+  errorMessage: string | null;
   request: () => void;
 }
 
@@ -268,7 +272,7 @@ type GitDiffCardMachineAction =
   | { type: "user-requested"; needsContentsToRender: boolean }
   | { type: "fetch-started" }
   | { type: "fetch-resolved"; enrichment: DiffFileEnrichmentState }
-  | { type: "fetch-failed" }
+  | { type: "fetch-failed"; message: string }
   | { type: "fetch-cancelled" };
 
 const INITIAL_GIT_DIFF_CARD_STATE: GitDiffCardMachineState = {
@@ -364,7 +368,10 @@ function gitDiffCardReducer(
         return state;
       }
 
-      return { ...state, enrichment: { status: "error" } };
+      return {
+        ...state,
+        enrichment: { status: "error", message: action.message },
+      };
 
     case "fetch-cancelled":
       if (state.enrichment.status !== "loading") {
@@ -532,10 +539,14 @@ export function useGitDiffCardBody({
           },
         });
       })
-      .catch(() => {
+      .catch((cause: unknown) => {
         if (cancelled) return;
         settled = true;
-        dispatch({ type: "fetch-failed" });
+
+        dispatch({
+          type: "fetch-failed",
+          message: formatErrorForDisplay(cause, "No error message returned."),
+        });
       });
 
     return () => {
@@ -552,6 +563,8 @@ export function useGitDiffCardBody({
     dispatch({ type: "user-requested", needsContentsToRender });
   }, [needsContentsToRender]);
 
+  const enrichmentState = state.enrichment;
+
   const contextExpansionStatus = getDiffContextExpansionStatus({
     canExpandContext,
     contextRequested: state.fetchEpoch > 0,
@@ -563,9 +576,13 @@ export function useGitDiffCardBody({
   const contextExpansion = useMemo<DiffContextExpansionState>(
     () => ({
       status: contextExpansionStatus,
+      errorMessage:
+        contextExpansionStatus === "error" && enrichmentState.status === "error"
+          ? enrichmentState.message
+          : null,
       request: requestContextExpansion,
     }),
-    [contextExpansionStatus, requestContextExpansion],
+    [contextExpansionStatus, enrichmentState, requestContextExpansion],
   );
 
   const fullFileContents =
@@ -841,6 +858,17 @@ function GitDiffCardImageBody({
     return <DiffLoadingSkeleton />;
   }
 
+  if (enrichment.status === "error") {
+    return (
+      <div role="alert" className="space-y-1.5 px-3 py-3 text-xs">
+        <p className="text-destructive-text">
+          Couldn’t load this image’s preview.
+        </p>
+        <ErrorDetail text={enrichment.message} />
+      </div>
+    );
+  }
+
   const preview = getGitDiffCardImageUrls(enrichment);
 
   if (preview === null) {
@@ -999,7 +1027,7 @@ function GitDiffCardContextExpansionFooter({
   contextExpansion,
   reservesCollapseGutter,
 }: GitDiffCardContextExpansionFooterProps) {
-  const { status, request } = contextExpansion;
+  const { status, errorMessage, request } = contextExpansion;
 
   if (
     status === "unavailable" ||
@@ -1007,6 +1035,36 @@ function GitDiffCardContextExpansionFooter({
     status === "prefetching"
   ) {
     return null;
+  }
+
+  if (status === "error") {
+    return (
+      <div
+        role="alert"
+        className="flex items-start py-2 pl-2 pr-3 text-xs text-muted-foreground"
+      >
+        {reservesCollapseGutter ? (
+          <span aria-hidden className="w-8 shrink-0" />
+        ) : null}
+        <div className="min-w-0 flex-1 space-y-1.5 pl-[1ch]">
+          <p>
+            <span className="text-destructive-text">
+              Couldn&apos;t load surrounding context.
+            </span>{" "}
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto p-0 text-xs underline underline-offset-4 hover:underline"
+              onClick={request}
+            >
+              Retry
+            </Button>
+          </p>
+          {errorMessage === null ? null : <ErrorDetail text={errorMessage} />}
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -1018,24 +1076,15 @@ function GitDiffCardContextExpansionFooter({
         {status === "loading" ? (
           <span role="status">Loading context…</span>
         ) : (
-          <>
-            {status === "error" ? (
-              <>
-                <span className="text-destructive-text">
-                  Couldn&apos;t load surrounding context.
-                </span>{" "}
-              </>
-            ) : null}
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              className="h-auto p-0 text-xs underline underline-offset-4 hover:underline"
-              onClick={request}
-            >
-              {status === "error" ? "Retry" : "Expand context"}
-            </Button>
-          </>
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-auto p-0 text-xs underline underline-offset-4 hover:underline"
+            onClick={request}
+          >
+            Expand context
+          </Button>
         )}
       </span>
     </div>

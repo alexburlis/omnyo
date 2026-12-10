@@ -37,6 +37,7 @@ import {
   usePrimaryHost,
 } from "@/hooks/queries/host-queries";
 import { useHostMacosPermissions } from "@/hooks/queries/macos-permissions-queries";
+import { useHostMacosSpotlight } from "@/hooks/queries/macos-spotlight-queries";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { terminalOutputTailQueryKey } from "@/hooks/queries/query-keys";
@@ -1783,6 +1784,19 @@ export function OnboardingFlow({
     void refetchMacosPermissions();
   }, [refetchMacosPermissions]);
 
+  const macosSpotlightQuery = useHostMacosSpotlight(hostId, {
+    enabled:
+      primaryHost?.status === "connected" &&
+      hostId !== null &&
+      macosPermissionsQuery.data?.platform === "darwin",
+  });
+
+  const { refetch: refetchMacosSpotlight } = macosSpotlightQuery;
+
+  const handleRecheckMacosSpotlight = useCallback(() => {
+    void refetchMacosSpotlight();
+  }, [refetchMacosSpotlight]);
+
   const agentStatesQuery = useSystemProviderStates({
     enabled: hostId !== null,
     poll: false,
@@ -2030,6 +2044,9 @@ export function OnboardingFlow({
             permissions={macosPermissionsQuery.data ?? null}
             checking={macosPermissionsQuery.isFetching}
             onRecheck={handleRecheckMacosPermissions}
+            spotlight={macosSpotlightQuery.data ?? null}
+            spotlightChecking={macosSpotlightQuery.isFetching}
+            onRecheckSpotlight={handleRecheckMacosSpotlight}
             onBack={goTo(-1)}
             onContinue={advance("completed")}
             onSkip={advance("skipped")}

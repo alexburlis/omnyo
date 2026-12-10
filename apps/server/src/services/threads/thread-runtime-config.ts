@@ -59,6 +59,129 @@ import { markTurnTraceSpan } from "../system/turn-trace.js";
 import { resolveQuestionOwnerThread } from "./thread-parent.js";
 import { requireThreadClaudeProfile } from "../providers/claude-profiles.js";
 
+const MAX_FROZEN_INSTRUCTION_THREADS = 2_000;
+
+interface FrozenPluginInstruction {
+  pluginId: string;
+  text: string;
+}
+
+const frozenThreadPluginInstructions = new Map<
+  string,
+  readonly FrozenPluginInstruction[]
+>();
+
+export function clearThreadPluginInstructionSnapshots(threadId?: string): void {
+  if (threadId === undefined) {
+    frozenThreadPluginInstructions.clear();
+  } else {
+    frozenThreadPluginInstructions.delete(threadId);
+  }
+}
+
+export function truncatePluginInstructions(
+  text: string,
+  maxChars: number = PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS,
+): { text: string; truncatedChars: number } {
+  if (text.length <= maxChars) {
+    return { text, truncatedChars: 0 };
+  }
+
+  let omitted = text.length - maxChars;
+  let marker = `\n[truncated: omitted ${omitted} chars]`;
+
+  while (true) {
+    const keep = Math.max(0, maxChars - marker.length);
+    const nextOmitted = text.length - keep;
+    const nextMarker = `\n[truncated: omitted ${nextOmitted} chars]`;
+
+    if (nextOmitted === omitted) {
+      return {
+        text:
+          keep > 0
+            ? `${text.slice(0, keep)}${marker}`
+            : marker.slice(0, maxChars),
+        truncatedChars: omitted,
+      };
+    }
+
+    omitted = nextOmitted;
+    marker = nextMarker;
+  }
+}
+
+export function resolveThreadPluginInstructionContributions(args: {
+  threadId: string;
+  projectId: string;
+  logger: Pick<LoggedWorkSessionDeps["logger"], "warn">;
+  providers?: ReturnType<typeof listPluginInstructionContributions>;
+}): readonly FrozenPluginInstruction[] {
+  const existing = frozenThreadPluginInstructions.get(args.threadId);
+
+  if (existing !== undefined) {
+    return existing;
+  }
+
+  const providers = args.providers ?? listPluginInstructionContributions();
+  const resolved: FrozenPluginInstruction[] = [];
+
+  for (const contribution of providers) {
+    let text: string | null;
+
+    try {
+      text = contribution.provider({
+        threadId: args.threadId,
+        projectId: args.projectId,
+      });
+    } catch (error) {
+      args.logger.warn(
+        {
+          err: error,
+          pluginId: contribution.pluginId,
+          threadId: args.threadId,
+        },
+        "Plugin instruction contribution threw; skipping",
+      );
+      continue;
+    }
+
+    if (text === null || text.trim().length === 0) continue;
+
+    const truncated = truncatePluginInstructions(text);
+
+    if (truncated.truncatedChars > 0) {
+      args.logger.warn(
+        {
+          pluginId: contribution.pluginId,
+          threadId: args.threadId,
+          originalChars: text.length,
+          truncatedChars: truncated.truncatedChars,
+        },
+        "Plugin instruction contribution exceeded limit; truncated with marker",
+      );
+    }
+
+    resolved.push({
+      pluginId: contribution.pluginId,
+      text: truncated.text,
+    });
+  }
+
+  if (providers.length > 0) {
+    if (frozenThreadPluginInstructions.size >= MAX_FROZEN_INSTRUCTION_THREADS) {
+      const oldestKey = frozenThreadPluginInstructions.keys().next().value;
+
+      if (oldestKey !== undefined) {
+        frozenThreadPluginInstructions.delete(oldestKey);
+      }
+    }
+
+    frozenThreadPluginInstructions.set(args.threadId, resolved);
+  }
+
+  return resolved;
+}
+
 const UPDATE_ENVIRONMENT_DIRECTORY_INSTRUCTIONS =
   "If the user asks you to move this thread to another checkout, worktree, or directory, make sure the target directory exists, then call `update_environment_directory` with its absolute path. After it succeeds, stop work in the current turn; future turns will run in the updated environment.";
 
@@ -488,35 +611,14 @@ export async function resolveThreadRuntimeCommandConfig(
     }
   }
 
-  for (const contribution of listPluginInstructionContributions()) {
-    let text: string | null;
-
-    try {
-      text = contribution.provider({
-        threadId: args.thread.id,
-        projectId: args.thread.projectId,
-      });
-    } catch (error) {
-      deps.logger.warn(
-        {
-          err: error,
-          pluginId: contribution.pluginId,
-          threadId: args.thread.id,
-        },
-        "Plugin instruction contribution threw; skipping",
-      );
-      continue;
-    }
-
-    if (text === null || text.trim().length === 0) continue;
-
-    if (text.length > PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS) {
-      text = text.slice(0, PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS);
-    }
-
+  for (const contribution of resolveThreadPluginInstructionContributions({
+    threadId: args.thread.id,
+    projectId: args.thread.projectId,
+    logger: deps.logger,
+  })) {
     instructionSections.push(
       `The following instructions come from the Omnyo plugin "${contribution.pluginId}":`,
-      text,
+      contribution.text,
     );
   }
 

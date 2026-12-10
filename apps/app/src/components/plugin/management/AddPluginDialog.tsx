@@ -16,6 +16,8 @@ import {
 } from "@omnyo/shared-ui/dialog";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { pluginAdminErrorMessage } from "@/lib/plugin-admin-error";
 import { applyPluginInstallJob } from "@/hooks/cache-owners/plugin-cache-owner";
 import { useCatalogInstallPlan } from "@/hooks/queries/plugin-catalog-queries";
@@ -161,37 +163,42 @@ function ThirdPartySourceDisclosure({
 
     const message =
       status === 401 || status === 403
-        ? "Source access denied. Check repository permissions."
+        ? "Couldn’t read the listed source: access denied. Check repository permissions."
         : status === 404
-          ? "Source not found. Check the marketplace listing."
+          ? "Couldn’t find the listed source. Check the marketplace listing."
           : retryable
-            ? "Source unavailable. Try again."
-            : "Invalid source. Check the marketplace listing.";
+            ? "Couldn’t reach the listed source."
+            : "The listed source is invalid. Check the marketplace listing.";
 
     return (
       <div
-        className="flex items-center gap-3 rounded-md border border-warning/20 bg-warning/5 p-3"
+        className="flex flex-col gap-2 rounded-md border border-warning/20 bg-warning/5 p-3"
         role="alert"
       >
-        <Icon
-          name="AlertTriangle"
-          className="size-4 shrink-0 text-warning-text"
-          aria-hidden
+        <div className="flex items-center gap-3">
+          <Icon
+            name="AlertTriangle"
+            className="size-4 shrink-0 text-warning-text"
+            aria-hidden
+          />
+          <p className="min-w-0 flex-1 text-xs leading-normal text-foreground">
+            {message}
+          </p>
+          {retryable ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 shrink-0 px-2 text-xs"
+              onClick={onRetry}
+            >
+              Retry
+            </Button>
+          ) : null}
+        </div>
+        <ErrorDetail
+          text={formatErrorForDisplay(error, "Source lookup failed")}
         />
-        <p className="min-w-0 flex-1 text-xs leading-normal text-foreground">
-          {message}
-        </p>
-        {retryable ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 shrink-0 px-2 text-xs"
-            onClick={onRetry}
-          >
-            Retry
-          </Button>
-        ) : null}
       </div>
     );
   }

@@ -62,6 +62,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import {
   commandPillDismissedRangeEnd,
@@ -111,9 +112,11 @@ import {
   usePluginComposerViewModel,
 } from "@/components/plugin/plugin-composer-host";
 import { useComposerInputLock } from "@/lib/plugin-sdk-hooks";
+import { flushSync } from "react-dom";
 import { COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { blurActiveKeyboardInputWithin } from "@omnyo/shared-ui/overlay-trigger";
 import {
   clearComposerEditorBridge,
@@ -233,6 +236,109 @@ import {
 } from "./composer-tool-button";
 
 const PROMPTBOX_MIN_HEIGHT = 68;
+
+const NARROW_ACTION_ROW_RETEST_STEP_PX = 16;
+
+function actionRowOverflow(leading: HTMLElement): number {
+  let overflow = leading.scrollWidth - leading.clientWidth;
+
+  for (const button of leading.querySelectorAll("button")) {
+    overflow = Math.max(overflow, button.scrollWidth - button.clientWidth);
+  }
+
+  return overflow;
+}
+
+function actionGroupContentWidth(group: HTMLElement): number {
+  const first = group.firstElementChild;
+  const last = group.lastElementChild;
+
+  if (first === null || last === null) return 0;
+
+  return (
+    last.getBoundingClientRect().right - first.getBoundingClientRect().left
+  );
+}
+
+function useNarrowActionRow(
+  rowRef: RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+): boolean {
+  const [latchedWidth, setLatchedWidth] = useState<number | null>(null);
+  const latchedContentWidthRef = useRef<number | null>(null);
+  const awaitingResizeReportRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+
+    if (!enabled || row === null) return;
+
+    const leading = row.querySelector<HTMLElement>(
+      ":scope > [data-promptbox-expanded-only]",
+    );
+
+    if (leading === null) return;
+
+    const measure = (fromObserver: boolean) => {
+      const width = row.clientWidth;
+
+      if (width === 0) return;
+
+      let next = latchedWidth;
+
+      if (latchedWidth === null) {
+        if (actionRowOverflow(leading) > 1) next = width;
+      } else {
+        const contentWidth = actionGroupContentWidth(leading);
+        const latchedContentWidth = latchedContentWidthRef.current;
+
+        if (latchedContentWidth === null) {
+          latchedContentWidthRef.current = contentWidth;
+        } else if (
+          width >= latchedWidth &&
+          contentWidth < latchedContentWidth - 1
+        ) {
+          next = null;
+        }
+
+        if (width >= latchedWidth + NARROW_ACTION_ROW_RETEST_STEP_PX) {
+          next = null;
+        }
+      }
+
+      if (next === latchedWidth) return;
+
+      latchedContentWidthRef.current = null;
+      awaitingResizeReportRef.current = next === null;
+
+      if (fromObserver) {
+        flushSync(() => setLatchedWidth(next));
+      } else {
+        setLatchedWidth(next);
+      }
+    };
+
+    if (awaitingResizeReportRef.current) {
+      awaitingResizeReportRef.current = false;
+    } else {
+      measure(false);
+    }
+
+    if (typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(() => measure(true));
+
+    observer.observe(row);
+
+    for (const child of row.children) observer.observe(child);
+
+    for (const child of leading.children) observer.observe(child);
+
+    return () => observer.disconnect();
+  }, [enabled, latchedWidth, rowRef]);
+
+  return enabled && latchedWidth !== null;
+}
 
 const PROMPTBOX_SELECTION_REVEAL_MARGIN = 12;
 
@@ -1337,6 +1443,7 @@ export function PromptBoxInternal({
   const { onSubmit: onModifierSubmit } = modifierSubmitAction;
 
   const {
+    errorMessage: mentionErrorMessage,
     onQueryChange: onMentionQueryChange,
     resolveLink: mentionResolveLink,
   } = typeahead.mention;
@@ -1497,6 +1604,15 @@ export function PromptBoxInternal({
   const effectivePlaceholder = showCompactLayout
     ? (compact.placeholder ?? placeholder)
     : placeholder;
+
+  const isCompactViewport = useIsCompactViewport();
+
+  const actionRowRef = useRef<HTMLDivElement>(null);
+
+  const narrowActionRow = useNarrowActionRow(
+    actionRowRef,
+    !showCompactLayout && !isCompactViewport,
+  );
 
   const pluginComposerHost = usePluginComposerHost();
 
@@ -4404,6 +4520,7 @@ export function PromptBoxInternal({
                     state={typeaheadMenuState}
                     commandQuery={activeCommandQuery}
                     commandErrorMessage={commandErrorMessage}
+                    mentionErrorMessage={mentionErrorMessage}
                     selectedIndex={isFindSkillsSelected ? -1 : selectedIndex}
                     hasExplicitSelection={hasExplicitSelection}
                     findSkills={
@@ -4452,11 +4569,13 @@ export function PromptBoxInternal({
 
             <PluginComposerViewProvider value={composerView}>
               <div
+                ref={actionRowRef}
                 data-promptbox-action-row=""
                 className={cn(
                   "relative flex min-w-0 shrink-0 select-none flex-row flex-nowrap items-center gap-1 pb-2 pl-3.5 pr-[13px] pt-1.5",
                   !showCompactLayout &&
                     "max-md:flex-nowrap max-md:gap-1 max-md:px-1.5 max-md:pb-1 max-md:pt-0",
+                  narrowActionRow && "flex-wrap",
                   !showCompactLayout &&
                     isVoiceActionPresent &&
                     "min-h-11 max-md:pointer-coarse:min-h-13",
@@ -4496,7 +4615,10 @@ export function PromptBoxInternal({
                     data-promptbox-expanded-only=""
                     data-promptbox-standard-actions=""
                     className={cn(
-                      "flex min-w-0 flex-1 flex-row flex-nowrap items-center gap-1 transition-[opacity,translate] motion-reduce:transition-none md:flex-initial",
+                      "flex min-w-0 flex-row flex-nowrap items-center gap-1 transition-[opacity,translate] motion-reduce:transition-none",
+                      narrowActionRow
+                        ? "basis-full empty:hidden"
+                        : "flex-1 md:flex-initial",
                       showVoiceActionGroup
                         ? "pointer-events-none translate-y-1 opacity-0 duration-(--motion-duration-fast)"
                         : "translate-y-0 opacity-100 duration-(--motion-duration-base)",
@@ -4523,7 +4645,11 @@ export function PromptBoxInternal({
                   data-promptbox-standard-actions=""
                   className={cn(
                     "ml-auto flex shrink-0 flex-row flex-nowrap items-center justify-end gap-1 transition-[opacity,translate] motion-reduce:transition-none max-md:flex-nowrap max-md:gap-0",
-                    showCompactLayout ? "max-w-full flex-none" : "md:flex-auto",
+                    showCompactLayout
+                      ? "max-w-full flex-none"
+                      : narrowActionRow
+                        ? "min-w-0 shrink basis-full"
+                        : "md:flex-auto",
                     showVoiceActionGroup
                       ? "pointer-events-none translate-y-1 opacity-0 duration-(--motion-duration-fast)"
                       : "translate-y-0 opacity-100 duration-(--motion-duration-base)",
@@ -4534,6 +4660,7 @@ export function PromptBoxInternal({
                     submitAccessory
                   ) : (
                     <ComposerRailExtras
+                      fillsRow={narrowActionRow}
                       pinned={
                         !suppressPluginComposerCustomizations ? (
                           <ComposerStatusActionsSlot />

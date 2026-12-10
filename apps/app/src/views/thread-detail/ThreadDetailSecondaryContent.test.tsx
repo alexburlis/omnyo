@@ -884,9 +884,12 @@ describe("ThreadDetailSecondaryContent thread view slot", () => {
 
     const pane = screen.getByTestId("thread-timeline-pane");
     expect(within(pane).getByTestId("footer")).toBeTruthy();
-    expect(toast.error).toHaveBeenCalledWith("Thread view plugin crashed", {
-      description: "Canvas (canvas) stopped working.",
-    });
+    expect(toast.error).toHaveBeenCalledWith(
+      "Thread view plugin “Canvas” crashed",
+      {
+        description: "canvas failed (canvas)",
+      },
+    );
     consoleError.mockRestore();
     consoleWarn.mockRestore();
   });

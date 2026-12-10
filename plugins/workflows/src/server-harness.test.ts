@@ -417,8 +417,8 @@ describe("workflows plugin", () => {
       expect(harness.sdk.callsTo("threads.spawn")[0]?.[0]).toMatchObject({
         environment: { type: "reuse", environmentId: "environment-target" },
         visibility: "hidden",
-        prompt: expect.stringContaining(
-          "Use omnyo_workflow_result to return your final response in the requested structured format. You MUST call this tool exactly once at the end of your response",
+        prompt: expect.stringMatching(
+          /\[Omnyo workflow structured-test · run .+ · started .+ · run deadline .+\][\s\S]*Call omnyo_workflow_result once at the end of your response/,
         ),
       });
       await expect(
@@ -461,6 +461,7 @@ describe("workflows plugin", () => {
 
       expect(workerConfig.tools.map((tool) => tool.name)).toEqual([
         "omnyo_workflow_result",
+        "omnyo_workflow_report_problem",
       ]);
       expect(workerConfig.tools[0]?.inputSchema).toEqual({
         type: "object",

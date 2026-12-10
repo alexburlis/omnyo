@@ -33,6 +33,7 @@ import { SourceCodeHost } from "@/components/code/SourceCodeHost";
 import { COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { CopyButton } from "@/components/ui/copy-button.js";
+import { ErrorDetail } from "@/components/ui/error-detail";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { OpenInEditorButton } from "@/components/ui/open-in-editor-button.js";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
@@ -199,7 +200,7 @@ interface UnsupportedFilePreviewProps {
 interface FilePreviewMessageProps {
   icon: IconName;
   title: string;
-  description?: string;
+  description?: ReactNode;
   tone?: "neutral" | "error";
   role?: "alert";
 }
@@ -1261,13 +1262,7 @@ function FilePreviewImage({ url, alt }: FilePreviewImageProps) {
         placeholderSrc,
       });
     }
-  }, [
-    alt,
-    fullResolutionSrc,
-    imageTabLightbox,
-    lightboxSrc,
-    placeholderSrc,
-  ]);
+  }, [alt, fullResolutionSrc, imageTabLightbox, lightboxSrc, placeholderSrc]);
 
   return (
     <div className="pt-4">
@@ -1389,7 +1384,13 @@ function IframeFilePreview({
           icon="AlertTriangle"
           tone="error"
           title="Couldn’t show the HTML preview"
-          description="Switch to Raw to read the source, or open it in your browser."
+          description={
+            <div className="w-full text-left">
+              <ErrorDetail
+                text={`The browser reported a load error for the preview frame of ${title}. It gave no further message.`}
+              />
+            </div>
+          }
           role="alert"
         />
       </div>

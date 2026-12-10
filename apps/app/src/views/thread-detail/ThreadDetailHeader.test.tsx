@@ -1411,3 +1411,51 @@ it("renders the fixed Archive chat button left of the panel toggle and archives 
   fireEvent.click(unarchiveButton);
   expect(mocks.unarchiveThread).toHaveBeenCalledWith(archivedThread);
 });
+
+it("leaves Archive chat and Full Screen to their menus and drops the pane-action seam in headers under 17rem", async () => {
+  queryHarness.queryClient.setQueryData(
+    threadQueryKey(THREAD_ID),
+    makeThreadResponse({ id: THREAD_ID }),
+  );
+
+  const splitContext: PaneContextValue = {
+    ...PANE_CONTEXT,
+    isSplitPane: true,
+    onToggleMaximize: vi.fn(),
+    beginPaneDrag: vi.fn(),
+  };
+
+  render(
+    <PaneContext.Provider value={splitContext}>
+      <ThreadDetailHeader
+        actionsMenu={() => <button type="button">Thread actions</button>}
+        isSecondaryPanelOpen={false}
+        onClosePane={vi.fn()}
+        onToggleSecondaryPanel={vi.fn()}
+        threadId={THREAD_ID}
+        threadTitle="Narrow chat"
+      />
+    </PaneContext.Provider>,
+  );
+
+  const archiveButton = await screen.findByRole("button", {
+    name: "Archive chat",
+  });
+
+  expect(archiveButton.classList).toContain("@max-[17rem]/page-header:hidden");
+  expect(
+    screen.getByRole("button", { name: /Maximize pane/ }).classList,
+  ).toContain("@max-[17rem]/page-header:hidden");
+  expect(
+    screen.getByRole("button", { name: "Close pane" }).classList,
+  ).not.toContain("@max-[17rem]/page-header:hidden");
+
+  const paneActions = archiveButton.closest(
+    "[data-thread-header-pane-actions]",
+  );
+
+  expect(paneActions?.classList).toContain(
+    "@max-[17rem]/page-header:before:hidden",
+  );
+  expect(screen.getByRole("button", { name: "Thread actions" })).not.toBeNull();
+});

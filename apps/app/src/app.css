@@ -237,6 +237,10 @@
     outline-offset: 1px;
   }
 
+  [data-radix-popper-content-wrapper]:has(> .pointer-events-none) {
+    pointer-events: none;
+  }
+
   /* Keep the drag cursor stable while crossing rows whose normal pointer
    * cursor would otherwise override the cursor inherited from the body.
    * Only the sidebar panel's rows carry their own cursor rules, so the

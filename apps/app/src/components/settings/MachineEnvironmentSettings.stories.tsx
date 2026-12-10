@@ -59,14 +59,14 @@ function environment(
 
 function Stage({
   environment,
-  loadFailed = false,
+  loadError = null,
   gitCredentialsEnabled = true,
   projectScope = false,
   inheritedVariables = [],
   scopeControl,
 }: {
   environment: MachineEnvironmentList | null;
-  loadFailed?: boolean;
+  loadError?: string | null;
   gitCredentialsEnabled?: boolean;
   projectScope?: boolean;
   inheritedVariables?: readonly Variable[];
@@ -76,7 +76,7 @@ function Stage({
     <div className="w-full max-w-3xl">
       <MachineEnvironmentSettingsContent
         environment={environment}
-        loadFailed={loadFailed}
+        loadError={loadError}
         gitCredentialsEnabled={gitCredentialsEnabled}
         projectScope={projectScope}
         scopeControl={scopeControl}
@@ -206,7 +206,10 @@ export function Section() {
         label="could not load"
         hint="the variables request failed; the automatic row still renders from config"
       >
-        <Stage environment={null} loadFailed />
+        <Stage
+          environment={null}
+          loadError="HTTP 502: host daemon did not respond (http_502)"
+        />
       </StoryRow>
     </StoryCard>
   );

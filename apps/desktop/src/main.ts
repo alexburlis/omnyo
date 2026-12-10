@@ -342,6 +342,7 @@ import { createDesktopBrowserBrokerClient } from "./desktop-browser-broker-clien
 import {
   omnyoDesktopBrowserTabRefSchema,
   omnyoDesktopMacosPrivacyPaneSchema,
+  omnyoDesktopMacosSpotlightDragSchema,
   omnyoDesktopZoomCommandSchema,
   omnyoDesktopWindowFindRequestSchema,
   type OmnyoDesktopZoomCommand,
@@ -355,7 +356,9 @@ import {
   OMNYO_DESKTOP_BROWSER_IMPORT_COOKIES_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_OPEN_MACOS_SPOTLIGHT_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_START_MACOS_SPOTLIGHT_DRAG_CHANNEL,
   OMNYO_DESKTOP_BROWSER_REVEAL_MACOS_APP_BUNDLE_CHANNEL,
   OMNYO_DESKTOP_BROWSER_DISMISS_MACOS_PERMISSION_HELPER_CHANNEL,
 } from "./desktop-browser-ipc.js";
@@ -4889,6 +4892,25 @@ async function runDesktopApp(): Promise<void> {
     OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,
     (event) => {
       macosPermissionGuidance?.startAppBundleDrag(event.sender);
+    },
+  );
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_BROWSER_OPEN_MACOS_SPOTLIGHT_SETTINGS_CHANNEL,
+    () => {
+      macosPermissionGuidance?.openSpotlightSettings();
+    },
+  );
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_BROWSER_START_MACOS_SPOTLIGHT_DRAG_CHANNEL,
+    (event, payload: unknown) => {
+      const parsed = omnyoDesktopMacosSpotlightDragSchema.safeParse(payload);
+
+      if (!parsed.success) return;
+
+      macosPermissionGuidance?.startSpotlightFoldersDrag(
+        event.sender,
+        parsed.data.paths,
+      );
     },
   );
   trustedApplicationIpc.on(

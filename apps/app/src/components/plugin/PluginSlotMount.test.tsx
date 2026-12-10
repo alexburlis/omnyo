@@ -98,18 +98,19 @@ describe("PluginSlotMount", () => {
             pluginId="chat-topics"
             slotKind="threadList"
             slotId="topics"
-            crashFallback={
+            crashFallback={(thrown) => (
               <ThreadListPlaceholder
                 state={{
                   kind: "crashed",
                   pluginTitle: "Chat Topics",
+                  error: thrown?.message ?? "unknown",
                   onReload: () => {
                     resetCrashedPluginSlots("chat-topics");
                     setAttempt((value) => value + 1);
                   },
                 }}
               />
-            }
+            )}
           >
             <SidebarContent />
           </PluginSlotMount>
@@ -124,7 +125,10 @@ describe("PluginSlotMount", () => {
     );
 
     try {
-      await screen.findByText("Chat Topics stopped working.");
+      await screen.findByText("Thread list plugin “Chat Topics” crashed.");
+      expect(
+        screen.getByText("Sidebar preferences could not be loaded."),
+      ).toBeDefined();
       expect(screen.getByText("collector closed")).toBeDefined();
       expect(getDefaultStore().get(readyAtom)).toBe(false);
       expect(screen.queryByText("plugin chat-topics crashed")).toBeNull();
@@ -138,7 +142,9 @@ describe("PluginSlotMount", () => {
       fireEvent.click(screen.getByRole("button", { name: "Reload" }));
       await screen.findByText("primary mounted");
       expect(screen.getByText("collector ready")).toBeDefined();
-      expect(screen.queryByText("Chat Topics stopped working.")).toBeNull();
+      expect(
+        screen.queryByText("Thread list plugin “Chat Topics” crashed."),
+      ).toBeNull();
     } finally {
       view.unmount();
     }

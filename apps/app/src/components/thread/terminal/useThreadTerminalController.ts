@@ -13,6 +13,7 @@ import {
   applyTerminalSessionClose,
   applyTerminalSessionUpsert,
 } from "@/hooks/cache-owners/terminal-cache-owner";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { isVisibleTerminalSession } from "@/lib/terminal-session-visibility";
 import { normalizeTerminalTitle } from "./thread-terminal-title";
 
@@ -35,7 +36,8 @@ export interface ThreadTerminalController {
   activeSession: TerminalSession | null;
   handleActiveTerminalSessionChange: (session: TerminalSession) => void;
   handleActiveTerminalTitleChange: ThreadTerminalTitleChangeHandler;
-  hasTerminalQueryError: boolean;
+  /** Display text of the failed terminal-list query, or null when it has not failed. */
+  terminalQueryError: string | null;
   isPanelOpen: boolean;
   shouldMountTerminalView: boolean;
   terminalBodyMessage: string;
@@ -215,8 +217,13 @@ export function useThreadTerminalController({
     activeSession,
     handleActiveTerminalSessionChange,
     handleActiveTerminalTitleChange,
-    hasTerminalQueryError:
-      terminalsQuery.error !== null && terminalsQuery.data === undefined,
+    terminalQueryError:
+      terminalsQuery.error !== null && terminalsQuery.data === undefined
+        ? formatErrorForDisplay(
+            terminalsQuery.error,
+            "The server did not say why.",
+          )
+        : null,
     isPanelOpen,
     shouldMountTerminalView,
     terminalBodyMessage,

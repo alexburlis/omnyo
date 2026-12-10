@@ -2,6 +2,7 @@ import { useId } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { Notice } from "@omnyo/shared-ui/notice";
 import type { PluginListItem } from "@/hooks/queries/plugin-settings-queries";
+import { ErrorDetail } from "@/components/ui/error-detail";
 import { pluginsNeedingAttention } from "@/hooks/usePluginAttention";
 import { pluginRuntimeStatusPresentation } from "./plugin-status";
 
@@ -34,14 +35,14 @@ export function PluginAttentionBanner({
 
           return (
             <li key={plugin.id} className="flex items-start gap-2">
-              <p className="line-clamp-2 min-w-0 flex-1">
-                <span className="mr-1.5 font-medium">
-                  {plugin.name ?? plugin.id}
-                </span>
-                <span className="text-muted-foreground">
-                  {status?.condition}
-                </span>
-              </p>
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">
+                  {status?.headline ?? plugin.name ?? plugin.id}
+                </p>
+                {status?.errorDetail ? (
+                  <ErrorDetail text={status.errorDetail} className="mt-1" />
+                ) : null}
+              </div>
               <Button
                 variant="soft"
                 size="xs"

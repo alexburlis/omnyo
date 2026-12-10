@@ -744,6 +744,10 @@ export function hostMacosPermissionsQueryKey(hostId: string | null) {
   return ["hostMacosPermissions", hostId] as const;
 }
 
+export function hostMacosSpotlightQueryKey(hostId: string | null) {
+  return ["hostMacosSpotlight", hostId] as const;
+}
+
 export function systemProviderStatesQueryKey(
   args: Pick<SystemExecutionOptionsQueryKeyArgs, "environmentId" | "hostId">,
 ) {

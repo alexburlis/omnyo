@@ -117,16 +117,16 @@ export function ResourceDetailPage({
 
   return (
     <div className={cn("mx-auto w-full space-y-6", maxWidthClassName)}>
-      <div className="flex min-w-0 items-start justify-between gap-4">
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
         {leadingNode && metadataLeading && metadataNode ? (
-          <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
+          <div className="grid min-w-[min(100%,10rem)] flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
             <span className="flex justify-center">{leadingNode}</span>
             {titleRow}
             <span className="flex justify-center">{metadataLeading}</span>
             {metadataNode}
           </div>
         ) : (
-          <div className="flex min-w-0 flex-1 items-start gap-x-2">
+          <div className="flex min-w-[min(100%,10rem)] flex-1 items-start gap-x-2">
             {leadingNode}
             <div className="min-w-0 flex-1 space-y-2">
               {titleRow}

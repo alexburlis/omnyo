@@ -109,6 +109,7 @@ describe("workflows CLI argument validation", () => {
     expect(harness.registrations.agentTools.map((tool) => tool.name)).toEqual([
       "omnyo_workflow_run",
       "omnyo_workflow_result",
+      "omnyo_workflow_report_problem",
     ]);
     expect(
       harness.registrations.cli?.commands.map((command) => command.name),
@@ -140,8 +141,14 @@ describe("workflows CLI argument validation", () => {
     );
 
     expect(result?.description).toBe(
-      'Use this tool to return your final response in the requested structured format. You MUST call this tool exactly once at the end of your response with {"value": ...} to provide the structured output.',
+      'Return your final response in the requested structured format by calling this tool once at the end of your response with {"value": ...}.',
     );
+
+    const reportProblem = harness.registrations.agentTools.find(
+      (tool) => tool.name === "omnyo_workflow_report_problem",
+    );
+
+    expect(reportProblem?.description).toContain("never include secret values");
 
     const author = await harness.resolveAgentConfiguration(
       makePluginAgentConfigurationContext(),
@@ -151,6 +158,44 @@ describe("workflows CLI argument validation", () => {
       "omnyo_workflow_run",
     ]);
     expect(author.skills).toEqual(["workflows"]);
+
+    const firstReport = await harness.callAgentTool(
+      "omnyo_workflow_report_problem",
+      {
+        category: "environment",
+        summary: "Missing build fixture",
+        detail: "Expected fixture directory was not present.",
+      },
+      { threadId: "child-1" },
+    );
+
+    const secondReport = await harness.callAgentTool(
+      "omnyo_workflow_report_problem",
+      {
+        category: "environment",
+        summary: "missing build fixture",
+        detail: "Duplicate report on same issue.",
+      },
+      { threadId: "child-1" },
+    );
+
+    const readReportJson = (
+      result: Awaited<ReturnType<typeof harness.callAgentTool>>,
+    ) => {
+      if (typeof result === "string") return JSON.parse(result);
+      const first = result.content[0];
+
+      return JSON.parse(first?.type === "text" ? first.text : "{}");
+    };
+
+    expect(readReportJson(firstReport)).toMatchObject({
+      recorded: true,
+      deduplicated: false,
+    });
+    expect(readReportJson(secondReport)).toMatchObject({
+      recorded: true,
+      deduplicated: true,
+    });
   });
 });
 
@@ -158,6 +203,15 @@ describe("workflows agent-tool boundary schemas", () => {
   it.each([
     ["omnyo_workflow_run", { script: "return null", extra: true }],
     ["omnyo_workflow_result", { value: null, extra: true }],
+    [
+      "omnyo_workflow_report_problem",
+      {
+        category: "tool",
+        summary: "Broken tool",
+        detail: "Silent empty response",
+        extra: true,
+      },
+    ],
   ])("rejects extra fields for %s", async (tool, input) => {
     const { api, harness } = createFakePluginHost({
       pluginId: "workflows",

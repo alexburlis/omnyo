@@ -207,6 +207,8 @@ import { GeneratedConversationMessage } from "./GeneratedConversationMessage.js"
 import { ChildActivityRow } from "./ChildActivityRow.js";
 import { PreviewActivityRow } from "./PreviewActivityRow.js";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
+import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
 import { useThreadTimelineTurnSummaryDetails } from "@/hooks/queries/thread-queries";
 import { type ThreadTimelineTurnSummaryDetailsQueryIdentity } from "@/hooks/queries/query-keys";
 import { useSenderThreadMetadata } from "@/hooks/useSenderThreadMetadataById";
@@ -1409,12 +1411,16 @@ function TimelineExpandableBody(props: TimelineExpandableBodyProps) {
 
   if (
     displayRow === null &&
-    (deferred.isError || deferred.rows !== undefined)
+    (deferred.error !== null || deferred.rows !== undefined)
   ) {
     return (
       <TimelineDetailLoadError
         horizontalPadding="flush"
-        label="Failed to load details."
+        headline="Couldn't load the details of this step."
+        error={
+          deferred.error ??
+          "The server's response did not include this step's content."
+        }
         onRetry={deferred.retry}
       />
     );
@@ -1681,6 +1687,7 @@ function useTimelineDetailRows(
     data,
     fetchNextPage,
     hasNextPage,
+    error,
     isError,
     isFetchingNextPage,
     refetch,
@@ -1696,7 +1703,9 @@ function useTimelineDetailRows(
 
   return {
     hasEarlierRows: hasNextPage,
-    isError,
+    error: isError
+      ? formatErrorForDisplay(error, "The server did not say why.")
+      : null,
     isLoadingEarlierRows: isFetchingNextPage,
     loadEarlier,
     retry,
@@ -1706,31 +1715,37 @@ function useTimelineDetailRows(
 
 function TimelineDetailLoadError({
   horizontalPadding,
-  label,
+  headline,
+  error,
   onRetry,
 }: {
   horizontalPadding: TimelineRowHorizontalPadding;
-  label: string;
+  headline: string;
+  error: string;
   onRetry: () => void;
 }) {
   return (
     <div
+      role="alert"
       className={cn(
-        "flex items-center gap-2 text-sm text-destructive-text",
+        "flex flex-col items-start gap-2 text-sm text-destructive-text",
         timelineRowHorizontalPaddingClassName(horizontalPadding),
       )}
     >
-      <span>{label}</span>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={onRetry}
-        className="h-7 cursor-pointer border-destructive px-2 text-destructive-text hover:text-destructive-text"
-      >
-        <Icon name="RotateCcw" />
-        Retry
-      </Button>
+      <div className="flex items-center gap-2">
+        <span>{headline}</span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onRetry}
+          className="h-7 cursor-pointer border-destructive px-2 text-destructive-text hover:text-destructive-text"
+        >
+          <Icon name="RotateCcw" />
+          Retry
+        </Button>
+      </div>
+      <ErrorDetail text={error} className="w-full" />
     </div>
   );
 }
@@ -1790,10 +1805,11 @@ function LazyTurnRowBody({
             unreadDividerPlacement={null}
           />
         </>
-      ) : detail.isError ? (
+      ) : detail.error !== null ? (
         <TimelineDetailLoadError
           horizontalPadding="default"
-          label="Failed to load turn details."
+          headline="Couldn't load the details of this turn."
+          error={detail.error}
           onRetry={detail.retry}
         />
       ) : (
@@ -1847,11 +1863,12 @@ function DeferredDelegationChildRows({
 
   const rows = loadedRows ?? fallbackRows;
 
-  if (rows === null && detail.isError) {
+  if (rows === null && detail.error !== null) {
     return (
       <TimelineDetailLoadError
         horizontalPadding="default"
-        label="Failed to load subagent activity."
+        headline="Couldn't load this subagent's activity."
+        error={detail.error}
         onRetry={detail.retry}
       />
     );
