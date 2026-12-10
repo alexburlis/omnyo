@@ -1491,6 +1491,10 @@ function createThreadAttachment(
 
 function createThreadSession(attachment: ThreadAttachment): ThreadSession {
   const sessionSerial = nextSessionSerial();
+  attachment.sessionOptions.hooks = buildSessionTrackingHooks({
+    sessionSerial,
+    threadIdRef: attachment.threadIdRef,
+  });
 
   const session = new SdkSession(
     attachment.sessionOptions,
@@ -1655,9 +1659,29 @@ function trackSdkAssistantPermissionEscalation(
   }
 }
 
-function buildSessionTrackingHooks(
-  threadIdRef: ThreadIdRef,
-): NonNullable<SdkSessionOptions["hooks"]> {
+function buildSessionTrackingHooks({
+  sessionSerial,
+  threadIdRef,
+}: CreateSdkCallbackArgs): NonNullable<SdkSessionOptions["hooks"]> {
+  const trackModelSwitch: HookCallback = async (input) => {
+    if (
+      input.hook_event_name === "PostModelSwitch" &&
+      input.source !== "sdk" &&
+      input.from_model !== input.to_model
+    ) {
+      const threadSession = getCurrentThreadSession({
+        sessionSerial,
+        threadId: threadIdRef.current,
+      });
+
+      if (threadSession) {
+        threadSession.restoreModelOnNextTurn = true;
+      }
+    }
+
+    return { continue: true };
+  };
+
   const trackPermissionRequest: HookCallback = async (input, toolUseId) => {
     if (
       input.hook_event_name !== "PermissionRequest" ||
@@ -1821,6 +1845,7 @@ function buildSessionTrackingHooks(
   return {
     PermissionDenied: [{ hooks: [clearToolUse] }],
     PermissionRequest: [{ hooks: [trackPermissionRequest] }],
+    PostModelSwitch: [{ hooks: [trackModelSwitch] }],
     PostToolUse: [{ hooks: [clearToolUse] }],
     PostToolUseFailure: [{ hooks: [clearToolUse] }],
     PreToolUse: [{ hooks: [trackPreToolUse] }],
@@ -1854,7 +1879,6 @@ function buildTrackedSessionOptions(
     sessionOptions.disallowedTools = disallowedTools;
   }
 
-  sessionOptions.hooks = buildSessionTrackingHooks(threadIdRef);
   sessionOptions.recordThreadId = () => threadIdRef.current;
 
   return sessionOptions;
