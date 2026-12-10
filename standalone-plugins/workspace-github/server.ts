@@ -576,6 +576,35 @@ const errorMessage = z
   .unknown()
   .transform((error) => (error instanceof Error ? error.message : String(error))).parse;
 
+const REPO_BACKOFF_STEPS_MS = [5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 60 * 60_000] as const;
+
+const repoFailureStatusSchema = z
+  .object({
+    status: z.number().optional(),
+    body: z.object({ status: z.number().optional() }).optional(),
+  })
+  .loose()
+  .transform((parsed) => parsed.status ?? parsed.body?.status ?? null);
+
+/** Returns true when an error message reflects a connection-level GitHub App read failure. */
+function isGitHubAppReadFailure(message: string): boolean {
+  return message.includes("GitHub App read failed");
+}
+
+/** Returns true when a repository sync failure is an auth or permission error eligible for backoff. */
+function isRepoAuthOrPermissionFailure(status: number | null, message: string): boolean {
+  if (status === 401 || status === 403) return true;
+
+  return /not authorized|GitHub App read failed|\b401\b|\b403\b/i.test(message);
+}
+
+/** Computes exponential backoff delay (5m, 15m, 1h, capped at 6h) for failure count. */
+function repoBackoffDelayMs(failures: number): number {
+  return REPO_BACKOFF_STEPS_MS[
+    Math.min(Math.max(0, failures - 1), REPO_BACKOFF_STEPS_MS.length - 1)
+  ]!;
+}
+
 function needsConfiguration(message: string): Error {
   return Object.assign(new Error(message), {
     name: "NeedsConfigurationError",
@@ -1372,7 +1401,59 @@ export default async function plugin(api: PluginApi) {
     await api.storage.kv.set("repo-aliases", [...repoAliases]);
   }
 
+  type RepoFailureBackoff = {
+    failures: number;
+    retryAfter: number;
+    lastError: string;
+  };
+
+  const repoFailureBackoff = new Map<string, RepoFailureBackoff>();
+  let lastConnectionSnapshot: string | null = null;
+
+  function isRepoInBackoff(repo: string, now = Date.now()): boolean {
+    const entry = repoFailureBackoff.get(canonicalRepo(repo).toLowerCase());
+
+    return entry !== undefined && now < entry.retryAfter;
+  }
+
+  function clearRepoBackoff(repo: string, canonical?: string): void {
+    repoFailureBackoff.delete(canonicalRepo(repo).toLowerCase());
+    repoFailureBackoff.delete(repo.toLowerCase());
+
+    if (canonical !== undefined) repoFailureBackoff.delete(canonical.toLowerCase());
+  }
+
+  async function syncConnectionContext(needCompany: boolean): Promise<{ company: boolean }> {
+    const selector = (await settings.get()).connection;
+    const status = githubApp ? await githubApp.status() : null;
+
+    const snapshot = JSON.stringify({
+      selector,
+      connected: status?.connected ?? null,
+      appSlug: status?.appSlug ?? null,
+      personalFallbackAllowed: status?.personalFallbackAllowed ?? null,
+      repositories: status ? [...status.repositories].map((r) => r.toLowerCase()).sort() : [],
+    });
+
+    if (lastConnectionSnapshot !== null && lastConnectionSnapshot !== snapshot) {
+      repoFailureBackoff.clear();
+    }
+
+    lastConnectionSnapshot = snapshot;
+
+    if (!needCompany || !githubApp || status === null) return { company: false };
+
+    return {
+      company: (await selectedConnection(status)) === "app" && status.connected,
+    };
+  }
+
   settings.onChange((next, previous) => {
+    if (next.connection !== previous.connection) {
+      repoFailureBackoff.clear();
+      lastConnectionSnapshot = null;
+    }
+
     if (next.extraRepos === previous.extraRepos) return;
     invalidateRepoCatalog();
     api.realtime.publish("data-changed", {});
@@ -2120,6 +2201,8 @@ export default async function plugin(api: PluginApi) {
 
     for (const [repo, numbers] of byRepo) {
       if (signal.aborted) return updated;
+
+      if (isRepoInBackoff(repo)) continue;
       const [owner, name] = repo.split("/");
 
       const fields = numbers
@@ -2173,13 +2256,34 @@ export default async function plugin(api: PluginApi) {
     controller: AbortController;
     waiters: number;
     settled: boolean;
+    manual: boolean;
   };
 
   let syncing: ActiveSync | null = null;
 
-  function syncAll(signal?: AbortSignal): Promise<z.infer<typeof syncResultSchema>> {
+  async function syncAll(
+    signal?: AbortSignal,
+    options: { manual?: boolean } = {},
+  ): Promise<z.infer<typeof syncResultSchema>> {
     if (signal?.aborted) {
       return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error("Aborted"));
+    }
+
+    const manual = options.manual ?? false;
+
+    if (manual) {
+      repoFailureBackoff.clear();
+
+      if (syncing !== null && !syncing.manual) {
+        await raceWithAbort(
+          syncing.promise.catch(() => undefined),
+          signal,
+        );
+
+        if (signal?.aborted) {
+          throw signal.reason instanceof Error ? signal.reason : new Error("Aborted");
+        }
+      }
     }
 
     if (syncing === null) {
@@ -2189,7 +2293,8 @@ export default async function plugin(api: PluginApi) {
         controller,
         waiters: 0,
         settled: false,
-        promise: runSync(combineSignals(controller.signal)).finally(() => {
+        manual,
+        promise: runSync(combineSignals(controller.signal), { manual }).finally(() => {
           active.settled = true;
 
           if (syncing === active) syncing = null;
@@ -2224,7 +2329,11 @@ export default async function plugin(api: PluginApi) {
     return raceWithAbort(active.promise, signal);
   }
 
-  async function runSync(signal?: AbortSignal): Promise<{ repos: number; items: number }> {
+  async function runSync(
+    signal?: AbortSignal,
+    options: { manual?: boolean } = {},
+  ): Promise<{ repos: number; items: number }> {
+    const manual = options.manual ?? false;
     const runSignal = combineSignals(signal);
     runSignal.throwIfAborted();
     cancelMergeRecheck();
@@ -2259,17 +2368,31 @@ export default async function plugin(api: PluginApi) {
     let lastFailure = "";
 
     const included = repos.filter(({ repo }) => !isExcludedRepo(repo));
+    const { company } = await syncConnectionContext(included.length > 0);
 
-    const company =
-      included.length > 0 && githubApp
-        ? await (async () => {
-            const status = await githubApp.status();
+    const now = Date.now();
+    const toFetch: typeof included = [];
+    let skippedBackoff = 0;
 
-            return (await selectedConnection(status)) === "app" && status.connected;
-          })()
-        : false;
+    for (const entry of included) {
+      const repoKey = canonicalRepo(entry.repo).toLowerCase();
+      const backoff = manual ? undefined : repoFailureBackoff.get(repoKey);
 
-    for (let offset = 0; offset < included.length; offset += 2) {
+      if (backoff !== undefined && now < backoff.retryAfter) {
+        skippedBackoff += 1;
+        warnings.push(
+          `Sync paused for ${entry.repo} until ${new Date(backoff.retryAfter).toISOString()}; any displayed rows are from the previous sync.`,
+        );
+        continue;
+      }
+
+      toFetch.push(entry);
+    }
+
+    let consecutiveAppReadFailures = 0;
+    let shortCircuited = false;
+
+    for (let offset = 0; offset < toFetch.length; offset += 2) {
       runSignal.throwIfAborted();
 
       type Outcome = { repo: string } & (
@@ -2277,7 +2400,7 @@ export default async function plugin(api: PluginApi) {
         | { error: unknown }
       );
 
-      const batch = included.slice(offset, offset + 2).filter(({ repo }) => !isExcludedRepo(repo));
+      const batch = toFetch.slice(offset, offset + 2).filter(({ repo }) => !isExcludedRepo(repo));
 
       const results = await Promise.all(
         batch.map(async ({ repo }): Promise<Outcome> => {
@@ -2310,14 +2433,53 @@ export default async function plugin(api: PluginApi) {
 
           if (isExcludedRepo(repo)) continue;
           replaceRepoRows(result.fetched.repo, result.fetched.items, repo);
+          clearRepoBackoff(repo, result.fetched.repo);
           synced.set(result.fetched.repo.toLowerCase(), result.fetched.items.length);
+          consecutiveAppReadFailures = 0;
+          shortCircuited = false;
         } catch (error) {
           if (isExcludedRepo(repo)) continue;
           failed += 1;
           lastFailure = errorMessage(error);
           warnings.push(`Sync failed for ${repo}; any displayed rows are from the previous sync.`);
-          api.log.warn(`sync failed for ${repo}: ${lastFailure}`);
+
+          if (isGitHubAppReadFailure(lastFailure)) consecutiveAppReadFailures += 1;
+          else consecutiveAppReadFailures = 0;
+
+          if (consecutiveAppReadFailures >= 2) shortCircuited = true;
+
+          const parsedStatus = repoFailureStatusSchema.safeParse(error);
+          const failureStatus = parsedStatus.success ? parsedStatus.data : null;
+
+          if (isRepoAuthOrPermissionFailure(failureStatus, lastFailure)) {
+            const repoKey = canonicalRepo(repo).toLowerCase();
+            const previous = repoFailureBackoff.get(repoKey);
+            const failures = (previous?.failures ?? 0) + 1;
+            const retryAfter = Date.now() + repoBackoffDelayMs(failures);
+
+            repoFailureBackoff.set(repoKey, {
+              failures,
+              retryAfter,
+              lastError: lastFailure,
+            });
+
+            if (previous === undefined || previous.lastError !== lastFailure) {
+              api.log.warn(`sync failed for ${repo}: ${lastFailure}`);
+            }
+          } else {
+            api.log.warn(`sync failed for ${repo}: ${lastFailure}`);
+          }
         }
+      }
+
+      if (shortCircuited) {
+        if (offset + 2 < toFetch.length) {
+          warnings.push(
+            "Stopped remaining repository syncs after consecutive GitHub App read failures.",
+          );
+        }
+
+        break;
       }
     }
 
@@ -2340,41 +2502,52 @@ export default async function plugin(api: PluginApi) {
 
     runSignal.throwIfAborted();
 
-    if (catalog.warnings.length === 0) await resolveRenamedRows(activeRepoNames, runSignal);
+    const skippedAll = toFetch.length === 0 && skippedBackoff > 0;
+
+    if (!shortCircuited && !skippedAll && catalog.warnings.length === 0) {
+      await resolveRenamedRows(activeRepoNames, runSignal);
+    }
 
     runSignal.throwIfAborted();
 
-    await api.storage.kv.set("sync-cursor", {
-      lastSyncedAt: new Date().toISOString(),
-    });
+    if (!skippedAll) {
+      await api.storage.kv.set("sync-cursor", {
+        lastSyncedAt: new Date().toISOString(),
+      });
+    }
 
     api.realtime.publish("data-changed", { items: total });
 
-    api.log.info(`synced ${total} item(s) across ${repoCount} repo(s)`);
+    if (!skippedAll) {
+      api.log.info(`synced ${total} item(s) across ${repoCount} repo(s)`);
+    }
 
     cancelMergeRecheck();
-    const recheckController = new AbortController();
-    mergeRecheck = { kind: "pending", controller: recheckController };
-    const recheckSignal = AbortSignal.any([lifetime.signal, recheckController.signal]);
 
-    void resolveUnknownMerges(recheckSignal)
-      .then(
-        (updated) => {
-          if (updated > 0 && !recheckSignal.aborted) {
-            api.realtime.publish("data-changed", { items: updated });
+    if (!shortCircuited && !skippedAll) {
+      const recheckController = new AbortController();
+      mergeRecheck = { kind: "pending", controller: recheckController };
+      const recheckSignal = AbortSignal.any([lifetime.signal, recheckController.signal]);
+
+      void resolveUnknownMerges(recheckSignal)
+        .then(
+          (updated) => {
+            if (updated > 0 && !recheckSignal.aborted) {
+              api.realtime.publish("data-changed", { items: updated });
+            }
+          },
+          (error) => {
+            if (!recheckSignal.aborted) {
+              api.log.warn(`merge state recheck failed: ${errorMessage(error)}`);
+            }
+          },
+        )
+        .finally(() => {
+          if (mergeRecheck.kind === "pending" && mergeRecheck.controller === recheckController) {
+            mergeRecheck = { kind: "idle" };
           }
-        },
-        (error) => {
-          if (!recheckSignal.aborted) {
-            api.log.warn(`merge state recheck failed: ${errorMessage(error)}`);
-          }
-        },
-      )
-      .finally(() => {
-        if (mergeRecheck.kind === "pending" && mergeRecheck.controller === recheckController) {
-          mergeRecheck = { kind: "idle" };
-        }
-      });
+        });
+    }
 
     resetSyncFailures();
 
@@ -2917,7 +3090,7 @@ export default async function plugin(api: PluginApi) {
     },
 
     async refresh() {
-      return await syncAll();
+      return await syncAll(undefined, { manual: true });
     },
 
     async listItems(input) {
@@ -3546,7 +3719,7 @@ export default async function plugin(api: PluginApi) {
           },
           run(input) {
             return guarded(async () => {
-              const { repos, items } = await syncAll();
+              const { repos, items } = await syncAll(undefined, { manual: true });
 
               return {
                 exitCode: 0,

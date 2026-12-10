@@ -1,7 +1,7 @@
 import { readThreads } from "./sdk-data.js";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { policySchema, runSchema, type Policy, type Run } from "./contract.js";
-import { selectCandidates } from "./policy.js";
+import { selectCandidates, type RetentionThread } from "./policy.js";
 import { hostStorageContract } from "./host-contract.js";
 
 const DEFAULT_POLICY: Policy = {
@@ -13,7 +13,79 @@ const DEFAULT_POLICY: Policy = {
 
 const BATCH_LIMIT = 50;
 
+const UNINSPECTABLE_COOLDOWN_MS = 6 * 60 * 60_000;
+
 type RetentionServiceState = "idle" | "sweeping" | "disposed";
+
+interface UninspectableRoot {
+  retryAfter: number;
+  threadUpdatedAt: number;
+  reason: string;
+}
+
+interface SweepInspectionCache {
+  threadsById: Map<string, RetentionThread>;
+  uninspectableHosts: Map<string, unknown>;
+  uninspectableEnvs: Map<string, unknown>;
+  hostRoots: Map<string, string>;
+  envToHost: Map<string, string>;
+  environmentsLoaded: boolean;
+}
+
+function extractErrorDetails(error: unknown): {
+  status: number | null;
+  hostId: string | null;
+  message: string;
+} {
+  const message = error instanceof Error ? error.message : String(error);
+
+  if (typeof error !== "object" || error === null) {
+    return { status: null, hostId: null, message };
+  }
+
+  const record = error as {
+    status?: unknown;
+    hostId?: unknown;
+    body?: { status?: unknown; hostId?: unknown } | null;
+  };
+
+  const status =
+    typeof record.status === "number"
+      ? record.status
+      : typeof record.body?.status === "number"
+        ? record.body.status
+        : null;
+
+  const hostId =
+    typeof record.hostId === "string"
+      ? record.hostId
+      : typeof record.body?.hostId === "string"
+        ? record.body.hostId
+        : null;
+
+  return { status, hostId, message };
+}
+
+/** Returns true when storage inspection failed due to HTTP 502 / no known storage location. */
+function isNoKnownStorageLocationError(error: unknown): boolean {
+  const { status, message } = extractErrorDetails(error);
+
+  return status === 502 || /no known storage location/i.test(message);
+}
+
+/** Returns true when storage inspection failed due to HTTP 409 / unavailable environment. */
+function isEnvironmentUnavailableError(error: unknown): boolean {
+  const { status, message } = extractErrorDetails(error);
+
+  return status === 409 || /environment is unavailable/i.test(message);
+}
+
+/** Returns true when an inspection failure should place the root thread in a 6h cooldown. */
+function isCooldownInspectError(error: unknown): boolean {
+  return (
+    isEnvironmentUnavailableError(error) || isNoKnownStorageLocationError(error)
+  );
+}
 
 export function createService(api: PluginApi) {
   const worker = api.hosts.experimental_client({
@@ -21,6 +93,8 @@ export function createService(api: PluginApi) {
   });
 
   let serviceState: RetentionServiceState = "idle";
+
+  const uninspectableRoots = new Map<string, UninspectableRoot>();
 
   const isDisposed = () => serviceState === "disposed";
 
@@ -53,27 +127,143 @@ export function createService(api: PluginApi) {
     };
   }
 
-  async function retainsStorage(memberIds: readonly string[]) {
+  async function loadEnvironmentsForSweep(cache: SweepInspectionCache) {
+    if (cache.environmentsLoaded) return;
+    cache.environmentsLoaded = true;
+
+    try {
+      for (let offset = 0; ; offset += 500) {
+        const page = await api.sdk.environments.list({ limit: 500, offset });
+
+        for (const env of page) {
+          cache.envToHost.set(env.id, env.hostId);
+        }
+
+        if (page.length < 500) break;
+      }
+    } catch {
+      return;
+    }
+  }
+
+  async function retainsStorage(
+    memberIds: readonly string[],
+    cache?: SweepInspectionCache,
+  ) {
     const byHost = new Map<string, string[]>();
 
     for (const threadId of memberIds) {
-      const location = await api.sdk.threads.storageLocation({ threadId });
+      const envId = cache?.threadsById.get(threadId)?.environmentId ?? null;
+
+      if (cache && envId !== null) {
+        const cachedEnvError = cache.uninspectableEnvs.get(envId);
+
+        if (cachedEnvError !== undefined) throw cachedEnvError;
+
+        const knownHostId = cache.envToHost.get(envId);
+
+        if (knownHostId !== undefined) {
+          const cachedHostError = cache.uninspectableHosts.get(knownHostId);
+
+          if (cachedHostError !== undefined) throw cachedHostError;
+        }
+      }
+
+      let location: { hostId: string; storageRootPath: string };
+
+      try {
+        location = await api.sdk.threads.storageLocation({ threadId });
+      } catch (error) {
+        if (cache && isNoKnownStorageLocationError(error)) {
+          if (envId !== null) {
+            cache.uninspectableEnvs.set(envId, error);
+            await loadEnvironmentsForSweep(cache);
+          }
+
+          const { hostId: errorHostId } = extractErrorDetails(error);
+
+          const resolvedHostId =
+            errorHostId ??
+            (envId !== null ? cache.envToHost.get(envId) : undefined);
+
+          if (resolvedHostId !== undefined) {
+            cache.uninspectableHosts.set(resolvedHostId, error);
+          }
+        }
+
+        throw error;
+      }
+
+      if (cache && envId !== null) {
+        cache.envToHost.set(envId, location.hostId);
+      }
+
+      if (cache) {
+        const cachedHostError = cache.uninspectableHosts.get(location.hostId);
+
+        if (cachedHostError !== undefined) throw cachedHostError;
+      }
+
       const names = byHost.get(location.hostId) ?? [];
       names.push(threadId);
       byHost.set(location.hostId, names);
     }
 
     for (const [hostId, names] of byHost) {
-      const host = await api.sdk.hosts.get({ hostId });
+      const cachedHostError = cache?.uninspectableHosts.get(hostId);
 
-      if (host.threadStorageRootPath === null)
-        throw new Error(
-          "Retention cannot inspect this machine's thread storage",
-        );
+      if (cachedHostError !== undefined) throw cachedHostError;
+
+      let rootPath = cache?.hostRoots.get(hostId);
+
+      if (rootPath === undefined) {
+        let host: Awaited<ReturnType<typeof api.sdk.hosts.get>>;
+
+        try {
+          host = await api.sdk.hosts.get({ hostId });
+        } catch (error) {
+          if (cache && isNoKnownStorageLocationError(error)) {
+            cache.uninspectableHosts.set(hostId, error);
+
+            if (
+              memberIds.some(
+                (id) => cache.threadsById.get(id)?.environmentId !== null,
+              )
+            ) {
+              await loadEnvironmentsForSweep(cache);
+            }
+          }
+
+          throw error;
+        }
+
+        if (host.threadStorageRootPath === null) {
+          const error = new Error(
+            "Retention cannot inspect this machine's thread storage",
+          );
+
+          if (cache) {
+            cache.uninspectableHosts.set(hostId, error);
+
+            if (
+              memberIds.some(
+                (id) => cache.threadsById.get(id)?.environmentId !== null,
+              )
+            ) {
+              await loadEnvironmentsForSweep(cache);
+            }
+          }
+
+          throw error;
+        }
+
+        rootPath = host.threadStorageRootPath;
+        cache?.hostRoots.set(hostId, rootPath);
+      }
 
       const inspected = await worker.call(
         "retainedEntries",
-        { rootPath: host.threadStorageRootPath, names },
+        { rootPath, names },
         { hostId },
       );
 
@@ -83,17 +273,67 @@ export function createService(api: PluginApi) {
     return false;
   }
 
-  async function candidates(policy: Policy) {
+  async function candidates(policy: Policy, sweepCache?: SweepInspectionCache) {
+    const now = Date.now();
     const threads = await readThreads(api);
-    const result = selectCandidates(threads, policy, Date.now());
+    const threadsById = new Map(threads.map((thread) => [thread.id, thread]));
+    const result = selectCandidates(threads, policy, now);
     const deletions: typeof result.delete = [];
 
+    for (const [rootId, entry] of uninspectableRoots) {
+      const rootThread = threadsById.get(rootId);
+
+      if (
+        now >= entry.retryAfter ||
+        rootThread === undefined ||
+        rootThread.deletedAt !== null ||
+        rootThread.updatedAt > entry.threadUpdatedAt
+      ) {
+        uninspectableRoots.delete(rootId);
+      }
+    }
+
+    const cache: SweepInspectionCache = sweepCache ?? {
+      threadsById,
+      uninspectableHosts: new Map(),
+      uninspectableEnvs: new Map(),
+      hostRoots: new Map(),
+      envToHost: new Map(),
+      environmentsLoaded: false,
+    };
+
+    cache.threadsById = threadsById;
+
     for (const group of result.delete) {
+      const rootUpdatedAt = threadsById.get(group.rootId)?.updatedAt ?? 0;
+      const cooldown = uninspectableRoots.get(group.rootId);
+
+      if (
+        cooldown !== undefined &&
+        now < cooldown.retryAfter &&
+        rootUpdatedAt <= cooldown.threadUpdatedAt
+      ) {
+        continue;
+      }
+
       try {
-        if (!(await retainsStorage(group.memberIds))) deletions.push(group);
+        if (!(await retainsStorage(group.memberIds, cache))) {
+          uninspectableRoots.delete(group.rootId);
+          deletions.push(group);
+        }
       } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+
+        if (isCooldownInspectError(error)) {
+          uninspectableRoots.set(group.rootId, {
+            retryAfter: now + UNINSPECTABLE_COOLDOWN_MS,
+            threadUpdatedAt: rootUpdatedAt,
+            reason,
+          });
+        }
+
         api.log.warn(
-          `Kept ${group.rootId}: its storage could not be inspected: ${error instanceof Error ? error.message : String(error)}`,
+          `Kept ${group.rootId}: its storage could not be inspected: ${reason}`,
         );
       }
     }
@@ -131,7 +371,17 @@ export function createService(api: PluginApi) {
 
       if (policy.archiveAfterDays === null && policy.deleteAfterDays === null)
         return;
-      const selected = await candidates(policy);
+
+      const sweepCache: SweepInspectionCache = {
+        threadsById: new Map(),
+        uninspectableHosts: new Map(),
+        uninspectableEnvs: new Map(),
+        hostRoots: new Map(),
+        envToHost: new Map(),
+        environmentsLoaded: false,
+      };
+
+      const selected = await candidates(policy, sweepCache);
 
       const run: Run = {
         ranAt: Date.now(),
@@ -164,7 +414,10 @@ export function createService(api: PluginApi) {
 
             if (fresh === undefined) continue;
 
-            if (action === "delete" && (await retainsStorage(fresh.memberIds)))
+            if (
+              action === "delete" &&
+              (await retainsStorage(fresh.memberIds, sweepCache))
+            )
               continue;
 
             if (action === "archive") {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createFakePluginHost,
   makeThreadResponse,
@@ -455,5 +455,200 @@ describe("retention plugin", () => {
     release();
     await run;
     expect(host.harness.sdk.callsTo("threads.archive")).toHaveLength(1);
+  });
+
+  it("memoizes uninspectable hostIds within a sweep for null storage root and 502 errors", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+
+    let storageLocationCalls = 0;
+    let hostsGetCalls = 0;
+
+    const host = retentionHost({
+      pluginId: "storage-retention",
+      sdk: {
+        environments: {
+          list: async () => [
+            { id: "env_null_1", hostId: "host_null" },
+            { id: "env_null_2", hostId: "host_null" },
+            { id: "env_502_1", hostId: "host_502" },
+            { id: "env_502_2", hostId: "host_502" },
+          ],
+        },
+        hosts: {
+          get: async ({ hostId }) => {
+            hostsGetCalls++;
+
+            return {
+              ...makeHostResponse({ id: hostId, status: "connected" }),
+              threadStorageRootPath: null,
+            };
+          },
+        },
+        threads: {
+          list: async () => [
+            makeThreadResponse({
+              id: "thr_null_1",
+              environmentId: "env_null_1",
+              archivedAt: 1,
+            }),
+            makeThreadResponse({
+              id: "thr_null_2",
+              environmentId: "env_null_2",
+              archivedAt: 1,
+            }),
+            makeThreadResponse({
+              id: "thr_502_1",
+              environmentId: "env_502_1",
+              archivedAt: 1,
+            }),
+            makeThreadResponse({
+              id: "thr_502_2",
+              environmentId: "env_502_2",
+              archivedAt: 1,
+            }),
+          ],
+          storageLocation: async ({ threadId }) => {
+            storageLocationCalls++;
+
+            if (threadId.startsWith("thr_502_")) {
+              throw Object.assign(
+                new Error("HTTP 502: The host has no known storage location"),
+                { status: 502 },
+              );
+            }
+
+            return {
+              hostId: "host_null",
+              storageRootPath: `/tmp/${threadId}`,
+            };
+          },
+          delete: async () => ({ ok: true }),
+        },
+      },
+    });
+
+    try {
+      plugin(host.api);
+      await host.harness.callRpc("configure", {
+        archiveAfterDays: null,
+        deleteAfterDays: 30,
+      });
+      await host.harness.runSchedule("retention");
+
+      expect(storageLocationCalls).toBe(2);
+      expect(hostsGetCalls).toBe(1);
+      expect(host.harness.sdk.callsTo("threads.delete")).toHaveLength(0);
+    } finally {
+      await host.harness.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("cools down 409/502 roots for 6h with a single warning and invalidates early when updatedAt advances", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let now = NOW;
+    vi.setSystemTime(now);
+
+    let unavailableUpdatedAt = DAY;
+    let unavailableRecovered = false;
+    const deleted = new Set<string>();
+    let locationCalls: string[] = [];
+
+    const host = retentionHost({
+      pluginId: "storage-retention",
+      sdk: {
+        threads: {
+          list: async () =>
+            [
+              makeThreadResponse({
+                id: "thr_409",
+                archivedAt: 1,
+                updatedAt: unavailableUpdatedAt,
+              }),
+              makeThreadResponse({
+                id: "thr_502",
+                archivedAt: 1,
+                updatedAt: DAY,
+              }),
+            ].filter((row) => !deleted.has(row.id)),
+          storageLocation: async ({ threadId }) => {
+            locationCalls.push(threadId);
+
+            if (threadId === "thr_409" && !unavailableRecovered) {
+              throw Object.assign(
+                new Error("HTTP 409: Thread environment is unavailable"),
+                { status: 409 },
+              );
+            }
+
+            if (threadId === "thr_502") {
+              throw Object.assign(
+                new Error("HTTP 502: The host has no known storage location"),
+                { status: 502 },
+              );
+            }
+
+            return {
+              hostId: "host_test",
+              storageRootPath: path.join(os.tmpdir(), threadId),
+            };
+          },
+          delete: async ({ threadId }) => {
+            deleted.add(threadId);
+
+            return { ok: true };
+          },
+        },
+      },
+    });
+
+    const inspectWarns = () =>
+      host.harness.logEntries.filter(
+        (entry) =>
+          entry.level === "warn" &&
+          entry.message.includes("its storage could not be inspected"),
+      );
+
+    try {
+      plugin(host.api);
+      await host.harness.callRpc("configure", {
+        archiveAfterDays: null,
+        deleteAfterDays: 30,
+      });
+
+      await host.harness.runSchedule("retention");
+      expect(locationCalls).toEqual(["thr_409", "thr_502"]);
+      expect(inspectWarns()).toHaveLength(2);
+
+      now += 2 * 60 * 60_000;
+      vi.setSystemTime(now);
+      locationCalls = [];
+      await host.harness.runSchedule("retention");
+      expect(locationCalls).toEqual([]);
+      expect(inspectWarns()).toHaveLength(2);
+
+      now += 60 * 60_000;
+      vi.setSystemTime(now);
+      unavailableUpdatedAt = DAY + 100;
+      unavailableRecovered = true;
+      locationCalls = [];
+      await host.harness.runSchedule("retention");
+      expect(locationCalls).toEqual(["thr_409", "thr_409"]);
+      expect(host.harness.sdk.callsTo("threads.delete")).toEqual([
+        [{ threadId: "thr_409", childThreadsConfirmed: true }],
+      ]);
+      expect(inspectWarns()).toHaveLength(2);
+
+      now += 3 * 60 * 60_000;
+      vi.setSystemTime(now);
+      locationCalls = [];
+      await host.harness.runSchedule("retention");
+      expect(locationCalls).toEqual(["thr_502"]);
+      expect(inspectWarns()).toHaveLength(3);
+    } finally {
+      await host.harness.dispose();
+      vi.useRealTimers();
+    }
   });
 });

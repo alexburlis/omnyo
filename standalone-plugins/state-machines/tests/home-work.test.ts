@@ -1,5 +1,5 @@
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { MachineDefinition } from "../src/contracts/definition.js";
 import { HomeWorkSync } from "../src/home-work.js";
@@ -277,5 +277,94 @@ describe("HomeWorkSync", () => {
     expect(firstSignals.handledChildThreadIds).toBeDefined();
     expect(secondSignals.handledChildThreadIds).toBeUndefined();
     expect(secondSignals.notices).toBeUndefined();
+  });
+
+  it("tombstones missing home threads on HTTP 404 for 24h with a single warning and retries after TTL or active-set exit", async () => {
+    const f = createFixture();
+    const { service, adapter, advance } = f;
+
+    const { instance } = await publish(f, skipOnFailureGraph, {
+      kind: "new",
+      title: "Deleted Home",
+    });
+
+    enqueueSignal(service, instance.instanceId, { shortId: "OMNYO-404" }, "ev-404");
+    await service.tick();
+
+    const inv = adapter.starts[0]!;
+    adapter.settle(inv, {
+      status: "quiescent",
+      confirmedLive: false,
+      threadId: `thread-${inv.attemptId}`,
+      result: { type: "failed", payload: { reason: "Boom" } },
+      reason: "Boom",
+    });
+    advance();
+    await service.tick();
+
+    let missing = true;
+
+    const host = createFakePluginHost({
+      pluginId: "state-machines",
+      sdk: {
+        threads: {
+          experimental_publishWork: () => {
+            if (missing) {
+              throw Object.assign(new Error("HTTP 404: Thread not found"), {
+                status: 404,
+                body: { status: 404 },
+              });
+            }
+
+            return {};
+          },
+          events: { list: () => [] },
+        },
+        experimental_inbox: { failures: () => ({ failures: [] }) },
+      },
+    });
+
+    openHosts.push(host);
+
+    let now = 10_000_000;
+    const warn = vi.fn();
+    let hideHome = false;
+    const originalListHomeInstances = service.listHomeInstances.bind(service);
+
+    vi.spyOn(service, "listHomeInstances").mockImplementation(() =>
+      hideHome ? [] : originalListHomeInstances(),
+    );
+
+    const sync = new HomeWorkSync(host.api.sdk, { warn }, service, () => now);
+
+    // First sync gets 404, tombstones for 24h, and logs exactly one warning.
+    await sync.sync();
+    expect(host.harness.sdk.callsTo("threads.experimental_publishWork")).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain("24h");
+
+    // Repeated syncs within 24h skip publishing and do not emit extra warnings.
+    now += 60 * 60_000;
+    await sync.sync();
+    now += 22 * 60 * 60_000;
+    await sync.sync();
+    expect(host.harness.sdk.callsTo("threads.experimental_publishWork")).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    // Once 24h elapses, publishing is retried.
+    now += 60 * 60_000;
+    await sync.sync();
+    expect(host.harness.sdk.callsTo("threads.experimental_publishWork")).toHaveLength(2);
+    expect(warn).toHaveBeenCalledTimes(2);
+
+    // Leaving the active set prunes the tombstone so returning later retries immediately.
+    hideHome = true;
+    await sync.sync();
+    hideHome = false;
+    missing = false;
+    now += 1_000;
+    await sync.sync();
+    expect(host.harness.sdk.callsTo("threads.experimental_publishWork")).toHaveLength(3);
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 });

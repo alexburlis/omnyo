@@ -11,6 +11,8 @@ const signalLeaseMs = 5 * 60_000;
 
 const leaseRefreshThresholdMs = 3 * 60_000;
 
+const missingThreadTtlMs = 24 * 60 * 60_000;
+
 const failureDetailLimit = 1_500;
 
 type HomeWorkSdk = Pick<PluginApi["sdk"], "threads" | "experimental_inbox">;
@@ -43,6 +45,10 @@ const publishErrorSchema = z
   })
   .loose();
 
+const publishErrorStatusSchema = publishErrorSchema.transform(
+  (parsed) => parsed.status ?? parsed.body?.status ?? null,
+);
+
 function isUnsupportedSignalsSchemaFailure(status: number | null, message: string): boolean {
   if (status === 400) return true;
 
@@ -67,6 +73,7 @@ export function skippedStepNextAction(reason: string): string {
  */
 export class HomeWorkSync {
   private readonly published = new Map<string, PublishedSnapshot>();
+  private readonly missingThreads = new Map<string, number>();
   private runner: RunnerState = { kind: "stopped" };
   private inFlight: Promise<void> | null = null;
   private rerunRequested = false;
@@ -175,14 +182,42 @@ export class HomeWorkSync {
     return reason;
   }
 
+  /** Clears missing-thread tombstones for a specific home thread or all threads. */
+  resetMissingThreads(homeThreadId?: string): void {
+    if (homeThreadId === undefined) this.missingThreads.clear();
+    else this.missingThreads.delete(homeThreadId);
+  }
+
+  private tombstoneMissingThread(homeThreadId: string, now: number): void {
+    this.missingThreads.set(homeThreadId, now + missingThreadTtlMs);
+    this.published.delete(homeThreadId);
+    this.log.warn(
+      `Home thread ${homeThreadId} returned HTTP 404; pausing home work publishing for 24h.`,
+    );
+  }
+
   private async syncOnce(): Promise<void> {
     const homes = this.service.listHomeInstances();
     const now = this.clock();
+
+    const activeHomeThreadIds = new Set(
+      homes
+        .map(({ instance }) => instance.homeThreadId)
+        .filter((value): value is string => Boolean(value)),
+    );
+
+    for (const [threadId, skipUntilMs] of this.missingThreads) {
+      if (!activeHomeThreadIds.has(threadId) || now >= skipUntilMs) {
+        this.missingThreads.delete(threadId);
+      }
+    }
 
     for (const { instance, machineName, summary } of homes) {
       const homeThreadId = instance.homeThreadId;
 
       if (!homeThreadId) continue;
+
+      if (now < (this.missingThreads.get(homeThreadId) ?? 0)) continue;
 
       const skipped = this.service.listSkippedInvocations(instance.instanceId);
 
@@ -279,14 +314,16 @@ export class HomeWorkSync {
           contribution: { kind: "signals", signals: fullSignals },
         });
         this.published.set(homeThreadId, { digest, publishedAt: now });
+        this.missingThreads.delete(homeThreadId);
       } catch (error) {
-        const parsed = publishErrorSchema.safeParse(error);
-
-        const status = parsed.success
-          ? (parsed.data.status ?? parsed.data.body?.status ?? null)
-          : null;
-
+        const parsedStatus = publishErrorStatusSchema.safeParse(error);
+        const status = parsedStatus.success ? parsedStatus.data : null;
         const message = error instanceof Error ? error.message : String(error);
+
+        if (status === 404) {
+          this.tombstoneMissingThread(homeThreadId, now);
+          continue;
+        }
 
         if (
           isUnsupportedSignalsSchemaFailure(status, message) &&
@@ -299,8 +336,16 @@ export class HomeWorkSync {
               contribution: { kind: "signals", signals: baseSignals },
             });
             this.published.set(homeThreadId, { digest, publishedAt: now });
+            this.missingThreads.delete(homeThreadId);
             continue;
           } catch (fallbackError) {
+            const fallbackStatus = publishErrorStatusSchema.safeParse(fallbackError);
+
+            if (fallbackStatus.success && fallbackStatus.data === 404) {
+              this.tombstoneMissingThread(homeThreadId, now);
+              continue;
+            }
+
             this.log.warn(
               `State machine home work publish fallback failed for ${homeThreadId}: ${String(fallbackError)}`,
             );

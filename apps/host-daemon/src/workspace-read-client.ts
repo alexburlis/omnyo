@@ -437,14 +437,25 @@ class WorkspaceReadProcess {
   }
 }
 
+const MAX_METADATA_READERS = 2;
+
 interface MetadataReader {
   process: WorkspaceReadProcess;
   active: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
+  ready: Promise<void> | null;
+}
+
+interface MetadataWaiter {
+  key: string;
+  grant: (reader: MetadataReader) => void;
+  reject: (error: Error) => void;
 }
 
 export class IsolatedCommandMetadataCatalog {
   private readonly readers = new Map<string, MetadataReader>();
+  private readonly waiters: MetadataWaiter[] = [];
+  private readonly pendingDisposals = new Set<Promise<void>>();
   private readonly pending = new Map<
     string,
     { scope: CatalogCacheScope; result: Promise<Metadata> }
@@ -506,26 +517,187 @@ export class IsolatedCommandMetadataCatalog {
     return this.watches.retain(scopes);
   }
 
+  /** Tracks an async reader disposal so catalog shutdown awaits all child exits. */
+  private trackDisposal(disposal: Promise<void>): Promise<void> {
+    const tracked = disposal
+      .catch(() => undefined)
+      .finally(() => {
+        this.pendingDisposals.delete(tracked);
+      });
+
+    this.pendingDisposals.add(tracked);
+
+    return tracked;
+  }
+
+  /** Marks a metadata reader entry as most-recently-used and cancels its idle timer. */
+  private touchReader(key: string, reader: MetadataReader): void {
+    this.readers.delete(key);
+    this.readers.set(key, reader);
+
+    if (reader.idleTimer !== null) clearTimeout(reader.idleTimer);
+    reader.idleTimer = null;
+  }
+
+  /** Picks an idle metadata reader to evict, preferring stopped processes then LRU. */
+  private findEvictableReader(): [string, MetadataReader] | undefined {
+    let fallback: [string, MetadataReader] | undefined;
+
+    for (const entry of this.readers.entries()) {
+      if (entry[1].active !== 0) continue;
+
+      if (entry[1].process.isStopped()) return entry;
+      fallback ??= entry;
+    }
+
+    return fallback;
+  }
+
+  /** Evicts a reader from the catalog and returns its tracked disposal promise. */
+  private evictReader(key: string, reader: MetadataReader): Promise<void> {
+    if (reader.idleTimer !== null) clearTimeout(reader.idleTimer);
+    reader.idleTimer = null;
+    this.readers.delete(key);
+
+    const disposal = reader.ready
+      ? reader.ready.then(() => reader.process.dispose())
+      : reader.process.dispose();
+
+    return this.trackDisposal(disposal);
+  }
+
+  /** Grants any additional queued waiters targeting the same resolved cwd key. */
+  private grantSameKeyWaiters(key: string, reader: MetadataReader): void {
+    for (let index = 0; index < this.waiters.length;) {
+      const waiter = this.waiters[index]!;
+
+      if (waiter.key !== key) {
+        index += 1;
+        continue;
+      }
+
+      this.waiters.splice(index, 1);
+      reader.active += 1;
+      waiter.grant(reader);
+    }
+  }
+
+  /** Wakes queued cwd waiters whenever a reader slot becomes available or idle. */
+  private pumpWaiters(): void {
+    if (this.disposed) {
+      for (const waiter of this.waiters.splice(0)) {
+        waiter.reject(new Error("Command metadata catalog is disposed"));
+      }
+
+      return;
+    }
+
+    while (this.waiters.length > 0) {
+      const first = this.waiters[0]!;
+      const existing = this.readers.get(first.key);
+
+      if (existing !== undefined && !existing.process.isStopped()) {
+        this.waiters.shift();
+        this.touchReader(first.key, existing);
+        existing.active += 1;
+        this.grantSameKeyWaiters(first.key, existing);
+        first.grant(existing);
+        continue;
+      }
+
+      let ready: Promise<void> | null = null;
+
+      if (existing !== undefined) {
+        ready = this.evictReader(first.key, existing);
+      } else if (this.readers.size >= MAX_METADATA_READERS) {
+        const evictable = this.findEvictableReader();
+
+        if (evictable === undefined) break;
+        ready = this.evictReader(evictable[0], evictable[1]);
+      }
+
+      this.waiters.shift();
+
+      const created: MetadataReader = {
+        process: new WorkspaceReadProcess(),
+        active: 1,
+        idleTimer: null,
+        ready,
+      };
+
+      this.readers.set(first.key, created);
+      this.grantSameKeyWaiters(first.key, created);
+      first.grant(created);
+    }
+  }
+
+  /** Acquires a bounded metadata reader for `key`, evicting LRU idle or queueing if full. */
+  private acquireReader(key: string): Promise<MetadataReader> {
+    const existing = this.readers.get(key);
+
+    if (existing !== undefined && !existing.process.isStopped()) {
+      this.touchReader(key, existing);
+      existing.active += 1;
+
+      return Promise.resolve(existing);
+    }
+
+    let replacedDisposal: Promise<void> | null = null;
+
+    if (existing !== undefined) {
+      replacedDisposal = this.evictReader(key, existing);
+    }
+
+    if (this.waiters.length === 0) {
+      let ready = replacedDisposal;
+
+      if (this.readers.size >= MAX_METADATA_READERS) {
+        const evictable = this.findEvictableReader();
+
+        if (evictable !== undefined) {
+          const evictedDisposal = this.evictReader(evictable[0], evictable[1]);
+          ready = ready
+            ? Promise.all([ready, evictedDisposal]).then(() => undefined)
+            : evictedDisposal;
+        }
+      }
+
+      if (this.readers.size < MAX_METADATA_READERS) {
+        const created: MetadataReader = {
+          process: new WorkspaceReadProcess(),
+          active: 1,
+          idleTimer: null,
+          ready,
+        };
+
+        this.readers.set(key, created);
+
+        return Promise.resolve(created);
+      }
+    }
+
+    return new Promise<MetadataReader>((grant, reject) => {
+      this.waiters.push({ key, grant, reject });
+      this.pumpWaiters();
+    });
+  }
+
   private async read(
     command: CommandOf<"host.list_command_metadata">,
   ): Promise<Metadata> {
     const key = command.cwd === null ? "" : path.resolve(command.cwd);
-    let reader = this.readers.get(key);
-
-    if (reader === undefined || reader.process.isStopped()) {
-      reader = {
-        process: new WorkspaceReadProcess(),
-        active: 0,
-        idleTimer: null,
-      };
-      this.readers.set(key, reader);
-    }
-
-    if (reader.idleTimer !== null) clearTimeout(reader.idleTimer);
-    reader.idleTimer = null;
-    reader.active += 1;
+    const reader = await this.acquireReader(key);
 
     try {
+      if (reader.ready !== null) {
+        await reader.ready;
+        reader.ready = null;
+      }
+
+      if (this.disposed) {
+        throw new Error("Command metadata catalog is disposed");
+      }
+
       const process = reader.process;
 
       return await this.watches.read(
@@ -542,20 +714,37 @@ export class IsolatedCommandMetadataCatalog {
     } finally {
       reader.active -= 1;
 
-      if (reader.active === 0 && this.readers.get(key) === reader) {
-        const idle = reader;
-        idle.idleTimer = setTimeout(() => {
-          if (this.readers.get(key) !== idle) return;
+      if (
+        !this.disposed &&
+        reader.active === 0 &&
+        this.readers.get(key) === reader
+      ) {
+        if (this.waiters.length > 0) {
+          this.pumpWaiters();
+        } else if (reader.process.isStopped()) {
           this.readers.delete(key);
-          void idle.process.dispose();
-        }, IDLE_TIMEOUT_MS);
-        idle.idleTimer.unref();
+          void this.trackDisposal(reader.process.dispose());
+        } else {
+          const idle = reader;
+          idle.idleTimer = setTimeout(() => {
+            if (this.readers.get(key) !== idle) return;
+            this.readers.delete(key);
+            void this.trackDisposal(idle.process.dispose());
+          }, IDLE_TIMEOUT_MS);
+          idle.idleTimer.unref();
+        }
       }
     }
   }
 
   async dispose(): Promise<void> {
     this.disposed = true;
+    this.pending.clear();
+
+    for (const waiter of this.waiters.splice(0)) {
+      waiter.reject(new Error("Command metadata catalog is disposed"));
+    }
+
     const readers = [...this.readers.values()];
     this.readers.clear();
 
@@ -563,8 +752,10 @@ export class IsolatedCommandMetadataCatalog {
       this.watches.dispose(),
       ...readers.map(async (reader) => {
         if (reader.idleTimer !== null) clearTimeout(reader.idleTimer);
+        reader.idleTimer = null;
         await reader.process.dispose();
       }),
+      ...this.pendingDisposals,
     ]);
   }
 }
@@ -640,9 +831,9 @@ interface ReaderWaiter {
   cleanup: () => void;
 }
 
-const READER_POOL_ACTIVE_LIMIT = 4;
+const READER_POOL_ACTIVE_LIMIT = 2;
 
-const MAX_GIT_READERS = 4;
+const MAX_GIT_READERS = 2;
 
 class FilesystemReaderPool {
   private readonly idle: IdleReader[] = [];
@@ -661,7 +852,9 @@ class FilesystemReaderPool {
 
   start(): void {
     if (this.standby && !this.standby.isStopped()) return;
-    this.standby = new WorkspaceReadProcess(() => undefined, { qosClamp: null });
+    this.standby = new WorkspaceReadProcess(() => undefined, {
+      qosClamp: null,
+    });
     this.standby.startIdle();
     this.scheduleStandbyIdleTimer(this.standby);
   }
@@ -902,7 +1095,7 @@ class FilesystemReaderPool {
   }
 }
 
-const READER_POOL_IDLE_LIMIT = 4;
+const READER_POOL_IDLE_LIMIT = 2;
 
 const filesystemReaders = new FilesystemReaderPool(READER_POOL_IDLE_LIMIT);
 

@@ -1,11 +1,17 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import {
+  EMPTY_PROVIDER_NATIVE_ROOTS,
+  EMPTY_PROVIDER_RESOLVED_NATIVE_ROOTS,
+} from "@omnyo/domain";
+import { createHostWatcher } from "@omnyo/host-watcher";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   drainIsolatedFilesystemReaders,
+  IsolatedCommandMetadataCatalog,
   IsolatedFilesystemMutator,
   STANDBY_IDLE_TIMEOUT_MS,
   startFileChunkReader,
@@ -36,6 +42,8 @@ vi.mock("node:child_process", async (importOriginal) => {
 const directories: string[] = [];
 
 const mutators: IsolatedFilesystemMutator[] = [];
+
+const catalogs: IsolatedCommandMetadataCatalog[] = [];
 
 async function repository(): Promise<string> {
   const directory = await mkdtemp(path.join(tmpdir(), "omnyo-git-reader-"));
@@ -108,6 +116,7 @@ afterEach(async () => {
   forkOptions.stopOnFork = false;
   vi.useRealTimers();
   await Promise.all(mutators.splice(0).map((owner) => owner.dispose()));
+  await Promise.all(catalogs.splice(0).map((catalog) => catalog.dispose()));
 
   for (const child of children) {
     if (child.pid !== undefined && runningPids().includes(child.pid)) {
@@ -374,7 +383,7 @@ describe("isolated filesystem reader pool", () => {
     await waitForExit();
   });
 
-  it("caps active pool readers at 4, queues abortable waiters cleanly, and bounds gitReaders at 4", async () => {
+  it("caps active pool readers at 2, queues abortable waiters cleanly, and bounds gitReaders at 2", async () => {
     const repos = await Promise.all(
       Array.from({ length: 6 }, () => repository()),
     );
@@ -382,7 +391,7 @@ describe("isolated filesystem reader pool", () => {
     const directory = repos[0]!;
 
     const calls = Array.from({ length: 10 }, () => pathsExist(directory));
-    expect(runningPids().length).toBeLessThanOrEqual(4);
+    expect(runningPids().length).toBeLessThanOrEqual(2);
 
     const controller = new AbortController();
 
@@ -395,12 +404,166 @@ describe("isolated filesystem reader pool", () => {
     await expect(aborted).rejects.toThrow();
 
     await Promise.all(calls);
-    expect(runningPids().length).toBeLessThanOrEqual(4);
+    expect(runningPids().length).toBeLessThanOrEqual(2);
     await drainIsolatedFilesystemReaders();
     await waitForExit();
 
     const owner = mutator(directory);
     await Promise.all(repos.map((repo) => branches(owner, repo)));
-    expect(runningPids().length).toBeLessThanOrEqual(5);
+    expect(runningPids().length).toBeLessThanOrEqual(3);
+  });
+});
+
+describe("isolated command metadata catalog", () => {
+  function createMetadataCatalog(): IsolatedCommandMetadataCatalog {
+    const catalog = new IsolatedCommandMetadataCatalog(() => undefined, {
+      ...createHostWatcher(),
+      watchPathRoot(args) {
+        queueMicrotask(args.onReady);
+
+        return () => undefined;
+      },
+    });
+
+    catalogs.push(catalog);
+
+    return catalog;
+  }
+
+  function metadataCommand(cwd: string, providerId = "test") {
+    return {
+      type: "host.list_command_metadata" as const,
+      providerId,
+      cwd,
+      nativeRoots: {
+        skills: EMPTY_PROVIDER_NATIVE_ROOTS,
+        commands: EMPTY_PROVIDER_NATIVE_ROOTS,
+        resolved: EMPTY_PROVIDER_RESOLVED_NATIVE_ROOTS,
+      },
+      sharedSkillRoots: EMPTY_PROVIDER_NATIVE_ROOTS,
+      projectSkillRead: {
+        limit: 100,
+        maxFileBytes: 1024 * 1024,
+        excludeNames: [],
+      },
+    };
+  }
+
+  it("caps concurrent metadata readers at 2 across cwds, dedupes identical reads, and queues waiters", async () => {
+    const cwds = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        mkdtemp(path.join(tmpdir(), "omnyo-meta-cap-")),
+      ),
+    );
+
+    directories.push(...cwds);
+
+    const catalog = createMetadataCatalog();
+    let peakRunning = 0;
+
+    const sample = setInterval(() => {
+      peakRunning = Math.max(peakRunning, runningPids().length);
+    }, 5);
+
+    try {
+      const firstCwdA = catalog.list(metadataCommand(cwds[0]!));
+      const duplicateCwdA = catalog.list(metadataCommand(cwds[0]!));
+
+      const [firstResult, duplicateResult, ...rest] = await Promise.all([
+        firstCwdA,
+        duplicateCwdA,
+        ...cwds.slice(1).map((cwd) => catalog.list(metadataCommand(cwd))),
+      ]);
+
+      expect(duplicateResult).toEqual(firstResult);
+      expect(rest).toHaveLength(3);
+      expect(children).toHaveLength(4);
+      expect(peakRunning).toBeLessThanOrEqual(2);
+      expect(runningPids().length).toBeLessThanOrEqual(2);
+    } finally {
+      clearInterval(sample);
+    }
+
+    await catalog.dispose();
+    await waitForExit();
+  });
+
+  it("evicts the LRU idle metadata reader when a third cwd is read and keeps invalidate functional", async () => {
+    const cwds = await Promise.all(
+      Array.from({ length: 3 }, () =>
+        mkdtemp(path.join(tmpdir(), "omnyo-meta-lru-")),
+      ),
+    );
+
+    directories.push(...cwds);
+
+    const catalog = createMetadataCatalog();
+
+    await catalog.list(metadataCommand(cwds[0]!));
+    const pid0 = children[0]!.pid!;
+    await catalog.list(metadataCommand(cwds[1]!));
+    const pid1 = children[1]!.pid!;
+    expect(runningPids()).toEqual([pid0, pid1]);
+
+    await catalog.list(metadataCommand(cwds[0]!));
+    expect(children).toHaveLength(2);
+
+    const skillDir = path.join(cwds[2]!, ".omnyo", "skills", "alpha");
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: alpha\ndescription: Alpha skill\n---\n",
+    );
+
+    const cmd2 = metadataCommand(cwds[2]!);
+
+    const result2 = await catalog.list(cmd2);
+    expect(result2.projectSkills.map((s) => s.name)).toEqual(["alpha"]);
+    await waitForExit([pid1]);
+    expect(runningPids()).toContain(pid0);
+    expect(runningPids()).toHaveLength(2);
+
+    await writeFile(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: alpha\ndescription: Updated alpha\n---\n",
+    );
+    catalog.invalidate();
+    const refreshed2 = await catalog.list(cmd2);
+    expect(refreshed2.projectSkills[0]?.description).toBe("Updated alpha");
+
+    await catalog.dispose();
+    await waitForExit();
+  });
+
+  it("rejects queued metadata waiters cleanly when disposed", async () => {
+    const cwds = await Promise.all(
+      Array.from({ length: 3 }, () =>
+        mkdtemp(path.join(tmpdir(), "omnyo-meta-dispose-")),
+      ),
+    );
+
+    directories.push(...cwds);
+
+    const catalog = createMetadataCatalog();
+    forkOptions.stopOnFork = true;
+
+    const p0 = catalog.list(metadataCommand(cwds[0]!));
+    const p1 = catalog.list(metadataCommand(cwds[1]!));
+    const p2 = catalog.list(metadataCommand(cwds[2]!));
+
+    const settled = Promise.allSettled([p0, p1]);
+
+    await vi.waitFor(() => expect(children).toHaveLength(2));
+
+    for (const child of children) child.kill("SIGCONT");
+
+    await expect(
+      Promise.all([
+        catalog.dispose(),
+        expect(p2).rejects.toThrow("Command metadata catalog is disposed"),
+      ]),
+    ).resolves.toBeDefined();
+    await settled;
+    await waitForExit();
   });
 });
