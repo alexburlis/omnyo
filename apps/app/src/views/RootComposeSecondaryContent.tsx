@@ -21,7 +21,7 @@ import { useOptionalPaneContext } from "./thread-detail/PaneContext";
 const ROOT_COMPOSE_MAX_WIDTH_CLASS = "max-w-[760px]";
 
 export const ROOT_COMPOSE_PINNED_PANEL_TOGGLE_POSITION_CLASS =
-  "right-[calc(1rem+env(safe-area-inset-right))] top-[calc(0.625rem+env(safe-area-inset-top))] max-md:pointer-coarse:top-[calc(0.375rem+env(safe-area-inset-top))]";
+  "right-[calc(1rem+env(safe-area-inset-right))] top-[calc(0.625rem+env(safe-area-inset-top)+var(--omnyo-top-banner-height,0px))] max-md:pointer-coarse:top-[calc(0.375rem+env(safe-area-inset-top)+var(--omnyo-top-banner-height,0px))]";
 
 type RootSecondaryPanelProps = Omit<
   ComponentProps<typeof LazyThreadSecondaryPanel>,

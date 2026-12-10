@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
@@ -18,6 +18,7 @@ import {
   useHostsMacosPermissions,
   useMacosPermissionsActions,
 } from "@/hooks/queries/macos-permissions-queries";
+import { useIsSidebarFramed } from "@/components/ui/sidebar.js";
 import { useHosts } from "@/hooks/queries/host-queries";
 import { hostMacosPermissionsQueryKey } from "@/hooks/queries/query-keys";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
@@ -26,6 +27,37 @@ import { createJsonLocalStorage } from "@/lib/browser-storage";
 import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
 import { getSettingsMachineRoutePath } from "@/lib/route-paths";
 import { useTeamMe } from "@/lib/team";
+
+/**
+ * Height of the visible permissions banner, published on the document root so
+ * floating top-row controls (the root view's right-panel toggle) sit below the
+ * banner instead of on top of it.
+ */
+const TOP_BANNER_HEIGHT_CSS_VAR = "--omnyo-top-banner-height";
+
+function usePublishTopBannerHeight(element: HTMLElement | null) {
+  useLayoutEffect(() => {
+    if (element === null) return;
+
+    const root = document.documentElement;
+
+    const publish = () =>
+      root.style.setProperty(
+        TOP_BANNER_HEIGHT_CSS_VAR,
+        `${element.getBoundingClientRect().height}px`,
+      );
+
+    publish();
+
+    const observer = new ResizeObserver(publish);
+    observer.observe(element);
+
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty(TOP_BANNER_HEIGHT_CSS_VAR);
+    };
+  }, [element]);
+}
 
 const dismissedStaticBannerKeysAtom = atomWithStorage<string[]>(
   "omnyo.macosPermissions.bannerDismissed",
@@ -148,7 +180,6 @@ export interface MacosPermissionsCatcherBannerViewProps {
   alert: ActiveMacosPermissionAlert;
   isThisMachine: boolean;
   padForTrafficLights?: boolean;
-  padForRightToggle?: boolean;
   checking?: boolean;
   onRecheck: () => void;
   onDismissStatic: (staticKey: string) => void;
@@ -230,12 +261,14 @@ export function MacosPermissionsCatcherBannerView({
   alert,
   isThisMachine,
   padForTrafficLights = false,
-  padForRightToggle = false,
   checking = false,
   onRecheck,
   onDismissStatic,
   hostsApi,
 }: MacosPermissionsCatcherBannerViewProps) {
+  const [bannerElement, setBannerElement] = useState<HTMLElement | null>(null);
+
+  usePublishTopBannerHeight(bannerElement);
   const { host, permissions } = alert;
   const attribution = permissions.launchAgentAttribution;
   const fdaDenied = permissions.fullDiskAccess.status === "denied";
@@ -285,12 +318,12 @@ export function MacosPermissionsCatcherBannerView({
 
   return (
     <aside
+      ref={setBannerElement}
       aria-label="macOS permissions alert"
       data-testid="macos-permissions-catcher-banner"
       className={cn(
         "flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-warning/30 bg-warning/8 px-3 py-2 text-xs leading-5",
         padForTrafficLights && "pl-20",
-        padForRightToggle && "pr-12",
       )}
     >
       <div className="flex min-w-[min(100%,18rem)] flex-1 items-start gap-2">
@@ -390,11 +423,10 @@ export function MacosPermissionsCatcherBannerView({
 
 export function MacosPermissionsCatcherBanner({
   padForTrafficLights = false,
-  padForRightToggle = false,
 }: {
   padForTrafficLights?: boolean;
-  padForRightToggle?: boolean;
 }) {
+  const isFramed = useIsSidebarFramed();
   const { data: teamMe, isLoading: teamMeLoading } = useTeamMe();
 
   const isOwner =
@@ -490,8 +522,7 @@ export function MacosPermissionsCatcherBanner({
     <MacosPermissionsCatcherBannerView
       alert={alert}
       isThisMachine={isThisMachine}
-      padForTrafficLights={padForTrafficLights}
-      padForRightToggle={padForRightToggle}
+      padForTrafficLights={padForTrafficLights && !isFramed}
       checking={checking}
       onRecheck={triggerRecheck}
       onDismissStatic={(staticKey) =>
