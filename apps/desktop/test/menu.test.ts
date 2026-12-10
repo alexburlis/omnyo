@@ -105,7 +105,7 @@ describe("application menu", () => {
     const helpSubmenu = helpMenu?.submenu as MenuItemConstructorOptions[];
 
     expect(helpSubmenu.slice(0, 4).map((item) => item.label)).toEqual([
-      "Desktop app 1.0.32 · build 0123456",
+      "Desktop 1.0.32 · 0123456",
       "Server 1.0.286 · f7c21e8",
       "Interface 5b5e06d",
       "Updates blocked",
@@ -125,7 +125,7 @@ describe("application menu", () => {
     const helpSubmenu = helpMenu?.submenu as MenuItemConstructorOptions[];
     const versionItem = helpSubmenu[0];
 
-    expect(versionItem?.label).toBe("Desktop app 1.0.32");
+    expect(versionItem?.label).toBe("Desktop 1.0.32");
     versionItem?.click?.({} as never, undefined, {} as never);
     expect(openAbout).toHaveBeenCalledOnce();
 

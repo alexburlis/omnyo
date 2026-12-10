@@ -153,8 +153,8 @@ function versionMenuItems(
     {
       label:
         build === ""
-          ? `Desktop app ${args.version}`
-          : `Desktop app ${args.version} · build ${build}`,
+          ? `Desktop ${args.version}`
+          : `Desktop ${args.version} · ${build}`,
       click: args.openAbout,
     },
   ];
@@ -169,7 +169,14 @@ function versionMenuItems(
       label: `${row.label} ${row.value}`,
       click: args.openSettings,
     })),
-    { label: summary.headline, click: args.openSettings },
+    {
+      // A bare "Up to date" reads as a stray status line; offer the action instead.
+      label:
+        summary.headline === "Up to date"
+          ? "Check for Updates…"
+          : summary.headline,
+      click: args.openSettings,
+    },
   ];
 }
 
