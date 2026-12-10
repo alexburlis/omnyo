@@ -47,7 +47,17 @@ export function resolveGitDirsSync(startDir) {
   }
 }
 
-export function resolveGitCommonCacheDir(startDir, namespace, fallbackDir) {
+/**
+ * @param {string} startDir
+ * @param {string} namespace
+ * @param {string | null} [fallbackDir]
+ * @returns {string | null}
+ */
+export function resolveGitCommonCacheDir(
+  startDir,
+  namespace,
+  fallbackDir = null,
+) {
   const dirs = resolveGitDirsSync(startDir);
 
   if (dirs === null) {

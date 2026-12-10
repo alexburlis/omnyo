@@ -2,21 +2,19 @@ import { expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { parseStoredThreadEvent, turnScope } from "@omnyo/domain";
 import {
-  createConnection,
   events,
   createProject,
   createThread,
   insertEvents,
-  migrate,
   noopNotifier,
   upsertHost,
 } from "../src/index.js";
+import { createMigratedConnection } from "./helpers/migrated-connection.js";
 
 it("projects only finite owned V1 tool identities without rewriting history or user values", () => {
-  const db = createConnection(":memory:");
+  const db = createMigratedConnection();
 
   try {
-    migrate(db);
     const host = upsertHost(db, noopNotifier, { name: "owner" });
 
     const { project } = createProject(db, noopNotifier, {

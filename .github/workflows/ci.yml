@@ -59,9 +59,7 @@ jobs:
           pnpm exec turbo run lint --filter=@omnyo/relay --filter='./standalone-plugins/*' --concurrency=4 --log-order=stream --output-logs=errors-only --summarize
 
       - name: Typecheck
-        run: |
-          pnpm exec turbo run build:types --filter=@omnyo/plugin-sdk --concurrency=3 --log-order=stream --output-logs=errors-only --summarize
-          pnpm exec turbo run typecheck --filter='./apps/*' --filter='./packages/*' --filter='./plugins/*' --filter='./standalone-plugins/*' --concurrency=3 --log-order=stream --output-logs=errors-only --summarize
+        run: pnpm exec turbo run typecheck --filter='./apps/*' --filter='./packages/*' --filter='./plugins/*' --filter='./standalone-plugins/*' --log-order=stream --output-logs=errors-only --summarize
 
       - name: Build core bundles
         run: pnpm exec turbo run build --filter=@omnyo/app --filter=@omnyo/server --filter=@omnyo/host-daemon --filter=@omnyo/cli --concurrency=2 --log-order=stream --output-logs=errors-only --summarize

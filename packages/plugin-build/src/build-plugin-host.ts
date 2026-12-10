@@ -437,12 +437,19 @@ async function removeStaleHostStageDirectories(distDir: string): Promise<void> {
   );
 }
 
+export interface PluginHostBuildOptions {
+  skipBuildInputs?: boolean;
+}
+
 export async function buildPluginHost(
   rootDir: string,
   coreVersion: string,
   toolchain: PluginBuildToolchain,
+  options: PluginHostBuildOptions = {},
 ): Promise<PluginHostBuildResult> {
   await initModuleLexer;
+
+  const skipBuildInputs = options.skipBuildInputs === true;
 
   const { hostEntry, packageName, pluginVersion } =
     await readPluginHostConfig(rootDir);
@@ -468,6 +475,8 @@ export async function buildPluginHost(
     > = [];
 
     async function snapshotInput(path: string, contents?: string | Uint8Array) {
+      if (skipBuildInputs) return;
+
       inputSnapshots.push(
         await collectPluginHostBuildInputs({
           rootDir: workingDir,
@@ -808,41 +817,48 @@ export async function buildPluginHost(
       .update(await readFile(stagedJsPath))
       .digest("hex");
 
-    let buildInputs = await collectPluginHostBuildInputs({
-      rootDir: workingDir,
-      coreVersion: coreVersion,
-      inputPaths: Object.keys(bundle.metafile.inputs)
-        .filter(
-          (path) =>
-            ![
-              `${PLUGIN_SDK_HOST_RUNTIME_NAMESPACE}:`,
-              `${PLUGIN_SDK_HOST_FALLBACK_NAMESPACE}:`,
-              `${ZOD_LOCALE_STUB_NAMESPACE}:`,
-            ].some((namespace) => path.startsWith(namespace)),
-        )
-        .map((path) => resolve(workingDir, path)),
-      imports: sourceImports,
-    });
+    const buildInputs = skipBuildInputs
+      ? null
+      : await (async () => {
+          let collected = await collectPluginHostBuildInputs({
+            rootDir: workingDir,
+            coreVersion: coreVersion,
+            inputPaths: Object.keys(bundle.metafile.inputs)
+              .filter(
+                (path) =>
+                  ![
+                    `${PLUGIN_SDK_HOST_RUNTIME_NAMESPACE}:`,
+                    `${PLUGIN_SDK_HOST_FALLBACK_NAMESPACE}:`,
+                    `${ZOD_LOCALE_STUB_NAMESPACE}:`,
+                  ].some((namespace) => path.startsWith(namespace)),
+              )
+              .map((path) => resolve(workingDir, path)),
+            imports: sourceImports,
+          });
 
-    if (inputSnapshots.some((snapshot) => snapshot === null))
-      buildInputs = null;
+          if (inputSnapshots.some((snapshot) => snapshot === null)) {
+            collected = null;
+          }
 
-    const finalStates = new Map(
-      buildInputs?.paths.map((input) => [input.path, input.state]),
-    );
+          const finalStates = new Map(
+            collected?.paths.map((input) => [input.path, input.state]),
+          );
 
-    const changedInput =
-      buildInputs === null
-        ? undefined
-        : inputSnapshots
-            .flatMap((snapshot) => snapshot?.paths ?? [])
-            .find((input) => finalStates.get(input.path) !== input.state);
+          const changedInput =
+            collected === null
+              ? undefined
+              : inputSnapshots
+                  .flatMap((snapshot) => snapshot?.paths ?? [])
+                  .find((input) => finalStates.get(input.path) !== input.state);
 
-    if (changedInput !== undefined) {
-      throw new Error(
-        `Plugin host inputs changed while building (${changedInput.path}); reload to rebuild`,
-      );
-    }
+          if (changedInput !== undefined) {
+            throw new Error(
+              `Plugin host inputs changed while building (${changedInput.path}); reload to rebuild`,
+            );
+          }
+
+          return collected;
+        })();
 
     await writeFile(
       stagedMetaPath,

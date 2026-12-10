@@ -37,7 +37,7 @@ export default defineWorkspaceTestConfig({
     exclude: ["dist/**", "node_modules/**"],
     testTimeout: 45_000,
     hookTimeout: 10_000,
-    fileParallelism: false,
+    fileParallelism: true,
     maxConcurrency: 16,
     env: dotEnv,
   },

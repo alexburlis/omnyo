@@ -41,7 +41,7 @@
     "storybook": "turbo run storybook --filter=@omnyo/app",
     "lint": "oxlint --config .oxlintrc.json . && turbo run lint",
     "check:plugin-forks": "node scripts/check-plugin-forks.mjs",
-    "typecheck": "node scripts/build-queue.mjs --label typecheck --supersede auto -- turbo run typecheck",
+    "typecheck": "node scripts/build-queue.mjs --label typecheck --supersede auto -- turbo run typecheck --concurrency=6",
     "test": "node scripts/test-modes.mjs dev",
     "test:dev": "node scripts/test-modes.mjs dev",
     "test:full": "node scripts/test-modes.mjs full",

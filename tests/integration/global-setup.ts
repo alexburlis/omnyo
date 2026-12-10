@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { listOpenFilePids, readPositivePidFile } from "@omnyo/test-helpers";
+import { buildScriptedEchoProviderArtifact } from "../../apps/server/test/helpers/provider-registry.js";
 import { isNodeError, removePathWithRetry } from "./helpers/remove-path.js";
 
 const INTEGRATION_TMP_PREFIX = "omnyo-integration-";
@@ -66,24 +67,34 @@ async function listIntegrationTmpRoots(): Promise<string[]> {
     .map((entry) => path.join(tmpdir(), entry.name));
 }
 
-export default async function globalSetup(): Promise<void> {
+async function cleanupStaleTmpRoots(): Promise<void> {
   const now = Date.now();
+  const tmpRoots = await listIntegrationTmpRoots();
 
-  for (const tmpRoot of await listIntegrationTmpRoots()) {
-    const metadata = await fs.stat(tmpRoot).catch(() => null);
+  await Promise.all(
+    tmpRoots.map(async (tmpRoot) => {
+      const metadata = await fs.stat(tmpRoot).catch(() => null);
 
-    if (!metadata || now - metadata.mtimeMs < STALE_TMP_ROOT_AGE_MS) {
-      continue;
-    }
+      if (!metadata || now - metadata.mtimeMs < STALE_TMP_ROOT_AGE_MS) {
+        return;
+      }
 
-    const parentPid = await readPositivePidFile(
-      path.join(tmpRoot, "parent.pid"),
-    );
+      const parentPid = await readPositivePidFile(
+        path.join(tmpRoot, "parent.pid"),
+      );
 
-    if (parentPid && isProcessAlive(parentPid)) {
-      continue;
-    }
+      if (parentPid && isProcessAlive(parentPid)) {
+        return;
+      }
 
-    await cleanupTmpRoot(tmpRoot).catch(() => undefined);
-  }
+      await cleanupTmpRoot(tmpRoot).catch(() => undefined);
+    }),
+  );
+}
+
+export default async function globalSetup(): Promise<void> {
+  await Promise.all([
+    buildScriptedEchoProviderArtifact(),
+    cleanupStaleTmpRoots(),
+  ]);
 }

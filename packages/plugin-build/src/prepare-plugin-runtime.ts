@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { constants as fsConstants } from "node:fs";
 import {
   cp,
   mkdir,
@@ -26,7 +27,10 @@ const LICENSE_FILE_PATTERN =
 
 async function copyIfExists(from: string, to: string): Promise<void> {
   if (await pathExists(from)) {
-    await cp(from, to, { recursive: true });
+    await cp(from, to, {
+      recursive: true,
+      mode: fsConstants.COPYFILE_FICLONE,
+    });
   }
 }
 
@@ -34,14 +38,20 @@ async function copyLicenseFiles(
   sourceRoot: string,
   targetDir: string,
 ): Promise<void> {
-  for (const entry of await readdir(sourceRoot, { withFileTypes: true })) {
-    if (entry.isFile() && LICENSE_FILE_PATTERN.test(entry.name)) {
-      await cp(
-        path.join(sourceRoot, entry.name),
-        path.join(targetDir, entry.name),
-      );
-    }
-  }
+  const entries = await readdir(sourceRoot, { withFileTypes: true });
+  await Promise.all(
+    entries
+      .filter(
+        (entry) => entry.isFile() && LICENSE_FILE_PATTERN.test(entry.name),
+      )
+      .map((entry) =>
+        cp(
+          path.join(sourceRoot, entry.name),
+          path.join(targetDir, entry.name),
+          { mode: fsConstants.COPYFILE_FICLONE },
+        ),
+      ),
+  );
 }
 
 async function dropHostBuildInputs(buildRoot: string): Promise<void> {
@@ -142,20 +152,22 @@ async function copyRuntime(args: {
   await rm(targetDir, { recursive: true, force: true });
   await mkdir(targetDir, { recursive: true });
 
-  await writeRuntimePackageJson({
-    sourceRoot: args.sourceRoot,
-    targetDir,
-    appEntry: args.appEntry,
-  });
+  await mkdir(path.join(args.sourceRoot, "dist"), { recursive: true });
 
-  for (const dirName of RUNTIME_DIRS) {
-    await copyIfExists(
-      path.join(args.sourceRoot, dirName),
-      path.join(targetDir, dirName),
-    );
-  }
-
-  await copyLicenseFiles(args.sourceRoot, targetDir);
+  await Promise.all([
+    writeRuntimePackageJson({
+      sourceRoot: args.sourceRoot,
+      targetDir,
+      appEntry: args.appEntry,
+    }),
+    ...RUNTIME_DIRS.map((dirName) =>
+      copyIfExists(
+        path.join(args.sourceRoot, dirName),
+        path.join(targetDir, dirName),
+      ),
+    ),
+    copyLicenseFiles(args.sourceRoot, targetDir),
+  ]);
 
   const packageJson = pluginPackageJsonSchema.parse(
     JSON.parse(
@@ -192,29 +204,30 @@ async function copyRuntime(args: {
     packageJson.omnyo.branding.experimental_icons ?? {},
   );
 
-  for (const asset of [
-    compactIcon,
-    logo?.light,
-    logo?.dark,
-    ...declaredIcons,
-  ]) {
-    if (asset === undefined) continue;
-    const sourcePath = path.resolve(args.sourceRoot, asset);
-    const targetPath = path.resolve(targetDir, asset);
+  await Promise.all(
+    [compactIcon, logo?.light, logo?.dark, ...declaredIcons]
+      .filter((asset): asset is string => asset !== undefined)
+      .map(async (asset) => {
+        const sourcePath = path.resolve(args.sourceRoot, asset);
+        const targetPath = path.resolve(targetDir, asset);
 
-    if (
-      (sourcePath !== args.sourceRoot &&
-        !sourcePath.startsWith(args.sourceRoot + path.sep)) ||
-      (targetPath !== targetDir && !targetPath.startsWith(targetDir + path.sep))
-    ) {
-      throw new Error(
-        `manifest branding asset escapes plugin directory: ${asset}`,
-      );
-    }
+        if (
+          (sourcePath !== args.sourceRoot &&
+            !sourcePath.startsWith(args.sourceRoot + path.sep)) ||
+          (targetPath !== targetDir &&
+            !targetPath.startsWith(targetDir + path.sep))
+        ) {
+          throw new Error(
+            `manifest branding asset escapes plugin directory: ${asset}`,
+          );
+        }
 
-    await mkdir(path.dirname(targetPath), { recursive: true });
-    await cp(sourcePath, targetPath);
-  }
+        await mkdir(path.dirname(targetPath), { recursive: true });
+        await cp(sourcePath, targetPath, {
+          mode: fsConstants.COPYFILE_FICLONE,
+        });
+      }),
+  );
 }
 
 export async function preparePluginRuntime(args: {
@@ -232,6 +245,7 @@ export async function preparePluginRuntime(args: {
   try {
     await cp(args.sourceRoot, buildRoot, {
       recursive: true,
+      mode: fsConstants.COPYFILE_FICLONE,
       filter: (entry) =>
         !["dist", "node_modules", ".turbo", ".bundled-runtime"].includes(
           path.relative(args.sourceRoot, entry).split(path.sep)[0],
@@ -251,15 +265,27 @@ export async function preparePluginRuntime(args: {
       JSON.parse(await readFile(path.join(buildRoot, "package.json"), "utf8")),
     );
 
-    await buildPluginServer(buildRoot, args.coreVersion, args.toolchain, {
-      hostProvidedZod: args.hostProvidedZod,
-    });
+    const buildTasks: Array<Promise<unknown>> = [
+      buildPluginServer(buildRoot, args.coreVersion, args.toolchain, {
+        hostProvidedZod: args.hostProvidedZod,
+      }),
+    ];
 
-    if (manifest.omnyo.app !== undefined)
-      await buildPluginApp(buildRoot, args.coreVersion, args.toolchain);
+    if (manifest.omnyo.app !== undefined) {
+      buildTasks.push(
+        buildPluginApp(buildRoot, args.coreVersion, args.toolchain),
+      );
+    }
 
-    if (manifest.omnyo.host !== undefined)
-      await buildPluginHost(buildRoot, args.coreVersion, args.toolchain);
+    if (manifest.omnyo.host !== undefined) {
+      buildTasks.push(
+        buildPluginHost(buildRoot, args.coreVersion, args.toolchain, {
+          skipBuildInputs: true,
+        }),
+      );
+    }
+
+    await Promise.all(buildTasks);
     await runStageAssets(buildRoot);
     await dropHostBuildInputs(buildRoot);
     await copyRuntime({

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 function sha256Hex(input) {
@@ -161,6 +161,41 @@ async function computeOutputHash(outputNames) {
   }
 }
 
+async function readFileStats(paths) {
+  try {
+    return await Promise.all(
+      paths.map(async (filePath) => {
+        const info = await stat(filePath);
+
+        return [info.mtimeMs, info.size];
+      }),
+    );
+  } catch {
+    return null;
+  }
+}
+
+function statsMatch(actual, expected) {
+  if (
+    actual === null ||
+    !Array.isArray(expected) ||
+    actual.length !== expected.length
+  ) {
+    return false;
+  }
+
+  for (let i = 0; i < actual.length; i += 1) {
+    const a = actual[i];
+    const b = expected[i];
+
+    if (!Array.isArray(b) || a[0] !== b[0] || a[1] !== b[1]) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export async function generatePwaIcons({
   checkOnly = false,
   exportBase = false,
@@ -183,6 +218,44 @@ export async function generatePwaIcons({
 
   const cacheDir = await resolveCacheDir(appDir);
   const outputNames = expectedOutputFiles();
+  const repoRoot = join(appDir, "..", "..");
+
+  const inputPaths = [
+    fileURLToPath(import.meta.url),
+    join(publicDir, "manifest.webmanifest"),
+    ...icons.map((file) => join(publicDir, file)),
+  ];
+
+  const outputPaths = outputNames.map((name) => join(publicDir, name));
+
+  const relApp = relative(repoRoot, appDir).replaceAll("\\", "/");
+
+  const fastKey = sha256Hex(
+    relApp && !relApp.startsWith("..") ? relApp : appDir,
+  );
+
+  const fastMetaPath =
+    cacheDir !== null ? join(cacheDir, `${fastKey}-fast.json`) : null;
+
+  if (fastMetaPath !== null) {
+    try {
+      const [fastRaw, currentInStats, currentOutStats] = await Promise.all([
+        readFile(fastMetaPath, "utf8"),
+        readFileStats(inputPaths),
+        readFileStats(outputPaths),
+      ]);
+
+      const fast = JSON.parse(fastRaw);
+
+      if (
+        fast?.schema === 1 &&
+        statsMatch(currentInStats, fast.inStats) &&
+        statsMatch(currentOutStats, fast.outStats)
+      ) {
+        return;
+      }
+    } catch {}
+  }
 
   const [inputHash, currentOutputHash] = await Promise.all([
     computeInputHash(),
@@ -196,6 +269,20 @@ export async function generatePwaIcons({
       const expectedOutputHash = (await readFile(markerPath, "utf8")).trim();
 
       if (expectedOutputHash === currentOutputHash) {
+        if (fastMetaPath !== null) {
+          const [inStats, outStats] = await Promise.all([
+            readFileStats(inputPaths),
+            readFileStats(outputPaths),
+          ]);
+
+          if (inStats !== null && outStats !== null) {
+            await atomicWriteFile(
+              fastMetaPath,
+              JSON.stringify({ schema: 1, inStats, outStats }),
+            ).catch(() => undefined);
+          }
+        }
+
         return;
       }
     } catch {}
@@ -330,6 +417,20 @@ export async function generatePwaIcons({
         join(cacheDir, `${inputHash}.sha256`),
         `${verifiedOutputHash}\n`,
       );
+
+      if (fastMetaPath !== null) {
+        const [inStats, outStats] = await Promise.all([
+          readFileStats(inputPaths),
+          readFileStats(outputPaths),
+        ]);
+
+        if (inStats !== null && outStats !== null) {
+          await atomicWriteFile(
+            fastMetaPath,
+            JSON.stringify({ schema: 1, inStats, outStats }),
+          ).catch(() => undefined);
+        }
+      }
     }
   }
 }

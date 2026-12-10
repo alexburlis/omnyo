@@ -1,5 +1,5 @@
 import { installTestPluginRuntime } from "@omnyo/plugin-sdk/testing/app";
-import { configure, type RenderOptions } from "@testing-library/react";
+import type { RenderOptions } from "@testing-library/react";
 import type { ComponentType, ReactNode } from "react";
 import { beforeEach, vi } from "vitest";
 
@@ -35,9 +35,11 @@ vi.mock("@testing-library/react", async (importOriginal) => {
   return { ...actual, render: render as typeof actual.render };
 });
 
-if (typeof window !== "undefined") installTestPluginRuntime();
-
-configure({ asyncUtilTimeout: 8_000 });
+if (typeof window !== "undefined") {
+  installTestPluginRuntime();
+  const { configure } = await import("@testing-library/react");
+  configure({ asyncUtilTimeout: 8_000 });
+}
 
 if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
   Object.defineProperty(Element.prototype, "scrollIntoView", {

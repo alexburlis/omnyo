@@ -85,10 +85,7 @@ async function buildRuntimeArtifacts() {
     ],
     command: process.execPath,
     cwd: repoRoot,
-    env: {
-      ...process.env,
-      OMNYO_BUILD_TOOLCHAIN: `${process.version}-${process.platform}-${process.arch}`,
-    },
+    env: process.env,
   });
 
   if (result.code === 0) {

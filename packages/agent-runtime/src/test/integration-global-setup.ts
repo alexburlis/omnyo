@@ -47,37 +47,41 @@ export async function setup(): Promise<void> {
     join(tmpdir(), "omnyo-plugin-build-toolchain"),
   );
 
-  const manifest: IntegrationProviderBridgeManifest = {};
+  const entries = await Promise.all(
+    PROVIDER_BRIDGE_PLUGIN_IDS.map(async (pluginId) => {
+      const rootDir = firstPartyPluginRootDir(pluginId);
 
-  for (const pluginId of PROVIDER_BRIDGE_PLUGIN_IDS) {
-    const rootDir = firstPartyPluginRootDir(pluginId);
+      const [declarations, build, dataDir] = await Promise.all([
+        captureFirstPartyProviderDeclarations(pluginId),
+        buildPluginHost(rootDir, "0.0.0-test", toolchain),
+        ensurePluginProcessDataDir({
+          daemonDataDir: bridgeDataRoot,
+          pluginId,
+          kind: "bridge-data",
+        }),
+      ]);
 
-    const [declarations, build] = await Promise.all([
-      captureFirstPartyProviderDeclarations(pluginId),
-      buildPluginHost(rootDir, "0.0.0-integration", toolchain),
-    ]);
-
-    const dataDir = await ensurePluginProcessDataDir({
-      daemonDataDir: bridgeDataRoot,
-      pluginId,
-      kind: "bridge-data",
-    });
-
-    for (const declaration of declarations) {
-      manifest[declaration.id] = {
-        pluginId,
-        dataDir,
-        source: {
-          kind: "artifact",
-          digest: build.artifactDigest,
-          artifactPath: build.jsPath,
+      return declarations.map((declaration) => [
+        declaration.id,
+        {
+          pluginId,
+          dataDir,
+          source: {
+            kind: "artifact" as const,
+            digest: build.artifactDigest,
+            artifactPath: build.jsPath,
+          },
+          providerOptions: declaration.experimental_bridgeOptions ?? {},
+          envPassthrough: [...(declaration.env?.passthrough ?? [])],
+          capabilities: wireCapabilities(declaration),
         },
-        providerOptions: declaration.experimental_bridgeOptions ?? {},
-        envPassthrough: [...(declaration.env?.passthrough ?? [])],
-        capabilities: wireCapabilities(declaration),
-      };
-    }
-  }
+      ]);
+    }),
+  );
+
+  const manifest: IntegrationProviderBridgeManifest = Object.fromEntries(
+    entries.flat(),
+  );
 
   await writeFile(
     integrationProviderBridgeManifestPath(),

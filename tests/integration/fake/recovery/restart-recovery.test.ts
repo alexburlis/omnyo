@@ -55,7 +55,7 @@ const CASES = [
   },
 ];
 
-describe.sequential("fake provider restart recovery integration", () => {
+describe("fake provider restart recovery integration", () => {
   for (const scenario of CASES) {
     it(
       scenario.name,

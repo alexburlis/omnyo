@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { Icon } from "./icon.js";
-import { cn } from "../../lib/utils";
+import { cn } from "../../lib/utils.js";
 import { MENU_SHORTCUT_BASE_CLASS } from "./menu-styles.js";
 
 export function ContextMenuShortcut({

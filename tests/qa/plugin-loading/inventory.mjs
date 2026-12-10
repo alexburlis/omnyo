@@ -24,15 +24,17 @@ export async function checkPluginInventory({ browser, origin, inventoryPath }) {
     ["/fixture/collector.js", collector.outputFiles[0].contents],
   ]);
 
-  for (const [i, entry] of entries.entries()) {
-    const bytes = await readFile(entry.js);
-    assert.equal(
-      createHash("sha256").update(bytes).digest("hex"),
-      entry.sha256,
-      entry.id,
-    );
-    assets.set(`/fixture/entry-${i}.js`, bytes);
-  }
+  await Promise.all(
+    entries.map(async (entry, i) => {
+      const bytes = await readFile(entry.js);
+      assert.equal(
+        createHash("sha256").update(bytes).digest("hex"),
+        entry.sha256,
+        entry.id,
+      );
+      assets.set(`/fixture/entry-${i}.js`, bytes);
+    }),
+  );
 
   const context = await browser.newContext({ serviceWorkers: "block" });
 

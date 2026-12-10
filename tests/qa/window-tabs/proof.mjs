@@ -121,7 +121,7 @@ async function realMouseClick(page, selector, options) {
     }, selector);
 
     if (target && target.w > 0 && target.h > 0 && target.contained) break;
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(25);
   }
 
   assert.ok(target, `Missing selector for click: ${selector}`);
@@ -170,7 +170,7 @@ async function clickMenuItemByText(page, textSubstring) {
       break;
     }
 
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(25);
   }
 
   assert.ok(
@@ -254,7 +254,7 @@ async function waitForComposerVisible(page, timeoutMs = 5_000) {
   const deadline = Date.now() + timeoutMs;
 
   while (!state.composerVisible && Date.now() < deadline) {
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(25);
     state = await snap(page);
   }
 

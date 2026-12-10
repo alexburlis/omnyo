@@ -26,6 +26,7 @@ import {
   setAppSettings,
   type DbConnection,
 } from "@omnyo/db";
+import { getOrBuildCachedSqliteTemplateBuffer } from "@omnyo/db/test-helpers";
 import { defaultFeatureFlags } from "@omnyo/domain";
 import { initDb } from "../../src/db.js";
 import { createApp } from "../../src/server.js";
@@ -182,7 +183,11 @@ function wrapTestAppWithLocalAuth(
 ): ReturnType<typeof createApp>["app"] {
   const originalRequest = rawApp.request.bind(rawApp);
 
-  const wrappedRequest: typeof rawApp.request = (input, requestInit, ...rest) => {
+  const wrappedRequest: typeof rawApp.request = (
+    input,
+    requestInit,
+    ...rest
+  ) => {
     const merged = new Headers(
       input instanceof Request ? input.headers : undefined,
     );
@@ -201,7 +206,9 @@ function wrapTestAppWithLocalAuth(
       if (input instanceof Request) {
         return originalRequest(
           new Request(input, { headers: merged }),
-          requestInit === undefined ? undefined : { ...requestInit, headers: merged },
+          requestInit === undefined
+            ? undefined
+            : { ...requestInit, headers: merged },
           ...rest,
         );
       }
@@ -285,15 +292,29 @@ async function initializeTestPlugins(
 
 export function createTestDb(): DbConnection {
   if (migratedTemplate === null) {
-    migratedTemplate = initDb(":memory:").$client.serialize();
+    migratedTemplate = getOrBuildCachedSqliteTemplateBuffer("server", () => {
+      const db = initDb(":memory:");
+
+      try {
+        return db.$client.serialize();
+      } finally {
+        db.$client.close();
+      }
+    });
   }
 
   return createConnection(migratedTemplate);
 }
 
-export async function createTestAppHarness(
+interface InternalTestAppHarnessResult {
+  harness: TestAppHarness;
+  closeWebSockets: () => Promise<void>;
+  injectWebSocket: ReturnType<typeof createApp>["injectWebSocket"];
+}
+
+async function createInternalTestAppHarness(
   overrides: TestAppHarnessConfigOverrides = {},
-): Promise<TestAppHarness> {
+): Promise<InternalTestAppHarnessResult> {
   const {
     databaseSource,
     appUpdateService,
@@ -502,6 +523,8 @@ export async function createTestAppHarness(
 
   const {
     app: rawApp,
+    closeWebSockets,
+    injectWebSocket,
     localAuthToken,
     pluginCatalogService,
     pluginService,
@@ -515,32 +538,42 @@ export async function createTestAppHarness(
   installDefaultEnvironmentProviders();
 
   return {
-    app,
-    rawApp,
-    localAuthToken,
-    config,
-    db,
-    deps,
-    hub,
-    pluginService,
-    pluginCatalogService,
-    serverMove,
-    tunnelProofToken,
-    async cleanup(): Promise<void> {
-      await commandCatalogs.dispose();
-      await commandMetadata.dispose();
-      clearAllThreadProvisionSchedules();
-      setPluginEnvironmentProviderBridge(undefined);
-      await pluginService.stop();
-      await closeThreadTimelinePageBuilders(db);
-      await rm(dataDir, {
-        recursive: true,
-        force: true,
-        maxRetries: 10,
-        retryDelay: 50,
-      });
+    harness: {
+      app,
+      rawApp,
+      localAuthToken,
+      config,
+      db,
+      deps,
+      hub,
+      pluginService,
+      pluginCatalogService,
+      serverMove,
+      tunnelProofToken,
+      async cleanup(): Promise<void> {
+        await commandCatalogs.dispose();
+        await commandMetadata.dispose();
+        clearAllThreadProvisionSchedules();
+        setPluginEnvironmentProviderBridge(undefined);
+        await pluginService.stop();
+        await closeThreadTimelinePageBuilders(db);
+        await rm(dataDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 50,
+        });
+      },
     },
+    closeWebSockets,
+    injectWebSocket,
   };
+}
+
+export async function createTestAppHarness(
+  overrides: TestAppHarnessConfigOverrides = {},
+): Promise<TestAppHarness> {
+  return (await createInternalTestAppHarness(overrides)).harness;
 }
 
 export async function withTestHarness<T>(
@@ -579,58 +612,36 @@ registerTestHarnessWarmup(() => withTestHarness(async () => undefined));
 export async function startTestServer(
   overrides: TestAppHarnessConfigOverrides = {},
 ): Promise<RunningTestServer> {
-  const harness = await createTestAppHarness(overrides);
-  let addressInfo: AddressInfo | null = null;
+  const { harness, closeWebSockets, injectWebSocket } =
+    await createInternalTestAppHarness(overrides);
 
-  const {
-    app: rawApp,
-    closeWebSockets,
-    injectWebSocket,
-    pluginService,
-    serverMove,
-    tunnelProofToken,
-  } = createApp(harness.deps, {
-    localAuthToken: harness.localAuthToken,
-    tunnelProofToken: harness.tunnelProofToken,
+  let server!: ReturnType<typeof serve>;
+
+  const resolvedAddress = await new Promise<AddressInfo>((resolveAddress) => {
+    server = serve(
+      {
+        hostname: TEST_SERVER_HOST,
+        port: 0,
+        fetch: harness.rawApp.fetch,
+      },
+      resolveAddress,
+    );
   });
 
-  const app = wrapTestAppWithLocalAuth(rawApp, harness.localAuthToken);
-
-  await initializeTestPlugins(pluginService);
-
-  const server = serve(
-    {
-      hostname: TEST_SERVER_HOST,
-      port: 0,
-      fetch: rawApp.fetch,
-    },
-    (info) => {
-      addressInfo = info;
-    },
-  );
-
   injectWebSocket(server);
-
-  while (!addressInfo) {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-
-  const resolvedAddress: AddressInfo = addressInfo;
   harness.config.serverPort = resolvedAddress.port;
   const baseUrl = `http://${TEST_SERVER_HOST}:${resolvedAddress.port}`;
-  const unregisterTunnelProof = registerTunnelProof(baseUrl, tunnelProofToken);
+
+  const unregisterTunnelProof = registerTunnelProof(
+    baseUrl,
+    harness.tunnelProofToken,
+  );
 
   return {
     ...harness,
-    app,
-    rawApp,
-    pluginService,
-    serverMove,
-    tunnelProofToken,
     baseUrl,
     async close(): Promise<void> {
       unregisterTunnelProof();
-      await pluginService.stop();
 
       const closeServer = new Promise<void>((resolve, reject) => {
         server.close((error) => {

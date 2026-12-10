@@ -14,6 +14,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { build } from "esbuild";
+import {
+  atomicWriteFile,
+  resolveGitCommonCacheDir,
+} from "../../../scripts/lib/build-cache.mjs";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -50,8 +54,28 @@ const releases = [
   },
 ];
 
-async function download(release) {
+async function download(release, cacheDir) {
   const asset = `${release.name}-linux-x64`;
+  const destination = join(artifacts, asset);
+
+  const cachedPath =
+    cacheDir === null ? null : join(cacheDir, `${asset}-${release.sha256}`);
+
+  if (cachedPath !== null) {
+    try {
+      const cached = await readFile(cachedPath);
+
+      if (
+        createHash("sha256").update(cached).digest("hex") === release.sha256
+      ) {
+        await copyFile(cachedPath, destination);
+        await chmod(destination, 0o700);
+
+        return destination;
+      }
+    } catch {}
+  }
+
   const url = `https://github.com/${release.repository}/releases/download/v${release.version}/${asset}`;
   const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
 
@@ -63,9 +87,12 @@ async function download(release) {
     throw new Error(`Checksum mismatch for ${asset}`);
   }
 
-  const destination = join(artifacts, asset);
   await writeFile(destination, bytes, { mode: 0o700 });
   await chmod(destination, 0o700);
+
+  if (cachedPath !== null) {
+    await atomicWriteFile(cachedPath, bytes).catch(() => undefined);
+  }
 
   return destination;
 }
@@ -90,11 +117,16 @@ try {
   const devBrowserSource =
     values["dev-browser"] === undefined ? "release" : "local";
 
+  const binCacheDir = resolveGitCommonCacheDir(
+    packageRoot,
+    "browser-smoke-bins",
+  );
+
   const [devBrowser, agentBrowser] = await Promise.all([
     devBrowserSource === "release"
-      ? download(releases[0])
+      ? download(releases[0], binCacheDir)
       : copyLocalClient(values["dev-browser"]),
-    download(releases[1]),
+    download(releases[1], binCacheDir),
   ]);
 
   const devBrowserSha256 = createHash("sha256")

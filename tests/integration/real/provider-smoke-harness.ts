@@ -469,8 +469,11 @@ export async function createRealThread(args: CreateRealThreadArgs) {
 
   const harness = await createIntegrationHarness(
     args.workspace.type === "managed-worktree"
-      ? { builtinPlugins: ["environment-git-worktree"] }
-      : {},
+      ? {
+          builtinPlugins: ["environment-git-worktree"],
+          realFirstPartyProviderBridges: true,
+        }
+      : { realFirstPartyProviderBridges: true },
   );
 
   const project = await createProjectFixture(harness, {

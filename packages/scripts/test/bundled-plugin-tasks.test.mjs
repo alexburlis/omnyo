@@ -48,11 +48,7 @@ describe("bundled plugin task graph", () => {
     expect(assembly.outputs).toEqual(["dist/**"]);
     const plugin = turbo.tasks["prepare:bundled"];
     expect(plugin.outputs).toEqual([".bundled-runtime/**"]);
-    expect(plugin.dependsOn).toEqual([
-      "topo",
-      "^build",
-      "@omnyo/plugin-sdk#pack:private",
-    ]);
+    expect(plugin.dependsOn).toEqual(["topo", "^build"]);
     expect(plugin.inputs).toContain("!.bundled-runtime/**");
     expect(plugin.inputs).toContain("!dist/**");
     expect(

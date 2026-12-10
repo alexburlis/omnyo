@@ -146,7 +146,7 @@
     "build:runtime": "node scripts/build-runtime.mjs",
     "build:types": "node -e \"\"",
     "clean": "rimraf bundled-types dist tsconfig.tsbuildinfo",
-    "prepack": "pnpm --workspace-root exec turbo run build:types build --filter=@omnyo/plugin-sdk --concurrency=1",
+    "prepack": "pnpm --workspace-root exec turbo run build:types build --filter=@omnyo/plugin-sdk",
     "test": "vitest run --config vitest.config.ts",
     "typecheck": "tsc --noEmit",
     "build:types:backend": "node --max-semi-space-size=64 scripts/build-bundled-dts.mjs --group backend",

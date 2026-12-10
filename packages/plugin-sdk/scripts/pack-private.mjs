@@ -111,11 +111,12 @@ const selectedOrder = async () => {
   return Object.keys(previous.devDependencies);
 };
 
-const configuredPnpmfiles = await configuration("pnpmfile");
-
-const ignoredPnpmfiles = await configuration("ignore-pnpmfile");
-
-const preferredOrder = await selectedOrder();
+const [configuredPnpmfiles, ignoredPnpmfiles, preferredOrder] =
+  await Promise.all([
+    configuration("pnpmfile"),
+    configuration("ignore-pnpmfile"),
+    selectedOrder(),
+  ]);
 
 if (ignoredPnpmfiles === true)
   throw new Error("Private SDK beforePacking hooks must remain enabled");

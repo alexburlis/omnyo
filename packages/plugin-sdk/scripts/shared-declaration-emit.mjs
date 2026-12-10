@@ -127,6 +127,27 @@ export function sharedDeclarationEmit(entries, resolveSource) {
 
   return {
     name: "shared-declaration-emit",
+    getInputFiles() {
+      const files = new Set();
+
+      for (const configPath of configCache.keys()) {
+        files.add(path.resolve(configPath));
+      }
+
+      for (const sourcePath of sourceIds.values()) {
+        files.add(path.resolve(sourcePath));
+      }
+
+      for (const program of programs.values()) {
+        for (const sourceFile of program.getSourceFiles()) {
+          if (!program.isSourceFileDefaultLibrary(sourceFile)) {
+            files.add(path.resolve(sourceFile.fileName));
+          }
+        }
+      }
+
+      return [...files];
+    },
     resolveId(id, importer) {
       const source = resolveSource(id, importer && sourceIds.get(importer));
 

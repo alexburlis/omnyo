@@ -92,7 +92,7 @@ function warnWildcardBind(port: number): void {
 
 const TURN_TIMEOUT_MS = 15_000;
 
-const INTERACTION_POLL_INTERVAL_MS = 100;
+const INTERACTION_POLL_INTERVAL_MS = 15;
 
 async function waitForPendingInteraction(
   harness: IntegrationHarness,
@@ -225,47 +225,58 @@ async function main(): Promise<void> {
     name: "Mobile E2E Project",
   });
 
-  const completed = await createReadyHostThread(harness, {
-    projectId: project.id,
-    title: "Completed thread",
-    workspace: { type: "unmanaged", path: null },
-  });
-
-  await sendTextMessage(harness.api, completed.thread.id, {
-    text: "Hello from the seed",
-  });
-  await waitForThreadStatus(harness.api, completed.thread.id, "idle", 15_000);
-
-  const idle = await createReadyHostThread(harness, {
-    projectId: project.id,
-    title: "Idle thread",
-    workspace: { type: "unmanaged", path: null },
-  });
-
-  const rich = await createReadyHostThread(harness, {
-    projectId: project.id,
-    title: "Rich thread",
-    workspace: { type: "unmanaged", path: null },
-  });
+  const [completed, idle, rich] = await Promise.all([
+    createReadyHostThread(harness, {
+      projectId: project.id,
+      title: "Completed thread",
+      workspace: { type: "unmanaged", path: null },
+    }),
+    createReadyHostThread(harness, {
+      projectId: project.id,
+      title: "Idle thread",
+      workspace: { type: "unmanaged", path: null },
+    }),
+    createReadyHostThread(harness, {
+      projectId: project.id,
+      title: "Rich thread",
+      workspace: { type: "unmanaged", path: null },
+    }),
+  ]);
 
   const richId = rich.thread.id;
-  await runTurn(harness, richId, "Hello rich thread, first message");
-  await runTurn(harness, richId, "delay:300 second message");
-  await runTurn(harness, richId, "call_tool:my_test_tool");
-  await sendTextMessage(harness.api, richId, {
-    text: "approve:command echo hi",
-  });
-  const approval = await waitForPendingInteraction(harness, richId);
-  await resolveThreadInteraction({
-    api: harness.api,
-    threadId: richId,
-    interactionId: approval.id,
-    resolution: { decision: "allow_once", grantedPermissions: null },
-  });
-  await waitForThreadStatus(harness.api, richId, "idle", TURN_TIMEOUT_MS);
-  await runTurn(harness, richId, LONG_MARKDOWN_MESSAGE);
-  await sendTextMessage(harness.api, richId, { text: "ask_user" });
-  await waitForPendingInteraction(harness, richId);
+
+  await Promise.all([
+    (async () => {
+      await sendTextMessage(harness.api, completed.thread.id, {
+        text: "Hello from the seed",
+      });
+      await waitForThreadStatus(
+        harness.api,
+        completed.thread.id,
+        "idle",
+        15_000,
+      );
+    })(),
+    (async () => {
+      await runTurn(harness, richId, "Hello rich thread, first message");
+      await runTurn(harness, richId, "delay:300 second message");
+      await runTurn(harness, richId, "call_tool:my_test_tool");
+      await sendTextMessage(harness.api, richId, {
+        text: "approve:command echo hi",
+      });
+      const approval = await waitForPendingInteraction(harness, richId);
+      await resolveThreadInteraction({
+        api: harness.api,
+        threadId: richId,
+        interactionId: approval.id,
+        resolution: { decision: "allow_once", grantedPermissions: null },
+      });
+      await waitForThreadStatus(harness.api, richId, "idle", TURN_TIMEOUT_MS);
+      await runTurn(harness, richId, LONG_MARKDOWN_MESSAGE);
+      await sendTextMessage(harness.api, richId, { text: "ask_user" });
+      await waitForPendingInteraction(harness, richId);
+    })(),
+  ]);
 
   const unreadResponse = await harness.api.threads[":id"].unread.$post({
     param: { id: richId },

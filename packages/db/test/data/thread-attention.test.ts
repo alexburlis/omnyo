@@ -13,8 +13,6 @@ import {
   type ThreadStatus,
 } from "@omnyo/domain";
 import {
-  createConnection,
-  migrate,
   createProject,
   createThread,
   noopNotifier,
@@ -38,6 +36,7 @@ import {
   type DbConnection,
   type SlowDbQueryLogFields,
 } from "../../src/index.js";
+import { createMigratedConnection } from "../helpers/migrated-connection.js";
 import {
   insertThreadEvents,
   queueTestMessage,
@@ -107,8 +106,7 @@ function insertCallbackWait(
 
 describe("native attention adoption", () => {
   it("adopts only missing visual preferences once after an earlier callback adoption", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     try {
       adoptLegacyThreadAttention(db, {
@@ -214,8 +212,7 @@ describe("native attention adoption", () => {
 
   it("preserves final Decisions revisions, answers, notes and closed states while fencing old writes", () => {
     const directory = mkdtempSync(join(tmpdir(), "omnyo-attention-adoption-"));
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
     const host = upsertHost(db, noopNotifier, { name: "test" });
 
     const { project } = createProject(db, noopNotifier, {
@@ -327,8 +324,7 @@ describe("native attention adoption", () => {
 
   it("keeps callback generations, markers and cursors and prevents completed waits reappearing", () => {
     const directory = mkdtempSync(join(tmpdir(), "omnyo-callback-adoption-"));
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
     const host = upsertHost(db, noopNotifier, { name: "test" });
 
     const { project } = createProject(db, noopNotifier, {
@@ -420,8 +416,7 @@ describe("native attention adoption", () => {
   });
 
   it("projects owed callback waits and classifies their sources the same way in both readers", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
     const host = upsertHost(db, noopNotifier, { name: "test" });
 
     const { project } = createProject(db, noopNotifier, {
@@ -660,8 +655,7 @@ describe("native attention adoption", () => {
 
 describe("callback source parity", () => {
   it("shares overlap precedence, background kinds and source title fallbacks across readers", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
     const host = upsertHost(db, noopNotifier, { name: "test" });
 
     const { project } = createProject(db, noopNotifier, {
@@ -910,7 +904,7 @@ describe("callback source parity", () => {
   it("deduplicates source reads, chunks 401 sources and preserves owner scopes and ordering", () => {
     const queries: SlowDbQueryLogFields[] = [];
 
-    const db = createConnection(":memory:", {
+    const db = createMigratedConnection({
       slowQueryThresholdMs: 0,
       slowQueryLogger: {
         info: (fields) => {
@@ -919,7 +913,6 @@ describe("callback source parity", () => {
       },
     });
 
-    migrate(db);
     const host = upsertHost(db, noopNotifier, { name: "test" });
 
     const { project } = createProject(db, noopNotifier, {
@@ -1059,8 +1052,7 @@ describe("callback source parity", () => {
 
 describe("question answerer", () => {
   it("parses answered_by into answeredBy and keeps older rows without it null", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     try {
       const host = upsertHost(db, noopNotifier, { name: "test" });

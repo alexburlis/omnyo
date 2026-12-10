@@ -9,7 +9,7 @@ import {
   createThreadId,
 } from "../src/ids.js";
 import {
-  createConnection,
+  type createConnection,
   createQueuedThreadMessageId,
   createEventId,
   createHostId,
@@ -17,7 +17,6 @@ import {
   events,
   hostDaemonSessions,
   hosts,
-  migrate,
   promptHistoryEntries,
   projectSources,
   projects,
@@ -25,6 +24,7 @@ import {
   threadDynamicContextFileStates,
   threads,
 } from "../src/index.js";
+import { createMigratedConnection } from "./helpers/migrated-connection.js";
 
 interface ColumnNameRow {
   name: string;
@@ -40,8 +40,7 @@ interface TableColumnRow {
 
 describe("db rebuild schema", () => {
   it("does not retain the derived host daemon heartbeat column", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     const columnNames = db.$client
       .prepare<[], TableColumnRow>(
@@ -56,8 +55,7 @@ describe("db rebuild schema", () => {
   });
 
   it("creates pending interactions with the canonical thread-scoped columns", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     const columns = db.$client
       .prepare(
@@ -97,8 +95,7 @@ describe("db rebuild schema", () => {
   });
 
   it("does not persist terminal runtime-only columns", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     try {
       const columnNames = db.$client
@@ -135,8 +132,7 @@ describe("db rebuild schema", () => {
   });
 
   it("cascades host deletion to host-scoped project sources", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     const now = Date.now();
     const hostId = createHostId();
@@ -181,8 +177,7 @@ describe("db rebuild schema", () => {
   });
 
   it("cascades project deletion to environments and threads", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     const now = Date.now();
     const hostId = createHostId();
@@ -242,8 +237,7 @@ describe("db rebuild schema", () => {
   });
 
   it("cascades thread deletion to thread-owned rows", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     const now = Date.now();
     const hostId = createHostId();
@@ -301,8 +295,7 @@ describe("db rebuild schema", () => {
   });
 
   it("cascades host deletion to host-scoped records", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     const now = Date.now();
     const hostId = createHostId();
@@ -366,8 +359,7 @@ describe("db rebuild schema", () => {
   });
 
   it("sets nullable environment references to null when an environment is deleted", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     const now = Date.now();
     const hostId = createHostId();
@@ -440,8 +432,7 @@ describe("db rebuild schema", () => {
   });
 
   it("cascades thread deletion to events, prompt history, and queued messages", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     const now = Date.now();
     const projectId = createProjectId();
@@ -513,8 +504,7 @@ describe("db rebuild schema", () => {
   });
 
   it("rejects duplicate event sequence numbers within a thread", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     const now = Date.now();
     const projectId = createProjectId();
@@ -605,8 +595,7 @@ describe("db rebuild schema", () => {
   });
 
   it("requires a non-null data_dir on host_daemon_sessions", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
     const hostId = createHostId();
     const now = Date.now();
     db.insert(hosts)

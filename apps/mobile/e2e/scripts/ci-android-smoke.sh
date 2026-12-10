@@ -22,7 +22,7 @@ cleanup() {
 trap cleanup EXIT
 
 ready=0
-for _ in $(seq 1 240); do
+for _ in $(seq 1 960); do
   if grep -q '"serverUrl"' "$artifacts/backend.log"; then
     ready=1
     break
@@ -31,7 +31,7 @@ for _ in $(seq 1 240); do
     cat "$artifacts/backend.log"
     exit 1
   fi
-  sleep 2
+  sleep 0.5
 done
 if [ "$ready" != 1 ]; then
   cat "$artifacts/backend.log"

@@ -1,22 +1,24 @@
 import { buildHostArtifact } from "./build-host-artifact.mjs";
 import { buildPublicSdkDeclarations } from "./build-public-sdk-dts.mjs";
+import { pruneOmnyoChunks } from "./prune-omnyo-chunks.mjs";
 import {
   RUNTIME_MAC_SIGNING_TEAM_ENV,
   signRuntimeMacNativeCode,
 } from "./sign-mac-native-code.mjs";
 import { copyPrivateSdkArtifact } from "../../plugin-sdk/scripts/private-artifact.mjs";
+import { constants as fsConstants } from "node:fs";
 import {
   access,
   copyFile,
+  cp,
+  mkdir,
   readFile,
   readdir,
   rm,
   writeFile,
 } from "node:fs/promises";
-import { execFile } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import {
   buildNodeEsmEntry,
   copyDirectory,
@@ -26,8 +28,6 @@ import {
   uncommittedBuildInputs,
   writeWebBuildManifest,
 } from "../../../scripts/web-build-manifest.mjs";
-
-const execFileAsync = promisify(execFile);
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 
@@ -63,18 +63,53 @@ const entrypoints = [
   ["omnyo-host-daemon", "omnyo-host-daemon.js"],
 ];
 
-const [[firstSourceName, firstOutputName], ...remainingEntrypoints] =
-  entrypoints;
+const [packageJson] = await Promise.all([
+  readFile(resolve(packageRoot, "package.json"), "utf8").then((raw) =>
+    JSON.parse(raw),
+  ),
+  rm(resolve(packageRoot, "dist"), { force: true, recursive: true }),
+]);
 
-await buildNodeEsmEntry({
-  cleanDist: true,
-  entryPoint: resolve(packageRoot, "src", "bin", `${firstSourceName}.ts`),
-  executable: true,
-  outfile: resolve(packageRoot, "dist", firstOutputName),
-  packageRoot,
-});
+await mkdir(resolve(packageRoot, "dist"), { recursive: true });
 
 const started = performance.now();
+
+async function copyFilteredHostDaemonOutput() {
+  const fromRoot = resolve(workspaceRoot, "apps", "host-daemon", "dist");
+  const toRoot = resolve(packageRoot, "host-daemon", "dist");
+
+  await Promise.all([
+    assertPathExists(fromRoot, "@omnyo/host-daemon dist"),
+    rm(toRoot, { force: true, recursive: true }),
+  ]);
+
+  await mkdir(toRoot, { recursive: true });
+  const entries = await readdir(fromRoot, { withFileTypes: true });
+
+  await Promise.all(
+    entries
+      .filter((entry) => {
+        const relative = `host-daemon/dist/${entry.name}`;
+
+        return packageJson.files.some(
+          (included) =>
+            included === relative || included.startsWith(`${relative}/`),
+        );
+      })
+      .map((entry) => {
+        const from = resolve(fromRoot, entry.name);
+        const to = resolve(toRoot, entry.name);
+
+        return entry.isDirectory()
+          ? cp(from, to, {
+              force: false,
+              mode: fsConstants.COPYFILE_FICLONE,
+              recursive: true,
+            })
+          : copyFile(from, to, fsConstants.COPYFILE_FICLONE);
+      }),
+  );
+}
 
 async function runBuildStep(name, operation) {
   process.stdout.write(
@@ -110,7 +145,7 @@ const stages = await Promise.allSettled([
   runBuildStep("public-sdk-declarations", buildPublicSdkDeclarationsStep),
   runBuildStep("launchers-and-private-sdk", async () => {
     await Promise.all([
-      ...remainingEntrypoints.map(([sourceName, outputName]) =>
+      ...entrypoints.map(([sourceName, outputName]) =>
         buildNodeEsmEntry({
           cleanDist: false,
           entryPoint: resolve(packageRoot, "src", "bin", `${sourceName}.ts`),
@@ -169,35 +204,34 @@ const stages = await Promise.allSettled([
     ]);
   }),
   runBuildStep("web-and-host-assets", async () => {
-    await copyBuildOutput({
-      from: resolve(workspaceRoot, "apps", "app", "dist"),
-      label: "@omnyo/app dist",
-      to: resolve(packageRoot, "app", "dist"),
-    });
-
-    await copyBuildOutput({
-      from: resolve(workspaceRoot, "apps", "host-daemon", "dist"),
-      label: "@omnyo/host-daemon dist",
-      to: resolve(packageRoot, "host-daemon", "dist"),
-    });
+    await Promise.all([
+      copyBuildOutput({
+        from: resolve(workspaceRoot, "apps", "app", "dist"),
+        label: "@omnyo/app dist",
+        to: resolve(packageRoot, "app", "dist"),
+      }),
+      copyFilteredHostDaemonOutput(),
+    ]);
   }),
   runBuildStep("server-and-builtin-assets", async () => {
-    await copyBuildOutput({
-      from: resolve(workspaceRoot, "apps", "server", "dist"),
-      label: "@omnyo/server dist",
-      to: resolve(packageRoot, "server", "dist"),
-    });
-
-    await copyBuildOutput({
-      from: resolve(workspaceRoot, "packages", "bundled-plugins", "dist"),
-      label: "@omnyo/bundled-plugins dist",
-      to: resolve(packageRoot, "server", "dist", "builtin-plugins"),
-    });
-
-    await copyFile(
-      resolve(workspaceRoot, "LICENSE"),
-      resolve(packageRoot, "dist", "LICENSE"),
-    );
+    await Promise.all([
+      copyBuildOutput({
+        from: resolve(workspaceRoot, "apps", "server", "dist"),
+        label: "@omnyo/server dist",
+        to: resolve(packageRoot, "server", "dist"),
+      }).then(() =>
+        copyBuildOutput({
+          from: resolve(workspaceRoot, "packages", "bundled-plugins", "dist"),
+          label: "@omnyo/bundled-plugins dist",
+          to: resolve(packageRoot, "server", "dist", "builtin-plugins"),
+        }),
+      ),
+      copyFile(
+        resolve(workspaceRoot, "LICENSE"),
+        resolve(packageRoot, "dist", "LICENSE"),
+        fsConstants.COPYFILE_FICLONE,
+      ),
+    ]);
   }),
 ]);
 
@@ -210,13 +244,7 @@ await assertPathExists(
   "bundled omnyo CLI chunks",
 );
 
-const pruneRun = await execFileAsync(
-  "node",
-  [resolve(packageRoot, "dist", "prune-omnyo-chunks.mjs")],
-  { cwd: packageRoot },
-);
-
-process.stderr.write(pruneRun.stderr);
+await pruneOmnyoChunks(packageRoot);
 
 const { createRuntimeIdentity } = await import(
   pathToFileURL(resolve(packageRoot, "dist", "runtime-identity-verifier.js"))
@@ -226,24 +254,6 @@ const { createRuntimeIdentity } = await import(
 const { getRuntimeBuildIdentity } = await import(
   pathToFileURL(resolve(packageRoot, "server", "dist", "start-server.js")).href
 );
-
-const packageJson = JSON.parse(
-  await readFile(resolve(packageRoot, "package.json"), "utf8"),
-);
-
-const hostOutputRoot = resolve(packageRoot, "host-daemon", "dist");
-
-for (const entry of await readdir(hostOutputRoot)) {
-  const path = `host-daemon/dist/${entry}`;
-
-  if (
-    !packageJson.files.some(
-      (included) => included === path || included.startsWith(path + "/"),
-    )
-  ) {
-    await rm(resolve(hostOutputRoot, entry), { recursive: true });
-  }
-}
 
 await buildHostArtifact({
   packageRoot,

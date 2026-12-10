@@ -6,9 +6,7 @@ import {
   sharedWorkerProjects,
 } from "../../vitest.shared.js";
 import react from "@vitejs/plugin-react";
-import tailwindcss from "@tailwindcss/vite";
 import { forkablePluginPaths } from "./vite-forkable-plugin-paths.js";
-import { cachedReactCompiler } from "./vite-react-compiler.js";
 import { sharedUiEnvSeam } from "./vite-shared-ui-seam.js";
 
 const cli = /^vitest(?:\.[cm]?js)?$/.test(path.basename(process.argv[1] ?? ""))
@@ -33,12 +31,14 @@ const aliases = { "@": path.resolve(__dirname, "./src") };
 
 const name = "@omnyo/app";
 
+const precomputedPartition =
+  !cli?.options.project && include === filters
+    ? partitionTestFiles(__dirname, include, { aliases })
+    : undefined;
+
 const workerConfig =
-  !cli?.options.project &&
-  include === filters &&
-  partitionTestFiles(__dirname, include, { aliases }).shared.every(
-    (group) => group.files.length === 1,
-  )
+  precomputedPartition !== undefined &&
+  precomputedPartition.shared.every((group) => group.files.length === 1)
     ? { name, include, isolate: true }
     : {
         projects: sharedWorkerProjects({
@@ -46,6 +46,7 @@ const workerConfig =
           aliases,
           name,
           include,
+          partition: precomputedPartition,
         }),
       };
 
@@ -54,13 +55,12 @@ export default defineWorkspaceTestConfig({
     forkablePluginPaths(path.resolve(__dirname, "./src")),
     sharedUiEnvSeam(),
     react(),
-    cachedReactCompiler(),
-    tailwindcss(),
   ],
   resolve: {
     alias: aliases,
   },
   test: {
+    css: false,
     experimental: { fsModuleCache: true },
     silent: "passed-only",
     environment: "node",

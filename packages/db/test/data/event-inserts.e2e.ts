@@ -3,8 +3,8 @@ import { performance } from "node:perf_hooks";
 import { threadCpuUsage } from "node:process";
 import { DrizzleError } from "drizzle-orm";
 import { threadScope, turnScope, type ThreadEventScope } from "@omnyo/domain";
-import { createConnection, type DbConnection } from "../../src/connection.js";
-import { migrate } from "../../src/migrate.js";
+import type { DbConnection } from "../../src/connection.js";
+import { createMigratedConnection } from "../helpers/migrated-connection.js";
 import { noopNotifier, type DbNotifier } from "../../src/notifier.js";
 import { upsertHost } from "../../src/data/hosts.js";
 import { createProject } from "../../src/data/projects.js";
@@ -19,19 +19,8 @@ import {
 } from "../../src/data/events.js";
 import { COMPLETED_EVENT_OUTPUT_TRUNCATION_THRESHOLD_CHARS } from "../../src/retained-event-output.js";
 
-const templateDb = createConnection(":memory:");
-
-let template: Buffer;
-
-try {
-  migrate(templateDb);
-  template = templateDb.$client.serialize();
-} finally {
-  templateDb.$client.close();
-}
-
 function fixture() {
-  const db = createConnection(template);
+  const db = createMigratedConnection();
   const host = upsertHost(db, noopNotifier, { name: "event-insert-proof" });
 
   const { project } = createProject(db, noopNotifier, {

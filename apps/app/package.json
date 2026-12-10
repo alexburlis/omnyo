@@ -15,7 +15,7 @@
     "storybook": "ladle serve",
     "storybook:build": "ladle build",
     "lint": "oxlint src vite.config.ts vite.dev.config.ts vite-bundle-stats.ts vite-split-prefetch.ts vite-forkable-plugin-paths.ts vite-shared-ui-seam.ts vite-react-compiler.ts vite-startup-chunks.ts vite-web-release.ts vite-tailwind-cache.ts vite-worker-cache.ts vite-web-sourcemaps.ts",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
+    "typecheck": "node ../../scripts/run-parallel.mjs \"pnpm exec tsc --noEmit\" \"pnpm exec tsc --noEmit -p tsconfig.node.json\"",
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {

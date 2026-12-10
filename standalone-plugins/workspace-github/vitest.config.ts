@@ -1,10 +1,15 @@
-import { defineConfig } from "vitest/config";
+import { defineWorkspaceTestConfig, sharedWorkerProjects } from "../../vitest.shared.js";
 
-export default defineConfig({
+export default defineWorkspaceTestConfig({
+  resolve: { alias: { "@": import.meta.dirname } },
   test: {
     fileParallelism: false,
     testTimeout: 15_000,
-    include: ["tests/**/*.test.{ts,tsx}"],
+    projects: sharedWorkerProjects({
+      pkgDir: import.meta.dirname,
+      name: "omnyo-plugin-workspace-github",
+      include: ["tests/**/*.test.{ts,tsx}"],
+      aliases: { "@": "." },
+    }),
   },
-  resolve: { alias: { "@": import.meta.dirname } },
 });

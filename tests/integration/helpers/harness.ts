@@ -1,6 +1,7 @@
 import { sweepProviderLifecycles } from "../../../apps/server/src/services/environments/environment-engine.js";
 import { runEventSourcePoll } from "../../../apps/server/src/services/inbox/event-source-runner.js";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,7 +18,7 @@ import {
   type HostDaemonApp,
 } from "@omnyo/host-daemon/test";
 import { LOCAL_AUTH_TOKEN_HEADER } from "@omnyo/config/local-auth";
-import { initDb } from "../../../apps/server/src/db.js";
+import { createTestDb } from "../../../apps/server/test/helpers/test-app.js";
 import { createLifecycleDedupers } from "../../../apps/server/src/lifecycle-dedupers.js";
 import { createApp } from "../../../apps/server/src/server.js";
 import { createAiServiceRegistry } from "../../../apps/server/src/services/ai/ai-service-registry.js";
@@ -123,6 +124,7 @@ interface CreateHarnessOptions {
   bindHost?: "127.0.0.1" | "0.0.0.0";
   staticDir?: string;
   builtinPlugins?: readonly string[];
+  realFirstPartyProviderBridges?: boolean;
 }
 
 export type WithHarnessCallback<T> = (
@@ -204,7 +206,7 @@ async function startIntegrationServer(
     targetPath: builtinSkillsRootPath,
   });
 
-  const db = initDb(":memory:");
+  const db = createTestDb();
   const hub = new NotificationHub();
   const sharedPorts = new HostSharedPortCoordinator({ db, hub });
   const watchInterests = new WatchInterestCoordinator({ db, hub });
@@ -261,12 +263,19 @@ async function startIntegrationServer(
   });
 
   const providerRegistry = createProviderRegistryService({});
+  const pluginHostArtifacts = new PluginHostArtifactRegistry();
   await registerFirstPartyProviders(providerRegistry, {
     installationMaintenance: false,
+    ...(options.realFirstPartyProviderBridges
+      ? {}
+      : { artifacts: pluginHostArtifacts }),
   });
-  const pluginHostArtifacts = new PluginHostArtifactRegistry();
   await registerFakeProviders(providerRegistry, pluginHostArtifacts);
-  await recordFirstPartyProviderBridgeArtifacts(pluginHostArtifacts);
+
+  if (options.realFirstPartyProviderBridges) {
+    await recordFirstPartyProviderBridgeArtifacts(pluginHostArtifacts);
+  }
+
   const aiServices = createAiServiceRegistry();
 
   const pendingInteractions = new PendingInteractionLifecycle({
@@ -350,24 +359,22 @@ async function startIntegrationServer(
       : { staticDir: options.staticDir },
   );
 
-  let addressInfo: ListeningAddress | null = null;
+  let server!: ReturnType<typeof serve>;
 
-  const server = serve(
-    {
-      hostname: options.bindHost ?? TEST_SERVER_HOST,
-      port: options.serverPort ?? 0,
-      fetch: app.fetch,
-    },
-    (info) => {
-      addressInfo = { port: info.port };
-    },
-  );
+  const addressInfo = await new Promise<ListeningAddress>((resolveAddress) => {
+    server = serve(
+      {
+        hostname: options.bindHost ?? TEST_SERVER_HOST,
+        port: options.serverPort ?? 0,
+        fetch: app.fetch,
+      },
+      (info) => {
+        resolveAddress({ port: info.port });
+      },
+    );
+  });
 
   injectWebSocket(server);
-
-  while (!addressInfo) {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
 
   const { port } = requireListeningAddress(addressInfo);
   config.serverPort = port;
@@ -442,8 +449,16 @@ async function startHarnessDaemon(
 
     await persistHostId({ dataDir, hostId: identity.hostId });
 
+    const testBridgeBundleDir = path.join(
+      repoRoot,
+      "packages/agent-runtime/dist/test-bridges",
+    );
+
     const daemonApp = await createHostDaemonApp({
       dataDir,
+      ...(existsSync(testBridgeBundleDir)
+        ? { bridgeBundleDir: testBridgeBundleDir }
+        : {}),
       hostKey,
       hostId: identity.hostId,
       hostName: identity.hostName,

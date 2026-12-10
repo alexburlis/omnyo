@@ -10,7 +10,7 @@ export default defineWorkspaceTestConfig({
         extends: true,
         test: {
           name: "@omnyo/integration-tests:local-server-move",
-          fileParallelism: false,
+          fileParallelism: true,
           isolate: true,
           globalSetup: [],
           include: ["fake/server-move/local-preparation*.test.ts"],

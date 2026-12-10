@@ -65,10 +65,21 @@ async function computeToolchainHash() {
     readPackageVersion(packageRequire, "hono"),
   ]);
 
+  let normalizedPackageJson = packageJsonSource;
+
+  try {
+    const parsedManifest = JSON.parse(packageJsonSource);
+
+    if (isRecord(parsedManifest)) {
+      delete parsedManifest.version;
+      normalizedPackageJson = JSON.stringify(parsedManifest);
+    }
+  } catch {}
+
   return sha256Hex(
     [
       scriptSource,
-      packageJsonSource,
+      normalizedPackageJson,
       tsconfigSource,
       `typescript:${tsVersion}`,
       `rollup:${rollupVersion}`,
@@ -255,7 +266,16 @@ export async function buildPublicSdkDeclarations({
     null,
   );
 
-  const worktreeKey = sha256Hex(packageRoot);
+  const relPackageRoot = path
+    .relative(workspaceRoot, packageRoot)
+    .split(path.sep)
+    .join("/");
+
+  const worktreeKey = sha256Hex(
+    relPackageRoot && !relPackageRoot.startsWith("..")
+      ? relPackageRoot
+      : packageRoot,
+  );
 
   const cacheMetaPath = cacheDir
     ? path.join(cacheDir, "meta", `${worktreeKey}.json`)

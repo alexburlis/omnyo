@@ -14,7 +14,7 @@ import {
   sendAndWaitIdle,
 } from "./shared.js";
 
-describe.sequential("fake provider idle-error reconciliation integration", () => {
+describe("fake provider idle-error reconciliation integration", () => {
   it(
     "does not revive an idle thread that was manually marked errored before reconnect",
     () =>

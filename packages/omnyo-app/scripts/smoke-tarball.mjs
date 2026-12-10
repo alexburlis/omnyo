@@ -19,11 +19,11 @@ import { createManagedProcessStop } from "./managed-process.mjs";
 
 const HTTP_WAIT_TIMEOUT_MS = 60_000;
 
-const HTTP_WAIT_INTERVAL_MS = 250;
+const HTTP_WAIT_INTERVAL_MS = 50;
 
 const PLUGIN_LOAD_TIMEOUT_MS = 60_000;
 
-const PLUGIN_LOAD_INTERVAL_MS = 1_000;
+const PLUGIN_LOAD_INTERVAL_MS = 100;
 
 const HOST_PLUGIN_WORKER_TIMEOUT_MS = 60_000;
 
@@ -567,7 +567,7 @@ function waitForJsonRpcResponse({ childProcess, id, label, output }) {
 
       try {
         parsed = JSON.parse(trimmed);
-      } catch (error) {
+      } catch {
         settle(
           reject,
           new Error(
@@ -736,65 +736,67 @@ async function smokeBridgeModelList({
 }
 
 async function smokeProviderBridgeBundles(packageDir) {
-  await smokeBridgeModelList({
-    allowUnavailableProvider: true,
-    bridgePath: join(
+  await Promise.all([
+    smokeBridgeModelList({
+      allowUnavailableProvider: true,
+      bridgePath: join(
+        packageDir,
+        "server",
+        "dist",
+        "builtin-plugins",
+        "provider-claude-code",
+        "dist",
+        "host.js",
+      ),
       packageDir,
-      "server",
-      "dist",
-      "builtin-plugins",
-      "provider-claude-code",
-      "dist",
-      "host.js",
-    ),
-    packageDir,
-    pluginId: "provider-claude-code",
-    label: "Claude Code host-artifact bridge model/list",
-  });
-  await smokeBridgeModelList({
-    allowUnavailableProvider: true,
-    bridgePath: join(
+      pluginId: "provider-claude-code",
+      label: "Claude Code host-artifact bridge model/list",
+    }),
+    smokeBridgeModelList({
+      allowUnavailableProvider: true,
+      bridgePath: join(
+        packageDir,
+        "server",
+        "dist",
+        "builtin-plugins",
+        "provider-pi",
+        "dist",
+        "host.js",
+      ),
       packageDir,
-      "server",
-      "dist",
-      "builtin-plugins",
-      "provider-pi",
-      "dist",
-      "host.js",
-    ),
-    packageDir,
-    pluginId: "provider-pi",
-    label: "Pi host-artifact bridge model/list",
-  });
-  await smokeBridgeModelList({
-    bridgePath: join(
+      pluginId: "provider-pi",
+      label: "Pi host-artifact bridge model/list",
+    }),
+    smokeBridgeModelList({
+      bridgePath: join(
+        packageDir,
+        "server",
+        "dist",
+        "builtin-plugins",
+        "provider-acp-next",
+        "dist",
+        "host.js",
+      ),
       packageDir,
-      "server",
-      "dist",
-      "builtin-plugins",
-      "provider-acp-next",
-      "dist",
-      "host.js",
-    ),
-    packageDir,
-    pluginId: "omnyo--provider-acp-next",
-    label: "ACP host-artifact bridge model/list",
-  });
-  await smokeBridgeModelList({
-    allowUnavailableProvider: true,
-    bridgePath: join(
+      pluginId: "omnyo--provider-acp-next",
+      label: "ACP host-artifact bridge model/list",
+    }),
+    smokeBridgeModelList({
+      allowUnavailableProvider: true,
+      bridgePath: join(
+        packageDir,
+        "server",
+        "dist",
+        "builtin-plugins",
+        "provider-codex",
+        "dist",
+        "host.js",
+      ),
       packageDir,
-      "server",
-      "dist",
-      "builtin-plugins",
-      "provider-codex",
-      "dist",
-      "host.js",
-    ),
-    packageDir,
-    pluginId: "provider-codex",
-    label: "Codex provider-bridge artifact model/list",
-  });
+      pluginId: "provider-codex",
+      label: "Codex provider-bridge artifact model/list",
+    }),
+  ]);
 }
 
 async function smokePluginHostWorkerBundle(packageDir) {
@@ -1378,36 +1380,35 @@ async function smokeFullStackAttempt(binDir, sdkDir, attempt) {
       },
       label: "omnyo-app full stack",
     });
-    await waitForHttp({
-      acceptResponse: (response) => acceptServerHealthResponse(response),
-      label: stack.label,
-      portCollisionLogPaths: [
-        join(dataDir, "logs", "server-stdio.log"),
-        join(dataDir, "logs", "host-daemon-stdio.log"),
-      ],
-      processRef: stack,
-      url: `${serverUrl}/health`,
-    });
-    await waitForHttp({
-      label: stack.label,
-      portCollisionLogPaths: [
-        join(dataDir, "logs", "server-stdio.log"),
-        join(dataDir, "logs", "host-daemon-stdio.log"),
-      ],
-      processRef: stack,
-      url: `http://${DEFAULT_HOST_DAEMON_LOCAL_BIND_HOST}:${daemonPort}/health`,
-    });
-    await waitForHttp({
-      acceptResponse: (response) =>
-        acceptHostDaemonStatusResponse(response, serverUrl),
-      label: stack.label,
-      portCollisionLogPaths: [
-        join(dataDir, "logs", "server-stdio.log"),
-        join(dataDir, "logs", "host-daemon-stdio.log"),
-      ],
-      processRef: stack,
-      url: `http://${DEFAULT_HOST_DAEMON_LOCAL_BIND_HOST}:${daemonPort}/status`,
-    });
+
+    const portCollisionLogPaths = [
+      join(dataDir, "logs", "server-stdio.log"),
+      join(dataDir, "logs", "host-daemon-stdio.log"),
+    ];
+
+    await Promise.all([
+      waitForHttp({
+        acceptResponse: (response) => acceptServerHealthResponse(response),
+        label: stack.label,
+        portCollisionLogPaths,
+        processRef: stack,
+        url: `${serverUrl}/health`,
+      }),
+      waitForHttp({
+        label: stack.label,
+        portCollisionLogPaths,
+        processRef: stack,
+        url: `http://${DEFAULT_HOST_DAEMON_LOCAL_BIND_HOST}:${daemonPort}/health`,
+      }),
+      waitForHttp({
+        acceptResponse: (response) =>
+          acceptHostDaemonStatusResponse(response, serverUrl),
+        label: stack.label,
+        portCollisionLogPaths,
+        processRef: stack,
+        url: `http://${DEFAULT_HOST_DAEMON_LOCAL_BIND_HOST}:${daemonPort}/status`,
+      }),
+    ]);
 
     const cliEnv = {
       OMNYO_DATA_DIR: dataDir,

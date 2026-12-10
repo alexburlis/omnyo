@@ -5,8 +5,11 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
@@ -16,6 +19,13 @@ import {
   declarationId,
   sharedDeclarationEmit,
 } from "./shared-declaration-emit.mjs";
+import {
+  atomicWriteFile,
+  mapLimit,
+  readPackageVersion,
+  resolveGitCommonCacheDir,
+  sha256Hex,
+} from "../../../scripts/lib/build-cache.mjs";
 
 import { normalizeBundledDts } from "./normalize-bundled-dts.mjs";
 
@@ -25,7 +35,9 @@ const pkgRoot = path.resolve(here, "..");
 
 const pkgsDir = path.resolve(pkgRoot, "..");
 
-process.chdir(path.resolve(pkgsDir, ".."));
+const workspaceRoot = path.resolve(pkgsDir, "..");
+
+process.chdir(workspaceRoot);
 
 const STUBBED_MODULES = new Map([
   [
@@ -168,54 +180,282 @@ const inlineWorkspace = {
   },
 };
 
-const emitDeclarations = sharedDeclarationEmit(
-  Object.values(outputs),
-  inlineWorkspace.resolveId,
+const groupName = args[1];
+
+const outputEntries = Object.entries(outputs);
+
+const packageRequire = createRequire(
+  new URL("../package.json", import.meta.url),
 );
 
-async function bundle(input) {
-  const build = await rollup({
-    input: declarationId(input),
-    external: (id) =>
-      id === packageName || EXTERNAL.some((pattern) => pattern.test(id)),
-    plugins: [emitDeclarations, dts({ respectExternal: false })],
-    onwarn(warning) {
-      if (warning.code === "CIRCULAR_DEPENDENCY") return;
-      console.warn(`[build-bundled-dts] ${warning.code}: ${warning.message}`);
-    },
-  });
+const touchedFiles = new Set();
 
-  try {
-    const { output } = await build.generate({ format: "es" });
+function trackTouchedFile(filePath) {
+  if (!filePath || filePath.startsWith("\0")) return;
+  const resolved = path.resolve(filePath);
+  const rel = path.relative(workspaceRoot, resolved);
 
-    return output[0].code;
-  } finally {
-    await build.close();
+  if (
+    rel.startsWith("..") ||
+    path.isAbsolute(rel) ||
+    rel.includes(`${path.sep}node_modules${path.sep}`)
+  ) {
+    return;
   }
+
+  touchedFiles.add(rel.split(path.sep).join("/"));
 }
 
-const HEADER = [
-  "// Portable type declarations for `@omnyo/plugin-sdk`. Private",
-  "// workspace contracts are flattened; public subpaths may reuse the",
-  "// package root without requiring another private workspace package.",
-  "//",
-  "// The upstream source is preserved for selected merge integration:",
-  "// and read the real source: https://github.com/get-bb/bb",
-].join("\n");
+async function computeToolchainHash() {
+  const [
+    buildScriptSource,
+    sharedEmitSource,
+    normalizeSource,
+    packageJsonSource,
+    tsconfigSource,
+    publicApiStub,
+    apiClientStub,
+    tsVersion,
+    rollupVersion,
+    dtsVersion,
+  ] = await Promise.all([
+    readFile(fileURLToPath(import.meta.url), "utf8"),
+    readFile(path.join(here, "shared-declaration-emit.mjs"), "utf8"),
+    readFile(path.join(here, "normalize-bundled-dts.mjs"), "utf8"),
+    readFile(path.join(pkgRoot, "package.json"), "utf8"),
+    readFile(path.join(pkgRoot, "tsconfig.json"), "utf8"),
+    readFile(path.join(here, "public-api-stub.d.ts"), "utf8"),
+    readFile(path.join(here, "api-client-stub.d.ts"), "utf8"),
+    readPackageVersion(packageRequire, "typescript"),
+    readPackageVersion(packageRequire, "rollup"),
+    readPackageVersion(packageRequire, "rollup-plugin-dts"),
+  ]);
 
-function generateBundle(entry) {
-  return bundle(entry).then((code) =>
-    normalizeBundledDts(`${HEADER}\n\n${code}`),
+  let normalizedPackageJson = packageJsonSource;
+
+  try {
+    const parsedManifest = JSON.parse(packageJsonSource);
+
+    if (typeof parsedManifest === "object" && parsedManifest !== null) {
+      delete parsedManifest.version;
+      normalizedPackageJson = JSON.stringify(parsedManifest);
+    }
+  } catch {}
+
+  return sha256Hex(
+    [
+      groupName,
+      buildScriptSource,
+      sharedEmitSource,
+      normalizeSource,
+      normalizedPackageJson,
+      tsconfigSource,
+      publicApiStub,
+      apiClientStub,
+      `typescript:${tsVersion}`,
+      `rollup:${rollupVersion}`,
+      `rollup-plugin-dts:${dtsVersion}`,
+    ].join("\0"),
   );
 }
 
-const generated = {};
+async function verifyCachedDeps(deps) {
+  let needsRefresh = false;
 
-for (const [name, entry] of Object.entries(outputs)) {
-  generated[name] = await generateBundle(entry);
+  const results = await mapLimit(deps, 32, async ([relPath, prev]) => {
+    const absPath = path.resolve(workspaceRoot, relPath);
+
+    try {
+      const info = await stat(absPath);
+
+      if (!info.isFile()) return { ok: false, relPath, record: prev };
+
+      if (info.mtimeMs === prev.mtimeMs && info.size === prev.size) {
+        return { ok: true, relPath, record: prev };
+      }
+
+      const content = await readFile(absPath);
+
+      if (sha256Hex(content) !== prev.sha256) {
+        return { ok: false, relPath, record: prev };
+      }
+
+      needsRefresh = true;
+
+      return {
+        ok: true,
+        relPath,
+        record: {
+          mtimeMs: info.mtimeMs,
+          size: info.size,
+          sha256: prev.sha256,
+        },
+      };
+    } catch {
+      return { ok: false, relPath, record: prev };
+    }
+  });
+
+  if (results.some((entry) => !entry.ok)) return null;
+
+  return {
+    needsRefresh,
+    deps: results.map((entry) => [entry.relPath, entry.record]),
+  };
 }
 
-writeOutputs(generated);
+const cacheDir =
+  process.env.OMNYO_DTS_CACHE === "0"
+    ? null
+    : resolveGitCommonCacheDir(workspaceRoot, "plugin-sdk-dts-v1", null);
+
+const toolchainHash = cacheDir !== null ? await computeToolchainHash() : null;
+
+const cacheMetaPath =
+  cacheDir !== null ? path.join(cacheDir, `${groupName}.meta.json`) : null;
+
+let restoredFromCache = null;
+
+if (cacheMetaPath !== null && existsSync(cacheMetaPath)) {
+  try {
+    const parsed = JSON.parse(await readFile(cacheMetaPath, "utf8"));
+
+    if (
+      parsed?.schema === 1 &&
+      parsed.toolchainHash === toolchainHash &&
+      Array.isArray(parsed.deps) &&
+      typeof parsed.outputs === "object" &&
+      parsed.outputs !== null &&
+      outputEntries.every(
+        ([fileName]) => typeof parsed.outputs[fileName] === "string",
+      )
+    ) {
+      const verified = await verifyCachedDeps(parsed.deps);
+
+      if (verified !== null) {
+        restoredFromCache = parsed.outputs;
+
+        if (verified.needsRefresh) {
+          await atomicWriteFile(
+            cacheMetaPath,
+            JSON.stringify({
+              schema: 1,
+              toolchainHash,
+              deps: verified.deps,
+              outputs: parsed.outputs,
+            }),
+          );
+        }
+      }
+    }
+  } catch {}
+}
+
+if (restoredFromCache !== null) {
+  writeOutputs(restoredFromCache);
+} else {
+  const trackedResolveId = (id, importer) => {
+    const resolved = inlineWorkspace.resolveId(id, importer);
+
+    if (resolved) {
+      trackTouchedFile(resolved);
+    }
+
+    return resolved;
+  };
+
+  const emitDeclarations = sharedDeclarationEmit(
+    Object.values(outputs),
+    trackedResolveId,
+  );
+
+  async function bundle(input) {
+    const build = await rollup({
+      input: declarationId(input),
+      external: (id) =>
+        id === packageName || EXTERNAL.some((pattern) => pattern.test(id)),
+      plugins: [emitDeclarations, dts({ respectExternal: false })],
+      onwarn(warning) {
+        if (warning.code === "CIRCULAR_DEPENDENCY") return;
+        console.warn(`[build-bundled-dts] ${warning.code}: ${warning.message}`);
+      },
+    });
+
+    try {
+      const { output } = await build.generate({ format: "es" });
+
+      return output[0].code;
+    } finally {
+      await build.close();
+    }
+  }
+
+  const HEADER = [
+    "// Portable type declarations for `@omnyo/plugin-sdk`. Private",
+    "// workspace contracts are flattened; public subpaths may reuse the",
+    "// package root without requiring another private workspace package.",
+    "//",
+    "// The upstream source is preserved for selected merge integration:",
+    "// and read the real source: https://github.com/get-bb/bb",
+  ].join("\n");
+
+  function generateBundle(entry) {
+    return bundle(entry).then((code) =>
+      normalizeBundledDts(`${HEADER}\n\n${code}`),
+    );
+  }
+
+  const generated = Object.fromEntries(
+    await Promise.all(
+      outputEntries.map(async ([name, entry]) => [
+        name,
+        await generateBundle(entry),
+      ]),
+    ),
+  );
+
+  if (cacheMetaPath !== null && toolchainHash !== null) {
+    for (const filePath of emitDeclarations.getInputFiles()) {
+      trackTouchedFile(filePath);
+    }
+
+    const depRecords = (
+      await mapLimit([...touchedFiles].sort(), 32, async (relPath) => {
+        const absPath = path.resolve(workspaceRoot, relPath);
+
+        try {
+          const info = statSync(absPath);
+
+          if (!info.isFile()) return null;
+          const content = await readFile(absPath);
+
+          return [
+            relPath,
+            {
+              mtimeMs: info.mtimeMs,
+              size: info.size,
+              sha256: sha256Hex(content),
+            },
+          ];
+        } catch {
+          return null;
+        }
+      })
+    ).filter((entry) => entry !== null);
+
+    await atomicWriteFile(
+      cacheMetaPath,
+      JSON.stringify({
+        schema: 1,
+        toolchainHash,
+        deps: depRecords,
+        outputs: generated,
+      }),
+    );
+  }
+
+  writeOutputs(generated);
+}
 
 function writeOutputs(generated) {
   mkdirSync(outDir, { recursive: true });

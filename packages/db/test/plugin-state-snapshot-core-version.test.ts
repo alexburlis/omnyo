@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
-import { createConnection } from "../src/connection.js";
-import { migrate } from "../src/migrate.js";
+import { createMigratedConnection } from "./helpers/migrated-connection.js";
 import {
   createPluginStateSnapshot,
   getPluginStateSnapshot,
@@ -8,11 +7,9 @@ import {
 } from "../src/data/plugin-state-snapshots.js";
 
 it("records the neutral core version in the existing rollback column exactly once", () => {
-  const db = createConnection(":memory:");
+  const db = createMigratedConnection();
 
   try {
-    migrate(db);
-
     const snapshot = createPluginStateSnapshot(db, {
       id: "snapshot-stable",
       pluginId: "plugin-stable",

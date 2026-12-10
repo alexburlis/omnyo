@@ -1,4 +1,4 @@
-const { execFileSync, spawn } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 
 const { createHash } = require("node:crypto");
 
@@ -9,6 +9,10 @@ const { createRequire } = require("node:module");
 const path = require("node:path");
 
 const { pathToFileURL } = require("node:url");
+
+const { promisify } = require("node:util");
+
+const execFileAsync = promisify(execFile);
 
 const desktopPackageRoot = path.resolve(__dirname, "..");
 
@@ -70,41 +74,88 @@ function packageNameForNodeModulesDirectory(directoryPath) {
   return undefined;
 }
 
+const SKIPPED_NON_NODE_MODULES_DIRS = new Set([
+  "app",
+  "dist",
+  "server",
+  "host-daemon",
+]);
+
+function shouldSkipAssetSubtree(parentDirectory, entryName) {
+  if (
+    entryName === "Frameworks" ||
+    entryName.endsWith(".framework") ||
+    entryName.endsWith(".lproj")
+  ) {
+    return true;
+  }
+
+  return (
+    path.basename(parentDirectory) === "omnyo-app" &&
+    SKIPPED_NON_NODE_MODULES_DIRS.has(entryName)
+  );
+}
+
+async function mapLimit(items, concurrency, fn) {
+  if (items.length === 0) return [];
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await fn(items[index], index);
+      }
+    }),
+  );
+
+  return results;
+}
+
 async function findPackageDirectories(rootPath, packageNames) {
   const packageNameSet = new Set(packageNames);
   const matches = new Map(packageNames.map((packageName) => [packageName, []]));
-  const pending = [rootPath];
+  let frontier = [rootPath];
 
-  while (pending.length > 0) {
-    const directoryPath = pending.pop();
+  while (frontier.length > 0) {
+    const batchResults = await mapLimit(frontier, 32, async (directoryPath) => {
+      let entries;
 
-    if (directoryPath === undefined) {
-      continue;
-    }
-
-    let entries;
-
-    try {
-      entries = await readdir(directoryPath, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    for (const entry of entries) {
-      if (!entry.isDirectory()) {
-        continue;
+      try {
+        entries = await readdir(directoryPath, { withFileTypes: true });
+      } catch {
+        return [];
       }
 
-      const childPath = path.join(directoryPath, entry.name);
-      const packageName = packageNameForNodeModulesDirectory(childPath);
+      const nextDirs = [];
 
-      if (packageName !== undefined && packageNameSet.has(packageName)) {
-        matches.get(packageName).push(childPath);
-        continue;
+      for (const entry of entries) {
+        if (!entry.isDirectory()) {
+          continue;
+        }
+
+        if (shouldSkipAssetSubtree(directoryPath, entry.name)) {
+          continue;
+        }
+
+        const childPath = path.join(directoryPath, entry.name);
+        const packageName = packageNameForNodeModulesDirectory(childPath);
+
+        if (packageName !== undefined && packageNameSet.has(packageName)) {
+          matches.get(packageName).push(childPath);
+          continue;
+        }
+
+        nextDirs.push(childPath);
       }
 
-      pending.push(childPath);
-    }
+      return nextDirs;
+    });
+
+    frontier = batchResults.flat();
   }
 
   return matches;
@@ -224,7 +275,7 @@ async function prepareBetterSqlite3PackageDirectory(packageDirectory, options) {
   );
 
   const verify = () =>
-    execFileSync(
+    execFileAsync(
       electron,
       [
         "-e",
@@ -233,14 +284,13 @@ async function prepareBetterSqlite3PackageDirectory(packageDirectory, options) {
       ],
       {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-        stdio: "pipe",
         timeout: 30_000,
       },
     );
 
   if (canVerify) {
     try {
-      verify();
+      await verify();
 
       return;
     } catch (error) {
@@ -253,7 +303,7 @@ async function prepareBetterSqlite3PackageDirectory(packageDirectory, options) {
     resolveBetterSqlite3PrebuildArguments(options),
   );
 
-  if (canVerify) verify();
+  if (canVerify) await verify();
 }
 
 function parcelWatcherPlatformPackageName({ arch, platform }) {
@@ -310,12 +360,11 @@ async function prepareParcelWatcherPackageDirectory(packageDirectory, options) {
     "electron",
   );
 
-  execFileSync(
+  await execFileAsync(
     electron,
     ["-e", "require(process.argv[1]);", packagedPlatformDirectory],
     {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-      stdio: "pipe",
       timeout: 30_000,
     },
   );
@@ -339,9 +388,9 @@ async function preparePackagedNativeModules(appOutDir, options = {}) {
     );
   }
 
-  await Promise.all(nodePtyDirectories.map(prepareNodePtyPackageDirectory));
-
   if (options.electronVersion === undefined) {
+    await Promise.all(nodePtyDirectories.map(prepareNodePtyPackageDirectory));
+
     return { betterSqlite3Directories: [], nodePtyDirectories };
   }
 
@@ -355,16 +404,6 @@ async function preparePackagedNativeModules(appOutDir, options = {}) {
     );
   }
 
-  await Promise.all(
-    betterSqlite3Directories.map((packageDirectory) =>
-      prepareBetterSqlite3PackageDirectory(packageDirectory, {
-        arch: options.arch,
-        electronVersion: options.electronVersion,
-        platform: options.platform,
-      }),
-    ),
-  );
-
   const parcelWatcherDirectories = packageDirectories.get(
     PARCEL_WATCHER_PACKAGE_NAME,
   );
@@ -375,15 +414,23 @@ async function preparePackagedNativeModules(appOutDir, options = {}) {
     );
   }
 
-  await Promise.all(
-    parcelWatcherDirectories.map((packageDirectory) =>
+  await Promise.all([
+    ...nodePtyDirectories.map(prepareNodePtyPackageDirectory),
+    ...betterSqlite3Directories.map((packageDirectory) =>
+      prepareBetterSqlite3PackageDirectory(packageDirectory, {
+        arch: options.arch,
+        electronVersion: options.electronVersion,
+        platform: options.platform,
+      }),
+    ),
+    ...parcelWatcherDirectories.map((packageDirectory) =>
       prepareParcelWatcherPackageDirectory(packageDirectory, {
         arch: options.arch,
         electronVersion: options.electronVersion,
         platform: options.platform,
       }),
     ),
-  );
+  ]);
 
   return { betterSqlite3Directories, nodePtyDirectories };
 }
@@ -414,13 +461,13 @@ async function restorePackagedRuntimeDependencyManifests(
   sourceRoot,
   runtimeIdentity,
 ) {
-  for (const file of runtimeIdentity.files) {
-    if (
-      !file.path.endsWith("/package.json") ||
-      !file.path.includes(`/${NODE_MODULES_DIRECTORY}/`)
-    )
-      continue;
+  const manifestFiles = runtimeIdentity.files.filter(
+    (file) =>
+      file.path.endsWith("/package.json") &&
+      file.path.includes(`/${NODE_MODULES_DIRECTORY}/`),
+  );
 
+  await mapLimit(manifestFiles, 32, async (file) => {
     const bytes = await readFile(
       path.join(sourceRoot, ...file.path.split("/")),
     );
@@ -431,7 +478,7 @@ async function restorePackagedRuntimeDependencyManifests(
       );
 
     await writeFile(path.join(runtimeRoot, ...file.path.split("/")), bytes);
-  }
+  });
 }
 
 async function afterPack(context) {

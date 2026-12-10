@@ -5,6 +5,11 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
+  atomicWriteFile,
+  resolveGitCommonCacheDir,
+  sha256Hex,
+} from "../../../scripts/lib/build-cache.mjs";
+import {
   derivePluginId,
   isPluginOwnedIconPath,
   MARKETPLACE_OVERVIEW_MAX_CHARS,
@@ -146,6 +151,53 @@ export async function readPluginGitDates(args: {
       ? `${plugin.repoDir}/${plugin.name}/`
       : `${args.pathPrefix}${plugin.name}/`;
 
+  const pluginsByDir = new Map<string, string>();
+  const prefixes: string[] = [];
+
+  for (const plugin of args.plugins) {
+    const prefix = pluginPrefix(plugin);
+    pluginsByDir.set(prefix.slice(0, -1), plugin.name);
+    prefixes.push(prefix);
+  }
+
+  let resolvedCommit: string | null = null;
+
+  try {
+    resolvedCommit = (
+      await run("git", ["rev-parse", "--verify", args.revision], {
+        cwd: args.repositoryRoot,
+      })
+    ).stdout
+      .toString()
+      .trim();
+  } catch {}
+
+  const cacheDir = resolveGitCommonCacheDir(
+    args.repositoryRoot,
+    "official-marketplace-v1",
+  );
+
+  const cacheKey =
+    resolvedCommit && cacheDir !== null
+      ? sha256Hex(`${resolvedCommit}\0${prefixes.join("\n")}`)
+      : null;
+
+  const cacheFile =
+    cacheDir !== null && cacheKey !== null
+      ? path.join(cacheDir, `${cacheKey}.json`)
+      : null;
+
+  if (cacheFile !== null) {
+    try {
+      const cached = JSON.parse(await readFile(cacheFile, "utf8")) as Record<
+        string,
+        PluginGitDates
+      >;
+
+      return new Map(Object.entries(cached));
+    } catch {}
+  }
+
   let historyText: string;
 
   try {
@@ -157,7 +209,7 @@ export async function readPluginGitDates(args: {
         "--format=%x1e%cI",
         "--name-only",
         "--",
-        ...args.plugins.map((plugin) => pluginPrefix(plugin)),
+        ...prefixes,
       ],
       { cwd: args.repositoryRoot, maxBuffer: 16 * 1024 * 1024 },
     );
@@ -174,26 +226,60 @@ export async function readPluginGitDates(args: {
   const dates = new Map<string, PluginGitDates>();
 
   for (const commit of historyText.split("\x1e").slice(1)) {
-    const [date, ...files] = commit
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
+    const newlineIndex = commit.indexOf("\n");
 
-    if (date === undefined) continue;
+    if (newlineIndex === -1) continue;
+    const date = commit.slice(0, newlineIndex).trim();
 
-    for (const plugin of args.plugins) {
-      const prefix = pluginPrefix(plugin);
+    if (date.length === 0) continue;
 
-      if (!files.some((file) => file.startsWith(prefix))) {
-        continue;
+    const matchedPlugins = new Set<string>();
+    const filesSection = commit.slice(newlineIndex + 1);
+
+    for (const rawLine of filesSection.split("\n")) {
+      const file = rawLine.trim();
+
+      if (file.length === 0) continue;
+      const firstSlash = file.indexOf("/");
+
+      if (firstSlash === -1) continue;
+      const secondSlash = file.indexOf("/", firstSlash + 1);
+
+      if (secondSlash !== -1) {
+        const direct = pluginsByDir.get(file.slice(0, secondSlash));
+
+        if (direct !== undefined) {
+          matchedPlugins.add(direct);
+          continue;
+        }
       }
 
-      const current = dates.get(plugin.name);
-      dates.set(plugin.name, {
+      const thirdSlash =
+        secondSlash === -1 ? -1 : file.indexOf("/", secondSlash + 1);
+
+      if (thirdSlash !== -1) {
+        const nested = pluginsByDir.get(file.slice(0, thirdSlash));
+
+        if (nested !== undefined) {
+          matchedPlugins.add(nested);
+        }
+      }
+    }
+
+    for (const pluginName of matchedPlugins) {
+      const current = dates.get(pluginName);
+      dates.set(pluginName, {
         publishedAt: date,
         updatedAt: current?.updatedAt ?? date,
       });
     }
+  }
+
+  if (cacheFile !== null) {
+    await atomicWriteFile(
+      cacheFile,
+      JSON.stringify(Object.fromEntries(dates)),
+    ).catch(() => undefined);
   }
 
   return dates;
@@ -411,8 +497,13 @@ export async function generateOmnyoOfficialMarketplace(args: {
     plugins: entries,
   };
 
-  await mkdir(path.dirname(args.outputPath), { recursive: true });
-  await writeFile(args.outputPath, `${JSON.stringify(document, null, 2)}\n`);
+  const outputText = `${JSON.stringify(document, null, 2)}\n`;
+  const existing = await readFile(args.outputPath, "utf8").catch(() => null);
+
+  if (existing !== outputText) {
+    await mkdir(path.dirname(args.outputPath), { recursive: true });
+    await writeFile(args.outputPath, outputText);
+  }
 }
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));

@@ -223,52 +223,56 @@ export async function precompressDirectory(args) {
     });
   });
 
-  if (misses.length === 1) {
-    const job = misses[0];
+  if (misses.length >= 1 && misses.length <= 4) {
+    await mapLimit(misses, 4, async (job) => {
+      const { brotli, gzip: gzipped } = await compressAssetBuffers({
+        body: job.body,
+        filePath: job.filePath,
+        brotliQuality,
+        gzipLevel,
+      });
 
-    const { brotli, gzip: gzipped } = await compressAssetBuffers({
-      body: job.body,
-      filePath: job.filePath,
-      brotliQuality,
-      gzipLevel,
+      const writes = [];
+
+      if (brotli !== null) {
+        brotliFiles += 1;
+        writes.push(writeFile(`${job.filePath}.br`, brotli));
+      }
+
+      if (gzipped !== null) {
+        gzipFiles += 1;
+        writes.push(writeFile(`${job.filePath}.gz`, gzipped));
+      }
+
+      if (cacheDir !== null && job.cacheKey !== null) {
+        const prefixDir = join(cacheDir, job.cacheKey.slice(0, 2));
+        writes.push(
+          atomicWriteFile(
+            join(
+              prefixDir,
+              brotli !== null
+                ? `${job.cacheKey}.br`
+                : `${job.cacheKey}.br.skip`,
+            ),
+            brotli ?? "",
+          ),
+        );
+        writes.push(
+          atomicWriteFile(
+            join(
+              prefixDir,
+              gzipped !== null
+                ? `${job.cacheKey}.gz`
+                : `${job.cacheKey}.gz.skip`,
+            ),
+            gzipped ?? "",
+          ),
+        );
+      }
+
+      await Promise.all(writes);
     });
-
-    const writes = [];
-
-    if (brotli !== null) {
-      brotliFiles += 1;
-      writes.push(writeFile(`${job.filePath}.br`, brotli));
-    }
-
-    if (gzipped !== null) {
-      gzipFiles += 1;
-      writes.push(writeFile(`${job.filePath}.gz`, gzipped));
-    }
-
-    if (cacheDir !== null && job.cacheKey !== null) {
-      const prefixDir = join(cacheDir, job.cacheKey.slice(0, 2));
-      writes.push(
-        atomicWriteFile(
-          join(
-            prefixDir,
-            brotli !== null ? `${job.cacheKey}.br` : `${job.cacheKey}.br.skip`,
-          ),
-          brotli ?? "",
-        ),
-      );
-      writes.push(
-        atomicWriteFile(
-          join(
-            prefixDir,
-            gzipped !== null ? `${job.cacheKey}.gz` : `${job.cacheKey}.gz.skip`,
-          ),
-          gzipped ?? "",
-        ),
-      );
-    }
-
-    await Promise.all(writes);
-  } else if (misses.length >= 2) {
+  } else if (misses.length > 4) {
     misses.sort((a, b) => b.size - a.size);
 
     const maxWorkers = args.concurrency ?? Math.max(2, availableParallelism());

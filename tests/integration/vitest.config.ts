@@ -26,6 +26,8 @@ export default defineWorkspaceTestConfig({
       GIT_CONFIG_VALUE_1: "false",
     },
     globalSetup: ["./global-setup.ts"],
+    maxConcurrency: 2,
+    maxWorkers: 6,
     silent: "passed-only",
     testTimeout: Math.ceil(60_000 * timeoutScale),
     projects: [

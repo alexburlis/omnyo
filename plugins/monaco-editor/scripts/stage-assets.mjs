@@ -25,30 +25,30 @@ const shared = {
   loader: { ".ttf": "dataurl" },
 };
 
-const editor = await esbuild.build({
-  ...shared,
-  entryPoints: [path.join(pluginRoot, "monaco-bundle", "editor.js")],
-  outfile: path.join(outDir, "editor.js"),
-  metafile: true,
-});
-
-await esbuild.build({
-  ...shared,
-  entryPoints: [path.join(pluginRoot, "monaco-bundle", "worker.js")],
-  outfile: path.join(outDir, "editor.worker.js"),
-});
+const [editor, , languagesModule] = await Promise.all([
+  esbuild.build({
+    ...shared,
+    entryPoints: [path.join(pluginRoot, "monaco-bundle", "editor.js")],
+    outfile: path.join(outDir, "editor.js"),
+    metafile: true,
+  }),
+  esbuild.build({
+    ...shared,
+    entryPoints: [path.join(pluginRoot, "monaco-bundle", "worker.js")],
+    outfile: path.join(outDir, "editor.worker.js"),
+  }),
+  esbuild.build({
+    entryPoints: [path.join(pluginRoot, "lib", "languages.ts")],
+    bundle: true,
+    format: "esm",
+    platform: "neutral",
+    write: false,
+  }),
+]);
 
 const inputs = Object.keys(editor.metafile.inputs);
 
 const output = await readFile(path.join(outDir, "editor.js"), "utf8");
-
-const languagesModule = await esbuild.build({
-  entryPoints: [path.join(pluginRoot, "lib", "languages.ts")],
-  bundle: true,
-  format: "esm",
-  platform: "neutral",
-  write: false,
-});
 
 const { CLAIMED_EXTENSIONS, languageForPath } = await import(
   `data:text/javascript;base64,${Buffer.from(languagesModule.outputFiles[0].contents).toString("base64")}`

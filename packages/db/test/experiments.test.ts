@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { defaultExperiments } from "@omnyo/domain";
 import {
-  createConnection,
+  type createConnection,
   getExperiments,
-  migrate,
   setExperiments,
 } from "../src/index.js";
+import { createMigratedConnection } from "./helpers/migrated-connection.js";
 
 function storedExperimentRows(db: ReturnType<typeof createConnection>) {
   return db.$client
@@ -17,10 +17,9 @@ function storedExperimentRows(db: ReturnType<typeof createConnection>) {
 
 describe("experiments", () => {
   it("stores typed experiment keys and ignores unknown stored keys", () => {
-    const db = createConnection(":memory:");
+    const db = createMigratedConnection();
 
     try {
-      migrate(db);
       expect(getExperiments(db)).toEqual(defaultExperiments);
 
       setExperiments(db, { serverMove: true });
@@ -40,10 +39,9 @@ describe("experiments", () => {
   });
 
   it("stores only the experiments a write names so the rest follow their defaults", () => {
-    const db = createConnection(":memory:");
+    const db = createMigratedConnection();
 
     try {
-      migrate(db);
       setExperiments(db, { serverMove: true });
       setExperiments(db, { serverMove: false });
 

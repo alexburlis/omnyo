@@ -1,10 +1,16 @@
-import { defineWorkspaceTestConfig } from "../../vitest.shared.js";
+import {
+  defineWorkspaceTestConfig,
+  sharedWorkerProjects,
+} from "../../vitest.shared.js";
 
 export default defineWorkspaceTestConfig({
   test: {
     silent: "passed-only",
-    name: "omnyo-plugin-scripted-echo-provider",
-    include: ["**/*.test.ts"],
-    exclude: ["node_modules/**", "dist/**"],
+    projects: sharedWorkerProjects({
+      pkgDir: import.meta.dirname,
+      name: "omnyo-plugin-scripted-echo-provider",
+      include: ["**/*.test.ts"],
+      exclude: ["node_modules/**", "dist/**"],
+    }),
   },
 });

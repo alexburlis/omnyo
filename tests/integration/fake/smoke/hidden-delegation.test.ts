@@ -32,7 +32,7 @@ async function waitForThreadEventContaining(
     }
 
     seenTypes = events.map((event) => event.type).join(", ") || "none";
-    await sleep(100);
+    await sleep(15);
   }
 
   throw new Error(
@@ -40,7 +40,7 @@ async function waitForThreadEventContaining(
   );
 }
 
-describe.sequential("fake provider hidden delegation integration", () => {
+describe("fake provider hidden delegation integration", () => {
   it("hides a delegated child of a hidden parent and still notifies the parent", () =>
     withHarness(async (harness) => {
       const project = await createProjectFixture(harness, "Hidden Delegation");

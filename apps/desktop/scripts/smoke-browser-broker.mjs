@@ -7,6 +7,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { build } from "esbuild";
+import {
+  atomicWriteFile,
+  resolveGitCommonCacheDir,
+} from "../../../scripts/lib/build-cache.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -42,9 +46,28 @@ try {
   console.log(`Browser broker smoke artifacts: ${artifacts}`);
   const source = values["dev-browser"] === undefined ? "release" : "local";
 
+  const binCacheDir = resolveGitCommonCacheDir(repoRoot, "browser-smoke-bins");
+
+  const cachedReleasePath =
+    binCacheDir === null
+      ? null
+      : join(binCacheDir, `dev-browser-linux-x64-${releaseChecksum}`);
+
   const bytes = await (async () => {
     if (values["dev-browser"] !== undefined)
       return readFile(resolve(values["dev-browser"]));
+
+    if (cachedReleasePath !== null) {
+      try {
+        const cached = await readFile(cachedReleasePath);
+
+        if (
+          createHash("sha256").update(cached).digest("hex") === releaseChecksum
+        ) {
+          return cached;
+        }
+      } catch {}
+    }
 
     const response = await fetch(releaseUrl, {
       signal: AbortSignal.timeout(60000),
@@ -53,7 +76,16 @@ try {
     if (!response.ok)
       throw new Error(`DevBrowser download failed: HTTP ${response.status}`);
 
-    return Buffer.from(await response.arrayBuffer());
+    const fetched = Buffer.from(await response.arrayBuffer());
+
+    if (
+      cachedReleasePath !== null &&
+      createHash("sha256").update(fetched).digest("hex") === releaseChecksum
+    ) {
+      await atomicWriteFile(cachedReleasePath, fetched).catch(() => undefined);
+    }
+
+    return fetched;
   })();
 
   const checksum = createHash("sha256").update(bytes).digest("hex");

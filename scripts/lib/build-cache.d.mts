@@ -9,6 +9,11 @@ export function resolveGitCommonCacheDir(
   namespace: string,
   fallbackDir: string,
 ): string;
+export function resolveGitCommonCacheDir(
+  startDir: string,
+  namespace: string,
+  fallbackDir?: string | null,
+): string | null;
 
 export function readGitHeadRevisionSync(startDir: string): string | null;
 

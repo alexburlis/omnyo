@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PromptHistoryScope, PromptInput } from "@omnyo/domain";
-import { createConnection } from "../../src/connection.js";
+import type { createConnection } from "../../src/connection.js";
+import { createMigratedConnection } from "../helpers/migrated-connection.js";
 import {
   createProject,
   createPromptHistoryEntry,
@@ -12,7 +13,6 @@ import {
   PROMPT_HISTORY_ENTRY_MAX_BYTES,
   upsertHost,
 } from "../../src/data/index.js";
-import { migrate } from "../../src/migrate.js";
 import { noopNotifier } from "../../src/notifier.js";
 
 type TestDb = ReturnType<typeof createConnection>;
@@ -22,8 +22,7 @@ function text(text: string): PromptInput {
 }
 
 function setup() {
-  const db = createConnection(":memory:");
-  migrate(db);
+  const db = createMigratedConnection();
   const host = upsertHost(db, noopNotifier, { name: "test-host" });
 
   const firstProject = createProject(db, noopNotifier, {

@@ -13,6 +13,11 @@
       "source": "./src/internal-environment-lifecycle.ts",
       "types": "./src/internal-environment-lifecycle.ts",
       "default": "./src/internal-environment-lifecycle.ts"
+    },
+    "./test-helpers": {
+      "source": "./test/helpers/migrated-connection.ts",
+      "types": "./test/helpers/migrated-connection.ts",
+      "default": "./test/helpers/migrated-connection.ts"
     }
   },
   "types": "./src/index.ts",

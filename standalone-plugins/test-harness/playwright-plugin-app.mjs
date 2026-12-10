@@ -18,12 +18,24 @@ export async function withChromiumPage(
     await mkdir(evidenceDir, { recursive: true });
   }
 
-  const browser = await chromium.launch(launchOptions);
+  const wsEndpoint = process.env.OMNYO_E2E_BROWSER_WS_ENDPOINT;
+  const connectedExternally = Boolean(wsEndpoint);
+
+  const browser = wsEndpoint
+    ? await chromium.connect(wsEndpoint)
+    : await chromium.launch(launchOptions);
+
+  const context = connectedExternally
+    ? await browser.newContext({ viewport })
+    : null;
+
   const errors = [];
   const checks = [];
 
   try {
-    const page = await browser.newPage({ viewport });
+    const page = context
+      ? await context.newPage()
+      : await browser.newPage({ viewport });
 
     if (timeoutMs !== undefined) page.setDefaultTimeout(timeoutMs);
     page.on("pageerror", (error) => errors.push(error.message));
@@ -44,7 +56,11 @@ export async function withChromiumPage(
 
     return { result, errors, checks };
   } finally {
-    await browser.close();
+    if (context) {
+      await context.close();
+    } else {
+      await browser.close();
+    }
   }
 }
 

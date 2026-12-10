@@ -313,6 +313,8 @@ async function main() {
         const pkgRoot = await realpath(pkg.path);
         selectedPackage = pkg;
 
+        const cpus = availableParallelism();
+
         const files = [
           ...new Set(
             await Promise.all(
@@ -320,6 +322,11 @@ async function main() {
             ),
           ),
         ];
+
+        const maxWorkers = Math.min(
+          Math.max(2, files.length),
+          Math.min(6, cpus),
+        );
 
         selection = {
           package: pkg.name,
@@ -332,7 +339,7 @@ async function main() {
           "--log-prefix=none",
           "--",
           ...files,
-          "--maxWorkers=2",
+          `--maxWorkers=${maxWorkers}`,
           "--passWithNoTests=false",
           "--reporter=default",
           "--reporter=json",
@@ -341,11 +348,13 @@ async function main() {
         if (values.testNamePattern)
           command.push("--testNamePattern", values.testNamePattern);
       } else {
-        const concurrency = Math.min(2, availableParallelism());
+        const cpus = availableParallelism();
+
+        const concurrency = Math.min(6, Math.max(2, Math.floor(cpus / 2)));
 
         const workers = Math.max(
           1,
-          Math.min(7, Math.floor(availableParallelism() / concurrency)),
+          Math.min(4, Math.floor(cpus / concurrency)),
         );
 
         selection = {
@@ -437,12 +446,14 @@ async function main() {
             )
               throw new Error("Invalid Turbo prerequisite graph.");
 
+            const prereqConcurrency = Math.min(8, availableParallelism());
+
             const prerequisiteCommand = [
               "exec",
               "turbo",
               "run",
               ...dependencies,
-              "--concurrency=1",
+              `--concurrency=${prereqConcurrency}`,
               "--log-prefix=none",
             ];
 

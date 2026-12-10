@@ -20,11 +20,11 @@ const commandConfig = {
   },
   "standalone:stop": {
     packageScript: "standalone:stop",
-    turboChecks: [["typecheck", "--filter=@omnyo/qa"]],
+    turboChecks: [],
   },
   "standalone:cleanup": {
     packageScript: "standalone:cleanup",
-    turboChecks: [["typecheck", "--filter=@omnyo/qa"]],
+    turboChecks: [],
   },
 };
 

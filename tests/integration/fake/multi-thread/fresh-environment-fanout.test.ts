@@ -24,7 +24,7 @@ const THREADS_PER_PROVIDER = 5;
 
 const FRESH_FANOUT_TIMEOUT_MS = scaleTimeoutMs(45_000);
 
-describe.sequential("fake provider fresh-environment fanout integration", () => {
+describe("fake provider fresh-environment fanout integration", () => {
   it("runs same-source managed worktree setup scripts concurrently", () =>
     withHarness(
       { builtinPlugins: ["environment-git-worktree"] },

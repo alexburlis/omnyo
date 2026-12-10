@@ -20,7 +20,7 @@ import {
   getThreadOutput,
 } from "./api.js";
 
-const POLL_INTERVAL_MS = 100;
+const POLL_INTERVAL_MS = 25;
 
 type PublicApiClient = ReturnType<typeof createPublicApiClient>;
 

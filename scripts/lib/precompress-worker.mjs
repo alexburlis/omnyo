@@ -1,5 +1,5 @@
 import { constants as zlibConstants, brotliCompress, gzip } from "node:zlib";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { parentPort } from "node:worker_threads";
 import { promisify } from "node:util";
@@ -67,12 +67,12 @@ if (parentPort !== null) {
 
           if (brotli !== null) {
             brotliFiles += 1;
-            writes.push(atomicWriteFile(`${job.filePath}.br`, brotli));
+            writes.push(writeFile(`${job.filePath}.br`, brotli));
           }
 
           if (gzipped !== null) {
             gzipFiles += 1;
-            writes.push(atomicWriteFile(`${job.filePath}.gz`, gzipped));
+            writes.push(writeFile(`${job.filePath}.gz`, gzipped));
           }
 
           if (cacheDir !== null && job.cacheKey !== null) {

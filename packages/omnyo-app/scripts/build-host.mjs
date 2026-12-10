@@ -1,3 +1,4 @@
+import { constants as fsConstants } from "node:fs";
 import {
   chmod,
   copyFile,
@@ -49,119 +50,119 @@ const dependencies = Object.fromEntries(
 
 await rm(hostPackageRoot, { force: true, recursive: true });
 
-await buildNodeEsmEntry({
-  cleanDist: true,
-  entryPoint: resolve(packageRoot, "src", "bin", "omnyo-app.ts"),
-  executable: true,
-  outfile: resolve(hostPackageRoot, "dist", "omnyo-app.js"),
-  packageRoot: hostPackageRoot,
-  sourcemap: false,
-});
+await Promise.all([
+  mkdir(resolve(hostPackageRoot, "dist"), { recursive: true }),
+  mkdir(hostDaemonTarget, { recursive: true }),
+]);
 
-await buildNodeEsmEntry({
-  cleanDist: false,
-  entryPoint: resolve(packageRoot, "src", "bin", "omnyo.ts"),
-  executable: true,
-  outfile: resolve(hostPackageRoot, "dist", "omnyo.js"),
-  packageRoot: hostPackageRoot,
-  sourcemap: false,
-});
-
-await buildNodeEsmEntry({
-  cleanDist: false,
-  entryPoint: resolve(packageRoot, "src", "bin", "omnyo-host-daemon.ts"),
-  executable: true,
-  outfile: resolve(hostPackageRoot, "dist", "omnyo-host-daemon.js"),
-  packageRoot: hostPackageRoot,
-  sourcemap: false,
-});
-
-await mkdir(hostDaemonTarget, { recursive: true });
-
-await copyPrivateSdkArtifact(
-  resolve(workspaceRoot, "packages", "plugin-sdk", "private-artifact"),
-  resolve(hostPackageRoot, "dist", "plugin-sdk"),
-);
-
-await copyFile(
-  resolve(hostDaemonSource, "omnyo"),
-  resolve(hostDaemonTarget, "omnyo"),
-);
-
-await chmod(resolve(hostDaemonTarget, "omnyo"), 0o755);
-
-await copyFile(
-  resolve(hostDaemonSource, "omnyo.cmd"),
-  resolve(hostDaemonTarget, "omnyo.cmd"),
-);
-
-await copyDirectory({
-  from: resolve(hostDaemonSource, "omnyo-chunks"),
-  to: resolve(hostDaemonTarget, "omnyo-chunks"),
-});
-
-await pruneUnreferencedChunks({
-  chunkDir: resolve(hostDaemonTarget, "omnyo-chunks"),
-  entry: resolve(hostDaemonTarget, "omnyo"),
-});
-
-for (const fileName of hostDaemonFiles) {
-  await copyFile(
-    resolve(hostDaemonSource, fileName),
-    resolve(hostDaemonTarget, fileName),
-  );
-}
-
-await copyFile(
-  resolve(packageRoot, "README.md"),
-  resolve(hostPackageRoot, "README.md"),
-);
-
-await writeFile(
-  resolve(hostPackageRoot, "package.json"),
-  `${JSON.stringify(
-    {
-      name: sourcePackageJson.name,
-      version: sourcePackageJson.version,
-      description: "Omnyo enrolled host runtime",
-      type: "module",
-      os: [...new Set([...sourcePackageJson.os, "win32"])],
-      bin: {
-        omnyo: "dist/omnyo.js",
-        "omnyo-app": "dist/omnyo-app.js",
-        "omnyo-host-daemon": "dist/omnyo-host-daemon.js",
-      },
-      files: ["dist", "host-daemon", "README.md"],
-      engines: sourcePackageJson.engines,
-      dependencies,
-    },
-    null,
-    2,
-  )}\n`,
-);
-
-for (const [entryPoint, outputName] of [
-  [resolve(packageRoot, "src", "machine-state.ts"), "machine-state.mjs"],
-  [resolve(packageRoot, "src", "state-admission.ts"), "state-admission.mjs"],
-  [
-    resolve(
-      workspaceRoot,
-      "packages",
-      "server-archive",
-      "src",
-      "runtime-identity.ts",
-    ),
-    "runtime-identity-verifier.js",
-  ],
-]) {
-  await buildNodeEsmEntry({
+await Promise.all([
+  buildNodeEsmEntry({
     cleanDist: false,
-    entryPoint,
-    outfile: resolve(hostPackageRoot, "dist", outputName),
+    entryPoint: resolve(packageRoot, "src", "bin", "omnyo-app.ts"),
+    executable: true,
+    outfile: resolve(hostPackageRoot, "dist", "omnyo-app.js"),
     packageRoot: hostPackageRoot,
     sourcemap: false,
-  });
-}
+  }),
+  buildNodeEsmEntry({
+    cleanDist: false,
+    entryPoint: resolve(packageRoot, "src", "bin", "omnyo.ts"),
+    executable: true,
+    outfile: resolve(hostPackageRoot, "dist", "omnyo.js"),
+    packageRoot: hostPackageRoot,
+    sourcemap: false,
+  }),
+  buildNodeEsmEntry({
+    cleanDist: false,
+    entryPoint: resolve(packageRoot, "src", "bin", "omnyo-host-daemon.ts"),
+    executable: true,
+    outfile: resolve(hostPackageRoot, "dist", "omnyo-host-daemon.js"),
+    packageRoot: hostPackageRoot,
+    sourcemap: false,
+  }),
+  copyPrivateSdkArtifact(
+    resolve(workspaceRoot, "packages", "plugin-sdk", "private-artifact"),
+    resolve(hostPackageRoot, "dist", "plugin-sdk"),
+  ),
+  copyFile(
+    resolve(hostDaemonSource, "omnyo"),
+    resolve(hostDaemonTarget, "omnyo"),
+    fsConstants.COPYFILE_FICLONE,
+  ),
+  copyFile(
+    resolve(hostDaemonSource, "omnyo.cmd"),
+    resolve(hostDaemonTarget, "omnyo.cmd"),
+    fsConstants.COPYFILE_FICLONE,
+  ),
+  copyDirectory({
+    from: resolve(hostDaemonSource, "omnyo-chunks"),
+    to: resolve(hostDaemonTarget, "omnyo-chunks"),
+  }),
+  ...hostDaemonFiles.map((fileName) =>
+    copyFile(
+      resolve(hostDaemonSource, fileName),
+      resolve(hostDaemonTarget, fileName),
+      fsConstants.COPYFILE_FICLONE,
+    ),
+  ),
+  copyFile(
+    resolve(packageRoot, "README.md"),
+    resolve(hostPackageRoot, "README.md"),
+    fsConstants.COPYFILE_FICLONE,
+  ),
+  writeFile(
+    resolve(hostPackageRoot, "package.json"),
+    `${JSON.stringify(
+      {
+        name: sourcePackageJson.name,
+        version: sourcePackageJson.version,
+        description: "Omnyo enrolled host runtime",
+        type: "module",
+        os: [...new Set([...sourcePackageJson.os, "win32"])],
+        bin: {
+          omnyo: "dist/omnyo.js",
+          "omnyo-app": "dist/omnyo-app.js",
+          "omnyo-host-daemon": "dist/omnyo-host-daemon.js",
+        },
+        files: ["dist", "host-daemon", "README.md"],
+        engines: sourcePackageJson.engines,
+        dependencies,
+      },
+      null,
+      2,
+    )}\n`,
+  ),
+  ...[
+    [resolve(packageRoot, "src", "machine-state.ts"), "machine-state.mjs"],
+    [resolve(packageRoot, "src", "state-admission.ts"), "state-admission.mjs"],
+    [
+      resolve(
+        workspaceRoot,
+        "packages",
+        "server-archive",
+        "src",
+        "runtime-identity.ts",
+      ),
+      "runtime-identity-verifier.js",
+    ],
+  ].map(([entryPoint, outputName]) =>
+    buildNodeEsmEntry({
+      cleanDist: false,
+      entryPoint,
+      outfile: resolve(hostPackageRoot, "dist", outputName),
+      packageRoot: hostPackageRoot,
+      sourcemap: false,
+    }),
+  ),
+]);
+
+await Promise.all([
+  chmod(resolve(hostDaemonTarget, "omnyo"), 0o755),
+  pruneUnreferencedChunks({
+    chunkDir: resolve(hostDaemonTarget, "omnyo-chunks"),
+    entry: resolve(hostDaemonTarget, "omnyo"),
+  }),
+]);
 
 const { HOST_DAEMON_PROTOCOL_VERSION } = await import(
   pathToFileURL(resolve(hostPackageRoot, "dist", "machine-state.mjs")).href

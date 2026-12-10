@@ -3,7 +3,7 @@ import {
   getMediaQuerySnapshot,
   REDUCED_MOTION_QUERY,
   usePrefersReducedMotion,
-} from "./hooks/use-media-query";
+} from "./hooks/use-media-query.js";
 
 export { usePrefersReducedMotion };
 

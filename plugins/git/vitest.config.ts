@@ -1,10 +1,18 @@
-import { defineConfig } from "vitest/config";
+import {
+  defineWorkspaceTestConfig,
+  sharedWorkerProjects,
+} from "../../vitest.shared.js";
 
-export default defineConfig({
-  resolve: { tsconfigPaths: true },
+export default defineWorkspaceTestConfig({
+  resolve: {
+    tsconfigPaths: true,
+  },
   test: {
-    name: "omnyo-plugin-omnyo--git",
-    include: ["**/*.test.{ts,tsx}"],
-    exclude: ["dist/**", "node_modules/**"],
+    projects: sharedWorkerProjects({
+      pkgDir: import.meta.dirname,
+      name: "omnyo-plugin-omnyo--git",
+      include: ["**/*.test.{ts,tsx}"],
+      exclude: ["dist/**", "node_modules/**"],
+    }),
   },
 });

@@ -736,4 +736,67 @@ describe("plugin app runtime shim", () => {
       ).rejects.toThrow(expectedError);
     },
   );
+
+  it("reuses cached plugin Tailwind CSS byte-for-byte and invalidates on class edits", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "omnyo-plugin-tw-cache-"));
+    const cacheDir = await mkdtemp(join(tmpdir(), "omnyo-plugin-tw-store-"));
+    tempDirs.push(dir, cacheDir);
+
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({
+        name: "omnyo-plugin-tw-cache-fixture",
+        version: "0.0.0",
+        omnyo: {
+          name: "Tailwind cache fixture",
+          description: "Verifies byte-identical Tailwind cache hits.",
+          branding: { icon: "Puzzle" },
+          server: "./server.ts",
+          app: "./app.tsx",
+        },
+      }),
+    );
+    await writeFile(
+      join(dir, "server.ts"),
+      "export default function plugin() {}\n",
+    );
+    await writeFile(
+      join(dir, "app.tsx"),
+      'export default function App() { return <div className="flex p-2" />; }\n',
+    );
+
+    const toolchain = await testToolchain();
+
+    const first = await buildPluginApp(dir, "0.9.0-test", toolchain, {
+      minify: true,
+      cacheDir,
+    });
+
+    const firstCss = await readFile(first.cssPath, "utf8");
+    expect(firstCss).toContain(".flex{");
+
+    await rm(join(dir, "dist"), { recursive: true, force: true });
+
+    const second = await buildPluginApp(dir, "0.9.0-test", toolchain, {
+      minify: true,
+      cacheDir,
+    });
+
+    const secondCss = await readFile(second.cssPath, "utf8");
+    expect(secondCss).toBe(firstCss);
+
+    await writeFile(
+      join(dir, "app.tsx"),
+      'export default function App() { return <div className="flex p-2 mt-9" />; }\n',
+    );
+
+    const third = await buildPluginApp(dir, "0.9.0-test", toolchain, {
+      minify: true,
+      cacheDir,
+    });
+
+    const thirdCss = await readFile(third.cssPath, "utf8");
+    expect(thirdCss).toContain(".mt-9{");
+    expect(thirdCss).not.toBe(firstCss);
+  });
 });

@@ -34,7 +34,7 @@ fi
 pnpm exec expo prebuild --platform android --no-install --clean
 (
   cd android
-  ./gradlew app:assembleRelease "-PreactNativeArchitectures=$architecture" --max-workers=4
+  ./gradlew app:assembleRelease "-PreactNativeArchitectures=$architecture" --parallel --build-cache --max-workers=8
 )
 mkdir -p build-output
 cp android/app/build/outputs/apk/release/app-release.apk "build-output/$apk_name"

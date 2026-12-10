@@ -1,13 +1,15 @@
+import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
   readFile,
   realpath,
+  rename,
   rm,
   stat,
   writeFile,
 } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, join, resolve } from "node:path";
 import { derivePluginId } from "@omnyo/domain";
@@ -383,49 +385,140 @@ async function readPluginAppConfig(rootDir: string): Promise<PluginAppConfig> {
   };
 }
 
-async function buildTailwindCss(
+const PLUGIN_TAILWIND_CACHE_NAMESPACE = "plugin-tailwind-v1";
+
+const compiledThemeCache = new Map<
+  string,
+  Promise<Awaited<ReturnType<(typeof import("@tailwindcss/node"))["compile"]>>>
+>();
+
+function sha256Hex(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function resolvePluginTailwindCacheDir(startDir: string): string | null {
+  let current = resolve(startDir);
+
+  while (true) {
+    const dotGit = join(current, ".git");
+
+    if (existsSync(dotGit)) {
+      try {
+        const info = statSync(dotGit);
+
+        if (info.isDirectory()) {
+          return join(dotGit, "omnyo-cache", PLUGIN_TAILWIND_CACHE_NAMESPACE);
+        }
+
+        if (info.isFile()) {
+          const match = /^gitdir:\s*(.+)$/mu.exec(readFileSync(dotGit, "utf8"));
+
+          if (match?.[1]) {
+            const gitDir = resolve(current, match[1].trim());
+            const commonDirFile = join(gitDir, "commondir");
+
+            const gitCommonDir = existsSync(commonDirFile)
+              ? resolve(gitDir, readFileSync(commonDirFile, "utf8").trim())
+              : gitDir;
+
+            return join(
+              gitCommonDir,
+              "omnyo-cache",
+              PLUGIN_TAILWIND_CACHE_NAMESPACE,
+            );
+          }
+        }
+      } catch {
+        return null;
+      }
+    }
+
+    const parent = dirname(current);
+
+    if (parent === current) {
+      return null;
+    }
+
+    current = parent;
+  }
+}
+
+async function readTailwindToolchainVersion(
+  toolchain: PluginBuildToolchain,
+): Promise<string> {
+  const pkgPath = join(dirname(toolchain.tailwindCssDir), "package.json");
+
+  try {
+    const pkg = JSON.parse(await readFile(pkgPath, "utf8")) as {
+      version?: unknown;
+    };
+
+    if (typeof pkg.version === "string") {
+      return pkg.version;
+    }
+  } catch {}
+
+  return toolchain.tailwindCssDir;
+}
+
+async function getPluginTailwindCompiler(
   rootDir: string,
-  pluginId: string,
+  toolchain: PluginBuildToolchain,
+) {
+  const cacheKey = `${toolchain.tailwindNode}\0${toolchain.tailwindCssDir}`;
+  let pending = compiledThemeCache.get(cacheKey);
+
+  if (pending === undefined) {
+    pending = (async () => {
+      const { compile } = (await import(
+        toolchain.tailwindNode
+      )) as typeof import("@tailwindcss/node");
+
+      const input = [
+        `@layer theme, utilities;`,
+        `@import "tailwindcss/theme.css" layer(theme);`,
+        TW_ANIMATE_CSS,
+        PLUGIN_THEME_CSS,
+        `@layer utilities {`,
+        `  @tailwind utilities;`,
+        `}`,
+        ``,
+      ].join("\n");
+
+      return compile(input, {
+        base: rootDir,
+        onDependency: () => {},
+        customCssResolver: async (id) => {
+          if (id !== "tailwindcss" && !id.startsWith("tailwindcss/")) {
+            return undefined;
+          }
+
+          const subpath =
+            id === "tailwindcss"
+              ? "index.css"
+              : id.slice("tailwindcss/".length);
+
+          const candidate = join(toolchain.tailwindCssDir, subpath);
+
+          return existsSync(candidate) ? candidate : undefined;
+        },
+      });
+    })();
+    compiledThemeCache.set(cacheKey, pending);
+  }
+
+  return pending;
+}
+
+async function scanTailwindCandidates(
+  rootDir: string,
   toolchain: PluginBuildToolchain,
   dependencySources: ScannerSource[],
   bundledInputs: ReadonlySet<string>,
-): Promise<string> {
-  const [{ compile }, { Scanner }] = await Promise.all([
-    import(toolchain.tailwindNode) as Promise<
-      typeof import("@tailwindcss/node")
-    >,
-    import(toolchain.tailwindOxide) as Promise<
-      typeof import("@tailwindcss/oxide")
-    >,
-  ]);
-
-  const input = [
-    `@layer theme, utilities;`,
-    `@import "tailwindcss/theme.css" layer(theme);`,
-    TW_ANIMATE_CSS,
-    PLUGIN_THEME_CSS,
-    `@layer utilities {`,
-    `  @tailwind utilities;`,
-    `}`,
-    ``,
-  ].join("\n");
-
-  const compiler = await compile(input, {
-    base: rootDir,
-    onDependency: () => {},
-    customCssResolver: async (id) => {
-      if (id !== "tailwindcss" && !id.startsWith("tailwindcss/")) {
-        return undefined;
-      }
-
-      const subpath =
-        id === "tailwindcss" ? "index.css" : id.slice("tailwindcss/".length);
-
-      const candidate = join(toolchain.tailwindCssDir, subpath);
-
-      return existsSync(candidate) ? candidate : undefined;
-    },
-  });
+): Promise<string[]> {
+  const { Scanner } = (await import(
+    toolchain.tailwindOxide
+  )) as typeof import("@tailwindcss/oxide");
 
   const ownScanner = new Scanner({
     sources: [
@@ -462,10 +555,102 @@ async function buildTailwindCss(
     }
   }
 
-  return scopePluginUtilities(
-    compiler.build([...candidates]),
-    pluginScopeRoots(pluginId),
+  return [...candidates].sort();
+}
+
+async function buildOptimizedPluginCss(args: {
+  rootDir: string;
+  pluginId: string;
+  toolchain: PluginBuildToolchain;
+  dependencySources: ScannerSource[];
+  bundledInputs: ReadonlySet<string>;
+  authoredCss: string;
+  minify: boolean;
+  cacheDir?: string | null;
+}): Promise<string> {
+  const sortedCandidates = await scanTailwindCandidates(
+    args.rootDir,
+    args.toolchain,
+    args.dependencySources,
+    args.bundledInputs,
   );
+
+  const cacheDir =
+    args.cacheDir !== undefined
+      ? args.cacheDir
+      : resolvePluginTailwindCacheDir(args.rootDir);
+
+  const tailwindVersion = await readTailwindToolchainVersion(args.toolchain);
+
+  const cacheKey =
+    cacheDir === null
+      ? null
+      : sha256Hex(
+          JSON.stringify({
+            schema: 1,
+            tailwindVersion,
+            pluginThemeCss: PLUGIN_THEME_CSS,
+            twAnimateCss: TW_ANIMATE_CSS,
+            scopeRoots: pluginScopeRoots(args.pluginId),
+            candidates: sortedCandidates,
+            authoredCss: args.authoredCss,
+            minify: args.minify,
+          }),
+        );
+
+  const cachePath =
+    cacheDir !== null && cacheKey !== null
+      ? join(cacheDir, "css", `${cacheKey}.css`)
+      : null;
+
+  if (cachePath !== null) {
+    try {
+      return await readFile(cachePath, "utf8");
+    } catch {}
+  }
+
+  const compiler = await getPluginTailwindCompiler(
+    args.rootDir,
+    args.toolchain,
+  );
+
+  const tailwindCss = scopePluginUtilities(
+    compiler.build(sortedCandidates),
+    pluginScopeRoots(args.pluginId),
+  ).trimEnd();
+
+  const { optimize } = (await import(
+    args.toolchain.tailwindNode
+  )) as typeof import("@tailwindcss/node");
+
+  const css = optimize(`${tailwindCss}\n${args.authoredCss}`, {
+    minify: args.minify,
+  }).code;
+
+  if (cachePath !== null) {
+    await mkdir(dirname(cachePath), { recursive: true });
+    const tempPath = `${cachePath}.${process.pid}.${randomUUID()}.tmp`;
+
+    try {
+      await writeFile(tempPath, css);
+      await rename(tempPath, cachePath);
+    } catch {
+      await rm(tempPath, { force: true }).catch(() => undefined);
+    }
+  }
+
+  return css;
+}
+
+interface PluginAppBuildResult {
+  jsPath: string;
+  cssPath: string;
+  metaPath: string;
+}
+
+export interface PluginAppBuildOptions {
+  minify: boolean;
+  cacheDir?: string | null;
 }
 
 async function bundledInputPaths(
@@ -488,16 +673,6 @@ async function bundledInputPaths(
   );
 
   return paths;
-}
-
-interface PluginAppBuildResult {
-  jsPath: string;
-  cssPath: string;
-  metaPath: string;
-}
-
-interface PluginAppBuildOptions {
-  minify: boolean;
 }
 
 export async function buildPluginApp(
@@ -567,23 +742,16 @@ export async function buildPluginApp(
       bundledInputs = await bundledInputPaths(bundle.metafile, rootDir);
     }
 
-    const tailwindCss = (
-      await buildTailwindCss(
-        rootDir,
-        pluginId,
-        toolchain,
-        dependencySources,
-        bundledInputs,
-      )
-    ).trimEnd();
-
-    const { optimize } = (await import(
-      toolchain.tailwindNode
-    )) as typeof import("@tailwindcss/node");
-
-    const css = optimize(`${tailwindCss}\n${authoredCss}`, {
+    const css = await buildOptimizedPluginCss({
+      rootDir,
+      pluginId,
+      toolchain,
+      dependencySources,
+      bundledInputs,
+      authoredCss,
       minify: options.minify,
-    }).code;
+      cacheDir: options.cacheDir,
+    });
 
     await writeFile(stagedCssPath, css);
     await writeFile(

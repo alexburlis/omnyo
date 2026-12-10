@@ -22,28 +22,50 @@ import {
   resolveDesktopReleaseChannel,
 } from "./desktop-release-channel.mjs";
 import { resolvePackagedAppBinary } from "./packaged-app-paths.mjs";
+import { mapLimit } from "../../../scripts/lib/build-cache.mjs";
 
 const run = promisify(execFile);
 
 async function hashPackagedResources(resources) {
-  const hash = createHash("sha256");
+  const collected = [];
 
-  async function visit(file) {
+  async function collect(file) {
     const stat = await lstat(file);
-    hash.update(JSON.stringify([file, stat.mode]));
+    const entry = { file, stat, subEntries: null };
+    collected.push(entry);
 
     if (stat.isDirectory()) {
-      for (const name of (await readdir(file)).sort())
-        await visit(join(file, name));
-    } else {
-      hash.update(
-        stat.isSymbolicLink() ? await readlink(file) : await readFile(file),
-      );
+      const names = (await readdir(file)).sort();
+      await Promise.all(names.map((name) => collect(join(file, name))));
     }
   }
 
-  await visit(join(resources, "app.asar"));
-  await visit(join(resources, "app.asar.unpacked"));
+  await collect(join(resources, "app.asar"));
+  await collect(join(resources, "app.asar.unpacked"));
+
+  collected.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+
+  const payloads = await mapLimit(collected, 32, async ({ file, stat }) => {
+    const meta = JSON.stringify([file, stat.mode]);
+
+    if (stat.isDirectory()) {
+      return { meta, data: null };
+    }
+
+    const data = stat.isSymbolicLink()
+      ? await readlink(file)
+      : await readFile(file);
+
+    return { meta, data };
+  });
+
+  const hash = createHash("sha256");
+
+  for (const { meta, data } of payloads) {
+    hash.update(meta);
+
+    if (data !== null) hash.update(data);
+  }
 
   return hash.digest("hex");
 }
@@ -204,8 +226,7 @@ export async function smokePackagedNpm(appBinary) {
     const resourcesBefore = await hashPackagedResources(resources);
     const plugin = join(fixture, "plugin");
     const dependency = join(fixture, "dependency");
-    await mkdir(plugin);
-    await mkdir(dependency);
+    await Promise.all([mkdir(plugin), mkdir(dependency)]);
 
     const options = {
       cwd: fixture,
@@ -241,53 +262,61 @@ export async function smokePackagedNpm(appBinary) {
     assert.equal(typeof result.npxCli, "string");
     assert.equal(typeof result.version, "string");
     const npm = (...args) => run(appBinary, [result.npmCli, ...args], options);
-    assert.equal((await npm("--version")).stdout.trim(), result.version);
     const npx = (...args) => run(appBinary, [result.npxCli, ...args], options);
-    assert.equal((await npx("--version")).stdout.trim(), result.version);
+
+    const [npmVersion, npxVersion] = await Promise.all([
+      npm("--version"),
+      npx("--version"),
+    ]);
+
+    assert.equal(npmVersion.stdout.trim(), result.version);
+    assert.equal(npxVersion.stdout.trim(), result.version);
 
     for (const version of ["1.0.0", "2.0.0"]) {
-      await writeFile(
-        join(dependency, "package.json"),
-        JSON.stringify({
-          name: "omnyo-smoke-dependency",
-          version,
-          type: "module",
-          exports: "./index.js",
-          scripts: { preinstall: "exit 42", postinstall: "exit 42" },
-        }),
-      );
-      await writeFile(
-        join(dependency, "index.js"),
-        `export default ${JSON.stringify(version)};\n`,
-      );
+      await Promise.all([
+        writeFile(
+          join(dependency, "package.json"),
+          JSON.stringify({
+            name: "omnyo-smoke-dependency",
+            version,
+            type: "module",
+            exports: "./index.js",
+            scripts: { preinstall: "exit 42", postinstall: "exit 42" },
+          }),
+        ),
+        writeFile(
+          join(dependency, "index.js"),
+          `export default ${JSON.stringify(version)};\n`,
+        ),
+        writeFile(
+          join(plugin, "package.json"),
+          JSON.stringify({
+            name: "omnyo-plugin-packaged-npm-smoke",
+            version,
+            type: "module",
+            omnyo: {
+              name: "Packaged npm smoke",
+              description: "Disposable desktop dependency install fixture",
+              branding: { icon: "Zap" },
+              server: "./server.js",
+            },
+            dependencies: {
+              "omnyo-smoke-dependency": `file:../omnyo-smoke-dependency-${version}.tgz`,
+            },
+            scripts: { preinstall: "exit 42", postinstall: "exit 42" },
+          }),
+        ),
+        writeFile(
+          join(plugin, "server.js"),
+          'export { default as dependencyVersion } from "omnyo-smoke-dependency";\nexport default function plugin() {}\n',
+        ),
+      ]);
       await npm(
         "pack",
         dependency,
         "--pack-destination",
         fixture,
         "--ignore-scripts",
-      );
-      await writeFile(
-        join(plugin, "package.json"),
-        JSON.stringify({
-          name: "omnyo-plugin-packaged-npm-smoke",
-          version,
-          type: "module",
-          omnyo: {
-            name: "Packaged npm smoke",
-            description: "Disposable desktop dependency install fixture",
-            branding: { icon: "Zap" },
-            server: "./server.js",
-          },
-          dependencies: {
-            "omnyo-smoke-dependency": `file:../omnyo-smoke-dependency-${version}.tgz`,
-          },
-          scripts: { preinstall: "exit 42", postinstall: "exit 42" },
-        }),
-      );
-      await writeFile(
-        join(plugin, "server.js"),
-        'export { default as dependencyVersion } from "omnyo-smoke-dependency";\nexport default function plugin() {}\n',
       );
       await npm(
         "install",

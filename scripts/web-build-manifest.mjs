@@ -1,19 +1,9 @@
-
-
-
-
-
-
-
-
-
-
-
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { promisify } from "node:util";
+import { mapLimit } from "./lib/build-cache.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -306,21 +296,37 @@ export async function readWebSourceCommit(distDirectory) {
 }
 
 async function listDistFiles(distDirectory) {
-  const files = [];
+  const candidates = [];
 
   async function walk(directory) {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name);
-      const relativePath = relative(distDirectory, path).split(sep).join("/");
+    const entries = await readdir(directory, { withFileTypes: true });
 
-      if (entry.isDirectory()) {
-        await walk(path);
-        continue;
-      }
+    await Promise.all(
+      entries.map(async (entry) => {
+        const path = join(directory, entry.name);
 
-      if (relativePath === "web-build.json" || relativePath.endsWith(".map"))
-        continue;
+        const relativePath = relative(distDirectory, path).split(sep).join("/");
 
+        if (entry.isDirectory()) {
+          await walk(path);
+
+          return;
+        }
+
+        if (relativePath === "web-build.json" || relativePath.endsWith(".map"))
+          return;
+
+        candidates.push({ path, relativePath });
+      }),
+    );
+  }
+
+  await walk(distDirectory);
+
+  const files = await mapLimit(
+    candidates,
+    32,
+    async ({ path, relativePath }) => {
       const stats = await lstat(path);
 
       if (!stats.isFile())
@@ -333,15 +339,15 @@ async function listDistFiles(distDirectory) {
         throw new Error(`Web build file is too large: ${relativePath}`);
 
       const bytes = await readFile(path);
-      files.push({
+
+      return {
         path: relativePath,
         size: bytes.length,
         sha256: createHash("sha256").update(bytes).digest("hex"),
-      });
-    }
-  }
+      };
+    },
+  );
 
-  await walk(distDirectory);
   files.sort((left, right) => left.path.localeCompare(right.path));
 
   if (files.length === 0 || files.length > MAX_FILES)

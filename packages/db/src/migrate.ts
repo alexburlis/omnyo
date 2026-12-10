@@ -1,7 +1,7 @@
 import { migrate as drizzleMigrate } from "drizzle-orm/better-sqlite3/migrator";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { dirname, join, resolve } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { DbConnection } from "./connection.js";
 import {
@@ -452,9 +452,29 @@ function indexExists(
   return getIndexes(db, tableName).some((index) => index.name === indexName);
 }
 
+const expectedMigrationsCache = new Map<
+  string,
+  readonly ExpectedAppliedMigration[]
+>();
+
 function readExpectedAppliedMigrations(
   migrationsFolder: string,
-): ExpectedAppliedMigration[] {
+): readonly ExpectedAppliedMigration[] {
+  let cacheKey: string | null = null;
+
+  try {
+    const journalStats = statSync(
+      resolve(migrationsFolder, migrationJournalPath),
+    );
+
+    cacheKey = `${migrationsFolder}:${journalStats.mtimeMs}:${journalStats.size}`;
+    const cached = expectedMigrationsCache.get(cacheKey);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+  } catch {}
+
   const migrationFiles = readMigrationFiles({ migrationsFolder });
   const journal = readMigrationJournal(migrationsFolder);
 
@@ -464,7 +484,7 @@ function readExpectedAppliedMigrations(
     );
   }
 
-  return migrationFiles.map((migration, index) => {
+  const resolved = migrationFiles.map((migration, index) => {
     const journalEntry = journal.entries[index];
 
     if (migration.folderMillis !== journalEntry.when) {
@@ -480,6 +500,12 @@ function readExpectedAppliedMigrations(
       tag: journalEntry.tag,
     };
   });
+
+  if (cacheKey !== null) {
+    expectedMigrationsCache.set(cacheKey, resolved);
+  }
+
+  return resolved;
 }
 
 function readAppliedMigrationCreatedAts(db: DbConnection): Set<number> {
@@ -535,7 +561,7 @@ function readLatestAppliedMigrationCreatedAt(db: DbConnection): number | null {
 }
 
 function requireExpectedAppliedMigration(
-  migrations: ExpectedAppliedMigration[],
+  migrations: readonly ExpectedAppliedMigration[],
   tag: string,
 ): ExpectedAppliedMigration {
   const migration = migrations.find((candidate) => candidate.tag === tag);

@@ -103,9 +103,13 @@ describe("Icon core/extended split", () => {
       "utf8",
     );
 
-    expect(iconSource).not.toMatch(/from\s+["']\.\/icon-extended["']/);
-    expect(iconSource).toMatch(/import\(\s*["']\.\/icon-extended["']\s*\)/);
+    expect(iconSource).not.toMatch(/from\s+["']\.\/icon-extended(?:\.js)?["']/);
+    expect(iconSource).toMatch(
+      /import\(\s*["']\.\/icon-extended(?:\.js)?["']\s*\)/,
+    );
     expect(registrySource).not.toMatch(/@hugeicons\/core-free-icons/);
-    expect(registrySource).not.toMatch(/from\s+["']\.\/icon-extended["']/);
+    expect(registrySource).not.toMatch(
+      /from\s+["']\.\/icon-extended(?:\.js)?["']/,
+    );
   });
 });

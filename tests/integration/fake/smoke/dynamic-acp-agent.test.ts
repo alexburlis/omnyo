@@ -53,11 +53,11 @@ async function registerDynamicAcpAgents(
   });
 }
 
-describe.sequential("dynamic ACP integration smoke", () => {
+describe("dynamic ACP integration smoke", () => {
   it(
     "spawns configured ACP agents for model list, start, submit, and lazy resume",
     () =>
-      withHarness(async (harness) => {
+      withHarness({ realFirstPartyProviderBridges: true }, async (harness) => {
         await registerDynamicAcpAgents(harness);
 
         const providersResponse = await harness.api.system.providers.$get({});

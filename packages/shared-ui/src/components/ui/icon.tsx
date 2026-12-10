@@ -56,7 +56,7 @@ import UnavailableIcon from "@hugeicons/core-free-icons/UnavailableIcon";
 import WorkflowCircle03Icon from "@hugeicons/core-free-icons/WorkflowCircle03Icon";
 import ZapIcon from "@hugeicons/core-free-icons/ZapIcon";
 import { useSyncExternalStore } from "react";
-import { cn } from "../../lib/utils";
+import { cn } from "../../lib/utils.js";
 import {
   EXTENDED_ICON_NAMES,
   getAppIcon,
@@ -66,7 +66,7 @@ import {
   type ExtendedIconName,
   getExtendedIcons,
   subscribeExtendedIcons,
-} from "./icon-registry";
+} from "./icon-registry.js";
 
 const SectionAddStrokeRoundedIcon: IconSvgElement = [
   [
@@ -262,7 +262,7 @@ let extendedIconsLoad: Promise<void> | null = null;
 
 export function preloadExtendedIcons(): Promise<void> {
   if (getExtendedIcons() !== null) return Promise.resolve();
-  extendedIconsLoad ??= import("./icon-extended").then(
+  extendedIconsLoad ??= import("./icon-extended.js").then(
     () => undefined,
     (error: unknown) => {
       extendedIconsLoad = null;

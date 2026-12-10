@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { mkdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import {
   dirname,
   extname,
@@ -274,54 +274,57 @@ function extractExclusionMatchers(
   return matchers;
 }
 
-function walkScanRoots(
+async function walkScanRoots(
   scanRoots: readonly string[],
   isExcluded: (absPath: string) => boolean,
-): Map<string, { mtimeMs: number; size: number }> {
+): Promise<Map<string, { mtimeMs: number; size: number }>> {
   const found = new Map<string, { mtimeMs: number; size: number }>();
 
-  function visit(dir: string): void {
+  async function visit(dir: string): Promise<void> {
     let entries;
 
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      entries = await readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
+
+    const subdirs: string[] = [];
+    const files: Array<{ fullPath: string; normalized: string }> = [];
 
     for (const entry of entries) {
       const fullPath = join(dir, entry.name);
       const normalized = fullPath.replaceAll("\\", "/");
 
       if (entry.isDirectory()) {
-        if (SKIP_SCAN_DIR_NAMES.has(entry.name) || isExcluded(normalized)) {
-          continue;
+        if (!SKIP_SCAN_DIR_NAMES.has(entry.name) && !isExcluded(normalized)) {
+          subdirs.push(fullPath);
         }
+      } else if (
+        entry.isFile() &&
+        !SKIP_SCAN_FILE_NAMES.has(entry.name) &&
+        TAILWIND_FILE_EXTENSIONS.has(extname(entry.name)) &&
+        !isExcluded(normalized)
+      ) {
+        files.push({ fullPath, normalized });
+      }
+    }
 
-        visit(fullPath);
-      } else if (entry.isFile()) {
-        if (
-          SKIP_SCAN_FILE_NAMES.has(entry.name) ||
-          !TAILWIND_FILE_EXTENSIONS.has(extname(entry.name)) ||
-          isExcluded(normalized)
-        ) {
-          continue;
-        }
-
+    await Promise.all([
+      ...subdirs.map((subdir) => visit(subdir)),
+      mapLimit(files, 64, async ({ fullPath, normalized }) => {
         try {
-          const fileStat = statSync(fullPath);
+          const fileStat = await stat(fullPath);
           found.set(normalized, {
             mtimeMs: fileStat.mtimeMs,
             size: fileStat.size,
           });
         } catch {}
-      }
-    }
+      }),
+    ]);
   }
 
-  for (const root of scanRoots) {
-    visit(root);
-  }
+  await Promise.all(scanRoots.map((root) => visit(root)));
 
   return found;
 }
@@ -452,8 +455,15 @@ export function cachedTailwind(
 
           const cleanId = (id.split("?", 1)[0] ?? id).replaceAll("\\", "/");
 
+          const relAppRoot = relative(repoRoot, appRoot).replaceAll("\\", "/");
+
+          const stableAppScope =
+            relAppRoot !== "" && !relAppRoot.startsWith("..")
+              ? relAppRoot
+              : appRoot;
+
           const entryKey = sha256Hex(
-            `${appRoot}\0${relative(appRoot, cleanId)}\0${isMinify ? "1" : "0"}`,
+            `${stableAppScope}\0${relative(appRoot, cleanId).replaceAll("\\", "/")}\0${isMinify ? "1" : "0"}`,
           );
 
           const metaPath = join(cacheDir, "meta", `${entryKey}.json`);
@@ -526,7 +536,7 @@ export function cachedTailwind(
                         absPath.startsWith(dirPrefix)));
                 });
 
-                const currentWalk = walkScanRoots(
+                const currentWalk = await walkScanRoots(
                   typedMeta.scanRoots.map((relRoot) =>
                     resolve(appRoot, relRoot),
                   ),
@@ -813,7 +823,7 @@ export function cachedTailwind(
             })),
           );
 
-          const walkedFiles = walkScanRoots(scanRoots, (absPath) =>
+          const walkedFiles = await walkScanRoots(scanRoots, (absPath) =>
             excludeFns.some((fn) => fn(absPath)),
           );
 

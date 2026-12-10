@@ -1,23 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   archiveThread,
-  createConnection,
   createProject,
   createThread,
   getThread,
   listThreadCallbacks,
-  migrate,
   noopNotifier,
   threadWaitConditions,
   threadWaits,
   unarchiveThread,
   upsertHost,
 } from "../../src/index.js";
+import { createMigratedConnection } from "../helpers/migrated-connection.js";
 
 describe("archive callback waits", () => {
   it("cancels waits for the archived family without stopping sources or reviving waits on unarchive", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
     const host = upsertHost(db, noopNotifier, { name: "archive-waits" });
 
     const { project } = createProject(db, noopNotifier, {

@@ -16,6 +16,69 @@ const BEGIN_MARKER = "    // ---- BEGIN GENERATED PLUGIN TASKS ----";
 
 const END_MARKER = "    // ---- END GENERATED PLUGIN TASKS ----";
 
+const NATIVE_MODULE_TEST_PATTERN =
+  /better-sqlite3|@omnyo\/db|@omnyo\/plugin-sdk\/testing["'`]/u;
+
+const SDK_DIST_TEST_PATTERN =
+  /plugin-sdk\/dist|buildPluginHost|resolvePluginBuildToolchain|build-plugin-host|provider-bridge/u;
+
+const SOURCE_FILE_EXTENSIONS = /\.(?:[cm]?[jt]sx?)$/u;
+
+function walkPluginSourceFiles(dir) {
+  const files = [];
+
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (
+      entry.name === "node_modules" ||
+      entry.name === "dist" ||
+      entry.name === ".bundled-runtime" ||
+      entry.name === ".turbo"
+    ) {
+      continue;
+    }
+
+    const fullPath = join(dir, entry.name);
+
+    if (entry.isDirectory()) {
+      files.push(...walkPluginSourceFiles(fullPath));
+    } else if (SOURCE_FILE_EXTENSIONS.test(entry.name)) {
+      files.push(fullPath);
+    }
+  }
+
+  return files;
+}
+
+function inspectPluginTestDeps(pluginDir, manifest) {
+  let usesNativeModules = Boolean(
+    manifest.dependencies?.["better-sqlite3"] ||
+    manifest.devDependencies?.["better-sqlite3"],
+  );
+
+  let usesSdkDist = !(
+    manifest.scripts?.test?.includes("vitest") &&
+    existsSync(join(pluginDir, "vitest.config.ts")) &&
+    readFileSync(join(pluginDir, "vitest.config.ts"), "utf8").includes(
+      "defineWorkspaceTestConfig",
+    )
+  );
+
+  for (const filePath of walkPluginSourceFiles(pluginDir)) {
+    if (usesNativeModules && usesSdkDist) break;
+    const content = readFileSync(filePath, "utf8");
+
+    if (!usesNativeModules && NATIVE_MODULE_TEST_PATTERN.test(content)) {
+      usesNativeModules = true;
+    }
+
+    if (!usesSdkDist && SDK_DIST_TEST_PATTERN.test(content)) {
+      usesSdkDist = true;
+    }
+  }
+
+  return { usesNativeModules, usesSdkDist };
+}
+
 export function discoverWorkspacePlugins(root = repoRoot) {
   const discovered = [];
 
@@ -28,7 +91,8 @@ export function discoverWorkspacePlugins(root = repoRoot) {
       (a, b) => a.name.localeCompare(b.name),
     )) {
       if (!entry.isDirectory()) continue;
-      const pkgPath = join(baseDir, entry.name, "package.json");
+      const pluginDir = join(baseDir, entry.name);
+      const pkgPath = join(pluginDir, "package.json");
 
       if (!existsSync(pkgPath)) continue;
       const manifest = JSON.parse(readFileSync(pkgPath, "utf8"));
@@ -37,18 +101,25 @@ export function discoverWorkspacePlugins(root = repoRoot) {
         continue;
       }
 
-      const tsconfigPath = join(baseDir, entry.name, "tsconfig.json");
+      const tsconfigPath = join(pluginDir, "tsconfig.json");
 
       const tsconfig = existsSync(tsconfigPath)
         ? readFileSync(tsconfigPath, "utf8")
         : "";
 
+      const hasTest = Boolean(manifest.scripts?.test);
+
+      const testDeps = hasTest
+        ? inspectPluginTestDeps(pluginDir, manifest)
+        : { usesNativeModules: false, usesSdkDist: false };
+
       discovered.push({
         dir: `${base}/${entry.name}`,
         name: manifest.name,
         hasTypecheck: Boolean(manifest.scripts?.typecheck),
-        hasTest: Boolean(manifest.scripts?.test),
+        hasTest,
         usesFlavors: tsconfig.includes("plugin-registry/flavors"),
+        ...testDeps,
       });
     }
   }
@@ -72,12 +143,15 @@ export function expectedPluginTurboTasks(root = repoRoot) {
     }
 
     if (plugin.hasTest) {
+      const dependsOn = [];
+
+      if (plugin.usesNativeModules) dependsOn.push("//#ensure-native-modules");
+
+      if (plugin.usesSdkDist) dependsOn.push("@omnyo/plugin-sdk#build");
+      dependsOn.push("topo");
+
       tasks[`${plugin.name}#test`] = {
-        dependsOn: [
-          "//#ensure-native-modules",
-          "@omnyo/plugin-sdk#build",
-          "topo",
-        ],
+        dependsOn,
         ...(flavorInputs ? { inputs: flavorInputs } : {}),
         outputs: [".vitest-report/**"],
       };

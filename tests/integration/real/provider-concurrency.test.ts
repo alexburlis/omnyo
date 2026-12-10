@@ -27,6 +27,7 @@ describe("real provider concurrency integration", () => {
 
       const harness = await createIntegrationHarness({
         builtinPlugins: ["environment-git-worktree"],
+        realFirstPartyProviderBridges: true,
       });
 
       try {

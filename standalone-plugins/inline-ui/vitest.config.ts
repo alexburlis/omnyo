@@ -1,11 +1,25 @@
-import { defineConfig } from "vitest/config";
+import { defineWorkspaceTestConfig, sharedWorkerProjects } from "../../vitest.shared.js";
 
-export default defineConfig({
+export default defineWorkspaceTestConfig({
   test: {
-    name: "omnyo-plugin-inline-ui",
-    environment: "jsdom",
-    include: ["*.test.{ts,tsx}", "tests/*.test.tsx"],
-    exclude: ["node_modules/**"],
     passWithNoTests: true,
+    projects: [
+      ...sharedWorkerProjects({
+        pkgDir: import.meta.dirname,
+        name: "omnyo-plugin-inline-ui",
+        include: ["*.test.ts"],
+        exclude: ["node_modules/**", "dist/**"],
+      }),
+      {
+        extends: true,
+        test: {
+          name: "omnyo-plugin-inline-ui:ui",
+          environment: "jsdom",
+          pool: "forks",
+          include: ["*.test.tsx", "tests/*.test.tsx"],
+          exclude: ["node_modules/**", "dist/**"],
+        },
+      },
+    ],
   },
 });

@@ -9,6 +9,259 @@ import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 const GLOBAL_OBJECT = String.raw`(?:window|globalThis|global|document|navigator|process|[A-Z][\w$]*\.prototype)`;
 
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  "return",
+  "throw",
+  "case",
+  "delete",
+  "void",
+  "typeof",
+  "await",
+  "yield",
+  "in",
+  "of",
+  "instanceof",
+  "new",
+  "else",
+  "do",
+]);
+
+function isIdentChar(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95 ||
+    code === 36
+  );
+}
+
+/**
+ * Strip comments, quoted string literals, regex literals, and static template
+ * chunks (while preserving `${...}` template expressions) so comment/string
+ * examples of `process.env =` or `vi.useFakeTimers(` do not falsely force
+ * isolated worker forks.
+ */
+function stripCommentsAndLiterals(source: string): string {
+  const out: string[] = [];
+  const templateBraceDepths: number[] = [];
+  let braceDepth = 0;
+  let canStartRegex = true;
+  let lastWord = "";
+  let i = 0;
+  const len = source.length;
+
+  const pushSpaces = (from: number, to: number) => {
+    for (let k = from; k < to; k += 1) {
+      out.push(source[k] === "\n" ? "\n" : " ");
+    }
+  };
+
+  while (i < len) {
+    const ch = source.charAt(i);
+    const next = source.charAt(i + 1);
+
+    if (ch === "/" && next === "/") {
+      const start = i;
+      i += 2;
+
+      while (i < len && source[i] !== "\n") i += 1;
+      pushSpaces(start, i);
+      continue;
+    }
+
+    if (ch === "/" && next === "*") {
+      const start = i;
+      i += 2;
+
+      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+
+      if (i < len) i += 2;
+      pushSpaces(start, i);
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      const start = i;
+      i += 1;
+
+      while (i < len) {
+        if (source[i] === "\\") {
+          i += 2;
+        } else if (source[i] === quote) {
+          i += 1;
+          break;
+        } else {
+          i += 1;
+        }
+      }
+
+      pushSpaces(start, i);
+      canStartRegex = false;
+      lastWord = "";
+      continue;
+    }
+
+    if (ch === "`") {
+      const start = i;
+      i += 1;
+
+      while (i < len) {
+        if (source[i] === "\\") {
+          i += 2;
+        } else if (source[i] === "$" && source[i + 1] === "{") {
+          pushSpaces(start, i + 2);
+          i += 2;
+          templateBraceDepths.push(braceDepth);
+          braceDepth += 1;
+          canStartRegex = true;
+          lastWord = "";
+          break;
+        } else if (source[i] === "`") {
+          i += 1;
+          pushSpaces(start, i);
+          canStartRegex = false;
+          lastWord = "";
+          break;
+        } else {
+          i += 1;
+        }
+      }
+
+      if (i > start && out.length < i) {
+        pushSpaces(start, i);
+      }
+
+      continue;
+    }
+
+    if (ch === "/" && canStartRegex) {
+      const start = i;
+      i += 1;
+      let inClass = false;
+
+      while (i < len) {
+        const rc = source.charAt(i);
+
+        if (rc === "\\") {
+          i += 2;
+        } else if (rc === "[") {
+          inClass = true;
+          i += 1;
+        } else if (rc === "]" && inClass) {
+          inClass = false;
+          i += 1;
+        } else if (rc === "/" && !inClass) {
+          i += 1;
+
+          while (i < len && /[a-z]/i.test(source[i] ?? "")) i += 1;
+          break;
+        } else if (rc === "\n") {
+          break;
+        } else {
+          i += 1;
+        }
+      }
+
+      pushSpaces(start, i);
+      canStartRegex = false;
+      lastWord = "";
+      continue;
+    }
+
+    if (
+      ch === "}" &&
+      templateBraceDepths.length > 0 &&
+      braceDepth - 1 === templateBraceDepths[templateBraceDepths.length - 1]
+    ) {
+      templateBraceDepths.pop();
+      braceDepth -= 1;
+      const start = i;
+      out.push(" ");
+      i += 1;
+
+      while (i < len) {
+        if (source[i] === "\\") {
+          i += 2;
+        } else if (source[i] === "$" && source[i + 1] === "{") {
+          pushSpaces(start + 1, i + 2);
+          i += 2;
+          templateBraceDepths.push(braceDepth);
+          braceDepth += 1;
+          canStartRegex = true;
+          lastWord = "";
+          break;
+        } else if (source[i] === "`") {
+          i += 1;
+          pushSpaces(start + 1, i);
+          canStartRegex = false;
+          lastWord = "";
+          break;
+        } else {
+          i += 1;
+        }
+      }
+
+      if (out.length < i) {
+        pushSpaces(start + 1, i);
+      }
+
+      continue;
+    }
+
+    out.push(ch);
+
+    if (ch === "{") {
+      braceDepth += 1;
+      canStartRegex = true;
+      lastWord = "";
+    } else if (ch === "}") {
+      if (braceDepth > 0) braceDepth -= 1;
+      canStartRegex = true;
+      lastWord = "";
+    } else if (
+      ch === "(" ||
+      ch === "[" ||
+      ch === "," ||
+      ch === ";" ||
+      ch === ":" ||
+      ch === "=" ||
+      ch === "!" ||
+      ch === "&" ||
+      ch === "|" ||
+      ch === "^" ||
+      ch === "~" ||
+      ch === "+" ||
+      ch === "-" ||
+      ch === "*" ||
+      ch === "%" ||
+      ch === "<" ||
+      ch === ">" ||
+      ch === "?"
+    ) {
+      canStartRegex = true;
+      lastWord = "";
+    } else if (ch === ")" || ch === "]") {
+      canStartRegex = false;
+      lastWord = "";
+    } else if (isIdentChar(source.charCodeAt(i))) {
+      lastWord += ch;
+      canStartRegex = false;
+    } else if (!/\s/.test(ch)) {
+      lastWord = "";
+      canStartRegex = false;
+    } else if (lastWord.length > 0 && REGEX_PRECEDING_KEYWORDS.has(lastWord)) {
+      canStartRegex = true;
+      lastWord = "";
+    }
+
+    i += 1;
+  }
+
+  return out.join("");
+}
+
 const GLOBAL_TARGET = String.raw`(?:${GLOBAL_OBJECT}|\(\s*${GLOBAL_OBJECT}\s+as\b[^)]*\))`;
 
 const GLOBAL_MEMBER = String.raw`(?:\.[A-Za-z_$][\w$]*|\[[^\]]+\])`;
@@ -90,6 +343,7 @@ interface IsolationScan {
   aliases: Record<string, string>;
   memo: Map<string, boolean>;
   visiting: Set<string>;
+  dirEntries: Map<string, Set<string> | null>;
 }
 
 function isFile(filePath: string): boolean {
@@ -98,6 +352,37 @@ function isFile(filePath: string): boolean {
   } catch {
     return false;
   }
+}
+
+function isFileCached(filePath: string, scan: IsolationScan): boolean {
+  const dir = path.dirname(filePath);
+  const name = path.basename(filePath);
+  let entries = scan.dirEntries.get(dir);
+
+  if (entries === undefined) {
+    try {
+      const dirents = readdirSync(dir, { withFileTypes: true });
+      const fileNames = new Set<string>();
+
+      for (const dirent of dirents) {
+        if (dirent.isFile()) {
+          fileNames.add(dirent.name);
+        } else if (dirent.isSymbolicLink()) {
+          if (isFile(path.join(dir, dirent.name))) {
+            fileNames.add(dirent.name);
+          }
+        }
+      }
+
+      entries = fileNames;
+    } catch {
+      entries = null;
+    }
+
+    scan.dirEntries.set(dir, entries);
+  }
+
+  return entries !== null && entries.has(name);
 }
 
 function resolveLocalImport(
@@ -143,7 +428,7 @@ function resolveLocalImport(
       continue;
     }
 
-    if (!isFile(candidate)) continue;
+    if (!isFileCached(candidate, scan)) continue;
 
     return isTestSupportModule(relative) ? candidate : null;
   }
@@ -151,15 +436,19 @@ function resolveLocalImport(
   return null;
 }
 
-function requiresIsolation(file: string, scan: IsolationScan): boolean {
+function requiresIsolation(
+  file: string,
+  scan: IsolationScan,
+  preloadedSource?: string,
+): boolean {
   const memo = scan.memo.get(file);
 
   if (memo !== undefined) return memo;
 
   if (scan.visiting.has(file)) return false;
   scan.visiting.add(file);
-  const source = readFileSync(file, "utf8");
-  let result = ISOLATION_REQUIRING_API.test(source);
+  const source = preloadedSource ?? readFileSync(file, "utf8");
+  let result = ISOLATION_REQUIRING_API.test(stripCommentsAndLiterals(source));
 
   if (!result) {
     for (const match of source.matchAll(IMPORT_SPECIFIER)) {
@@ -191,6 +480,7 @@ export function partitionTestFiles(
     aliases: options.aliases ?? {},
     memo: new Map(),
     visiting: new Set(),
+    dirEntries: new Map(),
   };
 
   const sharedByEnvironment = new Map<string | null, Set<string>>();
@@ -204,7 +494,7 @@ export function partitionTestFiles(
 
     if (
       ISOLATED_ENVIRONMENTS.has(environment ?? "node") ||
-      requiresIsolation(fullPath, scan)
+      requiresIsolation(fullPath, scan, source)
     ) {
       isolated.add(relative);
     } else {
@@ -259,9 +549,14 @@ export function partitionTestFiles(
   return { shared, isolated: [...isolated].sort() };
 }
 
-type TestProjects = NonNullable<
-  NonNullable<ViteUserConfig["test"]>["projects"]
->;
+export interface SharedWorkerProjectConfig extends ViteUserConfig {
+  extends: true;
+  test: NonNullable<ViteUserConfig["test"]> & {
+    name: string;
+    include: string[];
+    exclude: string[];
+  };
+}
 
 export interface SharedWorkerProjectsArgs {
   pkgDir: string;
@@ -269,21 +564,47 @@ export interface SharedWorkerProjectsArgs {
   include: string[];
   exclude?: string[];
   aliases?: Record<string, string>;
+  partition?: TestFilePartition;
+  sharedPool?: "threads" | "forks";
+}
+
+function matchesGlobList(
+  relativeFile: string,
+  patterns: readonly string[],
+): boolean {
+  return patterns.some((rawPattern) => {
+    const pattern = rawPattern.replace(/^\.\//u, "");
+
+    return (
+      relativeFile === pattern || path.posix.matchesGlob(relativeFile, pattern)
+    );
+  });
 }
 
 export function sharedWorkerProjects(
   args: SharedWorkerProjectsArgs,
-): TestProjects {
+): SharedWorkerProjectConfig[] {
   const exclude = args.exclude ?? ["dist/**", "node_modules/**"];
   const options: PartitionOptions = {};
 
   if (args.aliases !== undefined) options.aliases = args.aliases;
 
-  const partition = partitionTestFiles(
-    args.pkgDir,
-    args.include.map(globRoot),
-    options,
-  );
+  const rawPartition =
+    args.partition ??
+    partitionTestFiles(args.pkgDir, args.include.map(globRoot), options);
+
+  const keepFile = (file: string) =>
+    matchesGlobList(file, args.include) && !matchesGlobList(file, exclude);
+
+  const partition: TestFilePartition = {
+    shared: rawPartition.shared
+      .map((group) => ({
+        environment: group.environment,
+        files: group.files.filter(keepFile),
+      }))
+      .filter((group) => group.files.length > 0),
+    isolated: rawPartition.isolated.filter(keepFile),
+  };
 
   const allFiles = [
     ...partition.shared.flatMap((group) => group.files),
@@ -294,37 +615,41 @@ export function sharedWorkerProjects(
     return [
       {
         extends: true,
-        test: { name: args.name, include: args.include, exclude },
+        test: {
+          name: args.name,
+          include: args.include,
+          exclude,
+          pool: args.sharedPool ?? "forks",
+        },
       },
     ];
   }
 
-  const otherFiles = (own: readonly string[]) => {
-    const ownSet = new Set(own);
-
-    return allFiles.filter((file) => !ownSet.has(file));
-  };
-
-  const projects: TestProjects = partition.shared.map((group) => ({
-    extends: true,
-    test: {
-      name:
-        group.environment === null
-          ? args.name
-          : `${args.name}:${group.environment}`,
-      include: args.include,
-      exclude: [...exclude, ...otherFiles(group.files)],
-      isolate: false,
-    },
-  }));
+  const projects: SharedWorkerProjectConfig[] = partition.shared.map(
+    (group) => ({
+      extends: true,
+      test: {
+        name:
+          group.environment === null
+            ? args.name
+            : `${args.name}:${group.environment}`,
+        include: group.files,
+        exclude,
+        isolate: false,
+        pool: args.sharedPool ?? "forks",
+      },
+    }),
+  );
 
   if (partition.isolated.length > 0) {
     projects.push({
       extends: true,
       test: {
         name: `${args.name}:isolated`,
-        include: args.include,
-        exclude: [...exclude, ...otherFiles(partition.isolated)],
+        include: partition.isolated,
+        exclude,
+        pool: "forks",
+        env: { OMNYO_VITEST_ISOLATED: "1" },
       },
     });
   }
@@ -441,6 +766,8 @@ export function defineWorkspaceTestConfig(
       },
       test: {
         experimental: { fsModuleCache: true },
+        unstubGlobals: true,
+        unstubEnvs: true,
         env: {
           GIT_CONFIG_COUNT: "2",
           GIT_CONFIG_KEY_0: "commit.gpgsign",

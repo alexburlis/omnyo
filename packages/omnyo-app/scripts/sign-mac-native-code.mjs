@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { mapLimit } from "../../../scripts/lib/build-cache.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -61,9 +62,9 @@ export async function machOFileType(path) {
 }
 
 export async function findMachOFiles(root, relativeRoots) {
-  const found = [];
+  const candidates = [];
 
-  async function visit(relative) {
+  async function collect(relative, rootIndex) {
     const absolute = join(root, relative);
 
     const entries = await readdir(absolute, { withFileTypes: true }).catch(
@@ -75,21 +76,33 @@ export async function findMachOFiles(root, relativeRoots) {
 
     if (entries === null) return;
 
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      const path = relative + "/" + entry.name;
+    await Promise.all(
+      entries.map(async (entry) => {
+        const path = `${relative}/${entry.name}`;
 
-      if (entry.isDirectory()) await visit(path);
-      else if (entry.isFile()) {
-        const fileType = await machOFileType(join(root, path));
-
-        if (fileType !== null) found.push({ path, fileType });
-      }
-    }
+        if (entry.isDirectory()) await collect(path, rootIndex);
+        else if (entry.isFile()) candidates.push({ path, rootIndex });
+      }),
+    );
   }
 
-  for (const relativeRoot of relativeRoots) await visit(relativeRoot);
+  await Promise.all(
+    relativeRoots.map((relativeRoot, rootIndex) =>
+      collect(relativeRoot, rootIndex),
+    ),
+  );
 
-  return found;
+  candidates.sort(
+    (a, b) => a.rootIndex - b.rootIndex || a.path.localeCompare(b.path),
+  );
+
+  const probed = await mapLimit(candidates, 32, async ({ path }) => {
+    const fileType = await machOFileType(join(root, path));
+
+    return fileType === null ? null : { path, fileType };
+  });
+
+  return probed.filter((entry) => entry !== null);
 }
 
 export function selectDeveloperIdIdentity(findIdentityOutput, team) {

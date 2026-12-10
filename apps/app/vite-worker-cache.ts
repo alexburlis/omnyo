@@ -256,8 +256,10 @@ export function cachedWorkerBundles(cacheDirectory?: string): Plugin {
           const meta = parseWorkerCacheMeta(parsed);
 
           if (meta !== null) {
+            let needsMetaRefresh = false;
+
             const depsOk = (
-              await mapLimit(meta.deps, 32, async (dep) => {
+              await mapLimit(meta.deps, 32, async (dep, index) => {
                 const absDep = isAbsolute(dep.path)
                   ? dep.path
                   : resolve(baseRoot, dep.path);
@@ -266,19 +268,51 @@ export function cachedWorkerBundles(cacheDirectory?: string): Plugin {
                   const info = await stat(absDep);
 
                   if (info.mtimeMs === dep.mtimeMs && info.size === dep.size) {
-                    return absDep;
+                    return { index, absDep, record: dep };
                   }
 
                   const bytes = await readFile(absDep);
 
-                  return sha256Hex(bytes) === dep.sha256 ? absDep : null;
+                  if (sha256Hex(bytes) !== dep.sha256) {
+                    return null;
+                  }
+
+                  needsMetaRefresh = true;
+
+                  return {
+                    index,
+                    absDep,
+                    record: {
+                      ...dep,
+                      mtimeMs: info.mtimeMs,
+                      size: info.size,
+                    },
+                  };
                 } catch {
                   return null;
                 }
               })
-            ).filter((value): value is string => value !== null);
+            ).filter(
+              (
+                value,
+              ): value is {
+                index: number;
+                absDep: string;
+                record: WorkerDepRecord;
+              } => value !== null,
+            );
 
             if (depsOk.length === meta.deps.length) {
+              if (needsMetaRefresh) {
+                for (const entry of depsOk) {
+                  meta.deps[entry.index] = entry.record;
+                }
+
+                await atomicWriteFile(metaPath, JSON.stringify(meta)).catch(
+                  () => undefined,
+                );
+              }
+
               const blobs = await mapLimit(meta.files, 16, async (file) => {
                 const raw = await readFile(
                   join(cacheDir, "blobs", file.blobHash),
@@ -294,8 +328,8 @@ export function cachedWorkerBundles(cacheDirectory?: string): Plugin {
                 };
               });
 
-              for (const absDep of depsOk) {
-                this.addWatchFile(absDep);
+              for (const entry of depsOk) {
+                this.addWatchFile(entry.absDep);
               }
 
               for (const blob of blobs) {

@@ -1,6 +1,8 @@
 /// <reference types="vitest/jsdom" />
 
-import "@omnyo/shared-ui/icon-extended";
+if (typeof window !== "undefined") {
+  await import("@omnyo/shared-ui/icon-extended");
+}
 
 if (typeof globalThis.navigator === "undefined") {
   Object.defineProperty(globalThis, "navigator", {
@@ -140,3 +142,5 @@ if (typeof window !== "undefined" && !window.IntersectionObserver) {
   window.IntersectionObserver =
     IntersectionObserverPolyfill as unknown as typeof IntersectionObserver;
 }
+
+export {};

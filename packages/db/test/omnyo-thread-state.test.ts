@@ -1,22 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { parseStoredThreadEvent, threadScope } from "@omnyo/domain";
 import {
-  createConnection,
   createProject,
   createThread,
   insertEvents,
   listLatestThreadStateEventRowsByThreadIds,
-  migrate,
   noopNotifier,
   upsertHost,
 } from "../src/index.js";
+import { createMigratedConnection } from "./helpers/migrated-connection.js";
 
 describe("Omnyo historical provider state", () => {
   it("selects the latest state across exact historical and current kinds without rewriting rows", () => {
-    const db = createConnection(":memory:");
+    const db = createMigratedConnection();
 
     try {
-      migrate(db);
       const host = upsertHost(db, noopNotifier, { name: "owner" });
 
       const { project } = createProject(db, noopNotifier, {

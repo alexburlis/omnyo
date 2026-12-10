@@ -1,5 +1,6 @@
 import { readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
+import { mapLimit } from "./lib/build-cache.mjs";
 import { pluginPackageJsonSchema } from "../packages/domain/src/plugin-manifest.ts";
 import {
   buildPluginApp,
@@ -47,7 +48,7 @@ if (typeof runtimePackage.version !== "string") {
   throw new Error("packages/omnyo-app/package.json is missing a version");
 }
 
-for (const plugin of selected) {
+await mapLimit(selected, 8, async (plugin) => {
   const definition = officialByName.get(plugin);
 
   const rootDirectory = resolve(
@@ -62,19 +63,15 @@ for (const plugin of selected) {
     JSON.parse(await readFile(resolve(rootDirectory, "package.json"), "utf8")),
   );
 
-  const server = await buildPluginServer(
-    rootDirectory,
-    runtimePackage.version,
-    toolchain,
-  );
-
-  const app = manifest.omnyo.app
-    ? await buildPluginApp(rootDirectory, runtimePackage.version, toolchain)
-    : null;
-
-  const host = manifest.omnyo.host
-    ? await buildPluginHost(rootDirectory, runtimePackage.version, toolchain)
-    : null;
+  const [server, app, host] = await Promise.all([
+    buildPluginServer(rootDirectory, runtimePackage.version, toolchain),
+    manifest.omnyo.app
+      ? buildPluginApp(rootDirectory, runtimePackage.version, toolchain)
+      : Promise.resolve(null),
+    manifest.omnyo.host
+      ? buildPluginHost(rootDirectory, runtimePackage.version, toolchain)
+      : Promise.resolve(null),
+  ]);
 
   const outputs = [server.jsPath, server.metaPath];
 
@@ -84,4 +81,4 @@ for (const plugin of selected) {
 
   if (host !== null) outputs.push(host.jsPath, host.mapPath, host.metaPath);
   console.log(`${plugin}: built ${outputs.join(", ")}`);
-}
+});

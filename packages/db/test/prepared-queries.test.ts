@@ -26,8 +26,8 @@ import {
   prepareCachedQueryVariant,
   STATEMENT_CACHE_SIZE,
 } from "../src/connection.js";
-import { migrate } from "../src/migrate.js";
 import { hosts, threadSearchSegments, threads } from "../src/schema.js";
+import { createMigratedConnection } from "./helpers/migrated-connection.js";
 
 describe("connection statement cache", () => {
   it.each([
@@ -131,8 +131,7 @@ describe("connection prepared queries", () => {
   it.each([getHost, getThread, getProject, getEnvironment])(
     "does not rebuild SQL for warm %s lookups",
     (lookup) => {
-      const db = createConnection(":memory:");
-      migrate(db);
+      const db = createMigratedConnection();
       const compile = vi.spyOn(SQLiteSyncDialect.prototype, "sqlToQuery");
 
       try {
@@ -153,8 +152,7 @@ describe("connection prepared queries", () => {
   );
 
   it("does not rebuild SQL for warm plugin storage, host, running-thread and turn-request reads", () => {
-    const db = createConnection(":memory:");
-    migrate(db);
+    const db = createMigratedConnection();
 
     const calls = [
       () => setPluginKvValue(db, "plugin", "key-1", "value"),
@@ -198,8 +196,7 @@ describe("connection prepared queries", () => {
   it.each([false, true])(
     "reuses search indexing SQL across writes (transactional: %s)",
     (transactional) => {
-      const db = createConnection(":memory:");
-      migrate(db);
+      const db = createMigratedConnection();
 
       try {
         const project = ensurePersonalProject(db);
@@ -302,10 +299,8 @@ describe("connection prepared queries", () => {
   );
 
   it("keeps cached lifecycle lookups parameterized and observes database changes", () => {
-    const db = createConnection(":memory:");
-    const other = createConnection(":memory:");
-    migrate(db);
-    migrate(other);
+    const db = createMigratedConnection();
+    const other = createMigratedConnection();
 
     try {
       const project = ensurePersonalProject(db);
@@ -370,10 +365,8 @@ describe("connection prepared queries", () => {
   });
 
   it("reuses compiled lookups across transactions while seeing writes and rollbacks", () => {
-    const db = createConnection(":memory:");
-    const other = createConnection(":memory:");
-    migrate(db);
-    migrate(other);
+    const db = createMigratedConnection();
+    const other = createMigratedConnection();
 
     try {
       db.insert(hosts)
@@ -414,16 +407,26 @@ describe("connection prepared queries", () => {
   });
 
   it("caches query variants by key per connection and shares across transactions", () => {
-    const db = createConnection(":memory:");
-    const other = createConnection(":memory:");
-    migrate(db);
-    migrate(other);
+    const db = createMigratedConnection();
+    const other = createMigratedConnection();
 
     try {
       db.insert(hosts)
         .values([
-          { id: "h1", name: "alpha", type: "persistent", createdAt: 1, updatedAt: 1 },
-          { id: "h2", name: "beta", type: "persistent", createdAt: 2, updatedAt: 2 },
+          {
+            id: "h1",
+            name: "alpha",
+            type: "persistent",
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          {
+            id: "h2",
+            name: "beta",
+            type: "persistent",
+            createdAt: 2,
+            updatedAt: 2,
+          },
         ])
         .run();
 
@@ -447,18 +450,33 @@ describe("connection prepared queries", () => {
               .prepare(),
         ).get({ value }) ?? null;
 
-      expect(lookupByVariant(db, "byId", "h1")).toEqual({ id: "h1", name: "alpha" });
-      expect(lookupByVariant(db, "byName", "beta")).toEqual({ id: "h2", name: "beta" });
+      expect(lookupByVariant(db, "byId", "h1")).toEqual({
+        id: "h1",
+        name: "alpha",
+      });
+      expect(lookupByVariant(db, "byName", "beta")).toEqual({
+        id: "h2",
+        name: "beta",
+      });
       expect(lookupByVariant(other, "byId", "h1")).toBeNull();
 
       const compile = vi.spyOn(SQLiteSyncDialect.prototype, "sqlToQuery");
       const prepare = vi.spyOn(db.$client, "prepare");
 
       try {
-        expect(lookupByVariant(db, "byId", "h2")).toEqual({ id: "h2", name: "beta" });
-        expect(lookupByVariant(db, "byName", "alpha")).toEqual({ id: "h1", name: "alpha" });
+        expect(lookupByVariant(db, "byId", "h2")).toEqual({
+          id: "h2",
+          name: "beta",
+        });
+        expect(lookupByVariant(db, "byName", "alpha")).toEqual({
+          id: "h1",
+          name: "alpha",
+        });
         db.transaction((tx) => {
-          expect(lookupByVariant(tx, "byId", "h1")).toEqual({ id: "h1", name: "alpha" });
+          expect(lookupByVariant(tx, "byId", "h1")).toEqual({
+            id: "h1",
+            name: "alpha",
+          });
         });
         expect(compile).not.toHaveBeenCalled();
         expect(prepare).not.toHaveBeenCalled();

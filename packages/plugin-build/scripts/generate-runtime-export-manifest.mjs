@@ -159,30 +159,32 @@ async function sourceModuleExports(entryPoint) {
 
 const reactVersion = appRequire("react/package.json").version;
 
-const entryChunks = [];
+const [sdkAppExports, runtimeModuleEntries, runtimeSourceEntries] =
+  await Promise.all([
+    sourceModuleExports(
+      path.join(scriptDir, "..", "..", "plugin-sdk", "src", "app.ts"),
+    ),
+    Promise.all(
+      RUNTIME_MODULE_IDS.map(async (id) => [id, await namedExportsOf(id)]),
+    ),
+    Promise.all(
+      Object.entries(RUNTIME_SOURCE_MODULES).map(async ([id, entryPoint]) => [
+        id,
+        await sourceModuleExports(entryPoint),
+      ]),
+    ),
+  ]);
 
-function pushEntry(id, names) {
-  entryChunks.push(
-    `  ${JSON.stringify(id)}: [\n${names
-      .map((name) => `    ${JSON.stringify(name)},`)
-      .join("\n")}\n  ],`,
-  );
-}
+const formatEntry = (id, names) =>
+  `  ${JSON.stringify(id)}: [\n${names
+    .map((name) => `    ${JSON.stringify(name)},`)
+    .join("\n")}\n  ],`;
 
-pushEntry(
-  "@omnyo/plugin-sdk/app",
-  await sourceModuleExports(
-    path.join(scriptDir, "..", "..", "plugin-sdk", "src", "app.ts"),
-  ),
-);
-
-for (const id of RUNTIME_MODULE_IDS) {
-  pushEntry(id, await namedExportsOf(id));
-}
-
-for (const [id, entryPoint] of Object.entries(RUNTIME_SOURCE_MODULES)) {
-  pushEntry(id, await sourceModuleExports(entryPoint));
-}
+const entryChunks = [
+  formatEntry("@omnyo/plugin-sdk/app", sdkAppExports),
+  ...runtimeModuleEntries.map(([id, names]) => formatEntry(id, names)),
+  ...runtimeSourceEntries.map(([id, names]) => formatEntry(id, names)),
+];
 
 const entries = entryChunks.join("\n");
 
@@ -215,15 +217,21 @@ const outPath =
       )
     : path.resolve(process.argv[outFlagIndex + 1]);
 
-await mkdir(path.dirname(outPath), { recursive: true });
+const existing = await readFile(outPath, "utf8").catch(() => null);
 
-const tempPath = `${outPath}.${process.pid}.tmp`;
+if (existing === output) {
+  console.log(`up to date ${outPath} (react@${reactVersion})`);
+} else {
+  await mkdir(path.dirname(outPath), { recursive: true });
 
-try {
-  await writeFile(tempPath, output);
-  await rename(tempPath, outPath);
-} finally {
-  await rm(tempPath, { force: true });
+  const tempPath = `${outPath}.${process.pid}.tmp`;
+
+  try {
+    await writeFile(tempPath, output);
+    await rename(tempPath, outPath);
+  } finally {
+    await rm(tempPath, { force: true });
+  }
+
+  console.log(`wrote ${outPath} (react@${reactVersion})`);
 }
-
-console.log(`wrote ${outPath} (react@${reactVersion})`);
