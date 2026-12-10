@@ -51,6 +51,7 @@ export function AccountAvatar({
         className={cn(
           "account-connection-dot absolute -right-0.5 -bottom-0.5 size-2 rounded-full",
           connection === "connected" && "bg-success",
+          connection === "connecting" && "motion-safe:animate-spin",
           connection === "problem" && "bg-subtle-foreground",
         )}
       >

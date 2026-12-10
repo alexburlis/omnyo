@@ -244,7 +244,7 @@ export function RailSpaceTile({
                   className={cn(
                     "relative flex items-center justify-center",
                     isShowing &&
-                      "[&_svg]:[fill:color-mix(in_oklab,var(--ink)_18%,transparent)]",
+                      "[&_[data-icon-root]]:[fill:color-mix(in_oklab,var(--ink)_18%,transparent)]",
                   )}
                 >
                   <Icon

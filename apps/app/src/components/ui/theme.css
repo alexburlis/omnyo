@@ -1562,6 +1562,7 @@ html[data-native-platform="ios"]
   [data-on-fill],
   .omnyo-sidebar-selected-row,
   [data-highlighted],
+  [class*="data-[highlighted]:bg-"][data-highlighted],
   [data-selected="true"],
   [aria-selected="true"],
   [data-last-hovered],

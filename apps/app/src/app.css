@@ -2383,12 +2383,6 @@ html[data-window-focused="true"]
 .account-connection-dot[data-connection="connecting"] {
   border: 2px solid var(--warning);
   border-right-color: transparent;
-  animation: spin 1s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .account-connection-dot[data-connection="connecting"] {
-    animation: none;
-  }
 }
 
 html[data-window-vibrancy] [data-rail-tile-badge],

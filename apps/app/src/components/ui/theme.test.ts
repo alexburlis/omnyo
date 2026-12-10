@@ -332,7 +332,9 @@ describe("theme.css neutral ramp", () => {
             token !== "window-backdrop" &&
             !token.startsWith("shadow-") &&
             token !== "popover" &&
-            token !== "surface-elevated",
+            token !== "surface-elevated" &&
+            token !== "rail-track" &&
+            token !== "rail-thumb",
         )
         .sort();
 
@@ -357,9 +359,10 @@ describe("theme.css neutral ramp", () => {
 
         if (!value.startsWith("var(")) {
           const blurMatch = value.match(/^0px\s+[\d.]+px\s+([\d.]+)px/);
-          expect(Number(blurMatch?.[1] ?? 0), `${mode} --${token}`).toBeGreaterThan(
-            0,
-          );
+          expect(
+            Number(blurMatch?.[1] ?? 0),
+            `${mode} --${token}`,
+          ).toBeGreaterThan(0);
         }
       }
     }

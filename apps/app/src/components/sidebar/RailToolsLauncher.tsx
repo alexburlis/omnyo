@@ -210,7 +210,7 @@ export function RailToolsLauncher({
                   aria-disabled={disabled || undefined}
                   data-tool-row={tool.id}
                   data-highlighted={isSelected ? "" : undefined}
-                  className="group/tool flex h-8 min-w-0 items-center rounded-md hover:bg-state-hover data-highlighted:bg-state-active"
+                  className="group/tool flex h-8 min-w-0 items-center rounded-md hover:bg-state-hover data-[highlighted]:bg-state-active"
                   onPointerMove={() => {
                     if (!disabled) {
                       setHighlightedId(tool.id);

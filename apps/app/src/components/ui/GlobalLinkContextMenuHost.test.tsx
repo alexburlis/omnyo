@@ -266,9 +266,7 @@ describe("GlobalLinkContextMenuHost", () => {
     fireEvent.contextMenu(screen.getByTestId("route-link"), { button: 2 });
     await screen.findByRole("menu", { name: "Link actions" });
     expect(screen.getByRole("menuitem", { name: "Open" })).toBeTruthy();
-    expect(
-      screen.getByRole("menuitem", { name: "Open in split pane" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Open beside" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Copy link" })).toBeTruthy();
   });
 
