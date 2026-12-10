@@ -1,7 +1,7 @@
 import { jsonValueSchema } from "@omnyo/domain";
 import type { StandardSchemaV1 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
-import type { PluginHookInvocation } from "../plugins/plugin-hook-registry.js";
+import type { PluginHookInvocation } from "../plugins/plugin-extension-bridge.js";
 
 const providerAvailabilitySchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("available") }).strict(),

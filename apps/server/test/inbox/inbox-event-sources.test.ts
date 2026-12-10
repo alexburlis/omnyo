@@ -24,7 +24,7 @@ import {
   sweepCoordinatorCommit,
   sweepWebCommit,
 } from "../../src/services/inbox/waits.js";
-import { setPluginEventSourceBridge } from "../../src/services/plugins/plugin-event-source-registry.js";
+import { setPluginEventSourceBridge } from "../../src/services/plugins/plugin-extension-bridge.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import {

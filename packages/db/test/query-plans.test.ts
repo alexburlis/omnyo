@@ -27,13 +27,8 @@ import {
   getTimelineGroupingContextChangesInRange,
   hasStoredSpawnAgentToolCall,
   hasStoredTerminalClientTurnRequestEvent,
-  listActiveBackgroundTaskCountsByThreadIds,
   listItemEventSpansByItems,
-  listLatestBackgroundTaskStateRowsByItemIds,
-  listLatestOpenBackgroundTaskStateRowsForThread,
   listLatestThreadStateEventRowsByThreadIds,
-  listOpenBackgroundTaskItemRowsForHost,
-  listOpenBackgroundTaskItemRowsForThread,
   listOpenTurnInputAcceptedRowsByThreadIds,
   listStoredBufferedTextDeltaRowsByItems,
   listStoredClientTurnRequestIdsInRange,
@@ -50,6 +45,13 @@ import {
   pruneTokenUsageEventsInTransaction,
   type ScopedItemRef,
 } from "../src/data/events.js";
+import {
+  listActiveBackgroundTaskCountsByThreadIds,
+  listLatestBackgroundTaskStateRowsByItemIds,
+  listLatestOpenBackgroundTaskStateRowsForThread,
+  listOpenBackgroundTaskItemRowsForHost,
+  listOpenBackgroundTaskItemRowsForThread,
+} from "../src/data/background-work.js";
 import { upsertHost } from "../src/data/hosts.js";
 import { getDatabaseMaintenanceActivity } from "../src/data/maintenance.js";
 import {

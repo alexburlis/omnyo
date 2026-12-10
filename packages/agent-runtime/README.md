@@ -140,7 +140,7 @@ Consumer (host-daemon)
        │   └─ shutdown()
        │
        ├─ BridgeProtocolAdapter        The one adapter: builds canonical
-       │   ├─ buildCommandPlan()       Provider Bridge Protocol requests,
+       │   ├─ requests                 Provider Bridge Protocol requests,
        │   ├─ translateEvent()         assembles `thread/delta` notifications
        │   └─ decodeToolCallRequest()  into ThreadEvents, decodes tool calls
        │                               and interactive requests

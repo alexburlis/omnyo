@@ -3,12 +3,7 @@ import {
   threadTimelineResponseSchema,
   type ThreadTimelineResponse,
 } from "@omnyo/server-contract";
-import type { ThreadTimelinePageRequest } from "../../../src/services/threads/timeline-pagination.js";
-import {
-  buildThreadTimelineCacheKey,
-  createThreadTimelineCache,
-  type ThreadTimelineCacheKeyArgs,
-} from "../../../src/services/threads/timeline-cache.js";
+import { createThreadTimelineCache } from "../../../src/services/threads/timeline-cache.js";
 
 interface WeightedThreadTimelineCacheOptions {
   maxBytes?: number;
@@ -73,25 +68,6 @@ function validResponse(
     makeResponse(rowCount, detailCharsPerRow),
   );
 }
-
-const latestPage: ThreadTimelinePageRequest = {
-  kind: "latest",
-  segmentLimit: 20,
-};
-
-const baseKeyArgs: ThreadTimelineCacheKeyArgs = {
-  threadId: "thr_x",
-  maxSeq: 10,
-  status: "idle",
-  environmentId: null,
-  page: latestPage,
-  includeNestedRows: false,
-  deferContent: false,
-  summaryOnly: false,
-  includeClearedContextHistory: false,
-  includeDiagnosticOperations: false,
-  completedTurnDisplay: "collapse",
-};
 
 describe("createThreadTimelineCache", () => {
   it("builds once for the same key and serves cached on repeat", () => {
@@ -303,55 +279,5 @@ describe("createThreadTimelineCache", () => {
     const older = vi.fn(() => olderPage);
     cache.getOrBuild("thr_active", "older-10", older, "older");
     expect(older).not.toHaveBeenCalled();
-  });
-});
-
-describe("buildThreadTimelineCacheKey", () => {
-  it("differs when any projection input differs", () => {
-    const base = buildThreadTimelineCacheKey(baseKeyArgs);
-
-    const variants: ThreadTimelineCacheKeyArgs[] = [
-      { ...baseKeyArgs, maxSeq: 11 },
-      { ...baseKeyArgs, status: "active" },
-      { ...baseKeyArgs, environmentId: "env_1" },
-      { ...baseKeyArgs, includeNestedRows: true },
-      { ...baseKeyArgs, summaryOnly: true },
-      { ...baseKeyArgs, includeDiagnosticOperations: true },
-      { ...baseKeyArgs, completedTurnDisplay: "flat" },
-      {
-        ...baseKeyArgs,
-        page: {
-          kind: "older",
-          segmentLimit: 20,
-          beforeCursor: { anchorSeq: 5, anchorId: "a5" },
-        },
-      },
-    ];
-
-    for (const variant of variants) {
-      expect(buildThreadTimelineCacheKey(variant)).not.toBe(base);
-    }
-  });
-
-  it("distinguishes older-page cursors", () => {
-    const cursorA = buildThreadTimelineCacheKey({
-      ...baseKeyArgs,
-      page: {
-        kind: "older",
-        segmentLimit: 20,
-        beforeCursor: { anchorSeq: 5, anchorId: "a5" },
-      },
-    });
-
-    const cursorB = buildThreadTimelineCacheKey({
-      ...baseKeyArgs,
-      page: {
-        kind: "older",
-        segmentLimit: 20,
-        beforeCursor: { anchorSeq: 6, anchorId: "a6" },
-      },
-    });
-
-    expect(cursorA).not.toBe(cursorB);
   });
 });

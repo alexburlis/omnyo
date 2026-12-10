@@ -29,7 +29,7 @@ import {
   queuedThreadMessages,
   pendingInteractions,
 } from "../schema.js";
-import { listActiveBackgroundTaskCountsByThreadIds } from "./events.js";
+import { listActiveBackgroundTaskCountsByThreadIds } from "./background-work.js";
 import { listRetryingFailures } from "./thread-failures.js";
 
 export function toThreadQuestion(

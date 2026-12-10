@@ -10,10 +10,10 @@ import { createProject } from "../../src/data/projects.js";
 import {
   archiveThread,
   createThread,
-  searchThreadsWithPendingInteractionState,
   updateThread,
   upsertThreadSearchSegments,
 } from "../../src/data/threads.js";
+import { searchThreadsWithPendingInteractionState } from "../helpers/migrated-connection.js";
 import {
   dropHostAvailabilityColumn,
   dropReplayCreatedTables,

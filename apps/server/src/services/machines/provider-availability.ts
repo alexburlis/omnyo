@@ -7,7 +7,7 @@ import {
   invokeMachineProvider,
   machineProviderDecisionTimeoutMs,
   type PluginMachineProviderRecord,
-} from "../plugins/plugin-machine-provider-registry.js";
+} from "../plugins/plugin-extension-bridge.js";
 
 export function machineProviderAcceptsEmptyInputs(
   record: PluginMachineProviderRecord,

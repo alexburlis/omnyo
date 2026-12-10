@@ -6,10 +6,12 @@ import { createProject } from "../../src/data/projects.js";
 import {
   archiveThread,
   createThread,
-  searchThreadsWithPendingInteractionState,
   upsertThreadSearchSegments,
 } from "../../src/data/threads.js";
-import { createMigratedConnection } from "../helpers/migrated-connection.js";
+import {
+  createMigratedConnection,
+  searchThreadsWithPendingInteractionState,
+} from "../helpers/migrated-connection.js";
 
 interface FixtureThread {
   title: string | null;

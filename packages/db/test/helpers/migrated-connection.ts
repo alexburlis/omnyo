@@ -16,6 +16,11 @@ import type {
   DbConnection,
   CreateConnectionOptions,
 } from "../../src/connection.js";
+import {
+  findThreadSearchMatches,
+  hydrateThreadSearchMatches,
+  type SearchThreadsWithPendingInteractionStateArgs,
+} from "../../src/data/threads.js";
 import { migrate } from "../../src/migrate.js";
 
 const dbPackageRoot = resolve(
@@ -159,4 +164,11 @@ export function createMigratedConnection(
   options: CreateConnectionOptions = {},
 ): DbConnection {
   return createConnection(getMigratedTemplate(), options);
+}
+
+export function searchThreadsWithPendingInteractionState(
+  db: DbConnection,
+  args: SearchThreadsWithPendingInteractionStateArgs,
+) {
+  return hydrateThreadSearchMatches(db, findThreadSearchMatches(db, args));
 }

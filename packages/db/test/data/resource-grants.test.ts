@@ -1,4 +1,6 @@
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { teamMembers } from "../../src/schema.js";
 import {
   createResourceGrant,
   beginTeamMemberRemoval,
@@ -8,12 +10,10 @@ import {
   updateResourceGrantPermission,
   ensureLocalOwnerTeamMember,
   getTeamMember,
-  deleteTeamMember,
   getMembershipGeneration,
   listActiveResourceGrants,
   listResourceGrantsForSubject,
   revokeResourceGrant,
-  revokeResourceGrantsForSubject,
   syncRelayTeamRoster,
   upsertTeamMember,
 } from "../../src/index.js";
@@ -111,14 +111,6 @@ describe("resource grants", () => {
       ).toEqual([workspace.id]);
 
       expect(
-        revokeResourceGrantsForSubject(db, {
-          subjectType: "user",
-          subjectId: "member_a",
-          membershipGeneration: 1,
-        }),
-      ).toBe(1);
-
-      expect(
         listActiveResourceGrants(db, { ...grant, membershipGeneration: 2 }),
       ).toHaveLength(1);
 
@@ -199,7 +191,12 @@ describe("resource grants", () => {
         membershipGeneration: 0,
       });
 
-      expect(deleteTeamMember(db, member.userId)).toBe(true);
+      expect(
+        db
+          .delete(teamMembers)
+          .where(eq(teamMembers.userId, member.userId))
+          .run().changes,
+      ).toBe(1);
 
       const second = upsertTeamMember(db, member);
 

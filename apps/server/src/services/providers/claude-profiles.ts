@@ -11,12 +11,10 @@ import type {
   ClaudeProfileBinding,
   ClaudeProfileSelection,
 } from "@omnyo/domain";
-import {
-  CLAUDE_PROFILE_USAGE_PROTOCOL_VERSION,
-  CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION,
-  type ClaudeProfile,
-  type ClaudeProfileManagementRequest,
-  type ClaudeProfileManagementResult,
+import type {
+  ClaudeProfile,
+  ClaudeProfileManagementRequest,
+  ClaudeProfileManagementResult,
 } from "@omnyo/host-daemon-contract";
 import type {
   SystemClaudeProfilesRequest,
@@ -35,8 +33,6 @@ import {
   createAsyncTtlMemo,
   type AsyncTtlMemo,
 } from "../lib/async-ttl-memo.js";
-
-export const NATIVE_CLAUDE_PROFILE_PROTOCOL = 264;
 
 type ClaudeProfileListHostResult = Extract<
   ClaudeProfileManagementResult,
@@ -146,7 +142,6 @@ type HostSupportStatus = "supported" | "host-disconnected" | "unsupported";
 function hostSupportStatus(
   deps: WorkSessionDeps,
   hostId: string,
-  minimumProtocol = NATIVE_CLAUDE_PROFILE_PROTOCOL,
 ): HostSupportStatus {
   if (
     !deps.config.nativeClaudeProfilesOwnerPilotAvailable ||
@@ -161,18 +156,13 @@ function hostSupportStatus(
   if (session === null || session.status !== "active")
     return "host-disconnected";
 
-  return deps.hub.getDaemonPlatformForHost(hostId) === "darwin" &&
-    session.protocolVersion >= minimumProtocol
+  return deps.hub.getDaemonPlatformForHost(hostId) === "darwin"
     ? "supported"
     : "unsupported";
 }
 
-function supportedHost(
-  deps: WorkSessionDeps,
-  hostId: string,
-  minimumProtocol = NATIVE_CLAUDE_PROFILE_PROTOCOL,
-): boolean {
-  return hostSupportStatus(deps, hostId, minimumProtocol) === "supported";
+function supportedHost(deps: WorkSessionDeps, hostId: string): boolean {
+  return hostSupportStatus(deps, hostId) === "supported";
 }
 
 function requireProfileHost(deps: WorkSessionDeps, hostId: string): void {
@@ -350,36 +340,12 @@ export async function manageClaudeProfiles(
 
   requireProfileHost(deps, request.hostId);
 
-  if (
-    request.action === "disable" &&
-    !supportedHost(
-      deps,
-      request.hostId,
-      CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION,
-    )
-  )
-    throw new ApiError(
-      409,
-      "claude_profile_disable_unavailable",
-      "Update this machine before disabling a Claude account.",
-    );
-
   if (request.action === "usage") {
     const { hostId, profileId } = request;
 
-    const sessionId = deps.hub.getDaemonSessionIdForHost(hostId);
-
-    const session =
-      sessionId === null ? null : getSessionById(deps.db, { sessionId });
-
     const bridgeLaunch = resolveBridgeLaunchForProviderId(deps, "claude-code");
 
-    if (
-      session === null ||
-      session.protocolVersion < CLAUDE_PROFILE_USAGE_PROTOCOL_VERSION ||
-      bridgeLaunch === null
-    )
-      unavailable();
+    if (!supportedHost(deps, hostId) || bridgeLaunch === null) unavailable();
 
     return claudeProfileUsageCache(deps).run(
       `${hostId} ${profileId}`,

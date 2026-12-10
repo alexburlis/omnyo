@@ -11,7 +11,7 @@ import {
   listPublicHostsWithStatus,
   requirePublicProject,
 } from "../lib/entity-lookup.js";
-import type { PluginEnvironmentProviderRecord } from "../plugins/plugin-environment-provider-registry.js";
+import type { PluginEnvironmentProviderRecord } from "../plugins/plugin-extension-bridge.js";
 import {
   environmentProviderMatchesContext,
   resolveGitCheckoutAvailability,

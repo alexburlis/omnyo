@@ -1,13 +1,10 @@
 import { threadIdentityResultSchema } from "@omnyo/provider-bridge-protocol";
 import {
   ignoredJsonRpcResultSchema,
-  type ProviderCommandPlan,
-  type ProviderRequestCommandPlan,
   type SendJsonRpcRequestArgs,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import type { z } from "zod";
 import { toProviderExecutionContext } from "./execution-options.js";
-import type { AdapterCommand } from "./provider-adapter.js";
 import type { RuntimeProviderProcess } from "./runtime-provider-process.js";
 import type { AgentRuntime } from "./types.js";
 
@@ -88,11 +85,6 @@ export interface ThreadRewindManagerDeps {
     threadId: string;
   }) => Promise<void>;
   releaseIdleProviderProcess: (proc: RuntimeProviderProcess) => Promise<void>;
-  requireProviderRequestPlan: (args: {
-    commandType: AdapterCommand["type"];
-    plan: ProviderCommandPlan;
-    providerId: string;
-  }) => ProviderRequestCommandPlan;
   sendCommand: <TResult>(args: {
     proc: RuntimeProviderProcess;
     message: SendJsonRpcRequestArgs<TResult>["message"];
@@ -146,19 +138,14 @@ export function createThreadRewindManager(deps: ThreadRewindManagerDeps) {
     stagingThreadId: string,
     providerThreadId: string,
   ): Promise<void> {
-    const command = proc.adapter.buildCommandPlan({
-      type: "thread/discard",
-      threadId: stagingThreadId,
-      providerThreadId,
+    await deps.sendCommand({
+      proc,
+      message: proc.adapter.requests.threadDiscard({
+        threadId: stagingThreadId,
+        providerThreadId,
+      }),
+      resultSchema: ignoredJsonRpcResultSchema,
     });
-
-    if (command.kind === "request") {
-      await deps.sendCommand({
-        proc,
-        message: command,
-        resultSchema: ignoredJsonRpcResultSchema,
-      });
-    }
   }
 
   async function discard(leaseId: string): Promise<void> {
@@ -321,8 +308,7 @@ export function createThreadRewindManager(deps: ThreadRewindManagerDeps) {
             threadId,
           });
 
-          const adapterCommand: AdapterCommand = {
-            type: "thread/fork",
+          const command = proc.adapter.requests.threadFork({
             threadId: stagingThreadId,
             cwd: deps.workspacePath,
             sourceProviderThreadId,
@@ -334,12 +320,6 @@ export function createThreadRewindManager(deps: ThreadRewindManagerDeps) {
             }),
             dynamicTools,
             instructionMode,
-          };
-
-          const command = deps.requireProviderRequestPlan({
-            commandType: adapterCommand.type,
-            plan: proc.adapter.buildCommandPlan(adapterCommand),
-            providerId,
           });
 
           const result = await deps.sendCommand({
@@ -447,7 +427,9 @@ export function createThreadRewindManager(deps: ThreadRewindManagerDeps) {
     );
   }
 
-  function rekeyProcessKeys(nextProcessKeys: ReadonlyMap<string, string>): void {
+  function rekeyProcessKeys(
+    nextProcessKeys: ReadonlyMap<string, string>,
+  ): void {
     for (const staged of stagedThreadRewinds.values()) {
       if (staged.state !== "prepared") {
         continue;

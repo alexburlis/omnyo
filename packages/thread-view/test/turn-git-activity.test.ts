@@ -16,14 +16,16 @@ import { EMPTY_ACCEPTED_CLIENT_REQUEST_CONTEXT } from "../src/accepted-client-re
 import {
   buildThreadTimelineFromEvents,
   createThreadTimelineProjectionCheckpoint,
-  formatGitRefLabel,
-  formatGitRemoteLabel,
   formatTurnGitActivitySentence,
   gitActivityCommitWebUrl,
-  gitCommitWebUrl,
   materializeThreadTimelineProjectionCheckpoint,
   summarizeTurnGitActivity,
 } from "../src/index.js";
+import {
+  formatGitRefLabel,
+  formatGitRemoteLabel,
+  gitCommitWebUrl,
+} from "../src/turn-git-activity.js";
 
 type TimelineFixtureEvent = ReturnType<
   TimelineEventFactory[keyof TimelineEventFactory]

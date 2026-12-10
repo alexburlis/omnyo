@@ -336,8 +336,6 @@ export interface PluginSubsystemContext {
   disposeOne: (id: string) => Promise<void>;
   disposeForReplacement: (id: string) => Promise<void>;
   loadOne: (row: InstalledPluginRow) => Promise<string | null>;
-  checkEngineRange: (manifest: PluginManifest) => string | undefined;
-  checkPluginSdkRange: (manifest: PluginManifest) => string | undefined;
   checkCompatibility: (manifest: PluginManifest) => string | undefined;
   sourceKind: (source: string) => "path" | "git" | "npm" | "builtin";
   isPackagedBuiltinEntry: (args: {

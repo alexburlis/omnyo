@@ -7,7 +7,7 @@ import { createDeferredPromise } from "@omnyo/test-helpers";
 import { eq } from "drizzle-orm";
 import { createServerMoveCoordinator } from "../../../../apps/server/src/services/server-move/coordinator.js";
 import { serverAccess } from "../../../../apps/server/src/services/machines/server-access.js";
-import { setServerAccessBridge } from "../../../../apps/server/src/services/plugins/plugin-server-access-registry.js";
+import { setServerAccessBridge } from "../../../../apps/server/src/services/plugins/plugin-extension-bridge.js";
 import {
   createTestServerMoveEnvironment,
   inspectResult,

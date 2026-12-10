@@ -32,7 +32,7 @@ import { runEventSourcePoll } from "../../src/services/inbox/event-source-runner
 import { resetEventSourceHealth } from "../../src/services/inbox/event-sources.js";
 import { runInboxSweep } from "../../src/services/inbox/sweep.js";
 import { STALL_ESCALATED_TO_WAITER } from "../../src/services/inbox/waits.js";
-import { setPluginEventSourceBridge } from "../../src/services/plugins/plugin-event-source-registry.js";
+import { setPluginEventSourceBridge } from "../../src/services/plugins/plugin-extension-bridge.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { listQueuedThreadCommands } from "../helpers/commands.js";
 import type { TestAppHarness } from "../helpers/test-app.js";

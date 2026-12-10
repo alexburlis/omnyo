@@ -1,4 +1,4 @@
-import { setPluginEnvironmentProviderBridge } from "../../../src/services/plugins/plugin-environment-provider-registry.js";
+import { setPluginEnvironmentProviderBridge } from "../../../src/services/plugins/plugin-extension-bridge.js";
 import { systemEnvironmentProvidersResponseSchema } from "@omnyo/server-contract";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

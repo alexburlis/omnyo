@@ -70,11 +70,9 @@ import {
   listEnvironmentCompositions,
   invokeEnvironmentProvider,
   type PluginEnvironmentProviderRecord,
-} from "../plugins/plugin-environment-provider-registry.js";
-import {
   getMachineProvider,
   type PluginMachineProviderRecord,
-} from "../plugins/plugin-machine-provider-registry.js";
+} from "../plugins/plugin-extension-bridge.js";
 import {
   askMachineLaunch,
   prepareMachineProviderSelection,

@@ -15,13 +15,11 @@ import {
   setPluginEnvironmentProviderBridge,
   type PluginEnvironmentCompositionRecord,
   type PluginEnvironmentProviderRecord,
-} from "../../src/services/plugins/plugin-environment-provider-registry.js";
-import {
   invokePluginInline,
   setPluginHookProvider,
   type PluginHookRegistration,
-} from "../../src/services/plugins/plugin-hook-registry.js";
-import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-machine-provider-registry.js";
+  setPluginMachineProviderBridge,
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 import {
   providerOperations,
   type TestEnvironmentProviderContext,

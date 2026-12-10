@@ -17,7 +17,6 @@ import {
 import {
   HOST_DAEMON_PROTOCOL_VERSION,
   HOST_ID_FILE_NAME,
-  CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION,
   hostDaemonOnlineRpcCommandSchema,
   hostDaemonOnlineRpcResponseMessageSchema,
   type HostDaemonOnlineRpcRequestMessage,
@@ -114,10 +113,7 @@ async function createNativeDaemonFixture(homeDir: string) {
   };
 }
 
-async function registerProfileHost(
-  harness: TestAppHarness,
-  protocolVersion: number = HOST_DAEMON_PROTOCOL_VERSION,
-) {
+async function registerProfileHost(harness: TestAppHarness) {
   const { db, deps } = harness;
   const host = upsertHost(db, noopNotifier, { name: "owner-mac" });
   await writeFile(join(deps.config.dataDir, HOST_ID_FILE_NAME), host.id);
@@ -127,7 +123,7 @@ async function registerProfileHost(
     hostName: host.name,
     instanceId: "owner-daemon",
     dataDir: deps.config.dataDir,
-    protocolVersion,
+    protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
     heartbeatIntervalMs: 30_000,
     leaseTimeoutMs: 90_000,
   });
@@ -177,62 +173,6 @@ describe("native Claude profile owner pilot", () => {
       );
     },
   );
-
-  it("requires the disable capability while preserving retirement on older hosts", async () => {
-    await withTestHarness(
-      { nativeClaudeProfilesOwnerPilotAvailable: true },
-      async (harness) => {
-        const host = await registerProfileHost(
-          harness,
-          CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION - 1,
-        );
-
-        const hostRpc = vi
-          .spyOn(harness.deps.hub, "requestHostOnlineRpc")
-          .mockImplementation(async ({ message }) => {
-            if (
-              message.command.type !== "claude-profile/manage" ||
-              message.command.request.action !== "remove"
-            )
-              throw new Error("Unexpected host request");
-
-            return {
-              type: "host-rpc.response",
-              requestId: message.requestId,
-              commandType: message.command.type,
-              ok: true,
-              result: {
-                action: "remove",
-                profileId: message.command.request.profileId,
-              },
-            };
-          });
-
-        const target = {
-          hostId: host.id,
-          profileId: "00000000-0000-4000-8000-000000000001",
-        };
-
-        const response = await harness.app.request(
-          "/api/v1/system/providers/claude-profiles",
-          {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ action: "disable", ...target }),
-          },
-        );
-
-        expect(response.status).toBe(409);
-        expect(await readJson(response)).toMatchObject({
-          code: "claude_profile_disable_unavailable",
-        });
-        expect(hostRpc).not.toHaveBeenCalled();
-        await expect(
-          manageClaudeProfiles(harness.deps, { action: "remove", ...target }),
-        ).resolves.toEqual({ action: "remove", profileId: target.profileId });
-      },
-    );
-  });
 
   it("invalidates primed profile caches when the disable reply is lost", async () => {
     await withTestHarness(

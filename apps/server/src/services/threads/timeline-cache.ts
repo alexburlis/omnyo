@@ -1,6 +1,4 @@
 import type { ThreadTimelineResponse } from "@omnyo/server-contract";
-import type { CompletedTurnDisplay, ThreadStatus } from "@omnyo/domain";
-import type { ThreadTimelinePageRequest } from "./timeline-pagination.js";
 import { timelineRowsEnvelopeByteLength } from "./timeline-row-bytes.js";
 
 const DEFAULT_MAX_ENTRIES = 128;
@@ -137,49 +135,4 @@ export function createThreadTimelineCache(
       return entries.size;
     },
   };
-}
-
-export interface ThreadTimelineCacheKeyArgs {
-  threadId: string;
-  maxSeq: number;
-  status: ThreadStatus;
-  environmentId: string | null;
-  providerDisplayName?: string;
-  page: ThreadTimelinePageRequest;
-  includeNestedRows: boolean;
-  deferContent: boolean;
-  summaryOnly: boolean;
-  includeClearedContextHistory: boolean;
-  includeDiagnosticOperations: boolean;
-  completedTurnDisplay: CompletedTurnDisplay;
-}
-
-function pageKeyPart(page: ThreadTimelinePageRequest): string {
-  return page.kind === "older"
-    ? `older:${page.segmentLimit}:${page.beforeCursor.anchorSeq}:${page.beforeCursor.anchorId}`
-    : `latest:${page.segmentLimit}`;
-}
-
-export function buildThreadTimelineParamsKey(
-  args: Omit<ThreadTimelineCacheKeyArgs, "maxSeq">,
-): string {
-  return [
-    args.threadId,
-    args.status,
-    args.environmentId ?? "-",
-    args.providerDisplayName ?? "-",
-    pageKeyPart(args.page),
-    args.includeNestedRows ? "1" : "0",
-    args.deferContent ? "1" : "0",
-    args.summaryOnly ? "1" : "0",
-    args.includeClearedContextHistory ? "1" : "0",
-    args.includeDiagnosticOperations ? "1" : "0",
-    args.completedTurnDisplay,
-  ].join("|");
-}
-
-export function buildThreadTimelineCacheKey(
-  args: ThreadTimelineCacheKeyArgs,
-): string {
-  return `${args.maxSeq}|${buildThreadTimelineParamsKey(args)}`;
 }

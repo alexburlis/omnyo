@@ -13,7 +13,6 @@ import {
   desc,
   eq,
   getTableColumns,
-  gt,
   inArray,
   isNotNull,
   isNull,
@@ -48,13 +47,11 @@ import { audienceForThread, audienceForUser } from "./audience.js";
 import { LOCAL_OWNER_USER_ID } from "./team.js";
 import {
   environments,
-  events,
   pendingInteractions,
   projects,
   terminalSessions,
   threadSearchSegments,
   threadWaits,
-  threadHistoryEpochs,
   threads,
 } from "../schema.js";
 import { createThreadId } from "../ids.js";
@@ -99,7 +96,7 @@ function nonDeletedThreads(...where: ThreadWhere[]): ThreadWhere {
   return and(...where, isNull(threads.deletedAt));
 }
 
-function liveThreads(...where: ThreadWhere[]): ThreadWhere {
+export function liveThreads(...where: ThreadWhere[]): ThreadWhere {
   return nonDeletedThreads(...where, isNull(threads.archivedAt));
 }
 
@@ -1746,13 +1743,6 @@ export function hydrateThreadSearchMatches(
   };
 }
 
-export function searchThreadsWithPendingInteractionState(
-  db: DbConnection,
-  args: SearchThreadsWithPendingInteractionStateArgs,
-): ThreadSearchResults {
-  return hydrateThreadSearchMatches(db, findThreadSearchMatches(db, args));
-}
-
 export type CountThreadsGroupBy = "host" | "provider" | "project";
 
 export interface CountThreadsOptions {
@@ -1976,316 +1966,6 @@ export function listRunningThreads(db: DbQueryConnection): RunningThreadRow[] {
   return prepareCachedQuery(db, prepareListRunningThreads)
     .all()
     .map((row) => ({ ...row, hostId: row.hostId ?? null }));
-}
-
-export function countThreadsWithUpdateActivity(db: DbQueryConnection): number {
-  return listThreadsWithUpdateActivity(db).length;
-}
-
-export function primeThreadUpdateActivity(db: DbQueryConnection): void {
-  listThreadsWithUpdateActivity(db);
-}
-
-const UPDATE_WORK_ITEM_EVENT_TYPES = sql.raw(
-  "'item/started', 'item/completed', 'item/backgroundTask/progress', 'item/backgroundTask/completed', 'item/delegation/progress', 'item/delegation/completed'",
-);
-
-function threadUpdateItemWork(kind: "backgroundTask" | "delegation") {
-  const background = kind === "backgroundTask";
-  const itemKind = sql.raw(background ? "'backgroundTask'" : "'delegation'");
-
-  const sourceIndex = sql.raw(
-    background
-      ? "events_background_task_thread_type_item_sequence_idx"
-      : "events_thread_type_item_kind_sequence_idx",
-  );
-
-  const newerIndex = sql.raw(
-    background
-      ? "events_background_task_thread_type_item_sequence_idx"
-      : "events_delegating_item_lookup_idx",
-  );
-
-  const newerKind = background
-    ? sql`newer_work.item_kind = 'backgroundTask'`
-    : sql`newer_work.item_kind IN ('toolCall', 'delegation') AND newer_work.item_kind = 'delegation'`;
-
-  return {
-    source: sql`events update_work INDEXED BY ${sourceIndex}`,
-    predicate: sql`update_work.item_kind = ${itemKind}
-      AND update_work.item_id IS NOT NULL
-      AND update_work.type IN (${UPDATE_WORK_ITEM_EVENT_TYPES})
-      AND NOT EXISTS (
-        SELECT 1 FROM events newer_work INDEXED BY ${newerIndex}
-        WHERE newer_work.thread_id = update_work.thread_id
-          AND newer_work.item_id = update_work.item_id
-          AND ${newerKind}
-          AND newer_work.sequence > update_work.sequence
-          AND newer_work.type IN (${UPDATE_WORK_ITEM_EVENT_TYPES})
-      )
-      AND json_extract(update_work.data, '$.item.status') = 'pending'`,
-  };
-}
-
-function threadUpdateChildTurnWork() {
-  return {
-    source: sql`events update_work INDEXED BY events_thread_type_sequence_idx`,
-    predicate: sql`update_work.type = 'turn/started'
-      AND update_work.parent_tool_call_id IS NOT NULL
-      AND NOT EXISTS (
-        SELECT 1 FROM events completed_turn INDEXED BY events_thread_turn_type_item_sequence_idx
-        WHERE completed_turn.thread_id = update_work.thread_id
-          AND completed_turn.turn_id = update_work.turn_id
-          AND completed_turn.type = 'turn/completed'
-          AND completed_turn.sequence > update_work.sequence
-      )`,
-  };
-}
-
-function selectThreadUpdateWork(
-  db: DbQueryConnection,
-  threadId: string,
-  { source, predicate }: ReturnType<typeof threadUpdateChildTurnWork>,
-) {
-  return db
-    .select({
-      data: sql<string>`update_work.data`,
-      providerThreadId: sql<string | null>`update_work.provider_thread_id`,
-      turnId: sql<string | null>`update_work.turn_id`,
-      parentToolCallId: sql<string | null>`update_work.parent_tool_call_id`,
-      itemKind: sql<string | null>`update_work.item_kind`,
-      itemId: sql<string | null>`update_work.item_id`,
-    })
-    .from(source)
-    .where(sql`update_work.thread_id = ${threadId} AND ${predicate}`);
-}
-
-export function listOpenThreadUpdateWorkRows(
-  db: DbQueryConnection,
-  threadId: string,
-) {
-  return selectThreadUpdateWork(
-    db,
-    threadId,
-    threadUpdateItemWork("delegation"),
-  )
-    .unionAll(selectThreadUpdateWork(db, threadId, threadUpdateChildTurnWork()))
-    .all();
-}
-
-export function hasThreadUpdateBackgroundWork(
-  db: DbQueryConnection,
-  threadId: string,
-): boolean {
-  const stamp = db
-    .select({
-      rewriteEpoch: threadHistoryEpochs.rewriteEpoch,
-      highWaterSequence: threadHistoryEpochs.highWaterSequence,
-    })
-    .from(threadHistoryEpochs)
-    .where(eq(threadHistoryEpochs.threadId, threadId))
-    .get();
-
-  return (
-    stamp !== undefined &&
-    threadHasOpenUpdateWork(db, { id: threadId, ...stamp })
-  );
-}
-
-const UPDATE_ACTIVE_THREAD_STATUSES: readonly ThreadStatus[] = [
-  "starting",
-  "active",
-  "stopping",
-];
-
-interface ThreadUpdateWorkMemo {
-  rewriteEpoch: string;
-  highWaterSequence: number;
-  openWork: Set<string>;
-}
-
-const threadUpdateWorkMemos = new WeakMap<
-  DbQueryConnection,
-  Map<string, ThreadUpdateWorkMemo>
->();
-
-function readOpenUpdateItems(
-  db: DbQueryConnection,
-  threadId: string,
-  kind: "backgroundTask" | "delegation",
-): string[] {
-  const itemKind = sql.raw(
-    kind === "backgroundTask" ? "'backgroundTask'" : "'delegation'",
-  );
-
-  const sourceIndex = sql.raw(
-    kind === "backgroundTask"
-      ? "events_background_task_thread_type_item_sequence_idx"
-      : "events_thread_type_item_kind_sequence_idx",
-  );
-
-  const latest = sql`(
-    SELECT MAX(sequence) AS sequence
-    FROM events INDEXED BY ${sourceIndex}
-    WHERE thread_id = ${threadId}
-      AND item_kind = ${itemKind}
-      AND item_id IS NOT NULL
-      AND type IN (${UPDATE_WORK_ITEM_EVENT_TYPES})
-    GROUP BY item_id
-  ) latest_update_work`;
-
-  return db
-    .select({ itemId: events.itemId })
-    .from(latest)
-    .innerJoin(
-      events,
-      and(
-        eq(events.threadId, threadId),
-        sql`${events.sequence} = latest_update_work.sequence`,
-      ),
-    )
-    .where(sql`json_extract(${events.data}, '$.item.status') = 'pending'`)
-    .all()
-    .map(({ itemId }) => `${kind}:${itemId}`);
-}
-
-function readOpenUpdateWork(
-  db: DbQueryConnection,
-  threadId: string,
-): Set<string> {
-  return new Set([
-    ...readOpenUpdateItems(db, threadId, "backgroundTask"),
-    ...readOpenUpdateItems(db, threadId, "delegation"),
-    ...selectThreadUpdateWork(db, threadId, threadUpdateChildTurnWork())
-      .all()
-      .map(({ turnId }) => `turn:${turnId}`),
-  ]);
-}
-
-function applyUpdateWorkAppendedAfter(
-  db: DbQueryConnection,
-  threadId: string,
-  afterSequence: number,
-  openWork: Set<string>,
-): void {
-  const appended = db
-    .select({
-      type: events.type,
-      itemKind: events.itemKind,
-      itemId: events.itemId,
-      turnId: events.turnId,
-      parentToolCallId: events.parentToolCallId,
-      itemStatus: sql<
-        string | null
-      >`CASE WHEN ${events.itemKind} IN ('backgroundTask', 'delegation') THEN json_extract(${events.data}, '$.item.status') END`,
-    })
-    .from(events)
-    .where(
-      and(
-        eq(events.threadId, threadId),
-        gt(events.sequence, afterSequence),
-        sql`(${events.type} IN ('turn/started', 'turn/completed')
-          OR (${events.itemKind} IN ('backgroundTask', 'delegation')
-            AND ${events.itemId} IS NOT NULL
-            AND ${events.type} IN (${UPDATE_WORK_ITEM_EVENT_TYPES})))`,
-      ),
-    )
-    .orderBy(asc(events.sequence))
-    .all();
-
-  for (const event of appended) {
-    if (event.type === "turn/started") {
-      if (event.parentToolCallId !== null) openWork.add(`turn:${event.turnId}`);
-    } else if (event.type === "turn/completed") {
-      if (event.turnId !== null) openWork.delete(`turn:${event.turnId}`);
-    } else if (event.itemStatus === "pending") {
-      openWork.add(`${event.itemKind}:${event.itemId}`);
-    } else {
-      openWork.delete(`${event.itemKind}:${event.itemId}`);
-    }
-  }
-}
-
-function threadHasOpenUpdateWork(
-  db: DbQueryConnection,
-  thread: { id: string; rewriteEpoch: string; highWaterSequence: number },
-): boolean {
-  let memos = threadUpdateWorkMemos.get(db);
-
-  if (memos === undefined) {
-    memos = new Map();
-    threadUpdateWorkMemos.set(db, memos);
-  }
-
-  const memo = memos.get(thread.id);
-
-  if (memo === undefined || memo.rewriteEpoch !== thread.rewriteEpoch) {
-    const openWork = readOpenUpdateWork(db, thread.id);
-
-    memos.set(thread.id, {
-      rewriteEpoch: thread.rewriteEpoch,
-      highWaterSequence: thread.highWaterSequence,
-      openWork,
-    });
-
-    return openWork.size > 0;
-  }
-
-  if (memo.highWaterSequence !== thread.highWaterSequence) {
-    applyUpdateWorkAppendedAfter(
-      db,
-      thread.id,
-      memo.highWaterSequence,
-      memo.openWork,
-    );
-    memo.highWaterSequence = thread.highWaterSequence;
-  }
-
-  return memo.openWork.size > 0;
-}
-
-export function listThreadsWithUpdateActivity(
-  db: DbQueryConnection,
-  args: { hostId?: string; includeUnassigned?: boolean } = {},
-): RunningThreadRow[] {
-  return db
-    .select({
-      id: threads.id,
-      hostId: environments.hostId,
-      status: threads.status,
-      rewriteEpoch: threadHistoryEpochs.rewriteEpoch,
-      highWaterSequence: threadHistoryEpochs.highWaterSequence,
-    })
-    .from(threads)
-    .leftJoin(environments, eq(environments.id, threads.environmentId))
-    .innerJoin(
-      threadHistoryEpochs,
-      eq(threadHistoryEpochs.threadId, threads.id),
-    )
-    .where(
-      and(
-        or(
-          inArray(threads.status, [...UPDATE_ACTIVE_THREAD_STATUSES]),
-          and(liveThreads(), isNotNull(environments.id)),
-        ),
-        args.hostId === undefined
-          ? undefined
-          : or(
-              eq(environments.hostId, args.hostId),
-              args.includeUnassigned === true
-                ? isNull(threads.environmentId)
-                : undefined,
-            ),
-      ),
-    )
-    .orderBy(asc(threads.id))
-    .all()
-    .filter(
-      (thread) =>
-        UPDATE_ACTIVE_THREAD_STATUSES.includes(thread.status) ||
-        threadHasOpenUpdateWork(db, thread),
-    )
-    .map(({ id, hostId }) => ({ id, hostId }));
 }
 
 const ARCHIVED_TEARDOWN_THREAD_STATUSES: readonly ThreadStatus[] = [

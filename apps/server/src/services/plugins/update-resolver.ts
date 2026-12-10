@@ -229,6 +229,7 @@ export function evaluateCompatibility(args: {
   coreEngineRange: string | undefined;
   sdkRange: string | undefined;
   appVersion: string;
+  coreVersionLabel?: "running Omnyo is" | "this is";
 }): {
   effective: CompatibilityProblem[];
   packaged: CompatibilityProblem[];
@@ -252,11 +253,13 @@ export function evaluateCompatibility(args: {
         message: `declares invalid engines.omnyo range ${JSON.stringify(args.coreEngineRange)}`,
       });
     } else if (!semver.satisfies(appVersion, args.coreEngineRange)) {
+      const versionLabel = args.coreVersionLabel ?? "running Omnyo is";
+
       coreProblems.push({
         engine: "omnyo",
         required: args.coreEngineRange,
         actual: appVersion.version,
-        message: `requires Omnyo ${args.coreEngineRange}, running Omnyo is ${appVersion.version}`,
+        message: `requires Omnyo ${args.coreEngineRange}, ${versionLabel} ${appVersion.version}`,
       });
     }
   }

@@ -18,9 +18,9 @@ import { z } from "zod";
 import {
   setPluginEnvironmentProviderBridge,
   type PluginEnvironmentProviderRecord,
-} from "../../src/services/plugins/plugin-environment-provider-registry.js";
+  invokePluginInline,
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID } from "../../src/services/environments/environment-provider-ids.js";
-import { invokePluginInline } from "../../src/services/plugins/plugin-hook-registry.js";
 import { clearAllThreadProvisionSchedules } from "../../src/services/threads/thread-startup-store.js";
 
 export interface FakeEnvironmentProvider {

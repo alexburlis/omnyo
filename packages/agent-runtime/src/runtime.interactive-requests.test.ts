@@ -10,7 +10,7 @@ import type {
 } from "@omnyo/domain";
 import { parseJsonRpcLine } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import type { JsonRpcMessage } from "@omnyo/provider-bridge-protocol/bridge-kit";
-import { createProviderForId } from "./provider-registry.js";
+import { createProviderForId } from "./bridge-protocol-adapter.js";
 import { handleRuntimeProviderRequest } from "./runtime-provider-requests.js";
 import {
   createRuntimeHarnessContext,

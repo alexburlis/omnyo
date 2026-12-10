@@ -6,7 +6,6 @@ import {
   environments,
   threads,
   getEnvironment,
-  getSessionById,
   getThread,
   hasThreadUpdateBackgroundWork,
   listLatestOpenBackgroundTaskStateRowsForThread,
@@ -56,8 +55,6 @@ interface GitCommandWindow {
   endMs: number;
   cwd: string;
 }
-
-export const GIT_ACTIVITY_MIN_PROTOCOL_VERSION = 258;
 
 const GIT_COMMAND_PATTERN = /\bgit\b/u;
 
@@ -277,18 +274,10 @@ function buildGitCommandWindows(
 }
 
 function hostSupportsGitActivity(
-  deps: Pick<WorkSessionDeps, "db" | "hub">,
+  deps: Pick<WorkSessionDeps, "hub">,
   hostId: string,
 ): boolean {
-  const sessionId = deps.hub.getDaemonSessionIdForHost(hostId);
-
-  const session =
-    sessionId === null ? null : getSessionById(deps.db, { sessionId });
-
-  return (
-    session !== null &&
-    session.protocolVersion >= GIT_ACTIVITY_MIN_PROTOCOL_VERSION
-  );
+  return deps.hub.getDaemonSessionIdForHost(hostId) !== null;
 }
 
 async function readHostGitActivity(

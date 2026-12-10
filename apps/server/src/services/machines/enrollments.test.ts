@@ -7,7 +7,7 @@ import { openSecretVault } from "../secret-storage/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMachineAuthService } from "../machine-auth.js";
 import { createMachineEnrollmentService } from "./enrollments.js";
-import { setPluginMachineProviderBridge } from "../plugins/plugin-machine-provider-registry.js";
+import { setPluginMachineProviderBridge } from "../plugins/plugin-extension-bridge.js";
 import { validatePluginMachineProviderDeclaration } from "@omnyo/plugin-sdk/internal/host-policy";
 
 const cleanup: Array<() => Promise<void>> = [];

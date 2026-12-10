@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { getSessionById, hostDaemonSessions } from "@omnyo/db";
 import type { DbConnection, HostDaemonSessionRow } from "@omnyo/db";
+import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import { ApiError } from "../errors.js";
 import { getAuthenticatedDaemon } from "./auth.js";
 
@@ -45,6 +46,14 @@ export function requireAuthorizedOpenSession(
 
   if (!session || session.status !== "active") {
     throw new ApiError(401, "inactive_session", "Session is not active");
+  }
+
+  if (session.protocolVersion !== HOST_DAEMON_PROTOCOL_VERSION) {
+    throw new ApiError(
+      401,
+      "inactive_session",
+      "Session protocol version is outdated",
+    );
   }
 
   if (session.hostId !== args.hostId) {

@@ -35,13 +35,9 @@ import {
   getLatestThreadSequence,
   getStoredProviderSession,
   insertEvents,
-  listActiveBackgroundTaskCountsByThreadIds,
   listContextWindowUsageRows,
   listEvents,
-  listLatestBackgroundTaskStateRowsByItemIds,
-  listLatestOpenBackgroundTaskStateRowsForThread,
   listLatestThreadStateEventRowsByThreadIds,
-  listOpenBackgroundTaskItemRowsForHost,
   listOpenTurnInputAcceptedRowsByThreadIds,
   listStoredClientTurnRequestIdsInRange,
   listStoredClientTurnRequestRowsByKeys,
@@ -66,11 +62,14 @@ import {
   advanceThreadPruning,
   type ThreadPruningPolicy,
 } from "../../src/data/thread-pruning.js";
+import { archiveThread, createThread } from "../../src/data/threads.js";
 import {
-  archiveThread,
-  createThread,
-  searchThreadsWithPendingInteractionState,
-} from "../../src/data/threads.js";
+  listActiveBackgroundTaskCountsByThreadIds,
+  listLatestBackgroundTaskStateRowsByItemIds,
+  listLatestOpenBackgroundTaskStateRowsForThread,
+  listOpenBackgroundTaskItemRowsForHost,
+} from "../../src/data/background-work.js";
+import { searchThreadsWithPendingInteractionState } from "../helpers/migrated-connection.js";
 import { noopNotifier, type DbNotifier } from "../../src/notifier.js";
 import {
   backgroundTaskDataJson,

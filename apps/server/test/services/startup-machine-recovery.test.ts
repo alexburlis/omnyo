@@ -1,7 +1,7 @@
 import { createHostId, getHost, hosts } from "@omnyo/db";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { afterEach, expect, it, vi } from "vitest";
-import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-machine-provider-registry.js";
+import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-extension-bridge.js";
 import { runStartupRecoverySweep } from "../../src/services/system/periodic-sweeps.js";
 import { installMachineProvider } from "../helpers/machine-provider.js";
 import { withTestHarness } from "../helpers/test-app.js";

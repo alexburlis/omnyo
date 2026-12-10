@@ -112,7 +112,7 @@ import { assertModelAllowedForProvider } from "./thread-execution-override.js";
 import {
   getEnvironmentProvider,
   listEnvironmentCompositions,
-} from "../plugins/plugin-environment-provider-registry.js";
+} from "../plugins/plugin-extension-bridge.js";
 import { recordQuietParentChildActivity } from "./quiet-parent.js";
 
 type ThreadCreateDeps = LoggedPendingInteractionWorkSessionDeps;

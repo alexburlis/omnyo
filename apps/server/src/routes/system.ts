@@ -77,11 +77,9 @@ import {
   getEnvironmentProvider,
   listEnvironmentCompositions,
   listEnvironmentProviders,
-} from "../services/plugins/plugin-environment-provider-registry.js";
-import {
   getMachineProvider,
   listMachineProviders,
-} from "../services/plugins/plugin-machine-provider-registry.js";
+} from "../services/plugins/plugin-extension-bridge.js";
 import type { ServerAppDeps, ServerRuntimeConfig } from "../types.js";
 import type { PluginService } from "../services/plugins/plugin-service.js";
 import { ApiError } from "../errors.js";

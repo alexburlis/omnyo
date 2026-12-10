@@ -9,10 +9,8 @@ import {
   type WorkflowAgentState,
 } from "@omnyo/domain";
 import { noopNotifier } from "../../src/notifier.js";
-import {
-  appendDaemonEventsInTransaction,
-  listActiveBackgroundTaskCountsByThreadIds,
-} from "../../src/data/events.js";
+import { appendDaemonEventsInTransaction } from "../../src/data/events.js";
+import { listActiveBackgroundTaskCountsByThreadIds } from "../../src/data/background-work.js";
 import { createProject } from "../../src/data/projects.js";
 import { createThread } from "../../src/data/threads.js";
 import { upsertHost } from "../../src/data/hosts.js";

@@ -115,19 +115,17 @@ import {
 } from "./services/plugins/plugin-service.js";
 import { setPluginAgentContributions } from "./services/plugins/plugin-agent-contributions.js";
 import { setPluginThreadEventEmitter } from "./services/plugins/plugin-thread-events.js";
-import { setPluginHookProvider } from "./services/plugins/plugin-hook-registry.js";
 import {
   setEnvironmentProviderRecheckHandler,
   setEnvironmentProvisioningRecheckHandler,
   setPluginEnvironmentProviderBridge,
-} from "./services/plugins/plugin-environment-provider-registry.js";
-import { recheckEnvironmentProviderCreations } from "./services/threads/thread-environment-providers.js";
-import {
+  setPluginEventSourceBridge,
+  setPluginHookProvider,
+  setPluginMachineProviderBridge,
   setServerAccessBridge,
   setServerAccessRecheckHandler,
-} from "./services/plugins/plugin-server-access-registry.js";
-import { setPluginEventSourceBridge } from "./services/plugins/plugin-event-source-registry.js";
-import { setPluginMachineProviderBridge } from "./services/plugins/plugin-machine-provider-registry.js";
+} from "./services/plugins/plugin-extension-bridge.js";
+import { recheckEnvironmentProviderCreations } from "./services/threads/thread-environment-providers.js";
 import { invalidateEnvironmentProviderMachineAvailability } from "./services/environments/provider-machine-availability.js";
 import { requestQueuedMessageDispatch } from "./services/threads/queued-message-dispatch.js";
 import { registerInternalEventRoutes } from "./internal/events.js";

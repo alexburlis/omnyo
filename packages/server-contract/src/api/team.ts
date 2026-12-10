@@ -127,11 +127,6 @@ export const revokeTeamMemberRequestSchema = z
   })
   .strict();
 
-export const retryTeamMemberRemovalRequestSchema =
-  revokeTeamMemberRequestSchema.extend({
-    expectedMembershipGeneration: z.number().int().nonnegative(),
-  });
-
 export interface TeamMemberRemovalResponse {
   ok: true;
   removalState: "removal_pending" | "removed";

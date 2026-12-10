@@ -439,23 +439,275 @@ class WorkspaceReadProcess {
 
 const MAX_METADATA_READERS = 2;
 
-interface MetadataReader {
+interface KeyedProcessEntry<TKey> {
+  key: TKey;
   process: WorkspaceReadProcess;
   active: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
   ready: Promise<void> | null;
 }
 
-interface MetadataWaiter {
-  key: string;
-  grant: (reader: MetadataReader) => void;
-  reject: (error: Error) => void;
+class KeyedWorkspaceProcessPool<TKey> {
+  private readonly entries = new Map<TKey, KeyedProcessEntry<TKey>>();
+  private readonly waiters: {
+    key: TKey;
+    grant: (entry: KeyedProcessEntry<TKey>) => void;
+    reject: (error: Error) => void;
+  }[] = [];
+  private readonly pendingDisposals = new Set<Promise<void>>();
+  private disposed = false;
+
+  constructor(
+    private readonly options: {
+      maxEntries: number;
+      disposedMessage: string;
+      createProcess: () => WorkspaceReadProcess;
+    },
+  ) {}
+
+  getProcess(key: TKey): WorkspaceReadProcess | undefined {
+    return this.entries.get(key)?.process;
+  }
+
+  forEachProcess(fn: (process: WorkspaceReadProcess) => void): void {
+    for (const entry of this.entries.values()) fn(entry.process);
+  }
+
+  private trackDisposal(disposal: Promise<void>): Promise<void> {
+    const tracked = disposal
+      .catch(() => undefined)
+      .finally(() => {
+        this.pendingDisposals.delete(tracked);
+      });
+
+    this.pendingDisposals.add(tracked);
+
+    return tracked;
+  }
+
+  private touchEntry(key: TKey, entry: KeyedProcessEntry<TKey>): void {
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+
+    if (entry.idleTimer !== null) clearTimeout(entry.idleTimer);
+    entry.idleTimer = null;
+  }
+
+  private findEvictable(): KeyedProcessEntry<TKey> | undefined {
+    let fallback: KeyedProcessEntry<TKey> | undefined;
+
+    for (const entry of this.entries.values()) {
+      if (entry.active !== 0) continue;
+
+      if (entry.process.isStopped()) return entry;
+      fallback ??= entry;
+    }
+
+    return fallback;
+  }
+
+  private evictEntry(entry: KeyedProcessEntry<TKey>): Promise<void> {
+    if (entry.idleTimer !== null) clearTimeout(entry.idleTimer);
+    entry.idleTimer = null;
+    this.entries.delete(entry.key);
+
+    const disposal = entry.ready
+      ? entry.ready.then(() => entry.process.dispose())
+      : entry.process.dispose();
+
+    return this.trackDisposal(disposal);
+  }
+
+  private grantSameKeyWaiters(key: TKey, entry: KeyedProcessEntry<TKey>): void {
+    for (let index = 0; index < this.waiters.length;) {
+      const waiter = this.waiters[index]!;
+
+      if (waiter.key !== key) {
+        index += 1;
+        continue;
+      }
+
+      this.waiters.splice(index, 1);
+      entry.active += 1;
+      waiter.grant(entry);
+    }
+  }
+
+  private pumpWaiters(): void {
+    if (this.disposed) {
+      for (const waiter of this.waiters.splice(0)) {
+        waiter.reject(new Error(this.options.disposedMessage));
+      }
+
+      return;
+    }
+
+    while (this.waiters.length > 0) {
+      const first = this.waiters[0]!;
+      const existing = this.entries.get(first.key);
+
+      if (existing !== undefined && !existing.process.isStopped()) {
+        this.waiters.shift();
+        this.touchEntry(first.key, existing);
+        existing.active += 1;
+        this.grantSameKeyWaiters(first.key, existing);
+        first.grant(existing);
+        continue;
+      }
+
+      let ready: Promise<void> | null = null;
+
+      if (existing !== undefined) {
+        ready = this.evictEntry(existing);
+      } else if (this.entries.size >= this.options.maxEntries) {
+        const evictable = this.findEvictable();
+
+        if (evictable === undefined) break;
+        ready = this.evictEntry(evictable);
+      }
+
+      this.waiters.shift();
+
+      const created: KeyedProcessEntry<TKey> = {
+        key: first.key,
+        process: this.options.createProcess(),
+        active: 1,
+        idleTimer: null,
+        ready,
+      };
+
+      this.entries.set(first.key, created);
+      this.grantSameKeyWaiters(first.key, created);
+      first.grant(created);
+    }
+  }
+
+  tryAcquire(key: TKey): KeyedProcessEntry<TKey> | undefined {
+    const existing = this.entries.get(key);
+
+    if (existing !== undefined && !existing.process.isStopped()) {
+      this.touchEntry(key, existing);
+      existing.active += 1;
+
+      return existing;
+    }
+
+    let ready: Promise<void> | null = null;
+
+    if (existing !== undefined) {
+      ready = this.evictEntry(existing);
+    }
+
+    if (this.entries.size >= this.options.maxEntries) {
+      const evictable = this.findEvictable();
+
+      if (evictable !== undefined) {
+        const evictedDisposal = this.evictEntry(evictable);
+        ready = ready
+          ? Promise.all([ready, evictedDisposal]).then(() => undefined)
+          : evictedDisposal;
+      }
+    }
+
+    if (this.entries.size >= this.options.maxEntries) {
+      return undefined;
+    }
+
+    const created: KeyedProcessEntry<TKey> = {
+      key,
+      process: this.options.createProcess(),
+      active: 1,
+      idleTimer: null,
+      ready,
+    };
+
+    this.entries.set(key, created);
+
+    return created;
+  }
+
+  acquire(key: TKey): Promise<KeyedProcessEntry<TKey>> {
+    const existing = this.entries.get(key);
+
+    if (existing !== undefined && !existing.process.isStopped()) {
+      this.touchEntry(key, existing);
+      existing.active += 1;
+
+      return Promise.resolve(existing);
+    }
+
+    if (this.waiters.length === 0) {
+      const acquired = this.tryAcquire(key);
+
+      if (acquired !== undefined) {
+        return Promise.resolve(acquired);
+      }
+    }
+
+    return new Promise<KeyedProcessEntry<TKey>>((grant, reject) => {
+      this.waiters.push({ key, grant, reject });
+      this.pumpWaiters();
+    });
+  }
+
+  release(entry: KeyedProcessEntry<TKey>): void {
+    entry.active -= 1;
+
+    if (
+      this.disposed ||
+      entry.active !== 0 ||
+      this.entries.get(entry.key) !== entry
+    ) {
+      return;
+    }
+
+    if (this.waiters.length > 0) {
+      this.pumpWaiters();
+    } else if (entry.process.isStopped()) {
+      this.entries.delete(entry.key);
+      void this.trackDisposal(entry.process.dispose());
+    } else {
+      entry.idleTimer = setTimeout(() => {
+        if (this.entries.get(entry.key) !== entry) return;
+        this.entries.delete(entry.key);
+        entry.idleTimer = null;
+        void this.trackDisposal(entry.process.dispose());
+      }, IDLE_TIMEOUT_MS);
+      entry.idleTimer.unref();
+    }
+  }
+
+  async dispose(
+    extraProcesses: readonly WorkspaceReadProcess[] = [],
+  ): Promise<void> {
+    this.disposed = true;
+
+    for (const waiter of this.waiters.splice(0)) {
+      waiter.reject(new Error(this.options.disposedMessage));
+    }
+
+    const entries = [...this.entries.values()];
+    this.entries.clear();
+
+    for (const entry of entries) {
+      if (entry.idleTimer !== null) clearTimeout(entry.idleTimer);
+      entry.idleTimer = null;
+    }
+
+    await Promise.all([
+      ...extraProcesses.map((process) => process.dispose()),
+      ...entries.map((entry) => entry.process.dispose()),
+      ...this.pendingDisposals,
+    ]);
+  }
 }
 
 export class IsolatedCommandMetadataCatalog {
-  private readonly readers = new Map<string, MetadataReader>();
-  private readonly waiters: MetadataWaiter[] = [];
-  private readonly pendingDisposals = new Set<Promise<void>>();
+  private readonly pool = new KeyedWorkspaceProcessPool<string>({
+    maxEntries: MAX_METADATA_READERS,
+    disposedMessage: "Command metadata catalog is disposed",
+    createProcess: () => new WorkspaceReadProcess(),
+  });
   private readonly pending = new Map<
     string,
     { scope: CatalogCacheScope; result: Promise<Metadata> }
@@ -472,14 +724,14 @@ export class IsolatedCommandMetadataCatalog {
       watcher,
       ({ cwd }) => {
         const key = cwd === null ? "" : path.resolve(cwd);
-        this.readers.get(key)?.process.invalidate();
+        this.pool.getProcess(key)?.invalidate();
       },
       onChange,
     );
   }
 
   invalidate(): void {
-    for (const reader of this.readers.values()) reader.process.invalidate();
+    this.pool.forEachProcess((process) => process.invalidate());
   }
 
   async list(
@@ -517,176 +769,11 @@ export class IsolatedCommandMetadataCatalog {
     return this.watches.retain(scopes);
   }
 
-  /** Tracks an async reader disposal so catalog shutdown awaits all child exits. */
-  private trackDisposal(disposal: Promise<void>): Promise<void> {
-    const tracked = disposal
-      .catch(() => undefined)
-      .finally(() => {
-        this.pendingDisposals.delete(tracked);
-      });
-
-    this.pendingDisposals.add(tracked);
-
-    return tracked;
-  }
-
-  /** Marks a metadata reader entry as most-recently-used and cancels its idle timer. */
-  private touchReader(key: string, reader: MetadataReader): void {
-    this.readers.delete(key);
-    this.readers.set(key, reader);
-
-    if (reader.idleTimer !== null) clearTimeout(reader.idleTimer);
-    reader.idleTimer = null;
-  }
-
-  /** Picks an idle metadata reader to evict, preferring stopped processes then LRU. */
-  private findEvictableReader(): [string, MetadataReader] | undefined {
-    let fallback: [string, MetadataReader] | undefined;
-
-    for (const entry of this.readers.entries()) {
-      if (entry[1].active !== 0) continue;
-
-      if (entry[1].process.isStopped()) return entry;
-      fallback ??= entry;
-    }
-
-    return fallback;
-  }
-
-  /** Evicts a reader from the catalog and returns its tracked disposal promise. */
-  private evictReader(key: string, reader: MetadataReader): Promise<void> {
-    if (reader.idleTimer !== null) clearTimeout(reader.idleTimer);
-    reader.idleTimer = null;
-    this.readers.delete(key);
-
-    const disposal = reader.ready
-      ? reader.ready.then(() => reader.process.dispose())
-      : reader.process.dispose();
-
-    return this.trackDisposal(disposal);
-  }
-
-  /** Grants any additional queued waiters targeting the same resolved cwd key. */
-  private grantSameKeyWaiters(key: string, reader: MetadataReader): void {
-    for (let index = 0; index < this.waiters.length;) {
-      const waiter = this.waiters[index]!;
-
-      if (waiter.key !== key) {
-        index += 1;
-        continue;
-      }
-
-      this.waiters.splice(index, 1);
-      reader.active += 1;
-      waiter.grant(reader);
-    }
-  }
-
-  /** Wakes queued cwd waiters whenever a reader slot becomes available or idle. */
-  private pumpWaiters(): void {
-    if (this.disposed) {
-      for (const waiter of this.waiters.splice(0)) {
-        waiter.reject(new Error("Command metadata catalog is disposed"));
-      }
-
-      return;
-    }
-
-    while (this.waiters.length > 0) {
-      const first = this.waiters[0]!;
-      const existing = this.readers.get(first.key);
-
-      if (existing !== undefined && !existing.process.isStopped()) {
-        this.waiters.shift();
-        this.touchReader(first.key, existing);
-        existing.active += 1;
-        this.grantSameKeyWaiters(first.key, existing);
-        first.grant(existing);
-        continue;
-      }
-
-      let ready: Promise<void> | null = null;
-
-      if (existing !== undefined) {
-        ready = this.evictReader(first.key, existing);
-      } else if (this.readers.size >= MAX_METADATA_READERS) {
-        const evictable = this.findEvictableReader();
-
-        if (evictable === undefined) break;
-        ready = this.evictReader(evictable[0], evictable[1]);
-      }
-
-      this.waiters.shift();
-
-      const created: MetadataReader = {
-        process: new WorkspaceReadProcess(),
-        active: 1,
-        idleTimer: null,
-        ready,
-      };
-
-      this.readers.set(first.key, created);
-      this.grantSameKeyWaiters(first.key, created);
-      first.grant(created);
-    }
-  }
-
-  /** Acquires a bounded metadata reader for `key`, evicting LRU idle or queueing if full. */
-  private acquireReader(key: string): Promise<MetadataReader> {
-    const existing = this.readers.get(key);
-
-    if (existing !== undefined && !existing.process.isStopped()) {
-      this.touchReader(key, existing);
-      existing.active += 1;
-
-      return Promise.resolve(existing);
-    }
-
-    let replacedDisposal: Promise<void> | null = null;
-
-    if (existing !== undefined) {
-      replacedDisposal = this.evictReader(key, existing);
-    }
-
-    if (this.waiters.length === 0) {
-      let ready = replacedDisposal;
-
-      if (this.readers.size >= MAX_METADATA_READERS) {
-        const evictable = this.findEvictableReader();
-
-        if (evictable !== undefined) {
-          const evictedDisposal = this.evictReader(evictable[0], evictable[1]);
-          ready = ready
-            ? Promise.all([ready, evictedDisposal]).then(() => undefined)
-            : evictedDisposal;
-        }
-      }
-
-      if (this.readers.size < MAX_METADATA_READERS) {
-        const created: MetadataReader = {
-          process: new WorkspaceReadProcess(),
-          active: 1,
-          idleTimer: null,
-          ready,
-        };
-
-        this.readers.set(key, created);
-
-        return Promise.resolve(created);
-      }
-    }
-
-    return new Promise<MetadataReader>((grant, reject) => {
-      this.waiters.push({ key, grant, reject });
-      this.pumpWaiters();
-    });
-  }
-
   private async read(
     command: CommandOf<"host.list_command_metadata">,
   ): Promise<Metadata> {
     const key = command.cwd === null ? "" : path.resolve(command.cwd);
-    const reader = await this.acquireReader(key);
+    const reader = await this.pool.acquire(key);
 
     try {
       if (reader.ready !== null) {
@@ -712,28 +799,7 @@ export class IsolatedCommandMetadataCatalog {
         },
       );
     } finally {
-      reader.active -= 1;
-
-      if (
-        !this.disposed &&
-        reader.active === 0 &&
-        this.readers.get(key) === reader
-      ) {
-        if (this.waiters.length > 0) {
-          this.pumpWaiters();
-        } else if (reader.process.isStopped()) {
-          this.readers.delete(key);
-          void this.trackDisposal(reader.process.dispose());
-        } else {
-          const idle = reader;
-          idle.idleTimer = setTimeout(() => {
-            if (this.readers.get(key) !== idle) return;
-            this.readers.delete(key);
-            void this.trackDisposal(idle.process.dispose());
-          }, IDLE_TIMEOUT_MS);
-          idle.idleTimer.unref();
-        }
-      }
+      this.pool.release(reader);
     }
   }
 
@@ -741,32 +807,15 @@ export class IsolatedCommandMetadataCatalog {
     this.disposed = true;
     this.pending.clear();
 
-    for (const waiter of this.waiters.splice(0)) {
-      waiter.reject(new Error("Command metadata catalog is disposed"));
-    }
-
-    const readers = [...this.readers.values()];
-    this.readers.clear();
-
-    await Promise.all([
-      this.watches.dispose(),
-      ...readers.map(async (reader) => {
-        if (reader.idleTimer !== null) clearTimeout(reader.idleTimer);
-        reader.idleTimer = null;
-        await reader.process.dispose();
-      }),
-      ...this.pendingDisposals,
-    ]);
+    await Promise.all([this.watches.dispose(), this.pool.dispose()]);
   }
 }
 
 export async function provisionIsolatedWorkspace(
   options: ProvisionWorkspaceArgs,
 ): Promise<HostWorkspace> {
-  const reader = new WorkspaceReadProcess();
-
-  try {
-    const response = await reader.request(
+  const response = await filesystemReaders.run(async (reader) => {
+    const result = await reader.request(
       {
         kind: "provision",
         path: options.path,
@@ -777,13 +826,13 @@ export async function provisionIsolatedWorkspace(
       options.signal,
     );
 
-    if (response.kind !== "provision")
+    if (result.kind !== "provision")
       throw new Error("Workspace reader returned the wrong result");
 
-    return createProvisionedWorkspace(response.result, options);
-  } finally {
-    await reader.dispose();
-  }
+    return result;
+  }, options.signal);
+
+  return createProvisionedWorkspace(response.result, options);
 }
 
 export async function readIsolatedWorkspaceAgentContext(
@@ -1155,19 +1204,17 @@ export function canAccessIsolatedPath(
   }, signal);
 }
 
-interface GitReader {
-  process: WorkspaceReadProcess;
-  active: number;
-  idleTimer: ReturnType<typeof setTimeout> | null;
-}
-
 function mutatingReader(): WorkspaceReadProcess {
   return new WorkspaceReadProcess(() => undefined, { mutating: true });
 }
 
 export class IsolatedFilesystemMutator {
   private reader = mutatingReader();
-  private readonly gitReaders = new Map<string, GitReader>();
+  private readonly gitPool = new KeyedWorkspaceProcessPool<string>({
+    maxEntries: MAX_GIT_READERS,
+    disposedMessage: "Filesystem mutator is stopped",
+    createProcess: mutatingReader,
+  });
   private stopped = false;
 
   constructor(private readonly options: { dataDir: string }) {}
@@ -1188,50 +1235,18 @@ export class IsolatedFilesystemMutator {
         ? path.resolve(command.path)
         : null;
 
-    let gitReader = key === null ? undefined : this.gitReaders.get(key);
+    const gitEntry = key === null ? undefined : this.gitPool.tryAcquire(key);
 
-    if (key !== null) {
-      if (gitReader === undefined || gitReader.process.isStopped()) {
-        if (gitReader?.idleTimer) clearTimeout(gitReader.idleTimer);
-
-        if (gitReader !== undefined) {
-          this.gitReaders.delete(key);
-          gitReader = undefined;
-        }
-
-        if (this.gitReaders.size >= MAX_GIT_READERS) {
-          for (const [idleKey, candidate] of this.gitReaders) {
-            if (candidate.active === 0) {
-              if (candidate.idleTimer) clearTimeout(candidate.idleTimer);
-              this.gitReaders.delete(idleKey);
-              void candidate.process.dispose();
-              break;
-            }
-          }
-        }
-
-        if (this.gitReaders.size < MAX_GIT_READERS) {
-          gitReader = {
-            process: mutatingReader(),
-            active: 0,
-            idleTimer: null,
-          };
-          this.gitReaders.set(key, gitReader);
-        }
-      }
-
-      if (gitReader !== undefined) {
-        if (gitReader.idleTimer !== null) clearTimeout(gitReader.idleTimer);
-        gitReader.idleTimer = null;
-        gitReader.active += 1;
-      }
-    }
-
-    if (gitReader === undefined && this.reader.isStopped())
+    if (gitEntry === undefined && this.reader.isStopped())
       this.reader = mutatingReader();
 
     try {
-      const response = await (gitReader?.process ?? this.reader).request({
+      if (gitEntry?.ready) {
+        await gitEntry.ready;
+        gitEntry.ready = null;
+      }
+
+      const response = await (gitEntry?.process ?? this.reader).request({
         kind: "mutate",
         command,
         dataDir: this.options.dataDir,
@@ -1243,23 +1258,8 @@ export class IsolatedFilesystemMutator {
 
       return response.result;
     } finally {
-      if (gitReader !== undefined && key !== null) {
-        gitReader.active -= 1;
-
-        if (
-          gitReader.active === 0 &&
-          !this.stopped &&
-          this.gitReaders.get(key) === gitReader
-        ) {
-          const idle = gitReader;
-          idle.idleTimer = setTimeout(() => {
-            if (this.gitReaders.get(key) !== idle) return;
-            this.gitReaders.delete(key);
-            idle.idleTimer = null;
-            void idle.process.dispose();
-          }, IDLE_TIMEOUT_MS);
-          idle.idleTimer.unref();
-        }
+      if (gitEntry !== undefined) {
+        this.gitPool.release(gitEntry);
       }
     }
   }
@@ -1292,18 +1292,6 @@ export class IsolatedFilesystemMutator {
 
   async dispose(): Promise<void> {
     this.stopped = true;
-    const readers = [...this.gitReaders.values()];
-    this.gitReaders.clear();
-
-    for (const reader of readers) {
-      if (reader.idleTimer !== null) clearTimeout(reader.idleTimer);
-      reader.idleTimer = null;
-    }
-
-    await Promise.all(
-      [this.reader, ...readers.map((reader) => reader.process)].map((reader) =>
-        reader.dispose(),
-      ),
-    );
+    await this.gitPool.dispose([this.reader]);
   }
 }

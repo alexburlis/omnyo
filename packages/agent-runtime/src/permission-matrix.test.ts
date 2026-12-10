@@ -23,8 +23,10 @@ import {
 import type { JsonRpcMessage } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { BridgeProtocolAdapter } from "./bridge-protocol-adapter.js";
-import { createProviderForId } from "./provider-registry.js";
+import {
+  createProviderForId,
+  type BridgeProtocolAdapter,
+} from "./bridge-protocol-adapter.js";
 import { handleRuntimeProviderRequest } from "./runtime-provider-requests.js";
 import {
   createScriptedEchoLaunch,

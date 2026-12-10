@@ -278,15 +278,6 @@ export function updateTeamMemberSelf(
   return getTeamMember(db, userId);
 }
 
-export function deleteTeamMember(db: DbConnection, userId: string): boolean {
-  if (userId === LOCAL_OWNER_USER_ID) return false;
-
-  return (
-    db.delete(teamMembers).where(eq(teamMembers.userId, userId)).run().changes >
-    0
-  );
-}
-
 export function syncRelayTeamRoster(
   db: DbConnection,
   relayMembers: ReadonlyArray<{
@@ -563,14 +554,6 @@ export function userHasExecutionHost(
         ),
       )
       .get() !== undefined
-  );
-}
-
-export function hasNonOwnerTeamMembers(db: DbConnection): boolean {
-  return (
-    db.get<{ present: number } | undefined>(
-      sql`SELECT 1 AS present FROM team_members WHERE user_id <> ${LOCAL_OWNER_USER_ID} AND removal_state = 'active' LIMIT 1`,
-    ) !== undefined
   );
 }
 

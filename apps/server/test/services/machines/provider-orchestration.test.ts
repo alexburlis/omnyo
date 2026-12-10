@@ -29,7 +29,7 @@ import {
   ensureProjectSourceOnHost,
   hasPendingProjectSourceSetupOnHost,
 } from "../../../src/services/projects/project-source-setup.js";
-import { setPluginMachineProviderBridge } from "../../../src/services/plugins/plugin-machine-provider-registry.js";
+import { setPluginMachineProviderBridge } from "../../../src/services/plugins/plugin-extension-bridge.js";
 import {
   reportQueuedCommandError,
   waitForQueuedCommand,

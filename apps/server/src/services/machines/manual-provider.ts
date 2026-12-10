@@ -9,11 +9,11 @@ import {
   shortEnrollmentUrl,
   shortEnrollmentPowerShellCommand,
 } from "./manual-enrollment-command.js";
-import type {
-  PluginMachineProviderBridge,
-  PluginMachineProviderRecord,
-} from "../plugins/plugin-machine-provider-registry.js";
-import { invokePluginInline } from "../plugins/plugin-hook-registry.js";
+import {
+  invokePluginInline,
+  type PluginMachineProviderBridge,
+  type PluginMachineProviderRecord,
+} from "../plugins/plugin-extension-bridge.js";
 
 const MANUAL_PROVIDER_OWNER = "core";
 

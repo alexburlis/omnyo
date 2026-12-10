@@ -30,7 +30,7 @@ import {
   invokePluginInline,
   setPluginHookProvider,
   type PluginHookRegistration,
-} from "../../src/services/plugins/plugin-hook-registry.js";
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 import { setPluginThreadEventEmitter } from "../../src/services/plugins/plugin-thread-events.js";
 import { toThreadListEntryResponses } from "../../src/services/threads/thread-runtime-display.js";
 import { applyLoggedThreadLifecycleEvent } from "../../src/services/threads/lifecycle-outcome.js";

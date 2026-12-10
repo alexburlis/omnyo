@@ -16,7 +16,7 @@ import {
   throwThreadEnvironmentUnavailable,
   throwThreadNotWritable,
 } from "../lib/lifecycle-api-errors.js";
-import { getEnvironmentProvider } from "../plugins/plugin-environment-provider-registry.js";
+import { getEnvironmentProvider } from "../plugins/plugin-extension-bridge.js";
 
 export interface ThreadEnvironmentRestoreDeps {
   db: DbConnection;

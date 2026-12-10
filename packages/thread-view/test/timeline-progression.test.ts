@@ -9,9 +9,9 @@ import type {
 import {
   buildTimelineViewRows,
   findActiveLatestBundleId,
-  findTimelineFrontierRow,
   type ThreadTimelineViewRow,
 } from "../src/index.js";
+import { findTimelineFrontierRow } from "../src/timeline-row-title.js";
 import {
   buildTimelineWorkSummaryLabel,
   type TimelineBundleSummaryRow,

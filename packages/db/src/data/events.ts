@@ -18,7 +18,6 @@ import {
   isNull,
   lt,
   lte,
-  max,
   notExists,
   notInArray,
   or,
@@ -39,10 +38,6 @@ import type {
   ThreadEventType,
 } from "@omnyo/domain";
 import {
-  LOCAL_AGENT_TASK_TYPE,
-  LOCAL_BASH_TASK_TYPE,
-  LOCAL_SUBAGENT_TASK_TYPE,
-  LOCAL_WORKFLOW_TASK_TYPE,
   THREAD_CONTEXT_CLEAR_OPERATION,
   clientTurnRequestIdSchema,
   getThreadEventScopeTurnId,
@@ -63,7 +58,6 @@ import type {
   DbTransaction,
 } from "../connection.js";
 import { alias, unionAll } from "drizzle-orm/sqlite-core";
-import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import type Database from "better-sqlite3";
 import type { DbNotifier } from "../notifier.js";
 import { audienceForThread } from "./audience.js";
@@ -72,7 +66,6 @@ import {
   events,
   promptHistoryEntries,
   threadDynamicContextFileStates,
-  threadHistoryEpochs,
   threadSearchSegments,
   threads,
 } from "../schema.js";
@@ -82,7 +75,6 @@ import { truncatedEventDataColumn } from "./event-output-truncation.js";
 import { listThreadRewriteEpochs } from "./timeline-history-epoch.js";
 import { deriveStoredEventItemFieldsFromSource } from "../stored-event-item-fields.js";
 import {
-  listRuntimeHostThreadIds,
   upsertThreadSearchSegments,
   type UpsertThreadSearchSegmentInput,
 } from "./threads.js";
@@ -415,43 +407,6 @@ export function deleteThreadEventSuffixInTransaction(
   }
 
   return { deletedEventCount: result.changes };
-}
-
-function selectBackgroundTaskReopeningAfter(
-  db: DbQueryConnection,
-  args: {
-    aliasName: string;
-    beforeSequence?: number;
-    settlement: {
-      itemId: AnySQLiteColumn;
-      sequence: AnySQLiteColumn;
-      threadId: AnySQLiteColumn;
-    };
-  },
-) {
-  const startedType = "item/started" satisfies ThreadEventType;
-  const progressType = "item/backgroundTask/progress" satisfies ThreadEventType;
-  const reopening = alias(events, args.aliasName);
-
-  return db
-    .select({ one: sql`1` })
-    .from(reopening)
-    .where(
-      and(
-        eq(reopening.threadId, args.settlement.threadId),
-        sql`${reopening.itemKind} = 'backgroundTask'`,
-        eq(reopening.itemId, args.settlement.itemId),
-        inArray(reopening.type, [startedType, progressType]),
-        gt(reopening.sequence, args.settlement.sequence),
-        args.beforeSequence === undefined
-          ? undefined
-          : lt(reopening.sequence, args.beforeSequence),
-        or(
-          eq(reopening.type, startedType),
-          sql`json_extract(${reopening.data}, '$.item.status') = 'pending'`,
-        ),
-      ),
-    );
 }
 
 function suffixSettlementReopeningProbe(args: {
@@ -1712,7 +1667,7 @@ export interface ListEventsOptions {
   limit?: number;
 }
 
-const storedEventRowFields = {
+export const storedEventRowFields = {
   createdAt: events.createdAt,
   data: events.data,
   id: events.id,
@@ -2026,22 +1981,6 @@ export interface PruneContextWindowUsageEventsArgs extends PruningWindow {
 }
 
 export interface PruneTokenUsageEventsArgs extends PruningWindow {
-  threadId: string;
-}
-
-export interface ListOpenBackgroundTaskItemRowsForHostArgs {
-  hostId: string;
-}
-
-export interface ListOpenBackgroundTaskItemRowsForThreadArgs {
-  threadId: string;
-}
-
-export interface OpenBackgroundTaskItemRow {
-  data: string;
-  environmentId: string | null;
-  itemId: string;
-  providerThreadId: string | null;
   threadId: string;
 }
 
@@ -3482,17 +3421,6 @@ export function listStoredTurnCompletedRowsByTurnIds(
   return listStoredTurnRowsByTurnIds(db, { ...args, type: "turn/completed" });
 }
 
-export interface ListLatestBackgroundTaskStateRowsByItemIdsArgs {
-  beforeSequence?: number;
-  itemIds: readonly string[];
-  threadId: string;
-}
-
-export interface ListLatestOpenBackgroundTaskStateRowsForThreadArgs {
-  beforeSequence?: number;
-  threadId: string;
-}
-
 export interface ListTodoSnapshotEventRowsForThreadArgs {
   beforeSequence?: number;
   threadId: string;
@@ -3529,427 +3457,6 @@ export function listTodoSnapshotEventRowsForThread(
   });
 
   return row ? [row] : [];
-}
-
-export interface ListActiveBackgroundTaskCountsByThreadIdsArgs {
-  threadIds: readonly string[];
-}
-
-export interface ActiveBackgroundTaskCountRow {
-  activeBackgroundAgentCount: number;
-  activeBackgroundCommandCount: number;
-  activeSubagentCount: number;
-  activeWorkflowCount: number;
-  threadId: string;
-}
-
-export function listLatestBackgroundTaskStateRowsByItemIds(
-  db: DbConnection,
-  args: ListLatestBackgroundTaskStateRowsByItemIdsArgs,
-): StoredEventRow[] {
-  if (args.itemIds.length === 0) {
-    return [];
-  }
-
-  const itemIds = sql.join(
-    [...args.itemIds].map((itemId) => sql`${itemId}`),
-    sql`, `,
-  );
-
-  const beforeSequence =
-    args.beforeSequence === undefined
-      ? sql``
-      : sql`AND sequence < ${args.beforeSequence}`;
-
-  return db
-    .select(storedEventRowFields)
-    .from(events)
-    .where(
-      and(
-        eq(events.threadId, args.threadId),
-        sql`${events.sequence} IN (
-          SELECT MAX(state.sequence)
-          FROM (
-            SELECT item_id, sequence
-            FROM ${events} INDEXED BY events_background_task_thread_type_item_sequence_idx
-            WHERE thread_id = ${args.threadId}
-              AND item_kind = 'backgroundTask'
-              AND type IN ('item/backgroundTask/progress', 'item/backgroundTask/completed')
-              AND item_id IN (${itemIds})
-              ${beforeSequence}
-            UNION ALL
-            SELECT item_id, sequence
-            FROM ${events} INDEXED BY events_delegating_item_lookup_idx
-            WHERE thread_id = ${args.threadId}
-              AND item_kind IN ('toolCall', 'delegation')
-              AND item_kind = 'delegation'
-              AND type IN ('item/delegation/progress', 'item/delegation/completed')
-              AND item_id IN (${itemIds})
-              ${beforeSequence}
-          ) AS state
-          GROUP BY state.item_id
-        )`,
-      ),
-    )
-    .orderBy(events.sequence)
-    .all();
-}
-
-export function listLatestOpenBackgroundTaskStateRowsForThread(
-  db: DbConnection,
-  args: ListLatestOpenBackgroundTaskStateRowsForThreadArgs,
-): StoredEventRow[] {
-  const startedType = "item/started" satisfies ThreadEventType;
-  const progressType = "item/backgroundTask/progress" satisfies ThreadEventType;
-
-  const completedType =
-    "item/backgroundTask/completed" satisfies ThreadEventType;
-
-  const latest = alias(events, "latest_open_background_task_state");
-
-  const latestSequences = db
-    .select({ sequence: max(latest.sequence) })
-    .from(latest)
-    .where(
-      and(
-        eq(latest.threadId, args.threadId),
-        args.beforeSequence === undefined
-          ? undefined
-          : lt(latest.sequence, args.beforeSequence),
-        eq(latest.itemKind, "backgroundTask"),
-        inArray(latest.type, [startedType, progressType, completedType]),
-        isNotNull(latest.itemId),
-      ),
-    )
-    .groupBy(latest.itemId);
-
-  const rows = db
-    .select(storedEventRowFields)
-    .from(events)
-    .where(
-      and(
-        eq(events.threadId, args.threadId),
-        inArray(events.sequence, latestSequences),
-        inArray(events.type, [startedType, progressType]),
-        sql`json_extract(${events.data}, '$.item.status') = 'pending'`,
-      ),
-    )
-    .all();
-
-  return rows.sort((left, right) => left.sequence - right.sequence);
-}
-
-type ActiveBackgroundTaskKind =
-  | "activeWorkflowCount"
-  | "activeBackgroundAgentCount"
-  | "activeBackgroundCommandCount";
-
-const ACTIVE_BACKGROUND_TASK_KIND_BY_TASK_TYPE: ReadonlyMap<
-  string,
-  ActiveBackgroundTaskKind
-> = new Map([
-  [LOCAL_WORKFLOW_TASK_TYPE, "activeWorkflowCount"],
-  [LOCAL_AGENT_TASK_TYPE, "activeBackgroundAgentCount"],
-  [LOCAL_SUBAGENT_TASK_TYPE, "activeBackgroundAgentCount"],
-  [LOCAL_BASH_TASK_TYPE, "activeBackgroundCommandCount"],
-]);
-
-interface ThreadEventStamp {
-  rewriteEpoch: string;
-  highWaterSequence: number;
-}
-
-type ActiveBackgroundTask =
-  | { kind: "activeWorkflowCount"; runningAgentCount: number }
-  | { kind: "activeBackgroundAgentCount"; spawningCallId: string }
-  | { kind: "activeBackgroundCommandCount" };
-
-interface BackgroundTaskItemState {
-  itemId: string;
-  parentToolCallId: string | null;
-  runningWorkflowAgentCount: number;
-  taskType: string | null;
-}
-
-interface ActiveBackgroundTaskMemo extends ThreadEventStamp {
-  activeSubagentCount: number;
-  activeTaskByItemId: Map<string, ActiveBackgroundTask>;
-}
-
-const activeBackgroundTaskMemos = new WeakMap<
-  DbQueryConnection,
-  Map<string, ActiveBackgroundTaskMemo>
->();
-
-const prepareThreadEventStamps = (db: DbQueryConnection) =>
-  db
-    .select({
-      threadId: threadHistoryEpochs.threadId,
-      rewriteEpoch: threadHistoryEpochs.rewriteEpoch,
-      highWaterSequence: threadHistoryEpochs.highWaterSequence,
-    })
-    .from(threadHistoryEpochs)
-    .where(
-      sql`${threadHistoryEpochs.threadId} IN (SELECT value FROM json_each(${placeholder("threadIds")}))`,
-    )
-    .prepare();
-
-function readThreadEventStamps(
-  db: DbQueryConnection,
-  threadIds: ReadonlySet<string>,
-): Map<string, ThreadEventStamp> {
-  const rows = prepareCachedQuery(db, prepareThreadEventStamps).all({
-    threadIds: JSON.stringify([...threadIds]),
-  });
-
-  return new Map(rows.map(({ threadId, ...stamp }) => [threadId, stamp]));
-}
-
-const BACKGROUND_TASK_EVENT_PREDICATE = sql.raw(
-  `item_kind = '${"backgroundTask" satisfies ThreadEventItemType}' AND item_id IS NOT NULL AND type IN ('${"item/started" satisfies ThreadEventType}', '${"item/backgroundTask/progress" satisfies ThreadEventType}', '${"item/backgroundTask/completed" satisfies ThreadEventType}')`,
-);
-
-function latestBackgroundTaskSequence(type: ThreadEventType): SQL {
-  return sql`(SELECT MAX(sequence) FROM events INDEXED BY events_background_task_thread_type_item_sequence_idx
-    WHERE thread_id = ${placeholder("threadId")} AND type = ${type} AND item_id = touched.item_id
-      AND item_kind = 'backgroundTask')`;
-}
-
-function prepareBackgroundTaskItemStates(db: DbQueryConnection, touched: SQL) {
-  return db
-    .select({
-      itemId: sql<string>`state.item_id`,
-      parentToolCallId: sql<string | null>`active_event.parent_tool_call_id`,
-      runningWorkflowAgentCount: sql<number>`(
-        SELECT COUNT(*) FROM json_each(active_event.data, '$.item.workflow.agents') AS agent
-        WHERE json_extract(agent.value, '$.state') = 'running'
-      )`,
-      taskType: sql<string | null>`CASE
-        WHEN (state.completed_sequence IS NULL OR state.completed_sequence < active_event.sequence)
-          AND json_extract(active_event.data, '$.item.status') = 'pending'
-          AND COALESCE(json_extract(active_event.data, '$.item.skipTranscript'), 0) = 0
-        THEN json_extract(active_event.data, '$.item.taskType')
-      END`,
-    })
-    .from(
-      sql`(
-        SELECT
-          touched.item_id AS item_id,
-          ${latestBackgroundTaskSequence("item/started")} AS started_sequence,
-          ${latestBackgroundTaskSequence("item/backgroundTask/progress")} AS progress_sequence,
-          ${latestBackgroundTaskSequence("item/backgroundTask/completed")} AS completed_sequence
-        FROM (${touched}) touched
-      ) state
-      LEFT JOIN events active_event
-        ON active_event.thread_id = ${placeholder("threadId")}
-        AND active_event.sequence = COALESCE(
-          MAX(state.started_sequence, state.progress_sequence),
-          state.started_sequence,
-          state.progress_sequence
-        )`,
-    )
-    .prepare();
-}
-
-const prepareAllBackgroundTaskItemStates = (db: DbQueryConnection) =>
-  prepareBackgroundTaskItemStates(
-    db,
-    sql`SELECT DISTINCT item_id FROM events INDEXED BY events_background_task_thread_type_item_sequence_idx
-      WHERE thread_id = ${placeholder("threadId")} AND ${BACKGROUND_TASK_EVENT_PREDICATE}`,
-  );
-
-const prepareBackgroundTaskItemStatesAfterSequence = (db: DbQueryConnection) =>
-  prepareBackgroundTaskItemStates(
-    db,
-    sql`SELECT DISTINCT item_id FROM events INDEXED BY events_thread_sequence_idx
-      WHERE thread_id = ${placeholder("threadId")} AND sequence > ${placeholder("afterSequence")}
-        AND ${BACKGROUND_TASK_EVENT_PREDICATE}`,
-  );
-
-const preparePendingLatestRootTurnDelegationIds = (db: DbQueryConnection) =>
-  db
-    .select({ itemId: sql<string>`started.item_id` })
-    .from(
-      sql`(
-        SELECT sequence, turn_id FROM events INDEXED BY events_thread_type_sequence_idx
-        WHERE thread_id = ${placeholder("threadId")}
-          AND type = ${"turn/started" satisfies ThreadEventType}
-          AND parent_tool_call_id IS NULL
-        ORDER BY sequence DESC
-        LIMIT 1
-      ) root_turn
-      JOIN events AS started INDEXED BY events_thread_type_item_kind_sequence_idx
-        ON started.thread_id = ${placeholder("threadId")}
-        AND started.type = ${"item/started" satisfies ThreadEventType}
-        AND started.item_kind = ${"delegation" satisfies ThreadEventItemType}
-        AND started.sequence > root_turn.sequence`,
-    )
-    .where(
-      sql`NOT EXISTS (
-        SELECT 1 FROM events INDEXED BY events_thread_turn_type_item_sequence_idx
-        WHERE thread_id = ${placeholder("threadId")}
-          AND turn_id = root_turn.turn_id
-          AND type = ${"turn/completed" satisfies ThreadEventType}
-      ) AND NOT EXISTS (
-        SELECT 1 FROM events INDEXED BY events_delegating_item_lookup_idx
-        WHERE thread_id = ${placeholder("threadId")}
-          AND item_id = started.item_id
-          AND item_kind IN ('toolCall', 'delegation')
-          AND item_kind = 'delegation'
-          AND type IN ('item/completed', 'item/delegation/completed')
-      )`,
-    )
-    .prepare();
-
-function toActiveBackgroundTask(
-  state: BackgroundTaskItemState,
-): ActiveBackgroundTask | undefined {
-  const kind =
-    state.taskType === null
-      ? undefined
-      : ACTIVE_BACKGROUND_TASK_KIND_BY_TASK_TYPE.get(state.taskType);
-
-  switch (kind) {
-    case undefined:
-      return undefined;
-    case "activeWorkflowCount":
-      return { kind, runningAgentCount: state.runningWorkflowAgentCount };
-    case "activeBackgroundAgentCount":
-      return {
-        kind,
-        spawningCallId: state.parentToolCallId ?? state.itemId,
-      };
-    case "activeBackgroundCommandCount":
-      return { kind };
-  }
-}
-
-function countActiveSubagents(
-  pendingDelegationIds: readonly string[],
-  tasks: Iterable<ActiveBackgroundTask>,
-): number {
-  const spawningCallIds = new Set(pendingDelegationIds);
-  let runningWorkflowAgentCount = 0;
-
-  for (const task of tasks) {
-    if (task.kind === "activeBackgroundAgentCount")
-      spawningCallIds.add(task.spawningCallId);
-    else if (task.kind === "activeWorkflowCount")
-      runningWorkflowAgentCount += task.runningAgentCount;
-  }
-
-  return spawningCallIds.size + runningWorkflowAgentCount;
-}
-
-function refreshActiveBackgroundTaskMemo(
-  db: DbQueryConnection,
-  threadId: string,
-  stamp: ThreadEventStamp,
-  memo: ActiveBackgroundTaskMemo | undefined,
-): ActiveBackgroundTaskMemo {
-  if (
-    memo !== undefined &&
-    memo.rewriteEpoch === stamp.rewriteEpoch &&
-    memo.highWaterSequence === stamp.highWaterSequence
-  )
-    return memo;
-
-  const appended =
-    memo !== undefined &&
-    memo.rewriteEpoch === stamp.rewriteEpoch &&
-    memo.highWaterSequence < stamp.highWaterSequence;
-
-  const activeTaskByItemId = appended
-    ? memo.activeTaskByItemId
-    : new Map<string, ActiveBackgroundTask>();
-
-  const states: BackgroundTaskItemState[] = appended
-    ? prepareCachedQuery(db, prepareBackgroundTaskItemStatesAfterSequence).all({
-        threadId,
-        afterSequence: memo.highWaterSequence,
-      })
-    : prepareCachedQuery(db, prepareAllBackgroundTaskItemStates).all({
-        threadId,
-      });
-
-  for (const state of states) {
-    const task = toActiveBackgroundTask(state);
-
-    if (task === undefined) activeTaskByItemId.delete(state.itemId);
-    else activeTaskByItemId.set(state.itemId, task);
-  }
-
-  const pendingDelegationIds = prepareCachedQuery(
-    db,
-    preparePendingLatestRootTurnDelegationIds,
-  )
-    .all({ threadId })
-    .map((row) => row.itemId);
-
-  return {
-    ...stamp,
-    activeSubagentCount: countActiveSubagents(
-      pendingDelegationIds,
-      activeTaskByItemId.values(),
-    ),
-    activeTaskByItemId,
-  };
-}
-
-export function listActiveBackgroundTaskCountsByThreadIds(
-  db: DbQueryConnection,
-  args: ListActiveBackgroundTaskCountsByThreadIdsArgs,
-): ActiveBackgroundTaskCountRow[] {
-  let memos = activeBackgroundTaskMemos.get(db);
-
-  if (memos === undefined) {
-    memos = new Map();
-    activeBackgroundTaskMemos.set(db, memos);
-  }
-
-  const threadIds = new Set(args.threadIds);
-  const stamps = readThreadEventStamps(db, threadIds);
-  const rows: ActiveBackgroundTaskCountRow[] = [];
-
-  for (const threadId of threadIds) {
-    const stamp = stamps.get(threadId);
-
-    if (stamp === undefined) {
-      memos.delete(threadId);
-      continue;
-    }
-
-    const memo = refreshActiveBackgroundTaskMemo(
-      db,
-      threadId,
-      stamp,
-      memos.get(threadId),
-    );
-
-    memos.set(threadId, memo);
-
-    if (memo.activeTaskByItemId.size === 0 && memo.activeSubagentCount === 0)
-      continue;
-
-    const row: ActiveBackgroundTaskCountRow = {
-      threadId,
-      activeWorkflowCount: 0,
-      activeBackgroundAgentCount: 0,
-      activeBackgroundCommandCount: 0,
-      activeSubagentCount: memo.activeSubagentCount,
-    };
-
-    for (const task of memo.activeTaskByItemId.values()) row[task.kind] += 1;
-    rows.push(row);
-  }
-
-  return rows.sort((left, right) =>
-    left.threadId < right.threadId
-      ? -1
-      : left.threadId > right.threadId
-        ? 1
-        : 0,
-  );
 }
 
 type StoredTurnKeyEventType = Extract<
@@ -6221,119 +5728,5 @@ export function pruneTokenUsageEventsInTransaction(
   return pruneUsageSnapshots(db, {
     ...args,
     eventType: "thread/tokenUsage/updated",
-  });
-}
-
-function selectStandingBackgroundTaskSettlement(
-  db: DbQueryConnection,
-  aliasPrefix: string,
-) {
-  const completedType =
-    "item/backgroundTask/completed" satisfies ThreadEventType;
-
-  const settled = alias(events, `${aliasPrefix}_settlement`);
-
-  return db
-    .select({ one: sql`1` })
-    .from(settled)
-    .where(
-      and(
-        eq(settled.threadId, events.threadId),
-        sql`${settled.itemKind} = 'backgroundTask'`,
-        eq(settled.itemId, events.itemId),
-        eq(settled.type, completedType),
-        notExists(
-          selectBackgroundTaskReopeningAfter(db, {
-            aliasName: `${aliasPrefix}_reopening`,
-            settlement: settled,
-          }),
-        ),
-      ),
-    );
-}
-
-function listOpenBackgroundTaskItemRows(
-  db: DbQueryConnection,
-  args: {
-    aliasPrefix: string;
-    from: typeof events | SQL;
-    joinEnvironments: boolean;
-    orderBy: AnySQLiteColumn[];
-    scopeFilter: SQL | undefined;
-  },
-): OpenBackgroundTaskItemRow[] {
-  const startedType = "item/started" satisfies ThreadEventType;
-  const progressType = "item/backgroundTask/progress" satisfies ThreadEventType;
-
-  const base = db
-    .select({
-      data: sql<string>`${events.data}`,
-      environmentId: sql<string | null>`${threads.environmentId}`,
-      itemId: sql<string | null>`${events.itemId}`,
-      providerThreadId: sql<string | null>`${events.providerThreadId}`,
-      threadId: sql<string>`${events.threadId}`,
-    })
-    .from(args.from)
-    .innerJoin(threads, eq(events.threadId, threads.id));
-
-  const joined = args.joinEnvironments
-    ? base.innerJoin(environments, eq(threads.environmentId, environments.id))
-    : base;
-
-  const rows = joined
-    .where(
-      and(
-        args.scopeFilter,
-        sql`${events.itemKind} = 'backgroundTask'`,
-        inArray(events.type, [startedType, progressType]),
-        isNotNull(events.itemId),
-        notExists(selectStandingBackgroundTaskSettlement(db, args.aliasPrefix)),
-        sql`${events.sequence} = (
-          SELECT MAX(latest.sequence)
-          FROM events latest
-          WHERE latest.thread_id = ${events.threadId}
-            AND latest.item_id = ${events.itemId}
-            AND latest.type IN (${startedType}, ${progressType})
-        )`,
-      ),
-    )
-    .orderBy(...args.orderBy)
-    .all();
-
-  return rows.flatMap((row) =>
-    row.itemId === null ? [] : [{ ...row, itemId: row.itemId }],
-  );
-}
-
-export function listOpenBackgroundTaskItemRowsForHost(
-  db: DbQueryConnection,
-  args: ListOpenBackgroundTaskItemRowsForHostArgs,
-): OpenBackgroundTaskItemRow[] {
-  return queryInSqliteVariableBatches({
-    dedupeKey: (threadId) => threadId,
-    fixedVariableCount: 6,
-    values: listRuntimeHostThreadIds(db, args),
-    variableCountPerValue: 1,
-    queryBatch: (threadIds) =>
-      listOpenBackgroundTaskItemRows(db, {
-        aliasPrefix: "host_background_task",
-        from: sql`${events} INDEXED BY events_background_task_thread_type_item_sequence_idx`,
-        joinEnvironments: false,
-        orderBy: [events.threadId, events.itemId],
-        scopeFilter: inArray(events.threadId, threadIds),
-      }),
-  });
-}
-
-export function listOpenBackgroundTaskItemRowsForThread(
-  db: DbQueryConnection,
-  args: ListOpenBackgroundTaskItemRowsForThreadArgs,
-): OpenBackgroundTaskItemRow[] {
-  return listOpenBackgroundTaskItemRows(db, {
-    aliasPrefix: "thread_background_task",
-    from: sql`${events} INDEXED BY events_background_task_thread_type_item_sequence_idx`,
-    joinEnvironments: false,
-    orderBy: [events.itemId],
-    scopeFilter: eq(events.threadId, args.threadId),
   });
 }

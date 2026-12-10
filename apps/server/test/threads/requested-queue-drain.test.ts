@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   setPluginHookProvider,
   type PluginHookRegistration,
-} from "../../src/services/plugins/plugin-hook-registry.js";
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 import {
   requestQueuedMessageDispatch,
   runQueuedMessageDispatch,

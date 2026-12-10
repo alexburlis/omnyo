@@ -12,7 +12,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { audienceForThread } from "../../ws/audience.js";
-import { invokePluginEventSource } from "../plugins/plugin-event-source-registry.js";
+import { invokePluginEventSource } from "../plugins/plugin-extension-bridge.js";
 import { writeReceipt } from "./engine.js";
 import {
   eventKeyShapeProblem,

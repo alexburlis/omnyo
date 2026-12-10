@@ -19,7 +19,7 @@ import {
   invokePluginInline,
   setPluginHookProvider,
   type PluginHookRegistration,
-} from "../../src/services/plugins/plugin-hook-registry.js";
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 import { queueChildThreadTurnNotificationBestEffort } from "../../src/services/threads/child-thread-notifications.js";
 import { queueChildThreadNeedsAttentionNotificationBestEffort } from "../../src/services/threads/child-thread-notifications.js";
 import { queueParentSystemMessage } from "../../src/services/threads/parent-system-messages.js";

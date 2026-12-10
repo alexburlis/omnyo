@@ -3,15 +3,11 @@ import {
   events,
   environments,
   getLatestThreadSequence,
-  hostDaemonSessions,
   threads,
 } from "@omnyo/db";
 import { threadScope, turnScope, type GitActivity } from "@omnyo/domain";
 import { expect, it, vi } from "vitest";
-import {
-  GIT_ACTIVITY_MIN_PROTOCOL_VERSION,
-  recordTurnGitActivity,
-} from "../../../src/services/threads/turn-git-activity.js";
+import { recordTurnGitActivity } from "../../../src/services/threads/turn-git-activity.js";
 import {
   registerHostRpcResponder,
   type HostRpcHandlerResult,
@@ -693,7 +689,7 @@ it("logs a failed host read and records nothing", async () => {
   });
 });
 
-it("skips the host read for turns without git commands and for daemons that predate it", async () => {
+it("skips the host read for turns without git commands and for disconnected daemons", async () => {
   await withTestHarness(async (harness) => {
     const fixture = seedThreadFixture(harness);
     const threadId = fixture.thread.id;
@@ -724,11 +720,7 @@ it("skips the host read for turns without git commands and for daemons that pred
       turnId: "turn-plain",
     });
 
-    harness.db
-      .update(hostDaemonSessions)
-      .set({ protocolVersion: GIT_ACTIVITY_MIN_PROTOCOL_VERSION - 1 })
-      .where(eq(hostDaemonSessions.id, fixture.session.id))
-      .run();
+    harness.hub.unregisterDaemon(fixture.session.id);
     seedGitTurn(harness, { threadId, turnId: "turn-old-daemon" });
 
     await recordTurnGitActivity(harness.deps, {

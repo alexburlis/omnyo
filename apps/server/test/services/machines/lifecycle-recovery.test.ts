@@ -32,8 +32,10 @@ import {
   resumeMachine,
   sweepProviderMachine,
 } from "../../../src/services/machines/provider-orchestration.js";
-import { setPluginMachineProviderBridge } from "../../../src/services/plugins/plugin-machine-provider-registry.js";
-import { setPluginEnvironmentProviderBridge } from "../../../src/services/plugins/plugin-environment-provider-registry.js";
+import {
+  setPluginMachineProviderBridge,
+  setPluginEnvironmentProviderBridge,
+} from "../../../src/services/plugins/plugin-extension-bridge.js";
 import { callPluginHostRpc } from "../../../src/services/plugins/plugin-host-rpc.js";
 import { callHostOnlineRpcForWork } from "../../../src/services/hosts/online-rpc.js";
 import { createMachineEnrollmentService } from "../../../src/services/machines/enrollments.js";

@@ -20,8 +20,8 @@ import { assertEnvironmentPathAvailable } from "../../src/services/environments/
 import {
   setPluginEnvironmentProviderBridge,
   type PluginEnvironmentProviderRecord,
-} from "../../src/services/plugins/plugin-environment-provider-registry.js";
-import { invokePluginInline } from "../../src/services/plugins/plugin-hook-registry.js";
+  invokePluginInline,
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 import { runStartupRecoverySweep } from "../../src/services/system/periodic-sweeps.js";
 import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
 import { failThreadProvisioning } from "../../src/services/threads/thread-provisioning-environment.js";

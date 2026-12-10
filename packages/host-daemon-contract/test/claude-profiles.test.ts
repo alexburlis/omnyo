@@ -5,10 +5,6 @@ import {
 } from "../src/commands.js";
 import { hostDaemonOnlineRpcResponseMessageSchema } from "../src/session.js";
 import { claudeProfileSchema } from "../src/claude-profiles.js";
-import {
-  CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION,
-  HOST_DAEMON_PROTOCOL_VERSION,
-} from "../src/protocol.js";
 
 describe("native Claude profile host RPC", () => {
   it("reports revocation through disabledAt without extending profile statuses", () => {
@@ -60,9 +56,6 @@ describe("native Claude profile host RPC", () => {
         disabledAt: "invalid",
       }),
     ).toThrow();
-    expect(HOST_DAEMON_PROTOCOL_VERSION).toBeGreaterThanOrEqual(
-      CLAUDE_PROFILE_DISABLE_PROTOCOL_VERSION,
-    );
   });
   it.each(["provider.list_models", "provider.health"])(
     "preserves protocol 264 requests with and without a profile for %s",

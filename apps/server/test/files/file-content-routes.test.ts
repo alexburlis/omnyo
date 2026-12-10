@@ -3,8 +3,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import pathModule from "node:path";
 import {
+  HOST_DAEMON_PROTOCOL_VERSION,
   HOST_FILE_CHUNK_MAX_BYTES,
-  HOST_IMAGE_THUMBNAIL_PROTOCOL_VERSION,
   type HostDaemonOnlineRpcRequestMessage,
 } from "@omnyo/host-daemon-contract";
 import { hostDaemonSessions } from "@omnyo/db";
@@ -48,21 +48,42 @@ function serveFiles(
     hostId: string;
     sessionId: string;
     files: Map<string, HostFile>;
-    protocolVersion?: number;
   },
 ): HostCommand[] {
-  harness.db
-    .update(hostDaemonSessions)
-    .set({ protocolVersion: args.protocolVersion ?? 270 })
-    .where(eq(hostDaemonSessions.id, args.sessionId))
-    .run();
-
   const commands: HostCommand[] = [];
   registerHostRpcResponder(harness, {
     hostId: args.hostId,
     sessionId: args.sessionId,
     handle: ({ command }) => {
       commands.push(command);
+
+      if (command.type === "host.read_image_thumbnail") {
+        const file = args.files.get(command.path);
+
+        if (!file) {
+          return {
+            ok: false,
+            errorCode: "ENOENT",
+            errorMessage: `Path does not exist: ${command.path}`,
+          };
+        }
+
+        return {
+          ok: true,
+          result: {
+            path: command.path,
+            sizeBytes: file.bytes.length,
+            modifiedAtMs: 1234,
+            mimeType: file.mimeType,
+            revision: REVISION,
+            outcome:
+              command.ifNoneMatchRevision === REVISION
+                ? "not_modified"
+                : "unsupported",
+            content: new Uint8Array(0),
+          },
+        };
+      }
 
       if (command.type !== "host.read_file_chunk") {
         throw new Error(`Unexpected command ${command.type}`);
@@ -865,8 +886,14 @@ describe("thread host-file thumbnails", () => {
       const count = commands.length;
       const third = await harness.app.request(url);
       expect(digest(new Uint8Array(await third.arrayBuffer()))).toBe(thumbnail);
-      expect(chunkLengths(commands.slice(count), path)).toEqual([0]);
-      expect(commands).toHaveLength(count + 1);
+      expect(chunkLengths(commands.slice(count), path)).toEqual([]);
+      expect(commands.slice(count)).toEqual([
+        expect.objectContaining({
+          type: "host.read_image_thumbnail",
+          path,
+          ifNoneMatchRevision: REVISION,
+        }),
+      ]);
     });
   });
 
@@ -912,8 +939,14 @@ describe("thread host-file thumbnails", () => {
         expect(response.headers.get("etag")).toBe(THUMBNAIL_TAG);
         expect(response.headers.get("content-type")).toBeNull();
         expect((await response.arrayBuffer()).byteLength).toBe(0);
-        expect(chunkLengths(commands.slice(count), path)).toEqual([0]);
-        expect(commands).toHaveLength(count + 1);
+        expect(chunkLengths(commands.slice(count), path)).toEqual([]);
+        expect(commands.slice(count)).toEqual([
+          expect.objectContaining({
+            type: "host.read_image_thumbnail",
+            path,
+            ifNoneMatchRevision: REVISION,
+          }),
+        ]);
       }
     });
   });
@@ -1079,12 +1112,12 @@ describe("thread host-file thumbnails", () => {
         THUMBNAIL_TAG,
       );
 
-      const [metadataLength, ...lengths] = chunkLengths(
-        commands.slice(count),
+      expect(commands.slice(count)[0]).toMatchObject({
+        type: "host.read_image_thumbnail",
         path,
-      );
+      });
+      const lengths = chunkLengths(commands.slice(count), path);
 
-      expect(metadataLength).toBe(0);
       expect(lengths).toHaveLength(
         Math.ceil(file.bytes.length / HOST_FILE_CHUNK_MAX_BYTES),
       );
@@ -1130,15 +1163,25 @@ describe("thread host-file thumbnails", () => {
       const bytes = await imagePattern(1200, 600);
       const stalled = createDeferredPromise<void>();
       const released = createDeferredPromise<void>();
-      harness.db
-        .update(hostDaemonSessions)
-        .set({ protocolVersion: 270 })
-        .where(eq(hostDaemonSessions.id, session.id))
-        .run();
       registerHostRpcResponder(harness, {
         hostId: host.id,
         sessionId: session.id,
         handle: async ({ command }) => {
+          if (command.type === "host.read_image_thumbnail") {
+            return {
+              ok: true,
+              result: {
+                path: command.path,
+                sizeBytes: bytes.length,
+                modifiedAtMs: 1234,
+                mimeType: "image/png",
+                revision: REVISION,
+                outcome: "unsupported",
+                content: new Uint8Array(0),
+              },
+            };
+          }
+
           if (command.type !== "host.read_file_chunk") {
             throw new Error(`Unexpected command ${command.type}`);
           }
@@ -1420,9 +1463,7 @@ describe("thread host-file thumbnails", () => {
     try {
       await withTestHarness(async (harness) => {
         const { host, session, thread } = seedThreadFixture(harness);
-        expect(session.protocolVersion).toBe(
-          HOST_IMAGE_THUMBNAIL_PROTOCOL_VERSION,
-        );
+        expect(session.protocolVersion).toBe(HOST_DAEMON_PROTOCOL_VERSION);
 
         const retinaPath = pathModule.join(tempDir, "retina.png");
         const svgPath = pathModule.join(tempDir, "small.svg");
@@ -1430,7 +1471,11 @@ describe("thread host-file thumbnails", () => {
         const unsupportedPath = pathModule.join(tempDir, "fallback.png");
 
         const retinaBytes = await imagePattern(750, 1334);
-        const svgBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+
+        const svgBytes = Buffer.from(
+          '<svg xmlns="http://www.w3.org/2000/svg"/>',
+        );
+
         const narrowBytes = await imagePattern(640, 640);
         const fallbackBytes = await imagePattern(1200, 600);
 
@@ -1455,9 +1500,13 @@ describe("thread host-file thumbnails", () => {
 
                 const rev = createHash("sha256")
                   .update(
-                    [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(
-                      ":",
-                    ),
+                    [
+                      stat.dev,
+                      stat.ino,
+                      stat.size,
+                      stat.mtimeNs,
+                      stat.ctimeNs,
+                    ].join(":"),
                   )
                   .digest("hex");
 
@@ -1480,9 +1529,13 @@ describe("thread host-file thumbnails", () => {
 
               const rev = createHash("sha256")
                 .update(
-                  [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(
-                    ":",
-                  ),
+                  [
+                    stat.dev,
+                    stat.ino,
+                    stat.size,
+                    stat.mtimeNs,
+                    stat.ctimeNs,
+                  ].join(":"),
                 )
                 .digest("hex");
 
@@ -1542,9 +1595,13 @@ describe("thread host-file thumbnails", () => {
 
               const rev = createHash("sha256")
                 .update(
-                  [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(
-                    ":",
-                  ),
+                  [
+                    stat.dev,
+                    stat.ino,
+                    stat.size,
+                    stat.mtimeNs,
+                    stat.ctimeNs,
+                  ].join(":"),
                 )
                 .digest("hex");
 
@@ -1574,7 +1631,9 @@ describe("thread host-file thumbnails", () => {
         const first = await harness.app.request(retinaUrl);
         expect(first.status).toBe(200);
         expect(first.headers.get("content-type")).toBe("image/webp");
-        expect(commands.map((c) => c.type)).toEqual(["host.read_image_thumbnail"]);
+        expect(commands.map((c) => c.type)).toEqual([
+          "host.read_image_thumbnail",
+        ]);
 
         const etag = first.headers.get("etag")!;
 

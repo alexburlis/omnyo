@@ -18,7 +18,7 @@ import { createAiServiceRegistry } from "../../../src/services/ai/ai-service-reg
 import {
   invokeServerAccessProvider,
   listServerAccessProviders,
-} from "../../../src/services/plugins/plugin-server-access-registry.js";
+} from "../../../src/services/plugins/plugin-extension-bridge.js";
 import {
   createPluginService,
   type PluginService,

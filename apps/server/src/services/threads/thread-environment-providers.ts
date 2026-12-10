@@ -1,5 +1,5 @@
 import { cancelProviderEnvironmentCreation } from "../environments/environment-engine.js";
-import { listEnvironmentProviders } from "../plugins/plugin-environment-provider-registry.js";
+import { listEnvironmentProviders } from "../plugins/plugin-extension-bridge.js";
 import {
   clearThreadProvisionSchedule,
   getThreadProvisionContext,

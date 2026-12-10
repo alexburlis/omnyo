@@ -1,9 +1,7 @@
 import { Buffer } from "node:buffer";
 import { join } from "node:path";
-import { getSessionById } from "@omnyo/db";
 import {
   HOST_FILE_CHUNK_MAX_BYTES,
-  HOST_IMAGE_THUMBNAIL_PROTOCOL_VERSION,
   type HostDaemonOnlineRpcResultByType,
 } from "@omnyo/host-daemon-contract";
 import { ApiError } from "../../errors.js";
@@ -49,7 +47,10 @@ type RemoteThumbnailResult =
 
 const knownRemoteFileRevisions = new Map<string, string>();
 
-const pendingRemoteThumbnails = new Map<string, Promise<RemoteThumbnailResult>>();
+const pendingRemoteThumbnails = new Map<
+  string,
+  Promise<RemoteThumbnailResult>
+>();
 
 function rememberKnownRemoteRevision(key: string, revision: string): void {
   knownRemoteFileRevisions.delete(key);
@@ -88,7 +89,10 @@ function extractClientThumbnailRevision(
   return undefined;
 }
 
-function withAbortSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+function withAbortSignal<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
   if (signal.aborted) {
     return Promise.reject(signal.reason);
   }
@@ -275,10 +279,7 @@ async function readWholeFile(
   return content;
 }
 
-function isThumbnailSource(
-  metadata: FileChunk,
-  mode: ThumbnailMode,
-): boolean {
+function isThumbnailSource(metadata: FileChunk, mode: ThumbnailMode): boolean {
   const allowed =
     mode === "fast" ? fastThumbnailMimeTypes : losslessThumbnailMimeTypes;
 
@@ -403,19 +404,8 @@ export async function serveDaemonFileStream(
     });
 
   try {
-    if (
-      thumbnail !== null &&
-      REMOTE_THUMBNAIL_PATH_PATTERN.test(target.path)
-    ) {
-      const sessionId = deps.hub.getDaemonSessionIdForHost(target.hostId);
-
-      const session =
-        sessionId === null ? null : getSessionById(deps.db, { sessionId });
-
-      if (
-        session !== null &&
-        session.protocolVersion >= HOST_IMAGE_THUMBNAIL_PROTOCOL_VERSION
-      ) {
+    if (thumbnail !== null && REMOTE_THUMBNAIL_PATH_PATTERN.test(target.path)) {
+      if (deps.hub.getDaemonSessionIdForHost(target.hostId) !== null) {
         const cacheDir = join(deps.config.dataDir, "cache", "thumbnails");
 
         const token =

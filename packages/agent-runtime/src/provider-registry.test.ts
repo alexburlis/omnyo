@@ -1,7 +1,7 @@
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createProviderForId } from "./provider-registry.js";
+import { createProviderForId } from "./bridge-protocol-adapter.js";
 import type { AgentRuntimeBridgeLaunch } from "./types.js";
 
 const dynamicAcpLaunchSpec = {
@@ -146,8 +146,7 @@ describe("provider registry", () => {
     });
 
     expect(
-      provider.buildCommandPlan({
-        type: "model/list",
+      provider.requests.modelList({
         cwd: "/tmp/project",
       }),
     ).toEqual({
@@ -167,7 +166,7 @@ describe("provider registry", () => {
     });
 
     expect(provider.id).toBe("acp-custom");
-    expect(provider.buildCommandPlan({ type: "model/list" })).toMatchObject({
+    expect(provider.requests.modelList()).toMatchObject({
       kind: "request",
       method: "model/list",
       params: {
@@ -175,8 +174,7 @@ describe("provider registry", () => {
       },
     });
 
-    const startPlan = provider.buildCommandPlan({
-      type: "thread/start",
+    const startPlan = provider.requests.threadStart({
       threadId: "thread-1",
       cwd: "/workspace",
       options: {
@@ -236,8 +234,7 @@ describe("provider registry", () => {
       permissionModes: ["accept-edits", "auto", "full"],
     });
 
-    const plan = provider.buildCommandPlan({
-      type: "thread/start",
+    const plan = provider.requests.threadStart({
       threadId: "thread-1",
       cwd: "/workspace",
       options: {

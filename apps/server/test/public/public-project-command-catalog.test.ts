@@ -9,12 +9,7 @@ import {
   type CommandListResponse,
 } from "@omnyo/server-contract";
 import type { HostProviderCommand } from "@omnyo/host-daemon-contract";
-import {
-  deleteProject,
-  hostDaemonSessions,
-  updateProjectSource,
-} from "@omnyo/db";
-import { eq } from "drizzle-orm";
+import { deleteProject, updateProjectSource } from "@omnyo/db";
 import {
   applyEnvironmentLifecycleEvent,
   recordProvisionedEnvironmentWorkspace,
@@ -394,23 +389,6 @@ it("synchronizes retained catalog scopes on replacement and reconnect without le
           { cwd: "/tmp/replacement-command-catalog", providerId: "pi" },
         ]);
 
-        const sessionId = harness.hub.getDaemonSessionIdForHost(hostId);
-
-        if (sessionId === null) throw new Error("Missing fixture session");
-        harness.deps.db
-          .update(hostDaemonSessions)
-          .set({ protocolVersion: 260 })
-          .where(eq(hostDaemonSessions.id, sessionId))
-          .run();
-        sent.mockClear();
-        harness.hub.notifyHost(hostId, ["host-connected"], OWNER_AUDIENCE);
-        expect(retained()).toEqual([]);
-
-        harness.deps.db
-          .update(hostDaemonSessions)
-          .set({ protocolVersion: 261 })
-          .where(eq(hostDaemonSessions.id, sessionId))
-          .run();
         sent.mockClear();
         expect(deleteProject(harness.deps.db, harness.hub, projectId)).toBe(
           true,

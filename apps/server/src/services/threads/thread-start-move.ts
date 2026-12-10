@@ -30,7 +30,7 @@ import { audienceForThread } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID } from "../environments/environment-provider-ids.js";
 import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
-import { getEnvironmentProvider } from "../plugins/plugin-environment-provider-registry.js";
+import { getEnvironmentProvider } from "../plugins/plugin-extension-bridge.js";
 import { getProviderStates } from "../system/provider-states.js";
 import { resolveSystemProviderModels } from "../system/execution-options.js";
 import {

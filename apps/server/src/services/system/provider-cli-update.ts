@@ -32,8 +32,6 @@ const PROVIDER_CLI_OPERATION_RPC_TIMEOUT_MS = 5_000;
 
 const PROVIDER_CLI_OPERATION_POLL_MS = 500;
 
-const PROVIDER_CLI_UPDATE_PROTOCOL = 250;
-
 type InstallationCommand = Extract<
   HostDaemonOnlineRpcCommand,
   { type: "provider.installation.start" }
@@ -193,14 +191,6 @@ function assertCurrentWorker(deps: AppDeps, hostId: string): void {
       502,
       "host_unavailable",
       "The machine is not connected.",
-    );
-  }
-
-  if (session.protocolVersion < PROVIDER_CLI_UPDATE_PROTOCOL) {
-    throw new ApiError(
-      409,
-      "provider_cli_update_requires_worker_update",
-      "Update Omnyo on this machine before using Update now for a CLI.",
     );
   }
 }

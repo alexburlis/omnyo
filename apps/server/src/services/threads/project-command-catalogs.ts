@@ -7,7 +7,6 @@ import type {
   HostDaemonDaemonWsMessage,
   HostDaemonServerWsMessage,
 } from "@omnyo/host-daemon-contract";
-import { getSessionById } from "@omnyo/db";
 import { ApiError } from "../../errors.js";
 import { ALL_USERS_AUDIENCE } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
@@ -283,9 +282,6 @@ export class ProjectCommandCatalogs {
     const sessionId = this.deps.hub.getDaemonSessionIdForHost(hostId);
 
     if (sessionId === null) return;
-    const session = getSessionById(this.deps.db, { sessionId });
-
-    if (session === null || session.protocolVersion < 261) return;
 
     const scopes: Extract<
       HostDaemonServerWsMessage,

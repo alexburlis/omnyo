@@ -12,7 +12,7 @@ import { ProjectCommandCatalogs } from "../../src/services/threads/project-comma
 import { closeThreadTimelinePageBuilders } from "../../src/services/threads/timeline-page-builder.js";
 import { installDefaultEnvironmentProviders } from "./environment-provider.js";
 import { registerTestHarnessWarmup } from "./test-harness-warmup.js";
-import { setPluginEnvironmentProviderBridge } from "../../src/services/plugins/plugin-environment-provider-registry.js";
+import { setPluginEnvironmentProviderBridge } from "../../src/services/plugins/plugin-extension-bridge.js";
 import { clearAllThreadProvisionSchedules } from "../../src/services/threads/thread-startup-store.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

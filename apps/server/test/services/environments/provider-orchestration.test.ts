@@ -62,7 +62,7 @@ import {
   type ProviderOperationContext,
 } from "../../../src/services/environments/environment-engine.js";
 import { toEnvironmentResponse } from "../../../src/services/environments/environment-response.js";
-import { setPluginEnvironmentProviderBridge } from "../../../src/services/plugins/plugin-environment-provider-registry.js";
+import { setPluginEnvironmentProviderBridge } from "../../../src/services/plugins/plugin-extension-bridge.js";
 import {
   advanceProjectDeletion,
   beginProjectDeletion,

@@ -9,7 +9,7 @@ import {
   serverAccess,
   serverAccessStatus,
 } from "../../../src/services/machines/server-access.js";
-import { setServerAccessBridge } from "../../../src/services/plugins/plugin-server-access-registry.js";
+import { setServerAccessBridge } from "../../../src/services/plugins/plugin-extension-bridge.js";
 import { listPublicHostsWithStatus } from "../../../src/services/lib/entity-lookup.js";
 import { advanceUntilSettled } from "../../helpers/fake-timers.js";
 import { withTestHarness } from "../../helpers/test-app.js";

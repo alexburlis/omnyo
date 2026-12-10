@@ -15,7 +15,7 @@ import {
   environmentProviderDecisionTimeoutMs,
   invokeEnvironmentProvider,
   type PluginEnvironmentProviderRecord,
-} from "../plugins/plugin-environment-provider-registry.js";
+} from "../plugins/plugin-extension-bridge.js";
 import type {
   PluginEnvironmentProviderAvailability,
   PluginEnvironmentProviderAvailabilityContext,

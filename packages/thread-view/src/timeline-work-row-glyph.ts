@@ -9,7 +9,6 @@ import type {
 } from "@omnyo/server-contract";
 import { assertNever } from "./assert-never.js";
 import { primaryTimelineActivityIntent } from "./timeline-activity-intents.js";
-import type { TimelineActivityIntentTitle } from "./timeline-row-title.js";
 import type { TimelineViewWorkRow } from "./timeline-view.js";
 
 export type TimelineWorkRowGlyph =
@@ -53,16 +52,6 @@ function explorationIntentGlyph(
     default:
       return assertNever(intentType);
   }
-}
-
-export function activityIntentTitleGlyph(
-  entry: TimelineActivityIntentTitle,
-): TimelineWorkRowGlyph {
-  if (isSkillReadIntent(entry.intent)) {
-    return "Zap";
-  }
-
-  return explorationIntentGlyph(entry.intentType);
 }
 
 export function workRowPresentation(

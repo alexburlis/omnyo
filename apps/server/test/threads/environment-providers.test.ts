@@ -40,9 +40,9 @@ import { ApiError } from "../../src/errors.js";
 import {
   listEnvironmentProviders,
   setPluginEnvironmentProviderBridge,
-} from "../../src/services/plugins/plugin-environment-provider-registry.js";
-import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-machine-provider-registry.js";
-import { setPluginHookProvider } from "../../src/services/plugins/plugin-hook-registry.js";
+  setPluginMachineProviderBridge,
+  setPluginHookProvider,
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 import { attemptDispatch } from "../../src/services/threads/dispatch-attempt.js";
 import { advanceThreadProvisioning } from "../../src/services/threads/thread-provisioning.js";
 import { setPluginThreadEventEmitter } from "../../src/services/plugins/plugin-thread-events.js";

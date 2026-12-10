@@ -7,12 +7,7 @@ import { assertDirectAccessAdmission } from "../machines/direct-access-state.js"
 import { hostCommandMayWake } from "./wake-policy.js";
 import { isHostCleanupAllowed } from "./cleanup-context.js";
 import { assertMachineLifecycleAdmission } from "../machines/lifecycle.js";
-import {
-  getHost,
-  getLatestSessionForHost,
-  getThread,
-  getSessionById,
-} from "@omnyo/db";
+import { getHost, getLatestSessionForHost, getThread } from "@omnyo/db";
 import { randomUUID } from "node:crypto";
 import {
   type HostDaemonOnlineRpcResponseMessage,
@@ -450,31 +445,6 @@ function requestHostOnlineRpcResponse(
 ): Promise<HostDaemonOnlineRpcResponseMessage> {
   args.signal?.throwIfAborted();
   assertSharedCommandAdmission(deps.db, deps.hub, args.hostId, args.command);
-
-  if (
-    args.command.type === "provider.installation.run" ||
-    args.command.type === "provider.installation.start" ||
-    args.command.type === "provider.installation.get" ||
-    args.command.type.startsWith("runtime_update.")
-  ) {
-    const sessionId = deps.hub.getDaemonSessionIdForHost(args.hostId);
-
-    const session =
-      sessionId === null ? null : getSessionById(deps.db, { sessionId });
-
-    const requiredProtocol =
-      args.command.type === "provider.installation.start" ||
-      args.command.type === "provider.installation.get"
-        ? 250
-        : 239;
-
-    if (session === null || session.protocolVersion < requiredProtocol)
-      throw new ApiError(
-        409,
-        "runtime_update_busy",
-        "The worker must update before guarded installation is available.",
-      );
-  }
 
   if (!args.command.type.startsWith("server_access."))
     assertDirectAccessAdmission(deps, args.hostId);

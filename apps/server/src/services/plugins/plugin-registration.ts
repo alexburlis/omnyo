@@ -98,8 +98,7 @@ export function createPluginRegistration(context: PluginSubsystemContext) {
     disposeForReplacement,
     loadOne,
     statuses,
-    checkEngineRange,
-    checkPluginSdkRange,
+    checkCompatibility,
     syncCliSkill,
     notifyPluginsChanged,
     list,
@@ -377,9 +376,7 @@ export function createPluginRegistration(context: PluginSubsystemContext) {
     }
 
     if (args.refuseEngineMismatch) {
-      const engineProblem =
-        checkEngineRange(initialManifest) ??
-        checkPluginSdkRange(initialManifest);
+      const engineProblem = checkCompatibility(initialManifest);
 
       if (engineProblem !== undefined) {
         throw new Error(
@@ -779,8 +776,7 @@ export function createPluginRegistration(context: PluginSubsystemContext) {
       legacyId === null ||
       bundled.pluginId !== manifest.id ||
       bundled.name !== legacyId ||
-      checkEngineRange(manifest) !== undefined ||
-      checkPluginSdkRange(manifest) !== undefined
+      checkCompatibility(manifest) !== undefined
     )
       return existing;
     const legacy = getInstalledPluginRegistration(deps.db, legacyId);

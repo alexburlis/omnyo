@@ -42,8 +42,8 @@ import type { AppDeps, WorkSessionDeps } from "../../types.js";
 import {
   invokeServerAccessProvider,
   listServerAccessProviders,
-} from "../plugins/plugin-server-access-registry.js";
-import { getMachineProvider } from "../plugins/plugin-machine-provider-registry.js";
+  getMachineProvider,
+} from "../plugins/plugin-extension-bridge.js";
 
 type Dependencies = Pick<WorkSessionDeps, "db" | "hub" | "logger">;
 

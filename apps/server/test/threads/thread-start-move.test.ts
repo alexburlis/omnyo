@@ -7,7 +7,7 @@ import {
   invokePluginInline,
   setPluginHookProvider,
   type PluginHookRegistration,
-} from "../../src/services/plugins/plugin-hook-registry.js";
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 import { readPendingThreadStartContext } from "../../src/services/threads/dispatch-attempt.js";
 import { isDispatchRequeuedRecently } from "../../src/services/threads/dispatch-hooks.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";

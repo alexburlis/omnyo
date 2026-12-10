@@ -22,8 +22,10 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-machine-provider-registry.js";
-import { setServerAccessBridge } from "../../src/services/plugins/plugin-server-access-registry.js";
+import {
+  setPluginMachineProviderBridge,
+  setServerAccessBridge,
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 import { readJson } from "../helpers/json.js";
 import {
   seedEnvironment,

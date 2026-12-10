@@ -20,8 +20,10 @@ import { validatePluginMachineProviderDeclaration } from "@omnyo/plugin-sdk/inte
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sweepMachineLifecycles } from "../../src/services/machines/provider-orchestration.js";
-import { setPluginEnvironmentProviderBridge } from "../../src/services/plugins/plugin-environment-provider-registry.js";
-import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-machine-provider-registry.js";
+import {
+  setPluginEnvironmentProviderBridge,
+  setPluginMachineProviderBridge,
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
 import { clearAllThreadProvisionSchedules } from "../../src/services/threads/thread-startup-store.js";
 import {

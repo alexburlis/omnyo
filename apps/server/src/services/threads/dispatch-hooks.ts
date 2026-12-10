@@ -30,7 +30,7 @@ import type { AppDeps } from "../../types.js";
 import { toEnvironmentResponse } from "../environments/environment-response.js";
 import { decideWithinBox } from "../lib/decision-timeout.js";
 import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
-import { pluginHookProvider } from "../plugins/plugin-hook-registry.js";
+import { pluginHookProvider } from "../plugins/plugin-extension-bridge.js";
 
 type DispatchHookDeps = Pick<AppDeps, "db" | "hub" | "logger">;
 

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   invokePluginInline,
   setPluginHookProvider,
-} from "../../src/services/plugins/plugin-hook-registry.js";
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import { entryOf, seedInboxWorld, snapshot } from "./inbox-driver.js";
 

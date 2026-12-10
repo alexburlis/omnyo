@@ -3,8 +3,10 @@ import { authApiKeys, getHost, hosts } from "@omnyo/db";
 import { defaultKeyHasher } from "@better-auth/api-key";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-machine-provider-registry.js";
-import { setServerAccessBridge } from "../../src/services/plugins/plugin-server-access-registry.js";
+import {
+  setPluginMachineProviderBridge,
+  setServerAccessBridge,
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 import { readJson } from "../helpers/json.js";
 import { seedHost, seedSession } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";

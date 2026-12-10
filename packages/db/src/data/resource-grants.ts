@@ -126,31 +126,6 @@ export function revokeResourceGrant(
   );
 }
 
-export function revokeResourceGrantsForSubject(
-  db: GrantConnection,
-  input: {
-    subjectType: ResourceGrantRow["subjectType"];
-    subjectId: string;
-    membershipGeneration: number;
-    revokedAt?: number;
-  },
-): number {
-  validateGeneration(input.membershipGeneration);
-
-  return db
-    .update(resourceGrants)
-    .set({ revokedAt: input.revokedAt ?? Date.now() })
-    .where(
-      and(
-        eq(resourceGrants.subjectType, input.subjectType),
-        eq(resourceGrants.subjectId, input.subjectId),
-        eq(resourceGrants.membershipGeneration, input.membershipGeneration),
-        isNull(resourceGrants.revokedAt),
-      ),
-    )
-    .run().changes;
-}
-
 export function listResourceGrantsForSubject(
   db: GrantConnection,
   input: {

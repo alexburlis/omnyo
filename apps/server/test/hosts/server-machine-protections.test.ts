@@ -1,7 +1,7 @@
 import { createHostId, getHost, hosts } from "@omnyo/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sweepMachineLifecycles } from "../../src/services/machines/provider-orchestration.js";
-import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-machine-provider-registry.js";
+import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-extension-bridge.js";
 import { readJson } from "../helpers/json.js";
 import { installMachineProvider } from "../helpers/machine-provider.js";
 import { seedPrimaryHost } from "../helpers/seed.js";

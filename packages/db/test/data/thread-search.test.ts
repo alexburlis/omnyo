@@ -18,10 +18,10 @@ import {
   createThread,
   deleteThread,
   purgeThreadHistoryChunk,
-  searchThreadsWithPendingInteractionState,
   updateThread,
   upsertThreadSearchSegments,
 } from "../../src/data/threads.js";
+import { searchThreadsWithPendingInteractionState } from "../helpers/migrated-connection.js";
 import {
   createDbHostAndProject,
   execSqlFile,

@@ -11,7 +11,7 @@ import { ApiError } from "../../errors.js";
 import {
   listPluginEventSources,
   type PluginEventSourceRecord,
-} from "../plugins/plugin-event-source-registry.js";
+} from "../plugins/plugin-extension-bridge.js";
 
 export type EventSourceOutcome =
   | { target: string; result: string }

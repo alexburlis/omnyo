@@ -9,7 +9,7 @@ import {
 } from "@omnyo/db";
 import { maintainMachine } from "../../../src/services/machines/lifecycle.js";
 import { requestMachineSuspension } from "../../../src/services/machines/provider-orchestration.js";
-import { setPluginMachineProviderBridge } from "../../../src/services/plugins/plugin-machine-provider-registry.js";
+import { setPluginMachineProviderBridge } from "../../../src/services/plugins/plugin-extension-bridge.js";
 import { installMachineProvider } from "../../helpers/machine-provider.js";
 import { advanceUntilTrue } from "../../helpers/fake-timers.js";
 import { HostOnlineRpcTimeoutError } from "../../../src/ws/hub.js";

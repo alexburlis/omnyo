@@ -185,9 +185,12 @@ import {
 } from "./managed-plugin-artifacts.js";
 import {
   DEFAULT_PLUGIN_HOOK_TIMEOUT_MS,
+  type PluginEnvironmentProviderBridge,
+  type PluginEventSourceBridge,
   type PluginHookProvider,
-} from "./plugin-hook-registry.js";
-import type { PluginEnvironmentProviderBridge } from "./plugin-environment-provider-registry.js";
+  type PluginMachineProviderBridge,
+  type ServerAccessBridge,
+} from "./plugin-extension-bridge.js";
 import { createPluginRegistration } from "./plugin-registration.js";
 import {
   consolidatedPluginOwner,
@@ -225,7 +228,6 @@ import {
   type PluginResolvedProviderEnv,
   type PluginResolvedProviderEnvHealth,
 } from "./plugin-service-internal.js";
-import type { PluginMachineProviderBridge } from "./plugin-machine-provider-registry.js";
 import { fillPluginPresentation } from "./plugin-presentation.js";
 
 export type {
@@ -281,8 +283,8 @@ export interface PluginService {
   hooks: PluginHookProvider;
   environmentProviders: PluginEnvironmentProviderBridge;
   machineProviders: PluginMachineProviderBridge;
-  serverAccessProviders: import("./plugin-server-access-registry.js").ServerAccessBridge;
-  eventSources: import("./plugin-event-source-registry.js").PluginEventSourceBridge;
+  serverAccessProviders: ServerAccessBridge;
+  eventSources: PluginEventSourceBridge;
 
   bindSdk(args: { baseUrl: string; localAuthToken?: string }): void;
   reconcileFrozenBoot(): void;
@@ -789,15 +791,13 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
   const {
     REGISTRATION_MUTATION_KEY,
     getMaintenanceActivity,
-    agentToolProblems,
     appBundles,
     bindSdk: bindRuntimeSdk,
     resolveRpcCaller,
     resolveRpcCallerUser,
     buildThreadDto,
     builtinSourceWatchers,
-    checkEngineRange,
-    checkPluginSdkRange,
+    checkCompatibility,
     disposeAll,
     disposeOne,
     disposeForReplacement,
@@ -827,6 +827,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     loaded,
     loadOne,
     brandingAssets,
+    purgePluginState,
     safeModeActivationRefusal,
     setDevBuildProblem,
     setLoadHold,
@@ -887,10 +888,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     disposeOne,
     disposeForReplacement,
     loadOne,
-    checkEngineRange,
-    checkPluginSdkRange,
-    checkCompatibility: (manifest: PluginManifest) =>
-      checkEngineRange(manifest) ?? checkPluginSdkRange(manifest),
+    checkCompatibility,
     sourceKind,
     isPackagedBuiltinEntry,
     safeModeActivationRefusal,
@@ -2037,12 +2035,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         const row = getInstalledPlugin(deps.db, id);
         const providerIds = row ? pluginProviderIds(row) : new Set<string>();
         await withLifecycleLock(id, () => disposeOne(id));
-        statuses.delete(id);
-        handlerStats.delete(id);
-        agentToolProblems.delete(id);
-        appBundles.delete(id);
-        brandingAssets.delete(id);
-        identities.delete(id);
+        purgePluginState(id);
 
         const removed = row
           ? keepsRemovalTombstone(row)

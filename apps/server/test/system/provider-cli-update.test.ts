@@ -2,7 +2,6 @@ import {
   getThread,
   getAppSettings,
   setAppSettings,
-  hostDaemonSessions,
   listEvents,
   listQueuedThreadMessages,
 } from "@omnyo/db";
@@ -11,7 +10,6 @@ import {
   type HostDaemonOnlineRpcRequestMessage,
   type ProviderInstallationOperation,
 } from "@omnyo/host-daemon-contract";
-import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { beginProviderCliStartup } from "../../src/services/system/provider-cli-startup.js";
 import {
@@ -603,30 +601,6 @@ describe("provider CLI Update now", () => {
       expect(harness.hub.getDaemonSessionRuntimeVersion(session.id)).toBe(
         "1.0.49",
       );
-    });
-  });
-
-  it("rejects an older worker before pausing any chat", async () => {
-    await withTestHarness(async (harness) => {
-      const { host, session, thread } = seedRunningThread(
-        harness,
-        "cli-old-worker",
-      );
-
-      harness.db
-        .update(hostDaemonSessions)
-        .set({ protocolVersion: 249 })
-        .where(eq(hostDaemonSessions.id, session.id))
-        .run();
-
-      const response = await startUpdate(harness, host.id);
-      expect(response.status).toBe(409);
-      expect(await response.json()).toMatchObject({
-        code: "provider_cli_update_requires_worker_update",
-      });
-      expect(getThread(harness.db, thread.id)?.status).toBe("active");
-      expect(isHostUpdateDraining(harness.deps, host.id)).toBe(false);
-      expect(listQueuedThreadMessages(harness.db, thread.id)).toEqual([]);
     });
   });
 

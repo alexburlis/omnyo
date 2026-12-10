@@ -12,7 +12,7 @@ import type { ServerAccessGrant } from "@omnyo/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { getMachineEnrollmentService } from "../../../src/services/machines/machine-services.js";
 import { serverAccess } from "../../../src/services/machines/server-access.js";
-import { setPluginEnvironmentProviderBridge } from "../../../src/services/plugins/plugin-environment-provider-registry.js";
+import { setPluginEnvironmentProviderBridge } from "../../../src/services/plugins/plugin-extension-bridge.js";
 import {
   withTestHarness,
   type TestAppHarness,

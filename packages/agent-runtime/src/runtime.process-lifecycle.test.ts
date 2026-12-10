@@ -10,10 +10,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAgentRuntime } from "./runtime.js";
-import { createProviderForId } from "./provider-registry.js";
+import {
+  createProviderForId,
+  type BridgeProtocolAdapter,
+} from "./bridge-protocol-adapter.js";
 import { RuntimeProviderProcessManager } from "./runtime-provider-process.js";
 import { RuntimeThreadIdentityRegistry } from "./runtime-thread-identity.js";
-import type { BridgeProtocolAdapter } from "./bridge-protocol-adapter.js";
 import {
   parseJsonRpcLine,
   settleJsonRpcResponse,

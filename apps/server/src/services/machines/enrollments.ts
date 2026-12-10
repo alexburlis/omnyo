@@ -1,6 +1,6 @@
 import { isHostCleanupAllowed } from "../hosts/cleanup-context.js";
 import { defaultKeyHasher } from "@better-auth/api-key";
-import { getMachineProvider } from "../plugins/plugin-machine-provider-registry.js";
+import { getMachineProvider } from "../plugins/plugin-extension-bridge.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { and, eq, gt, sql } from "drizzle-orm";
 import {

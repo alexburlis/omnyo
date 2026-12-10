@@ -2,7 +2,7 @@ import { getHost, updateHost } from "@omnyo/db";
 import type { HostDaemonOnlineRpcRequestMessage } from "@omnyo/host-daemon-contract";
 import { validatePluginMachineProviderDeclaration } from "@omnyo/plugin-sdk/internal/host-policy";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setPluginMachineProviderBridge } from "../src/services/plugins/plugin-machine-provider-registry.js";
+import { setPluginMachineProviderBridge } from "../src/services/plugins/plugin-extension-bridge.js";
 import { registerHostRpcResponder } from "./helpers/host-rpc.js";
 import { readJson } from "./helpers/json.js";
 import {

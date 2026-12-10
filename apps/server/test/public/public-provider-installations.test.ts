@@ -1,5 +1,5 @@
 import { getHost, updateHost } from "@omnyo/db";
-import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-machine-provider-registry.js";
+import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-extension-bridge.js";
 import type {
   HostDaemonOnlineRpcRequestMessage,
   ProviderCliStatusResponse,

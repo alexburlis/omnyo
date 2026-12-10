@@ -82,7 +82,6 @@ export {
 
 export {
   getThreadPluginMetadata,
-  insertThreadPluginMetadata,
   listPluginThreadMetadata,
   listThreadPluginMetadataRows,
   patchThreadPluginMetadata,
@@ -117,11 +116,6 @@ export {
   listLifecycleThreadDependents,
   listArchivedThreadsPendingTeardown,
   listRunningThreads,
-  countThreadsWithUpdateActivity,
-  primeThreadUpdateActivity,
-  hasThreadUpdateBackgroundWork,
-  listThreadsWithUpdateActivity,
-  listOpenThreadUpdateWorkRows,
   listErroredThreadsForContinuation,
   listThreadsWithPendingInteractionState,
   listThreadsWithPendingInteractionStateForProjects,
@@ -147,7 +141,6 @@ export {
   findThreadSearchMatches,
   findThreadSearchCandidateIds,
   hydrateThreadSearchMatches,
-  searchThreadsWithPendingInteractionState,
   THREAD_SEARCH_LIMIT_PER_GROUP_DEFAULT,
   THREAD_SEARCH_LIMIT_PER_GROUP_MAX,
 } from "./threads.js";
@@ -203,12 +196,10 @@ export {
 
 export {
   LOCAL_OWNER_USER_ID,
-  deleteTeamMember,
   ensureLocalOwnerTeamMember,
   getTeamMember,
   getUserPreferences,
   getWorkspaceSettings,
-  hasNonOwnerTeamMembers,
   beginTeamMemberRemoval,
   completeTeamMemberRemoval,
   getTeamMemberRemoval,
@@ -426,7 +417,6 @@ export {
   getLatestCompletedThreadContextClearSequence,
   getLatestThreadSequence,
   insertEvents,
-  listActiveBackgroundTaskCountsByThreadIds,
   listContextWindowUsageRows,
   listEvents,
   listStoredConversationOutlineEventRows,
@@ -470,12 +460,8 @@ export {
   getLatestStoredThreadEventOfTypes,
   listLatestThreadStateEventRowsByThreadIds,
   listLatestTimelineHeadStateEventRows,
-  listLatestBackgroundTaskStateRowsByItemIds,
-  listLatestOpenBackgroundTaskStateRowsForThread,
   listTodoSnapshotEventRowsForThread,
   listOpenTurnInputAcceptedRowsByThreadIds,
-  listOpenBackgroundTaskItemRowsForHost,
-  listOpenBackgroundTaskItemRowsForThread,
   listThreadEventSuffixBackgroundSettlementRows,
   listThreadIdsStoppedSinceLastTurnStart,
   listThreadIdsWithLatestHostDaemonRestartInterruption,
@@ -483,7 +469,24 @@ export {
   MissingStoredTurnStartedError,
 } from "./events.js";
 
-export { getDatabaseDataVersion } from "../connection.js";
+export {
+  hasThreadUpdateBackgroundWork,
+  listActiveBackgroundTaskCountsByThreadIds,
+  listLatestBackgroundTaskStateRowsByItemIds,
+  listLatestOpenBackgroundTaskStateRowsForThread,
+  listOpenBackgroundTaskItemRowsForHost,
+  listOpenBackgroundTaskItemRowsForThread,
+  listOpenThreadUpdateWorkRows,
+  listThreadsWithUpdateActivity,
+  primeThreadUpdateActivity,
+  type ActiveBackgroundTaskCountRow,
+  type ListActiveBackgroundTaskCountsByThreadIdsArgs,
+  type ListLatestBackgroundTaskStateRowsByItemIdsArgs,
+  type ListLatestOpenBackgroundTaskStateRowsForThreadArgs,
+  type ListOpenBackgroundTaskItemRowsForHostArgs,
+  type ListOpenBackgroundTaskItemRowsForThreadArgs,
+  type OpenBackgroundTaskItemRow,
+} from "./background-work.js";
 
 export {
   getThreadHistoryEpoch,
@@ -510,7 +513,6 @@ export type {
   AppendDaemonEventInput,
   AppendDaemonEventsResult,
   AppendStoredThreadEventArgs,
-  OpenBackgroundTaskItemRow,
   InlineOutputCharLimit,
   ScopedItemRef,
   StoredEventRow,
@@ -701,7 +703,6 @@ export {
   listResourceGrants,
   listResourceGrantsForSubject,
   revokeResourceGrant,
-  revokeResourceGrantsForSubject,
 } from "./resource-grants.js";
 
 export type {

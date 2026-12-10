@@ -19,7 +19,11 @@ import {
 import { captureProcessError } from "@omnyo/process-utils/error-reporting";
 import { createMachineBootstrapApi } from "../machines/bootstrap.js";
 import type { MachineEnrollments } from "../machines/enrollments.js";
-import { listServerAccessProviders } from "./plugin-server-access-registry.js";
+import {
+  listServerAccessProviders,
+  requestEnvironmentProviderRecheck,
+  requestServerAccessRecheck,
+} from "./plugin-extension-bridge.js";
 import { detachActivePluginToolCallForUserInput } from "./plugin-tool-calls.js";
 import { fillPluginPresentation } from "./plugin-presentation.js";
 import { mkdirSync } from "node:fs";
@@ -144,8 +148,6 @@ import type {
   ThreadPluginMetadataUpdateArgs,
   ThreadSpawnArgs,
 } from "@omnyo/sdk";
-import { requestEnvironmentProviderRecheck } from "./plugin-environment-provider-registry.js";
-import { requestServerAccessRecheck } from "./plugin-server-access-registry.js";
 import {
   PLUGIN_RPC_CALLER_HEADER,
   type PluginRpcCallerCredential,

@@ -12,7 +12,6 @@ import type {
   InstructionMode,
   ThreadEvent,
 } from "@omnyo/domain";
-import type { AdapterCommand } from "./provider-adapter.js";
 import {
   BRIDGE_JSON_RPC_ERRORS,
   providerHealthResultSchema,
@@ -36,7 +35,6 @@ import {
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import type {
   JsonRpcObject,
-  ProviderCommandPlan,
   ProviderRequestCommandPlan,
   SendJsonRpcRequestArgs,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
@@ -85,6 +83,7 @@ import {
   type DroppedThreadEnvironmentContribution,
   type ResolvedThreadEnvironmentEntry,
 } from "./thread-shell-environment.js";
+import type { BridgeProtocolAdapter } from "./bridge-protocol-adapter.js";
 import {
   bridgeLaunchProcessKey,
   providerProcessKey,
@@ -277,12 +276,6 @@ interface EmitTranslatedEventsArgs {
   events: ThreadEvent[];
   proc: ProviderProcess;
   sourceThreadId?: string;
-}
-
-interface RequireProviderRequestPlanArgs {
-  commandType: AdapterCommand["type"];
-  plan: ProviderCommandPlan;
-  providerId: string;
 }
 
 const DEFAULT_THREAD_CREATION_REQUEST_TIMEOUT_MS = 2 * 60_000;
@@ -492,21 +485,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       threadIdentityRegistry.getProviderThreadId(args.threadId) ??
       args.threadId;
 
-    const plan = args.proc.adapter.buildCommandPlan({
-      type: "thread/stop",
-      threadId: args.threadId,
-      providerThreadId,
-      activeTurnId: null,
-    });
-
-    if (plan.kind !== "request") {
-      return;
-    }
-
     try {
       await sendCommand({
         proc: args.proc,
-        message: plan,
+        message: args.proc.adapter.requests.threadStop({
+          threadId: args.threadId,
+          providerThreadId,
+          activeTurnId: null,
+        }),
         resultSchema: ignoredJsonRpcResultSchema,
         timeoutMs: FAILED_CONSTRUCTION_RELEASE_TIMEOUT_MS,
       });
@@ -753,15 +739,17 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     return resolvedThreadId;
   }
 
-  function requireProviderRequestPlan(
-    args: RequireProviderRequestPlanArgs,
+  function requireGatedRequest(
+    plan: ProviderRequestCommandPlan | null,
+    method: string,
+    providerId: string,
   ): ProviderRequestCommandPlan {
-    if (args.plan.kind === "request") {
-      return args.plan;
+    if (plan !== null) {
+      return plan;
     }
 
     throw new Error(
-      `Adapter "${args.providerId}" returned no provider request for ${args.commandType}: ${args.plan.reason}`,
+      `Adapter "${providerId}" did not advertise capability for ${method}`,
     );
   }
 
@@ -1302,17 +1290,13 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       );
     }
 
-    const adapterCommand: AdapterCommand = {
-      type: commandType,
-      threadId,
-      providerThreadId,
-    };
-
-    const cmd = requireProviderRequestPlan({
-      commandType: adapterCommand.type,
-      plan: proc.adapter.buildCommandPlan(adapterCommand),
+    const cmd = requireGatedRequest(
+      commandType === "thread/archive"
+        ? proc.adapter.requests.threadArchive({ threadId, providerThreadId })
+        : proc.adapter.requests.threadUnarchive({ threadId, providerThreadId }),
+      commandType,
       providerId,
-    });
+    );
 
     await sendCommand({
       proc,
@@ -1682,37 +1666,23 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   async function sendProcessCommand<TResult>(args: {
     providerId: string;
     bridgeLaunch: AgentRuntimeBridgeLaunch;
-    command: AdapterCommand;
+    buildMessage: (
+      adapter: BridgeProtocolAdapter,
+    ) => ProviderRequestCommandPlan;
     resultSchema: z.ZodType<TResult>;
-    allowNoop?: boolean;
-  }): Promise<
-    | { supported: true; proc: ProviderProcess; result: TResult }
-    | { supported: false }
-  > {
+  }): Promise<{ proc: ProviderProcess; result: TResult }> {
     const { proc } = await ensureReadyProviderProcess({
       bridgeLaunch: args.bridgeLaunch,
       providerId: args.providerId,
     });
 
-    const plan = proc.adapter.buildCommandPlan(args.command);
-
-    if (args.allowNoop && plan.kind === "noop") {
-      return { supported: false };
-    }
-
-    const message = requireProviderRequestPlan({
-      commandType: args.command.type,
-      plan,
-      providerId: args.providerId,
-    });
-
     const result = await sendCommand({
       proc,
-      message,
+      message: args.buildMessage(proc.adapter),
       resultSchema: args.resultSchema,
     });
 
-    return { supported: true, proc, result };
+    return { proc, result };
   }
 
   const threadRewinds = createThreadRewindManager({
@@ -1732,7 +1702,6 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     forgetThreadRuntimeStateForProviderState,
     releaseThreadOnBridgeBestEffort,
     releaseIdleProviderProcess,
-    requireProviderRequestPlan,
     sendCommand,
   });
 
@@ -1797,31 +1766,6 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               threadId,
             });
 
-          const adapterCommand: AdapterCommand = fork
-            ? {
-                type: "thread/fork",
-                threadId,
-                cwd: options.workspacePath,
-                sourceProviderThreadId: fork.sourceProviderThreadId,
-                ...(fork.sourceProviderCheckpointId !== undefined
-                  ? {
-                      sourceProviderCheckpointId:
-                        fork.sourceProviderCheckpointId,
-                    }
-                  : {}),
-                options: executionContext,
-                dynamicTools,
-                instructionMode,
-              }
-            : {
-                type: "thread/start",
-                threadId,
-                cwd: options.workspacePath,
-                options: executionContext,
-                dynamicTools,
-                instructionMode,
-              };
-
           if (fork) {
             threadRewinds.markRetainedForForks(fork.sourceProviderThreadId);
           }
@@ -1829,11 +1773,28 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           let resolved: string;
 
           try {
-            const cmd = requireProviderRequestPlan({
-              commandType: adapterCommand.type,
-              plan: proc.adapter.buildCommandPlan(adapterCommand),
-              providerId,
-            });
+            const cmd = fork
+              ? proc.adapter.requests.threadFork({
+                  threadId,
+                  cwd: options.workspacePath,
+                  sourceProviderThreadId: fork.sourceProviderThreadId,
+                  ...(fork.sourceProviderCheckpointId !== undefined
+                    ? {
+                        sourceProviderCheckpointId:
+                          fork.sourceProviderCheckpointId,
+                      }
+                    : {}),
+                  options: executionContext,
+                  dynamicTools,
+                  instructionMode,
+                })
+              : proc.adapter.requests.threadStart({
+                  threadId,
+                  cwd: options.workspacePath,
+                  options: executionContext,
+                  dynamicTools,
+                  instructionMode,
+                });
 
             const result = await sendCommand({
               proc,
@@ -1975,29 +1936,17 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             recordProviderThreadIdentity(proc, threadId, providerThreadId);
           }
 
-          const adapterCommand: AdapterCommand = {
-            type: "thread/resume",
+          const targetProviderThreadId =
+            providerThreadId ?? requireProviderThreadId(threadId);
+
+          const plan = proc.adapter.requests.threadResume({
             threadId,
             cwd: options.workspacePath,
-            providerThreadId:
-              providerThreadId ?? requireProviderThreadId(threadId),
+            providerThreadId: targetProviderThreadId,
             options: executionContext,
             dynamicTools,
             instructionMode,
-          };
-
-          const plan = proc.adapter.buildCommandPlan(adapterCommand);
-
-          if (plan.kind === "noop") {
-            emitResolvedProviderEnvironment({
-              droppedContributions: resolvedEnvironment.droppedContributions,
-              entries: resolvedEnvironment.entries,
-              providerThreadId: adapterCommand.providerThreadId,
-              threadId,
-            });
-
-            return { providerThreadId: adapterCommand.providerThreadId };
-          }
+          });
 
           let resolved: string;
 
@@ -2009,7 +1958,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               timeoutMs: threadCreationRequestTimeoutMs,
               recovery: {
                 providerId,
-                providerThreadId: adapterCommand.providerThreadId,
+                providerThreadId: targetProviderThreadId,
                 threadId,
               },
             });
@@ -2092,8 +2041,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
           const providerThreadId = requireProviderThreadId(threadId);
 
-          const adapterCommand: AdapterCommand = {
-            type: "turn/start",
+          const cmd = proc.adapter.requests.turnStart({
             threadId,
             providerThreadId,
             input,
@@ -2103,12 +2051,6 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               execOpts,
               instructions,
             }),
-          };
-
-          const cmd = requireProviderRequestPlan({
-            commandType: adapterCommand.type,
-            plan: proc.adapter.buildCommandPlan(adapterCommand),
-            providerId: pid,
           });
 
           assertThreadCanStartTurn(threadId);
@@ -2155,7 +2097,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               },
               recovery: {
                 providerId: pid,
-                providerThreadId: adapterCommand.providerThreadId,
+                providerThreadId,
                 threadId,
               },
             });
@@ -2268,8 +2210,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
           const providerThreadId = requireProviderThreadId(threadId);
 
-          const adapterCommand: AdapterCommand = {
-            type: "turn/steer",
+          const cmd = proc.adapter.requests.turnSteer({
             threadId,
             providerThreadId,
             expectedTurnId,
@@ -2280,12 +2221,6 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               execOpts,
               instructions,
             }),
-          };
-
-          const cmd = requireProviderRequestPlan({
-            commandType: adapterCommand.type,
-            plan: proc.adapter.buildCommandPlan(adapterCommand),
-            providerId: pid,
           });
 
           try {
@@ -2295,7 +2230,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               resultSchema: ignoredJsonRpcResultSchema,
               recovery: {
                 providerId: pid,
-                providerThreadId: adapterCommand.providerThreadId,
+                providerThreadId,
                 threadId,
               },
             });
@@ -2366,36 +2301,15 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return runThreadOperation({
         threadId,
         work: async () => {
-          const pid = threadIdentityRegistry.resolveProviderForThread(threadId);
           const proc = requireProviderProcessForThread(threadId);
           const providerThreadId = requireProviderThreadId(threadId);
           const activeTurnId = turnState.getActiveTurnId(threadId);
 
-          const adapterCommand: AdapterCommand = {
-            type: "thread/stop",
+          const cmd = proc.adapter.requests.threadStop({
             threadId,
             providerThreadId,
             activeTurnId,
-          };
-
-          const cmd = proc.adapter.buildCommandPlan(adapterCommand);
-
-          if (cmd.kind === "noop") {
-            if (activeTurnId) {
-              throw new Error(
-                `Adapter "${pid}" returned no provider request for thread/stop with active turn: ${cmd.reason}`,
-              );
-            }
-
-            forgetThreadRuntimeStateForProviderState(
-              proc.identity,
-              threadId,
-              "thread-stopped",
-            );
-            await releaseIdleProviderProcess(proc);
-
-            return { providerCheckpointId: null };
-          }
+          });
 
           const result = await sendCommand({
             proc,
@@ -2420,22 +2334,13 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     async setThreadSpeed({ threadId, serviceTier }) {
       const proc = requireProviderProcessForThread(threadId);
 
-      const command: AdapterCommand = {
-        type: "thread/speed/set",
-        threadId,
-        providerThreadId: requireProviderThreadId(threadId),
-        serviceTier,
-      };
-
-      const message = requireProviderRequestPlan({
-        commandType: command.type,
-        plan: proc.adapter.buildCommandPlan(command),
-        providerId: threadIdentityRegistry.resolveProviderForThread(threadId),
-      });
-
       await sendCommand({
         proc,
-        message,
+        message: proc.adapter.requests.threadSpeedSet({
+          threadId,
+          providerThreadId: requireProviderThreadId(threadId),
+          serviceTier,
+        }),
         resultSchema: ignoredJsonRpcResultSchema,
       });
     },
@@ -2447,17 +2352,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           const pid = threadIdentityRegistry.resolveProviderForThread(threadId);
           const proc = requireProviderProcessForThread(threadId);
 
-          const adapterCommand: AdapterCommand = {
-            type: "thread/goal/clear",
-            threadId,
-            providerThreadId: requireProviderThreadId(threadId),
-          };
-
-          const cmd = requireProviderRequestPlan({
-            commandType: adapterCommand.type,
-            plan: proc.adapter.buildCommandPlan(adapterCommand),
-            providerId: pid,
-          });
+          const cmd = requireGatedRequest(
+            proc.adapter.requests.threadGoalClear({
+              threadId,
+              providerThreadId: requireProviderThreadId(threadId),
+            }),
+            "thread/goal/clear",
+            pid,
+          );
 
           const clearRevision = threadGoalState.getClearRevision(threadId);
 
@@ -2498,18 +2400,17 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             );
           }
 
-          const adapterCommand: AdapterCommand = {
-            type: "thread/name/set",
-            threadId,
-            providerThreadId: requireProviderThreadId(threadId),
-            title: toProviderExternalThreadName(title),
-          };
+          const providerThreadId = requireProviderThreadId(threadId);
 
-          const cmd = requireProviderRequestPlan({
-            commandType: adapterCommand.type,
-            plan: proc.adapter.buildCommandPlan(adapterCommand),
-            providerId: pid,
-          });
+          const cmd = requireGatedRequest(
+            proc.adapter.requests.threadNameSet({
+              threadId,
+              providerThreadId,
+              title: toProviderExternalThreadName(title),
+            }),
+            "thread/name/set",
+            pid,
+          );
 
           await sendCommand({
             proc,
@@ -2517,7 +2418,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             resultSchema: ignoredJsonRpcResultSchema,
             recovery: {
               providerId: pid,
-              providerThreadId: adapterCommand.providerThreadId,
+              providerThreadId,
               threadId,
             },
           });
@@ -2580,18 +2481,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       const response = await sendProcessCommand({
         providerId,
         bridgeLaunch,
-        command: {
-          type: "model/list",
-          ...(selectedModel === undefined ? {} : { selectedModel }),
-          ...(cwd !== undefined ? { cwd } : {}),
-          ...(envVars === null ? {} : { envVars }),
-        },
+        buildMessage: (adapter) =>
+          adapter.requests.modelList({
+            ...(selectedModel === undefined ? {} : { selectedModel }),
+            ...(cwd !== undefined ? { cwd } : {}),
+            ...(envVars === null ? {} : { envVars }),
+          }),
         resultSchema: ignoredJsonRpcResultSchema,
       });
-
-      if (!response.supported) {
-        throw new Error(`Provider "${providerId}" does not support model/list`);
-      }
 
       return response.proc.adapter.parseModelListResult(response.result);
     },
@@ -2600,15 +2497,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       const response = await sendProcessCommand({
         providerId,
         bridgeLaunch,
-        command: {
-          type: "provider/health",
-          ...(cwd !== undefined ? { cwd } : {}),
-        },
+        buildMessage: (adapter) =>
+          adapter.requests.providerHealth({
+            ...(cwd !== undefined ? { cwd } : {}),
+          }),
         resultSchema: providerHealthResultSchema,
-        allowNoop: true,
       });
 
-      return response.supported ? response.result : { supported: false };
+      return response.result;
     },
 
     async providerUsage({
@@ -2625,16 +2521,15 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       const response = await sendProcessCommand({
         providerId,
         bridgeLaunch,
-        command: {
-          type: "provider/usage",
-          ...(cwd !== undefined ? { cwd } : {}),
-          ...(envVars === null ? {} : { envVars }),
-        },
+        buildMessage: (adapter) =>
+          adapter.requests.providerUsage({
+            ...(cwd !== undefined ? { cwd } : {}),
+            ...(envVars === null ? {} : { envVars }),
+          }),
         resultSchema: providerUsageResultSchema,
-        allowNoop: true,
       });
 
-      return response.supported ? response.result : { supported: false };
+      return response.result;
     },
 
     async providerInstallationStatus({
@@ -2647,20 +2542,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       const response = await sendProcessCommand({
         providerId,
         bridgeLaunch,
-        command: {
-          type: "provider/installation/status",
-          checkUpdates,
-          ...(cwd !== undefined ? { cwd } : {}),
-          ...(requirement !== undefined ? { requirement } : {}),
-        },
+        buildMessage: (adapter) =>
+          adapter.requests.providerInstallationStatus({
+            checkUpdates,
+            ...(cwd !== undefined ? { cwd } : {}),
+            ...(requirement !== undefined ? { requirement } : {}),
+          }),
         resultSchema: providerInstallationStatusSchema,
       });
-
-      if (!response.supported) {
-        throw new Error(
-          `Provider "${providerId}" does not support provider/installation/status`,
-        );
-      }
 
       return response.result;
     },
@@ -2669,19 +2558,13 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       const response = await sendProcessCommand({
         providerId,
         bridgeLaunch,
-        command: {
-          type: "provider/installation/run",
-          action,
-          ...(cwd !== undefined ? { cwd } : {}),
-        },
+        buildMessage: (adapter) =>
+          adapter.requests.providerInstallationRun({
+            action,
+            ...(cwd !== undefined ? { cwd } : {}),
+          }),
         resultSchema: providerInstallationRunResultSchema,
       });
-
-      if (!response.supported) {
-        throw new Error(
-          `Provider "${providerId}" does not support provider/installation/run`,
-        );
-      }
 
       return response.result;
     },

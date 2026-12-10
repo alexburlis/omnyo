@@ -6,11 +6,7 @@ import { createConnection, migrate } from "../../src/index.js";
 import { threadPluginMetadata } from "../../src/schema.js";
 import { withWriteAfterFirstRead } from "../helpers/interleave.js";
 import { createProject } from "../../src/data/projects.js";
-import {
-  createThread,
-  deleteThread,
-  searchThreadsWithPendingInteractionState,
-} from "../../src/data/threads.js";
+import { createThread, deleteThread } from "../../src/data/threads.js";
 import {
   getThreadPluginMetadata,
   insertThreadPluginMetadata,
@@ -19,7 +15,10 @@ import {
 } from "../../src/data/thread-plugin-metadata.js";
 import { noopNotifier } from "../../src/notifier.js";
 import { upsertHost } from "../../src/data/hosts.js";
-import { createMigratedConnection } from "../helpers/migrated-connection.js";
+import {
+  createMigratedConnection,
+  searchThreadsWithPendingInteractionState,
+} from "../helpers/migrated-connection.js";
 
 function setup(name: string) {
   const db = createMigratedConnection();

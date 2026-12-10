@@ -1,7 +1,9 @@
 import type { ThreadEvent } from "@omnyo/domain";
 import { describe, expect, it } from "vitest";
-import { createBridgeProtocolAdapter } from "./bridge-protocol-adapter.js";
-import type { ProviderExecutionContext } from "./provider-adapter.js";
+import {
+  createBridgeProtocolAdapter,
+  type ProviderExecutionContext,
+} from "./bridge-protocol-adapter.js";
 
 function makeAdapter(staticProviderOptions?: Record<string, unknown>) {
   return createBridgeProtocolAdapter({
@@ -41,8 +43,7 @@ const fullModeOptions: ProviderExecutionContext = {
 it("preserves the selected-model request through the bridge adapter", () => {
   const adapter = makeAdapter({ parameterizedModelPicker: true });
   expect(
-    adapter.buildCommandPlan({
-      type: "model/list",
+    adapter.requests.modelList({
       cwd: "/workspace",
       selectedModel: "acme/beta",
     }),
@@ -122,39 +123,35 @@ describe("handshake gating", () => {
   it("never sends capability-gated methods a bridge did not advertise", () => {
     const adapter = makeAdapter();
 
-    const before = adapter.buildCommandPlan({
-      type: "thread/name/set",
+    const before = adapter.requests.threadNameSet({
       threadId: "thr_1",
       providerThreadId: "p_1",
       title: "New title",
     });
 
-    expect(before).toMatchObject({ kind: "noop" });
+    expect(before).toBeNull();
 
     completeHandshake(adapter, { threadRename: true, threadArchive: true });
 
     expect(
-      adapter.buildCommandPlan({
-        type: "thread/name/set",
+      adapter.requests.threadNameSet({
         threadId: "thr_1",
         providerThreadId: "p_1",
         title: "New title",
       }),
     ).toMatchObject({ kind: "request", method: "thread/name/set" });
     expect(
-      adapter.buildCommandPlan({
-        type: "thread/archive",
+      adapter.requests.threadArchive({
         threadId: "thr_1",
         providerThreadId: "p_1",
       }),
     ).toMatchObject({ kind: "request", method: "thread/archive" });
     expect(
-      adapter.buildCommandPlan({
-        type: "thread/goal/clear",
+      adapter.requests.threadGoalClear({
         threadId: "thr_1",
         providerThreadId: "p_1",
       }),
-    ).toMatchObject({ kind: "noop" });
+    ).toBeNull();
   });
 
   it("moves approval policy ownership per the handshake", () => {
@@ -166,21 +163,18 @@ describe("handshake gating", () => {
 
   it("routes declared sessionless maintenance methods with provider context", () => {
     const adapter = makeAdapter();
-    expect(
-      adapter.buildCommandPlan({ type: "provider/health", cwd: "/workspace" }),
-    ).toEqual({
+    expect(adapter.requests.providerHealth({ cwd: "/workspace" })).toEqual({
       kind: "request",
       method: "provider/health",
       params: { providerId: "fake-bridge", cwd: "/workspace" },
     });
-    expect(adapter.buildCommandPlan({ type: "provider/usage" })).toEqual({
+    expect(adapter.requests.providerUsage()).toEqual({
       kind: "request",
       method: "provider/usage",
       params: { providerId: "fake-bridge" },
     });
     expect(
-      adapter.buildCommandPlan({
-        type: "provider/installation/status",
+      adapter.requests.providerInstallationStatus({
         checkUpdates: false,
         cwd: "/workspace",
         requirement: "thread_rewind",
@@ -196,8 +190,7 @@ describe("handshake gating", () => {
       },
     });
     expect(
-      adapter.buildCommandPlan({
-        type: "provider/installation/run",
+      adapter.requests.providerInstallationRun({
         action: "update",
       }),
     ).toEqual({
@@ -210,7 +203,6 @@ describe("handshake gating", () => {
 
 describe("fork narrowing", () => {
   const forkCommand = {
-    type: "thread/fork",
     threadId: "thr_2",
     cwd: "/w",
     sourceProviderThreadId: "p_1",
@@ -221,7 +213,7 @@ describe("fork narrowing", () => {
   it("refuses a fork the handshake does not support, however the declaration reads", () => {
     const adapter = makeAdapter();
     completeHandshake(adapter, {});
-    expect(() => adapter.buildCommandPlan(forkCommand)).toThrow(
+    expect(() => adapter.requests.threadFork(forkCommand)).toThrow(
       /does not support forking/u,
     );
   });
@@ -230,12 +222,12 @@ describe("fork narrowing", () => {
     const adapter = makeAdapter();
     completeHandshake(adapter, { fork: "tip" });
     expect(() =>
-      adapter.buildCommandPlan({
+      adapter.requests.threadFork({
         ...forkCommand,
         sourceProviderCheckpointId: "ckpt_1",
       }),
     ).toThrow(/only fork at the end of a session/u);
-    expect(adapter.buildCommandPlan(forkCommand)).toMatchObject({
+    expect(adapter.requests.threadFork(forkCommand)).toMatchObject({
       kind: "request",
       method: "thread/fork",
     });
@@ -245,7 +237,7 @@ describe("fork narrowing", () => {
     const adapter = makeAdapter();
     completeHandshake(adapter, { fork: "checkpoint" });
     expect(
-      adapter.buildCommandPlan({
+      adapter.requests.threadFork({
         ...forkCommand,
         sourceProviderCheckpointId: "ckpt_1",
       }),
@@ -261,8 +253,7 @@ describe("thread/stop intent", () => {
   it("derives interrupt for an active turn and release for an idle stop", () => {
     const adapter = makeAdapter();
     expect(
-      adapter.buildCommandPlan({
-        type: "thread/stop",
+      adapter.requests.threadStop({
         threadId: "thr_1",
         providerThreadId: "p_1",
         activeTurnId: "turn_9",
@@ -271,8 +262,7 @@ describe("thread/stop intent", () => {
       params: { intent: "interrupt", activeTurnId: "turn_9" },
     });
     expect(
-      adapter.buildCommandPlan({
-        type: "thread/stop",
+      adapter.requests.threadStop({
         threadId: "thr_1",
         providerThreadId: "p_1",
         activeTurnId: null,
@@ -285,8 +275,7 @@ describe("options mapping", () => {
   it("keeps core fields top-level and merges the plugin-derived bag over the static options", () => {
     const adapter = makeAdapter({ acpLaunchSpec: { command: "echo" } });
 
-    const plan = adapter.buildCommandPlan({
-      type: "turn/start",
+    const plan = adapter.requests.turnStart({
       threadId: "thr_1",
       providerThreadId: "p_1",
       input: [{ type: "text", text: "hi", mentions: [] }],
@@ -322,19 +311,18 @@ describe("options mapping", () => {
 });
 
 describe("skills/configure", () => {
-  it("is a noop until the handshake declares skills.configure", () => {
+  it("returns null until the handshake declares skills.configure", () => {
     const adapter = makeAdapter();
 
     const command = {
-      type: "skills/configure" as const,
       skillRoots: [
         { id: "global-skills:abc", path: "/staged/skills", skills: [] },
       ],
     };
 
-    expect(adapter.buildCommandPlan(command)).toMatchObject({ kind: "noop" });
+    expect(adapter.requests.skillsConfigure(command)).toBeNull();
     completeHandshake(adapter, { skills: { configure: true } });
-    expect(adapter.buildCommandPlan(command)).toMatchObject({
+    expect(adapter.requests.skillsConfigure(command)).toMatchObject({
       kind: "request",
       method: "skills/configure",
     });
@@ -344,8 +332,7 @@ describe("skills/configure", () => {
     const adapter = makeAdapter();
     completeHandshake(adapter, { skills: { configure: true } });
 
-    const plan = adapter.buildCommandPlan({
-      type: "skills/configure",
+    const plan = adapter.requests.skillsConfigure({
       skillRoots: [
         {
           id: "global-skills:abc",
@@ -585,8 +572,7 @@ describe("provider-native id translation", () => {
 
     expect(appTurnId).not.toBe("");
 
-    const steer = adapter.buildCommandPlan({
-      type: "turn/steer",
+    const steer = adapter.requests.turnSteer({
       threadId: "t_1",
       providerThreadId: "p_1",
       expectedTurnId: appTurnId,
@@ -599,8 +585,7 @@ describe("provider-native id translation", () => {
       params: { expectedTurnId: "codex-turn-1" },
     });
 
-    const stop = adapter.buildCommandPlan({
-      type: "thread/stop",
+    const stop = adapter.requests.threadStop({
       threadId: "t_1",
       providerThreadId: "p_1",
       activeTurnId: appTurnId,
@@ -610,8 +595,7 @@ describe("provider-native id translation", () => {
       params: { intent: "interrupt", activeTurnId: "codex-turn-1" },
     });
 
-    const passthrough = adapter.buildCommandPlan({
-      type: "turn/steer",
+    const passthrough = adapter.requests.turnSteer({
       threadId: "t_1",
       providerThreadId: "p_1",
       expectedTurnId: "unmapped-turn",

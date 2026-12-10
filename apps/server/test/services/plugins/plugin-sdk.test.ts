@@ -8,9 +8,9 @@ import {
   archiveThread,
   createThread,
   getThread,
-  insertThreadPluginMetadata,
   migrate,
   noopNotifier,
+  patchThreadPluginMetadata,
   upsertHost,
   upsertTeamMember,
   type DbConnection,
@@ -1704,15 +1704,17 @@ describe("plugin api.sdk against a running server", () => {
         },
       };
 
-      insertThreadPluginMetadata(server.db, {
+      patchThreadPluginMetadata(server.db, {
         threadId: thread.id,
         pluginId: "alpha",
-        metadata: alphaMetadata,
+        set: alphaMetadata,
+        remove: [],
       });
-      insertThreadPluginMetadata(server.db, {
+      patchThreadPluginMetadata(server.db, {
         threadId: thread.id,
         pluginId: "beta",
-        metadata: { beta: { own: true } },
+        set: { beta: { own: true } },
+        remove: [],
       });
 
       const result = await server.pluginService.resolveAgentConfiguration({
@@ -1875,10 +1877,11 @@ describe("plugin api.sdk against a running server", () => {
           `,
         }),
       );
-      insertThreadPluginMetadata(server.db, {
+      patchThreadPluginMetadata(server.db, {
         threadId: thread.id,
         pluginId: "bbb-late",
-        metadata: { own: true },
+        set: { own: true },
+        remove: [],
       });
       const context = agentConfigurationContext(thread.id);
 

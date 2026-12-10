@@ -88,7 +88,7 @@ import {
   listEnvironmentProviders,
   requestEnvironmentProvisioningRecheck,
   type PluginEnvironmentProviderRecord,
-} from "../plugins/plugin-environment-provider-registry.js";
+} from "../plugins/plugin-extension-bridge.js";
 import {
   applyLoggedEnvironmentLifecycleEvent,
   applyLoggedEnvironmentLifecycleEventInTransaction,

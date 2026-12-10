@@ -172,33 +172,6 @@ describe("host online RPC retry semantics", () => {
     });
   });
 
-  it("refuses installation on legacy workers before sending any mutation", async () => {
-    await withTestHarness(async (harness) => {
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "legacy-install-worker",
-      });
-
-      harness.db
-        .update(hostDaemonSessions)
-        .set({ protocolVersion: 236 })
-        .where(eq(hostDaemonSessions.id, session.id))
-        .run();
-      const request = vi.spyOn(harness.hub, "requestHostOnlineRpc");
-      await expect(
-        callHostOnlineRpc(harness.deps, {
-          hostId: host.id,
-          timeoutMs: 1_000,
-          command: {
-            type: "provider.installation.run",
-            providerId: "codex",
-            action: "update",
-            bridgeLaunch: TRANSPORT_TEST_BRIDGE_LAUNCH,
-          },
-        }),
-      ).rejects.toMatchObject({ body: { code: "runtime_update_busy" } });
-      expect(request).not.toHaveBeenCalled();
-    });
-  });
   it("classifies suspended hosts before sending read-only RPCs", async () => {
     await withTestHarness(async (harness) => {
       const { host } = seedHostSession(harness.deps, {

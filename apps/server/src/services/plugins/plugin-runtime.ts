@@ -100,15 +100,13 @@ import type {
   ExperimentalPluginRpcCallerUser,
 } from "@omnyo/plugin-sdk";
 import type {
+  PluginEnvironmentCompositionRecord,
+  PluginEnvironmentProviderRecord,
   PluginHookInvocation,
   PluginHookRegistration,
-} from "./plugin-hook-registry.js";
-import type { PluginEnvironmentProviderRecord } from "./plugin-environment-provider-registry.js";
-import type { PluginMachineProviderRecord } from "./plugin-machine-provider-registry.js";
-import {
-  isPluginSdkRangeSatisfied,
-  pluginSdkRangeProblem,
-} from "./sdk-compat.js";
+  PluginMachineProviderRecord,
+} from "./plugin-extension-bridge.js";
+import { evaluateCompatibility } from "./update-resolver.js";
 import {
   createPluginApi,
   isNeedsConfigurationError,
@@ -1222,19 +1220,43 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     return registrations;
   }
 
+  const resolvedIconCache = new WeakMap<
+    LoadedPlugin,
+    Map<string, ReturnType<typeof readPluginProviderIcon>>
+  >();
+
   function resolveRegisteredProviderIcon(
     pluginId: string,
     plugin: LoadedPlugin,
     icon: string | null,
   ): ReturnType<typeof readPluginProviderIcon> {
-    const declared = icon === null ? null : parseNamespacedGlyph(icon);
+    if (icon === null) return null;
 
-    return declared !== null
-      ? (brandingAssets.get(pluginId)?.icons.get(declared.name) ?? null)
-      : readPluginProviderIcon(plugin.manifest.rootDir, icon ?? undefined);
+    const declared = parseNamespacedGlyph(icon);
+
+    if (declared !== null) {
+      return brandingAssets.get(pluginId)?.icons.get(declared.name) ?? null;
+    }
+
+    let pluginIcons = resolvedIconCache.get(plugin);
+
+    if (pluginIcons?.has(icon)) {
+      return pluginIcons.get(icon) ?? null;
+    }
+
+    const resolved = readPluginProviderIcon(plugin.manifest.rootDir, icon);
+
+    if (pluginIcons === undefined) {
+      pluginIcons = new Map();
+      resolvedIconCache.set(plugin, pluginIcons);
+    }
+
+    pluginIcons.set(icon, resolved);
+
+    return resolved;
   }
 
-  function listPluginEnvironmentCompositions() {
+  function listPluginEnvironmentCompositions(): PluginEnvironmentCompositionRecord[] {
     return Array.from(loaded).flatMap(([pluginId, plugin]) =>
       Array.from(
         plugin.handle.environmentCompositions.values(),
@@ -1300,11 +1322,42 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     );
   }
 
+  function getPluginProviderById<P extends { id: string; icon: string | null }>(
+    select: (plugin: LoadedPlugin) => ReadonlyMap<string, P>,
+    id: string,
+  ):
+    | {
+        pluginId: string;
+        provider: P;
+        icon?: NonNullable<ReturnType<typeof readPluginProviderIcon>>;
+      }
+    | undefined {
+    for (const [pluginId, plugin] of loaded) {
+      const provider = select(plugin).get(id);
+
+      if (provider !== undefined) {
+        const icon = resolveRegisteredProviderIcon(
+          pluginId,
+          plugin,
+          provider.icon,
+        );
+
+        return ownedRecord(
+          { pluginId, provider, ...(icon === null ? {} : { icon }) },
+          plugin,
+        );
+      }
+    }
+
+    return undefined;
+  }
+
   function getPluginEnvironmentProvider(
     id: string,
   ): PluginEnvironmentProviderRecord | undefined {
-    return listPluginEnvironmentProviders().find(
-      (record) => record.provider.id === id,
+    return getPluginProviderById(
+      (plugin) => plugin.handle.environmentProviders,
+      id,
     );
   }
 
@@ -1333,8 +1386,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   function getPluginMachineProvider(
     id: string,
   ): PluginMachineProviderRecord | undefined {
-    return listPluginMachineProviders().find(
-      (record) => record.provider.id === id,
+    return getPluginProviderById(
+      (plugin) => plugin.handle.machineProviders,
+      id,
     );
   }
 
@@ -1741,37 +1795,24 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     };
   }
 
-  function checkEngineRange(manifest: PluginManifest): string | undefined {
-    if (!manifest.coreEngineRange) return undefined;
-    const version = semver.coerce(deps.appVersion);
+  function checkCompatibility(manifest: PluginManifest): string | undefined {
+    let appVersion = deps.appVersion;
 
-    if (!version) {
+    if (!semver.coerce(appVersion)) {
       logger.warn(
         `cannot parse app version "${deps.appVersion}" for engines check; skipping`,
       );
-
-      return undefined;
+      appVersion = "0.0.0";
     }
 
-    if (version.major === 0 && version.minor === 0 && version.patch === 0) {
-      return undefined;
-    }
+    const { effective } = evaluateCompatibility({
+      coreEngineRange: manifest.coreEngineRange,
+      sdkRange: manifest.pluginSdkRange,
+      appVersion,
+      coreVersionLabel: "this is",
+    });
 
-    if (!semver.satisfies(version, manifest.coreEngineRange)) {
-      return `requires Omnyo ${manifest.coreEngineRange}, this is ${version.version}`;
-    }
-
-    return undefined;
-  }
-
-  function checkPluginSdkRange(manifest: PluginManifest): string | undefined {
-    if (!manifest.pluginSdkRange) return undefined;
-
-    if (!isPluginSdkRangeSatisfied(manifest.pluginSdkRange)) {
-      return pluginSdkRangeProblem(manifest.pluginSdkRange);
-    }
-
-    return undefined;
+    return effective[0]?.message;
   }
 
   async function runFactoryTimeBoxed(
@@ -2807,8 +2848,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       );
     }
 
-    const engineProblem =
-      checkEngineRange(manifest) ?? checkPluginSdkRange(manifest);
+    const engineProblem = checkCompatibility(manifest);
 
     if (engineProblem) {
       return failPreparation("incompatible", engineProblem);
@@ -3519,8 +3559,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     resolveRpcCallerUser,
     buildThreadDto,
     builtinSourceWatchers,
-    checkEngineRange,
-    checkPluginSdkRange,
+    checkCompatibility,
     disposeAll,
     disposeOne,
     disposeForReplacement,
@@ -3549,6 +3588,14 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     loaded,
     loadOne,
     brandingAssets,
+    purgePluginState(id: string): void {
+      statuses.delete(id);
+      handlerStats.delete(id);
+      agentToolProblems.delete(id);
+      appBundles.delete(id);
+      brandingAssets.delete(id);
+      identities.delete(id);
+    },
     safeModeActivationRefusal,
     setDevBuildProblem,
     setLoadHold,

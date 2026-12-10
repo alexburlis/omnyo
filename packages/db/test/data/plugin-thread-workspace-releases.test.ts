@@ -8,10 +8,8 @@ import {
 } from "../../src/data/environments.js";
 import { createThread } from "../../src/data/threads.js";
 import { recordPluginThreadWorkspaceRelease } from "../../src/data/plugin-thread-workspace-releases.js";
-import {
-  insertEvents,
-  listActiveBackgroundTaskCountsByThreadIds,
-} from "../../src/data/events.js";
+import { insertEvents } from "../../src/data/events.js";
+import { listActiveBackgroundTaskCountsByThreadIds } from "../../src/data/background-work.js";
 import { noopNotifier } from "../../src/notifier.js";
 import {
   environments,

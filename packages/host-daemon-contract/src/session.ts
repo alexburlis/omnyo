@@ -43,8 +43,6 @@ import { hostDaemonIsolationReportSchema } from "./execution-isolation.js";
 
 const HOST_DAEMON_WEBSOCKET_PROTOCOL = "omnyo-host-daemon.v1";
 
-const legacyHostDaemonWebSocketProtocolV1 = "bb-host-daemon.v1";
-
 export const hostDaemonActiveThreadSchema = z.object({
   threadId: z.string().min(1),
 });
@@ -1112,7 +1110,7 @@ export function buildHostDaemonWebSocketAuthorizationHeader(
 }
 
 export function buildHostDaemonWebSocketProtocols(): string[] {
-  return [HOST_DAEMON_WEBSOCKET_PROTOCOL, legacyHostDaemonWebSocketProtocolV1];
+  return [HOST_DAEMON_WEBSOCKET_PROTOCOL];
 }
 
 export function hasHostDaemonWebSocketProtocol(
@@ -1120,8 +1118,5 @@ export function hasHostDaemonWebSocketProtocol(
 ): boolean {
   const offered = parseProtocolHeader(protocolHeader);
 
-  return (
-    offered.includes(HOST_DAEMON_WEBSOCKET_PROTOCOL) ||
-    offered.includes(legacyHostDaemonWebSocketProtocolV1)
-  );
+  return offered.includes(HOST_DAEMON_WEBSOCKET_PROTOCOL);
 }

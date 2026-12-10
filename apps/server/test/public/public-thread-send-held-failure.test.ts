@@ -2,7 +2,7 @@ import { getThread, listQueuedThreadMessages } from "@omnyo/db";
 import { INBOX_CALLER_THREAD_HEADER } from "@omnyo/domain";
 import { z } from "zod";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setPluginHookProvider } from "../../src/services/plugins/plugin-hook-registry.js";
+import { setPluginHookProvider } from "../../src/services/plugins/plugin-extension-bridge.js";
 import { parseStoredQueuedThreadMessageWaitingOn } from "../../src/services/threads/thread-queued-messages.js";
 import {
   CAPACITY_TEST_PLUGIN_ID,

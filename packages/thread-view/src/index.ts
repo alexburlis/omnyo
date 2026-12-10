@@ -7,10 +7,7 @@ export {
   type AutomationDueMessage,
 } from "./automation-due-message.js";
 
-export {
-  isHumanThreadInput,
-  userMessageSourceLabel,
-} from "./user-message-source.js";
+export { isHumanThreadInput } from "./user-message-source.js";
 
 export type { ThreadTimelineTextFormat } from "./format-timeline-text.js";
 
@@ -27,7 +24,6 @@ export {
   buildTimelineActivityIntentTitles,
   buildTimelineRowTitle,
   findActiveLatestBundleId,
-  findTimelineFrontierRow,
 } from "./timeline-row-title.js";
 
 export {
@@ -40,7 +36,6 @@ export {
 export { hasTimelineExplorationIntent } from "./timeline-activity-intents.js";
 
 export {
-  activityIntentTitleGlyph,
   workRowGlyph,
   workRowPluginGlyph,
   workRowPresentation,
@@ -56,11 +51,8 @@ export {
 
 export {
   formatGitActivityRemoteLabel,
-  formatGitRefLabel,
-  formatGitRemoteLabel,
   formatTurnGitActivitySentence,
   gitActivityCommitWebUrl,
-  gitCommitWebUrl,
   shortGitSha,
   summarizeTurnGitActivity,
   type TurnGitActivityState,
@@ -106,11 +98,6 @@ export {
 export { extractThreadTimelineActivePlanTurn } from "./active-prompt-mode-extraction.js";
 
 export { extractThreadTimelineGoal } from "./goal-snapshot-extraction.js";
-
-export {
-  extractThreadProviderCommands,
-  extractThreadSessionOptions,
-} from "./provider-state-extraction.js";
 
 export type { AcceptedClientRequestContext } from "./accepted-client-request-context.js";
 

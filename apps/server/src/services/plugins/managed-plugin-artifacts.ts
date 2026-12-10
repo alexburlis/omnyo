@@ -488,8 +488,7 @@ export function createManagedPluginArtifacts(context: PluginSubsystemContext) {
     deps,
     withArtifactLock,
     sourceKind,
-    checkEngineRange,
-    checkPluginSdkRange,
+    checkCompatibility,
     isPackagedBuiltinEntry,
   } = context;
 
@@ -547,8 +546,7 @@ export function createManagedPluginArtifacts(context: PluginSubsystemContext) {
     const manifest = await readPluginManifest(args.rootDir);
 
     if (args.refuseEngineMismatch) {
-      const engineProblem =
-        checkEngineRange(manifest) ?? checkPluginSdkRange(manifest);
+      const engineProblem = checkCompatibility(manifest);
 
       if (engineProblem) {
         throw new Error(

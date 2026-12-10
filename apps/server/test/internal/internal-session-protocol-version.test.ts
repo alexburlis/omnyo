@@ -15,9 +15,11 @@ import {
   setAppSettings,
   getHost,
   getLatestSessionForHost,
+  openSession,
   updateHost,
   upsertHost,
 } from "@omnyo/db";
+import { requireAuthorizedOpenSession } from "../../src/internal/session-state.js";
 import {
   createTestDaemonHostKey,
   startTestServer,
@@ -554,6 +556,36 @@ describe("internal session protocol version", () => {
           headers: { "x-omnyo-local-token": server.localAuthToken },
         }).then((result) => result.json()),
       ).resolves.toMatchObject({ lastRejectedProtocolVersion: null });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("rejects persisted active sessions whose protocolVersion mismatches the server protocol", async () => {
+    const server = await startTestServer();
+
+    try {
+      upsertHost(server.db, server.hub, {
+        id: "host-stale-open-session",
+        name: "Stale Open Session Host",
+      });
+
+      const session = openSession(server.db, {
+        hostId: "host-stale-open-session",
+        instanceId: "instance-stale",
+        hostName: "Stale Open Session Host",
+        dataDir: "/tmp/host-stale-open-session",
+        protocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
+        heartbeatIntervalMs: 30_000,
+        leaseTimeoutMs: 90_000,
+      });
+
+      expect(() =>
+        requireAuthorizedOpenSession(server.db, {
+          hostId: "host-stale-open-session",
+          sessionId: session.id,
+        }),
+      ).toThrow("Session protocol version is outdated");
     } finally {
       await server.close();
     }

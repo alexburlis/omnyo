@@ -6,13 +6,15 @@ import {
   spawnManagedProcess,
   type ManagedProcess,
 } from "@omnyo/process-utils";
-import type { BridgeProtocolAdapter } from "./bridge-protocol-adapter.js";
-import type { CreateBridgeAdapterOptions } from "./provider-adapter.js";
+import {
+  createProviderForId,
+  type BridgeProtocolAdapter,
+  type CreateBridgeAdapterOptions,
+} from "./bridge-protocol-adapter.js";
 import {
   bridgeLaunchProcessKey,
   providerProcessKey,
 } from "./bridge-launch-process-key.js";
-import { createProviderForId } from "./provider-registry.js";
 import {
   ignoredJsonRpcResultSchema,
   PROVIDER_BRIDGE_RECORD_DIR_ENV,
@@ -240,12 +242,11 @@ export class RuntimeProviderProcessManager {
       return false;
     }
 
-    const plan = providerProcess.adapter.buildCommandPlan({
-      type: "skills/reconfigure",
+    const plan = providerProcess.adapter.requests.skillsReconfigure({
       skillRoots: args.skillRoots,
     });
 
-    if (plan.kind !== "request") {
+    if (plan === null) {
       return false;
     }
 
@@ -360,12 +361,11 @@ export class RuntimeProviderProcessManager {
         const skillRoots = args.skillRoots ?? this.skillRoots;
 
         if (skillRoots.length > 0) {
-          const skillRootsCmd = adapter.buildCommandPlan({
-            type: "skills/configure",
+          const skillRootsCmd = adapter.requests.skillsConfigure({
             skillRoots,
           });
 
-          if (skillRootsCmd.kind === "request") {
+          if (skillRootsCmd !== null) {
             await sendJsonRpcRequest({
               child: providerProcess.child,
               message: skillRootsCmd,

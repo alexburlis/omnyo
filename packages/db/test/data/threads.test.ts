@@ -8,13 +8,10 @@ import { events, threadHistoryEpochs, threads } from "../../src/schema.js";
 import {
   createThread,
   countLiveThreadsInEnvironment,
-  countThreadsWithUpdateActivity,
   countNonDeletedAssignedChildThreads,
   getThread,
   getThreadExecutionOverride,
   hasActiveThreadAttention,
-  hasThreadUpdateBackgroundWork,
-  listThreadsWithUpdateActivity,
   setThreadExecutionOverride,
   listRuntimeHostThreadIds,
   listActiveVisiblePinnedThreadRoots,
@@ -33,6 +30,10 @@ import {
   applyThreadLifecycleEvent,
   requireThreadLifecycleEventApplied,
 } from "../../src/data/threads.js";
+import {
+  hasThreadUpdateBackgroundWork,
+  listThreadsWithUpdateActivity,
+} from "../../src/data/background-work.js";
 import { insertEvents } from "../../src/data/events.js";
 import { createPendingInteraction } from "../../src/data/pending-interactions.js";
 import {
@@ -150,12 +151,12 @@ describe("threads", () => {
     const activity = () =>
       listThreadsWithUpdateActivity(db).map(({ id }) => id);
 
-    expect(countThreadsWithUpdateActivity(db)).toBe(0);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(0);
     backgroundTask(first, 1, "pending");
     expect(activity()).toEqual([first]);
-    expect(countThreadsWithUpdateActivity(db)).toBe(1);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(1);
     backgroundTask(first, 2, "completed");
-    expect(countThreadsWithUpdateActivity(db)).toBe(0);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(0);
     backgroundTask(first, 3, "pending");
     db.update(threads)
       .set({ status: "active" })
@@ -165,7 +166,7 @@ describe("threads", () => {
     archiveThread(db, noopNotifier, first);
     expect(activity()).toEqual([second]);
     unarchiveThread(db, noopNotifier, first);
-    expect(countThreadsWithUpdateActivity(db)).toBe(2);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(2);
     db.update(threads)
       .set({ environmentId: null })
       .where(eq(threads.id, first))
@@ -179,9 +180,9 @@ describe("threads", () => {
     const thread = idleThread();
 
     backgroundTask(thread, 1, "pending");
-    expect(countThreadsWithUpdateActivity(db)).toBe(1);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(1);
     db.delete(events).where(eq(events.threadId, thread)).run();
-    expect(countThreadsWithUpdateActivity(db)).toBe(0);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(0);
     db.$client.close();
   });
 
@@ -216,16 +217,16 @@ describe("threads", () => {
       })),
     );
 
-    expect(countThreadsWithUpdateActivity(db)).toBe(0);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(0);
     db.update(events)
       .set({
         data: JSON.stringify({ item: { id: "shared-id", status: "pending" } }),
       })
       .where(eq(events.sequence, 999))
       .run();
-    expect(countThreadsWithUpdateActivity(db)).toBe(1);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(1);
     db.delete(events).where(eq(events.sequence, 999)).run();
-    expect(countThreadsWithUpdateActivity(db)).toBe(1);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(1);
     db.update(events)
       .set({
         data: JSON.stringify({
@@ -234,7 +235,7 @@ describe("threads", () => {
       })
       .where(eq(events.sequence, 997))
       .run();
-    expect(countThreadsWithUpdateActivity(db)).toBe(0);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(0);
     db.$client.close();
   });
 
@@ -356,7 +357,7 @@ describe("threads", () => {
       sawOpen ||= expected;
       sawClosed ||= !expected;
       expect(hasThreadUpdateBackgroundWork(db, thread)).toBe(expected);
-      expect(countThreadsWithUpdateActivity(db)).toBe(expected ? 1 : 0);
+      expect(listThreadsWithUpdateActivity(db).length).toBe(expected ? 1 : 0);
     }
 
     expect(sawOpen && sawClosed).toBe(true);
@@ -383,15 +384,15 @@ describe("threads", () => {
     const { db, idleThread, backgroundTask } = setupUpdateWork();
     const thread = idleThread();
 
-    expect(countThreadsWithUpdateActivity(db)).toBe(0);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(0);
     db.$client.exec("DROP TRIGGER timeline_history_event_insert");
     backgroundTask(thread, 1, "pending");
-    expect(countThreadsWithUpdateActivity(db)).toBe(0);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(0);
     db.update(threadHistoryEpochs)
       .set({ highWaterSequence: 1 })
       .where(eq(threadHistoryEpochs.threadId, thread))
       .run();
-    expect(countThreadsWithUpdateActivity(db)).toBe(1);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(1);
     db.$client.close();
   });
 
@@ -407,7 +408,7 @@ describe("threads", () => {
         .run();
     }
 
-    expect(countThreadsWithUpdateActivity(db)).toBe(3);
+    expect(listThreadsWithUpdateActivity(db).length).toBe(3);
     db.$client.close();
   });
   it("creates pinned threads in order and retains their section after unpinning", () => {

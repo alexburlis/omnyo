@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { sweepProviderEnvironment } from "../../src/services/environments/environment-engine.js";
 import { advanceThreadProvisioning } from "../../src/services/threads/thread-provisioning.js";
 import { clearAllThreadProvisionSchedules } from "../../src/services/threads/thread-startup-store.js";
-import { setPluginEnvironmentProviderBridge } from "../../src/services/plugins/plugin-environment-provider-registry.js";
+import { setPluginEnvironmentProviderBridge } from "../../src/services/plugins/plugin-extension-bridge.js";
 import { readJson } from "../helpers/json.js";
 import {
   seedEnvironment,

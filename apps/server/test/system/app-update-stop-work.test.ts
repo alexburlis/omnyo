@@ -1,7 +1,6 @@
 import {
   getThread,
   getLatestThreadSequence,
-  countThreadsWithUpdateActivity,
   isThreadQueueAutoSendPaused,
   listEvents,
   listQueuedThreadMessages,
@@ -264,7 +263,7 @@ describe("stopping running chats for an Omnyo update", () => {
           },
         },
       });
-      expect(countThreadsWithUpdateActivity(harness.db)).toBe(0);
+      expect(listThreadsWithUpdateActivity(harness.db).length).toBe(0);
       expect(listThreadsWithUpdateActivity(harness.db)).toEqual([]);
       await stopRunningWorkForAppUpdate(harness.deps, {
         pollMs: 10,
@@ -348,7 +347,7 @@ describe("stopping running chats for an Omnyo update", () => {
           });
         }
 
-        expect(countThreadsWithUpdateActivity(harness.db)).toBe(1);
+        expect(listThreadsWithUpdateActivity(harness.db).length).toBe(1);
         setServerUpdateDraining(harness.db, true);
 
         if (outcome === "failed") {
@@ -371,7 +370,7 @@ describe("stopping running chats for an Omnyo update", () => {
             errorMessage: "Stop failed",
           });
           await failed;
-          expect(countThreadsWithUpdateActivity(harness.db)).toBe(1);
+          expect(listThreadsWithUpdateActivity(harness.db).length).toBe(1);
           expect(
             listEvents(harness.db, { threadId: thread.id }).filter(
               (event) =>
@@ -392,7 +391,7 @@ describe("stopping running chats for an Omnyo update", () => {
         }
 
         await stopAllForUpdate(harness, thread.id);
-        expect(countThreadsWithUpdateActivity(harness.db)).toBe(0);
+        expect(listThreadsWithUpdateActivity(harness.db).length).toBe(0);
         expect(listQueuedThreadMessages(harness.db, thread.id)).toHaveLength(
           outcome === "paused" ? 0 : 1,
         );

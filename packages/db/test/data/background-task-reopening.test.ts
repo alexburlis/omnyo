@@ -16,13 +16,15 @@ import {
   appendStoredThreadEventInTransaction,
   deleteThreadEventSuffixInTransaction,
   insertEvents,
-  listActiveBackgroundTaskCountsByThreadIds,
   listEvents,
+  listThreadEventSuffixBackgroundSettlementRows,
+} from "../../src/data/events.js";
+import {
+  listActiveBackgroundTaskCountsByThreadIds,
   listLatestOpenBackgroundTaskStateRowsForThread,
   listOpenBackgroundTaskItemRowsForHost,
   listOpenBackgroundTaskItemRowsForThread,
-  listThreadEventSuffixBackgroundSettlementRows,
-} from "../../src/data/events.js";
+} from "../../src/data/background-work.js";
 import { createEnvironment } from "../../src/data/environments.js";
 import { advanceThreadPruning } from "../../src/data/thread-pruning.js";
 import { createProject } from "../../src/data/projects.js";

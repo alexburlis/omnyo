@@ -1,4 +1,4 @@
-import { getEnvironmentProvider } from "../plugins/plugin-environment-provider-registry.js";
+import { getEnvironmentProvider } from "../plugins/plugin-extension-bridge.js";
 import type {
   PermissionMode,
   ProjectExecutionDefaults,

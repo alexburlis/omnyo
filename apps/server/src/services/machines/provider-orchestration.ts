@@ -52,7 +52,7 @@ import {
   listMachineProviders,
   machineProviderDecisionTimeoutMs,
   type PluginMachineProviderRecord,
-} from "../plugins/plugin-machine-provider-registry.js";
+} from "../plugins/plugin-extension-bridge.js";
 import {
   leaveEnvironmentsOnOfflineMachine,
   requestEnvironmentRemoval,

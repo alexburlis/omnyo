@@ -17,7 +17,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runInboxSweep } from "../../src/services/inbox/sweep.js";
-import { setPluginHookProvider } from "../../src/services/plugins/plugin-hook-registry.js";
+import { setPluginHookProvider } from "../../src/services/plugins/plugin-extension-bridge.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { parseStoredTurnRequestEvent } from "../../src/services/threads/thread-events.js";
 import { continueThread } from "../../src/services/threads/thread-continue.js";

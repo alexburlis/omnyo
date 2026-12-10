@@ -1,7 +1,9 @@
 import type { PluginMachineProviderDeclaration } from "@omnyo/plugin-sdk";
 import { validatePluginMachineProviderDeclaration } from "@omnyo/plugin-sdk/internal/host-policy";
-import { invokePluginInline } from "../../src/services/plugins/plugin-hook-registry.js";
-import { setPluginMachineProviderBridge } from "../../src/services/plugins/plugin-machine-provider-registry.js";
+import {
+  invokePluginInline,
+  setPluginMachineProviderBridge,
+} from "../../src/services/plugins/plugin-extension-bridge.js";
 
 export function installMachineProvider(
   overrides: Partial<PluginMachineProviderDeclaration> = {},
