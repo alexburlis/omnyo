@@ -1114,12 +1114,12 @@ export function schedulePersistedThreadTimelineDisplay({
   const authority = getThreadOpenReadAuthority(threadId);
   const historySnapshot = response.timelinePage.historySnapshot;
 
+  if (!historySnapshot || !response.rows.length) return;
+
   if (
     !authority ||
     authority.source === "grant" ||
-    authority.runtimeId !== runtimeId ||
-    !historySnapshot ||
-    !response.rows.length
+    authority.runtimeId !== runtimeId
   )
     return;
 

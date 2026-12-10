@@ -1056,6 +1056,7 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
     }
 
     timer = null;
+    const origin = currentOrigin();
     const authority = getThreadOpenReadAuthority();
     const records: SnapshotRecord[] = [];
 
@@ -1063,6 +1064,7 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
       if (
         !authority ||
         authority.source === "grant" ||
+        record.origin !== origin ||
         record.scope !== authority.key ||
         !ranks.has(record.threadId) ||
         !authority.threadIds.has(record.threadId) ||

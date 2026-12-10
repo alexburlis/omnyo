@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beginForegroundThreadOpen } from "@/lib/foreground-thread-priority";
 import { QueryClient } from "@tanstack/react-query";
 import {
   makeThreadResponse,
@@ -270,6 +271,29 @@ it("schedules a saved read without serializing the timeline before idle, even wh
   expect(disk.get(record().key)?.timeline.rows[0]).toMatchObject({
     text: "Saved body",
   });
+});
+
+it("waits for a competing foreground read before preparing a queued snapshot", async () => {
+  const value = writer();
+  const idle: Array<() => void> = [];
+  vi.stubGlobal("requestIdleCallback", (fn: () => void) => idle.push(fn));
+  value.setTargets(new Set(["t"]));
+  value.schedule("t");
+  await vi.waitFor(() => expect(idle.length).toBe(1));
+  const finish = beginForegroundThreadOpen("other");
+
+  try {
+    idle.shift()!();
+    expect(reads).toHaveLength(0);
+    expect(idle).toHaveLength(0);
+  } finally {
+    finish();
+  }
+
+  await vi.waitFor(() => expect(idle.length).toBe(1));
+  idle.shift()!();
+  await releaseRead();
+  expect(disk.has(record().key)).toBe(true);
 });
 
 it("does not delete a re-added warm target when the queued write flushes", async () => {
