@@ -32,6 +32,7 @@ import { openAutomationEnv } from "./env-secrets.js";
 import { ingestLegacyImport } from "./legacy-import.js";
 import { pluginDataDirFromDb } from "./path.js";
 import { automationRpcContract, createRpcHandlers } from "./rpc.js";
+import { createBotsReader } from "./bots.js";
 import {
   closeAutomationRunForSettledThread,
   disableAutomationsForDeletedThreadEvent,
@@ -105,7 +106,8 @@ export default async function plugin(api: PluginApi) {
     workflows,
   });
 
-  api.rpc.register(automationRpcContract, createRpcHandlers(service));
+  const bots = createBotsReader({ api, service });
+  api.rpc.register(automationRpcContract, createRpcHandlers(service, bots));
 
   const {
     get: _get,

@@ -26,6 +26,7 @@ import type {
   AutomationRunResponse,
   AutomationsOverviewResponse,
 } from "./src/rpc-types";
+import { BotsSidebar } from "./bots-sidebar";
 import { AutomationDetailView } from "./detail-view";
 import {
   AutomationOverviewView,
@@ -1261,7 +1262,7 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
           onClick={backToList}
         >
           <Icon name="ChevronLeft" aria-hidden />
-          Workflows
+          Bots
         </Button>
         {route === "import" ? (
           <WorkflowIntake shareId={first} />
@@ -1308,9 +1309,10 @@ export default definePluginApp((app) => {
   });
   app.slots.navPanel({
     id: "automations",
-    title: "Workflows",
-    icon: "Repeat",
+    title: "Bots",
+    icon: "Bot",
     path: PANEL_PATH,
     component: AutomationsPanel,
+    experimental_sidebar: BotsSidebar,
   });
 });

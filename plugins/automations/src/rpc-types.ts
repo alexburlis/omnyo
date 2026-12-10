@@ -634,3 +634,58 @@ export const automationsOverviewResponseSchema = z
 export type AutomationsOverviewResponse = z.infer<
   typeof automationsOverviewResponseSchema
 >;
+
+export const botSourceKindSchema = z.enum([
+  "automation",
+  "state-machine",
+  "sentry",
+]);
+
+export type BotSourceKind = z.infer<typeof botSourceKindSchema>;
+
+export const botStatusSchema = z.enum([
+  "needs-you",
+  "running",
+  "watching",
+  "paused",
+]);
+
+export type BotStatus = z.infer<typeof botStatusSchema>;
+
+export const botListItemSchema = z
+  .object({
+    id: z.string(),
+    source: botSourceKindSchema,
+    name: z.string(),
+    status: botStatusSchema,
+    detail: z.string().nullable(),
+    openPath: z.string(),
+  })
+  .strict();
+
+export type BotListItem = z.infer<typeof botListItemSchema>;
+
+export const botSourceStatusSchema = z
+  .object({
+    source: botSourceKindSchema,
+    state: z.enum(["ok", "absent", "error"]),
+    message: z.string().nullable(),
+  })
+  .strict();
+
+export type BotSourceStatus = z.infer<typeof botSourceStatusSchema>;
+
+export const botsListInputSchema = z
+  .object({ projectId: z.string().nullable().default(null) })
+  .strict();
+
+export type BotsListInput = z.infer<typeof botsListInputSchema>;
+
+export const botsListResponseSchema = z
+  .object({
+    bots: z.array(botListItemSchema),
+    sources: z.array(botSourceStatusSchema),
+  })
+  .strict();
+
+export type BotsListResponse = z.infer<typeof botsListResponseSchema>;

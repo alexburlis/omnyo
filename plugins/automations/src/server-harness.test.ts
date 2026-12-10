@@ -101,6 +101,7 @@ const rpcMethods = [
   "automations_resume",
   "automations_run",
   "automations_runs",
+  "bots_list",
   ...Object.keys(workflowRpcContract),
   ...Object.keys(openSeoRpcContract),
 ].sort();

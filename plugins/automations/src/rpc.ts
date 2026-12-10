@@ -7,6 +7,8 @@ import {
   automationRunRpcResponseSchema,
   automationRunsInputSchema,
   automationsOverviewResponseSchema,
+  botsListInputSchema,
+  botsListResponseSchema,
   createAutomationInputSchema,
   listAutomationsInputSchema,
   projectAutomationInputSchema,
@@ -17,6 +19,7 @@ import {
 } from "./rpc-types.js";
 import { z } from "zod";
 import { defineRpcContract } from "@omnyo/plugin-sdk";
+import type { BotsReader } from "./bots.js";
 import type { AutomationService } from "./service.js";
 
 export const automationRpcContract = defineRpcContract({
@@ -64,9 +67,16 @@ export const automationRpcContract = defineRpcContract({
     input: automationRunsInputSchema,
     output: automationRunListResponseSchema,
   },
+  bots_list: {
+    input: botsListInputSchema,
+    output: botsListResponseSchema,
+  },
 });
 
-export function createRpcHandlers(service: AutomationService) {
+export function createRpcHandlers(
+  service: AutomationService,
+  bots: BotsReader,
+) {
   return {
     automations_overview() {
       return service.overview();
@@ -102,6 +112,9 @@ export function createRpcHandlers(service: AutomationService) {
     },
     automations_runs(input: z.output<typeof automationRunsInputSchema>) {
       return service.runs(input);
+    },
+    bots_list(input: z.output<typeof botsListInputSchema>) {
+      return bots.list(input);
     },
   };
 }
