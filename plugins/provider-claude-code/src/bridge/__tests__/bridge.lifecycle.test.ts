@@ -662,6 +662,45 @@ describe("bridge session lifecycle and updates", () => {
     await env.stop(threadId);
   });
 
+  it("accepts a turn with the configured model without confirming it again", async () => {
+    const threadId = "thread-unchanged-model";
+
+    const options = claudeOptions("accept-edits-ask", {
+      model: "claude-haiku-4-5",
+    });
+
+    await env.session.startThread({
+      threadId,
+      options,
+      extra: { instructionMode: "append" },
+    });
+
+    const query = env.queries[0];
+    expect(env.latestOptions().model).toBe("claude-haiku-4-5");
+    query?.setModel.mockRejectedValue(
+      Object.assign(new Error("Authentication failed"), {
+        errorClass: "control_request_failed",
+      }),
+    );
+
+    const prompt = env.latestCall().prompt[Symbol.asyncIterator]().next();
+
+    const response = await env.session.startTurn({
+      threadId,
+      providerThreadId: threadId,
+      text: "/clear",
+      options,
+    });
+
+    expect(response.error).toBeUndefined();
+    expect(query?.setModel).not.toHaveBeenCalled();
+    await expect(prompt).resolves.toMatchObject({
+      done: false,
+      value: { message: { content: "/clear" } },
+    });
+    await env.stop(threadId);
+  });
+
   it.each([
     [
       { errorClass: "control_request_failed" },
@@ -686,6 +725,11 @@ describe("bridge session lifecycle and updates", () => {
       });
 
       expect(started.response.error).toBeUndefined();
+
+      const changedOptions = claudeOptions("accept-edits-ask", {
+        model: "claude-opus-4-8",
+      });
+
       env.queries[0]?.setModel.mockRejectedValueOnce(
         Object.assign(new Error("private-message-marker ETIMEDOUT"), fields),
       );
@@ -693,8 +737,8 @@ describe("bridge session lifecycle and updates", () => {
       const rejected = await env.session.startTurn({
         threadId,
         providerThreadId: threadId,
-        text: "Try the same model",
-        options,
+        text: "Switch models",
+        options: changedOptions,
       });
 
       expect(rejected.error?.code).toBe(BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR);
@@ -712,13 +756,13 @@ describe("bridge session lifecycle and updates", () => {
       const retryPromise = env.session.startTurn({
         threadId,
         providerThreadId: threadId,
-        text: "Try the same model",
+        text: "Switch models",
         clientRequestId: "creq_bcdefghjkm",
-        options,
+        options: changedOptions,
       });
 
       await expect(readNextPromptText(env.latestCall())).resolves.toBe(
-        "Try the same model",
+        "Switch models",
       );
       expect((await retryPromise).error).toBeUndefined();
       expect(env.session.assembledEvents()).toContainEqual(
@@ -728,7 +772,10 @@ describe("bridge session lifecycle and updates", () => {
         }),
       );
       expect(queryMock).toHaveBeenCalledOnce();
-      expect(env.queries[0]?.setModel).toHaveBeenCalledTimes(2);
+      expect(env.queries[0]?.setModel.mock.calls).toEqual([
+        ["claude-opus-4-8"],
+        ["claude-opus-4-8"],
+      ]);
     },
   );
 
