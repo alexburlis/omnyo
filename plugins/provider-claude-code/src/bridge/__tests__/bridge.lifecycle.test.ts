@@ -779,6 +779,66 @@ describe("bridge session lifecycle and updates", () => {
     },
   );
 
+  it("restores an explicitly requested model after a native model switch", async () => {
+    const threadId = "thread-native-model-switch";
+    const model = "claude-haiku-4-5";
+    const options = claudeOptions("accept-edits-ask", { model });
+
+    const { providerThreadId } = await env.session.startThread({
+      threadId,
+      options,
+      extra: { instructionMode: "append" },
+    });
+
+    const query = env.queries[0];
+
+    if (!query) throw new Error("Expected live Claude query");
+
+    const startTurn = (text: string) =>
+      env.session.startTurn({ threadId, providerThreadId, text, options });
+
+    const nativeSwitch = "/model claude-sonnet-4-6";
+    const nativeTurn = startTurn(nativeSwitch);
+    await expect(readNextPromptText(env.latestCall())).resolves.toBe(
+      nativeSwitch,
+    );
+    expect((await nativeTurn).error).toBeUndefined();
+    expect(query.setModel).not.toHaveBeenCalled();
+
+    await invokeBridgeHooks(env.latestOptions().hooks?.PostModelSwitch, {
+      hook_event_name: "PostModelSwitch",
+      session_id: providerThreadId,
+      transcript_path: "/tmp/transcript.jsonl",
+      cwd: "/tmp/worktree",
+      from_model: model,
+      to_model: "claude-sonnet-4-6",
+      requested_model: "claude-sonnet-4-6",
+      source: "command",
+      context_tokens: 0,
+      prompt_cache_warm: false,
+      cache_ttl: "5m",
+      estimated_cache_write_usd: 0,
+      pricing: "catalog",
+    });
+    query.emit(createSuccessfulResultMessage(providerThreadId));
+    await env.flushWork();
+
+    const restoredTurn = startTurn("Use Haiku again");
+    await expect(readNextPromptText(env.latestCall())).resolves.toBe(
+      "Use Haiku again",
+    );
+    expect((await restoredTurn).error).toBeUndefined();
+    expect(query.setModel.mock.calls).toEqual([[model]]);
+    query.emit(createSuccessfulResultMessage(providerThreadId));
+    await env.flushWork();
+
+    const repeatTurn = startTurn("/clear");
+    await expect(readNextPromptText(env.latestCall())).resolves.toBe("/clear");
+    expect((await repeatTurn).error).toBeUndefined();
+    expect(query.setModel.mock.calls).toEqual([[model]]);
+    await env.stop(threadId);
+  });
+
   it("applies live settings and restores the requested model after model fallback", async () => {
     const threadId = "thread-live-settings";
     await env.session.startThread({
