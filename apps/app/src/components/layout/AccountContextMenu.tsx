@@ -19,13 +19,15 @@ import {
   SETTINGS_NAV_SECTIONS,
   type SettingsSectionId,
 } from "@/components/settings/settings-sections";
-import { setPreferredTheme, useThemePreference, type ThemePreference } from "@/hooks/useTheme";
+import {
+  setPreferredTheme,
+  useThemePreference,
+  type ThemePreference,
+} from "@/hooks/useTheme";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
 import { useAccountConnection } from "./AccountAvatar";
-
-const SETTINGS_LAST_PANE_KEY = "omnyo.settings.lastPane";
 
 const QUICK_SETTINGS_SECTION_IDS: readonly SettingsSectionId[] = [
   "general",
@@ -47,27 +49,6 @@ const THEME_OPTIONS: ReadonlyArray<{
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
 ];
-
-export function openSettingsDestination(
-  path: string,
-  navigate: (to: string) => void | Promise<void>,
-): void {
-  const desktop = getOmnyoDesktopInfo();
-
-  if (desktop?.platform === "macos" && desktop.openSettingsWindow) {
-    try {
-      window.localStorage.setItem(SETTINGS_LAST_PANE_KEY, path);
-    } catch {
-      // INVARIANT: restricted browser contexts only skip saving the last pane before opening Settings.
-    }
-
-    desktop.openSettingsWindow();
-
-    return;
-  }
-
-  void navigate(path);
-}
 
 export interface AccountContextMenuProps {
   children: ReactNode;
@@ -94,16 +75,6 @@ export function AccountContextMenu({
     QUICK_SETTINGS_SECTION_IDS.includes(section.id),
   );
 
-  const openPrimarySettings = () => {
-    if (desktop?.platform === "macos" && desktop.openSettingsWindow) {
-      desktop.openSettingsWindow();
-
-      return;
-    }
-
-    void navigate(settingsToggleRoutePath);
-  };
-
   const renderItems = (surface: ActionMenuSurface) => (
     <>
       <ActionMenuLabel surface={surface}>{headerLabel}</ActionMenuLabel>
@@ -114,7 +85,7 @@ export function AccountContextMenu({
             surface={surface}
             icon="Settings"
             shortcut={settingsShortcut?.label}
-            onSelect={openPrimarySettings}
+            onSelect={() => void navigate(settingsToggleRoutePath)}
           >
             {isSettingsActive ? "Close Settings" : "Open Settings"}
           </ActionMenuItem>
@@ -129,10 +100,7 @@ export function AccountContextMenu({
                   surface={surface}
                   icon={section.icon}
                   onSelect={() =>
-                    openSettingsDestination(
-                      getSettingsSectionRoutePath(section.id),
-                      navigate,
-                    )
+                    void navigate(getSettingsSectionRoutePath(section.id))
                   }
                 >
                   {section.label}

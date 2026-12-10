@@ -10,7 +10,6 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { openAppUpdateResultDetails } from "@/components/app-update/app-update-details-store";
 import { relaunchIntoDesktopUpdate } from "@/components/app-update/DesktopUpdatePromptHost";
-import { openSettingsDestination } from "@/components/layout/AccountContextMenu";
 import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
 import {
   FooterItemIcon,
@@ -195,7 +194,7 @@ export function AccountCard({
                 type="button"
                 className={CARD_ROW_CLASS}
                 onClick={() => {
-                  openSettingsDestination("/settings/updates", navigate);
+                  void navigate("/settings/updates");
                   onClose();
                 }}
               >
@@ -219,7 +218,7 @@ export function AccountCard({
                   if (updateNowState === "offer" && onOpenServerUpdate) {
                     onOpenServerUpdate();
                   } else {
-                    openSettingsDestination("/settings/updates", navigate);
+                    void navigate("/settings/updates");
                     onClose();
                   }
                 }}
@@ -247,7 +246,7 @@ export function AccountCard({
               type="button"
               className={CARD_ROW_CLASS}
               onClick={() => {
-                openSettingsDestination("/settings/updates", navigate);
+                void navigate("/settings/updates");
                 onClose();
               }}
             >
@@ -366,7 +365,7 @@ export function AccountCard({
           type="button"
           className={CARD_ROW_CLASS}
           onClick={() => {
-            openSettingsDestination(settingsToggleRoutePath, navigate);
+            void navigate(settingsToggleRoutePath);
             onClose();
           }}
         >
@@ -492,7 +491,7 @@ export function AccountCard({
           type="button"
           className={CARD_ROW_CLASS}
           onClick={() => {
-            openSettingsDestination("/settings/mobile", navigate);
+            void navigate("/settings/mobile");
             onClose();
           }}
         >

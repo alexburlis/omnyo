@@ -128,8 +128,6 @@ import {
   OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL,
   OMNYO_DESKTOP_GET_WINDOW_STATE_CHANNEL,
   OMNYO_DESKTOP_OPEN_NEW_TAB_CHANNEL,
-  OMNYO_DESKTOP_OPEN_SETTINGS_CHANNEL,
-  OMNYO_DESKTOP_OPEN_APPLICATION_ROUTE_CHANNEL,
   OMNYO_DESKTOP_OPEN_DATA_DIRECTORY_CHANNEL,
   OMNYO_DESKTOP_OPEN_SERVER_DAEMON_LOGS_CHANNEL,
   OMNYO_DESKTOP_WINDOW_STATE_CHANGED_CHANNEL,
@@ -616,13 +614,6 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
     return invokeDesktopInfo(OMNYO_DESKTOP_GET_INFO_CHANNEL);
   },
   focusWindow: sendChannel(OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL),
-  windowRole: process.argv.includes("--omnyo-window-role=settings")
-    ? "settings"
-    : "app",
-  openSettingsWindow: sendChannel(OMNYO_DESKTOP_OPEN_SETTINGS_CHANNEL),
-  openApplicationRoute: sendChannel(
-    OMNYO_DESKTOP_OPEN_APPLICATION_ROUTE_CHANNEL,
-  ),
   getWindowState() {
     return invokeDesktopWindowState();
   },

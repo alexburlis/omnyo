@@ -61,7 +61,6 @@ export interface InstallApplicationMenuArgs {
   /** The focused window's server, interface and update status. */
   versionSummary?: OmnyoDesktopVersionSummary;
   showDeveloperMenu: boolean;
-  settingsWindowFocused?: boolean;
   dispatchCommand(command: AppCommandId): void;
   undoText(direction: "undo" | "redo"): void;
   onMenuWillShow?(): void;
@@ -170,7 +169,6 @@ function versionMenuItems(
       click: args.openSettings,
     })),
     {
-      // A bare "Up to date" reads as a stray status line; offer the action instead.
       label:
         summary.headline === "Up to date"
           ? "Check for Updates…"
@@ -344,7 +342,6 @@ export function buildApplicationMenuTemplate(
             ["window.new", "settings.open", "logs.openServerDaemon"].includes(
               id,
             ) ||
-            (id === "panel.close" && args.settingsWindowFocused === true) ||
             (edit?.enabled ?? state?.enabled ?? false),
           ...(state?.checked !== undefined
             ? { type: "checkbox", checked: state.checked }

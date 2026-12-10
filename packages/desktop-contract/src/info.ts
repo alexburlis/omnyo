@@ -198,8 +198,13 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   ): Promise<string | null>;
   setMenuState?(state: OmnyoDesktopMenuState): void;
   setVersionSummary?(summary: OmnyoDesktopVersionSummary): void;
+  /**
+   * Desktop 1.0.340 and earlier still open Settings in a separate window from
+   * the native menu bar. Remove with `SettingsWindowShell` once those builds
+   * are retired.
+   */
   windowRole?: "app" | "settings";
-  openSettingsWindow?(): void;
+  /** Legacy Settings window only: hands an app route back to the main window. */
   openApplicationRoute?(path: string): void;
   browser: OmnyoDesktopBrowserApi;
   takeWorkflowImport?(): Promise<WorkflowImportReference | null>;

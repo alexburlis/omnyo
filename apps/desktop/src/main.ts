@@ -9,7 +9,7 @@ import {
 } from "./desktop-read-grant-enrollment.js";
 import { desktopWindowIsFocused } from "./desktop-window-chrome-state.js";
 import { registerDesktopNativeMenuIpc } from "./desktop-native-menu-ipc.js";
-import { createSettingsWindowController } from "./desktop-settings-window.js";
+import { createSettingsOpener } from "./desktop-open-settings.js";
 import {
   parseSkillPackImportLink,
   SkillPackImportQueue,
@@ -300,8 +300,6 @@ import {
 } from "./desktop-update-ipc.js";
 import {
   OMNYO_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
-  OMNYO_DESKTOP_OPEN_SETTINGS_CHANNEL,
-  OMNYO_DESKTOP_OPEN_APPLICATION_ROUTE_CHANNEL,
   OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
   OMNYO_DESKTOP_SHORTCUT_HINT_INTERRUPTED_CHANNEL,
   OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
@@ -536,10 +534,6 @@ let currentAppKeybindings: AppKeybindings = DEFAULT_APP_KEYBINDINGS.flatMap(
       ? []
       : [{ ...binding, shortcut: binding.shortcut }],
 );
-
-let settingsWindowController: ReturnType<
-  typeof createSettingsWindowController
-> | null = null;
 
 let lastFocusedApplicationWindowId: number | null = null;
 
@@ -1454,8 +1448,7 @@ function getFocusedApplicationWindow(): BrowserWindow | null {
   if (
     focused !== null &&
     !focused.isDestroyed() &&
-    applicationWindowWebContentsIds.has(focused.webContents.id) &&
-    !settingsWindowController?.isSettingsWindow(focused.id)
+    applicationWindowWebContentsIds.has(focused.webContents.id)
   ) {
     return focused;
   }
@@ -1465,18 +1458,12 @@ function getFocusedApplicationWindow(): BrowserWindow | null {
       ? null
       : BrowserWindow.fromId(lastFocusedApplicationWindowId);
 
-  if (
-    lastFocused !== null &&
-    !lastFocused.isDestroyed() &&
-    !settingsWindowController?.isSettingsWindow(lastFocused.id)
-  )
-    return lastFocused;
+  if (lastFocused !== null && !lastFocused.isDestroyed()) return lastFocused;
 
   for (const browserWindow of BrowserWindow.getAllWindows()) {
     if (
       !browserWindow.isDestroyed() &&
-      applicationWindowWebContentsIds.has(browserWindow.webContents.id) &&
-      !settingsWindowController?.isSettingsWindow(browserWindow.id)
+      applicationWindowWebContentsIds.has(browserWindow.webContents.id)
     ) {
       return browserWindow;
     }
@@ -1561,6 +1548,22 @@ function dispatchFocusedWindowCommand(
   );
 }
 
+const openSettingsInApplicationWindow = createSettingsOpener({
+  getApplicationWindow: getFocusedApplicationWindow,
+  getCurrentWindowUrl: () => currentWindowUrl,
+  isAppLoaded: () => omnyoAppLoaded,
+  sendOpenSettings(browserWindow) {
+    sendToApplicationRenderer(
+      browserWindow,
+      OMNYO_DESKTOP_APP_COMMAND_CHANNEL,
+      "settings.open",
+    );
+  },
+  createWindow: (initialUrl) =>
+    createApplicationWindow({ initialUrl, stateKey: null }),
+  logWarning: (message) => desktopLogger.warn(message),
+});
+
 /** The focused window's summary, else any window's: Help stays filled while Settings or DevTools has focus. */
 function focusedVersionSummary(): OmnyoDesktopVersionSummary | undefined {
   return (
@@ -1592,10 +1595,6 @@ function refreshApplicationMenu(): void {
   installApplicationMenu({
     ...buildServerMenuArgs(),
     keybindings: currentAppKeybindings,
-    settingsWindowFocused:
-      settingsWindowController?.isSettingsWindow(
-        BrowserWindow.getFocusedWindow()?.id ?? -1,
-      ) ?? false,
     menuState: applicationMenuStates.get(
       BrowserWindow.getFocusedWindow()?.webContents.id ?? -1,
     ),
@@ -1641,13 +1640,7 @@ function refreshApplicationMenu(): void {
     reopenClosedTab() {
       dispatchFocusedWindowCommand("panel.reopenClosedTab");
     },
-    openSettings() {
-      if (process.platform === "darwin" && currentWindowUrl !== null) {
-        void settingsWindowController
-          ?.open(currentWindowUrl)
-          .catch((error) => desktopLogger.warn(String(error)));
-      } else dispatchFocusedWindowCommand("settings.open");
-    },
+    openSettings: openSettingsInApplicationWindow,
     zoomFocusedPage(command) {
       zoomWebContents(electronWebContents.getFocusedWebContents(), command);
     },
@@ -1675,9 +1668,7 @@ function refreshApplicationMenu(): void {
         return;
       }
 
-      if (settingsWindowController?.isSettingsWindow(browserWindow.id))
-        browserWindow.close();
-      else requestRendererWindowClose(browserWindow);
+      requestRendererWindowClose(browserWindow);
     },
     openServerDaemonLogs() {
       void openServerDaemonLogs();
@@ -3566,49 +3557,10 @@ function registerDesktopUpdateIpc(): void {
     },
   );
   app.on("browser-window-focus", (_event, window) => {
-    if (
-      !settingsWindowController?.isSettingsWindow(window.id) &&
-      applicationWindowWebContentsIds.has(window.webContents.id)
-    )
+    if (applicationWindowWebContentsIds.has(window.webContents.id))
       lastFocusedApplicationWindowId = window.id;
     scheduleApplicationMenuRefresh();
   });
-  trustedApplicationIpc.on(OMNYO_DESKTOP_OPEN_SETTINGS_CHANNEL, () => {
-    if (process.platform === "darwin" && currentWindowUrl !== null)
-      void settingsWindowController
-        ?.open(currentWindowUrl)
-        .catch((error) => desktopLogger.warn(String(error)));
-  });
-  trustedApplicationIpc.on(
-    OMNYO_DESKTOP_OPEN_APPLICATION_ROUTE_CHANNEL,
-    (event, path: unknown) => {
-      if (
-        typeof path !== "string" ||
-        !path.startsWith("/") ||
-        path.startsWith("//") ||
-        currentWindowUrl === null
-      )
-        return;
-      const sender = BrowserWindow.fromWebContents(event.sender);
-
-      if (!sender || !settingsWindowController?.isSettingsWindow(sender.id))
-        return;
-      const target = new URL(path, currentWindowUrl);
-
-      if (target.origin !== new URL(currentWindowUrl).origin) return;
-      const window = getFocusedApplicationWindow();
-
-      if (window) {
-        void window.loadURL(target.href);
-        window.show();
-        window.focus();
-      } else
-        void createApplicationWindow({
-          initialUrl: target.href,
-          stateKey: null,
-        });
-    },
-  );
   trustedApplicationIpc.on(
     OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL,
     (event, payload: unknown) => {
@@ -5032,11 +4984,6 @@ async function runDesktopApp(): Promise<void> {
 
   refreshApplicationMenu();
   await loadLoadingView();
-
-  settingsWindowController = createSettingsWindowController(
-    desktopWindowFactory,
-    registerApplicationWindow,
-  );
 
   const restoredWindows = await desktopWindowFactory.restoreSavedWindows({
     initialUrl: currentWindowUrl,
