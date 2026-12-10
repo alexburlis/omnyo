@@ -212,6 +212,10 @@ describe("FilePreview", () => {
     pierreMock.state.mountCount = 0;
     pierreMock.state.statsCallback = null;
     pierreMock.state.unsubscribe.mockClear();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 200 })),
+    );
     pierreMock.workerPool.subscribeToStatChanges.mockClear();
     pierreMock.workerPool.getFileResultCache.mockClear();
   });
@@ -220,6 +224,43 @@ describe("FilePreview", () => {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the server's error when the HTML preview URL fails", async () => {
+    const fetchMock = vi.fn(async (_input: URL, init?: RequestInit) =>
+      init?.method === "HEAD"
+        ? new Response(null, { status: 404 })
+        : Response.json(
+            { code: "not_found", message: "File not found: docs/report.html" },
+            { status: 404 },
+          ),
+    );
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(
+      <FilePreview
+        path="docs/report.html"
+        state={{
+          kind: "html",
+          file: { name: "report.html", contents: "<h1>Report</h1>" },
+          iframe: {
+            sandbox: "allow-scripts",
+            title: "docs/report.html",
+            url: "/preview/docs/report.html",
+          },
+          lineRange: null,
+        }}
+      />,
+    );
+
+    expect(
+      await screen.findByText("HTTP 404: File not found: docs/report.html"),
+    ).toBeDefined();
+    expect(screen.getByText("Couldn’t show the HTML preview")).toBeDefined();
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("HEAD");
   });
 
   it("offers a manual file refresh action", () => {

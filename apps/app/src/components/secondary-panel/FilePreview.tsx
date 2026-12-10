@@ -8,6 +8,7 @@ import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import {
   type CSSProperties,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -34,6 +35,8 @@ import { COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS } from "@omnyo/shared-ui/
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { CopyButton } from "@/components/ui/copy-button.js";
 import { ErrorDetail } from "@/components/ui/error-detail";
+import { formatErrorForDisplay } from "@/lib/http-error";
+import { probeHtmlPreviewUrl } from "./html-preview-probe";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { OpenInEditorButton } from "@/components/ui/open-in-editor-button.js";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
@@ -233,7 +236,12 @@ type FilePreviewToggleKind = "csv" | "html" | "markdown";
 
 type FilePreviewHeaderMode = "file" | "none";
 
-type IframeLoadState = "loading" | "loaded" | "error";
+type IframeLoadState =
+  | { kind: "loading" }
+  | { kind: "loaded" }
+  | { kind: "error"; message: string };
+
+const IFRAME_LOADING: IframeLoadState = { kind: "loading" };
 
 const CSV_PREVIEW_MAX_COLUMNS = 100;
 
@@ -521,15 +529,23 @@ export function FilePreview({
     status: IframeLoadState;
   }>({
     key: iframeKey,
-    status: "loading",
+    status: IFRAME_LOADING,
   });
 
   if (iframeLoad.key !== iframeKey) {
-    setIframeLoad({ key: iframeKey, status: "loading" });
+    setIframeLoad({ key: iframeKey, status: IFRAME_LOADING });
   }
 
   const iframeLoadState =
-    iframeLoad.key === iframeKey ? iframeLoad.status : "loading";
+    iframeLoad.key === iframeKey ? iframeLoad.status : IFRAME_LOADING;
+
+  const handleIframeLoadState = useCallback(
+    (status: IframeLoadState) =>
+      setIframeLoad((current) =>
+        current.key === iframeKey ? { key: iframeKey, status } : current,
+      ),
+    [iframeKey],
+  );
 
   const iframePreview =
     iframeTarget === null ? null : (
@@ -537,11 +553,7 @@ export function FilePreview({
         key={iframeKey}
         {...iframeTarget}
         loadState={iframeLoadState}
-        onLoadStateChange={(status) =>
-          setIframeLoad((current) =>
-            current.key === iframeKey ? { key: iframeKey, status } : current,
-          )
-        }
+        onLoadStateChange={handleIframeLoadState}
       />
     );
 
@@ -617,7 +629,7 @@ export function FilePreview({
               loading={
                 state.kind === "loading" ||
                 isRefreshing ||
-                (usesIframeLayout && iframeLoadState === "loading")
+                (usesIframeLayout && iframeLoadState.kind === "loading")
               }
             />
           }
@@ -1377,7 +1389,27 @@ function IframeFilePreview({
   loadState: IframeLoadState;
   onLoadStateChange: (state: IframeLoadState) => void;
 }) {
-  if (loadState === "error") {
+  useEffect(() => {
+    const controller = new AbortController();
+
+    void probeHtmlPreviewUrl(url, controller.signal).then(
+      (message) => {
+        if (message !== null) onLoadStateChange({ kind: "error", message });
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) {
+          onLoadStateChange({
+            kind: "error",
+            message: formatErrorForDisplay(error, "The preview check failed"),
+          });
+        }
+      },
+    );
+
+    return () => controller.abort();
+  }, [url, onLoadStateChange]);
+
+  if (loadState.kind === "error") {
     return (
       <div className="min-h-0 flex-1 overflow-hidden">
         <FilePreviewMessage
@@ -1386,9 +1418,7 @@ function IframeFilePreview({
           title="Couldn’t show the HTML preview"
           description={
             <div className="w-full text-left">
-              <ErrorDetail
-                text={`The browser reported a load error for the preview frame of ${title}. It gave no further message.`}
-              />
+              <ErrorDetail text={loadState.message} />
             </div>
           }
           role="alert"
@@ -1404,8 +1434,7 @@ function IframeFilePreview({
         src={url}
         sandbox={sandbox}
         style={HTML_FILE_PREVIEW_IFRAME_STYLE}
-        onLoad={() => onLoadStateChange("loaded")}
-        onError={() => onLoadStateChange("error")}
+        onLoad={() => onLoadStateChange({ kind: "loaded" })}
       />
     </div>
   );
