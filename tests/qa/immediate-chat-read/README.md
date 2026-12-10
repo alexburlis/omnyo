@@ -200,7 +200,7 @@ served HTML and checks baseline HTML stability afterward. This is distinct from
 an observed installed application window or historical user-reported duration.
 
 `--live-synced-only` warms the selected chat and requires an exact-target scoped
-snapshot with nonempty text and a thumbnail blob before opening a new document.
+snapshot with nonempty text before opening a new document; a blob is not required for this text-only control.
 Normal private candidate runs perform this same additional check after revisit.
 The receipt identifies shell control and snapshot coverage. Native handler
 measurements record call counts and elapsed binding, encrypted-store and issuer
@@ -223,3 +223,45 @@ new document. A missing blob fails before offline measurement; it is never
 replaced with a test-provided image. Blocked private request paths are hashed.
 A matched synced pair can retain a common visible row identifier only in the
 owner-only temporary input; proof contains its row/text hashes and elapsed time.
+
+For setup outside a hardware timing slot, add `--park-before-offline` to the
+saved-image run. After genuine row/blob verification the renderer freezes and
+writes `receipt.json.ready.json`. Write its nonce to the indicated release path
+as JSON to resume; a ten-minute bound also resumes with a distinct recorded
+reason. The measured fresh document begins after the pause. Post-paint digest
+verification has a separate 60-second bound and numeric stage diagnostics; its
+work is excluded from the already recorded visible-content timestamp.
+
+For a busy real app, `--isolated-snapshot-read` keeps the app and its actual
+pending writes alive, stops its QA observer, and performs read-only verification
+from a hidden same-origin document in the same session. Readiness uses the
+native grant's exact primary key and every saved-reader eligibility predicate.
+`--final-revisit` adds a real UI navigation and Back before the offline document;
+hashed record/scope/runtime status is recorded around both transitions.
+
+Private pixel comparison uses the explicitly bound raster dimensions while
+retaining the image's observed intrinsic dimensions separately. This avoids
+comparing a density-adjusted display size with a different-size canvas crop.
+Encoded bytes must still match the intended media. `--live-untimed` retains
+functional evidence and phase ordering without accepting performance samples.
+The rendered public shell's source meta is retained when it is a source hash.
+
+`--live-early-diagnostic` opens the bound real chat once without the per-frame
+visibility observer. It records cloned initial response statuses and text lengths,
+reader eligibility flags, same-path route events, and early iframe insertion and
+removal times. It retains no response bodies or private identifiers. This mode
+is diagnostic only; iframe insertion does not establish visible content paint.
+
+Private image verification begins in the frame where clipping and hit-testing
+confirm the exact row image is visible. The runner retains only numeric geometry
+and hashes from that capture. Later handoff or scrolling cannot substitute a
+different image. Encoded-byte decoding and normalized pixel comparison run after
+the visible timestamp; the HTML image canvas hash remains a separate observation.
+`--skip-initial-history` isolates Back and synced checks from an already-covered
+initial historical-image jump. Failed operations remain failing cases.
+
+For an API-backed visible image, the runner hashes a bounded clone of the actual
+renderer response and joins it to the frame by the exact source URI in memory.
+It does not issue a second image request. `--live-back-only` stops after the Back
+case, preserving a failure or censored image result without starting another
+synced-document trial.

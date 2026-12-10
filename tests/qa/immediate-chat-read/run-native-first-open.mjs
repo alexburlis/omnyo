@@ -1,7 +1,15 @@
 import { build } from "esbuild";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import {
+  access,
+  mkdtemp,
+  mkdir,
+  rm,
+  writeFile,
+  readFile,
+} from "node:fs/promises";
+import { tmpdir, loadavg, availableParallelism } from "node:os";
 import { resolve, join } from "node:path";
 
 const [distInput, outputInput, electron, ...flags] = process.argv.slice(2);
@@ -37,6 +45,10 @@ let child;
 
 let timedOut = false;
 
+let compiledDigests;
+
+let hostAtLaunch;
+
 try {
   await Promise.all([
     build({
@@ -61,11 +73,24 @@ try {
       logLevel: "silent",
     }),
   ]);
+  compiledDigests = {
+    harnessSha256: createHash("sha256")
+      .update(await readFile(main))
+      .digest("hex"),
+    preloadSha256: createHash("sha256")
+      .update(await readFile(preload))
+      .digest("hex"),
+  };
   const environment = { ...process.env };
   delete environment.ELECTRON_RUN_AS_NODE;
 
   if (flags.some((flag) => flag.startsWith("--fixture=")))
     delete environment.OMNYO_LOCAL_AUTH_TOKEN;
+  hostAtLaunch = {
+    at: new Date().toISOString(),
+    loadAverage: loadavg(),
+    logicalCpuCount: availableParallelism(),
+  };
   child = spawn(
     electron,
     [
@@ -87,9 +112,17 @@ try {
           flag === "--trust-only" ||
           flag === "--live-installed-web" ||
           flag === "--live-synced-only" ||
+          flag === "--skip-initial-history" ||
+          flag === "--live-back-only" ||
           flag === "--live-saved-image-offline" ||
+          flag === "--park-before-offline" ||
+          flag === "--park-before-cold" ||
+          flag === "--final-revisit" ||
+          flag === "--isolated-snapshot-read" ||
           flag === "--live-preflight" ||
+          flag === "--live-untimed" ||
           flag === "--live-network-only" ||
+          flag === "--live-early-diagnostic" ||
           flag.startsWith("--fixture=") ||
           flag.startsWith("--live-binding=") ||
           flag.startsWith("--condition="),
@@ -97,7 +130,14 @@ try {
     ],
     { env: environment, stdio: "ignore", detached: true },
   );
-  const budgetMs = mode === "--trust-only" ? 60_000 : 480_000;
+
+  const budgetMs =
+    mode === "--trust-only"
+      ? 60_000
+      : flags.includes("--park-before-offline") ||
+          flags.includes("--park-before-cold")
+        ? 1080000
+        : 480_000;
 
   let forceTimer;
 
@@ -159,9 +199,10 @@ try {
   const measured =
     finalReceipt?.cases?.filter((row) => row.imageExpected !== undefined) ?? [];
 
-  const functionalPass =
+  let functionalPass =
     finalReceipt?.complete === true &&
     !finalReceipt.error &&
+    !finalReceipt.cases.some((row) => row.kind.endsWith("-operation-failed")) &&
     (mode === "--trust-only"
       ? finalReceipt.localOwnershipVerified === true
       : measured.length > 0) &&
@@ -176,13 +217,14 @@ try {
               row.blobImage === true))) &&
         (!row.kind.startsWith("private-") ||
           ((!row.imageExpected || row.intendedMediaVerified === true) &&
+            (row.imageOnly || typeof row.sidebarFirstVisibleMs === "number") &&
             finalReceipt.cases.some(
               (digest) =>
                 digest.kind === row.kind + "-digests" &&
                 (row.imageOnly ||
                   typeof digest.visibleTextDigest === "string") &&
                 (!row.imageExpected ||
-                  (typeof digest.decodedPixelDigest === "string" &&
+                  (typeof digest.canonicalPixelDigest === "string" &&
                     typeof digest.sourceByteDigest === "string" &&
                     digest.sourceByteCount > 0)),
             ))),
@@ -191,11 +233,46 @@ try {
       finalReceipt.gates?.length > 0 ||
       finalReceipt.offlineControl?.requestFailed === true);
 
+  if (flags.includes("--live-saved-image-offline")) {
+    const expected = finalReceipt?.preload?.expectedBlobDigest;
+
+    const offlineRows = measured.filter((row) =>
+      row.kind.startsWith("private-saved-image-offline"),
+    );
+
+    functionalPass &&=
+      finalReceipt?.preload?.readerEligible === true &&
+      finalReceipt?.snapshotCheckpoints?.some(
+        (point) =>
+          point.label === "after-offline-document" &&
+          point.readerEligible === true &&
+          point.expectedBlobMatches === true,
+      ) &&
+      finalReceipt?.snapshotCheckpoints?.every(
+        (point) =>
+          point.readerEligible === true && point.expectedBlobMatches === true,
+      ) &&
+      finalReceipt?.offlineControl?.requestFailed === true &&
+      offlineRows.some(
+        (row) =>
+          typeof row.imageMs === "number" &&
+          finalReceipt.cases.some(
+            (digest) =>
+              digest.kind === row.kind + "-digests" &&
+              digest.sourceByteDigest === expected &&
+              typeof digest.decodedPixelDigest === "string",
+          ),
+      );
+  }
+
   const diagnosticOnly =
-    flags.includes("--live-network-only") || flags.includes("--live-preflight");
+    flags.includes("--live-network-only") ||
+    flags.includes("--live-early-diagnostic") ||
+    flags.includes("--live-preflight") ||
+    flags.includes("--live-untimed");
 
   const assessment = {
-    acceptedTiming: !diagnosticOnly,
+    acceptedTiming: !diagnosticOnly && functionalPass,
     indexSha256: finalReceipt?.indexSha256,
     functionalPass,
     rows: measured.map((row) => ({
@@ -227,6 +304,8 @@ try {
     JSON.stringify({
       exitCode,
       desktopPreloadVersion: desktopVersion,
+      ...compiledDigests,
+      hostAtLaunch,
       receiptCompleted,
       timedOut,
       budgetSeconds: budgetMs / 1000,
@@ -238,6 +317,11 @@ try {
   await rm(scratch, { recursive: true, force: true });
   await writeFile(
     join(output, "cleanup.json"),
-    JSON.stringify({ disposableProfileRemoved: true }) + "\n",
+    JSON.stringify({
+      disposableProfileRemoved: await access(scratch).then(
+        () => false,
+        (error) => error.code === "ENOENT",
+      ),
+    }) + "\n",
   );
 }

@@ -6,8 +6,14 @@ import {
   session,
   safeStorage,
 } from "electron";
-import { readFileSync, existsSync, writeFileSync, renameSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import {
+  readFileSync,
+  existsSync,
+  writeFileSync,
+  renameSync,
+  watch,
+} from "node:fs";
+import { readFile, readdir } from "node:fs/promises";
 import { resolve, join, extname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -87,6 +93,10 @@ const live: {
   mediaPath?: string;
   mediaRowIds?: string[];
   commonRowId?: string;
+  expectedVisibleMediaDigest?: string;
+  expectedVisiblePixelDigest?: string;
+  expectedPixelWidth?: number;
+  expectedPixelHeight?: number;
 } | null = liveArgument
   ? JSON.parse(
       readFileSync(liveArgument.slice("--live-binding=".length), "utf8"),
@@ -107,7 +117,15 @@ let liveTitle = "";
 
 let liveMediaDigest = "";
 
-let liveViewedMediaDigest = "";
+let liveViewedMediaDigest = live?.expectedVisibleMediaDigest ?? "";
+
+let liveProjectId = "";
+
+let liveReferenceBytes: Buffer | null = null;
+
+const observedMediaResponses = new Map<string, Promise<Buffer | null>>();
+
+let liveReferencePixelDigest = "";
 
 let liveFileScope: { hostId: string; roots: string[] } | null = null;
 
@@ -146,6 +164,16 @@ const gateReceipts: {
 }[] = [];
 
 let gateReleaseAt = 0;
+
+let releaseStartupShell: (() => void) | undefined;
+
+let startupShellPath = "";
+
+let startupGateReason: string | null = null;
+
+const startupBarrier = new Promise<void>((resolve) => {
+  releaseStartupShell = resolve;
+});
 
 const composerFiles = new Set<string>();
 
@@ -188,6 +216,8 @@ const identity = {};
 const windows = new Set<number>();
 
 const webContents = new Map<number, BrowserWindow>();
+
+const verifierWebContents = new Set<number>();
 
 const owner = createReadReplicaScopeOwner({
   current: () => ({
@@ -289,6 +319,9 @@ ipcMain.handle(OMNYO_DESKTOP_GET_READ_REPLICA_SCOPE_CHANNEL, async (event) => {
   } finally {
     recordNativeCall({
       kind: "scope",
+      caller: verifierWebContents.has(event.sender.id)
+        ? "qa-verifier"
+        : "application",
       startedAtMs: started,
       elapsedMs: performance.now() - started,
       bindingMs,
@@ -353,6 +386,9 @@ ipcMain.handle(OMNYO_DESKTOP_READ_REPLICA_GRANT_CHANNEL, async (event, raw) => {
   } finally {
     recordNativeCall({
       kind: "grant",
+      caller: verifierWebContents.has(event.sender.id)
+        ? "qa-verifier"
+        : "application",
       startedAtMs: started,
       operation,
       elapsedMs: performance.now() - started,
@@ -383,6 +419,7 @@ const mime: Record<string, string> = {
 
 const report: {
   schema: number;
+  nativeTimeOrigin?: number;
   diagnosticOnly?: boolean;
   runtime?: Record<string, string | boolean | undefined>;
   complete?: boolean;
@@ -400,10 +437,17 @@ const report: {
   fileListScopeCounts?: Record<string, number>;
   privateSource?: Record<string, string | number>;
   preload?: unknown;
+  park?: Record<string, unknown>;
   coverage?: unknown;
   cases: unknown[];
   error?: string;
   failureCode?: string;
+  failureDiagnostic?: {
+    category: string;
+    identifier: string | null;
+    messageDigest: string;
+  };
+  privateStep?: string;
   phase?: string;
   diagnostic?: unknown;
   preloadError?: string;
@@ -411,10 +455,20 @@ const report: {
   gates?: typeof gateReceipts;
   grant?: unknown;
   offlineControl?: unknown;
+  snapshotReadSurface?: string;
+  earlyDiagnostic?: unknown;
+  snapshotCheckpoints?: unknown[];
+  initialSnapshotState?: unknown;
   apiDiagnostics?: Record<string, unknown>;
+  heldModule?: unknown;
+  startupHold?: unknown;
 } = {
   schema: 1,
-  diagnosticOnly: process.argv.includes("--live-preflight"),
+  nativeTimeOrigin: performance.timeOrigin,
+  diagnosticOnly:
+    process.argv.includes("--live-preflight") ||
+    process.argv.includes("--live-early-diagnostic") ||
+    process.argv.includes("--live-untimed"),
   runtime: {
     surface: "instrumented-electron",
     electron: process.versions.electron,
@@ -479,8 +533,12 @@ function bounded<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]).finally(() => clearTimeout(timer));
 }
 
-function evaluate(win: BrowserWindow, source: string): Promise<any> {
-  return bounded(win.webContents.executeJavaScript(source), 15000);
+function evaluate(
+  win: BrowserWindow,
+  source: string,
+  timeoutMs = 15000,
+): Promise<any> {
+  return bounded(win.webContents.executeJavaScript(source), timeoutMs);
 }
 
 const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -553,6 +611,20 @@ async function prepare(name: string) {
     if (url.origin !== origin) return new Response(null, { status: 403 });
 
     if (
+      (live || fixture) &&
+      request.method === "GET" &&
+      (process.argv.includes("--isolated-snapshot-read") ||
+        condition === "startup-shell-hold") &&
+      url.pathname === "/__qa_private_read_state"
+    )
+      return new Response(
+        '<!doctype html><html><head><title>Read verification</title></head><body data-qa-read-state="1"></body></html>',
+        {
+          headers: { "content-type": "text/html", "cache-control": "no-store" },
+        },
+      );
+
+    if (
       gatedSessions.has(target) &&
       (condition === "full-offline" || networkOffline)
     ) {
@@ -583,6 +655,31 @@ async function prepare(name: string) {
       });
 
       return new Response(null, { status: 503 });
+    }
+
+    if (
+      condition === "startup-shell-hold" &&
+      gatedSessions.has(target) &&
+      url.pathname === startupShellPath
+    ) {
+      const receipt = {
+        path: url.pathname,
+        startedAt: Date.now(),
+        releasedAt: null as number | null,
+        result: "pending",
+      };
+
+      gateReceipts.push(receipt);
+
+      const timer = setTimeout(() => {
+        startupGateReason ??= "deadline";
+        releaseStartupShell?.();
+      }, 60000);
+
+      await startupBarrier;
+      clearTimeout(timer);
+      receipt.releasedAt = Date.now();
+      receipt.result = startupGateReason ?? "released";
     }
 
     const kind = condition?.replace(/-(?:delay|loss)$/u, "");
@@ -809,6 +906,36 @@ async function prepare(name: string) {
       signal: AbortSignal.timeout(30000),
     });
 
+    if (
+      live?.mediaPath &&
+      response.ok &&
+      response.headers.get("content-type")?.startsWith("image/")
+    ) {
+      const normalize = (value: URL) => {
+        value.searchParams.delete("thumbnailWidth");
+        value.searchParams.delete("thumbnailMode");
+        value.searchParams.sort();
+
+        return value.pathname + value.search;
+      };
+
+      if (
+        normalize(new URL(request.url)) ===
+        normalize(new URL(live.mediaPath, origin))
+      ) {
+        const clone = response.clone();
+        observedMediaResponses.set(
+          request.url,
+          clone
+            .arrayBuffer()
+            .then((value) =>
+              value.byteLength <= 2_097_152 ? Buffer.from(value) : null,
+            )
+            .catch(() => null),
+        );
+      }
+    }
+
     report.readStatusCounts ??= {};
     report.readStatusCounts[response.status] =
       (report.readStatusCounts[response.status] ?? 0) + 1;
@@ -838,7 +965,9 @@ async function prepare(name: string) {
   return target;
 }
 
-async function windowFor(target: Electron.Session) {
+const diagnosticStops = new Map<BrowserWindow, () => void>();
+
+async function windowFor(target: Electron.Session, visible = true) {
   const win = new BrowserWindow({
     show: false,
     width: 1280,
@@ -856,7 +985,8 @@ async function windowFor(target: Electron.Session) {
     report.preloadError = error.name;
     void checkpoint(report.phase ?? "preload");
   });
-  win.once("ready-to-show", () => win.showInactive());
+
+  if (visible) win.once("ready-to-show", () => win.showInactive());
   let diagnosticPending = false;
 
   const diagnosticTimer = setInterval(async () => {
@@ -867,7 +997,7 @@ async function windowFor(target: Electron.Session) {
       const info = await bounded(
         evaluate(
           win,
-          `({ready:document.readyState,visibility:document.visibilityState,native:typeof window.omnyoDesktop?.getReadReplicaScope,sidebarRows:document.querySelectorAll("a[data-sidebar-thread-id]").length,timelineRows:document.querySelectorAll("[data-timeline-row-kind]").length,resources:performance.getEntriesByType("resource").length,serviceWorkerAvailable:"serviceWorker" in navigator,secureContext:isSecureContext,serviceWorkerControlled:!!navigator.serviceWorker?.controller,sync:globalThis.__nativeSyncStatus??null,writer:globalThis.__writerProbe??null})`,
+          `({ready:document.readyState,visibility:document.visibilityState,native:typeof window.omnyoDesktop?.getReadReplicaScope,sidebarRows:document.querySelectorAll("a[data-sidebar-thread-id]").length,timelineRows:document.querySelectorAll("[data-timeline-row-kind]").length,resources:performance.getEntriesByType("resource").length,serviceWorkerAvailable:"serviceWorker" in navigator,secureContext:isSecureContext,serviceWorkerControlled:!!navigator.serviceWorker?.controller,sync:globalThis.__nativeSyncStatus??null,writer:globalThis.__writerProbe??null,digest:globalThis.__privateDigestProgress??null,snapshot:globalThis.__privateSnapshotProgress??null})`,
         ),
         3000,
       );
@@ -880,11 +1010,17 @@ async function windowFor(target: Electron.Session) {
   }, 2000);
 
   win.on("closed", () => clearInterval(diagnosticTimer));
+  diagnosticStops.set(win, () => clearInterval(diagnosticTimer));
+  win.on("closed", () => diagnosticStops.delete(win));
   const id = win.webContents.id;
   windows.add(id);
+
+  if (!visible) verifierWebContents.add(id);
+
   webContents.set(id, win);
   win.on("closed", () => {
     windows.delete(id);
+    verifierWebContents.delete(id);
     webContents.delete(id);
   });
 
@@ -914,16 +1050,25 @@ function probe(href: string) {
     : null;
 
   return `(() => {
-    const expected=${JSON.stringify(href)}, expectedText=${JSON.stringify(expectedText)}, privateRead=${JSON.stringify(!!live)}, expectedTitle=${JSON.stringify(live ? liveTitle : "Performance fixture A")}, expectedMediaPath=${JSON.stringify(live?.mediaPath ?? "")}, expectedMediaDigest=${JSON.stringify(liveMediaDigest)}, expectedCommonRow=${JSON.stringify(live?.commonRowId ?? null)}, expectedMediaRows=${JSON.stringify(live?.mediaRowIds ?? [])};
+    const expected=${JSON.stringify(href)}, expectedText=${JSON.stringify(expectedText)}, privateRead=${JSON.stringify(!!live)}, expectedTitle=${JSON.stringify(live ? liveTitle : "Performance fixture A")}, expectedMediaPath=${JSON.stringify(live?.mediaPath ?? "")}, expectedMediaDigest=${JSON.stringify(liveViewedMediaDigest || liveMediaDigest)}, expectedCommonRow=${JSON.stringify(live?.commonRowId ?? null)}, expectedMediaRows=${JSON.stringify(live?.mediaRowIds ?? [])};
+    if(privateRead&&!globalThis.__qaStartup){
+      const d=globalThis.__qaStartup={priority:[],messages:[],appEntryResources:[],bootstrapResources:[],routeResources:[],routeEvents:[],frameChanges:[],rootMutationMs:null,evaluationStart:'unobserved'};let assigned;
+      Object.defineProperty(window,'__omnyoPrioritizeSavedRead',{configurable:true,get:()=>assigned,set:fn=>{assigned=typeof fn==='function'?function(...args){const item={caller:args[0]==='preload'?'preload':'boot',startMs:performance.now(),settledMs:null,outcome:null,signalBeforeCall:null};d.priority.push(item);const value=fn.apply(this,args);Promise.resolve(value).then(()=>{item.settledMs=performance.now();const signal=d.messages.filter(m=>['painted','missing','closed'].includes(m.kind)&&m.atMs<=item.settledMs).at(-1);item.outcome=signal?.kind??(item.caller==='boot'?'timeout-or-unobserved':'unobserved');item.signalBeforeCall=signal?signal.atMs<item.startMs:null;});return value;}:fn;}});
+      addEventListener('message',event=>{if(event.origin===location.origin&&event.data?.type==='omnyo-saved-document'&&['content','painted','missing','closed','sidebar'].includes(event.data.kind)&&d.messages.length<24)d.messages.push({kind:event.data.kind,atMs:performance.now()});});
+      const resources=new PerformanceObserver(list=>{for(const e of list.getEntries()){const url=new URL(e.name),path=url.pathname;const kind=path.endsWith('/timeline')?'timeline':path==='/api/v1/team/me'?'team':path==='/api/v1/server/runtime'?'runtime':path==='/api/v1/sidebar-bootstrap'?'sidebar':path==='/api/v1/boot'||path==='/api/v1/system/config'?'system-config':path.startsWith('/api/v1/threads/')&&path.split('/').length===5?'metadata':path.endsWith('/attachments/content')||path.includes('/host-files/')?'image':null;if(kind&&d.routeResources.length<80)d.routeResources.push({kind,startMs:e.startTime,responseStartMs:e.responseStart,responseEndMs:e.responseEnd,transferBytes:e.transferSize});if(!path.endsWith('.js'))continue;const rows=path.includes('/startup-shell-')||path.includes('/app-entry-')?d.appEntryResources:path.includes('/app-')?d.bootstrapResources:null;if(rows&&rows.length<8)rows.push({startMs:e.startTime,responseEndMs:e.responseEnd,initiatorType:e.initiatorType});}});resources.observe({type:'resource',buffered:true});
+      addEventListener('omnyo-route-reads-ready',async()=>{const id=expected.split('/').at(-1),paths=['/api/v1/threads/'+id+'?include=environment,host','/api/v1/threads/'+id+'/timeline?deferContent=false&deltaFormat=assistant-text-append-v1&runtimeIdentity=server-v1','/api/v1/server/runtime','/api/v1/sidebar-bootstrap','/api/v1/team/me'];const rows=await Promise.all(paths.map(async path=>{try{const pending=window.__omnyoPeekRouteRead?.(new URL(path,location.origin));if(!pending)return {status:null};const r=await pending;const text=await r.text();return {status:r.status,bytes:text.length,data:JSON.parse(text)};}catch{return {status:'failed'};}}));const [meta,timeline,runtime,sidebar,team]=rows;const principal=sidebar.data?.readPrincipal??team.data;let boot={};try{const r=await window.__omnyoBootV1.promise;const data=JSON.parse(r.text);boot={status:r.status,serverIdentityPresent:typeof data.serverIdentity==='string'&&!!data.serverIdentity,configStatus:data.parts?.systemConfig?.status,ownerConfigured:typeof data.parts?.systemConfig?.body?.generalSettings?.onboardingCompletedAt==='string'};}catch{boot={failed:true};}const list=timeline.data?.rows??[];d.predicates={statuses:rows.map(r=>r.status),responseTextCodeUnits:rows.map(r=>r.bytes??null),metadataIdMatches:meta.data?.id===id,projectMatches:!${JSON.stringify(liveProjectId)}||meta.data?.projectId===${JSON.stringify(liveProjectId)},visible:meta.data?.visibility==='visible',notDeleted:meta.data?.deletedAt===null,notArchived:meta.data?.archivedAt===null,principalPresent:typeof principal?.userId==='string',principalOwner:principal?.role==='owner',principalRoleValid:['owner','admin','member'].includes(principal?.role),hasExecutionHost:principal?.hasExecutionHost===true,onboardingComplete:typeof team.data?.onboardingCompletedAt==='number',runtimePresent:typeof runtime.data?.runtimeId==='string',timelineRuntimeMatches:timeline.data?.runtimeId===runtime.data?.runtimeId,timelineDeltaPresent:timeline.data?.delta!==undefined,timelineRows:list.length,boot};},{once:true});
+      for(const type of ['omnyo-app-route','popstate','hashchange','pagehide','visibilitychange','omnyo-saved-read-revoked'])addEventListener(type,()=>{if(d.routeEvents.length<24)d.routeEvents.push({type,atMs:performance.now(),samePath:location.pathname===expected,visibility:document.visibilityState,earlyInstalled:typeof window.__omnyoEarlyLiveImages?.read==='function',earlyFrames:document.querySelectorAll('iframe[data-early-live-read]').length});},true);
+      const roots=new MutationObserver(records=>{for(const record of records)for(const [kind,nodes]of [['added',record.addedNodes],['removed',record.removedNodes]])for(const node of nodes){if(node.nodeType!==1)continue;const frames=[...(node.matches?.('iframe[data-early-live-read]')?[node]:[]),...(node.querySelectorAll?.('iframe[data-early-live-read]')??[])];for(const frame of frames)if(d.frameChanges.length<24)d.frameChanges.push({kind,atMs:performance.now(),rows:frame.contentDocument?.querySelectorAll('[data-timeline-row-id]').length??null});}if(d.rootMutationMs===null&&document.querySelector('#root')?.childElementCount)d.rootMutationMs=performance.now();});roots.observe(document,{subtree:true,childList:true});setTimeout(()=>{resources.disconnect();roots.disconnect();},60000);
+    }
     globalThis.__startNativeReadProbe=(epoch=0)=>{
       globalThis.__stopNativeReadProbe?.();
-      if(privateRead)globalThis.__privateReadNodes={};
-      const proof={commonTextMs:null,shellMs:null,textMs:null,imageMs:null,titleMs:null,sidebarMs:null,sidebarFirstVisibleMs:null,sidebarAlreadyVisible:false,blobImage:false,timeOrigin:performance.timeOrigin,epoch,timeout:false,firstRafMs:null,mutationMs:null,imageMountMs:null,imageReadyMs:null,liveHandoffMs:null,longTasks:[]};
+      if(privateRead){globalThis.__privateReadNodes={};globalThis.__privateSurfaceNodes={};globalThis.__privateImageFramePromise=null;globalThis.__privateImageAction=null;}
+      const proof={commonTextMs:null,shellMs:null,textMs:null,imageMs:null,titleMs:null,sidebarMs:null,sidebarFirstVisibleMs:null,sidebarAlreadyVisible:false,blobImage:false,timeOrigin:performance.timeOrigin,epoch,timeout:false,firstRafMs:null,mutationMs:null,imageMountMs:null,imageReadyMs:null,liveHandoffMs:null,longTasks:[],observerScans:0,observerCpuMs:0,surfaces:{}};
       globalThis.__nativeChatReadProof=proof;
       let raf=0,dirty=true,candidates=[],rootObserved=false,tasks=null;
       const watched=new WeakSet(),observers=[],mediaMatches=new WeakMap();
       const mediaKey=(src)=>{try{const u=new URL(src,location.href);if(u.origin!==location.origin)return null;u.searchParams.delete('thumbnailWidth');u.searchParams.delete('thumbnailMode');u.searchParams.sort();return u.pathname+'?'+u.searchParams.toString();}catch{return null;}};
-      const privateImageMatches=(image)=>{if(!image?.complete||image.naturalWidth<=32||image.naturalHeight<=32)return false;if(expectedMediaRows.length&&!expectedMediaRows.includes(image.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')))return false;if(mediaKey(image.getAttribute('data-markdown-image-original-src')||image.currentSrc)===mediaKey(expectedMediaPath))return true;const cached=mediaMatches.get(image);if(cached!==undefined)return cached===true;mediaMatches.set(image,null);if(!/^(blob:|data:)/.test(image.currentSrc))return false;fetch(image.currentSrc).then(r=>r.arrayBuffer()).then(bytes=>crypto.subtle.digest('SHA-256',bytes)).then(bytes=>{const hash=Array.from(new Uint8Array(bytes)).map(v=>v.toString(16).padStart(2,'0')).join('');mediaMatches.set(image,hash===expectedMediaDigest);dirty=true;}).catch(()=>mediaMatches.set(image,false));return false;};
+      const privateImageMatches=(image)=>{if(!image?.complete||image.naturalWidth<=32||image.naturalHeight<=32)return false;if(expectedMediaRows.length&&!expectedMediaRows.includes(image.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')))return false;if(mediaKey(image.getAttribute('data-enrolled-thumbnail-src')||image.getAttribute('data-markdown-image-original-src')||image.currentSrc)===mediaKey(expectedMediaPath))return true;const cached=mediaMatches.get(image);if(cached!==undefined)return cached===true;mediaMatches.set(image,null);if(!/^(blob:|data:)/.test(image.currentSrc))return false;fetch(image.currentSrc).then(r=>r.arrayBuffer()).then(bytes=>crypto.subtle.digest('SHA-256',bytes)).then(bytes=>{const hash=Array.from(new Uint8Array(bytes)).map(v=>v.toString(16).padStart(2,'0')).join('');mediaMatches.set(image,hash===expectedMediaDigest);dirty=true;}).catch(()=>mediaMatches.set(image,false));return false;};
       const clip=(el,rect)=>{const view=el.ownerDocument.defaultView;let r={left:Math.max(0,rect.left),top:Math.max(0,rect.top),right:Math.min(view.innerWidth,rect.right),bottom:Math.min(view.innerHeight,rect.bottom)};for(let p=el.parentElement;p;p=p.parentElement){const s=view.getComputedStyle(p);if(/hidden|clip|auto|scroll/.test(s.overflowX+s.overflowY)){const c=p.getBoundingClientRect();r={left:Math.max(r.left,c.left),right:Math.min(r.right,c.right),top:Math.max(r.top,c.top),bottom:Math.min(r.bottom,c.bottom)};}}return r;};
       const visible=(el,frame)=>{
         if(!el||!el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
@@ -931,40 +1076,47 @@ function probe(href: string) {
         if(frame){if(!frame.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;const f=frame.getBoundingClientRect();const outer=clip(frame,{left:f.left+r.left,top:f.top+r.top,right:f.left+r.right,bottom:f.top+r.bottom});if(outer.right<=outer.left||outer.bottom<=outer.top)return false;const x=(outer.left+outer.right)/2,y=(outer.top+outer.bottom)/2;const top=document.elementFromPoint(x,y);if(top!==frame)return false;r={left:x-f.left,right:x-f.left,top:y-f.top,bottom:y-f.top};}
         const hit=el.ownerDocument.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);return !!hit&&(el.contains(hit)||hit.contains(el));
       };
-      const watch=(doc)=>{if(!doc?.documentElement||watched.has(doc))return;watched.add(doc);const o=new MutationObserver(()=>{dirty=true;});o.observe(doc.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden']});observers.push(o);};
+      const watch=(doc)=>{if(!doc?.documentElement||watched.has(doc))return;watched.add(doc);const o=new MutationObserver(()=>{dirty=true;});o.observe(doc.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','src','srcset','data-enrolled-thumbnail-src','data-markdown-image-original-src']});observers.push(o);};
       const lookup=()=>{
         dirty=false;watch(document);const contexts=[];const id=expected.split('/').at(-1);
         const live=document.querySelector('[data-chat-read-thread="'+id+'"]')??document.querySelector('[data-thread-initial-load="'+id+'"]');
         if(live)contexts.push({doc:document,frame:null,root:live,surface:'canonical'});
-        for(const frame of document.querySelectorAll('iframe[data-native-saved-reader]')){try{const doc=frame.contentDocument;watch(doc);const root=doc?.querySelector('main[aria-label="Saved conversation"]');if(root)contexts.push({doc,frame,root,surface:'saved-iframe'});if(!frame.__qaObserved){frame.__qaObserved=true;frame.addEventListener('load',()=>{dirty=true;},{once:true});}}catch{}}
-        candidates=contexts.map(c=>{const row=[...c.root.querySelectorAll('[data-timeline-row-kind="assistant"]')].find(el=>expectedText?el.textContent.includes(expectedText):el.textContent.trim().length>0&&(!privateRead||visible(el,c.frame)))??null;for(const image of c.root.querySelectorAll('img'))if(!image.complete)image.addEventListener('load',()=>{dirty=true;},{once:true});const image=privateRead?([...c.root.querySelectorAll('img')].find(el=>privateImageMatches(el)&&visible(el,c.frame))??[...c.root.querySelectorAll('img')].find(el=>mediaKey(el.getAttribute('data-markdown-image-original-src')||el.currentSrc||el.src)===mediaKey(expectedMediaPath))):row?.querySelector('img')??(c.frame?c.root.querySelector('img'):null);const sidebar=[...c.doc.querySelectorAll('a[data-sidebar-thread-id]')].find(el=>el.getAttribute('href')===expected)??null;const title=[...c.doc.querySelectorAll('h1,[data-testid="thread-header-title"]')].find(el=>el.textContent.trim()===expectedTitle)??sidebar;const anySidebar=[...c.doc.querySelectorAll('a[data-sidebar-thread-id]')].find(el=>(privateRead||/^(Performance fixture A|Heavy render fixture|Coverage decoy [0-9]+)$/.test(el.textContent.trim()))&&visible(el,c.frame))??null;const commonRow=expectedCommonRow?[...c.root.querySelectorAll('[data-timeline-row-id]')].find(el=>el.getAttribute('data-timeline-row-id')===expectedCommonRow):row;return {...c,row,image,sidebar,title,anySidebar,commonRow};});
+        for(const frame of document.querySelectorAll('iframe[data-native-saved-reader],iframe[data-early-live-read]')){try{const doc=frame.contentDocument;watch(doc);const early=frame.hasAttribute('data-early-live-read');const root=doc?.querySelector(early?'main':'main[aria-label="Saved conversation"]');if(root&&(!early||frame.dataset.threadId===id))contexts.push({doc,frame,root,surface:early?'early-live-iframe':'saved-iframe'});if(!frame.__qaObserved){frame.__qaObserved=true;frame.addEventListener('load',()=>{dirty=true;},{once:true});}}catch{}}
+        candidates=contexts.map(c=>{const row=[...c.root.querySelectorAll('[data-timeline-row-kind="assistant"]')].find(el=>expectedText?el.textContent.includes(expectedText):el.textContent.trim().length>0&&(!privateRead||visible(el,c.frame)))??null;for(const image of c.root.querySelectorAll('img'))if(!image.complete)image.addEventListener('load',()=>{dirty=true;},{once:true});const image=privateRead?([...c.root.querySelectorAll('img')].find(el=>privateImageMatches(el)&&visible(el,c.frame))??[...c.root.querySelectorAll('img')].find(el=>mediaKey(el.getAttribute('data-enrolled-thumbnail-src')||el.getAttribute('data-markdown-image-original-src')||el.currentSrc||el.src)===mediaKey(expectedMediaPath))):row?.querySelector('img')??(c.frame?c.root.querySelector('img'):null);const sidebar=[...c.doc.querySelectorAll('a[data-sidebar-thread-id]')].find(el=>el.getAttribute('href')===expected)??null;const title=[...c.doc.querySelectorAll('h1,[data-testid="thread-header-title"]')].find(el=>el.textContent.trim()===expectedTitle)??sidebar;const anySidebar=[...c.doc.querySelectorAll('a[data-sidebar-thread-id]')].find(el=>(privateRead||/^(Performance fixture A|Heavy render fixture|Coverage decoy [0-9]+)$/.test(el.textContent.trim()))&&visible(el,c.frame))??null;const commonRow=expectedCommonRow?[...c.root.querySelectorAll('[data-timeline-row-id]')].find(el=>el.getAttribute('data-timeline-row-id')===expectedCommonRow):row;return {...c,row,image,sidebar,title,anySidebar,commonRow};});
         const outerSidebar=[...document.querySelectorAll('a[data-sidebar-thread-id]')].find(el=>el.getAttribute('href')===expected)??null;
         if(outerSidebar&&!candidates.some(c=>!c.frame))candidates.push({doc:document,frame:null,root:null,row:null,image:null,sidebar:outerSidebar,title:outerSidebar,surface:'canonical'});
         if(location.pathname===expected&&candidates.some(c=>c.row)&&proof.mutationMs===null)proof.mutationMs=performance.now()-epoch;
         if(location.pathname===expected&&candidates.some(c=>c.image)&&proof.imageMountMs===null)proof.imageMountMs=performance.now()-epoch;
       };
+      const captureVisibleImage=(image,at)=>{const capturedSource=image.currentSrc, row=image.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')??'', width=image.naturalWidth,height=image.naturalHeight;const canvas=image.ownerDocument.createElement('canvas');canvas.width=${JSON.stringify(live?.expectedPixelWidth ?? 720)};canvas.height=${JSON.stringify(live?.expectedPixelHeight ?? 1560)};const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0,canvas.width,canvas.height);const pixelBytes=ctx.getImageData(0,0,canvas.width,canvas.height).data;const sourceBytes=/^(blob:|data:)/.test(capturedSource)?fetch(capturedSource,{signal:AbortSignal.timeout(10000)}).then(r=>r.arrayBuffer()):Promise.resolve(null);const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');globalThis.__privateImageFramePromise=(async()=>{const result={verificationOrigin:'captured-visible-frame',privateCapturedSource:capturedSource,confirmedImageFrameMs:at,imageCompleteForVerification:true,imageWidth:width,imageHeight:height,pixelRasterWidth:canvas.width,pixelRasterHeight:canvas.height,imageRowDigest:await hash(new TextEncoder().encode(row)),decodedPixelDigest:await hash(pixelBytes),imageSourceDigest:await hash(new TextEncoder().encode(capturedSource))};const bytes=await sourceBytes;if(bytes){result.sourceByteDigest=await hash(bytes);result.sourceByteCount=bytes.byteLength;const bitmap=await createImageBitmap(new Blob([bytes]));result.encodedImageWidth=bitmap.width;result.encodedImageHeight=bitmap.height;ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);result.canonicalPixelDigest=await hash(ctx.getImageData(0,0,canvas.width,canvas.height).data);bitmap.close();}return result;})().catch(()=>({verificationOrigin:'captured-visible-frame-failed'}));};
       const pixels=(image)=>{if(privateRead)return privateImageMatches(image);if(!image?.complete||image.naturalWidth!==160||image.naturalHeight!==90)return null;try{const canvas=image.ownerDocument.createElement('canvas');canvas.width=160;canvas.height=90;const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);const data=[Array.from(ctx.getImageData(10,10,1,1).data),Array.from(ctx.getImageData(150,80,1,1).data)];return [[53,121,166],[42,114,80]].every((rgb,i)=>rgb.every((v,c)=>Math.abs(v-data[i][c])<=6))?data:null;}catch{return null;}};
-      lookup();for(const c of candidates)if(c.anySidebar){proof.sidebarFirstVisibleMs=0;if(!privateRead)proof.sidebarFirstVisibleTitle=c.anySidebar.textContent.trim();proof.sidebarFirstVisibleSurface=c.surface;break;}for(const c of candidates)if(visible(c.title,c.frame)){proof.titleMs=0;proof.titleSurface=c.surface;break;}for(const c of candidates)if(visible(c.sidebar,c.frame)){proof.sidebarMs=0;proof.sidebarAlreadyVisible=true;proof.sidebarSurface=c.surface;break;}
+      lookup();for(const c of candidates)if(c.anySidebar){proof.sidebarFirstVisibleMs=0;if(privateRead)globalThis.__privateReadNodes={...globalThis.__privateReadNodes,sidebarFirst:c.anySidebar};if(!privateRead)proof.sidebarFirstVisibleTitle=c.anySidebar.textContent.trim();proof.sidebarFirstVisibleSurface=c.surface;break;}for(const c of candidates)if(visible(c.title,c.frame)){proof.titleMs=0;proof.titleSurface=c.surface;break;}for(const c of candidates)if(visible(c.sidebar,c.frame)){proof.sidebarMs=0;proof.sidebarAlreadyVisible=true;proof.sidebarSurface=c.surface;break;}
       try{tasks=new PerformanceObserver(list=>{for(const entry of list.getEntries())if(proof.longTasks.length<20)proof.longTasks.push({start:entry.startTime-epoch,duration:entry.duration});});tasks.observe({entryTypes:['longtask']});}catch{}
       const stop=()=>{cancelAnimationFrame(raf);for(const o of observers)o.disconnect();tasks?.disconnect();};globalThis.__stopNativeReadProbe=stop;
-      const handoff=()=>{if(proof.textSurface!=='saved-iframe'){proof.liveHandoffMs=proof.textMs;return;}let pending=false;const done=()=>{observer.disconnect();document.removeEventListener('omnyo-chat-read-painted',queue);document.removeEventListener('load',queue,true);clearTimeout(timer);};const check=()=>{pending=false;dirty=true;lookup();const live=candidates.find(c=>c.surface==='canonical');if(live&&visible(live.row,null)&&visible(live.image,null)&&pixels(live.image)){proof.liveHandoffMs=performance.now()-epoch;done();}};const queue=()=>{if(!pending){pending=true;requestAnimationFrame(check);}};const observer=new MutationObserver(queue);observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true});document.addEventListener('omnyo-chat-read-painted',queue);document.addEventListener('load',queue,true);const timer=setTimeout(done,45000);globalThis.__stopNativeReadProbe=()=>{stop();done();};queue();};
-      function scan(){
+      const handoff=()=>{if(!['saved-iframe','early-live-iframe'].includes(proof.textSurface)){proof.liveHandoffMs=proof.textMs;return;}let pending=false;const done=()=>{observer.disconnect();document.removeEventListener('omnyo-chat-read-painted',queue);document.removeEventListener('load',queue,true);clearTimeout(timer);};const check=()=>{pending=false;dirty=true;lookup();const live=candidates.find(c=>c.surface==='canonical'&&c.root?.matches('[data-chat-read-thread][data-chat-read-painted]')&&c.root.getAttribute('data-chat-read-painted')===expected);if(live&&visible(live.row,null)&&visible(live.image,null)&&pixels(live.image)){proof.liveHandoffMs=performance.now()-epoch;proof.handoffImageWidth=live.image.naturalWidth;proof.handoffImageHeight=live.image.naturalHeight;if(!privateRead){proof.handoffPixels=pixels(live.image);proof.handoffRowId=live.row.getAttribute('data-timeline-row-id');}else globalThis.__privateHandoffNodes={text:live.row,image:live.image,title:live.title,sidebarFirst:live.anySidebar};done();}};const queue=()=>{if(!pending){pending=true;requestAnimationFrame(check);}};const observer=new MutationObserver(queue);observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true});document.addEventListener('omnyo-chat-read-painted',queue);document.addEventListener('load',queue,true);const timer=setTimeout(done,45000);globalThis.__stopNativeReadProbe=()=>{stop();done();};queue();};
+      function scan(){const scanStarted=performance.now();try{
         if(dirty||!rootObserved){lookup();rootObserved=!!document.documentElement;}
         if(proof.firstRafMs===null)proof.firstRafMs=performance.now()-epoch;
         if(proof.shellMs===null){const shell=document.querySelector('iframe[data-native-saved-reader]')??document.querySelector('main')??document.querySelector('[data-thread-initial-load]');if(visible(shell,null))proof.shellMs=performance.now()-epoch;}
         if(location.pathname===expected)for(const c of candidates){
+          const surface=proof.surfaces[c.surface]??(proof.surfaces[c.surface]={textMs:null,titleMs:null,sidebarMs:null,commonTextMs:null});const surfaceNodes=privateRead?(globalThis.__privateSurfaceNodes[c.surface]??(globalThis.__privateSurfaceNodes[c.surface]={})):null;
+          if(surface.textMs===null&&visible(c.row,c.frame)){surface.textMs=performance.now()-epoch;if(surfaceNodes)surfaceNodes.text=c.row;}
+          if(surface.titleMs===null&&visible(c.title,c.frame)){surface.titleMs=performance.now()-epoch;if(surfaceNodes)surfaceNodes.title=c.title;}
+          if(surface.sidebarMs===null&&visible(c.anySidebar,c.frame)){surface.sidebarMs=performance.now()-epoch;if(surfaceNodes)surfaceNodes.sidebar=c.anySidebar;}
+          if(surface.commonTextMs===null&&c.commonRow?.textContent.trim()&&visible(c.commonRow,c.frame)){surface.commonTextMs=performance.now()-epoch;if(surfaceNodes)surfaceNodes.commonText=c.commonRow;}
+
           if(proof.commonTextMs===null&&c.commonRow?.textContent.trim()&&visible(c.commonRow,c.frame)){proof.commonTextMs=performance.now()-epoch;proof.commonTextSurface=c.surface;if(privateRead)globalThis.__privateReadNodes={...globalThis.__privateReadNodes,commonText:c.commonRow};}
-          if(proof.sidebarFirstVisibleMs===null&&c.anySidebar&&visible(c.anySidebar,c.frame)){proof.sidebarFirstVisibleMs=performance.now()-epoch;if(!privateRead)proof.sidebarFirstVisibleTitle=c.anySidebar.textContent.trim();proof.sidebarFirstVisibleSurface=c.surface;}
+          if(proof.sidebarFirstVisibleMs===null&&c.anySidebar&&visible(c.anySidebar,c.frame)){proof.sidebarFirstVisibleMs=performance.now()-epoch;if(privateRead)globalThis.__privateReadNodes={...globalThis.__privateReadNodes,sidebarFirst:c.anySidebar};if(!privateRead)proof.sidebarFirstVisibleTitle=c.anySidebar.textContent.trim();proof.sidebarFirstVisibleSurface=c.surface;}
           if(proof.titleMs===null&&visible(c.title,c.frame)){proof.titleMs=performance.now()-epoch;proof.titleSurface=c.surface;if(privateRead)globalThis.__privateReadNodes={...globalThis.__privateReadNodes,title:c.title};}
           if(proof.sidebarMs===null&&visible(c.sidebar,c.frame)){proof.sidebarMs=performance.now()-epoch;proof.sidebarSurface=c.surface;}
-          if(proof.textMs===null&&visible(c.row,c.frame)){proof.textMs=performance.now()-epoch;proof.textSurface=c.surface;if(privateRead)globalThis.__privateReadNodes={...globalThis.__privateReadNodes,text:c.row};proof.exactTextVerified=expectedText!==null;proof.mountedBodyCount=[...c.root.querySelectorAll('[data-timeline-row-kind]')].filter(el=>el.getBoundingClientRect().height>0).length;const rect=c.row.getBoundingClientRect();proof.targetGeometry={x:rect.x,y:rect.y,width:rect.width,height:rect.height};proof.targetGeometrySpace=c.frame?'iframe':'top';if(c.frame){const f=c.frame.getBoundingClientRect();proof.targetFrameGeometry={x:f.x,y:f.y,width:f.width,height:f.height};}}
+          if(proof.textMs===null&&visible(c.row,c.frame)){proof.textMs=performance.now()-epoch;proof.textSurface=c.surface;if(!privateRead)proof.rowId=c.row.getAttribute('data-timeline-row-id');if(privateRead)globalThis.__privateReadNodes={...globalThis.__privateReadNodes,text:c.row};proof.exactTextVerified=expectedText!==null;proof.mountedBodyCount=[...c.root.querySelectorAll('[data-timeline-row-kind]')].filter(el=>el.getBoundingClientRect().height>0).length;const rect=c.row.getBoundingClientRect();proof.targetGeometry={x:rect.x,y:rect.y,width:rect.width,height:rect.height};proof.targetGeometrySpace=c.frame?'iframe':'top';if(c.frame){const f=c.frame.getBoundingClientRect();proof.targetFrameGeometry={x:f.x,y:f.y,width:f.width,height:f.height};}}
           if(proof.imageReadyMs===null&&c.image?.complete&&c.image.naturalWidth>0)proof.imageReadyMs=performance.now()-epoch;
-          if(proof.imageMs===null&&visible(c.image,c.frame)){const data=pixels(c.image);if(data){proof.imageWidth=c.image.naturalWidth;proof.imageHeight=c.image.naturalHeight;if(!privateRead)proof.imagePixels=data;else {proof.intendedMediaVerified=true;globalThis.__privateReadNodes={...globalThis.__privateReadNodes,image:c.image};}proof.blobImage=c.image.currentSrc.startsWith('blob:');proof.imageSurface=c.surface;proof.imageMs=performance.now()-epoch;}}
+          if(proof.imageMs===null&&visible(c.image,c.frame)){const data=pixels(c.image);if(data){proof.imageWidth=c.image.naturalWidth;proof.imageHeight=c.image.naturalHeight;if(!privateRead)proof.imagePixels=data;else {proof.intendedMediaVerified=true;globalThis.__privateReadNodes={...globalThis.__privateReadNodes,image:c.image};}proof.blobImage=c.image.currentSrc.startsWith('blob:');proof.imageSurface=c.surface;proof.imageMs=performance.now()-epoch;if(privateRead)captureVisibleImage(c.image,proof.imageMs);if(globalThis.__privateImageAction){proof.imageFromLastActionMs=performance.now()-globalThis.__privateImageAction.at;proof.lastImageAction=globalThis.__privateImageAction.kind;proof.imageHadViewportIntersectionBeforeLastAction=globalThis.__privateImageAction.alreadyVisible;}}}
         }
-        if(proof.textMs!==null&&proof.imageMs!==null&&proof.titleMs!==null){stop();handoff();return;}
+        if(proof.textMs!==null&&proof.imageMs!==null&&proof.titleMs!==null&&(!${JSON.stringify(condition === "startup-shell-hold")}||proof.sidebarFirstVisibleMs!==null)){stop();handoff();return;}
         if(performance.now()-epoch>45000){proof.timeout=true;stop();return;}
         raf=requestAnimationFrame(scan);
-      }
+      }finally{proof.observerScans++;proof.observerCpuMs+=performance.now()-scanStarted;}}
       raf=requestAnimationFrame(scan);
     };
     globalThis.__startNativeReadProbe();
@@ -1021,6 +1173,18 @@ async function collect(win: BrowserWindow, kind: string, expectImage = true) {
     kind,
     imageExpected: expectImage,
     ...result,
+    webSource: await evaluate(
+      win,
+      "(()=>{const value=document.querySelector('meta[name=omnyo-web-source]')?.content??null;return value&&/^[a-f0-9]{40,64}$/.test(value)?value:null;})()",
+    ),
+    ...(live
+      ? {
+          startupDiagnostics: await evaluate(
+            win,
+            "({...globalThis.__qaStartup,frames:[...document.querySelectorAll('iframe[data-early-live-read]')].map(f=>({readyState:f.contentDocument?.readyState??null,rows:f.contentDocument?.querySelectorAll('[data-timeline-row-id]').length??0,rect:(()=>{const r=f.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};})()}))})",
+          ),
+        }
+      : {}),
     confirmedPaintAt:
       result &&
       result.textMs !== null &&
@@ -1046,7 +1210,9 @@ async function recordHandoff(win: BrowserWindow) {
   if (
     typeof row !== "object" ||
     row === null ||
-    Reflect.get(row, "textSurface") !== "saved-iframe"
+    !["saved-iframe", "early-live-iframe"].includes(
+      String(Reflect.get(row, "textSurface")),
+    )
   )
     return;
   const deadline = Date.now() + (condition?.includes("offline") ? 500 : 15000);
@@ -1088,7 +1254,10 @@ async function measure(
   if (live) {
     await collectPrivateDigests(win, kind);
 
-    if (await evaluate(win, "globalThis.__nativeChatReadProof?.imageMs===null"))
+    if (
+      expectImage &&
+      (await evaluate(win, "globalThis.__nativeChatReadProof?.imageMs===null"))
+    )
       await jumpToPrivateImage(win, kind);
   }
 
@@ -1218,17 +1387,48 @@ async function tap(
 async function collectPrivateDigests(win: BrowserWindow, kind: string) {
   const digest = await evaluate(
     win,
-    `(async()=>{const nodes=globalThis.__privateReadNodes??{};const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');const result={};if(nodes.text){const text=nodes.text.textContent??'';result.visibleTextLength=text.length;result.visibleTextDigest=await hash(new TextEncoder().encode(text));}if(nodes.title)result.visibleTitleDigest=await hash(new TextEncoder().encode(nodes.title.textContent??''));const common=nodes.commonText??nodes.text;if(common){result.commonTextDigest=await hash(new TextEncoder().encode(common.textContent??''));result.commonRowDigest=await hash(new TextEncoder().encode(common.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')??''));result.privateCommonRowId=common.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')??null;}const image=nodes.image;if(image){const row=image.closest('[data-timeline-row-id]');if(row)result.imageRowDigest=await hash(new TextEncoder().encode(row.getAttribute('data-timeline-row-id')));}if(image?.complete&&image.naturalWidth>0&&image.naturalWidth*image.naturalHeight<=16777216){const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;canvas.getContext('2d').drawImage(image,0,0);result.decodedPixelDigest=await hash(canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data);result.imageSourceDigest=await hash(new TextEncoder().encode(image.currentSrc));result.imageWidth=canvas.width;result.imageHeight=canvas.height;const source=new URL(image.currentSrc,location.href);const response=['blob:','data:'].includes(source.protocol)||source.origin===location.origin?await fetch(image.currentSrc):null;if(response?.ok){const bytes=await response.arrayBuffer();result.sourceByteDigest=await hash(bytes);result.sourceByteCount=bytes.byteLength;}}return result;})()`,
+    `(async()=>{const progress=globalThis.__privateDigestProgress={stage:'text',hashCount:0,hashBytes:0};const nodes=globalThis.__privateReadNodes??{};const hash=async bytes=>{progress.hashCount++;progress.hashBytes+=bytes.byteLength;return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');};const result={surfaceDigests:{}};for(const [surface,items]of Object.entries(globalThis.__privateSurfaceNodes??{})){const hashes={};for(const [kind,node]of Object.entries(items)){hashes[kind+'Digest']=await hash(new TextEncoder().encode(node.textContent??''));if(kind==='text'||kind==='commonText')hashes[kind+'RowDigest']=await hash(new TextEncoder().encode(node.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')??''));}result.surfaceDigests[surface]=hashes;}if(nodes.text){const text=nodes.text.textContent??'';result.visibleTextLength=text.length;result.visibleTextDigest=await hash(new TextEncoder().encode(text));}if(nodes.title)result.visibleTitleDigest=await hash(new TextEncoder().encode(nodes.title.textContent??''));if(nodes.sidebarFirst){result.visibleSidebarTitleDigest=await hash(new TextEncoder().encode(nodes.sidebarFirst.textContent??''));result.visibleSidebarRowDigest=await hash(new TextEncoder().encode(nodes.sidebarFirst.getAttribute('data-sidebar-thread-id')??''));}const common=nodes.commonText??(${JSON.stringify(!live?.commonRowId)}?nodes.text:null);if(common){result.commonTextDigest=await hash(new TextEncoder().encode(common.textContent??''));result.commonRowDigest=await hash(new TextEncoder().encode(common.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')??''));result.privateCommonRowId=common.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')??null;}const frame=globalThis.__privateImageFramePromise?await globalThis.__privateImageFramePromise:null;if(frame?.verificationOrigin==='captured-visible-frame'){Object.assign(result,frame);progress.stage='complete';return result;}let image=nodes.image;if(image){progress.stage='decode';const wantedRows=${JSON.stringify(live?.mediaRowIds ?? [])};const normalize=src=>{try{const u=new URL(src,location.href);u.searchParams.delete('thumbnailWidth');u.searchParams.delete('thumbnailMode');u.searchParams.sort();return u.pathname+'?'+u.searchParams.toString();}catch{return null;}};const wanted=normalize(${JSON.stringify(live?.mediaPath ?? "")});const select=()=>[document,...[...document.querySelectorAll('iframe[data-native-saved-reader],iframe[data-early-live-read]')].map(f=>f.contentDocument).filter(Boolean)].flatMap(d=>[...d.querySelectorAll('[data-timeline-row-id] img')]).find(el=>wantedRows.includes(el.closest('[data-timeline-row-id]').getAttribute('data-timeline-row-id'))&&[el.getAttribute('data-enrolled-thumbnail-src'),el.getAttribute('data-markdown-image-original-src'),el.currentSrc].some(src=>src&&normalize(src)===wanted));const isVisible=el=>{const doc=el.ownerDocument,view=doc.defaultView,rect=el.getBoundingClientRect();if(!view||!rect.width||!rect.height)return false;for(let p=el;p;p=p.parentElement){const style=view.getComputedStyle(p);if(style.visibility==='hidden'||style.display==='none'||Number(style.opacity)===0)return false;}const left=Math.max(0,rect.left),right=Math.min(rect.right,view.innerWidth),top=Math.max(0,rect.top),bottom=Math.min(rect.bottom,view.innerHeight);if(right<=left||bottom<=top)return false;const cx=(left+right)/2,cy=(top+bottom)/2,hit=doc.elementFromPoint(cx,cy);if(hit!==el&&!el.contains(hit))return false;const frame=view.frameElement;if(frame){const outer=frame.getBoundingClientRect(),outerHit=document.elementFromPoint(outer.left+cx,outer.top+cy);if(outerHit!==frame)return false;}return true;};const selectVerified=async()=>{const direct=select();if(direct&&isVisible(direct))return direct;for(const doc of [document,...[...document.querySelectorAll('iframe[data-native-saved-reader],iframe[data-early-live-read]')].map(f=>f.contentDocument).filter(Boolean)])for(const el of doc.querySelectorAll('[data-timeline-row-id] img')){if(!wantedRows.includes(el.closest('[data-timeline-row-id]').getAttribute('data-timeline-row-id'))||!isVisible(el)||!el.currentSrc.startsWith('blob:'))continue;try{const bytes=await (await fetch(el.currentSrc,{signal:AbortSignal.timeout(5000)})).arrayBuffer();if(await hash(bytes)===${JSON.stringify(live?.expectedVisibleMediaDigest ?? "")})return el;}catch{}}return null;};for(let attempt=0;attempt<3;attempt++){image=await selectVerified();if(!image)throw new Error('Exact visible media node unavailable during verification');const src=image.currentSrc;let timer;try{await Promise.race([image.decode(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Image verification decode timeout')),5000);})]);}catch(error){if(attempt===2)throw error;}finally{clearTimeout(timer);}result.imageDecodeAttempts=attempt+1;if(image.isConnected&&image.currentSrc===src&&image.complete)break;}if(!image.complete)throw new Error('Exact media decode did not settle');globalThis.__privateReadNodes.image=image;const row=image.closest('[data-timeline-row-id]');if(row)result.imageRowDigest=await hash(new TextEncoder().encode(row.getAttribute('data-timeline-row-id')));}result.imageCompleteForVerification=image?.complete??null;if(image?.complete&&image.naturalWidth>0&&image.naturalWidth*image.naturalHeight<=16777216){progress.stage='pixels';const capturedSource=image.currentSrc;const canvas=document.createElement('canvas');canvas.width=${JSON.stringify(live?.expectedPixelWidth ?? null)}||image.naturalWidth;canvas.height=${JSON.stringify(live?.expectedPixelHeight ?? null)}||image.naturalHeight;canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);result.decodedPixelDigest=await hash(canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data);result.imageSourceDigest=await hash(new TextEncoder().encode(capturedSource));result.imageWidth=image.naturalWidth;result.imageHeight=image.naturalHeight;result.pixelRasterWidth=canvas.width;result.pixelRasterHeight=canvas.height;progress.stage='source';const source=new URL(capturedSource,location.href);const response=['blob:','data:'].includes(source.protocol)?await fetch(capturedSource,{signal:AbortSignal.timeout(10000)}):null;if(response?.ok){const bytes=await response.arrayBuffer();result.sourceByteDigest=await hash(bytes);result.sourceByteCount=bytes.byteLength;const bitmap=await createImageBitmap(new Blob([bytes]));result.encodedImageWidth=bitmap.width;result.encodedImageHeight=bitmap.height;canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);result.canonicalPixelDigest=await hash(canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data);bitmap.close();}}progress.stage='complete';return result;})()`,
+    60000,
   );
 
-  const { privateCommonRowId, ...retainedDigest } = digest;
+  if (
+    typeof digest.privateCapturedSource === "string" &&
+    !digest.sourceByteDigest
+  ) {
+    const pending = observedMediaResponses.get(digest.privateCapturedSource);
+    const bytes = pending ? await bounded(pending, 10000) : null;
+
+    if (bytes) {
+      digest.sourceByteDigest = createHash("sha256")
+        .update(bytes)
+        .digest("hex");
+      digest.sourceByteCount = bytes.length;
+
+      const decoded = await evaluate(
+        win,
+        `(async()=>{const data=Uint8Array.from(atob(${JSON.stringify(bytes.toString("base64"))}),c=>c.charCodeAt(0));const bitmap=await createImageBitmap(new Blob([data]));const canvas=document.createElement('canvas');canvas.width=${live?.expectedPixelWidth ?? 720};canvas.height=${live?.expectedPixelHeight ?? 1560};canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data))).map(v=>v.toString(16).padStart(2,'0')).join('');const result={width:bitmap.width,height:bitmap.height,hash};bitmap.close();return result;})()`,
+        15000,
+      );
+
+      digest.encodedImageWidth = decoded.width;
+      digest.encodedImageHeight = decoded.height;
+      digest.canonicalPixelDigest = decoded.hash;
+      digest.encodedProofSource = "actual-renderer-response-clone";
+    }
+  }
+
+  const {
+    privateCommonRowId,
+    privateCapturedSource: _capturedSource,
+    ...retainedDigest
+  } = digest;
 
   if (typeof retainedDigest.sourceByteDigest === "string")
     liveViewedMediaDigest = retainedDigest.sourceByteDigest;
 
   if (
     live &&
-    kind === "private-synced-cold" &&
+    (kind === "private-synced-cold" || kind === "private-cold") &&
     !live.commonRowId &&
     typeof privateCommonRowId === "string" &&
     privateCommonRowId.length
@@ -1242,27 +1442,118 @@ async function collectPrivateDigests(win: BrowserWindow, kind: string) {
   }
 
   report.cases.push({ kind: kind + "-digests", ...retainedDigest });
+
+  if (
+    digest.canonicalPixelDigest &&
+    liveReferencePixelDigest &&
+    digest.canonicalPixelDigest !== liveReferencePixelDigest
+  )
+    throw new Error(
+      "Displayed image pixels differ from independent source decode",
+    );
   await checkpoint(report.phase ?? "private-digests");
+}
+
+async function createPrivateSnapshotVerifier(target: Electron.Session) {
+  const verifier = await windowFor(target, false);
+  diagnosticStops.get(verifier)?.();
+
+  try {
+    await bounded(
+      verifier.webContents.loadURL(origin + "/__qa_private_read_state"),
+      30000,
+    );
+
+    if (!(await evaluate(verifier, "document.body.dataset.qaReadState==='1'")))
+      throw new Error("Isolated verification document unavailable");
+    report.snapshotReadSurface = "same-session-lightweight-document";
+
+    return verifier;
+  } catch (error) {
+    verifier.destroy();
+    throw error;
+  }
+}
+
+async function readPrivateSnapshot(
+  target: Electron.Session,
+  win: BrowserWindow,
+  requireImage = false,
+) {
+  if (!process.argv.includes("--isolated-snapshot-read"))
+    return waitForPrivateSnapshot(win, requireImage);
+  await evaluate(win, "globalThis.__stopNativeReadProbe?.()");
+  const verifier = await createPrivateSnapshotVerifier(target);
+
+  try {
+    return await waitForPrivateSnapshot(verifier, requireImage);
+  } finally {
+    verifier.destroy();
+  }
 }
 
 async function waitForPrivateSnapshot(
   win: BrowserWindow,
   requireImage = false,
+  single = false,
 ) {
-  const deadline = Date.now() + 20000;
+  const deadline = Date.now() + 60000;
   let status: Record<string, unknown> = {};
+
+  const expected = {
+    threadId: live?.threadId,
+    projectId: liveProjectId,
+    rows: live?.mediaRowIds ?? [],
+    mediaPath: live?.mediaPath,
+    mediaDigest: liveViewedMediaDigest,
+    requireImage,
+  };
 
   do {
     status = await evaluate(
       win,
-      `(async()=>{const scope=await (globalThis.__qaSnapshotScopePromise??=window.omnyoDesktop.getReadReplicaScope());const status={scopePresent:!!scope,serviceWorkerControlled:!!navigator.serviceWorker?.controller,targetPresent:false,imageCount:0,imageBytes:0,textRows:0};if(!(await indexedDB.databases()).some(d=>d.name==='omnyo-thread-open-snapshots'))return status;const db=await new Promise((ok,no)=>{const r=indexedDB.open('omnyo-thread-open-snapshots');r.onsuccess=()=>ok(r.result);r.onerror=no;});if(!db.objectStoreNames.contains('snapshots')){db.close();return status;}const rows=await new Promise((ok,no)=>{const r=db.transaction('snapshots','readonly').objectStore('snapshots').getAll();r.onsuccess=()=>ok(r.result);r.onerror=no;});db.close();status.recordCount=rows.length;const row=rows.find(r=>r.threadId===${JSON.stringify(live?.threadId)});if(!row)return status;status.targetPresent=true;status.scopeMatches=!!scope&&row.origin===location.origin&&JSON.parse(row.scope)[0]===JSON.stringify([scope.serverOrigin,scope.serverIdentity]);status.imageCount=row.thumbnails?.length??0;status.imageBytes=(row.thumbnails??[]).reduce((n,t)=>n+(t.blob?.size??0),0);const count=rows=>(rows??[]).reduce((n,r)=>n+(r.kind==='conversation'&&r.role==='assistant'&&r.text?.length>0?1:0)+count(r.children),0);status.textRows=count(row.timeline?.rows);status.coverage=row.coverage??'full';const collect=rows=>(rows??[]).flatMap(r=>[r.id,...collect(r.children)]);status.expectedRowStored=collect(row.timeline?.rows).some(id=>${JSON.stringify(live?.mediaRowIds ?? [])}.includes(id));if(${JSON.stringify(requireImage)}){const canonical=src=>{const u=new URL(src,location.origin);u.searchParams.delete('thumbnailWidth');u.searchParams.delete('thumbnailMode');u.searchParams.sort();return u.pathname+'?'+u.searchParams.toString();};const expected=canonical(${JSON.stringify(live?.mediaPath ?? "")});for(const image of row.thumbnails??[]){if(canonical(image.src)!==expected)continue;const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await image.blob.arrayBuffer()))).map(v=>v.toString(16).padStart(2,'0')).join('');status.expectedBlobDigest=hash;status.expectedBlobMatches=hash===${JSON.stringify(liveViewedMediaDigest)};if(status.expectedBlobMatches)break;}}return status;})()`,
+      String.raw`(async()=>{
+      const expected=${JSON.stringify(expected)};
+      const progress=globalThis.__privateSnapshotProgress={stage:'grant'};
+      const [scope,grant]=await Promise.all([window.omnyoDesktop.getReadReplicaScope(),window.omnyoDesktop.readReplicaGrant('get')]);
+      const status={scopePresent:!!scope,grantPresent:!!grant,serviceWorkerControlled:!!navigator.serviceWorker?.controller,targetPresent:false,imageCount:0,imageBytes:0,textRows:0};
+      if(!scope||!grant)return status;
+      const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',typeof value==='string'?new TextEncoder().encode(value):value))).map(v=>v.toString(16).padStart(2,'0')).join('');
+      const grantScope=JSON.stringify([JSON.stringify([grant.serverOrigin,grant.serverIdentity]),grant.memberId,grant.runtimeId]);
+      const key=grant.serverOrigin+'\0'+grantScope+'\0'+expected.threadId;
+      status.grantKeyDigest=await hash(key);status.grantScopeDigest=await hash(grantScope);status.grantRuntimeDigest=await hash(grant.runtimeId);
+      status.targetAuthorized=grant.threadIds.includes(expected.threadId)&&grant.projectIds.includes(expected.projectId);
+      status.grantFresh=Date.now()>=grant.issuedAt&&Date.now()<grant.expiresAt&&grant.expiresAt-grant.issuedAt<=86400000;
+      if(!(await indexedDB.databases()).some(d=>d.name==='omnyo-thread-open-snapshots'))return status;
+      progress.stage='open';
+      const db=await new Promise((ok,no)=>{const r=indexedDB.open('omnyo-thread-open-snapshots');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(new Error('Snapshot database open failed'));});
+      if(!db.objectStoreNames.contains('snapshots')){db.close();return status;}
+      progress.stage='exact-key';
+      const tx=db.transaction('snapshots','readonly'),store=tx.objectStore('snapshots');
+      const request=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(new Error('Snapshot request failed'));});
+      const [row,count]=await Promise.all([request(store.get(key)),request(store.count())]);db.close();status.recordCount=count;
+      if(!row)return status;
+      status.targetPresent=true;status.recordKeyDigest=await hash(row.key);status.recordScopeDigest=await hash(row.scope);status.recordRuntimeDigest=await hash(row.runtimeId);
+      const flags={schema:row.schema===3,origin:row.origin===grant.serverOrigin,scope:row.scope===grantScope,thread:row.threadId===expected.threadId,runtime:row.runtimeId===grant.runtimeId,fresh:Number.isSafeInteger(row.savedAt)&&row.savedAt<=Date.now()&&Date.now()-row.savedAt<86400000,bootstrapId:row.bootstrap?.id===expected.threadId,project:row.bootstrap?.projectId===expected.projectId&&grant.projectIds.includes(row.bootstrap?.projectId),archived:row.bootstrap?.archivedAt===null,deleted:row.bootstrap?.deletedAt===null,visible:row.bootstrap?.visibility==='visible',timelineRuntime:row.timeline?.runtimeId===grant.runtimeId,noDelta:row.timeline?.delta===undefined,rows:Array.isArray(row.timeline?.rows)};
+      status.readerEligibility=flags;status.readerEligible=status.targetAuthorized&&status.grantFresh&&Object.values(flags).every(Boolean);status.scopeMatches=flags.scope&&scope.serverOrigin===grant.serverOrigin&&scope.serverIdentity===grant.serverIdentity;
+      status.imageCount=row.thumbnails?.length??0;status.imageBytes=(row.thumbnails??[]).reduce((n,t)=>n+(t.blob?.size??0),0);status.coverage=row.coverage??'full';
+      const countRows=rows=>(rows??[]).reduce((n,r)=>n+(r.kind==='conversation'&&r.role==='assistant'&&r.text?.length>0?1:0)+countRows(r.children),0);status.textRows=countRows(row.timeline?.rows);
+      const ids=rows=>(rows??[]).flatMap(r=>[r.id,...ids(r.children)]);status.expectedRowStored=ids([...(row.timeline?.rows??[]),...(row.encounteredRows??[])]).some(id=>expected.rows.includes(id));
+      progress.stage='blob';
+      if(expected.requireImage){const canonical=src=>{const u=new URL(src,location.origin);u.searchParams.delete('thumbnailWidth');u.searchParams.delete('thumbnailMode');u.searchParams.sort();return u.pathname+'?'+u.searchParams.toString();};for(const image of row.thumbnails??[]){if(canonical(image.src)!==canonical(expected.mediaPath))continue;const capturedAt=image.capturedAt??image.expiresAt-86400000;status.expectedBlobEligible=Number.isFinite(capturedAt)&&capturedAt<=Date.now()&&image.expiresAt<=capturedAt+86400000&&image.expiresAt>Date.now()&&image.blob instanceof Blob&&['image/png','image/jpeg','image/webp','image/avif'].includes(image.blob.type.toLowerCase())&&image.blob.size>0&&image.blob.size<=524288;status.expectedBlobDigest=await hash(await image.blob.arrayBuffer());status.expectedBlobMatches=status.expectedBlobEligible&&status.expectedBlobDigest===expected.mediaDigest;if(status.expectedBlobMatches)break;}}
+      progress.stage='complete';return status;
+    })()`,
+      60000,
     );
 
     if (
-      status.scopeMatches &&
-      Number(status.textRows) > 0 &&
-      (!requireImage ||
-        (status.expectedRowStored && status.expectedBlobMatches))
+      single ||
+      (status.readerEligible &&
+        Number(status.textRows) > 0 &&
+        (!requireImage ||
+          (status.expectedRowStored &&
+            status.expectedBlobMatches &&
+            status.serviceWorkerControlled)))
     )
       return status;
     await pause(250);
@@ -1272,52 +1563,170 @@ async function waitForPrivateSnapshot(
 }
 
 async function jumpToPrivateImage(win: BrowserWindow, kind: string) {
-  const ids = live?.mediaRowIds ?? [];
+  const inspect = (source: string) => evaluate(win, source, 60000);
 
-  const actions = await evaluate(
-    win,
-    `(()=>{globalThis.__startNativeReadProbe(performance.now());return true;})()`,
-  );
+  try {
+    const ids = live?.mediaRowIds ?? [];
 
-  let count = 0;
+    const actions = true;
+    let earlierActions = 0;
 
-  for (; count < 10; count++) {
-    await evaluate(
-      win,
-      `(()=>{const ids=${JSON.stringify(ids)};const docs=[document,...[...document.querySelectorAll('iframe[data-native-saved-reader]')].map(f=>f.contentDocument).filter(Boolean)];const row=docs.flatMap(doc=>[...doc.querySelectorAll('[data-timeline-row-id]')]).find(el=>ids.includes(el.getAttribute('data-timeline-row-id')));if(row){(row.querySelector('img[data-markdown-image]')??row.querySelector('img')??row).scrollIntoView({block:'center'});return;}const viewport=docs.map(doc=>doc.querySelector('[data-page-scroll-viewport]')??doc.querySelector('main[aria-label="Saved conversation"]')).find(Boolean);viewport?.scrollTo({top:0,behavior:'instant'});})()`,
+    let count = 0;
+
+    for (; count < 10; count++) {
+      report.privateStep = "image-jump-action";
+
+      const action = await inspect(
+        `(()=>{if(${count}===0)globalThis.__startNativeReadProbe(performance.now());const ids=${JSON.stringify(ids)};const docs=[document,...[...document.querySelectorAll('iframe[data-native-saved-reader],iframe[data-early-live-read]')].map(f=>f.contentDocument).filter(Boolean)];const row=docs.flatMap(doc=>[...doc.querySelectorAll('[data-timeline-row-id]')]).find(el=>ids.includes(el.getAttribute('data-timeline-row-id')));if(row){const target=row.querySelector('img[data-markdown-image]')??row.querySelector('img')??row;const rect=target.getBoundingClientRect();globalThis.__privateImageAction={at:performance.now(),kind:'scroll',alreadyVisible:rect.bottom>0&&rect.top<innerHeight};target.scrollIntoView({block:'center'});return 'scroll';}const earlier=docs.flatMap(doc=>[...doc.querySelectorAll('button')]).find(button=>button.textContent.trim()==='Earlier messages'&&button.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));if(earlier){globalThis.__privateImageAction={at:performance.now(),kind:'earlier',alreadyVisible:false};earlier.click();return 'earlier';}const viewport=docs.map(doc=>doc.querySelector('[data-page-scroll-viewport]')??doc.querySelector('main[aria-label="Saved conversation"]')).find(Boolean);viewport?.scrollTo({top:0,behavior:'instant'});})()`,
+      );
+
+      report.privateStep = "image-jump-observe";
+
+      if (action === "earlier") earlierActions += 1;
+      await pause(500);
+
+      if (await inspect("globalThis.__nativeChatReadProof?.imageMs!==null"))
+        break;
+    }
+
+    const proof = await inspect("globalThis.__nativeChatReadProof??null");
+
+    const position = await inspect(
+      `(()=>{const ids=${JSON.stringify(ids)};return {matchedRows:[...document.querySelectorAll('[data-timeline-row-id]')].filter(el=>ids.includes(el.getAttribute('data-timeline-row-id'))).length,imageCount:document.querySelectorAll('img[data-markdown-image]').length,viewports:[...document.querySelectorAll('[data-page-scroll-viewport]')].map(el=>({top:el.scrollTop,height:el.clientHeight,total:el.scrollHeight}))};})()`,
     );
-    await pause(500);
 
-    if (await evaluate(win, "globalThis.__nativeChatReadProof?.imageMs!==null"))
-      break;
+    report.cases.push({
+      kind: kind + "-image-jump",
+      imageExpected: true,
+      explicitImageJump: actions,
+      startupDiagnostics: await inspect("globalThis.__qaStartup??null"),
+      earlierMessageActions: earlierActions,
+      imageOnly: true,
+      position,
+      nominalImageJumpWaitBoundMs: 5000,
+      imageJumpCensoredAtMs:
+        proof?.imageMs == null
+          ? await evaluate(
+              win,
+              "performance.now()-globalThis.__nativeChatReadProof.epoch",
+            )
+          : null,
+      scrollActions: Math.min(count + 1, 10),
+      ...proof,
+    });
+    await collectPrivateDigests(win, kind + "-image-jump");
+    await checkpoint(kind + "-image-jump");
+  } catch (error) {
+    report.cases.push({
+      kind: kind + "-image-observation-failed",
+      imageExpected: true,
+      imageOnly: true,
+      imageMs: null,
+      errorDigest: createHash("sha256")
+        .update(
+          error instanceof Error ? error.message : "image observation failed",
+        )
+        .digest("hex"),
+    });
+    await checkpoint(kind + "-image-observation-failed");
   }
+}
 
-  const proof = await evaluate(win, "globalThis.__nativeChatReadProof??null");
-
-  const position = await evaluate(
-    win,
-    `(()=>{const ids=${JSON.stringify(ids)};return {matchedRows:[...document.querySelectorAll('[data-timeline-row-id]')].filter(el=>ids.includes(el.getAttribute('data-timeline-row-id'))).length,imageCount:document.querySelectorAll('img[data-markdown-image]').length,viewports:[...document.querySelectorAll('[data-page-scroll-viewport]')].map(el=>({top:el.scrollTop,height:el.clientHeight,total:el.scrollHeight}))};})()`,
+async function parkBeforeOffline(
+  win: BrowserWindow,
+  label = "private-offline-ready",
+  snapshotVerified = true,
+) {
+  const nonce = randomUUID();
+  const releasePath = output + ".release.json";
+  const readyPath = output + ".ready.json";
+  diagnosticStops.get(win)?.();
+  await win.webContents.debugger.sendCommand("Page.setWebLifecycleState", {
+    state: "frozen",
+  });
+  report.park = {
+    readyAt: new Date().toISOString(),
+    maxWaitMs: 600000,
+    rendererFrozen: true,
+  };
+  await checkpoint(label);
+  writeFileSync(
+    readyPath,
+    JSON.stringify({
+      nonce,
+      releasePath,
+      readyAt: report.park.readyAt,
+      snapshotVerified,
+    }) + "\n",
+    { mode: 0o600 },
   );
 
-  report.cases.push({
-    kind: kind + "-image-jump",
-    imageExpected: true,
-    explicitImageJump: actions,
-    imageOnly: true,
-    position,
-    nominalImageJumpWaitBoundMs: 5000,
-    imageJumpCensoredAtMs:
-      proof?.imageMs == null
-        ? await evaluate(
-            win,
-            "performance.now()-globalThis.__nativeChatReadProof.epoch",
-          )
-        : null,
-    scrollActions: Math.min(count + 1, 10),
-    ...proof,
+  const reason = await new Promise<string>((done) => {
+    const finish = (reason: string) => {
+      clearTimeout(timer);
+      watcher.close();
+      done(reason);
+    };
+
+    const watcher = watch(resolve(output, ".."), () => {
+      try {
+        if (JSON.parse(readFileSync(releasePath, "utf8")).nonce === nonce)
+          finish("explicit-release");
+      } catch {}
+    });
+
+    const timer = setTimeout(() => finish("park-bound-expired"), 600000);
   });
-  await collectPrivateDigests(win, kind + "-image-jump");
-  await checkpoint(kind + "-image-jump");
+
+  report.park.releasedAt = new Date().toISOString();
+  report.park.releaseReason = reason;
+}
+
+async function observePrivateRevisit(
+  win: BrowserWindow,
+  href: string,
+  kind: string,
+) {
+  await checkpoint(kind + "-install-observer");
+  await evaluate(win, probe(href));
+
+  const timeOrigin = await evaluate(win, "performance.timeOrigin");
+
+  await checkpoint(kind + "-ui-action");
+
+  const navigated = await evaluate(
+    win,
+    `(()=>{const anchor=[...document.querySelectorAll('a[href]')].find(a=>{const u=new URL(a.href,location.href);return u.origin===location.origin&&u.pathname!==location.pathname&&!u.pathname.includes('/threads/')&&['/settings','/projects','/inbox','/extensions'].some(p=>u.pathname===p||u.pathname.startsWith(p+'/'))&&a.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});});if(!anchor)return false;anchor.click();return true;})()`,
+  );
+
+  if (!navigated)
+    throw new Error("Visible private revisit navigation unavailable");
+  await checkpoint(kind + "-route-exit");
+  const deadline = Date.now() + 10000;
+
+  while (
+    Date.now() < deadline &&
+    (await evaluate(win, `location.pathname===${JSON.stringify(href)}`))
+  )
+    await pause(100);
+
+  if (await evaluate(win, `location.pathname===${JSON.stringify(href)}`))
+    throw new Error("Private revisit navigation did not leave target");
+  await checkpoint(kind);
+  await evaluate(
+    win,
+    "globalThis.__privateReadNodes={};globalThis.__startNativeReadProbe(performance.now());history.back();",
+  );
+  await collect(win, kind, false);
+  await collectPrivateDigests(win, kind);
+
+  if (await evaluate(win, "globalThis.__nativeChatReadProof?.imageMs===null"))
+    await jumpToPrivateImage(win, kind);
+  report.cases.push({
+    kind: kind + "-document",
+    sameDocument:
+      (await evaluate(win, "performance.timeOrigin")) === timeOrigin,
+  });
 }
 
 async function runPrivateRead() {
@@ -1415,6 +1824,40 @@ async function runPrivateRead() {
   report.privateSource.mediaByteCount = mediaBytes.length;
   report.privateSource.mediaEncodedDigest = liveMediaDigest;
 
+  for (const width of [1280, 720]) {
+    if (!live.expectedVisibleMediaDigest || liveReferenceBytes) break;
+    const variant = new URL(mediaUrl.href);
+    variant.searchParams.set("thumbnailWidth", String(width));
+
+    const response = await net.fetch(variant.href, {
+      headers,
+      bypassCustomProtocolHandlers: true,
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!response.ok) continue;
+    const bytes = Buffer.from(await response.arrayBuffer());
+
+    if (
+      createHash("sha256").update(bytes).digest("hex") ===
+      live.expectedVisibleMediaDigest
+    )
+      liveReferenceBytes = bytes;
+  }
+
+  if (live.expectedVisibleMediaDigest && !liveReferenceBytes)
+    throw new Error("Verified original thumbnail variant unavailable");
+
+  if (liveReferenceBytes)
+    Object.assign(report.privateSource, {
+      referenceEncodedDigest: createHash("sha256")
+        .update(liveReferenceBytes)
+        .digest("hex"),
+      referenceEncodedBytes: liveReferenceBytes.length,
+    });
+
+  liveProjectId = detail.projectId;
+
   const href =
     "/projects/" +
     encodeURIComponent(detail.projectId) +
@@ -1425,6 +1868,57 @@ async function runPrivateRead() {
 
   if (condition) gatedSessions.add(target);
   const win = await windowFor(target);
+
+  if (process.argv.includes("--isolated-snapshot-read")) {
+    const emptyVerifier = await createPrivateSnapshotVerifier(target);
+
+    try {
+      if (liveReferenceBytes) {
+        const reference = await evaluate(
+          emptyVerifier,
+          `(async()=>{const bytes=Uint8Array.from(atob(${JSON.stringify(liveReferenceBytes.toString("base64"))}),c=>c.charCodeAt(0));const bitmap=await createImageBitmap(new Blob([bytes]));const canvas=document.createElement('canvas');canvas.width=${live.expectedPixelWidth ?? 720};canvas.height=${live.expectedPixelHeight ?? 1560};canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data))).map(v=>v.toString(16).padStart(2,'0')).join('');const result={digest,width:bitmap.width,height:bitmap.height};bitmap.close();return result;})()`,
+          60000,
+        );
+
+        liveReferencePixelDigest = reference.digest;
+        Object.assign(report.privateSource!, {
+          referencePixelDigest: reference.digest,
+          referenceWidth: reference.width,
+          referenceHeight: reference.height,
+          referenceDecodeMethod:
+            "independent-authenticated-response-createImageBitmap",
+        });
+      }
+
+      report.initialSnapshotState = await evaluate(
+        emptyVerifier,
+        "(async()=>{const found=(await indexedDB.databases()).some(d=>d.name==='omnyo-thread-open-snapshots');if(!found)return {databasePresent:false,recordCount:0};const db=await new Promise((ok,no)=>{const r=indexedDB.open('omnyo-thread-open-snapshots');r.onsuccess=()=>ok(r.result);r.onerror=no;});const count=await new Promise((ok,no)=>{const r=db.transaction('snapshots','readonly').objectStore('snapshots').count();r.onsuccess=()=>ok(r.result);r.onerror=no;});db.close();return {databasePresent:true,recordCount:count};})()",
+      );
+    } finally {
+      emptyVerifier.destroy();
+    }
+  }
+
+  if (process.argv.includes("--live-early-diagnostic")) {
+    win.webContents.debugger.attach("1.3");
+    await win.webContents.debugger.sendCommand("Page.enable");
+    await win.webContents.debugger.sendCommand(
+      "Page.addScriptToEvaluateOnNewDocument",
+      {
+        source: probe(href).replace("globalThis.__startNativeReadProbe();", ""),
+      },
+    );
+    await checkpoint("private-early-diagnostic");
+    await bounded(win.webContents.loadURL(origin + href), 60000);
+    await pause(12000);
+    report.earlyDiagnostic = await evaluate(
+      win,
+      `({trace:globalThis.__qaStartup??null,earlyInstalled:typeof window.__omnyoEarlyLiveImages?.read==='function',peekInstalled:typeof window.__omnyoPeekRouteRead==='function',frameCount:document.querySelectorAll('iframe[data-early-live-read]').length,canonicalCount:document.querySelectorAll('[data-chat-read-thread]').length,visibility:document.visibilityState,routeMatches:location.pathname===${JSON.stringify(href)}})`,
+    );
+    win.destroy();
+
+    return;
+  }
 
   if (process.argv.includes("--live-network-only")) {
     await checkpoint("private-network-diagnostic");
@@ -1458,26 +1952,110 @@ async function runPrivateRead() {
 
     if (await evaluate(win, "globalThis.__nativeChatReadProof?.imageMs===null"))
       await jumpToPrivateImage(win, "private-history-warmup");
-    const saved = await waitForPrivateSnapshot(win, true);
+    let verifier: BrowserWindow | null = null;
+
+    const closeVerifier = () => verifier?.destroy();
+
+    const inspectSnapshot = async (label: string, wait = false) => {
+      if (!verifier && process.argv.includes("--isolated-snapshot-read")) {
+        await evaluate(win, "globalThis.__stopNativeReadProbe?.()");
+        verifier = await createPrivateSnapshotVerifier(target);
+      }
+
+      let status: Record<string, unknown>;
+
+      try {
+        status = await waitForPrivateSnapshot(verifier ?? win, true, !wait);
+      } catch (error) {
+        status = {
+          inspectionFailed: true,
+          errorDigest: createHash("sha256")
+            .update(
+              error instanceof Error
+                ? error.message
+                : "snapshot inspection failed",
+            )
+            .digest("hex"),
+        };
+      }
+
+      report.snapshotCheckpoints ??= [];
+      report.snapshotCheckpoints.push({
+        label,
+        at: new Date().toISOString(),
+        ...status,
+      });
+      await checkpoint(report.phase ?? "snapshot-inspection");
+
+      return status;
+    };
+
+    const saved = await inspectSnapshot("after-viewed-capture", true);
     report.preload = saved;
 
     if (
+      !saved.readerEligible ||
       !saved.scopeMatches ||
       !saved.expectedRowStored ||
-      !saved.expectedBlobMatches
+      !saved.expectedBlobMatches ||
+      !saved.serviceWorkerControlled
     )
       throw new Error(
         "Viewed historical screenshot was not saved with its exact bytes",
       );
+
+    if (process.argv.includes("--park-before-offline"))
+      await parkBeforeOffline(win);
+
+    if (process.argv.includes("--final-revisit")) {
+      if (process.argv.includes("--park-before-offline"))
+        await win.webContents.debugger.sendCommand(
+          "Page.setWebLifecycleState",
+          { state: "active" },
+        );
+
+      await inspectSnapshot("before-back");
+
+      try {
+        await observePrivateRevisit(win, href, "private-final-revisit");
+      } catch (error) {
+        report.cases.push({
+          kind: "private-final-revisit-failed",
+          imageExpected: true,
+          textMs: null,
+          titleMs: null,
+          imageMs: null,
+          errorDigest: createHash("sha256")
+            .update(error instanceof Error ? error.message : "revisit failure")
+            .digest("hex"),
+        });
+      }
+    }
+
+    if (process.argv.includes("--final-revisit"))
+      await inspectSnapshot("after-back");
+    await inspectSnapshot("before-offline-document");
     gatedSessions.add(target);
     networkOffline = true;
     target.enableNetworkEmulation({ offline: true });
+
+    if (process.argv.includes("--park-before-offline"))
+      await win.webContents.debugger.sendCommand("Page.setWebLifecycleState", {
+        state: "active",
+      });
     report.offlineControl = await evaluate(
       win,
       "fetch('/api/v1/server/runtime?qa_offline_probe=1',{cache:'no-store'}).then(r=>({requestFailed:!r.ok,status:r.status}),()=>({requestFailed:true,status:null}))",
     );
     win.destroy();
-    await measure(target, href, "private-saved-image-offline", true);
+
+    try {
+      await measure(target, href, "private-saved-image-offline", true);
+    } finally {
+      await inspectSnapshot("after-offline-document");
+      closeVerifier();
+    }
+
     report.gates = gateReceipts;
 
     return;
@@ -1486,13 +2064,13 @@ async function runPrivateRead() {
   if (process.argv.includes("--live-synced-only")) {
     await checkpoint("private-shell-warmup");
     await bounded(win.webContents.loadURL(origin + href), 60000);
-    const saved = await waitForPrivateSnapshot(win);
+    const saved = await readPrivateSnapshot(target, win);
     report.preload = saved;
     win.destroy();
 
-    if (!saved.scopeMatches || !saved.textRows)
+    if (!saved.readerEligible || !saved.scopeMatches || !saved.textRows)
       throw new Error("Private synced image target unavailable");
-    await measure(target, href, "private-synced-cold", true);
+    await measure(target, href, "private-synced-cold", false);
 
     return;
   }
@@ -1503,62 +2081,60 @@ async function runPrivateRead() {
     "Page.addScriptToEvaluateOnNewDocument",
     { source: probe(href) },
   );
+
+  if (process.argv.includes("--park-before-cold")) {
+    await parkBeforeOffline(win, "private-empty-ready", false);
+    await win.webContents.debugger.sendCommand("Page.setWebLifecycleState", {
+      state: "active",
+    });
+  }
+
   await checkpoint("private-cold");
   await bounded(win.webContents.loadURL(origin + href), 60000);
   await collect(win, "private-cold", false);
   await collectPrivateDigests(win, "private-cold");
 
-  if (await evaluate(win, "globalThis.__nativeChatReadProof?.imageMs===null"))
+  if (
+    !process.argv.includes("--skip-initial-history") &&
+    (await evaluate(win, "globalThis.__nativeChatReadProof?.imageMs===null"))
+  )
     await jumpToPrivateImage(win, "private-cold");
 
   if (process.argv.includes("--live-preflight")) {
+    await checkpoint("private-viewed-capture-preflight");
+    report.preload = await readPrivateSnapshot(target, win, true);
     win.destroy();
 
     return;
   }
 
-  const timeOrigin = await evaluate(win, "performance.timeOrigin");
+  try {
+    await observePrivateRevisit(win, href, "private-revisit");
+  } catch (error) {
+    report.cases.push({
+      kind: "private-revisit-operation-failed",
+      phase: report.phase,
+      errorDigest: createHash("sha256")
+        .update(error instanceof Error ? error.message : "Unknown")
+        .digest("hex"),
+    });
+    await bounded(win.webContents.loadURL(origin + href), 60000);
+  }
 
-  const navigated = await evaluate(
-    win,
-    `(()=>{const anchor=[...document.querySelectorAll('a[href]')].find(a=>{const u=new URL(a.href,location.href);return u.origin===location.origin&&u.pathname!==location.pathname&&!u.pathname.includes('/threads/')&&['/settings','/projects','/inbox','/extensions'].some(p=>u.pathname===p||u.pathname.startsWith(p+'/'))&&a.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});});if(!anchor)return false;anchor.click();return true;})()`,
-  );
-
-  if (!navigated)
-    throw new Error("Visible private revisit navigation unavailable");
-  const deadline = Date.now() + 10000;
-
-  while (
-    Date.now() < deadline &&
-    (await evaluate(win, `location.pathname===${JSON.stringify(href)}`))
-  )
-    await pause(100);
-
-  if (await evaluate(win, `location.pathname===${JSON.stringify(href)}`))
-    throw new Error("Private revisit navigation did not leave target");
-  await checkpoint("private-revisit");
-  await evaluate(
-    win,
-    "globalThis.__privateReadNodes={};globalThis.__startNativeReadProbe(performance.now());history.back();",
-  );
-  await collect(win, "private-revisit", false);
-  await collectPrivateDigests(win, "private-revisit");
-
-  if (await evaluate(win, "globalThis.__nativeChatReadProof?.imageMs===null"))
-    await jumpToPrivateImage(win, "private-revisit");
-  report.cases.push({
-    kind: "private-revisit-document",
-    sameDocument:
-      (await evaluate(win, "performance.timeOrigin")) === timeOrigin,
-  });
   report.gates = gateReceipts;
+
+  if (process.argv.includes("--live-back-only")) {
+    win.destroy();
+
+    return;
+  }
 
   if (!installedWeb && !condition) {
     await checkpoint("private-snapshot-check");
-    const saved = await waitForPrivateSnapshot(win);
+    const saved = await readPrivateSnapshot(target, win);
     report.preload = saved;
 
-    if (saved.scopeMatches && saved.textRows) {
+    if (saved.readerEligible && saved.scopeMatches && saved.textRows) {
       win.destroy();
       await measure(target, href, "private-synced-cold", true);
 
@@ -1581,6 +2157,139 @@ async function runPrivateRead() {
   }
 
   win.destroy();
+}
+
+async function measureHeldStartup() {
+  if (!fixture?.threadPath)
+    throw new Error("Startup hold requires seeded fixture");
+  const names = await readdir(join(dist, "assets"));
+
+  const entries = names.filter(
+    (name) => name.startsWith("app-") && name.endsWith(".js"),
+  );
+
+  const imports = await Promise.all(
+    entries.map((name) => readFile(join(dist, "assets", name), "utf8")),
+  );
+
+  const direct = [
+    ...new Set(
+      imports.flatMap((body) =>
+        [
+          ...body.matchAll(
+            /import\s*\(\s*[`'"](.\/startup-shell-[^`'"]+\.js)[`'"]\s*\)/gu,
+          ),
+        ].map((match) => match[1]!.slice(2)),
+      ),
+    ),
+  ];
+
+  if (direct.length !== 1 || !names.includes(direct[0]!))
+    throw new Error("Ambiguous directly imported startup shell");
+  const shell = direct;
+  startupShellPath = "/assets/" + shell[0];
+  report.heldModule = {
+    path: startupShellPath,
+    sha256: createHash("sha256")
+      .update(await readFile(join(dist, "assets", shell[0])))
+      .digest("hex"),
+    entryReferenceVerified: true,
+  };
+  const target = await prepare("qa-startup-held-empty");
+  gatedSessions.add(target);
+  const win = await windowFor(target);
+  await bounded(
+    win.webContents.loadURL(origin + "/__qa_private_read_state"),
+    30000,
+  );
+  report.initialSnapshotState = await evaluate(
+    win,
+    "(async()=>({databasePresent:(await indexedDB.databases()).some(d=>d.name==='omnyo-thread-open-snapshots')}))()",
+  );
+
+  if (
+    (report.initialSnapshotState as { databasePresent: boolean })
+      .databasePresent
+  )
+    throw new Error("Held first-screen profile was not empty");
+  win.webContents.debugger.attach("1.3");
+  await win.webContents.debugger.sendCommand("Page.enable");
+  await win.webContents.debugger.sendCommand(
+    "Page.addScriptToEvaluateOnNewDocument",
+    { source: probe(fixture.threadPath) },
+  );
+  await checkpoint("startup-shell-held");
+  const loading = win.webContents.loadURL(origin + fixture.threadPath);
+  loading.catch(() => {});
+
+  try {
+    await collect(win, "startup-shell-held", true);
+    const until = Date.now() + 10000;
+
+    while (
+      !gateReceipts.some((row) => row.result === "pending") &&
+      Date.now() < until
+    )
+      await pause(100);
+    let before = await evaluate(win, "globalThis.__nativeChatReadProof");
+    const sidebarDeadline = Date.now() + 15000;
+
+    while (
+      before?.sidebarFirstVisibleMs == null &&
+      !before?.timeout &&
+      Date.now() < sidebarDeadline
+    ) {
+      await pause(100);
+      before = await evaluate(win, "globalThis.__nativeChatReadProof");
+    }
+
+    const held = gateReceipts
+      .filter((row) => row.result === "pending")
+      .map((row) => ({ ...row }));
+
+    const sidebarLink = await evaluate(
+      win,
+      `(()=>{const docs=[document,...[...document.querySelectorAll('iframe[data-early-live-read],iframe[data-native-saved-reader]')].map(f=>f.contentDocument).filter(Boolean)];const link=docs.flatMap(d=>[...d.querySelectorAll('a[data-sidebar-thread-id]')]).find(a=>{const r=a.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom>0&&r.top<a.ownerDocument.defaultView.innerHeight&&a.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});});if(!link)return {present:false,focusable:false,navigable:false};link.focus();const url=new URL(link.href,location.href);return {present:true,focusable:link.ownerDocument.activeElement===link,navigable:url.origin===location.origin&&url.pathname.includes('/threads/')};})()`,
+    );
+
+    report.startupHold = {
+      sidebarLink,
+      beforeRelease: before,
+      heldRequestsBeforeRelease: held,
+      checkedAt: Date.now(),
+    };
+
+    const painted =
+      before?.textMs != null &&
+      before?.imageMs != null &&
+      before?.titleMs != null &&
+      before?.sidebarFirstVisibleMs != null &&
+      sidebarLink.navigable &&
+      sidebarLink.focusable;
+
+    startupGateReason =
+      painted && held.length
+        ? "paint-verified"
+        : "required-paint-or-hold-missing";
+    releaseStartupShell?.();
+    await bounded(loading, 30000);
+    await recordHandoff(win);
+    const after = await evaluate(win, "globalThis.__nativeChatReadProof");
+    report.cases.push({ kind: "startup-shell-handoff", ...after });
+    report.gates = gateReceipts;
+
+    if (
+      !painted ||
+      !held.length ||
+      !after?.liveHandoffMs ||
+      !after?.handoffPixels
+    )
+      throw new Error("Held first-screen or canonical handoff failed");
+  } finally {
+    startupGateReason ??= "cleanup";
+    releaseStartupShell?.();
+    win.destroy();
+  }
 }
 
 async function run() {
@@ -1619,6 +2328,7 @@ async function run() {
       (await bounded(owner.get(), 15000)) !== null;
     recordNativeCall({
       kind: "owner-verification",
+      caller: "qa-setup",
       elapsedMs: performance.now() - ownershipStarted,
       present: report.localOwnershipVerified,
     });
@@ -1630,6 +2340,12 @@ async function run() {
     if (!process.argv.includes("--trust-only")) {
       if (live) {
         await runPrivateRead();
+
+        return;
+      }
+
+      if (condition === "startup-shell-hold") {
+        await measureHeldStartup();
 
         return;
       }
@@ -1937,6 +2653,33 @@ async function run() {
     }
   } catch (error) {
     report.error = error instanceof Error ? error.name : "NativeProofError";
+
+    if (error instanceof Error) {
+      report.failureDiagnostic = {
+        category:
+          [
+            "is not a function",
+            "not defined",
+            "Failed to execute",
+            "Cannot",
+            "Bound exceeded",
+          ].find((value) => error.message.includes(value)) ?? "other",
+        identifier:
+          [
+            "__startNativeReadProbe",
+            "count",
+            "docs",
+            "row",
+            "earlier",
+            "viewport",
+            "watch",
+            "privateImageMatches",
+            "expectedMediaRows",
+          ].find((value) => error.message.includes(value)) ?? null,
+        messageDigest: createHash("sha256").update(error.message).digest("hex"),
+      };
+    }
+
     report.failureCode =
       error instanceof Error && error.message === "Bound exceeded"
         ? "operation-timeout"
