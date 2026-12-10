@@ -351,6 +351,14 @@ export interface WorkflowService {
     threadId: string,
     value: JsonValue,
   ): Promise<{ ok: true } | { ok: false; terminal: boolean; error: string }>;
+  reportProblem(
+    threadId: string,
+    input: {
+      category: "environment" | "credential" | "tool" | "task";
+      summary: string;
+      detail: string;
+    },
+  ): { recorded: true; deduplicated: boolean; message: string };
   agentConfiguration(threadId: string): {
     resultParameters: Record<string, unknown> | null;
     terminal: boolean;
@@ -867,13 +875,21 @@ export function createWorkflowService(
     prompt: string,
     options: WorkflowAgentOptions,
   ) {
-    const header = `[Omnyo workflow ${run.name} · run ${run.id}]`;
+    const settings = settingsForRun(run);
+    const runStartMs = run.startedAt ?? run.createdAt;
+    const startedAtIso = new Date(runStartMs).toISOString();
+
+    const deadlineIso = new Date(
+      runStartMs + settings.totalRunTimeoutMs,
+    ).toISOString();
+
+    const header = `[Omnyo workflow ${run.name} · run ${run.id} · started ${startedAtIso} · run deadline ${deadlineIso}]`;
 
     if (options.outputSchema === null) {
       return `${header}\n\n${prompt}\n\nYour final text IS the return value (not a human-facing message), so return raw data.`;
     }
 
-    return `${header}\n\n${prompt}\n\nUse omnyo_workflow_result to return your final response in the requested structured format. You MUST call this tool exactly once at the end of your response with {"value": ...} to provide the structured output. The value must satisfy this JSON Schema:\n${JSON.stringify(options.outputSchema, null, 2)}\nIf the tool is unavailable during startup, return only the JSON value in your final response as a fallback. If the tool reports validation errors, correct the value and retry. You have at most ${MAX_REPAIR_ATTEMPTS} corrective retries.`;
+    return `${header}\n\n${prompt}\n\nCall omnyo_workflow_result once at the end of your response with {"value": ...} to return your final response in the requested structured format. The value must satisfy this JSON Schema:\n${JSON.stringify(options.outputSchema, null, 2)}\nIf the tool is unavailable during startup, return only the JSON value in your final response as a fallback. If the tool reports validation errors, correct the value and retry. You have at most ${MAX_REPAIR_ATTEMPTS} corrective retries.`;
   }
 
   function canReplayCall(run: WorkflowRunRow): boolean {
@@ -1538,6 +1554,36 @@ export function createWorkflowService(
     };
   }
 
+  const reportedProblems = new Set<string>();
+
+  function reportProblem(
+    threadId: string,
+    input: {
+      category: "environment" | "credential" | "tool" | "task";
+      summary: string;
+      detail: string;
+    },
+  ): { recorded: true; deduplicated: boolean; message: string } {
+    const call = getCallByChildThread(db, threadId);
+    const scopeKey = call ? call.runId : threadId;
+    const dedupKey = `${scopeKey}:${input.category}:${input.summary.toLowerCase()}`;
+    const deduplicated = reportedProblems.has(dedupKey);
+
+    if (!deduplicated) {
+      reportedProblems.add(dedupKey);
+      api.log.warn(
+        `Workflow problem report [${input.category}] (${scopeKey}${call ? ` call ${call.callIndex}` : ""}): ${input.summary} — ${input.detail}`,
+      );
+    }
+
+    return {
+      recorded: true,
+      deduplicated,
+      message:
+        "Problem report recorded. No operator will respond during this run; proceed with any independent work or finish clearly describing the blocker.",
+    };
+  }
+
   function agentConfiguration(threadId: string) {
     const call = getCallByChildThread(db, threadId);
 
@@ -2091,6 +2137,7 @@ export function createWorkflowService(
     onThreadDeleted: (threadId) =>
       failThreadCall(threadId, "Workflow worker was deleted"),
     submitStructuredResult,
+    reportProblem,
     agentConfiguration,
   };
 }

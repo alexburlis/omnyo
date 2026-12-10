@@ -732,7 +732,7 @@ function renderCatalog(store: MemoryStore, projectId: string): string {
   const header = [
     "Memory index",
     "The entries below are summaries, not full records. Use `omnyo memory search <query> --scope all --json` and `omnyo memory get <id> --json` to progressively disclose details.",
-    "You may proactively save durable learning with `omnyo memory add`. Use project scope for repository-specific facts and global scope only for broadly applicable user preferences or workflows. Never store secrets, transient status, guesses, or rules already guaranteed by AGENTS.md.",
+    "Save durable facts with `omnyo memory add` only when the user asks or workspace instructions authorize it. Use project scope for repository-specific facts and global scope only for broadly applicable user preferences or workflows. Never store secrets, transient status, guesses, or rules already guaranteed by AGENTS.md.",
     "",
   ].join("\n");
 

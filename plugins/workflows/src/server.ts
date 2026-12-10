@@ -44,6 +44,28 @@ const sourceInputFields = {
 
 const freeformJson = z.unknown();
 
+const reportProblemInputSchema = z
+  .object({
+    category: z
+      .enum(["environment", "credential", "tool", "task"])
+      .describe("Kind of problem blocking or degrading the unattended run."),
+    summary: z
+      .string()
+      .trim()
+      .min(1)
+      .max(160)
+      .describe(
+        "Short summary naming the failing component or missing prerequisite.",
+      ),
+    detail: z
+      .string()
+      .trim()
+      .min(1)
+      .max(1000)
+      .describe("Observed symptom without secret values or raw file contents."),
+  })
+  .strict();
+
 const runInputSchema = z
   .object({
     ...sourceInputFields,
@@ -195,7 +217,7 @@ export default async function plugin(api: PluginApi) {
       suppress: true,
     },
     description:
-      'Use this tool to return your final response in the requested structured format. You MUST call this tool exactly once at the end of your response with {"value": ...} to provide the structured output.',
+      'Return your final response in the requested structured format by calling this tool once at the end of your response with {"value": ...}.',
     parameters: resultInputSchema,
     async execute({ value }, ctx) {
       let parsed: JsonValue;
@@ -216,20 +238,42 @@ export default async function plugin(api: PluginApi) {
     },
   });
 
+  api.agents.registerTool({
+    name: "omnyo_workflow_report_problem",
+    presentation: {
+      label: {
+        pending: "Reporting workflow problem",
+        completed: "Reported workflow problem",
+      },
+      icon: { glyph: "Workflow" },
+      suppress: true,
+    },
+    description:
+      "Report a broken task requirement, missing file, failing credential, or silent tool failure during an unattended workflow run. Name what is broken and never include secret values or raw file contents.",
+    parameters: reportProblemInputSchema,
+    execute(input, ctx) {
+      return jsonResult(service.reportProblem(ctx.threadId, input));
+    },
+  });
+
   api.agents.configure((context) => {
     const worker = service.agentConfiguration(context.thread.id);
 
     if (worker !== null) {
       return {
-        tools:
-          worker.terminal || worker.resultParameters === null
-            ? []
-            : [
-                {
-                  name: "omnyo_workflow_result",
-                  parameters: worker.resultParameters,
-                },
-              ],
+        tools: worker.terminal
+          ? []
+          : [
+              ...(worker.resultParameters === null
+                ? []
+                : [
+                    {
+                      name: "omnyo_workflow_result",
+                      parameters: worker.resultParameters,
+                    },
+                  ]),
+              "omnyo_workflow_report_problem",
+            ],
         skills: [],
         ...(worker.instructions === null
           ? {}
@@ -239,10 +283,10 @@ export default async function plugin(api: PluginApi) {
 
     if (context.origin.pluginId === api.pluginId) {
       return {
-        tools: ["omnyo_workflow_result"],
+        tools: ["omnyo_workflow_result", "omnyo_workflow_report_problem"],
         skills: [],
         instructions:
-          "You are starting as an Omnyo workflow worker. Follow the workflow prompt. Your final text IS the return value, not a human-facing message. If the prompt requests structured output, call omnyo_workflow_result exactly once at the end of your response.",
+          "You are starting as an Omnyo workflow worker. Follow the workflow prompt. Your final text IS the return value, not a human-facing message. If the prompt requests structured output, call omnyo_workflow_result once at the end of your response.",
       };
     }
 

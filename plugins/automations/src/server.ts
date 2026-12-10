@@ -14,7 +14,8 @@ import {
   type WorkflowHandlers,
 } from "./workflow-contract.js";
 import { publishAutomationChange } from "./realtime.js";
-import type { PluginApi } from "@omnyo/plugin-sdk";
+import type { PluginApi, PluginAgentToolResult } from "@omnyo/plugin-sdk";
+import { z } from "zod";
 import { openSeoRpcContract } from "./openseo-contract.js";
 import {
   createOpenSeo,
@@ -155,6 +156,78 @@ export default async function plugin(api: PluginApi) {
     experimental_discoverable: false,
   });
   registerAutomationCli({ api, service, workflowHandlers, openSeoHandlers });
+
+  const automationReportProblemSchema = z
+    .object({
+      category: z
+        .enum(["environment", "credential", "tool", "task"])
+        .describe("Kind of problem blocking or degrading the unattended run."),
+      summary: z
+        .string()
+        .trim()
+        .min(1)
+        .max(160)
+        .describe(
+          "Short summary naming the failing component or missing prerequisite.",
+        ),
+      detail: z
+        .string()
+        .trim()
+        .min(1)
+        .max(1000)
+        .describe(
+          "Observed symptom without secret values or raw file contents.",
+        ),
+    })
+    .strict();
+
+  const reportedAutomationProblems = new Set<string>();
+
+  api.agents.registerTool({
+    name: "omnyo_automation_report_problem",
+    description:
+      "Report a broken task requirement, missing file, failing credential, or silent tool failure during an unattended automation run. Name what is broken and never include secret values or raw file contents.",
+    parameters: automationReportProblemSchema,
+    execute(input, ctx): PluginAgentToolResult {
+      const activeRuns = listRunningAutomationRunsByThread(db, ctx.threadId);
+      const scopeKey = activeRuns[0]?.id ?? ctx.threadId;
+      const dedupKey = `${scopeKey}:${input.category}:${input.summary.toLowerCase()}`;
+      const deduplicated = reportedAutomationProblems.has(dedupKey);
+
+      if (!deduplicated) {
+        reportedAutomationProblems.add(dedupKey);
+        api.log.warn(
+          `Automation problem report [${input.category}] (${scopeKey}): ${input.summary} — ${input.detail}`,
+        );
+      }
+
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              recorded: true,
+              deduplicated,
+              message:
+                "Problem report recorded. No operator will respond during this run; proceed with any independent work or finish clearly describing the blocker.",
+            }),
+          },
+        ],
+      };
+    },
+  });
+
+  api.agents.configure((context) => {
+    const isActiveAutomationThread =
+      listRunningAutomationRunsByThread(db, context.thread.id).length > 0;
+
+    return {
+      tools: isActiveAutomationThread
+        ? ["omnyo_automation_report_problem"]
+        : [],
+      skills: [],
+    };
+  });
 
   const transientTurnFailures = new Map<string, boolean>();
 

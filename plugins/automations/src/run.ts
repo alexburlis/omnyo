@@ -112,9 +112,12 @@ function isProjectGoneError(error: unknown): boolean {
 
 function renderAutomationDueMessage(args: {
   automationId: string;
+  startedAt: number;
   prompt: string;
 }): string {
-  return `[omnyo automation due:${args.automationId}]\n\n${args.prompt}`;
+  const startedAtIso = new Date(args.startedAt).toISOString();
+
+  return `[omnyo automation due:${args.automationId} · started ${startedAtIso}]\n\n${args.prompt}`;
 }
 
 function unusableThreadReason(thread: SdkThread): string | null {
@@ -173,6 +176,7 @@ export async function executeAgentRun(
         environment: args.execution.environment,
         prompt: renderAutomationDueMessage({
           automationId: args.automation.id,
+          startedAt: args.run.startedAt,
           prompt: args.execution.prompt,
         }),
         title: args.automation.name,
@@ -297,6 +301,7 @@ async function reuseTargetThreadForRun(
         type: "text",
         text: renderAutomationDueMessage({
           automationId: args.automation.id,
+          startedAt: args.run.startedAt,
           prompt: args.execution.prompt,
         }),
         mentions: [],

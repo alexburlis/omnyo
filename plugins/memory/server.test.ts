@@ -112,6 +112,8 @@ describe("omnyo-plugin-memory", () => {
     expect(instructions).toContain(projectA.id);
     expect(instructions).toContain("turbo-validation");
     expect(instructions).not.toContain("other-project");
+    expect(instructions).not.toContain("proactively save");
+    expect(instructions).toContain("only when the user asks");
     expect(instructions?.length).toBeLessThanOrEqual(3_900);
   });
 
