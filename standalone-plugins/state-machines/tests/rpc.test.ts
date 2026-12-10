@@ -949,4 +949,79 @@ describe("public RPC boundary", () => {
     );
     expect(f.service.listInstanceThreadInvocations(instance.instanceId)).toHaveLength(100);
   });
+
+  test("suppresses skipped failures superseded by newer cycles or in-cycle recovery", async () => {
+    const f = fixture();
+    const { instance } = await publish(f, agentGraph);
+    signal(f.service, instance.instanceId);
+    await f.service.tick();
+    const active = f.adapter.starts[0]!;
+    f.adapter.observations.set(active.attemptId, {
+      status: "running",
+      confirmedLive: true,
+      threadId: `thread-${active.attemptId}`,
+    });
+    f.advance();
+    await f.service.tick();
+
+    const insertRow = f.database.prepare(`
+      INSERT INTO sm_invocations
+      SELECT ?, instance_id, ?, ?, environment_id, 0, 1, due_at,
+        json_set(document, '$.invocationId', ?, '$.entryId', ?, '$.attempt', ?, '$.owned', json('false'),
+          '$.retired', json('true'), '$.status', ?, '$.threadId', ?,
+          '$.context', json(?), '$.dispatchedAt', ?)
+      FROM sm_invocations WHERE id=?
+    `);
+
+    const seed = (
+      id: string,
+      status: "failed" | "succeeded",
+      runId: string,
+      issueKey: string,
+      dispatchedAt: number,
+      attempt = 1,
+    ) => {
+      insertRow.run(
+        id,
+        `ent_${id}`,
+        status,
+        id,
+        `ent_${id}`,
+        attempt,
+        status,
+        `thr_${id}`,
+        JSON.stringify({ runId, issueKey, shortId: issueKey, issueTitle: "Fixed bug" }),
+        dispatchedAt,
+        active.invocationId,
+      );
+    };
+
+    // Issue 42 failed in cycle 1, then succeeded in cycle 2 -> neither appears as skipped.
+    seed("inv_42_old_fail", "failed", "run_42_v1", "OMNYO-42", 10);
+    seed("inv_42_new_ok", "succeeded", "run_42_v2", "OMNYO-42", 20);
+
+    // Issue 99 failed in cycle 1 and cycle 2 -> only newest cycle 2 stays skipped.
+    seed("inv_99_old_fail", "failed", "run_99_v1", "OMNYO-99", 30);
+    seed("inv_99_new_fail", "failed", "run_99_v2", "OMNYO-99", 40);
+
+    // Issue 77 failed on attempt 1 then recovered on attempt 2 in the same cycle -> suppressed.
+    seed("inv_77_try1_fail", "failed", "run_77_v1", "OMNYO-77", 50, 1);
+    seed("inv_77_try2_ok", "succeeded", "run_77_v1", "OMNYO-77", 60, 2);
+
+    const result = stateMachinesRpc.sm_sidebar_list.output.parse(
+      await f.handlers.sm_sidebar_list({ projectId: null }, ownerRpcContext),
+    );
+
+    if (!result.ok) throw new Error(result.error.message);
+    const projected = result.value[0]?.instances[0];
+    expect(projected?.skippedExceptionCount).toBe(1);
+    expect(projected?.openBlockedCount).toBe(1);
+
+    const skippedSteps = projected?.cycles
+      .flatMap((cycle) => cycle.steps)
+      .filter((step) => step.skipped)
+      .map((step) => step.invocationId);
+
+    expect(skippedSteps).toEqual(["inv_99_new_fail"]);
+  });
 });

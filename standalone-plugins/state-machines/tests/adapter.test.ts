@@ -698,4 +698,213 @@ describe("Omnyo action adapter boundaries", () => {
     expect(host.harness.sdk.callsTo("threads.stop")).toHaveLength(0);
     expect(host.harness.sdk.callsTo("threads.archive")).toHaveLength(0);
   });
+
+  it("defers settlement during provider-retry decisions, scheduled retries, and concurrency queues", async () => {
+    const request = agentInvocation();
+    let displayStatus: "idle" | "starting" | "stopping" | "pending" = "starting";
+
+    let queuedMessages: Array<{
+      id: string;
+      threadId: string;
+      sendAt: number | null;
+      waitingOn?: { kind: string; pluginId?: string; reason?: string } | null;
+      failureReason: string | null;
+      payload: { kind: string };
+    }> = [];
+
+    let events: Array<{ type: string; data?: unknown }> = [];
+    let failures: Array<{ state: "deciding" | "held" | "actionable" }> = [];
+
+    let continuationPending = false;
+    let continuationRetryAt: number | null = null;
+
+    const { adapter } = makeAdapter({
+      threads: {
+        get: () =>
+          makeThreadResponse({
+            id: "thr_owned",
+            projectId: request.projectId,
+            originPluginId: "state-machines",
+            status: failures.length > 0 ? "error" : "idle",
+            queuedMessageCount: queuedMessages.length,
+            runtime: { displayStatus },
+          }),
+        getPluginMetadata: () => workerMetadata(request),
+        timeline: () => ({ activeWorkflows: [], activeBackgroundCommands: [] }),
+        interactions: { list: () => [] },
+        queuedMessages: {
+          list: () => queuedMessages,
+          delete: () => ({ ok: true }),
+        },
+        events: { list: () => events },
+        experimental_continuationState: () => ({
+          pending: continuationPending,
+          retryAt: continuationRetryAt,
+        }),
+      },
+      experimental_inbox: {
+        failures: () => ({ failures }),
+      },
+    });
+
+    expect(await adapter.inspect(request)).toMatchObject({
+      status: "running",
+      confirmedLive: true,
+    });
+    displayStatus = "stopping";
+    expect(await adapter.inspect(request)).toMatchObject({
+      status: "running",
+      confirmedLive: true,
+    });
+
+    displayStatus = "pending";
+    queuedMessages = [
+      {
+        id: "q_initial",
+        threadId: "thr_owned",
+        sendAt: null,
+        waitingOn: { kind: "plugin", pluginId: "concurrency-limit", reason: "Host limit reached" },
+        failureReason: null,
+        payload: { kind: "inline" },
+      },
+    ];
+    expect(await adapter.inspect(request)).toMatchObject({
+      status: "running",
+      confirmedLive: true,
+      deferred: { kind: "concurrency-queue" },
+    });
+
+    displayStatus = "idle";
+    queuedMessages = [
+      {
+        id: "q_initial_idle",
+        threadId: "thr_owned",
+        sendAt: null,
+        failureReason: null,
+        payload: { kind: "message" },
+      },
+    ];
+    expect(await adapter.inspect(request)).toMatchObject({
+      status: "running",
+      confirmedLive: true,
+      deferred: { kind: "concurrency-queue" },
+    });
+
+    queuedMessages = [
+      {
+        id: "q_retry",
+        threadId: "thr_owned",
+        sendAt: 1_800_000_000_000,
+        failureReason: null,
+        payload: { kind: "retry" },
+      },
+    ];
+    expect(await adapter.inspect(request)).toMatchObject({
+      status: "running",
+      confirmedLive: true,
+      deferred: { kind: "provider-retry", resumeAt: 1_800_000_000_000 },
+    });
+
+    queuedMessages = [];
+    events = [
+      {
+        type: "turn/completed",
+        data: { status: "failed", error: { message: "Rate limit" } },
+      },
+    ];
+    failures = [{ state: "deciding" }];
+    expect(await adapter.inspect(request)).toMatchObject({
+      status: "running",
+      confirmedLive: false,
+      deferred: { kind: "retry-decision" },
+    });
+
+    failures = [{ state: "held" }];
+    continuationPending = true;
+    continuationRetryAt = 1_800_060_000_000;
+    expect(await adapter.inspect(request)).toMatchObject({
+      status: "running",
+      confirmedLive: true,
+      deferred: { kind: "provider-retry", resumeAt: 1_800_060_000_000 },
+    });
+
+    failures = [{ state: "actionable" }];
+    continuationPending = false;
+    continuationRetryAt = null;
+    expect(await adapter.inspect(request)).toMatchObject({
+      status: "quiescent",
+      confirmedLive: false,
+      result: { type: "failed" },
+    });
+  });
+
+  it("drains queued messages on cancel and retire without stopping a pending or idle unstarted thread", async () => {
+    const request = { ...agentInvocation(), homeThreadId: "thr_home" };
+
+    interface TestQueuedRow {
+      id: string;
+      threadId: string;
+      sendAt: number | null;
+      failureReason: string | null;
+      payload: { kind: string };
+    }
+
+    const queuedRows: TestQueuedRow[] = [
+      {
+        id: "q_1",
+        threadId: "thr_owned",
+        sendAt: null,
+        failureReason: null,
+        payload: { kind: "inline" },
+      },
+    ];
+
+    const { host, adapter } = makeAdapter({
+      threads: {
+        get: () =>
+          makeThreadResponse({
+            id: "thr_owned",
+            projectId: request.projectId,
+            originPluginId: "state-machines",
+            status: "pending",
+            queuedMessageCount: queuedRows.length,
+            runtime: { displayStatus: "pending" },
+          }),
+        getPluginMetadata: () => workerMetadata(request),
+        timeline: () => ({ activeWorkflows: [], activeBackgroundCommands: [] }),
+        interactions: { list: () => [] },
+        events: { list: () => [] },
+        queuedMessages: {
+          list: () => [...queuedRows],
+          delete: ({ queuedMessageId }: { queuedMessageId: string }) => {
+            const index = queuedRows.findIndex((row) => row.id === queuedMessageId);
+
+            if (index >= 0) queuedRows.splice(index, 1);
+
+            return { ok: true };
+          },
+        },
+        stop: () => ({ ok: true }),
+      },
+    });
+
+    const cancelled = await adapter.cancel(request);
+    expect(cancelled).toMatchObject({
+      status: "quiescent",
+      confirmedLive: false,
+      result: { type: "cancelled" },
+    });
+    expect(queuedRows).toHaveLength(0);
+    expect(host.harness.sdk.callsTo("threads.stop")).toHaveLength(0);
+
+    queuedRows.push({
+      id: "q_late_retry",
+      threadId: "thr_owned",
+      sendAt: 1_800_000_000_000,
+      failureReason: null,
+      payload: { kind: "retry" },
+    });
+    await adapter.retire!(request);
+    expect(queuedRows).toHaveLength(0);
+  });
 });

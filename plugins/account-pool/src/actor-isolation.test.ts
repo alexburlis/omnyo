@@ -22,6 +22,7 @@ import {
   type ParentPool,
 } from "./parent-pool.js";
 import { createAccountPoolPlugin } from "./server.js";
+import { retryAvailabilityMethod } from "./retry-contract.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -916,4 +917,156 @@ it("issues route-restricted model-list tokens and actor-scoped health and notice
       hostId: "host-test",
     }),
   ).resolves.toBeNull();
+});
+
+it("allows unattended provider-retry plugin lookups scoped to each thread owner without crossing actors", async () => {
+  const { api, harness } = createFakePluginHost({
+    pluginId: "account-pool",
+    sdk: {
+      hosts: { list: async () => [{ id: "host-test", name: "Test" }] },
+      threads: {
+        events: {
+          list: async () => [
+            {
+              data: {
+                requestId: "creq_retry_1",
+                execution: { model: "gpt-6.2-sol" },
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+
+  harness.behavior.experimental_setTeamMembers([
+    {
+      userId: "user-a",
+      role: "member",
+      displayName: "User A",
+      handle: "user-a",
+      avatarUrl: null,
+      githubLogin: null,
+      membershipGeneration: 1,
+    },
+  ]);
+
+  await createAccountPoolPlugin({ env: {} })(api);
+  cleanups.push(() => harness.lifecycle.dispose());
+
+  const ownerCaller = {
+    experimental_callerUser: { userId: "local-owner", role: "owner" as const },
+  };
+
+  const memberCaller = {
+    experimental_callerUser: { userId: "user-a", role: "member" as const },
+  };
+
+  await harness.callRpc(
+    "account.add",
+    {
+      provider: "codex",
+      apiKey: "sk-owner",
+      priority: 1,
+      label: "owner-codex",
+    },
+    ownerCaller,
+  );
+
+  const memberAccount = accountSchema.parse(
+    await harness.callRpc(
+      "account.add",
+      {
+        provider: "codex",
+        apiKey: "sk-member",
+        priority: 1,
+        label: "member-codex",
+      },
+      memberCaller,
+    ),
+  );
+
+  harness.experimental_setThreadOwner("thr_owner", "local-owner");
+  harness.experimental_setThreadOwner("thr_member", "user-a");
+
+  await harness.behavior.resolveProviderEnv("codex", {
+    threadId: "thr_owner",
+    projectId: "proj-1",
+    hostId: "host-test",
+    actorUserId: "local-owner",
+  });
+  await harness.behavior.resolveProviderEnv("codex", {
+    threadId: "thr_member",
+    projectId: "proj-1",
+    hostId: "host-test",
+    actorUserId: "user-a",
+  });
+
+  const providerRetryCaller = {
+    experimental_caller: {
+      kind: "plugin" as const,
+      pluginId: "provider-retry",
+    },
+    experimental_callerUser: null,
+  };
+
+  await expect(
+    harness.callRpc(
+      retryAvailabilityMethod,
+      { threadId: "thr_owner", requestId: "creq_retry_1" },
+      providerRetryCaller,
+    ),
+  ).resolves.toEqual({ kind: "ready" });
+
+  await expect(
+    harness.callRpc(
+      retryAvailabilityMethod,
+      { threadId: "thr_member", requestId: "creq_retry_1" },
+      providerRetryCaller,
+    ),
+  ).resolves.toEqual({ kind: "ready" });
+
+  await harness.callRpc(
+    "account.disable",
+    { id: memberAccount.id },
+    memberCaller,
+  );
+
+  await expect(
+    harness.callRpc(
+      retryAvailabilityMethod,
+      { threadId: "thr_member", requestId: "creq_retry_1" },
+      providerRetryCaller,
+    ),
+  ).resolves.toEqual({ kind: "unavailable", reason: "no-enabled-account" });
+
+  await expect(
+    harness.callRpc(
+      retryAvailabilityMethod,
+      { threadId: "thr_owner", requestId: "creq_retry_1" },
+      providerRetryCaller,
+    ),
+  ).resolves.toEqual({ kind: "ready" });
+
+  await expect(
+    harness.callRpc(
+      retryAvailabilityMethod,
+      { threadId: "thr_unknown", requestId: "creq_retry_1" },
+      providerRetryCaller,
+    ),
+  ).resolves.toEqual({ kind: "not-routed" });
+
+  await expect(
+    harness.callRpc(
+      retryAvailabilityMethod,
+      { threadId: "thr_owner", requestId: "creq_retry_1" },
+      {
+        experimental_caller: {
+          kind: "plugin" as const,
+          pluginId: "other-plugin",
+        },
+        experimental_callerUser: null,
+      },
+    ),
+  ).rejects.toThrow("owner");
 });

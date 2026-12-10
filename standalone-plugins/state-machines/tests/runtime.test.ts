@@ -807,3 +807,53 @@ test("authorize RPC errors and non-external-write denials fail closed without au
     reason: "Step precondition check refused execution before start.",
   });
 });
+
+test("deferred concurrency-queue and provider-retry waits extend step deadlines while active stalls still time out", async () => {
+  const { f, instance, invocation } = await startAgent();
+
+  const initialDeadline = f.service.inspectInstance({ instanceId: instance.instanceId }).steps[0]
+    ?.deadlineAt;
+
+  expect(initialDeadline).toBe(f.time() + 30_000);
+
+  f.adapter.settle(invocation, {
+    status: "running",
+    confirmedLive: true,
+    deferred: { kind: "concurrency-queue" },
+  });
+  await advanceTick(f, 20_000);
+
+  const afterQueueTick = f.service.inspectInstance({ instanceId: instance.instanceId });
+  expect(afterQueueTick.steps[0]?.status).toBe("running");
+  expect(afterQueueTick.steps[0]?.deadlineAt).toBe(f.time() + 30_000);
+
+  await advanceTick(f, 15_000);
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).steps[0]?.status).toBe(
+    "running",
+  );
+
+  const resumeAt = f.time() + 120_000;
+  f.adapter.settle(invocation, {
+    status: "running",
+    confirmedLive: true,
+    deferred: { kind: "provider-retry", resumeAt },
+  });
+  await advanceTick(f, 5_000);
+
+  const afterRetryTick = f.service.inspectInstance({ instanceId: instance.instanceId });
+  expect(afterRetryTick.steps[0]?.status).toBe("running");
+  expect(afterRetryTick.steps[0]?.deadlineAt).toBe(resumeAt + 30_000);
+
+  f.adapter.settle(invocation, { status: "running", confirmedLive: true });
+  await advanceTick(f, 120_000);
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).steps[0]?.status).toBe(
+    "running",
+  );
+
+  await advanceTick(f, 35_000);
+  f.adapter.settle(invocation, { status: "quiescent", confirmedLive: false });
+  await advanceTick(f, 1_000);
+  expect(f.service.inspectInstance({ instanceId: instance.instanceId }).stateId).toBe(
+    "needs-person",
+  );
+});

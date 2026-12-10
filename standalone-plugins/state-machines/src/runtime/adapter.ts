@@ -45,6 +45,11 @@ export interface InvocationResult {
   payload: JsonValue;
 }
 
+export interface DeferredExecution {
+  kind: "concurrency-queue" | "provider-retry" | "retry-decision";
+  resumeAt?: number | null;
+}
+
 export interface InvocationObservation {
   status: "running" | "quiescent" | "not-found" | "uncertain";
   confirmedLive: boolean;
@@ -53,6 +58,7 @@ export interface InvocationObservation {
   retrySafe?: boolean;
   retainedBytes?: number;
   waitingForPerson?: { threadId: string; interactionId: string };
+  deferred?: DeferredExecution;
   reason?: string;
 }
 

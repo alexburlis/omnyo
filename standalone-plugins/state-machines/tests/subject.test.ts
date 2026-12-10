@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  cleanSubjectTitle,
   extractContextSubject,
   extractInvocationSubject,
   formatStepThreadTitle,
@@ -17,8 +18,18 @@ describe("invocation subject extraction", () => {
     expect(subject).toEqual({
       key: "asrun_4322a27763734fefb1d1141ff135ebb2",
       label: "OMNYO-N",
-      title: "?(assets/startup-shell-plugins-CqzNHYok)",
+      title: "startup-shell-plugins",
     });
+  });
+
+  it("cleans bundler hashes, plugin-app-assets, and anonymous frame wrappers", () => {
+    expect(cleanSubjectTitle("?(assets/startup-shell-plugins-CFJ-XVl2)")).toBe(
+      "startup-shell-plugins",
+    );
+    expect(cleanSubjectTitle("?(api/v1/plugin-app-assets/0123abcd/app)")).toBe("plugin app bundle");
+    expect(cleanSubjectTitle("?(src/main.ts)")).toBe("src/main.ts");
+    expect(cleanSubjectTitle("?(assets/startup-shell-settings)")).toBe("startup-shell-settings");
+    expect(cleanSubjectTitle("Fix race condition")).toBe("Fix race condition");
   });
 
   it("extracts PR number or nested issue subject cleanly", () => {

@@ -13,6 +13,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { useMemo } from "react";
 
+import { cleanSubjectTitle } from "../../subject.js";
 import { useSmClient } from "../data/client.js";
 import type { SidebarCycle, SidebarInstance, SidebarMachine } from "../data/contract.js";
 import { QueryStore, useLiveRefresh, useStoreQuery } from "../data/query.js";
@@ -128,29 +129,45 @@ function resolvePresence(args: {
   return "idle";
 }
 
-function replicationStopTitle(step: SidebarStep): string {
-  const reason = step.failureReason?.replace(/\s+/g, " ").trim();
+function stepStopReason(step: SidebarStep): string {
+  const prefix = step.stateId === "reproduce" ? "Replication" : "Step";
+  const reason = step.failureReason?.replace(/\s+/g, " ").trim() ?? "";
 
-  if (step.status === "timed-out" || /^timed out[.!]?$/i.test(reason ?? "")) {
-    return "Replication timed out";
+  if (step.status === "timed-out" || /^timed out[.!]?$/i.test(reason)) {
+    return `${prefix} timed out`;
   }
 
-  if (/not authenticated with .*hardware keys?/i.test(reason ?? "")) {
+  if (/not authenticated with .*hardware keys?/i.test(reason)) {
     return "Hardware key required";
   }
 
-  if (/flagged for possible cybersecurity risk/i.test(reason ?? "")) {
+  if (/flagged for possible cybersecurity risk/i.test(reason)) {
     return "Provider cybersecurity block";
+  }
+
+  const usageLimitAt = /hit your usage limit.*try again at\s+([^.]+)/i.exec(reason);
+
+  if (usageLimitAt) {
+    const when = (usageLimitAt[1] ?? "")
+      .replace(/,\s*\d{4}\b/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    return when ? `Usage limit until ${when}` : "Usage limit reached";
+  }
+
+  if (/hit your usage limit|usage limit reached/i.test(reason)) {
+    return "Usage limit reached";
   }
 
   if (reason) return reason;
 
-  return step.status === "uncertain" ? "Replication outcome unknown" : "Replication failed";
+  return step.status === "uncertain" ? `${prefix} outcome unknown` : `${prefix} failed`;
 }
 
 function formatCycleLabel(cycle: SidebarCycle): string {
   const label = cycle.label.trim();
-  const title = cycle.title?.trim() ?? "";
+  const title = cleanSubjectTitle(cycle.title) ?? "";
 
   if (!title || title === label) return label;
 
@@ -283,7 +300,7 @@ function classifyCycle(args: {
 
   const result = {
     label: formatCycleLabel(cycle),
-    stopReason: problemStep?.stateId === "reproduce" ? replicationStopTitle(problemStep) : null,
+    stopReason: problemStep ? stepStopReason(problemStep) : null,
     rowState,
     completedAt,
     sortOrder: Math.max(cycle.updatedAt, latestThreadUpdatedAt),

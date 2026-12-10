@@ -159,6 +159,53 @@ function stepFailed(reason: string): Observation {
   };
 }
 
+const VITE_HASH_SUFFIX = /-(?=[A-Za-z0-9_-]*[A-Z0-9])[A-Za-z0-9_-]{8}$/;
+
+function cleanSentryCulprit(raw: string | null | undefined): string {
+  const trimmed = (raw ?? "").trim();
+
+  if (!trimmed) return "";
+
+  const frameMatch = /^\?\((.+)\)$/.exec(trimmed);
+  const inner = (frameMatch?.[1] ?? trimmed).trim();
+
+  if (!inner) return "";
+
+  const pluginAssetMatch = /^api\/v1\/plugin-app-assets\/[^/]+\/(.+)$/.exec(inner);
+
+  if (pluginAssetMatch) {
+    const assetName = pluginAssetMatch[1]
+      .replace(/\.(?:[cm]?js|map)$/i, "")
+      .replace(VITE_HASH_SUFFIX, "")
+      .trim();
+
+    return assetName ? `plugin ${assetName} bundle` : "plugin bundle";
+  }
+
+  const assetMatch = /^(?:assets|chunks)\/(.+)$/.exec(inner);
+
+  if (assetMatch) {
+    return assetMatch[1]
+      .replace(/\.(?:[cm]?js|map)$/i, "")
+      .replace(VITE_HASH_SUFFIX, "")
+      .trim();
+  }
+
+  return frameMatch ? inner : trimmed;
+}
+
+/** Derives a readable, non-PII issue title from Sentry incident metadata. */
+export function formatSentryIssueTitle(
+  candidate: Pick<Incident, "title" | "culprit" | "exceptionType">,
+): string {
+  return (
+    cleanSentryCulprit(candidate.title) ||
+    cleanSentryCulprit(candidate.culprit) ||
+    (candidate.exceptionType ?? "").trim() ||
+    "Error"
+  );
+}
+
 type RpcInput = Parameters<PluginApi["sdk"]["plugins"]["callRpc"]>[0]["input"];
 
 export class SentryAutoSolve {
@@ -210,6 +257,27 @@ export class SentryAutoSolve {
           route.projectId === projectId &&
           (!routeIdFilter || route.id === routeIdFilter),
       );
+  }
+
+  private dailyAttemptBudget(instanceId: string, day: string, dailyLimit: number) {
+    const counts = z
+      .object({ counted: z.number(), failed: z.number() })
+      .parse(
+        this.db
+          .prepare(
+            "SELECT COALESCE(SUM(CASE WHEN state IN ('active','completed','skipped') THEN 1 ELSE 0 END), 0) AS counted, COALESCE(SUM(CASE WHEN state='failed' THEN 1 ELSE 0 END), 0) AS failed FROM auto_solve_attempts WHERE instance_id=? AND day=?",
+          )
+          .get(instanceId, day),
+      );
+
+    const failedCap = Math.max(dailyLimit * 2, 10);
+
+    return {
+      allowed: counts.counted < dailyLimit && counts.failed < failedCap,
+      used: counts.counted,
+      failedToday: counts.failed,
+      failedCap,
+    };
   }
 
   async authorize(invocation: AutoSolveInvocation) {
@@ -512,19 +580,14 @@ export class SentryAutoSolve {
     }
 
     const day = new Date().toISOString().slice(0, 10);
+    const budget = this.dailyAttemptBudget(invocation.instanceId, day, config.dailyLimit);
 
-    const usedToday = z
-      .object({ count: z.number() })
-      .parse(
-        this.db
-          .prepare(
-            "SELECT COUNT(*) AS count FROM auto_solve_attempts WHERE instance_id=? AND day=?",
-          )
-          .get(invocation.instanceId, day),
-      ).count;
-
-    if (usedToday >= config.dailyLimit) {
-      logs.push(`Daily attempt limit reached (${usedToday}/${config.dailyLimit}).`);
+    if (!budget.allowed) {
+      logs.push(
+        budget.used >= config.dailyLimit
+          ? `Daily attempt limit reached (${budget.used}/${config.dailyLimit}).`
+          : `Daily failure safety cap reached (${budget.failedToday}/${budget.failedCap}).`,
+      );
 
       return stepResult("no-issues");
     }
@@ -601,17 +664,9 @@ export class SentryAutoSolve {
 
       if (!this.runner.store.automaticIssueAvailable(candidate)) return false;
 
-      const used = z
-        .object({ count: z.number() })
-        .parse(
-          this.db
-            .prepare(
-              "SELECT COUNT(*) AS count FROM auto_solve_attempts WHERE instance_id=? AND day=?",
-            )
-            .get(invocation.instanceId, day),
-        ).count;
-
-      if (used >= config.dailyLimit) return false;
+      if (!this.dailyAttemptBudget(invocation.instanceId, day, config.dailyLimit).allowed) {
+        return false;
+      }
 
       this.db.prepare("INSERT INTO auto_solve_attempts VALUES (?,?,?,?,?,?,?,?,?,?)").run(
         runId,
@@ -724,7 +779,7 @@ export class SentryAutoSolve {
       issueKey: candidate.key,
       issueId: candidate.id,
       shortId: candidate.shortId,
-      issueTitle: candidate.title ?? candidate.culprit ?? candidate.exceptionType,
+      issueTitle: formatSentryIssueTitle(candidate),
       issueUrl: candidate.url,
       issueSummary,
       worktreePath: createdWt.path,
