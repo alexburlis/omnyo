@@ -22,6 +22,8 @@ const ENROLL_KEY_TTL_SECONDS = 60 * 15;
 
 const DAEMON_KEY_CACHE_TTL_MS = 30_000;
 
+const INVALID_DAEMON_KEY_CACHE_TTL_MS = 60_000;
+
 const DAEMON_KEY_CACHE_MAX_ENTRIES = 1024;
 
 const MACHINE_AUTH_SYSTEM_USER_ID = "omnyo-machine-auth-system-user";
@@ -201,7 +203,23 @@ export async function createMachineAuthService(
     { result: ApiKeyVerificationResult; validUntilMs: number }
   >();
 
+  const invalidDaemonKeyCache = new Map<string, number>();
+
   const pendingDaemonVerifications = new Set<Set<string>>();
+
+  function cacheInvalidDaemonKey(cacheKey: string, nowMs: number): void {
+    invalidDaemonKeyCache.delete(cacheKey);
+    invalidDaemonKeyCache.set(
+      cacheKey,
+      nowMs + INVALID_DAEMON_KEY_CACHE_TTL_MS,
+    );
+
+    while (invalidDaemonKeyCache.size > DAEMON_KEY_CACHE_MAX_ENTRIES) {
+      const oldest = invalidDaemonKeyCache.keys().next();
+
+      if (!oldest.done) invalidDaemonKeyCache.delete(oldest.value);
+    }
+  }
 
   function invalidateDaemonHostKeys(hostId: string): void {
     for (const invalidatedHosts of pendingDaemonVerifications) {
@@ -350,6 +368,8 @@ export async function createMachineAuthService(
         userId: await systemUserId(),
       },
     });
+
+    invalidDaemonKeyCache.clear();
 
     return {
       key: created.key,
@@ -525,6 +545,17 @@ export async function createMachineAuthService(
 
       daemonKeyCache.delete(cacheKey);
 
+      const invalidUntilMs = invalidDaemonKeyCache.get(cacheKey);
+
+      if (invalidUntilMs !== undefined && startedAt < invalidUntilMs) {
+        invalidDaemonKeyCache.delete(cacheKey);
+        invalidDaemonKeyCache.set(cacheKey, invalidUntilMs);
+
+        return null;
+      }
+
+      invalidDaemonKeyCache.delete(cacheKey);
+
       const invalidatedHosts = new Set<string>();
       pendingDaemonVerifications.add(invalidatedHosts);
 
@@ -534,8 +565,13 @@ export async function createMachineAuthService(
           token,
         });
 
+        if (!result) {
+          cacheInvalidDaemonKey(cacheKey, Date.now());
+
+          return null;
+        }
+
         if (
-          !result ||
           invalidatedHosts.has(result.metadata.hostId) ||
           (result.expiresAtMs !== null && Date.now() >= result.expiresAtMs)
         ) {
