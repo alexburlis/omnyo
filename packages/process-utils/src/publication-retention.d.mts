@@ -31,3 +31,12 @@ export function verifyDesktopPublication(
   manifest: unknown,
 ): Promise<void>;
 export function runtimePublicationTreeDigest(root: string): Promise<string>;
+export function assertPublicationStorageBudget(
+  root: string,
+  expectedBytes: number,
+  limitBytes: number,
+): Promise<{
+  retainedBytes: number;
+  expectedBytes: number;
+  limitBytes: number;
+}>;
