@@ -46,10 +46,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
-import {
-  AccountContextMenu,
-  openSettingsDestination,
-} from "@/components/layout/AccountContextMenu";
+import { AccountContextMenu } from "@/components/layout/AccountContextMenu";
 import {
   classifyOpenIntent,
   type OpenIntent,
@@ -1206,11 +1203,7 @@ export function AppNavRail({
             <ContextMenuSeparator />
           </>
         ) : null}
-        <ContextMenuItem
-          onSelect={() =>
-            openSettingsDestination(SETTINGS_ROUTE_PATH, navigate)
-          }
-        >
+        <ContextMenuItem onSelect={() => void navigate(SETTINGS_ROUTE_PATH)}>
           <Icon name="Settings" aria-hidden="true" />
           Settings
         </ContextMenuItem>
@@ -1269,9 +1262,8 @@ function RailMachinesButton() {
       className="relative"
       onClick={() => {
         machineAttention.acknowledge();
-        openSettingsDestination(
+        void navigate(
           machineAttention.targetPath ?? getSettingsRoutePath("machines"),
-          navigate,
         );
       }}
     >

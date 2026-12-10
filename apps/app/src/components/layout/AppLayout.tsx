@@ -699,11 +699,7 @@ export function AppLayout({ children }: AppLayoutProps) {
     return true;
   });
   useAppCommandHandler("settings.open", () => {
-    const desktop = getOmnyoDesktopInfo();
-
-    if (desktop?.platform === "macos" && desktop.openSettingsWindow)
-      desktop.openSettingsWindow();
-    else void navigate(settingsRoutePath);
+    void navigate(settingsRoutePath);
 
     return true;
   });

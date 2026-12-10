@@ -62,25 +62,8 @@ function mountCornerMenu() {
 }
 
 describe("AccountAvatar and AccountContextMenu", () => {
-  it("opens or focuses the native macOS Settings singleton from Open Settings without changing the route", async () => {
-    const openSettingsWindow = vi.fn();
-    vi.stubGlobal("omnyoDesktop", { platform: "macos", openSettingsWindow });
-    mountCornerMenu();
-    fireEvent.contextMenu(
-      screen.getByRole("button", { name: "Account corner" }),
-      {
-        button: 2,
-      },
-    );
-
-    await screen.findByRole("menu", { name: "Ada Lovelace account menu" });
-    fireEvent.click(screen.getByRole("menuitem", { name: "Open Settings" }));
-    expect(openSettingsWindow).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("location").textContent).toBe("/");
-  });
-
-  it.each(["windows", "linux"])(
-    "navigates to Settings on %s even when the desktop API exists",
+  it.each(["macos", "windows", "linux"])(
+    "opens Settings in the current window on %s and ignores a legacy Settings window API",
     async (platform) => {
       const openSettingsWindow = vi.fn();
       vi.stubGlobal("omnyoDesktop", { platform, openSettingsWindow });

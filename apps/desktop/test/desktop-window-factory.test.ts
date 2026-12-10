@@ -339,38 +339,6 @@ async function createFactoryHarness(
 }
 
 describe("desktop window factory", () => {
-  it("creates a Settings utility window without persisting it as an application window", async () => {
-    const { factory, createdWindows, userDataPath } =
-      await createFactoryHarness();
-
-    await factory.createWindow({
-      initialUrl: null,
-      stateKey: null,
-      role: "settings",
-    });
-    expect(createdWindows[0]?.options).toMatchObject({
-      width: 720,
-      height: 560,
-      minWidth: 640,
-      minHeight: 420,
-      useContentSize: true,
-      minimizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      frame: true,
-      title: "Settings",
-      webPreferences: {
-        additionalArguments: [
-          "--omnyo-window-vibrancy=sidebar",
-          "--omnyo-window-role=settings",
-        ],
-      },
-    });
-    await factory.persistOpenWindows();
-    expect(await readPersistedWindowStateEntries({ userDataPath })).toEqual([]);
-    expect(factory.focusFirstWindow()).toBe(false);
-  });
-
   it.each([false, true])(
     "releases navigation ownership after a window is destroyed (quitting: %s)",
     async (quitting) => {
@@ -1032,7 +1000,7 @@ describe("desktop window navigation recovery", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("targets app navigation without disturbing Settings and preserves Settings on server changes", async () => {
+  it("targets navigation at one window and reloads every window on server changes", async () => {
     const { createdWindows, factory } = await createFactoryHarness();
     await factory.createWindow({
       initialUrl: "http://127.0.0.1:38886",
@@ -1043,18 +1011,11 @@ describe("desktop window navigation recovery", () => {
       stateKey: "window-b",
     });
 
-    await factory.createWindow({
-      initialUrl: "http://127.0.0.1:38886/settings?window=settings",
-      stateKey: "window-settings",
-      role: "settings",
-    });
-
     const first = createdWindows[0];
     const second = createdWindows[1];
-    const settings = createdWindows[2];
 
-    if (!first || !second || !settings) {
-      throw new Error("Expected two app windows and Settings");
+    if (!first || !second) {
+      throw new Error("Expected two app windows");
     }
 
     await factory.loadUrl({
@@ -1070,17 +1031,11 @@ describe("desktop window navigation recovery", () => {
       "http://127.0.0.1:38886/plugins/skill-discovery/browse/import/seo-skills/" +
         "b".repeat(64),
     ]);
-    expect(settings.loadedUrls).toEqual([
-      "http://127.0.0.1:38886/settings?window=settings",
-    ]);
 
     await factory.loadUrl({ url: "https://new.example.test/" });
 
     expect(first.loadedUrls.at(-1)).toBe("https://new.example.test/");
     expect(second.loadedUrls.at(-1)).toBe("https://new.example.test/");
-    expect(settings.loadedUrls.at(-1)).toBe(
-      "https://new.example.test/settings?window=settings",
-    );
   });
 
   it("routes omnyo:// import links through openImportLink without opening an external browser", async () => {

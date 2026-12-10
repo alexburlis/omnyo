@@ -10,6 +10,10 @@ import { PageUpdatingBar } from "@/components/ui/page-updating-indicator";
 
 const LAST_PANE = "omnyo.settings.lastPane";
 
+/**
+ * Legacy separate Settings window. Current builds open Settings in the app
+ * window; desktop 1.0.340 and earlier still open this from the native menu bar.
+ */
 export function SettingsWindowShell() {
   const location = useLocation();
   const navigate = useNavigate();
