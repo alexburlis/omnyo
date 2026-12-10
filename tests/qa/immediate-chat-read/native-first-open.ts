@@ -1278,13 +1278,7 @@ async function measure(
   win.destroy();
 }
 
-async function tap(
-  win: BrowserWindow,
-  href: string,
-  kind: string,
-  forward = false,
-  expectImage = true,
-) {
+async function startReadProfile(win: BrowserWindow) {
   const profiling = process.argv.includes("--profile-only");
 
   if (profiling) {
@@ -1293,6 +1287,94 @@ async function tap(
     await win.webContents.debugger.sendCommand("Profiler.enable");
     await win.webContents.debugger.sendCommand("Profiler.start");
   }
+
+  return profiling;
+}
+
+async function finishReadProfile(win: BrowserWindow, kind: string) {
+  const { profile } =
+    await win.webContents.debugger.sendCommand("Profiler.stop");
+
+  const nodes = new Map<
+    number,
+    {
+      callFrame: {
+        functionName: string;
+        url: string;
+        lineNumber?: number;
+        columnNumber?: number;
+      };
+      children?: number[];
+    }
+  >(profile.nodes.map((node: { id: number }) => [node.id, node]));
+
+  const parents = new Map<number, number>();
+
+  for (const [id, node] of nodes)
+    for (const child of node.children ?? []) parents.set(child, id);
+  const counts = new Map<number, { self: number; total: number }>();
+
+  for (let i = 0; i < (profile.samples?.length ?? 0); i++) {
+    const id = profile.samples[i];
+    const duration = profile.timeDeltas?.[i] ?? 0;
+
+    if (!counts.has(id)) counts.set(id, { self: 0, total: 0 });
+    counts.get(id)!.self += duration;
+    let current: number | undefined = id;
+
+    while (current !== undefined) {
+      if (!counts.has(current)) counts.set(current, { self: 0, total: 0 });
+      counts.get(current)!.total += duration;
+      current = parents.get(current);
+    }
+  }
+
+  const publicScript = (url: string) => {
+    const name = url.split("/").at(-1)?.split("?")[0] ?? "";
+
+    return /^[-A-Za-z0-9_.]+\.js$/.test(name) &&
+      existsSync(join(dist, "assets", name))
+      ? name
+      : "";
+  };
+
+  const top = [...counts]
+    .map(([id, count]) => ({
+      function:
+        !live ||
+        publicScript(nodes.get(id)?.callFrame.url ?? "") ||
+        ["(idle)", "(program)", "(garbage collector)", "(root)"].includes(
+          nodes.get(id)?.callFrame.functionName ?? "",
+        )
+          ? (nodes.get(id)?.callFrame.functionName ?? "")
+          : "",
+      script: live
+        ? publicScript(nodes.get(id)?.callFrame.url ?? "")
+        : (nodes.get(id)?.callFrame.url ?? "").split("/").at(-1)?.split("?")[0],
+      lineNumber: nodes.get(id)?.callFrame.lineNumber,
+      columnNumber: nodes.get(id)?.callFrame.columnNumber,
+      selfMs: count.self / 1000,
+      totalMs: count.total / 1000,
+    }))
+    .sort((a, b) => b.selfMs - a.selfMs)
+    .slice(0, 20);
+
+  report.cases.push({
+    kind,
+    spanMs: (profile.endTime - profile.startTime) / 1000,
+    samples: profile.samples?.length ?? 0,
+    top,
+  });
+}
+
+async function tap(
+  win: BrowserWindow,
+  href: string,
+  kind: string,
+  forward = false,
+  expectImage = true,
+) {
+  const profiling = await startReadProfile(win);
 
   const initialTimeOrigin = await evaluate(win, "performance.timeOrigin");
   await evaluate(win, probe(href));
@@ -1308,66 +1390,7 @@ async function tap(
   );
   await collect(win, kind, expectImage);
 
-  if (profiling) {
-    const { profile } =
-      await win.webContents.debugger.sendCommand("Profiler.stop");
-
-    const nodes = new Map<
-      number,
-      {
-        callFrame: {
-          functionName: string;
-          url: string;
-          lineNumber?: number;
-          columnNumber?: number;
-        };
-        children?: number[];
-      }
-    >(profile.nodes.map((node: { id: number }) => [node.id, node]));
-
-    const parents = new Map<number, number>();
-
-    for (const [id, node] of nodes)
-      for (const child of node.children ?? []) parents.set(child, id);
-    const counts = new Map<number, { self: number; total: number }>();
-
-    for (let i = 0; i < (profile.samples?.length ?? 0); i++) {
-      const id = profile.samples[i];
-      const duration = profile.timeDeltas?.[i] ?? 0;
-
-      if (!counts.has(id)) counts.set(id, { self: 0, total: 0 });
-      counts.get(id)!.self += duration;
-      let current: number | undefined = id;
-
-      while (current !== undefined) {
-        if (!counts.has(current)) counts.set(current, { self: 0, total: 0 });
-        counts.get(current)!.total += duration;
-        current = parents.get(current);
-      }
-    }
-
-    const top = [...counts]
-      .map(([id, count]) => ({
-        function: nodes.get(id)?.callFrame.functionName ?? "",
-        script: (nodes.get(id)?.callFrame.url ?? "")
-          .split("/")
-          .at(-1)
-          ?.split("?")[0],
-        lineNumber: nodes.get(id)?.callFrame.lineNumber,
-        columnNumber: nodes.get(id)?.callFrame.columnNumber,
-        selfMs: count.self / 1000,
-        totalMs: count.total / 1000,
-      }))
-      .sort((a, b) => b.selfMs - a.selfMs)
-      .slice(0, 20);
-
-    report.cases.push({
-      kind: "v8-profile-summary",
-      spanMs: (profile.endTime - profile.startTime) / 1000,
-      samples: profile.samples?.length ?? 0,
-      top,
-    });
-  }
+  if (profiling) await finishReadProfile(win, "v8-profile-summary");
 
   const cpuAfter = app
     .getAppMetrics()
@@ -1714,6 +1737,14 @@ async function observePrivateRevisit(
   if (await evaluate(win, `location.pathname===${JSON.stringify(href)}`))
     throw new Error("Private revisit navigation did not leave target");
   await checkpoint(kind);
+  const profiling = await startReadProfile(win);
+  const rendererId = win.webContents.getOSProcessId();
+
+  const cpuSeconds = () =>
+    app.getAppMetrics().find((metric) => metric.pid === rendererId)?.cpu
+      .cumulativeCPUUsage;
+
+  const initialCpu = profiling ? cpuSeconds() : undefined;
   await evaluate(
     win,
     `(() => {
@@ -1758,6 +1789,19 @@ async function observePrivateRevisit(
     })()`,
   );
   await collect(win, kind, false);
+
+  if (profiling) {
+    const finalCpu = cpuSeconds();
+    await finishReadProfile(win, kind + "-v8-profile");
+    report.cases.push({
+      kind: kind + "-renderer-cpu",
+      cpuSeconds:
+        typeof initialCpu === "number" && typeof finalCpu === "number"
+          ? finalCpu - initialCpu
+          : null,
+    });
+  }
+
   report.backReadLifecycle = await evaluate(
     win,
     "globalThis.__finishBackReadTrace()",
