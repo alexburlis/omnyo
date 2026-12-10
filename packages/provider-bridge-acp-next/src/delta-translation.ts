@@ -291,6 +291,7 @@ export function createAcpDeltaTranslator(
   let injectedToolsByName = new Map<string, AcpInjectedTool>();
   const injectedToolBindings = new Map<string, AcpInjectedTool>();
   const pendingInjectedCalls = new Map<string, AcpInjectedTool[]>();
+  const emittedPlanStepsByCall = new Map<string, ThreadEventPlanStep[]>();
 
   function callKey(
     context: AcpDeltaTranslationContext | undefined,
@@ -336,9 +337,17 @@ export function createAcpDeltaTranslator(
   function clearThreadCalls(
     context: AcpDeltaTranslationContext | undefined,
   ): void {
+    const prefix = `${context?.threadId ?? ""} `;
+
     for (const [key] of threadCallEntries(context)) {
       mergedToolCalls.delete(key);
       injectedToolBindings.delete(key);
+    }
+
+    for (const key of emittedPlanStepsByCall.keys()) {
+      if (key.startsWith(prefix)) {
+        emittedPlanStepsByCall.delete(key);
+      }
     }
 
     pendingInjectedCalls.delete(context?.threadId ?? "");
@@ -706,6 +715,9 @@ export function createAcpDeltaTranslator(
         label: report.label,
         ...(report.detail === undefined ? {} : { detail: report.detail }),
       }),
+      ...(classified.planSteps === undefined
+        ? {}
+        : { planSteps: classified.planSteps }),
     };
   }
 
@@ -723,10 +735,55 @@ export function createAcpDeltaTranslator(
       : {
           item: classified.item,
           presentation: { ...classified.presentation, title },
+          ...(classified.planSteps === undefined
+            ? {}
+            : { planSteps: classified.planSteps }),
         };
   }
 
-  function toolCallClose(args: AcpCloseArgs): ThreadDelta {
+  function planStepsSnapshotDelta(
+    steps: ThreadEventPlanStep[],
+    parentRef: string | undefined,
+    noTurnFallback?: DeltaNoTurnFallback,
+  ): ThreadDelta {
+    return {
+      kind: "item.close",
+      key: {
+        channel: PLAN_STEPS_CHANNEL,
+        ...parentRefField(parentRef),
+      },
+      status: "completed",
+      item: { type: "planSteps", steps },
+      presentation: planStepsPresentation(steps),
+      ...(noTurnFallback === undefined ? {} : { noTurnFallback }),
+    };
+  }
+
+  function maybePlanStepsDelta(args: {
+    key: string;
+    steps: ThreadEventPlanStep[] | undefined;
+    parentRef: string | undefined;
+    noTurnFallback?: DeltaNoTurnFallback;
+  }): ThreadDelta[] {
+    if (args.steps === undefined) {
+      return [];
+    }
+
+    if (isDeepStrictEqual(emittedPlanStepsByCall.get(args.key), args.steps)) {
+      return [];
+    }
+
+    emittedPlanStepsByCall.set(args.key, args.steps);
+
+    return [
+      planStepsSnapshotDelta(args.steps, args.parentRef, args.noTurnFallback),
+    ];
+  }
+
+  function toolCallCloseWithPlanSteps(args: AcpCloseArgs): {
+    closeDelta: ThreadDelta;
+    planStepsDeltas: ThreadDelta[];
+  } {
     const classified = withPermissionTitle(
       withDelegationReport(
         classifyCall(args.context, args.event),
@@ -735,7 +792,20 @@ export function createAcpDeltaTranslator(
       args.permissionTitle,
     );
 
-    injectedToolBindings.delete(callKey(args.context, args.event.toolCallId));
+    const key = callKey(args.context, args.event.toolCallId);
+    injectedToolBindings.delete(key);
+
+    const planStepsDeltas =
+      args.status === "completed"
+        ? maybePlanStepsDelta({
+            key,
+            steps: classified.planSteps,
+            parentRef: args.parentRef,
+            noTurnFallback: args.noTurnFallback,
+          })
+        : [];
+
+    emittedPlanStepsByCall.delete(key);
 
     const closeFields =
       classified.item.type === "command"
@@ -743,17 +813,24 @@ export function createAcpDeltaTranslator(
         : genericCloseFields(args.event);
 
     return {
-      kind: "item.close",
-      key: {
-        providerItemId: args.event.toolCallId,
-        ...parentRefField(args.parentRef),
+      closeDelta: {
+        kind: "item.close",
+        key: {
+          providerItemId: args.event.toolCallId,
+          ...parentRefField(args.parentRef),
+        },
+        status: args.status,
+        ...closeFields,
+        item: classified.item,
+        presentation: classified.presentation,
+        ...(args.noTurnFallback ? { noTurnFallback: args.noTurnFallback } : {}),
       },
-      status: args.status,
-      ...closeFields,
-      item: classified.item,
-      presentation: classified.presentation,
-      ...(args.noTurnFallback ? { noTurnFallback: args.noTurnFallback } : {}),
+      planStepsDeltas,
     };
+  }
+
+  function toolCallClose(args: AcpCloseArgs): ThreadDelta {
+    return toolCallCloseWithPlanSteps(args).closeDelta;
   }
 
   function commandCloseFields(
@@ -1049,16 +1126,19 @@ export function createAcpDeltaTranslator(
         }
 
         if (isTerminalAcpStatus(event.status)) {
+          const { closeDelta, planStepsDeltas } = toolCallCloseWithPlanSteps({
+            context,
+            event,
+            status: mapAcpToolCallStatus(event.status),
+            parentRef,
+            noTurnFallback: noTurnFallbackFor(rawEvent),
+          });
+
           return [
             ...flush,
             ...flushSubagentStreams(context, event.toolCallId),
-            toolCallClose({
-              context,
-              event,
-              status: mapAcpToolCallStatus(event.status),
-              parentRef,
-              noTurnFallback: noTurnFallbackFor(rawEvent),
-            }),
+            closeDelta,
+            ...planStepsDeltas,
           ];
         }
 
@@ -1081,6 +1161,12 @@ export function createAcpDeltaTranslator(
             presentation: classified.presentation,
             noTurnFallback: noTurnFallbackFor(rawEvent),
           },
+          ...maybePlanStepsDelta({
+            key: announcedKey,
+            steps: classified.planSteps,
+            parentRef,
+            noTurnFallback: noTurnFallbackFor(rawEvent),
+          }),
         ];
       }
 
@@ -1105,17 +1191,20 @@ export function createAcpDeltaTranslator(
         if (isTerminalAcpStatus(merged.status)) {
           mergedToolCalls.delete(key);
 
+          const { closeDelta, planStepsDeltas } = toolCallCloseWithPlanSteps({
+            context,
+            event: merged,
+            status: mapAcpToolCallStatus(merged.status),
+            permissionTitle: open?.permissionTitle,
+            delegation: open?.delegation,
+            parentRef: callParentRef,
+            noTurnFallback: noTurnFallbackFor(rawEvent),
+          });
+
           return [
             ...flushSubagentStreams(context, event.toolCallId),
-            toolCallClose({
-              context,
-              event: merged,
-              status: mapAcpToolCallStatus(merged.status),
-              permissionTitle: open?.permissionTitle,
-              delegation: open?.delegation,
-              parentRef: callParentRef,
-              noTurnFallback: noTurnFallbackFor(rawEvent),
-            }),
+            closeDelta,
+            ...planStepsDeltas,
           ];
         }
 
@@ -1142,6 +1231,15 @@ export function createAcpDeltaTranslator(
             noTurnFallback: noTurnFallbackFor(rawEvent),
           });
         }
+
+        refreshed.push(
+          ...maybePlanStepsDelta({
+            key,
+            steps: classified.planSteps,
+            parentRef: callParentRef,
+            noTurnFallback: noTurnFallbackFor(rawEvent),
+          }),
+        );
 
         const openedType =
           refreshed.length > 0 ? mergedType : (open?.openedType ?? mergedType);
@@ -1236,17 +1334,7 @@ export function createAcpDeltaTranslator(
 
         return [
           ...(parentRef === undefined ? flushUserMessage() : []),
-          {
-            kind: "item.close",
-            key: {
-              channel: PLAN_STEPS_CHANNEL,
-              ...parentRefField(parentRef),
-            },
-            status: "completed",
-            item: { type: "planSteps", steps },
-            presentation: planStepsPresentation(steps),
-            noTurnFallback: noTurnFallbackFor(rawEvent),
-          },
+          planStepsSnapshotDelta(steps, parentRef, noTurnFallbackFor(rawEvent)),
         ];
       }
 

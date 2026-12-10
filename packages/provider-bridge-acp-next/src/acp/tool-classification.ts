@@ -1,3 +1,4 @@
+import type { ThreadEventPlanStep } from "@omnyo/domain";
 import type {
   DeltaFileChange,
   DeltaItemShape,
@@ -36,6 +37,7 @@ import {
 export interface AcpClassifiedToolCall {
   item: DeltaItemShape;
   presentation: DeltaPresentation;
+  planSteps?: ThreadEventPlanStep[];
 }
 
 export interface AcpInjectedTool {
@@ -45,9 +47,87 @@ export interface AcpInjectedTool {
 
 const OMNYO_TOOL_SERVER = "omnyo";
 
+const UPDATE_STEPS_TOOL_NAME = "update_steps";
+
+const UPDATE_STEPS_STATUS_BY_RAW_STATUS: Readonly<
+  Record<string, NonNullable<ThreadEventPlanStep["status"]>>
+> = {
+  pending: "pending",
+  in_progress: "active",
+  active: "active",
+  done: "completed",
+  completed: "completed",
+  skipped: "completed",
+  failed: "failed",
+};
+
+const updateStepsRawInputSchema = z
+  .object({
+    steps: z.array(
+      z
+        .object({
+          title: z.string(),
+          status: z.string().optional(),
+        })
+        .passthrough(),
+    ),
+  })
+  .passthrough();
+
+export function parseUpdateStepsPlanSteps(
+  rawInput: unknown,
+): ThreadEventPlanStep[] | null {
+  const parsed = updateStepsRawInputSchema.safeParse(rawInput);
+
+  if (!parsed.success) {
+    return null;
+  }
+
+  const steps: ThreadEventPlanStep[] = [];
+
+  for (const entry of parsed.data.steps) {
+    const step = entry.title.trim();
+
+    if (step.length === 0) continue;
+
+    const status =
+      entry.status === undefined
+        ? undefined
+        : UPDATE_STEPS_STATUS_BY_RAW_STATUS[entry.status];
+
+    if (entry.status !== undefined && status === undefined) {
+      continue;
+    }
+
+    steps.push(status === undefined ? { step } : { step, status });
+  }
+
+  return steps;
+}
+
+function isUpdateStepsToolCall(event: AcpToolCallUpdateEvent): boolean {
+  const name = toOptionalString(event.name);
+
+  if (name !== undefined) {
+    return name === UPDATE_STEPS_TOOL_NAME;
+  }
+
+  if (event.rawKind === UPDATE_STEPS_TOOL_NAME) {
+    return true;
+  }
+
+  const title = toOptionalString(event.title);
+
+  return title === UPDATE_STEPS_TOOL_NAME || title === "Run update_steps";
+}
+
 export function isInjectedToolCandidate(
   event: AcpToolCallUpdateEvent,
 ): boolean {
+  if (isUpdateStepsToolCall(event)) {
+    return false;
+  }
+
   if (event.kind !== undefined && event.kind !== "other") {
     return false;
   }
@@ -567,6 +647,25 @@ export function classifyAcpToolCall(
   injected?: AcpInjectedTool,
   options?: AcpToolCallPathOptions,
 ): AcpClassifiedToolCall {
+  if (isUpdateStepsToolCall(event)) {
+    const title = toOptionalString(event.title);
+    const base = genericToolItem(event, title);
+    const planSteps = parseUpdateStepsPlanSteps(event.rawInput);
+
+    return {
+      item:
+        base.item.type === "tool"
+          ? { ...base.item, tool: UPDATE_STEPS_TOOL_NAME }
+          : base.item,
+      presentation: {
+        label: { pending: "Updating steps", completed: "Updated steps" },
+        icon: { glyph: "ListTodo" },
+        suppress: true,
+      },
+      ...(planSteps === null ? {} : { planSteps }),
+    };
+  }
+
   if (injected !== undefined && isInjectedToolCandidate(event)) {
     return omnyoToolItem(event, injected);
   }

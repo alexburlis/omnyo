@@ -1079,6 +1079,177 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
     expect(first.some((e) => e.type === "turn/plan/updated")).toBe(false);
   });
 
+  it("maps Antigravity update_steps tool calls into deduplicated planSteps snapshots", () => {
+    const h = startedHarness({ dialectId: "antigravity" });
+
+    const stepsInput = {
+      steps: [
+        { title: "Inspect bridge", status: "done" },
+        { title: "Skip unused migration", status: "skipped" },
+        { title: "Map statuses", status: "in_progress" },
+        { title: "Handle failure", status: "failed" },
+        { title: "Run tests", status: "pending" },
+      ],
+    };
+
+    const opened = h.translate(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "steps-1",
+        name: "update_steps",
+        title: "Run update_steps",
+        kind: "other",
+        status: "in_progress",
+        rawInput: stepsInput,
+      }),
+    );
+
+    expect(opened).toContainEqual(
+      expect.objectContaining({
+        type: "item/started",
+        item: expect.objectContaining({
+          type: "toolCall",
+          tool: "update_steps",
+          presentation: expect.objectContaining({
+            suppress: true,
+          }),
+        }),
+      }),
+    );
+    expect(completedItems(opened)).toEqual([
+      {
+        type: "planSteps",
+        id: expect.stringMatching(NON_EMPTY),
+        steps: [
+          { step: "Inspect bridge", status: "completed" },
+          { step: "Skip unused migration", status: "completed" },
+          { step: "Map statuses", status: "active" },
+          { step: "Handle failure", status: "failed" },
+          { step: "Run tests", status: "pending" },
+        ],
+        status: "completed",
+        presentation: {
+          label: { pending: "Updating plan", completed: "Updated plan" },
+          icon: { glyph: "ListTodo" },
+          suppress: true,
+          title: "Map statuses",
+        },
+      },
+    ]);
+
+    const closedSame = h.translate(
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "steps-1",
+        status: "completed",
+        rawInput: stepsInput,
+      }),
+    );
+
+    expect(
+      completedItems(closedSame).filter((item) => item.type === "planSteps"),
+    ).toEqual([]);
+    expect(completedItems(closedSame)).toEqual([
+      expect.objectContaining({
+        type: "toolCall",
+        tool: "update_steps",
+        status: "completed",
+        presentation: expect.objectContaining({ suppress: true }),
+      }),
+    ]);
+
+    const cleared = h.translate(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "steps-clear",
+        name: "update_steps",
+        status: "completed",
+        rawInput: { steps: [] },
+      }),
+    );
+
+    expect(
+      completedItems(cleared).filter((item) => item.type === "planSteps"),
+    ).toEqual([
+      expect.objectContaining({
+        type: "planSteps",
+        steps: [],
+      }),
+    ]);
+  });
+
+  it("emits planSteps when rawInput arrives on tool_call_update and ignores failed update_steps", () => {
+    const h = startedHarness({ dialectId: "antigravity" });
+
+    expect(
+      completedItems(
+        h.translate(
+          updateEvent({
+            sessionUpdate: "tool_call",
+            toolCallId: "steps-late",
+            name: "update_steps",
+            status: "pending",
+          }),
+        ),
+      ),
+    ).toEqual([]);
+
+    const mid = h.translate(
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "steps-late",
+        status: "in_progress",
+        rawInput: { steps: [{ title: "Step one", status: "in_progress" }] },
+      }),
+    );
+
+    expect(completedItems(mid)).toEqual([
+      expect.objectContaining({
+        type: "planSteps",
+        steps: [{ step: "Step one", status: "active" }],
+      }),
+    ]);
+
+    const doneChanged = h.translate(
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "steps-late",
+        status: "completed",
+        rawInput: { steps: [{ title: "Step one", status: "done" }] },
+      }),
+    );
+
+    expect(
+      completedItems(doneChanged).filter((item) => item.type === "planSteps"),
+    ).toEqual([
+      expect.objectContaining({
+        type: "planSteps",
+        steps: [{ step: "Step one", status: "completed" }],
+      }),
+    ]);
+
+    const failed = h.translate(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "steps-fail",
+        name: "update_steps",
+        status: "failed",
+        rawInput: { steps: [{ title: "Bogus", status: "done" }] },
+      }),
+    );
+
+    expect(
+      completedItems(failed).filter((item) => item.type === "planSteps"),
+    ).toEqual([]);
+    expect(completedItems(failed)).toEqual([
+      expect.objectContaining({
+        type: "toolCall",
+        tool: "update_steps",
+        status: "failed",
+      }),
+    ]);
+  });
+
   it("translates bridge warnings", () => {
     const h = createHarness();
     expect(
@@ -1122,6 +1293,7 @@ describe("acp delta translation (moved from the legacy adapter suite)", () => {
         providerThreadId: "",
         scope: turnScope(turnId),
         status: "failed",
+        error: { message: "agent exploded" },
       },
     ]);
   });
