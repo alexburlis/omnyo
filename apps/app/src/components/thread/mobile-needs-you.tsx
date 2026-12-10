@@ -132,8 +132,8 @@ export function MobileNeedsYouHeaderButton({ threadId }: { threadId: string }) {
       type="button"
       variant="ghost"
       size="xs"
-      className="shrink-0 text-attention"
-      aria-label="Reopen pending request"
+      className="shrink-0 text-attention-text"
+      aria-label="Needs you: reopen pending request"
       onClick={() => {
         if (owner?.invokeReopen()) return;
         owner?.setState({ ...state, presentation: "reply" });

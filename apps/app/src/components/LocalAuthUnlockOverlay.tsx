@@ -1,4 +1,13 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
+import { Button } from "@omnyo/shared-ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@omnyo/shared-ui/dialog";
+import { Input } from "@omnyo/shared-ui/input";
 import { formatErrorForDisplay } from "@/lib/http-error";
 import {
   isLocalAuthRequired,
@@ -10,6 +19,8 @@ export function LocalAuthUnlockOverlay() {
   const [token, setToken] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const inputId = useId();
+  const errorId = useId();
 
   useEffect(() => subscribeLocalAuthRequired(setRequired), []);
 
@@ -62,51 +73,64 @@ export function LocalAuthUnlockOverlay() {
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="local-auth-unlock-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-    >
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-md space-y-4 rounded-xl border border-neutral-800 bg-neutral-950 p-6 text-neutral-100 shadow-2xl"
+    <Dialog open={required} onOpenChange={() => {}}>
+      <DialogContent
+        hideCloseButton
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        onPointerDownOutside={(event) => event.preventDefault()}
+        onInteractOutside={(event) => event.preventDefault()}
+        className="max-w-md"
       >
-        <div className="space-y-1.5">
-          <h2 id="local-auth-unlock-title" className="text-lg font-semibold">
-            Sign in to local Omnyo
-          </h2>
-          <p className="text-sm text-neutral-400">
-            Paste your local coordinator access token or run{" "}
-            <code className="rounded bg-neutral-900 px-1.5 py-0.5 text-neutral-200">
-              omnyo auth url
-            </code>{" "}
-            in a terminal on this machine.
-          </p>
-        </div>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle className="text-lg">
+              Sign in to local Omnyo
+            </DialogTitle>
+            <DialogDescription>
+              Paste your local coordinator access token or run{" "}
+              <code className="rounded bg-muted px-1.5 py-0.5 text-foreground">
+                omnyo auth url
+              </code>{" "}
+              in a terminal on this machine.
+            </DialogDescription>
+          </DialogHeader>
 
-        <input
-          type="password"
-          value={token}
-          onChange={(event) => setToken(event.target.value)}
-          placeholder="omnyolt_..."
-          autoFocus
-          autoComplete="off"
-          className="w-full rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-neutral-400 focus:outline-none"
-        />
+          <div className="space-y-2">
+            <label htmlFor={inputId} className="sr-only">
+              Local access token
+            </label>
+            <Input
+              id={inputId}
+              type="password"
+              value={token}
+              onChange={(event) => {
+                setToken(event.target.value);
 
-        {errorMessage !== null && (
-          <p className="text-sm text-red-400">{errorMessage}</p>
-        )}
+                if (errorMessage !== null) setErrorMessage(null);
+              }}
+              placeholder="omnyolt_..."
+              autoFocus
+              autoComplete="off"
+              disabled={submitting}
+              aria-invalid={errorMessage !== null || undefined}
+              aria-describedby={errorMessage !== null ? errorId : undefined}
+            />
+            {errorMessage !== null && (
+              <p
+                id={errorId}
+                role="alert"
+                className="text-sm text-destructive-text"
+              >
+                {errorMessage}
+              </p>
+            )}
+          </div>
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="w-full rounded-lg bg-neutral-100 px-4 py-2 text-sm font-medium text-neutral-950 hover:bg-neutral-200 disabled:opacity-60"
-        >
-          {submitting ? "Signing in…" : "Continue"}
-        </button>
-      </form>
-    </div>
+          <Button type="submit" disabled={submitting} className="w-full">
+            {submitting ? "Signing in…" : "Continue"}
+          </Button>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

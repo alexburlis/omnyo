@@ -30,12 +30,6 @@ import {
 import "./app.css";
 import "./platform-behavior.css";
 
-const viewport = document.querySelector<HTMLMetaElement>(
-  'meta[name="viewport"]',
-);
-
-if (viewport) viewport.content += ", maximum-scale=1, user-scalable=no";
-
 installForeignDomMutationGuard();
 
 Error.stackTraceLimit = 50;

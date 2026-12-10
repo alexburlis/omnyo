@@ -1026,25 +1026,20 @@ function OnboardingPluginTile({
         plugin.pending && "cursor-progress",
       )}
     >
-      <span
-        className={cn(
-          "flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-hairline bg-surface-recessed transition-opacity duration-(--motion-duration-fast) ease-standard",
-          !plugin.enabled && "opacity-50",
-        )}
-      >
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-hairline bg-surface-recessed">
         <PluginIcon
           pluginId={plugin.id}
           icon={plugin.icon}
           className="size-4 text-subtle-foreground"
         />
       </span>
-      <span
-        className={cn(
-          "flex min-w-0 flex-1 flex-col transition-opacity duration-(--motion-duration-fast) ease-standard",
-          !plugin.enabled && "opacity-60",
-        )}
-      >
-        <span className="text-pretty text-sm font-medium [overflow-wrap:anywhere]">
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span
+          className={cn(
+            "text-pretty text-sm font-medium [overflow-wrap:anywhere]",
+            !plugin.enabled && "text-muted-foreground",
+          )}
+        >
           {plugin.name}
         </span>
         {plugin.description === null ? null : (
@@ -1191,23 +1186,23 @@ function AutomationRow({
   return (
     <li className="px-4 py-3.5">
       <div className="flex items-center gap-3">
-        <span
-          className={cn(
-            "flex size-10 shrink-0 items-center justify-center rounded-lg border border-border-hairline bg-surface-recessed",
-            muted && "opacity-50",
-          )}
-        >
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border-hairline bg-surface-recessed">
           <Icon
             name={icon}
             aria-hidden
             className="size-5 text-subtle-foreground"
           />
         </span>
-        <div
-          className={cn("flex min-w-0 flex-1 flex-col", muted && "opacity-60")}
-        >
+        <div className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="truncate text-sm font-medium">{title}</span>
+            <span
+              className={cn(
+                "truncate text-sm font-medium",
+                muted && "text-muted-foreground",
+              )}
+            >
+              {title}
+            </span>
             {badge === undefined ? null : (
               <span className="min-w-0 max-w-full truncate rounded-full border border-border-hairline px-2 py-0.5 text-2xs text-muted-foreground">
                 {badge}

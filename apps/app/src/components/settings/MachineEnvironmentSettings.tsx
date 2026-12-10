@@ -558,13 +558,13 @@ export function MachineEnvironmentAutomaticRow({
       <div className="@container/variable space-y-2">
         <div className={ROW_GRID_CLASS_NAME}>
           <Input
-            className={`col-span-2 font-mono @min-[32rem]/variable:col-span-1 ${DIMMED_TRANSITION_CLASS_NAME} ${dimmed ? "opacity-50" : ""}`}
+            className={`col-span-2 font-mono ${DIMMED_TRANSITION_CLASS_NAME} @min-[32rem]/variable:col-span-1 ${dimmed ? "bg-surface-recessed text-muted-foreground" : ""}`}
             aria-label="Automatic variable name"
             value="GH_TOKEN"
             readOnly
           />
           <Input
-            className={`font-mono ${DIMMED_TRANSITION_CLASS_NAME} ${dimmed ? "opacity-50" : ""}`}
+            className={`font-mono ${DIMMED_TRANSITION_CLASS_NAME} ${dimmed ? "bg-surface-recessed text-muted-foreground" : ""}`}
             aria-label="Automatic GH_TOKEN value"
             value={git?.status === "logged in" ? "••••••••" : ""}
             placeholder={
@@ -599,7 +599,7 @@ export function MachineEnvironmentAutomaticRow({
           </div>
         </div>
         <p
-          className={`${ROW_CAPTION_CLASS_NAME} ${DIMMED_TRANSITION_CLASS_NAME} ${dimmed ? "opacity-50" : ""}`}
+          className={`${ROW_CAPTION_CLASS_NAME} ${DIMMED_TRANSITION_CLASS_NAME} ${dimmed ? "text-subtle-foreground" : ""}`}
         >
           <RowScope>Automatic</RowScope>
           <span

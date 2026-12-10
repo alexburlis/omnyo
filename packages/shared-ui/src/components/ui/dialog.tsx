@@ -19,6 +19,8 @@ import { MODAL_CONTENT_MOTION, MODAL_OVERLAY_MOTION } from "./motion.js";
 interface ResponsiveDialogContextValue extends ResponsiveOverlayContextValue {
   titleId: string;
   descriptionId: string;
+  registeredTitleId: string | undefined;
+  registeredDescriptionId: string | undefined;
   registerTitleId: (id: string) => () => void;
   registerDescriptionId: (id: string) => () => void;
 }
@@ -30,6 +32,8 @@ const ResponsiveDialogContext =
     onOpenChange: () => {},
     titleId: "",
     descriptionId: "",
+    registeredTitleId: undefined,
+    registeredDescriptionId: undefined,
     registerTitleId: () => () => {},
     registerDescriptionId: () => () => {},
   });
@@ -47,44 +51,49 @@ function Dialog({
   const responsiveRoot = useResponsiveRoot(controlledOpen, controlledOnChange);
   const generatedTitleId = React.useId();
   const generatedDescriptionId = React.useId();
-  const [titleId, setTitleId] = React.useState(generatedTitleId);
 
-  const [descriptionId, setDescriptionId] = React.useState(
-    generatedDescriptionId,
-  );
+  const [registeredTitleId, setRegisteredTitleId] = React.useState<
+    string | undefined
+  >(undefined);
 
-  const registerTitleId = React.useCallback(
-    (id: string) => {
-      setTitleId(id);
+  const [registeredDescriptionId, setRegisteredDescriptionId] = React.useState<
+    string | undefined
+  >(undefined);
 
-      return () => setTitleId(generatedTitleId);
-    },
-    [generatedTitleId],
-  );
+  const registerTitleId = React.useCallback((id: string) => {
+    setRegisteredTitleId(id);
 
-  const registerDescriptionId = React.useCallback(
-    (id: string) => {
-      setDescriptionId(id);
+    return () =>
+      setRegisteredTitleId((current) => (current === id ? undefined : current));
+  }, []);
 
-      return () => setDescriptionId(generatedDescriptionId);
-    },
-    [generatedDescriptionId],
-  );
+  const registerDescriptionId = React.useCallback((id: string) => {
+    setRegisteredDescriptionId(id);
+
+    return () =>
+      setRegisteredDescriptionId((current) =>
+        current === id ? undefined : current,
+      );
+  }, []);
 
   const ctx = React.useMemo(
     () => ({
       ...responsiveRoot,
-      titleId,
-      descriptionId,
+      titleId: generatedTitleId,
+      descriptionId: generatedDescriptionId,
+      registeredTitleId,
+      registeredDescriptionId,
       registerTitleId,
       registerDescriptionId,
     }),
     [
-      descriptionId,
+      generatedDescriptionId,
+      generatedTitleId,
       registerDescriptionId,
       registerTitleId,
+      registeredDescriptionId,
+      registeredTitleId,
       responsiveRoot,
-      titleId,
     ],
   );
 
@@ -232,8 +241,13 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
     },
     ref,
   ) => {
-    const { isCompactViewport, open, onOpenChange, titleId, descriptionId } =
-      useResponsiveDialog();
+    const {
+      isCompactViewport,
+      open,
+      onOpenChange,
+      registeredTitleId,
+      registeredDescriptionId,
+    } = useResponsiveDialog();
 
     const onDialogKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (
       event,
@@ -278,13 +292,13 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
           onEscapeKeyDown={props.onEscapeKeyDown}
           onPointerDownOutside={props.onPointerDownOutside}
           onInteractOutside={props.onInteractOutside}
-          labelledBy={titleId}
-          describedBy={descriptionId}
+          labelledBy={registeredTitleId}
+          describedBy={registeredDescriptionId}
         >
           <div
             ref={ref}
             className={cn(
-              "grid grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto px-4 pt-2 pb-4",
+              "relative grid grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto px-4 pt-2 pb-4",
               className,
               "max-w-none",
             )}
@@ -292,6 +306,17 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
             onKeyDown={onDialogKeyDown}
           >
             {content}
+            {hideCloseButton ? null : (
+              <DialogClose
+                className={cn(
+                  "absolute right-3 top-2 inline-flex size-7 pointer-coarse:size-11 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:pointer-events-none data-[state=open]:bg-state-active data-[state=open]:text-foreground",
+                  FOCUS_RING_CLASS,
+                )}
+              >
+                <Icon name="X" className="h-4 w-4" aria-hidden="true" />
+                <span className="sr-only">Close</span>
+              </DialogClose>
+            )}
           </div>
         </ResponsiveDrawerShell>
       );
@@ -309,7 +334,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
             queueMicrotask(() => onAfterCloseAutoFocus?.());
           }}
           className={cn(
-            "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float)",
+            "fixed left-[50%] top-[50%] z-50 grid w-[calc(100vw-2rem)] max-w-lg grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float) forced-colors:border forced-colors:border-border",
             MODAL_CONTENT_MOTION,
             className,
           )}
@@ -320,11 +345,11 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
           {hideCloseButton ? null : (
             <DialogPrimitive.Close
               className={cn(
-                "absolute right-4 top-4 cursor-pointer rounded-sm opacity-70 transition-opacity hover:opacity-100 disabled:pointer-events-none data-[state=open]:bg-state-active data-[state=open]:text-foreground",
+                "absolute right-3 top-3 inline-flex size-7 pointer-coarse:size-11 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:pointer-events-none data-[state=open]:bg-state-active data-[state=open]:text-foreground",
                 FOCUS_RING_CLASS,
               )}
             >
-              <Icon name="X" className="h-4 w-4" />
+              <Icon name="X" className="h-4 w-4" aria-hidden="true" />
               <span className="sr-only">Close</span>
             </DialogPrimitive.Close>
           )}

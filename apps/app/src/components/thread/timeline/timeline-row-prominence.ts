@@ -1,6 +1,7 @@
 import type { ThreadTimelineViewRow } from "@omnyo/thread-view";
 
-export const PAST_ROW_DIM_CLASS_NAME = "opacity-40";
+export const PAST_ROW_DIM_CLASS_NAME =
+  "text-readback-foreground [--foreground:var(--readback-foreground)] [--muted-foreground:var(--subtle-foreground)]";
 
 export function isActiveLatestBundleSummary({
   activeLatestBundleId,

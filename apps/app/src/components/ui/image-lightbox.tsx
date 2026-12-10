@@ -316,7 +316,11 @@ export function ImageLightbox({
                 aria-label="Loading image"
                 className="flex size-32 flex-col items-center justify-center gap-2 rounded-xl bg-black/35 text-sm text-white/60 sm:size-48"
               >
-                <Icon name="Loading" className="size-5 animate-spin" />
+                <Icon
+                  name="Loading"
+                  aria-hidden="true"
+                  className="size-5 animate-spin"
+                />
                 <span>Loading image…</span>
               </div>
             )}
@@ -332,7 +336,11 @@ export function ImageLightbox({
                   disabled={previousDisabled}
                   aria-label="Previous image"
                 >
-                  <Icon name="ChevronLeft" className="size-5" />
+                  <Icon
+                    name="ChevronLeft"
+                    aria-hidden="true"
+                    className="size-5"
+                  />
                 </Button>
                 <Button
                   type="button"
@@ -343,7 +351,11 @@ export function ImageLightbox({
                   disabled={nextDisabled}
                   aria-label="Next image"
                 >
-                  <Icon name="ChevronRight" className="size-5" />
+                  <Icon
+                    name="ChevronRight"
+                    aria-hidden="true"
+                    className="size-5"
+                  />
                 </Button>
               </>
             ) : null}
@@ -365,7 +377,7 @@ export function ImageLightbox({
               onClick={onClose}
               aria-label="Close image preview"
             >
-              <Icon name="X" className="size-5" />
+              <Icon name="X" aria-hidden="true" className="size-5" />
             </Button>
           </div>
         </DialogPrimitive.Content>

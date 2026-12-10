@@ -11,6 +11,7 @@ import {
   type TimelineTitleSegmentAccent,
   type TimelineTitleTone,
 } from "@omnyo/thread-view";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { DiffStatsTally } from "@/components/ui/diff-stats-tally.js";
@@ -255,7 +256,8 @@ function renderSegment(
         href={href}
         className={cn(
           baseClass,
-          "cursor-pointer text-left underline underline-offset-2 focus-visible:outline-none",
+          "cursor-pointer rounded-sm text-left underline underline-offset-2",
+          FOCUS_RING_CLASS,
         )}
         onClick={(event: MouseEvent<HTMLAnchorElement>) => {
           event.stopPropagation();
@@ -281,7 +283,8 @@ function renderSegment(
         tabIndex={0}
         className={cn(
           baseClass,
-          "cursor-pointer text-left underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none",
+          "cursor-pointer rounded-sm text-left underline-offset-2 hover:underline focus-visible:underline",
+          FOCUS_RING_CLASS,
         )}
         onClick={(event: MouseEvent<HTMLSpanElement>) => {
           event.stopPropagation();

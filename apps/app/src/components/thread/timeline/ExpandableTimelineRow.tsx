@@ -19,6 +19,7 @@ import {
 } from "../../ui/disclosure.js";
 import type { IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import {
   TIMELINE_LEDGER_BODY_INSET_CLASS_NAME,
@@ -337,7 +338,9 @@ function ExpandableTimelineRowComponent({
               className={cn(
                 horizontalPaddingClass,
                 "pb-1 pt-0.5",
-                expandable ? "cursor-pointer focus-visible:outline-none" : null,
+                expandable
+                  ? `cursor-pointer rounded-sm ${INSET_FOCUS_RING_CLASS}`
+                  : null,
               )}
               role={expandable ? "button" : undefined}
               tabIndex={expandable ? 0 : undefined}

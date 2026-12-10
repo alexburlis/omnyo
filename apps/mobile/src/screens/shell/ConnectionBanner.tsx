@@ -1,6 +1,12 @@
 import { useRouter } from "expo-router";
-import { useEffect } from "react";
-import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
+import { useEffect, useRef } from "react";
+import {
+  AccessibilityInfo,
+  Pressable,
+  StyleSheet,
+  View,
+  type ViewStyle,
+} from "react-native";
 import Animated, {
   FadeInUp,
   FadeOutUp,
@@ -59,11 +65,26 @@ export function ConnectionBanner() {
   const { activeProfile } = useProfiles();
   const { tokens } = useTheme();
 
+  const lastAnnouncedRef = useRef<ConnectionBannerKind>("hidden");
+
   useEffect(() => {
     if (process.env.EXPO_OS !== "ios" && kind === "auth-required") {
       haptic("warning");
     }
-  }, [kind]);
+
+    if (kind === "hidden" || !activeProfile) {
+      lastAnnouncedRef.current = "hidden";
+
+      return;
+    }
+
+    if (lastAnnouncedRef.current !== kind) {
+      lastAnnouncedRef.current = kind;
+      AccessibilityInfo.announceForAccessibility(
+        COPY[kind].message(activeProfile.label),
+      );
+    }
+  }, [activeProfile, kind]);
 
   if (kind === "hidden" || !activeProfile) return null;
   const copy = COPY[kind];
@@ -92,9 +113,19 @@ export function ConnectionBanner() {
   const content = (
     <>
       {kind === "connecting" ? (
-        <Spinner color={color} />
+        <View
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+        >
+          <Spinner color={color} />
+        </View>
       ) : (
-        <Icon name={copy.icon} size={18} weight="semibold" color={color} />
+        <View
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+        >
+          <Icon name={copy.icon} size={18} weight="semibold" color={color} />
+        </View>
       )}
       <Text
         variant="footnote"
@@ -141,7 +172,8 @@ export function ConnectionBanner() {
           testID="connection-banner"
           accessibilityRole="button"
           accessibilityLabel={`${message} Sign in again`}
-          accessibilityLiveRegion="polite"
+          accessibilityHint="Opens the pairing screen"
+          accessibilityLiveRegion="assertive"
           onPress={reauth}
           style={({ pressed }) => [
             cardStyle,
@@ -153,7 +185,10 @@ export function ConnectionBanner() {
       ) : (
         <View
           testID="connection-banner"
-          accessibilityLiveRegion="polite"
+          accessible
+          accessibilityRole="text"
+          accessibilityLabel={message}
+          accessibilityLiveRegion={copy.destructive ? "assertive" : "polite"}
           style={cardStyle}
         >
           {content}

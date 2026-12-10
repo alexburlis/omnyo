@@ -362,10 +362,7 @@ const KeyboardCommandRow = memo(
     return (
       <div
         aria-busy={pending || undefined}
-        className={cn(
-          "flex flex-col gap-2 py-3 first:pt-0 last:pb-0 @min-[36rem]/settings:flex-row @min-[36rem]/settings:items-center @min-[36rem]/settings:gap-5",
-          pending && "opacity-50",
-        )}
+        className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 @min-[36rem]/settings:flex-row @min-[36rem]/settings:items-center @min-[36rem]/settings:gap-5"
       >
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">

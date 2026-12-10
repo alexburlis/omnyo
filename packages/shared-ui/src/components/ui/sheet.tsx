@@ -70,11 +70,11 @@ const SheetContent = React.forwardRef<
     >
       <SheetPrimitive.Close
         className={cn(
-          "absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 disabled:pointer-events-none data-[state=open]:bg-secondary",
+          "absolute right-3 top-3 inline-flex size-7 pointer-coarse:size-11 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:pointer-events-none data-[state=open]:bg-secondary",
           FOCUS_RING_CLASS,
         )}
       >
-        <Icon name="X" className="h-4 w-4" />
+        <Icon name="X" className="h-4 w-4" aria-hidden="true" />
         <span className="sr-only">Close</span>
       </SheetPrimitive.Close>
       {children}

@@ -25,12 +25,13 @@ export function DesktopZoomIndicator() {
   const [fading, setFading] = useState(false);
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const hovered = useRef(false);
+  const focused = useRef(false);
 
   const restartHideTimer = useCallback(() => {
     clearTimeout(hideTimer.current);
     setFading(false);
 
-    if (!hovered.current) {
+    if (!hovered.current && !focused.current) {
       hideTimer.current = setTimeout(() => {
         setFading(true);
         hideTimer.current = setTimeout(() => setZoomFactor(null), FADE_OUT_MS);
@@ -76,6 +77,22 @@ export function DesktopZoomIndicator() {
         onPointerLeave={() => {
           hovered.current = false;
           restartHideTimer();
+        }}
+        onFocus={() => {
+          focused.current = true;
+          restartHideTimer();
+        }}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            focused.current = false;
+            restartHideTimer();
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            clearTimeout(hideTimer.current);
+            setZoomFactor(null);
+          }
         }}
       >
         <span

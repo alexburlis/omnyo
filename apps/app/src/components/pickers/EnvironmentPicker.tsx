@@ -1025,7 +1025,7 @@ function MachineSection({
             <span
               className={cn(
                 "ml-auto shrink-0 pl-2 text-2xs",
-                updateStatus && "text-warning-foreground",
+                updateStatus && "text-warning-text",
               )}
             >
               {statusLabel}

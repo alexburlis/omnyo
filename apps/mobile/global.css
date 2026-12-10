@@ -134,6 +134,8 @@
 @theme {
   --text-2xs: 11px;
   --text-2xs--line-height: calc(13 / 11);
+  --text-caption: 11px;
+  --text-caption--line-height: calc(14 / 11);
   --text-xs: 13px;
   --text-xs--line-height: calc(18 / 13);
   --text-sm: 15px;

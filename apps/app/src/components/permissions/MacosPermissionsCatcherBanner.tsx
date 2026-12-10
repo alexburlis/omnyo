@@ -323,7 +323,7 @@ export function MacosPermissionsCatcherBannerView({
       aria-label="macOS permissions alert"
       data-testid="macos-permissions-catcher-banner"
       className={cn(
-        "flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-warning/30 bg-warning/8 px-3 py-2 text-xs leading-5",
+        "flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-warning/30 bg-warning/10 px-3 py-2 text-xs leading-5",
         padForTrafficLights && "pl-20",
       )}
     >
@@ -331,7 +331,7 @@ export function MacosPermissionsCatcherBannerView({
         <Icon
           name="Alert02"
           aria-hidden
-          className="mt-[3px] size-3.5 shrink-0 text-warning"
+          className="mt-[3px] size-3.5 shrink-0 text-warning-text"
         />
         <div className="min-w-0 flex-1">
           <span className="font-medium text-foreground">{copy.heading}.</span>{" "}

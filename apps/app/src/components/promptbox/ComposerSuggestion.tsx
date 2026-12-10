@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { ExperimentalComposerSuggestion } from "@omnyo/plugin-sdk";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -281,7 +282,8 @@ function SuggestionAction({
       data-composer-suggestion-action=""
       aria-label={label}
       className={cn(
-        "pointer-events-auto relative z-10 inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs text-subtle-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+        "pointer-events-auto relative z-10 inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs text-subtle-foreground hover:bg-state-hover hover:text-foreground",
+        FOCUS_RING_CLASS,
         CONTROL_PRESS_TRANSITION,
         CONTROL_PRESS_FEEDBACK,
         touch ? "h-8 min-w-8 px-2" : "h-6 min-w-6 px-1.5",

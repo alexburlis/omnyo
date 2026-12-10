@@ -1304,7 +1304,11 @@ export function AppLayout({ children }: AppLayoutProps) {
                               meta={meta}
                             />
                           ) : null}
-                          <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
+                          <main
+                            id="main-content"
+                            tabIndex={-1}
+                            className="flex min-h-0 flex-1 flex-col p-4 outline-none md:p-5"
+                          >
                             {children}
                           </main>
                         </div>

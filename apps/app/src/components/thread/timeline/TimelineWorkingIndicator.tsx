@@ -40,7 +40,7 @@ function WorkingTodoStepMarker({
       return (
         <span
           aria-hidden="true"
-          className="w-3 shrink-0 text-center font-semibold text-success"
+          className="w-3 shrink-0 text-center font-semibold text-success-foreground"
         >
           ✓
         </span>

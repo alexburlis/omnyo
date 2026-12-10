@@ -30,6 +30,7 @@ import {
 } from "@omnyo/domain";
 import type { SystemEnvironmentProvider } from "@omnyo/server-contract";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
+import { FIELD_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
@@ -336,11 +337,7 @@ export function NewChatStageDock(props: NewChatStageDockProps) {
   return <NewChatDock {...props} variant="shelf" />;
 }
 
-function DockProjectSettingsMenuItem({
-  projectId,
-}: {
-  projectId: string;
-}) {
+function DockProjectSettingsMenuItem({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
 
   return (
@@ -442,7 +439,9 @@ function ProjectDock({
                 className={cellClassName}
               >
                 {renderTile(projectId)}
-                <span className="max-w-full truncate">{names.get(projectId)}</span>
+                <span className="max-w-full truncate">
+                  {names.get(projectId)}
+                </span>
               </button>
             </ContextMenuTrigger>
             <ContextMenuContent
@@ -1217,7 +1216,10 @@ function WorkspaceMenu({
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search worktrees"
             aria-label="Search worktrees"
-            className="mb-1 h-7 w-full rounded-md bg-surface-recessed px-2 text-xs text-foreground outline-none placeholder:text-subtle-foreground"
+            className={cn(
+              "mb-1 h-7 w-full rounded-md border border-input bg-surface-recessed px-2 text-xs text-foreground placeholder:text-subtle-foreground",
+              FIELD_FOCUS_RING_CLASS,
+            )}
           />
         ) : null}
         <div className="max-h-56 overflow-y-auto">

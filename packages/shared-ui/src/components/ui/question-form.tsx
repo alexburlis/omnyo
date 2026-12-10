@@ -651,7 +651,7 @@ export function QuestionStepper({
               isActive
                 ? "bg-foreground text-background"
                 : isAnswered
-                  ? "bg-success/18 text-success"
+                  ? "bg-success/12 text-success-foreground"
                   : "bg-surface-recessed text-muted-foreground",
             )}
           >
@@ -1098,7 +1098,7 @@ function QuestionNoteInput({
         ) : null}
       </div>
       {hasImageAttach && imageError ? (
-        <p role="alert" className="mt-1 text-xs text-destructive">
+        <p role="alert" className="mt-1 text-xs text-destructive-text">
           {imageError}
         </p>
       ) : null}

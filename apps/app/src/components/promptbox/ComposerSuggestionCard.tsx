@@ -9,6 +9,7 @@ import {
 import type { ExperimentalComposerSuggestion } from "@omnyo/plugin-sdk";
 import { Button } from "@omnyo/shared-ui/button";
 import { COARSE_POINTER_TEXT_BASE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -87,7 +88,10 @@ export function ComposerSuggestionCard({
           aria-label="Show suggested reply"
           aria-expanded={false}
           data-composer-suggestion-action=""
-          className="flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+          className={cn(
+            "flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-left text-sm",
+            FOCUS_RING_CLASS,
+          )}
           onMouseDown={preventFocusSteal}
           onClick={() => setExpandedSuggestion(suggestion.text)}
         >
@@ -143,7 +147,10 @@ export function ComposerSuggestionCard({
                     aria-label="Hide suggested reply"
                     aria-expanded={true}
                     data-composer-suggestion-action=""
-                    className="flex cursor-pointer items-center gap-1 focus-visible:outline-2 focus-visible:outline-ring"
+                    className={cn(
+                      "flex cursor-pointer items-center gap-1 rounded-sm",
+                      FOCUS_RING_CLASS,
+                    )}
                     onMouseDown={preventFocusSteal}
                     onClick={() => setExpandedSuggestion(null)}
                   >
@@ -538,7 +545,8 @@ function CardIconAction({
             data-composer-suggestion-action=""
             aria-label={label}
             className={cn(
-              "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-subtle-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:-my-1 pointer-coarse:size-10",
+              "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-subtle-foreground hover:bg-state-hover hover:text-foreground pointer-coarse:-my-1 pointer-coarse:size-10",
+              FOCUS_RING_CLASS,
               CONTROL_PRESS_TRANSITION,
               CONTROL_PRESS_FEEDBACK,
             )}

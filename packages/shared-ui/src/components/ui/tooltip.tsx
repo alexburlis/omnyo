@@ -13,7 +13,7 @@ export const TOOLTIP_SKIP_DELAY_MS = 500;
 function TooltipProvider({
   delayDuration = TOOLTIP_DELAY_MS,
   skipDelayDuration = TOOLTIP_SKIP_DELAY_MS,
-  disableHoverableContent = true,
+  disableHoverableContent = false,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
   return (

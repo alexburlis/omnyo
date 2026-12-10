@@ -112,6 +112,20 @@ describe("DesktopZoomIndicator", () => {
     expect(screen.getByRole("toolbar", { name: "Zoom" })).toBeTruthy();
   });
 
+  it("stays visible while focused and dismisses on Escape", () => {
+    vi.useFakeTimers();
+    const { emitZoomChange } = setup();
+    act(() => emitZoomChange(1.25));
+    const toolbar = screen.getByRole("toolbar", { name: "Zoom" });
+    const zoomIn = screen.getByRole("button", { name: "Zoom in" });
+    fireEvent.focus(zoomIn);
+    act(() => vi.advanceTimersByTime(2500));
+    expect(screen.getByRole("toolbar", { name: "Zoom" })).toBeTruthy();
+
+    fireEvent.keyDown(toolbar, { key: "Escape" });
+    expect(screen.queryByRole("toolbar", { name: "Zoom" })).toBeNull();
+  });
+
   it("renders nothing without zoom notifications and unsubscribes", () => {
     window.omnyoDesktop = {} as Window["omnyoDesktop"];
     const view = render(<DesktopZoomIndicator />);

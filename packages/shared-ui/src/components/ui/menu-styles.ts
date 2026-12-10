@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { INSET_FOCUS_RING_CLASS } from "./focus-ring.js";
 import { LIST_HOVER_TRANSITION } from "./motion.js";
 
 export const MENU_CONTENT_BASE_CLASS =
@@ -22,12 +23,14 @@ export const MENU_ITEM_BASE_CLASS = [
 ].join(" ");
 
 export const MENU_COMPACT_ITEM_BASE_CLASS = [
-  "relative flex w-full cursor-default select-none items-center gap-2 rounded-lg px-2 py-1 max-md:pointer-coarse:py-2 text-left text-sm leading-4 outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
+  "relative flex w-full cursor-default select-none items-center gap-2 rounded-lg px-2 py-1 pointer-coarse:min-h-11 max-md:pointer-coarse:py-2 text-left text-sm leading-4 focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0",
+  INSET_FOCUS_RING_CLASS,
   LIST_HOVER_TRANSITION,
 ].join(" ");
 
 export const MENU_COMPACT_CHECKABLE_ITEM_BASE_CLASS = [
-  "relative flex w-full cursor-default select-none items-center rounded-lg py-1 max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-sm leading-4 outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+  "relative flex w-full cursor-default select-none items-center rounded-lg py-1 pointer-coarse:min-h-11 max-md:pointer-coarse:py-2 pl-2 pr-8 text-left text-sm leading-4 focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+  INSET_FOCUS_RING_CLASS,
   LIST_HOVER_TRANSITION,
 ].join(" ");
 

@@ -11,6 +11,7 @@ import {
 } from "@dnd-kit/sortable";
 import { Checkbox } from "./checkbox";
 import { Icon } from "./icon";
+import { INSET_FOCUS_RING_CLASS } from "./focus-ring.js";
 import {
   COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS,
   COARSE_POINTER_ICON_SIZE_CLASS,
@@ -192,7 +193,8 @@ function SidebarCustomizeItem({
         type="button"
         disabled={item.disabled}
         className={cn(
-          "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-1 text-left outline-none disabled:cursor-default disabled:opacity-50",
+          "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-1 text-left disabled:cursor-default disabled:opacity-50",
+          INSET_FOCUS_RING_CLASS,
           COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS,
         )}
         onClick={(event) => {

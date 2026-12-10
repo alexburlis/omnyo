@@ -146,7 +146,7 @@ export function AccountCard({
             >
               <Icon
                 name="ArrowReloadHorizontal"
-                className="size-3.5 shrink-0 text-attention"
+                className="size-3.5 shrink-0 text-attention-text"
                 aria-hidden="true"
               />
               <span className="min-w-0 flex-1 truncate">
@@ -193,7 +193,7 @@ export function AccountCard({
               >
                 <Icon
                   name="Loading"
-                  className="size-3.5 shrink-0 animate-spin text-attention"
+                  className="size-3.5 shrink-0 animate-spin text-attention-text"
                   aria-hidden="true"
                 />
                 <span className="min-w-0 flex-1 truncate">
@@ -218,7 +218,7 @@ export function AccountCard({
               >
                 <Icon
                   name="Download"
-                  className="size-3.5 shrink-0 text-attention"
+                  className="size-3.5 shrink-0 text-attention-text"
                   aria-hidden="true"
                 />
                 <span className="min-w-0 flex-1 truncate">
@@ -245,7 +245,7 @@ export function AccountCard({
             >
               <Icon
                 name="Download"
-                className="size-3.5 shrink-0 text-attention"
+                className="size-3.5 shrink-0 text-attention-text"
                 aria-hidden="true"
               />
               <span className="min-w-0 flex-1 truncate">
@@ -269,7 +269,7 @@ export function AccountCard({
             >
               <Icon
                 name="Laptop"
-                className="size-3.5 shrink-0 text-attention"
+                className="size-3.5 shrink-0 text-attention-text"
                 aria-hidden="true"
               />
               <span className="min-w-0 flex-1 truncate">
@@ -290,7 +290,7 @@ export function AccountCard({
             >
               <Icon
                 name="AlertTriangle"
-                className="size-3.5 shrink-0 text-attention"
+                className="size-3.5 shrink-0 text-attention-text"
                 aria-hidden="true"
               />
               <span className="min-w-0 flex-1 truncate">

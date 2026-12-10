@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Host } from "@omnyo/domain";
 import type { CliSkillMachineStatus } from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Checkbox } from "@omnyo/shared-ui/checkbox";
 import {
   Dialog,
@@ -86,7 +87,7 @@ function InstallCliSkillsDialogContent({
             return (
               <label
                 key={host.id}
-                className="flex items-center gap-2.5 rounded-md px-1 py-2 text-sm has-[:disabled]:opacity-60"
+                className="flex items-center gap-2.5 rounded-md px-1 py-2 text-sm"
               >
                 <Checkbox
                   checked={selected.includes(host.id)}
@@ -104,7 +105,14 @@ function InstallCliSkillsDialogContent({
                   connected={connected}
                   label={connected ? "Online" : undefined}
                 />
-                <span className="min-w-0 truncate">{host.name}</span>
+                <span
+                  className={cn(
+                    "min-w-0 truncate",
+                    !connected && "text-muted-foreground",
+                  )}
+                >
+                  {host.name}
+                </span>
                 {statusLabel === null ? null : (
                   <span className="ml-auto shrink-0 text-xs text-subtle-foreground">
                     {statusLabel}

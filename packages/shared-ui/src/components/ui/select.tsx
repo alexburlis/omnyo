@@ -27,7 +27,10 @@ import {
   blurActiveKeyboardInputBeforeOverlayOpen,
   isLastInputKeyboard,
 } from "./overlay-trigger.js";
-import { FIELD_FOCUS_RING_CLASS } from "./focus-ring.js";
+import {
+  FIELD_FOCUS_RING_CLASS,
+  INSET_FOCUS_RING_CLASS,
+} from "./focus-ring.js";
 
 const SELECT_OPEN_KEYS = new Set([" ", "Enter", "ArrowUp", "ArrowDown"]);
 
@@ -587,7 +590,8 @@ const SelectItem = React.forwardRef<
         data-text-value={textValue}
         tabIndex={disabled ? undefined : 0}
         className={cn(
-          "relative flex w-full cursor-default select-none items-center rounded-lg py-2 pl-2 pr-8 text-sm outline-none focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+          "relative flex w-full cursor-default select-none items-center rounded-lg py-2 pl-2 pr-8 text-sm pointer-coarse:min-h-11 focus:bg-state-hover focus:text-foreground active:bg-state-active active:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+          INSET_FOCUS_RING_CLASS,
           LIST_HOVER_TRANSITION,
           className,
         )}
@@ -617,7 +621,11 @@ const SelectItem = React.forwardRef<
           )}
         >
           {selected ? (
-            <Icon name="Check" className={COARSE_POINTER_CHECK_SLOT_CLASS} />
+            <Icon
+              name="Check"
+              className={COARSE_POINTER_CHECK_SLOT_CLASS}
+              aria-hidden="true"
+            />
           ) : null}
         </span>
         <span>{children}</span>

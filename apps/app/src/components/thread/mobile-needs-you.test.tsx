@@ -48,7 +48,7 @@ it("returns to chat without resolving the request and reopens it from the header
   );
   expect(screen.getByRole("textbox", { name: "Chat" })).toBeTruthy();
   fireEvent.click(
-    screen.getByRole("button", { name: "Reopen pending request" }),
+    screen.getByRole("button", { name: "Needs you: reopen pending request" }),
   );
   expect(screen.getByRole("dialog").textContent).toBe("Choose a destination");
   fireEvent.click(
@@ -61,7 +61,7 @@ it("returns to chat without resolving the request and reopens it from the header
 
   rerender(<Chat requestKey={null} />);
   expect(
-    screen.queryByRole("button", { name: "Reopen pending request" }),
+    screen.queryByRole("button", { name: "Needs you: reopen pending request" }),
   ).toBeNull();
 });
 

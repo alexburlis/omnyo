@@ -139,7 +139,7 @@ export function BrowserFindBar({
     >
       <div
         {...appCommandTarget("browser.find")}
-        className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md border border-border/70 bg-background/70 px-2"
+        className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md border border-input bg-background/70 px-2 focus-within:border-ring focus-within:outline-solid focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-ring/35"
       >
         <input
           ref={inputRef}

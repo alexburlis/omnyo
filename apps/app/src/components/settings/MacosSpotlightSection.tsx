@@ -434,7 +434,7 @@ export function MacosSpotlightControl({
                     <Icon
                       name="Check"
                       aria-label="Excluded"
-                      className="size-3 text-success"
+                      className="size-3 text-success-foreground"
                     />
                   ) : null}
                 </span>

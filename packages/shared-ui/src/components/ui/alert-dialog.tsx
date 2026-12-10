@@ -40,7 +40,7 @@ const AlertDialogContent = React.forwardRef<
       ref={ref}
       {...usePortalScopeProps()}
       className={cn(
-        "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float)",
+        "fixed left-[50%] top-[50%] z-50 grid w-[calc(100vw-2rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float) forced-colors:border forced-colors:border-border",
         MODAL_CONTENT_MOTION,
         className,
       )}

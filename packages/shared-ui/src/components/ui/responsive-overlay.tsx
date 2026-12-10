@@ -574,6 +574,11 @@ const PERSISTENT_DRAWER_FOCUSABLE_SELECTOR = [
   "input:not([disabled])",
   "select:not([disabled])",
   "textarea:not([disabled])",
+  '[contenteditable="true"]',
+  "summary",
+  "iframe",
+  "audio[controls]",
+  "video[controls]",
   '[tabindex]:not([tabindex="-1"])',
 ].join(",");
 
@@ -584,6 +589,7 @@ type PersistentDrawerStackEntry = {
 
 type PersistentDrawerStack = {
   entries: PersistentDrawerStackEntry[];
+  handleFocusIn: (event: FocusEvent) => void;
   handleKeyDown: (event: KeyboardEvent) => void;
 };
 
@@ -599,6 +605,8 @@ function isPersistentDrawerStack(
     value !== null &&
     "entries" in value &&
     Array.isArray(value.entries) &&
+    "handleFocusIn" in value &&
+    typeof value.handleFocusIn === "function" &&
     "handleKeyDown" in value &&
     typeof value.handleKeyDown === "function"
   );
@@ -619,7 +627,11 @@ function getDrawerFocusableElements(panel: HTMLElement): HTMLElement[] {
   return Array.from(
     panel.querySelectorAll<HTMLElement>(PERSISTENT_DRAWER_FOCUSABLE_SELECTOR),
   ).filter(
-    (element) => element.closest('[aria-hidden="true"], [inert]') === null,
+    (element) =>
+      element.closest('[aria-hidden="true"], [inert]') === null &&
+      !element.hasAttribute("hidden") &&
+      element.closest("[hidden]") === null &&
+      !element.matches(":disabled"),
   );
 }
 
@@ -718,9 +730,37 @@ function registerOpenDrawer(
       }
     };
 
-    stack = { entries, handleKeyDown };
+    const handleFocusIn = (event: FocusEvent) => {
+      const topEntry = entries[entries.length - 1];
+      const panel = topEntry?.panel() ?? null;
+
+      if (
+        panel === null ||
+        panel.getAttribute("data-state") === "closed" ||
+        !(event.target instanceof Node)
+      ) {
+        return;
+      }
+
+      if (panel.contains(event.target)) {
+        return;
+      }
+
+      if (
+        event.target instanceof Element &&
+        activeElementIsInAnotherOverlay(event.target, panel)
+      ) {
+        return;
+      }
+
+      const focusable = getDrawerFocusableElements(panel);
+      (focusable[0] ?? panel).focus({ preventScroll: true });
+    };
+
+    stack = { entries, handleFocusIn, handleKeyDown };
     Reflect.set(ownerDocument, PERSISTENT_DRAWER_STACK_KEY, stack);
     ownerDocument.addEventListener("keydown", handleKeyDown);
+    ownerDocument.addEventListener("focusin", handleFocusIn);
   }
 
   stack.entries.push(entry);
@@ -740,6 +780,7 @@ function registerOpenDrawer(
 
     if (currentStack.entries.length === 0) {
       ownerDocument.removeEventListener("keydown", currentStack.handleKeyDown);
+      ownerDocument.removeEventListener("focusin", currentStack.handleFocusIn);
       Reflect.deleteProperty(ownerDocument, PERSISTENT_DRAWER_STACK_KEY);
     }
   };
@@ -796,50 +837,75 @@ export function usePersistentOverlayFocus({
   }, [open, panelRef, requestClose]);
 
   const previousOpenRef = React.useRef(open);
+  const openRef = React.useRef(open);
+  const onBeforeCloseAutoFocusRef = React.useRef(onBeforeCloseAutoFocus);
+  const onAfterCloseAutoFocusRef = React.useRef(onAfterCloseAutoFocus);
+  openRef.current = open;
+  onBeforeCloseAutoFocusRef.current = onBeforeCloseAutoFocus;
+  onAfterCloseAutoFocusRef.current = onAfterCloseAutoFocus;
+
+  const restoreFocusOnClose = React.useCallback(():
+    | (() => void)
+    | undefined => {
+    let cancelDeferredFocus: (() => void) | undefined;
+    onBeforeCloseAutoFocusRef.current?.();
+    const returnFocus = returnFocusRef.current;
+
+    if (
+      returnFocus?.isConnected &&
+      returnFocus.closest('[aria-hidden="true"], [inert]') === null
+    ) {
+      returnFocus.focus({ preventScroll: true });
+
+      if (returnFocus.ownerDocument.activeElement !== returnFocus) {
+        const ownerWindow = returnFocus.ownerDocument.defaultView;
+
+        if (ownerWindow !== null) {
+          const frame = ownerWindow.requestAnimationFrame(() => {
+            if (
+              returnFocus.isConnected &&
+              returnFocus.closest('[aria-hidden="true"], [inert]') === null
+            ) {
+              returnFocus.focus({ preventScroll: true });
+            }
+
+            onAfterCloseAutoFocusRef.current?.();
+          });
+
+          cancelDeferredFocus = () => ownerWindow.cancelAnimationFrame(frame);
+        }
+      }
+    }
+
+    returnFocusRef.current = null;
+
+    if (cancelDeferredFocus === undefined) {
+      onAfterCloseAutoFocusRef.current?.();
+    }
+
+    return cancelDeferredFocus;
+  }, []);
+
   React.useLayoutEffect(() => {
     let cancelDeferredFocus: (() => void) | undefined;
 
     if (previousOpenRef.current && !open) {
-      onBeforeCloseAutoFocus?.();
-      const returnFocus = returnFocusRef.current;
-
-      if (
-        returnFocus?.isConnected &&
-        returnFocus.closest('[aria-hidden="true"], [inert]') === null
-      ) {
-        returnFocus.focus({ preventScroll: true });
-
-        if (returnFocus.ownerDocument.activeElement !== returnFocus) {
-          const ownerWindow = returnFocus.ownerDocument.defaultView;
-
-          if (ownerWindow !== null) {
-            const frame = ownerWindow.requestAnimationFrame(() => {
-              if (
-                returnFocus.isConnected &&
-                returnFocus.closest('[aria-hidden="true"], [inert]') === null
-              ) {
-                returnFocus.focus({ preventScroll: true });
-              }
-
-              onAfterCloseAutoFocus?.();
-            });
-
-            cancelDeferredFocus = () => ownerWindow.cancelAnimationFrame(frame);
-          }
-        }
-      }
-
-      returnFocusRef.current = null;
-
-      if (cancelDeferredFocus === undefined) {
-        onAfterCloseAutoFocus?.();
-      }
+      cancelDeferredFocus = restoreFocusOnClose();
     }
 
     previousOpenRef.current = open;
 
     return cancelDeferredFocus;
-  }, [onAfterCloseAutoFocus, onBeforeCloseAutoFocus, open]);
+  }, [open, restoreFocusOnClose]);
+
+  React.useLayoutEffect(
+    () => () => {
+      if (openRef.current) {
+        restoreFocusOnClose();
+      }
+    },
+    [restoreFocusOnClose],
+  );
 }
 
 type PersistentDrawerDrag = {
@@ -1181,6 +1247,7 @@ export function PersistentResponsiveDrawerShell({
         }}
       >
         <div
+          aria-hidden="true"
           data-persistent-drawer-handle=""
           className="mx-auto flex h-8 w-16 shrink-0 touch-none cursor-grab items-center justify-center active:cursor-grabbing"
           onPointerDown={handleDragStart}

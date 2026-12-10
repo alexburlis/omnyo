@@ -2623,7 +2623,7 @@ SidebarTrigger.displayName = "SidebarTrigger";
 
 const SidebarInset = React.forwardRef<
   HTMLDivElement,
-  React.ComponentProps<"main">
+  React.ComponentProps<"div">
 >(({ className, ...props }, ref) => {
   const isCompactViewport = useIsSidebarCompactViewport();
   const open = useSidebarDesktopOpen();
@@ -3024,7 +3024,7 @@ const SidebarInset = React.forwardRef<
   });
 
   return (
-    <main
+    <div
       ref={ref}
       data-sidebar="inset"
       data-sidebar-shelf={shelfState}
@@ -3048,8 +3048,6 @@ const SidebarInset = React.forwardRef<
     />
   );
 });
-
-SidebarInset.displayName = "SidebarInset";
 
 const SidebarContent = React.forwardRef<
   HTMLDivElement,

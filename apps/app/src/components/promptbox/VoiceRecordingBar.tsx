@@ -64,7 +64,7 @@ export function VoiceRecordingBar({
         onClick={onCancel}
         className={CONTROL_BUTTON_CLASS}
       >
-        <Icon name="X" className="size-4" />
+        <Icon name="X" aria-hidden="true" className="size-4" />
       </Button>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <span
@@ -85,6 +85,7 @@ export function VoiceRecordingBar({
         {!isRecording ? (
           <Icon
             name="Spinner"
+            aria-hidden="true"
             className="size-4 shrink-0 text-muted-foreground motion-safe:animate-spin"
           />
         ) : null}
@@ -103,6 +104,7 @@ export function VoiceRecordingBar({
               >
                 <Icon
                   name="Square"
+                  aria-hidden="true"
                   className="size-3.5 fill-current [&_*]:stroke-0"
                 />
               </Button>
@@ -119,7 +121,7 @@ export function VoiceRecordingBar({
                 onClick={onSend}
                 className={ACTION_BUTTON_CLASS}
               >
-                <Icon name={submitIcon} className="size-4" />
+                <Icon name={submitIcon} aria-hidden="true" className="size-4" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top">Transcribe and send</TooltipContent>

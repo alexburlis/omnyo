@@ -235,7 +235,7 @@ export function MachinePickerUI({
                       ) : null}
                     </span>
                     {formatHostUpdateStatus(host) !== null ? (
-                      <span className="shrink-0 text-2xs text-warning-foreground">
+                      <span className="shrink-0 text-2xs text-warning-text">
                         {formatHostUpdateStatus(host)}
                       </span>
                     ) : !connected ? (

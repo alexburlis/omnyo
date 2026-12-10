@@ -1,6 +1,7 @@
 import type { ErrorBoundaryProps } from "expo-router";
 import { useEffect } from "react";
 import {
+  AccessibilityInfo,
   Platform,
   Pressable,
   ScrollView,
@@ -17,7 +18,7 @@ const PALETTE = {
     background: "#ffffff",
     label: "#000000",
     secondaryLabel: "#666666",
-    tint: Platform.select({ ios: "#007aff", default: "#111111" }),
+    tint: Platform.select({ ios: "#0066d6", default: "#111111" }),
     tintLabel: "#ffffff",
   },
   dark: {
@@ -25,7 +26,7 @@ const PALETTE = {
     label: "#ffffff",
     secondaryLabel: "#8c8c8c",
     tint: Platform.select({ ios: "#0a84ff", default: "#f2f2f2" }),
-    tintLabel: Platform.select({ ios: "#ffffff", default: "#111111" }),
+    tintLabel: Platform.select({ ios: "#000000", default: "#111111" }),
   },
 } as const;
 
@@ -34,7 +35,12 @@ const MONO_FAMILY = Platform.select({ ios: "Menlo", default: "monospace" });
 export function RouteErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   const insets = useSafeAreaInsets();
   const colors = PALETTE[useColorScheme() === "dark" ? "dark" : "light"];
-  useEffect(revealApp, []);
+  useEffect(() => {
+    revealApp();
+    AccessibilityInfo.announceForAccessibility(
+      `Something went wrong. ${error.message}`,
+    );
+  }, [error.message]);
 
   return (
     <ScrollView
@@ -48,11 +54,15 @@ export function RouteErrorBoundary({ error, retry }: ErrorBoundaryProps) {
       }}
       testID="route-error"
     >
-      <Text style={{ fontSize: 22, fontWeight: "700", color: colors.label }}>
+      <Text
+        accessibilityRole="header"
+        style={{ fontSize: 22, fontWeight: "700", color: colors.label }}
+      >
         Something went wrong
       </Text>
       <Text
         selectable
+        accessibilityLiveRegion="assertive"
         style={{
           fontSize: 13,
           lineHeight: 18,

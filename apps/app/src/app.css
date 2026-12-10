@@ -14,8 +14,8 @@
 
 :root,
 .dark {
-  --timeline-meta: color-mix(in oklch, var(--ink) 52%, var(--canvas));
-  --timeline-figure: color-mix(in oklch, var(--ink) 38%, var(--canvas));
+  --timeline-meta: color-mix(in oklch, var(--ink) 62%, var(--canvas));
+  --timeline-figure: color-mix(in oklch, var(--ink) 58%, var(--canvas));
   --timeline-rail: color-mix(in oklch, var(--ink) 15%, var(--canvas));
 }
 

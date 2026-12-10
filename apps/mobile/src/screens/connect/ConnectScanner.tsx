@@ -1,6 +1,6 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useEffect, useRef, useState } from "react";
-import { Linking, View } from "react-native";
+import { AccessibilityInfo, Linking, View } from "react-native";
 import {
   parseConnectPairingPayload,
   type ConnectPairingInput,
@@ -25,6 +25,14 @@ export function ConnectScanner({ onScanned, active }: ConnectScannerProps) {
     if (active) handledRef.current = false;
   }, [active]);
 
+  useEffect(() => {
+    if (lastIgnored) {
+      AccessibilityInfo.announceForAccessibility(
+        `Not an Omnyo pairing code: ${lastIgnored}`,
+      );
+    }
+  }, [lastIgnored]);
+
   if (!permission) return null;
 
   if (!permission.granted) {
@@ -34,7 +42,12 @@ export function ConnectScanner({ onScanned, active }: ConnectScannerProps) {
         style={CARD_STYLE}
         testID="connect-scanner-permission"
       >
-        <Icon name="Camera" size={32} />
+        <View
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+        >
+          <Icon name="Camera" size={32} />
+        </View>
         <Text variant="bodyLarge" className="text-center">
           Omnyo needs the camera to scan the pairing QR code.
         </Text>
@@ -56,6 +69,10 @@ export function ConnectScanner({ onScanned, active }: ConnectScannerProps) {
   return (
     <View className="gap-2">
       <View
+        accessible
+        accessibilityRole="image"
+        accessibilityLabel="QR code camera viewfinder"
+        accessibilityHint="Point the back camera at the Omnyo pairing QR code"
         className="overflow-hidden bg-surface-grouped-cell"
         style={[CARD_STYLE, { height: 240 }]}
         testID="connect-scanner"
@@ -84,7 +101,12 @@ export function ConnectScanner({ onScanned, active }: ConnectScannerProps) {
           }
         />
       </View>
-      <Text variant="footnote" tone="muted" className="px-4">
+      <Text
+        accessibilityLiveRegion="polite"
+        variant="footnote"
+        tone="muted"
+        className="px-4"
+      >
         {lastIgnored
           ? `Not an Omnyo pairing code: ${lastIgnored}`
           : "Point the camera at the QR code from Omnyo Settings → Mobile → Add mobile device."}

@@ -912,11 +912,13 @@ export function MachineTeammateAccessContent({
                     disabled={locked}
                     className="mt-0.5 shrink-0"
                   />
-                  <label
-                    htmlFor={id}
-                    className={cn("min-w-0 flex-1", locked && "opacity-50")}
-                  >
-                    <span className="block text-sm text-foreground">
+                  <label htmlFor={id} className="min-w-0 flex-1">
+                    <span
+                      className={cn(
+                        "block text-sm",
+                        locked ? "text-muted-foreground" : "text-foreground",
+                      )}
+                    >
                       {option.label}
                     </span>
                     <span className="mt-0.5 block text-xs leading-snug text-subtle-foreground">

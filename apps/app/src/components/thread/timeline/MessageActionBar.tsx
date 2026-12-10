@@ -27,6 +27,7 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { MESSAGE_ACTION_SLOT_HEIGHT_CLASS } from "./UserMessageBubble.js";
 import { useTimelineStepRail } from "./timeline-step-rail";
@@ -143,7 +144,7 @@ export interface SharedMessageColumnWidth {
 export const MessageColumnWidthContext =
   createContext<SharedMessageColumnWidth | null>(null);
 
-const ACTION_BUTTON_CLASS = `inline-flex size-5 cursor-pointer items-center justify-center text-muted-foreground ${CONTROL_HOVER_TRANSITION} hover:text-foreground disabled:pointer-events-none disabled:[&_[data-icon-root]]:opacity-40`;
+const ACTION_BUTTON_CLASS = `inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground ${CONTROL_HOVER_TRANSITION} ${INSET_FOCUS_RING_CLASS} hover:text-foreground disabled:pointer-events-none disabled:[&_[data-icon-root]]:opacity-40`;
 
 const HOVER_REVEAL_CLASS =
   "opacity-0 transition-[color,opacity] duration-(--motion-duration-fast) group-hover/message:opacity-100 message-focus-visible:opacity-100";

@@ -463,6 +463,15 @@ html[data-native-platform="ios"]
     --text-base--line-height: 1.5rem;
   }
 
+  :where(
+    input:not([type="checkbox"], [type="radio"], [type="range"]),
+    textarea,
+    select,
+    [contenteditable="true"]
+  ) {
+    font-size: max(1rem, var(--text-base));
+  }
+
   .xterm-helper-textarea {
     font-size: 16px !important;
   }
@@ -885,7 +894,7 @@ html[data-native-platform="ios"]
   --attention: oklch(0.74 0.15 80);
   --attention-text: oklch(0.54 0.13 80);
   --warning: oklch(0.7 0.16 50);
-  --warning-text: oklch(0.55 0.14 50);
+  --warning-text: oklch(0.52 0.14 50);
   --success: oklch(0.7 0.15 155);
   /* Text-grade green: --success darkened in oklab so the hue stays green
    * (~5:1 on white). Mixing toward --ink in oklch swung the hue to slate. */
@@ -900,7 +909,7 @@ html[data-native-platform="ios"]
   --border-seam: color-mix(in oklch, var(--ink) 9.5%, var(--canvas));
   /* Compatibility alias for plugin CSS authored before shell seams unified. */
   --border-seam-vertical: var(--border-seam);
-  --input: color-mix(in oklch, var(--ink) 29.5%, var(--canvas));
+  --input: color-mix(in oklch, var(--ink) 46%, var(--canvas));
   /* Focus ring shares the primary accent — kept as one value so they can't
    * drift apart. */
   --ring: var(--primary);
@@ -1165,7 +1174,7 @@ html[data-native-platform="ios"]
   --card-edge: color-mix(in oklab, var(--ink) 8%, transparent);
   --sidebar-selected: color-mix(in oklab, var(--ink) 10%, transparent);
   --omnyo-sidebar-shield: var(--material-chrome-solid);
-  --system-accent: color-mix(in oklch, var(--ink) 42%, var(--canvas));
+  --system-accent: color-mix(in oklch, var(--ink) 50%, var(--canvas));
   --system-accent-foreground: #ffffff;
   --system-selection: var(--system-accent);
   --system-selection-foreground: var(--system-accent-foreground);
@@ -1216,7 +1225,7 @@ html[data-native-platform="ios"]
   --border-seam: color-mix(in oklch, var(--ink) 11%, var(--canvas));
   /* Compatibility alias for plugin CSS authored before shell seams unified. */
   --border-seam-vertical: var(--border-seam);
-  --input: color-mix(in oklch, var(--ink) 32.6%, var(--canvas));
+  --input: color-mix(in oklch, var(--ink) 50%, var(--canvas));
   --ring: var(--primary);
   --control-primary: color-mix(
     in oklch,
@@ -1427,7 +1436,10 @@ html[data-native-platform="ios"]
  * component colour overrides authoritative, including emphasized selections. */
 :where(
   [class~="bg-(--material-raised)"],
+  [class~="bg-(--rail-track)"],
   [class~="bg-(--state-hover)"],
+  [class~="bg-(--window-backdrop)"],
+  [class~="bg-popover"],
   [class~="bg-accent"],
   [class~="bg-accent/20"],
   [class~="bg-accent/50"],
@@ -1534,6 +1546,7 @@ html[data-native-platform="ios"]
   [class~="bg-surface-selected/30"],
   [class~="bg-surface-thumb"],
   [class~="bg-timeline-accent/10"],
+  [class~="bg-timeline-accent/14"],
   [class~="bg-warning/10"],
   [class~="bg-warning/15"],
   [class~="bg-warning/25"],
@@ -1694,7 +1707,7 @@ html[data-system-accent] {
   --ring: var(--system-accent-user);
 }
 html[data-window-focused="false"] {
-  --system-accent: color-mix(in oklch, var(--ink) 55%, var(--canvas));
+  --system-accent: color-mix(in oklch, var(--ink) 60%, var(--canvas));
   --system-accent-foreground: var(--canvas);
   --system-selection: var(--sidebar-selected);
   --system-selection-foreground: var(--sidebar-foreground);
