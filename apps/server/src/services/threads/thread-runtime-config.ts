@@ -5,14 +5,7 @@ import {
   hostEnvironmentRun,
   mergeHostAndProviderEnvironment,
 } from "../hosts/host-environment.js";
-import {
-  getEnvironment,
-  getHost,
-  getThread,
-  getProject,
-  listThreadQuestions,
-  listThreadCallbacks,
-} from "@omnyo/db";
+import { getEnvironment, getHost, getThread, getProject } from "@omnyo/db";
 import { PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS } from "@omnyo/plugin-sdk/internal/host-policy";
 import type {
   DynamicTool,
@@ -186,14 +179,14 @@ const UPDATE_ENVIRONMENT_DIRECTORY_INSTRUCTIONS =
   "If the user asks you to move this thread to another checkout, worktree, or directory, make sure the target directory exists, then call `update_environment_directory` with its absolute path. After it succeeds, stop work in the current turn; future turns will run in the updated environment.";
 
 const ROOT_QUESTION_INSTRUCTIONS =
-  'Omnyo owns native questions and callback dependencies. Optional questions permit continued work with a stated reversible default; required questions block only the dependent action. Skipping supplies no answer or approval. Answers immediately steer a running turn or start a turn when idle. Use omnyo question list --self --json to inspect questions. If progress makes an open question unnecessary, withdraw it with omnyo question command --self --value \'{"action":"withdraw","id":"<question-id>","revision":<current-revision>}\' --json. Continuing independent work alone does not invalidate a question that still needs an answer. Set delegable: true on a question only for a reversible choice within authority you already hold, never when it asks the owner to approve pushing, publishing, deploying, releasing, submitting, sending, purchasing, deleting data, changing an external service, creating an account or saving anything that outlives the chat. When you re-open a child chat\'s question, keep delegable only when the child set it.';
+  'Omnyo owns native questions and callback dependencies. Optional questions permit continued work with a stated reversible default; required questions block only the dependent action. Skipping supplies no answer or approval. Answers immediately steer a running turn or start a turn when idle. Use omnyo question list --self --json to inspect questions. Check it before opening a question so you do not duplicate an open one. If progress makes an open question unnecessary, withdraw it with omnyo question command --self --value \'{"action":"withdraw","id":"<question-id>","revision":<current-revision>}\' --json. Continuing independent work alone does not invalidate a question that still needs an answer. Set delegable: true on a question only for a reversible choice within authority you already hold, never when it asks the owner to approve pushing, publishing, deploying, releasing, submitting, sending, purchasing, deleting data, changing an external service, creating an account or saving anything that outlives the chat. When you re-open a child chat\'s question, keep delegable only when the child set it.';
 
 function routedQuestionInstructions(ownerThreadId: string): string {
-  return `This chat reports to ${ownerThreadId}, the chat that started or parents it. That chat answers its questions; the owner never sees them. Ask with AskUserQuestion, or run omnyo question command --self --value '{"action":"open","questions":[{"prompt":"<question>","mode":"required"}]}' --json; either delivers the question to that chat as a message, and it replies with a message in this chat. Do not wait for the owner or point anyone to a question panel. A required question blocks only the dependent action: continue independent work, or end the turn with the question stated when nothing else can proceed. Logins, credentials, manual edits and approvals also go to that chat, which involves the owner when needed.`;
+  return `This chat reports to ${ownerThreadId}, the chat that started or parents it. That chat answers its questions; the owner never sees them. Ask with AskUserQuestion, or run omnyo question command --self --value '{"action":"open","questions":[{"prompt":"<question>","mode":"required"}]}' --json; either delivers the question to that chat as a message, and it replies with a message in this chat. Do not wait for the owner or point anyone to a question panel. A required question blocks only the dependent action: continue independent work, or end the turn with the question stated when nothing else can proceed. Logins, credentials, manual edits and approvals also go to that chat, which involves the owner when needed. Check omnyo question list --self --json before asking so you do not repeat an open question.`;
 }
 
 const CALLBACK_INSTRUCTIONS =
-  "Before yielding for an already-running or queued source chat, register omnyo callback wait --self --from <thread-id> --reason <reason>. Include the returned callbackMarker in the source's completion request and require its reply with omnyo thread tell <your-id> --mode auto. A wait does not start work or schedule a reply.";
+  "Before yielding for an already-running or queued source chat, register omnyo callback wait --self --from <thread-id> --reason <reason>. Include the returned callbackMarker in the source's completion request and require its reply with omnyo thread tell <your-id> --mode auto. A wait does not start work or schedule a reply. List your waits with omnyo callback waiting --self --json; a wait completes only on its recorded source and exact marker, or explicit verified cancellation.";
 
 const INTERACTIVE_ONLY_CALLBACK_INSTRUCTIONS =
   "This provider requires a direct user message to resume after the turn ends. Finish any checks you can in the current turn. If an outside dependency prevents completion, name it and tell the user what to follow up on in this chat.";
@@ -566,12 +559,6 @@ export async function resolveThreadRuntimeCommandConfig(
     args.thread.providerId,
   );
 
-  const questions = listThreadQuestions(deps.db, args.thread.id);
-
-  const callbacks = interactiveOnly
-    ? []
-    : listThreadCallbacks(deps.db, args.thread.id);
-
   const questionOwnerThread = resolveQuestionOwnerThread(deps, args.thread);
   instructionSections.push(
     [
@@ -587,16 +574,6 @@ export async function resolveThreadRuntimeCommandConfig(
       COMPLETION_ROUTE_INSTRUCTIONS,
     ].join(" "),
   );
-
-  if (questions.length > 0)
-    instructionSections.push(
-      `Native open questions: ${JSON.stringify(questions.map((question) => ({ id: question.id, revision: question.revision, mode: question.question.mode, prompt: question.question.prompt })))}. Do not duplicate these questions; withdraw only when the input no longer matters.`,
-    );
-
-  if (callbacks.length > 0)
-    instructionSections.push(
-      `Native callback dependencies: ${JSON.stringify(callbacks)}. A dependency only completes on its recorded source and exact marker, or explicit verified cancellation.`,
-    );
 
   for (const contribution of dynamicToolContributions) {
     if (!contribution.instructions) continue;
