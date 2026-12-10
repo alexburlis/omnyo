@@ -1,5 +1,4 @@
-import { QueryClientContext } from "@tanstack/react-query";
-import { useContext, useState } from "react";
+import { useState } from "react";
 import { useInRouterContext } from "react-router-dom";
 import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Button } from "@omnyo/shared-ui/button";
@@ -12,19 +11,12 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
-import { useProjectRailCatalog } from "@/components/sidebar/project-rail-catalog";
 import { SidebarHistoryNavigationControls } from "@/components/sidebar/SidebarHistoryNavigationControls";
-import { RouteAnchor } from "@/components/ui/app-route-anchor";
 import {
   useOptionalIsSidebarShowing,
   useOptionalSidebarActions,
 } from "@/components/ui/sidebar.js";
 import { appCommandTarget } from "@/lib/app-command-targets";
-import {
-  NEEDS_YOU_ROUTE_PATH,
-  NEEDS_YOU_SPACE_FILTERS,
-} from "@/lib/needs-you-model";
-import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
 import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
@@ -40,97 +32,6 @@ const TOP_ROW_ICON_BUTTON_CLASS = cn(
   "text-(--chrome-foreground) hover:bg-sidebar-accent hover:text-sidebar-foreground",
   FOCUS_RING_CLASS,
 );
-
-function NeedsYouPillConnected() {
-  const { inbox } = useProjectRailCatalog();
-  const needsYou = useNeedsYou();
-  const [desktopInfo] = useState(getOmnyoDesktopInfo);
-  const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
-
-  const needs = needsYou.enabled ? needsYou.counts.needs : inbox.needs;
-
-  const failed = needsYou.enabled ? needsYou.counts.failed : inbox.failed;
-
-  const accessibleLabel =
-    needs === 0 && failed === 0
-      ? "Needs you"
-      : `Needs you: ${needs}. Failed: ${failed}.`;
-
-  const spaceBreakdown =
-    needsYou.enabled && needsYou.counts.total > needsYou.counts.bySpace.agents
-      ? NEEDS_YOU_SPACE_FILTERS.flatMap((filter) => {
-          if (filter.id === "all") return [];
-          const count = needsYou.counts.bySpace[filter.id];
-
-          return count > 0 ? [`${filter.label}: ${count}`] : [];
-        }).join(" · ")
-      : null;
-
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <RouteAnchor
-          href={NEEDS_YOU_ROUTE_PATH}
-          data-testid="needs-you-pill"
-          aria-label={accessibleLabel}
-          className={cn(
-            "inline-flex h-[26px] shrink-0 items-center gap-2 rounded-[13px] border border-border-hairline bg-(--canvas) px-2 text-xs leading-none font-semibold text-foreground tabular-nums transition-colors hover:bg-state-hover",
-            FOCUS_RING_CLASS,
-            needs === 0 &&
-              failed === 0 &&
-              "w-[26px] justify-center px-0 text-muted-foreground",
-            usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-          )}
-        >
-          {needs === 0 && failed === 0 ? (
-            <Icon name="Bell" className="size-3.5" aria-hidden="true" />
-          ) : (
-            <>
-              {needs > 0 ? (
-                <span
-                  data-needs-you-count=""
-                  className="inline-flex items-center gap-1"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 rounded-full bg-attention"
-                  />
-                  <span>{needs}</span>
-                </span>
-              ) : null}
-              {failed > 0 ? (
-                <span
-                  data-failed-count=""
-                  className="inline-flex items-center gap-1"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 rounded-full bg-destructive"
-                  />
-                  <span>{failed}</span>
-                </span>
-              ) : null}
-            </>
-          )}
-        </RouteAnchor>
-      </TooltipTrigger>
-      <TooltipContent className="px-1.5 py-1">
-        <div>{accessibleLabel}</div>
-        {spaceBreakdown === null ? null : (
-          <div className="text-muted-foreground">{spaceBreakdown}</div>
-        )}
-      </TooltipContent>
-    </Tooltip>
-  );
-}
-
-export function NeedsYouPill() {
-  const queryClient = useContext(QueryClientContext);
-
-  if (!queryClient) return null;
-
-  return <NeedsYouPillConnected />;
-}
 
 function StaticDisabledHistoryButtons() {
   return (
@@ -186,7 +87,6 @@ export function WindowTopRowControls({
         data-placement={placement}
         className={cn(
           "flex min-w-0 items-center gap-1",
-          placement === "sidebar" && "w-full",
           usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
         )}
       >
@@ -227,13 +127,6 @@ export function WindowTopRowControls({
           />
         ) : (
           <StaticDisabledHistoryButtons />
-        )}
-        {placement === "sidebar" ? (
-          <div className="ml-auto flex shrink-0 items-center">
-            <NeedsYouPill />
-          </div>
-        ) : (
-          <NeedsYouPill />
         )}
       </div>
     </TooltipProvider>
