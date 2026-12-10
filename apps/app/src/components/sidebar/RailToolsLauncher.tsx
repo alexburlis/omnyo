@@ -60,6 +60,7 @@ interface RailToolsLauncherProps {
   onCustomize: () => void;
   buttonRef?: React.Ref<HTMLButtonElement>;
   arranging?: boolean;
+  triggerClassName?: string;
 }
 
 const DOTS = Array.from({ length: 9 }, (_, index) => index);
@@ -76,6 +77,7 @@ export function RailToolsLauncher({
   onCustomize,
   buttonRef,
   arranging = false,
+  triggerClassName,
 }: RailToolsLauncherProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -311,6 +313,7 @@ export function RailToolsLauncher({
                     aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
                     className={cn(
                       "relative size-7 shrink-0 rounded-md text-(--chrome-foreground) data-[state=open]:bg-state-active",
+                      triggerClassName,
                       arranging && "omnyo-rail-wiggle",
                     )}
                     {...appCommandTarget("tools.open")}

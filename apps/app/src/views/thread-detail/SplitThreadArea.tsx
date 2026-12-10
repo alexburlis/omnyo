@@ -13,6 +13,8 @@ import {
   PANE_DIRECTION_APP_COMMAND_IDS,
   PANE_FOCUS_APP_COMMAND_IDS,
 } from "@omnyo/domain";
+import { hoveredRailSpaceAtom } from "@/components/sidebar/rail-hover-outline";
+import { sidebarSpaceForPaneContent } from "@/components/sidebar/sidebarScope";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import {
   Fragment,
@@ -314,6 +316,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
   const store = useStore();
   const [storedLayout, setLayout] = useAtom(splitLayoutAtom);
   const dimsInactiveSplits = useAtomValue(dimInactiveSplitsAtom);
+  const hoveredRailSpace = useAtomValue(hoveredRailSpaceAtom);
 
   const [maximizedPaneId, setMaximizedPaneIdAtom] =
     useAtom(maximizedPaneIdAtom);
@@ -1292,39 +1295,51 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
   if (panes.length === 1 && firstPane !== undefined) {
     const firstContent = getActiveContent(firstPane);
 
+    const firstRailHovered =
+      hoveredRailSpace !== null &&
+      sidebarSpaceForPaneContent(firstContent) === hoveredRailSpace;
+
     return (
       <>
         {commandHandlers}
-        <WorkspacePaneContent
-          content={firstContent}
-          tabs={firstPane.tabs}
-          activeTabId={firstPane.activeTabId}
-          paneId={firstPane.paneId}
-          paneCount={1}
-          isLastPane
-          isFocused
-          isSplitPane={false}
-          timelineEnabled
-          secondaryPanelRegistry={null}
-          reservesWindowPanelToggle={false}
-          singlePaneRightPanel={singlePaneRightPanel}
-          reportSinglePaneRightPanel={setSinglePaneRightPanel}
-          onClosePane={
-            firstContent.kind === "new-thread" && firstPane.tabs.length === 1
-              ? null
-              : closePane
-          }
-          onSelectTab={activatePaneTab}
-          onCloseTab={closePaneTab}
-          onCloseOtherTabs={closeOtherPaneTabs}
-          onNewTab={openNewTabInPane}
-          onSplitRight={splitRightFromPane}
-          canSplitRight
-          isBoundedPane={false}
-          isTopRow
-          ownsWindowTopLeft
-          onNavigateInPane={navigateInPane}
-        />
+        <div
+          data-rail-hover-outline={firstRailHovered ? "" : undefined}
+          className={cn(
+            "relative -m-4 flex min-h-0 min-w-0 flex-1 flex-col p-4 md:-m-5 md:p-5",
+            firstRailHovered && "outline-1 -outline-offset-1 outline-(--ring)",
+          )}
+        >
+          <WorkspacePaneContent
+            content={firstContent}
+            tabs={firstPane.tabs}
+            activeTabId={firstPane.activeTabId}
+            paneId={firstPane.paneId}
+            paneCount={1}
+            isLastPane
+            isFocused
+            isSplitPane={false}
+            timelineEnabled
+            secondaryPanelRegistry={null}
+            reservesWindowPanelToggle={false}
+            singlePaneRightPanel={singlePaneRightPanel}
+            reportSinglePaneRightPanel={setSinglePaneRightPanel}
+            onClosePane={
+              firstContent.kind === "new-thread" && firstPane.tabs.length === 1
+                ? null
+                : closePane
+            }
+            onSelectTab={activatePaneTab}
+            onCloseTab={closePaneTab}
+            onCloseOtherTabs={closeOtherPaneTabs}
+            onNewTab={openNewTabInPane}
+            onSplitRight={splitRightFromPane}
+            canSplitRight
+            isBoundedPane={false}
+            isTopRow
+            ownsWindowTopLeft
+            onNavigateInPane={navigateInPane}
+          />
+        </div>
       </>
     );
   }
@@ -1350,6 +1365,7 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
             isLeftEdge
             isRightEdge
             dimsInactiveSplits={dimsInactiveSplits}
+            hoveredRailSpace={hoveredRailSpace}
             focusedPaneId={effectiveMaximizedPaneId ?? layout.focusedPaneId}
             maximizedPaneId={effectiveMaximizedPaneId}
             secondaryPanelRegistry={secondaryPanelRegistry}
@@ -1509,6 +1525,7 @@ interface SplitTreeProps {
   path: SplitPath;
   paneCount: number;
   dimsInactiveSplits: boolean;
+  hoveredRailSpace: ReturnType<typeof sidebarSpaceForPaneContent>;
   isTopRow: boolean;
   isLeftEdge: boolean;
   isRightEdge: boolean;
@@ -1545,6 +1562,11 @@ function SplitTree(props: SplitTreeProps) {
     const isHiddenByMaximize = props.maximizedPaneId !== null && !isMaximized;
     const activeContent = getActiveContent(node);
 
+    const railHovered =
+      props.hoveredRailSpace !== null &&
+      !isHiddenByMaximize &&
+      sidebarSpaceForPaneContent(activeContent) === props.hoveredRailSpace;
+
     return (
       <div
         onPointerDown={() => props.onFocusPane(node.paneId)}
@@ -1559,11 +1581,13 @@ function SplitTree(props: SplitTreeProps) {
           "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
           isHiddenByMaximize && "invisible pointer-events-none",
           isMaximized && "absolute inset-0 z-30",
+          railHovered && "outline-1 -outline-offset-1 outline-(--ring)",
         )}
         tabIndex={-1}
         data-split-pane-id={node.paneId}
         data-focused={isFocused ? "true" : "false"}
         data-maximized={isMaximized ? "true" : undefined}
+        data-rail-hover-outline={railHovered ? "" : undefined}
       >
         {activeContent.kind === "thread" ? (
           <PaneStaleWatcher

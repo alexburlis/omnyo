@@ -28,16 +28,17 @@ export const DEFAULT_BUILT_IN_SIDEBAR_NAVIGATION_ORDER = [
 export const DEFAULT_PINNED_TOOL_KEYS = [
   "workspace-github/github",
   "sentry/sentry",
-  BUILT_IN_SIDEBAR_NAVIGATION_KEYS.automations,
 ] as const;
 
 const NON_TOOL_KEYS = new Set([
+  "automations/automations",
   "team-chat/chat",
   "tasks/tasks",
   "canvas/project-canvas",
   BUILT_IN_SIDEBAR_NAVIGATION_KEYS.newThread,
   BUILT_IN_SIDEBAR_NAVIGATION_KEYS.searchThreads,
   BUILT_IN_SIDEBAR_NAVIGATION_KEYS.extensions,
+  BUILT_IN_SIDEBAR_NAVIGATION_KEYS.automations,
 ]);
 
 export function isRailToolKey(key: string): boolean {

@@ -690,6 +690,7 @@ describe("app keybindings", () => {
           })),
       ).toEqual([
         { command: "space.open.agents", shift: false },
+        { command: "space.open.bots", shift: false },
         { command: "space.open.team", shift: false },
         { command: "space.open.work", shift: false },
         { command: "space.open.canvas", shift: false },

@@ -1,0 +1,92 @@
+import type { ProviderCliKey } from "@omnyo/host-daemon-contract";
+import {
+  appUpdateProgressLabel,
+  currentAppUpdateFailure,
+  omnyoUpdateNowState,
+} from "@/components/app-update/app-update-presentation";
+import { useAccountConnection } from "@/components/layout/AccountAvatar";
+import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
+import { useMachineAttention } from "@/hooks/useMachineAttention";
+import {
+  pluginAttentionLabel,
+  pluginsNeedingAttention,
+} from "@/hooks/usePluginAttention";
+import { useUpdateInventory } from "@/hooks/useUpdateInventory";
+
+export interface StaleProviderItem {
+  provider: ProviderCliKey;
+  displayName: string;
+}
+
+export function useAccountAttention() {
+  const account = useAccountConnection();
+  const inventory = useUpdateInventory();
+
+  const machineAttention = useMachineAttention(
+    inventory.machines.map((machine) => machine.host),
+    inventory.isLoading,
+  );
+
+  const pluginsQuery = usePluginList({ enabled: true });
+
+  const appUpdate = inventory.appUpdate;
+  const updateNowState = omnyoUpdateNowState(appUpdate);
+  const failure = currentAppUpdateFailure(appUpdate);
+
+  const omnyoUpdateAvailable =
+    inventory.appUpdateAvailable ||
+    updateNowState === "updating" ||
+    failure !== null ||
+    (appUpdate?.blocked !== null && appUpdate?.blocked !== undefined);
+
+  const staleProvidersByKey = new Map<ProviderCliKey, StaleProviderItem>();
+
+  for (const machine of inventory.machines) {
+    for (const issue of machine.issues) {
+      if (!issue.status.installed) continue;
+
+      if (!staleProvidersByKey.has(issue.provider)) {
+        staleProvidersByKey.set(issue.provider, {
+          provider: issue.provider,
+          displayName: issue.status.displayName,
+        });
+      }
+    }
+  }
+
+  const staleProviders = [...staleProvidersByKey.values()];
+
+  const attentionPlugins = pluginsNeedingAttention(
+    pluginsQuery.data?.plugins ?? [],
+  );
+
+  const hasConnectionLoss = account.connection !== "connected";
+
+  const hasAmberAttention =
+    inventory.desktopUpdateReady ||
+    omnyoUpdateAvailable ||
+    staleProviders.length > 0 ||
+    machineAttention.label !== null ||
+    attentionPlugins.length > 0;
+
+  return {
+    account,
+    inventory,
+    appUpdate,
+    updateNowState,
+    failure,
+    progressLabel:
+      appUpdate === undefined ? null : appUpdateProgressLabel(appUpdate),
+    omnyoUpdateAvailable,
+    desktopUpdateReady: inventory.desktopUpdateReady,
+    staleProviders,
+    machineAttention,
+    attentionPlugins,
+    attentionPluginLabel:
+      attentionPlugins.length > 0
+        ? pluginAttentionLabel(attentionPlugins)
+        : null,
+    hasConnectionLoss,
+    hasAmberAttention,
+  };
+}

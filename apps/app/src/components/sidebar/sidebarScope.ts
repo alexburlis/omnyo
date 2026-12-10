@@ -262,12 +262,13 @@ export function useSidebarScopeFollowsLocation(): void {
   }, [catalog, keepsScope, locationKey, locationProjectId, store, stored]);
 }
 
-export type SidebarSpace = "agents" | "team" | "work" | "canvas";
+export type SidebarSpace = "agents" | "bots" | "team" | "work" | "canvas";
 
 export type SidebarSpaceRoutes = Partial<Record<SidebarSpace, string>>;
 
 const SPACE_BASE_ROUTES = {
   agents: "/",
+  bots: "/plugins/automations/automations",
   team: "/plugins/team-chat/chat",
   work: "/plugins/tasks/tasks",
   canvas: "/plugins/canvas/p",
@@ -276,7 +277,7 @@ const SPACE_BASE_ROUTES = {
 export function sidebarSpaceForPath(path: string): SidebarSpace | null {
   const pathname = path.split(/[?#]/, 1)[0] ?? "";
 
-  for (const space of ["team", "work", "canvas"] as const) {
+  for (const space of ["bots", "team", "work", "canvas"] as const) {
     const base = SPACE_BASE_ROUTES[space];
 
     if (pathname === base || pathname.startsWith(`${base}/`)) return space;

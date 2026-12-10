@@ -48,7 +48,8 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
   {
     label: "Spaces",
     commands: [
-      command("space.open.agents", "Go to Agents", "Open agent chats."),
+      command("space.open.agents", "Go to Chats", "Open agent chats."),
+      command("space.open.bots", "Go to Bots", "Open bots and automations."),
       command("space.open.team", "Go to Team", "Open team channels."),
       command("space.open.work", "Go to Work", "Open work items."),
       command("space.open.canvas", "Go to Canvas", "Open project canvases."),

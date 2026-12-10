@@ -238,17 +238,24 @@ describe("PluginSidebarFooterCards", () => {
         <section aria-label="App footer">
           <PluginSidebarFooterCards placement="footer" />
         </section>
+        <section aria-label="Avatar ring">
+          <PluginSidebarFooterCards placement="avatar" />
+        </section>
       </MemoryRouter>,
     );
 
     const status = screen.getByRole("region", { name: "Phone status rows" });
     const sidebar = screen.getByRole("region", { name: "Sidebar footer" });
     const footer = screen.getByRole("region", { name: "App footer" });
+    const avatar = screen.getByRole("region", { name: "Avatar ring" });
     expect(within(status).getByText("Usage in footer")).toBeDefined();
     expect(within(status).getByText("Resources in footer")).toBeDefined();
     expect(within(status).queryByText("Office in footer")).toBeNull();
     expect(within(sidebar).getByText("Office in sidebar")).toBeDefined();
     expect(within(sidebar).queryByText(/^Resources/)).toBeNull();
+    expect(within(avatar).getByText("Usage in avatar")).toBeDefined();
+    expect(within(avatar).queryByText(/^Resources/)).toBeNull();
+    expect(within(avatar).queryByText(/^Office/)).toBeNull();
 
     const group = within(footer).getByRole("group", {
       name: "Live usage and resources",

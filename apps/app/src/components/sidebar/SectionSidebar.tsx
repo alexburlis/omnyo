@@ -1,4 +1,3 @@
-import { SidebarScopeHeader } from "./SidebarScopeHeader";
 import type {
   ComponentProps,
   MouseEvent as ReactMouseEvent,
@@ -20,7 +19,10 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   SidebarContent,
   useCloseMobileSidebar,
+  useIsSidebarCompactViewport,
 } from "@/components/ui/sidebar.js";
+import { SidebarListHeader } from "./SidebarListHeader";
+import type { SidebarSpace } from "./sidebarScope";
 import {
   SidebarResizeHandle,
   SidebarTopReserveRow,
@@ -168,6 +170,13 @@ export function SectionSidebarLabel({ children }: { children: ReactNode }) {
   );
 }
 
+const PLUGIN_SIDEBAR_APPS: Readonly<Record<string, SidebarSpace>> = {
+  "plugin-automations": "bots",
+  "plugin-team-chat": "team",
+  "plugin-tasks": "work",
+  "plugin-canvas": "canvas",
+};
+
 export function SectionSidebar({
   children,
   isResizing,
@@ -181,15 +190,34 @@ export function SectionSidebar({
   onResetSidebarWidth?: () => void;
   testIdPrefix: string;
 }) {
+  const isCompactViewport = useIsSidebarCompactViewport();
+  const isPluginSidebar = testIdPrefix.startsWith("plugin-");
+  const pluginApp = PLUGIN_SIDEBAR_APPS[testIdPrefix] ?? "plugins";
+
   return (
     <div
       data-testid={`${testIdPrefix}-sidebar-body`}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <SidebarTopReserveRow
-        testId={`${testIdPrefix}-sidebar-top-reserve-row`}
-      />
-      {testIdPrefix.startsWith("plugin-") ? <SidebarScopeHeader /> : null}
+      {isPluginSidebar ? (
+        isCompactViewport ? (
+          <>
+            <SidebarTopReserveRow
+              testId={`${testIdPrefix}-sidebar-top-reserve-row`}
+            />
+            <SidebarListHeader app={pluginApp} />
+          </>
+        ) : (
+          <SidebarListHeader
+            app={pluginApp}
+            testId={`${testIdPrefix}-sidebar-top-reserve-row`}
+          />
+        )
+      ) : (
+        <SidebarTopReserveRow
+          testId={`${testIdPrefix}-sidebar-top-reserve-row`}
+        />
+      )}
       <SidebarContent>
         <div className="min-w-0 px-2">{children}</div>
       </SidebarContent>

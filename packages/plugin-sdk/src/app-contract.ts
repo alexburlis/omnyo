@@ -684,14 +684,12 @@ export interface ExperimentalAppOverlayRegistration {
  */
 export interface ExperimentalSidebarFooterCardProps {
   /**
-   * Where the host mounted this card. `footer` is the one-line app footer
-   * that spans the desktop window, about 30px tall, and the phone drawer's
-   * bottom rail, which is far narrower; `sidebar` is the sidebar footer above
-   * its action row. Render a layout that fits the placement. Earlier hosts used
-   * `rail` for the narrow navigation-rail column, and older hosts omit it and
-   * mount cards only in the rail.
+   * Where the host mounted this card. `avatar` renders the 30 px SVG weekly
+   * usage ring around the rail's 26 px avatar; `footer` renders in the account
+   * card usage section and the phone drawer's bottom rail; `sidebar` is the
+   * sidebar footer above its action row. Earlier hosts used `rail`.
    */
-  experimental_placement?: "rail" | "sidebar" | "footer";
+  experimental_placement?: "rail" | "sidebar" | "footer" | "avatar";
 }
 
 /**

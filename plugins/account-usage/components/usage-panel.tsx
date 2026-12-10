@@ -9,6 +9,7 @@ import type { Snapshot, rpcContract } from "../contract.ts";
 import { PANEL_POLL_MS, USAGE_CHANGED_CHANNEL } from "../contract.ts";
 import { formatAgo } from "../lib/format.ts";
 import { FooterUsage } from "./usage-footer.tsx";
+import { UsageAvatarRing } from "./usage-avatar-ring.tsx";
 import { ProviderGauges } from "./usage-rail.tsx";
 import { invalidateResetCredits } from "./reset-credits-cache.ts";
 import { useAccountSignIn } from "./account-repair.tsx";
@@ -24,7 +25,7 @@ function useNow(intervalMs: number): number {
   return now;
 }
 
-export type UsagePanelLayout = "rail" | "footer";
+export type UsagePanelLayout = "rail" | "footer" | "avatar";
 
 type UsageReadFailure = { message: string; retryAttempt: number };
 
@@ -272,6 +273,16 @@ export function UsagePanel({
               ? "Disabled"
               : "Unavailable"
             : null;
+
+  if (layout === "avatar") {
+    return (
+      <UsageAvatarRing
+        snapshot={snapshot}
+        now={now}
+        providerFor={providerFor}
+      />
+    );
+  }
 
   if (layout === "footer") {
     return (

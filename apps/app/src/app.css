@@ -57,13 +57,7 @@
     --omnyo-sidebar-control-size: 28px;
     --omnyo-sidebar-control-icon-size: 16px;
     --omnyo-rail-item-pitch: 2rem; /* 1.75rem tool button + 0.25rem gap */
-    --omnyo-nav-rail-width: max(
-      3.5rem,
-      calc(
-        var(--omnyo-sidebar-control-size) + 2 *
-          var(--omnyo-sidebar-rail-padding)
-      )
-    );
+    --omnyo-nav-rail-width: 5.25rem;
   }
 
   @media (width < 48rem) and (pointer: coarse) {

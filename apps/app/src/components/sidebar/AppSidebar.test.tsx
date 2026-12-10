@@ -69,9 +69,28 @@ vi.mock("./threadListProvider", () => ({
 
 vi.mock("./sidebarScope", () => ({
   INBOX_SIDEBAR_SCOPE: { kind: "inbox" },
+  SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE: { keepSidebarScope: true },
+  sidebarSpaceForPath: () => "agents",
+  sidebarSpaceRoute: () => "/",
   useSetSidebarScope: () => () => {},
+  useSidebarProjectRoutes: () => () => null,
+  useSidebarScope: () => ({ kind: "inbox" }),
   useSidebarScopeFollowsLocation: () => {},
   useSidebarScopedProject: () => null,
+  useSidebarSpaceRoutes: () => ({}),
+}));
+
+vi.mock("./project-rail-catalog", () => ({
+  useProjectRailCatalog: () => ({
+    entries: [],
+    inbox: { needs: 0, failed: 0, running: 0 },
+    triage: { needs: 0, running: 0, finished: 0, waiting: 0 },
+    attentionRoots: [],
+  }),
+}));
+
+vi.mock("./ScopedProject", () => ({
+  useScopedProjectMenuProps: () => null,
 }));
 
 vi.mock("./SidebarNavigationModel", () => ({

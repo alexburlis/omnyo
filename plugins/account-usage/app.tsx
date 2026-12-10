@@ -8,6 +8,7 @@ const CARD_LAYOUT = {
   rail: "rail",
   sidebar: "rail",
   footer: "footer",
+  avatar: "avatar",
 } as const satisfies Record<string, UsagePanelLayout>;
 
 export default definePluginApp((app) => {

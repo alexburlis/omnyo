@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { useSetAtom } from "jotai";
 import {
   useCloseMobileSidebar,
   useIsSidebarCompactViewport,
@@ -15,6 +17,7 @@ import {
   usePaneContentSplitDrag,
 } from "./usePaneContentSplitDrag";
 import { railSpacePaneContent } from "./railSpacePaneContent";
+import { hoveredRailSpaceAtom } from "./rail-hover-outline";
 import { useTeamMe } from "@/lib/team";
 import { useLocation } from "react-router-dom";
 import {
@@ -41,37 +44,52 @@ import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider"
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { RailBadge } from "./RailBadge";
 import { RailSpaceContextMenuItems } from "./rail-context-menus";
-import { railBadgeLabel } from "./rail-badge-data";
+import {
+  railBadgeCount,
+  railBadgeHasMark,
+  railBadgeLabel,
+} from "./rail-badge-data";
 import { useSidebarNavigation } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
 import type { SidebarSpace } from "./sidebarScope";
-import type { RailAttentionCounts } from "./railAttention";
 
-const SPACES = ["agents", "team", "work", "canvas"];
+const SPACES: readonly SidebarSpace[] = [
+  "agents",
+  "bots",
+  "team",
+  "work",
+  "canvas",
+];
 
-const RAIL_SPACE_CHIP_CLASS = cn(
-  "relative flex h-7 w-9 items-center justify-center rounded-[10px]",
-  "transition-[background-color,box-shadow] duration-(--motion-duration-fast) ease-(--motion-ease-standard)",
-  "pointer-fine:group-active/space:bg-[image:linear-gradient(var(--state-active),var(--state-active))]",
-);
-
-const RAIL_SPACE_CHIP_ACTIVE_CLASS = cn(
-  "bg-state-active shadow-[inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_10%,transparent),inset_0_1px_0_var(--material-highlight)]",
-  "before:absolute before:top-1/2 before:-left-2 before:h-5 before:w-[3px] before:-translate-y-1/2 before:rounded-full before:bg-foreground",
-);
-
-const PATHS: Record<string, string> = {
+const PATHS: Partial<Record<SidebarSpace, string>> = {
+  bots: "/plugins/automations/automations",
   team: "/plugins/team-chat/chat",
   work: "/plugins/tasks/tasks",
   canvas: "/plugins/canvas/p",
 };
+
+function spaceIconName(id: SidebarSpace) {
+  switch (id) {
+    case "agents":
+      return "Sparkles";
+    case "bots":
+      return "Bot";
+    case "team":
+      return "MessageSquare";
+    case "work":
+      return "ListTodo";
+    case "canvas":
+      return "GridView";
+  }
+}
 
 export function RailSpaceTile({
   id,
   label,
   item,
   agentsActive,
-  agentsCounts,
+  isShowing = false,
+  openInPaneNumbers = [],
   badge,
   onOpenSpace,
   rememberedRoute,
@@ -80,13 +98,15 @@ export function RailSpaceTile({
   label: string;
   item: SidebarNavigationItem | undefined;
   agentsActive: boolean;
-  agentsCounts: Pick<RailAttentionCounts, "needs" | "failed" | "running">;
+  isShowing?: boolean;
+  openInPaneNumbers?: readonly number[];
   badge?: ExperimentalPluginNavPanelBadge;
   onOpenSpace: (space: SidebarSpace) => void;
   rememberedRoute: string;
 }) {
   const { pathname } = useLocation();
   const { actions } = useSidebarNavigation();
+  const setHoveredRailSpace = useSetAtom(hoveredRailSpaceAtom);
 
   const isSidebarOpen = useSidebarDesktopOpen();
   const isCompactViewport = useIsSidebarCompactViewport();
@@ -94,6 +114,12 @@ export function RailSpaceTile({
 
   const isOwner = useTeamMe().data?.role === "owner";
   const closeOnMobile = useCloseMobileSidebar();
+
+  useEffect(() => {
+    return () => {
+      setHoveredRailSpace((current) => (current === id ? null : current));
+    };
+  }, [id, setHoveredRailSpace]);
 
   const split = usePaneContentSplitDrag({
     content: railSpacePaneContent(id, rememberedRoute),
@@ -129,23 +155,39 @@ export function RailSpaceTile({
       : path !== undefined &&
         (pathname === path || pathname.startsWith(`${path}/`));
 
-  const counts =
-    id === "agents"
-      ? `${agentsCounts.needs} need you · ${agentsCounts.failed} failed · ${agentsCounts.running} running`
-      : railBadgeLabel(badge);
+  const badgeCount = railBadgeHasMark(badge) ? railBadgeCount(badge) : 0;
+  const unreadDot = badge?.dot === true;
 
-  const description = [label, counts, shortcut?.label]
+  const countText =
+    badgeCount > 0
+      ? String(badgeCount)
+      : unreadDot
+        ? railBadgeLabel(badge)
+        : "";
+
+  const openInPaneLabel =
+    openInPaneNumbers.length > 0
+      ? `open in pane ${String(openInPaneNumbers[0])}`
+      : "";
+
+  const accessibleName = [label, countText, openInPaneLabel]
     .filter(Boolean)
     .join(" · ");
 
-  const open = (intent: OpenIntent | null) => {
-    if (intent === null || item?.isDisabled || item?.isLoading) return;
+  const tooltipText = [label, countText, openInPaneLabel, shortcut?.label]
+    .filter(Boolean)
+    .join(" · ");
 
-    if (intent === "here" && !isCompactViewport && !isSidebarOpen)
+  const isOpenInAnotherPane = openInPaneNumbers.length > 0;
+
+  const open = (openIntent: OpenIntent | null) => {
+    if (openIntent === null || item?.isDisabled || item?.isLoading) return;
+
+    if (openIntent === "here" && !isCompactViewport && !isSidebarOpen)
       setSidebarOpen(true);
 
-    if (intent === "beside") split.openInSplit();
-    else if (intent === "tab") split.openInTab();
+    if (openIntent === "beside") split.openInSplit();
+    else if (openIntent === "tab") split.openInTab();
     else onOpenSpace(id);
   };
 
@@ -156,16 +198,29 @@ export function RailSpaceTile({
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
+                role="tab"
+                aria-selected={isShowing}
                 variant="ghost"
                 size="icon"
-                aria-label={description}
+                aria-label={accessibleName}
                 aria-current={active ? "page" : undefined}
                 data-rail-space={id}
+                data-rail-tile-state={
+                  isShowing ? "showing" : isOpenInAnotherPane ? "open" : "idle"
+                }
                 {...appCommandTarget(command)}
                 aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
                 disabled={item?.isDisabled || item?.isLoading}
                 aria-busy={item?.isLoading || undefined}
-                onPointerEnter={intent.onPointerEnter}
+                onPointerEnter={composeEventHandlers(
+                  intent.onPointerEnter,
+                  () => setHoveredRailSpace(id),
+                )}
+                onPointerLeave={() =>
+                  setHoveredRailSpace((current) =>
+                    current === id ? null : current,
+                  )
+                }
                 onFocus={intent.onFocus}
                 onPointerDown={composeEventHandlers(
                   split.onPointerDown,
@@ -173,44 +228,47 @@ export function RailSpaceTile({
                 )}
                 onClick={(event) => open(classifyOpenIntent(event))}
                 className={cn(
-                  "group/space relative h-12 w-10 shrink-0 flex-col gap-0.5 rounded-[10px] p-0 text-(--chrome-foreground) hover:bg-transparent hover:text-foreground pointer-fine:active:not-data-[state=open]:bg-none focus-visible:ring-2 aria-[current=page]:text-foreground",
+                  "group/space relative z-10 h-[50px] w-[70px] shrink-0 flex-col gap-0.5 rounded-[12px] p-0 transition-colors outline-none",
+                  isShowing
+                    ? "text-foreground hover:bg-transparent"
+                    : cn(
+                        "text-(--chrome-foreground) hover:bg-state-hover hover:text-foreground",
+                        isOpenInAnotherPane &&
+                          "shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--ink)_15%,transparent)]",
+                      ),
+                  "pointer-fine:active:not-data-[state=open]:bg-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
                 )}
               >
                 <span
                   data-rail-badge-face
                   className={cn(
-                    RAIL_SPACE_CHIP_CLASS,
-                    active
-                      ? RAIL_SPACE_CHIP_ACTIVE_CLASS
-                      : "group-hover/space:bg-state-hover",
+                    "relative flex items-center justify-center",
+                    isShowing &&
+                      "[&_svg]:[fill:color-mix(in_oklab,var(--ink)_18%,transparent)]",
                   )}
                 >
                   <Icon
-                    name={
-                      id === "agents"
-                        ? "Sparkles"
-                        : id === "team"
-                          ? "MessageSquare"
-                          : id === "work"
-                            ? "ListTodo"
-                            : "GridView"
-                    }
+                    name={spaceIconName(id)}
                     className="size-5"
                     aria-hidden="true"
                   />
                 </span>
                 <span
                   className={cn(
-                    "text-(length:--omnyo-rail-caption-size) leading-3",
-                    active ? "font-semibold" : "font-medium",
+                    "text-(length:--omnyo-rail-caption-size) leading-none",
+                    isShowing ? "font-semibold" : "font-medium",
                   )}
                 >
                   {label}
                 </span>
-                <RailBadge kind="space" badge={badge} />
+                <RailBadge
+                  kind="space"
+                  badge={badge}
+                  className="top-[4px] right-auto left-[calc(50%+6px)] h-[15px] min-w-[15px]"
+                />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="right">{description}</TooltipContent>
+            <TooltipContent side="right">{tooltipText}</TooltipContent>
           </Tooltip>
         </span>
       </ContextMenuTrigger>

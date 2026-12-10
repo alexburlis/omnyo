@@ -86,12 +86,15 @@ describe("rail marks only waiting work", () => {
     expect(mark?.textContent).toBe("");
     expect(mark?.classList.contains("size-[9px]")).toBe(true);
   });
-  it("shows white numerals on failed tool counts and no mark for zero", () => {
+  it("shows an amber dot with no count on tool badges and no mark for zero", () => {
     const { container, rerender } = render(
       <RailBadge kind="tool" badge={{ count: 3, tone: "failed" }} />,
     );
 
-    expect(container.querySelector(".text-white")?.textContent).toBe("3");
+    const mark = container.querySelector("[data-rail-badge]");
+    expect(mark?.classList.contains("bg-attention")).toBe(true);
+    expect(mark?.classList.contains("size-[7px]")).toBe(true);
+    expect(mark?.textContent).toBe("");
     rerender(<RailBadge kind="tool" badge={{ count: 0, tone: "failed" }} />);
     expect(container.querySelector("[data-rail-badge]")).toBeNull();
   });

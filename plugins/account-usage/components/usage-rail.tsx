@@ -21,7 +21,7 @@ const CENTER = SIZE / 2;
 
 export type Tone = "ok" | "low" | "critical" | "none";
 
-const ARC_TONE: Record<Tone, string> = {
+export const ARC_TONE: Record<Tone, string> = {
   ok: "stroke-success",
   low: "stroke-warning",
   critical: "stroke-destructive",

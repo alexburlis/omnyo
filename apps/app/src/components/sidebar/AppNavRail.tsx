@@ -1,9 +1,12 @@
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 import {
   forwardRef,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import {
@@ -16,7 +19,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useAtom, useStore } from "jotai";
+import { useAtom, useAtomValue, useStore } from "jotai";
 import { Button } from "@omnyo/shared-ui/button";
 import {
   ContextMenu,
@@ -79,14 +82,14 @@ import {
   FRAMED_RAIL_BOTTOM_SPACING_CLASS,
   NAV_RAIL_WIDTH_CLASS,
 } from "./navRailWidth";
-import { ProjectRailTiles } from "./ProjectRail";
 import { useProjectRailCatalog } from "./project-rail-catalog";
 import { useRailFolderDrop } from "./useRailFolderDrop";
+import { RailRunningIndicator } from "./RailRunningIndicator";
+import { RailAccountButton } from "./RailAccountButton";
 import {
   useSidebarScope,
   useSetSidebarScope,
   useLocationProject,
-  INBOX_SIDEBAR_SCOPE,
   type SidebarScope,
   useSidebarProjectRoutes,
   useSidebarSpaceRoutes,
@@ -121,11 +124,6 @@ import {
   type SidebarNavigationItem,
 } from "./sidebarNavigationItems";
 import { appCommandTarget } from "@/lib/app-command-targets";
-import {
-  RAIL_SEPARATOR_CLASS,
-  railFadeMaskStyle,
-  useRailScrollFades,
-} from "./useRailOverflow";
 import { PROJECT_LIST_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
 import {
@@ -135,6 +133,7 @@ import {
 } from "@/lib/route-intent-preload";
 import { useIsChatOnlyMember } from "@/lib/team";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
+import { BUILT_IN_SIDEBAR_NAVIGATION_KEYS } from "@/components/plugin/pluginNavSidebarOrder";
 import { railHiddenSpacesAtom } from "@/components/plugin/pluginNavSidebarAtoms";
 import { RailToolContextMenuItems } from "./rail-context-menus";
 import { RailSpaceTile } from "./RailSpaceTile";
@@ -155,9 +154,6 @@ export interface NavRailCustomizeState {
 }
 
 const RAIL_ICON_CLASS = "size-(--omnyo-sidebar-control-icon-size)";
-
-const RAIL_SCROLL_CLASS =
-  "min-h-0 w-full overflow-y-auto overscroll-y-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
 
 const RAIL_MENU_SIDE_OFFSET = 12;
 
@@ -262,7 +258,7 @@ function RailItem({
             aria-keyshortcuts={item.shortcut?.ariaKeyShortcuts}
             {...sidebarNavigationItemCommandProps(item)}
             className={cn(
-              "relative size-7 rounded-md [&_[data-icon-root]]:size-4",
+              "relative size-8 rounded-[9px] [&_[data-icon-root]]:size-4",
               item.isLoading && "opacity-60",
             )}
             {...split.splitProps}
@@ -381,7 +377,7 @@ function ArrangeableRailItem({
         data-dragging={dragBindings.isDragging || undefined}
         className={cn(
           RAIL_BUTTON_CLASS,
-          "size-7 rounded-md [&_[data-icon-root]]:size-4 omnyo-rail-wiggle cursor-grab touch-none text-sidebar-foreground active:cursor-grabbing data-dragging:bg-state-active",
+          "size-8 rounded-[9px] [&_[data-icon-root]]:size-4 omnyo-rail-wiggle cursor-grab touch-none text-sidebar-foreground active:cursor-grabbing data-dragging:bg-state-active",
         )}
         style={{
           animationDelay: `${RAIL_WIGGLE_PHASES_MS[index % RAIL_WIGGLE_PHASES_MS.length]}ms`,
@@ -440,20 +436,26 @@ function ArrangeableRailItems({
 export function AppNavRail({
   isAppMode,
   customize,
+  isSettingsActive = false,
+  settingsToggleRoutePath = SETTINGS_ROUTE_PATH,
 }: {
   isAppMode: boolean;
   customize: NavRailCustomizeState;
+  isSettingsActive?: boolean;
+  settingsToggleRoutePath?: string;
 }) {
   const { items, activeItemId, actions } = useSidebarNavigation();
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const customizeAfterMenuCloseRef = useRef(false);
-  const projectScrollRef = useRef<HTMLDivElement>(null);
-  const projectListRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const trayRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
   const destinationsRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const store = useStore();
+  const layout = useAtomValue(splitLayoutAtom);
   const routeNavigation = useOptionalRouteNavigation();
   const optimisticPathname = useOptimisticPathname();
   const currentPathname = optimisticPathname ?? location.pathname;
@@ -478,9 +480,10 @@ export function AppNavRail({
 
   const [hiddenSpaces, setHiddenSpaces] = useAtom(railHiddenSpacesAtom);
   const { badges, observers } = useRailPluginBadges(navPanelChrome);
-  const projectFades = useRailScrollFades(projectScrollRef, projectListRef);
 
   const spaceKeys = [
+    BUILT_IN_SIDEBAR_NAVIGATION_KEYS.automations,
+    "automations/automations",
     "team-chat/chat",
     "tasks/tasks",
     CANVAS_NAVIGATION_ITEM_ID,
@@ -505,9 +508,8 @@ export function AppNavRail({
 
   const visibleCount = useRailToolFold({
     railRef,
-    projectListRef,
-    projectScrollRef,
-    projectCount: catalog.entries.length,
+    trayRef,
+    footerRef,
     totalPinned: pinned.length,
   });
 
@@ -519,7 +521,6 @@ export function AppNavRail({
 
   /** Agents is the all-projects view; an open project lights its own tile. */
   const isHomeActive =
-    sidebarScope.kind === "inbox" &&
     sidebarSpaceForPath(currentPathname) === "agents" &&
     isAppMode &&
     getPluginPanelRoutePluginId(currentPathname) === null &&
@@ -630,8 +631,13 @@ export function AppNavRail({
       return;
     }
 
-    setSidebarScope(INBOX_SIDEBAR_SCOPE);
-    openSpace("agents", INBOX_SIDEBAR_SCOPE);
+    if (sidebarScope.kind === "project") {
+      openProject(sidebarScope.projectId);
+
+      return;
+    }
+
+    openSpace("agents", sidebarScope);
   };
 
   /**
@@ -688,14 +694,29 @@ export function AppNavRail({
       });
   };
 
-  const agentsCounts = catalog.inbox;
+  const scopedCounts = useMemo(() => {
+    if (sidebarScope.kind === "project") {
+      return (
+        catalog.entries.find(
+          ({ project }) => project.id === sidebarScope.projectId,
+        )?.counts ?? catalog.inbox
+      );
+    }
+
+    return catalog.inbox;
+  }, [catalog.entries, catalog.inbox, sidebarScope]);
 
   const spaces = [
     ...(!isChatOnlyMember
-      ? [{ id: "agents" as const, label: "Agents", item: undefined }]
+      ? [{ id: "agents" as const, label: "Chats", item: undefined }]
       : []),
     ...(
       [
+        {
+          id: "bots",
+          label: "Bots",
+          key: BUILT_IN_SIDEBAR_NAVIGATION_KEYS.automations,
+        },
         { id: "team", label: "Team", key: "team-chat/chat" },
         { id: "work", label: "Work", key: "tasks/tasks" },
         { id: "canvas", label: "Canvas", key: CANVAS_NAVIGATION_ITEM_ID },
@@ -703,16 +724,176 @@ export function AppNavRail({
     ).flatMap((space) => {
       const item = items.find((candidate) => candidate.id === space.key);
 
-      return item &&
-        !(space.id === "canvas" && isChatOnlyMember) &&
-        !hiddenSpaces.includes(space.id as "team" | "canvas")
-        ? [{ ...space, item }]
-        : [];
+      if (!item) return [];
+
+      if (isChatOnlyMember && (space.id === "bots" || space.id === "canvas")) {
+        return [];
+      }
+
+      if (
+        (space.id === "team" || space.id === "canvas") &&
+        hiddenSpaces.includes(space.id)
+      ) {
+        return [];
+      }
+
+      return [{ ...space, item }];
     }),
   ];
 
+  const focusedPane =
+    layout === null ? null : findPane(layout.root, layout.focusedPaneId);
+
+  const focusedPaneContent =
+    focusedPane === null ? null : getActiveContent(focusedPane);
+
+  const focusedPaneSpace =
+    focusedPaneContent === null
+      ? null
+      : sidebarSpaceForPaneContent(focusedPaneContent);
+
+  const routeSpace = isAppMode ? sidebarSpaceForPath(currentPathname) : null;
+  const resolvedSpace = focusedPaneSpace ?? routeSpace;
+
+  const [lastShownSpace, setLastShownSpace] = useState<SidebarSpace>(
+    () => resolvedSpace ?? (isChatOnlyMember ? "team" : "agents"),
+  );
+
+  const visibleSpaceIds = new Set(spaces.map((space) => space.id));
+
+  if (
+    resolvedSpace !== null &&
+    visibleSpaceIds.has(resolvedSpace) &&
+    lastShownSpace !== resolvedSpace
+  ) {
+    setLastShownSpace(resolvedSpace);
+  }
+
+  const shownSpace = visibleSpaceIds.has(lastShownSpace)
+    ? lastShownSpace
+    : (spaces[0]?.id ?? null);
+
+  const shownSpaceIndex =
+    shownSpace === null
+      ? -1
+      : spaces.findIndex((space) => space.id === shownSpace);
+
+  const scopeKey =
+    sidebarScope.kind === "inbox"
+      ? "inbox"
+      : `project:${sidebarScope.projectId}`;
+
+  const committedScopeKeyRef = useRef<string | null>(null);
+  const committedSpaceIndexRef = useRef<number>(-1);
+  const isThumbAnimatedRef = useRef(false);
+
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+
+  const isSameScope = committedScopeKeyRef.current === scopeKey;
+
+  const isSpaceSwitch =
+    isSameScope &&
+    committedSpaceIndexRef.current !== -1 &&
+    committedSpaceIndexRef.current !== shownSpaceIndex;
+
+  const shouldAnimateThumb =
+    !prefersReducedMotion &&
+    isSameScope &&
+    (isSpaceSwitch || isThumbAnimatedRef.current);
+
+  useLayoutEffect(() => {
+    if (committedScopeKeyRef.current !== scopeKey) {
+      committedScopeKeyRef.current = scopeKey;
+      committedSpaceIndexRef.current = shownSpaceIndex;
+      isThumbAnimatedRef.current = false;
+
+      return;
+    }
+
+    if (committedSpaceIndexRef.current !== shownSpaceIndex) {
+      committedSpaceIndexRef.current = shownSpaceIndex;
+      isThumbAnimatedRef.current = true;
+    }
+  }, [scopeKey, shownSpaceIndex]);
+
+  const openInPaneNumbersBySpace = useMemo(() => {
+    const map = new Map<SidebarSpace, number[]>();
+
+    if (layout === null) return map;
+
+    const panes = listPanes(layout.root);
+
+    panes.forEach((pane, paneIndex) => {
+      const paneNumber = paneIndex + 1;
+
+      for (const tab of pane.tabs) {
+        if (
+          pane.paneId === layout.focusedPaneId &&
+          tab.tabId === pane.activeTabId
+        ) {
+          continue;
+        }
+
+        const tabSpace = sidebarSpaceForPaneContent(tab.content);
+
+        if (tabSpace === null) continue;
+        const numbers = map.get(tabSpace);
+
+        if (numbers === undefined) map.set(tabSpace, [paneNumber]);
+        else if (!numbers.includes(paneNumber)) numbers.push(paneNumber);
+      }
+    });
+
+    return map;
+  }, [layout]);
+
+  const handleTrackKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const tabs = Array.from(
+      trackRef.current?.querySelectorAll<HTMLButtonElement>(
+        '[role="tab"]:not(:disabled)',
+      ) ?? [],
+    );
+
+    if (tabs.length === 0) return;
+
+    const activeElement = document.activeElement;
+
+    const currentIndex =
+      activeElement instanceof HTMLButtonElement
+        ? tabs.indexOf(activeElement)
+        : -1;
+
+    if (currentIndex < 0) return;
+
+    let nextIndex = -1;
+
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowRight":
+        nextIndex = (currentIndex + 1) % tabs.length;
+        break;
+      case "ArrowUp":
+      case "ArrowLeft":
+        nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = tabs.length - 1;
+        break;
+      default:
+        return;
+    }
+
+    event.preventDefault();
+    tabs[nextIndex]?.focus();
+  };
+
   useIndexedAppCommandHandlers(SPACE_OPEN_APP_COMMAND_IDS, (index) => {
-    const id = ["agents", "team", "work", "canvas"][index];
+    const id = ["agents", "bots", "team", "work", "canvas"][index];
 
     const target = railRef.current?.querySelector<HTMLButtonElement>(
       `button[data-rail-space="${id}"]`,
@@ -725,13 +906,10 @@ export function AppNavRail({
   });
 
   useIndexedAppCommandHandlers(RAIL_JUMP_APP_COMMAND_IDS, (index) => {
-    const target = railRef.current?.querySelectorAll<HTMLButtonElement>(
-      "button[data-rail-scope-target]",
-    )[index];
+    const entry = catalog.entries[index];
 
-    if (!target || target.disabled) return false;
-    target.click();
-    target.scrollIntoView?.({ block: "nearest" });
+    if (!entry) return false;
+    openProject(entry.project.id);
 
     return true;
   });
@@ -797,11 +975,35 @@ export function AppNavRail({
               onOpenChange={customize.onOpenChange}
             >
               <div
+                ref={trackRef}
+                role="tablist"
+                aria-label="Apps"
+                aria-orientation="vertical"
+                onKeyDown={handleTrackKeyDown}
                 className={cn(
-                  "flex shrink-0 flex-col items-center gap-1 pb-1.5",
-                  isFramed ? "-mt-0.75" : "pt-1",
+                  "relative flex w-[76px] shrink-0 flex-col gap-[2px] rounded-[15px] bg-(--rail-track) p-[3px]",
+                  "shadow-[inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_8%,transparent),inset_0_1px_2px_color-mix(in_oklab,var(--ink)_6%,transparent)]",
+                  isFramed ? "-mt-0.75" : "mt-1",
                 )}
               >
+                {shownSpaceIndex >= 0 ? (
+                  <div
+                    aria-hidden="true"
+                    data-testid="rail-track-thumb"
+                    data-thumb-animated={shouldAnimateThumb ? "true" : "false"}
+                    className={cn(
+                      "pointer-events-none absolute top-[3px] left-[3px] h-[50px] w-[70px] rounded-[12px] bg-(--rail-thumb)",
+                      "shadow-[var(--rail-thumb-shadow),inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_8%,transparent)]",
+                      "dark:shadow-[var(--rail-thumb-shadow),inset_0_1px_0_var(--material-highlight)]",
+                    )}
+                    style={{
+                      transform: `translateY(${String(shownSpaceIndex * 52)}px)`,
+                      transition: shouldAnimateThumb
+                        ? "transform var(--motion-duration-base) var(--motion-ease-smooth)"
+                        : "none",
+                    }}
+                  />
+                ) : null}
                 {spaces.map((space) => (
                   <RailSpaceTile
                     key={space.id}
@@ -809,10 +1011,13 @@ export function AppNavRail({
                     label={space.label}
                     item={space.item}
                     agentsActive={isHomeActive}
-                    agentsCounts={agentsCounts}
+                    isShowing={shownSpace === space.id}
+                    openInPaneNumbers={
+                      openInPaneNumbersBySpace.get(space.id) ?? []
+                    }
                     badge={
                       space.id === "agents"
-                        ? railAttentionBadge(agentsCounts)
+                        ? railAttentionBadge(scopedCounts)
                         : space.id === "team"
                           ? badges.get("team-chat/chat")
                           : undefined
@@ -826,52 +1031,17 @@ export function AppNavRail({
                   />
                 ))}
               </div>
-              {!isChatOnlyMember ? (
-                <div
-                  aria-hidden="true"
-                  data-testid="nav-rail-projects-separator"
-                  className={RAIL_SEPARATOR_CLASS}
-                />
-              ) : null}
-              {isChatOnlyMember ? (
-                <div className="flex-1" />
-              ) : (
-                <div
-                  ref={projectScrollRef}
-                  data-testid="nav-rail-projects"
-                  data-overflowing={projectFades.overflows || undefined}
-                  data-fade-top={projectFades.fadeTop || undefined}
-                  data-fade-bottom={projectFades.fadeBottom || undefined}
-                  className={cn(RAIL_SCROLL_CLASS, "flex-1")}
-                  style={railFadeMaskStyle(projectFades)}
-                >
-                  <ProjectRailTiles
-                    ref={projectListRef}
-                    entries={catalog.entries}
-                    scope={sidebarScope}
-                    showsProjectPage={
-                      sidebarSpaceForPath(currentPathname) === "agents" &&
-                      getPluginPanelRoutePluginId(currentPathname) === null
-                    }
-                    onOpenProject={openProject}
-                  />
-                </div>
-              )}
-              {!isChatOnlyMember ? (
-                <div
-                  aria-hidden="true"
-                  data-testid="nav-rail-separator"
-                  className={RAIL_SEPARATOR_CLASS}
-                />
-              ) : null}
               {isChatOnlyMember ? null : (
-                <>
+                <div
+                  ref={trayRef}
+                  className="mt-2.5 flex w-full shrink-0 justify-center"
+                >
                   <PopoverAnchor asChild>
                     <div
                       ref={destinationsRef}
                       data-testid="nav-rail-destinations"
                       data-arranging={isArranging || undefined}
-                      className="mt-auto flex w-full shrink-0 flex-col items-center gap-1"
+                      className="grid w-[68px] shrink-0 grid-cols-2 gap-1"
                     >
                       {isArranging ? (
                         <ArrangeableRailItems
@@ -895,6 +1065,7 @@ export function AppNavRail({
                         pinnedKeys={pinnedKeys}
                         badges={badges}
                         triggerBadge={foldedBadge}
+                        triggerClassName="size-8 rounded-[9px]"
                         scopeLabel={
                           sidebarScope.kind === "inbox"
                             ? "All projects"
@@ -973,8 +1144,21 @@ export function AppNavRail({
                       onClose={() => customize.onOpenChange(false)}
                     />
                   </PopoverContent>
-                </>
+                </div>
               )}
+              {!isCompactViewport ? (
+                <div
+                  ref={footerRef}
+                  data-testid="nav-rail-foot"
+                  className="mt-auto flex flex-col items-center gap-1.5 pt-2"
+                >
+                  {isChatOnlyMember ? null : <RailRunningIndicator />}
+                  <RailAccountButton
+                    isSettingsActive={isSettingsActive}
+                    settingsToggleRoutePath={settingsToggleRoutePath}
+                  />
+                </div>
+              ) : null}
             </Popover>
           </nav>
         </div>

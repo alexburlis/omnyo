@@ -14,6 +14,7 @@ export const RAIL_JUMP_APP_COMMAND_IDS = [
 
 export const SPACE_OPEN_APP_COMMAND_IDS = [
   "space.open.agents",
+  "space.open.bots",
   "space.open.team",
   "space.open.work",
   "space.open.canvas",

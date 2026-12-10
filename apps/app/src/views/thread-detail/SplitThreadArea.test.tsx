@@ -44,6 +44,7 @@ import type { LayoutNode, PaneContent, SplitLayout } from "@/lib/split-layout";
 import { usePromptDraftStorage } from "@/hooks/usePromptDraftStorage";
 import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
 import { resourceRouteLabelAtom } from "@/components/layout/resourceRouteLabelAtom";
+import { hoveredRailSpaceAtom } from "@/components/sidebar/rail-hover-outline";
 
 type WindowTitleBarSlots = {
   pageTitle: HTMLElement | null;
@@ -249,6 +250,7 @@ vi.mock("@/components/ui/sidebar.js", () => ({
   useIsSidebarShowing: () => sidebarState.showing,
   useSidebarKeepsCollapsedRail: () => false,
   useIsSidebarFramed: () => sidebarState.framed,
+  useOptionalSidebar: () => null,
 }));
 
 vi.mock("@/views/RootComposeView", () => ({
@@ -3662,5 +3664,35 @@ describe("SplitThreadArea", () => {
     expect(screen.getByRole("button", { name: "Pane menu" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Split right" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
+  });
+
+  it("highlights only panes matching hoveredRailSpaceAtom", async () => {
+    const store = renderSplitArea({
+      path: threadPath("thr-a"),
+      layout: twoPaneLayout("pane-1"),
+    });
+
+    const paneA = await screen.findByTestId("pane-thr-a");
+    const paneB = await screen.findByTestId("pane-thr-b");
+    const paneAEl = paneA.closest("[data-split-pane-id]")!;
+    const paneBEl = paneB.closest("[data-split-pane-id]")!;
+    expect(paneAEl.hasAttribute("data-rail-hover-outline")).toBe(false);
+    expect(paneBEl.hasAttribute("data-rail-hover-outline")).toBe(false);
+
+    act(() => {
+      store.set(hoveredRailSpaceAtom, "agents");
+    });
+    expect(paneAEl.hasAttribute("data-rail-hover-outline")).toBe(true);
+    expect(paneBEl.hasAttribute("data-rail-hover-outline")).toBe(true);
+
+    act(() => {
+      store.set(hoveredRailSpaceAtom, "bots");
+    });
+    expect(paneAEl.hasAttribute("data-rail-hover-outline")).toBe(false);
+    expect(paneBEl.hasAttribute("data-rail-hover-outline")).toBe(false);
+
+    act(() => {
+      store.set(hoveredRailSpaceAtom, null);
+    });
   });
 });

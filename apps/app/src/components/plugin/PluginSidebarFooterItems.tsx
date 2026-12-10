@@ -682,7 +682,7 @@ export function FooterItemIcon({ item }: { item: FooterItem }) {
   );
 }
 
-function runContainedFooterCallback(
+export function runContainedFooterCallback(
   pluginId: string,
   label: string,
   callback: () => void | Promise<void>,

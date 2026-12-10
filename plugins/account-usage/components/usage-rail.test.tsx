@@ -1009,4 +1009,24 @@ describe("account usage details", () => {
     expect(ahead.querySelector("[data-usage-over-pace]")).toBeNull();
     expect(within(ahead).queryByRole("img", { name: /over pace/i })).toBeNull();
   });
+
+  it("renders a 30px SVG weekly usage ring in avatar placement", async () => {
+    const mounted = mount(
+      () => snapshot([group("claude", 75), group("codex", 15)]),
+      {
+        experimental_placement: "avatar",
+      },
+    );
+
+    await waitFor(() => {
+      const ring = mounted.container.querySelector(
+        '[data-testid="account-usage-avatar-ring"]',
+      );
+
+      expect(ring).not.toBeNull();
+      expect(ring?.getAttribute("viewBox")).toBe("0 0 30 30");
+      expect(ring?.getAttribute("data-usage-percent")).toBe("45");
+      expect(ring?.getAttribute("data-usage-tone")).toBe("ok");
+    });
+  });
 });

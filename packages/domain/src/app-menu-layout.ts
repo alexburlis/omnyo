@@ -151,7 +151,8 @@ export const APP_MENU_LAYOUT: readonly {
         ] as const
       ).map((id, i) => command(id, i === 0 ? "All projects" : `Project ${i}`)),
       separator,
-      command("space.open.agents", "Go to Agents"),
+      command("space.open.agents", "Go to Chats"),
+      command("space.open.bots", "Go to Bots"),
       command("space.open.team", "Go to Team"),
       command("space.open.work", "Go to Work"),
       command("space.open.canvas", "Go to Canvas"),

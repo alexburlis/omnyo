@@ -1,10 +1,6 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 
-const PROJECT_TILES_TO_KEEP = 6;
-
 const TOOL_ROW_HEIGHT = 32;
-
-const PROJECT_BOTTOM_FADE = 44;
 
 export function visibleRailToolCount(
   previous: number,
@@ -26,15 +22,13 @@ export function visibleRailToolCount(
 
 export function useRailToolFold({
   railRef,
-  projectListRef,
-  projectScrollRef,
-  projectCount,
+  trayRef,
+  footerRef,
   totalPinned,
 }: {
   railRef: RefObject<HTMLElement | null>;
-  projectListRef: RefObject<HTMLElement | null>;
-  projectScrollRef: RefObject<HTMLElement | null>;
-  projectCount: number;
+  trayRef: RefObject<HTMLElement | null>;
+  footerRef: RefObject<HTMLElement | null>;
   totalPinned: number;
 }): number {
   const [visible, setVisible] = useState<number | null>(null);
@@ -42,57 +36,38 @@ export function useRailToolFold({
 
   useLayoutEffect(() => {
     const rail = railRef.current;
-    const content = projectListRef.current;
-    const scroller = projectScrollRef.current;
+    const tray = trayRef.current;
+    const footer = footerRef.current;
 
-    if (rail === null || content === null || scroller === null) return;
+    if (rail === null || tray === null) return;
 
     const measure = () => {
-      if (scroller.clientHeight === 0) return;
+      if (rail.clientHeight === 0) return;
 
-      const tiles = scroller.querySelectorAll("[data-rail-scope-target]");
+      const overflow = rail.clientHeight - rail.scrollHeight;
 
-      if (tiles.length === 0) return;
+      const gapSpace =
+        footer !== null
+          ? Math.floor(
+              footer.getBoundingClientRect().top -
+                tray.getBoundingClientRect().bottom,
+            )
+          : overflow;
 
-      const lastRequiredTile = tiles.item(
-        Math.min(PROJECT_TILES_TO_KEEP, tiles.length) - 1,
-      );
+      const freeSpace = overflow < 0 ? overflow : gapSpace;
 
-      if (lastRequiredTile === null) return;
-
-      const tileBottom = lastRequiredTile.getBoundingClientRect().bottom;
-      const viewportTop = scroller.getBoundingClientRect().top;
-
-      const requiredHeight = Math.min(
-        scroller.scrollHeight,
-        Math.ceil(tileBottom - viewportTop + scroller.scrollTop) +
-          PROJECT_BOTTOM_FADE,
-      );
-
-      setVisible(
-        visibleRailToolCount(
-          count,
-          totalPinned,
-          scroller.clientHeight - requiredHeight,
-        ),
-      );
+      setVisible(visibleRailToolCount(count, totalPinned, freeSpace));
     };
 
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(rail);
-    observer.observe(scroller);
-    observer.observe(content);
+    observer.observe(tray);
+
+    if (footer !== null) observer.observe(footer);
 
     return () => observer.disconnect();
-  }, [
-    count,
-    projectCount,
-    projectListRef,
-    projectScrollRef,
-    railRef,
-    totalPinned,
-  ]);
+  }, [count, footerRef, railRef, totalPinned, trayRef]);
 
   return count;
 }

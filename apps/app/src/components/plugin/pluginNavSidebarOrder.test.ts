@@ -4,6 +4,7 @@ import {
   defaultPinnedToolKeys,
   BUILT_IN_SIDEBAR_NAVIGATION_KEYS,
   getPluginNavPanelKey,
+  isRailToolKey,
   seedSkillsNavigationPreference,
   togglePluginNavPanelVisibility,
 } from "./pluginNavSidebarOrder";
@@ -239,12 +240,16 @@ describe("togglePluginNavPanelVisibility", () => {
   });
 });
 
-it("defaults to GitHub, Sentry and Workflows in order", () => {
+it("defaults to GitHub and Sentry in order", () => {
   expect(defaultPinnedToolKeys(null, [])).toEqual([
     "workspace-github/github",
     "sentry/sentry",
-    "__core__/automations",
   ]);
+});
+
+it("excludes Bots (automations) and space panels from rail tool pins", () => {
+  expect(isRailToolKey("automations/automations")).toBe(false);
+  expect(isRailToolKey("__core__/automations")).toBe(false);
 });
 
 it("seeds the first three tools from an existing visible rail preference", () => {

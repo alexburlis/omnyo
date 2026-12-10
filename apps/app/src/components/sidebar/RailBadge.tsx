@@ -23,16 +23,24 @@ export function RailBadge({
       data-tone={badge?.tone}
       className={cn(
         "pointer-events-none absolute -top-px -right-px rounded-full ring-2 ring-(--omnyo-rail-surface)",
-        badge?.tone === "failed"
-          ? "bg-destructive text-white"
-          : "bg-attention text-[color-mix(in_oklch,var(--attention)_20%,var(--ink))] dark:text-[color-mix(in_oklch,var(--attention)_20%,var(--canvas))]",
+        kind === "tool"
+          ? "size-[7px] bg-attention"
+          : badge?.tone === "failed"
+            ? "bg-destructive text-white"
+            : "bg-attention text-[color-mix(in_oklch,var(--attention)_20%,var(--ink))] dark:text-[color-mix(in_oklch,var(--attention)_20%,var(--canvas))]",
         kind === "project"
           ? "size-[9px]"
-          : "inline-flex h-4 min-w-4 items-center justify-center px-1 text-[10px] leading-none font-semibold tabular-nums",
+          : kind === "tool"
+            ? undefined
+            : "inline-flex h-4 min-w-4 items-center justify-center px-1 text-[10px] leading-none font-semibold tabular-nums",
         className,
       )}
     >
-      {kind === "project" ? null : count > 99 ? "99+" : count}
+      {kind === "project" || kind === "tool"
+        ? null
+        : count > 99
+          ? "99+"
+          : count}
     </span>
   );
 }

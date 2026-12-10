@@ -89,7 +89,7 @@ describe("Tools launcher", () => {
     const first = openTools();
     fireEvent.change(first.search, { target: { value: "sentry" } });
     fireEvent.keyDown(first.search, { key: "Enter" });
-    expect(first.onOpenTool).toHaveBeenCalledWith("sentry", false);
+    expect(first.onOpenTool).toHaveBeenCalledWith("sentry", false, "here");
     cleanup();
 
     const second = openTools();
@@ -101,14 +101,14 @@ describe("Tools launcher", () => {
 
     expect(activeRow?.textContent).toContain("Sentry");
     fireEvent.keyDown(second.search, { key: "Enter", metaKey: true });
-    expect(second.onOpenTool).toHaveBeenCalledWith("sentry", true);
+    expect(second.onOpenTool).toHaveBeenCalledWith("sentry", true, "beside");
   });
 
   it("opens a tool beside from the launcher row's context menu", () => {
     const { onOpenTool } = openTools();
     fireEvent.contextMenu(screen.getByRole("button", { name: /^Sentry/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
-    expect(onOpenTool).toHaveBeenCalledWith("sentry", true);
+    expect(onOpenTool).toHaveBeenCalledWith("sentry", true, "beside");
   });
 
   it("toggles a pin with Option-Return and announces the change", () => {

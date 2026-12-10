@@ -2,6 +2,7 @@ import type { PaneContent } from "@/lib/split-layout";
 import type { SidebarSpace } from "./sidebarScope";
 
 const PANELS = {
+  bots: { pluginId: "automations", panelPath: "automations" },
   team: { pluginId: "team-chat", panelPath: "chat" },
   work: { pluginId: "tasks", panelPath: "tasks" },
   canvas: { pluginId: "canvas", panelPath: "p" },

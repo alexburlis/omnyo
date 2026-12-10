@@ -254,7 +254,12 @@ export function beginSidebarPaneContentSplitDrag({
       }
 
       if (target.zone === "center") {
-        const next = replacePaneContent(layout, target.paneId, content);
+        const replacePaneId =
+          countPanes(layout.root) >= MAX_PANES
+            ? layout.focusedPaneId
+            : target.paneId;
+
+        const next = replacePaneContent(layout, replacePaneId, content);
 
         if (next !== layout) store.set(splitLayoutAtom, next);
         onNavigate?.();

@@ -10,7 +10,11 @@ type CardPlacement = NonNullable<
   ExperimentalSidebarFooterCardProps["experimental_placement"]
 >;
 
-export type SidebarFooterCardPlacement = "sidebar" | "footer" | "status";
+export type SidebarFooterCardPlacement =
+  | "sidebar"
+  | "footer"
+  | "status"
+  | "avatar";
 
 const PluginSidebarFooterCard = memo(function PluginSidebarFooterCard({
   slot,
@@ -62,6 +66,8 @@ function cardsForPlacement(
 ): ExperimentalSidebarFooterCardSlot[] {
   if (placement === "sidebar") return otherCards(cards);
 
+  if (placement === "avatar") return cards.filter(isUsageCard);
+
   return [...cards.filter(isUsageCard), ...cards.filter(isResourcesCard)];
 }
 
@@ -69,6 +75,7 @@ const PLACEMENT_CLASS: Record<SidebarFooterCardPlacement, string> = {
   sidebar: "contents",
   footer: "flex h-full shrink-0 items-center gap-4",
   status: "flex h-full items-center gap-2.5",
+  avatar: "contents",
 };
 
 function FooterDivider() {
@@ -97,16 +104,20 @@ export function PluginSidebarFooterCards({
   const cardPlacement: CardPlacement =
     placement === "status" ? "footer" : placement;
 
-  const divides = placement !== "sidebar";
+  const divides = placement !== "sidebar" && placement !== "avatar";
 
   return (
     <div
       ref={ref}
       data-omnyo-plugin-sidebar-footer-cards=""
       data-placement={placement}
-      role={placement === "sidebar" ? undefined : "group"}
+      role={
+        placement === "sidebar" || placement === "avatar" ? undefined : "group"
+      }
       aria-label={
-        placement === "sidebar" ? undefined : "Live usage and resources"
+        placement === "sidebar" || placement === "avatar"
+          ? undefined
+          : "Live usage and resources"
       }
       className={PLACEMENT_CLASS[placement]}
     >

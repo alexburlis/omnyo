@@ -5,9 +5,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { SidebarScopeHeader } from "./SidebarScopeHeader";
+import { SidebarListHeader } from "./SidebarListHeader";
 import { WindowLeftColumnTopRow } from "@/components/layout/WindowTopRowControls";
-import { PluginFooterSidebarCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { PluginSidebarEntry } from "@/components/plugin/PluginSidebarEntry";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { THREAD_JUMP_APP_COMMAND_IDS } from "@omnyo/domain";
@@ -287,29 +286,36 @@ export function AppSidebar({
         closeFooterCustomizing={closeFooterCustomizing}
         setNavigationCustomizing={setNavigationCustomizing}
       />
-      <SidebarTopReserveRow
-        testId="app-sidebar-top-reserve-row"
-        headerSlot={
-          isChatOnlyMember ? null : (
-            <div
-              data-testid="nav-rail-header"
-              data-sidebar-header-slot=""
-              className="flex h-full min-w-0 flex-1 items-center gap-1"
-            >
-              <NavRailNewThreadButton />
-              {!isCompactViewport ? (
+      {isCompactViewport ? (
+        <>
+          <SidebarTopReserveRow
+            testId="app-sidebar-top-reserve-row"
+            headerSlot={
+              isChatOnlyMember ? null : (
                 <div
-                  data-footer-region="sidebar"
-                  className="contents [&_.ct-task-toggle]:size-7"
+                  data-testid="nav-rail-header"
+                  data-sidebar-header-slot=""
+                  className="flex h-full min-w-0 flex-1 items-center gap-1"
                 >
-                  <PluginFooterSidebarCards />
+                  <NavRailNewThreadButton />
                 </div>
-              ) : null}
-            </div>
-          )
-        }
-      />
-      <SidebarScopeHeader />
+              )
+            }
+          />
+          <SidebarListHeader
+            app="agents"
+            isChatOnlyMember={isChatOnlyMember}
+            onNewChat={handleNewChat}
+          />
+        </>
+      ) : (
+        <SidebarListHeader
+          app="agents"
+          testId="app-sidebar-top-reserve-row"
+          isChatOnlyMember={isChatOnlyMember}
+          onNewChat={handleNewChat}
+        />
+      )}
       {isChatOnlyMember ? null : <PluginSidebarEntry />}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {isChatOnlyMember ? (

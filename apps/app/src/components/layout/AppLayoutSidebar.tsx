@@ -113,7 +113,12 @@ export function AppLayoutSidebar({
         isResizing={isResizing}
         isBodyHidden={renderedMode !== "app" || showingPluginSidebar}
         renderRail={(customize) => (
-          <AppNavRail isAppMode={mode === "app"} customize={customize} />
+          <AppNavRail
+            isAppMode={mode === "app"}
+            customize={customize}
+            isSettingsActive={mode === "settings"}
+            settingsToggleRoutePath={settingsToggleRoutePath}
+          />
         )}
         railFooter={
           <NavRailSettingsButton
