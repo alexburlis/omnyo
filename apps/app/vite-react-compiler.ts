@@ -593,9 +593,17 @@ export async function cachedReactCompiler(cacheDirectory?: string): Promise<
       const files = [
         ...new Set([
           resolve(appDir, "package.json"),
+          resolve(appDir, "vite.config.ts"),
           fileURLToPath(import.meta.url),
           fileURLToPath(workerUrl),
-          ...config.configFileDependencies,
+          ...config.configFileDependencies.filter((file) => {
+            const normalized = file.replaceAll("\\", "/");
+
+            return (
+              !normalized.includes("/src/") &&
+              !normalized.includes("/packages/")
+            );
+          }),
         ]),
       ].sort((a, b) => relative(root, a).localeCompare(relative(root, b)));
 

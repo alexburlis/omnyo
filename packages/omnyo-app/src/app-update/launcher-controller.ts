@@ -29,7 +29,7 @@ import {
   readLiveShimLock,
 } from "./shim-support.js";
 
-const DEFAULT_RESTART_NOTICE_MS = 1_500;
+const DEFAULT_RESTART_NOTICE_MS = 300;
 
 const READY_DECISION_TIMEOUT_MS = 60 * 1000;
 

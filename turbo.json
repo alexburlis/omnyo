@@ -211,8 +211,6 @@
         "@omnyo/server#build",
         "@omnyo/bundled-plugins#build",
         "@omnyo/host-daemon#build",
-        "@omnyo/cli#build",
-        "@omnyo/sdk#build",
         "@omnyo/plugin-sdk#build",
         "@omnyo/plugin-sdk#pack:private",
         "omnyo-app#build:types"

@@ -37,7 +37,7 @@ const fileSystem: typeof nodeFileSystem = process.versions.electron
   ? createRequire(process.execPath)("original-fs")
   : nodeFileSystem;
 
-const { lstat, mkdtemp, readFile, readdir, readlink, rm, writeFile } =
+const { lstat, mkdtemp, readFile, readdir, readlink, rm, stat, writeFile } =
   fileSystem.promises;
 
 const execute = promisify(execFile);
@@ -110,6 +110,8 @@ export async function verifyPrivateUpdateArchiveMatchesApp(
   await walk(appRoot, "");
   const seen = new Set<string>();
 
+  const pending: (typeof archive.files)[number][] = [];
+
   for (const entry of archive.files) {
     if (entry.path.startsWith("__MACOSX/")) continue;
 
@@ -127,40 +129,51 @@ export async function verifyPrivateUpdateArchiveMatchesApp(
     )
       throw new Error("Private ZIP bundle differs from verified app");
     seen.add(path);
-    const source = join(appRoot, path);
-    const info = await lstat(source);
-    const mode = Math.floor(entry.externalFileAttributes / 65536) % 65536;
+    pending.push(entry);
+  }
 
-    if (info.isSymbolicLink()) {
-      if (
-        Math.floor(mode / 4096) !== 10 ||
-        (await entryBytes(entry, 131072)).toString("utf8") !==
-          (await readlink(source))
-      )
-        throw new Error("Private ZIP bundle differs from verified app");
-    } else {
-      if (
-        !info.isFile() ||
-        Math.floor(mode / 4096) === 10 ||
-        info.size !== entry.uncompressedSize
-      )
-        throw new Error("Private ZIP bundle differs from verified app");
-      const hash = createHash("sha256");
-      let size = 0;
+  for (let offset = 0; offset < pending.length; offset += 16) {
+    await Promise.all(
+      pending.slice(offset, offset + 16).map(async (entry) => {
+        const path = entry.path.slice(root.length);
+        const source = join(appRoot, path);
+        const info = await lstat(source);
+        const mode = Math.floor(entry.externalFileAttributes / 65536) % 65536;
 
-      for await (const chunk of entry.stream()) {
-        size += chunk.length;
+        if (info.isSymbolicLink()) {
+          if (
+            Math.floor(mode / 4096) !== 10 ||
+            (await entryBytes(entry, 131072)).toString("utf8") !==
+              (await readlink(source))
+          )
+            throw new Error("Private ZIP bundle differs from verified app");
 
-        if (size > info.size) throw new Error();
-        hash.update(chunk);
-      }
+          return;
+        }
 
-      if (
-        size !== info.size ||
-        hash.digest("hex") !== (await hashFile(source, "sha256"))
-      )
-        throw new Error("Private ZIP bundle differs from verified app");
-    }
+        if (
+          !info.isFile() ||
+          Math.floor(mode / 4096) === 10 ||
+          info.size !== entry.uncompressedSize
+        )
+          throw new Error("Private ZIP bundle differs from verified app");
+        const hash = createHash("sha256");
+        let size = 0;
+
+        for await (const chunk of entry.stream()) {
+          size += chunk.length;
+
+          if (size > info.size) throw new Error();
+          hash.update(chunk);
+        }
+
+        if (
+          size !== info.size ||
+          hash.digest("hex") !== (await hashFile(source, "sha256"))
+        )
+          throw new Error("Private ZIP bundle differs from verified app");
+      }),
+    );
   }
 
   if (seen.size !== expected.size)
@@ -197,16 +210,37 @@ export async function inspectDownloadedPrivateUpdate(args: {
   currentVersion: string;
   expectedAppId: string;
   expectedProtocolVersion: number;
+  preverifiedSha512?: {
+    dev: bigint;
+    ino: bigint;
+    size: bigint;
+    mtimeNs: bigint;
+    sha512: string;
+  };
 }): Promise<PrivateUpdateArtifact> {
   let scratch: string | null = null;
   let gate = "ZIP digest";
 
   try {
-    const expectedFile = await verifyExpectedFileDigest(
-      args.file,
-      args.release.files[0],
-      2 * 1024 ** 3,
-    );
+    const initialStat = await stat(args.file, { bigint: true });
+    const preverified = args.preverifiedSha512;
+
+    const expectedFile =
+      preverified &&
+      initialStat.isFile() &&
+      args.release.files[0] &&
+      Number(initialStat.size) === args.release.files[0].size &&
+      initialStat.dev === preverified.dev &&
+      initialStat.ino === preverified.ino &&
+      initialStat.size === preverified.size &&
+      initialStat.mtimeNs === preverified.mtimeNs &&
+      preverified.sha512 === args.release.files[0].sha512
+        ? args.release.files[0]
+        : await verifyExpectedFileDigest(
+            args.file,
+            args.release.files[0],
+            2 * 1024 ** 3,
+          );
 
     gate = "archive structure";
     const archive = await Open.file(args.file);
@@ -327,7 +361,20 @@ export async function inspectDownloadedPrivateUpdate(args: {
         args.release.omnyoPrivate.desktopSha256 !== desktopSha256) ||
       (args.release.omnyoPrivate.executableSha256 !== undefined &&
         args.release.omnyoPrivate.executableSha256 !== executableSha256) ||
-      (await hashFile(args.file, "sha512")) !== expectedFile.sha512
+      !(await (async () => {
+        const finalStat = await stat(args.file, { bigint: true });
+
+        if (
+          finalStat.dev === initialStat.dev &&
+          finalStat.ino === initialStat.ino &&
+          finalStat.size === initialStat.size &&
+          finalStat.mtimeNs === initialStat.mtimeNs
+        ) {
+          return true;
+        }
+
+        return (await hashFile(args.file, "sha512")) === expectedFile.sha512;
+      })())
     )
       throw new Error();
 

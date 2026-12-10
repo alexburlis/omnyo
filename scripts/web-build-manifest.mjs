@@ -205,9 +205,12 @@ async function readRootInputs(repoRoot, commit) {
 
 /** Repository paths whose committed content decides the runtime compatibility hash. */
 export async function runtimeInputPaths({ repoRoot, commit }) {
-  const workspace = await readWorkspacePackages(repoRoot, commit);
+  const [workspace, rootInputs] = await Promise.all([
+    readWorkspacePackages(repoRoot, commit),
+    readRootInputs(repoRoot, commit),
+  ]);
+
   const closure = dependencyClosure(workspace, RUNTIME_ROOT_DIRECTORIES);
-  const rootInputs = await readRootInputs(repoRoot, commit);
   const webApp = workspace.byDirectory.get(WEB_APP_DIRECTORY);
 
   if (webApp === undefined)
@@ -224,11 +227,13 @@ export async function runtimeInputPaths({ repoRoot, commit }) {
   };
 }
 
-export async function computeWebCompatibilityHash({ repoRoot, commit }) {
-  const { packages, rootInputs } = await runtimeInputPaths({
-    repoRoot,
-    commit,
-  });
+export async function computeWebCompatibilityHash({
+  repoRoot,
+  commit,
+  runtimeInputs,
+}) {
+  const { packages, rootInputs } =
+    runtimeInputs ?? (await runtimeInputPaths({ repoRoot, commit }));
 
   const lines = [
     ...packages.map(
@@ -247,7 +252,11 @@ export async function computeWebCompatibilityHash({ repoRoot, commit }) {
  * Paths with uncommitted changes that would make a build differ from its
  * stamped commit: the web app, everything it bundles, and the runtime inputs.
  */
-export async function uncommittedBuildInputs({ repoRoot, commit }) {
+export async function uncommittedBuildInputs({
+  repoRoot,
+  commit,
+  runtimeInputs,
+}) {
   let head;
 
   try {
@@ -258,10 +267,8 @@ export async function uncommittedBuildInputs({ repoRoot, commit }) {
 
   if (head !== commit) return [`HEAD is ${head}, not ${commit}`];
 
-  const { packages, rootInputs, webPackages } = await runtimeInputPaths({
-    repoRoot,
-    commit,
-  });
+  const { packages, rootInputs, webPackages } =
+    runtimeInputs ?? (await runtimeInputPaths({ repoRoot, commit }));
 
   const pathspecs = [
     WEB_APP_DIRECTORY,
@@ -363,11 +370,21 @@ async function listDistFiles(distDirectory) {
 }
 
 /** Writes `<distDirectory>/web-build.json` and returns its contents. */
-export async function writeWebBuildManifest({ repoRoot, distDirectory }) {
+export async function writeWebBuildManifest({
+  repoRoot,
+  distDirectory,
+  runtimeInputs,
+  compatibilityHash: precomputedCompatibilityHash,
+}) {
   const sourceCommit = await readWebSourceCommit(distDirectory);
 
   const [compatibilityHash, files] = await Promise.all([
-    computeWebCompatibilityHash({ repoRoot, commit: sourceCommit }),
+    precomputedCompatibilityHash ??
+      computeWebCompatibilityHash({
+        repoRoot,
+        commit: sourceCommit,
+        runtimeInputs,
+      }),
     listDistFiles(distDirectory),
   ]);
 

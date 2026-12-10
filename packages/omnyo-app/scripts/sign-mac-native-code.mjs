@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { open, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { promisify } from "node:util";
 import { mapLimit } from "../../../scripts/lib/build-cache.mjs";
 
@@ -61,6 +61,48 @@ export async function machOFileType(path) {
   }
 }
 
+const NON_MACHO_EXTENSIONS = new Set([
+  ".br",
+  ".cjs",
+  ".crt",
+  ".css",
+  ".cts",
+  ".d.ts",
+  ".gif",
+  ".gz",
+  ".htm",
+  ".html",
+  ".ico",
+  ".jpg",
+  ".jpeg",
+  ".js",
+  ".json",
+  ".jsx",
+  ".lock",
+  ".map",
+  ".md",
+  ".mjs",
+  ".mts",
+  ".otf",
+  ".pem",
+  ".png",
+  ".py",
+  ".sh",
+  ".sql",
+  ".svg",
+  ".toml",
+  ".ts",
+  ".tsx",
+  ".ttf",
+  ".txt",
+  ".wasm",
+  ".webp",
+  ".woff",
+  ".woff2",
+  ".yaml",
+  ".yml",
+]);
+
 export async function findMachOFiles(root, relativeRoots) {
   const candidates = [];
 
@@ -81,7 +123,12 @@ export async function findMachOFiles(root, relativeRoots) {
         const path = `${relative}/${entry.name}`;
 
         if (entry.isDirectory()) await collect(path, rootIndex);
-        else if (entry.isFile()) candidates.push({ path, rootIndex });
+        else if (
+          entry.isFile() &&
+          !NON_MACHO_EXTENSIONS.has(extname(entry.name).toLowerCase()) &&
+          !entry.name.endsWith(".d.ts")
+        )
+          candidates.push({ path, rootIndex });
       }),
     );
   }
@@ -144,7 +191,7 @@ export async function signRuntimeMacNativeCode({
   const identity = selectDeveloperIdIdentity(stdout, team);
   const files = await findMachOFiles(root, relativeRoots);
 
-  for (const file of files) {
+  await mapLimit(files, 6, async (file) => {
     const absolute = join(root, file.path);
 
     await execFileAsync("/usr/bin/codesign", [
@@ -172,7 +219,7 @@ export async function signRuntimeMacNativeCode({
 
     if (!stderr.includes(`TeamIdentifier=${team}`))
       throw new Error(`Runtime Mac signing left another team on ${file.path}`);
-  }
+  });
 
   return files.map((file) => file.path);
 }

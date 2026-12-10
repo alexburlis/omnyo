@@ -74,7 +74,7 @@ async function writeRuntimePackageJson(args: {
   sourceRoot: string;
   targetDir: string;
   appEntry: "./app-entry.js" | "./dist/app.js";
-}): Promise<void> {
+}): Promise<ReturnType<typeof pluginPackageJsonSchema.parse>> {
   const raw = await readFile(
     path.join(args.sourceRoot, "package.json"),
     "utf8",
@@ -110,6 +110,8 @@ async function writeRuntimePackageJson(args: {
       2,
     )}\n`,
   );
+
+  return packageJson;
 }
 
 const runFile = promisify(execFile);
@@ -154,7 +156,7 @@ async function copyRuntime(args: {
 
   await mkdir(path.join(args.sourceRoot, "dist"), { recursive: true });
 
-  await Promise.all([
+  const [packageJson] = await Promise.all([
     writeRuntimePackageJson({
       sourceRoot: args.sourceRoot,
       targetDir,
@@ -168,12 +170,6 @@ async function copyRuntime(args: {
     ),
     copyLicenseFiles(args.sourceRoot, targetDir),
   ]);
-
-  const packageJson = pluginPackageJsonSchema.parse(
-    JSON.parse(
-      await readFile(path.join(args.sourceRoot, "package.json"), "utf8"),
-    ),
-  );
 
   if (
     packageJson.omnyo.app !== undefined &&

@@ -17,6 +17,7 @@ import {
   type WebBuild,
   type WebUpdateBegin,
   type WebUpdateUpload,
+  type WebUpdateUploadBatch,
   type WebUpdateApply,
   type WebUpdateRollback,
   type WebUpdateStatus,
@@ -88,6 +89,50 @@ const WEB_STORAGE_LIMIT = 4 * 1024 ** 3;
 const WEB_CLIENT_LIMIT = 4096;
 
 const WEB_STORAGE_SCAN_CONCURRENCY = 64;
+
+const WEB_ASSET_IO_CONCURRENCY = 32;
+
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, limit), items.length);
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const index = nextIndex;
+        nextIndex += 1;
+
+        if (index >= items.length) return;
+        const item = items[index];
+
+        if (item !== undefined) {
+          results[index] = await worker(item, index);
+        }
+      }
+    }),
+  );
+
+  return results;
+}
+
+function entrySignature(entry: {
+  dev: bigint;
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+}): string {
+  return [entry.dev, entry.ino, entry.size, entry.mtimeNs, entry.ctimeNs].join(
+    ":",
+  );
+}
 
 function requireConnected(signal?: AbortSignal) {
   if (signal?.aborted)
@@ -174,16 +219,36 @@ export function webAssetManifestFromBuild(args: {
   };
 }
 
+interface UploadSession {
+  build: WebBuild;
+  expectedActive: string | null;
+  createdAt: number;
+  baselineId: string;
+  filesByPath: Map<string, WebBuild["files"][number]>;
+  retainedAssets: Set<string>;
+  activeWrites: Set<Promise<void>>;
+  closed: boolean;
+}
+
 export class WebUpdateService {
   private readonly root: string;
-  private readonly uploads = new Map<
+  private readonly uploads = new Map<string, UploadSession>();
+  private readonly clientGenerationCache = new Map<
+    string,
+    { signature: string; generation: string }
+  >();
+  private readonly generationMetaCache = new Map<
     string,
     {
+      buildSignature: string;
+      ownerSignature: string | null;
       build: WebBuild;
-      expectedActive: string | null;
-      createdAt: number;
-      baselineId: string;
+      owner: z.infer<typeof generationOwnerSchema> | null;
     }
+  >();
+  private readonly publicAssetHashCache = new Map<
+    string,
+    { signature: string; size: number; sha256: string }
   >();
   private baselineSnapshot: {
     signature: string;
@@ -363,7 +428,7 @@ export class WebUpdateService {
       if (
         createClientLease &&
         status.active &&
-        (await this.generationOwner(status.active.id))
+        (await this.readCachedGenerationMeta(status.active.id)).owner
       ) {
         const clients = join(this.root, "clients");
 
@@ -427,25 +492,137 @@ export class WebUpdateService {
       if (raw !== null) {
         clientSchema.parse(JSON.parse(raw.toString()));
         await rm(path);
+        this.clientGenerationCache.delete(clientLease + ".json");
       }
     });
   }
 
-  private async generationOwner(id: string) {
-    const path = join(this.root, "generations", id, ".generation-owner.json");
+  private async readCachedClientGeneration(name: string): Promise<string> {
+    const path = join(this.root, "clients", name);
+    const entry = await lstat(path, { bigint: true });
 
-    const raw = await regular(path).catch((cause: unknown) => {
-      if (missing.safeParse(cause).success) return null;
-      throw cause;
+    if (!entry.isFile() || entry.isSymbolicLink())
+      throw new Error("Web update file is invalid");
+
+    const signature = entrySignature(entry);
+    const cached = this.clientGenerationCache.get(name);
+
+    if (cached?.signature === signature) return cached.generation;
+
+    const parsed = clientSchema.parse(
+      JSON.parse((await readFile(path)).toString()),
+    );
+
+    this.clientGenerationCache.set(name, {
+      signature,
+      generation: parsed.generation,
     });
 
-    if (raw === null) return null;
-    const owner = generationOwnerSchema.parse(JSON.parse(raw.toString()));
+    return parsed.generation;
+  }
 
-    if (owner.generation !== id)
+  private async readCachedGenerationMeta(id: string): Promise<{
+    build: WebBuild;
+    owner: z.infer<typeof generationOwnerSchema> | null;
+  }> {
+    const dir = join(this.root, "generations", id);
+    const buildPath = join(dir, "web-build.json");
+    const ownerPath = join(dir, ".generation-owner.json");
+
+    const [buildEntry, ownerEntry] = await Promise.all([
+      lstat(buildPath, { bigint: true }),
+      lstat(ownerPath, { bigint: true }).catch((cause: unknown) => {
+        if (missing.safeParse(cause).success) return null;
+        throw cause;
+      }),
+    ]);
+
+    if (!buildEntry.isFile() || buildEntry.isSymbolicLink())
+      throw new Error("Web update file is invalid");
+
+    if (
+      ownerEntry !== null &&
+      (!ownerEntry.isFile() || ownerEntry.isSymbolicLink())
+    )
+      throw new Error("Web update file is invalid");
+
+    const buildSignature = entrySignature(buildEntry);
+
+    const ownerSignature =
+      ownerEntry === null ? null : entrySignature(ownerEntry);
+
+    const cached = this.generationMetaCache.get(id);
+
+    if (
+      cached !== undefined &&
+      cached.buildSignature === buildSignature &&
+      cached.ownerSignature === ownerSignature
+    ) {
+      return { build: cached.build, owner: cached.owner };
+    }
+
+    const [buildBytes, ownerBytes] = await Promise.all([
+      readFile(buildPath),
+      ownerEntry === null ? Promise.resolve(null) : readFile(ownerPath),
+    ]);
+
+    const build = webBuildSchema.parse(JSON.parse(buildBytes.toString()));
+
+    if (hash(JSON.stringify(build)) !== id)
+      throw new Error("Web generation identity changed");
+
+    const owner =
+      ownerBytes === null
+        ? null
+        : generationOwnerSchema.parse(JSON.parse(ownerBytes.toString()));
+
+    if (owner !== null && owner.generation !== id)
       throw new Error("Web generation ownership changed");
 
-    return owner;
+    this.generationMetaCache.set(id, {
+      buildSignature,
+      ownerSignature,
+      build,
+      owner,
+    });
+
+    return { build, owner };
+  }
+
+  private async readPublicAssetDigest(
+    relPath: string,
+  ): Promise<{ size: number; sha256: string } | null> {
+    const path = join(this.root, "public", relPath);
+
+    const entry = await lstat(path, { bigint: true }).catch(
+      (cause: unknown) => {
+        if (missing.safeParse(cause).success) return null;
+        throw cause;
+      },
+    );
+
+    if (entry === null) {
+      this.publicAssetHashCache.delete(relPath);
+
+      return null;
+    }
+
+    if (!entry.isFile() || entry.isSymbolicLink())
+      throw new Error("Web update file is invalid");
+
+    const signature = entrySignature(entry);
+    const cached = this.publicAssetHashCache.get(relPath);
+
+    if (cached?.signature === signature) {
+      return { size: cached.size, sha256: cached.sha256 };
+    }
+
+    const bytes = await readFile(path);
+    const digest = { size: bytes.length, sha256: hash(bytes) };
+
+    this.publicAssetHashCache.set(relPath, { signature, ...digest });
+
+    return digest;
   }
 
   private async pruneGenerations(signal?: AbortSignal) {
@@ -453,12 +630,20 @@ export class WebUpdateService {
     const keep = new Set([state?.active?.id, state?.previous?.id]);
     const clients = join(this.root, "clients");
 
-    for (const name of await readdir(clients).catch((cause: unknown) => {
+    const clientFiles = await readdir(clients).catch((cause: unknown) => {
       if (missing.safeParse(cause).success) return [];
       throw cause;
-    })) {
-      requireConnected(signal);
+    });
 
+    const activeClientNames = new Set(clientFiles);
+
+    for (const key of this.clientGenerationCache.keys()) {
+      if (!activeClientNames.has(key)) {
+        this.clientGenerationCache.delete(key);
+      }
+    }
+
+    for (const name of clientFiles) {
       if (
         !z
           .string()
@@ -466,12 +651,19 @@ export class WebUpdateService {
           .safeParse(name.replace(/\.json$/u, "")).success
       )
         throw new Error("Web client ownership is unknown");
-      keep.add(
-        clientSchema.parse(
-          JSON.parse((await regular(join(clients, name))).toString()),
-        ).generation,
-      );
     }
+
+    const clientGenerations = await mapLimit(
+      clientFiles,
+      WEB_STORAGE_SCAN_CONCURRENCY,
+      async (name) => {
+        requireConnected(signal);
+
+        return this.readCachedClientGeneration(name);
+      },
+    );
+
+    for (const generation of clientGenerations) keep.add(generation);
 
     const root = join(this.root, "generations");
 
@@ -480,28 +672,42 @@ export class WebUpdateService {
       throw cause;
     });
 
-    const candidates = [];
+    const activeGenerationSet = new Set(generations);
+
+    for (const key of this.generationMetaCache.keys()) {
+      if (!activeGenerationSet.has(key)) {
+        this.generationMetaCache.delete(key);
+      }
+    }
+
+    for (const id of generations) {
+      if (!/^[a-f0-9]{64}$/u.test(id))
+        throw new Error("Web generation ownership is unknown");
+    }
+
+    const generationEntries = await mapLimit(
+      generations,
+      WEB_ASSET_IO_CONCURRENCY,
+      async (id) => {
+        requireConnected(signal);
+        const meta = await this.readCachedGenerationMeta(id);
+
+        return { id, ...meta };
+      },
+    );
+
+    const candidates: Array<{
+      id: string;
+      build: WebBuild;
+      owner: z.infer<typeof generationOwnerSchema>;
+    }> = [];
+
     const referenced = new Set<string>();
 
     for (const session of this.uploads.values())
       for (const file of session.build.files) referenced.add(file.path);
 
-    for (const id of generations) {
-      requireConnected(signal);
-
-      if (!/^[a-f0-9]{64}$/u.test(id))
-        throw new Error("Web generation ownership is unknown");
-
-      const build = webBuildSchema.parse(
-        JSON.parse(
-          (await regular(join(root, id, "web-build.json"))).toString(),
-        ),
-      );
-
-      if (hash(JSON.stringify(build)) !== id)
-        throw new Error("Web generation identity changed");
-      const owner = await this.generationOwner(id);
-
+    for (const { id, build, owner } of generationEntries) {
       if (owner) {
         const filesByPath = new Map(
           build.files.map((file) => [file.path, file]),
@@ -522,7 +728,7 @@ export class WebUpdateService {
       else candidates.push({ id, build, owner });
     }
 
-    for (const candidate of candidates) {
+    await mapLimit(candidates, WEB_ASSET_IO_CONCURRENCY, async (candidate) => {
       requireConnected(signal);
       await this.verifyGeneration(candidate.id);
 
@@ -543,34 +749,38 @@ export class WebUpdateService {
         throw new Error(
           "Web generation contains unknown files; retention stopped",
         );
-    }
+    });
 
     requireConnected(signal);
 
-    for (const candidate of candidates)
+    await mapLimit(candidates, WEB_ASSET_IO_CONCURRENCY, async (candidate) => {
       await rm(join(root, candidate.id), { recursive: true });
+      this.generationMetaCache.delete(candidate.id);
+    });
+
     const ownership = await this.assetOwnership();
-    const retained = [];
+    const retained: typeof ownership.assets = [];
+    const assetsToDelete: typeof ownership.assets = [];
 
     for (const asset of ownership.assets) {
       if (referenced.has(asset.path)) {
         retained.push(asset);
-        continue;
-      }
-
-      const path = join(this.root, "public", asset.path);
-
-      const bytes = await regular(path).catch((cause: unknown) => {
-        if (missing.safeParse(cause).success) return null;
-        throw cause;
-      });
-
-      if (bytes !== null) {
-        if (bytes.length !== asset.size || hash(bytes) !== asset.sha256)
-          throw new Error("Web retention asset identity changed");
-        await rm(path);
+      } else {
+        assetsToDelete.push(asset);
       }
     }
+
+    await mapLimit(assetsToDelete, WEB_ASSET_IO_CONCURRENCY, async (asset) => {
+      const path = join(this.root, "public", asset.path);
+      const digest = await this.readPublicAssetDigest(asset.path);
+
+      if (digest !== null) {
+        if (digest.size !== asset.size || digest.sha256 !== asset.sha256)
+          throw new Error("Web retention asset identity changed");
+        await rm(path);
+        this.publicAssetHashCache.delete(asset.path);
+      }
+    });
 
     await this.saveAssetOwnership(retained);
   }
@@ -780,6 +990,13 @@ export class WebUpdateService {
         })) !== digest
       )
         throw new Error("Web upload ownership changed before recovery");
+      const evicted = this.uploads.get(uploadId);
+
+      if (evicted !== undefined) {
+        evicted.closed = true;
+        await Promise.allSettled([...evicted.activeWrites]);
+      }
+
       this.uploads.delete(uploadId);
       await rm(join(stagingRoot, uploadId), { recursive: true, force: true });
     }
@@ -843,6 +1060,42 @@ export class WebUpdateService {
         }),
       );
       requireConnected(signal);
+
+      const retainedAssets = new Set<string>();
+      const missingPaths: string[] = [];
+
+      const checks = await mapLimit(
+        input.build.files,
+        WEB_STORAGE_SCAN_CONCURRENCY,
+        async (file) => {
+          requireConnected(signal);
+
+          if (!file.path.startsWith("assets/")) {
+            return { path: file.path, retained: false };
+          }
+
+          const existing = await this.readPublicAssetDigest(file.path);
+
+          if (
+            existing !== null &&
+            existing.size === file.size &&
+            existing.sha256 === file.sha256
+          ) {
+            return { path: file.path, retained: true };
+          }
+
+          return { path: file.path, retained: false };
+        },
+      );
+
+      for (const check of checks) {
+        if (check.retained) {
+          retainedAssets.add(check.path);
+        } else {
+          missingPaths.push(check.path);
+        }
+      }
+
       const uploadId = randomUUID();
       const createdAt = Date.now();
       await mkdir(join(this.root, "staging"), { recursive: true });
@@ -857,10 +1110,19 @@ export class WebUpdateService {
         }),
         { flag: "wx" },
       );
+
+      const filesByPath = new Map(
+        input.build.files.map((file) => [file.path, file]),
+      );
+
       this.uploads.set(uploadId, {
         ...input,
         createdAt,
         baselineId: (await this.baseline())?.id ?? hash("null"),
+        filesByPath,
+        retainedAssets,
+        activeWrites: new Set(),
+        closed: false,
       });
 
       if (signal?.aborted) {
@@ -868,48 +1130,130 @@ export class WebUpdateService {
         requireConnected(signal);
       }
 
-      return { uploadId };
+      return { uploadId, missingPaths };
     });
   }
 
-  upload(input: WebUpdateUpload) {
-    return this.serialize(async () => {
-      const session = this.uploads.get(input.uploadId);
+  private async writeStagingFile(
+    uploadId: string,
+    session: UploadSession,
+    item: { path: string; content: string },
+  ) {
+    const file = session.filesByPath.get(item.path);
 
-      const file = session?.build.files.find(
-        (entry) => entry.path === input.path,
+    if (!file)
+      throw new ApiError(
+        404,
+        "not_found",
+        "The web upload or file is unavailable.",
       );
 
-      if (!session || !file)
+    const bytes = Buffer.from(item.content, "base64");
+
+    if (bytes.length !== file.size || hash(bytes) !== file.sha256)
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "Web update bytes do not match the build manifest.",
+      );
+
+    if (session.closed || this.uploads.get(uploadId) !== session)
+      throw new ApiError(
+        404,
+        "not_found",
+        "The web upload or file is unavailable.",
+      );
+
+    const path = join(this.root, "staging", uploadId, file.path);
+    await mkdir(dirname(path), { recursive: true });
+
+    if (session.closed || this.uploads.get(uploadId) !== session)
+      throw new ApiError(
+        404,
+        "not_found",
+        "The web upload or file is unavailable.",
+      );
+
+    await writeFile(path, bytes, { flag: "wx" });
+  }
+
+  async upload(input: WebUpdateUpload) {
+    const session = this.uploads.get(input.uploadId);
+
+    if (!session || session.closed || !session.filesByPath.has(input.path))
+      throw new ApiError(
+        404,
+        "not_found",
+        "The web upload or file is unavailable.",
+      );
+
+    const writeOp = (async () => {
+      await this.requireUploadMarker({
+        uploadId: input.uploadId,
+        expectedCreatedAt: session.createdAt,
+      });
+      await this.writeStagingFile(input.uploadId, session, input);
+    })();
+
+    session.activeWrites.add(writeOp);
+
+    try {
+      await writeOp;
+
+      return { ok: true as const };
+    } finally {
+      session.activeWrites.delete(writeOp);
+    }
+  }
+
+  async uploadBatch(input: WebUpdateUploadBatch) {
+    const session = this.uploads.get(input.uploadId);
+
+    if (!session || session.closed)
+      throw new ApiError(
+        404,
+        "not_found",
+        "The web upload or file is unavailable.",
+      );
+
+    for (const item of input.files) {
+      if (!session.filesByPath.has(item.path))
         throw new ApiError(
           404,
           "not_found",
           "The web upload or file is unavailable.",
         );
+    }
+
+    const writeOp = (async () => {
       await this.requireUploadMarker({
         uploadId: input.uploadId,
         expectedCreatedAt: session.createdAt,
       });
-      const bytes = Buffer.from(input.content, "base64");
 
-      if (bytes.length !== file.size || hash(bytes) !== file.sha256)
-        throw new ApiError(
-          400,
-          "invalid_request",
-          "Web update bytes do not match the build manifest.",
-        );
-      const path = join(this.root, "staging", input.uploadId, file.path);
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, bytes, { flag: "wx" });
+      await mapLimit(input.files, 16, async (item) => {
+        await this.writeStagingFile(input.uploadId, session, item);
+      });
+    })();
 
-      return { ok: true as const };
-    });
+    session.activeWrites.add(writeOp);
+
+    try {
+      await writeOp;
+
+      return { ok: true as const, uploaded: input.files.length };
+    } finally {
+      session.activeWrites.delete(writeOp);
+    }
   }
 
   private async removeUpload(uploadId: string) {
     const session = this.uploads.get(uploadId);
 
     if (!session) return;
+
+    session.closed = true;
+    await Promise.allSettled([...session.activeWrites]);
 
     await this.requireUploadMarker({
       uploadId,
@@ -946,26 +1290,28 @@ export class WebUpdateService {
   }
 
   private async verifyGeneration(id: string) {
+    const { build } = await this.readCachedGenerationMeta(id);
     const root = join(this.root, "generations", id);
 
-    const build = webBuildSchema.parse(
-      JSON.parse((await regular(join(root, "web-build.json"))).toString()),
-    );
+    await mapLimit(build.files, WEB_ASSET_IO_CONCURRENCY, async (file) => {
+      if (file.path.startsWith("assets/")) {
+        const digest = await this.readPublicAssetDigest(file.path);
 
-    if (hash(JSON.stringify(build)) !== id)
-      throw new Error("Web generation identity changed");
+        if (
+          digest === null ||
+          digest.size !== file.size ||
+          digest.sha256 !== file.sha256
+        )
+          throw new Error("Web generation bytes changed");
 
-    for (const file of build.files) {
-      const bytes = await regular(
-        join(
-          file.path.startsWith("assets/") ? join(this.root, "public") : root,
-          file.path,
-        ),
-      );
+        return;
+      }
+
+      const bytes = await regular(join(root, file.path));
 
       if (bytes.length !== file.size || hash(bytes) !== file.sha256)
         throw new Error("Web generation bytes changed");
-    }
+    });
   }
 
   apply(input: WebUpdateApply) {
@@ -975,6 +1321,10 @@ export class WebUpdateService {
 
       if (!session)
         throw new ApiError(404, "not_found", "The web upload is unavailable.");
+
+      session.closed = true;
+      await Promise.allSettled([...session.activeWrites]);
+
       await this.requireUploadMarker({
         uploadId: input.uploadId,
         expectedCreatedAt: session.createdAt,
@@ -993,26 +1343,41 @@ export class WebUpdateService {
         );
       const staging = join(this.root, "staging", input.uploadId);
 
-      for (const file of session.build.files) {
-        const bytes = await regular(join(staging, file.path)).catch(
-          (cause: unknown) => {
-            if (missing.safeParse(cause).success)
+      const stagedByPath = new Set<string>();
+
+      await mapLimit(
+        session.build.files,
+        WEB_STORAGE_SCAN_CONCURRENCY,
+        async (file) => {
+          const stagedPath = join(staging, file.path);
+
+          const bytes = await regular(stagedPath).catch((cause: unknown) => {
+            if (missing.safeParse(cause).success) return null;
+            throw cause;
+          });
+
+          if (bytes === null) {
+            if (!session.retainedAssets.has(file.path)) {
               throw new ApiError(
                 400,
                 "invalid_request",
                 "The web upload is incomplete.",
               );
-            throw cause;
-          },
-        );
+            }
 
-        if (bytes.length !== file.size || hash(bytes) !== file.sha256)
-          throw new ApiError(
-            400,
-            "invalid_request",
-            "The web upload is incomplete or changed.",
-          );
-      }
+            return;
+          }
+
+          if (bytes.length !== file.size || hash(bytes) !== file.sha256)
+            throw new ApiError(
+              400,
+              "invalid_request",
+              "The web upload is incomplete or changed.",
+            );
+
+          stagedByPath.add(file.path);
+        },
+      );
 
       const id = hash(JSON.stringify(session.build));
       const generation = join(this.root, "generations", id);
@@ -1024,30 +1389,41 @@ export class WebUpdateService {
         ownership.assets.map((file) => file.path),
       );
 
-      for (const prior of await readdir(join(this.root, "generations"))) {
+      const priorGenerations = await readdir(join(this.root, "generations"));
+
+      for (const prior of priorGenerations) {
         if (!/^[a-f0-9]{64}$/u.test(prior))
           throw new Error("Web generation ownership is unknown");
-
-        for (const file of (await this.generationOwner(prior))?.assets ?? [])
-          knownOwnedAssets.add(file.path);
       }
 
-      const ownedAssets = [];
+      const priorOwners = await mapLimit(
+        priorGenerations,
+        WEB_ASSET_IO_CONCURRENCY,
+        (prior) => this.readCachedGenerationMeta(prior).then((m) => m.owner),
+      );
+
+      for (const owner of priorOwners) {
+        for (const file of owner?.assets ?? []) knownOwnedAssets.add(file.path);
+      }
+
+      const ownedAssets: typeof ownership.assets = [];
 
       const assetFiles = session.build.files.filter((file) =>
         file.path.startsWith("assets/"),
       );
 
-      const retained = await Promise.all(
-        assetFiles.map((file) =>
-          regular(join(this.root, "public", file.path)).then(
-            (bytes) => hash(bytes),
-            (cause: unknown) => {
-              if (missing.safeParse(cause).success) return null;
-              throw cause;
-            },
-          ),
-        ),
+      const retained = await mapLimit(
+        assetFiles,
+        WEB_ASSET_IO_CONCURRENCY,
+        async (file) => {
+          const existing = await this.readPublicAssetDigest(file.path);
+
+          if (existing === null) return null;
+
+          if (existing.size !== file.size) return "size-mismatch";
+
+          return existing.sha256;
+        },
       );
 
       const conflicts = assetFiles
@@ -1064,17 +1440,39 @@ export class WebUpdateService {
           `${conflicts.length} web assets keep their names but change bytes (${conflicts.slice(0, 3).join(", ")}${conflicts.length > 3 ? ", …" : ""}). Rebuild with the precompression settings of the active web build.`,
         );
 
-      for (const [index, file] of assetFiles.entries()) {
-        const target = join(this.root, "public", file.path);
+      const missingAssetsToMove: Array<(typeof assetFiles)[number]> = [];
+      const parentDirs = new Set<string>();
 
+      for (const [index, file] of assetFiles.entries()) {
         if (retained[index] === null) {
-          await mkdir(dirname(target), { recursive: true });
-          await rename(join(staging, file.path), target);
+          if (!stagedByPath.has(file.path)) {
+            throw new ApiError(
+              400,
+              "invalid_request",
+              "The web upload is incomplete.",
+            );
+          }
+
+          missingAssetsToMove.push(file);
+          parentDirs.add(dirname(join(this.root, "public", file.path)));
           knownOwnedAssets.add(file.path);
         }
 
         if (knownOwnedAssets.has(file.path)) ownedAssets.push(file);
       }
+
+      await mapLimit([...parentDirs], WEB_ASSET_IO_CONCURRENCY, (dir) =>
+        mkdir(dir, { recursive: true }),
+      );
+
+      await mapLimit(
+        missingAssetsToMove,
+        WEB_ASSET_IO_CONCURRENCY,
+        async (file) => {
+          const target = join(this.root, "public", file.path);
+          await rename(join(staging, file.path), target);
+        },
+      );
 
       const assetRecords = new Map(
         ownership.assets.map((file) => [file.path, file]),

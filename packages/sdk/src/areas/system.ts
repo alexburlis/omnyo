@@ -8,6 +8,7 @@ import type {
   WebUpdateStatus,
   WebUpdateBegin,
   WebUpdateUpload,
+  WebUpdateUploadBatch,
   WebUpdateApply,
   WebUpdateAbort,
   WebUpdateRollback,
@@ -290,8 +291,13 @@ export interface SystemArea {
   usageLimits(args?: SystemUsageLimitsArgs): Promise<SystemUsageLimitsResult>;
   version(args?: SystemVersionArgs): Promise<SystemVersionResult>;
   webUpdateStatus(): Promise<WebUpdateStatus>;
-  webUpdateBegin(input: WebUpdateBegin): Promise<{ uploadId: string }>;
+  webUpdateBegin(
+    input: WebUpdateBegin,
+  ): Promise<{ uploadId: string; missingPaths?: string[] }>;
   webUpdateUpload(input: WebUpdateUpload): Promise<{ ok: true }>;
+  webUpdateUploadBatch(
+    input: WebUpdateUploadBatch,
+  ): Promise<{ ok: true; uploaded: number }>;
   webUpdateApply(input: WebUpdateApply): Promise<WebUpdateStatus>;
   webUpdateAbort(input: WebUpdateAbort): Promise<{ ok: true }>;
   webUpdateRollback(input: WebUpdateRollback): Promise<WebUpdateStatus>;
@@ -607,14 +613,28 @@ export function createSystemArea(args: CreateSdkAreaArgs): SystemArea {
         transport.api.v1.system["web-update"].upload.$post({ json: input }),
       );
     },
+    async webUpdateUploadBatch(input) {
+      return transport.readJson(
+        transport.api.v1.system["web-update"]["upload-batch"].$post({
+          json: input,
+        }),
+      );
+    },
     async webUpdateApply(input) {
       return transport.readJson(
-        transport.api.v1.system["web-update"].apply.$post({ json: input }),
+        transport.api.v1.system["web-update"].apply.$post({
+          json: {
+            uploadId: input.uploadId,
+            expectedActive: input.expectedActive,
+          },
+        }),
       );
     },
     async webUpdateAbort(input) {
       return transport.readJson(
-        transport.api.v1.system["web-update"].abort.$post({ json: input }),
+        transport.api.v1.system["web-update"].abort.$post({
+          json: { uploadId: input.uploadId },
+        }),
       );
     },
     async webUpdateRollback(input) {

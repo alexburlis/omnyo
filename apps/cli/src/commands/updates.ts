@@ -20,7 +20,7 @@ import { columnWidths, printBorderlessTable } from "../table.js";
 import { confirmDestructiveAction, outputJson } from "./helpers.js";
 import { resolveMachineId, selectMachines } from "./machine.js";
 
-const APP_UPDATE_POLL_INTERVAL_MS = 1_000;
+const APP_UPDATE_POLL_INTERVAL_MS = 250;
 
 const APP_UPDATE_WAIT_TIMEOUT_MS = 15 * 60 * 1000;
 

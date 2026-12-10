@@ -1,7 +1,20 @@
-import { spawn } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import {
+  constants,
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   createDesktopReleaseConfig,
   desktopBuildSelection,
@@ -45,6 +58,175 @@ const requiredSigningEnvironmentKeys = [
 ];
 
 const printConfigFlag = "--print-config";
+
+const execFileAsync = promisify(execFile);
+
+const desktopRequire = createRequire(
+  resolve(desktopPackageRoot, "package.json"),
+);
+
+async function resolveGitCommonDir(cwd) {
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      { cwd, encoding: "utf8" },
+    );
+
+    return stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+async function findElectronCachedZip(cacheRoot, zipName) {
+  try {
+    const entries = await readdir(cacheRoot, { withFileTypes: true });
+
+    for (const entry of entries) {
+      if (entry.isFile() && entry.name === zipName) {
+        return join(cacheRoot, entry.name);
+      }
+
+      if (entry.isDirectory()) {
+        const candidate = join(cacheRoot, entry.name, zipName);
+
+        if (existsSync(candidate)) {
+          return candidate;
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+async function prepareElectronDistCache(targetArch) {
+  if (!targetArch) return null;
+
+  let electronPackagePath;
+
+  try {
+    electronPackagePath = desktopRequire.resolve("electron/package.json");
+  } catch {
+    return null;
+  }
+
+  const electronPkg = JSON.parse(await readFile(electronPackagePath, "utf8"));
+  const electronVersion = electronPkg.version;
+
+  if (!electronVersion) return null;
+
+  const commonDir = await resolveGitCommonDir(desktopPackageRoot);
+
+  if (!commonDir) return null;
+
+  const cacheDir = join(
+    commonDir,
+    "omnyo-cache",
+    "electron-dist",
+    `v${electronVersion}-darwin-${targetArch}`,
+  );
+
+  const markerPath = join(cacheDir, ".version");
+
+  try {
+    if (
+      existsSync(join(cacheDir, "Electron.app")) &&
+      (await readFile(markerPath, "utf8")).trim() === electronVersion
+    ) {
+      return cacheDir;
+    }
+  } catch {}
+
+  await mkdir(dirname(cacheDir), { recursive: true });
+  const stageDir = `${cacheDir}.staging-${process.pid}`;
+  await rm(stageDir, { recursive: true, force: true });
+
+  try {
+    const installedDist = join(dirname(electronPackagePath), "dist");
+    let populated = false;
+
+    if (
+      targetArch === process.arch &&
+      existsSync(join(installedDist, "Electron.app"))
+    ) {
+      await cp(installedDist, stageDir, {
+        recursive: true,
+        mode: constants.COPYFILE_FICLONE,
+        verbatimSymlinks: true,
+      });
+      populated = existsSync(join(stageDir, "Electron.app"));
+    } else {
+      const zipName = `electron-v${electronVersion}-darwin-${targetArch}.zip`;
+
+      const zipPath = await findElectronCachedZip(
+        join(homedir(), "Library", "Caches", "electron"),
+        zipName,
+      );
+
+      if (zipPath) {
+        await mkdir(stageDir, { recursive: true });
+        await execFileAsync("/usr/bin/ditto", ["-x", "-k", zipPath, stageDir]);
+        populated = existsSync(join(stageDir, "Electron.app"));
+      }
+    }
+
+    if (!populated) {
+      await rm(stageDir, { recursive: true, force: true });
+
+      return null;
+    }
+
+    await writeFile(join(stageDir, ".version"), `${electronVersion}\n`, "utf8");
+    await rm(cacheDir, { recursive: true, force: true });
+    await rename(stageDir, cacheDir);
+
+    return existsSync(join(cacheDir, "Electron.app")) ? cacheDir : null;
+  } catch {
+    await rm(stageDir, { recursive: true, force: true });
+
+    return existsSync(join(cacheDir, "Electron.app")) ? cacheDir : null;
+  }
+}
+
+function resolveMacTargetArch(electronBuilderArgs) {
+  const wantsArm64 = electronBuilderArgs.includes("--arm64");
+  const wantsX64 = electronBuilderArgs.includes("--x64");
+  const wantsUniversal = electronBuilderArgs.includes("--universal");
+
+  if (wantsUniversal || (wantsArm64 && wantsX64)) return null;
+
+  if (wantsArm64) return "arm64";
+
+  if (wantsX64) return "x64";
+
+  return process.arch === "x64" ? "x64" : "arm64";
+}
+
+function macFileExclusions(targetArch) {
+  return [
+    "!**/node_modules/better-sqlite3/deps/**",
+    "!**/node_modules/better-sqlite3/prebuilds/linux-*",
+    "!**/node_modules/better-sqlite3/prebuilds/win32-*",
+    "!**/node_modules/better-sqlite3/prebuilds/android-*",
+    ...(targetArch === "arm64"
+      ? [
+          "!**/node_modules/better-sqlite3/prebuilds/darwin-x64",
+          "!**/node_modules/@img/sharp-darwin-x64/**",
+          "!**/node_modules/@img/sharp-libvips-darwin-x64/**",
+        ]
+      : targetArch === "x64"
+        ? [
+            "!**/node_modules/better-sqlite3/prebuilds/darwin-arm64",
+            "!**/node_modules/@img/sharp-darwin-arm64/**",
+            "!**/node_modules/@img/sharp-libvips-darwin-arm64/**",
+          ]
+        : []),
+  ];
+}
 
 function envValueIsSet(value) {
   return typeof value === "string" && value.trim().length > 0;
@@ -271,7 +453,7 @@ function resolveElectronBuilderConfig(
   };
 }
 
-function createElectronBuilderEnv(signingPlan) {
+function createElectronBuilderEnv(signingPlan, releaseChannel) {
   const childEnv = {
     ...process.env,
   };
@@ -280,6 +462,9 @@ function createElectronBuilderEnv(signingPlan) {
     signingPlan.mode !== "disabled" && !signingPlan.identityName
       ? "true"
       : "false";
+  childEnv.OMNYO_SKIP_MAC_BLOCKMAP ??= "1";
+  childEnv.ELECTRON_BUILDER_COMPRESSION_LEVEL ??=
+    releaseChannel === "public-beta" ? "1" : "3";
 
   return childEnv;
 }
@@ -298,13 +483,13 @@ async function removeGeneratedConfig() {
   await rm(generatedConfigPath, { force: true });
 }
 
-async function runElectronBuilder(args, signingPlan) {
+async function runElectronBuilder(args, signingPlan, releaseChannel) {
   const child = spawn(
     process.execPath,
     [electronBuilderCli, "--config", generatedConfigPath, ...args],
     {
       cwd: desktopPackageRoot,
-      env: createElectronBuilderEnv(signingPlan),
+      env: createElectronBuilderEnv(signingPlan, releaseChannel),
       stdio: "inherit",
     },
   );
@@ -344,7 +529,7 @@ async function main() {
     await readFile(resolve(desktopPackageRoot, "package.json"), "utf8"),
   );
 
-  const { config, signingPlan } = resolveElectronBuilderConfig(
+  const { config, releaseChannel, signingPlan } = resolveElectronBuilderConfig(
     baseConfig,
     process.env,
     electronBuilderArgs,
@@ -355,6 +540,22 @@ async function main() {
     console.log(JSON.stringify(config, null, 2));
 
     return;
+  }
+
+  const buildsMac =
+    electronBuilderArgs.includes("--mac") ||
+    (!electronBuilderArgs.includes("--linux") &&
+      !electronBuilderArgs.includes("--win") &&
+      process.platform === "darwin");
+
+  if (buildsMac) {
+    const targetArch = resolveMacTargetArch(electronBuilderArgs);
+    config.files = [...(config.files ?? []), ...macFileExclusions(targetArch)];
+    const cachedElectronDist = await prepareElectronDistCache(targetArch);
+
+    if (cachedElectronDist) {
+      config.electronDist = cachedElectronDist;
+    }
   }
 
   if (
@@ -371,7 +572,7 @@ async function main() {
   await writeGeneratedConfig(config);
 
   try {
-    await runElectronBuilder(electronBuilderArgs, signingPlan);
+    await runElectronBuilder(electronBuilderArgs, signingPlan, releaseChannel);
   } finally {
     await removeGeneratedConfig();
   }

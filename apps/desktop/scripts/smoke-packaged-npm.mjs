@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import {
   lstat,
   mkdir,
@@ -45,26 +46,25 @@ async function hashPackagedResources(resources) {
 
   collected.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
 
-  const payloads = await mapLimit(collected, 32, async ({ file, stat }) => {
+  const fileDigests = await mapLimit(collected, 16, async ({ file, stat }) => {
     const meta = JSON.stringify([file, stat.mode]);
+    const fileHash = createHash("sha256").update(meta);
 
-    if (stat.isDirectory()) {
-      return { meta, data: null };
+    if (stat.isSymbolicLink()) {
+      fileHash.update(await readlink(file));
+    } else if (!stat.isDirectory()) {
+      for await (const chunk of createReadStream(file)) {
+        fileHash.update(chunk);
+      }
     }
 
-    const data = stat.isSymbolicLink()
-      ? await readlink(file)
-      : await readFile(file);
-
-    return { meta, data };
+    return fileHash.digest();
   });
 
   const hash = createHash("sha256");
 
-  for (const { meta, data } of payloads) {
-    hash.update(meta);
-
-    if (data !== null) hash.update(data);
+  for (const entryDigest of fileDigests) {
+    hash.update(entryDigest);
   }
 
   return hash.digest("hex");
@@ -223,10 +223,16 @@ export async function smokePackagedNpm(appBinary) {
   );
 
   try {
-    const resourcesBefore = await hashPackagedResources(resources);
     const plugin = join(fixture, "plugin");
     const dependency = join(fixture, "dependency");
-    await Promise.all([mkdir(plugin), mkdir(dependency)]);
+    const auditScript = join(fixture, "audit-dependencies.mjs");
+
+    await Promise.all([mkdir(plugin), mkdir(dependency)]).then(() =>
+      writeFile(
+        auditScript,
+        `await (${auditDependencies.toString()})(${JSON.stringify(join(resources, "app.asar.unpacked", "node_modules"))});\n`,
+      ),
+    );
 
     const options = {
       cwd: fixture,
@@ -245,17 +251,14 @@ export async function smokePackagedNpm(appBinary) {
       },
     };
 
-    const auditScript = join(fixture, "audit-dependencies.mjs");
-    await writeFile(
-      auditScript,
-      `await (${auditDependencies.toString()})(${JSON.stringify(join(resources, "app.asar.unpacked", "node_modules"))});\n`,
-    );
-
-    const audit = await run(
-      appBinary,
-      ["--experimental-import-meta-resolve", auditScript],
-      options,
-    );
+    const [resourcesBefore, audit] = await Promise.all([
+      hashPackagedResources(resources),
+      run(
+        appBinary,
+        ["--experimental-import-meta-resolve", auditScript],
+        options,
+      ),
+    ]);
 
     const result = JSON.parse(audit.stdout);
     assert.equal(typeof result.npmCli, "string");

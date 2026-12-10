@@ -65,6 +65,22 @@ export const webUpdateUploadSchema = z
 
 export type WebUpdateUpload = z.infer<typeof webUpdateUploadSchema>;
 
+export const webUpdateUploadBatchItemSchema = z
+  .object({
+    path: filePath,
+    content: z.string().max(45 * 1024 ** 2),
+  })
+  .strict();
+
+export const webUpdateUploadBatchSchema = z
+  .object({
+    uploadId: z.string().uuid(),
+    files: z.array(webUpdateUploadBatchItemSchema).min(1).max(128),
+  })
+  .strict();
+
+export type WebUpdateUploadBatch = z.infer<typeof webUpdateUploadBatchSchema>;
+
 export const webUpdateApplySchema = z
   .object({ uploadId: z.string().uuid(), expectedActive: digest.nullable() })
   .strict();

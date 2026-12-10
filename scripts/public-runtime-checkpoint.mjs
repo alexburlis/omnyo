@@ -80,11 +80,22 @@ export async function preparePublicRuntime({
       "dist/runtime-identity.json",
     ];
 
-    for (let offset = 0; offset < paths.length; offset += 8) {
+    const parentDirs = [
+      ...new Set(paths.map((filePath) => join(snapshot, dirname(filePath)))),
+    ];
+
+    for (let offset = 0; offset < parentDirs.length; offset += 32) {
+      await Promise.all(
+        parentDirs
+          .slice(offset, offset + 32)
+          .map((dir) => mkdir(dir, { recursive: true, mode: 0o700 })),
+      );
+    }
+
+    for (let offset = 0; offset < paths.length; offset += 32) {
       const results = await Promise.allSettled(
-        paths.slice(offset, offset + 8).map(async (path) => {
+        paths.slice(offset, offset + 32).map(async (path) => {
           const target = join(snapshot, path);
-          await mkdir(dirname(target), { recursive: true, mode: 0o700 });
           await copyFile(
             join(packageRoot, path),
             target,

@@ -1,3 +1,4 @@
+import { constants as fsConstants } from "node:fs";
 import { createRequire } from "node:module";
 import { cp, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
@@ -42,6 +43,7 @@ while (pending.length) {
   await cp(awaitedSource, join(destination, "node_modules", name), {
     recursive: true,
     dereference: true,
+    mode: fsConstants.COPYFILE_FICLONE,
     filter: (path) => !relative(awaitedSource, path).split(/[\\/]/u).includes("node_modules"),
   });
   copied.add(name);
@@ -52,7 +54,15 @@ while (pending.length) {
 
   for (const dependency of Object.keys(manifest.optionalDependencies ?? {})) {
     try {
-      await packageRoot(dependency, awaitedSource);
+      const optRoot = await packageRoot(dependency, awaitedSource);
+      const optManifest = JSON.parse(await readFile(join(optRoot, "package.json"), "utf8"));
+
+      if (
+        (Array.isArray(optManifest.os) && !optManifest.os.includes(process.platform)) ||
+        (Array.isArray(optManifest.cpu) && !optManifest.cpu.includes(process.arch))
+      ) {
+        continue;
+      }
 
       if (!copied.has(dependency)) pending.push({ name: dependency, from: awaitedSource });
     } catch (error) {

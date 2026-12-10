@@ -515,6 +515,10 @@ async function afterPack(context) {
 
   await smokePackagedNpm(appBinary);
 
+  const binaryStat = await require("node:fs/promises").stat(appBinary, {
+    bigint: true,
+  });
+
   const resourcesPath =
     platform === "darwin"
       ? path.join(
@@ -545,6 +549,15 @@ async function afterPack(context) {
     runtimeIdentity,
   );
   await verifyRuntimeIdentity(runtimeRoot, runtimeIdentity);
+
+  await writeFile(
+    path.join(context.appOutDir, ".smoke-npm-receipt.json"),
+    JSON.stringify({
+      binarySignature: `${binaryStat.dev}:${binaryStat.ino}:${binaryStat.size}:${binaryStat.mtimeNs}`,
+      runtimeSha256: runtimeIdentity.runtimeSha256,
+    }) + "\n",
+    { mode: 0o600 },
+  );
 
   const desktopPackage = JSON.parse(
     await readFile(path.join(desktopPackageRoot, "package.json"), "utf8"),

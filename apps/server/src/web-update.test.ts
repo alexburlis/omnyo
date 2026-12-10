@@ -704,3 +704,195 @@ it("protects legacy assets and blocks allocation at its finite store budget", as
     await readdir(join(directory, "private-web-updates", "staging")),
   ).toEqual([]);
 });
+
+it("deduplicates identical retained public assets and catches conflicting bytes on apply", async () => {
+  await sdk.system.webUpdateApply(await stage("b"));
+  const second = build("b");
+
+  const nextDescriptor: WebBuild = {
+    schema: 1,
+    sourceCommit: "c".repeat(40),
+    compatibilityHash,
+    files: [
+      {
+        path: "index.html",
+        size: Buffer.byteLength("<!doctype html><p>c</p>"),
+        sha256: createHash("sha256")
+          .update("<!doctype html><p>c</p>")
+          .digest("hex"),
+      },
+      second.descriptor.files[1]!,
+    ],
+  };
+
+  const active = (await sdk.system.webUpdateStatus()).active?.id ?? null;
+
+  const beginDedup = await sdk.system.webUpdateBegin({
+    build: nextDescriptor,
+    expectedActive: active,
+  });
+
+  expect(beginDedup.missingPaths).toEqual(["index.html"]);
+
+  await sdk.system.webUpdateUpload({
+    uploadId: beginDedup.uploadId,
+    path: "index.html",
+    content: Buffer.from("<!doctype html><p>c</p>").toString("base64"),
+  });
+
+  const applied = await sdk.system.webUpdateApply({
+    uploadId: beginDedup.uploadId,
+    expectedActive: active,
+  });
+
+  expect(applied.active?.sourceCommit).toBe("c".repeat(40));
+
+  const conflictingBytes = 'globalThis.build = "conflict";';
+
+  const conflictDescriptor: WebBuild = {
+    schema: 1,
+    sourceCommit: "d".repeat(40),
+    compatibilityHash,
+    files: [
+      {
+        path: "index.html",
+        size: Buffer.byteLength("<!doctype html><p>d</p>"),
+        sha256: createHash("sha256")
+          .update("<!doctype html><p>d</p>")
+          .digest("hex"),
+      },
+      {
+        path: "assets/b.js",
+        size: Buffer.byteLength(conflictingBytes),
+        sha256: createHash("sha256").update(conflictingBytes).digest("hex"),
+      },
+    ],
+  };
+
+  const beginConflict = await sdk.system.webUpdateBegin({
+    build: conflictDescriptor,
+    expectedActive: applied.active?.id ?? null,
+  });
+
+  expect(beginConflict.missingPaths).toEqual(["index.html", "assets/b.js"]);
+
+  await sdk.system.webUpdateUploadBatch({
+    uploadId: beginConflict.uploadId,
+    files: [
+      {
+        path: "index.html",
+        content: Buffer.from("<!doctype html><p>d</p>").toString("base64"),
+      },
+      {
+        path: "assets/b.js",
+        content: Buffer.from(conflictingBytes).toString("base64"),
+      },
+    ],
+  });
+
+  await expect(
+    sdk.system.webUpdateApply({
+      uploadId: beginConflict.uploadId,
+      expectedActive: applied.active?.id ?? null,
+    }),
+  ).rejects.toThrow("keep their names but change bytes");
+
+  await sdk.system.webUpdateAbort({ uploadId: beginConflict.uploadId });
+});
+
+it("uploads batches concurrently, guards concurrent abort, and detects public asset mutation", async () => {
+  const candidate = build("f");
+
+  const expectedActive =
+    (await sdk.system.webUpdateStatus()).active?.id ?? null;
+
+  const { uploadId, missingPaths } = await sdk.system.webUpdateBegin({
+    build: candidate.descriptor,
+    expectedActive,
+  });
+
+  expect(missingPaths).toEqual(["index.html", "assets/f.js"]);
+
+  const batchResult = await sdk.system.webUpdateUploadBatch({
+    uploadId,
+    files: [...candidate.files.entries()].map(([path, content]) => ({
+      path,
+      content: Buffer.from(content).toString("base64"),
+    })),
+  });
+
+  expect(batchResult).toEqual({ ok: true, uploaded: 2 });
+
+  const applied = await sdk.system.webUpdateApply({
+    uploadId,
+    expectedActive,
+  });
+
+  expect(applied.active?.sourceCommit).toBe("f".repeat(40));
+
+  const assetPath = join(
+    directory,
+    "private-web-updates",
+    "public",
+    "assets",
+    "f.js",
+  );
+
+  await writeFile(assetPath, 'globalThis.build = "tampered";');
+
+  const g = build("1");
+
+  const nextBegin = await sdk.system.webUpdateBegin({
+    build: g.descriptor,
+    expectedActive: applied.active?.id ?? null,
+  });
+
+  await sdk.system.webUpdateAbort({ uploadId: nextBegin.uploadId });
+
+  const tamperedDescriptor: WebBuild = {
+    schema: 1,
+    sourceCommit: "2".repeat(40),
+    compatibilityHash,
+    files: [
+      {
+        path: "index.html",
+        size: Buffer.byteLength("<!doctype html><p>2</p>"),
+        sha256: createHash("sha256")
+          .update("<!doctype html><p>2</p>")
+          .digest("hex"),
+      },
+      candidate.descriptor.files[1]!,
+    ],
+  };
+
+  const recheckBegin = await sdk.system.webUpdateBegin({
+    build: tamperedDescriptor,
+    expectedActive: applied.active?.id ?? null,
+  });
+
+  expect(recheckBegin.missingPaths).toEqual(["index.html", "assets/f.js"]);
+  await sdk.system.webUpdateAbort({ uploadId: recheckBegin.uploadId });
+
+  const abortedCandidate = build("3");
+
+  const concurrentBegin = await sdk.system.webUpdateBegin({
+    build: abortedCandidate.descriptor,
+    expectedActive: applied.active?.id ?? null,
+  });
+
+  await sdk.system.webUpdateAbort({ uploadId: concurrentBegin.uploadId });
+
+  await expect(
+    sdk.system.webUpdateUploadBatch({
+      uploadId: concurrentBegin.uploadId,
+      files: [
+        {
+          path: "index.html",
+          content: Buffer.from(
+            abortedCandidate.files.get("index.html") ?? "",
+          ).toString("base64"),
+        },
+      ],
+    }),
+  ).rejects.toThrow("unavailable");
+});

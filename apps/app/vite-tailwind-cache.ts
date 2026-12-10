@@ -469,9 +469,30 @@ export function cachedTailwind(
           const metaPath = join(cacheDir, "meta", `${entryKey}.json`);
           const entryCodeSha256 = sha256Hex(code);
 
+          let previousScannedFiles: Record<string, ScannedFileRecord> | null =
+            null;
+
           try {
             const rawMeta = await readFile(metaPath, "utf8");
             const meta: unknown = JSON.parse(rawMeta);
+
+            if (
+              isRecord(meta) &&
+              meta.schema === 1 &&
+              isRecord(meta.scannedFiles)
+            ) {
+              const parsed: Record<string, ScannedFileRecord> = {};
+
+              for (const [key, entry] of Object.entries(meta.scannedFiles)) {
+                const rec = parseScannedFileRecord(entry);
+
+                if (rec !== null) {
+                  parsed[key] = rec;
+                }
+              }
+
+              previousScannedFiles = parsed;
+            }
 
             const typedMeta = parseTailwindCacheMeta(
               meta,
@@ -481,6 +502,8 @@ export function cachedTailwind(
             );
 
             if (typedMeta !== null) {
+              previousScannedFiles = typedMeta.scannedFiles;
+
               const [cssDepEntries, extraFileEntries] = await Promise.all([
                 Promise.all(
                   typedMeta.cssDeps.map(async ([relDep, prev]) => {
@@ -838,12 +861,28 @@ export function cachedTailwind(
               async ([absPath, info]): Promise<
                 [string, ScannedFileRecord] | null
               > => {
+                const relKey = relative(appRoot, absPath).replaceAll("\\", "/");
+
+                const prev =
+                  previousScannedFiles !== null &&
+                  Object.hasOwn(previousScannedFiles, relKey)
+                    ? previousScannedFiles[relKey]
+                    : undefined;
+
+                if (
+                  prev !== undefined &&
+                  prev.mtimeMs === info.mtimeMs &&
+                  prev.size === info.size
+                ) {
+                  return [relKey, prev];
+                }
+
                 const bytes = await readFile(absPath).catch(() => null);
 
                 if (bytes === null) return null;
 
                 return [
-                  relative(appRoot, absPath).replaceAll("\\", "/"),
+                  relKey,
                   {
                     mtimeMs: info.mtimeMs,
                     size: info.size,

@@ -1,14 +1,85 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, createWriteStream, existsSync } from "node:fs";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { PassThrough, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
+import { createGzip } from "node:zlib";
 import { z } from "zod";
+import { mapLimit } from "../../../scripts/lib/build-cache.mjs";
 
 const execute = promisify(execFile);
+
+function createPaxPathRecord(fullPath) {
+  const suffix = Buffer.from(` path=${fullPath}\n`, "utf8");
+  let length = suffix.length + String(suffix.length).length;
+
+  while (true) {
+    const candidate = Buffer.from(`${length} path=${fullPath}\n`, "utf8");
+
+    if (candidate.length === length) return candidate;
+    length = candidate.length;
+  }
+}
+
+function createTarHeader({ nameBytes, mode, size, typeFlag }) {
+  const header = Buffer.alloc(512);
+  nameBytes.subarray(0, 100).copy(header, 0);
+  header.write(
+    (mode & 0o7777).toString(8).padStart(7, "0") + "\0",
+    100,
+    "ascii",
+  );
+  header.write("0000000\0", 108, "ascii");
+  header.write("0000000\0", 116, "ascii");
+  header.write(size.toString(8).padStart(11, "0") + "\0", 124, "ascii");
+  header.write("00000000000\0", 136, "ascii");
+  header.fill(0x20, 148, 156);
+  header.write(typeFlag, 156, "ascii");
+  header.write("ustar\0", 257, "ascii");
+  header.write("00", 263, "ascii");
+
+  let checksum = 0;
+
+  for (let index = 0; index < 512; index += 1) {
+    checksum += header[index];
+  }
+
+  header.write(checksum.toString(8).padStart(6, "0") + "\0 ", 148, "ascii");
+
+  return header;
+}
+
+function writeChunk(stream, chunk) {
+  if (stream.write(chunk)) return null;
+
+  return new Promise((resolveDrain, rejectDrain) => {
+    const onError = (error) => {
+      stream.off("drain", onDrain);
+      rejectDrain(error);
+    };
+
+    const onDrain = () => {
+      stream.off("error", onError);
+      resolveDrain();
+    };
+
+    stream.once("error", onError);
+    stream.once("drain", onDrain);
+  });
+}
 
 const { values } = parseArgs({
   options: {
@@ -25,44 +96,83 @@ const packageRoot = resolve(values.package);
 
 const destination = resolve(values["pack-destination"]);
 
-const listed = await execute(
-  "npm",
-  ["pack", packageRoot, "--dry-run", "--json"],
-  { maxBuffer: 10_000_000 },
-);
+function validatePackagePaths(paths) {
+  const schema = z
+    .array(
+      z
+        .string()
+        .min(1)
+        .refine(
+          (value) =>
+            !isAbsolute(value) &&
+            !value.includes("\\") &&
+            !value.includes("\0") &&
+            !value
+              .split("/")
+              .some((part) => part === "" || part === "." || part === ".."),
+          "Invalid runtime package inventory path",
+        ),
+    )
+    .min(1);
 
-process.stderr.write(listed.stderr);
+  return schema.parse(paths);
+}
 
-const [packed] = z
-  .array(
-    z.object({
-      files: z
-        .array(
-          z.object({
-            path: z
-              .string()
-              .min(1)
-              .refine(
-                (value) =>
-                  !isAbsolute(value) &&
-                  !value.includes("\\") &&
-                  !value.includes("\0") &&
-                  !value
-                    .split("/")
-                    .some(
-                      (part) => part === "" || part === "." || part === "..",
-                    ),
-                "Invalid runtime package inventory path",
-              ),
-          }),
-        )
-        .min(1),
-    }),
-  )
-  .length(1)
-  .parse(JSON.parse(listed.stdout));
+async function resolvePackFileList(rootDir) {
+  const candidates = [
+    resolve(dirname(process.execPath), "../lib/node_modules/npm/node_modules"),
+    "/opt/homebrew/lib/node_modules/npm/node_modules",
+    "/usr/local/lib/node_modules/npm/node_modules",
+  ];
 
-const stage = join(tmpdir(), `omnyo-runtime-pack-${randomUUID()}`);
+  const req = createRequire(import.meta.url);
+  const pkg = JSON.parse(await readFile(join(rootDir, "package.json"), "utf8"));
+
+  if (
+    (!Array.isArray(pkg.bundleDependencies) ||
+      pkg.bundleDependencies.length === 0) &&
+    (!Array.isArray(pkg.bundledDependencies) ||
+      pkg.bundledDependencies.length === 0)
+  ) {
+    for (const base of candidates) {
+      const modPath = join(base, "npm-packlist/lib/index.js");
+
+      if (!existsSync(modPath)) continue;
+
+      const packlist = req(modPath);
+
+      const list = await packlist({
+        path: rootDir,
+        package: pkg,
+        isProjectRoot: true,
+        edgesOut: new Map(),
+      });
+
+      return validatePackagePaths(list);
+    }
+  }
+
+  const listed = await execute(
+    "npm",
+    ["pack", rootDir, "--dry-run", "--json"],
+    { maxBuffer: 10_000_000 },
+  );
+
+  process.stderr.write(listed.stderr);
+
+  const [packed] = z
+    .array(z.object({ files: z.array(z.object({ path: z.string() })) }))
+    .length(1)
+    .parse(JSON.parse(listed.stdout));
+
+  return validatePackagePaths(packed.files.map((file) => file.path));
+}
+
+const filePaths = await resolvePackFileList(packageRoot);
+
+const scratch = join(tmpdir(), `omnyo-runtime-pack-${randomUUID()}`);
+
+const stage = join(scratch, "package");
 
 process.stderr.write(
   JSON.stringify({
@@ -72,20 +182,24 @@ process.stderr.write(
   }) + "\n",
 );
 
-await mkdir(stage);
+await mkdir(stage, { recursive: true });
 
 try {
-  for (const file of packed.files) {
-    const target = join(stage, file.path);
-    await mkdir(dirname(target), { recursive: true });
-    await copyFile(
-      join(packageRoot, file.path),
-      target,
-      constants.COPYFILE_FICLONE,
-    );
-  }
+  const uniqueDirs = [
+    ...new Set(filePaths.map((filePath) => dirname(join(stage, filePath)))),
+  ];
 
-  const { readRuntimeIdentity, createRuntimeIdentity } = await import(
+  await mapLimit(uniqueDirs, 32, (dir) => mkdir(dir, { recursive: true }));
+
+  await mapLimit(filePaths, 32, (filePath) =>
+    copyFile(
+      join(packageRoot, filePath),
+      join(stage, filePath),
+      constants.COPYFILE_FICLONE,
+    ),
+  );
+
+  const { readRuntimeIdentity, runtimeIdentityDigest } = await import(
     pathToFileURL(join(stage, "dist/runtime-identity-verifier.js")).href
   );
 
@@ -101,33 +215,177 @@ try {
     .parse(JSON.parse(await readFile(manifestPath, "utf8")));
 
   delete manifest.devDependencies;
-  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
 
-  const identity = await createRuntimeIdentity(stage, {
+  const updatedManifestBytes = Buffer.from(
+    JSON.stringify(manifest, null, 2) + "\n",
+    "utf8",
+  );
+
+  await writeFile(manifestPath, updatedManifestBytes);
+
+  const manifestSha256 = createHash("sha256")
+    .update(updatedManifestBytes)
+    .digest("hex");
+
+  const updatedFiles = originalIdentity.files.map((entry) =>
+    entry.path === "package.json"
+      ? { path: entry.path, sha256: manifestSha256 }
+      : entry,
+  );
+
+  const updatedIdentity = {
+    schemaVersion: originalIdentity.schemaVersion,
     runtimeVersion: originalIdentity.runtimeVersion,
     hostDaemonProtocolVersion: originalIdentity.hostDaemonProtocolVersion,
-  });
+    files: updatedFiles,
+    runtimeSha256: runtimeIdentityDigest(updatedFiles),
+  };
 
   await writeFile(
     join(stage, "dist/runtime-identity.json"),
-    JSON.stringify(identity) + "\n",
+    JSON.stringify(updatedIdentity) + "\n",
   );
 
-  const { stdout, stderr } = await execute(
-    "npm",
-    [
-      "pack",
-      stage,
-      "--pack-destination",
-      destination,
-      "--ignore-scripts",
-      "--json",
-    ],
-    { maxBuffer: 10_000_000 },
+  await mkdir(destination, { recursive: true });
+  const filename = `${manifest.name}-${manifest.version}.tgz`;
+  const targetTarball = join(destination, filename);
+  const sortedPaths = [...filePaths].sort();
+
+  const fileStats = await mapLimit(sortedPaths, 32, async (filePath) => {
+    const info = await stat(join(stage, filePath));
+
+    return { path: filePath, size: info.size, mode: info.mode };
+  });
+
+  const unpackedSize = fileStats.reduce((sum, entry) => sum + entry.size, 0);
+  const tarInput = new PassThrough();
+  const gzip = createGzip({ level: 1 });
+  const shasumHash = createHash("sha1");
+  const integrityHash = createHash("sha512");
+  let compressedSize = 0;
+
+  const meter = new Transform({
+    transform(chunk, _encoding, callback) {
+      compressedSize += chunk.length;
+      shasumHash.update(chunk);
+      integrityHash.update(chunk);
+      callback(null, chunk);
+    },
+  });
+
+  const writePipeline = pipeline(
+    tarInput,
+    gzip,
+    meter,
+    createWriteStream(targetTarball, { mode: 0o644 }),
   );
 
-  process.stdout.write(stdout);
-  process.stderr.write(stderr);
+  const zeroPadBlocks = Array.from({ length: 512 }, (_, pad) =>
+    Buffer.alloc(pad),
+  );
+
+  try {
+    for (let offset = 0; offset < fileStats.length; offset += 32) {
+      const batch = fileStats.slice(offset, offset + 32);
+
+      const contents = await Promise.all(
+        batch.map((entry) => readFile(join(stage, entry.path))),
+      );
+
+      for (let index = 0; index < batch.length; index += 1) {
+        const entry = batch[index];
+        const body = contents[index];
+        const archiveName = `package/${entry.path}`;
+        const nameBytes = Buffer.from(archiveName, "utf8");
+
+        const needsPax =
+          nameBytes.length > 100 || /[^\x20-\x7e]/u.test(archiveName);
+
+        if (needsPax) {
+          const paxBody = createPaxPathRecord(archiveName);
+
+          const paxName = Buffer.from(
+            `PaxHeader/${entry.path}`.slice(0, 100),
+            "ascii",
+          );
+
+          const paxHeader = createTarHeader({
+            nameBytes: paxName,
+            mode: 0o644,
+            size: paxBody.length,
+            typeFlag: "x",
+          });
+
+          const paxDrain = writeChunk(tarInput, paxHeader);
+
+          if (paxDrain !== null) await paxDrain;
+          const paxBodyDrain = writeChunk(tarInput, paxBody);
+
+          if (paxBodyDrain !== null) await paxBodyDrain;
+          const paxRem = paxBody.length % 512;
+
+          if (paxRem !== 0) {
+            const padDrain = writeChunk(tarInput, zeroPadBlocks[512 - paxRem]);
+
+            if (padDrain !== null) await padDrain;
+          }
+        }
+
+        const header = createTarHeader({
+          nameBytes: needsPax ? nameBytes.subarray(0, 100) : nameBytes,
+          mode: entry.mode,
+          size: body.length,
+          typeFlag: "0",
+        });
+
+        const headerDrain = writeChunk(tarInput, header);
+
+        if (headerDrain !== null) await headerDrain;
+
+        if (body.length > 0) {
+          const bodyDrain = writeChunk(tarInput, body);
+
+          if (bodyDrain !== null) await bodyDrain;
+          const bodyRem = body.length % 512;
+
+          if (bodyRem !== 0) {
+            const padDrain = writeChunk(tarInput, zeroPadBlocks[512 - bodyRem]);
+
+            if (padDrain !== null) await padDrain;
+          }
+        }
+      }
+    }
+
+    const endDrain = writeChunk(tarInput, Buffer.alloc(1024));
+
+    if (endDrain !== null) await endDrain;
+    tarInput.end();
+  } catch (error) {
+    tarInput.destroy(error);
+    await writePipeline.catch(() => undefined);
+    throw error;
+  }
+
+  await writePipeline;
+
+  const packResult = [
+    {
+      id: `${manifest.name}@${manifest.version}`,
+      name: manifest.name,
+      version: manifest.version,
+      size: compressedSize,
+      unpackedSize,
+      shasum: shasumHash.digest("hex"),
+      integrity: `sha512-${integrityHash.digest("base64")}`,
+      filename,
+      files: fileStats.map(({ path, size }) => ({ path, size })),
+      entryCount: fileStats.length,
+      bundled: [],
+    },
+  ];
+
+  process.stdout.write(JSON.stringify(packResult, null, 2) + "\n");
 } finally {
-  await rm(stage, { recursive: true, force: true });
+  await rm(scratch, { recursive: true, force: true });
 }

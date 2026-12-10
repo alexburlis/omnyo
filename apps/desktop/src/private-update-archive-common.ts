@@ -156,7 +156,7 @@ export async function collectRuntimeInventoryHashes(
   files: readonly File[],
   runtimePrefix: string,
 ): Promise<{ path: string; sha256: string }[]> {
-  const hashed: { path: string; sha256: string }[] = [];
+  const pending: { path: string; entry: File }[] = [];
   let total = 0;
 
   for (const entry of files) {
@@ -183,10 +183,20 @@ export async function collectRuntimeInventoryHashes(
       throw new Error();
     }
 
-    hashed.push({
-      path,
-      sha256: await hashArchiveEntry(entry, MAX_INVENTORY_FILE_BYTES),
-    });
+    pending.push({ path, entry });
+  }
+
+  const hashed: { path: string; sha256: string }[] = [];
+
+  for (let offset = 0; offset < pending.length; offset += 16) {
+    const batch = await Promise.all(
+      pending.slice(offset, offset + 16).map(async ({ path, entry }) => ({
+        path,
+        sha256: await hashArchiveEntry(entry, MAX_INVENTORY_FILE_BYTES),
+      })),
+    );
+
+    hashed.push(...batch);
   }
 
   hashed.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

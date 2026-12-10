@@ -75,17 +75,23 @@ function shouldPrecompress(filePath) {
 }
 
 async function tryCopyCachedVariant(cachedPath, skipPath, outputPath) {
-  if (existsSync(skipPath)) {
-    return { hit: true, wrote: false };
-  }
-
-  if (existsSync(cachedPath)) {
+  try {
     await copyFile(cachedPath, outputPath, fsConstants.COPYFILE_FICLONE);
 
     return { hit: true, wrote: true };
-  }
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      try {
+        await stat(skipPath);
 
-  return { hit: false, wrote: false };
+        return { hit: true, wrote: false };
+      } catch {
+        return { hit: false, wrote: false };
+      }
+    }
+
+    throw error;
+  }
 }
 
 function runWorkerBatch(workerUrl, payload) {

@@ -100,6 +100,11 @@ export function startupChunks(): Plugin {
         codeSplitting: {
           groups: [
             {
+              name: "vite-preload-helper",
+              test: /\0vite\/preload-helper(?:\.js)?$|vite\/preload-helper/,
+              priority: 4,
+            },
+            {
               name: "boot-vendor",
               test: /node_modules/,
               tags: ["$initial"],

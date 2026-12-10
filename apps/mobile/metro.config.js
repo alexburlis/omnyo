@@ -14,6 +14,32 @@ const config = getDefaultConfig(projectRoot);
 
 config.watchFolders = [workspaceRoot];
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+const blockedWorkspacePattern = new RegExp(
+  `^${escapeRegExp(workspaceRoot)}[\\\\/](?:apps[\\\\/](?:app|desktop|server|website|demo|cli)|packages[\\\\/](?:omnyo-app|plugin-sdk|plugin-build|server-archive|host-daemon)|standalone-plugins|plugins|\\.git|coverage)(?:[\\\\/]|$)`,
+);
+
+const existingBlockList = Array.isArray(config.resolver.blockList)
+  ? config.resolver.blockList
+  : config.resolver.blockList
+    ? [config.resolver.blockList]
+    : [];
+
+config.resolver.blockList = [...existingBlockList, blockedWorkspacePattern];
+
+const metroCacheDir = process.env.OMNYO_METRO_CACHE_DIR?.trim();
+
+if (metroCacheDir) {
+  fs.mkdirSync(metroCacheDir, { recursive: true });
+  const { createRequire } = require("node:module");
+  const metroRequire = createRequire(require.resolve("expo/metro-config"));
+  const { FileStore } = metroRequire("metro-cache");
+  config.cacheStores = [new FileStore({ root: metroCacheDir })];
+}
+
 config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, "node_modules"),
   path.resolve(workspaceRoot, "node_modules"),
@@ -37,18 +63,36 @@ function isWorkspaceSource(filePath) {
   );
 }
 
+const fileWithTsExtensionCache = new Map();
+
 function fileWithTsExtension(base) {
-  for (const ext of TS_EXTENSIONS) {
-    if (fs.existsSync(base + ext)) return base + ext;
+  if (fileWithTsExtensionCache.has(base)) {
+    return fileWithTsExtensionCache.get(base);
   }
 
-  for (const ext of TS_EXTENSIONS) {
-    const indexPath = path.join(base, `index${ext}`);
+  let resolved = null;
 
-    if (fs.existsSync(indexPath)) return indexPath;
+  for (const ext of TS_EXTENSIONS) {
+    if (fs.existsSync(base + ext)) {
+      resolved = base + ext;
+      break;
+    }
   }
 
-  return null;
+  if (!resolved) {
+    for (const ext of TS_EXTENSIONS) {
+      const indexPath = path.join(base, `index${ext}`);
+
+      if (fs.existsSync(indexPath)) {
+        resolved = indexPath;
+        break;
+      }
+    }
+  }
+
+  fileWithTsExtensionCache.set(base, resolved);
+
+  return resolved;
 }
 
 function splitScopedSpecifier(moduleName) {
@@ -82,26 +126,57 @@ function findWorkspacePackageDir(packageName) {
   return found;
 }
 
-function resolveWorkspaceSource(moduleName) {
-  const { packageName, subpath } = splitScopedSpecifier(moduleName);
-  const packageDir = findWorkspacePackageDir(packageName);
+const workspacePackageJsonCache = new Map();
 
-  if (!packageDir || !isWorkspaceSource(packageDir + path.sep)) return null;
+const workspaceSourceCache = new Map();
 
-  const packageJson = JSON.parse(
+function readWorkspacePackageJson(packageDir) {
+  if (workspacePackageJsonCache.has(packageDir)) {
+    return workspacePackageJsonCache.get(packageDir);
+  }
+
+  const parsed = JSON.parse(
     fs.readFileSync(path.join(packageDir, "package.json"), "utf8"),
   );
 
+  workspacePackageJsonCache.set(packageDir, parsed);
+
+  return parsed;
+}
+
+function resolveWorkspaceSource(moduleName) {
+  if (workspaceSourceCache.has(moduleName)) {
+    return workspaceSourceCache.get(moduleName);
+  }
+
+  const { packageName, subpath } = splitScopedSpecifier(moduleName);
+  const packageDir = findWorkspacePackageDir(packageName);
+
+  if (!packageDir || !isWorkspaceSource(packageDir + path.sep)) {
+    workspaceSourceCache.set(moduleName, null);
+
+    return null;
+  }
+
+  const packageJson = readWorkspacePackageJson(packageDir);
+
   const entry = packageJson.exports?.[subpath];
 
-  if (!entry) return null;
+  if (!entry) {
+    workspaceSourceCache.set(moduleName, null);
+
+    return null;
+  }
 
   const source =
     typeof entry === "string" ? entry : (entry.source ?? entry.default);
 
-  if (typeof source !== "string") return null;
+  const resolved =
+    typeof source === "string" ? path.resolve(packageDir, source) : null;
 
-  return path.resolve(packageDir, source);
+  workspaceSourceCache.set(moduleName, resolved);
+
+  return resolved;
 }
 
 const defaultResolveRequest = config.resolver.resolveRequest;

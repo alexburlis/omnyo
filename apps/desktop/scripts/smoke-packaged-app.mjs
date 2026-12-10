@@ -2,7 +2,15 @@ import { sleep, waitForChildExit } from "./child-process-helpers.mjs";
 import { appendOutput, formatProcessOutput } from "./smoke-output.mjs";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -127,14 +135,24 @@ async function startSmokeServer({
 
     if (request.url === "/api/v1/system/config") {
       writeJson(response, {
+        appVersion: expectedDesktopVersion,
         appearance: {
           customCss: null,
           faviconColor: "default",
           themeId: "default",
+          resolvedCodeTheme: {
+            dark: "pierre-dark",
+            light: "pierre-light",
+            files: {},
+          },
         },
         customThemes: [],
+        pluginThemes: [],
         dataDir,
-        experiments: {},
+        experiments: {
+          serverMove: false,
+          performanceDiagnostics: false,
+        },
         featureFlags: {
           placeholder: false,
         },
@@ -288,6 +306,47 @@ async function stopPackagedApp(child) {
   await waitForChildExit(child, exitTimeoutMs);
 }
 
+async function hasValidPackagedNpmReceipt(appBinary) {
+  const outDir =
+    process.platform === "darwin"
+      ? resolve(dirname(appBinary), "../../..")
+      : dirname(appBinary);
+
+  const resourcesPath =
+    process.platform === "darwin"
+      ? resolve(dirname(appBinary), "..", "Resources")
+      : join(dirname(appBinary), "resources");
+
+  try {
+    const [receipt, binaryStat, runtimeIdentity] = await Promise.all([
+      readFile(join(outDir, ".smoke-npm-receipt.json"), "utf8").then(
+        JSON.parse,
+      ),
+      stat(appBinary, { bigint: true }),
+      readFile(
+        join(
+          resourcesPath,
+          "app.asar.unpacked",
+          "node_modules",
+          "omnyo-app",
+          "dist",
+          "runtime-identity.json",
+        ),
+        "utf8",
+      ).then(JSON.parse),
+    ]);
+
+    const binarySignature = `${binaryStat.dev}:${binaryStat.ino}:${binaryStat.size}:${binaryStat.mtimeNs}`;
+
+    return (
+      receipt?.binarySignature === binarySignature &&
+      receipt?.runtimeSha256 === runtimeIdentity?.runtimeSha256
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function smokePackagedApp() {
   const desktopVersion = await readDesktopPackageVersion();
   const desktopPlatform = resolveDesktopBuildPlatform(process.platform);
@@ -299,18 +358,39 @@ async function smokePackagedApp() {
     releaseDir,
   });
 
-  await smokePackagedNpm(appBinary);
+  if (!(await hasValidPackagedNpmReceipt(appBinary))) {
+    await smokePackagedNpm(appBinary);
+  }
 
-  const smokeRoot = await mkdtemp(
-    join(tmpdir(), "omnyo-desktop-packaged-smoke-"),
+  const smokeRoot = await realpath(
+    await mkdtemp(join(tmpdir(), "omnyo-desktop-packaged-smoke-")),
   );
 
   const dataDir = join(smokeRoot, "data");
   const userDataDir = join(smokeRoot, "user-data");
-  await mkdir(userDataDir, { recursive: true });
+  await mkdir(dataDir, { recursive: true });
+  await mkdir(userDataDir, { recursive: true, mode: 0o700 });
+  await writeFile(
+    join(userDataDir, "product-profile-v1.json"),
+    `${JSON.stringify({
+      version: 1,
+      kind: "fresh",
+      applicationName: releaseConfig.profileName,
+    })}\n`,
+    { mode: 0o600 },
+  );
   await writeFile(
     join(userDataDir, "private-updates.json"),
     JSON.stringify({ schema: 1, enabled: false }),
+  );
+  await writeFile(
+    join(userDataDir, "server-target.json"),
+    `${JSON.stringify({
+      connectServer: null,
+      customServerUrl: null,
+      customServerUrls: [],
+      target: "builtin",
+    })}\n`,
   );
 
   const smokeServer = await startSmokeServer({

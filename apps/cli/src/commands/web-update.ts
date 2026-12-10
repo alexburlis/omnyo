@@ -104,17 +104,35 @@ export function registerWebUpdateCommands(
               `Web generation ${active.id} (source ${active.sourceCommit}) is active, and this command cannot check that the build contains it. Publish with pnpm private:web, or pass --replace-active ${active.id} only to remove your own live change or when you were explicitly told to replace it.`,
           );
 
-          const { uploadId } = await system.webUpdateBegin({
+          const beginResult = await system.webUpdateBegin({
             build,
             expectedActive,
           });
 
+          const { uploadId } = beginResult;
+
+          const missingSet =
+            beginResult.missingPaths === undefined
+              ? null
+              : new Set(beginResult.missingPaths);
+
+          const filesToUpload =
+            missingSet === null
+              ? build.files
+              : build.files.filter((file) => missingSet.has(file.path));
+
+          const reusedCount = build.files.length - filesToUpload.length;
+
           console.error(
-            `Web upload ${uploadId}: ${build.sourceCommit}, ${build.files.length} verified files.`,
+            `Web upload ${uploadId}: ${build.sourceCommit}, ${build.files.length} verified files (${filesToUpload.length} to upload, ${reusedCount} reused).`,
           );
 
+          let applied = false;
+
           try {
-            const upload = async (file: (typeof build.files)[number]) => {
+            const readVerifiedFile = async (
+              file: (typeof build.files)[number],
+            ) => {
               const path = join(directory, file.path);
               const entry = await lstat(path);
 
@@ -127,23 +145,117 @@ export function registerWebUpdateCommands(
                 createHash("sha256").update(bytes).digest("hex") !== file.sha256
               )
                 throw new Error("Web build bytes changed after verification.");
-              await system.webUpdateUpload({
-                uploadId,
+
+              return {
                 path: file.path,
                 content: bytes.toString("base64"),
-              });
+                rawSize: bytes.length,
+              };
             };
 
-            for (let index = 0; index < build.files.length; index += 4) {
+            const MAX_BATCH_FILES = 64;
+            const MAX_BATCH_RAW_BYTES = 12 * 1024 * 1024;
+            const batches: Array<(typeof filesToUpload)[number][]> = [];
+            let currentBatch: (typeof filesToUpload)[number][] = [];
+            let currentBatchBytes = 0;
+
+            for (const file of filesToUpload) {
+              if (
+                currentBatch.length > 0 &&
+                (currentBatch.length >= MAX_BATCH_FILES ||
+                  currentBatchBytes + file.size > MAX_BATCH_RAW_BYTES)
+              ) {
+                batches.push(currentBatch);
+                currentBatch = [];
+                currentBatchBytes = 0;
+              }
+
+              currentBatch.push(file);
+              currentBatchBytes += file.size;
+            }
+
+            if (currentBatch.length > 0) {
+              batches.push(currentBatch);
+            }
+
+            const uploadSingleFiles = async (
+              files: (typeof filesToUpload)[number][],
+            ) => {
+              for (let index = 0; index < files.length; index += 8) {
+                const results = await Promise.allSettled(
+                  files.slice(index, index + 8).map(async (file) => {
+                    const verified = await readVerifiedFile(file);
+
+                    await system.webUpdateUpload({
+                      uploadId,
+                      path: verified.path,
+                      content: verified.content,
+                    });
+                  }),
+                );
+
+                const failure = results.find(
+                  (result) => result.status === "rejected",
+                );
+
+                if (failure?.status === "rejected") throw failure.reason;
+              }
+            };
+
+            let batchSupported = true;
+
+            for (let index = 0; index < batches.length; index += 4) {
+              if (!batchSupported) {
+                await uploadSingleFiles(batches.slice(index).flat());
+                break;
+              }
+
+              const slice = batches.slice(index, index + 4);
+
               const results = await Promise.allSettled(
-                build.files.slice(index, index + 4).map(upload),
+                slice.map(async (batch) => {
+                  const verifiedFiles = await Promise.all(
+                    batch.map(readVerifiedFile),
+                  );
+
+                  await system.webUpdateUploadBatch({
+                    uploadId,
+                    files: verifiedFiles.map(({ path, content }) => ({
+                      path,
+                      content,
+                    })),
+                  });
+                }),
               );
 
               const failure = results.find(
                 (result) => result.status === "rejected",
               );
 
-              if (failure?.status === "rejected") throw failure.reason;
+              if (failure?.status === "rejected") {
+                const err = failure.reason;
+
+                const statusCode =
+                  typeof err === "object" && err !== null && "status" in err
+                    ? Number(err.status)
+                    : 0;
+
+                const message =
+                  err instanceof Error ? err.message : String(err);
+
+                if (
+                  index === 0 &&
+                  (statusCode === 404 ||
+                    statusCode === 405 ||
+                    /\b(?:404|405|not_found)\b/i.test(message))
+                ) {
+                  batchSupported = false;
+                  await uploadSingleFiles(batches.flat());
+                  break;
+                }
+
+                throw failure.reason;
+              }
             }
 
             const result = await system.webUpdateApply({
@@ -151,12 +263,16 @@ export function registerWebUpdateCommands(
               expectedActive,
             });
 
+            applied = true;
+
             if (!outputJson(options, result))
               console.log(
                 "Web interface published. Reload the page when ready; running chats continue.",
               );
           } finally {
-            await system.webUpdateAbort({ uploadId });
+            if (!applied) {
+              await system.webUpdateAbort({ uploadId }).catch(() => undefined);
+            }
           }
         },
       ),

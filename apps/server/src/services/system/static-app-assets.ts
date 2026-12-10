@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 // oxlint-disable-next-line no-restricted-imports -- Owns generated server-local web assets, never workspace data.
+import { constants as fsConstants } from "node:fs";
+// oxlint-disable-next-line no-restricted-imports -- Owns generated server-local web assets, never workspace data.
 import {
   cp,
   mkdir,
@@ -58,6 +60,7 @@ export async function prepareStaticAppAssets({
         recursive: true,
         errorOnExist: true,
         force: false,
+        mode: fsConstants.COPYFILE_FICLONE,
       });
       await rename(staging, join(root, generation));
     } finally {

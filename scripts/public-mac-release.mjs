@@ -456,10 +456,16 @@ export function buildSteps({
     check(
       `download ${downloadUrl(name)} and compare its sha256 with ${file}`,
       async (effects) => {
-        const [expected, actual] = await Promise.all([
-          effects.sha256(file),
-          effects.downloadSha256(downloadUrl(name)),
-        ]);
+        const expected = await effects.sha256(file);
+
+        const actual = effects.releaseAssetSha256
+          ? ((await effects.releaseAssetSha256(
+              repository,
+              RELEASE_TAG,
+              name,
+              await effects.fileSize(file),
+            )) ?? (await effects.downloadSha256(downloadUrl(name))))
+          : await effects.downloadSha256(downloadUrl(name));
 
         if (expected !== actual)
           throw new Error(`Published ${name} differs from the local file`);
@@ -1014,6 +1020,42 @@ export function createRealEffects({ root, env = process.env }) {
     prepareRuntime: preparePublicRuntime,
     fileSize: async (path) => (await stat(path)).size,
     sha256: hashFile,
+    releaseAssetSha256: async (repo, tag, assetName, expectedSize) => {
+      try {
+        const output = await new Promise((resolvePromise, reject) => {
+          const child = spawn(
+            "gh",
+            ["api", `repos/${repo}/releases/tags/${tag}`],
+            { cwd: root, env, stdio: ["ignore", "pipe", "ignore"] },
+          );
+
+          const chunks = [];
+          child.stdout.on("data", (chunk) => chunks.push(chunk));
+          child.once("error", reject);
+          child.once("close", (code) =>
+            code === 0
+              ? resolvePromise(Buffer.concat(chunks).toString("utf8"))
+              : reject(new Error("gh api failed")),
+          );
+        });
+
+        const release = JSON.parse(output);
+
+        const asset = Array.isArray(release?.assets)
+          ? release.assets.find((entry) => entry?.name === assetName)
+          : null;
+
+        if (
+          asset &&
+          asset.size === expectedSize &&
+          /^sha256:[a-f0-9]{64}$/iu.test(asset.digest ?? "")
+        ) {
+          return asset.digest.slice("sha256:".length);
+        }
+      } catch {}
+
+      return null;
+    },
     downloadText: async (url) => {
       const response = await fetch(url, { redirect: "follow" });
 

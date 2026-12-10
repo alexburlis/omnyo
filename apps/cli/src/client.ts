@@ -102,18 +102,11 @@ export function resolveCliServerAuthHeaders(
   return headers;
 }
 
-export function cliFetch(
+function dispatchCliFetch(
   input: RequestInfo | URL,
-  init?: CliRequestInit,
+  init: CliRequestInit | undefined,
+  authHeaders: Record<string, string>,
 ): Promise<Response> {
-  const rawUrl = input instanceof Request ? input.url : String(input);
-
-  const authHeaders = resolveCliServerAuthHeaders(
-    rawUrl.startsWith("http://") || rawUrl.startsWith("https://")
-      ? rawUrl
-      : undefined,
-  );
-
   let nextInit = init;
 
   if (Object.keys(authHeaders).length > 0) {
@@ -135,6 +128,21 @@ export function cliFetch(
   return fetch(input, proxiedInit);
 }
 
+export function cliFetch(
+  input: RequestInfo | URL,
+  init?: CliRequestInit,
+): Promise<Response> {
+  const rawUrl = input instanceof Request ? input.url : String(input);
+
+  const authHeaders = resolveCliServerAuthHeaders(
+    rawUrl.startsWith("http://") || rawUrl.startsWith("https://")
+      ? rawUrl
+      : undefined,
+  );
+
+  return dispatchCliFetch(input, init, authHeaders);
+}
+
 function callerHeaders(): [string, string][] {
   return CALLER_HEADER_ENV_NAMES.flatMap(
     ([header, name]): [string, string][] => {
@@ -148,7 +156,10 @@ function callerHeaders(): [string, string][] {
 function callerFetch(
   caller: readonly [string, string][],
   baseUrl: string,
+  preResolvedAuthHeaders: Record<string, string>,
 ): typeof cliFetch {
+  const baseOrigin = new URL(baseUrl).origin;
+
   return (input, init) => {
     const headers = new Headers(init?.headers);
 
@@ -158,7 +169,7 @@ function callerFetch(
     );
 
     const eligible =
-      target.origin === new URL(baseUrl).origin &&
+      target.origin === baseOrigin &&
       usageRequestEligible(
         target.pathname,
         init?.method ?? (input instanceof Request ? input.method : "GET"),
@@ -174,14 +185,20 @@ function callerFetch(
     }
 
     const control =
-      target.origin === new URL(baseUrl).origin &&
+      target.origin === baseOrigin &&
       target.pathname.startsWith("/api/v1/system/usage");
 
-    return cliFetch(input, {
+    const nextInit: CliRequestInit = {
       ...init,
       headers,
       ...(eligible || control ? { redirect: "error" } : {}),
-    });
+    };
+
+    if (target.origin === baseOrigin) {
+      return dispatchCliFetch(input, nextInit, preResolvedAuthHeaders);
+    }
+
+    return cliFetch(input, nextInit);
   };
 }
 
@@ -203,7 +220,7 @@ export function createCliOmnyoSdk(baseUrl: string): OmnyoSdk {
 
   const sdk = createNodeOmnyoSdk({
     baseUrl,
-    fetch: callerFetch(headers, baseUrl),
+    fetch: callerFetch(headers, baseUrl, authHeaders),
     headers: authHeaders,
     websocket: createNodeWebsocketFactory({ headers: authHeaders }),
   });
