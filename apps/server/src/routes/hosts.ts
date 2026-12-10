@@ -106,6 +106,8 @@ const PROVIDER_CLI_INSTALL_TIMEOUT_MS = 15 * 60 * 1000;
 
 const FOLDER_PICKER_TIMEOUT_MS = 10 * 60 * 1000;
 
+const SPOTLIGHT_ADMIN_ACTION_TIMEOUT_MS = 5 * 60 * 1000;
+
 function providerCliInstallEventsToNdjson(events: readonly unknown[]): string {
   return events.map((event) => `${JSON.stringify(event)}\n`).join("");
 }
@@ -829,6 +831,60 @@ export function registerHostRoutes(
     });
 
     return context.json({ dismissed });
+  });
+
+  get(routes.macosSpotlight, async (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const hostId = context.req.param("id");
+    assertUsableHostId(deps, { hostId, ownerUserId });
+
+    const result = await callHostRetryableOnlineRpc(deps, {
+      hostId,
+      timeoutMs: COMMAND_TIMEOUT_MS,
+      command: { type: "host.macos_spotlight" },
+    });
+
+    return context.json(result);
+  });
+
+  post(routes.applyMacosSpotlight, async (context, payload) => {
+    requireOwnerRole(context, "configure macOS Spotlight exclusions");
+    assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const hostId = context.req.param("id");
+    assertUsableHostId(deps, { hostId, ownerUserId });
+
+    const result = await callHostOnlineRpcForWork(deps, {
+      hostId,
+      timeoutMs: SPOTLIGHT_ADMIN_ACTION_TIMEOUT_MS,
+      command: {
+        type: "host.macos_spotlight.apply",
+        paths: payload.paths ?? null,
+        enableIndexing: payload.enableIndexing,
+        rebuildIndex: payload.rebuildIndex,
+      },
+    });
+
+    return context.json(result);
+  });
+
+  post(routes.restoreMacosSpotlight, async (context, payload) => {
+    requireOwnerRole(context, "restore macOS Spotlight backup");
+    assertHostManagementAllowed(context);
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const hostId = context.req.param("id");
+    assertUsableHostId(deps, { hostId, ownerUserId });
+
+    const result = await callHostOnlineRpcForWork(deps, {
+      hostId,
+      timeoutMs: SPOTLIGHT_ADMIN_ACTION_TIMEOUT_MS,
+      command: {
+        type: "host.macos_spotlight.restore",
+        backupPath: payload.backupPath ?? null,
+      },
+    });
+
+    return context.json(result);
   });
 
   post(routes.pickFolder, async (context, payload) => {

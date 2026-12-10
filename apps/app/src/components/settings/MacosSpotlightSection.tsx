@@ -1,0 +1,344 @@
+import { useState } from "react";
+import type {
+  HostMacosSpotlightResponse,
+  MacosSpotlightFolderCategory,
+} from "@omnyo/server-contract";
+import { Button } from "@omnyo/shared-ui/button";
+import { Icon } from "@omnyo/shared-ui/icon";
+import {
+  StatusList,
+  StatusRow,
+  type StatusTone,
+} from "@omnyo/shared-ui/status-row";
+import { SettingsSection } from "@/components/ui/settings-section";
+import {
+  type MacosSpotlightActionClient,
+  type MacosSpotlightActionState,
+  useMacosSpotlightActions,
+} from "@/hooks/queries/macos-spotlight-queries";
+
+const CATEGORY_LABELS: Record<MacosSpotlightFolderCategory, string> = {
+  code: "Code",
+  worktrees: "Worktrees",
+  omnyo: "Omnyo",
+  agents: "Agents",
+  caches: "Caches",
+  toolchains: "Toolchains",
+};
+
+function spotlightRowPresentation({
+  spotlight,
+  checking,
+  actionState,
+}: {
+  spotlight: HostMacosSpotlightResponse | null;
+  checking: boolean;
+  actionState: MacosSpotlightActionState;
+}): { tone: StatusTone; status: string; detail: string } {
+  if (actionState.status === "applying") {
+    return {
+      tone: "pending",
+      status: "Updating…",
+      detail:
+        "Approve the macOS administrator prompt to back up Spotlight settings and apply exclusions.",
+    };
+  }
+
+  if (actionState.status === "restoring") {
+    return {
+      tone: "pending",
+      status: "Restoring…",
+      detail: "Approve the macOS administrator prompt to restore your backup.",
+    };
+  }
+
+  if (spotlight === null && checking) {
+    return {
+      tone: "pending",
+      status: "Checking…",
+      detail: "Checking Spotlight indexing status and dev folders on this Mac.",
+    };
+  }
+
+  if (spotlight === null) {
+    return {
+      tone: "neutral",
+      status: "Unavailable",
+      detail: "Spotlight status could not be checked on this Mac.",
+    };
+  }
+
+  const totalRecommended = spotlight.recommendedFolders.length;
+  const pendingCount = spotlight.pendingCount;
+
+  if (spotlight.indexingState === "disabled") {
+    return {
+      tone: "warning",
+      status: "Indexing off",
+      detail:
+        totalRecommended > 0
+          ? `Spotlight search is disabled. Re-enable it and exclude ${totalRecommended} code, cache, and Omnyo folders (backs up Spotlight settings first).`
+          : "Spotlight search is disabled on this Mac. Re-enable it with one click.",
+    };
+  }
+
+  if (pendingCount > 0) {
+    return {
+      tone: "neutral",
+      status: `${pendingCount} ${pendingCount === 1 ? "folder" : "folders"}`,
+      detail:
+        "Exclude code, worktrees, caches, and Omnyo folders so Spotlight stays fast (backs up Spotlight settings first).",
+    };
+  }
+
+  return {
+    tone: "success",
+    status: "Optimized",
+    detail:
+      totalRecommended > 0
+        ? `Excluded ${totalRecommended} dev and Omnyo folders from Spotlight.`
+        : "No extra dev or cache folders need Spotlight exclusions.",
+  };
+}
+
+export interface MacosSpotlightControlProps {
+  hostId: string | null;
+  spotlight: HostMacosSpotlightResponse | null;
+  checking?: boolean;
+  onRefresh?: () => void;
+  hostsApi?: MacosSpotlightActionClient;
+  listLabel?: string;
+}
+
+export function MacosSpotlightControl({
+  hostId,
+  spotlight,
+  checking = false,
+  onRefresh,
+  hostsApi,
+  listLabel = "macOS Spotlight indexing",
+}: MacosSpotlightControlProps) {
+  const [showFolders, setShowFolders] = useState(false);
+
+  const { actionState, applyExclusions, canApply, canRestore, restoreBackup } =
+    useMacosSpotlightActions({
+      hostId,
+      onRefresh,
+      hostsApi,
+    });
+
+  const presentation = spotlightRowPresentation({
+    spotlight,
+    checking,
+    actionState,
+  });
+
+  const isBusy =
+    actionState.status === "applying" || actionState.status === "restoring";
+
+  const isDisabled = spotlight?.indexingState === "disabled";
+  const pendingCount = spotlight?.pendingCount ?? 0;
+  const recommendedFolders = spotlight?.recommendedFolders ?? [];
+  const needsSetup = isDisabled || pendingCount > 0;
+  const canRunSetup = canApply && (spotlight?.canApplyInApp ?? false);
+
+  const hasBackup =
+    spotlight?.latestBackup !== null && spotlight?.latestBackup !== undefined;
+
+  const primaryActionLabel = isDisabled
+    ? recommendedFolders.length > 0
+      ? "Fix & exclude"
+      : "Re-enable Spotlight"
+    : "Exclude folders";
+
+  return (
+    <div className="space-y-2">
+      <StatusList label={listLabel}>
+        <StatusRow
+          tone={presentation.tone}
+          title="Spotlight indexing"
+          status={presentation.status}
+          detail={presentation.detail}
+          actions={
+            <div className="flex flex-wrap items-center gap-1.5">
+              {needsSetup && canRunSetup ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={isDisabled ? "default" : "outline"}
+                  disabled={isBusy}
+                  onClick={() =>
+                    void applyExclusions({
+                      enableIndexing: true,
+                      rebuildIndex: false,
+                    })
+                  }
+                >
+                  {actionState.status === "applying" ? (
+                    <Icon
+                      name="Loading"
+                      aria-hidden
+                      className="size-3 animate-spin"
+                    />
+                  ) : null}
+                  {actionState.status === "applying"
+                    ? "Updating…"
+                    : primaryActionLabel}
+                </Button>
+              ) : null}
+              {hasBackup && canRestore ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={isBusy}
+                  onClick={() =>
+                    void restoreBackup(spotlight?.latestBackup?.backupPath)
+                  }
+                >
+                  {actionState.status === "restoring" ? (
+                    <Icon
+                      name="Loading"
+                      aria-hidden
+                      className="size-3 animate-spin"
+                    />
+                  ) : null}
+                  {actionState.status === "restoring"
+                    ? "Restoring…"
+                    : "Restore backup"}
+                </Button>
+              ) : null}
+              {recommendedFolders.length > 0 ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  aria-expanded={showFolders}
+                  onClick={() => setShowFolders((current) => !current)}
+                >
+                  <Icon
+                    name={showFolders ? "ChevronDown" : "ChevronRight"}
+                    aria-hidden
+                    className="size-3"
+                  />
+                  {showFolders
+                    ? "Hide folders"
+                    : `${recommendedFolders.length} folders`}
+                </Button>
+              ) : null}
+            </div>
+          }
+        />
+      </StatusList>
+
+      {showFolders && recommendedFolders.length > 0 ? (
+        <div
+          className="max-h-48 overflow-y-auto rounded-lg border border-border/70 bg-muted/25 px-3 py-2"
+          aria-label="Spotlight excluded folder list"
+        >
+          <ul className="space-y-1 text-xs">
+            {recommendedFolders.map((folder) => (
+              <li
+                key={folder.path}
+                className="flex items-center justify-between gap-2 text-muted-foreground"
+              >
+                <span className="truncate font-mono text-[11px] text-foreground">
+                  {folder.label}
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[11px]">
+                  <span>{CATEGORY_LABELS[folder.category]}</span>
+                  {folder.excluded ? (
+                    <Icon
+                      name="Check"
+                      aria-label="Excluded"
+                      className="size-3 text-success"
+                    />
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {actionState.status === "applied" ? (
+        <p className="text-xs text-muted-foreground">
+          {actionState.result.addedPaths.length > 0
+            ? `Excluded ${actionState.result.addedPaths.length} folder${actionState.result.addedPaths.length === 1 ? "" : "s"} and saved a backup.`
+            : "Spotlight exclusions are already up to date."}
+        </p>
+      ) : null}
+
+      {actionState.status === "restored" ? (
+        <p className="text-xs text-muted-foreground">
+          Restored previous Spotlight exclusions from backup.
+        </p>
+      ) : null}
+
+      {actionState.status === "cancelled" ? (
+        <p className="text-xs text-muted-foreground">
+          Cancelled before making changes.
+        </p>
+      ) : null}
+
+      {actionState.status === "failed" ? (
+        <p role="alert" className="text-xs text-destructive-text">
+          {actionState.message}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export interface MacosSpotlightSectionProps {
+  hostId: string | null;
+  hostName: string;
+  spotlight: HostMacosSpotlightResponse;
+  checking?: boolean;
+  onRecheck?: () => void;
+  hostsApi?: MacosSpotlightActionClient;
+}
+
+export function MacosSpotlightSection({
+  hostId,
+  hostName,
+  spotlight,
+  checking = false,
+  onRecheck,
+  hostsApi,
+}: MacosSpotlightSectionProps) {
+  return (
+    <SettingsSection
+      title="Spotlight exclusions"
+      description="Exclude code, worktree, cache, and Omnyo directories from macOS Spotlight with automatic backup."
+      bodyClassName="space-y-3 border-0 bg-transparent p-0"
+      action={
+        onRecheck ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={checking}
+            onClick={onRecheck}
+          >
+            <Icon
+              name={checking ? "Loading" : "ArrowReloadHorizontal"}
+              aria-hidden
+              className={checking ? "size-3.5 animate-spin" : "size-3.5"}
+            />
+            {checking ? "Checking…" : "Check again"}
+          </Button>
+        ) : undefined
+      }
+    >
+      <MacosSpotlightControl
+        hostId={hostId}
+        spotlight={spotlight}
+        checking={checking}
+        onRefresh={onRecheck}
+        hostsApi={hostsApi}
+        listLabel={`macOS Spotlight indexing for ${hostName}`}
+      />
+    </SettingsSection>
+  );
+}

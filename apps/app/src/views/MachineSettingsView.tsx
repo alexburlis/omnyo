@@ -56,7 +56,9 @@ import {
 } from "@/hooks/mutations/host-mutations";
 import { useHosts } from "@/hooks/queries/host-queries";
 import { useHostMacosPermissions } from "@/hooks/queries/macos-permissions-queries";
+import { useHostMacosSpotlight } from "@/hooks/queries/macos-spotlight-queries";
 import { MacosPermissionsSection } from "@/components/settings/MacosPermissionsSection";
+import { MacosSpotlightSection } from "@/components/settings/MacosSpotlightSection";
 import { useSystemMachineProviders } from "@/hooks/queries/machine-provider-queries";
 import { useServerMoveStatus } from "@/hooks/queries/server-move-queries";
 import { useTeamMe, useTeamMembers } from "@/lib/team";
@@ -361,6 +363,14 @@ export function MachineSettingsView() {
     ? (macosPermissionsQuery.data ?? null)
     : null;
 
+  const macosSpotlightQuery = useHostMacosSpotlight(host?.id ?? null, {
+    enabled: canCheckProviderStatus && macosPermissions?.platform === "darwin",
+  });
+
+  const macosSpotlight = canCheckProviderStatus
+    ? (macosSpotlightQuery.data ?? null)
+    : null;
+
   const providerStatus = canCheckProviderStatus
     ? providerStatusQuery.data
     : undefined;
@@ -579,6 +589,18 @@ export function MachineSettingsView() {
             checking={macosPermissionsQuery.isFetching}
             onRecheck={() => {
               void macosPermissionsQuery.refetch();
+            }}
+          />
+        ) : null}
+
+        {macosSpotlight !== null && macosSpotlight.platform === "darwin" ? (
+          <MacosSpotlightSection
+            hostId={host.id}
+            hostName={host.name}
+            spotlight={macosSpotlight}
+            checking={macosSpotlightQuery.isFetching}
+            onRecheck={() => {
+              void macosSpotlightQuery.refetch();
             }}
           />
         ) : null}

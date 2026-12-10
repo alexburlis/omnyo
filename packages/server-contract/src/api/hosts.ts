@@ -13,6 +13,10 @@ import {
   type MacosPermissionCaughtIssue,
   type MacosPermissionCaughtSource,
   type MacosPermissionKind,
+  type MacosSpotlightBackupInfo,
+  type MacosSpotlightCandidateFolder,
+  type MacosSpotlightFolderCategory,
+  type MacosSpotlightIndexingState,
 } from "@omnyo/host-daemon-contract";
 import {
   pathsExistRequestSchema,
@@ -259,6 +263,44 @@ export type HostMacosDismissPermissionRequest = z.infer<
 export type HostMacosDismissPermissionResponse = {
   dismissed: number;
 };
+
+export type {
+  MacosSpotlightBackupInfo,
+  MacosSpotlightCandidateFolder,
+  MacosSpotlightFolderCategory,
+  MacosSpotlightIndexingState,
+};
+
+export type HostMacosSpotlightResponse =
+  HostDaemonOnlineRpcResult<"host.macos_spotlight">;
+
+export const hostMacosSpotlightApplyRequestSchema = z
+  .object({
+    paths: z.array(z.string().min(1)).max(256).optional(),
+    enableIndexing: z.boolean().default(true),
+    rebuildIndex: z.boolean().default(false),
+  })
+  .strict();
+
+export type HostMacosSpotlightApplyRequest = z.infer<
+  typeof hostMacosSpotlightApplyRequestSchema
+>;
+
+export type HostMacosSpotlightApplyResponse =
+  HostDaemonOnlineRpcResult<"host.macos_spotlight.apply">;
+
+export const hostMacosSpotlightRestoreRequestSchema = z
+  .object({
+    backupPath: z.string().min(1).optional(),
+  })
+  .strict();
+
+export type HostMacosSpotlightRestoreRequest = z.infer<
+  typeof hostMacosSpotlightRestoreRequestSchema
+>;
+
+export type HostMacosSpotlightRestoreResponse =
+  HostDaemonOnlineRpcResult<"host.macos_spotlight.restore">;
 
 export type HostProviderCliDetectionResponse =
   HostDaemonOnlineRpcResult<"host.detect_provider_clis"> & {

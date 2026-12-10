@@ -1,5 +1,8 @@
 import { useEffect } from "react";
-import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
+import type {
+  HostMacosPermissionsResponse,
+  HostMacosSpotlightResponse,
+} from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Notice } from "@omnyo/shared-ui/notice";
@@ -12,7 +15,9 @@ import {
   type MacosPermissionsActionClient,
   useMacosPermissionsActions,
 } from "@/hooks/queries/macos-permissions-queries";
+import type { MacosSpotlightActionClient } from "@/hooks/queries/macos-spotlight-queries";
 import { MacosAppDragTile } from "@/components/permissions/MacosAppDragTile";
+import { MacosSpotlightControl } from "@/components/settings/MacosSpotlightSection";
 import { OnboardingLayout, type OnboardingStepChrome } from "./OnboardingViews";
 
 export interface OnboardingPermissionsStepProps {
@@ -21,10 +26,14 @@ export interface OnboardingPermissionsStepProps {
   permissions: HostMacosPermissionsResponse | null;
   checking: boolean;
   onRecheck: () => void;
+  spotlight?: HostMacosSpotlightResponse | null;
+  spotlightChecking?: boolean;
+  onRecheckSpotlight?: () => void;
   onBack: () => void;
   onContinue: () => void;
   onSkip: () => void;
   hostsApi?: MacosPermissionsActionClient;
+  spotlightApi?: MacosSpotlightActionClient;
 }
 
 function fullDiskRowState(
@@ -73,10 +82,14 @@ export function OnboardingPermissionsStep({
   permissions,
   checking,
   onRecheck,
+  spotlight,
+  spotlightChecking = false,
+  onRecheckSpotlight,
   onBack,
   onContinue,
   onSkip,
   hostsApi,
+  spotlightApi,
 }: OnboardingPermissionsStepProps) {
   useEffect(() => {
     const handleFocus = () => {
@@ -257,6 +270,19 @@ export function OnboardingPermissionsStep({
             />
           ) : null}
         </StatusList>
+
+        {spotlight !== undefined &&
+        (spotlight === null
+          ? spotlightChecking
+          : spotlight.platform === "darwin") ? (
+          <MacosSpotlightControl
+            hostId={hostId}
+            spotlight={spotlight}
+            checking={spotlightChecking}
+            onRefresh={onRecheckSpotlight}
+            hostsApi={spotlightApi}
+          />
+        ) : null}
 
         {fdaStatus !== "granted" && canDragMacosAppBundle ? (
           <MacosAppDragTile

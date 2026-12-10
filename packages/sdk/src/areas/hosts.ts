@@ -29,6 +29,11 @@ import type {
   HostMacosOpenPrivacySettingsRequest,
   HostMacosOpenPrivacySettingsResponse,
   HostMacosPermissionsResponse,
+  HostMacosSpotlightApplyRequest,
+  HostMacosSpotlightApplyResponse,
+  HostMacosSpotlightResponse,
+  HostMacosSpotlightRestoreRequest,
+  HostMacosSpotlightRestoreResponse,
   HostRetryUpdateResponse,
   DeleteOldServerCopyResponse,
   UpdateHostRequest,
@@ -103,6 +108,16 @@ export interface HostMacosOpenPrivacySettingsArgs extends HostMacosOpenPrivacySe
 }
 
 export interface HostMacosDismissPermissionArgs extends HostMacosDismissPermissionRequest {
+  hostId: string;
+  signal?: AbortSignal;
+}
+
+export interface HostMacosSpotlightApplyArgs extends Partial<HostMacosSpotlightApplyRequest> {
+  hostId: string;
+  signal?: AbortSignal;
+}
+
+export interface HostMacosSpotlightRestoreArgs extends HostMacosSpotlightRestoreRequest {
   hostId: string;
   signal?: AbortSignal;
 }
@@ -213,6 +228,13 @@ export interface HostsArea {
   dismissMacosPermissionIssue(
     args: HostMacosDismissPermissionArgs,
   ): Promise<HostMacosDismissPermissionResponse>;
+  macosSpotlight(args: HostGetArgs): Promise<HostMacosSpotlightResponse>;
+  applyMacosSpotlight(
+    args: HostMacosSpotlightApplyArgs,
+  ): Promise<HostMacosSpotlightApplyResponse>;
+  restoreMacosSpotlight(
+    args: HostMacosSpotlightRestoreArgs,
+  ): Promise<HostMacosSpotlightRestoreResponse>;
   experimental_resume(args: HostActionArgs): Promise<Host>;
   experimental_retryCleanup(args: HostActionArgs): Promise<HostActionResult>;
   retryUpdate(args: HostRetryUpdateArgs): Promise<HostRetryUpdateResult>;
@@ -511,6 +533,47 @@ export function createHostsArea(args: CreateSdkAreaArgs): HostsArea {
               input.permission === undefined
                 ? {}
                 : { permission: input.permission },
+          },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async macosSpotlight(input) {
+      return transport.readJson(
+        transport.api.v1.hosts[":id"]["macos-spotlight"].$get(
+          { param: { id: input.hostId } },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async applyMacosSpotlight(input) {
+      return transport.readJson(
+        transport.api.v1.hosts[":id"]["macos-spotlight"].apply.$post(
+          {
+            param: { id: input.hostId },
+            json: {
+              ...(input.paths === undefined ? {} : { paths: input.paths }),
+              ...(input.enableIndexing === undefined
+                ? {}
+                : { enableIndexing: input.enableIndexing }),
+              ...(input.rebuildIndex === undefined
+                ? {}
+                : { rebuildIndex: input.rebuildIndex }),
+            },
+          },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async restoreMacosSpotlight(input) {
+      return transport.readJson(
+        transport.api.v1.hosts[":id"]["macos-spotlight"].restore.$post(
+          {
+            param: { id: input.hostId },
+            json:
+              input.backupPath === undefined
+                ? {}
+                : { backupPath: input.backupPath },
           },
           ...signalRequestArgs(input.signal),
         ),

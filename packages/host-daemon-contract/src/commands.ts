@@ -16,6 +16,11 @@ import {
   macosPermissionsStatusSchema,
 } from "./macos-permissions.js";
 import {
+  macosSpotlightApplyResultSchema,
+  macosSpotlightRestoreResultSchema,
+  macosSpotlightStatusSchema,
+} from "./macos-spotlight.js";
+import {
   desktopBrowserCommandSchemas,
   desktopBrowserResultSchemas,
 } from "./desktop-browser.js";
@@ -2086,6 +2091,36 @@ export const hostDaemonCommandRegistry = {
       })
       .strict(),
     macosOpenPrivacySettingsResultSchema,
+    false,
+  ),
+  "host.macos_spotlight": onlineRpc(
+    "host.macos_spotlight",
+    z.object({ type: z.literal("host.macos_spotlight") }).strict(),
+    macosSpotlightStatusSchema,
+    true,
+  ),
+  "host.macos_spotlight.apply": onlineRpc(
+    "host.macos_spotlight.apply",
+    z
+      .object({
+        type: z.literal("host.macos_spotlight.apply"),
+        paths: z.array(z.string().min(1)).max(256).nullable(),
+        enableIndexing: z.boolean().default(true),
+        rebuildIndex: z.boolean().default(false),
+      })
+      .strict(),
+    macosSpotlightApplyResultSchema,
+    false,
+  ),
+  "host.macos_spotlight.restore": onlineRpc(
+    "host.macos_spotlight.restore",
+    z
+      .object({
+        type: z.literal("host.macos_spotlight.restore"),
+        backupPath: z.string().min(1).nullable(),
+      })
+      .strict(),
+    macosSpotlightRestoreResultSchema,
     false,
   ),
   "host.detect_provider_clis": onlineRpc(

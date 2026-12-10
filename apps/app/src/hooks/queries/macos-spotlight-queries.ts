@@ -1,0 +1,184 @@
+import { useCallback, useContext, useState } from "react";
+import {
+  QueryClientContext,
+  queryOptions,
+  skipToken,
+  useQuery,
+} from "@tanstack/react-query";
+import type {
+  HostMacosSpotlightApplyArgs,
+  HostMacosSpotlightRestoreArgs,
+} from "@omnyo/sdk";
+import type {
+  HostMacosSpotlightApplyResponse,
+  HostMacosSpotlightResponse,
+  HostMacosSpotlightRestoreResponse,
+} from "@omnyo/server-contract";
+import { sdk } from "@/lib/sdk";
+import type { QueryOptions } from "./query-helpers";
+import { hostMacosSpotlightQueryKey } from "./query-keys";
+
+const MACOS_SPOTLIGHT_STALE_TIME_MS = 60_000;
+
+export interface MacosSpotlightActionClient {
+  applyMacosSpotlight?: (
+    args: HostMacosSpotlightApplyArgs,
+  ) => Promise<HostMacosSpotlightApplyResponse>;
+  restoreMacosSpotlight?: (
+    args: HostMacosSpotlightRestoreArgs,
+  ) => Promise<HostMacosSpotlightRestoreResponse>;
+}
+
+export type MacosSpotlightActionState =
+  | { status: "idle" }
+  | { status: "applying" }
+  | { status: "restoring" }
+  | { status: "applied"; result: HostMacosSpotlightApplyResponse }
+  | { status: "restored"; result: HostMacosSpotlightRestoreResponse }
+  | { status: "cancelled" }
+  | { status: "failed"; message: string };
+
+function hasMacosSpotlightApi(): boolean {
+  return typeof sdk?.hosts?.macosSpotlight === "function";
+}
+
+export function hostMacosSpotlightQueryOptions(
+  hostId: string | null,
+  enabled = true,
+) {
+  const canQuery = enabled && hostId !== null && hasMacosSpotlightApi();
+
+  return queryOptions<HostMacosSpotlightResponse | null>({
+    queryKey: hostMacosSpotlightQueryKey(hostId),
+    queryFn: canQuery
+      ? ({ signal }) => sdk.hosts.macosSpotlight({ hostId, signal })
+      : skipToken,
+    staleTime: MACOS_SPOTLIGHT_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+}
+
+export function useHostMacosSpotlight(
+  hostId: string | null,
+  options?: QueryOptions,
+) {
+  return useQuery(hostMacosSpotlightQueryOptions(hostId, options?.enabled));
+}
+
+export function useMacosSpotlightActions({
+  hostId,
+  onRefresh,
+  hostsApi,
+}: {
+  hostId: string | null;
+  onRefresh?: () => void;
+  hostsApi?: MacosSpotlightActionClient;
+}) {
+  const queryClient = useContext(QueryClientContext);
+  const api = hostsApi ?? sdk?.hosts;
+
+  const [actionState, setActionState] = useState<MacosSpotlightActionState>({
+    status: "idle",
+  });
+
+  const refreshSpotlight = useCallback(() => {
+    if (hostId !== null) {
+      void queryClient?.invalidateQueries({
+        queryKey: hostMacosSpotlightQueryKey(hostId),
+      });
+    }
+
+    onRefresh?.();
+  }, [hostId, onRefresh, queryClient]);
+
+  const canApply =
+    hostId !== null && typeof api?.applyMacosSpotlight === "function";
+
+  const canRestore =
+    hostId !== null && typeof api?.restoreMacosSpotlight === "function";
+
+  const applyExclusions = useCallback(
+    async (options?: {
+      paths?: string[];
+      enableIndexing?: boolean;
+      rebuildIndex?: boolean;
+    }): Promise<void> => {
+      if (hostId === null || typeof api?.applyMacosSpotlight !== "function") {
+        return;
+      }
+
+      setActionState({ status: "applying" });
+
+      try {
+        const result = await api.applyMacosSpotlight({
+          hostId,
+          ...(options?.paths === undefined ? {} : { paths: options.paths }),
+          enableIndexing: options?.enableIndexing ?? true,
+          rebuildIndex: options?.rebuildIndex ?? false,
+        });
+
+        if (result.status === "cancelled") {
+          setActionState({ status: "cancelled" });
+
+          return;
+        }
+
+        setActionState({ status: "applied", result });
+        refreshSpotlight();
+      } catch (error) {
+        setActionState({
+          status: "failed",
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not update Spotlight exclusions.",
+        });
+      }
+    },
+    [api, hostId, refreshSpotlight],
+  );
+
+  const restoreBackup = useCallback(
+    async (backupPath?: string): Promise<void> => {
+      if (hostId === null || typeof api?.restoreMacosSpotlight !== "function") {
+        return;
+      }
+
+      setActionState({ status: "restoring" });
+
+      try {
+        const result = await api.restoreMacosSpotlight({
+          hostId,
+          ...(backupPath === undefined ? {} : { backupPath }),
+        });
+
+        if (result.status === "cancelled") {
+          setActionState({ status: "cancelled" });
+
+          return;
+        }
+
+        setActionState({ status: "restored", result });
+        refreshSpotlight();
+      } catch (error) {
+        setActionState({
+          status: "failed",
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not restore the Spotlight backup.",
+        });
+      }
+    },
+    [api, hostId, refreshSpotlight],
+  );
+
+  return {
+    actionState,
+    applyExclusions,
+    canApply,
+    canRestore,
+    restoreBackup,
+  };
+}
