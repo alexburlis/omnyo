@@ -668,6 +668,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
 
   const handshake = useMemo<NativeShellHandshake | null>(() => {
     if (profile === null || sourceUrl === null) return null;
+    const secureContext = sourceUrl.startsWith("https://");
 
     return {
       bridgeVersion: MOBILE_BRIDGE_VERSION,
@@ -680,7 +681,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         : {}),
       platform: Platform.OS === "android" ? "android" : "ios",
       profileMode: profile.mode,
-      secureContext: sourceUrl.startsWith("https://"),
+      secureContext,
       safeArea,
       ...(Platform.OS === "ios" ? { fontScale } : {}),
       capabilities: [
@@ -696,6 +697,9 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         "share-file",
         "appearance",
         "read-replica-scope",
+        ...(secureContext && profile.mode === "connect"
+          ? (["read-replica-grant"] as const)
+          : []),
         ...(Platform.OS === "ios"
           ? (["font-scale", "confirm-prompt"] as const)
           : []),

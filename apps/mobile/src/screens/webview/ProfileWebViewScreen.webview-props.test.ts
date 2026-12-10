@@ -5,6 +5,7 @@ const capturedProps = vi.hoisted(() => {
   (globalThis as Record<string, unknown>).__DEV__ = true;
 
   return {
+    mode: "direct" as "direct" | "connect",
     lastWebViewProps: null as Record<string, unknown> | null,
     extra: { omnyoMobileVariant: "production", omnyoQaInspectable: false },
   };
@@ -80,14 +81,14 @@ vi.mock("@/app-shell", () => ({
       {
         id: "p1",
         label: "Local",
-        mode: "direct",
+        mode: capturedProps.mode,
         serverUrl: "https://omnyo.example.test",
       },
     ],
     activeProfile: {
       id: "p1",
       label: "Local",
-      mode: "direct",
+      mode: capturedProps.mode,
       serverUrl: "https://omnyo.example.test",
     },
     connection: null,
@@ -185,6 +186,31 @@ function collectElements(
 }
 
 describe("ProfileWebViewScreen ShellWebView native props (ENG-06)", () => {
+  it.each([
+    ["connect", true],
+    ["direct", false],
+  ] as const)(
+    "advertises the local read grant for a %s profile",
+    (mode, expected) => {
+      capturedProps.mode = mode;
+
+      try {
+        const view = collectElements(ProfileWebViewScreen({ tab: null })).find(
+          (el) => el.type === "MockWebView",
+        );
+
+        const script = (
+          view?.props as { injectedJavaScriptBeforeContentLoaded?: string }
+        )?.injectedJavaScriptBeforeContentLoaded;
+
+        expect(script).toContain('"read-replica-scope"');
+        expect(script?.includes('"read-replica-grant"')).toBe(expected);
+      } finally {
+        capturedProps.mode = "direct";
+      }
+    },
+  );
+
   it("sets decelerationRate='normal', transparent WebView style, and opaque containerStyle", () => {
     const tree = ProfileWebViewScreen({ tab: null });
     const elements = collectElements(tree);
