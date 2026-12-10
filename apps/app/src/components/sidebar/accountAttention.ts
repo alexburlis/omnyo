@@ -72,12 +72,8 @@ export function useAccountAttention() {
   const updateAttention = useUpdateAttention();
   const pluginsQuery = usePluginList({ enabled: true });
 
-  const {
-    omnyoUpdateAvailable,
-    desktopUpdateReady,
-    staleProviders,
-    machineAttention,
-  } = updateAttention;
+  const { omnyoUpdateAvailable, desktopUpdateReady, staleProviders } =
+    updateAttention;
 
   const attentionPlugins = pluginsNeedingAttention(
     pluginsQuery.data?.plugins ?? [],
@@ -89,7 +85,6 @@ export function useAccountAttention() {
     desktopUpdateReady ||
     omnyoUpdateAvailable ||
     staleProviders.length > 0 ||
-    machineAttention.label !== null ||
     attentionPlugins.length > 0;
 
   return {

@@ -75,8 +75,10 @@ import {
 import {
   getPluginPanelRoutePluginId,
   getRootComposeRoutePath,
+  getSettingsRoutePath,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
+import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
 import {
@@ -87,6 +89,7 @@ import { useProjectRailCatalog } from "./project-rail-catalog";
 import { useRailFolderDrop } from "./useRailFolderDrop";
 import { RailRunningIndicator } from "./RailRunningIndicator";
 import { RailAccountButton } from "./RailAccountButton";
+import { useUpdateAttention } from "./accountAttention";
 import {
   useSidebarScope,
   useSetSidebarScope,
@@ -1158,10 +1161,14 @@ export function AppNavRail({
                 >
                   {isChatOnlyMember ? null : <RailRunningIndicator />}
                   {!isCompactViewport ? (
-                    <RailAccountButton
-                      isSettingsActive={isSettingsActive}
-                      settingsToggleRoutePath={settingsToggleRoutePath}
-                    />
+                    <>
+                      {isChatOnlyMember ? null : <RailMachinesButton />}
+                      <PluginSidebarFooterCards placement="rail" />
+                      <RailAccountButton
+                        isSettingsActive={isSettingsActive}
+                        settingsToggleRoutePath={settingsToggleRoutePath}
+                      />
+                    </>
                   ) : null}
                 </div>
               ) : null}
@@ -1246,6 +1253,41 @@ export function NavRailSettingsButton({
         </RailButton>
       </span>
     </AccountContextMenu>
+  );
+}
+
+/** Opens Settings → Machines; amber when a machine is offline or needs attention. */
+function RailMachinesButton() {
+  const navigate = useNavigate();
+  const { machineAttention } = useUpdateAttention();
+  const hasAttention = machineAttention.label !== null;
+
+  return (
+    <RailButton
+      label={machineAttention.label ?? "Machines"}
+      data-testid="rail-machines-button"
+      className="relative"
+      onClick={() => {
+        machineAttention.acknowledge();
+        openSettingsDestination(
+          machineAttention.targetPath ?? getSettingsRoutePath("machines"),
+          navigate,
+        );
+      }}
+    >
+      <Icon
+        name="Laptop"
+        aria-hidden="true"
+        className={hasAttention ? "text-attention-text" : undefined}
+      />
+      {hasAttention ? (
+        <span
+          aria-hidden="true"
+          data-testid="rail-machines-dot"
+          className="pointer-events-none absolute top-1 right-1 size-[7px] rounded-full bg-attention ring-2 ring-(--omnyo-rail-surface)"
+        />
+      ) : null}
+    </RailButton>
   );
 }
 

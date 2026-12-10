@@ -12,6 +12,7 @@ type CardPlacement = NonNullable<
 
 export type SidebarFooterCardPlacement =
   | "sidebar"
+  | "rail"
   | "footer"
   | "status"
   | "avatar";
@@ -64,18 +65,33 @@ function cardsForPlacement(
   cards: readonly ExperimentalSidebarFooterCardSlot[],
   placement: SidebarFooterCardPlacement,
 ): ExperimentalSidebarFooterCardSlot[] {
-  if (placement === "sidebar") return otherCards(cards);
-
-  if (placement === "avatar") return cards.filter(isUsageCard);
-
-  return [...cards.filter(isUsageCard), ...cards.filter(isResourcesCard)];
+  switch (placement) {
+    case "sidebar":
+      return otherCards(cards);
+    case "rail":
+    case "avatar":
+      return cards.filter(isUsageCard);
+    case "footer":
+      return cards.filter(isResourcesCard);
+    case "status":
+      return [...cards.filter(isUsageCard), ...cards.filter(isResourcesCard)];
+  }
 }
 
 const PLACEMENT_CLASS: Record<SidebarFooterCardPlacement, string> = {
   sidebar: "contents",
+  rail: "flex w-full flex-col items-center",
   footer: "flex h-full shrink-0 items-center gap-4",
   status: "flex h-full items-center gap-2.5",
   avatar: "contents",
+};
+
+const GROUP_LABEL: Record<SidebarFooterCardPlacement, string | undefined> = {
+  sidebar: undefined,
+  rail: undefined,
+  footer: "Live resources",
+  status: "Live usage and resources",
+  avatar: undefined,
 };
 
 function FooterDivider() {
@@ -104,21 +120,16 @@ export function PluginSidebarFooterCards({
   const cardPlacement: CardPlacement =
     placement === "status" ? "footer" : placement;
 
-  const divides = placement !== "sidebar" && placement !== "avatar";
+  const groupLabel = GROUP_LABEL[placement];
+  const divides = groupLabel !== undefined;
 
   return (
     <div
       ref={ref}
       data-omnyo-plugin-sidebar-footer-cards=""
       data-placement={placement}
-      role={
-        placement === "sidebar" || placement === "avatar" ? undefined : "group"
-      }
-      aria-label={
-        placement === "sidebar" || placement === "avatar"
-          ? undefined
-          : "Live usage and resources"
-      }
+      role={groupLabel === undefined ? undefined : "group"}
+      aria-label={groupLabel}
       className={PLACEMENT_CLASS[placement]}
     >
       {cards.map((slot, index) => (

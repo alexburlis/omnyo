@@ -88,7 +88,6 @@ export function AccountCard({
     omnyoUpdateAvailable,
     desktopUpdateReady,
     staleProviders,
-    machineAttention,
     attentionPlugins,
     hasConnectionLoss,
   } = attention;
@@ -110,7 +109,6 @@ export function AccountCard({
     desktopUpdateReady ||
     omnyoUpdateAvailable ||
     staleProviders.length > 0 ||
-    machineAttention.label !== null ||
     attentionPlugins.length > 0;
 
   const openDetailsForPlugin = (pluginId: string) => {
@@ -266,30 +264,6 @@ export function AccountCard({
               </span>
             </button>
           ))}
-
-          {machineAttention.label !== null ? (
-            <button
-              type="button"
-              className={CARD_ROW_CLASS}
-              onClick={() => {
-                machineAttention.acknowledge();
-                openSettingsDestination("/settings/machines", navigate);
-                onClose();
-              }}
-            >
-              <Icon
-                name="Laptop"
-                className="size-3.5 shrink-0 text-attention-text"
-                aria-hidden="true"
-              />
-              <span className="min-w-0 flex-1 truncate">
-                {machineAttention.label}
-              </span>
-              <span className="shrink-0 font-semibold text-muted-foreground">
-                Open
-              </span>
-            </button>
-          ) : null}
 
           {attentionPlugins.map((plugin) => (
             <button

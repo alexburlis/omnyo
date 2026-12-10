@@ -115,6 +115,8 @@ const mocks = vi.hoisted(() => ({
   openCreateDialog: vi.fn(),
   openCreateDialogForLocalFolder: vi.fn((_path: string) => true),
   connectionProblem: null as { label: string } | null,
+  machineAttentionLabel: null as string | null,
+  acknowledgeMachines: vi.fn(),
   inboxRunningEntries: [] as Array<{
     threadId: string;
     projectId: string;
@@ -197,7 +199,10 @@ vi.mock("@/hooks/queries/system-queries", () => ({
 }));
 
 vi.mock("@/hooks/useMachineAttention", () => ({
-  useMachineAttention: () => ({ label: null, acknowledge: () => {} }),
+  useMachineAttention: () => ({
+    label: mocks.machineAttentionLabel,
+    acknowledge: mocks.acknowledgeMachines,
+  }),
 }));
 
 vi.mock("@/hooks/useConnectionProblem", () => ({
@@ -541,6 +546,7 @@ beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
   mocks.connectionProblem = null;
+  mocks.machineAttentionLabel = null;
   mocks.inboxRunningEntries = [];
   setPluginSlotRegistrations(
     "skill-discovery",
@@ -1820,11 +1826,14 @@ describe("Rail running indicator, account card, and hover outline (M4)", () => {
     expect(
       screen.getByTestId("rail-account-dot").getAttribute("data-tone"),
     ).toBe("attention");
+    expect(screen.getByTestId("nav-rail-foot").textContent).toContain(
+      "Usage slot: rail",
+    );
 
     fireEvent.click(accountBtn);
     const card = await screen.findByTestId("account-card");
     expect(card.textContent).toContain("Connected");
-    expect(card.textContent).toContain("Usage slot: footer");
+    expect(card.textContent).not.toContain("Usage slot");
     expect(card.textContent).toContain("Server update available");
     expect(
       within(card).getAllByRole("button", { name: "Custom tool" }),
@@ -1843,6 +1852,32 @@ describe("Rail running indicator, account card, and hover outline (M4)", () => {
 
     fireEvent.click(within(card).getByRole("button", { name: "Report a bug" }));
     expect(reportBugSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts the Machines button above the avatar and opens Settings → Machines from it", async () => {
+    mocks.machineAttentionLabel = "Machines offline";
+    renderRail("/");
+
+    const foot = screen.getByTestId("nav-rail-foot");
+
+    const machines = within(foot).getByRole("button", {
+      name: "Machines offline",
+    });
+
+    const account = within(foot).getByTestId("rail-account-button");
+    expect(
+      machines.compareDocumentPosition(account) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(foot).getByTestId("rail-machines-dot")).toBeDefined();
+
+    fireEvent.click(account);
+    const card = await screen.findByTestId("account-card");
+    expect(card.textContent).not.toContain("Machines offline");
+
+    fireEvent.click(machines);
+    expect(mocks.acknowledgeMachines).toHaveBeenCalledTimes(1);
+    expect(pathname()).toBe("/settings/machines");
   });
 
   it("shows a red avatar dot and connection error when disconnected", async () => {

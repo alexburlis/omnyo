@@ -180,7 +180,7 @@ describe("PluginSidebarFooterCards", () => {
     expect(within(footer).queryByText("Resources reading")).toBeNull();
   });
 
-  it("tells each card its placement, puts usage first in the app footer and keeps other cards out of that group", () => {
+  it("tells each card its placement, shows usage in the desktop rail and keeps only Resources in the account card", () => {
     function PlacementCard({
       label,
       experimental_placement,
@@ -233,8 +233,11 @@ describe("PluginSidebarFooterCards", () => {
         <section aria-label="Sidebar footer">
           <PluginSidebarFooterCards placement="sidebar" />
         </section>
-        <section aria-label="App footer">
+        <section aria-label="Account card">
           <PluginSidebarFooterCards placement="footer" />
+        </section>
+        <section aria-label="Desktop rail">
+          <PluginSidebarFooterCards placement="rail" />
         </section>
         <section aria-label="Avatar ring">
           <PluginSidebarFooterCards placement="avatar" />
@@ -244,26 +247,40 @@ describe("PluginSidebarFooterCards", () => {
 
     const status = screen.getByRole("region", { name: "Phone status rows" });
     const sidebar = screen.getByRole("region", { name: "Sidebar footer" });
-    const footer = screen.getByRole("region", { name: "App footer" });
+    const accountCard = screen.getByRole("region", { name: "Account card" });
+    const rail = screen.getByRole("region", { name: "Desktop rail" });
     const avatar = screen.getByRole("region", { name: "Avatar ring" });
-    expect(within(status).getByText("Usage in footer")).toBeDefined();
-    expect(within(status).getByText("Resources in footer")).toBeDefined();
-    expect(within(status).queryByText("Office in footer")).toBeNull();
     expect(within(sidebar).getByText("Office in sidebar")).toBeDefined();
     expect(within(sidebar).queryByText(/^Resources/)).toBeNull();
+    expect(within(rail).getByText("Usage in rail")).toBeDefined();
+    expect(within(rail).queryByText(/^Resources/)).toBeNull();
+    expect(within(rail).queryByText(/^Office/)).toBeNull();
     expect(within(avatar).getByText("Usage in avatar")).toBeDefined();
     expect(within(avatar).queryByText(/^Resources/)).toBeNull();
     expect(within(avatar).queryByText(/^Office/)).toBeNull();
 
-    const group = within(footer).getByRole("group", {
+    const statusGroup = within(status).getByRole("group", {
       name: "Live usage and resources",
     });
 
     expect(
-      Array.from(group.querySelectorAll("span"), (span) => span.textContent),
+      Array.from(
+        statusGroup.querySelectorAll("span"),
+        (span) => span.textContent,
+      ),
     ).toEqual(["Usage in footer", "Resources in footer"]);
-    expect(within(group).getAllByRole("separator")).toHaveLength(1);
-    expect(within(group).queryByText("Office in footer")).toBeNull();
+    expect(within(statusGroup).getAllByRole("separator")).toHaveLength(1);
+
+    const accountGroup = within(accountCard).getByRole("group", {
+      name: "Live resources",
+    });
+
+    expect(
+      Array.from(
+        accountGroup.querySelectorAll("span"),
+        (span) => span.textContent,
+      ),
+    ).toEqual(["Resources in footer"]);
   });
 
   it("does not render an existing footer card when another one registers", () => {

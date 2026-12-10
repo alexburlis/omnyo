@@ -684,10 +684,11 @@ export interface ExperimentalAppOverlayRegistration {
  */
 export interface ExperimentalSidebarFooterCardProps {
   /**
-   * Where the host mounted this card. `avatar` renders the 30 px SVG weekly
-   * usage ring around the rail's 26 px avatar; `footer` renders in the account
-   * card usage section and the phone drawer's bottom rail; `sidebar` is the
-   * sidebar footer above its action row. Earlier hosts used `rail`.
+   * Where the host mounted this card. `rail` is the desktop rail's narrow
+   * column above the account avatar (account usage only); `avatar` renders
+   * the 30 px SVG weekly usage ring around the rail's 26 px avatar; `footer`
+   * renders in the account card and the phone drawer's bottom rail; `sidebar`
+   * is the sidebar footer above its action row.
    */
   experimental_placement?: "rail" | "sidebar" | "footer" | "avatar";
 }
