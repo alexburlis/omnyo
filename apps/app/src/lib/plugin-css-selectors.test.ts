@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 
-import { afterEach, expect, it } from "vitest";
+import { beginForegroundThreadOpen } from "./foreground-thread-priority";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   applyPluginCss,
+  isPluginCssLoading,
   retainPluginCss,
   resetPluginCssForTest,
 } from "./plugin-css";
@@ -31,9 +33,10 @@ function selector(sheet: CSSStyleSheet): string {
 afterEach(() => {
   resetPluginCssForTest();
   document.body.replaceChildren();
+  vi.unstubAllGlobals();
 });
 
-it("anchors loaded plugin variants without changing attributed, preview or host matches", () => {
+it("anchors loaded plugin variants without changing attributed, preview or host matches", async () => {
   document.body.innerHTML =
     '<div id="self" data-omnyo-plugin="demo" class="target" data-open><button id="own" class="target" data-open></button></div><div data-omnyo-plugin-root><button id="preview" class="target" data-open></button></div><div data-omnyo-plugin="other"><button id="other" class="target" data-open></button></div><button id="host" class="target" data-open></button>';
   const sheet = new CSSStyleSheet();
@@ -55,7 +58,36 @@ it("anchors loaded plugin variants without changing attributed, preview or host 
 
   if (!link) throw new Error("Expected the active plugin stylesheet");
   Object.defineProperty(link, "sheet", { value: sheet });
+  const frames: FrameRequestCallback[] = [];
+  const idle: Array<() => void> = [];
+  vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) =>
+    frames.push(run),
+  );
+  vi.stubGlobal("requestIdleCallback", (run: () => void) => idle.push(run));
+  vi.stubGlobal("cancelIdleCallback", vi.fn());
   link.dispatchEvent(new Event("load"));
+  expect(isPluginCssLoading("demo")).toBe(false);
+  expect(selector(sheet)).toContain(":is(");
+  expect(
+    [...document.querySelectorAll(selector(sheet))].map((e) => e.id),
+  ).toEqual(before);
+
+  for (let i = 0; i < 2; i++) {
+    frames.splice(0).forEach((run) => run(performance.now()));
+    expect(selector(sheet)).toContain(":is(");
+  }
+
+  expect(idle.length).toBe(1);
+  const finishOpen = beginForegroundThreadOpen("test");
+  idle.shift()!();
+  expect(selector(sheet)).toContain(":is(");
+  finishOpen();
+  await Promise.resolve();
+
+  for (let i = 0; i < 2; i++)
+    frames.splice(0).forEach((run) => run(performance.now()));
+  expect(idle).toHaveLength(1);
+  idle.shift()!();
   expect(selector(sheet)).not.toContain(":is(");
   expect(selector(sheet)).not.toContain(scope);
   expect(
