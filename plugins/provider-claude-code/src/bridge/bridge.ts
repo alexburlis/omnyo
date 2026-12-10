@@ -278,6 +278,7 @@ interface ThreadSession {
   sessionSerial: number;
   closing: boolean;
   restartBeforeNextTurn: ClaudeSessionRestart | null;
+  restoreModelOnNextTurn: boolean;
   launchedWithBypassPermissions: boolean;
   recoveryHintRaisedThisTurn: "authRequired" | "rateLimited" | null;
   standaloneCompactionStartedAtMs: number | null;
@@ -1053,11 +1054,13 @@ async function applyLiveSessionSettings(
   next: ClaudeLiveSessionSettings,
   intent: "new-turn" | "steer" | "resume",
 ): Promise<void> {
-  const current = threadSession.attachment.liveSettings;
+  const { liveSettings: current, sessionOptions } = threadSession.attachment;
 
   if (
-    current.model !== next.model ||
-    (intent === "new-turn" && next.model !== undefined)
+    sessionOptions.model !== next.model ||
+    (intent === "new-turn" &&
+      threadSession.restoreModelOnNextTurn &&
+      next.model !== undefined)
   ) {
     threadSession.contextUsageCollector.invalidateCapacity();
 
@@ -1067,6 +1070,7 @@ async function applyLiveSessionSettings(
       throw new ClaudeModelConfirmationError(error);
     }
 
+    threadSession.restoreModelOnNextTurn = false;
     seedModelContextWindowHint(threadSession, threadId, next.model);
   }
 
@@ -1521,6 +1525,7 @@ function createThreadSession(attachment: ThreadAttachment): ThreadSession {
     sessionSerial,
     closing: false,
     restartBeforeNextTurn: null,
+    restoreModelOnNextTurn: false,
     launchedWithBypassPermissions:
       attachment.sessionOptions.allowBypassPermissions &&
       isBypassPermissionsAvailable(),
@@ -1991,6 +1996,15 @@ function createOnSdkMessage(
 
     if (message.type === "system" && message.subtype === "init") {
       sessionAnnounced = true;
+    }
+
+    if (
+      message.type === "system" &&
+      message.subtype === "model_refusal_fallback" &&
+      message.direction === "retry" &&
+      message.scope !== "local"
+    ) {
+      threadSession.restoreModelOnNextTurn = true;
     }
 
     const providerThreadId = sessionAnnounced
