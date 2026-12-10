@@ -178,7 +178,10 @@ import {
   usePluginTimelineRenderer,
 } from "./PluginTimelineRendererBody.js";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body.js";
+import {
+  useBottomAnchoredScroll,
+  useBottomAnchoredScrollActions,
+} from "@/components/ui/bottom-anchored-scroll-body.js";
 import {
   collectSearchedMessageAncestorRowIds,
   SearchMessageLocationProvider,
@@ -3394,8 +3397,10 @@ function TimelineRowsList({
       >
         {height !== null ? (
           <div aria-hidden="true" data-history-spacer="" style={{ height }} />
-        ) : isTopLevelList && index >= items.length - 6 ? (
-          <TimelineImagePriorityContext.Provider value="eager">
+        ) : isTopLevelList ? (
+          <TimelineImagePriorityContext.Provider
+            value={index >= items.length - 6 ? "eager" : "lazy"}
+          >
             <MemoizedTimelineRowView
               activeLatestBundleId={activeLatestBundleId}
               row={item.row}
@@ -3506,7 +3511,7 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
     [getViewRows, props.timelineRows, props.displayedPendingInteractions],
   );
 
-  const bottomAnchor = useBottomAnchoredScroll();
+  const bottomAnchor = useBottomAnchoredScrollActions();
   const isInsideDetailScroll = useContext(InsideTimelineDetailScrollContext);
   const showStickyUserMessage = bottomAnchor !== null && !isInsideDetailScroll;
 

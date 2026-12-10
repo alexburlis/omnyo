@@ -1,11 +1,11 @@
 import { useEffect, useState, type RefObject } from "react";
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body";
+import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body";
 
 export function useLingeringAutoExpansion(
   autoExpanded: boolean,
   rowRef: RefObject<HTMLElement | null>,
 ): boolean {
-  const getScrollElement = useBottomAnchoredScroll()?.getScrollElement;
+  const getScrollElement = useBottomAnchoredScrollActions()?.getScrollElement;
 
   const [previousAutoExpanded, setPreviousAutoExpanded] =
     useState(autoExpanded);

@@ -87,7 +87,7 @@ import {
   type ExecutionControlsProps,
   type ExecutionPermissionConfig,
 } from "@/components/promptbox/ExecutionControls";
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body.js";
+import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body.js";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { ThreadTimelineScrollToBottomButton } from "@/views/thread-detail/ThreadTimelineScrollToBottomButton";
@@ -115,7 +115,7 @@ function PromptBoxWithScrollAnchor({
   submission,
   ...promptBoxProps
 }: PromptBoxWithScrollAnchorProps) {
-  const bottomAnchor = useBottomAnchoredScroll();
+  const bottomAnchor = useBottomAnchoredScrollActions();
 
   const handleSubmit = (options?: PromptSubmitOptions) => {
     onSubmit(options);

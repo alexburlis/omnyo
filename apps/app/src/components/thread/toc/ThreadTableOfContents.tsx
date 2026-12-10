@@ -8,7 +8,7 @@ import type {
   TimelineRow,
 } from "@omnyo/server-contract";
 import { useScrollOverflowState } from "@/components/thread/timeline/useScrollOverflowState";
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body.js";
+import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body.js";
 import { revealTimelineRow } from "@/components/thread/timeline/reveal-timeline-row.js";
 import { useThreadConversationOutline } from "@/hooks/queries/thread-queries";
 import { useSenderThreadMetadataById } from "@/hooks/useSenderThreadMetadataById";
@@ -880,7 +880,7 @@ export function ThreadTableOfContents({
 }: ThreadTableOfContentsProps) {
   const resolveMentionLabel = useResolveThreadTitle();
   const initialLoadRevealed = useThreadInitialLoadRevealed();
-  const bottomAnchor = useBottomAnchoredScroll();
+  const bottomAnchor = useBottomAnchoredScrollActions();
   const [rootElement, setRootElement] = useState<HTMLElement | null>(null);
   const { mode, maxRailItems } = useThreadTocLayout(rootElement);
   const railVisible = mode === "rail";

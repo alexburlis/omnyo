@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { PendingInteraction } from "@omnyo/domain";
 import { useChangedSinceMount } from "@omnyo/shared-ui/motion";
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body";
+import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body";
 import { revealTimelineRow } from "@/components/thread/timeline/reveal-timeline-row";
 import { ThreadQuestionFormHost } from "@/components/thread/user-questions/ThreadQuestionFormHost";
 import { isEditableKeyboardTarget } from "@/lib/app-keybindings";
@@ -156,7 +156,7 @@ function ExpandedDecisionView({
   arriving: boolean;
   minimize: () => void;
 }) {
-  const bottomAnchor = useBottomAnchoredScroll();
+  const bottomAnchor = useBottomAnchoredScrollActions();
   const rootRef = useRef<HTMLDivElement>(null);
   const isFocusedPane = useOptionalPaneContext()?.isFocused ?? true;
 

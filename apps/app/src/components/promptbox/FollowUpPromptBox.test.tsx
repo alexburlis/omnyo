@@ -62,15 +62,20 @@ const NO_MENTION_SUGGESTIONS: OrderedMentionSuggestions = {
 
 let resizeObserverCallback: ResizeObserverCallback | null = null;
 
-vi.mock("@/components/ui/bottom-anchored-scroll-body.js", () => ({
-  useBottomAnchoredScroll: () => ({
+vi.mock("@/components/ui/bottom-anchored-scroll-body.js", () => {
+  const anchor = {
     isAtBottom: false,
     scrollToBottom: mocks.scrollToBottom,
     scrollElementIntoView: vi.fn(),
     scrollElementIntoViewClampedToMaxScroll: vi.fn(),
     holdContentPosition: vi.fn(),
-  }),
-}));
+  };
+
+  return {
+    useBottomAnchoredScroll: () => anchor,
+    useBottomAnchoredScrollActions: () => anchor,
+  };
+});
 
 vi.mock("@omnyo/shared-ui/hooks/use-compact-viewport", () => ({
   useIsCompactViewport: () => mocks.isCompactViewport,

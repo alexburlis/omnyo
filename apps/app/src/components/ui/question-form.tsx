@@ -19,7 +19,7 @@ import {
 } from "@omnyo/shared-ui/question-form";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { shellHaptic } from "@/lib/native-shell/native-shell";
-import { useBottomAnchoredScroll } from "./bottom-anchored-scroll-body.js";
+import { useBottomAnchoredScrollActions } from "./bottom-anchored-scroll-body.js";
 
 type QuestionPendingAction = "submit" | "cancel";
 
@@ -51,7 +51,7 @@ function useAppQuestionFormOptions({
   const [pendingAction, setPendingAction] =
     useState<QuestionPendingAction | null>(null);
 
-  const bottomAnchor = useBottomAnchoredScroll();
+  const bottomAnchor = useBottomAnchoredScrollActions();
   const inFlight = useRef<Promise<void> | null>(null);
   const pending = submissionPending || pendingAction !== null;
 

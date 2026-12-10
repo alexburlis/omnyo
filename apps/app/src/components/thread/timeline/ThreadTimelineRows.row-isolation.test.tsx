@@ -5,6 +5,7 @@ import { cleanup, render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
 import { ThreadTimelineRows } from "./ThreadTimelineRows";
 
@@ -50,12 +51,14 @@ describe("ThreadTimelineRows row isolation", () => {
     const renderTimeline = (timelineRows: typeof rows) => (
       <MemoryRouter>
         <QueryClientProvider client={queryClient}>
-          <ThreadTimelineRows
-            threadId="thr_main"
-            timelineRows={timelineRows}
-            threadRuntimeDisplayStatus="idle"
-            workspaceRootPath={undefined}
-          />
+          <TooltipProvider>
+            <ThreadTimelineRows
+              threadId="thr_main"
+              timelineRows={timelineRows}
+              threadRuntimeDisplayStatus="idle"
+              workspaceRootPath={undefined}
+            />
+          </TooltipProvider>
         </QueryClientProvider>
       </MemoryRouter>
     );

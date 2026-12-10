@@ -6,6 +6,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -703,12 +704,45 @@ export function PluginPanelRightPanelHost({
   const [togglePortalTarget, setTogglePortalTarget] =
     useState<HTMLElement | null>(null);
 
+  const togglePortalTargetRef = useRef<HTMLElement | null>(null);
+  togglePortalTargetRef.current = togglePortalTarget;
+
   const reportSinglePaneRightPanel = paneContext?.reportSinglePaneRightPanel;
 
   useLayoutEffect(() => {
+    let frame: number | null = null;
+
     const syncPortalTarget = () => {
       const next = findPluginRightPanelTogglePortal(panelStateId);
+      togglePortalTargetRef.current = next;
       setTogglePortalTarget((current) => (current === next ? current : next));
+    };
+
+    const scheduleSync = () => {
+      const currentTarget = togglePortalTargetRef.current;
+
+      if (
+        currentTarget !== null &&
+        currentTarget.isConnected &&
+        panelStateId !== undefined &&
+        currentTarget.getAttribute("data-plugin-right-panel-toggle-portal") ===
+          panelStateId
+      ) {
+        return;
+      }
+
+      if (frame !== null) return;
+
+      frame =
+        typeof window !== "undefined" &&
+        typeof window.requestAnimationFrame === "function"
+          ? window.requestAnimationFrame(() => {
+              frame = null;
+              syncPortalTarget();
+            })
+          : null;
+
+      if (frame === null) syncPortalTarget();
     };
 
     syncPortalTarget();
@@ -720,7 +754,7 @@ export function PluginPanelRightPanelHost({
       return;
     }
 
-    const observer = new MutationObserver(syncPortalTarget);
+    const observer = new MutationObserver(scheduleSync);
     observer.observe(document.body, {
       childList: true,
       subtree: true,
@@ -728,7 +762,17 @@ export function PluginPanelRightPanelHost({
       attributeFilter: ["data-plugin-right-panel-toggle-portal"],
     });
 
-    return () => observer.disconnect();
+    return () => {
+      if (
+        frame !== null &&
+        typeof window !== "undefined" &&
+        typeof window.cancelAnimationFrame === "function"
+      ) {
+        window.cancelAnimationFrame(frame);
+      }
+
+      observer.disconnect();
+    };
   }, [panel, panelStateId]);
 
   useEffect(() => {

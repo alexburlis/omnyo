@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ExperimentalNeedsYouItem } from "@omnyo/plugin-sdk";
 import {
   experimental_useAppNavigate,
@@ -27,7 +27,7 @@ const dismissalKey = (item: RecordItem) =>
 export function useWorkdeskNeedsYouItems(): readonly ExperimentalNeedsYouItem[] {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = experimental_useAppNavigate();
-  const [, setRevision] = useState(0);
+  const [revision, setRevision] = useState(0);
 
   const resource = usePluginResource({
     key: ["needs-you", "open-actions"],
@@ -59,9 +59,12 @@ export function useWorkdeskNeedsYouItems(): readonly ExperimentalNeedsYouItem[] 
     },
   });
 
-  useRealtime("changed", () => {
-    void resource.refresh();
-  });
+  useRealtime(
+    "changed",
+    useCallback(() => {
+      void resource.refresh();
+    }, [resource.refresh]),
+  );
   useEffect(() => {
     const update = () => {
       void resource.refresh();
@@ -74,49 +77,60 @@ export function useWorkdeskNeedsYouItems(): readonly ExperimentalNeedsYouItem[] 
 
   if (resource.status === "error")
     throw new Error("Workdesk actions are unavailable");
-  const dismissed = readDismissed();
 
-  return (resource.data ?? [])
-    .filter(
-      (item) =>
-        item.kind === "action" &&
-        item.status === "open" &&
-        !dismissed.includes(dismissalKey(item)),
-    )
-    .map((item) => ({
-      id: item.id,
-      space: "tools",
-      kind: "action",
-      title: item.summary,
-      description: item.reason,
-      projectId: item.projectId,
-      since: Date.parse(item.createdAt),
-      open: () => navigate.toPluginPanel("overview"),
-      dismiss: async () => {
-        if (item.approval) {
-          const key = dismissalKey(item);
-          window.localStorage.setItem(
-            storageKey,
-            JSON.stringify([...new Set([...readDismissed(), key])]),
-          );
-          setRevision((value) => value + 1);
+  const dismissed = useMemo(() => {
+    void revision;
 
-          return () => {
-            window.localStorage.setItem(
-              storageKey,
-              JSON.stringify(readDismissed().filter((id) => id !== key)),
-            );
-            setRevision((value) => value + 1);
-          };
-        }
+    return readDismissed();
+  }, [revision]);
 
-        await rpc.call("edit", { id: item.id, operation: "dismiss" });
-        window.dispatchEvent(new Event(changeEvent));
+  const data = resource.data;
 
-        return async () => {
-          await rpc.call("edit", { id: item.id, operation: "reopen" });
-          window.dispatchEvent(new Event(changeEvent));
-        };
-      },
-    }));
+  return useMemo(
+    () =>
+      (data ?? [])
+        .filter(
+          (item) =>
+            item.kind === "action" &&
+            item.status === "open" &&
+            !dismissed.includes(dismissalKey(item)),
+        )
+        .map((item) => ({
+          id: item.id,
+          space: "tools" as const,
+          kind: "action" as const,
+          title: item.summary,
+          description: item.reason,
+          projectId: item.projectId,
+          since: Date.parse(item.createdAt),
+          open: () => navigate.toPluginPanel("overview"),
+          dismiss: async () => {
+            if (item.approval) {
+              const key = dismissalKey(item);
+              window.localStorage.setItem(
+                storageKey,
+                JSON.stringify([...new Set([...readDismissed(), key])]),
+              );
+              setRevision((value) => value + 1);
+
+              return () => {
+                window.localStorage.setItem(
+                  storageKey,
+                  JSON.stringify(readDismissed().filter((id) => id !== key)),
+                );
+                setRevision((value) => value + 1);
+              };
+            }
+
+            await rpc.call("edit", { id: item.id, operation: "dismiss" });
+            window.dispatchEvent(new Event(changeEvent));
+
+            return async () => {
+              await rpc.call("edit", { id: item.id, operation: "reopen" });
+              window.dispatchEvent(new Event(changeEvent));
+            };
+          },
+        })),
+    [data, dismissed, navigate, rpc],
+  );
 }

@@ -246,11 +246,9 @@
     color: var(--foreground);
     background: color-mix(in oklab, var(--foreground) 8%, transparent);
   }
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):is(
-      :hover,
-      :has(:focus-visible),
-      :has(.cg-row-menu[data-state="open"])
-    )
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover .ct-age-slot > .ct-age,
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible) .ct-age-slot > .ct-age,
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(.cg-row-menu[data-state="open"])
     .ct-age-slot
     > .ct-age,
   :is(
@@ -261,24 +259,24 @@
     > .ct-age {
     opacity: 1;
   }
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):is(:hover, :has(:focus-visible))
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover .ct-age-slot:has(> .ct-open-beside) > .ct-age,
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible)
     .ct-age-slot:has(> .ct-open-beside)
     > .ct-age {
     opacity: 0;
     pointer-events: none;
   }
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):is(:hover, :has(:focus-visible))
-    .ct-age-slot
-    > .ct-open-beside,
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover .ct-age-slot > .ct-open-beside,
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible) .ct-age-slot > .ct-open-beside,
   .ct-age-slot > .ct-open-beside:focus-visible {
     opacity: 1;
     pointer-events: auto;
   }
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):is(
-      :hover,
-      :has(:focus-visible),
-      :has(.cg-row-menu[data-state="open"])
-    )
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover
+    :is(.ct-row-title, .ct-row-summary, .ctf-title, .ctf-kid-title),
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible)
+    :is(.ct-row-title, .ct-row-summary, .ctf-title, .ctf-kid-title),
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(.cg-row-menu[data-state="open"])
     :is(.ct-row-title, .ct-row-summary, .ctf-title, .ctf-kid-title),
   :is(
       .ctf-row[data-menu-open="true"] > .ctf-row-surface > .ctf-row-main,
@@ -297,11 +295,13 @@
       transparent calc(100% - var(--ct-cover))
     );
   }
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):is(
-      :hover,
-      :has(:focus-visible),
-      :has(.cg-row-menu[data-state="open"])
-    ):has(> .ct-rail[data-action="true"])
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover:has(> .ct-rail[data-action="true"])
+    :is(.ct-row-title, .ct-row-summary, .ctf-title, .ctf-kid-title),
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible):has(> .ct-rail[data-action="true"])
+    :is(.ct-row-title, .ct-row-summary, .ctf-title, .ctf-kid-title),
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(.cg-row-menu[data-state="open"]):has(
+      > .ct-rail[data-action="true"]
+    )
     :is(.ct-row-title, .ct-row-summary, .ctf-title, .ctf-kid-title),
   :is(
       .ctf-row[data-menu-open="true"] > .ctf-row-surface > .ctf-row-main,
@@ -310,11 +310,13 @@
     :is(.ctf-title, .ctf-kid-title) {
     --ct-cover: calc(var(--ct-age-inset, 0px) + 56px);
   }
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):is(
-      :hover,
-      :has(:focus-visible),
-      :has(.cg-row-menu[data-state="open"])
-    )
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover
+    .ct-rail-end
+    > :is(.cg-row-menu, .ct-retry-button),
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible)
+    .ct-rail-end
+    > :is(.cg-row-menu, .ct-retry-button),
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(.cg-row-menu[data-state="open"])
     .ct-rail-end
     > :is(.cg-row-menu, .ct-retry-button),
   :is(
@@ -839,12 +841,13 @@
   animation: ct-status-spin 0.85s linear infinite;
   animation-play-state: paused;
 }
-.ct-dot-ring :is(circle, path) {
-  vector-effect: non-scaling-stroke;
-}
 .ct-dot[data-dot="run"] .ct-dot-ring {
   opacity: 1;
   animation-play-state: running;
+}
+html[data-window-vibrancy] .ct-dot[data-dot="run"] .ct-dot-ring,
+html[data-window-vibrancy] .ctf-row-mark-spin {
+  animation: none;
 }
 .ct-dot[data-dot="stop"]::before {
   width: 4px;
@@ -1431,9 +1434,6 @@
   stroke-width: var(--icon-stroke-width, 1.3);
   stroke-linecap: round;
   animation: ct-status-spin 1s linear infinite;
-}
-.ctf-row-mark-spin path {
-  vector-effect: non-scaling-stroke;
 }
 .ctf-row-mark[data-dot="wait"] {
   border: calc(var(--icon-stroke-width, 1.3) * 1px) solid var(--ctf-label2);
@@ -2568,24 +2568,6 @@
 }
 .ctf-pulse [data-pulse="wait"] {
   --ctf-pulse-tone: var(--ctf-pulse-wait);
-}
-.ctf-pulse-segment[data-pulse="run"]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in oklab, var(--background) 55%, transparent),
-    transparent
-  );
-  transform: translateX(-100%);
-  animation: ctf-pulse-sheen 2.4s var(--motion-ease-in-out, ease-in-out) infinite;
-}
-@keyframes ctf-pulse-sheen {
-  to {
-    transform: translateX(100%);
-  }
 }
 .ctf-pulse-cells {
   display: grid;

@@ -582,17 +582,16 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       frame = null;
       const commands: OmnyoDesktopMenuState["commands"] = {};
 
+      const railTargets = document.querySelectorAll<HTMLButtonElement>(
+        "button[data-rail-scope-target]",
+      );
+
       for (const command of APP_MENU_COMMAND_IDS) {
         const railIndex = command.startsWith("rail.jump.")
           ? Number(command.split(".").at(-1)) - 1
           : null;
 
-        const railTarget =
-          railIndex === null
-            ? null
-            : document.querySelectorAll<HTMLButtonElement>(
-                "button[data-rail-scope-target]",
-              )[railIndex];
+        const railTarget = railIndex === null ? null : railTargets[railIndex];
 
         const title =
           menuTitlesRef.current.get(command) ??
@@ -714,14 +713,32 @@ export function useAppCommandHandler(
   isAvailable?: (invocation: AppCommandInvocation) => boolean,
 ): void {
   const commands = useMemo(() => [command], [command]);
+  const handlerRef = useRef(handler);
+  useLayoutEffect(() => {
+    handlerRef.current = handler;
+  }, [handler]);
+
+  const indexedHandler = useCallback(
+    (_index: number, invocation: AppCommandInvocation) =>
+      handlerRef.current(invocation),
+    [],
+  );
+
+  const indexedIsAvailable = useMemo(
+    () =>
+      isAvailable !== undefined
+        ? (_index: number, invocation: AppCommandInvocation) =>
+            isAvailable(invocation)
+        : undefined,
+    [isAvailable],
+  );
+
   useIndexedAppCommandHandlers(
     commands,
-    (_index, invocation) => handler(invocation),
+    indexedHandler,
     priority,
     enabled,
-    isAvailable === undefined
-      ? undefined
-      : (_index, invocation) => isAvailable(invocation),
+    indexedIsAvailable,
   );
 }
 
@@ -738,8 +755,12 @@ export function useIndexedAppCommandHandlers(
   useLayoutEffect(() => {
     handlerRef.current = handler;
     isAvailableRef.current = isAvailable;
-    window.dispatchEvent(new Event("omnyo-menu-state-change"));
   }, [handler, isAvailable]);
+  useLayoutEffect(() => {
+    if (isAvailable !== undefined) {
+      window.dispatchEvent(new Event("omnyo-menu-state-change"));
+    }
+  }, [isAvailable]);
   useEffect(() => {
     if (!registerHandler || !enabled) return;
 
@@ -752,8 +773,11 @@ export function useIndexedAppCommandHandlers(
       }),
     );
 
+    window.dispatchEvent(new Event("omnyo-menu-state-change"));
+
     return () => {
       unregister.forEach((dispose) => dispose());
+      window.dispatchEvent(new Event("omnyo-menu-state-change"));
     };
   }, [commands, enabled, priority, registerHandler]);
 }

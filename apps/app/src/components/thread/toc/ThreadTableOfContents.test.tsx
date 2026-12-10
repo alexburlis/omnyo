@@ -24,13 +24,17 @@ import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 
 vi.mock("@/components/ui/bottom-anchored-scroll-body.js", () => ({
   useBottomAnchoredScroll: vi.fn(),
+  useBottomAnchoredScrollActions: vi.fn(),
 }));
 
 vi.mock("@/hooks/queries/thread-queries", () => ({
   useThreadConversationOutline: vi.fn(),
 }));
 
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body.js";
+import {
+  useBottomAnchoredScroll,
+  useBottomAnchoredScrollActions,
+} from "@/components/ui/bottom-anchored-scroll-body.js";
 import { useThreadConversationOutline } from "@/hooks/queries/thread-queries";
 import {
   sidebarNavigationQueryKey,
@@ -353,14 +357,18 @@ beforeEach(() => {
 
   scrollElement = document.createElement("div");
   scrollElementIntoView = vi.fn();
-  vi.mocked(useBottomAnchoredScroll).mockReturnValue({
+
+  const mockAnchor = {
     getScrollElement: () => scrollElement,
     isAtBottom: false,
     scrollToBottom: vi.fn(),
     scrollElementIntoView,
     scrollElementIntoViewClampedToMaxScroll: vi.fn(),
     holdContentPosition: vi.fn(),
-  } as unknown as ReturnType<typeof useBottomAnchoredScroll>);
+  } as unknown as ReturnType<typeof useBottomAnchoredScroll>;
+
+  vi.mocked(useBottomAnchoredScroll).mockReturnValue(mockAnchor);
+  vi.mocked(useBottomAnchoredScrollActions).mockReturnValue(mockAnchor);
 
   setOutline(undefined);
 });
@@ -432,16 +440,21 @@ describe("ThreadTableOfContents", () => {
   });
 
   it("defers the full outline request until the latest timeline is available", () => {
+    vi.useFakeTimers();
     const view = render(<TocHost timelineRows={[]} />);
 
     expect(lastOutlineOptions("user")).toEqual({ enabled: false });
 
     view.rerender(<TocHost timelineRows={[userConversationRow(1)]} />);
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
 
     expect(lastOutlineOptions("user")).toEqual({ enabled: true });
   });
 
   it("requests agent previews only once the Agent tab is chosen", () => {
+    vi.useFakeTimers();
     setOutline([
       ...[1, 2, 3].map((index) => ({
         id: `u${index}`,
@@ -457,6 +470,9 @@ describe("ThreadTableOfContents", () => {
       },
     ]);
     render(<TocHost timelineRows={[userConversationRow(1)]} />);
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
 
     expect(lastOutlineOptions("user")).toEqual({ enabled: true });
     expect(lastOutlineOptions("assistant")).toEqual({ enabled: false });
@@ -753,6 +769,7 @@ describe("ThreadTableOfContents", () => {
   });
 
   it("requests the outline once the padded content box reaches the breakpoint", () => {
+    vi.useFakeTimers();
     render(
       <TocHost
         hostPaddingX={12}
@@ -760,6 +777,9 @@ describe("ThreadTableOfContents", () => {
         timelineRows={[userConversationRow(1)]}
       />,
     );
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
 
     expect(lastOutlineOptions("user")).toEqual({ enabled: true });
   });

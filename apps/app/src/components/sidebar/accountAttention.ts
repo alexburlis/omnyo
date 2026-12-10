@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { ProviderCliKey } from "@omnyo/host-daemon-contract";
 import {
   appUpdateProgressLabel,
@@ -21,8 +22,13 @@ export interface StaleProviderItem {
 export function useUpdateAttention() {
   const inventory = useUpdateInventory();
 
+  const machineHosts = useMemo(
+    () => inventory.machines.map((machine) => machine.host),
+    [inventory.machines],
+  );
+
   const machineAttention = useMachineAttention(
-    inventory.machines.map((machine) => machine.host),
+    machineHosts,
     inventory.isLoading,
   );
 

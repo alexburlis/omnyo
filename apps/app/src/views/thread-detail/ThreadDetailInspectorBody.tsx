@@ -84,10 +84,12 @@ export function ThreadDetailInspectorBody({
 
   const hasForks = (forksQuery.data?.length ?? 0) > 0;
 
+  const threadGitValue = useMemo(() => ({ git, mergeBase: null }), [git]);
+
   const detailsView =
     hasAnyThreadMetadata(metadata, hasForks) || hasInfoSections ? (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <ThreadGitProvider value={{ git, mergeBase: null }}>
+        <ThreadGitProvider value={threadGitValue}>
           <ThreadInspectorProvider value={inspector}>
             <ThreadMetadataContent {...metadata} />
           </ThreadInspectorProvider>

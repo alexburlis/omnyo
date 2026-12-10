@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body";
+import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body";
 
 export const SCROLL_FOOTER_ATTRIBUTE = "data-scroll-footer";
 
@@ -9,7 +9,7 @@ export function useStickyFooterAvailableHeight(
   ref: RefObject<HTMLElement | null>,
   enabled = true,
 ): number | null {
-  const bottomAnchor = useBottomAnchoredScroll();
+  const bottomAnchor = useBottomAnchoredScrollActions();
   const getScrollElement = bottomAnchor?.getScrollElement ?? null;
   const [availableHeight, setAvailableHeight] = useState<number | null>(null);
 

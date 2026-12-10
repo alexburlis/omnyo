@@ -13,7 +13,7 @@ import {
 import { useLocation } from "react-router-dom";
 import { parseMessageLink } from "@omnyo/client-core";
 import { appToast } from "@/components/ui/app-toast";
-import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body.js";
+import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body.js";
 import { revealTimelineRow } from "./reveal-timeline-row.js";
 
 interface SeqAnchoredRow {
@@ -378,7 +378,7 @@ export function useScrollToSearchedMessage(
   }: SearchMessagePaginationOptions = {},
 ): boolean {
   const { target, readLocationKey } = useSearchMessageLocation();
-  const bottomAnchor = useBottomAnchoredScroll();
+  const bottomAnchor = useBottomAnchoredScrollActions();
   const handledKeyRef = useRef<string | null>(null);
   const olderLoadAttemptKeyRef = useRef<string | null>(null);
   const targetLocationKey = target?.locationKey ?? null;

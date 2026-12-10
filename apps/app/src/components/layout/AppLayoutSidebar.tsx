@@ -1,4 +1,4 @@
-import { useState, type MouseEvent as ReactMouseEvent } from "react";
+import { Activity, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
   AppNavRail,
   NavRailSettingsButton,
@@ -234,16 +234,18 @@ export function AppLayoutSidebar({
                   showingPluginSidebar && entry.key === activeCacheKey;
 
                 const body = (
-                  <ThreadActionSurfaceVisibility visible={isActive}>
-                    <PluginPageSidebarBody
-                      panel={entry.pluginSidebar.panel}
-                      subPath={entry.pluginSidebar.subPath}
-                      scrollMemoryKey={entry.key}
-                      onResizeMouseDown={onResizeMouseDown}
-                      onResetSidebarWidth={onResetSidebarWidth}
-                      isResizing={isResizing}
-                    />
-                  </ThreadActionSurfaceVisibility>
+                  <Activity mode={isActive ? "visible" : "hidden"}>
+                    <ThreadActionSurfaceVisibility visible={isActive}>
+                      <PluginPageSidebarBody
+                        panel={entry.pluginSidebar.panel}
+                        subPath={entry.pluginSidebar.subPath}
+                        scrollMemoryKey={entry.key}
+                        onResizeMouseDown={onResizeMouseDown}
+                        onResetSidebarWidth={onResetSidebarWidth}
+                        isResizing={isResizing}
+                      />
+                    </ThreadActionSurfaceVisibility>
+                  </Activity>
                 );
 
                 return isActive ? (

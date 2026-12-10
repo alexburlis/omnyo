@@ -1,6 +1,8 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 const TOOL_ROW_HEIGHT = 32;
+
+const RAIL_ACTUAL_ROW_HEIGHT = 36;
 
 export function visibleRailToolCount(
   previous: number,
@@ -32,7 +34,12 @@ export function useRailToolFold({
   totalPinned: number;
 }): number {
   const [visible, setVisible] = useState<number | null>(null);
+  const blockedGrowTargetRef = useRef<number | null>(null);
   const count = Math.min(visible ?? totalPinned, totalPinned);
+
+  useLayoutEffect(() => {
+    blockedGrowTargetRef.current = null;
+  }, [totalPinned]);
 
   useLayoutEffect(() => {
     const rail = railRef.current;
@@ -56,7 +63,30 @@ export function useRailToolFold({
 
       const freeSpace = overflow < 0 ? overflow : gapSpace;
 
-      setVisible(visibleRailToolCount(count, totalPinned, freeSpace));
+      setVisible((previous) => {
+        const current = Math.min(previous ?? totalPinned, totalPinned);
+        const next = visibleRailToolCount(current, totalPinned, freeSpace);
+
+        if (next === current) return current;
+
+        if (next < current) {
+          blockedGrowTargetRef.current = current;
+
+          return next;
+        }
+
+        if (
+          blockedGrowTargetRef.current !== null &&
+          next >= blockedGrowTargetRef.current &&
+          freeSpace < RAIL_ACTUAL_ROW_HEIGHT + 4
+        ) {
+          return current;
+        }
+
+        blockedGrowTargetRef.current = null;
+
+        return next;
+      });
     };
 
     measure();
@@ -67,7 +97,7 @@ export function useRailToolFold({
     if (footer !== null) observer.observe(footer);
 
     return () => observer.disconnect();
-  }, [count, footerRef, railRef, totalPinned, trayRef]);
+  }, [footerRef, railRef, totalPinned, trayRef]);
 
   return count;
 }

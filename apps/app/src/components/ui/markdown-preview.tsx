@@ -2896,6 +2896,42 @@ function MarkdownPreviewComponent({
     );
   };
 
+  const directiveMountsValue = useMemo(
+    () => ({
+      mounts:
+        markdownPieces?.mounts ??
+        messageDirectiveMounts?.mounts ??
+        EMPTY_MOUNTED_MESSAGE_DIRECTIVES,
+      render: messageDirectiveMounts,
+    }),
+    [markdownPieces?.mounts, messageDirectiveMounts],
+  );
+
+  const hasThreadMentions = threadMentions !== undefined;
+
+  const mediaConfigValue = useMemo<MarkdownMediaConfig>(
+    () => ({
+      codeCollapse,
+      hasThreadMentions,
+      imagePolicy,
+      imageSourceOffset,
+      linkRouting,
+      preferredTheme,
+      rewriteLocalhostLinks,
+      setExpandedImage,
+    }),
+    [
+      codeCollapse,
+      hasThreadMentions,
+      imagePolicy,
+      imageSourceOffset,
+      linkRouting,
+      preferredTheme,
+      rewriteLocalhostLinks,
+      setExpandedImage,
+    ],
+  );
+
   return (
     <>
       <div
@@ -2908,27 +2944,8 @@ function MarkdownPreviewComponent({
         {frontmatter !== null ? (
           <MarkdownFrontmatter source={frontmatter} />
         ) : null}
-        <MessageDirectiveMountsContext.Provider
-          value={{
-            mounts:
-              markdownPieces?.mounts ??
-              messageDirectiveMounts?.mounts ??
-              EMPTY_MOUNTED_MESSAGE_DIRECTIVES,
-            render: messageDirectiveMounts,
-          }}
-        >
-          <MarkdownMediaContext.Provider
-            value={{
-              codeCollapse,
-              hasThreadMentions: threadMentions !== undefined,
-              imagePolicy,
-              imageSourceOffset,
-              linkRouting,
-              preferredTheme,
-              rewriteLocalhostLinks,
-              setExpandedImage,
-            }}
-          >
+        <MessageDirectiveMountsContext.Provider value={directiveMountsValue}>
+          <MarkdownMediaContext.Provider value={mediaConfigValue}>
             <MarkdownLeadParagraphContext.Provider value={leadParagraph}>
               {threadMentions === undefined ? (
                 renderedMarkdown
