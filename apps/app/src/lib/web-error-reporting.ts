@@ -172,7 +172,7 @@ export function scrubWebErrorEvent(
   return scrubBrowserErrorEvent(event, identity);
 }
 
-const DOM_EXCEPTION_DIAGNOSTICS: Readonly<
+const NAMED_RUNTIME_DIAGNOSTICS: Readonly<
   Record<
     string,
     {
@@ -202,8 +202,36 @@ const DOM_EXCEPTION_DIAGNOSTICS: Readonly<
     failureClass: "internal",
     failureCode: "dom_invalid_state",
   },
+  RangeError: {
+    failureClass: "internal",
+    failureCode: "web_range_error",
+  },
+  ReferenceError: {
+    failureClass: "internal",
+    failureCode: "web_reference_error",
+  },
+  URIError: {
+    failureClass: "internal",
+    failureCode: "web_uri_error",
+  },
 };
 
+function readReactInvariantCode(message: string): number | undefined {
+  const match = /Minified React error #(\d+)\b/u.exec(message);
+
+  if (match === null) return undefined;
+
+  const parsed = Number(match[1]);
+
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 99_999
+    ? parsed
+    : undefined;
+}
+
+/**
+ * Classifies a browser runtime failure into privacy-safe diagnostic metadata.
+ * Never returns raw error messages or dynamic error text.
+ */
 export function classifyWebRuntimeDiagnostic(
   error: unknown,
 ): ErrorDiagnosticContext | undefined {
@@ -244,8 +272,8 @@ export function classifyWebRuntimeDiagnostic(
     };
   }
 
-  if (errorName !== undefined && errorName in DOM_EXCEPTION_DIAGNOSTICS) {
-    const mapped = DOM_EXCEPTION_DIAGNOSTICS[errorName];
+  if (errorName !== undefined && errorName in NAMED_RUNTIME_DIAGNOSTICS) {
+    const mapped = NAMED_RUNTIME_DIAGNOSTICS[errorName];
 
     if (mapped !== undefined) {
       return {
@@ -335,12 +363,15 @@ export function classifyWebRuntimeDiagnostic(
   }
 
   if (/Minified React error #/u.test(message)) {
+    const reactErrorCode = readReactInvariantCode(message);
+
     return {
       operation: "web-runtime",
       stage: "execute",
       failureClass: "internal",
       outcome: "terminal",
       failureCode: "web_react_invariant",
+      ...(reactErrorCode === undefined ? {} : { reactErrorCode }),
     };
   }
 

@@ -288,6 +288,10 @@ const failureCodes = [
   "voice_upstream_error",
   "voice_empty_result",
   "voice_transcription_failed",
+  "claude_model_confirmation_rejected",
+  "claude_model_confirmation_timeout",
+  "claude_model_confirmation_transport",
+  "claude_model_confirmation_unknown",
   "startup_failed",
   "web_http_error",
   "web_request_timeout",
@@ -298,6 +302,9 @@ const failureCodes = [
   "web_chunk_load_failed",
   "web_resize_observer_loop",
   "web_react_invariant",
+  "web_range_error",
+  "web_reference_error",
+  "web_uri_error",
   "dom_abort_error",
   "dom_quota_exceeded",
   "dom_not_allowed",
@@ -370,6 +377,7 @@ interface GeneralErrorDiagnosticContext {
   transportCode?: (typeof transportCodes)[number];
   commandErrorCode?: (typeof commandErrorCodes)[number];
   failureCode?: (typeof failureCodes)[number];
+  reactErrorCode?: number;
   providerId?: (typeof providerIds)[number];
   providerCategory?: (typeof providerCategories)[number];
   httpMethod?: (typeof httpMethods)[number];
@@ -639,6 +647,7 @@ export function readErrorDiagnosticContext(
   const retryable: unknown = Reflect.get(value, "retryable");
   const operationId: unknown = Reflect.get(value, "operationId");
   const deadlineSite: unknown = Reflect.get(value, "deadlineSite");
+  const failureCode = readAllowedFailureCode(Reflect.get(value, "failureCode"));
 
   return assignDefined(context, {
     retryable: typeof retryable === "boolean" ? retryable : undefined,
@@ -655,7 +664,11 @@ export function readErrorDiagnosticContext(
     commandErrorCode: readAllowedCommandErrorCode(
       Reflect.get(value, "commandErrorCode"),
     ),
-    failureCode: readAllowedFailureCode(Reflect.get(value, "failureCode")),
+    failureCode,
+    reactErrorCode:
+      operation === "web-runtime" && failureCode === "web_react_invariant"
+        ? readBoundedField(value, "reactErrorCode", 99_999)
+        : undefined,
     providerId: readAllowedProviderId(Reflect.get(value, "providerId")),
     providerCategory: readAllowedProviderCategory(
       Reflect.get(value, "providerCategory"),
@@ -868,9 +881,14 @@ function diagnosticSummary(context: ErrorDiagnosticContext): string {
 
   const base = `${labels[context.operation]}: ${context.failureClass}`;
 
-  const withCode = context.failureCode
-    ? `${base} [${context.failureCode}]`
-    : base;
+  const codeLabel =
+    context.failureCode === undefined
+      ? undefined
+      : context.reactErrorCode !== undefined
+        ? `${context.failureCode} #${context.reactErrorCode}`
+        : context.failureCode;
+
+  const withCode = codeLabel ? `${base} [${codeLabel}]` : base;
 
   if (
     context.operation === "request" &&
@@ -1003,6 +1021,10 @@ export function scrubDiagnosticErrorEvent(
         if (result.tags !== undefined) {
           result.tags.failure_code = diagnostic.failureCode;
         }
+      }
+
+      if (diagnostic.reactErrorCode !== undefined) {
+        extraFingerprint.push(`react-${diagnostic.reactErrorCode}`);
       }
 
       if (diagnostic.providerId !== undefined && result.tags !== undefined) {

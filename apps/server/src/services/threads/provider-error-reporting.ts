@@ -184,18 +184,27 @@ function commandFailureClass(
   }
 }
 
-function modelConfirmationFailureClass(
-  code: string | null | undefined,
-): ErrorDiagnosticContext["failureClass"] | undefined {
+type ModelConfirmationFailureCode =
+  | "claude_model_confirmation_rejected"
+  | "claude_model_confirmation_timeout"
+  | "claude_model_confirmation_transport"
+  | "claude_model_confirmation_unknown";
+
+function resolveModelConfirmationDiagnostic(code: string | null | undefined):
+  | {
+      failureClass: ErrorDiagnosticContext["failureClass"];
+      failureCode: ModelConfirmationFailureCode;
+    }
+  | undefined {
   switch (code) {
     case "claude_model_confirmation_rejected":
-      return "sdk-rejected";
+      return { failureClass: "sdk-rejected", failureCode: code };
     case "claude_model_confirmation_timeout":
-      return "timeout";
+      return { failureClass: "timeout", failureCode: code };
     case "claude_model_confirmation_transport":
-      return "connection";
+      return { failureClass: "connection", failureCode: code };
     case "claude_model_confirmation_unknown":
-      return "unknown";
+      return { failureClass: "unknown", failureCode: code };
     default:
       return undefined;
   }
@@ -263,7 +272,7 @@ export function captureActionableProviderFailures(
     const commandCode = systemError?.commandErrorCode;
     const expectedFailure = systemError?.expectedFailure;
 
-    const modelConfirmationClass = modelConfirmationFailureClass(
+    const modelConfirmation = resolveModelConfirmationDiagnostic(
       systemError?.errorInfo?.providerCode,
     );
 
@@ -304,7 +313,6 @@ export function captureActionableProviderFailures(
         `Thread interrupted: ${interruptionCode} (${operationId})`,
       );
 
-      error.stack = undefined;
       captureProcessError(error, {
         level: "error",
         stage: "request",
@@ -328,19 +336,17 @@ export function captureActionableProviderFailures(
     const mappedProviderCategory = mapDomainProviderCategory(category);
 
     const resolvedFailureCode =
-      modelConfirmationClass !== undefined
-        ? undefined
+      modelConfirmation !== undefined
+        ? modelConfirmation.failureCode
         : commandCode === undefined
           ? mapProviderFailureCode(category)
           : mapStartupFailureCode(commandCode);
 
     const error = new Error(
-      modelConfirmationClass === undefined
+      modelConfirmation === undefined
         ? `Provider operation failed: ${resolvedFailureCode ?? "unknown"} (${operationId})`
-        : `Claude model confirmation failed: ${modelConfirmationClass} (${operationId})`,
+        : `Claude model confirmation failed: ${modelConfirmation.failureCode} (${operationId})`,
     );
-
-    error.stack = undefined;
 
     captureProcessError(error, {
       level: "error",
@@ -348,30 +354,31 @@ export function captureActionableProviderFailures(
       eventId,
       diagnostic: {
         operation:
-          modelConfirmationClass !== undefined
+          modelConfirmation !== undefined
             ? "claude-model-confirmation"
             : commandCode === undefined
               ? "provider-request"
               : "thread-startup",
         stage: "complete",
         failureClass:
-          modelConfirmationClass ?? commandFailureClass(commandCode, category),
+          modelConfirmation?.failureClass ??
+          commandFailureClass(commandCode, category),
         outcome: "terminal",
         retryable: false,
         dependency:
-          commandCode === undefined || modelConfirmationClass !== undefined
+          commandCode === undefined || modelConfirmation !== undefined
             ? "provider"
             : "host-daemon",
         operationId,
         attempt: failed.attemptNumber,
         providerId: safeProviderId,
-        ...(commandCode === undefined && modelConfirmationClass === undefined
+        ...(commandCode === undefined && modelConfirmation === undefined
           ? { providerCategory: mappedProviderCategory }
           : {}),
         ...(resolvedFailureCode === undefined
           ? {}
           : { failureCode: resolvedFailureCode }),
-        ...(commandCode !== undefined && modelConfirmationClass === undefined
+        ...(commandCode !== undefined && modelConfirmation === undefined
           ? {
               commandErrorCode:
                 readAllowedCommandErrorCode(commandCode) ?? "other",

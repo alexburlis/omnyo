@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
 import { execFile, spawn } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
   computeWebCompatibilityHash,
@@ -16,6 +17,16 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const distDirectory = join(repoRoot, "apps", "app", "dist");
 
+const sourcemapsDirectory = join(repoRoot, "apps", "app", ".sourcemaps");
+
+const uploadSourcemapsScript = join(
+  repoRoot,
+  "scripts",
+  "upload-web-sourcemaps.mjs",
+);
+
+const DEFAULT_SENTRY_ORG = "burlis-management-gmbh";
+
 const omnyo = process.env.OMNYO_CLI || "omnyo";
 
 function fail(message) {
@@ -23,9 +34,14 @@ function fail(message) {
   process.exit(1);
 }
 
-function run(command, args) {
+function run(command, args, options = {}) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(command, args, { cwd: repoRoot, stdio: "inherit" });
+    const child = spawn(command, args, {
+      cwd: repoRoot,
+      stdio: "inherit",
+      ...options,
+    });
+
     child.on("error", reject);
     child.on("close", (code) =>
       code === 0
@@ -33,6 +49,107 @@ function run(command, args) {
         : reject(new Error(`${command} ${args.join(" ")} exited with ${code}`)),
     );
   });
+}
+
+/** Parses CLI flags for `private:web` and rejects unknown or conflicting options. */
+export function parsePrivateWebArgs(argv) {
+  let prepareOnly = false;
+  let skipSourcemaps = false;
+  let requireSourcemaps = false;
+
+  for (const arg of argv) {
+    if (arg === "--prepare") {
+      prepareOnly = true;
+    } else if (arg === "--skip-sourcemaps") {
+      skipSourcemaps = true;
+    } else if (arg === "--require-sourcemaps") {
+      requireSourcemaps = true;
+    } else {
+      throw new Error(`unknown option ${arg}`);
+    }
+  }
+
+  if (skipSourcemaps && requireSourcemaps) {
+    throw new Error(
+      "--skip-sourcemaps and --require-sourcemaps cannot be combined",
+    );
+  }
+
+  return { prepareOnly, skipSourcemaps, requireSourcemaps };
+}
+
+/**
+ * Uploads prepared web sourcemaps to Sentry unless skipped or unconfigured.
+ * Missing tokens or transient failures warn unless `requireSourcemaps` is set.
+ */
+export async function uploadPrivateWebSourcemaps({
+  distDirectory: targetDistDir = distDirectory,
+  sourcemapsDirectory: targetSourcemapsDir = sourcemapsDirectory,
+  skipSourcemaps = false,
+  requireSourcemaps = false,
+  env = process.env,
+  exists = existsSync,
+  runCommand = run,
+  warn = (message) => process.stderr.write(`${message}\n`),
+  uploadScriptPath = uploadSourcemapsScript,
+  nodeExecutable = process.execPath,
+} = {}) {
+  if (skipSourcemaps) {
+    return { status: "skipped", reason: "flag" };
+  }
+
+  if (!exists(targetSourcemapsDir)) {
+    if (requireSourcemaps) {
+      throw new Error(`missing sourcemaps directory ${targetSourcemapsDir}`);
+    }
+
+    return { status: "skipped", reason: "missing-dir" };
+  }
+
+  const authToken = env.SENTRY_AUTH_TOKEN?.trim() ?? "";
+
+  if (authToken.length === 0) {
+    if (requireSourcemaps) {
+      throw new Error(
+        "SENTRY_AUTH_TOKEN is required when --require-sourcemaps is set",
+      );
+    }
+
+    warn(
+      "private:web: skipping Sentry sourcemap upload (SENTRY_AUTH_TOKEN not set)",
+    );
+
+    return { status: "skipped", reason: "missing-token" };
+  }
+
+  const org = env.SENTRY_ORG?.trim() || DEFAULT_SENTRY_ORG;
+
+  try {
+    await runCommand(
+      nodeExecutable,
+      [
+        uploadScriptPath,
+        "--dist",
+        targetDistDir,
+        "--sourcemaps",
+        targetSourcemapsDir,
+        "--org",
+        org,
+      ],
+      { env },
+    );
+
+    return { status: "uploaded", org };
+  } catch (error) {
+    if (requireSourcemaps) {
+      throw error;
+    }
+
+    const detail = error instanceof Error ? error.message : String(error);
+    warn(`private:web: Sentry sourcemap upload failed: ${detail}`);
+
+    return { status: "failed", org, error };
+  }
 }
 
 async function webStatus() {
@@ -59,80 +176,106 @@ async function isAncestor(ancestor, commit) {
   }
 }
 
-const args = new Set(process.argv.slice(2));
+async function main() {
+  const { prepareOnly, skipSourcemaps, requireSourcemaps } =
+    parsePrivateWebArgs(process.argv.slice(2));
 
-for (const arg of args) if (arg !== "--prepare") fail(`unknown option ${arg}`);
+  const commit = (
+    await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: repoRoot })
+  ).stdout.trim();
 
-const prepareOnly = args.has("--prepare");
+  const uncommitted = await uncommittedBuildInputs({ repoRoot, commit });
 
-const commit = (
-  await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: repoRoot })
-).stdout.trim();
-
-const uncommitted = await uncommittedBuildInputs({ repoRoot, commit });
-
-if (uncommitted.length > 0)
-  fail(
-    `commit or remove these build input changes first:\n  ${uncommitted.join("\n  ")}`,
-  );
-
-let status = null;
-
-if (!prepareOnly) {
-  status = await webStatus();
-
-  if (!status.supported)
+  if (uncommitted.length > 0)
     fail(
-      "the server's runtime has no packaged web-build.json, so it cannot take web-only updates. Ship a full Omnyo release.",
+      `commit or remove these build input changes first:\n  ${uncommitted.join("\n  ")}`,
     );
 
-  const compatibilityHash = await computeWebCompatibilityHash({
-    repoRoot,
-    commit,
+  let status = null;
+
+  if (!prepareOnly) {
+    status = await webStatus();
+
+    if (!status.supported)
+      fail(
+        "the server's runtime has no packaged web-build.json, so it cannot take web-only updates. Ship a full Omnyo release.",
+      );
+
+    const compatibilityHash = await computeWebCompatibilityHash({
+      repoRoot,
+      commit,
+    });
+
+    if (compatibilityHash !== status.compatibilityHash)
+      fail(
+        `runtime inputs changed since the server's runtime (${status.packagedSourceCommit}). This change needs a full Omnyo release.`,
+      );
+
+    if (
+      status.active &&
+      !(await isAncestor(status.active.sourceCommit, commit))
+    )
+      fail(
+        `the active web update (${status.active.sourceCommit}) is not part of ${commit}. Rebase onto it before publishing.`,
+      );
+  }
+
+  await run("pnpm", [
+    "exec",
+    "turbo",
+    "run",
+    "build",
+    "--filter=@omnyo/app^...",
+  ]);
+
+  await run("pnpm", ["--filter", "@omnyo/app", "run", "build"]);
+
+  const build = await writeWebBuildManifest({ repoRoot, distDirectory });
+
+  if (build.sourceCommit !== commit)
+    fail(`the web build is stamped ${build.sourceCommit}, not ${commit}`);
+
+  process.stdout.write(
+    `private:web: prepared ${build.files.length} files for ${commit} (compatibility ${build.compatibilityHash.slice(0, 12)})\n`,
+  );
+
+  if (prepareOnly) return;
+
+  await uploadPrivateWebSourcemaps({
+    distDirectory,
+    sourcemapsDirectory,
+    skipSourcemaps,
+    requireSourcemaps,
   });
 
-  if (compatibilityHash !== status.compatibilityHash)
+  await run(omnyo, [
+    "updates",
+    "web",
+    "apply",
+    "--directory",
+    distDirectory,
+    ...(status.active ? ["--replace-active", status.active.id] : []),
+  ]);
+
+  const applied = await webStatus();
+
+  if (applied.active?.sourceCommit !== commit)
     fail(
-      `runtime inputs changed since the server's runtime (${status.packagedSourceCommit}). This change needs a full Omnyo release.`,
+      `the server reports ${applied.active?.sourceCommit ?? "the packaged interface"} as active, not ${commit}`,
     );
 
-  if (status.active && !(await isAncestor(status.active.sourceCommit, commit)))
-    fail(
-      `the active web update (${status.active.sourceCommit}) is not part of ${commit}. Rebase onto it before publishing.`,
-    );
+  process.stdout.write(
+    `private:web: web update ${applied.active.id.slice(0, 12)} for ${commit} is active. Reload open Omnyo windows to use it.\n`,
+  );
 }
 
-await run("pnpm", ["exec", "turbo", "run", "build", "--filter=@omnyo/app^..."]);
+const invokedPath = process.argv[1];
 
-await run("pnpm", ["--filter", "@omnyo/app", "run", "build"]);
-
-const build = await writeWebBuildManifest({ repoRoot, distDirectory });
-
-if (build.sourceCommit !== commit)
-  fail(`the web build is stamped ${build.sourceCommit}, not ${commit}`);
-
-process.stdout.write(
-  `private:web: prepared ${build.files.length} files for ${commit} (compatibility ${build.compatibilityHash.slice(0, 12)})\n`,
-);
-
-if (prepareOnly) process.exit(0);
-
-await run(omnyo, [
-  "updates",
-  "web",
-  "apply",
-  "--directory",
-  distDirectory,
-  ...(status.active ? ["--replace-active", status.active.id] : []),
-]);
-
-const applied = await webStatus();
-
-if (applied.active?.sourceCommit !== commit)
-  fail(
-    `the server reports ${applied.active?.sourceCommit ?? "the packaged interface"} as active, not ${commit}`,
-  );
-
-process.stdout.write(
-  `private:web: web update ${applied.active.id.slice(0, 12)} for ${commit} is active. Reload open Omnyo windows to use it.\n`,
-);
+if (
+  invokedPath &&
+  import.meta.url === pathToFileURL(realpathSync(invokedPath)).href
+) {
+  main().catch((error) => {
+    fail(error instanceof Error ? error.message : String(error));
+  });
+}

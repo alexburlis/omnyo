@@ -1187,4 +1187,100 @@ describe("web runtime error classification", () => {
       },
     });
   });
+
+  it("extracts bounded reactErrorCode and maps standard DOMException and JS error subclasses", async () => {
+    const { envelopes, transport } = recordingTransport();
+    applyWebErrorReporting(TARGET, transport);
+    const client = getClient();
+
+    captureException(
+      new Error(
+        "Minified React error #310; visit https://react.dev/errors/310?args[]=private-hook-state",
+      ),
+    );
+    captureException(new Error("Minified React error #private-non-numeric"));
+    captureException(new RangeError("private-range-detail"));
+    captureException(new ReferenceError("private-ref-detail"));
+    captureException(new URIError("private-uri-detail"));
+    captureException(new DOMException("private-abort-detail", "AbortError"));
+    captureException(
+      new DOMException("private-permission-detail", "NotAllowedError"),
+    );
+    captureException(
+      new DOMException("private-state-detail", "InvalidStateError"),
+    );
+    captureException(
+      new DOMException("private-security-detail", "SecurityError"),
+    );
+
+    await client?.flush(1_000);
+    const events = sentEvents(envelopes);
+    expect(events).toHaveLength(9);
+    expect(JSON.stringify(events)).not.toContain("private-");
+    expect(JSON.stringify(events)).not.toContain("react.dev");
+
+    expect(events[0]).toMatchObject({
+      tags: { service: "web", failure_code: "web_react_invariant" },
+      fingerprint: [
+        "{{ default }}",
+        "web-runtime",
+        "internal",
+        "web_react_invariant",
+        "react-310",
+      ],
+      contexts: {
+        diagnostic: {
+          operation: "web-runtime",
+          stage: "execute",
+          failureClass: "internal",
+          outcome: "terminal",
+          failureCode: "web_react_invariant",
+          reactErrorCode: 310,
+        },
+      },
+      exception: {
+        values: [
+          {
+            value: "Web runtime error: internal [web_react_invariant #310]",
+          },
+        ],
+      },
+    });
+
+    expect(events[1]).toMatchObject({
+      tags: { service: "web", failure_code: "web_react_invariant" },
+      contexts: {
+        diagnostic: {
+          operation: "web-runtime",
+          failureCode: "web_react_invariant",
+        },
+      },
+    });
+    expect(
+      (events[1]?.contexts as Record<string, unknown> | undefined)?.diagnostic,
+    ).not.toHaveProperty("reactErrorCode");
+
+    const expectedCodes = [
+      "web_range_error",
+      "web_reference_error",
+      "web_uri_error",
+      "dom_abort_error",
+      "dom_not_allowed",
+      "dom_invalid_state",
+      "dom_security_error",
+    ];
+
+    for (let index = 0; index < expectedCodes.length; index += 1) {
+      const code = expectedCodes[index]!;
+      expect(events[index + 2]).toMatchObject({
+        tags: { service: "web", failure_code: code },
+        contexts: {
+          diagnostic: {
+            operation: "web-runtime",
+            failureCode: code,
+          },
+        },
+      });
+    }
+  });
 });

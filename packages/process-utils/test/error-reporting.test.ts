@@ -1115,4 +1115,89 @@ describe("uncaught timeout and command error code diagnostics", () => {
       failureCode: "fs_enospc",
     });
   });
+
+  it("preserves bounded reactErrorCode and new failureCodes while stripping unsafe reactErrorCode inputs", () => {
+    const reactEvent = scrubErrorReportEvent(
+      createErrorEvent({
+        exception: { values: [{ type: "Error", value: "private-message" }] },
+        contexts: {
+          diagnostic: {
+            operation: "web-runtime",
+            stage: "execute",
+            failureClass: "internal",
+            outcome: "terminal",
+            failureCode: "web_react_invariant",
+            reactErrorCode: 310,
+          },
+        },
+      }),
+      homeDir,
+      { service: "web", release: "web-development" },
+    );
+
+    expect(reactEvent.tags).toMatchObject({
+      service: "web",
+      failure_code: "web_react_invariant",
+    });
+    expect(reactEvent.contexts?.diagnostic).toMatchObject({
+      failureCode: "web_react_invariant",
+      reactErrorCode: 310,
+    });
+    expect(reactEvent.exception?.values?.[0]?.value).toBe(
+      "Web runtime error: internal [web_react_invariant #310]",
+    );
+    expect(reactEvent.fingerprint).toEqual([
+      "{{ default }}",
+      "web-runtime",
+      "internal",
+      "web_react_invariant",
+      "react-310",
+    ]);
+
+    const unsafeReact = scrubErrorReportEvent(
+      createErrorEvent({
+        contexts: {
+          diagnostic: {
+            operation: "web-runtime",
+            stage: "execute",
+            failureClass: "internal",
+            outcome: "terminal",
+            failureCode: "web_null_dereference",
+            reactErrorCode: 310,
+          },
+        },
+      }),
+      homeDir,
+      { service: "web" },
+    );
+
+    expect(unsafeReact.contexts?.diagnostic).not.toHaveProperty(
+      "reactErrorCode",
+    );
+
+    const confirmation = scrubErrorReportEvent(
+      createErrorEvent({
+        exception: { values: [{ type: "Error", value: "raw" }] },
+        contexts: {
+          diagnostic: {
+            operation: "claude-model-confirmation",
+            stage: "complete",
+            failureClass: "sdk-rejected",
+            outcome: "terminal",
+            failureCode: "claude_model_confirmation_rejected",
+          },
+        },
+      }),
+      homeDir,
+      { service: "coordinator", release: "1.0.73" },
+    );
+
+    expect(confirmation.tags).toMatchObject({
+      service: "coordinator",
+      failure_code: "claude_model_confirmation_rejected",
+    });
+    expect(confirmation.exception?.values?.[0]?.value).toBe(
+      "Claude model confirmation failed: sdk-rejected [claude_model_confirmation_rejected]",
+    );
+  });
 });

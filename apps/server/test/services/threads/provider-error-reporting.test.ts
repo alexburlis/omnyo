@@ -590,3 +590,59 @@ it("does not replay a failure observed while diagnostic choice was off", async (
     expect(capture).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  ["claude_model_confirmation_rejected", "sdk-rejected"],
+  ["claude_model_confirmation_timeout", "timeout"],
+  ["claude_model_confirmation_transport", "connection"],
+  ["claude_model_confirmation_unknown", "unknown"],
+] as const)(
+  "includes allowlisted failureCode and owned stack frames for %s",
+  async (providerCode, expectedClass) => {
+    const capture = vi
+      .spyOn(reporting, "captureProcessError")
+      .mockImplementation(() => {});
+
+    await withTestHarness(async (harness) => {
+      const { thread } = seedFailure(harness, null, "actionable", Date.now(), {
+        providerId: "claude-code",
+        detail: "private-confirmation-detail",
+      });
+
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        sequence:
+          getLatestThreadSequence(harness.db, { threadId: thread.id }) + 1,
+        type: "system/error",
+        scope: { kind: "thread" },
+        data: {
+          code: "thread_command_failed",
+          commandErrorCode: "command_failed",
+          expectedFailure: false,
+          message: "private-provider-message",
+          errorInfo: {
+            category: "unknown",
+            providerCode,
+            httpStatusCode: null,
+          },
+        },
+      });
+
+      captureActionableProviderFailures(harness.db, [thread.id]);
+      expect(capture).toHaveBeenCalledTimes(1);
+
+      const [capturedError, options] = capture.mock.calls[0]!;
+      expect(capturedError).toBeInstanceOf(Error);
+      expect((capturedError as Error).stack).toContain(
+        "captureActionableProviderFailures",
+      );
+      expect(options?.diagnostic).toMatchObject({
+        operation: "claude-model-confirmation",
+        failureClass: expectedClass,
+        failureCode: providerCode,
+        dependency: "provider",
+        providerId: "claude-code",
+      });
+    });
+  },
+);
