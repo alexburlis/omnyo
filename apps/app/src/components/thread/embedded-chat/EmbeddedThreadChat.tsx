@@ -32,10 +32,8 @@ import {
   THREAD_TIMELINE_SHELL_PROPS,
 } from "@/components/ui/page-shell.js";
 import { useChatWidthClassName } from "@/lib/chat-width-preference";
-import {
-  FollowUpPromptBox,
-  type FollowUpComposerProps,
-} from "@/components/promptbox/FollowUpPromptBox";
+import { LazyFollowUpPromptBox } from "@/components/promptbox/LazyFollowUpPromptBox";
+import type { FollowUpComposerProps } from "@/components/promptbox/FollowUpPromptBox";
 import {
   useComposerHostDraftNotifier,
   useComposerHostSelection,
@@ -1133,7 +1131,7 @@ function EmbeddedThreadChatWithComposer({
     <div className={cn("relative", surfaceClassName)}>
       <OverflowFade placement="above" tone={surfaceTone} />
       <div className="px-4 pb-4 pt-2">
-        <FollowUpPromptBox
+        <LazyFollowUpPromptBox
           attachments={bottomAttachmentsConfig}
           attention={null}
           stack={null}

@@ -14,6 +14,7 @@ import { appToast } from "@/components/ui/app-toast";
 import { formatErrorForDisplay } from "@/lib/http-error";
 import { usePluginFrontendsSettled } from "@/lib/plugin-frontend-boot-state";
 import { schedulePluginFrontendReconcile } from "@/lib/plugin-frontend-lazy";
+import { CoreThreadList } from "./CoreThreadList";
 import { ThreadListPlaceholder } from "./ThreadListPlaceholder";
 import { useLocationProject, useSidebarScope } from "./sidebarScope";
 import type { ThreadListReplacement } from "./threadListProvider";
@@ -89,6 +90,28 @@ export function PluginThreadList({
     }
   }, [queryClient]);
 
+  if (replacement.kind === "core") {
+    return <CoreThreadList onNavigate={onNavigate} />;
+  }
+
+  if (replacement.kind === "preferences-error") {
+    return (
+      <div role="alert" className="p-3 text-sm">
+        <p>Couldn’t load chat list preferences.</p>
+        <button
+          type="button"
+          onClick={() =>
+            void queryClient.refetchQueries({
+              queryKey: uiPreferencesQueryKey(),
+            })
+          }
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   if (replacement.kind === "loading") {
     return <ThreadListPlaceholder state={{ kind: "loading" }} />;
   }
@@ -129,7 +152,13 @@ export function PluginThreadList({
           />
         )}
         onCrash={handleCrash}
-        pendingFallback={<ThreadListPlaceholder state={{ kind: "loading" }} />}
+        pendingFallback={
+          replacement.kind === "plugin" && replacement.corePendingFallback ? (
+            <CoreThreadList onNavigate={onNavigate} />
+          ) : (
+            <ThreadListPlaceholder state={{ kind: "loading" }} />
+          )
+        }
       >
         <List
           activeThreadId={effectiveActiveThreadId}

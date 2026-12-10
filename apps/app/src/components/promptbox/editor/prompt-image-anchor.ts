@@ -56,16 +56,6 @@ export function pendingImageAnchorPath(batchId: string, index: number): string {
   return `${PENDING_IMAGE_ANCHOR_PREFIX}${batchId}:${index}`;
 }
 
-const pendingImageAnchorFiles = new WeakMap<File, string>();
-
-export function registerPendingImageAnchorFile(file: File, path: string) {
-  pendingImageAnchorFiles.set(file, path);
-}
-
-export function pendingImageAnchorPathForFile(file: File): string | null {
-  return pendingImageAnchorFiles.get(file) ?? null;
-}
-
 export function isPendingImageAnchorPath(path: string): boolean {
   return path.startsWith(PENDING_IMAGE_ANCHOR_PREFIX);
 }

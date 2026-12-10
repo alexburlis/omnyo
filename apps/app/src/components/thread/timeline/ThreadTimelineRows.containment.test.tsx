@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
@@ -10,6 +16,7 @@ import {
   conversationRow,
   turnRow,
 } from "@/test/fixtures/thread-timeline-rows";
+import { BottomAnchorContext } from "@/components/ui/bottom-anchored-scroll-body";
 import { ThreadTimelineRows } from "./ThreadTimelineRows";
 
 afterEach(() => {
@@ -36,6 +43,71 @@ function nextAnimationFrame(): Promise<void> {
 }
 
 describe("ThreadTimelineRows row containment", () => {
+  it("mounts only the six latest real message bodies before paint and reveals older history on demand", () => {
+    vi.stubGlobal(
+      "requestAnimationFrame",
+      vi.fn(() => 1),
+    );
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const viewport = document.createElement("div");
+    Object.defineProperties(viewport, {
+      clientHeight: { value: 500 },
+      scrollHeight: { value: 1200 },
+    });
+    const client = new QueryClient();
+
+    const rows = Array.from({ length: 40 }, (_, seq) =>
+      conversationRow({
+        id: `initial-${seq}`,
+        role: "user",
+        text: `Real message ${seq}`,
+        seq: seq + 1,
+      }),
+    );
+
+    const view = render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            <BottomAnchorContext
+              value={{
+                getScrollElement: () => viewport,
+                isAtBottom: true,
+                scrollToBottom() {},
+                scrollElementIntoView() {},
+                scrollElementIntoViewClampedToMaxScroll() {},
+                holdContentPosition({ update }) {
+                  update();
+                },
+              }}
+            >
+              <ThreadTimelineRows
+                threadId="thr_main"
+                timelineRows={rows}
+                workspaceRootPath={undefined}
+              />
+            </BottomAnchorContext>
+          </TooltipProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    expect(
+      view.container.querySelectorAll("[data-timeline-row-id]"),
+    ).toHaveLength(6);
+    expect(screen.queryByText("Real message 0")).toBeNull();
+    expect(screen.getByText("Real message 39")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show earlier messages" }),
+    );
+    expect(
+      view.container.querySelectorAll("[data-timeline-row-id]"),
+    ).toHaveLength(40);
+    expect(screen.getByText("Real message 0")).toBeTruthy();
+    view.unmount();
+    client.clear();
+  });
+
   it("keeps ordinary rows mounted and restores measured deep history when it enters the viewport", () => {
     let report = (_row: Element, _visible: boolean) => {};
 

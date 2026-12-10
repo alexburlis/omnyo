@@ -1,6 +1,5 @@
 import { assertBrowserStorageMigrationV1 } from "./lib/legacy-browser-storage-v1";
 import { importLegacyBrowserPreferences } from "./lib/legacy-browser-preferences";
-import "./app.css";
 
 function showStartupError(headingText: string, detailText: string): void {
   const root = document.getElementById("root");
@@ -35,6 +34,8 @@ async function startApp(): Promise<void> {
   importLegacyBrowserPreferences();
 
   try {
+    if (window.__omnyoPrioritizeSavedRead)
+      await window.__omnyoPrioritizeSavedRead();
     await import("./app-entry");
   } catch {
     showStartupError("Could not start the app", "Reload to try again.");

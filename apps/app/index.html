@@ -17,17 +17,89 @@
           settled: false,
           result: null,
         };
-        boot.promise = fetch(
-          "/api/v1/boot?parts=systemConfig,uiPreferences,serverMove,appUpdate,pluginInstallJobs,pluginUpdateJobs,hosts,sidebarBootstrap,plugins,systemVersion,systemProviders,pluginSafeMode,threadAttention",
-          {
-            credentials: "same-origin",
-            cache: "no-store",
-            headers: {
-              "x-omnyo-app-surface": surface,
-              "x-omnyo-boot-compact": "1",
-            },
+        var options = {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {
+            "x-omnyo-app-surface": surface,
+            "x-omnyo-boot-compact": "1",
           },
-        )
+        };
+        var threadRoute =
+          /^(?:\/projects\/[^/]+)?\/threads\/(thr_[a-zA-Z0-9_-]+)\/?$/.exec(
+            location.pathname,
+          );
+        var parts =
+          "systemConfig,uiPreferences,serverMove,appUpdate,pluginInstallJobs,pluginUpdateJobs,hosts,sidebarBootstrap,plugins,systemVersion,systemProviders,pluginSafeMode,threadAttention";
+        if (threadRoute) {
+          // Launch independent, authenticated reads while the route code downloads.
+          // The first matching SDK request takes ownership of each response.
+          parts = "systemConfig";
+          var threadPath = "/api/v1/threads/" + threadRoute[1];
+          var timeline =
+            threadPath +
+            "/timeline?deferContent=false&deltaFormat=assistant-text-append-v1&runtimeIdentity=server-v1";
+          if (window.matchMedia("(max-width: 767px)").matches)
+            timeline += "&segmentLimit=8";
+          var reads = new Map();
+          var initialPath = location.pathname;
+          var key = function (url) {
+            var search = new URLSearchParams(url.search);
+            search.sort();
+            return url.pathname + "?" + search.toString();
+          };
+          for (var path of [
+            threadPath + "?include=environment,host",
+            timeline,
+            "/api/v1/server/runtime",
+            "/api/v1/sidebar-bootstrap",
+            "/api/v1/team/me",
+            "/api/v1/preferences/ui",
+          ]) {
+            var response = fetch(path, options);
+            response.catch(function () {});
+            reads.set(key(new URL(path, location.origin)), response);
+          }
+          setTimeout(function () {
+            reads.clear();
+          }, 20000);
+          window.__omnyoPeekRouteRead = function (url) {
+            if (
+              url.origin !== location.origin ||
+              location.pathname !== initialPath ||
+              Date.now() - boot.startedAt > 20000
+            )
+              return null;
+            var response = reads.get(key(url));
+            return response
+              ? response.then(function (value) {
+                  return value.clone();
+                })
+              : null;
+          };
+          window.__omnyoTakeRouteRead = function (url) {
+            if (
+              url.origin !== location.origin ||
+              location.pathname !== initialPath ||
+              Date.now() - boot.startedAt > 20000
+            ) {
+              reads.clear();
+              return null;
+            }
+            var request = key(url);
+            var response = reads.get(request);
+            reads.delete(request);
+            return response || null;
+          };
+          window.addEventListener(
+            "pagehide",
+            function () {
+              reads.clear();
+            },
+            { once: true },
+          );
+        }
+        boot.promise = fetch("/api/v1/boot?parts=" + parts, options)
           .then(function (response) {
             return response.text().then(function (text) {
               return {
@@ -50,6 +122,7 @@
           );
         boot.promise.catch(function () {});
         window.__omnyoBootV1 = boot;
+        window.dispatchEvent(new Event("omnyo-route-reads-ready"));
       })();
     </script>
     <script>

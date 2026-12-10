@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { teamRoleSchema } from "./team.js";
 import { threadGroupSchema } from "./thread-groups.js";
 import {
   FILE_LIST_QUERY_MAX_LENGTH,
@@ -499,7 +500,14 @@ export type ProjectWithThreadsResponse = z.infer<
   typeof projectWithThreadsResponseSchema
 >;
 
+export const sidebarReadPrincipalSchema = z.object({
+  userId: z.string().min(1),
+  role: teamRoleSchema,
+  hasExecutionHost: z.boolean(),
+});
+
 export const sidebarBootstrapResponseSchema = z.object({
+  readPrincipal: sidebarReadPrincipalSchema.optional(),
   sections: z.array(threadSectionSchema),
   groups: z.array(threadGroupSchema),
   orderedProjectIds: z.array(z.string().min(1)),

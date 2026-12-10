@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { z } from "zod";
@@ -15,6 +16,17 @@ const appRuntimeFileSchema = z.object({
 });
 
 export type AppRuntimeFile = z.infer<typeof appRuntimeFileSchema>;
+
+export function computeBootServerIdentity(
+  dataDir: string,
+  primaryHostId: string | null,
+): string {
+  return createHash("sha256")
+    .update(
+      `omnyo-boot-identity-v1\u0000${dataDir}\u0000${primaryHostId ?? ""}`,
+    )
+    .digest("hex");
+}
 
 interface WriteAppRuntimeFileArgs {
   dataDir: string;

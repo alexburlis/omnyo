@@ -14,7 +14,12 @@ import {
 import { defaultAppSettings, type AppSettings } from "@omnyo/domain";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setThreadOpenReadAuthority } from "@/hooks/cache-owners/thread-open-read-authority";
 import { OnboardingGate } from "./OnboardingGate";
+
+vi.mock("@/lib/enrolled-chat-read-scope", () => ({
+  getEnrolledChatReadScope: () => "enrolled",
+}));
 
 const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
@@ -86,6 +91,7 @@ function renderGate() {
 }
 
 beforeEach(() => {
+  setThreadOpenReadAuthority(null);
   window.localStorage.clear();
   mocks.teamMeData = undefined;
   mocks.teamMeFetching = false;
@@ -258,4 +264,28 @@ describe("OnboardingGate", () => {
     expect(screen.getByText("App shell")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
   });
+});
+
+it("opens a granted read-only route with configuration and membership still pending, then closes it on revocation", () => {
+  mocks.useSystemConfig.mockReturnValue({ data: undefined, isError: false });
+  mocks.teamMeFetching = true;
+  const { view } = renderGate();
+  expect(screen.queryByText("App shell")).toBeNull();
+  act(() =>
+    setThreadOpenReadAuthority({
+      source: "grant",
+      enrollment: "enrolled",
+      memberId: "member",
+      runtimeId: "runtime",
+      expiresAt: Date.now() + 1000,
+      projectIds: new Set(["project"]),
+      threadIds: new Set(["thread"]),
+    }),
+  );
+  expect(screen.getByText("App shell")).toBeTruthy();
+  expect(mocks.memberMutate).not.toHaveBeenCalled();
+  act(() => setThreadOpenReadAuthority(null));
+  expect(screen.queryByText("App shell")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Opening Omnyo…");
+  view.unmount();
 });

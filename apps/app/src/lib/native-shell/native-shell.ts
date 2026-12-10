@@ -76,6 +76,8 @@ const KNOWN_CAPABILITIES: Record<NativeCapability, true> = {
   "safe-area": true,
   "open-native": true,
   "keep-awake": true,
+  "read-replica-scope": true,
+  "read-replica-grant": true,
   "refresh-auth": true,
   "open-settings": true,
   "share-file": true,

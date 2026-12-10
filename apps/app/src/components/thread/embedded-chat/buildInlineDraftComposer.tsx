@@ -1,9 +1,9 @@
 import type { PromptDraftState } from "@omnyo/client-core";
-import {
-  FollowUpPromptBox,
-  type FollowUpComposerProps,
-  type FollowUpPromptBoxProps,
-  type FollowUpSubmitMode,
+import { LazyFollowUpPromptBox } from "@/components/promptbox/LazyFollowUpPromptBox";
+import type {
+  FollowUpComposerProps,
+  FollowUpPromptBoxProps,
+  FollowUpSubmitMode,
 } from "@/components/promptbox/FollowUpPromptBox";
 import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
 
@@ -37,7 +37,7 @@ export interface InlineDraftComposerOptions {
 
 export function buildInlineDraftComposer(options: InlineDraftComposerOptions) {
   return (
-    <FollowUpPromptBox
+    <LazyFollowUpPromptBox
       id={options.composerId}
       attachments={options.attachments}
       attention={null}

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const BOOT_SNAPSHOT_DATABASE = "omnyo-boot-snapshot";
 
-export const BOOT_SNAPSHOT_DATABASE_VERSION = 1;
+export const BOOT_SNAPSHOT_DATABASE_VERSION = 2;
 
 const BOOT_SNAPSHOT_STORE = "records";
 
@@ -51,13 +51,51 @@ function openDatabase(): Promise<IDBDatabase | null> {
           }
 
           request.onupgradeneeded = () => {
-            if (!request.result.objectStoreNames.contains(BOOT_SNAPSHOT_STORE))
+            if (
+              !request.result.objectStoreNames.contains(BOOT_SNAPSHOT_STORE)
+            ) {
               request.result.createObjectStore(BOOT_SNAPSHOT_STORE, {
                 keyPath: "origin",
               });
+
+              return;
+            }
+
+            const cursor = request.transaction
+              ?.objectStore(BOOT_SNAPSHOT_STORE)
+              .openCursor();
+
+            if (!cursor) return;
+            cursor.onsuccess = () => {
+              const row = cursor.result;
+
+              if (!row) return;
+              const parsed = bootSnapshotRecordSchema.safeParse(row.value);
+
+              if (
+                parsed.success &&
+                ("shelvedThreads" in parsed.data.parts ||
+                  "threadAttention" in parsed.data.parts)
+              ) {
+                delete parsed.data.parts.shelvedThreads;
+                delete parsed.data.parts.threadAttention;
+                row.update(parsed.data);
+              }
+
+              row.continue();
+            };
           };
 
-          request.onsuccess = () => resolve(request.result);
+          request.onsuccess = () => {
+            const db = request.result;
+            db.onversionchange = () => {
+              db.close();
+              databasePromise = null;
+            };
+
+            resolve(db);
+          };
+
           request.onerror = () => resolve(null);
           request.onblocked = () => resolve(null);
         });

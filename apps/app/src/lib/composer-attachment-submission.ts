@@ -3,8 +3,10 @@ import {
   type PromptDraftAttachment,
   type PromptDraftState,
 } from "@omnyo/client-core";
-import { pendingImageAnchorPathForFile } from "@/components/promptbox/editor/prompt-image-anchor";
-import { uploadedAttachmentSource } from "@/components/promptbox/usePendingAttachmentUploads";
+import {
+  pendingImageAnchorPathForFile,
+  uploadedAttachmentSource,
+} from "@/components/promptbox/usePendingAttachmentUploads";
 import type { PromptInput } from "@omnyo/domain";
 import type { CapturedAttachmentUploads } from "@/components/promptbox/usePendingAttachmentUploads";
 import type { PromptDraftScope } from "@/hooks/usePromptDraftStorage";

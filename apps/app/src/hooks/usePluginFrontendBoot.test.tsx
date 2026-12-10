@@ -87,7 +87,7 @@ describe("usePluginFrontendBoot", () => {
     expect(mocks.bootPluginFrontends).toHaveBeenCalledTimes(1);
   });
 
-  it("boots immediately on a chat route before conversation paint", async () => {
+  it("defers optional plugins on a chat route until paint and idle", async () => {
     window.history.replaceState(
       null,
       "",
@@ -95,6 +95,11 @@ describe("usePluginFrontendBoot", () => {
     );
     renderHook(() => usePluginFrontendBoot());
     await flushMicrotasks();
+    expect(mocks.bootPluginFrontends).not.toHaveBeenCalled();
+    await act(async () => {
+      markRouteContentPainted();
+      await vi.advanceTimersByTimeAsync(50);
+    });
     expect(mocks.bootPluginFrontends).toHaveBeenCalledTimes(1);
   });
 

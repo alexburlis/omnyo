@@ -9,8 +9,10 @@ import {
 } from "./composer-attachment-submission";
 import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { recoverInterruptedComposerSubmissions } from "./composer-submission-journal";
-import { registerPendingImageAnchorFile } from "@/components/promptbox/editor/prompt-image-anchor";
-import { recordUploadedAttachmentSource } from "@/components/promptbox/usePendingAttachmentUploads";
+import {
+  recordUploadedAttachmentSource,
+  registerPendingImageAnchorFile,
+} from "@/components/promptbox/usePendingAttachmentUploads";
 
 const scope = {
   kind: "thread",

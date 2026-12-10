@@ -6,8 +6,15 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Provider as JotaiProvider, createStore } from "jotai";
 import { ThreadGitProvider, useThreadGit } from "./ThreadGitContext";
 import {
@@ -36,6 +43,7 @@ import {
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
+import { LazyThreadSecondaryPanel } from "@/components/secondary-panel/lazySecondaryPanelComponents";
 import { ThreadDetailSecondaryContent } from "./ThreadDetailSecondaryContent";
 import {
   DefaultPaneContextProvider,
@@ -146,14 +154,6 @@ vi.mock(
 
     return {
       ...actual,
-      ThreadMetadataCard: ({
-        children,
-      }: ComponentProps<typeof actual.ThreadMetadataCard>) =>
-        React.createElement(
-          "div",
-          { "data-testid": "metadata-card" },
-          children,
-        ),
       ThreadMetadataContent: (
         _props: ComponentProps<typeof actual.ThreadMetadataContent>,
       ) =>
@@ -435,6 +435,13 @@ function renderThreadDetail(
   );
 }
 
+beforeAll(async () => {
+  await Promise.all([
+    LazyThreadSecondaryPanel.preload(),
+    import("./ThreadDetailInspectorBody"),
+  ]);
+}, 120_000);
+
 afterEach(() => {
   cleanup();
   publishedHostedPanel = null;
@@ -548,17 +555,18 @@ describe("ThreadDetailSecondaryContent", () => {
     expect(panelGroup.contains(timelinePanel)).toBe(true);
     expect(panelGroup.contains(sidePanel)).toBe(true);
     expect(timelinePanel.contains(screen.getByTestId("footer"))).toBe(true);
-    expect(sidePanel.textContent).toContain("No thread details available.");
+    expect(
+      await within(sidePanel).findByText("No thread details available."),
+    ).toBeTruthy();
   });
 
   it("keeps the thread metadata loading presentation in the panel", async () => {
     renderThreadDetail(false, true);
 
-    expect(
-      (await screen.findByTestId("inline-secondary-panel")).contains(
-        screen.getByTestId("metadata-card"),
-      ),
-    ).toBe(true);
+    const panel = await screen.findByTestId("inline-secondary-panel");
+    await waitFor(() =>
+      expect(panel.querySelectorAll("dl .animate-pulse")).toHaveLength(8),
+    );
   });
 
   it("pins a split browser pane to its tab and gates native commands by pane focus", async () => {
@@ -649,7 +657,7 @@ describe("ThreadDetailSecondaryContent", () => {
     ).toBe("thread-2");
   });
 
-  it("only requests the forks list while the secondary panel is open", () => {
+  it("mounts the forks query when the Info panel opens", async () => {
     const props = createProps();
 
     const { rerender } = render(
@@ -665,15 +673,7 @@ describe("ThreadDetailSecondaryContent", () => {
       </MemoryRouter>,
     );
 
-    expect(useThreadsMock).toHaveBeenLastCalledWith(
-      {
-        projectId: "proj-test",
-        sourceThreadId: "thread-1",
-        originKind: "fork",
-        archived: false,
-      },
-      { enabled: false },
-    );
+    expect(useThreadsMock).not.toHaveBeenCalled();
 
     rerender(
       <MemoryRouter>
@@ -685,9 +685,17 @@ describe("ThreadDetailSecondaryContent", () => {
       </MemoryRouter>,
     );
 
-    expect(useThreadsMock).toHaveBeenLastCalledWith(expect.anything(), {
-      enabled: true,
-    });
+    await waitFor(() =>
+      expect(useThreadsMock).toHaveBeenCalledWith(
+        {
+          projectId: "proj-test",
+          sourceThreadId: "thread-1",
+          originKind: "fork",
+          archived: false,
+        },
+        { enabled: true },
+      ),
+    );
   });
 
   it("does not re-render the timeline pane while the composer draft changes", async () => {

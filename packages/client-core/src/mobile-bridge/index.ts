@@ -42,3 +42,22 @@ export {
   buildBridgeInjectionScript,
   type NativeShellApi,
 } from "./inject.js";
+
+export {
+  nativeReadGrantSchema,
+  readGrantOperationSchema,
+  nativeReadGrantNarrowsAccess,
+  usableNativeReadGrant,
+  type NativeReadGrant,
+  type ReadGrantOperation,
+} from "@omnyo/domain/native-read-grant";
+
+export {
+  fetchNativeReadGrant,
+  type NativeReadGrantResult,
+} from "@omnyo/server-contract/native-read-grant";
+
+export {
+  parseReadReplicaScope,
+  type ReadReplicaScope,
+} from "./read-replica-scope.js";

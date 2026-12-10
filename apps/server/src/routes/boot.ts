@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { computeBootServerIdentity } from "@omnyo/config/app-runtime-file";
 import {
   BOOT_PART_PATHS,
   parseBootPartList,
@@ -46,11 +46,7 @@ interface BootRouteDeps {
 export function bootServerIdentity(dataDir: string): string {
   const primaryHostId = readPrimaryHostIdFromDataDir({ dataDir });
 
-  return createHash("sha256")
-    .update(
-      `omnyo-boot-identity-v1\u0000${dataDir}\u0000${primaryHostId ?? ""}`,
-    )
-    .digest("hex");
+  return computeBootServerIdentity(dataDir, primaryHostId);
 }
 
 function parseRequestedParts(value: string | undefined): BootPartName[] {

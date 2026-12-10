@@ -1,3 +1,7 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { observeViewedThreadThumbnails } from "@/lib/enrolled-viewed-thumbnails";
+import { observeChatReadPaint } from "@/lib/chat-read-painted";
+import { useInitialTimelineWindow } from "./useInitialTimelineWindow";
 import type { ThreadWorkSummary } from "@omnyo/domain";
 import { removeCompletionReportFromDisplay } from "../completion-report";
 import { selectCompletionMessageId } from "./completion-message";
@@ -2932,7 +2936,10 @@ function TimelineRowsList({
   unreadDividerAutoScroll,
   unreadDividerPlacement,
 }: TimelineRowsListProps) {
-  const { threadId } = useTimelineRendererStaticContext();
+  const { threadId, projectId } = useTimelineRendererStaticContext();
+  const queryClient = useQueryClient();
+  const currentRows = useRef(rows);
+  currentRows.current = rows;
   const isTopLevelList = spacing === "top-level";
 
   const unreadCutoffAt =
@@ -3062,13 +3069,60 @@ function TimelineRowsList({
   }, [compactActivityIntents, items, scopeActive, spacing]);
 
   const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isTopLevelList || !threadId || !listRef.current) return;
+
+    return observeChatReadPaint(listRef.current, threadId);
+  }, [isTopLevelList, threadId]);
+
+  useEffect(() => {
+    if (!isTopLevelList || !threadId || !projectId || !listRef.current) return;
+
+    return observeViewedThreadThumbnails(listRef.current, {
+      threadId,
+      projectId,
+      queryClient,
+      getRow: (id) => {
+        const pending = [...currentRows.current];
+
+        while (pending.length) {
+          const row = pending.pop()!;
+
+          if (row.id === id && row.kind === "conversation") return row;
+
+          if (row.kind === "turn" && row.children)
+            pending.push(...row.children);
+        }
+
+        return undefined;
+      },
+    });
+  }, [isTopLevelList, threadId, projectId, queryClient]);
+
+  const searchLocation = useSearchMessageLocation();
+
+  const initialWindow = useInitialTimelineWindow({
+    listRef,
+    count: items.length,
+    enabled:
+      isTopLevelList &&
+      !unreadDividerAutoScroll &&
+      searchLocation.target === null &&
+      (typeof window === "undefined" || window.location.hash.length === 0) &&
+      stableSearchExpandedRowIds.size === 0,
+  });
 
   const windowEnabled =
-    hasPagedHistory === true && isTopLevelList && items.length >= 96;
+    initialWindow.start === 0 &&
+    hasPagedHistory === true &&
+    isTopLevelList &&
+    items.length >= 96;
 
   const observedHeights = useHistoryRowWindow(listRef, windowEnabled);
 
-  const listItems = items.map((item, index) => {
+  const listItems = items.slice(initialWindow.start).map((item, offset) => {
+    const index = offset + initialWindow.start;
+
     const height =
       observedHeights &&
       item.kind === "row" &&
@@ -3151,10 +3205,23 @@ function TimelineRowsList({
             "flex min-w-0 flex-col gap-0 [&_button:not(:disabled)]:cursor-pointer",
             className,
           )}
+          data-chat-read-thread={isTopLevelList ? threadId : undefined}
           data-timeline-row-list={spacing}
+          data-initial-history-pending={
+            initialWindow.start > 0 ? "" : undefined
+          }
           style={isInitialRevealPending ? { visibility: "hidden" } : undefined}
           aria-busy={isInitialRevealPending || undefined}
         >
+          {initialWindow.start > 0 ? (
+            <button
+              type="button"
+              className="mx-auto mb-3 text-xs text-muted-foreground"
+              onClick={initialWindow.revealAll}
+            >
+              Show earlier messages
+            </button>
+          ) : null}
           {isTopLevelList ? (
             <ReceiptedAnswerIdsContext.Provider
               value={stableReceiptedAnswerIds}

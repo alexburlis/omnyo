@@ -36,6 +36,7 @@ interface FakeWindow {
 function installBridge(
   overrides: Partial<NativeShellHandshake> = {},
   page: Record<string, unknown> = {},
+  trustedServerUrl?: string,
 ) {
   const posted: string[] = [];
 
@@ -66,7 +67,12 @@ function installBridge(
     );
   };
 
-  run(buildBridgeInjectionScript({ ...handshake, ...overrides }));
+  run(
+    buildBridgeInjectionScript(
+      { ...handshake, ...overrides },
+      trustedServerUrl,
+    ),
+  );
   const native = fakeWindow.omnyo?.native;
 
   if (native === undefined) throw new Error("bridge did not install");
@@ -603,4 +609,80 @@ it("installs only the Omnyo native bridge global", () => {
 
   expect(Reflect.get(fakeWindow, "omnyo")).toBeDefined();
   expect(Reflect.get(fakeWindow, "bb")).toBeUndefined();
+});
+
+describe("read replica native request trust", () => {
+  it("returns null without posting from a foreign mounted path", async () => {
+    const { native, posted } = installBridge({}, {}, "https://test/paired");
+    expect(await native.getReadReplicaScope?.()).toBeNull();
+    expect(posted).toEqual([]);
+  });
+  it("rejects an in-flight grant after the document leaves the paired origin", async () => {
+    const { native, posted, run, fakeWindow } = installBridge(
+      {},
+      {},
+      "https://test/paired",
+    );
+
+    fakeWindow.location.href = "https://test/paired/threads/one";
+    const request = native.getReadReplicaScope?.();
+    const message = parsePageToShellMessage(posted[0]);
+
+    if (!message.ok || message.message.type !== "request")
+      throw new Error("Missing scope request");
+    expect(message.message.request.kind).toBe("read-replica-scope");
+    fakeWindow.location.href = "https://foreign.example/";
+    run(
+      buildBridgeEventScript({
+        type: "response",
+        id: message.message.id,
+        response: {
+          ok: true,
+          result: { serverOrigin: "https://test", serverIdentity: "paired" },
+        },
+      }),
+    );
+    expect(await request).toBeNull();
+    const listener = vi.fn();
+    native.subscribe(listener);
+    run(
+      buildBridgeEventScript({
+        type: "read-replica-scope-changed",
+        scope: { serverOrigin: "https://test", serverIdentity: "paired" },
+      }),
+    );
+    expect(listener).toHaveBeenCalledWith({
+      type: "read-replica-scope-changed",
+      scope: null,
+    });
+  });
+});
+
+it("does not restore a pending replica scope after native revocation", async () => {
+  const { native, posted, run, fakeWindow } = installBridge(
+    {},
+    {},
+    "https://test/paired",
+  );
+
+  fakeWindow.location.href = "https://test/paired/threads/one";
+  const pending = native.getReadReplicaScope?.();
+  const message = parsePageToShellMessage(posted[0]);
+
+  if (!message.ok || message.message.type !== "request")
+    throw new Error("Missing request");
+  run(
+    buildBridgeEventScript({ type: "read-replica-scope-changed", scope: null }),
+  );
+  run(
+    buildBridgeEventScript({
+      type: "response",
+      id: message.message.id,
+      response: {
+        ok: true,
+        result: { serverOrigin: "https://test", serverIdentity: "old-profile" },
+      },
+    }),
+  );
+  expect(await pending).toBeNull();
 });

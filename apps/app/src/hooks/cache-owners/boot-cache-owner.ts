@@ -1,13 +1,8 @@
-import type {
-  InfiniteData,
-  QueryClient,
-  QueryKey,
-} from "@tanstack/react-query";
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
 import {
   hostSchema,
   parseUiPreferenceValue,
-  threadAttentionSnapshotSchema,
   UI_PREFERENCE_KEYS,
 } from "@omnyo/domain";
 import {
@@ -15,10 +10,8 @@ import {
   pluginSafeModeResponseSchema,
   systemConfigResponseSchema,
   systemVersionResponseSchema,
-  threadListResponseSchema,
   type BootPartName,
   type SystemConfigResponse,
-  type ThreadListResponse,
   type UiPreferencesResponse,
 } from "@omnyo/server-contract";
 import { hydrateSystemConfigKeybindings } from "@/lib/hydrate-system-config";
@@ -31,7 +24,6 @@ import {
   hostsQueryKey,
   pluginListQueryKey,
   pluginSafeModeQueryKey,
-  shelvedThreadsListQueryKey,
   systemConfigQueryKey,
   systemVersionQueryKey,
   uiPreferencesQueryKey,
@@ -48,7 +40,6 @@ import {
   type BootSnapshotRecord,
   type BootSnapshotStore,
 } from "@/lib/boot-snapshot-store";
-import { threadAttentionQueryKey } from "./thread-attention-cache-owner";
 
 export const BOOT_SNAPSHOT_WRITE_DELAY_MS = 5_000;
 
@@ -165,11 +156,6 @@ export const BOOT_DISPLAY_PARTS: readonly DisplayPart[] = [
     toStored: (data) => data,
   }),
   schemaPart("hosts", hostsQueryKey(false), hostSchema.array()),
-  schemaPart(
-    "threadAttention",
-    threadAttentionQueryKey,
-    threadAttentionSnapshotSchema,
-  ),
   schemaPart("pluginSafeMode", pluginSafeModeQueryKey(), safeModeSchema),
   schemaPart(
     "systemVersion",
@@ -177,17 +163,6 @@ export const BOOT_DISPLAY_PARTS: readonly DisplayPart[] = [
     systemVersionResponseSchema,
   ),
   schemaPart("plugins", pluginListQueryKey(true), installedPluginsSchema),
-  displayPart<ThreadListResponse, InfiniteData<ThreadListResponse, number>>({
-    name: "shelvedThreads",
-    queryKey: shelvedThreadsListQueryKey(),
-    parse: (value) => {
-      const parsed = threadListResponseSchema.safeParse(value);
-
-      return parsed.success ? parsed.data : null;
-    },
-    toData: (stored) => ({ pages: [stored], pageParams: [0] }),
-    toStored: (data) => data.pages[0] ?? null,
-  }),
 ];
 
 export function seedStoredBootDisplay(
@@ -203,7 +178,9 @@ export function seedStoredBootDisplay(
       seeded.push(part.name);
 
       if (part.name === "plugins") {
-        const parsed = installedPluginsSchema.safeParse(record.parts[part.name]);
+        const parsed = installedPluginsSchema.safeParse(
+          record.parts[part.name],
+        );
 
         if (parsed.success && isCompactInstalledPluginList(parsed.data)) {
           markPluginListCompact(queryClient);
@@ -255,6 +232,7 @@ export interface BootCacheDeps {
   install: (reads: BootReads) => void;
   now?: () => number;
   onBootFailure?: () => void;
+  onSignedOut?: () => void;
   onSnapshotReadTimeout?: () => void;
 }
 
@@ -306,13 +284,24 @@ export interface BootCache {
 }
 
 export async function startBootCache(deps: BootCacheDeps): Promise<BootCache> {
+  const observeOutcome = (outcome: BootOutcome): BootOutcome => {
+    if (outcome.kind === "signed-out") deps.onSignedOut?.();
+
+    return outcome;
+  };
+
+  const page =
+    deps.page === null
+      ? null
+      : { ...deps.page, outcome: deps.page.outcome.then(observeOutcome) };
+
   const now = deps.now ?? Date.now;
   const sessionStartedAt = now();
 
   const reads = createBootReads({
     origin: deps.origin,
-    page: deps.page,
-    requestBoot: deps.requestBoot,
+    page,
+    requestBoot: async (parts) => observeOutcome(await deps.requestBoot(parts)),
     now,
     onBootFailure: deps.onBootFailure,
   });
@@ -331,11 +320,11 @@ export async function startBootCache(deps: BootCacheDeps): Promise<BootCache> {
   });
 
   const displayed =
-    deps.page === null
+    page === null
       ? await storedDisplay
       : await Promise.race([
           storedDisplay,
-          deps.page.outcome.then((outcome) =>
+          page.outcome.then((outcome) =>
             outcome.kind === "failed" ? storedDisplay : null,
           ),
         ]);
@@ -404,8 +393,7 @@ export async function startBootCache(deps: BootCacheDeps): Promise<BootCache> {
     }, BOOT_SNAPSHOT_WRITE_DELAY_MS);
   };
 
-  const settled =
-    deps.page === null ? Promise.resolve() : deps.page.outcome.then(settle);
+  const settled = page === null ? Promise.resolve() : page.outcome.then(settle);
 
   return {
     persist,

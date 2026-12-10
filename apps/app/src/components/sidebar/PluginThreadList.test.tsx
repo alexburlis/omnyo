@@ -10,6 +10,10 @@ import { createStore, Provider as JotaiProvider } from "jotai";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
+import { applyPluginCss, resetPluginCssForTest } from "@/lib/plugin-css";
+import type { ThreadListReplacement } from "./threadListProvider";
 import type { PluginThreadListProps } from "@omnyo/plugin-sdk";
 import { resetAllCrashedPluginSlotsForTest } from "@/components/plugin/PluginSlotMount";
 import { SidebarProvider } from "@/components/ui/sidebar.js";
@@ -46,16 +50,27 @@ function pluginReplacement(
   };
 }
 
-function renderList(replacement: ResolvedReplacement<PluginThreadListSlot>) {
+function renderList(replacement: ThreadListReplacement) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
 
+  queryClient.setQueryData(teamMeQueryKey(), DEFAULT_SOLO_TEAM_ME);
   queryClient.setQueryData(
     sidebarNavigationQueryKey(),
     makeSidebarBootstrapResponse({
       projects: [
-        makeProjectWithThreadsResponse({ id: "proj_web", name: "Web" }),
+        makeProjectWithThreadsResponse({
+          id: "proj_web",
+          name: "Web",
+          threads: [
+            makeThreadListEntry({
+              id: "thr_read",
+              projectId: "proj_web",
+              title: "Readable while styles load",
+            }),
+          ],
+        }),
       ],
     }),
   );
@@ -82,10 +97,40 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetAllCrashedPluginSlotsForTest();
+  resetPluginCssForTest();
   vi.restoreAllMocks();
 });
 
 describe("PluginThreadList", () => {
+  it.each([true, false])(
+    "keeps core navigation during pending styles only when eligible (%s)",
+    (eligible) => {
+      applyPluginCss("demo", "/stalled-sidebar.css");
+
+      const replacement = pluginReplacement(() => (
+        <div data-testid="styled-list">Styled list</div>
+      ));
+
+      renderList(
+        eligible ? { ...replacement, corePendingFallback: true } : replacement,
+      );
+      expect(screen.queryByTestId("styled-list")).toBeNull();
+      expect(
+        screen.queryByRole("link", { name: "Readable while styles load" }) !==
+          null,
+      ).toBe(eligible);
+      const link = document.querySelector('link[href="/stalled-sidebar.css"]');
+
+      if (link === null)
+        throw new Error("The plugin stylesheet did not start loading");
+      vi.spyOn(HTMLLinkElement.prototype, "sheet", "get").mockReturnValue(
+        new CSSStyleSheet(),
+      );
+      fireEvent.load(link);
+      expect(screen.getByTestId("styled-list")).toBeTruthy();
+    },
+  );
+
   it("shows the loading placeholder until plugin frontends have booted, then the missing state", () => {
     const reconcile = vi
       .spyOn(pluginFrontend, "schedulePluginFrontendReconcile")

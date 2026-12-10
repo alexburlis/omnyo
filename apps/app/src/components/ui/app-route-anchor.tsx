@@ -14,6 +14,8 @@ import {
 } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useNavigate, type NavigateOptions } from "react-router-dom";
+import { hasThreadOpenDisplay } from "@/hooks/cache-owners/thread-open-cache-owner";
+import { getThreadOpenReadAuthority } from "@/hooks/cache-owners/thread-open-read-authority";
 import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
 import { useStore } from "jotai";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -210,18 +212,24 @@ export function RouteNavigationProvider({
       const target = paneContentForPathname(nextPathname);
       foregroundNavigationReleaseRef.current?.();
 
-      if (
+      const ready =
         target?.kind === "thread" &&
-        !isThreadViewKept(target.threadId) &&
-        queryClient !== undefined
-      ) {
+        (isThreadViewKept(target.threadId) ||
+          (queryClient !== undefined &&
+            getThreadOpenReadAuthority(target.threadId)?.projectIds.has(
+              target.projectId,
+            ) === true &&
+            hasThreadOpenDisplay(
+              queryClient,
+              target.projectId,
+              target.threadId,
+            )));
+
+      if (!ready && target?.kind === "thread" && queryClient !== undefined) {
         void prefetchThreadOpen(queryClient, target.threadId);
       }
 
-      if (
-        target?.kind === "thread" &&
-        (isCompact || isThreadViewKept(target.threadId))
-      ) {
+      if (ready || (target?.kind === "thread" && isCompact)) {
         const release = beginForegroundThreadOpen(nextPathname);
         foregroundNavigationReleaseRef.current = release;
         updateOptimisticPathname(null);

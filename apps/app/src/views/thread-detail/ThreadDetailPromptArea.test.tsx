@@ -1538,7 +1538,7 @@ describe("ThreadDetailPromptArea", () => {
     expect(screen.getByLabelText("Queued messages").textContent).toBe("3");
   });
 
-  it("keeps sent-message edit submission out of the normal send path", () => {
+  it("keeps sent-message edit submission out of the normal send path", async () => {
     mocks.defaultExecutionOptions = {
       model: "gpt-5",
       permissionMode: "auto",
@@ -1578,7 +1578,7 @@ describe("ThreadDetailPromptArea", () => {
     );
 
     expect(editingFrame).not.toBeNull();
-    expect(inlineEditor.getByTestId("submit-title").textContent).toBe(
+    expect((await inlineEditor.findByTestId("submit-title")).textContent).toBe(
       "Submit edit (Enter)",
     );
     expect(

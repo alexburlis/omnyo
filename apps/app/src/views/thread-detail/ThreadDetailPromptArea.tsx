@@ -256,7 +256,7 @@ const NO_SESSION_OPTION_SELECTIONS: SessionOptionChoices = {};
 
 const EMPTY_QUEUED_MESSAGES: readonly ThreadQueuedMessage[] = [];
 
-interface ThreadDetailPromptAreaProps {
+export interface ThreadDetailPromptAreaProps {
   ownerRecovery?: ReactNode;
   activeBackgroundAgentCount: number;
   canRestoreEnvironment: boolean;

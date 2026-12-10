@@ -32,6 +32,7 @@ describe("parsePageToShellMessage", () => {
   it("accepts every message kind the contract defines", () => {
     const cases: unknown[] = [
       { type: "ready", path: "/threads/thr_1" },
+      { type: "chat-read-painted", path: "/threads/thr_1" },
       { type: "capabilities", capabilities: ["navigate"] },
       { type: "title", title: "Omnyo", path: "/" },
       { type: "haptic", kind: "impact-medium" },

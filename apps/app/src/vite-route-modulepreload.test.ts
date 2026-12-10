@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { build } from "vite";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { enrolledOfflineShell } from "../vite-enrolled-offline-shell";
 import { routeModulePreload } from "../vite-route-modulepreload";
 
 type PreloadLink = {
@@ -20,8 +21,22 @@ type PreloadLink = {
   setAttribute: (name: string, value: string) => void;
 };
 
-function runRoutePreloadGate(source: string, pathname: string): string[] {
-  const links: PreloadLink[] = [];
+function runRoutePreloadGate(
+  source: string,
+  pathname: string,
+  options: { priority?: () => Promise<void>; initialUrls?: string[] } = {},
+): string[] {
+  const urls = [...(options.initialUrls ?? [])];
+
+  const links: PreloadLink[] = urls.map((href) => ({
+    href,
+    setAttribute() {},
+  }));
+
+  const add = (node: PreloadLink) => {
+    links.push(node);
+    urls.push(node.href ?? "");
+  };
 
   const document = {
     createElement: (_tag: string): PreloadLink => ({
@@ -29,16 +44,27 @@ function runRoutePreloadGate(source: string, pathname: string): string[] {
         Object.assign(this, { [name]: value });
       },
     }),
+    querySelectorAll: () =>
+      links.map((link) => ({ getAttribute: () => link.href })),
     head: {
-      append: (...nodes: PreloadLink[]) => links.push(...nodes),
-      appendChild: (node: PreloadLink) => links.push(node),
+      append: (...nodes: PreloadLink[]) => nodes.forEach(add),
+      appendChild: add,
     },
   };
 
   const location = { pathname };
-  runInNewContext(source, { document, location, window: { location } });
+  runInNewContext(source, {
+    document,
+    location,
+    window: {
+      location,
+      ...(options.priority
+        ? { __omnyoPrioritizeSavedRead: options.priority }
+        : {}),
+    },
+  });
 
-  return links.map((link) => link.href ?? "");
+  return urls;
 }
 
 it("preloads the workspace closure only when the shared route decision accepts the path", async () => {
@@ -201,7 +227,7 @@ it("preloads the workspace closure only when the shared route decision accepts t
   }
 });
 
-it("injects static modulepreload links for explicit bootstrap modules without duplicating them in the dynamic gate", async () => {
+it("holds explicit bootstrap and route preloads only behind the saved-read gate, without changing entry or offline closures", async () => {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "omnyo-route-static-preload-")),
   );
@@ -211,11 +237,11 @@ it("injects static modulepreload links for explicit bootstrap modules without du
       Object.entries({
         "index.html": '<script type="module" src="/main.js"></script>',
         "main.js":
-          'window.appEntry = import("./src/app-entry.js"); window.route = () => import("./route.js"); window.thread = () => import("./src/views/thread-detail/ThreadDetailView.tsx");',
-        "src/app-entry.js":
+          'window.appEntry = import("./src/app-entry.tsx"); window.route = () => import("./src/views/SplitWorkspaceRoute.tsx"); window.thread = () => import("./src/views/thread-detail/ThreadDetailView.tsx");',
+        "src/app-entry.tsx":
           'import { shared } from "./entry-dep.js"; window.appEntryValue = shared;',
         "src/entry-dep.js": "export const shared = Math.random();",
-        "route.js": 'export default "route";',
+        "src/views/SplitWorkspaceRoute.tsx": 'export default "route";',
         "src/views/thread-detail/ThreadDetailView.tsx":
           'export default "thread";',
       }).map(async ([name, source]) => {
@@ -229,7 +255,14 @@ it("injects static modulepreload links for explicit bootstrap modules without du
       base: "/app/",
       configFile: false,
       logLevel: "silent",
-      plugins: [routeModulePreload("route.js", [], ["src/app-entry.js"])],
+      plugins: [
+        routeModulePreload(
+          "src/views/SplitWorkspaceRoute.tsx",
+          [],
+          ["src/app-entry.tsx"],
+        ),
+        enrolledOfflineShell(),
+      ],
     });
 
     if (Array.isArray(result) || !("output" in result))
@@ -254,13 +287,92 @@ it("injects static modulepreload links for explicit bootstrap modules without du
 
     expect(
       staticPreloads.some((href) => /\/app-entry-[\w-]+\.js$/.test(href)),
-    ).toBe(true);
-
-    const dynamicPreloads = runRoutePreloadGate(gateSource ?? "", "/");
-
-    expect(
-      dynamicPreloads.some((href) => /\/app-entry-[\w-]+\.js$/.test(href)),
     ).toBe(false);
+    const source = gateSource ?? "";
+    const ordinary = runRoutePreloadGate(source, "/threads/thr_example");
+    const bootstrap = runRoutePreloadGate(source, "/settings");
+    expect(bootstrap.some((href) => /\/app-entry-[\w-]+\.js$/.test(href))).toBe(
+      true,
+    );
+    expect(bootstrap.some((href) => href.includes("ThreadDetailView"))).toBe(
+      false,
+    );
+    expect(ordinary).toEqual(expect.arrayContaining(bootstrap));
+    expect(ordinary.some((href) => href.includes("ThreadDetailView"))).toBe(
+      true,
+    );
+    let resume: () => void = () => {};
+
+    const waiting = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+
+    const priority = vi.fn(() => waiting);
+
+    const held = runRoutePreloadGate(source, "/threads/thr_example", {
+      priority,
+    });
+
+    expect(priority).toHaveBeenCalledOnce();
+    expect(priority).toHaveBeenCalledWith("preload");
+    expect(held).toEqual([]);
+    resume();
+    await waiting;
+    await Promise.resolve();
+    expect(held).toEqual(ordinary);
+
+    const resolved = runRoutePreloadGate(source, "/threads/thr_example", {
+      priority: () => Promise.resolve(),
+    });
+
+    await Promise.resolve();
+    expect(resolved).toEqual(ordinary);
+    expect(
+      runRoutePreloadGate(source, "/threads/thr_example", {
+        initialUrls: ordinary,
+      }),
+    ).toEqual(ordinary);
+    expect(new Set(ordinary).size).toBe(ordinary.length);
+    vi.useFakeTimers();
+
+    try {
+      const capped = runRoutePreloadGate(source, "/threads/thr_example", {
+        priority: () => new Promise((resolve) => setTimeout(resolve, 200)),
+      });
+
+      await vi.advanceTimersByTimeAsync(199);
+      expect(capped).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(capped).toEqual(ordinary);
+      expect(source).not.toContain("setTimeout");
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const worker = await readFile(
+      join(root, "dist/enrolled-shell-worker.js"),
+      "utf8",
+    );
+
+    const manifest = JSON.parse(
+      /^const shellManifest = (.+);$/m.exec(worker)![1]!,
+    );
+
+    for (const output of result.output) {
+      if (
+        output.type === "chunk" &&
+        (output.isEntry ||
+          [
+            "app-entry.tsx",
+            "entry-dep.js",
+            "SplitWorkspaceRoute.tsx",
+            "ThreadDetailView.tsx",
+          ].some((name) =>
+            Object.keys(output.modules).some((id) => id.endsWith("/" + name)),
+          ))
+      )
+        expect(manifest.required).toContain("/" + output.fileName);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

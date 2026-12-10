@@ -398,6 +398,30 @@ describe("BottomAnchoredScrollBody", () => {
     expect(timeline.viewport.scrollTop).toBe(1_200);
   });
 
+  it("keeps the latest image in view when a native scroll arrives after layout was measured", () => {
+    const ids = rowIds("row", 20);
+    const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });
+    const previousBottom = timeline.viewport.scrollTop;
+
+    timeline.resizeRow("row-19", 300);
+    timeline.viewport.scrollTop = previousBottom;
+    timeline.deliverScrollEvent();
+
+    expect(anchorApi?.isAtBottom).toBe(true);
+    expect(timeline.viewport.scrollTop).toBe(timeline.maxScroll());
+  });
+
+  it("honors a native upward scroll after the bottom write has settled", () => {
+    const ids = rowIds("row", 20);
+    const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });
+    timeline.deliverScrollEvent();
+
+    timeline.viewport.scrollTop -= 250;
+    timeline.deliverScrollEvent();
+
+    expect(anchorApi?.isAtBottom).toBe(false);
+  });
+
   it("keeps following after a layout scroll without reader input", () => {
     const ids = rowIds("row", 20);
     const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });

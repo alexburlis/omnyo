@@ -1,3 +1,8 @@
+import { buildNativeReadDocument } from "@omnyo/client-core/native-read-document";
+import {
+  usableNativeReadGrant,
+  type NativeReadGrant,
+} from "@omnyo/client-core/mobile-bridge";
 import {
   MOBILE_BRIDGE_VERSION,
   buildBridgeInjectionScript,
@@ -65,7 +70,13 @@ import {
 import { useTheme } from "@/theme";
 import { Button, EmptyStatePanel, Spinner, Text, toast } from "@/ui";
 import { Linking } from "react-native";
+import {
+  nativeReadGrantRequest,
+  clearNativeReadGrant,
+  subscribeNativeReadGrantRevocation,
+} from "@/lib/native/read-grant";
 import { useShellBridge } from "./useShellBridge";
+import { resolveReadReplicaScope } from "@/lib/shell/read-replica-scope";
 
 const APP_VERSION =
   nativeApplicationVersion ?? String(Constants.expoConfig?.version ?? "0.0.0");
@@ -88,6 +99,11 @@ interface ProfileWebViewScreenProps {
 
 export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
   const { tokens, setAppearance } = useTheme();
+
+  const qaInspectable =
+    Constants.expoConfig?.extra?.omnyoMobileVariant === "private" &&
+    Constants.expoConfig.extra.omnyoQaInspectable === true;
+
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
@@ -128,6 +144,15 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
   const unavailable = connection?.client === null ? connection.session : null;
   const session = connection?.client ? connection.session : IDLE_SESSION;
   const webViewRef = useRef<WebView>(null);
+  const savedWebViewRef = useRef<WebView>(null);
+  const [liveReadyScope, setLiveReadyScope] = useState<string | null>(null);
+
+  const [savedGrant, setSavedGrant] = useState<{
+    scope: string;
+    grant: NativeReadGrant;
+  } | null>(null);
+
+  const [savedPath, setSavedPath] = useState<string | null>(null);
   const canGoBack = useRef(false);
   const pageNavigates = useRef(false);
   const keepAwakeActiveRef = useRef(false);
@@ -144,6 +169,8 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
 
   useEffect(() => {
     setLoad({ kind: "loading" });
+    setSavedPath(null);
+    setLiveReadyScope(null);
   }, [loadScope]);
 
   useEffect(() => {
@@ -200,8 +227,116 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
     router.push(settingsSectionHref("device"));
   }, [router]);
 
+  const [storedReadGrantScope, setStoredReadGrantScope] = useState<
+    string | null
+  >(null);
+
+  const grantBindingRef = useRef({
+    profile,
+    fetchImpl:
+      connection?.profile.id === profile?.id &&
+      connection?.profile.serverUrl === profile?.serverUrl
+        ? (connection?.client?.fetch ?? null)
+        : null,
+    authRevoked: session.status === "auth-required",
+  });
+
+  grantBindingRef.current = {
+    profile,
+    fetchImpl:
+      connection?.profile.id === profile?.id &&
+      connection?.profile.serverUrl === profile?.serverUrl
+        ? (connection?.client?.fetch ?? null)
+        : null,
+    authRevoked: session.status === "auth-required",
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (
+      sourceUrl === null ||
+      profile?.mode !== "connect" ||
+      session.status === "auth-required"
+    ) {
+      setStoredReadGrantScope(null);
+      setSavedGrant(null);
+
+      return;
+    }
+
+    void nativeReadGrantRequest(
+      "get",
+      sourceUrl,
+      () => grantBindingRef.current,
+    ).then(
+      (grant) => {
+        if (!cancelled) {
+          setStoredReadGrantScope(grant ? loadScope : null);
+          setSavedGrant(
+            grant && loadScope ? { scope: loadScope, grant } : null,
+          );
+        }
+      },
+      () => {
+        if (!cancelled) {
+          setStoredReadGrantScope(null);
+          setSavedGrant(null);
+        }
+      },
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadScope, profile, session, sourceUrl]);
+
   const bridge = useShellBridge(webViewRef, {
+    readReplicaGrant: (operation, pageUrl, onRevoked) =>
+      nativeReadGrantRequest(
+        operation,
+        pageUrl,
+        () => grantBindingRef.current,
+        () => {
+          setSavedGrant(null);
+          setStoredReadGrantScope(null);
+          onRevoked();
+        },
+      ),
     serverUrl: profile?.serverUrl ?? null,
+    readReplicaScope: async (pageUrl) => {
+      const live = resolveReadReplicaScope({
+        profile,
+        connectionProfile: connection?.client ? connection.profile : null,
+        session,
+        pageUrl,
+        now: Date.now(),
+      });
+
+      if (live) return live;
+
+      const grant = await nativeReadGrantRequest(
+        "get",
+        pageUrl,
+        () => grantBindingRef.current,
+      );
+
+      return grant
+        ? {
+            serverOrigin: grant.serverOrigin,
+            serverIdentity: grant.serverIdentity,
+          }
+        : null;
+    },
+    onChatReadPainted: (path) => {
+      const target =
+        savedPath ??
+        (sourceUrl === null
+          ? null
+          : shellPathFromUrl(sourceUrl, profile?.serverUrl ?? ""));
+
+      if (path === target) setLiveReadyScope(loadScope);
+    },
     onReady: (path) => {
       setLoad({ kind: "ready" });
       setOpenPath((previous) =>
@@ -233,6 +368,126 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
       }
     },
   });
+
+  const savedBridge = useShellBridge(savedWebViewRef, {
+    serverUrl: profile?.serverUrl ?? null,
+    readReplicaGrant: (operation, pageUrl, onRevoked) =>
+      nativeReadGrantRequest(
+        operation,
+        pageUrl,
+        () => grantBindingRef.current,
+        () => {
+          setSavedGrant(null);
+          onRevoked();
+        },
+      ),
+    readReplicaScope: async (pageUrl) => {
+      const grant = await nativeReadGrantRequest(
+        "get",
+        pageUrl,
+        () => grantBindingRef.current,
+      );
+
+      return grant
+        ? {
+            serverOrigin: grant.serverOrigin,
+            serverIdentity: grant.serverIdentity,
+          }
+        : null;
+    },
+    onReady: () => {},
+    onPath: () => {},
+    onCapabilities: () => {},
+    onOpenNative: () => {},
+    onSavedRead: (message) => {
+      if (message.kind === "navigate" && message.path) {
+        setSavedPath(message.path);
+        rememberPath(message.path);
+
+        if (pageNavigates.current)
+          bridge.send({ type: "navigate", path: message.path });
+        else if (loadScope) {
+          setOpenPath({ scope: loadScope, path: message.path });
+          setReloadKey((value) => value + 1);
+        }
+      }
+
+      if (message.kind === "closed") setSavedGrant(null);
+    },
+  });
+
+  useEffect(() => {
+    if (!profile) return;
+
+    return subscribeNativeReadGrantRevocation(profile.id, () => {
+      setSavedGrant(null);
+      setStoredReadGrantScope(null);
+
+      const event = {
+        type: "read-replica-scope-changed",
+        scope: null,
+        revoked: true,
+      } as const;
+
+      bridge.send(event);
+      savedBridge.send(event);
+    });
+  }, [profile, bridge, savedBridge]);
+
+  useEffect(() => {
+    if (!savedGrant) return;
+
+    const timer = setTimeout(
+      () => {
+        setSavedGrant(null);
+        savedBridge.send({
+          type: "read-replica-scope-changed",
+          scope: null,
+          revoked: true,
+        });
+      },
+      Math.max(0, savedGrant.grant.expiresAt - Date.now()),
+    );
+
+    return () => clearTimeout(timer);
+  }, [savedGrant, savedBridge]);
+
+  useEffect(() => {
+    const scope =
+      sourceUrl === null
+        ? null
+        : resolveReadReplicaScope({
+            profile,
+            connectionProfile: connection?.client ? connection.profile : null,
+            session,
+            pageUrl: sourceUrl,
+            now: Date.now(),
+          });
+
+    if (session.status === "auth-required" && profile)
+      void clearNativeReadGrant(profile.id);
+    savedBridge.send({
+      type: "read-replica-scope-changed",
+      scope,
+      ...(session.status === "auth-required" ? { revoked: true } : {}),
+    });
+    bridge.send({
+      type: "read-replica-scope-changed",
+      scope,
+      ...(session.status === "auth-required" ? { revoked: true } : {}),
+    });
+
+    if (scope === null || session.status !== "authenticated") return;
+
+    const timer = setTimeout(
+      () => {
+        bridge.send({ type: "read-replica-scope-changed", scope: null });
+      },
+      Math.min(2_147_483_647, Math.max(0, session.expiresAt - Date.now())),
+    );
+
+    return () => clearTimeout(timer);
+  }, [bridge, savedBridge, connection, profile, session, sourceUrl]);
 
   const openRequest = useEffectEvent(
     (profileId: string | undefined, path: string | undefined) => {
@@ -413,6 +668,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
 
   const handshake = useMemo<NativeShellHandshake | null>(() => {
     if (profile === null || sourceUrl === null) return null;
+    const secureContext = sourceUrl.startsWith("https://");
 
     return {
       bridgeVersion: MOBILE_BRIDGE_VERSION,
@@ -425,7 +681,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         : {}),
       platform: Platform.OS === "android" ? "android" : "ios",
       profileMode: profile.mode,
-      secureContext: sourceUrl.startsWith("https://"),
+      secureContext,
       safeArea,
       ...(Platform.OS === "ios" ? { fontScale } : {}),
       capabilities: [
@@ -440,6 +696,10 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         "open-settings",
         "share-file",
         "appearance",
+        "read-replica-scope",
+        ...(secureContext && profile.mode === "connect"
+          ? (["read-replica-grant"] as const)
+          : []),
         ...(Platform.OS === "ios"
           ? (["font-scale", "confirm-prompt"] as const)
           : []),
@@ -452,10 +712,10 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
       handshake === null
         ? undefined
         : joinInjectedScripts([
-            buildBridgeInjectionScript(handshake),
+            buildBridgeInjectionScript(handshake, profile?.serverUrl),
             tab === null ? null : buildNativeTabBarScript(tab.id),
           ]),
-    [handshake, tab],
+    [handshake, profile?.serverUrl, tab],
   );
 
   const retry = useCallback(() => {
@@ -463,7 +723,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
     setReloadKey((value) => value + 1);
   }, []);
 
-  const screen: ShellScreenState =
+  const resolvedScreen: ShellScreenState =
     unavailable !== null
       ? {
           kind: "error",
@@ -479,6 +739,17 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
           session,
           load,
         });
+
+  const screen: ShellScreenState =
+    storedReadGrantScope !== null &&
+    storedReadGrantScope === loadScope &&
+    unavailable === null &&
+    session.status !== "auth-required" &&
+    (resolvedScreen.kind === "loading" ||
+      resolvedScreen.kind === "reconnecting" ||
+      resolvedScreen.kind === "error")
+      ? { kind: "webview", serverErrorStatus: null }
+      : resolvedScreen;
 
   useEffect(() => {
     if (screen.kind !== "reconnecting" || loadScope === null) return;
@@ -620,7 +891,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         pullToRefreshEnabled={false}
         automaticallyAdjustContentInsets={false}
         contentInsetAdjustmentBehavior="never"
-        webviewDebuggingEnabled={__DEV__}
+        webviewDebuggingEnabled={__DEV__ || qaInspectable}
         injectedJavaScriptBeforeContentLoaded={injectionScript}
         onMessage={(event) => {
           canGoBack.current = event.nativeEvent.canGoBack;
@@ -670,6 +941,57 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         onContentProcessDidTerminate={retry}
         onRenderProcessGone={retry}
       />
+      {savedGrant?.scope === loadScope &&
+      liveReadyScope !== loadScope &&
+      usableNativeReadGrant(savedGrant.grant) !== null ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            backgroundColor: tokens.background,
+          }}
+          testID="saved-read-webview"
+        >
+          <WebView
+            ref={savedWebViewRef}
+            key={`${loadScope}:${savedPath ?? sourceUrl}`}
+            source={{
+              html: buildNativeReadDocument(
+                savedGrant.grant,
+                savedPath ??
+                  shellPathFromUrl(sourceUrl, profile.serverUrl) ??
+                  "/",
+              ),
+              baseUrl: profile.serverUrl,
+            }}
+            injectedJavaScriptBeforeContentLoaded={injectionScript}
+            webviewDebuggingEnabled={__DEV__ || qaInspectable}
+            javaScriptEnabled
+            domStorageEnabled
+            sharedCookiesEnabled
+            onMessage={savedBridge.onMessage}
+            onShouldStartLoadWithRequest={(request) => {
+              if (
+                request.url === "about:blank" ||
+                request.url === profile.serverUrl ||
+                request.url === `${profile.serverUrl}/`
+              )
+                return true;
+              const path = shellPathFromUrl(request.url, profile.serverUrl);
+
+              if (path !== null) {
+                setSavedPath(path);
+                rememberPath(path);
+              }
+
+              return false;
+            }}
+          />
+        </View>
+      ) : null}
       {screen.serverErrorStatus !== null ? (
         <View
           pointerEvents="box-none"

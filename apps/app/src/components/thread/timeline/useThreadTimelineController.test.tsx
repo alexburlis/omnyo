@@ -42,6 +42,8 @@ import {
   type BottomAnchorContextValue,
 } from "@/components/ui/bottom-anchored-scroll-body.js";
 import { OmnyoHttpError, sdk } from "@/lib/sdk";
+import * as enrolledReadScope from "@/lib/enrolled-chat-read-scope";
+import { setThreadOpenReadAuthority } from "@/hooks/cache-owners/thread-open-read-authority";
 import { appToast } from "@/components/ui/app-toast";
 import {
   threadOpenRuntimeIdentityQueryKey,
@@ -629,6 +631,18 @@ describe("persisted display preparation", () => {
   }
 
   beforeEach(() => {
+    vi.spyOn(enrolledReadScope, "getEnrolledChatReadScope").mockReturnValue(
+      "test-device",
+    );
+    setThreadOpenReadAuthority({
+      enrollment: "test-device",
+      memberId: "member",
+      runtimeId: scope.runtimeId,
+      projectIds: new Set(["project"]),
+      threadIds: new Set([scope.threadId]),
+      source: "live",
+    });
+    onTestFinished(() => setThreadOpenReadAuthority(null));
     clearPersistedThreadTimelineDisplays();
     ({ idleWrites } = installIdleWriteQueue());
     readPersistedThreadTimelineDisplay(scope);
@@ -683,10 +697,7 @@ describe("persisted display preparation", () => {
       };
 
       Object.assign(task.meta, { persistedDisplayPreparation: measurement });
-      expect(
-        foregroundEncodedBytes,
-        JSON.stringify(measurement),
-      ).toBeLessThanOrEqual(payloadBytes * 2);
+      expect(foregroundEncodedBytes, JSON.stringify(measurement)).toBe(0);
     },
   );
 
@@ -781,10 +792,10 @@ describe("persisted display preparation", () => {
     schedule([makeUserRow("superseded", 4)]);
     const newest = makeUserRow("display-current", 5);
     schedule([newest]);
-    expect(window.cancelIdleCallback).toHaveBeenCalledTimes(1);
-    idleWrites[1]?.();
+    expect(idleWrites).toHaveLength(2);
+    idleWrites[0]?.();
     expect(readPersistedThreadTimelineDisplay(scope)?.rows).toEqual([original]);
-    idleWrites[2]?.();
+    idleWrites[1]?.();
     expect(readPersistedThreadTimelineDisplay(scope)?.rows).toEqual([newest]);
   });
 });

@@ -1,3 +1,4 @@
+import { getThreadOpenReadAuthority } from "./thread-open-read-authority";
 import type { QueryClient } from "@tanstack/react-query";
 import { timelineRowSchema } from "@omnyo/server-contract";
 import type {
@@ -59,7 +60,7 @@ export const THREAD_TIMELINE_DETAIL_CACHE_MAX_QUERIES_PER_THREAD = 8;
 
 const DISPLAY_CACHE_STORAGE_KEY = "omnyo.threadTimelineDisplay.v1";
 
-const DISPLAY_CACHE_VERSION = 2;
+const DISPLAY_CACHE_VERSION = 3;
 
 const persistedDisplayRecordEnvelopeSchema = z
   .object({
@@ -80,6 +81,7 @@ const persistedDisplayRowArraySchema = z.array(timelineRowSchema);
 const persistedDisplayCacheEnvelopeSchema = z
   .object({
     version: z.literal(DISPLAY_CACHE_VERSION),
+    scope: z.string().min(1),
     runtimeId: z.string().min(1).nullable(),
     records: z.array(persistedDisplayRecordEnvelopeSchema),
   })
@@ -99,6 +101,7 @@ interface PersistedDisplayRecord {
 
 interface PersistedDisplayCache {
   version: typeof DISPLAY_CACHE_VERSION;
+  scope: string;
   runtimeId: string | null;
   records: PersistedDisplayRecord[];
 }
@@ -451,7 +454,16 @@ interface PendingDisplayWrite {
   cancel: () => void;
   origin: string;
   threadId: string;
-  writeMarker: object;
+  authorizationKey: string;
+  candidates: Map<
+    ThreadTimelineResponse,
+    {
+      queryClient?: QueryClient;
+      targetCount: number;
+      surfaceKey: string;
+      historySnapshot: string;
+    }
+  >;
 }
 
 const pendingDisplayWrites = new Map<string, PendingDisplayWrite>();
@@ -650,11 +662,25 @@ function validateDisplayRecordRows(record: PersistedDisplayRecord): boolean {
 }
 
 function readDisplayCache(): PersistedDisplayCache {
+  const authority = getThreadOpenReadAuthority();
+
+  if (authority === null)
+    return {
+      version: DISPLAY_CACHE_VERSION,
+      scope: "",
+      runtimeId: null,
+      records: [],
+    };
   ensureDisplayCacheStorageListener();
   const storage = getLocalStorage();
 
   if (!storage) {
-    return { version: DISPLAY_CACHE_VERSION, runtimeId: null, records: [] };
+    return {
+      version: DISPLAY_CACHE_VERSION,
+      scope: "",
+      runtimeId: null,
+      records: [],
+    };
   }
 
   try {
@@ -663,10 +689,18 @@ function readDisplayCache(): PersistedDisplayCache {
     if (!serialized) {
       decodedDisplayCache = null;
 
-      return { version: DISPLAY_CACHE_VERSION, runtimeId: null, records: [] };
+      return {
+        version: DISPLAY_CACHE_VERSION,
+        scope: "",
+        runtimeId: null,
+        records: [],
+      };
     }
 
-    if (decodedDisplayCache?.serialized === serialized) {
+    if (
+      decodedDisplayCache?.serialized === serialized &&
+      decodedDisplayCache.cache.scope === authority.key
+    ) {
       return decodedDisplayCache.cache;
     }
 
@@ -677,19 +711,44 @@ function readDisplayCache(): PersistedDisplayCache {
     if (!parsed.success) {
       storage.removeItem(DISPLAY_CACHE_STORAGE_KEY);
 
-      return { version: DISPLAY_CACHE_VERSION, runtimeId: null, records: [] };
+      return {
+        version: DISPLAY_CACHE_VERSION,
+        scope: "",
+        runtimeId: null,
+        records: [],
+      };
     }
 
+    if (parsed.data.scope !== authority.key)
+      return {
+        version: DISPLAY_CACHE_VERSION,
+        scope: authority.key,
+        runtimeId: null,
+        records: [],
+      };
     const cache = parsed.data as PersistedDisplayCache;
+    cache.records = cache.records.filter(
+      (record) =>
+        authority.threadIds.has(record.threadId) &&
+        record.runtimeId === authority.runtimeId,
+    );
     decodedDisplayCache = { serialized, cache };
 
     return cache;
   } catch {
-    return { version: DISPLAY_CACHE_VERSION, runtimeId: null, records: [] };
+    return {
+      version: DISPLAY_CACHE_VERSION,
+      scope: "",
+      runtimeId: null,
+      records: [],
+    };
   }
 }
 
 function writeDisplayCache(cache: PersistedDisplayCache): void {
+  const authority = getThreadOpenReadAuthority();
+
+  if (authority === null || cache.scope !== authority.key) return;
   const storage = getLocalStorage();
 
   if (!storage) return;
@@ -721,6 +780,7 @@ function cacheForRuntime(
 
   return {
     version: DISPLAY_CACHE_VERSION,
+    scope: getThreadOpenReadAuthority()?.key ?? "",
     runtimeId,
     records: cache.records.filter(
       (record) =>
@@ -746,7 +806,12 @@ function persistDisplayRecords(
     .slice(0, maxThreads);
 
   let totalBytes =
-    utf8Bytes({ version: DISPLAY_CACHE_VERSION, runtimeId, records: [] }) +
+    utf8Bytes({
+      version: DISPLAY_CACHE_VERSION,
+      scope: getThreadOpenReadAuthority()?.key ?? "",
+      runtimeId,
+      records: [],
+    }) +
     Math.max(0, ordered.length - 1) +
     ordered.reduce(
       (sum, record) => sum + persistedDisplayRecordBytes(record),
@@ -768,6 +833,7 @@ function persistDisplayRecords(
 
   writeDisplayCache({
     version: DISPLAY_CACHE_VERSION,
+    scope: getThreadOpenReadAuthority()?.key ?? "",
     runtimeId,
     records: ordered,
   });
@@ -865,6 +931,8 @@ export function readPersistedThreadTimelineDisplay({
   runtimeId: string;
   threadId: string;
 }): PersistedThreadTimelineDisplay | null {
+  if (getThreadOpenReadAuthority(threadId)?.runtimeId !== runtimeId)
+    return null;
   const cache = cacheForRuntime(runtimeId);
 
   const record = cache.records.find(
@@ -908,6 +976,8 @@ export function isPersistedThreadTimelineDisplayForRuntime({
   runtimeId: string;
   threadId: string;
 }): boolean {
+  if (getThreadOpenReadAuthority(threadId)?.runtimeId !== runtimeId)
+    return false;
   const now = Date.now();
 
   const record = readDisplayCache().records.find(
@@ -927,6 +997,7 @@ export function peekPersistedThreadTimelineDisplay({
   origin: string;
   threadId: string;
 }): PersistedThreadTimelineDisplay | null {
+  if (getThreadOpenReadAuthority(threadId) === null) return null;
   const now = Date.now();
   const cache = readDisplayCache();
 
@@ -1006,6 +1077,7 @@ function computePersistedDisplayMaxBytes(
 
   const envelopeBytes = utf8Bytes({
     version: DISPLAY_CACHE_VERSION,
+    scope: getThreadOpenReadAuthority()?.key ?? "",
     runtimeId,
     records: [],
   });
@@ -1024,21 +1096,6 @@ function computePersistedDisplayMaxBytes(
   );
 }
 
-function hasPersistableDisplayRow(
-  rows: readonly TimelineRow[],
-  maxBytes: number,
-): boolean {
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    const row = rows[index];
-
-    if (!row || !isCompletedDisplayRow(row)) continue;
-
-    return 2 + (utf8Bytes([row]) - 2) <= maxBytes;
-  }
-
-  return false;
-}
-
 export function schedulePersistedThreadTimelineDisplay({
   origin,
   response,
@@ -1054,36 +1111,34 @@ export function schedulePersistedThreadTimelineDisplay({
   threadId: string;
   queryClient?: QueryClient;
 }): void {
+  const authority = getThreadOpenReadAuthority(threadId);
   const historySnapshot = response.timelinePage.historySnapshot;
 
-  if (!historySnapshot) return;
+  if (!historySnapshot || !response.rows.length) return;
+
+  if (
+    !authority ||
+    authority.source === "grant" ||
+    authority.runtimeId !== runtimeId
+  )
+    return;
 
   const targetCount = queryClient
     ? (threadOpenPreloadTargetsByClient.get(queryClient)?.size ?? 1)
     : 1;
 
-  const preflightRecord = buildEmptyPersistedDisplayRecord({
-    origin,
-    runtimeId,
-    threadId,
-    historySnapshot,
-    surfaceKey,
-    contextBoundarySeq: response.contextBoundarySeq,
-    now: Date.now(),
-  });
-
-  const preflightMaxBytes = computePersistedDisplayMaxBytes(
-    preflightRecord,
-    runtimeId,
-    targetCount,
-  );
-
-  if (!hasPersistableDisplayRow(response.rows, preflightMaxBytes)) return;
-
+  const candidate = { queryClient, targetCount, surfaceKey, historySnapshot };
   const scope = persistedDisplayScope(origin, runtimeId, threadId);
-  pendingDisplayWrites.get(scope)?.cancel();
-  const writeMarker = {};
-  let cancelled = false;
+  const previous = pendingDisplayWrites.get(scope);
+
+  if (previous?.authorizationKey === authority.key) {
+    previous.candidates.delete(response);
+    previous.candidates.set(response, candidate);
+
+    return;
+  }
+
+  previous?.cancel();
   let cancelIdle: () => void = () => {};
 
   const scheduleExecution = (): (() => void) => {
@@ -1101,88 +1156,87 @@ export function schedulePersistedThreadTimelineDisplay({
   };
 
   const callback = () => {
-    if (
-      cancelled ||
-      pendingDisplayWrites.get(scope)?.writeMarker !== writeMarker
-    )
+    if (pendingDisplayWrites.get(scope) !== job) return;
+    const current = getThreadOpenReadAuthority(threadId);
+
+    if (current?.key !== job.authorizationKey || current.source === "grant") {
+      pendingDisplayWrites.delete(scope);
+
       return;
+    }
 
     if (isForegroundThreadOpenBusy()) {
       void whenForegroundThreadIdle().then(() => {
-        if (
-          cancelled ||
-          pendingDisplayWrites.get(scope)?.writeMarker !== writeMarker
-        ) {
-          return;
-        }
-
-        cancelIdle = scheduleExecution();
+        if (pendingDisplayWrites.get(scope) === job)
+          cancelIdle = scheduleExecution();
       });
 
       return;
     }
 
     pendingDisplayWrites.delete(scope);
-
     const persistedRuntime = readDisplayCache().runtimeId;
-
-    if (
-      persistedRuntime !== runtimeId &&
-      (queryClient === undefined ||
-        getThreadOpenRuntimeId(queryClient) !== runtimeId)
-    )
-      return;
-    const cache = cacheForRuntime(runtimeId);
-
-    if (cache.runtimeId !== runtimeId) return;
     const now = Date.now();
 
-    const emptyRecord = buildEmptyPersistedDisplayRecord({
-      origin,
-      runtimeId,
-      threadId,
-      historySnapshot,
-      surfaceKey,
-      contextBoundarySeq: response.contextBoundarySeq,
-      now,
-    });
+    for (const [timeline, options] of Array.from(job.candidates).reverse()) {
+      if (
+        persistedRuntime !== runtimeId &&
+        (!options.queryClient ||
+          getThreadOpenRuntimeId(options.queryClient) !== runtimeId)
+      )
+        continue;
 
-    const rows = selectPersistedDisplayRows(
-      response.rows,
-      computePersistedDisplayMaxBytes(emptyRecord, runtimeId, targetCount),
-    );
+      const emptyRecord = buildEmptyPersistedDisplayRecord({
+        origin,
+        runtimeId,
+        threadId,
+        historySnapshot: options.historySnapshot,
+        surfaceKey: options.surfaceKey,
+        contextBoundarySeq: timeline.contextBoundarySeq,
+        now,
+      });
 
-    if (rows.length === 0) return;
-
-    const record: PersistedDisplayRecord = {
-      ...emptyRecord,
-      rows,
-    };
-
-    persistDisplayRecords(
-      runtimeId,
-      [
-        record,
-        ...cache.records.filter(
-          (candidate) =>
-            candidate.origin !== origin || candidate.threadId !== threadId,
+      const rows = selectPersistedDisplayRows(
+        timeline.rows,
+        computePersistedDisplayMaxBytes(
+          emptyRecord,
+          runtimeId,
+          options.targetCount,
         ),
-      ],
-      now,
-    );
+      );
+
+      if (!rows.length) continue;
+      const cache = cacheForRuntime(runtimeId);
+
+      if (cache.runtimeId !== runtimeId) return;
+      persistDisplayRecords(
+        runtimeId,
+        [
+          { ...emptyRecord, rows },
+          ...cache.records.filter(
+            (item) => item.origin !== origin || item.threadId !== threadId,
+          ),
+        ],
+        now,
+      );
+
+      return;
+    }
   };
 
-  cancelIdle = scheduleExecution();
-
-  pendingDisplayWrites.set(scope, {
+  const job: PendingDisplayWrite = {
     cancel: () => {
-      cancelled = true;
       cancelIdle();
+      job.candidates.clear();
     },
+    authorizationKey: authority.key,
     origin,
     threadId,
-    writeMarker,
-  });
+    candidates: new Map([[response, candidate]]),
+  };
+
+  pendingDisplayWrites.set(scope, job);
+  cancelIdle = scheduleExecution();
 
   while (
     pendingDisplayWrites.size >
@@ -1784,4 +1838,30 @@ export function prewarmThreadOlderPage(
       retry: false,
     })
     .finally(() => signal.removeEventListener("abort", cancel));
+}
+
+export function prunePersistedThreadTimelineDisplays(): void {
+  const authority = getThreadOpenReadAuthority();
+
+  if (authority === null) {
+    clearPersistedThreadTimelineDisplays();
+
+    return;
+  }
+
+  const cache = cacheForRuntime(authority.runtimeId);
+  persistDisplayRecords(
+    authority.runtimeId,
+    cache.records.filter(
+      (record) =>
+        authority.threadIds.has(record.threadId) &&
+        record.runtimeId === authority.runtimeId,
+    ),
+  );
+}
+
+export function previouslyOpenedThreadIds(): string[] {
+  return [...readDisplayCache().records]
+    .sort((a, b) => b.accessedAt - a.accessedAt)
+    .map((record) => record.threadId);
 }

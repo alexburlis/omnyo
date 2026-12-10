@@ -1,3 +1,5 @@
+import { useEarlyLiveThumbnail } from "@/lib/useEarlyLiveThumbnail";
+import { useThreadThumbnail } from "@/lib/enrolled-thumbnail-store";
 import { ManagedPreviewLink } from "./managed-preview-link.js";
 import { parseLoopbackPreviewUrl } from "@omnyo/client-core";
 import {
@@ -77,9 +79,8 @@ import { normalizeLocalFileMarkdownLinks } from "./markdown-local-file-link-norm
 import {
   buildLocalFileAnchorHref,
   parseLocalFileHref,
-  resolveRelativeLocalFileHref,
+  resolveMarkdownLocalFileTarget,
   type MarkdownAbsoluteLocalFileLinkRouting,
-  type MarkdownPreviewLocalFileLink,
   type MarkdownRelativeLocalFileLinkRouting,
 } from "./markdown-local-file-link.js";
 import {
@@ -200,12 +201,6 @@ interface MarkdownAnchorProps
 interface ResolvedPromptMentions {
   mentions: readonly IndexedPromptMention[];
   resolveMentionLink?: PromptMentionLinkResolver;
-}
-
-interface ResolvedMarkdownLocalFileTarget {
-  href: string;
-  link: MarkdownPreviewLocalFileLink;
-  sourceKind: "absolute" | "relative";
 }
 
 interface MarkdownImageRendererArgs {
@@ -553,51 +548,6 @@ function isMarkdownAppRouteHref(href: string | undefined): boolean {
       href,
     }) !== null
   );
-}
-
-function resolveMarkdownLocalFileTarget(
-  value: string,
-  absolute: MarkdownAbsoluteLocalFileLinkRouting,
-  relative: MarkdownRelativeLocalFileLinkRouting | undefined,
-): ResolvedMarkdownLocalFileTarget | null {
-  const absoluteLink = parseLocalFileHref({
-    absoluteLinks: absolute,
-    href: value,
-  });
-
-  if (absoluteLink !== null) {
-    return {
-      href: value,
-      link: absoluteLink,
-      sourceKind: "absolute",
-    };
-  }
-
-  if (relative === undefined) {
-    return null;
-  }
-
-  const resolvedHref = resolveRelativeLocalFileHref({
-    href: value,
-    ...relative,
-  });
-
-  if (resolvedHref === null) {
-    return null;
-  }
-
-  const relativeLink = parseLocalFileHref({
-    absoluteLinks: absolute,
-    href: resolvedHref,
-  });
-
-  return relativeLink === null
-    ? null
-    : {
-        href: resolvedHref,
-        link: relativeLink,
-        sourceKind: "relative",
-      };
 }
 
 function buildLocalAwareUrlTransform(
@@ -1383,9 +1333,24 @@ function MarkdownRenderedImage({
   const imgRef = useRef<HTMLImageElement>(null);
   const imageUrl = typeof src === "string" ? src : "";
 
-  if (!imageUrl) return null;
-
   const fastPreview = buildFastInlineImageSources(imageUrl, "markdown");
+  const { linkRouting } = useMarkdownMediaConfig();
+
+  const savedReplicaSrc = useThreadThumbnail(
+    linkRouting?.previewThreadId,
+    fastPreview?.src ?? imageUrl,
+  );
+
+  const liveReplica = useEarlyLiveThumbnail(
+    linkRouting?.previewThreadId,
+    fastPreview?.src ?? imageUrl,
+    fastPreview?.srcSet ?? imageAttributes.srcSet,
+    fastPreview?.sizes ?? imageAttributes.sizes,
+  );
+
+  const replicaSrc = savedReplicaSrc ?? liveReplica?.url;
+
+  if (!imageUrl) return null;
 
   const { srcSet, sizes, loading, fetchPriority, ...restAttributes } =
     imageAttributes;
@@ -1393,7 +1358,7 @@ function MarkdownRenderedImage({
   const eagerPreview =
     fastPreview !== null && (loading ?? imagePriority) === "eager";
 
-  if (eagerPreview) {
+  if (eagerPreview && !replicaSrc && !liveReplica) {
     preload(fastPreview.src, {
       as: "image",
       imageSrcSet: fastPreview.srcSet,
@@ -1459,8 +1424,17 @@ function MarkdownRenderedImage({
         <img
           ref={imgRef}
           {...restAttributes}
-          src={fastPreview?.src ?? imageUrl}
-          srcSet={fastPreview?.srcSet ?? srcSet}
+          src={
+            replicaSrc ??
+            (liveReplica?.kind === "pending"
+              ? undefined
+              : (fastPreview?.src ?? imageUrl))
+          }
+          srcSet={
+            replicaSrc || liveReplica
+              ? undefined
+              : (fastPreview?.srcSet ?? srcSet)
+          }
           sizes={fastPreview?.sizes ?? sizes}
           alt={typeof alt === "string" ? alt : "Image"}
           className={cn(
@@ -1474,9 +1448,12 @@ function MarkdownRenderedImage({
           fetchPriority={
             fetchPriority ?? (imagePriority === "eager" ? "high" : undefined)
           }
+          data-enrolled-thumbnail-src={fastPreview?.src ?? imageUrl}
           data-markdown-image=""
           data-markdown-image-offset={sourceOffset}
-          data-markdown-image-original-src={fastPreview ? imageUrl : undefined}
+          data-markdown-image-original-src={
+            fastPreview || replicaSrc ? imageUrl : undefined
+          }
           onPointerEnter={
             fastPreview
               ? () => prefetchImageUrl(buildFastLightboxImageUrl(imageUrl))

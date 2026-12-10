@@ -1,4 +1,6 @@
-import { useContext, useEffect, useState } from "react";
+import { useEarlyLiveThumbnail } from "@/lib/useEarlyLiveThumbnail";
+import { useContext, useEffect, useState, type ImgHTMLAttributes } from "react";
+import { useThreadThumbnail } from "@/lib/enrolled-thumbnail-store";
 import type { TimelineConversationAttachments } from "@omnyo/server-contract";
 import type { PromptTextMention } from "@omnyo/domain";
 import { fileNameFromPath } from "@omnyo/thread-view";
@@ -57,6 +59,7 @@ export interface ConversationAttachmentItems {
 }
 
 interface ConversationAttachmentsProps extends ConversationAttachmentItems {
+  threadId?: string;
   align?: "start" | "end";
   onOpenLocalFileLink?: ThreadTimelineLocalFileLinkHandler;
   projectId?: string;
@@ -145,7 +148,28 @@ export function buildAttachmentItems({
   };
 }
 
+function ConversationThumbnail({
+  threadId,
+  src,
+  srcSet,
+  ...attrs
+}: ImgHTMLAttributes<HTMLImageElement> & { threadId?: string }) {
+  const saved = useThreadThumbnail(threadId, src);
+  const live = useEarlyLiveThumbnail(threadId, src, srcSet, attrs.sizes);
+  const replica = saved ?? live?.url;
+
+  return (
+    <img
+      {...attrs}
+      data-enrolled-thumbnail-src={src}
+      src={replica ?? (live?.kind === "pending" ? undefined : src)}
+      srcSet={replica || live ? undefined : srcSet}
+    />
+  );
+}
+
 export function ConversationAttachments({
+  threadId,
   align = "start",
   filePaths,
   fileDetails,
@@ -227,12 +251,16 @@ export function ConversationAttachments({
                   onClick={() => setExpandedImageIndex(index)}
                   onPointerEnter={() => {
                     if (!imageItem.localPreviewSrc) {
-                      prefetchImageUrl(buildFastLightboxImageUrl(imageItem.src));
+                      prefetchImageUrl(
+                        buildFastLightboxImageUrl(imageItem.src),
+                      );
                     }
                   }}
                   onPointerDown={() => {
                     if (!imageItem.localPreviewSrc) {
-                      prefetchImageUrl(buildFastLightboxImageUrl(imageItem.src));
+                      prefetchImageUrl(
+                        buildFastLightboxImageUrl(imageItem.src),
+                      );
                     }
                   }}
                   {...(imageItem.anchorLabel
@@ -250,7 +278,8 @@ export function ConversationAttachments({
                       {imageItem.anchorLabel}
                     </span>
                   ) : null}
-                  <img
+                  <ConversationThumbnail
+                    threadId={threadId}
                     src={
                       imageItem.localPreviewSrc ??
                       imageItem.thumbnail?.src ??
@@ -268,7 +297,9 @@ export function ConversationAttachments({
                     )}
                     loading={imagePriority}
                     decoding="async"
-                    fetchPriority={imagePriority === "eager" ? "high" : undefined}
+                    fetchPriority={
+                      imagePriority === "eager" ? "high" : undefined
+                    }
                   />
                 </button>
               </ContextMenuTrigger>
@@ -337,8 +368,8 @@ export function ConversationAttachments({
 
             const canOpenLocal = Boolean(
               !attachmentHref &&
-                onOpenLocalFileLink &&
-                isAbsoluteLocalPath({ path }),
+              onOpenLocalFileLink &&
+              isAbsoluteLocalPath({ path }),
             );
 
             const pill =
@@ -366,9 +397,7 @@ export function ConversationAttachments({
                   {label}
                 </a>
               ) : !onOpenLocalFileLink || !isAbsoluteLocalPath({ path }) ? (
-                <span className={cn(className, "cursor-default")}>
-                  {label}
-                </span>
+                <span className={cn(className, "cursor-default")}>{label}</span>
               ) : (
                 <button
                   type="button"
@@ -423,7 +452,11 @@ export function ConversationAttachments({
                   {attachmentHref ? (
                     <ContextMenuItem
                       onSelect={() => {
-                        window.open(attachmentHref, "_blank", "noopener,noreferrer");
+                        window.open(
+                          attachmentHref,
+                          "_blank",
+                          "noopener,noreferrer",
+                        );
                       }}
                     >
                       <Icon name="ExternalLink" aria-hidden="true" />

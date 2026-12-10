@@ -1,3 +1,4 @@
+import { LOCAL_TIMELINE_HISTORY_READY } from "./useInitialTimelineWindow";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useThreadInitialLoadRevealed } from "@/components/thread/ThreadInitialLoad";
 import { useBottomAnchoredScroll } from "@/components/ui/bottom-anchored-scroll-body.js";
@@ -72,7 +73,13 @@ export function useAutoLoadOlderRows({
       return;
     }
 
-    if (scrollElement.scrollHeight <= scrollElement.clientHeight) {
+    const hasLocalHistory = () =>
+      scrollElement.querySelector("[data-initial-history-pending]") !== null;
+
+    if (
+      !hasLocalHistory() &&
+      scrollElement.scrollHeight <= scrollElement.clientHeight
+    ) {
       startLoad();
 
       return;
@@ -85,17 +92,36 @@ export function useAutoLoadOlderRows({
       const movedUp = scrollTop < lastScrollTop;
       lastScrollTop = scrollTop;
 
-      if (movedUp && isNearTop(scrollElement)) startLoad();
+      if (!hasLocalHistory() && movedUp && isNearTop(scrollElement))
+        startLoad();
     };
 
     const onWheel = (event: WheelEvent) => {
-      if (event.deltaY < 0 && scrollElement.scrollTop <= 0) startLoad();
+      if (
+        !hasLocalHistory() &&
+        event.deltaY < 0 &&
+        scrollElement.scrollTop <= 0
+      )
+        startLoad();
     };
 
+    const onLocalReady = () => {
+      if (
+        !hasLocalHistory() &&
+        scrollElement.scrollHeight <= scrollElement.clientHeight
+      )
+        startLoad();
+    };
+
+    scrollElement.addEventListener(LOCAL_TIMELINE_HISTORY_READY, onLocalReady);
     scrollElement.addEventListener("scroll", onScroll, { passive: true });
     scrollElement.addEventListener("wheel", onWheel, { passive: true });
 
     return () => {
+      scrollElement.removeEventListener(
+        LOCAL_TIMELINE_HISTORY_READY,
+        onLocalReady,
+      );
       scrollElement.removeEventListener("scroll", onScroll);
       scrollElement.removeEventListener("wheel", onWheel);
     };

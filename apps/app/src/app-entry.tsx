@@ -12,6 +12,7 @@ import { installForeignDomMutationGuard } from "./lib/foreign-dom-mutation-guard
 import { installAppQueryClientBrowserEvents } from "./lib/query-client";
 import { appQueryClient } from "./lib/app-query-client";
 import { startAppBootCache } from "./lib/app-boot";
+import { startEnrolledChatSynchronization } from "./hooks/useActiveThreadPreloading";
 import { applyCachedAppThemeCss } from "./lib/themes";
 import { recoverInterruptedComposerSubmissions } from "./lib/composer-submission-journal";
 import { startSendOutbox } from "./lib/send-outbox/send-outbox";
@@ -114,7 +115,10 @@ function renderApp(): void {
   );
 }
 
-startAppBootCache(appQueryClient).then(renderApp, (error: unknown) => {
+startEnrolledChatSynchronization(appQueryClient);
+
+void startAppBootCache(appQueryClient).catch((error: unknown) => {
   console.error("[Omnyo] The saved startup copy could not be prepared", error);
-  renderApp();
 });
+
+renderApp();

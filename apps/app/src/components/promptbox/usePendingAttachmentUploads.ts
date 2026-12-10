@@ -71,6 +71,16 @@ interface StartUploadsOptions {
 
 const EMPTY_UPLOADS: readonly PendingAttachmentUpload[] = [];
 
+const pendingImageAnchorFiles = new WeakMap<File, string>();
+
+export function registerPendingImageAnchorFile(file: File, path: string) {
+  pendingImageAnchorFiles.set(file, path);
+}
+
+export function pendingImageAnchorPathForFile(file: File): string | null {
+  return pendingImageAnchorFiles.get(file) ?? null;
+}
+
 const uploadedAttachmentSources = new WeakMap<PromptDraftAttachment, File>();
 
 export function recordUploadedAttachmentSource(

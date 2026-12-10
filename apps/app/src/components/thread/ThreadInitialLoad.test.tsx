@@ -19,12 +19,13 @@ import {
 } from "@/lib/pending-chat-creations";
 import { makeThreadResponse } from "@/test/fixtures/thread-responses";
 import {
+  AfterThreadReadPaint,
   ThreadInitialLoad,
   useThreadInitialLoadPending,
 } from "./ThreadInitialLoad";
 
-function Notices({ pending }: { pending: boolean }) {
-  useThreadInitialLoadPending(pending);
+function Conversation({ pending }: { pending: boolean }) {
+  useThreadInitialLoadPending(pending, true);
 
   return <p>Conversation and notices</p>;
 }
@@ -71,7 +72,7 @@ afterEach(() => {
 });
 
 describe("ThreadInitialLoad", () => {
-  it("reveals notices, plugin settings, chained RPC data and styles together, then keeps live updates visible", async () => {
+  it("reveals ready conversation text while plugin settings, chained RPC data and styles are still pending", async () => {
     const settings = createDeferredPromise<Response>();
     const state = createDeferredPromise<Response>();
     const card = createDeferredPromise<Response>();
@@ -89,7 +90,7 @@ describe("ThreadInitialLoad", () => {
     const content = (pending: boolean) => (
       <QueryClientProvider client={client}>
         <ThreadInitialLoad threadId="thr_test" fallback={<p>Loading chat</p>}>
-          <Notices pending={pending} />
+          <Conversation pending={pending} />
           <PluginContext.Provider value="cards">
             <Card />
           </PluginContext.Provider>
@@ -101,24 +102,26 @@ describe("ThreadInitialLoad", () => {
     const conversation = screen.getByText("Conversation and notices");
     await frames();
     expect(getComputedStyle(conversation).visibility).toBe("hidden");
+    view.rerender(content(false));
+    await frames();
+    expect(getComputedStyle(conversation).visibility).toBe("visible");
     await act(async () => {
       settings.resolve(Response.json({ ok: true, values: { enabled: true } }));
     });
     await frames();
-    expect(getComputedStyle(conversation).visibility).toBe("hidden");
+    expect(getComputedStyle(conversation).visibility).toBe("visible");
     await act(async () => {
       state.resolve(Response.json({ ok: true, result: {} }));
     });
     await frames();
-    expect(getComputedStyle(conversation).visibility).toBe("hidden");
+    expect(getComputedStyle(conversation).visibility).toBe("visible");
     await act(async () => {
       card.resolve(Response.json({ ok: true, result: {} }));
     });
-    view.rerender(content(false));
     await frames();
     expect(
       getComputedStyle(screen.getByText("Glance and prediction")).visibility,
-    ).toBe("hidden");
+    ).toBe("visible");
     await act(async () => {
       document.head
         .querySelector('link[rel="stylesheet"]')!
@@ -169,7 +172,7 @@ describe("ThreadInitialLoad", () => {
     client.clear();
   });
 
-  it("reveals after a bounded wait for a stalled plugin read but always waits for the conversation", async () => {
+  it("reveals when the conversation arrives even while a plugin RPC remains stalled", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => new Promise<Response>(() => {})),
@@ -216,6 +219,34 @@ describe("ThreadInitialLoad", () => {
     );
   });
 
+  it("gives ready conversation content a frame before mounting the editor", async () => {
+    const content = (pending: boolean) => (
+      <ThreadInitialLoad threadId="thr_editor" fallback={<p>Loading chat</p>}>
+        <Conversation pending={pending} />
+        <AfterThreadReadPaint fallback={<p>Loading editor</p>}>
+          <p>Mounted editor</p>
+        </AfterThreadReadPaint>
+      </ThreadInitialLoad>
+    );
+
+    const view = render(content(true));
+    await frames();
+    expect(screen.queryByText("Mounted editor")).toBeNull();
+    view.rerender(content(false));
+    expect(screen.queryByText("Loading chat")).toBeNull();
+    expect(screen.queryByText("Mounted editor")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16);
+    });
+    expect(screen.queryByText("Mounted editor")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16);
+    });
+    expect(
+      getComputedStyle(screen.getByText("Mounted editor")).visibility,
+    ).toBe("visible");
+  });
+
   it("starts a fresh barrier on chat navigation without carrying readiness from the previous chat", async () => {
     const content = (threadId: string, pending: boolean) => (
       <ThreadInitialLoad
@@ -223,7 +254,7 @@ describe("ThreadInitialLoad", () => {
         key={threadId}
         fallback={<p>Loading chat</p>}
       >
-        <Notices pending={pending} />
+        <Conversation pending={pending} />
       </ThreadInitialLoad>
     );
 
@@ -307,7 +338,7 @@ function OverlayRead() {
   return null;
 }
 
-it("includes overlay requests for the owning chat without blocking a different pane", async () => {
+it("keeps both conversations visible while an overlay request for one chat is pending", async () => {
   const response = createDeferredPromise<Response>();
   vi.stubGlobal(
     "fetch",
@@ -328,7 +359,7 @@ it("includes overlay requests for the owning chat without blocking a different p
   );
   await frames();
   expect(getComputedStyle(screen.getByText("First chat")).visibility).toBe(
-    "hidden",
+    "visible",
   );
   expect(getComputedStyle(screen.getByText("Second chat")).visibility).toBe(
     "visible",
@@ -358,7 +389,7 @@ it("does not mark an unread chat read until the complete layout is revealed", as
 
   const content = (pending: boolean) => (
     <ThreadInitialLoad threadId="thr_unread" fallback={<p>Loading chat</p>}>
-      <Notices pending={pending} />
+      <Conversation pending={pending} />
       <ReadMarker />
     </ThreadInitialLoad>
   );

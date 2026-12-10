@@ -1,3 +1,4 @@
+import { readGrantOperationSchema } from "@omnyo/domain/native-read-grant";
 import { z } from "zod";
 
 export const HAPTIC_KINDS = [
@@ -98,6 +99,16 @@ export type BridgeAppearancePayload = z.infer<
 >;
 
 const bridgeRequestSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("read-replica-grant"),
+    payload: z.strictObject({ operation: readGrantOperationSchema }),
+  }),
+  z
+    .object({
+      kind: z.literal("read-replica-scope"),
+      payload: z.object({}).strict(),
+    })
+    .strict(),
   z
     .object({ kind: z.literal("confirm"), payload: bridgeConfirmPayloadSchema })
     .strict(),
@@ -155,7 +166,18 @@ export const nativeScreenSchema = z.enum(NATIVE_SCREENS);
 export type NativeScreen = z.infer<typeof nativeScreenSchema>;
 
 export const pageToShellMessageSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("chat-read-painted"),
+      path: z.string().min(1).max(2048),
+    })
+    .strict(),
   z.object({ type: z.literal("ready"), path: z.string() }).strict(),
+  z.strictObject({
+    type: z.literal("saved-read"),
+    kind: z.enum(["content", "sidebar", "missing", "navigate", "closed"]),
+    path: z.string().max(2048).nullable(),
+  }),
   z
     .object({
       type: z.literal("capabilities"),
