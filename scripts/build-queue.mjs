@@ -17,7 +17,10 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { resolveGitCommonCacheDir } from "./lib/build-cache.mjs";
+import {
+  resolveGitCommonCacheDir,
+  resolveGitDirsSync,
+} from "./lib/build-cache.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -28,9 +31,27 @@ const PRIORITY_RANK = {
 
 const STALE_OWNER_GRACE_MS = 5000;
 
-const usage = `Usage: node scripts/build-queue.mjs [--label NAME] [--priority release|normal] [--timeout-ms N] [--poll-ms N] [--status] [--json] [--] <command> [args...]
+const STALE_CANCEL_MS = 60_000;
+
+const SIGNAL_KILL_ESCALATION_MS = 1500;
+
+const usage = `Usage: node scripts/build-queue.mjs [--label NAME] [--priority release|normal] [--supersede SCOPE|auto] [--no-supersede] [--no-preempt] [--timeout-ms N] [--poll-ms N] [--status] [--json] [--] <command> [args...]
 
 Serializes heavy Omnyo builds, installs, typechecks, and test runs into a single FIFO queue per repository.`;
+
+/**
+ * Error thrown when a queued or active build job is aborted because a superseding job entered the queue.
+ */
+export class BuildQueueSupersededError extends Error {
+  /**
+   * Create a supersession error with optional metadata about the incoming replacement job.
+   */
+  constructor(message, supersededBy = null) {
+    super(message);
+    this.name = "BuildQueueSupersededError";
+    this.supersededBy = supersededBy;
+  }
+}
 
 /**
  * Resolve the shared build queue directory for an Omnyo repository checkout or worktree.
@@ -49,6 +70,20 @@ export function resolveBuildQueueDir(startDir = process.cwd()) {
     "build-queue",
     join(resolvedStart, ".omnyo-build-queue"),
   );
+}
+
+/**
+ * Resolve an automatic worktree-and-label supersession scope string.
+ */
+export function resolveAutoSupersedeScope(
+  startDir = process.cwd(),
+  label = "",
+) {
+  const resolvedStart = resolve(startDir);
+  const dirs = resolveGitDirsSync(resolvedStart);
+  const worktreeIdentity = dirs?.gitDir ?? resolvedStart;
+
+  return `${worktreeIdentity}:${label || "build-task"}`;
 }
 
 async function readProcessStart(pid) {
@@ -229,6 +264,112 @@ async function reapStaleTickets(ticketsDir) {
   return liveTickets;
 }
 
+async function reapStaleCancelFiles(cancelDir) {
+  let names;
+
+  try {
+    names = (await readdir(cancelDir)).filter((name) => name.endsWith(".json"));
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return;
+    }
+
+    throw error;
+  }
+
+  for (const name of names) {
+    const filePath = join(cancelDir, name);
+    const info = await stat(filePath).catch(() => null);
+
+    if (info && Date.now() - info.mtimeMs >= STALE_CANCEL_MS) {
+      await rm(filePath, { force: true }).catch(() => undefined);
+    }
+  }
+}
+
+async function readCancelRequest(queueDir, ticketId) {
+  return readJsonOrNull(join(queueDir, "cancel", `${ticketId}.json`));
+}
+
+async function requestCancel(
+  queueDir,
+  targetRecord,
+  requestedBy,
+  { signalOwner = false } = {},
+) {
+  if (!(await isRecordAlive(targetRecord))) {
+    return false;
+  }
+
+  const cancelPath = join(queueDir, "cancel", `${targetRecord.ticketId}.json`);
+
+  await atomicWriteJson(cancelPath, {
+    targetTicketId: targetRecord.ticketId,
+    targetPid: targetRecord.pid,
+    requestedBy: {
+      ticketId: requestedBy.ticketId,
+      label: requestedBy.label,
+      priority: requestedBy.priority,
+      scope: requestedBy.scope ?? null,
+      pid: requestedBy.pid,
+      threadId: requestedBy.threadId ?? null,
+    },
+    requestedAt: new Date().toISOString(),
+  });
+
+  if (signalOwner && (await isRecordAlive(targetRecord))) {
+    try {
+      process.kill(targetRecord.pid, "SIGTERM");
+    } catch (error) {
+      if (error?.code !== "ESRCH") {
+        throw error;
+      }
+    }
+  }
+
+  return true;
+}
+
+function shouldPreemptOwner(incoming, owner) {
+  if (!owner || owner.ticketId === incoming.ticketId) {
+    return false;
+  }
+
+  if (owner.preemptible === false) {
+    return false;
+  }
+
+  if (incoming.priority === "release" && owner.priority === "normal") {
+    return true;
+  }
+
+  if (incoming.scope !== null && owner.scope === incoming.scope) {
+    return true;
+  }
+
+  return false;
+}
+
+function isOlderSameScopeTicket(entryRecord, incomingRecord) {
+  if (
+    !incomingRecord.scope ||
+    entryRecord.ticketId === incomingRecord.ticketId ||
+    entryRecord.preemptible === false ||
+    entryRecord.scope !== incomingRecord.scope
+  ) {
+    return false;
+  }
+
+  const entryCreated = entryRecord.createdAtMs ?? 0;
+  const incomingCreated = incomingRecord.createdAtMs ?? 0;
+
+  if (entryCreated !== incomingCreated) {
+    return entryCreated < incomingCreated;
+  }
+
+  return entryRecord.ticketId < incomingRecord.ticketId;
+}
+
 /**
  * Return the live active owner and waiting FIFO queue entries for the Omnyo build queue.
  */
@@ -279,8 +420,24 @@ function sleep(ms, signal) {
   });
 }
 
+function resolveScopeOption(opts, priority, cwd, label) {
+  if (opts.supersedeScope === null) {
+    return null;
+  }
+
+  if (opts.supersedeScope === "auto") {
+    return resolveAutoSupersedeScope(cwd, label);
+  }
+
+  if (typeof opts.supersedeScope === "string" && opts.supersedeScope.trim()) {
+    return opts.supersedeScope.trim();
+  }
+
+  return priority === "release" ? "release" : null;
+}
+
 /**
- * Execute an asynchronous callback strictly serialized behind the Omnyo singular FIFO build queue.
+ * Execute an asynchronous callback serialized behind the Omnyo build queue with scoped supersession and release preemption.
  */
 export async function withBuildQueue(options, fn) {
   const opts = typeof options === "function" ? {} : (options ?? {});
@@ -312,6 +469,8 @@ export async function withBuildQueue(options, fn) {
     throw new Error(`Invalid build queue priority: ${priority}`);
   }
 
+  const scope = resolveScopeOption(opts, priority, cwd, label);
+  const preemptible = opts.preemptible !== false;
   const timeoutMs = opts.timeoutMs ?? 30 * 60_000;
   const pollMs = opts.pollMs ?? 200;
 
@@ -335,15 +494,19 @@ export async function withBuildQueue(options, fn) {
   }
 
   const ticketsDir = join(queueDir, "tickets");
+  const cancelDir = join(queueDir, "cancel");
   const lockDir = join(queueDir, "lock");
   const ownerPath = join(queueDir, "owner.json");
 
   await mkdir(ticketsDir, { recursive: true });
+  await mkdir(cancelDir, { recursive: true });
+  await reapStaleCancelFiles(cancelDir);
 
   const rank = PRIORITY_RANK[priority];
   const createdMs = Date.now();
   const ticketId = `${rank}-${String(createdMs).padStart(15, "0")}-${String(process.pid).padStart(7, "0")}-${randomUUID()}`;
   const ticketPath = join(ticketsDir, `${ticketId}.json`);
+  const cancelPath = join(cancelDir, `${ticketId}.json`);
   const processStart = await readProcessStart(process.pid);
 
   const record = {
@@ -352,11 +515,18 @@ export async function withBuildQueue(options, fn) {
     processStart,
     label,
     priority,
+    scope,
+    preemptible,
     cwd,
     threadId: opts.threadId ?? process.env.OMNYO_THREAD_ID ?? null,
     command: opts.command ?? null,
+    createdAtMs: createdMs,
     createdAt: new Date(createdMs).toISOString(),
   };
+
+  if (typeof opts.onTicketCreated === "function") {
+    opts.onTicketCreated({ ticketId, queueDir, record });
+  }
 
   const ticketHandle = await open(ticketPath, "wx", 0o600);
 
@@ -367,17 +537,60 @@ export async function withBuildQueue(options, fn) {
   }
 
   const waitStart = Date.now();
+  const signaledTickets = new Set();
   let announced = false;
   let acquired = false;
   const previousHeld = process.env.OMNYO_BUILD_QUEUE_HELD;
 
   try {
+    if (scope !== null) {
+      const existingTickets = await reapStaleTickets(ticketsDir);
+
+      for (const entry of existingTickets) {
+        if (
+          !signaledTickets.has(entry.record.ticketId) &&
+          isOlderSameScopeTicket(entry.record, record)
+        ) {
+          signaledTickets.add(entry.record.ticketId);
+          await requestCancel(queueDir, entry.record, record, {
+            signalOwner: false,
+          });
+        }
+      }
+    }
+
     while (true) {
       if (opts.signal?.aborted) {
         throw new Error("Build queue wait aborted.");
       }
 
+      const selfCancel = await readCancelRequest(queueDir, ticketId);
+
+      if (selfCancel) {
+        const byLabel = selfCancel.requestedBy?.label ?? "newer job";
+        process.stderr.write(
+          `[omnyo-build-queue] cancelled queued "${label}": superseded by "${byLabel}"\n`,
+        );
+        throw new BuildQueueSupersededError(
+          `Cancelled queued "${label}": superseded by "${byLabel}"`,
+          selfCancel.requestedBy,
+        );
+      }
+
       const lockState = await inspectLockOwner(queueDir);
+
+      if (
+        lockState.locked &&
+        lockState.owner &&
+        !signaledTickets.has(lockState.owner.ticketId) &&
+        shouldPreemptOwner(record, lockState.owner)
+      ) {
+        signaledTickets.add(lockState.owner.ticketId);
+        await requestCancel(queueDir, lockState.owner, record, {
+          signalOwner: true,
+        });
+      }
+
       const liveTickets = await reapStaleTickets(ticketsDir);
       const firstTicket = liveTickets[0];
 
@@ -458,6 +671,7 @@ export async function withBuildQueue(options, fn) {
     }
 
     await rm(ticketPath, { force: true }).catch(() => undefined);
+    await rm(cancelPath, { force: true }).catch(() => undefined);
 
     if (acquired) {
       const currentOwner = await readJsonOrNull(ownerPath);
@@ -475,6 +689,8 @@ export async function withBuildQueue(options, fn) {
 function parseCliArgs(argv) {
   let label = "";
   let priority = "normal";
+  let supersedeScope;
+  let preemptible = true;
   let timeoutMs = 30 * 60_000;
   let pollMs = 200;
   let status = false;
@@ -501,6 +717,10 @@ function parseCliArgs(argv) {
       status = true;
     } else if (arg === "--json") {
       json = true;
+    } else if (arg === "--no-supersede") {
+      supersedeScope = null;
+    } else if (arg === "--no-preempt") {
+      preemptible = false;
     } else if (arg === "--label" || arg.startsWith("--label=")) {
       label = arg.includes("=") ? arg.slice("--label=".length) : argv[++i];
 
@@ -517,6 +737,16 @@ function parseCliArgs(argv) {
           `--priority must be "release" or "normal", got ${priority}`,
         );
       }
+    } else if (arg === "--supersede" || arg.startsWith("--supersede=")) {
+      const raw = arg.includes("=")
+        ? arg.slice("--supersede=".length)
+        : argv[++i];
+
+      if (!raw) {
+        throw new Error("--supersede requires a non-empty value.");
+      }
+
+      supersedeScope = raw;
     } else if (arg === "--timeout-ms" || arg.startsWith("--timeout-ms=")) {
       const raw = arg.includes("=")
         ? arg.slice("--timeout-ms=".length)
@@ -545,6 +775,8 @@ function parseCliArgs(argv) {
   return {
     label,
     priority,
+    supersedeScope,
+    preemptible,
     timeoutMs,
     pollMs,
     status,
@@ -593,7 +825,7 @@ async function runCli() {
 
       if (state.owner) {
         process.stdout.write(
-          `Active: ${state.owner.label} (priority=${state.owner.priority}, pid=${state.owner.pid}, thread=${state.owner.threadId ?? "none"}, since=${state.owner.createdAt})\n`,
+          `Active: ${state.owner.label} (priority=${state.owner.priority}, scope=${state.owner.scope ?? "none"}, preemptible=${state.owner.preemptible !== false}, pid=${state.owner.pid}, thread=${state.owner.threadId ?? "none"}, since=${state.owner.createdAt})\n`,
         );
       } else {
         process.stdout.write("Active: idle\n");
@@ -606,7 +838,7 @@ async function runCli() {
 
         for (const [index, entry] of state.waiting.entries()) {
           process.stdout.write(
-            `  ${index + 1}. ${entry.label} (priority=${entry.priority}, pid=${entry.pid}, thread=${entry.threadId ?? "none"})\n`,
+            `  ${index + 1}. ${entry.label} (priority=${entry.priority}, scope=${entry.scope ?? "none"}, pid=${entry.pid}, thread=${entry.threadId ?? "none"})\n`,
           );
         }
       }
@@ -621,48 +853,106 @@ async function runCli() {
 
   const label = parsed.label || parsed.commandArgs.join(" ").slice(0, 80);
   const controller = new AbortController();
+  const ticketMeta = { ticketId: null, queueDir: null };
   let activeChild = null;
   let receivedSignal = null;
+  let escalationTimer = null;
 
   const onSignal = (signal) => {
     receivedSignal = signal;
     controller.abort();
-    signalChildTree(activeChild, signal);
+
+    if (ticketMeta.ticketId && ticketMeta.queueDir) {
+      void readCancelRequest(ticketMeta.queueDir, ticketMeta.ticketId).then(
+        (cancel) => {
+          if (cancel) {
+            process.stderr.write(
+              `[omnyo-build-queue] aborted "${label}": superseded by "${cancel.requestedBy?.label ?? "newer job"}"\n`,
+            );
+          }
+        },
+      );
+    }
+
+    if (activeChild) {
+      signalChildTree(activeChild, signal);
+
+      if (!escalationTimer) {
+        escalationTimer = setTimeout(() => {
+          signalChildTree(activeChild, "SIGKILL");
+        }, SIGNAL_KILL_ESCALATION_MS);
+        escalationTimer.unref();
+      }
+    }
   };
 
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.once(signal, () => onSignal(signal));
   }
 
-  const exitResult = await withBuildQueue(
-    {
-      label,
-      priority: parsed.priority,
-      timeoutMs: parsed.timeoutMs,
-      pollMs: parsed.pollMs,
-      command: parsed.commandArgs.join(" "),
-      cwd: process.cwd(),
-      signal: controller.signal,
-    },
-    () =>
-      new Promise((resolvePromise, rejectPromise) => {
-        const [executable, ...commandArgs] = parsed.commandArgs;
+  let exitResult;
 
-        const child = spawn(executable, commandArgs, {
-          cwd: process.cwd(),
-          detached: process.platform !== "win32",
-          stdio: "inherit",
-        });
+  try {
+    exitResult = await withBuildQueue(
+      {
+        label,
+        priority: parsed.priority,
+        supersedeScope: parsed.supersedeScope,
+        preemptible: parsed.preemptible,
+        timeoutMs: parsed.timeoutMs,
+        pollMs: parsed.pollMs,
+        command: parsed.commandArgs.join(" "),
+        cwd: process.cwd(),
+        signal: controller.signal,
+        onTicketCreated: ({ ticketId, queueDir }) => {
+          ticketMeta.ticketId = ticketId;
+          ticketMeta.queueDir = queueDir;
+        },
+      },
+      () =>
+        new Promise((resolvePromise, rejectPromise) => {
+          const [executable, ...commandArgs] = parsed.commandArgs;
 
-        activeChild = child;
+          const child = spawn(executable, commandArgs, {
+            cwd: process.cwd(),
+            detached: process.platform !== "win32",
+            stdio: "inherit",
+          });
 
-        child.once("error", rejectPromise);
-        child.once("close", (code, signal) => {
-          activeChild = null;
-          resolvePromise({ code, signal });
-        });
-      }),
-  );
+          activeChild = child;
+
+          child.once("error", rejectPromise);
+          child.once("close", (code, signal) => {
+            if (escalationTimer) {
+              clearTimeout(escalationTimer);
+              escalationTimer = null;
+            }
+
+            activeChild = null;
+            resolvePromise({ code, signal });
+          });
+        }),
+    );
+  } catch (error) {
+    if (error instanceof BuildQueueSupersededError) {
+      process.exitCode = 143;
+
+      return;
+    }
+
+    if (receivedSignal) {
+      process.exitCode =
+        receivedSignal === "SIGINT"
+          ? 130
+          : receivedSignal === "SIGTERM"
+            ? 143
+            : 129;
+
+      return;
+    }
+
+    throw error;
+  }
 
   if (receivedSignal) {
     process.exitCode =
@@ -676,7 +966,12 @@ async function runCli() {
   }
 
   if (exitResult.signal) {
-    process.exitCode = 1;
+    process.exitCode =
+      exitResult.signal === "SIGINT"
+        ? 130
+        : exitResult.signal === "SIGTERM"
+          ? 143
+          : 1;
 
     return;
   }

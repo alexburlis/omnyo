@@ -92,46 +92,81 @@ async function waitForFile(path, timeoutMs = 5000) {
   throw new Error(`Timed out waiting for file: ${path}`);
 }
 
-test("concurrent contenders run strictly sequentially in FIFO order without overlap", async (t) => {
+test("concurrent contenders in distinct scopes run strictly sequentially in FIFO order without overlap", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "omnyo-queue-fifo-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const queueDir = join(root, "queue");
   const eventsPath = join(root, "events.jsonl");
 
+  const firstScript = `
+    const fs = require("node:fs");
+    const [eventsPath, readyFlag, releaseFlag] = process.argv.slice(1);
+    fs.appendFileSync(eventsPath, JSON.stringify({ id: "job-1", kind: "start", t: Date.now() }) + "\\n");
+    fs.writeFileSync(readyFlag, "started");
+    const timer = setInterval(() => {
+      if (fs.existsSync(releaseFlag)) {
+        clearInterval(timer);
+        fs.appendFileSync(eventsPath, JSON.stringify({ id: "job-1", kind: "end", t: Date.now() }) + "\\n");
+        process.exit(0);
+      }
+    }, 20);
+  `;
+
   const workerScript = `
     const fs = require("node:fs");
-    const [eventsPath, id, startedFlag] = process.argv.slice(1);
-    if (startedFlag) fs.writeFileSync(startedFlag, "started");
+    const [eventsPath, id] = process.argv.slice(1);
     fs.appendFileSync(eventsPath, JSON.stringify({ id, kind: "start", t: Date.now() }) + "\\n");
     setTimeout(() => {
       fs.appendFileSync(eventsPath, JSON.stringify({ id, kind: "end", t: Date.now() }) + "\\n");
       process.exit(0);
-    }, 150);
+    }, 50);
   `;
 
   const firstStarted = join(root, "first.started");
+  const firstRelease = join(root, "first.release");
 
   const first = runQueued(
     queueDir,
-    ["--label", "job-1", "--poll-ms", "20"],
-    [process.execPath, "-e", workerScript, eventsPath, "job-1", firstStarted],
+    ["--label", "job-1", "--supersede", "worktree-a:build", "--poll-ms", "20"],
+    [
+      process.execPath,
+      "-e",
+      firstScript,
+      eventsPath,
+      firstStarted,
+      firstRelease,
+    ],
   );
 
   await waitForFile(firstStarted);
 
   const second = runQueued(
     queueDir,
-    ["--label", "job-2", "--poll-ms", "20"],
-    [process.execPath, "-e", workerScript, eventsPath, "job-2", ""],
+    ["--label", "job-2", "--supersede", "worktree-b:build", "--poll-ms", "20"],
+    [process.execPath, "-e", workerScript, eventsPath, "job-2"],
   );
 
-  await new Promise((done) => setTimeout(done, 30));
+  await new Promise((done) => setTimeout(done, 80));
 
   const third = runQueued(
     queueDir,
-    ["--label", "job-3", "--poll-ms", "20"],
-    [process.execPath, "-e", workerScript, eventsPath, "job-3", ""],
+    ["--label", "job-3", "--supersede", "worktree-c:build", "--poll-ms", "20"],
+    [process.execPath, "-e", workerScript, eventsPath, "job-3"],
   );
+
+  const waitDeadline = Date.now() + 5000;
+
+  while (Date.now() < waitDeadline) {
+    const st = await runStatusJson(queueDir);
+
+    if (st.waiting.length === 2) {
+      break;
+    }
+
+    await new Promise((done) => setTimeout(done, 25));
+  }
+
+  await writeFile(firstRelease, "go");
 
   const results = await Promise.all([first, second, third]);
 
@@ -159,8 +194,212 @@ test("concurrent contenders run strictly sequentially in FIFO order without over
   assert.match(results[1].stderr, /acquired "job-2"/u);
 });
 
-test("release priority runs ahead of queued normal waiters without preempting active holder", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-priority-"));
+test("same-scope supersede aborts active older job and collapses older queued waiters", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-supersede-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queueDir = join(root, "queue");
+  const eventsPath = join(root, "events.jsonl");
+  const otherStarted = join(root, "other.started");
+  const otherRelease = join(root, "other.release");
+
+  const holderScript = `
+    const fs = require("node:fs");
+    const [eventsPath, readyPath, releasePath] = process.argv.slice(1);
+    fs.appendFileSync(eventsPath, "other-start\\n");
+    fs.writeFileSync(readyPath, "ready");
+    const timer = setInterval(() => {
+      if (fs.existsSync(releasePath)) {
+        clearInterval(timer);
+        fs.appendFileSync(eventsPath, "other-end\\n");
+        process.exit(0);
+      }
+    }, 20);
+  `;
+
+  const otherWorktree = runQueued(
+    queueDir,
+    [
+      "--label",
+      "other-worktree",
+      "--supersede",
+      "worktree-other:build",
+      "--poll-ms",
+      "20",
+    ],
+    [
+      process.execPath,
+      "-e",
+      holderScript,
+      eventsPath,
+      otherStarted,
+      otherRelease,
+    ],
+  );
+
+  await waitForFile(otherStarted);
+
+  const staleQueued = runQueued(
+    queueDir,
+    [
+      "--label",
+      "same-wt-queued-1",
+      "--supersede",
+      "worktree-a:build",
+      "--poll-ms",
+      "20",
+    ],
+    [
+      process.execPath,
+      "-e",
+      `require("node:fs").appendFileSync(${JSON.stringify(eventsPath)}, "stale-queued\\n")`,
+    ],
+  );
+
+  await new Promise((done) => setTimeout(done, 40));
+
+  const latestQueued = runQueued(
+    queueDir,
+    [
+      "--label",
+      "same-wt-queued-2",
+      "--supersede",
+      "worktree-a:build",
+      "--poll-ms",
+      "20",
+    ],
+    [
+      process.execPath,
+      "-e",
+      `require("node:fs").appendFileSync(${JSON.stringify(eventsPath)}, "latest-queued\\n")`,
+    ],
+  );
+
+  const staleQueuedRes = await staleQueued;
+  assert.equal(staleQueuedRes.code, 143);
+  assert.match(
+    staleQueuedRes.stderr,
+    /cancelled queued "same-wt-queued-1": superseded by "same-wt-queued-2"/u,
+  );
+
+  await writeFile(otherRelease, "go");
+
+  const [otherRes, latestRes] = await Promise.all([
+    otherWorktree,
+    latestQueued,
+  ]);
+
+  assert.equal(otherRes.code, 0, otherRes.stderr);
+  assert.equal(latestRes.code, 0, latestRes.stderr);
+
+  const activeStarted = join(root, "active.started");
+
+  const activeJob = runQueued(
+    queueDir,
+    [
+      "--label",
+      "same-wt-active-1",
+      "--supersede",
+      "worktree-a:build",
+      "--poll-ms",
+      "20",
+    ],
+    [
+      process.execPath,
+      "-e",
+      `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(activeStarted)}, "up"); setTimeout(() => { fs.appendFileSync(${JSON.stringify(eventsPath)}, "active-completed\\n"); }, 5000);`,
+    ],
+  );
+
+  await waitForFile(activeStarted);
+
+  const replacingActive = runQueued(
+    queueDir,
+    [
+      "--label",
+      "same-wt-active-2",
+      "--supersede",
+      "worktree-a:build",
+      "--poll-ms",
+      "20",
+    ],
+    [
+      process.execPath,
+      "-e",
+      `require("node:fs").appendFileSync(${JSON.stringify(eventsPath)}, "replacement-completed\\n")`,
+    ],
+  );
+
+  const [abortedRes, replacementRes] = await Promise.all([
+    activeJob,
+    replacingActive,
+  ]);
+
+  assert.equal(abortedRes.code, 143);
+  assert.match(
+    abortedRes.stderr,
+    /aborted "same-wt-active-1": superseded by "same-wt-active-2"/u,
+  );
+  assert.equal(replacementRes.code, 0, replacementRes.stderr);
+
+  const events = (await readFile(eventsPath, "utf8")).trim().split("\n");
+  assert.deepEqual(events, [
+    "other-start",
+    "other-end",
+    "latest-queued",
+    "replacement-completed",
+  ]);
+});
+
+test("release priority preempts running normal dev job immediately", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-preempt-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queueDir = join(root, "queue");
+  const devStarted = join(root, "dev.started");
+  const orderPath = join(root, "order.jsonl");
+
+  const devJob = runQueued(
+    queueDir,
+    [
+      "--label",
+      "dev-build",
+      "--supersede",
+      "worktree-a:build",
+      "--poll-ms",
+      "20",
+    ],
+    [
+      process.execPath,
+      "-e",
+      `const fs = require("node:fs"); fs.appendFileSync(${JSON.stringify(orderPath)}, "dev-start\\n"); fs.writeFileSync(${JSON.stringify(devStarted)}, "up"); setTimeout(() => fs.appendFileSync(${JSON.stringify(orderPath)}, "dev-finished\\n"), 5000);`,
+    ],
+  );
+
+  await waitForFile(devStarted);
+
+  const releaseJob = runQueued(
+    queueDir,
+    ["--label", "release-ship", "--priority", "release", "--poll-ms", "20"],
+    [
+      process.execPath,
+      "-e",
+      `require("node:fs").appendFileSync(${JSON.stringify(orderPath)}, "release-ran\\n")`,
+    ],
+  );
+
+  const [devRes, relRes] = await Promise.all([devJob, releaseJob]);
+  assert.equal(devRes.code, 143);
+  assert.match(
+    devRes.stderr,
+    /aborted "dev-build": superseded by "release-ship"/u,
+  );
+  assert.equal(relRes.code, 0, relRes.stderr);
+
+  const order = (await readFile(orderPath, "utf8")).trim().split("\n");
+  assert.deepEqual(order, ["dev-start", "release-ran"]);
+});
+
+test("no-preempt protects active publish phase from both release and same-scope preemption", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-nopreempt-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const queueDir = join(root, "queue");
   const orderPath = join(root, "order.jsonl");
@@ -170,20 +409,28 @@ test("release priority runs ahead of queued normal waiters without preempting ac
   const holderScript = `
     const fs = require("node:fs");
     const [orderPath, readyPath, releasePath] = process.argv.slice(1);
-    fs.appendFileSync(orderPath, "holder-start\\n");
+    fs.appendFileSync(orderPath, "publish-start\\n");
     fs.writeFileSync(readyPath, "ready");
     const timer = setInterval(() => {
       if (fs.existsSync(releasePath)) {
         clearInterval(timer);
-        fs.appendFileSync(orderPath, "holder-end\\n");
+        fs.appendFileSync(orderPath, "publish-end\\n");
         process.exit(0);
       }
     }, 20);
   `;
 
-  const holder = runQueued(
+  const protectedPublish = runQueued(
     queueDir,
-    ["--label", "holder-dev", "--poll-ms", "20"],
+    [
+      "--label",
+      "publish-1.0.336",
+      "--priority",
+      "release",
+      "--no-preempt",
+      "--poll-ms",
+      "20",
+    ],
     [
       process.execPath,
       "-e",
@@ -208,28 +455,41 @@ test("release priority runs ahead of queued normal waiters without preempting ac
 
   await new Promise((done) => setTimeout(done, 50));
 
-  const releaseWaiter = runQueued(
+  const nextRelease = runQueued(
     queueDir,
-    ["--label", "release-waiter", "--priority", "release", "--poll-ms", "20"],
+    [
+      "--label",
+      "publish-1.0.337",
+      "--priority",
+      "release",
+      "--no-preempt",
+      "--poll-ms",
+      "20",
+    ],
     [
       process.execPath,
       "-e",
-      `require("node:fs").appendFileSync(${JSON.stringify(orderPath)}, "release-waiter\\n")`,
+      `require("node:fs").appendFileSync(${JSON.stringify(orderPath)}, "publish-1.0.337\\n")`,
     ],
   );
 
-  await new Promise((done) => setTimeout(done, 50));
+  await new Promise((done) => setTimeout(done, 60));
 
   const status = await runStatusJson(queueDir);
-  assert.equal(status.owner?.label, "holder-dev");
+  assert.equal(status.owner?.label, "publish-1.0.336");
+  assert.equal(status.owner?.preemptible, false);
   assert.deepEqual(
     status.waiting.map((entry) => entry.label),
-    ["release-waiter", "normal-waiter"],
+    ["publish-1.0.337", "normal-waiter"],
   );
 
-  await writeFile(holderRelease, "go");
+  await writeFile(holderRelease, "done");
 
-  const results = await Promise.all([holder, normalWaiter, releaseWaiter]);
+  const results = await Promise.all([
+    protectedPublish,
+    normalWaiter,
+    nextRelease,
+  ]);
 
   for (const res of results) {
     assert.equal(res.code, 0, res.stderr);
@@ -237,9 +497,9 @@ test("release priority runs ahead of queued normal waiters without preempting ac
 
   const order = (await readFile(orderPath, "utf8")).trim().split("\n");
   assert.deepEqual(order, [
-    "holder-start",
-    "holder-end",
-    "release-waiter",
+    "publish-start",
+    "publish-end",
+    "publish-1.0.337",
     "normal-waiter",
   ]);
 });

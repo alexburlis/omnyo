@@ -27,6 +27,8 @@ Optional --force forces full-mode execution; development accepts it for compatib
 
 let activeChild;
 
+const queueAbortController = new AbortController();
+
 function signalTree(child, signal) {
   if (!child?.pid) return;
 
@@ -219,7 +221,9 @@ async function main() {
   await withBuildQueue(
     {
       label: `test:${mode}`,
+      supersedeScope: `${root}:test:${mode}`,
       cwd: root,
+      signal: queueAbortController.signal,
     },
     async () => {
       started = performance.now();
@@ -601,9 +605,12 @@ async function main() {
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () => {
-    void stopTree(activeChild).finally(() =>
-      process.exit(signal === "SIGINT" ? 130 : 143),
-    );
+    const exitCode = signal === "SIGINT" ? 130 : 143;
+    process.exitCode = exitCode;
+    queueAbortController.abort();
+    const fallbackTimer = setTimeout(() => process.exit(exitCode), 1500);
+    fallbackTimer.unref();
+    void stopTree(activeChild);
   });
 }
 
