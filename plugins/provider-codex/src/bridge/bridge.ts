@@ -13,13 +13,12 @@ import {
   type PromptInput,
   type ThreadDelta,
   type ProviderRateLimitState,
-  sanitizeInheritedChildProcessEnv,
   experimental_STANDARD_BRIDGE_COMMAND_PARAMS,
+  experimental_buildBridgeChildEnv,
   experimental_canonicalEnvKey,
   experimental_createBridgeRuntime,
   experimental_createMcpUrlElicitationCoordinator as createMcpUrlElicitationCoordinator,
   experimental_createStandardBridgeCommandSchema,
-  experimental_filterBridgeChildEnvOverrides as filterBridgeChildEnvOverrides,
   BRIDGE_INBOUND_REQUEST_METHODS,
   BRIDGE_JSON_RPC_ERRORS,
   BRIDGE_NOTIFICATION_METHODS,
@@ -28,7 +27,6 @@ import {
   type BridgeCommandDiscriminatedUnion,
   type BridgeExecutionOptions,
   type InitializeResult,
-  withoutBridgeRuntimeEnv,
   type DecodedInteractiveRequest,
   type McpUrlElicitationCoordinator,
   type PreparedProviderCommandDispatch,
@@ -191,38 +189,6 @@ const APP_SERVER_LAUNCH_ENV_NAMES = [
   CODEX_POOL_AUTH_TOKEN_ENV,
   CODEX_HOME_ENV,
 ] as const;
-
-const APP_SERVER_PROCESS_CONTROL_ENV_NAMES = new Set([
-  "PATH",
-  "PATHEXT",
-  "HOME",
-  "USERPROFILE",
-  "HOMEDRIVE",
-  "HOMEPATH",
-  "SYSTEMROOT",
-  "WINDIR",
-  "COMSPEC",
-  "SHELL",
-  "ENV",
-  "BASH_ENV",
-  "ZDOTDIR",
-  "SHELLOPTS",
-  "BASHOPTS",
-  "ELECTRON_RUN_AS_NODE",
-  "PYTHONHOME",
-  "PYTHONPATH",
-  "RUBYOPT",
-  "RUBYLIB",
-  "PERL5OPT",
-  "PERL5LIB",
-  "JAVA_TOOL_OPTIONS",
-  "JDK_JAVA_OPTIONS",
-  "_JAVA_OPTIONS",
-  "SSLKEYLOGFILE",
-  "REQUESTS_CA_BUNDLE",
-  "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH",
-  "AWS_CA_BUNDLE",
-]);
 
 const CODEX_POOL_MODEL_PROVIDER = "omnyo-account-pool";
 
@@ -418,17 +384,12 @@ function appServerLaunchEnv(
 function buildAppServerEnv(
   envVars: Readonly<Record<string, string>> | undefined,
 ): NodeJS.ProcessEnv {
-  const env = appServerLaunchEnv(envVars);
-
-  Object.assign(
-    env,
-    filterBridgeChildEnvOverrides(envVars, {
-      extraBlockedNames: APP_SERVER_PROCESS_CONTROL_ENV_NAMES,
-      extraBlockedPrefixes: ["CODEX_", "OPENAI_"],
-    }),
-  );
-
-  return withoutBridgeRuntimeEnv(sanitizeInheritedChildProcessEnv({ env }));
+  return experimental_buildBridgeChildEnv({
+    baseEnv: appServerLaunchEnv(envVars),
+    envVars,
+    blockProcessControl: true,
+    extraBlockedPrefixes: ["CODEX_", "OPENAI_"],
+  });
 }
 
 function isCodexSpawnFailure(error: unknown): boolean {

@@ -1,5 +1,5 @@
 import { refreshDiagnosticSchema, type RefreshDiagnostic } from "../contract";
-import { createRandomUuid } from "../lib/random-uuid";
+import { createRandomUuid } from "@omnyo/shared-ui/lib/random-uuid";
 
 const errorMetadataSchema = refreshDiagnosticSchema
   .pick({

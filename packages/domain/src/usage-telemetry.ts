@@ -95,7 +95,6 @@ export const OFFICIAL_USAGE_PLUGIN_IDS = [
   "thread-list",
   "ask-user-question",
   "monaco-editor",
-  "plugin-api-tester",
   "plugin-api-docs",
   "omnyo-account",
   "omnyo-guide",

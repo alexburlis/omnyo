@@ -111,11 +111,6 @@ export const BUILTIN_PLUGINS: readonly BundledPluginDefinition[] = (
       defaultEnabled: true,
     },
     {
-      name: "plugin-api-tester",
-      pluginId: "plugin-api-tester",
-      defaultEnabled: false,
-    },
-    {
       name: "inline-vis",
       pluginId: "inline-vis",
       defaultEnabled: true,
@@ -406,15 +401,10 @@ export const BUNDLED_PLUGINS: readonly BundledPluginDefinition[] = [
   ...OFFICIAL_PLUGINS,
 ];
 
-const DISABLED_BY_DEFAULT_PLUGIN_IDS: ReadonlySet<string> = new Set();
-
 export function isBundledPluginEnabledByDefault(
-  plugin: Pick<BundledPluginDefinition, "pluginId" | "defaultEnabled">,
+  plugin: Pick<BundledPluginDefinition, "defaultEnabled">,
 ): boolean {
-  return (
-    plugin.defaultEnabled &&
-    !DISABLED_BY_DEFAULT_PLUGIN_IDS.has(plugin.pluginId)
-  );
+  return plugin.defaultEnabled;
 }
 
 export function isRemovableBundledPlugin(

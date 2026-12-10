@@ -1,6 +1,6 @@
 import { DEFAULT_AGENT_PERMISSION_MODE } from "../../definition/draft.js";
 import type { DraftState, DraftTransition, EditorDraft, StateKind } from "../data/contract.js";
-import { createRandomUuid } from "../random-uuid.js";
+import { createRandomUuid } from "@omnyo/shared-ui/lib/random-uuid";
 import { autoPosition, type Point, snap } from "./geometry.js";
 
 export interface EditOperation {

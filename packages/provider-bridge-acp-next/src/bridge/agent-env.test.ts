@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { buildAcpAgentEnv, isBlockedAcpAgentEnvName } from "./agent-env.js";
+import {
+  buildBridgeChildEnv,
+  isBlockedBridgeChildEnvKey,
+} from "@omnyo/provider-bridge-protocol/bridge-kit";
 
-describe("buildAcpAgentEnv", () => {
-  it("filters dangerous loader, shell startup, proxy, and process-control overrides", () => {
+describe("buildBridgeChildEnv (ACP process-control)", () => {
+  it("filters dangerous loader, shell startup, proxy, secret, and process-control overrides", () => {
     const blocked = [
       "PATH",
       "HOME",
+      "IFS",
+      "PROMPT_COMMAND",
+      "OMNYO_HOST_ENROLL_KEY",
+      "OMNYO_SERVER_HEADERS",
+      "HOST_DAEMON_HOST_KEY",
       "NODE_OPTIONS",
       "NODE_EXTRA_CA_CERTS",
       "LD_PRELOAD",
@@ -27,10 +35,13 @@ describe("buildAcpAgentEnv", () => {
     ];
 
     for (const key of blocked) {
-      expect(isBlockedAcpAgentEnvName(key), key).toBe(true);
+      expect(
+        isBlockedBridgeChildEnvKey(key, { blockProcessControl: true }),
+        key,
+      ).toBe(true);
     }
 
-    const env = buildAcpAgentEnv({
+    const env = buildBridgeChildEnv({
       baseEnv: {
         PATH: "/usr/bin:/bin",
         HOME: "/Users/tester",
@@ -41,6 +52,8 @@ describe("buildAcpAgentEnv", () => {
       envVars: {
         PATH: "/tmp/evil",
         HOME: "/tmp/evil",
+        IFS: ":",
+        OMNYO_HOST_ENROLL_KEY: "stolen",
         NODE_OPTIONS: "--require=/tmp/evil.js",
         LD_PRELOAD: "/tmp/evil.so",
         DYLD_INSERT_LIBRARIES: "/tmp/evil.dylib",
@@ -52,6 +65,7 @@ describe("buildAcpAgentEnv", () => {
       trustedOverrides: {
         OPENCODE_CLIENT: "acp",
       },
+      blockProcessControl: true,
     });
 
     expect(env.PATH).toBe("/usr/bin:/bin");

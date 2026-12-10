@@ -27,10 +27,6 @@
     "category": "memory-and-context",
     "screenshots": []
   },
-  "plugin-api-tester": {
-    "category": "plugin-development",
-    "screenshots": []
-  },
   "inline-vis": {
     "category": "thread-content",
     "screenshots": []

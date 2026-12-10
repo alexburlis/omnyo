@@ -1,6 +1,0 @@
-allowBuilds:
-  better-sqlite3: true
-  esbuild: true
-
-overrides:
-  "hono@4.13.8": "4.13.11"

@@ -1825,20 +1825,23 @@ export default async function plugin(api: PluginApi) {
     `CREATE INDEX IF NOT EXISTS github_auto_attempts_event_key_state ON github_auto_attempts (event_key, state)`,
   ]);
 
-  const autoSolve = new GithubAutoSolve({
-    githubApp,
-    connectionMode: selectedConnection,
-    api,
-    db,
-    gh: personalGh,
-    discoveryHost: discovery,
-    getPrimaryHostId: () => ghHostId(),
-    getRepoLocations: async () =>
-      (await discoverCatalogSnapshot(false)).repoLocations.filter(
-        ({ repo }) => !isExcludedRepo(repo),
-      ),
-    isExcludedRepo,
-  });
+  const createAutoSolve = (scopedApi: PluginApi) =>
+    new GithubAutoSolve({
+      githubApp,
+      connectionMode: selectedConnection,
+      api: scopedApi,
+      db,
+      gh: personalGh,
+      discoveryHost: discovery,
+      getPrimaryHostId: () => ghHostId(),
+      getRepoLocations: async () =>
+        (await discoverCatalogSnapshot(false)).repoLocations.filter(
+          ({ repo }) => !isExcludedRepo(repo),
+        ),
+      isExcludedRepo,
+    });
+
+  const autoSolve = createAutoSolve(api);
 
   function autoSolveForCaller(context: ExperimentalPluginRpcHandlerContext): GithubAutoSolve {
     const caller = context.experimental_callerUser;
@@ -1863,22 +1866,7 @@ export default async function plugin(api: PluginApi) {
       return autoSolve;
     }
 
-    const scopedApi: PluginApi = { ...api, sdk: sdk.forCaller(caller) };
-
-    return new GithubAutoSolve({
-      api: scopedApi,
-      db,
-      githubApp,
-      connectionMode: selectedConnection,
-      gh: personalGh,
-      discoveryHost: discovery,
-      getPrimaryHostId: () => ghHostId(),
-      getRepoLocations: async () =>
-        (await discoverCatalogSnapshot(false)).repoLocations.filter(
-          ({ repo }) => !isExcludedRepo(repo),
-        ),
-      isExcludedRepo,
-    });
+    return createAutoSolve({ ...api, sdk: sdk.forCaller(caller) });
   }
 
   function parseStringArray(raw: string): string[] {

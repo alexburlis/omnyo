@@ -378,7 +378,6 @@ describe("builtin plugin reconciliation", () => {
       "environment-modal-sandbox",
       "docs",
       "memory",
-      "tasks",
       "theme-preview",
       "branch-tree",
       "chat-groups",
@@ -961,7 +960,6 @@ describe("builtin plugin reconciliation", () => {
       ),
     ).toMatchObject({
       "prompt-library": true,
-      "plugin-api-tester": false,
       "monaco-editor": false,
       "plugin-api-docs": false,
       workflows: true,

@@ -164,9 +164,6 @@ function isPiCompactionNoop(errorMessage: string): boolean {
   return piCompactionNoopMessages.has(errorMessage.trim());
 }
 
-const { toRawEvent } =
-  experimental_createDeltaVisibilityHelpers(piVisibilityMetadata);
-
 function piErrorInfo(message: string): ProviderErrorInfo {
   const httpStatusCode = experimental_extractHttpStatusCode(message);
 
@@ -613,25 +610,24 @@ export function createPiDeltaTranslator(
     }
   }
 
+  const {
+    toRawEvent,
+    noTurnFallbackFor: baseNoTurnFallbackFor,
+    unhandledDeltas: baseUnhandledDeltas,
+    unexpectedSdkEventDeltas: baseUnexpectedSdkEventDeltas,
+  } = experimental_createDeltaVisibilityHelpers(piVisibilityMetadata, {
+    vouchedTurnByDefault: true,
+    alwaysFallbackForTurnless: true,
+  });
+
   function unhandledDeltas(
     rawEvent: JsonRpcMessage,
     parentToolCallId: string | undefined,
   ): ThreadDelta[] {
-    const description = piVisibilityMetadata.describeRawEvent(rawEvent);
-
-    if (description.coverage !== "unknown") {
-      return [];
-    }
-
-    return [
-      {
-        kind: "unhandled",
-        raw: toRawEvent(rawEvent),
-        rawType: description.kind,
-        vouchedTurn: true,
-        ...(parentToolCallId ? { parentRef: parentToolCallId } : {}),
-      },
-    ];
+    return baseUnhandledDeltas({
+      rawEvent,
+      ...(parentToolCallId ? { parentRef: parentToolCallId } : {}),
+    });
   }
 
   function noTurnFallbackFor(
@@ -647,29 +643,25 @@ export function createPiDeltaTranslator(
       },
     };
 
-    return {
-      raw: toRawEvent(rawEvent),
-      rawType: piVisibilityMetadata.describeRawEvent(rawEvent).kind,
-    };
+    return (
+      baseNoTurnFallbackFor({ rawEvent }) ?? {
+        raw: toRawEvent(rawEvent),
+        rawType: piVisibilityMetadata.describeRawEvent(rawEvent).kind,
+      }
+    );
   }
 
   function unexpectedSdkEventDeltas(
     rawMessage: unknown,
     context: PiDeltaTranslationContext | undefined,
   ): ThreadDelta[] {
-    const fallback = noTurnFallbackFor(rawMessage, context);
-
-    return [
-      {
-        kind: "unhandled",
-        raw: fallback.raw,
-        rawType: fallback.rawType,
-        vouchedTurn: true,
-        ...(context?.parentToolCallId
-          ? { parentRef: context.parentToolCallId }
-          : {}),
-      },
-    ];
+    return baseUnexpectedSdkEventDeltas({
+      message: rawMessage,
+      ...(context?.threadId ? { threadId: context.threadId } : {}),
+      ...(context?.parentToolCallId
+        ? { parentRef: context.parentToolCallId }
+        : {}),
+    });
   }
 
   function translate(

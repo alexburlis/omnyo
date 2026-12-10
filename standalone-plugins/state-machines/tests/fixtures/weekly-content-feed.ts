@@ -1,4 +1,4 @@
-import type { ImportedFlow } from "../src/imported/contracts.js";
+import type { ImportedFlow } from "../../src/imported/contracts.js";
 
 export const weeklyContentFeed = {
   kind: "graph",

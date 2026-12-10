@@ -541,13 +541,22 @@ export function createAcpDeltaTranslator(
     return true;
   }
 
-  const { toRawEvent } = createDeltaVisibilityHelpers(acpVisibilityMetadata);
+  const {
+    toRawEvent,
+    noTurnFallbackFor: baseNoTurnFallbackFor,
+    unhandledDeltas: baseUnhandledDeltas,
+  } = createDeltaVisibilityHelpers(acpVisibilityMetadata, {
+    vouchedTurnByDefault: true,
+    alwaysFallbackForTurnless: true,
+  });
 
   function noTurnFallbackFor(rawEvent: JsonRpcMessage): DeltaNoTurnFallback {
-    return {
-      raw: toRawEvent(rawEvent),
-      rawType: acpVisibilityMetadata.describeRawEvent(rawEvent).kind,
-    };
+    return (
+      baseNoTurnFallbackFor({ rawEvent }) ?? {
+        raw: toRawEvent(rawEvent),
+        rawType: acpVisibilityMetadata.describeRawEvent(rawEvent).kind,
+      }
+    );
   }
 
   function updateEnvelope(
@@ -586,21 +595,7 @@ export function createAcpDeltaTranslator(
     rawEvent: JsonRpcMessage,
     parentRef?: string,
   ): ThreadDelta[] {
-    const description = acpVisibilityMetadata.describeRawEvent(rawEvent);
-
-    if (description.coverage !== "unknown") {
-      return [];
-    }
-
-    return [
-      {
-        kind: "unhandled",
-        raw: toRawEvent(rawEvent),
-        rawType: description.kind,
-        vouchedTurn: true,
-        ...(parentRef === undefined ? {} : { parentRef }),
-      },
-    ];
+    return baseUnhandledDeltas({ rawEvent, parentRef });
   }
 
   function flushUserMessage(): ThreadDelta[] {

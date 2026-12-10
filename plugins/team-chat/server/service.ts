@@ -193,6 +193,27 @@ function toAttachmentSummary(row: AttachmentRow): AttachmentSummary {
   };
 }
 
+const MY_THREADS_CTE = `my_threads(root_id) AS (
+  SELECT id
+  FROM messages
+  WHERE author_user_id = ?
+    AND parent_message_id IS NULL
+    AND EXISTS (
+      SELECT 1
+      FROM messages r0
+      WHERE r0.parent_message_id = messages.id AND r0.deleted_at IS NULL
+    )
+  UNION
+  SELECT parent_message_id
+  FROM messages
+  WHERE author_user_id = ? AND parent_message_id IS NOT NULL AND deleted_at IS NULL
+  UNION
+  SELECT COALESCE(rm.parent_message_id, rm.id)
+  FROM message_mentions mm
+  JOIN messages rm ON rm.id = mm.message_id
+  WHERE mm.target_kind = 'user' AND mm.target_id = ?
+)`;
+
 export function registerTeamChatService(args: {
   api: PluginApi;
   db: Database.Database;
@@ -204,6 +225,36 @@ export function registerTeamChatService(args: {
   let lastSyncedRosterFingerprint: string | null = null;
   const ensuredUserIds = new Set<string>();
   const ensuredLocalUserIds = new Set<string>();
+
+  function syncProfilesAndJoinGeneral<
+    T extends {
+      userId: string;
+      handle: string;
+    },
+  >(
+    items: readonly T[],
+    upsertSql: string,
+    bindProfile: (item: T, cleanHandle: string, now: number) => unknown[],
+  ): void {
+    const now = Date.now();
+    const upsertStmt = prepareCached<unknown[]>(db, upsertSql);
+
+    const joinGeneralStmt = prepareCached(
+      db,
+      `INSERT OR IGNORE INTO channel_members (channel_id, user_id, muted, last_read_seq, joined_at)
+       VALUES (?, ?, 0, 0, ?)`,
+    );
+
+    const tx = db.transaction(() => {
+      for (const item of items) {
+        const cleanHandle = item.handle.replace(/^@+/u, "").toLowerCase();
+        upsertStmt.run(...bindProfile(item, cleanHandle || item.userId, now));
+        joinGeneralStmt.run(GENERAL_CHANNEL_ID, item.userId, now);
+      }
+    });
+
+    tx();
+  }
 
   function buildRosterFingerprint(
     teamMembers: NonNullable<
@@ -233,10 +284,8 @@ export function registerTeamChatService(args: {
     }
 
     reconcileMembershipAccess(db, teamMembers);
-    const now = Date.now();
-
-    const upsertStmt = prepareCached(
-      db,
+    syncProfilesAndJoinGeneral(
+      teamMembers,
       `INSERT INTO team_profiles (user_id, handle, display_name, avatar_url, role, updated_at, revoked_at, source, membership_generation)
        VALUES (?, ?, ?, ?, ?, ?, NULL, 'omnyo', ?)
        ON CONFLICT(user_id) DO UPDATE SET
@@ -248,31 +297,16 @@ export function registerTeamChatService(args: {
          revoked_at = NULL,
          source = 'omnyo',
          membership_generation = excluded.membership_generation`,
+      (member, handle, now) => [
+        member.userId,
+        handle,
+        member.displayName,
+        member.avatarUrl ?? null,
+        member.role,
+        now,
+        member.membershipGeneration,
+      ],
     );
-
-    const joinGeneralStmt = prepareCached(
-      db,
-      `INSERT OR IGNORE INTO channel_members (channel_id, user_id, muted, last_read_seq, joined_at)
-       VALUES (?, ?, 0, 0, ?)`,
-    );
-
-    const tx = db.transaction(() => {
-      for (const member of teamMembers) {
-        const cleanHandle = member.handle.replace(/^@+/u, "").toLowerCase();
-        upsertStmt.run(
-          member.userId,
-          cleanHandle || member.userId,
-          member.displayName,
-          member.avatarUrl ?? null,
-          member.role,
-          now,
-          member.membershipGeneration,
-        );
-        joinGeneralStmt.run(GENERAL_CHANNEL_ID, member.userId, now);
-      }
-    });
-
-    tx();
     lastSyncedRosterFingerprint = fingerprint;
     ensuredUserIds.clear();
     ensuredLocalUserIds.clear();
@@ -374,10 +408,8 @@ export function registerTeamChatService(args: {
     lastSyncedRosterFingerprint = null;
     ensuredUserIds.clear();
     ensuredLocalUserIds.clear();
-    const now = Date.now();
-
-    const upsertProfileStmt = prepareCached(
-      db,
+    syncProfilesAndJoinGeneral(
+      profiles,
       `INSERT INTO team_profiles (user_id, handle, display_name, avatar_url, role, updated_at, revoked_at, source)
        VALUES (?, ?, ?, ?, ?, ?, NULL, 'omnyo')
        ON CONFLICT(user_id) DO UPDATE SET
@@ -388,30 +420,15 @@ export function registerTeamChatService(args: {
          updated_at = excluded.updated_at,
          revoked_at = NULL,
          source = 'omnyo'`,
+      (p, handle, now) => [
+        p.userId,
+        handle,
+        p.displayName,
+        p.avatarUrl ?? null,
+        p.role ?? "member",
+        now,
+      ],
     );
-
-    const joinGeneralStmt = prepareCached(
-      db,
-      `INSERT OR IGNORE INTO channel_members (channel_id, user_id, muted, last_read_seq, joined_at)
-       VALUES (?, ?, 0, 0, ?)`,
-    );
-
-    const tx = db.transaction(() => {
-      for (const p of profiles) {
-        const cleanHandle = p.handle.replace(/^@+/u, "").toLowerCase();
-        upsertProfileStmt.run(
-          p.userId,
-          cleanHandle || p.userId,
-          p.displayName,
-          p.avatarUrl ?? null,
-          p.role ?? "member",
-          now,
-        );
-        joinGeneralStmt.run(GENERAL_CHANNEL_ID, p.userId, now);
-      }
-    });
-
-    tx();
   }
 
   function extractMentions(body: string): {
@@ -1019,26 +1036,7 @@ export function registerTeamChatService(args: {
       { unread_count: number }
     >(
       db,
-      `WITH my_threads(root_id) AS (
-         SELECT id
-         FROM messages
-         WHERE author_user_id = ?
-           AND parent_message_id IS NULL
-           AND EXISTS (
-             SELECT 1
-             FROM messages r0
-             WHERE r0.parent_message_id = messages.id AND r0.deleted_at IS NULL
-           )
-         UNION
-         SELECT parent_message_id
-         FROM messages
-         WHERE author_user_id = ? AND parent_message_id IS NOT NULL AND deleted_at IS NULL
-         UNION
-         SELECT COALESCE(rm.parent_message_id, rm.id)
-         FROM message_mentions mm
-         JOIN messages rm ON rm.id = mm.message_id
-         WHERE mm.target_kind = 'user' AND mm.target_id = ?
-       )
+      `WITH ${MY_THREADS_CTE}
        SELECT COUNT(*) AS unread_count
        FROM my_threads mt
        JOIN messages root ON root.id = mt.root_id AND root.parent_message_id IS NULL
@@ -2486,26 +2484,7 @@ export function registerTeamChatService(args: {
           }
         >(
           db,
-          `WITH my_threads(root_id) AS (
-             SELECT id
-             FROM messages
-             WHERE author_user_id = ?
-               AND parent_message_id IS NULL
-               AND EXISTS (
-                 SELECT 1
-                 FROM messages r0
-                 WHERE r0.parent_message_id = messages.id AND r0.deleted_at IS NULL
-               )
-             UNION
-             SELECT parent_message_id
-             FROM messages
-             WHERE author_user_id = ? AND parent_message_id IS NOT NULL AND deleted_at IS NULL
-             UNION
-             SELECT COALESCE(rm.parent_message_id, rm.id)
-             FROM message_mentions mm
-             JOIN messages rm ON rm.id = mm.message_id
-             WHERE mm.target_kind = 'user' AND mm.target_id = ?
-           ),
+          `WITH ${MY_THREADS_CTE},
            ranked_roots AS (
              SELECT root.id AS root_id, MAX(r.created_at) AS latest_reply_at
              FROM my_threads mt

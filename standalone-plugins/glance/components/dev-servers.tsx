@@ -24,7 +24,7 @@ import { Button, buttonVariants } from "@omnyo/shared-ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@omnyo/shared-ui/popover";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-row";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { createRandomUuid } from "../lib/random-uuid";
+import { createRandomUuid } from "@omnyo/shared-ui/lib/random-uuid";
 
 type ServerState = DevServerRow["status"]["state"];
 

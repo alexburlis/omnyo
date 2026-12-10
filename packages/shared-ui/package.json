@@ -359,6 +359,11 @@
       "types": "./src/lib/utils.ts",
       "default": "./src/lib/utils.ts"
     },
+    "./lib/random-uuid": {
+      "source": "./src/lib/random-uuid.ts",
+      "types": "./src/lib/random-uuid.ts",
+      "default": "./src/lib/random-uuid.ts"
+    },
     "./lib/portal-scope": {
       "source": "./src/lib/portal-scope.ts",
       "types": "./src/lib/portal-scope.ts",

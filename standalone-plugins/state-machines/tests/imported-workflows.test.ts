@@ -12,7 +12,7 @@ import {
 } from "../src/imported/service.js";
 import { importedWorkflowHandlers } from "../src/imported/rpc.js";
 import { assetsSchema, importedFlowSchema } from "../src/imported/contracts.js";
-import { weeklyContentFeed, fictionalStartup } from "../templates/weekly-content-feed.js";
+import { weeklyContentFeed, fictionalStartup } from "./fixtures/weekly-content-feed.js";
 
 const databases: Database.Database[] = [];
 

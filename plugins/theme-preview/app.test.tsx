@@ -9,6 +9,8 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   loadPluginApp,
   renderSlot,
@@ -24,10 +26,6 @@ import {
   SHADOW_SPECIMENS,
   TYPE_SPECIMENS,
 } from "./taxonomy";
-
-vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
-}));
 
 type Catalog = Awaited<
   ReturnType<PluginRpcTestHandlers<typeof rpcContract>["themeCatalog"]>
@@ -201,7 +199,18 @@ function renderPreview(
   rpc: PluginRpcTestHandlers<typeof rpcContract>,
   subPath = "thread",
 ) {
-  return renderSlot(panel, { subPath }, { rpc });
+  const Component = panel.component;
+
+  const slot = renderSlot(
+    { component: TooltipProvider },
+    { children: <Component subPath={subPath} /> },
+    { rpc },
+  );
+
+  const rerender = (ui: ReactNode) =>
+    slot.rerender(<TooltipProvider>{ui}</TooltipProvider>);
+
+  return { ...slot, rerender, lifecycle: { ...slot.lifecycle, rerender } };
 }
 
 function themeControl(): HTMLButtonElement {
@@ -260,8 +269,8 @@ describe("Theme Preview", () => {
             : ["Thread", "New chat", "Split", "Settings"],
         );
         const threadTab = screen.getByRole("tab", { name: "Thread" });
-        expect(threadTab.className).toContain("focus-visible:outline-none");
-        expect(threadTab.className).toContain("focus-visible:ring-2");
+        expect(threadTab.className).toContain("outline-none");
+        expect(threadTab.className).toContain("focus-visible:outline-2");
         expect(threadTab.className).toContain("cursor-pointer");
 
         const control = themeControl();
@@ -1063,15 +1072,12 @@ describe("Theme Preview", () => {
       .mockReturnValue(1280);
 
     try {
-      renderSlot(
-        panel,
-        { subPath: "split" },
+      renderPreview(
         {
-          rpc: {
-            themeCatalog: () => DEFAULT_CATALOG,
-            setTheme: () => DEFAULT_CATALOG,
-          },
+          themeCatalog: () => DEFAULT_CATALOG,
+          setTheme: () => DEFAULT_CATALOG,
         },
+        "split",
       );
 
       await waitFor(() =>

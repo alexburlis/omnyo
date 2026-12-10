@@ -2,7 +2,7 @@ import { useRpc } from "@omnyo/plugin-sdk/app";
 import { useMemo } from "react";
 
 import type { SmContract, SmInput, SmMethodName, SmOutput } from "./contract.js";
-import { createRandomUuid } from "../random-uuid.js";
+import { createRandomUuid } from "@omnyo/shared-ui/lib/random-uuid";
 
 export class SmError extends Error {
   readonly code: string;

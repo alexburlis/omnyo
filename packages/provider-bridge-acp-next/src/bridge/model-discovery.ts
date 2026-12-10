@@ -39,7 +39,7 @@ import {
   requestAcpInitialize,
   type AcpAgentConnection,
 } from "./agent-connection.js";
-import { buildAcpAgentEnv } from "./agent-env.js";
+import { buildBridgeChildEnv } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import {
   AcpModelListAuthRequiredError,
   authenticateAcpAgent,
@@ -255,7 +255,10 @@ export async function loadAgentModelCatalog(
 ): Promise<AgentModelCatalog | null> {
   const stdout = await execPortableFile(listCommand.command, listCommand.args, {
     cwd: listCommand.cwd ?? process.cwd(),
-    env: buildAcpAgentEnv({ envVars: listCommand.envVars }),
+    env: buildBridgeChildEnv({
+      envVars: listCommand.envVars,
+      blockProcessControl: true,
+    }),
     maxBuffer: 1024 * 1024,
     timeout: MODEL_LIST_TIMEOUT_MS,
   }).then(
@@ -378,7 +381,10 @@ export async function loadDeclaredSessionOptions(
     return cached;
   }
 
-  const childEnv = buildAcpAgentEnv({ envVars: agent.envVars });
+  const childEnv = buildBridgeChildEnv({
+    envVars: agent.envVars,
+    blockProcessControl: true,
+  });
 
   const connection = createAcpAgentConnection({
     command: agent.command,
@@ -566,7 +572,11 @@ async function loadSessionDiscoveredModelsSerial(
   }
 
   const configUpdates = watchDiscoveryConfigUpdates();
-  const childEnv = buildAcpAgentEnv({ envVars: agent.envVars });
+
+  const childEnv = buildBridgeChildEnv({
+    envVars: agent.envVars,
+    blockProcessControl: true,
+  });
 
   const connection = createAcpAgentConnection({
     command: agent.command,

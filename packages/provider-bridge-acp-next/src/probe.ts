@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { buildAcpAgentEnv } from "./bridge/agent-env.js";
+import { buildBridgeChildEnv } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import {
   AcpAgentExitedError,
   createAcpAgentConnection,
@@ -42,7 +42,10 @@ export async function probeAcpAgent(
       command: request.command,
       args: [...request.args],
       cwd: request.cwd,
-      env: buildAcpAgentEnv({ envVars: request.env }),
+      env: buildBridgeChildEnv({
+        envVars: request.env,
+        blockProcessControl: true,
+      }),
       recordThreadId: null,
       onNotification: () => {},
       onRequest: (_method, _params, responder) => {

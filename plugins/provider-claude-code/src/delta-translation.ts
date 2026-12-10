@@ -708,15 +708,21 @@ export function createClaudeDeltaTranslator(
     return state.suppressUnacceptedTurnStart && !state.mirror.turnOpen;
   }
 
-  const { toRawEvent } = experimental_createDeltaVisibilityHelpers(
-    claudeCodeVisibilityMetadata,
-  );
+  const {
+    toRawEvent,
+    noTurnFallbackFor: baseNoTurnFallbackFor,
+    unhandledDeltas: baseUnhandledDeltas,
+    unexpectedSdkEventDeltas: baseUnexpectedSdkEventDeltas,
+  } = experimental_createDeltaVisibilityHelpers(claudeCodeVisibilityMetadata, {
+    vouchedTurnByDefault: true,
+    alwaysFallbackForTurnless: true,
+  });
 
-  function sdkEnvelopeFor(
+  function noTurnFallbackFor(
     rawMessage: unknown,
     context: ClaudeDeltaTranslationContext | undefined,
-  ): JsonRpcMessage {
-    return {
+  ): DeltaNoTurnFallback {
+    const rawEvent: JsonRpcMessage = {
       jsonrpc: "2.0",
       method: "sdk/message",
       params: {
@@ -724,58 +730,36 @@ export function createClaudeDeltaTranslator(
         message: rawMessage,
       },
     };
-  }
 
-  function noTurnFallbackFor(
-    rawMessage: unknown,
-    context: ClaudeDeltaTranslationContext | undefined,
-  ): DeltaNoTurnFallback {
-    const rawEvent = sdkEnvelopeFor(rawMessage, context);
-
-    return {
-      raw: toRawEvent(rawEvent),
-      rawType: claudeCodeVisibilityMetadata.describeRawEvent(rawEvent).kind,
-    };
+    return (
+      baseNoTurnFallbackFor({ rawEvent }) ?? {
+        raw: toRawEvent(rawEvent),
+        rawType: claudeCodeVisibilityMetadata.describeRawEvent(rawEvent).kind,
+      }
+    );
   }
 
   function unexpectedSdkEventDeltas(
     rawMessage: unknown,
     context: ClaudeDeltaTranslationContext | undefined,
   ): ThreadDelta[] {
-    const fallback = noTurnFallbackFor(rawMessage, context);
-
-    return [
-      {
-        kind: "unhandled",
-        raw: fallback.raw,
-        rawType: fallback.rawType,
-        vouchedTurn: true,
-        ...(context?.parentToolCallId
-          ? { parentRef: context.parentToolCallId }
-          : {}),
-      },
-    ];
+    return baseUnexpectedSdkEventDeltas({
+      message: rawMessage,
+      ...(context?.threadId ? { threadId: context.threadId } : {}),
+      ...(context?.parentToolCallId
+        ? { parentRef: context.parentToolCallId }
+        : {}),
+    });
   }
 
   function unhandledDeltas(
     rawEvent: JsonRpcMessage,
     parentRef: string | undefined,
   ): ThreadDelta[] {
-    const description = claudeCodeVisibilityMetadata.describeRawEvent(rawEvent);
-
-    if (description.coverage !== "unknown") {
-      return [];
-    }
-
-    return [
-      {
-        kind: "unhandled",
-        raw: toRawEvent(rawEvent),
-        rawType: description.kind,
-        vouchedTurn: true,
-        ...(parentRef ? { parentRef } : {}),
-      },
-    ];
+    return baseUnhandledDeltas({
+      rawEvent,
+      ...(parentRef ? { parentRef } : {}),
+    });
   }
 
   function translateSystemMessage(

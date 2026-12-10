@@ -9,18 +9,19 @@ import {
   type ProviderUsageResult,
   providerUsageWindowSchema,
   experimental_buildHealthResult as buildHealthResult,
-  experimental_buildInstallationRun as buildInstallationRun,
   experimental_buildInstallationStatus as buildInstallationStatus,
   experimental_commandOutput as commandOutput,
-  experimental_compareVersions as compareVersions,
+  experimental_createInstallationAction as createInstallationAction,
   experimental_downloadedInstallerCommand as downloadedInstallerCommand,
   experimental_formatCommand as formatCommand,
+  experimental_isNewerVersionAvailable as isNewerVersionAvailable,
   experimental_killPortableProcess as killPortableProcess,
   experimental_npmCommand as npmCommand,
   experimental_npmGlobalInstallSource as npmGlobalInstallSource,
   experimental_probeNpmGlobalPackage as probeNpmGlobalPackage,
   experimental_readCliVersion as readCliVersion,
   experimental_resolveExecutablePath as resolveExecutablePath,
+  experimental_resolveInstallationRun as resolveInstallationRun,
   experimental_spawnPortableProcess as spawnPortableProcess,
   experimental_versionFrom as versionFrom,
 } from "@omnyo/plugin-sdk/provider-bridge";
@@ -192,12 +193,12 @@ export async function getClaudeProviderInstallationStatus(
     currentVersion !== null &&
     tags?.stable !== null &&
     tags?.stable !== undefined &&
-    compareVersions(tags.latest, currentVersion) > 0 &&
-    compareVersions(tags.stable, currentVersion) > 0;
+    isNewerVersionAvailable(tags.latest, currentVersion) &&
+    isNewerVersionAvailable(tags.stable, currentVersion);
 
   const needsUpdate =
     installed && currentVersion !== null && latestVersion !== null
-      ? compareVersions(latestVersion, currentVersion) > 0
+      ? isNewerVersionAvailable(latestVersion, currentVersion)
       : definitelyNeedsUnknownChannelUpdate;
 
   const installSource = npmGlobalInstallSource({
@@ -238,14 +239,7 @@ export async function getClaudeProviderInstallationStatus(
     minimumSupportedVersion: null,
     npmPackageName: CLAUDE_NPM_PACKAGE,
     npmGlobalPackageVersion: npmGlobal.npmGlobalPackageVersion,
-    installAction:
-      actionKind === null
-        ? null
-        : {
-            kind: actionKind,
-            label: actionKind === "install" ? "Install" : "Update",
-            command: displayCommand,
-          },
+    installAction: createInstallationAction(actionKind, displayCommand),
     needsUpdate,
     versionUnsupported: false,
   });
@@ -265,26 +259,18 @@ function buildClaudeProviderInstallationRun(
 ): ProviderInstallationRunResult {
   const command = status.executableName;
 
-  if (status.installAction?.kind !== action) {
-    return {
-      available: false,
-      message: `Claude Code ${action} is no longer available on this host.`,
-    };
-  }
-
-  const execution =
-    action === "install"
-      ? claudeInstallerCommand()
-      : {
-          command: status.executablePath ?? command,
-          args: ["update"],
-          displayCommand: formatCommand(command, ["update"]),
-        };
-
-  return buildInstallationRun({
+  return resolveInstallationRun({
+    providerLabel: "Claude Code",
     action,
     status,
-    command: execution,
+    command: () =>
+      action === "install"
+        ? claudeInstallerCommand()
+        : {
+            command: status.executablePath ?? command,
+            args: ["update"],
+            displayCommand: formatCommand(command, ["update"]),
+          },
   });
 }
 

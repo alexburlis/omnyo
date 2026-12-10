@@ -1860,21 +1860,6 @@
         ".vitest-report/**"
       ]
     },
-    "omnyo-plugin-plugin-api-tester#typecheck": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build:types",
-        "topo"
-      ]
-    },
-    "omnyo-plugin-plugin-api-tester#test": {
-      "dependsOn": [
-        "@omnyo/plugin-sdk#build",
-        "topo"
-      ],
-      "outputs": [
-        ".vitest-report/**"
-      ]
-    },
     "omnyo-plugin-project-actions#typecheck": {
       "dependsOn": [
         "@omnyo/plugin-sdk#build:types",

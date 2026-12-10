@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { sanitizeInheritedChildProcessEnv } from "@omnyo/process-utils";
 import type {
   ProviderErrorCategory,
   ThreadEventItem,
   ThreadEventTokenUsageBreakdown,
 } from "@omnyo/domain";
+import { withoutBridgeRuntimeEnv } from "./bridge-runtime-env.js";
 import { textBlockSchema } from "./tool-arg-schemas.js";
 import { getStringProperty, isRecord } from "./provider-visibility-helpers.js";
 
@@ -284,8 +286,42 @@ const BLOCKED_BRIDGE_CHILD_ENV_EXACT_NAMES = new Set<string>([
   "HOST_DAEMON_HOST_KEY",
 ]);
 
+export const BRIDGE_PROCESS_CONTROL_ENV_NAMES: ReadonlySet<string> = new Set([
+  "PATH",
+  "PATHEXT",
+  "HOME",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "SYSTEMROOT",
+  "WINDIR",
+  "COMSPEC",
+  "SHELL",
+  "ENV",
+  "BASH_ENV",
+  "ZDOTDIR",
+  "SHELLOPTS",
+  "BASHOPTS",
+  "ELECTRON_RUN_AS_NODE",
+  "PYTHONHOME",
+  "PYTHONPATH",
+  "PYTHONSTARTUP",
+  "RUBYOPT",
+  "RUBYLIB",
+  "PERL5OPT",
+  "PERL5LIB",
+  "JAVA_TOOL_OPTIONS",
+  "JDK_JAVA_OPTIONS",
+  "_JAVA_OPTIONS",
+  "SSLKEYLOGFILE",
+  "REQUESTS_CA_BUNDLE",
+  "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH",
+  "AWS_CA_BUNDLE",
+]);
+
 export interface FilterBridgeChildEnvOverridesOptions {
   allowNames?: ReadonlySet<string>;
+  blockProcessControl?: boolean;
   extraBlockedNames?: ReadonlySet<string>;
   extraBlockedPrefixes?: readonly string[];
 }
@@ -302,6 +338,8 @@ export function isBlockedBridgeChildEnvKey(
 
   if (
     BLOCKED_BRIDGE_CHILD_ENV_EXACT_NAMES.has(normalized) ||
+    (options?.blockProcessControl &&
+      BRIDGE_PROCESS_CONTROL_ENV_NAMES.has(normalized)) ||
     options?.extraBlockedNames?.has(normalized) ||
     normalized.endsWith("_PROXY")
   ) {
@@ -340,6 +378,36 @@ export function filterBridgeChildEnvOverrides(
   }
 
   return filtered;
+}
+
+export interface BuildBridgeChildEnvArgs extends FilterBridgeChildEnvOverridesOptions {
+  baseEnv?: NodeJS.ProcessEnv;
+  envVars?: Readonly<Record<string, string>>;
+  trustedOverrides?: Readonly<Record<string, string | undefined>>;
+}
+
+export function buildBridgeChildEnv(
+  args: BuildBridgeChildEnvArgs,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...(args.baseEnv ?? process.env),
+    ...filterBridgeChildEnvOverrides(args.envVars, {
+      allowNames: args.allowNames,
+      blockProcessControl: args.blockProcessControl,
+      extraBlockedNames: args.extraBlockedNames,
+      extraBlockedPrefixes: args.extraBlockedPrefixes,
+    }),
+  };
+
+  if (args.trustedOverrides !== undefined) {
+    for (const [name, value] of Object.entries(args.trustedOverrides)) {
+      if (value !== undefined) {
+        env[name] = value;
+      }
+    }
+  }
+
+  return withoutBridgeRuntimeEnv(sanitizeInheritedChildProcessEnv({ env }));
 }
 
 export function buildShellEnvOverrides(

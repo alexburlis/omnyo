@@ -14,10 +14,14 @@ import type {
   ProviderUsageWindow,
 } from "@omnyo/provider-bridge-protocol";
 import {
+  buildHealthResult,
+  buildInstallationStatus,
   clampPercent,
+  createInstallationAction,
   downloadedInstallerCommand,
   readCliVersion,
   resolveExecutablePath,
+  resolveInstallationRun,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { z } from "zod";
 import {
@@ -180,20 +184,16 @@ function healthResult(args: {
 }): ProviderHealthResult {
   const maintained = args.maintenance !== undefined;
 
-  return {
-    supported: true,
-    health: {
-      status: args.status,
-      statusMessage: args.statusMessage ?? null,
-      accountEmail: args.accountEmail ?? null,
-      planLabel: null,
-      installedVersion: args.installedVersion ?? null,
-      minimumSupportedVersion: args.minimumSupportedVersion ?? null,
-      canInstall: maintained,
-      canUpdate: maintained && args.status !== "not_installed",
-      loginCommand: args.maintenance?.loginCommand ?? null,
-    },
-  };
+  return buildHealthResult({
+    status: args.status,
+    statusMessage: args.statusMessage ?? null,
+    accountEmail: args.accountEmail ?? null,
+    installedVersion: args.installedVersion ?? null,
+    minimumSupportedVersion: args.minimumSupportedVersion ?? null,
+    canInstall: maintained,
+    canUpdate: maintained && args.status !== "not_installed",
+    loginCommand: args.maintenance?.loginCommand ?? null,
+  });
 }
 
 async function resolveAcpCommandPath(
@@ -347,15 +347,6 @@ export async function getAcpProviderInstallationStatus(args: {
       ? await readCliVersion(resolvedExecutable)
       : null;
 
-  const installAction =
-    args.maintenance !== undefined && !installed
-      ? {
-          kind: "install" as const,
-          label: "Install" as const,
-          command: args.maintenance.installer().displayCommand,
-        }
-      : null;
-
   const isAntigravity = args.dialectId === "antigravity";
 
   const minimumSupportedVersion = isAntigravity
@@ -369,7 +360,7 @@ export async function getAcpProviderInstallationStatus(args: {
     parseAntigravityVersion(currentVersion) !== null &&
     !isAntigravityVersionSupported(currentVersion);
 
-  return {
+  return buildInstallationStatus({
     executableName,
     executablePath: resolvedExecutable,
     installed,
@@ -379,10 +370,16 @@ export async function getAcpProviderInstallationStatus(args: {
     minimumSupportedVersion,
     npmPackageName: null,
     npmGlobalPackageVersion: null,
-    installAction,
+    installAction:
+      args.maintenance !== undefined && !installed
+        ? createInstallationAction(
+            "install",
+            args.maintenance.installer().displayCommand,
+          )
+        : null,
     needsUpdate: false,
     versionUnsupported,
-  };
+  });
 }
 
 export async function getAcpProviderInstallationRun(args: {
@@ -403,21 +400,14 @@ function buildAcpProviderInstallationRun(
     action: "install" | "update";
   },
 ): ProviderInstallationRunResult {
-  if (
-    status.installAction?.kind !== args.action ||
-    args.maintenance === undefined
-  ) {
-    return {
-      available: false,
-      message: `${args.command ?? "This ACP agent"} ${args.action} is not available on this host.`,
-    };
-  }
-
-  return {
-    available: true,
-    command: args.maintenance.installer(),
+  return resolveInstallationRun({
+    providerLabel: args.command ?? "This ACP agent",
+    action: args.action,
+    status,
+    unavailableReason: "not",
+    command: () => args.maintenance?.installer() ?? null,
     verification: { kind: "installed" },
-  };
+  });
 }
 
 const cursorNonNegativeIntegerSchema = z

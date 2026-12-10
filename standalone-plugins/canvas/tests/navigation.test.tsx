@@ -244,10 +244,6 @@ it("pans in 2D on two-finger trackpad scroll and zooms on pinch and Safari gestu
     cancelable: true,
   });
 
-  Object.defineProperties(diagonal, {
-    wheelDeltaX: { value: -54 },
-    wheelDeltaY: { value: -78 },
-  });
   surface.dispatchEvent(diagonal);
   expect(viewport(world)).toEqual({
     zoom: start.zoom,
@@ -262,7 +258,6 @@ it("pans in 2D on two-finger trackpad scroll and zooms on pinch and Safari gestu
     cancelable: true,
   });
 
-  Object.defineProperty(verticalStart, "wheelDeltaY", { value: -30 });
   surface.dispatchEvent(verticalStart);
 
   const verticalPeak = new WheelEvent("wheel", {
@@ -272,7 +267,6 @@ it("pans in 2D on two-finger trackpad scroll and zooms on pinch and Safari gestu
     cancelable: true,
   });
 
-  Object.defineProperty(verticalPeak, "wheelDeltaY", { value: -120 });
   surface.dispatchEvent(verticalPeak);
 
   const afterTrackpad = viewport(world);

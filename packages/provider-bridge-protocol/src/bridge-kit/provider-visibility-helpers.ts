@@ -44,8 +44,43 @@ export function getRawSdkMessage(event: JsonRpcMessage): StringRecord | null {
   return isRecord(message) ? message : null;
 }
 
+export interface DeltaVisibilityHelperOptions {
+  vouchedTurnByDefault?: boolean;
+  alwaysFallbackForTurnless?: boolean;
+}
+
+export type CommonSdkRawEventClassification =
+  | { kind: "thread/identity" }
+  | { kind: "thread/contextWindowUsage/updated" }
+  | { kind: "error" }
+  | { kind: "non-sdk"; method: string }
+  | { kind: "sdk/message"; message: StringRecord | null };
+
+export function classifyCommonSdkRawEvent(
+  event: JsonRpcMessage,
+): CommonSdkRawEventClassification {
+  if (event.method === "thread/identity") {
+    return { kind: "thread/identity" };
+  }
+
+  if (event.method === "thread/contextWindowUsage/updated") {
+    return { kind: "thread/contextWindowUsage/updated" };
+  }
+
+  if (event.method === "error") {
+    return { kind: "error" };
+  }
+
+  if (event.method !== "sdk/message") {
+    return { kind: "non-sdk", method: event.method };
+  }
+
+  return { kind: "sdk/message", message: getRawSdkMessage(event) };
+}
+
 export function createDeltaVisibilityHelpers(
   visibilityMetadata: ProviderVisibilityMetadata,
+  options?: DeltaVisibilityHelperOptions,
 ) {
   const toRawEvent = (rawEvent: JsonRpcMessage): ProviderRawEvent => {
     const parsed = providerRawEventSchema.safeParse(rawEvent);
@@ -65,10 +100,16 @@ export function createDeltaVisibilityHelpers(
     };
   };
 
-  const sdkEnvelopeFor = (message: unknown): JsonRpcMessage => ({
+  const sdkEnvelopeFor = (
+    message: unknown,
+    threadId?: string,
+  ): JsonRpcMessage => ({
     jsonrpc: "2.0",
     method: "sdk/message",
-    params: { message },
+    params: {
+      ...(threadId !== undefined && threadId.length > 0 ? { threadId } : {}),
+      message,
+    },
   });
 
   const noTurnFallbackFor = (args: {
@@ -76,7 +117,10 @@ export function createDeltaVisibilityHelpers(
   }): { raw: ProviderRawEvent; rawType: string } | undefined => {
     const description = visibilityMetadata.describeRawEvent(args.rawEvent);
 
-    if (description.coverage !== "unknown") {
+    if (
+      !options?.alwaysFallbackForTurnless &&
+      description.coverage !== "unknown"
+    ) {
       return undefined;
     }
 
@@ -91,6 +135,7 @@ export function createDeltaVisibilityHelpers(
     rawType?: string;
     providerTurnId?: string;
     parentRef?: string;
+    vouchedTurn?: boolean;
   }): ThreadDelta[] => {
     const description = visibilityMetadata.describeRawEvent(args.rawEvent);
 
@@ -103,7 +148,10 @@ export function createDeltaVisibilityHelpers(
         kind: "unhandled",
         raw: toRawEvent(args.rawEvent),
         rawType: args.rawType ?? description.kind,
-        vouchedTurn: args.providerTurnId !== undefined,
+        vouchedTurn:
+          args.vouchedTurn ??
+          options?.vouchedTurnByDefault ??
+          args.providerTurnId !== undefined,
         ...(args.providerTurnId !== undefined
           ? { providerTurnId: args.providerTurnId }
           : {}),
@@ -114,14 +162,27 @@ export function createDeltaVisibilityHelpers(
 
   const unexpectedSdkEventDeltas = (args: {
     message: unknown;
+    threadId?: string;
     providerTurnId?: string;
     parentRef?: string;
-  }): ThreadDelta[] =>
-    unhandledDeltas({
-      rawEvent: sdkEnvelopeFor(args.message),
-      providerTurnId: args.providerTurnId,
-      parentRef: args.parentRef,
-    });
+  }): ThreadDelta[] => {
+    const rawEvent = sdkEnvelopeFor(args.message, args.threadId);
+    const description = visibilityMetadata.describeRawEvent(rawEvent);
+
+    return [
+      {
+        kind: "unhandled",
+        raw: toRawEvent(rawEvent),
+        rawType: description.kind,
+        vouchedTurn:
+          options?.vouchedTurnByDefault ?? args.providerTurnId !== undefined,
+        ...(args.providerTurnId !== undefined
+          ? { providerTurnId: args.providerTurnId }
+          : {}),
+        ...(args.parentRef !== undefined ? { parentRef: args.parentRef } : {}),
+      },
+    ];
+  };
 
   return {
     toRawEvent,

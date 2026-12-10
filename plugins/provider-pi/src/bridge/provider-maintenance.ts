@@ -9,18 +9,20 @@ import {
   type ProviderInstallationRunResult,
   type ProviderInstallationStatus,
   experimental_buildHealthResult as buildHealthResult,
-  experimental_buildInstallationRun as buildInstallationRun,
   experimental_buildInstallationStatus as buildInstallationStatus,
   experimental_commandOutput as commandOutput,
   experimental_compareVersions as compareVersions,
+  experimental_createInstallationAction as createInstallationAction,
   experimental_createTtlAsyncCache as createTtlAsyncCache,
   experimental_formatCommand as formatCommand,
+  experimental_isNewerVersionAvailable as isNewerVersionAvailable,
   experimental_isPathWithinDirectory as isPathWithinDirectory,
   experimental_npmGlobalInstallCommand as npmGlobalInstallCommand,
   experimental_npmGlobalInstallSource as npmGlobalInstallSource,
   experimental_npmLatestVersion as npmLatestVersion,
   experimental_probeNpmGlobalPackage as probeNpmGlobalPackage,
   experimental_resolveExecutablePath as resolveExecutablePath,
+  experimental_resolveInstallationRun as resolveInstallationRun,
   experimental_versionFrom as versionFrom,
 } from "@omnyo/plugin-sdk/provider-bridge";
 import { resolvePiLaunch, resolvePiProcessLaunch } from "./rpc-child.js";
@@ -222,10 +224,7 @@ export async function getPiProviderInstallationStatus(
   const installed = resolvedExecutable !== null || currentVersion !== null;
 
   const needsUpdate =
-    installed &&
-    currentVersion !== null &&
-    latestVersion !== null &&
-    compareVersions(latestVersion, currentVersion) > 0;
+    installed && isNewerVersionAvailable(latestVersion, currentVersion);
 
   const versionUnsupported =
     installed &&
@@ -238,15 +237,12 @@ export async function getPiProviderInstallationStatus(
       ? "update"
       : null;
 
-  const installAction: ProviderInstallationStatus["installAction"] =
+  const installAction = createInstallationAction(
+    actionKind,
     actionKind === null || !checkUpdates
       ? null
-      : {
-          kind: actionKind,
-          label: actionKind === "install" ? "Install" : "Update",
-          command: (await piGlobalInstallCommand(resolvedExecutable))
-            .displayCommand,
-        };
+      : (await piGlobalInstallCommand(resolvedExecutable)).displayCommand,
+  );
 
   return buildInstallationStatus({
     executableName: "pi",
@@ -273,17 +269,16 @@ export async function getPiProviderInstallationRun(
 ): Promise<ProviderInstallationRunResult> {
   const status = await getPiProviderInstallationStatus();
 
-  if (status.installAction?.kind !== action) {
-    return {
-      available: false,
-      message: `Pi ${action} is no longer available on this host.`,
-    };
-  }
+  const installCommand =
+    status.installAction?.kind === action
+      ? await piGlobalInstallCommand(status.executablePath)
+      : null;
 
-  return buildInstallationRun({
+  return resolveInstallationRun({
+    providerLabel: "Pi",
     action,
     status,
-    command: await piGlobalInstallCommand(status.executablePath),
+    command: () => installCommand,
   });
 }
 

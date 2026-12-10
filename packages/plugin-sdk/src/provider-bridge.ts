@@ -187,8 +187,10 @@ export {
   commandOutput as experimental_commandOutput,
   compareVersions as experimental_compareVersions,
   bridgeRequestEnvelopeSchema,
+  buildBridgeChildEnv as experimental_buildBridgeChildEnv,
   buildBridgeToolCallContent as experimental_buildBridgeToolCallContent,
   buildShellEnvOverrides,
+  classifyCommonSdkRawEvent as experimental_classifyCommonSdkRawEvent,
   createBridgeCommandDecoder as experimental_createBridgeCommandDecoder,
   createBridgeIo,
   createBridgeLineHandler,
@@ -253,12 +255,14 @@ export {
   classifyHttpErrorCategory as experimental_classifyHttpErrorCategory,
   createBridgeRuntime as experimental_createBridgeRuntime,
   createDeltaVisibilityHelpers as experimental_createDeltaVisibilityHelpers,
+  createInstallationAction as experimental_createInstallationAction,
   createStandardBridgeCommandSchema as experimental_createStandardBridgeCommandSchema,
   createStderrTailCollector as experimental_createStderrTailCollector,
-  createStdioJsonRpcConnection as experimental_createStdioJsonRpcConnection,
   createTtlAsyncCache as experimental_createTtlAsyncCache,
   extractHttpStatusCode as experimental_extractHttpStatusCode,
   firstOutputLine as experimental_firstOutputLine,
+  isNewerVersionAvailable as experimental_isNewerVersionAvailable,
+  resolveInstallationRun as experimental_resolveInstallationRun,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 
 export type {
@@ -269,7 +273,10 @@ export type {
   BridgeRuntimeRequestBroker,
   BridgeRuntimeRequestMessage,
   BridgeRuntimeRequestOptions,
+  BuildBridgeChildEnvArgs,
+  CommonSdkRawEventClassification,
   DecodedBridgeCommandRequest,
+  DeltaVisibilityHelperOptions,
   FilterBridgeChildEnvOverridesOptions,
   NpmGlobalPackageProbe,
   BridgeSendError,
@@ -287,7 +294,6 @@ export type {
   StandardBridgeMethod,
   StderrTailCollector,
   StderrTailCollectorOptions,
-  StdioJsonRpcConnection,
   TtlAsyncCache,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 

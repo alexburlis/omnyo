@@ -118,7 +118,7 @@ import {
   type AcpAgentConnection,
   type AcpAgentRequestResponder,
 } from "./agent-connection.js";
-import { buildAcpAgentEnv } from "./agent-env.js";
+import { buildBridgeChildEnv } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import {
   supportsAntigravitySystemPromptAppend,
   type AcpAgentCapabilities,
@@ -1137,9 +1137,10 @@ async function startAgentSessionWhilePending(
   const agentLabel = [params.agent.command, ...params.agent.args].join(" ");
   let session: AcpThreadSession;
 
-  const childEnv = buildAcpAgentEnv({
+  const childEnv = buildBridgeChildEnv({
     envVars: params.envVars,
     trustedOverrides: dialectLaunchEnv(dialect.id, params.permissionMode),
+    blockProcessControl: true,
   });
 
   const connection = createAcpAgentConnection({
@@ -3044,7 +3045,10 @@ function maintenanceTarget(
     maintenance: dialect.maintenance,
     command: launchSpec?.command ?? null,
     dialectId: dialect.id,
-    env: buildAcpAgentEnv({ envVars: launchSpec?.env }),
+    env: buildBridgeChildEnv({
+      envVars: launchSpec?.env,
+      blockProcessControl: true,
+    }),
   };
 }
 

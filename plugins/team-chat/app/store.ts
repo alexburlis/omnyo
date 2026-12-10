@@ -1159,12 +1159,11 @@ export class ChatStore {
           this.markChannelRead(rpc, channelId, res.channel.latestSeq);
         }
       } catch (err) {
-          this.setChannelState(channelId, (prev) => ({
-            ...prev,
-            loading: false,
-            error:
-              err instanceof Error ? err.message : "Could not load messages",
-          }));
+        this.setChannelState(channelId, (prev) => ({
+          ...prev,
+          loading: false,
+          error: err instanceof Error ? err.message : "Could not load messages",
+        }));
       } finally {
         this.inFlightChannelLoads.delete(channelId);
 
@@ -1667,6 +1666,72 @@ export class ChatStore {
     }
   }
 
+  private async runOptimisticMessageMutation<TResult>({
+    channelId,
+    rootMessageId,
+    messageId,
+    optimisticPatch,
+    clearSearchCache = false,
+    call,
+    applyResult,
+    onFailure,
+  }: {
+    channelId?: string;
+    rootMessageId?: string;
+    messageId: string;
+    optimisticPatch: (msg: MessageSummary) => MessageSummary;
+    clearSearchCache?: boolean;
+    call: () => Promise<TResult>;
+    applyResult: (msg: MessageSummary, res: TResult) => MessageSummary;
+    onFailure?: (err: unknown) => void;
+  }): Promise<void> {
+    const previous =
+      this.findMessageInAnyChannel(messageId) ??
+      (rootMessageId
+        ? this.findMessageInThread(rootMessageId, messageId)
+        : undefined);
+
+    if (!previous) return;
+
+    const targetChannelId = channelId ?? previous.channelId;
+    const gen = this.bumpChannelMutation(targetChannelId, 1);
+
+    if (rootMessageId) {
+      this.bumpThreadMutation(rootMessageId, 1);
+    }
+
+    this.latestGenByMessage.set(messageId, gen);
+    this.patchMessageEverywhere(messageId, optimisticPatch);
+
+    if (clearSearchCache) this.searchCache.clear();
+
+    try {
+      const res = await call();
+
+      if (this.latestGenByMessage.get(messageId) === gen) {
+        this.patchMessageEverywhere(messageId, (msg) => applyResult(msg, res));
+      }
+    } catch (err: unknown) {
+      if (this.latestGenByMessage.get(messageId) === gen) {
+        this.patchMessageEverywhere(messageId, () => previous);
+      }
+
+      if (onFailure) {
+        onFailure(err);
+
+        return;
+      }
+
+      throw err;
+    } finally {
+      this.bumpChannelMutation(targetChannelId, -1);
+
+      if (rootMessageId) {
+        this.bumpThreadMutation(rootMessageId, -1);
+      }
+    }
+  }
+
   toggleReaction(
     rpc: TeamChatRpcClient,
     args: {
@@ -1678,70 +1743,38 @@ export class ChatStore {
       onError?: (msg: string) => void;
     },
   ): void {
-    const previous =
-      this.findMessageInAnyChannel(args.messageId) ??
-      (args.rootMessageId
-        ? this.findMessageInThread(args.rootMessageId, args.messageId)
-        : undefined);
-
-    if (!previous) return;
-
-    const targetChannelId = args.channelId ?? previous.channelId;
-    const gen = this.bumpChannelMutation(targetChannelId, 1);
-
-    if (args.rootMessageId) {
-      this.bumpThreadMutation(args.rootMessageId, 1);
-    }
-
-    this.latestGenByMessage.set(args.messageId, gen);
-
-    this.patchMessageEverywhere(args.messageId, (msg) =>
-      applyMessageReactionOptimistic(msg, args.emoji, args.currentUserId),
-    );
-
-    void (
-      rpc.call("reactions.toggle", {
-        messageId: args.messageId,
-        emoji: args.emoji,
-      }) as Promise<{
-        messageId: string;
-        channelId: string;
-        parentMessageId: string | null;
-        reactions: ReactionSummary[];
-      }>
-    )
-      .then(
-        (res) => {
-          if (this.latestGenByMessage.get(args.messageId) === gen) {
-            this.patchMessageEverywhere(args.messageId, (msg) => ({
-              ...msg,
-              reactions: normalizeReactionsForViewer(
-                res.reactions,
-                args.currentUserId,
-              ),
-            }));
-          }
-        },
-        (err: unknown) => {
-          if (this.latestGenByMessage.get(args.messageId) === gen) {
-            this.patchMessageEverywhere(args.messageId, () => previous);
-          }
-
-          args.onError?.(
-            err instanceof Error ? err.message : "Could not update reaction",
-          );
-        },
-      )
-      .finally(() => {
-        this.bumpChannelMutation(targetChannelId, -1);
-
-        if (args.rootMessageId) {
-          this.bumpThreadMutation(args.rootMessageId, -1);
-        }
-      });
+    void this.runOptimisticMessageMutation({
+      channelId: args.channelId,
+      rootMessageId: args.rootMessageId,
+      messageId: args.messageId,
+      optimisticPatch: (msg) =>
+        applyMessageReactionOptimistic(msg, args.emoji, args.currentUserId),
+      call: () =>
+        rpc.call("reactions.toggle", {
+          messageId: args.messageId,
+          emoji: args.emoji,
+        }) as Promise<{
+          messageId: string;
+          channelId: string;
+          parentMessageId: string | null;
+          reactions: ReactionSummary[];
+        }>,
+      applyResult: (msg, res) => ({
+        ...msg,
+        reactions: normalizeReactionsForViewer(
+          res.reactions,
+          args.currentUserId,
+        ),
+      }),
+      onFailure: (err) => {
+        args.onError?.(
+          err instanceof Error ? err.message : "Could not update reaction",
+        );
+      },
+    });
   }
 
-  async editMessage(
+  editMessage(
     rpc: TeamChatRpcClient,
     args: {
       channelId?: string;
@@ -1750,53 +1783,23 @@ export class ChatStore {
       body: string;
     },
   ): Promise<void> {
-    const previous =
-      this.findMessageInAnyChannel(args.messageId) ??
-      (args.rootMessageId
-        ? this.findMessageInThread(args.rootMessageId, args.messageId)
-        : undefined);
-
-    if (!previous) return;
-
-    const targetChannelId = args.channelId ?? previous.channelId;
-    const gen = this.bumpChannelMutation(targetChannelId, 1);
-
-    if (args.rootMessageId) {
-      this.bumpThreadMutation(args.rootMessageId, 1);
-    }
-
-    this.latestGenByMessage.set(args.messageId, gen);
-
-    this.patchMessageEverywhere(args.messageId, (msg) =>
-      applyMessageEditOptimistic(msg, args.body, Date.now()),
-    );
-    this.searchCache.clear();
-
-    try {
-      const res = (await rpc.call("messages.edit", {
-        messageId: args.messageId,
-        body: args.body,
-      })) as { message: MessageSummary };
-
-      if (this.latestGenByMessage.get(args.messageId) === gen) {
-        this.patchMessageEverywhere(args.messageId, () => res.message);
-      }
-    } catch (err) {
-      if (this.latestGenByMessage.get(args.messageId) === gen) {
-        this.patchMessageEverywhere(args.messageId, () => previous);
-      }
-
-      throw err;
-    } finally {
-      this.bumpChannelMutation(targetChannelId, -1);
-
-      if (args.rootMessageId) {
-        this.bumpThreadMutation(args.rootMessageId, -1);
-      }
-    }
+    return this.runOptimisticMessageMutation({
+      channelId: args.channelId,
+      rootMessageId: args.rootMessageId,
+      messageId: args.messageId,
+      clearSearchCache: true,
+      optimisticPatch: (msg) =>
+        applyMessageEditOptimistic(msg, args.body, Date.now()),
+      call: () =>
+        rpc.call("messages.edit", {
+          messageId: args.messageId,
+          body: args.body,
+        }) as Promise<{ message: MessageSummary }>,
+      applyResult: (_msg, res) => res.message,
+    });
   }
 
-  async deleteMessage(
+  deleteMessage(
     rpc: TeamChatRpcClient,
     args: {
       channelId?: string;
@@ -1804,49 +1807,18 @@ export class ChatStore {
       messageId: string;
     },
   ): Promise<void> {
-    const previous =
-      this.findMessageInAnyChannel(args.messageId) ??
-      (args.rootMessageId
-        ? this.findMessageInThread(args.rootMessageId, args.messageId)
-        : undefined);
-
-    if (!previous) return;
-
-    const targetChannelId = args.channelId ?? previous.channelId;
-    const gen = this.bumpChannelMutation(targetChannelId, 1);
-
-    if (args.rootMessageId) {
-      this.bumpThreadMutation(args.rootMessageId, 1);
-    }
-
-    this.latestGenByMessage.set(args.messageId, gen);
-
-    this.patchMessageEverywhere(args.messageId, (msg) =>
-      applyMessageDeleteOptimistic(msg, Date.now()),
-    );
-    this.searchCache.clear();
-
-    try {
-      const res = (await rpc.call("messages.delete", {
-        messageId: args.messageId,
-      })) as { message: MessageSummary };
-
-      if (this.latestGenByMessage.get(args.messageId) === gen) {
-        this.patchMessageEverywhere(args.messageId, () => res.message);
-      }
-    } catch (err) {
-      if (this.latestGenByMessage.get(args.messageId) === gen) {
-        this.patchMessageEverywhere(args.messageId, () => previous);
-      }
-
-      throw err;
-    } finally {
-      this.bumpChannelMutation(targetChannelId, -1);
-
-      if (args.rootMessageId) {
-        this.bumpThreadMutation(args.rootMessageId, -1);
-      }
-    }
+    return this.runOptimisticMessageMutation({
+      channelId: args.channelId,
+      rootMessageId: args.rootMessageId,
+      messageId: args.messageId,
+      clearSearchCache: true,
+      optimisticPatch: (msg) => applyMessageDeleteOptimistic(msg, Date.now()),
+      call: () =>
+        rpc.call("messages.delete", {
+          messageId: args.messageId,
+        }) as Promise<{ message: MessageSummary }>,
+      applyResult: (_msg, res) => res.message,
+    });
   }
 
   togglePin(

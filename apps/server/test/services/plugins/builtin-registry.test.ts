@@ -51,7 +51,6 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "omnyo-guide",
   "pdf-preview",
   "plugin-api-docs",
-  "plugin-api-tester",
   "project-actions",
   "provider-claude-code",
   "provider-codex",

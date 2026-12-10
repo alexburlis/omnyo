@@ -1,6 +1,6 @@
 import {
   createProviderVisibilityMetadata,
-  getRawSdkMessage,
+  experimental_classifyCommonSdkRawEvent,
   getRecordProperty,
   getStringProperty,
   isRecord,
@@ -317,26 +317,13 @@ function toClaudeStreamDeltaType(
 }
 
 function parseClaudeRawEvent(event: JsonRpcMessage): ClaudeRawEvent {
-  if (event.method === "thread/identity") {
-    return { kind: "thread/identity" };
+  const classified = experimental_classifyCommonSdkRawEvent(event);
+
+  if (classified.kind !== "sdk/message") {
+    return classified;
   }
 
-  if (event.method === "thread/contextWindowUsage/updated") {
-    return { kind: "thread/contextWindowUsage/updated" };
-  }
-
-  if (event.method === "error") {
-    return { kind: "error" };
-  }
-
-  if (event.method !== "sdk/message") {
-    return {
-      kind: "non-sdk",
-      method: event.method,
-    };
-  }
-
-  const message = getRawSdkMessage(event);
+  const message = classified.message;
 
   if (!message) {
     return { kind: "sdk/unknown" };

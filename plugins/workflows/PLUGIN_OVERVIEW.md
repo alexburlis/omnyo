@@ -20,4 +20,4 @@ Agents start runs with the `omnyo_workflow_run` tool and inspect them with the `
 
 ## Requirements
 
-The plugin is off by default. Commands must run inside an Omnyo project thread.
+Commands must run inside an Omnyo project thread.

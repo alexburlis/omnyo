@@ -7,18 +7,20 @@ import {
   type ProviderUsageResult,
   type ProviderUsageWindow,
   experimental_buildHealthResult as buildHealthResult,
-  experimental_buildInstallationRun as buildInstallationRun,
   experimental_buildInstallationStatus as buildInstallationStatus,
   experimental_clampPercent as clampPercent,
   experimental_commandOutput as commandOutput,
   experimental_compareVersions as compareVersions,
+  experimental_createInstallationAction as createInstallationAction,
   experimental_formatCommand as formatCommand,
+  experimental_isNewerVersionAvailable as isNewerVersionAvailable,
   experimental_npmGlobalInstallCommand as npmGlobalInstallCommand,
   experimental_npmGlobalInstallSource as npmGlobalInstallSource,
   experimental_npmLatestVersion as npmLatestVersion,
   experimental_probeNpmGlobalPackage as probeNpmGlobalPackage,
   experimental_readCliVersion as readCliVersion,
   experimental_resolveExecutablePath as resolveExecutablePath,
+  experimental_resolveInstallationRun as resolveInstallationRun,
   experimental_versionFrom as versionFrom,
 } from "@omnyo/plugin-sdk/provider-bridge";
 import { z } from "zod";
@@ -162,10 +164,7 @@ export async function getCodexProviderInstallationStatus(
   const currentVersion = versionFrom(versionOutput);
 
   const needsUpdate =
-    installed &&
-    currentVersion !== null &&
-    latestVersion !== null &&
-    compareVersions(latestVersion, currentVersion) > 0;
+    installed && isNewerVersionAvailable(latestVersion, currentVersion);
 
   const versionUnsupported =
     installed &&
@@ -197,18 +196,14 @@ export async function getCodexProviderInstallationStatus(
     minimumSupportedVersion,
     npmPackageName: CODEX_NPM_PACKAGE,
     npmGlobalPackageVersion: npmGlobal.npmGlobalPackageVersion,
-    installAction:
+    installAction: createInstallationAction(
+      actionKind,
       actionKind === null
         ? null
-        : {
-            kind: actionKind,
-            label: actionKind === "install" ? "Install" : "Update",
-            command:
-              actionKind === "install"
-                ? codexNpmInstallCommand(latestVersion).displayCommand
-                : codexUpdateCommand(installSource, latestVersion)
-                    .displayCommand,
-          },
+        : actionKind === "install"
+          ? codexNpmInstallCommand(latestVersion).displayCommand
+          : codexUpdateCommand(installSource, latestVersion).displayCommand,
+    ),
     needsUpdate,
     versionUnsupported,
   });
@@ -226,17 +221,11 @@ function buildCodexProviderInstallationRun(
   status: ProviderInstallationStatus,
   action: "install" | "update",
 ): ProviderInstallationRunResult {
-  if (status.installAction?.kind !== action) {
-    return {
-      available: false,
-      message: `Codex ${action} is no longer available on this host.`,
-    };
-  }
-
-  return buildInstallationRun({
+  return resolveInstallationRun({
+    providerLabel: "Codex",
     action,
     status,
-    command:
+    command: () =>
       action === "install"
         ? codexNpmInstallCommand(status.latestVersion)
         : codexUpdateCommand(status.installSource, status.latestVersion),

@@ -26,8 +26,6 @@ const CLI_PROBE_TIMEOUT_MS = 5_000;
 
 const INSTALLATION_CHECK_TIMEOUT_MS = 15_000;
 
-const DEFAULT_WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD";
-
 const UNSAFE_INSTALLER_URL_CHAR_PATTERN = /[\u0000-\u0020\u007f'"`$;|&<>\\]/u;
 
 function assertSafeInstallerHttpsUrl(rawUrl: string): string {
@@ -48,31 +46,6 @@ function assertSafeInstallerHttpsUrl(rawUrl: string): string {
   }
 
   return parsed.toString();
-}
-
-export function selectResolvedExecutable(args: {
-  candidates: readonly string[];
-  platform: NodeJS.Platform;
-  pathExt: string | undefined;
-}): string | null {
-  const candidates = args.candidates
-    .map((candidate) => candidate.trim())
-    .filter((candidate) => candidate.length > 0);
-
-  if (args.platform !== "win32") {
-    return candidates[0] ?? null;
-  }
-
-  const extensions = (args.pathExt ?? DEFAULT_WINDOWS_PATHEXT)
-    .split(";")
-    .map((extension) => extension.trim().toLowerCase())
-    .filter((extension) => extension.length > 0);
-
-  return (
-    candidates.find((candidate) =>
-      extensions.includes(path.win32.extname(candidate).toLowerCase()),
-    ) ?? null
-  );
 }
 
 export async function resolveExecutablePath(
@@ -373,6 +346,66 @@ export function buildInstallationStatus(args: {
     needsUpdate: args.needsUpdate,
     versionUnsupported: args.versionUnsupported,
   };
+}
+
+export function isNewerVersionAvailable(
+  latestVersion: string | null,
+  currentVersion: string | null,
+): boolean {
+  return (
+    currentVersion !== null &&
+    latestVersion !== null &&
+    compareVersions(latestVersion, currentVersion) > 0
+  );
+}
+
+export function createInstallationAction(
+  kind: "install" | "update" | null,
+  command: string | null,
+): ProviderInstallationAction | null {
+  return kind === null || command === null
+    ? null
+    : {
+        kind,
+        label: kind === "install" ? "Install" : "Update",
+        command,
+      };
+}
+
+export function resolveInstallationRun(args: {
+  providerLabel: string;
+  action: "install" | "update";
+  status: ProviderInstallationStatus;
+  command: () => ProviderInstallationCommand | null;
+  unavailableReason?: "not" | "no_longer";
+  verification?: ProviderInstallationVerification;
+}): ProviderInstallationRunResult {
+  if (args.status.installAction?.kind !== args.action) {
+    const qualifier = args.unavailableReason === "not" ? "not" : "no longer";
+
+    return {
+      available: false,
+      message: `${args.providerLabel} ${args.action} is ${qualifier} available on this host.`,
+    };
+  }
+
+  const command = args.command();
+
+  if (command === null) {
+    return {
+      available: false,
+      message: `${args.providerLabel} ${args.action} is not available on this host.`,
+    };
+  }
+
+  return buildInstallationRun({
+    action: args.action,
+    status: args.status,
+    command,
+    ...(args.verification === undefined
+      ? {}
+      : { verification: args.verification }),
+  });
 }
 
 export function buildInstallationRun(args: {

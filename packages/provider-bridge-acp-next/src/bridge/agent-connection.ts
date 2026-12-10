@@ -3,8 +3,10 @@ import {
   isClosedProcessStdinError,
 } from "@omnyo/process-utils";
 import { RequestError } from "@agentclientprotocol/sdk";
-import { StringDecoder } from "node:string_decoder";
-import { experimental_recordProviderChildIo } from "@omnyo/provider-bridge-protocol/bridge-kit";
+import {
+  createStderrTailCollector,
+  experimental_recordProviderChildIo,
+} from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { connectAcpClient, type AcpClient } from "../client/acp-client.js";
 import {
   ACP_CLIENT_PROTOCOL_VERSION,
@@ -12,10 +14,6 @@ import {
   type AcpAgentCapabilities,
 } from "../client/capabilities.js";
 import { z } from "zod";
-
-const STDERR_TAIL_MAX_CHUNKS = 40;
-
-const STDERR_PARTIAL_LINE_MAX_CHARS = 4_096;
 
 export interface AcpAgentRequestResponder {
   result(value: unknown): void;
@@ -145,32 +143,16 @@ export function createAcpAgentConnection(
     | { kind: "stopping"; stopPromise: Promise<void> }
     | { kind: "exited"; stopPromise?: Promise<void> };
 
-  const stderrChunks: string[] = [];
-  let stderrPartialLine = "";
+  const stderr = createStderrTailCollector(child.stderr, {
+    maxChunks: 40,
+    maxLineBytes: 4_096,
+  });
+
   let client: AcpClient | undefined;
   let phase: ConnectionPhase = { kind: "running" };
   let stopNotes: string[] = [];
 
-  function stderrTail(): string[] {
-    const partial = stderrPartialLine.replace(/\r$/u, "");
-
-    return partial === "" ? [...stderrChunks] : [...stderrChunks, partial];
-  }
-
-  if (child.stderr) {
-    const decoder = new StringDecoder("utf8");
-    child.stderr.on("data", (chunk: Buffer) => {
-      const lines = (stderrPartialLine + decoder.write(chunk)).split(
-        /\r\n|\r(?!$)|\n/u,
-      );
-
-      stderrPartialLine = (lines.pop() ?? "").slice(
-        -STDERR_PARTIAL_LINE_MAX_CHARS,
-      );
-      stderrChunks.push(...lines.slice(-STDERR_TAIL_MAX_CHUNKS));
-      stderrChunks.splice(0, stderrChunks.length - STDERR_TAIL_MAX_CHUNKS);
-    });
-  }
+  const stderrTail = (): readonly string[] => stderr.chunks();
 
   function stopAgent(gracePeriodMs = 1_000): Promise<void> {
     const existingPromise =
