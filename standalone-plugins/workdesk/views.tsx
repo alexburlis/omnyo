@@ -403,9 +403,7 @@ function transitionRowMutation(
     case "SUCCEED":
       switch (state.tag) {
         case "submitting":
-          return state.requestId === event.requestId
-            ? { tag: "idle" }
-            : state;
+          return state.requestId === event.requestId ? { tag: "idle" } : state;
         case "idle":
         case "failed":
           return state;
@@ -595,7 +593,10 @@ function RecordRow({
     <ResourceContextMenu
       label={item.summary}
       items={[
-        ...(isAction && item.status === "open" && item.approval && !item.decision
+        ...(isAction &&
+        item.status === "open" &&
+        item.approval &&
+        !item.decision
           ? [
               {
                 label: "Approve",
@@ -617,7 +618,8 @@ function RecordRow({
                   label: "Mark done",
                   icon: "Check" as const,
                   disabled: pending,
-                  onSelect: () => void change({ id: item.id, operation: "done" }),
+                  onSelect: () =>
+                    void change({ id: item.id, operation: "done" }),
                 },
                 {
                   label: "Dismiss",
@@ -673,7 +675,9 @@ function RecordRow({
           onSelect: () => void experimental_copyToClipboard({ text: item.id }),
         },
       ]}
-      shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
+      shouldOpen={(event) =>
+        isContainerContextMenuTarget(event.target, "button")
+      }
     >
       <article
         className={isAction ? "wd-row wd-card" : "wd-row wd-entry"}
@@ -682,236 +686,240 @@ function RecordRow({
         data-important={!isAction && item.important ? "true" : undefined}
         data-resolved={isAction && item.status !== "open" ? "true" : undefined}
       >
-      {!isAction && (
-        <div className="wd-tick">
-          <span className="wd-dot" aria-hidden="true" />
-          <time dateTime={item.createdAt}>
-            {new Date(item.createdAt).toLocaleTimeString(undefined, {
-              hour: "2-digit",
-              minute: "2-digit",
-              hour12: false,
-            })}
-          </time>
-        </div>
-      )}
-      <div className="flex-1 min-w-0">
-        <details>
-          <summary>
-            <span className="flex items-baseline gap-2 mb-1">
-              {isAction && <span className="wd-priority">P{priority}</span>}
-              <span className="wd-identity">
-                <b>{item.projectName}</b> / {item.area}
+        {!isAction && (
+          <div className="wd-tick">
+            <span className="wd-dot" aria-hidden="true" />
+            <time dateTime={item.createdAt}>
+              {new Date(item.createdAt).toLocaleTimeString(undefined, {
+                hour: "2-digit",
+                minute: "2-digit",
+                hour12: false,
+              })}
+            </time>
+          </div>
+        )}
+        <div className="flex-1 min-w-0">
+          <details>
+            <summary>
+              <span className="flex items-baseline gap-2 mb-1">
+                {isAction && <span className="wd-priority">P{priority}</span>}
+                <span className="wd-identity">
+                  <b>{item.projectName}</b> / {item.area}
+                </span>
+                <span className="ml-auto shrink-0 text-[10.5px] text-subtle-foreground tabular-nums">
+                  {age(item.createdAt)}
+                </span>
               </span>
-              <span className="ml-auto shrink-0 text-[10.5px] text-subtle-foreground tabular-nums">{age(item.createdAt)}</span>
-            </span>
-            <span className="wd-summary">{item.summary}</span>
-            <span className="flex flex-wrap gap-1.5 items-center mt-[7px]">
-              {item.approval && <Chip icon="MessageQuestion">Approval</Chip>}
-              {!isAction && <Outcome outcome={item.outcome} />}
-              {item.important && !item.seenAt && (
-                <Chip tone="warn" icon="Star">
-                  Important
-                </Chip>
-              )}
-              {item.dueAt && (
-                <Chip tone={overdue ? "danger" : undefined} icon="Calendar">
-                  {overdue ? "Overdue" : "Due"} {when(item.dueAt)}
-                </Chip>
-              )}
-              {sleeping && (
-                <Chip icon="Clock">Snoozed to {when(item.snoozedUntil!)}</Chip>
-              )}
-              {isAction && item.status !== "open" && (
-                <Chip icon={item.status === "done" ? "Check" : "CircleX"}>
-                  {item.decision
-                    ? item.decision.choice === "approved"
-                      ? "Approved"
-                      : "Declined"
-                    : item.status === "done"
-                      ? "Done"
-                      : "Dismissed"}
-                </Chip>
-              )}
-              <span className="wd-expand">
-                Details
-                <Icon name="ChevronDown" className="size-3" />
+              <span className="wd-summary">{item.summary}</span>
+              <span className="flex flex-wrap gap-1.5 items-center mt-[7px]">
+                {item.approval && <Chip icon="MessageQuestion">Approval</Chip>}
+                {!isAction && <Outcome outcome={item.outcome} />}
+                {item.important && !item.seenAt && (
+                  <Chip tone="warn" icon="Star">
+                    Important
+                  </Chip>
+                )}
+                {item.dueAt && (
+                  <Chip tone={overdue ? "danger" : undefined} icon="Calendar">
+                    {overdue ? "Overdue" : "Due"} {when(item.dueAt)}
+                  </Chip>
+                )}
+                {sleeping && (
+                  <Chip icon="Clock">
+                    Snoozed to {when(item.snoozedUntil!)}
+                  </Chip>
+                )}
+                {isAction && item.status !== "open" && (
+                  <Chip icon={item.status === "done" ? "Check" : "CircleX"}>
+                    {item.decision
+                      ? item.decision.choice === "approved"
+                        ? "Approved"
+                        : "Declined"
+                      : item.status === "done"
+                        ? "Done"
+                        : "Dismissed"}
+                  </Chip>
+                )}
+                <span className="wd-expand">
+                  Details
+                  <Icon name="ChevronDown" className="size-3" />
+                </span>
               </span>
-            </span>
-          </summary>
-          <div className="wd-details">
-            <BriefNotes item={item} />
-            {item.approval && !item.decision && (
-              <p className="text-[11px] text-subtle-foreground">
-                Approve sends to chat. Decline only dismisses.
-              </p>
-            )}
-            <SourceLinks item={item} onNavigate={onNavigate} />
-            <span className="block text-[10.5px] text-subtle-foreground tabular-nums">
-              Recorded {when(item.createdAt)}
-              {item.updatedAt !== item.createdAt
-                ? ` · Updated ${when(item.updatedAt)}`
-                : ""}
-            </span>
-            <div className="wd-controls">
-              {isAction && (
-                <>
-                  <label>
-                    Priority
-                    <Select
-                      label={`Priority for ${item.summary}`}
-                      value={priority}
-                      disabled={pending}
-                      onChange={(value) =>
-                        void change({
-                          id: item.id,
-                          operation: "priority",
-                          priority: Number(value),
-                        })
-                      }
-                    >
-                      {[0, 1, 2, 3].map((p) => (
-                        <option key={p} value={p}>
-                          P{p}
-                        </option>
-                      ))}
-                    </Select>
-                  </label>
-                  {item.status === "open" ? (
-                    <>
-                      <button
-                        className="wd-action"
+            </summary>
+            <div className="wd-details">
+              <BriefNotes item={item} />
+              {item.approval && !item.decision && (
+                <p className="text-[11px] text-subtle-foreground">
+                  Approve sends to chat. Decline only dismisses.
+                </p>
+              )}
+              <SourceLinks item={item} onNavigate={onNavigate} />
+              <span className="block text-[10.5px] text-subtle-foreground tabular-nums">
+                Recorded {when(item.createdAt)}
+                {item.updatedAt !== item.createdAt
+                  ? ` · Updated ${when(item.updatedAt)}`
+                  : ""}
+              </span>
+              <div className="wd-controls">
+                {isAction && (
+                  <>
+                    <label>
+                      Priority
+                      <Select
+                        label={`Priority for ${item.summary}`}
+                        value={priority}
                         disabled={pending}
-                        aria-expanded={snooze}
-                        onClick={() =>
-                          setSnoozeRevision((prev) =>
-                            prev === item.revision ? null : item.revision,
-                          )
+                        onChange={(value) =>
+                          void change({
+                            id: item.id,
+                            operation: "priority",
+                            priority: Number(value),
+                          })
                         }
                       >
-                        <Icon name="Clock" className="size-3" />
-                        Snooze
-                      </button>
-                      {!item.approval && (
+                        {[0, 1, 2, 3].map((p) => (
+                          <option key={p} value={p}>
+                            P{p}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                    {item.status === "open" ? (
+                      <>
                         <button
                           className="wd-action"
                           disabled={pending}
+                          aria-expanded={snooze}
                           onClick={() =>
-                            void change({ id: item.id, operation: "dismiss" })
+                            setSnoozeRevision((prev) =>
+                              prev === item.revision ? null : item.revision,
+                            )
                           }
                         >
-                          <Icon name="CircleX" className="size-3" />
-                          Dismiss
+                          <Icon name="Clock" className="size-3" />
+                          Snooze
                         </button>
-                      )}
-                    </>
-                  ) : !item.decision ? (
-                    <button
-                      className="wd-action"
-                      disabled={pending}
-                      onClick={() =>
-                        void change({ id: item.id, operation: "reopen" })
-                      }
-                    >
-                      <Icon name="ArrowTurnBackward" className="size-3" />
-                      Reopen
-                    </button>
-                  ) : null}
-                </>
-              )}
-              {!isAction && item.important && !item.seenAt && (
-                <button
-                  className="wd-action"
-                  disabled={pending}
-                  onClick={() =>
-                    void change({ id: item.id, operation: "seen" })
-                  }
+                        {!item.approval && (
+                          <button
+                            className="wd-action"
+                            disabled={pending}
+                            onClick={() =>
+                              void change({ id: item.id, operation: "dismiss" })
+                            }
+                          >
+                            <Icon name="CircleX" className="size-3" />
+                            Dismiss
+                          </button>
+                        )}
+                      </>
+                    ) : !item.decision ? (
+                      <button
+                        className="wd-action"
+                        disabled={pending}
+                        onClick={() =>
+                          void change({ id: item.id, operation: "reopen" })
+                        }
+                      >
+                        <Icon name="ArrowTurnBackward" className="size-3" />
+                        Reopen
+                      </button>
+                    ) : null}
+                  </>
+                )}
+                {!isAction && item.important && !item.seenAt && (
+                  <button
+                    className="wd-action"
+                    disabled={pending}
+                    onClick={() =>
+                      void change({ id: item.id, operation: "seen" })
+                    }
+                  >
+                    <Icon name="Check" className="size-3" />
+                    Mark seen
+                  </button>
+                )}
+              </div>
+              {snooze && (
+                <form
+                  className="wd-snooze"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const control = e.currentTarget.elements.namedItem("until");
+                    if (control instanceof HTMLInputElement && control.value) {
+                      void change({
+                        id: item.id,
+                        operation: "snooze",
+                        until: new Date(control.value).toISOString(),
+                      });
+                    }
+                  }}
                 >
-                  <Icon name="Check" className="size-3" />
-                  Mark seen
-                </button>
+                  <label>
+                    Snooze until
+                    <input
+                      required
+                      name="until"
+                      aria-label="Snooze until"
+                      type="datetime-local"
+                    />
+                  </label>
+                  <Button size="sm" disabled={pending}>
+                    Snooze
+                  </Button>
+                </form>
               )}
             </div>
-            {snooze && (
-              <form
-                className="wd-snooze"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const control = e.currentTarget.elements.namedItem("until");
-                  if (control instanceof HTMLInputElement && control.value) {
-                    void change({
-                      id: item.id,
-                      operation: "snooze",
-                      until: new Date(control.value).toISOString(),
-                    });
-                  }
-                }}
+          </details>
+          {item.decision?.delivery === "unconfirmed" && (
+            <p role="alert" className="wd-error">
+              {item.decision.choice === "approved" ? "Approval" : "Decline"}{" "}
+              saved; delivery unconfirmed. Check the source chat.
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="wd-error">
+              {error}
+            </p>
+          )}
+        </div>
+        {isAction &&
+          item.status === "open" &&
+          item.approval &&
+          !item.decision && (
+            <div className="flex flex-col gap-1.5 shrink-0">
+              <button
+                className="wd-decision"
+                disabled={pending}
+                aria-label={`Approve: ${item.summary}`}
+                title="Approve this request and resume its chat"
+                onClick={() => void decide("approved")}
               >
-                <label>
-                  Snooze until
-                  <input
-                    required
-                    name="until"
-                    aria-label="Snooze until"
-                    type="datetime-local"
-                  />
-                </label>
-                <Button size="sm" disabled={pending}>
-                  Snooze
-                </Button>
-              </form>
-            )}
-          </div>
-        </details>
-        {item.decision?.delivery === "unconfirmed" && (
-          <p role="alert" className="wd-error">
-            {item.decision.choice === "approved" ? "Approval" : "Decline"}{" "}
-            saved; delivery unconfirmed. Check the source chat.
-          </p>
+                <Icon name="Check" className="size-3.5" />
+                Approve
+              </button>
+              <button
+                className="wd-decision wd-decline"
+                disabled={pending}
+                aria-label={`Decline: ${item.summary}`}
+                title="Dismiss without messaging or resuming the chat"
+                onClick={() => void decide("declined")}
+              >
+                <Icon name="X" className="size-3.5" />
+                Decline
+              </button>
+            </div>
+          )}
+        {isAction && item.status === "open" && !item.approval && (
+          <button
+            className="wd-done"
+            aria-label={`Complete: ${item.summary}`}
+            title="Mark done"
+            disabled={pending}
+            onClick={() => void change({ id: item.id, operation: "done" })}
+          >
+            <Icon name="Check" className="size-3.5" />
+          </button>
         )}
-        {error && (
-          <p role="alert" className="wd-error">
-            {error}
-          </p>
-        )}
-      </div>
-      {isAction &&
-        item.status === "open" &&
-        item.approval &&
-        !item.decision && (
-          <div className="flex flex-col gap-1.5 shrink-0">
-            <button
-              className="wd-decision"
-              disabled={pending}
-              aria-label={`Approve: ${item.summary}`}
-              title="Approve this request and resume its chat"
-              onClick={() => void decide("approved")}
-            >
-              <Icon name="Check" className="size-3.5" />
-              Approve
-            </button>
-            <button
-              className="wd-decision wd-decline"
-              disabled={pending}
-              aria-label={`Decline: ${item.summary}`}
-              title="Dismiss without messaging or resuming the chat"
-              onClick={() => void decide("declined")}
-            >
-              <Icon name="X" className="size-3.5" />
-              Decline
-            </button>
-          </div>
-        )}
-      {isAction && item.status === "open" && !item.approval && (
-        <button
-          className="wd-done"
-          aria-label={`Complete: ${item.summary}`}
-          title="Mark done"
-          disabled={pending}
-          onClick={() => void change({ id: item.id, operation: "done" })}
-        >
-          <Icon name="Check" className="size-3.5" />
-        </button>
-      )}
       </article>
     </ResourceContextMenu>
   );
@@ -974,7 +982,16 @@ function Records(props: RecordsProps) {
       offset: page * 50,
       limit: 50,
     });
-  }, [rpc, props.kind, props.project, search, status, currentFilterKey, page, refreshKey]);
+  }, [
+    rpc,
+    props.kind,
+    props.project,
+    search,
+    status,
+    currentFilterKey,
+    page,
+    refreshKey,
+  ]);
 
   const { data, error, loading, refresh } = useResource(fetcher);
   if (error)
@@ -1015,7 +1032,13 @@ function Records(props: RecordsProps) {
         Object.entries(groups).map(([group, items]) => (
           <section key={group}>
             {group && <h3 className="wd-group">{group}</h3>}
-            <div className={props.kind === "action" ? "flex flex-col gap-1.5" : "wd-timeline"}>
+            <div
+              className={
+                props.kind === "action"
+                  ? "flex flex-col gap-1.5"
+                  : "wd-timeline"
+              }
+            >
               {items.map((item) => (
                 <RecordRow
                   key={item.id}
@@ -1077,7 +1100,9 @@ function WorkdeskPage() {
       <div className="wd-container">
         <header className="flex items-start justify-between gap-4 pb-5 mb-5 border-b border-border-seam">
           <div>
-            <span className="block font-mono text-[10px] leading-none tracking-[0.22em] uppercase text-subtle-foreground">Workdesk</span>
+            <span className="block font-mono text-[10px] leading-none tracking-[0.22em] uppercase text-subtle-foreground">
+              Workdesk
+            </span>
             <h1 className="wd-title">
               <b>What needs you.</b> <span>What got done.</span>
             </h1>
@@ -1380,11 +1405,12 @@ export default definePluginApp((app) => {
     component: WorkdeskPage,
     experimental_sidebarAccessory: SidebarCount,
   });
-  app.slots.sidebarFooterAction({
+  app.experimental_sidebarFooter.register({
+    kind: "action",
     id: "actions",
-    title: "Your actions",
+    label: "Your actions",
     icon: "ListTodo",
-    run: () => {
+    onActivate: () => {
       window.dispatchEvent(new Event(OPEN_ACTIONS_EVENT));
     },
   });

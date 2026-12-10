@@ -6,7 +6,6 @@ import type {
 } from "@omnyo/server-contract";
 import {
   environmentQueryKey,
-  hostQueryKey,
   hostsQueryKey,
   threadQueryKey,
 } from "../queries/query-keys";
@@ -86,9 +85,6 @@ export function ingestThreadDetailBootstrap({
 
   if (thread.host) {
     const host = thread.host;
-    queryClient.setQueryData<Host>(hostQueryKey(host.id), (cached) =>
-      cachedUnlessBootstrapIsNewer(cached, host),
-    );
 
     for (const includeCreating of [false, true]) {
       setQueryDataOverInFlightFetch<HostList>(

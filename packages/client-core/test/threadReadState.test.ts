@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getThreadReadToggleAction } from "../src/sidebar/threadReadState.js";
+import { getThreadReadToggleAction } from "../src/thread/thread-read-state.js";
 
 describe("getThreadReadToggleAction", () => {
   it("marks a thread read when it has never been read", () => {

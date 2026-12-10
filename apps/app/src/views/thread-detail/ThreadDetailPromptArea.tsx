@@ -36,25 +36,17 @@ import {
 import type { ComposerSendSlot } from "@/lib/composer-send-queue";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  createPendingChat,
   isRecentPendingChatHandoff,
   pendingChatHandoffComposerHeight,
   takePendingChatHandoff,
 } from "@/lib/pending-chat-creations";
 import { finishTypeAhead } from "@/lib/typed-ahead";
-import { movePendingChatDraft } from "@/lib/pending-chat-draft-transfer";
-import { PendingThreadChat } from "./PendingThreadChat";
-import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
 import { useAppUpdateStatus } from "@/hooks/queries/app-update-queries";
-import {
-  threadDetailBootstrapQueryKey,
-  threadTimelineQueryKey,
-} from "@/hooks/queries/query-keys";
 import { projectQueuedMessagesForUpdate } from "@/lib/queued-message-wait";
 import { withoutQueuedMessages } from "@/lib/compaction-queued-messages";
 import { useQueuedMessagesAwaitingCompaction } from "@/components/thread/timeline/CompactionQueuedMessages";
-import { LazyThreadDetailView } from "./LazyThreadDetailView";
 import { useQueuedMessagesExpanded } from "@/components/promptbox/banner/queued-messages-expanded";
+import { launchPendingChat } from "@/views/launch-pending-chat";
 import type { MachineRemovalStatus } from "@/lib/machine-removal-display";
 import { ThreadMachineStatus } from "@/components/promptbox/banner/ThreadMachineStatus";
 import {
@@ -1197,7 +1189,6 @@ export function ThreadDetailPromptArea({
         return false;
 
       const sourcePathname = window.location.pathname;
-      let pendingThreadId: string | undefined;
 
       await runComposerDraftSubmission({
         scope: { kind: "thread", projectId, threadId: thread.id },
@@ -1250,7 +1241,7 @@ export function ThreadDetailPromptArea({
             ...(heldWait === undefined ? {} : { expectedPluginWait: heldWait }),
           };
 
-          const pending = createPendingChat({
+          await launchPendingChat({
             request: {
               ...request,
               ...(capturedUploads === null ? {} : { capturedUploads }),
@@ -1258,51 +1249,24 @@ export function ThreadDetailPromptArea({
                 ? {}
                 : { prepareInput: submission.prepareInput }),
             },
-            queueOwner: queryClient,
+            queryClient,
             create: (preparedRequest, context) =>
               createThreadAsync({
                 ...preparedRequest,
                 outbox: context,
               }),
             send: sendMessageAsync,
-            renderer: PendingThreadChat,
-            prepare: async (threadId) => {
-              await Promise.all([
-                prefetchThreadOpen(queryClient, threadId, true),
-                LazyThreadDetailView.preload(),
-              ]);
-
-              if (
-                queryClient.getQueryState(
-                  threadDetailBootstrapQueryKey(threadId),
-                )?.status !== "success" ||
-                queryClient.getQueryState(threadTimelineQueryKey(threadId))
-                  ?.status !== "success"
-              ) {
-                throw new Error("The new chat could not load yet.");
+            onOpen: (threadId) => {
+              if (window.location.pathname === sourcePathname) {
+                navigate(
+                  getThreadRoutePath({
+                    projectId: request.projectId,
+                    threadId,
+                  }),
+                );
               }
             },
           });
-
-          pendingThreadId = pending.id;
-
-          if (window.location.pathname === sourcePathname) {
-            navigate(
-              getThreadRoutePath({
-                projectId: request.projectId,
-                threadId: pending.id,
-              }),
-            );
-          }
-
-          await pending.completion;
-        },
-        onBeforeRestoreError: () => {
-          if (pendingThreadId !== undefined) {
-            movePendingChatDraft(handoffSeed.projectId, pendingThreadId, {
-              kind: "new-thread",
-            });
-          }
         },
         rethrowError: true,
       });

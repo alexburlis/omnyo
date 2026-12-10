@@ -118,14 +118,6 @@ export function hostsQueryKey(includeCreating = false) {
   return includeCreating ? (["hosts", true] as const) : (["hosts"] as const);
 }
 
-export function hostQueryKey(hostId: HostQueryId) {
-  return ["host", hostId] as const;
-}
-
-export function allHostQueryKeyPrefix() {
-  return ["host"] as const;
-}
-
 export function terminalOutputTailQueryKey(terminalId: string) {
   return ["terminalOutputTail", terminalId] as const;
 }
@@ -146,10 +138,6 @@ export function hostCloneDefaultPathQueryKey(
   projectId: string | null,
 ) {
   return ["hostCloneDefaultPath", hostId, projectId] as const;
-}
-
-export function projectsQueryKey() {
-  return ["projects"] as const;
 }
 
 export function projectPathsQueryKey(
@@ -706,10 +694,6 @@ export function systemCliSkillsQueryKey() {
 
 export function systemConfigQueryKey() {
   return ["systemConfig"] as const;
-}
-
-export function systemAiServicesQueryKey() {
-  return ["systemAiServices"] as const;
 }
 
 export function uiPreferencesQueryKey() {

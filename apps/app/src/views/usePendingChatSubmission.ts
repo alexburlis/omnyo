@@ -12,16 +12,7 @@ import { DEFAULT_THREAD_CREATION_PLACEMENT } from "@/lib/thread-creation-placeme
 import { useRootComposePlacement } from "@/lib/root-compose-selection";
 import { useNavigateToThreadAfterCreatePreference } from "@/lib/root-compose-create-preference";
 import type { ThreadRoutePathArgs } from "@/lib/route-paths";
-import { createPendingChat } from "@/lib/pending-chat-creations";
-import { PendingThreadChat } from "./thread-detail/PendingThreadChat";
-import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
-import {
-  threadDetailBootstrapQueryKey,
-  threadTimelineQueryKey,
-} from "@/hooks/queries/query-keys";
-import { LazyThreadDetailView } from "./thread-detail/LazyThreadDetailView";
-import { movePendingChatDraft } from "@/lib/pending-chat-draft-transfer";
-import { startTypeAheadCapture } from "@/lib/typed-ahead";
+import { launchPendingChat } from "./launch-pending-chat";
 
 export interface PendingChatSubmissionOptions {
   projectId: string;
@@ -79,31 +70,6 @@ export function usePendingChatSubmission({
         ...(sendAt === undefined ? {} : { sendAt }),
       };
 
-      const pending = createPendingChat({
-        request: createRequest,
-        ...(onDurablyStaged === undefined ? {} : { onDurablyStaged }),
-        queueOwner: queryClient,
-        create: (preparedRequest, outbox) =>
-          createThread.mutateAsync({ ...preparedRequest, outbox }),
-        send: sendMessage.mutateAsync,
-        renderer: PendingThreadChat,
-        prepare: async (threadId) => {
-          await Promise.all([
-            prefetchThreadOpen(queryClient, threadId, true),
-            LazyThreadDetailView.preload(),
-          ]);
-
-          if (
-            queryClient.getQueryState(threadDetailBootstrapQueryKey(threadId))
-              ?.status !== "success" ||
-            queryClient.getQueryState(threadTimelineQueryKey(threadId))
-              ?.status !== "success"
-          ) {
-            throw new Error("The new chat could not load yet.");
-          }
-        },
-      });
-
       if (
         latest.current.projectId === request.projectId &&
         latestPlacement.current.sectionId === placement.sectionId &&
@@ -121,22 +87,26 @@ export function usePendingChatSubmission({
 
       const { onUnopenedFailure: reportUnopenedFailure } = latest.current;
 
-      if (opens) {
-        startTypeAheadCapture();
-        latest.current.open({
-          projectId: request.projectId,
-          threadId: pending.id,
-        });
-      }
-
-      await pending.completion.catch((error: unknown) => {
-        movePendingChatDraft(request.projectId, pending.id, {
-          kind: "new-thread",
-        });
-
-        if (!opens) reportUnopenedFailure?.(error);
-
-        throw error;
+      await launchPendingChat({
+        request: createRequest,
+        ...(onDurablyStaged === undefined ? {} : { onDurablyStaged }),
+        queryClient,
+        create: (preparedRequest, outbox) =>
+          createThread.mutateAsync({ ...preparedRequest, outbox }),
+        send: sendMessage.mutateAsync,
+        ...(opens
+          ? {
+              captureTypeAhead: true,
+              onOpen: (threadId) =>
+                latest.current.open({
+                  projectId: request.projectId,
+                  threadId,
+                }),
+            }
+          : {}),
+        ...(!opens && reportUnopenedFailure
+          ? { onFailure: reportUnopenedFailure }
+          : {}),
       });
     },
     [

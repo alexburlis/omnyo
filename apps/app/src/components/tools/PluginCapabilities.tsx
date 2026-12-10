@@ -245,12 +245,6 @@ function pluginAppSurfaceItems(
     ),
     ...namedSlotItems(
       pluginId,
-      slots.titleBarCenters,
-      "title-bar-center",
-      "Renders content in the center of the window's top bar.",
-    ),
-    ...namedSlotItems(
-      pluginId,
       slots.sidebarEntries,
       "sidebar-entry",
       "Adds a labeled row under New chat that opens its page.",

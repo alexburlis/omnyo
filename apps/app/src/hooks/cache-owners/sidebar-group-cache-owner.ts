@@ -1,6 +1,5 @@
 import type { Host, ThreadListEntry, ThreadWithRuntime } from "@omnyo/domain";
 import type {
-  ProjectResponse,
   SidebarBootstrapResponse,
   ThreadGroupResponse,
   ThreadSectionResponse,
@@ -8,9 +7,7 @@ import type {
 import type { QueryClient } from "@tanstack/react-query";
 import {
   allThreadQueryKeyPrefix,
-  hostQueryKey,
   hostsQueryKey,
-  projectsQueryKey,
   sidebarNavigationQueryKey,
   threadsQueryKey,
 } from "../queries/query-keys";
@@ -94,10 +91,9 @@ export function beginSidebarGroupTransaction({
 
   const keys =
     kind === "host"
-      ? [hostsQueryKey(), hostQueryKey(id)]
+      ? [hostsQueryKey()]
       : [
           sidebarNavigationQueryKey(),
-          ...(kind === "project" ? [projectsQueryKey()] : []),
           ...(name === null
             ? [threadsQueryKey(), allThreadQueryKeyPrefix()]
             : []),
@@ -108,12 +104,6 @@ export function beginSidebarGroupTransaction({
 
   const sidebar =
     queryClient.getQueryData<SidebarBootstrapResponse>(sidebarKey);
-
-  const projects = entryMutation(
-    queryClient.getQueryData<ProjectResponse[]>(projectsQueryKey()),
-    id,
-    name,
-  );
 
   const sidebarProjects = entryMutation(sidebar?.projects, id, name);
 
@@ -131,8 +121,6 @@ export function beginSidebarGroupTransaction({
       queryKey,
       mutation: entryMutation(hosts, id, name),
     }));
-
-  const previousHost = queryClient.getQueryData<Host>(hostQueryKey(id));
 
   const previousLists =
     name === null
@@ -176,24 +164,10 @@ export function beginSidebarGroupTransaction({
           list.queryKey,
           list.mutation[operation],
         );
-      queryClient.setQueryData<Host>(hostQueryKey(id), (host) => {
-        if (!host) return host;
-
-        if (!rollback) return { ...host, name };
-
-        return previousHost && host.name === name
-          ? { ...host, name: previousHost.name }
-          : host;
-      });
 
       return;
     }
 
-    if (kind === "project")
-      queryClient.setQueryData<ProjectResponse[]>(
-        projectsQueryKey(),
-        projects[operation],
-      );
     queryClient.setQueryData<SidebarBootstrapResponse>(sidebarKey, (current) =>
       current
         ? {

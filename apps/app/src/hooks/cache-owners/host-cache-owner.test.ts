@@ -6,7 +6,6 @@ import {
   makeSidebarBootstrapResponse,
 } from "@/test/fixtures/projects";
 import {
-  hostQueryKey,
   hostsQueryKey,
   sidebarNavigationQueryKey,
 } from "../queries/query-keys";
@@ -21,14 +20,13 @@ import {
 } from "./host-cache-owner";
 
 describe("host-cache-owner", () => {
-  it("optimistically renames a host across lists, detail, and sidebar and rolls back cleanly", () => {
+  it("optimistically renames a host across lists and sidebar and rolls back cleanly", () => {
     const queryClient = new QueryClient();
     const hostA = makeHost({ id: "host_a", name: "Alpha" });
     const hostB = makeHost({ id: "host_b", name: "Beta" });
 
     queryClient.setQueryData(hostsQueryKey(), [hostA, hostB]);
     queryClient.setQueryData(hostsQueryKey(true), [hostA, hostB]);
-    queryClient.setQueryData(hostQueryKey("host_a"), hostA);
     queryClient.setQueryData(sidebarNavigationQueryKey(), {
       ...makeSidebarBootstrapResponse(),
       hosts: [hostA, hostB],
@@ -48,10 +46,6 @@ describe("host-cache-owner", () => {
       { id: "host_a", name: "Alpha Renamed" },
       { id: "host_b", name: "Beta" },
     ]);
-    expect(queryClient.getQueryData(hostQueryKey("host_a"))).toMatchObject({
-      id: "host_a",
-      name: "Alpha Renamed",
-    });
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toMatchObject(
       {
         hosts: [
@@ -67,10 +61,6 @@ describe("host-cache-owner", () => {
       { id: "host_a", name: "Alpha" },
       { id: "host_b", name: "Beta" },
     ]);
-    expect(queryClient.getQueryData(hostQueryKey("host_a"))).toMatchObject({
-      id: "host_a",
-      name: "Alpha",
-    });
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toMatchObject(
       {
         hosts: [
@@ -81,7 +71,7 @@ describe("host-cache-owner", () => {
     );
   });
 
-  it("optimistically removes a host from lists, detail, and sidebar and restores at its original position on rollback", () => {
+  it("optimistically removes a host from lists and sidebar and restores at its original position on rollback", () => {
     const queryClient = new QueryClient();
     const hostA = makeHost({ id: "host_a", name: "Alpha" });
     const hostB = makeHost({ id: "host_b", name: "Beta" });
@@ -121,7 +111,6 @@ describe("host-cache-owner", () => {
 
     queryClient.setQueryData(hostsQueryKey(), [hostA, hostB]);
     queryClient.setQueryData(hostsQueryKey(true), [hostA, hostB]);
-    queryClient.setQueryData(hostQueryKey("host_a"), hostA);
     queryClient.setQueryData(sidebarNavigationQueryKey(), sidebar);
 
     const transaction = beginHostRemoveTransaction({
@@ -131,7 +120,6 @@ describe("host-cache-owner", () => {
 
     expect(queryClient.getQueryData(hostsQueryKey())).toEqual([hostB]);
     expect(queryClient.getQueryData(hostsQueryKey(true))).toEqual([hostB]);
-    expect(queryClient.getQueryData(hostQueryKey("host_a"))).toBeUndefined();
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toMatchObject(
       {
         hosts: [hostB],
@@ -151,7 +139,6 @@ describe("host-cache-owner", () => {
       hostA,
       hostB,
     ]);
-    expect(queryClient.getQueryData(hostQueryKey("host_a"))).toEqual(hostA);
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toEqual(
       sidebar,
     );
@@ -168,7 +155,6 @@ describe("host-cache-owner", () => {
     });
 
     queryClient.setQueryData(hostsQueryKey(), [hostA]);
-    queryClient.setQueryData(hostQueryKey("host_a"), hostA);
 
     const availabilityTx = beginHostUpdateTransaction({
       queryClient,
@@ -182,17 +168,16 @@ describe("host-cache-owner", () => {
       patch: { maxPermissionMode: "accept-edits" },
     });
 
-    expect(queryClient.getQueryData(hostQueryKey("host_a"))).toMatchObject({
-      availability: "away",
-      maxPermissionMode: "accept-edits",
-    });
+    expect(queryClient.getQueryData(hostsQueryKey())).toMatchObject([
+      {
+        id: "host_a",
+        availability: "away",
+        maxPermissionMode: "accept-edits",
+      },
+    ]);
 
     rollbackHostUpdateTransaction({ queryClient, transaction: availabilityTx });
 
-    expect(queryClient.getQueryData(hostQueryKey("host_a"))).toMatchObject({
-      availability: "available",
-      maxPermissionMode: "accept-edits",
-    });
     expect(queryClient.getQueryData(hostsQueryKey())).toMatchObject([
       {
         id: "host_a",
@@ -209,9 +194,7 @@ describe("host-cache-owner", () => {
     });
 
     applyHostUpdateResult({ queryClient, host: authoritative });
-    expect(queryClient.getQueryData(hostQueryKey("host_a"))).toEqual(
-      authoritative,
-    );
+    expect(queryClient.getQueryData(hostsQueryKey())).toEqual([authoritative]);
     expect(permissionTx.patch).toEqual({ maxPermissionMode: "accept-edits" });
   });
 });

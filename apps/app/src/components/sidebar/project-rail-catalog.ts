@@ -87,7 +87,7 @@ export function selectProjectRailCatalog(
       roots: rootsByProject.get(project.id) ?? [],
     })),
     inbox: sumRailAttention(counts.values()),
-    triage: inboxTriage(threads),
+    triage: inboxTriage(threads, roots),
     attentionRoots: roots.filter(
       (root) => root.state === "failed" || root.state === "needs",
     ),

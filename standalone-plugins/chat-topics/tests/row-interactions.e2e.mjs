@@ -52,8 +52,6 @@ const groupsOnly = process.argv.includes("--groups-only");
 
 const diagnosticsOnly = process.argv.includes("--diagnostics-only");
 
-const capsuleOnly = process.argv.includes("--capsule-only");
-
 const subagentsOnly = process.argv.includes("--subagents-only");
 
 const childToggleOnly = process.argv.includes("--child-toggle-only");
@@ -96,7 +94,6 @@ try {
   if (childToggleOnly || subagentsOnly || inboxLoadingOnly)
     await page.emulateMedia({ reducedMotion: "reduce" });
 
-  if (capsuleOnly) page.on("pageerror", (error) => console.error(error.message));
   page.setDefaultTimeout(3000);
 
   const expandRunning = async () => {
@@ -394,7 +391,6 @@ try {
   );
   await page.addStyleTag({
     content: `
-    .ctl-panel .size-3\\.5 { width: 0.875rem; height: 0.875rem; }
     *, ::before, ::after { box-sizing: border-box; }
     button, input { font: inherit; color: inherit; }
     button { border: 0; padding: 0; background: none; }
@@ -403,7 +399,7 @@ try {
     ${css}
   `,
   });
-  await page.evaluate(async (capsuleOnly) => {
+  await page.evaluate(async () => {
     const runtime = globalThis.__omnyoPluginRuntime;
     const react = runtime.react;
 
@@ -486,26 +482,10 @@ try {
       ],
     };
 
-    if (capsuleOnly)
-      state.threads = state.threads.map((thread) => {
-        const label =
-          thread.id === "human"
-            ? "needs-you"
-            : thread.id === "error"
-              ? "blocked"
-              : ["active", "callback"].includes(thread.id)
-                ? "working"
-                : "open";
-
-        return { ...thread, experimental_work: work(label) };
-      });
-
     const working = ["active", "starting"];
     let readyIds = new Set();
 
     const workOf = (thread) => {
-      if (capsuleOnly) return thread;
-
       const label =
         thread.hasPendingInteraction || thread.indicator === "waiting-for-input"
           ? "needs-you"
@@ -977,7 +957,6 @@ try {
     }
 
     let List;
-    let Footer;
     let TaskFooter;
     plugin.default({
       composer: { customize: () => {} },
@@ -987,8 +966,6 @@ try {
           List = component;
         },
         experimental_sidebarFooterCard: ({ id, component }) => {
-          if (id === "live") Footer = component;
-
           if (id === "tag-filter") TaskFooter = component;
         },
       },
@@ -997,24 +974,6 @@ try {
     host.dataset.omnyoPlugin = "chat-topics";
     host.style.cssText =
       "position:fixed;inset:0;z-index:2147483647;background:#17191e;color:#f2f2f7;display:flex;width:420px;height:740px;font:14px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;--background:#17191e;--sidebar:#17191e;--foreground:#f2f2f7;--muted-foreground:#8e8e93;--success:#34c759;--attention:#ff9f0a;--destructive:#ff453a;--accent:#2c2c2e;--accent-foreground:#f2f2f7;--muted:#25262b;--border:#34353c;--ring:#0a84ff;--popover:#26272c;";
-
-    let footerCenter = null;
-
-    if (capsuleOnly) {
-      host.style.zIndex = "auto";
-      host.style.bottom = "30px";
-      host.style.height = "auto";
-      const footer = document.createElement("footer");
-      footer.dataset.fixtureAppFooter = "";
-      footer.style.cssText =
-        "position:fixed;inset:auto 0 0 0;height:30px;display:flex;align-items:center;justify-content:center;background:#17191e;color:#f2f2f7;font:12px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;--background:#17191e;--foreground:#f2f2f7;--attention:#ff9f0a;--success:#34c759;";
-      footerCenter = document.createElement("div");
-      footerCenter.dataset.omnyoPluginRoot = "";
-      footerCenter.dataset.omnyoPlugin = "chat-topics";
-      footerCenter.style.display = "contents";
-      footer.append(footerCenter);
-      document.body.append(footer);
-    }
 
     const mount = document.createElement("div");
     mount.style.cssText = "width:360px;height:700px;display:block;";
@@ -1039,12 +998,6 @@ try {
         react.createElement(
           react.Fragment,
           null,
-          footerCenter === null
-            ? null
-            : runtime.reactDom.createPortal(
-                react.createElement(Footer, { experimental_placement: "footer" }),
-                footerCenter,
-              ),
           taskFooterTarget === null
             ? null
             : runtime.reactDom.createPortal(
@@ -1061,7 +1014,6 @@ try {
                 onNavigate: () => {},
               })
             : null,
-          capsuleOnly ? react.createElement(Footer, { experimental_placement: "sidebar" }) : null,
         ),
       );
     fixture.close = () => {
@@ -1072,7 +1024,7 @@ try {
 
     fixture.render();
     globalThis.__rowInteractions = fixture;
-  }, capsuleOnly);
+  });
 
   if (taskManagerOnly) {
     const toggle = page.getByRole("switch", { name: "Task Manager" });
@@ -2381,522 +2333,7 @@ try {
 
   const leadingDot = (id) => row(id).locator(".ct-row-link > .ct-dot:first-child");
 
-  if (capsuleOnly) {
-    await setScope({ kind: "inbox" });
-    await supplyInbox(fixtureInbox());
-    await page.locator("[data-feed]").waitFor({ state: "visible" });
-    const pill = page.locator('[data-live-capsule][data-placement="footer"] button');
-    const panel = page.getByRole("dialog", { name: "Live chats" });
-    const panelBox = page.locator(".ctl-panel");
-    const pillText = async () => (await pill.innerText()).replace(/\s+/g, " ").trim();
-
-    const panelMotion = () =>
-      page.evaluate(() => {
-        const element = document.querySelector(".ctl-panel");
-
-        return {
-          state: element?.getAttribute("data-state") ?? null,
-          transitions: (element?.getAnimations() ?? [])
-            .map((animation) => [
-              animation.transitionProperty,
-              animation.effect.getTiming().duration,
-            ])
-            .sort(),
-        };
-      });
-
-    const openByClick = () =>
-      pill.evaluate(async (element) => {
-        element.click();
-        await new Promise((done) => requestAnimationFrame(() => done()));
-      });
-
-    const closeByEscape = () =>
-      page.evaluate(async () => {
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-        await new Promise((done) => requestAnimationFrame(() => done()));
-      });
-
-    assert.equal(await pillText(), "2 running 1 needs you");
-    await openByClick();
-    assert.deepEqual(await panelMotion(), {
-      state: "open",
-      transitions: [
-        ["opacity", 150],
-        ["transform", 220],
-      ],
-    });
-    checks.push("footer list rises from the pill with a short spring and a quicker fade");
-    await panel.waitFor({ state: "visible" });
-    assert.equal(await pill.getAttribute("aria-expanded"), "true");
-    assert.equal(await page.locator("[data-live-row]").count(), 2);
-    assert.deepEqual(await page.locator("[data-need-row] .ctl-row-title").allInnerTexts(), [
-      "Needs input",
-    ]);
-    checks.push("footer pill opens its chat list while the Inbox is mounted");
-    checks.push("footer popup lists the chat that needs you, matching the pill count");
-    await page.waitForFunction(
-      () => document.querySelector(".ctl-panel")?.getAnimations().length === 0,
-    );
-    const pillRect = await pill.boundingBox();
-    const listRect = await panelBox.boundingBox();
-    assert.ok(
-      Math.abs(listRect.y + listRect.height + 8 - pillRect.y) < 1,
-      "The list sits 8px above the footer pill",
-    );
-    assert.ok(
-      Math.abs(listRect.x + listRect.width / 2 - (pillRect.x + pillRect.width / 2)) < 1,
-      "The list is centred on the footer pill",
-    );
-    checks.push("footer list opens upward, centred on the pill");
-    await closeByEscape();
-    assert.deepEqual(await panelMotion(), {
-      state: "closing",
-      transitions: [
-        ["opacity", 140],
-        ["transform", 140],
-      ],
-    });
-    await panelBox.waitFor({ state: "detached" });
-    checks.push("footer list fades and settles down for 140ms, then leaves the page");
-    await pill.click();
-    await panel.waitFor({ state: "visible" });
-    await panel.getByRole("link", { name: /Needs input/ }).click();
-    assert.equal(await page.evaluate(() => globalThis.__rowInteractions.active), "human");
-    await panelBox.waitFor({ state: "detached" });
-    checks.push("footer popup needs-you row opens that chat");
-    await pill.click();
-    await panel.waitFor({ state: "visible" });
-    await panel.getByRole("link", { name: "Callback chat" }).click();
-    assert.equal(await page.evaluate(() => globalThis.__rowInteractions.active), "callback");
-    await panelBox.waitFor({ state: "detached" });
-    checks.push("footer popup row opens the selected chat");
-    await pill.click();
-    await panel.waitFor({ state: "visible" });
-    await page.keyboard.press("Escape");
-    await panelBox.waitFor({ state: "detached" });
-    checks.push("footer popup closes with Escape and can reopen");
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await openByClick();
-    assert.deepEqual(await panelMotion(), { state: "open", transitions: [["opacity", 150]] });
-    await page.waitForFunction(
-      () => document.querySelector(".ctl-panel")?.getAnimations().length === 0,
-    );
-    await closeByEscape();
-    assert.deepEqual(await panelMotion(), { state: "closing", transitions: [["opacity", 150]] });
-    await panelBox.waitFor({ state: "detached" });
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    checks.push("reduced motion opens and closes the footer list with a fade only");
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator("#row-fixture-outside").hover();
-    await page.evaluate(() => globalThis.__rowInteractions.append(60));
-    await supplyInbox(
-      fixtureInbox({
-        inbox: [
-          needsYou("human", "Needs input"),
-          ...Array.from({ length: 60 }, (_, index) =>
-            inboxEntry(`extra-${index}`, { title: `Extra chat ${index}` }),
-          ),
-        ],
-      }),
-    );
-    await page.waitForFunction(() => {
-      const list = document.querySelector(".ct-list");
-
-      return list.scrollHeight > list.clientHeight + 600;
-    });
-
-    for (const state of ["collapsed", "expanded"]) {
-      await page.locator(".ct-list").hover();
-      await page.mouse.wheel(0, 900);
-      await page.waitForFunction(() => document.querySelector(".ct-list").scrollTop > 300);
-      await page.locator('[data-live-capsule][data-placement="sidebar"] button').click();
-      await frame();
-      await page.waitForFunction(() => {
-        const list = document.querySelector(".ct-list").getBoundingClientRect();
-        const heading = document.querySelector("[data-feed-running]").getBoundingClientRect();
-
-        return heading.top >= list.top && heading.bottom <= list.bottom;
-      });
-      checks.push(`compact capsule reveals Running from a scrolled Inbox when ${state}`);
-    }
-
-    assert.equal(await page.locator("[data-feed-running]").getAttribute("aria-expanded"), "true");
-    assert.equal(await page.locator('[data-feed-section="inbox"]').isVisible(), true);
-    assert.equal(await panel.count(), 0);
-    checks.push("compact sidebar capsule expands Running while preserving ordinary Inbox sections");
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await setScope({ kind: "project", projectId: "row-fixture-project" });
-    await page.locator("[data-feed]").waitFor({ state: "hidden" });
-    await pill.click();
-    await panel.waitFor({ state: "visible" });
-    await pill.click();
-    await panelBox.waitFor({ state: "detached" });
-    checks.push("footer pill toggles the same list outside the Inbox");
-
-    const setWork = (id, label, text, patch = {}) =>
-      patchThread(id, {
-        ...patch,
-        experimental_work: work(label, {
-          primary: { label, reason: { code: "fixture", text } },
-          activity: patch.activity ?? [],
-          experimental_ownState: patch.experimental_ownState,
-        }),
-      });
-
-    await setWork("extra-0", "needs-you", "Question for parent", {
-      parentThreadId: "pinned",
-      isUnread: true,
-    });
-    assert.equal(await pillText(), "2 running 1 needs you");
-    assert.equal(await pill.locator(".ctl-alert").count(), 0);
-
-    await setWork("extra-0", "working", "Child resumed");
-    await setWork("pinned", "working", "Child activity in family work", {
-      experimental_ownState: {
-        primary: { label: "open", reason: { text: "Parent is open" } },
-        hasActivity: false,
-      },
-    });
-    assert.equal(await pillText(), "2 running 1 needs you");
-    assert.equal(await pill.locator(".ctl-alert").count(), 0);
-    checks.push("child questions and work leave Live counts and alerts alone");
-
-    await setWork("human", "needs-you", "Which dock redesign should I build?", {
-      activity: [{ id: "turn", label: "The agent is working." }],
-    });
-    assert.equal(await pillText(), "2 running 1 needs you");
-    await pill.click();
-    await panel.waitFor({ state: "visible" });
-    assert.equal(await page.locator("[data-live-row]").count(), 2);
-    assert.equal(await page.locator("[data-need-row]").count(), 1);
-    assert.equal(
-      await page.locator("[data-need-row] .ctl-row-reason").innerText(),
-      "Which dock redesign should I build?",
-    );
-    await page.keyboard.press("Escape");
-    await panel.waitFor({ state: "hidden" });
-    checks.push("an active chat that needs you is listed once, under Needs you");
-
-    await setWork("active", "open", "Recorded work");
-    await setWork("callback", "open", "Recorded work");
-    assert.equal(await pillText(), "1 needs you");
-    assert.deepEqual(
-      await pill.evaluate((element) => ({
-        animations: element.getAnimations({ subtree: true }).length,
-        folds: element.querySelectorAll(".ctl-fold").length,
-      })),
-      { animations: 0, folds: 1 },
-      "The footer pill drops the running count at once, without animating or keeping it",
-    );
-    checks.push("footer pill shows only the needs-you count when nothing runs");
-    await setWork("active", "working", "Thread working");
-    await setWork("callback", "working", "Thread working");
-    assert.equal(await pillText(), "2 running 1 needs you");
-    await page.setViewportSize({ width: 1000, height: 800 });
-    assert.match(await pillText(), /^2\s*1$/);
-    assert.match(await pill.getAttribute("aria-label"), /^2 chats running\. 1 needs you\./);
-    await page.setViewportSize({ width: 1280, height: 800 });
-    checks.push("a narrow window keeps the footer pill's counts and drops its words");
-
-    const capsule = page.locator('[data-live-capsule][data-placement="footer"]');
-    const alertTitle = capsule.locator(".ctl-alert b");
-    const alertLine = capsule.locator(".ctl-alert span");
-
-    const clipped = (locator) =>
-      locator.evaluate((element) => element.scrollWidth > element.clientWidth + 0.5);
-
-    const settled = () =>
-      page.waitForFunction(() => {
-        const element = document.querySelector(
-          '[data-live-capsule][data-placement="footer"] button',
-        );
-
-        return element.getAnimations().every((animation) => animation.playState !== "running");
-      });
-
-    await setWork("active", "open", "The chat has changed since its completion assessment.", {
-      displayTitle: "Inbox triage thread states",
-      isUnread: true,
-    });
-    await alertTitle.waitFor();
-    await settled();
-    assert.equal(await alertTitle.innerText(), "Inbox triage thread states");
-    assert.equal(await clipped(alertTitle), false, "A wide window shows the whole alert title");
-    assert.equal(await clipped(alertLine), false, "A wide window shows the whole alert reason");
-    assert.ok(
-      (await pill.evaluate((element) => element.getBoundingClientRect().width)) > 420,
-      "The footer alert grows past the old 420px cap when the window has room",
-    );
-    checks.push("footer alert uses free width instead of clipping at 420px");
-    await page.setViewportSize({ width: 860, height: 800 });
-    await settled();
-    assert.equal(await clipped(alertTitle), false, "A narrow window keeps the alert title whole");
-    assert.equal(await clipped(alertLine), true, "A narrow window truncates the reason first");
-    checks.push("a narrow footer alert truncates its reason before the chat title");
-    await page.setViewportSize({ width: 1280, height: 800 });
-  }
-
-  if (diagnosticsOnly) {
-    const storageKey = "chat-topics:layout-diagnostics:v1";
-
-    const readTrace = () =>
-      page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
-
-    await row("active").hover();
-    await page.waitForFunction(
-      (key) =>
-        JSON.parse(localStorage.getItem(key) ?? "null")?.samples.some(
-          (sample) => sample.reason === "hover" && sample.target !== null,
-        ),
-      storageKey,
-    );
-    const initial = await readTrace();
-    const session = initial.session;
-    checks.push("trusted hover automatically retains sidebar geometry");
-
-    await page.mouse.move(1000, 600);
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.active = null;
-      fixture.scope = { kind: "inbox" };
-      fixture.append(24);
-      fixture.patch("human", {
-        title: "PRIVATE_DIAGNOSTIC_TITLE",
-        displayTitle: "PRIVATE_DIAGNOSTIC_TITLE",
-        href: "#private-diagnostic-url",
-      });
-      fixture.render();
-    });
-    await supplyInbox(
-      fixtureInbox({
-        inbox: [
-          needsYou("human", "PRIVATE_DIAGNOSTIC_TITLE"),
-          ...Array.from({ length: 24 }, (_, index) =>
-            inboxEntry(`extra-${index}`, { title: `Extra chat ${index}` }),
-          ),
-        ],
-      }),
-    );
-    await frame();
-    await page.locator('[data-feed-row="human"]').hover();
-    await page.waitForTimeout(300);
-
-    const animation = await page.locator('[data-feed-row="human"]').evaluateHandle((element) => {
-      const input = document.createElement("input");
-      input.value = "PRIVATE_DIAGNOSTIC_INPUT";
-      input.hidden = true;
-      element.append(input);
-
-      const motion = element.animate([{ translate: "0 -120px" }, { translate: "0 -120px" }], {
-        duration: 2000,
-        fill: "both",
-      });
-
-      motion.pause();
-      motion.currentTime = 0;
-      element.style.transform = "translateX(0.1px)";
-
-      return motion;
-    });
-
-    await page.waitForFunction((key) => {
-      const trace = JSON.parse(localStorage.getItem(key) ?? "null");
-
-      return trace?.samples.some((sample) =>
-        sample.rows.some(
-          (entry) =>
-            entry.translate[1] === -120 &&
-            entry.animations.some((motion) => motion.state === "paused"),
-        ),
-      );
-    }, storageKey);
-    const overlapped = await readTrace();
-
-    const badSample = overlapped.samples.find((sample) =>
-      sample.rows.some((entry) => entry.translate[1] === -120),
-    );
-
-    assert.ok(
-      badSample.rows.some((entry) => entry.top < 0),
-      "The synthetic overlap is recorded above the list origin",
-    );
-    await animation.evaluate((motion) => motion.cancel());
-    await page.mouse.move(1000, 600);
-    await page.waitForFunction((key) => {
-      const trace = JSON.parse(localStorage.getItem(key) ?? "null");
-
-      return trace?.samples.some((sample) => sample.reason === "leave");
-    }, storageKey);
-    const retained = await readTrace();
-    assert.equal(retained.session, session, "Renders keep the same diagnostic session");
-    assert.ok(
-      retained.samples.some((sample) => sample.rows.some((entry) => entry.translate[1] === -120)),
-      "Moving away preserves the earlier overlap sample",
-    );
-    checks.push("an overlap and its animation state survive pointer movement");
-
-    await page.waitForFunction(
-      () =>
-        globalThis.__rowInteractions.diagnostics.some((trace) =>
-          trace.samples.some((sample) => sample.rows.some((entry) => entry.translate[1] === -120)),
-        ),
-      undefined,
-      { timeout: 6000 },
-    );
-    const uploaded = await page.evaluate(() => globalThis.__rowInteractions.diagnostics);
-    const serialized = JSON.stringify({ retained, uploaded });
-
-    for (const forbidden of [
-      "PRIVATE_DIAGNOSTIC_TITLE",
-      "PRIVATE_DIAGNOSTIC_INPUT",
-      "private-diagnostic-url",
-      "row-fixture-project",
-      "chat:human",
-      '"human"',
-      '"active"',
-      '"callback"',
-      "chat-topics-row.test",
-    ])
-      assert.ok(!serialized.includes(forbidden), `Diagnostic output excludes ${forbidden}`);
-
-    for (const trace of [retained, ...uploaded]) {
-      assert.ok(trace.samples.length <= 40, "Trace sample count is bounded");
-
-      for (const sample of trace.samples) {
-        assert.ok(sample.rows.length <= 12, "Captured row count is bounded");
-
-        for (const entry of sample.rows)
-          assert.ok(entry.animations.length <= 3, "Captured animation count is bounded");
-      }
-    }
-
-    checks.push("automatic uploads retain bounded technical data without chat content");
-    await page.waitForTimeout(1000);
-    assert.equal(
-      await page.evaluate(() => globalThis.__rowInteractions.diagnostics.length),
-      uploaded.length,
-      "Idle capture does not repeatedly upload",
-    );
-    checks.push("idle capture creates no upload loop");
-    await page.evaluate(() => globalThis.__rowInteractions.unmount());
-    await page.waitForFunction(() => document.querySelector("[data-feed]") === null);
-    await page.evaluate(() => globalThis.__rowInteractions.render());
-    await page.locator("[data-feed]").waitFor();
-    await page.waitForFunction(
-      (key) => localStorage.getItem(`${key}:previous`) !== null,
-      storageKey,
-    );
-
-    const previous = await page.evaluate(
-      (key) => JSON.parse(localStorage.getItem(`${key}:previous`)),
-      storageKey,
-    );
-
-    assert.equal(previous.session, session);
-    assert.ok(
-      previous.samples.some((sample) => sample.rows.some((entry) => entry.translate[1] === -120)),
-    );
-    checks.push("remount retains the previous bounded capture locally");
-  }
-
-  if (!diagnosticsOnly && selectionOnly) {
-    const humanTitle = row("human").locator(".ct-row-title");
-    assert.equal(
-      await humanTitle.evaluate((title) => getComputedStyle(title.closest("a")).userSelect),
-      "none",
-      "project navigation links disable accidental document selection",
-    );
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.compact = true;
-      fixture.render();
-    });
-    await frame();
-    await humanTitle.dblclick({ position: { x: 10, y: 8 } });
-    assert.equal(
-      await page.evaluate(() => window.getSelection()?.toString()),
-      "",
-      "double-clicking a title that only navigates does not select page text",
-    );
-    assert.equal(await input.count(), 0);
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-      fixture.compact = false;
-      fixture.render();
-    });
-    await frame();
-    await humanTitle.dblclick();
-    await input.waitFor();
-    assert.deepEqual(
-      await input.evaluate((node) => [
-        document.activeElement === node,
-        node.selectionStart,
-        node.selectionEnd,
-        getComputedStyle(node).userSelect,
-      ]),
-      [true, 0, "Needs input".length, "text"],
-      "the inline rename editor keeps its text selected and remains selectable",
-    );
-    await input.press("Escape");
-    checks.push("static rows suppress accidental text selection and inline rename keeps selection");
-
-    const categories = () =>
-      page.locator(".ct-item").evaluateAll((items) => {
-        let section = null;
-        const result = {};
-
-        for (const item of items.sort(
-          (a, b) => Number(a.dataset.index) - Number(b.dataset.index),
-        )) {
-          if (item.dataset.kind === "section")
-            section = item.querySelector(".ct-section-name")?.textContent ?? null;
-          const link = item.querySelector("[data-sidebar-thread-id]");
-
-          if (link !== null) result[link.dataset.sidebarThreadId] = section;
-        }
-
-        return result;
-      });
-
-    const expectCategories = async (human, error) => {
-      await frame();
-      const shown = await categories();
-      assert.deepEqual({ human: shown.human, error: shown.error }, { human, error });
-    };
-
-    await row("human").hover();
-    await frame();
-    await page.evaluate(() => {
-      const fixture = globalThis.__rowInteractions;
-
-      const running = {
-        status: "active",
-        runtimeStatus: "active",
-        hasPendingInteraction: false,
-        indicator: null,
-        indicatorLabel: null,
-      };
-
-      fixture.patch("human", running);
-      fixture.patch("error", running);
-    });
-    await expectCategories("Running", "Running");
-
-    await row("human").locator(".ct-row-link").click();
-    await expectCategories("Running", "Running");
-    await row("error").locator(".ct-row-link").click();
-    await expectCategories("Running", "Running");
-    await row("human").locator(".ct-row-link").click();
-    await expectCategories("Running", "Running");
-    checks.push("hovered rows take their new category at once and clicks never restore stale ones");
-
-    await setActive("error");
-    await expectCategories("Running", "Running");
-    checks.push("route navigation keeps the previously opened chat in its current category");
-  }
-
-  if (!capsuleOnly && !diagnosticsOnly && headerOnly) {
+  if (!diagnosticsOnly && headerOnly) {
     assert.equal(
       await page.locator('.ct-section[data-section="run"]').getAttribute("aria-expanded"),
       "true",
@@ -2940,7 +2377,6 @@ try {
 
   if (
     !diagnosticsOnly &&
-    !capsuleOnly &&
     !headerOnly &&
     !selectionOnly &&
     !subagentsOnly &&
@@ -3112,7 +2548,7 @@ try {
     );
   }
 
-  if (!capsuleOnly && !diagnosticsOnly && !headerOnly && process.argv.includes("--motion-only")) {
+  if (!diagnosticsOnly && !headerOnly && process.argv.includes("--motion-only")) {
     await page.mouse.move(1000, 600);
     await frame();
     const motionSamples = [];

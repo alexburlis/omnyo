@@ -5,7 +5,6 @@ import type {
   ComposerCustomization,
   ExperimentalAppOverlayRegistration,
   ExperimentalSidebarFooterCardRegistration,
-  ExperimentalTitleBarCenterRegistration,
   ExperimentalSidebarEntryRegistration,
   ExperimentalThreadCompanionRegistration,
   ExperimentalCodeFenceRendererRegistration,
@@ -50,7 +49,6 @@ export interface PluginRegistrationSet {
   settingsSections: readonly PluginSettingsSectionRegistration[];
   appOverlays?: readonly ExperimentalAppOverlayRegistration[];
   sidebarFooterCards?: readonly ExperimentalSidebarFooterCardRegistration[];
-  titleBarCenters?: readonly ExperimentalTitleBarCenterRegistration[];
   sidebarEntries?: readonly ExperimentalSidebarEntryRegistration[];
   navPanels: readonly PluginNavPanelRegistration[];
   threadPanelActions: readonly PluginThreadPanelActionRegistration[];
@@ -100,9 +98,6 @@ export interface ExperimentalAppOverlaySlot
 
 export interface ExperimentalSidebarFooterCardSlot
   extends ExperimentalSidebarFooterCardRegistration, PluginSlotBase {}
-
-export interface ExperimentalTitleBarCenterSlot
-  extends ExperimentalTitleBarCenterRegistration, PluginSlotBase {}
 
 export interface ExperimentalSidebarEntrySlot
   extends ExperimentalSidebarEntryRegistration, PluginSlotBase {}
@@ -196,7 +191,6 @@ export interface PluginSlotSnapshot {
   settingsSections: readonly PluginSettingsSectionSlot[];
   appOverlays: readonly ExperimentalAppOverlaySlot[];
   sidebarFooterCards: readonly ExperimentalSidebarFooterCardSlot[];
-  titleBarCenters: readonly ExperimentalTitleBarCenterSlot[];
   sidebarEntries: readonly ExperimentalSidebarEntrySlot[];
   navPanels: readonly PluginNavPanelSlot[];
   threadPanelActions: readonly PluginThreadPanelActionSlot[];
@@ -233,7 +227,6 @@ export const EMPTY_PLUGIN_SLOT_SNAPSHOT: PluginSlotSnapshot = {
   settingsSections: [],
   appOverlays: [],
   sidebarFooterCards: [],
-  titleBarCenters: [],
   sidebarEntries: [],
   navPanels: [],
   threadPanelActions: [],
@@ -284,7 +277,6 @@ const SLOT_KINDS: readonly SlotKind[] = [
   "settingsSections",
   "appOverlays",
   "sidebarFooterCards",
-  "titleBarCenters",
   "sidebarEntries",
   "navPanels",
   "threadPanelActions",
@@ -360,7 +352,6 @@ function flattenRegistrations(
       bundleHash,
     })),
     sidebarFooterCards: stamp(set.sidebarFooterCards),
-    titleBarCenters: stamp(set.titleBarCenters),
     sidebarEntries: stamp(set.sidebarEntries),
     navPanels: stamp(set.navPanels),
     threadPanelActions: stamp(set.threadPanelActions),

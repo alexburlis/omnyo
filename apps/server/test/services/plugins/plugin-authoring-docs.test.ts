@@ -8,7 +8,6 @@ import {
   type PluginApi,
   type ExperimentalAppOverlayProps,
   type ExperimentalSidebarFooterCardProps,
-  type ExperimentalTitleBarCenterProps,
   type ExperimentalSidebarEntryRegistration,
   type ExperimentalThreadCompanionProps,
   type ExperimentalThreadInfoSectionRegistration,
@@ -309,7 +308,6 @@ type SlotPropsByName = {
   settingsSection: PluginSettingsSectionProps;
   experimental_appOverlay: ExperimentalAppOverlayProps;
   experimental_sidebarFooterCard: ExperimentalSidebarFooterCardProps;
-  experimental_titleBarCenter: ExperimentalTitleBarCenterProps;
   experimental_sidebarEntry: ExperimentalSidebarEntryRegistration;
   navPanel: PluginNavPanelProps;
   threadPanelAction: PluginThreadPanelProps;
@@ -409,7 +407,6 @@ const FRONTEND_SLOT_PROP_FIELDS = {
   settingsSection: [],
   experimental_appOverlay: [],
   experimental_sidebarFooterCard: ["experimental_placement"],
-  experimental_titleBarCenter: [],
   experimental_sidebarEntry: [
     "id",
     "title",

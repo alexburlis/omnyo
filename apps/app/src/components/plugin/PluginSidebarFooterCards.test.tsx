@@ -82,8 +82,8 @@ function LocationProbe() {
   return <div data-testid="location">{useLocation().pathname}</div>;
 }
 
-function useArchiveEnvironmentThreads() {
-  return pluginSdkAppImplementation.experimental_useArchiveEnvironmentThreads();
+function useSidebarThreadDraftProbe() {
+  return pluginSdkAppImplementation.useSidebarThreadDraft("thr_probe");
 }
 
 function PortaledProbe() {
@@ -91,7 +91,7 @@ function PortaledProbe() {
   const navigate = useAppNavigate();
   const rpc = useRpc();
   const settings = useSettings();
-  const archiveEnvironmentThreads = useArchiveEnvironmentThreads();
+  const draftState = useSidebarThreadDraftProbe();
   const [rpcResult, setRpcResult] = useState("idle");
 
   return (
@@ -103,9 +103,7 @@ function PortaledProbe() {
         {settings.isLoading ? "loading" : settings.values?.mode}
       </div>
       <div data-testid="footer card-rpc">{rpcResult}</div>
-      <div data-testid="footer card-sidebar-actions">
-        {typeof archiveEnvironmentThreads}
-      </div>
+      <div data-testid="footer card-sidebar-actions">{typeof draftState}</div>
       <button
         type="button"
         onClick={() => {
@@ -360,7 +358,7 @@ describe("PluginSidebarFooterCards", () => {
     );
     expect(await screen.findByText("floating")).toBeDefined();
     expect(screen.getByTestId("footer card-sidebar-actions").textContent).toBe(
-      "function",
+      "object",
     );
     fireEvent.click(screen.getByRole("button", { name: "Call RPC" }));
     expect(await screen.findByText("pong")).toBeDefined();
@@ -373,7 +371,7 @@ describe("PluginSidebarFooterCards", () => {
     expect(screen.getByTestId("location").textContent).toBe("/");
     expect(screen.getByTestId("footer card-rpc").textContent).toBe("pong");
     expect(screen.getByTestId("footer card-sidebar-actions").textContent).toBe(
-      "function",
+      "object",
     );
   });
 

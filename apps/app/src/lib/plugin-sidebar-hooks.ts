@@ -16,7 +16,6 @@ import type {
   PluginSidebarThreadActions,
   PluginSidebarThreadDraftState,
   PluginSidebarPullRequest,
-  PluginSidebarThreadPullRequestState,
   PluginSidebarThreadRowStatus,
   PluginSidebarThreadShortcut,
   PluginSidebarThreadsState,
@@ -37,10 +36,6 @@ import {
 import { usePluginThreadRowSubtitles } from "./plugin-thread-row-subtitle";
 import { getThreadConversationCollapsedAtom } from "@/components/secondary-panel/threadSecondaryPanelAtoms";
 import { useThreadActions } from "@/lib/thread-actions/thread-actions-context";
-import {
-  getEnvironmentPullRequestFromResponse,
-  useEnvironmentPullRequest,
-} from "@/hooks/queries/environment-queries";
 import { useHosts } from "@/hooks/queries/host-queries";
 import {
   useArchivedThreads,
@@ -714,22 +709,4 @@ export function toPluginSidebarPullRequest(
     experimental_review: { state: pullRequest.review.state },
     experimental_mergeability: { state: pullRequest.mergeability.state },
   };
-}
-
-export function useSidebarThreadPullRequest(
-  threadId: string,
-): PluginSidebarThreadPullRequestState {
-  const entry = useSidebarThreadEntry(threadId);
-  const environmentId = entry?.environmentId ?? null;
-  const query = useEnvironmentPullRequest(environmentId);
-  const pullRequest = getEnvironmentPullRequestFromResponse(query.data);
-
-  return useMemo<PluginSidebarThreadPullRequestState>(
-    () => ({
-      isLoading: environmentId !== null && query.isPending,
-      pullRequest:
-        pullRequest === null ? null : toPluginSidebarPullRequest(pullRequest),
-    }),
-    [environmentId, pullRequest, query.isPending],
-  );
 }

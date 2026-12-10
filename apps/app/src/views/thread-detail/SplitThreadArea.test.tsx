@@ -248,9 +248,10 @@ vi.mock("react-resizable-panels", async () => {
 
 vi.mock("@/components/ui/sidebar.js", () => ({
   useIsSidebarShowing: () => sidebarState.showing,
+  useOptionalIsSidebarShowing: () => sidebarState.showing,
+  useOptionalSidebarActions: () => null,
   useSidebarKeepsCollapsedRail: () => false,
   useIsSidebarFramed: () => sidebarState.framed,
-  useOptionalSidebar: () => null,
 }));
 
 vi.mock("@/views/RootComposeView", () => ({

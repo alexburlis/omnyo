@@ -45,7 +45,6 @@ import {
   threadQueryKey,
   threadTimelineQueryKey,
   hostsQueryKey,
-  hostQueryKey,
   threadOpenRuntimeIdentityQueryKey,
   environmentWorkStatusQueryKey,
 } from "./query-keys";
@@ -853,7 +852,6 @@ describe("useThreadDetailBootstrap", () => {
     });
 
     await waitFor(() => expect(result.result.current.isSuccess).toBe(true));
-    expect(queryClient.getQueryData(hostQueryKey(host.id))).toEqual(host);
     expect(queryClient.getQueryData(hostsQueryKey())).toBeUndefined();
   });
 

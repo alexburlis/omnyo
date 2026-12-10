@@ -115,38 +115,6 @@
         }
       ]
     },
-    "title-bar-center": {
-      "groupId": "app-shell",
-      "fidelity": "anchor",
-      "responsiveStrategy": "scale-together",
-      "requiredStates": ["anchor"],
-      "labels": {
-        "anchor": ["2 agents running"]
-      },
-      "fixtureClassAnchors": [
-        "rounded-full border border-border",
-        "bg-surface-raised-solid"
-      ],
-      "sources": [
-        {
-          "path": "apps/app/src/components/plugin/PluginTitleBarCenter.tsx",
-          "anchors": [
-            "data-omnyo-plugin-title-bar-center=\"\"",
-            "slotKind=\"titleBarCenter\"",
-            "crashFallback={null}",
-            "MACOS_APP_REGION_NO_DRAG_CLASS"
-          ]
-        },
-        {
-          "path": "apps/app/src/components/plugin/PluginTitleBarCenter.test.tsx",
-          "anchors": [
-            "mounts every registration in plugin load order inside its plugin root",
-            "hides only the registration that crashes",
-            "renders nothing when no plugin registers center content"
-          ]
-        }
-      ]
-    },
     "sidebar-entry": {
       "groupId": "app-shell",
       "fidelity": "anchor",
@@ -226,10 +194,14 @@
         {
           "path": "apps/app/src/components/plugin/PluginSidebarFooterItems.tsx",
           "anchors": [
-            "\"aria-expanded\": active",
+            "aria-label=\"More footer actions\"",
             "onDisclosureCommand(footerItemKey(slot), \"toggle\")",
             "<Component dismiss={onDismiss} />"
           ]
+        },
+        {
+          "path": "apps/app/src/components/sidebar/AccountCard.tsx",
+          "anchors": ["aria-expanded={isDisclosure ? isExpanded : undefined}"]
         },
         {
           "path": "packages/plugin-sdk/src/internal/plugin-app-collector.ts",

@@ -14,7 +14,8 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   useCloseMobileSidebar,
   useIsSidebarFramed,
-  useOptionalSidebar,
+  useOptionalIsSidebarShowing,
+  useOptionalSidebarActions,
 } from "@/components/ui/sidebar.js";
 import {
   CHROME_ROW_CLASS,
@@ -75,7 +76,8 @@ export function SidebarResizeHandle({
   onResetWidth?: () => void;
   testId: string;
 }) {
-  const sidebar = useOptionalSidebar();
+  const sidebarShowing = useOptionalIsSidebarShowing();
+  const sidebarActions = useOptionalSidebarActions();
 
   const handle = (
     <div
@@ -89,7 +91,7 @@ export function SidebarResizeHandle({
     />
   );
 
-  if (!onResetWidth && !sidebar) return handle;
+  if (!onResetWidth && !sidebarActions) return handle;
 
   return (
     <ContextMenu>
@@ -101,10 +103,10 @@ export function SidebarResizeHandle({
             Reset sidebar width
           </ContextMenuItem>
         ) : null}
-        {sidebar ? (
-          <ContextMenuItem onSelect={sidebar.toggleSidebar}>
+        {sidebarActions ? (
+          <ContextMenuItem onSelect={sidebarActions.toggleSidebar}>
             <Icon name="PanelLeft" aria-hidden="true" />
-            {sidebar.open ? "Hide sidebar" : "Show sidebar"}
+            {sidebarShowing ? "Hide sidebar" : "Show sidebar"}
           </ContextMenuItem>
         ) : null}
       </ContextMenuContent>

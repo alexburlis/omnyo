@@ -23,7 +23,6 @@ import {
   projectSidebarClaims,
   unclaimedProjectThreads,
 } from "./lib/project-sidebar.ts";
-import { LiveCapsule } from "./components/capsule.tsx";
 import { ChatSelection, useChatSelected } from "./components/chat-selection.tsx";
 import { ChatActionsMenu, ChatRowMenu } from "./components/chat-actions.tsx";
 import { ChatGroupRow } from "./components/chat-group-row.tsx";
@@ -1417,6 +1416,5 @@ export default definePluginApp((app) => {
     description: "Which Inbox sections appear, and their order.",
     component: InboxSectionSettings,
   });
-  app.slots.experimental_sidebarFooterCard?.({ id: "live", component: LiveCapsule });
   app.slots.experimental_sidebarFooterCard?.({ id: "tag-filter", component: TaskManagerCard });
 });

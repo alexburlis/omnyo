@@ -70,7 +70,6 @@ const KNOWN_EAGER_SLOT_NAMES: ReadonlySet<string> = new Set([
   "homepageSection",
   "experimental_appOverlay",
   "experimental_sidebarFooterCard",
-  "experimental_titleBarCenter",
   "experimental_sidebarEntry",
   "navPanel",
   "threadPanelAction",

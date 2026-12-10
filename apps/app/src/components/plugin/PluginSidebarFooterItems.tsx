@@ -7,10 +7,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import type { ExperimentalSidebarFooterCommandKind } from "@omnyo/plugin-sdk/internal/plugin-app-collector";
-import { cn } from "@omnyo/shared-ui/lib/utils";
-import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
@@ -30,7 +28,6 @@ import {
   type PluginSidebarFooterItemSlot,
 } from "@/lib/plugin-slots";
 import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
-
 import {
   ContextMenu,
   ContextMenuContent,
@@ -46,19 +43,11 @@ import {
 } from "@omnyo/shared-ui/dropdown-menu";
 import {
   useSidebarFooterPreferences,
-  useMeasureSidebarFooterCapacity,
   SIDEBAR_FOOTER_MORE_ID,
   type FooterItem,
   type BuiltinFooterId,
 } from "@/components/sidebar/sidebarFooterPreferences";
 import { SIDEBAR_FOOTER_ACTION_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
-
-export type SidebarFooterItemsPlacement = "sidebar" | "footer";
-
-export const APP_FOOTER_ACTION_CLASS = cn(
-  SIDEBAR_FOOTER_ACTION_CLASS,
-  "h-6 w-6 rounded-md text-(--chrome-foreground) outline-none focus-visible:bg-state-hover focus-visible:text-sidebar-foreground [&>[data-icon-root]]:size-3.5",
-);
 
 function footerItemKey(item: PluginSidebarFooterItemSlot): string {
   return `${item.pluginId}/${item.id}/${item.generation}`;
@@ -66,10 +55,6 @@ function footerItemKey(item: PluginSidebarFooterItemSlot): string {
 
 function footerDisclosureId(item: PluginSidebarFooterItemSlot): string {
   return `plugin-sidebar-footer-disclosure-${item.pluginId}-${item.id}-${item.generation}`;
-}
-
-function footerTriggerId(item: PluginSidebarFooterItemSlot): string {
-  return `plugin-sidebar-footer-trigger-${item.pluginId}-${item.id}-${item.generation}`;
 }
 
 export function usePluginSidebarFooterDisclosure() {
@@ -81,19 +66,12 @@ export function usePluginSidebarFooterDisclosure() {
   );
 
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const [restoreFocusKey, setRestoreFocusKey] = useState<string | null>(null);
+  const [restoreFocus, setRestoreFocus] = useState(false);
   const lastProgrammaticCommand = useRef(0);
 
   const activeItem = useMemo(
     () => disclosures.find((item) => footerItemKey(item) === activeKey) ?? null,
     [activeKey, disclosures],
-  );
-
-  const restoreFocusItem = useMemo(
-    () =>
-      disclosures.find((item) => footerItemKey(item) === restoreFocusKey) ??
-      null,
-    [disclosures, restoreFocusKey],
   );
 
   const handleCommand = useCallback(
@@ -111,7 +89,7 @@ export function usePluginSidebarFooterDisclosure() {
         (command === "close" && activeKey === itemKey) ||
         (command === "toggle" && activeKey === itemKey);
 
-      setRestoreFocusKey(isClosing ? itemKey : null);
+      setRestoreFocus(isClosing);
       setActiveKey((current) => {
         if (command === "open") return itemKey;
 
@@ -124,25 +102,22 @@ export function usePluginSidebarFooterDisclosure() {
   );
 
   const dismiss = useCallback(() => {
-    if (activeItem !== null) {
-      setRestoreFocusKey(footerItemKey(activeItem));
-    }
-
+    if (activeItem !== null) setRestoreFocus(true);
     setActiveKey(null);
   }, [activeItem]);
 
   const close = useCallback(() => {
-    setRestoreFocusKey(null);
+    setRestoreFocus(false);
     setActiveKey(null);
   }, []);
 
   useLayoutEffect(() => {
-    if (restoreFocusItem === null || activeItem !== null) return;
-    (
-      document.getElementById(footerTriggerId(restoreFocusItem)) ??
-      document.getElementById(SIDEBAR_FOOTER_MORE_ID)
-    )?.focus({ preventScroll: true });
-  }, [activeItem, restoreFocusItem]);
+    if (!restoreFocus || activeItem !== null) return;
+    document
+      .getElementById(SIDEBAR_FOOTER_MORE_ID)
+      ?.focus({ preventScroll: true });
+    setRestoreFocus(false);
+  }, [activeItem, restoreFocus]);
 
   useEffect(() => {
     if (activeItem === null) return;
@@ -170,23 +145,11 @@ export function usePluginSidebarFooterDisclosure() {
 export function PluginSidebarFooterDisclosure({
   item,
   onDismiss,
-  placement = "sidebar",
 }: {
   item: PluginSidebarFooterItemSlot | null;
   onDismiss: () => void;
-  placement?: SidebarFooterItemsPlacement;
 }) {
   const active = item !== null && item.kind === "disclosure" ? item : null;
-
-  if (placement === "footer") {
-    return active === null ? null : (
-      <PluginSidebarFooterDisclosureSection
-        item={active}
-        onDismiss={onDismiss}
-        placement={placement}
-      />
-    );
-  }
 
   return <RetainedFooterDisclosure active={active} onDismiss={onDismiss} />;
 }
@@ -232,7 +195,6 @@ function RetainedFooterDisclosure({
           <PluginSidebarFooterDisclosureSection
             item={retained}
             onDismiss={onDismiss}
-            placement="sidebar"
           />
         </div>
       </div>
@@ -243,11 +205,9 @@ function RetainedFooterDisclosure({
 function PluginSidebarFooterDisclosureSection({
   item,
   onDismiss,
-  placement,
 }: {
   item: PluginSidebarFooterItemSlot;
   onDismiss: () => void;
-  placement: SidebarFooterItemsPlacement;
 }) {
   if (item.kind !== "disclosure") return null;
   const Component = item.component;
@@ -257,11 +217,7 @@ function PluginSidebarFooterDisclosureSection({
       id={footerDisclosureId(item)}
       aria-label={item.label}
       data-testid={`plugin-sidebar-footer-disclosure-${item.pluginId}-${item.id}`}
-      className={cn(
-        "overflow-hidden",
-        placement === "sidebar" &&
-          "rounded-xl border border-sidebar-border bg-sidebar-accent/50",
-      )}
+      className="overflow-hidden rounded-xl border border-sidebar-border bg-sidebar-accent/50"
     >
       <div className="max-h-80 overflow-auto">
         <PluginSlotMount
@@ -293,20 +249,16 @@ export interface FooterActionsOptions {
   onNavigate?: () => void;
   onCustomize: () => void;
   builtInActions?: readonly BuiltinFooterAction[];
-  placement?: SidebarFooterItemsPlacement;
-  collapsed?: boolean;
 }
 
-export function useFooterActions({
+function useFooterActions({
   onDisclosureCommand,
   onNavigate,
   onCustomize,
   builtInActions = [],
-  placement = "sidebar",
-  collapsed = false,
 }: FooterActionsOptions) {
   const navigate = useNavigate();
-  const preferences = useSidebarFooterPreferences(placement);
+  const preferences = useSidebarFooterPreferences("sidebar");
   const isCompactViewport = useIsCompactViewport();
   const customizeAfterClose = useRef(false);
 
@@ -315,21 +267,6 @@ export function useFooterActions({
     builtInActions.some((action) => action.id === item.id);
 
   const items = preferences.items.filter(isAvailable);
-  const visible = collapsed ? [] : preferences.footer.filter(isAvailable);
-
-  const hidden = items.filter(
-    (item) =>
-      !visible.includes(item) &&
-      !(
-        placement === "footer" &&
-        item.kind === "builtin" &&
-        item.id === "mobile"
-      ),
-  );
-
-  const toggleable = preferences.items.filter(
-    (item) => !preferences.isFoldedByDefault(item),
-  );
 
   function customize() {
     customizeAfterClose.current = true;
@@ -378,12 +315,7 @@ export function useFooterActions({
     preferences,
     isCompactViewport,
     items,
-    visible,
-    hidden,
-    canToggleFooter: items.some((item) => !preferences.isFoldedByDefault(item)),
-    footerHidden: toggleable.every((item) =>
-      preferences.hidden.includes(item.key),
-    ),
+    footerHidden: items.every((item) => preferences.hidden.includes(item.key)),
     customize,
     handleCloseAutoFocus,
     activate,
@@ -393,12 +325,12 @@ export function useFooterActions({
 
 type FooterActions = ReturnType<typeof useFooterActions>;
 
-export function FooterActionMenuItems({ actions }: { actions: FooterActions }) {
-  const { hidden, isCompactViewport, onCustomize, customize } = actions;
+function FooterActionMenuItems({ actions }: { actions: FooterActions }) {
+  const { items, isCompactViewport, onCustomize, customize } = actions;
 
   return (
     <>
-      {hidden.map((item) => (
+      {items.map((item) => (
         <DropdownMenuItem
           key={item.key}
           onSelect={() => actions.activate(item)}
@@ -407,12 +339,12 @@ export function FooterActionMenuItems({ actions }: { actions: FooterActions }) {
           {item.label}
         </DropdownMenuItem>
       ))}
-      {hidden.length > 0 && <DropdownMenuSeparator />}
+      {items.length > 0 && <DropdownMenuSeparator />}
       <DropdownMenuItem onSelect={isCompactViewport ? onCustomize : customize}>
         <Icon name="SlidersHorizontal" />
         Customize footer
       </DropdownMenuItem>
-      {actions.canToggleFooter && (
+      {items.length > 0 && (
         <DropdownMenuItem
           onSelect={() =>
             actions.preferences.setFooterShown(actions.footerHidden)
@@ -427,44 +359,23 @@ export function FooterActionMenuItems({ actions }: { actions: FooterActions }) {
 }
 
 export function PluginSidebarFooterItems({
-  activeDisclosureKey,
   onDisclosureCommand,
   onNavigate,
   onCustomize,
   builtInActions = [],
-  placement = "sidebar",
-  collapsed = false,
 }: FooterActionsOptions & {
   activeDisclosureKey: string | null;
 }) {
-  const isAppFooter = placement === "footer";
-
-  const actionClass = isAppFooter
-    ? APP_FOOTER_ACTION_CLASS
-    : SIDEBAR_FOOTER_ACTION_CLASS;
-
   const actions = useFooterActions({
     onDisclosureCommand,
     onNavigate,
     onCustomize,
     builtInActions,
-    placement,
-    collapsed,
   });
 
-  const {
-    preferences,
-    items,
-    visible,
-    customize,
-    handleCloseAutoFocus,
-    activate,
-  } = actions;
+  const { preferences, items, customize, handleCloseAutoFocus } = actions;
 
   const previousHidden = useRef(preferences.hidden);
-  const menuRef = useRef<HTMLUListElement>(null);
-  const moreRef = useRef<HTMLButtonElement>(null);
-  useMeasureSidebarFooterCapacity(menuRef, moreRef, !collapsed && !isAppFooter);
 
   useEffect(() => {
     for (const item of items) {
@@ -492,123 +403,18 @@ export function PluginSidebarFooterItems({
           />
         ) : null,
       )}
-      <SidebarMenuItem
-        className={cn(
-          isAppFooter
-            ? "min-w-6 flex-1"
-            : "min-w-8 flex-1 max-md:pointer-coarse:min-w-9",
-          collapsed && "flex-none",
-        )}
-      >
-        <SidebarMenu
-          ref={menuRef}
-          className={cn(
-            "flex-row items-center gap-1",
-            isAppFooter && "justify-end",
-          )}
-        >
-          {visible.map((item) => {
-            const builtin =
-              item.kind === "builtin"
-                ? builtInActions.find((action) => action.id === item.id)
-                : undefined;
-
-            const active =
-              item.kind === "plugin" &&
-              footerItemKey(item.slot) === activeDisclosureKey;
-
-            const label = builtin?.ariaLabel ?? item.label;
-
-            return (
-              <ContextMenu key={item.key}>
-                <ContextMenuTrigger asChild>
-                  <SidebarMenuItem
-                    className="min-w-0 shrink-0"
-                    data-footer-item={item.key}
-                  >
-                    <SidebarMenuButton
-                      asChild={builtin?.href !== undefined}
-                      id={
-                        item.kind === "plugin"
-                          ? footerTriggerId(item.slot)
-                          : `sidebar-footer-${item.id}`
-                      }
-                      aria-label={label}
-                      aria-keyshortcuts={builtin?.ariaKeyShortcuts}
-                      tooltip={{
-                        children: label,
-                        hidden: false,
-                        side: "top",
-                      }}
-                      className={cn(
-                        actionClass,
-                        active &&
-                          "bg-sidebar-accent text-sidebar-accent-foreground [&>[data-icon-root]]:opacity-100",
-                      )}
-                      data-testid={
-                        item.kind === "plugin"
-                          ? item.slot.source === "sidebarFooterAction"
-                            ? `plugin-sidebar-footer-action-${item.slot.pluginId}-${item.slot.id}`
-                            : `plugin-sidebar-footer-item-${item.slot.pluginId}-${item.slot.id}`
-                          : undefined
-                      }
-                      {...(item.kind === "plugin" &&
-                      item.slot.kind === "disclosure"
-                        ? {
-                            "aria-expanded": active,
-                            "aria-controls": footerDisclosureId(item.slot),
-                          }
-                        : {})}
-                      onClick={
-                        builtin?.href === undefined
-                          ? () => activate(item)
-                          : undefined
-                      }
-                    >
-                      {builtin?.href !== undefined ? (
-                        <Link to={builtin.href} onClick={onNavigate}>
-                          <FooterItemIcon item={item} />
-                          <span className="sr-only">{item.label}</span>
-                        </Link>
-                      ) : (
-                        <>
-                          <FooterItemIcon item={item} />
-                          <span className="sr-only">{item.label}</span>
-                        </>
-                      )}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                </ContextMenuTrigger>
-                <ContextMenuContent
-                  size="compact"
-                  aria-label={truncateMenuLabel(`${item.label} actions`)}
-                  onCloseAutoFocus={handleCloseAutoFocus}
-                >
-                  <ContextMenuItem
-                    onSelect={() => preferences.hideFromFooter(item.key)}
-                  >
-                    <Icon name="EyeOff" />
-                    Hide from footer
-                  </ContextMenuItem>
-                  <ContextMenuItem onSelect={customize}>
-                    <Icon name="SlidersHorizontal" />
-                    Customize footer
-                  </ContextMenuItem>
-                </ContextMenuContent>
-              </ContextMenu>
-            );
-          })}
+      <SidebarMenuItem className="min-w-8 flex-none max-md:pointer-coarse:min-w-9">
+        <SidebarMenu className="flex-row items-center gap-1">
           <ContextMenu>
             <ContextMenuTrigger asChild>
               <SidebarMenuItem className="min-w-0 shrink-0">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <SidebarMenuButton
-                      ref={moreRef}
                       id={SIDEBAR_FOOTER_MORE_ID}
                       aria-label="More footer actions"
                       tooltip={{ children: "More", hidden: false, side: "top" }}
-                      className={actionClass}
+                      className={SIDEBAR_FOOTER_ACTION_CLASS}
                     >
                       <Icon name="MoreHorizontal" />
                       <span className="sr-only">More</span>

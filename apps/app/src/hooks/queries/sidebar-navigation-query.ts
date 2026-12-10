@@ -96,14 +96,7 @@ export function useImmediateSidebarNavigation(options?: QueryOptions) {
 export function useProjectDisplayName(
   projectId: string | undefined,
 ): string | undefined {
-  const queryClient = useQueryClient();
-
-  const { data } = useQuery<SidebarBootstrapResponse>({
-    queryKey: sidebarNavigationQueryKey(),
-    queryFn: ({ signal }) => fetchSidebarNavigation(queryClient, signal),
-    ...REALTIME_OWNED_STATIC_CACHE_QUERY_POLICY,
-    enabled: Boolean(projectId),
-  });
+  const { data } = useSidebarNavigation({ enabled: Boolean(projectId) });
 
   if (!data || !projectId) {
     return undefined;

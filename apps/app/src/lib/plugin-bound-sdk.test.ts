@@ -10,8 +10,6 @@ import {
 import {
   environmentQueryKey,
   hostsQueryKey,
-  hostQueryKey,
-  projectsQueryKey,
   shelvedThreadsListQueryKey,
   sidebarNavigationQueryKey,
   threadListQueryKey,
@@ -868,9 +866,7 @@ describe("bindSdkToPlugin", () => {
           sections: [section],
         }),
       );
-      queryClient.setQueryData(projectsQueryKey(), [project]);
       queryClient.setQueryData(hostsQueryKey(), [host]);
-      queryClient.setQueryData(hostQueryKey(host.id), host);
       const pending = deferred<never>();
       const bound = bindSdkToPlugin(sdk, "thread-list", queryClient);
 

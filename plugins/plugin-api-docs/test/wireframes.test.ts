@@ -310,38 +310,6 @@ describe("guide fixture boundaries", () => {
     expect(markup.match(/data-guide-badge="app-overlay"/g)).toHaveLength(1);
   });
 
-  it("shows plugin top-bar content on the desktop window only", () => {
-    const markup = renderWireframe(createElement(AppShellWireframe));
-    const contract = anatomy.surfaceFixtures["title-bar-center"];
-
-    expect(contract.requiredStates).toEqual(["anchor"]);
-
-    for (const label of contract.labels.anchor) {
-      expect(markup).toContain(label);
-    }
-
-    for (const classAnchor of contract.fixtureClassAnchors) {
-      expect(markup, `missing fixture class ${classAnchor}`).toContain(
-        classAnchor,
-      );
-    }
-
-    expect(markup).toMatch(
-      /data-guide-badge="title-bar-center"[^>]*data-guide-badge-placement="above"/,
-    );
-    expect(markup.match(/data-guide-badge="title-bar-center"/g)).toHaveLength(
-      1,
-    );
-    expect(
-      renderWireframe(
-        createElement(AppShellWireframe, {
-          mobile: true,
-          mobileScene: "conversation",
-        }),
-      ),
-    ).not.toContain("title-bar-center");
-  });
-
   it("shows plugin panels as icon-only destinations in the navigation rail", () => {
     const markup = renderWireframe(createElement(AppShellWireframe));
     const railStart = markup.indexOf('data-guide-fixture="sidebar-rail"');

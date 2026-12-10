@@ -50,14 +50,12 @@ import {
   type PluginRpcClient,
   type PluginSdkApp,
   type PluginSettingsState,
-  type PluginSidebarPullRequest,
   type PluginSidebarThreadActions,
   type experimental_PluginBrowserSdk,
   type PluginEnvironmentProvidersState,
   type PluginSidebarSplitLayout,
   type ExperimentalWindowOpenItems,
   type PluginSidebarThreadDraftState,
-  type PluginSidebarThreadPullRequestState,
   type PluginSidebarThreadRowStatus,
   type PluginSidebarThreadShortcut,
   type PluginSidebarThreadSplit,
@@ -65,7 +63,6 @@ import {
   type PluginSidebarThreadsState,
   type PluginThreadGroupActions,
   type PluginThreadActionEntry,
-  type PluginThreadActionRegistrationInfo,
   type PluginThreadActionsContextMenuProps,
   type PluginThreadActionsMenuProps,
   type PluginThreadStatusGlyphProps,
@@ -321,10 +318,7 @@ interface SlotEnv {
   pageBreadcrumbWrites: (readonly ExperimentalPageBreadcrumb[] | null)[];
   threadGroupActionCalls: ThreadGroupActionCall[];
   sidebarActionCalls: SidebarActionCall[];
-  environmentArchiveCalls: string[];
   threadActions: TestThreadActionsResolver;
-  threadActionRegistrations: readonly PluginThreadActionRegistrationInfo[];
-  sidebarPullRequests: ReadonlyMap<string, PluginSidebarPullRequest>;
   sidebarDraftThreadIds: ReadonlySet<string>;
   sidebarRowStatuses: ReadonlyMap<string, PluginSidebarThreadRowStatus>;
   sidebarShortcuts: ReadonlyMap<string, PluginSidebarThreadShortcut>;
@@ -644,9 +638,6 @@ interface TestRealtimeConnectionStore {
 const SlotEnvContext = createContext<SlotEnv | null>(null);
 
 const NO_THREAD_ACTIONS: TestThreadActionsResolver = () => [];
-
-const NO_THREAD_ACTION_REGISTRATIONS: readonly PluginThreadActionRegistrationInfo[] =
-  [];
 
 function noRenameEditor(): void {}
 
@@ -1910,25 +1901,6 @@ const testPluginSdkApp = {
       options,
     );
   },
-  experimental_useArchiveEnvironmentThreads:
-    function useArchiveEnvironmentThreads(): (
-      environmentId: string,
-    ) => Promise<void> {
-      const calls = useSlotEnv(
-        "experimental_useArchiveEnvironmentThreads",
-      ).environmentArchiveCalls;
-
-      return useCallback(
-        async (environmentId: string) => {
-          calls.push(environmentId);
-        },
-        [calls],
-      );
-    },
-  experimental_useThreadActionRegistrations: slotPropHook(
-    "experimental_useThreadActionRegistrations",
-    "threadActionRegistrations",
-  ),
   experimental_ThreadActionsMenu: TestThreadActionsMenu,
   experimental_ThreadActionsContextMenu: TestThreadActionsContextMenu,
   experimental_THREAD_ACTION_GROUPS,
@@ -2003,20 +1975,6 @@ const testPluginSdkApp = {
     "environmentProviders",
   ),
   useSdk: slotPropHook("useSdk", "sdk"),
-  experimental_useSidebarThreadPullRequest:
-    function useSidebarThreadPullRequest(
-      threadId,
-    ): PluginSidebarThreadPullRequestState {
-      const env = useSlotEnv("experimental_useSidebarThreadPullRequest");
-
-      return useMemo(
-        () => ({
-          isLoading: false,
-          pullRequest: env.sidebarPullRequests.get(threadId) ?? null,
-        }),
-        [env, threadId],
-      );
-    },
 } satisfies PluginSdkApp;
 
 interface PluginRuntimeHost {
@@ -2450,11 +2408,6 @@ export interface RenderSlotOptions<
   /** What the shared rail currently scopes to for this slot. */
   projectScope?: ExperimentalProjectScope;
   /**
-   * Pull requests `experimental_useSidebarThreadPullRequest()` reports, keyed
-   * by thread id. Omitted → every thread reports none.
-   */
-  sidebarPullRequests?: Record<string, PluginSidebarPullRequest>;
-  /**
    * Thread ids `useSidebarThreadDraft()` and `useSidebarThreadDraftIds()`
    * report as holding an unsent draft. Omitted → none.
    */
@@ -2480,11 +2433,6 @@ export interface RenderSlotOptions<
    * order. Omitted → an empty list.
    */
   threadActions?: TestThreadActionsResolver;
-  /**
-   * What `experimental_useThreadActionRegistrations()` reports. Omitted → an
-   * empty list.
-   */
-  threadActionRegistrations?: readonly PluginThreadActionRegistrationInfo[];
   /**
    * The environment provider catalog `useEnvironmentProviders()` reports.
    * Omitted → a ready, empty list. Pass `{ status: "loading" }` to test that
@@ -2577,11 +2525,6 @@ export interface RenderedSlotInspectionState {
   )[];
   /** Every `experimental_useThreadGroupActions()` call, in order. */
   readonly experimental_threadGroupActionCalls: ThreadGroupActionCall[];
-  /**
-   * The environment id of every `experimental_useArchiveEnvironmentThreads()`
-   * call, in order.
-   */
-  readonly experimental_environmentArchiveCalls: string[];
   /** Every `useSdk()` call, in order, as `"<area>.<method>"`. */
   readonly sdkCalls: SdkCall[];
   /** Every `experimental_copyToClipboard()` write, in order. */
@@ -2815,11 +2758,6 @@ export function renderSlot<
   };
 
   const sidebarActionCalls: SidebarActionCall[] = [];
-  const environmentArchiveCalls: string[] = [];
-
-  const sidebarPullRequests = new Map(
-    Object.entries(options.sidebarPullRequests ?? {}),
-  );
 
   const sidebarDraftThreadIds: ReadonlySet<string> = new Set(
     options.sidebarDraftThreadIds ?? [],
@@ -3320,11 +3258,7 @@ export function renderSlot<
     pageBreadcrumbWrites: experimental_pageBreadcrumbWrites,
     threadGroupActionCalls,
     sidebarActionCalls,
-    environmentArchiveCalls,
     threadActions: options.threadActions ?? NO_THREAD_ACTIONS,
-    threadActionRegistrations:
-      options.threadActionRegistrations ?? NO_THREAD_ACTION_REGISTRATIONS,
-    sidebarPullRequests,
     sidebarDraftThreadIds,
     sidebarRowStatuses,
     sidebarShortcuts,
@@ -3458,7 +3392,6 @@ export function renderSlot<
     experimental_chatSelectionWrites,
     experimental_pageBreadcrumbWrites,
     experimental_threadGroupActionCalls: threadGroupActionCalls,
-    experimental_environmentArchiveCalls: environmentArchiveCalls,
     sdkCalls,
     experimental_clipboardWrites,
     composer: composerLog,

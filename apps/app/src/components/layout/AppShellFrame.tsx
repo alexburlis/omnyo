@@ -1,5 +1,4 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import { SidebarFooterStateProvider } from "@/components/sidebar/SidebarFooterState";
 import { SidebarInset } from "@/components/ui/sidebar.js";
 import {
   AppLayoutSidebar,
@@ -27,7 +26,7 @@ export function AppShellFrame({
   children,
 }: AppShellFrameProps) {
   return (
-    <SidebarFooterStateProvider>
+    <>
       <div
         aria-hidden="true"
         data-app-ambient=""
@@ -43,6 +42,6 @@ export function AppShellFrame({
         settingsToggleRoutePath={settingsToggleRoutePath}
       />
       <SidebarInset>{children}</SidebarInset>
-    </SidebarFooterStateProvider>
+    </>
   );
 }

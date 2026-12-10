@@ -16,7 +16,6 @@ import type {
   PluginThreadAction,
   PluginThreadActionEntry,
   PluginThreadActionRegistration,
-  PluginThreadActionRegistrationInfo,
   PluginThreadActionTarget,
   PluginThreadActionsOptions,
 } from "@omnyo/plugin-sdk";
@@ -580,7 +579,14 @@ export function useDefaultRequestRename(): (threadId: string) => void {
   return useSyncExternalStore(subscribe, getSnapshot).requestRename;
 }
 
-export function useThreadActionRegistrationInfos(): readonly PluginThreadActionRegistrationInfo[] {
+export interface ThreadActionRegistrationInfo {
+  key: string;
+  pluginId: string;
+  title: string;
+  icon: PluginThreadActionRegistration["icon"];
+}
+
+export function useThreadActionRegistrationInfos(): readonly ThreadActionRegistrationInfo[] {
   const { records } = useSyncExternalStore(subscribe, getSnapshot);
 
   return records.map((record) => ({

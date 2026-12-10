@@ -27,10 +27,11 @@ import {
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
+  useIsMobileSidebarOpen,
   useIsSidebarFramed,
   useIsSidebarShowing,
   useOptionalIsSidebarShowing,
-  useSidebar,
+  useSidebarActions,
   useSidebarKeepsCollapsedRail,
 } from "./sidebar";
 
@@ -183,7 +184,7 @@ describe("useIsSidebarShowing", () => {
         openMobileSidebar,
         closeMobileSidebar,
         setSuppressMobileOpenAnimation,
-      } = useSidebar();
+      } = useSidebarActions();
 
       return (
         <>
@@ -2021,7 +2022,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     const mobileOpenRenders: boolean[] = [];
 
     const MobileOpenReader = memo(function MobileOpenReader() {
-      const { openMobile } = useSidebar();
+      const openMobile = useIsMobileSidebarOpen();
       mobileOpenRenders.push(openMobile);
 
       return (
@@ -2694,7 +2695,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
 
     function RouteCloseHarness() {
       const [view, setView] = useState("Old view");
-      const { closeMobileSidebar } = useSidebar();
+      const { closeMobileSidebar } = useSidebarActions();
 
       return (
         <>
@@ -2761,7 +2762,7 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     vi.useFakeTimers();
 
     function CloseableHarness() {
-      const { closeMobileSidebar } = useSidebar();
+      const { closeMobileSidebar } = useSidebarActions();
 
       return (
         <>

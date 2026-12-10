@@ -28,7 +28,7 @@ const SidebarFooterStateContext = createContext<SidebarFooterState | null>(
   null,
 );
 
-function OwnedSidebarFooterStateProvider({
+export function SidebarFooterStateProvider({
   children,
 }: {
   children: ReactNode;
@@ -81,22 +81,6 @@ function OwnedSidebarFooterStateProvider({
     <SidebarFooterStateContext.Provider value={value}>
       {children}
     </SidebarFooterStateContext.Provider>
-  );
-}
-
-export function SidebarFooterStateProvider({
-  children,
-}: {
-  children: ReactNode;
-}) {
-  const parent = useContext(SidebarFooterStateContext);
-
-  if (parent !== null) return children;
-
-  return (
-    <OwnedSidebarFooterStateProvider>
-      {children}
-    </OwnedSidebarFooterStateProvider>
   );
 }
 

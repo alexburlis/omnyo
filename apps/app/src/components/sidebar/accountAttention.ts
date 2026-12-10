@@ -18,16 +18,13 @@ export interface StaleProviderItem {
   displayName: string;
 }
 
-export function useAccountAttention() {
-  const account = useAccountConnection();
+export function useUpdateAttention() {
   const inventory = useUpdateInventory();
 
   const machineAttention = useMachineAttention(
     inventory.machines.map((machine) => machine.host),
     inventory.isLoading,
   );
-
-  const pluginsQuery = usePluginList({ enabled: true });
 
   const appUpdate = inventory.appUpdate;
   const updateNowState = omnyoUpdateNowState(appUpdate);
@@ -56,21 +53,7 @@ export function useAccountAttention() {
 
   const staleProviders = [...staleProvidersByKey.values()];
 
-  const attentionPlugins = pluginsNeedingAttention(
-    pluginsQuery.data?.plugins ?? [],
-  );
-
-  const hasConnectionLoss = account.connection !== "connected";
-
-  const hasAmberAttention =
-    inventory.desktopUpdateReady ||
-    omnyoUpdateAvailable ||
-    staleProviders.length > 0 ||
-    machineAttention.label !== null ||
-    attentionPlugins.length > 0;
-
   return {
-    account,
     inventory,
     appUpdate,
     updateNowState,
@@ -81,6 +64,37 @@ export function useAccountAttention() {
     desktopUpdateReady: inventory.desktopUpdateReady,
     staleProviders,
     machineAttention,
+  };
+}
+
+export function useAccountAttention() {
+  const account = useAccountConnection();
+  const updateAttention = useUpdateAttention();
+  const pluginsQuery = usePluginList({ enabled: true });
+
+  const {
+    omnyoUpdateAvailable,
+    desktopUpdateReady,
+    staleProviders,
+    machineAttention,
+  } = updateAttention;
+
+  const attentionPlugins = pluginsNeedingAttention(
+    pluginsQuery.data?.plugins ?? [],
+  );
+
+  const hasConnectionLoss = account.connection !== "connected";
+
+  const hasAmberAttention =
+    desktopUpdateReady ||
+    omnyoUpdateAvailable ||
+    staleProviders.length > 0 ||
+    machineAttention.label !== null ||
+    attentionPlugins.length > 0;
+
+  return {
+    account,
+    ...updateAttention,
     attentionPlugins,
     attentionPluginLabel:
       attentionPlugins.length > 0

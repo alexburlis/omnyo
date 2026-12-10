@@ -251,7 +251,6 @@ describe("docs anatomy manifest", () => {
                     <MobileBottomRail settings={null}>
                       <SidebarMenu aria-label="Footer actions">
                         <PluginSidebarFooterItems
-                          placement="footer"
                           onCustomize={() => {}}
                           activeDisclosureKey={null}
                           onDisclosureCommand={() => {}}
@@ -276,7 +275,7 @@ describe("docs anatomy manifest", () => {
 
     const footerSelectors: Record<string, () => Element | null> = {
       "plugin-footer-items": () =>
-        footer!.querySelector('button[aria-label="Anatomy footer action"]'),
+        footer!.querySelector('button[aria-label="More footer actions"]'),
     };
 
     expect(Object.keys(footerSelectors).sort()).toEqual(

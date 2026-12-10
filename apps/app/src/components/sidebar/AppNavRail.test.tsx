@@ -56,7 +56,9 @@ import {
   SidebarProvider,
   SidebarTrigger,
   useCloseMobileSidebar,
-  useSidebar,
+  useIsMobileSidebarOpen,
+  useIsSidebarCompactViewport,
+  useSidebarDesktopOpen,
 } from "@/components/ui/sidebar";
 import { AppLayoutSidebar } from "@/components/layout/AppLayoutSidebar";
 import {
@@ -322,7 +324,9 @@ function RailHarness({
   includeListHeader?: boolean;
 }) {
   const closeMobileSidebar = useCloseMobileSidebar();
-  const { isCompactViewport, open, openMobile } = useSidebar();
+  const isCompactViewport = useIsSidebarCompactViewport();
+  const open = useSidebarDesktopOpen();
+  const openMobile = useIsMobileSidebarOpen();
   const sidebarScope = useSidebarScope();
   const location = useLocation();
   const isSettings = location.pathname.startsWith(SETTINGS_ROUTE_PATH);

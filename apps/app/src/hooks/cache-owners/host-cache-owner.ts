@@ -2,7 +2,6 @@ import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import type { Host, HostSharing } from "@omnyo/domain";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
 import {
-  hostQueryKey,
   hostsQueryKey,
   sidebarNavigationQueryKey,
 } from "../queries/query-keys";
@@ -14,14 +13,12 @@ type SidebarWithOptionalHosts = SidebarBootstrapResponse & {
 export interface HostRenameCacheTransaction {
   hostId: string;
   optimisticName: string;
-  previousHostDetail: Host | undefined;
   previousHostLists: ReadonlyArray<readonly [QueryKey, Host[] | undefined]>;
   previousSidebarHosts: Host[] | undefined;
 }
 
 export interface HostRemoveCacheTransaction {
   hostId: string;
-  previousHostDetail: Host | undefined;
   previousHostLists: ReadonlyArray<readonly [QueryKey, Host[] | undefined]>;
   previousSidebar: SidebarWithOptionalHosts | undefined;
 }
@@ -85,18 +82,14 @@ export function beginHostRenameTransaction({
   queryClient: QueryClient;
 }): HostRenameCacheTransaction {
   const hostsPrefix = hostsQueryKey();
-  const detailKey = hostQueryKey(hostId);
   const sidebarKey = sidebarNavigationQueryKey();
 
   void queryClient.cancelQueries({ queryKey: hostsPrefix });
-  void queryClient.cancelQueries({ queryKey: detailKey });
   void queryClient.cancelQueries({ queryKey: sidebarKey });
 
   const previousHostLists = queryClient.getQueriesData<Host[]>({
     queryKey: hostsPrefix,
   });
-
-  const previousHostDetail = queryClient.getQueryData<Host>(detailKey);
 
   const previousSidebar =
     queryClient.getQueryData<SidebarWithOptionalHosts>(sidebarKey);
@@ -106,12 +99,6 @@ export function beginHostRenameTransaction({
   for (const [queryKey] of previousHostLists) {
     queryClient.setQueryData<Host[]>(queryKey, (current) =>
       updateHostListName(current, hostId, name),
-    );
-  }
-
-  if (previousHostDetail !== undefined) {
-    queryClient.setQueryData<Host>(detailKey, (current) =>
-      current ? { ...current, name } : current,
     );
   }
 
@@ -129,7 +116,6 @@ export function beginHostRenameTransaction({
   return {
     hostId,
     optimisticName: name,
-    previousHostDetail,
     previousHostLists,
     previousSidebarHosts,
   };
@@ -149,15 +135,6 @@ export function rollbackHostRenameTransaction({
     const previousName = previous?.find((host) => host.id === hostId)?.name;
     queryClient.setQueryData<Host[]>(queryKey, (current) =>
       restoreHostListName(current, hostId, optimisticName, previousName),
-    );
-  }
-
-  if (transaction.previousHostDetail !== undefined) {
-    const previousName = transaction.previousHostDetail.name;
-    queryClient.setQueryData<Host>(hostQueryKey(hostId), (current) =>
-      current && current.name === optimisticName
-        ? { ...current, name: previousName }
-        : current,
     );
   }
 
@@ -192,18 +169,14 @@ export function beginHostRemoveTransaction({
   queryClient: QueryClient;
 }): HostRemoveCacheTransaction {
   const hostsPrefix = hostsQueryKey();
-  const detailKey = hostQueryKey(hostId);
   const sidebarKey = sidebarNavigationQueryKey();
 
   void queryClient.cancelQueries({ queryKey: hostsPrefix });
-  void queryClient.cancelQueries({ queryKey: detailKey });
   void queryClient.cancelQueries({ queryKey: sidebarKey });
 
   const previousHostLists = queryClient.getQueriesData<Host[]>({
     queryKey: hostsPrefix,
   });
-
-  const previousHostDetail = queryClient.getQueryData<Host>(detailKey);
 
   const previousSidebar =
     queryClient.getQueryData<SidebarWithOptionalHosts>(sidebarKey);
@@ -213,8 +186,6 @@ export function beginHostRemoveTransaction({
       current?.filter((host) => host.id !== hostId),
     );
   }
-
-  queryClient.removeQueries({ queryKey: detailKey, exact: true });
 
   if (previousSidebar !== undefined) {
     queryClient.setQueryData<SidebarWithOptionalHosts>(sidebarKey, (current) =>
@@ -245,7 +216,6 @@ export function beginHostRemoveTransaction({
 
   return {
     hostId,
-    previousHostDetail,
     previousHostLists,
     previousSidebar,
   };
@@ -267,14 +237,6 @@ export function rollbackHostRemoveTransaction({
     );
   }
 
-  if (transaction.previousHostDetail !== undefined) {
-    const detailKey = hostQueryKey(hostId);
-
-    if (queryClient.getQueryData<Host>(detailKey) === undefined) {
-      queryClient.setQueryData(detailKey, transaction.previousHostDetail);
-    }
-  }
-
   if (transaction.previousSidebar !== undefined) {
     queryClient.setQueryData(
       sidebarNavigationQueryKey(),
@@ -293,22 +255,16 @@ export function beginHostUpdateTransaction({
   queryClient: QueryClient;
 }): HostUpdateCacheTransaction {
   const hostsPrefix = hostsQueryKey();
-  const detailKey = hostQueryKey(hostId);
 
   void queryClient.cancelQueries({ queryKey: hostsPrefix });
-  void queryClient.cancelQueries({ queryKey: detailKey });
 
   const hostLists = queryClient.getQueriesData<Host[]>({
     queryKey: hostsPrefix,
   });
 
-  const detail = queryClient.getQueryData<Host>(detailKey);
-
-  const existingHost =
-    detail ??
-    hostLists
-      .flatMap(([, list]) => list ?? [])
-      .find((host) => host.id === hostId);
+  const existingHost = hostLists
+    .flatMap(([, list]) => list ?? [])
+    .find((host) => host.id === hostId);
 
   const previousFields =
     existingHost === undefined
@@ -324,12 +280,6 @@ export function beginHostUpdateTransaction({
       current?.map((host) =>
         host.id === hostId ? { ...host, ...patch } : host,
       ),
-    );
-  }
-
-  if (detail !== undefined) {
-    queryClient.setQueryData<Host>(detailKey, (current) =>
-      current ? { ...current, ...patch } : current,
     );
   }
 
@@ -375,10 +325,6 @@ export function rollbackHostUpdateTransaction({
       current?.map(revertIfMatches),
     );
   }
-
-  queryClient.setQueryData<Host>(hostQueryKey(hostId), (current) =>
-    current ? revertIfMatches(current) : current,
-  );
 }
 
 export function applyHostUpdateResult({
@@ -396,12 +342,6 @@ export function applyHostUpdateResult({
         candidate.id === host.id ? host : candidate,
       ),
     );
-  }
-
-  const detailKey = hostQueryKey(host.id);
-
-  if (queryClient.getQueryData<Host>(detailKey) !== undefined) {
-    queryClient.setQueryData(detailKey, host);
   }
 }
 
@@ -424,8 +364,4 @@ export function applyHostSharingResult({
       current?.map(withSharing),
     );
   }
-
-  queryClient.setQueryData<Host>(hostQueryKey(hostId), (current) =>
-    current ? withSharing(current) : current,
-  );
 }

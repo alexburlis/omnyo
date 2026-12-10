@@ -473,7 +473,6 @@ export function AppSidebar({
                     onDisclosureCommand={pluginSidebarFooter.handleCommand}
                     onNavigate={closeOnMobile}
                     builtInActions={builtInFooterActions}
-                    collapsed
                   />
                   {showOwnerBadges ? (
                     <>
@@ -481,7 +480,7 @@ export function AppSidebar({
                         className={SIDEBAR_FOOTER_ACTION_CLASS}
                         onNavigate={closeOnMobile}
                       />
-                      <SidebarUpdatesBadge compact onNavigate={closeOnMobile} />
+                      <SidebarUpdatesBadge onNavigate={closeOnMobile} />
                     </>
                   ) : null}
                 </SidebarMenu>

@@ -1267,30 +1267,6 @@ type MobileCloseSpringState =
   | { phase: "idle" }
   | { phase: "closing"; requestId: number };
 
-type SidebarContext = {
-  state: "expanded" | "collapsed";
-  open: boolean;
-  setOpen: (open: boolean) => void;
-  openMobile: boolean;
-  setOpenMobile: (open: boolean) => void;
-  openMobileSidebar: () => void;
-  closeMobileSidebar: () => void;
-  isMobileSidebarClosing: boolean;
-  isMobileSidebarRealized: boolean;
-  suppressMobileOpenAnimation: boolean;
-  setSuppressMobileOpenAnimation: (suppress: boolean) => void;
-  suppressMobileCloseAnimation: boolean;
-  setSuppressMobileCloseAnimation: (suppress: boolean) => void;
-  getMobileMotionDirection: () => MobileSidebarMotionDirection;
-  registerMobileMotion: (
-    direction: MobileSidebarMotionDirection,
-    cancel: (() => void) | null,
-  ) => void;
-  cancelMobileMotion: () => void;
-  isCompactViewport: boolean;
-  toggleSidebar: () => void;
-};
-
 type SidebarActionsContext = {
   setOpen: (open: boolean | ((value: boolean) => boolean)) => void;
   setOpenMobile: React.Dispatch<React.SetStateAction<boolean>>;
@@ -1320,8 +1296,6 @@ type SidebarMobileRenderStateContext = {
   suppressMobileOpenAnimation: boolean;
   suppressMobileCloseAnimation: boolean;
 };
-
-const SidebarContext = React.createContext<SidebarContext | null>(null);
 
 const SidebarCompactViewportContext = React.createContext<boolean | null>(null);
 
@@ -1359,14 +1333,6 @@ function useRequiredSidebarSlice<T>(
   return value;
 }
 
-function useOptionalSidebar() {
-  return React.useContext(SidebarContext);
-}
-
-function useSidebar() {
-  return useRequiredSidebarSlice(SidebarContext, "useSidebar");
-}
-
 function useIsSidebarCompactViewport(): boolean {
   return useRequiredSidebarSlice(
     SidebarCompactViewportContext,
@@ -1397,6 +1363,10 @@ function useIsMobileSidebarClosing(): boolean {
 
 function useSidebarActions(): SidebarActionsContext {
   return useRequiredSidebarSlice(SidebarActionsContext, "useSidebarActions");
+}
+
+function useOptionalSidebarActions(): SidebarActionsContext | null {
+  return React.useContext(SidebarActionsContext);
 }
 
 function useSidebarMobileRenderState(): SidebarMobileRenderStateContext {
@@ -1966,8 +1936,6 @@ const SidebarProvider = React.forwardRef<
       openMobileSidebar();
     }, [closeMobileSidebar, openMobileSidebar, setOpen]);
 
-    const state = open ? "expanded" : "collapsed";
-
     const actionsValue = React.useMemo<SidebarActionsContext>(
       () => ({
         setOpen,
@@ -2010,49 +1978,6 @@ const SidebarProvider = React.forwardRef<
         ],
       );
 
-    const contextValue = React.useMemo<SidebarContext>(
-      () => ({
-        state,
-        open,
-        setOpen,
-        isCompactViewport,
-        openMobile,
-        setOpenMobile,
-        openMobileSidebar,
-        closeMobileSidebar,
-        isMobileSidebarClosing,
-        isMobileSidebarRealized,
-        suppressMobileOpenAnimation,
-        setSuppressMobileOpenAnimation,
-        suppressMobileCloseAnimation,
-        setSuppressMobileCloseAnimation,
-        getMobileMotionDirection,
-        registerMobileMotion,
-        cancelMobileMotion,
-        toggleSidebar,
-      }),
-      [
-        state,
-        open,
-        setOpen,
-        isCompactViewport,
-        openMobile,
-        setOpenMobile,
-        openMobileSidebar,
-        closeMobileSidebar,
-        isMobileSidebarClosing,
-        isMobileSidebarRealized,
-        suppressMobileOpenAnimation,
-        setSuppressMobileOpenAnimation,
-        suppressMobileCloseAnimation,
-        setSuppressMobileCloseAnimation,
-        getMobileMotionDirection,
-        registerMobileMotion,
-        cancelMobileMotion,
-        toggleSidebar,
-      ],
-    );
-
     const isSidebarShowing = isCompactViewport ? openMobile : open;
 
     return (
@@ -2066,40 +1991,38 @@ const SidebarProvider = React.forwardRef<
                 <SidebarMobileRenderStateContext.Provider
                   value={mobileRenderStateValue}
                 >
-                  <SidebarContext.Provider value={contextValue}>
-                    <SidebarShowingContext.Provider value={isSidebarShowing}>
-                      <SidebarWidthContext.Provider value={width}>
-                        <SidebarCollapsedRailWidthContext.Provider
-                          value={desktopCollapsedRailWidth}
-                        >
-                          <SidebarFramedContext.Provider value={isFramed}>
-                            {}
-                            <div
-                              data-framed={isFramed ? "" : undefined}
-                              data-sidebar-instant={
-                                instantTransition ? "" : undefined
-                              }
-                              style={
-                                {
-                                  ...sidebarMobileWidthStyle,
-                                  ...style,
-                                } as React.CSSProperties
-                              }
-                              className={cn(
-                                "group/sidebar-wrapper flex h-full min-h-0 w-full max-md:overflow-clip",
-                                isFramed ? SIDEBAR_FRAME_CLASS : undefined,
-                                className,
-                              )}
-                              ref={ref}
-                              {...props}
-                            >
-                              {children}
-                            </div>
-                          </SidebarFramedContext.Provider>
-                        </SidebarCollapsedRailWidthContext.Provider>
-                      </SidebarWidthContext.Provider>
-                    </SidebarShowingContext.Provider>
-                  </SidebarContext.Provider>
+                  <SidebarShowingContext.Provider value={isSidebarShowing}>
+                    <SidebarWidthContext.Provider value={width}>
+                      <SidebarCollapsedRailWidthContext.Provider
+                        value={desktopCollapsedRailWidth}
+                      >
+                        <SidebarFramedContext.Provider value={isFramed}>
+                          {}
+                          <div
+                            data-framed={isFramed ? "" : undefined}
+                            data-sidebar-instant={
+                              instantTransition ? "" : undefined
+                            }
+                            style={
+                              {
+                                ...sidebarMobileWidthStyle,
+                                ...style,
+                              } as React.CSSProperties
+                            }
+                            className={cn(
+                              "group/sidebar-wrapper flex h-full min-h-0 w-full max-md:overflow-clip",
+                              isFramed ? SIDEBAR_FRAME_CLASS : undefined,
+                              className,
+                            )}
+                            ref={ref}
+                            {...props}
+                          >
+                            {children}
+                          </div>
+                        </SidebarFramedContext.Provider>
+                      </SidebarCollapsedRailWidthContext.Provider>
+                    </SidebarWidthContext.Provider>
+                  </SidebarShowingContext.Provider>
                 </SidebarMobileRenderStateContext.Provider>
               </SidebarMobileClosingContext.Provider>
             </SidebarMobileOpenContext.Provider>
@@ -3239,8 +3162,7 @@ export {
   useIsSidebarFramed,
   useIsSidebarShowing,
   useOptionalIsSidebarShowing,
-  useOptionalSidebar,
-  useSidebar,
+  useOptionalSidebarActions,
   useSidebarActions,
   useSidebarDesktopOpen,
   useSidebarKeepsCollapsedRail,

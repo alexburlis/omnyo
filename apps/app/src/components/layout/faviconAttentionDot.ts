@@ -1,5 +1,4 @@
 import type { ThreadListEntry } from "@omnyo/domain";
-import { isSidebarProjectThread } from "@omnyo/client-core";
 import {
   isThreadUnreadForAttention,
   type ThreadUnreadAttentionState,
@@ -25,12 +24,12 @@ interface ShouldShowFaviconAttentionDotArgs {
 }
 
 function isUnreadSidebarThread(thread: FaviconSidebarThread): boolean {
-  return isSidebarProjectThread(thread) && isThreadUnreadForAttention(thread);
+  return thread.visibility !== "hidden" && isThreadUnreadForAttention(thread);
 }
 
 function isPendingSidebarThread(thread: FaviconSidebarThread): boolean {
   return (
-    isSidebarProjectThread(thread) &&
+    thread.visibility !== "hidden" &&
     (thread.hasPendingInteraction ||
       thread.attention?.kind === "required-answer" ||
       thread.attention?.kind === "optional-input" ||

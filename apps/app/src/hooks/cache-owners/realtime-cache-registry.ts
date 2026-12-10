@@ -39,7 +39,6 @@ import {
   iterateThreadListCacheEntries,
 } from "./thread-list-cache-data";
 import {
-  allHostQueryKeyPrefix,
   allMachineEnvironmentQueryKeyPrefix,
   allPluginCatalogSearchQueryKeyPrefix,
   allPluginContributionsQueryKeyPrefix,
@@ -68,7 +67,6 @@ import {
   pluginInstallJobsQueryKey,
   pluginUpdateJobsQueryKey,
   sidebarNavigationQueryKey,
-  systemAiServicesQueryKey,
   systemConfigQueryKey,
   systemProviderCatalogQueryKey,
   uiPreferencesQueryKey,
@@ -1514,10 +1512,10 @@ function dirtyHostAvailabilityQueries({
   ]);
 
   if (cachedTeamMe?.role === "owner") {
-    return [hostsQueryKey(), allHostQueryKeyPrefix()];
+    return [hostsQueryKey()];
   }
 
-  return [hostsQueryKey(), allHostQueryKeyPrefix(), ["team", "me"]];
+  return [hostsQueryKey(), ["team", "me"]];
 }
 
 function dirtyHostMacosPermissionsQueries({
@@ -1541,7 +1539,6 @@ function invalidateWithoutCanceling(
 function dirtySystemConfigQueries({ queryClient }: RealtimeDirtyContext): void {
   invalidateWithoutCanceling(queryClient, [
     systemConfigQueryKey(),
-    systemAiServicesQueryKey(),
     allSystemThemesQueryKeyPrefix(),
   ]);
 }

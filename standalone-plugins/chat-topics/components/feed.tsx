@@ -49,12 +49,10 @@ import { transitionPeek, type AnswerFlights } from "../lib/ui-machines.ts";
 import { chatTapOptions } from "../lib/chat-tap.ts";
 import { useThreadPrefetchHandlers } from "../lib/thread-prefetch.ts";
 import {
-  markInboxMounted,
   setRunningExpanded,
   setRunningShowAll,
   useRunningExpanded,
   useRunningRowsLimit,
-  useRunningReveal,
 } from "../lib/feed-store.ts";
 import {
   SHELF_SECTION,
@@ -1727,7 +1725,6 @@ export function InboxFeed({
   const sectionOrder = useMemo(() => shownSections(sections), [sections]);
   const showEmpty = sections.showEmpty;
   const sectionDrag = useSectionDrag(!touch, moveInboxSection);
-  const runningReveal = useRunningReveal();
   const runningSection = useRef<HTMLElement>(null);
   const [arriving, setArriving] = useState<InboxSectionKey | null>(null);
   const prevScopeKeyRef = useRef(scopeKey);
@@ -1832,8 +1829,6 @@ export function InboxFeed({
   const [flights] = useState(() => createInboxFlights());
   const pending = useSyncExternalStore(flights.subscribe, flights.snapshot, flights.snapshot);
 
-  useEffect(() => markInboxMounted(), []);
-
   useEffect(() => () => cancelAnimationFrame(focusFrame.current), []);
 
   useEffect(() => {
@@ -1873,13 +1868,7 @@ export function InboxFeed({
   const load = inbox.load;
 
   const snapshot = load.status === "ready" ? load.snapshot : null;
-
   const snapshotReady = snapshot !== null;
-
-  useEffect(() => {
-    if (runningReveal > 0 && snapshotReady)
-      runningSection.current?.scrollIntoView({ block: "start" });
-  }, [runningReveal, snapshotReady]);
 
   const live = useMemo(
     () =>

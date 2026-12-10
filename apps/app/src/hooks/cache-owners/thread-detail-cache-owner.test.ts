@@ -6,11 +6,7 @@ import { makeThreadResponse } from "@/test/fixtures/thread-responses";
 import { sdk } from "@/lib/sdk";
 import { environmentQueryOptions } from "../queries/environment-queries";
 import { hostsQueryOptions } from "../queries/host-queries";
-import {
-  environmentQueryKey,
-  hostQueryKey,
-  hostsQueryKey,
-} from "../queries/query-keys";
+import { environmentQueryKey, hostsQueryKey } from "../queries/query-keys";
 import { ingestThreadDetailBootstrap } from "./thread-detail-cache-owner";
 
 vi.mock("@/lib/sdk", () => ({
@@ -140,9 +136,6 @@ describe("thread detail bootstrap ingestion", () => {
     ingest(queryClient, { host: connected });
     expect(queryClient.getQueryData(hostsQueryKey())).toBeUndefined();
     expect(queryClient.getQueryData(hostsQueryKey(true))).toBeUndefined();
-    expect(queryClient.getQueryData(hostQueryKey(connected.id))).toEqual(
-      connected,
-    );
     queryClient.clear();
   });
 
@@ -189,25 +182,19 @@ describe("thread detail bootstrap ingestion", () => {
   it("keeps cached host status when the bootstrap carries the same revision", () => {
     const queryClient = makeQueryClient();
     const disconnected = { ...connected, status: "disconnected" as const };
-    queryClient.setQueryData(hostQueryKey("host_1"), disconnected);
     queryClient.setQueryData(hostsQueryKey(), [disconnected]);
     ingest(queryClient, { host: connected });
-    expect(queryClient.getQueryData(hostQueryKey("host_1"))).toEqual(
-      disconnected,
-    );
     expect(queryClient.getQueryData(hostsQueryKey())).toEqual([disconnected]);
   });
 
   it("replaces cached host and environment data with a newer bootstrap", () => {
     const queryClient = makeQueryClient();
     queryClient.setQueryData(environmentQueryKey("env_1"), provisioning);
-    queryClient.setQueryData(hostQueryKey("host_1"), reconnecting);
     queryClient.setQueryData(hostsQueryKey(), [reconnecting]);
     ingest(queryClient, { environment: ready, host: connected });
     expect(queryClient.getQueryData(environmentQueryKey("env_1"))).toEqual(
       ready,
     );
-    expect(queryClient.getQueryData(hostQueryKey("host_1"))).toEqual(connected);
     expect(queryClient.getQueryData(hostsQueryKey())).toEqual([connected]);
   });
 });

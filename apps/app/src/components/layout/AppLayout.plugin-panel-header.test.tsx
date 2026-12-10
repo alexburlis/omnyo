@@ -96,7 +96,6 @@ vi.mock("@/lib/plugin-slots", () => ({
     sidebarEntries: [],
     sidebarFooterItems: [],
     threadCompanions: [],
-    titleBarCenters: [],
   }),
 }));
 

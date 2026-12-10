@@ -127,10 +127,6 @@ export default definePluginApp((app) => {
     id: "sync-status",
     component: SyncStatusCard,
   });
-  app.slots.experimental_titleBarCenter({
-    id: "live",
-    component: LiveIsland,
-  });
   app.slots.experimental_sidebarEntry({
     id: "row",
     title: "Board",
@@ -190,23 +186,6 @@ that opens one of the plugin's own pages, which then gets no rail icon. The
 host draws the label, icon, selection and a dot; `useStatus` only reports
 state (`dot`, `tooltip`, `state`) and returns `null` while loading. Keep the
 hook cheap: it runs on every sidebar render.
-
-### Content in the top bar
-
-`app.slots.experimental_titleBarCenter` mounts a component in the center of
-the window's top rail, such as a live status island. The component receives
-no props:
-
-```ts
-interface ExperimentalTitleBarCenterProps {}
-```
-
-Read live state through SDK hooks and render one compact row; the left
-cluster, with the breadcrumbs or a single pane's thread title, truncates before
-it reaches it. Popovers should open downward. Registrations from several
-plugins share the center column in plugin load order, after any thread
-companion rows. Phone-width layouts have no top rail, so pair it with
-`experimental_sidebarFooterCard` when phones need the same status.
 
 ### A control in the thread header
 
@@ -353,9 +332,7 @@ A replacement thread list renders Omnyo's menus with
 passing its own rename editor as `requestRename` and list-only entries as
 `inline` (`{ key, group, action }`). `trigger` is a function: spread the props
 and ref it receives onto your button, or the menu never opens. `experimental_useThreadActions(thread, { keys })` returns bound
-actions for quick-action buttons, and
-`experimental_useThreadActionRegistrations()` lists every action's static
-title and icon for a picker. Keys are `omnyo--core/<id>` and `<pluginId>/<id>`.
+actions for quick-action buttons. Keys are `omnyo--core/<id>` and `<pluginId>/<id>`.
 
 ### A control in the Browser toolbar
 

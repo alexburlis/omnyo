@@ -5,8 +5,6 @@ import { readStored, writeStored } from "./storage.ts";
 interface FeedStore {
   runningExpanded: boolean;
   runningShowAll: boolean;
-  runningReveal: number;
-  inboxMounted: number;
 }
 
 const RUNNING_KEY = "chat-topics:inbox-running-open";
@@ -19,8 +17,6 @@ function current(): FeedStore {
   store ??= {
     runningExpanded: readStored(RUNNING_KEY, z.boolean(), true),
     runningShowAll: false,
-    runningReveal: 0,
-    inboxMounted: 0,
   };
 
   return store;
@@ -48,28 +44,8 @@ export function setRunningExpanded(runningExpanded: boolean) {
   if (state.runningExpanded !== runningExpanded) emit({ ...state, runningExpanded });
 }
 
-export function revealRunningSection() {
-  const state = current();
-
-  emit({ ...state, runningExpanded: true, runningReveal: state.runningReveal + 1 });
-}
-
-export function useRunningReveal(): number {
-  return useSyncExternalStore(subscribe, () => current().runningReveal);
-}
-
 export function useRunningExpanded(): boolean {
   return useSyncExternalStore(subscribe, () => current().runningExpanded);
-}
-
-export function useInboxMounted(): boolean {
-  return useSyncExternalStore(subscribe, () => current().inboxMounted > 0);
-}
-
-export function markInboxMounted(): () => void {
-  emit({ ...current(), inboxMounted: current().inboxMounted + 1 });
-
-  return () => emit({ ...current(), inboxMounted: current().inboxMounted - 1 });
 }
 
 export function setRunningShowAll(runningShowAll: boolean) {

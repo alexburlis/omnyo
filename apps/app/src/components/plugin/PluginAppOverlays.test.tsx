@@ -86,8 +86,8 @@ function LocationProbe() {
   return <div data-testid="location">{useLocation().pathname}</div>;
 }
 
-function useArchiveEnvironmentThreads() {
-  return pluginSdkAppImplementation.experimental_useArchiveEnvironmentThreads();
+function useSidebarThreadDraftProbe() {
+  return pluginSdkAppImplementation.useSidebarThreadDraft("thr_probe");
 }
 
 function PortaledProbe() {
@@ -95,7 +95,7 @@ function PortaledProbe() {
   const navigate = useAppNavigate();
   const rpc = useRpc();
   const settings = useSettings();
-  const archiveEnvironmentThreads = useArchiveEnvironmentThreads();
+  const draftState = useSidebarThreadDraftProbe();
   const [rpcResult, setRpcResult] = useState("idle");
 
   return (
@@ -103,13 +103,11 @@ function PortaledProbe() {
       <div data-testid="overlay-context">
         {context.projectId}/{context.threadId}
       </div>
+      <div data-testid="overlay-draft-state">{typeof draftState}</div>
       <div data-testid="overlay-settings">
         {settings.isLoading ? "loading" : settings.values?.mode}
       </div>
       <div data-testid="overlay-rpc">{rpcResult}</div>
-      <div data-testid="overlay-sidebar-actions">
-        {typeof archiveEnvironmentThreads}
-      </div>
       <button
         type="button"
         onClick={() => {
@@ -290,8 +288,8 @@ describe("PluginAppOverlays", () => {
       "proj_1/thr_1",
     );
     expect(await screen.findByText("floating")).toBeDefined();
-    expect(screen.getByTestId("overlay-sidebar-actions").textContent).toBe(
-      "function",
+    expect(screen.getByTestId("overlay-draft-state").textContent).toBe(
+      "object",
     );
     fireEvent.click(screen.getByRole("button", { name: "Call RPC" }));
     expect(await screen.findByText("pong")).toBeDefined();
@@ -303,8 +301,8 @@ describe("PluginAppOverlays", () => {
     fireEvent.click(screen.getByRole("button", { name: "Go home" }));
     expect(screen.getByTestId("location").textContent).toBe("/");
     expect(screen.getByTestId("overlay-rpc").textContent).toBe("pong");
-    expect(screen.getByTestId("overlay-sidebar-actions").textContent).toBe(
-      "function",
+    expect(screen.getByTestId("overlay-draft-state").textContent).toBe(
+      "object",
     );
   });
 

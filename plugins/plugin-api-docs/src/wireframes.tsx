@@ -1164,20 +1164,12 @@ export function AppShellWireframe({
         </>
       ) : null}
       {scene === "desktop" ? (
-        <>
-          <MeasuredBadge
-            id="title-bar-center"
-            label="Plugin content in the center of the window's top bar"
-            anchor='[data-guide-region="title-bar-center"]'
-            at="above"
-          />
-          <MeasuredBadge
-            id="thread-companion"
-            label="A plugin's thread companion, folded into the top bar"
-            anchor='[data-guide-region="thread-companion"]'
-            at="above"
-          />
-        </>
+        <MeasuredBadge
+          id="thread-companion"
+          label="A plugin's thread companion, folded into the top bar"
+          anchor='[data-guide-region="thread-companion"]'
+          at="above"
+        />
       ) : null}
       {scene === "desktop" || scene === "conversation" ? (
         <>
@@ -1349,14 +1341,6 @@ function AppShellWireframeBody({
                 >
                   <PluginGlyph className="size-3.5" />
                   Tests pass
-                </Mark>
-                <Mark
-                  id="title-bar-center"
-                  label="Plugin content in the center of the window's top bar"
-                  className="flex h-6.5 items-center gap-1.5 rounded-full border border-border bg-surface-raised-solid px-2.5 text-2xs text-foreground"
-                  showChip={false}
-                >
-                  <PluginGlyph className="size-3.5" />2 agents running
                 </Mark>
                 <span className="flex-1" />
               </>

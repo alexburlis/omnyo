@@ -11,6 +11,7 @@ describe("redacted viewport screenshot capture", () => {
     document.body.innerHTML = `
       <div data-testid="app-layout-root">
         <aside data-sidebar="sidebar">
+          <div data-testid="sidebar-project-title">Secret Project</div>
           <div data-testid="nav-rail-projects">Private Repo Alpha</div>
           <a data-sidebar-thread-id="thr_1" title="Fix production auth secret">
             <span>Fix production auth secret</span>
@@ -19,11 +20,9 @@ describe("redacted viewport screenshot capture", () => {
           <button type="button" id="settings-btn">Settings</button>
         </aside>
         <main>
-          <header data-testid="app-window-title-bar">
-            <nav data-testid="app-top-rail-breadcrumbs">Secret Project / Hidden Chat</nav>
-          </header>
           <section data-thread-window="">
             <div data-testid="thread-title-bar-title">Top Secret Chat Title</div>
+            <div data-testid="thread-header-meta">Hidden Chat</div>
             <div data-thread-header-pane-actions="">
               <button type="button">Split</button>
             </div>

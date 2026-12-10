@@ -263,20 +263,6 @@ tooltip, useStatus? }`. The host draws one labeled row directly under "New
 tooltip: string | null, state: "paused" | "error" | null }`. The row shows a
   dot, never a number; a throw shows a muted "!" and keeps the label. Only the
   first enabled plugin's entry shows. Experimental: see `docs/api_to_audit.md`.
-- `experimental_titleBarCenter` → `{}` (deliberately no props). An additive
-  component in the center column of the window's top rail, between the left
-  cluster (window controls, then the breadcrumbs or a single pane's thread
-  title) and the right cluster (thread controls and the right-panel toggle),
-  after any thread companion rows.
-  `ExperimentalTitleBarCenterRegistration` takes `{ id, component }`; `id` is
-  unique within the plugin (letters, digits, `-`, `_`). Omnyo mounts every
-  registration in plugin load order with the normal plugin contexts and crash
-  boundary, so a crash hides only that registration, and renders nothing when
-  no plugin registers. The host container is a no-drag region, so the
-  component receives clicks and hover inside the desktop window's drag area.
-  Render one compact row and read live state through SDK hooks. Phone-width
-  layouts have no top rail and do not mount it. Experimental: see
-  `docs/api_to_audit.md`.
 - `experimental_threadCompanion` → `{ threadId, projectId, placement }`. A
   live companion for the open thread. `ExperimentalThreadCompanionRegistration`
   takes `{ id, title, icon, component }`. Omnyo owns `placement`: `"aside"` (a
@@ -361,7 +347,6 @@ const { status, threads, projects, sections } =
 const navigate = experimental_useAppNavigate();
 navigate.toThread(thread.id, { split: true });
 navigate.toCompose({ projectId, placement: { sectionId, pinned: false } });
-const archiveEnvironmentThreads = experimental_useArchiveEnvironmentThreads();
 
 // sections: PluginSidebarSection[] — { id, name, createdAt, updatedAt } in
 // server order. A thread's `sectionId` names one of these or is null for the
@@ -422,11 +407,6 @@ const splitLayout = useSidebarSplitLayout(); // { panes: [{ paneId, rect, thread
 // <experimental_ProviderIcon providerKind="environment" provider={entry} />:
 const { providers: environmentProviders } = useEnvironmentProviders();
 
-// Pull requests are per row and opt-in — a lookup hits the git host, so it is
-// deliberately NOT on the thread payload every sidebar loads:
-const { pullRequest } = experimental_useSidebarThreadPullRequest(thread.id);
-// → { isLoading, pullRequest: { number, title, url, state, attention } | null }
-
 const navigate = experimental_useAppNavigate();
 const sdk = useSdk();
 navigate.toThread(id, { split: true }); // Omnyo's split placement rules
@@ -467,8 +447,6 @@ the sidebar.
 `experimental_ThreadActionsContextMenu` around your row for Omnyo's own thread
 menu (archive and delete confirmation included) plus every plugin's thread
 actions; see [thread-menu actions](frontend-registration.md#an-action-in-every-thread-menu).
-`experimental_useArchiveEnvironmentThreads()` archives a whole environment
-group with Omnyo's pane cleanup and Undo toast.
 
 **Omnyo's status glyph on your row.** Render `experimental_ThreadStatusGlyph`
 with the resolved `indicator` and `useSidebarThreadRowStatus(threadId)` as

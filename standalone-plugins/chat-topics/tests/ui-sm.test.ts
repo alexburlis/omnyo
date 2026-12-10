@@ -11,15 +11,11 @@ import { transitionPointerGesture, type PointerGesture } from "../lib/selection-
 import { transitionPopover, type PopoverState } from "../lib/task-manager.ts";
 import {
   transitionAnswers,
-  transitionCapsuleAlert,
-  transitionCapsulePanel,
   transitionHint,
   transitionInlineEdit,
   transitionPeek,
   transitionSaveState,
   type AnswerFlights,
-  type CapsuleAlert,
-  type CapsulePanel,
   type HintState,
   type InlineEditState,
   type PeekState,
@@ -82,47 +78,6 @@ describe("PopoverState (SM-102)", () => {
 
     state = transitionPopover(state, { type: "CLOSE_IMMEDIATE", compact: true, frozenUsage: off });
     assert.deepEqual(state, { kind: "closed" });
-  });
-});
-
-describe("CapsulePanel and CapsuleAlert (SM-106)", () => {
-  it("refuses unpositioned open and resets pause state in one RAISE transition", () => {
-    let panel: CapsulePanel = { kind: "closed" };
-    panel = transitionCapsulePanel(panel, { type: "OPEN", position: null });
-    assert.deepEqual(panel, { kind: "closed" });
-
-    const position = { left: 10, bottom: 20, originX: 30 };
-    panel = transitionCapsulePanel(panel, { type: "OPEN", position });
-    assert.deepEqual(panel, { kind: "open", position });
-
-    panel = transitionCapsulePanel(panel, { type: "DISMISS" });
-    assert.deepEqual(panel, { kind: "closing", position });
-
-    panel = transitionCapsulePanel(panel, { type: "EXIT_DONE" });
-    assert.deepEqual(panel, { kind: "closed" });
-
-    const alert1 = {
-      id: "t1",
-      projectId: "p1",
-      title: "One",
-      line: null,
-      state: "done" as const,
-      label: "Finished",
-      duration: 4500,
-      raisedAt: 1000,
-    };
-
-    const alert2 = { ...alert1, id: "t2", title: "Two", raisedAt: 2000 };
-
-    let alertState: CapsuleAlert = { kind: "none" };
-    alertState = transitionCapsuleAlert(alertState, { type: "RAISE", alert: alert1, now: 1000 });
-    alertState = transitionCapsuleAlert(alertState, { type: "PAUSE", now: 1500 });
-    assert.equal(alertState.kind, "paused");
-
-    if (alertState.kind === "paused") assert.equal(alertState.remainingMs, 4000);
-
-    alertState = transitionCapsuleAlert(alertState, { type: "RAISE", alert: alert2, now: 2000 });
-    assert.equal(alertState.kind, "running");
   });
 });
 

@@ -1,5 +1,4 @@
-import { type RefObject, useLayoutEffect } from "react";
-import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useAtom } from "jotai";
 import {
   usePluginSlots,
   type PluginSidebarFooterItemSlot,
@@ -16,42 +15,6 @@ export const sidebarFooterHiddenAtom = createSyncedPreferenceAtom(
 );
 
 export const SIDEBAR_FOOTER_MORE_ID = "sidebar-footer-more";
-
-export const sidebarFooterCapacityAtom = atom<number | null>(null);
-
-export function useMeasureSidebarFooterCapacity(
-  rowRef: RefObject<HTMLElement | null>,
-  moreRef: RefObject<HTMLElement | null>,
-  enabled = true,
-) {
-  const setCapacity = useSetAtom(sidebarFooterCapacityAtom);
-  useLayoutEffect(() => {
-    const row = rowRef.current;
-    const more = moreRef.current;
-
-    if (!enabled || !row || !more) return;
-
-    const measure = () => {
-      const width = row.getBoundingClientRect().width;
-      const controlWidth = more.getBoundingClientRect().width;
-
-      if (width === 0 || controlWidth === 0) return;
-      const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
-      setCapacity(
-        Math.max(0, Math.floor((width + gap) / (controlWidth + gap)) - 1),
-      );
-    };
-
-    measure();
-
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(row);
-    observer.observe(more);
-
-    return () => observer.disconnect();
-  }, [enabled, rowRef, moreRef, setCapacity]);
-}
 
 const BUILTIN_KEY_PREFIX = "builtin:";
 
@@ -85,7 +48,6 @@ export function useSidebarFooterPreferences(
   const { sidebarFooterItems } = usePluginSlots();
   const [order, setOrder] = useAtom(sidebarFooterOrderAtom);
   const [hidden, setHidden] = useAtom(sidebarFooterHiddenAtom);
-  const capacity = useAtomValue(sidebarFooterCapacityAtom);
 
   const items: FooterItem[] = [
     {
@@ -117,20 +79,17 @@ export function useSidebarFooterPreferences(
     item.kind === "builtin" &&
     !hidden.includes(pinnedFooterEntry(item.key));
 
-  const footer = ordered
-    .filter((item) => !hidden.includes(item.key) && !isFoldedByDefault(item))
-    .slice(0, isAppFooter ? undefined : (capacity ?? undefined));
+  const footer = ordered.filter(
+    (item) => !hidden.includes(item.key) && !isFoldedByDefault(item),
+  );
 
   const more = ordered.filter((item) => !footer.includes(item));
-  const isFull = !isAppFooter && capacity !== null && footer.length >= capacity;
 
   return {
     items: ordered,
     hidden,
     footer,
     more,
-    capacity,
-    isFull,
     isFoldedByDefault,
     hideFromFooter(key: string) {
       setHidden((previous) => [
@@ -147,7 +106,6 @@ export function useSidebarFooterPreferences(
       ]);
     },
     addToFooter(key: string) {
-      if (isFull) return;
       const last = footer.at(-1)?.key;
       const rest = normalizedOrder.filter((id) => id !== key);
       const index = last === undefined ? 0 : rest.indexOf(last) + 1;

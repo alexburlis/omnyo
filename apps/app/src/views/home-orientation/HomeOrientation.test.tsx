@@ -57,7 +57,7 @@ vi.mock("@/components/sidebar/sidebarScope", () => ({
 }));
 
 vi.mock("@/components/ui/sidebar", () => ({
-  useSidebar: () => ({ setOpen: mocks.setOpen }),
+  useSidebarActions: () => ({ setOpen: mocks.setOpen }),
 }));
 
 vi.mock("@omnyo/shared-ui/icon", () => ({ Icon: () => null }));

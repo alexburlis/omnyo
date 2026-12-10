@@ -21,7 +21,6 @@ describe("product-map surfaces", () => {
       "thread-list",
       "sidebar-footer-card",
       "sidebar-footer",
-      "title-bar-center",
       "thread-companion",
       "thread-header",
       "needs-you",

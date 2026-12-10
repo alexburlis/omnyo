@@ -724,48 +724,6 @@ describe("loadPluginApp", () => {
     ).rejects.toThrow('slots.experimental_appOverlay: duplicate id "office"');
   });
 
-  it("captures and validates title bar center registrations", async () => {
-    function Island() {
-      return <div>island</div>;
-    }
-
-    const captured = await buildApp((builder) => {
-      builder.slots.experimental_titleBarCenter({
-        id: "live",
-        component: Island,
-      });
-      builder.slots.experimental_titleBarCenter({
-        id: "queue_2",
-        component: Island,
-      });
-    });
-
-    expect(captured.titleBarCenters).toEqual([
-      { id: "live", component: Island },
-      { id: "queue_2", component: Island },
-    ]);
-    await expect(
-      buildApp((builder) => {
-        builder.slots.experimental_titleBarCenter({
-          id: "live",
-          component: Island,
-        });
-        builder.slots.experimental_titleBarCenter({
-          id: "live",
-          component: Island,
-        });
-      }),
-    ).rejects.toThrow('slots.experimental_titleBarCenter: duplicate id "live"');
-    await expect(
-      buildApp((builder) => {
-        builder.slots.experimental_titleBarCenter({
-          id: "live island",
-          component: Island,
-        });
-      }),
-    ).rejects.toThrow('slots.experimental_titleBarCenter: "id" must match');
-  });
-
   it("captures and validates thread companion registrations", async () => {
     function Companion() {
       return <div>companion</div>;

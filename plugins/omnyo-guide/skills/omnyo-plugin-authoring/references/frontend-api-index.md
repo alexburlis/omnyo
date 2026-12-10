@@ -101,17 +101,12 @@ Read the installed SDK declarations for the exact current signatures.
   from the shared thread-detail cache, including Shelf and Archive; `null`
   disables the read and is returned until the detail loads
 - `experimental_useSidebarThreads`
-- `experimental_useArchiveEnvironmentThreads` — archive an environment's
-  threads with Omnyo's pane cleanup, route repair, and Undo toast
 - `experimental_useThreadActions` — every thread action for one thread, in
   menu order, or only `keys` for a row's quick actions
-- `experimental_useThreadActionRegistrations` — every registered thread
-  action's static title and icon, for a quick-action picker
 - `experimental_ThreadActionsMenu` — Omnyo's thread menu behind your trigger
 - `experimental_ThreadActionsContextMenu` — Omnyo's thread menu on right-click
   or long-press
 - `experimental_THREAD_ACTION_GROUPS` — Omnyo's thread menu group names
-- `experimental_useSidebarThreadPullRequest`
 - `experimental_useSidebarThreadSplit`
 - `useSidebarThreadDraft` — whether the composer holds an unsent draft for
   one thread, for the pencil glyph Omnyo's row paints
@@ -162,7 +157,6 @@ Read the installed SDK declarations for the exact current signatures.
 - `PluginHomepageSectionProps`
 - `PluginSettingsSectionProps`
 - `ExperimentalAppOverlayProps`
-- `ExperimentalTitleBarCenterProps`
 - `ExperimentalThreadCompanionProps` — `threadId`, `projectId`, and
   `placement`, an `ExperimentalThreadCompanionPlacement` of `"aside"`,
   `"toolbar"`, or `"inline"`
@@ -231,8 +225,6 @@ Read the installed SDK declarations for the exact current signatures.
 - `PluginHomepageSectionRegistration`
 - `PluginSettingsSectionRegistration`
 - `ExperimentalAppOverlayRegistration`
-- `ExperimentalTitleBarCenterRegistration` — the registration accepted by
-  `app.slots.experimental_titleBarCenter`
 - `ExperimentalSidebarEntryRegistration` and `ExperimentalSidebarEntryStatus` —
   the registration accepted by `app.slots.experimental_sidebarEntry` and what
   its `useStatus` hook returns
@@ -262,7 +254,6 @@ Read the installed SDK declarations for the exact current signatures.
 - `PluginSidebarThreadActivity`
 - `PluginSidebarThread`
 - `PluginSidebarPullRequest`
-- `PluginSidebarThreadPullRequestState`
 - `PluginSidebarProject`
 - `PluginSidebarSection`
 - `PluginSidebarThreadsState`
@@ -294,7 +285,6 @@ Read the installed SDK declarations for the exact current signatures.
   `app.slots.experimental_threadAction`
 - `PluginBoundThreadAction`
 - `PluginThreadActionEntry` — one row of `experimental_useThreadActions`
-- `PluginThreadActionRegistrationInfo`
 - `PluginThreadActionsOptions`
 - `PluginThreadActionsInlineItem`
 - `PluginThreadActionsTriggerProps` — what a thread menu's `trigger` must

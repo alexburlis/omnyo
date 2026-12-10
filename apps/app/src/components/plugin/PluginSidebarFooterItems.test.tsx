@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
-import type { ContextType } from "react";
+import type { ContextType, ReactNode } from "react";
 import {
   act,
   cleanup,
@@ -11,13 +11,11 @@ import {
 } from "@testing-library/react";
 import { Provider, createStore } from "jotai";
 import {
-  sidebarFooterCapacityAtom,
   sidebarFooterOrderAtom,
   sidebarFooterHiddenAtom,
 } from "@/components/sidebar/sidebarFooterPreferences";
 import { SidebarFooterCustomize } from "@/components/sidebar/SidebarFooterCustomize";
 import { SidebarFooterSettings } from "@/components/settings/SidebarFooterSettings";
-import type { ReactNode } from "react";
 import type {
   ExperimentalSidebarFooterActionContext,
   ExperimentalSidebarFooterDisclosureController,
@@ -95,8 +93,12 @@ function renderWithProviders(
 
 function FooterHarness({
   onCustomize = () => {},
+  builtInActions,
 }: {
   onCustomize?: () => void;
+  builtInActions?: Parameters<
+    typeof PluginSidebarFooterItems
+  >[0]["builtInActions"];
 }) {
   const disclosure = usePluginSidebarFooterDisclosure();
 
@@ -111,9 +113,17 @@ function FooterHarness({
           onCustomize={onCustomize}
           activeDisclosureKey={disclosure.activeKey}
           onDisclosureCommand={disclosure.handleCommand}
+          builtInActions={builtInActions}
         />
       </SidebarMenu>
     </>
+  );
+}
+
+function openMore() {
+  fireEvent.pointerDown(
+    screen.getByRole("button", { name: "More footer actions" }),
+    { button: 0, ctrlKey: false, pointerType: "mouse" },
   );
 }
 
@@ -154,12 +164,12 @@ describe("PluginSidebarFooterItems", () => {
     expect(onDone).toHaveBeenCalledOnce();
   });
 
-  it("shares footer visibility controls and preserves overflow when an action is removed", () => {
+  it("shares footer visibility controls across customize and settings", () => {
     setPluginSlotRegistrations(
       "example",
       collectPluginAppRegistrations(
         definePluginApp((app) => {
-          for (const id of ["one", "two", "three", "four", "five"])
+          for (const id of ["one", "two", "three"])
             app.experimental_sidebarFooter.register({
               kind: "action",
               id,
@@ -172,28 +182,20 @@ describe("PluginSidebarFooterItems", () => {
     );
     const store = createStore();
     store.set(sidebarFooterHiddenAtom, ["plugin:unloaded/action"]);
-    store.set(sidebarFooterCapacityAtom, 5);
     renderWithProviders(<SidebarFooterCustomize onDone={() => {}} />, store);
 
     const toggle = (name: string) =>
       screen.getByRole("switch", { name: `Show ${name} in footer` });
 
     expect(toggle("Mobile apps").getAttribute("aria-checked")).toBe("true");
-    expect(toggle("Action five")).toHaveProperty("disabled", true);
     fireEvent.click(toggle("Action two"));
     expect(store.get(sidebarFooterHiddenAtom)).toEqual([
       "plugin:unloaded/action",
-      "plugin:example/five",
       "plugin:example/two",
     ]);
     expect(toggle("Action two").getAttribute("aria-checked")).toBe("false");
-    expect(toggle("Action five").getAttribute("aria-checked")).toBe("false");
     fireEvent.click(toggle("Action two"));
     expect(toggle("Action two").getAttribute("aria-checked")).toBe("true");
-    expect(toggle("Action five")).toHaveProperty("disabled", true);
-    act(() => store.set(sidebarFooterCapacityAtom, 6));
-    fireEvent.click(toggle("Action five"));
-    expect(toggle("Action five").getAttribute("aria-checked")).toBe("true");
     expect(store.get(sidebarFooterHiddenAtom)).toEqual([
       "plugin:unloaded/action",
     ]);
@@ -218,18 +220,9 @@ describe("PluginSidebarFooterItems", () => {
     store.set(sidebarFooterHiddenAtom, ["plugin:unloaded/action"]);
     renderWithProviders(<FooterHarness />, store);
 
-    const openMore = () =>
-      fireEvent.pointerDown(
-        screen.getByRole("button", { name: "More footer actions" }),
-        { button: 0, ctrlKey: false, pointerType: "mouse" },
-      );
-
     openMore();
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Hide footer" }),
-    );
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Run action" })).toBeNull(),
     );
     expect(store.get(sidebarFooterHiddenAtom)).toEqual([
       "plugin:unloaded/action",
@@ -241,13 +234,12 @@ describe("PluginSidebarFooterItems", () => {
       await screen.findByRole("menuitem", { name: "Run action" }),
     ).toBeDefined();
     fireEvent.click(screen.getByRole("menuitem", { name: "Show footer" }));
-    await screen.findByRole("button", { name: "Run action" });
     expect(store.get(sidebarFooterHiddenAtom)).toEqual([
       "plugin:unloaded/action",
     ]);
   });
 
-  it("prefers the footer action icon over plugin branding", () => {
+  it("prefers the footer action icon over plugin branding", async () => {
     setPluginLogoUrls(
       new Map([
         [
@@ -278,16 +270,16 @@ describe("PluginSidebarFooterItems", () => {
     );
 
     renderWithProviders(<FooterHarness />);
-
-    expect(screen.getByRole("button", { name: "Remote" }).dataset.testid).toBe(
-      "plugin-sidebar-footer-action-remote-open",
-    );
+    openMore();
+    expect(
+      await screen.findByRole("menuitem", { name: "Remote" }),
+    ).toBeDefined();
     expect(document.querySelector('[data-icon="FileText"]')).toBeNull();
     expect(document.querySelector('[data-icon="Smartphone"]')).not.toBeNull();
     expect(document.querySelector("img")).toBeNull();
   });
 
-  it("contains a throwing run without breaking the sidebar", () => {
+  it("contains a throwing run without breaking the sidebar", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     setPluginSlotRegistrations(
       "broken",
@@ -306,14 +298,14 @@ describe("PluginSidebarFooterItems", () => {
     );
 
     renderWithProviders(<FooterHarness />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Boom" }));
+    openMore();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Boom" }));
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('sidebarFooterAction "boom" failed: nope'),
     );
   });
 
-  it("opens plugin Settings", () => {
+  it("opens plugin Settings", async () => {
     setPluginSlotRegistrations(
       "remote",
       registrationSet({
@@ -329,14 +321,17 @@ describe("PluginSidebarFooterItems", () => {
     );
 
     renderWithProviders(<FooterHarness />);
-    fireEvent.click(screen.getByRole("button", { name: "Remote settings" }));
+    openMore();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Remote settings" }),
+    );
 
     expect(screen.getByLabelText("Current path").textContent).toBe(
       "/settings/plugins/remote",
     );
   });
 
-  it("runs a unified footer action with plugin-detail navigation", () => {
+  it("runs a unified footer action with plugin-detail navigation", async () => {
     const onActivate = vi.fn(
       ({ openPluginDetails }: ExperimentalSidebarFooterActionContext) =>
         openPluginDetails(),
@@ -358,7 +353,10 @@ describe("PluginSidebarFooterItems", () => {
     );
 
     renderWithProviders(<FooterHarness />);
-    fireEvent.click(screen.getByRole("button", { name: "Remote access" }));
+    openMore();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Remote access" }),
+    );
 
     expect(onActivate).toHaveBeenCalledOnce();
     expect(screen.getByLabelText("Current path").textContent).toBe(
@@ -377,7 +375,6 @@ describe("PluginSidebarFooterItems", () => {
       });
     });
 
-    const registrations = collectPluginAppRegistrations(definition);
     setPluginLogoUrls(
       new Map([
         [
@@ -393,32 +390,38 @@ describe("PluginSidebarFooterItems", () => {
         ],
       ]),
     );
-    setPluginSlotRegistrations("usage-plugin", registrations);
+    setPluginSlotRegistrations(
+      "usage-plugin",
+      collectPluginAppRegistrations(definition),
+    );
 
     renderWithProviders(<FooterHarness />);
 
-    const trigger = screen.getByRole("button", { name: "Provider usage" });
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    const more = screen.getByRole("button", { name: "More footer actions" });
+    openMore();
+
+    const item = await screen.findByRole("menuitem", {
+      name: "Provider usage",
+    });
+
     expect(document.querySelector('[data-icon="ChartColumn"]')).not.toBeNull();
     expect(document.querySelector('[data-icon="Beaker"]')).toBeNull();
 
-    fireEvent.click(trigger);
+    fireEvent.click(item);
     expect(screen.getByText("Provider usage content")).toBeDefined();
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
 
     fireEvent.click(screen.getByRole("button", { name: "Dismiss usage" }));
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(
       screen.getByText("Provider usage content").closest("[inert]"),
     ).not.toBeNull();
     await waitFor(() =>
       expect(screen.queryByText("Provider usage content")).toBeNull(),
     );
-    expect(document.activeElement).toBe(trigger);
+    expect(document.activeElement).toBe(more);
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
-  it("keeps the tooltip closed when the More drawer returns focus after a touch dismissal", () => {
+  it("keeps the tooltip closed when the More drawer returns focus after a touch dismissal", async () => {
     const definition = definePluginApp((app) => {
       app.experimental_sidebarFooter.register({
         kind: "disclosure",
@@ -435,29 +438,27 @@ describe("PluginSidebarFooterItems", () => {
     );
 
     renderWithProviders(<FooterHarness />);
-    const trigger = screen.getByRole("button", { name: "Provider usage" });
-
-    fireEvent.pointerDown(trigger, { pointerType: "touch" });
-    fireEvent.pointerUp(trigger, { pointerType: "touch" });
-    fireEvent.click(trigger);
+    const more = screen.getByRole("button", { name: "More footer actions" });
+    openMore();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Provider usage" }),
+    );
     expect(screen.getByText("Provider usage content")).toBeDefined();
 
     const dismissButton = screen.getByRole("button", { name: "Dismiss usage" });
     fireEvent.pointerDown(dismissButton, { pointerType: "touch" });
     fireEvent.pointerUp(dismissButton, { pointerType: "touch" });
     fireEvent.click(dismissButton);
-    expect(document.activeElement).toBe(trigger);
+    expect(document.activeElement).toBe(more);
     expect(screen.queryByRole("tooltip")).toBeNull();
 
     fireEvent.pointerDown(document.body, { pointerType: "touch" });
     fireEvent.pointerUp(document.body, { pointerType: "touch" });
-    fireEvent.blur(trigger);
-    fireEvent.pointerDown(document.body, { pointerType: "touch" });
-    fireEvent.pointerUp(document.body, { pointerType: "touch" });
-    trigger.focus();
-    fireEvent.focus(trigger);
+    fireEvent.blur(more);
+    more.focus();
+    fireEvent.focus(more);
 
-    expect(document.activeElement).toBe(trigger);
+    expect(document.activeElement).toBe(more);
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
@@ -495,21 +496,18 @@ describe("PluginSidebarFooterItems", () => {
     );
     renderWithProviders(<FooterHarness />);
 
-    const firstTrigger = screen.getByRole("button", { name: "First status" });
-
-    const secondTrigger = screen.getByRole("button", {
-      name: "Second status",
-    });
-
-    fireEvent.click(firstTrigger);
+    openMore();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "First status" }),
+    );
     expect(screen.getByText("First content")).toBeDefined();
-    expect(firstTrigger.getAttribute("aria-expanded")).toBe("true");
 
-    fireEvent.click(secondTrigger);
+    openMore();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Second status" }),
+    );
     expect(screen.queryByText("First content")).toBeNull();
     expect(screen.getByText("Second content")).toBeDefined();
-    expect(firstTrigger.getAttribute("aria-expanded")).toBe("false");
-    expect(secondTrigger.getAttribute("aria-expanded")).toBe("true");
 
     act(() => first!.close());
     expect(screen.getByText("Second content")).toBeDefined();
@@ -525,7 +523,7 @@ describe("PluginSidebarFooterItems", () => {
     await waitFor(() => expect(screen.queryByText("First content")).toBeNull());
   });
 
-  it("moves an open disclosure into More, still opens it there, and restores it through appearance settings", async () => {
+  it("closes an open disclosure when hidden in appearance settings and keeps it openable from More", async () => {
     const definition = definePluginApp((app) => {
       app.experimental_sidebarFooter.register({
         kind: "disclosure",
@@ -549,42 +547,28 @@ describe("PluginSidebarFooterItems", () => {
       </>,
       store,
     );
-    expect(
-      screen.getByRole("button", { name: "More footer actions" }),
-    ).toBeDefined();
-    fireEvent.pointerDown(
-      screen.getByRole("button", { name: "More footer actions" }),
-      { button: 0, ctrlKey: false, pointerType: "mouse" },
-    );
+    openMore();
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Customize footer" }),
     );
     await waitFor(() => expect(onCustomize).toHaveBeenCalledTimes(1));
     expect(screen.getByLabelText("Current path").textContent).toBe("/");
-    fireEvent.click(screen.getByRole("button", { name: "Provider usage" }));
-    expect(screen.getByText("Usage detail")).toBeDefined();
-    act(() => store.set(sidebarFooterCapacityAtom, 3));
-    fireEvent.contextMenu(
-      screen.getByRole("button", { name: "Provider usage" }),
-    );
-    fireEvent.pointerUp(
-      await screen.findByRole("menuitem", { name: "Customize footer" }),
-      { button: 2, pointerType: "mouse" },
-    );
-    expect(screen.getByLabelText("Current path").textContent).toBe("/");
+
+    openMore();
     fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Hide from footer" }),
+      await screen.findByRole("menuitem", { name: "Provider usage" }),
+    );
+    expect(screen.getByText("Usage detail")).toBeDefined();
+
+    fireEvent.click(
+      screen.getByRole("switch", { name: "Show Provider usage in footer" }),
     );
     await waitFor(() => expect(screen.queryByText("Usage detail")).toBeNull());
     expect(store.get(sidebarFooterHiddenAtom)).toEqual([
       "plugin:usage-plugin/usage",
     ]);
-    act(() => store.set(sidebarFooterCapacityAtom, null));
-    expect(screen.queryByRole("button", { name: "Provider usage" })).toBeNull();
-    fireEvent.pointerDown(
-      screen.getByRole("button", { name: "More footer actions" }),
-      { button: 0, ctrlKey: false, pointerType: "mouse" },
-    );
+
+    openMore();
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Provider usage" }),
     );
@@ -596,12 +580,7 @@ describe("PluginSidebarFooterItems", () => {
     fireEvent.click(
       screen.getByRole("switch", { name: "Show Provider usage in footer" }),
     );
-    expect(
-      screen.getByRole("button", { name: "Provider usage" }),
-    ).toBeDefined();
-    expect(
-      screen.getByRole("button", { name: "More footer actions" }),
-    ).toBeDefined();
+    expect(store.get(sidebarFooterHiddenAtom)).toEqual([]);
   });
 
   it("keeps hidden actions callable and preserves preferences across plugin reloads", async () => {
@@ -627,10 +606,7 @@ describe("PluginSidebarFooterItems", () => {
       "plugin:example/action",
     ]);
     renderWithProviders(<FooterHarness />, store);
-    fireEvent.pointerDown(
-      screen.getByRole("button", { name: "More footer actions" }),
-      { button: 0, ctrlKey: false, pointerType: "mouse" },
-    );
+    openMore();
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Run action" }),
     );
@@ -655,9 +631,8 @@ describe("PluginSidebarFooterItems", () => {
         ),
       ),
     );
-    expect(screen.getByRole("button", { name: "New action" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "New action" })).toBeNull();
     act(() => setPluginSlotRegistrations("example", registration));
-    expect(screen.queryByRole("button", { name: "Run action" })).toBeNull();
     expect(store.get(sidebarFooterHiddenAtom)).toEqual([
       "plugin:example/action",
     ]);
@@ -667,7 +642,7 @@ describe("PluginSidebarFooterItems", () => {
     ]);
   });
 
-  it("orders built-in and plugin shortcuts together and keeps all-hidden actions reachable", async () => {
+  it("keeps every action in More ordered for the phone bottom rail", async () => {
     const run = vi.fn();
     setPluginSlotRegistrations(
       "example",
@@ -691,68 +666,23 @@ describe("PluginSidebarFooterItems", () => {
     ]);
 
     const view = renderWithProviders(
-      <SidebarMenu>
-        <PluginSidebarFooterItems
-          onCustomize={vi.fn()}
-          activeDisclosureKey={null}
-          onDisclosureCommand={vi.fn()}
-          builtInActions={[
-            { id: "mobile", href: "/settings/mobile", onActivate: run },
-          ]}
-        />
-      </SidebarMenu>,
+      <FooterHarness
+        builtInActions={[
+          { id: "mobile", href: "/settings/mobile", onActivate: run },
+        ]}
+      />,
       store,
     );
 
-    expect(
-      [...view.container.querySelectorAll("[data-footer-item]")].map((item) =>
-        item.getAttribute("data-footer-item"),
-      ),
-    ).toEqual(["plugin:example/action", "builtin:mobile"]);
-    expect(
-      screen.getByRole("link", { name: "Mobile apps" }).getAttribute("href"),
-    ).toBe("/settings/mobile");
-    act(() =>
-      store.set(sidebarFooterHiddenAtom, [
-        "builtin:settings",
-        "builtin:mobile",
-        "plugin:example/action",
-      ]),
-    );
     expect(view.container.querySelectorAll("[data-footer-item]")).toHaveLength(
       0,
     );
-    fireEvent.pointerDown(
-      screen.getByRole("button", { name: "More footer actions" }),
-      { button: 0, ctrlKey: false, pointerType: "mouse" },
-    );
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Run action" }),
-    );
-    expect(run).toHaveBeenCalledTimes(1);
-  });
-  it("keeps every action in More when collapsed for the phone bottom rail", async () => {
-    const run = vi.fn();
-
-    const view = renderWithProviders(
-      <SidebarMenu>
-        <PluginSidebarFooterItems
-          onCustomize={vi.fn()}
-          activeDisclosureKey={null}
-          onDisclosureCommand={vi.fn()}
-          builtInActions={[{ id: "mobile", onActivate: run }]}
-          collapsed
-        />
-      </SidebarMenu>,
-    );
-
-    expect(view.container.querySelectorAll("[data-footer-item]")).toHaveLength(
-      0,
-    );
-    fireEvent.pointerDown(
-      screen.getByRole("button", { name: "More footer actions" }),
-      { button: 0, ctrlKey: false, pointerType: "mouse" },
-    );
+    openMore();
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.slice(0, 2).map((item) => item.textContent)).toEqual([
+      "Run action",
+      "Mobile apps",
+    ]);
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Mobile apps" }),
     );
@@ -784,7 +714,7 @@ it("collects the real footer context menu and invokes Customize footer natively"
   const show = vi.fn<Bridge["show"]>(async ({ items }) => {
     expect(
       items.filter((item) => item.type === "item").map((item) => item.label),
-    ).toEqual(["Hide from footer", "Customize footer"]);
+    ).toEqual(["Customize footer"]);
 
     return (
       items.find(
@@ -798,7 +728,9 @@ it("collects the real footer context menu and invokes Customize footer natively"
     createStore(),
     { show, navigate: vi.fn(), reportError },
   );
-  fireEvent.contextMenu(screen.getByRole("button", { name: "Native footer" }));
+  fireEvent.contextMenu(
+    screen.getByRole("button", { name: "More footer actions" }),
+  );
   await waitFor(() => expect(onCustomize).toHaveBeenCalledOnce());
   expect(show).toHaveBeenCalledOnce();
   expect(reportError).not.toHaveBeenCalled();

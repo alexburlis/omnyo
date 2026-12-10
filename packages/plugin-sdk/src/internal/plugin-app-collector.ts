@@ -4,7 +4,6 @@ import type {
   ComposerCustomization,
   ExperimentalAppOverlayRegistration,
   ExperimentalSidebarFooterCardRegistration,
-  ExperimentalTitleBarCenterRegistration,
   ExperimentalSidebarEntryRegistration,
   ExperimentalThreadCompanionRegistration,
   ExperimentalCodeFenceRendererRegistration,
@@ -372,7 +371,6 @@ export interface CollectedPluginAppRegistrations {
   settingsSections: PluginSettingsSectionRegistration[];
   appOverlays: ExperimentalAppOverlayRegistration[];
   sidebarFooterCards: ExperimentalSidebarFooterCardRegistration[];
-  titleBarCenters: ExperimentalTitleBarCenterRegistration[];
   sidebarEntries: ExperimentalSidebarEntryRegistration[];
   navPanels: PluginNavPanelRegistration[];
   threadPanelActions: PluginThreadPanelActionRegistration[];
@@ -513,7 +511,6 @@ export function collectPluginAppRegistrations(
     settingsSections: [],
     appOverlays: [],
     sidebarFooterCards: [],
-    titleBarCenters: [],
     sidebarEntries: [],
     navPanels: [],
     threadPanelActions: [],
@@ -554,7 +551,6 @@ export function collectPluginAppRegistrations(
     settingsSection: new Set<string>(),
     appOverlay: new Set<string>(),
     sidebarFooterCard: new Set<string>(),
-    titleBarCenter: new Set<string>(),
     sidebarEntry: new Set<string>(),
     navPanel: new Set<string>(),
     threadPanelAction: new Set<string>(),
@@ -714,15 +710,6 @@ export function collectPluginAppRegistrations(
         const id = requireSlotId(kind, registration?.id);
         requireUniqueId(kind, seenIds.sidebarFooterCard, id);
         collected.sidebarFooterCards.push({
-          id,
-          component: requireComponent(kind, registration.component),
-        });
-      },
-      experimental_titleBarCenter(registration) {
-        const kind = "slots.experimental_titleBarCenter";
-        const id = requireSlotId(kind, registration?.id);
-        requireUniqueId(kind, seenIds.titleBarCenter, id);
-        collected.titleBarCenters.push({
           id,
           component: requireComponent(kind, registration.component),
         });

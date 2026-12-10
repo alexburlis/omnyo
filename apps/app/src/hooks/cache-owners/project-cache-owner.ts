@@ -12,7 +12,6 @@ import type {
   UpdateProjectRequest,
 } from "@omnyo/server-contract";
 import {
-  projectsQueryKey,
   sidebarNavigationQueryKey,
   threadsQueryKey,
 } from "../queries/query-keys";
@@ -91,7 +90,6 @@ interface BeginProjectUpdateTransactionArgs {
 
 export interface ProjectUpdateTransaction {
   patch: UpdateProjectRequest;
-  previousProjects: readonly ProjectResponse[] | undefined;
   previousSidebarNavigation: CachedSidebarNavigationSnapshot;
   projectId: string;
 }
@@ -114,7 +112,6 @@ interface BeginProjectDeleteTransactionArgs {
 
 export interface ProjectDeleteTransaction {
   affectedThreadIds: Set<string>;
-  previousProjects: readonly ProjectResponse[] | undefined;
   previousSidebarNavigation: CachedSidebarNavigationSnapshot;
   previousThreadLists: CachedThreadListSnapshot;
   projectId: string;
@@ -139,7 +136,6 @@ interface BeginProjectReorderTransactionArgs {
 
 export interface ProjectReorderTransaction {
   expectedOrderedIds: readonly string[] | null;
-  previousProjects: readonly ProjectResponse[] | undefined;
   previousSidebarNavigation: CachedSidebarNavigationSnapshot;
   projectId: string;
 }
@@ -190,7 +186,6 @@ interface BeginProjectSourceUpdateTransactionArgs {
 
 export interface ProjectSourceUpdateTransaction {
   path: string;
-  previousProjects: readonly ProjectResponse[] | undefined;
   previousSidebarNavigation: CachedSidebarNavigationSnapshot;
   projectId: string;
   sourceId: string;
@@ -214,7 +209,6 @@ interface BeginProjectSourceRemoveTransactionArgs {
 }
 
 export interface ProjectSourceRemoveTransaction {
-  previousProjects: readonly ProjectResponse[] | undefined;
   previousSidebarNavigation: CachedSidebarNavigationSnapshot;
   projectId: string;
   sourceId: string;
@@ -301,13 +295,6 @@ function getResolvedProjectIdSync(projectId: string): string {
   return resolvedProjectIds.get(projectId) ?? projectId;
 }
 
-function removeProjectFromProjectList(
-  currentProjects: readonly ProjectResponse[],
-  targetIds: ReadonlySet<string>,
-): ProjectResponse[] {
-  return currentProjects.filter((project) => !targetIds.has(project.id));
-}
-
 function removeProjectFromSidebarNavigation(
   currentNavigation: SidebarBootstrapResponse,
   targetIds: ReadonlySet<string>,
@@ -331,21 +318,6 @@ function projectToSidebarProject(
     threads: [],
     defaultExecutionOptions: null,
   };
-}
-
-function applyProjectToProjectList(
-  currentProjects: readonly ProjectResponse[],
-  project: ProjectResponse,
-): ProjectResponse[] {
-  if (
-    !currentProjects.some((currentProject) => currentProject.id === project.id)
-  ) {
-    return [...currentProjects, project];
-  }
-
-  return currentProjects.map((currentProject) =>
-    currentProject.id === project.id ? project : currentProject,
-  );
 }
 
 function applyProjectToSidebarNavigation(
@@ -416,11 +388,6 @@ function mapProjectsInCaches(
   queryClient: QueryClient,
   mapper: <T extends ProjectResponse>(project: T) => T,
 ): void {
-  patchCachedQueryData<ProjectResponse[]>(
-    queryClient,
-    projectsQueryKey(),
-    (projects) => projects?.map((project) => mapper(project)),
-  );
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
     sidebarNavigationQueryKey(),
@@ -515,39 +482,6 @@ function reorderEntriesByOrderedIds<T extends { id: string }>(
   ];
 }
 
-function restoreProjectInProjectList(
-  currentProjects: readonly ProjectResponse[] | undefined,
-  previousProjects: readonly ProjectResponse[] | undefined,
-  targetIds: ReadonlySet<string>,
-): ProjectResponse[] | undefined {
-  if (currentProjects === undefined || previousProjects === undefined) {
-    return currentProjects === undefined ? undefined : [...currentProjects];
-  }
-
-  if (currentProjects.some((project) => targetIds.has(project.id))) {
-    return currentProjects as ProjectResponse[];
-  }
-
-  const originalIndex = previousProjects.findIndex((project) =>
-    targetIds.has(project.id),
-  );
-
-  if (originalIndex === -1) {
-    return currentProjects as ProjectResponse[];
-  }
-
-  const original = previousProjects[originalIndex];
-
-  if (!original) {
-    return currentProjects as ProjectResponse[];
-  }
-
-  const restored = [...currentProjects];
-  restored.splice(Math.min(originalIndex, restored.length), 0, original);
-
-  return restored;
-}
-
 function restoreProjectInOrderedIds(
   currentIds: readonly string[],
   previousIds: readonly string[] | undefined,
@@ -640,7 +574,6 @@ export function beginProjectCreateTransaction({
   queryClient,
   request,
 }: BeginProjectCreateTransactionArgs): ProjectCreateTransaction {
-  void queryClient.cancelQueries({ queryKey: projectsQueryKey() });
   void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
 
   const optimisticProjectId = optimisticId ?? createOptimisticProjectId();
@@ -706,28 +639,6 @@ export function completeProjectCreateTransaction({
   resolvedProjectIds.set(optimisticProjectId, project.id);
   pendingProjectIdPromises.delete(optimisticProjectId);
   transaction.resolveProjectId(project.id);
-
-  patchCachedQueryData<ProjectResponse[]>(
-    queryClient,
-    projectsQueryKey(),
-    (currentProjects) => {
-      if (!currentProjects) {
-        return [project];
-      }
-
-      const withoutDuplicate = currentProjects.filter(
-        (entry) => entry.id !== project.id,
-      );
-
-      if (withoutDuplicate.some((entry) => entry.id === optimisticProjectId)) {
-        return withoutDuplicate.map((entry) =>
-          entry.id === optimisticProjectId ? project : entry,
-        );
-      }
-
-      return [...withoutDuplicate, project];
-    },
-  );
 
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
@@ -809,14 +720,6 @@ export function rollbackProjectCreateTransaction({
 
   const targetIds = new Set([optimisticProjectId]);
 
-  patchCachedQueryData<ProjectResponse[]>(
-    queryClient,
-    projectsQueryKey(),
-    (currentProjects) =>
-      currentProjects
-        ? removeProjectFromProjectList(currentProjects, targetIds)
-        : currentProjects,
-  );
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
     sidebarNavigationQueryKey(),
@@ -832,11 +735,7 @@ export function beginProjectUpdateTransaction({
   projectId,
   queryClient,
 }: BeginProjectUpdateTransactionArgs): ProjectUpdateTransaction {
-  void queryClient.cancelQueries({ queryKey: projectsQueryKey() });
   void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
-
-  const previousProjects =
-    queryClient.getQueryData<ProjectResponse[]>(projectsQueryKey());
 
   const previousSidebarNavigation =
     snapshotCachedSidebarNavigation(queryClient);
@@ -851,7 +750,6 @@ export function beginProjectUpdateTransaction({
 
   return {
     patch,
-    previousProjects,
     previousSidebarNavigation,
     projectId,
   };
@@ -877,10 +775,6 @@ export function rollbackProjectUpdateTransaction({
   }
 
   const targetIds = projectIdCandidates(transaction.projectId);
-
-  const previousProjectByList = transaction.previousProjects?.find((entry) =>
-    targetIds.has(entry.id),
-  );
 
   const previousSidebarProject =
     transaction.previousSidebarNavigation &&
@@ -914,16 +808,6 @@ export function rollbackProjectUpdateTransaction({
     };
   };
 
-  patchCachedQueryData<ProjectResponse[]>(
-    queryClient,
-    projectsQueryKey(),
-    (projects) =>
-      projects?.map((current) =>
-        targetIds.has(current.id)
-          ? restoreFields(current, previousProjectByList)
-          : current,
-      ),
-  );
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
     sidebarNavigationQueryKey(),
@@ -958,12 +842,8 @@ export function beginProjectDeleteTransaction({
   projectId,
   queryClient,
 }: BeginProjectDeleteTransactionArgs): ProjectDeleteTransaction {
-  void queryClient.cancelQueries({ queryKey: projectsQueryKey() });
   void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
   void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
-
-  const previousProjects =
-    queryClient.getQueryData<ProjectResponse[]>(projectsQueryKey());
 
   const previousSidebarNavigation =
     snapshotCachedSidebarNavigation(queryClient);
@@ -999,14 +879,6 @@ export function beginProjectDeleteTransaction({
     }
   }
 
-  patchCachedQueryData<ProjectResponse[]>(
-    queryClient,
-    projectsQueryKey(),
-    (currentProjects) =>
-      currentProjects
-        ? removeProjectFromProjectList(currentProjects, targetIds)
-        : currentProjects,
-  );
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
     sidebarNavigationQueryKey(),
@@ -1021,7 +893,6 @@ export function beginProjectDeleteTransaction({
 
   return {
     affectedThreadIds,
-    previousProjects,
     previousSidebarNavigation,
     previousThreadLists,
     projectId,
@@ -1054,16 +925,6 @@ export function rollbackProjectDeleteTransaction({
 
   const targetIds = projectIdCandidates(transaction.projectId);
 
-  patchCachedQueryData<ProjectResponse[]>(
-    queryClient,
-    projectsQueryKey(),
-    (currentProjects) =>
-      restoreProjectInProjectList(
-        currentProjects,
-        transaction.previousProjects,
-        targetIds,
-      ),
-  );
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
     sidebarNavigationQueryKey(),
@@ -1097,11 +958,7 @@ export function beginProjectReorderTransaction({
   projectId,
   queryClient,
 }: BeginProjectReorderTransactionArgs): ProjectReorderTransaction {
-  void queryClient.cancelQueries({ queryKey: projectsQueryKey() });
   void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
-
-  const previousProjects =
-    queryClient.getQueryData<ProjectResponse[]>(projectsQueryKey());
 
   const previousSidebarNavigation =
     snapshotCachedSidebarNavigation(queryClient);
@@ -1116,24 +973,6 @@ export function beginProjectReorderTransaction({
 
   let expectedOrderedIds: readonly string[] | null = null;
 
-  patchCachedQueryData<ProjectResponse[]>(
-    queryClient,
-    projectsQueryKey(),
-    (projects) => {
-      if (!projects) {
-        return projects;
-      }
-
-      const nextIds = reorderIdsByNeighbors(
-        projects.map((entry) => entry.id),
-        targetIds,
-        previousTargetIds,
-        nextTargetIds,
-      );
-
-      return reorderEntriesByOrderedIds(projects, nextIds);
-    },
-  );
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
     sidebarNavigationQueryKey(),
@@ -1171,7 +1010,6 @@ export function beginProjectReorderTransaction({
 
   return {
     expectedOrderedIds,
-    previousProjects,
     previousSidebarNavigation,
     projectId,
   };
@@ -1205,11 +1043,6 @@ export function completeProjectReorderTransaction({
     return;
   }
 
-  patchCachedQueryData<ProjectResponse[]>(
-    queryClient,
-    projectsQueryKey(),
-    () => [...projects],
-  );
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
     sidebarNavigationQueryKey(),
@@ -1257,17 +1090,6 @@ export function rollbackProjectReorderTransaction({
     return;
   }
 
-  if (transaction.previousProjects !== undefined) {
-    const previousOrder = transaction.previousProjects.map((entry) => entry.id);
-
-    patchCachedQueryData<ProjectResponse[]>(
-      queryClient,
-      projectsQueryKey(),
-      (current) =>
-        current ? reorderEntriesByOrderedIds(current, previousOrder) : current,
-    );
-  }
-
   if (transaction.previousSidebarNavigation !== undefined) {
     const previousOrderedIds =
       transaction.previousSidebarNavigation.orderedProjectIds;
@@ -1299,7 +1121,6 @@ export function beginProjectSourceAddLocalTransaction({
   projectId,
   queryClient,
 }: BeginProjectSourceAddLocalTransactionArgs): ProjectSourceAddLocalTransaction {
-  void queryClient.cancelQueries({ queryKey: projectsQueryKey() });
   void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
 
   const now = Date.now();
@@ -1441,11 +1262,7 @@ export function beginProjectSourceUpdateTransaction({
   queryClient,
   sourceId,
 }: BeginProjectSourceUpdateTransactionArgs): ProjectSourceUpdateTransaction {
-  void queryClient.cancelQueries({ queryKey: projectsQueryKey() });
   void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
-
-  const previousProjects =
-    queryClient.getQueryData<ProjectResponse[]>(projectsQueryKey());
 
   const previousSidebarNavigation =
     snapshotCachedSidebarNavigation(queryClient);
@@ -1466,7 +1283,6 @@ export function beginProjectSourceUpdateTransaction({
 
   return {
     path,
-    previousProjects,
     previousSidebarNavigation,
     projectId,
     sourceId,
@@ -1545,21 +1361,6 @@ export function rollbackProjectSourceUpdateTransaction({
     };
   };
 
-  patchCachedQueryData<ProjectResponse[]>(
-    queryClient,
-    projectsQueryKey(),
-    (projects) =>
-      projects?.map((project) =>
-        targetProjectIds.has(project.id)
-          ? restoreSourceInProject(
-              project,
-              transaction.previousProjects?.find((entry) =>
-                targetProjectIds.has(entry.id),
-              ),
-            )
-          : project,
-      ),
-  );
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
     sidebarNavigationQueryKey(),
@@ -1600,11 +1401,7 @@ export function beginProjectSourceRemoveTransaction({
   queryClient,
   sourceId,
 }: BeginProjectSourceRemoveTransactionArgs): ProjectSourceRemoveTransaction {
-  void queryClient.cancelQueries({ queryKey: projectsQueryKey() });
   void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
-
-  const previousProjects =
-    queryClient.getQueryData<ProjectResponse[]>(projectsQueryKey());
 
   const previousSidebarNavigation =
     snapshotCachedSidebarNavigation(queryClient);
@@ -1624,7 +1421,6 @@ export function beginProjectSourceRemoveTransaction({
   );
 
   return {
-    previousProjects,
     previousSidebarNavigation,
     projectId,
     sourceId,
@@ -1695,21 +1491,6 @@ export function rollbackProjectSourceRemoveTransaction({
     };
   };
 
-  patchCachedQueryData<ProjectResponse[]>(
-    queryClient,
-    projectsQueryKey(),
-    (projects) =>
-      projects?.map((project) =>
-        targetProjectIds.has(project.id)
-          ? restoreRemovedSource(
-              project,
-              transaction.previousProjects?.find((entry) =>
-                targetProjectIds.has(entry.id),
-              ),
-            )
-          : project,
-      ),
-  );
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
     sidebarNavigationQueryKey(),
@@ -1749,13 +1530,6 @@ export function applyProjectCreateResult({
   project,
   queryClient,
 }: ApplyProjectCreateResultArgs): void {
-  queryClient.setQueryData<ProjectResponse[]>(
-    projectsQueryKey(),
-    (currentProjects) =>
-      currentProjects
-        ? applyProjectToProjectList(currentProjects, project)
-        : [project],
-  );
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
     sidebarNavigationQueryKey(),
@@ -1770,9 +1544,6 @@ export function applyProjectUpdateResult({
   project,
   queryClient,
 }: ApplyProjectCreateResultArgs): void {
-  queryClient.setQueryData<ProjectResponse[]>(projectsQueryKey(), (projects) =>
-    projects?.map((current) => (current.id === project.id ? project : current)),
-  );
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
     sidebarNavigationQueryKey(),
@@ -1789,13 +1560,6 @@ export function applyProjectDeleteResult({
 }: ApplyProjectDeleteResultArgs): void {
   const targetIds = new Set([projectId]);
 
-  queryClient.setQueryData<ProjectResponse[]>(
-    projectsQueryKey(),
-    (currentProjects) =>
-      currentProjects
-        ? removeProjectFromProjectList(currentProjects, targetIds)
-        : currentProjects,
-  );
   patchCachedQueryData<SidebarBootstrapResponse>(
     queryClient,
     sidebarNavigationQueryKey(),

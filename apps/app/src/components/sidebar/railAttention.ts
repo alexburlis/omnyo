@@ -164,10 +164,11 @@ export const EMPTY_INBOX_TRIAGE: Readonly<InboxTriageCounts> = {
 
 export function inboxTriage(
   threads: readonly ThreadListEntry[],
+  precomputedRoots?: readonly RailRoot[],
 ): InboxTriageCounts {
   const counts = { ...EMPTY_INBOX_TRIAGE };
 
-  for (const root of railRoots(threads)) {
+  for (const root of precomputedRoots ?? railRoots(threads)) {
     if (root.state === "failed") {
       counts.failed += 1;
     } else if (root.state === "needs") {

@@ -118,12 +118,13 @@ test("sidebar footer opens the drawer without a floating launcher and navigates 
   t.after(() => view.unmount());
   assert.equal(view.container.querySelector(".wd-global, .wd-launcher"), null);
   assert.equal(view.queryByRole("button"), null);
-  const footer = app.sidebarFooterActions.find(
-    (action) => action.id === "actions",
-  )!;
-  assert.equal(footer.title, "Your actions");
+  const footer = app.experimentalSidebarFooterItems.find(
+    (item) => item.id === "actions",
+  );
+  assert.equal(footer?.kind, "action");
+  assert.equal(footer.label, "Your actions");
   await act(async () => {
-    await footer.run({ openSettings() {} });
+    await footer.onActivate({ openPluginDetails() {} });
   });
   await view.findByRole("dialog");
   await view.findByText(action.summary);
@@ -240,8 +241,12 @@ test("decline removes the card and updates counts and drawer without a realtime 
   page.unmount();
   const drawer = renderSlot(app.appOverlays[0], {}, { rpc });
   t.after(() => drawer.unmount());
+  const footer = app.experimentalSidebarFooterItems.find(
+    (item) => item.id === "actions",
+  );
+  assert.equal(footer?.kind, "action");
   await act(async () => {
-    await app.sidebarFooterActions[0].run({ openSettings() {} });
+    await footer.onActivate({ openPluginDetails() {} });
   });
   await drawer.findByRole("dialog");
   await waitFor(() =>

@@ -8,7 +8,6 @@ import {
   makeSidebarBootstrapResponse,
 } from "@/test/fixtures/projects";
 import {
-  projectsQueryKey,
   sidebarNavigationQueryKey,
   threadsQueryKey,
 } from "../queries/query-keys";
@@ -87,9 +86,6 @@ describe("project optimistic transactions", () => {
     const optimisticId = createOptimisticProjectId();
     expect(isOptimisticProjectId(optimisticId)).toBe(true);
 
-    queryClient.setQueryData(projectsQueryKey(), [
-      makeProjectResponse({ id: "proj_existing", name: "Existing" }),
-    ]);
     queryClient.setQueryData(
       sidebarNavigationQueryKey(),
       makeSidebarBootstrapResponse({
@@ -112,7 +108,6 @@ describe("project optimistic transactions", () => {
       },
     });
 
-    expect(queryClient.getQueryData(projectsQueryKey())).toHaveLength(2);
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toMatchObject(
       {
         orderedProjectIds: ["proj_existing", "proj_personal", optimisticId],
@@ -147,10 +142,6 @@ describe("project optimistic transactions", () => {
     await expect(resolvePendingProjectId(optimisticId)).resolves.toBe(
       "proj_real",
     );
-    expect(queryClient.getQueryData(projectsQueryKey())).toEqual([
-      expect.objectContaining({ id: "proj_existing" }),
-      realProject,
-    ]);
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toMatchObject(
       {
         orderedProjectIds: ["proj_existing", "proj_personal", "proj_real"],
@@ -164,7 +155,6 @@ describe("project optimistic transactions", () => {
 
   it("rolls back optimistic project creation and rejects pending ID resolution", async () => {
     const queryClient = new QueryClient();
-    queryClient.setQueryData(projectsQueryKey(), []);
     queryClient.setQueryData(
       sidebarNavigationQueryKey(),
       makeSidebarBootstrapResponse({
@@ -192,7 +182,6 @@ describe("project optimistic transactions", () => {
     });
 
     await expect(pendingResolution).rejects.toThrow("create failed");
-    expect(queryClient.getQueryData(projectsQueryKey())).toEqual([]);
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toMatchObject(
       {
         orderedProjectIds: ["proj_personal"],
@@ -215,14 +204,6 @@ describe("project optimistic transactions", () => {
       name: "Original",
     });
 
-    queryClient.setQueryData(projectsQueryKey(), [
-      makeProjectResponse({ id: "proj_1", name: "Original" }),
-      makeProjectResponse({
-        id: "proj_personal",
-        kind: "personal",
-        name: "Personal",
-      }),
-    ]);
     queryClient.setQueryData(
       sidebarNavigationQueryKey(),
       makeSidebarBootstrapResponse({
@@ -243,10 +224,6 @@ describe("project optimistic transactions", () => {
         personalProject: expect.objectContaining({ name: "My Space" }),
       },
     );
-    expect(queryClient.getQueryData(projectsQueryKey())).toEqual([
-      expect.objectContaining({ id: "proj_1", name: "Original" }),
-      expect.objectContaining({ id: "proj_personal", name: "My Space" }),
-    ]);
 
     rollbackProjectUpdateTransaction({ queryClient, transaction: personalTx });
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toMatchObject(
@@ -281,9 +258,6 @@ describe("project optimistic transactions", () => {
       threads: [makeThreadListEntry({ id: "thr_1", projectId: "proj_1" })],
     });
 
-    queryClient.setQueryData(projectsQueryKey(), [
-      makeProjectResponse({ id: "proj_1", name: "Delete me" }),
-    ]);
     queryClient.setQueryData(
       sidebarNavigationQueryKey(),
       makeSidebarBootstrapResponse({
@@ -301,7 +275,6 @@ describe("project optimistic transactions", () => {
       queryClient,
     });
 
-    expect(queryClient.getQueryData(projectsQueryKey())).toEqual([]);
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toMatchObject(
       {
         orderedProjectIds: ["proj_personal"],
@@ -313,9 +286,6 @@ describe("project optimistic transactions", () => {
     ]);
 
     rollbackProjectDeleteTransaction({ queryClient, transaction });
-    expect(queryClient.getQueryData(projectsQueryKey())).toEqual([
-      expect.objectContaining({ id: "proj_1" }),
-    ]);
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toMatchObject(
       {
         orderedProjectIds: ["proj_1", "proj_personal"],
@@ -330,16 +300,16 @@ describe("project optimistic transactions", () => {
     });
 
     completeProjectDeleteTransaction({ queryClient, transaction: tx2 });
-    expect(queryClient.getQueryData(projectsQueryKey())).toEqual([]);
+    expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toMatchObject(
+      {
+        orderedProjectIds: ["proj_personal"],
+        projects: [],
+      },
+    );
   });
 
   it("reorders projects optimistically and rolls back on failure", () => {
     const queryClient = new QueryClient();
-    queryClient.setQueryData(projectsQueryKey(), [
-      makeProjectResponse({ id: "proj_a", name: "A" }),
-      makeProjectResponse({ id: "proj_b", name: "B" }),
-      makeProjectResponse({ id: "proj_c", name: "C" }),
-    ]);
     queryClient.setQueryData(
       sidebarNavigationQueryKey(),
       makeSidebarBootstrapResponse({
@@ -399,9 +369,6 @@ describe("project optimistic transactions", () => {
     const queryClient = new QueryClient();
     const initialSource = makeSource({ id: "src_1", projectId: "proj_1" });
 
-    queryClient.setQueryData(projectsQueryKey(), [
-      makeProjectResponse({ id: "proj_1", sources: [initialSource] }),
-    ]);
     queryClient.setQueryData(
       sidebarNavigationQueryKey(),
       makeSidebarBootstrapResponse({
@@ -414,6 +381,11 @@ describe("project optimistic transactions", () => {
       }),
     );
 
+    const getSources = () =>
+      queryClient.getQueryData<ReturnType<typeof makeSidebarBootstrapResponse>>(
+        sidebarNavigationQueryKey(),
+      )?.projects[0]?.sources;
+
     const addTx = beginProjectSourceAddLocalTransaction({
       projectId: "proj_1",
       hostId: "host_2",
@@ -421,22 +393,14 @@ describe("project optimistic transactions", () => {
       queryClient,
     });
 
-    expect(
-      queryClient.getQueryData<ReturnType<typeof makeProjectResponse>[]>(
-        projectsQueryKey(),
-      )?.[0]?.sources,
-    ).toHaveLength(2);
+    expect(getSources()).toHaveLength(2);
 
     rollbackProjectSourceAddLocalTransaction({
       error: new Error("add failed"),
       queryClient,
       transaction: addTx,
     });
-    expect(
-      queryClient.getQueryData<ReturnType<typeof makeProjectResponse>[]>(
-        projectsQueryKey(),
-      )?.[0]?.sources,
-    ).toEqual([initialSource]);
+    expect(getSources()).toEqual([initialSource]);
 
     const addTx2 = beginProjectSourceAddLocalTransaction({
       projectId: "proj_1",
@@ -459,11 +423,7 @@ describe("project optimistic transactions", () => {
       transaction: addTx2,
     });
 
-    expect(
-      queryClient.getQueryData<ReturnType<typeof makeProjectResponse>[]>(
-        projectsQueryKey(),
-      )?.[0]?.sources,
-    ).toEqual([initialSource, realSource]);
+    expect(getSources()).toEqual([initialSource, realSource]);
 
     const removeTx = beginProjectSourceRemoveTransaction({
       projectId: "proj_1",
@@ -471,20 +431,12 @@ describe("project optimistic transactions", () => {
       queryClient,
     });
 
-    expect(
-      queryClient.getQueryData<ReturnType<typeof makeProjectResponse>[]>(
-        projectsQueryKey(),
-      )?.[0]?.sources,
-    ).toEqual([initialSource]);
+    expect(getSources()).toEqual([initialSource]);
 
     rollbackProjectSourceRemoveTransaction({
       queryClient,
       transaction: removeTx,
     });
-    expect(
-      queryClient.getQueryData<ReturnType<typeof makeProjectResponse>[]>(
-        projectsQueryKey(),
-      )?.[0]?.sources,
-    ).toEqual([initialSource, realSource]);
+    expect(getSources()).toEqual([initialSource, realSource]);
   });
 });

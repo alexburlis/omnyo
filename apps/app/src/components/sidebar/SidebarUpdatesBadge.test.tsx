@@ -6,7 +6,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -24,12 +23,6 @@ import type {
 import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
-import {
-  closeAppUpdateResultDetails,
-  getAppUpdateResultDetailsSnapshot,
-} from "@/components/app-update/app-update-details-store";
-
-const applyAppUpdateMock = vi.hoisted(() => vi.fn());
 
 const { inventoryStore, runningJobKeyStore } = vi.hoisted(() => {
   function createStore<T>(initial: T) {
@@ -91,7 +84,6 @@ vi.mock("@/lib/sdk", async () => {
 
   return {
     sdk: {
-      system: { applyAppUpdate: applyAppUpdateMock },
       providers: {
         list: vi.fn(async () => [
           provider({ id: "claude-code", displayName: "Claude Code" }),
@@ -107,13 +99,11 @@ vi.mock("@/lib/ws", () => ({
 }));
 
 afterEach(() => {
-  closeAppUpdateResultDetails();
   cleanup();
   delete window.omnyoDesktop;
   window.localStorage.clear();
   runningJobKeyStore.set(null);
   inventoryStore.set({});
-  applyAppUpdateMock.mockReset();
 });
 
 function privateAppUpdate(
@@ -217,10 +207,7 @@ function machine(
   };
 }
 
-function renderBadge(
-  inventory: Partial<UpdateInventory>,
-  { compact = false }: { compact?: boolean } = {},
-) {
+function renderBadge(inventory: Partial<UpdateInventory>) {
   setInventory({
     isLoading: false,
     systemVersion: undefined,
@@ -235,14 +222,14 @@ function renderBadge(
   });
   const { wrapper } = createQueryClientTestHarness();
 
-  return render(<BadgeHarness compact={compact} />, { wrapper });
+  return render(<BadgeHarness />, { wrapper });
 }
 
-function BadgeHarness({ compact = false }: { compact?: boolean }) {
+function BadgeHarness() {
   return (
     <MemoryRouter>
       <TooltipProvider>
-        <SidebarUpdatesBadge compact={compact} />
+        <SidebarUpdatesBadge />
       </TooltipProvider>
     </MemoryRouter>
   );
@@ -258,18 +245,8 @@ describe("SidebarUpdatesBadge", () => {
     expect(result.container.innerHTML).toBe("");
   });
 
-  it("shows only the Omnyo chip for an Omnyo-only update", () => {
-    renderBadge({ appUpdateAvailable: true });
-
-    expect(screen.getByTestId("sidebar-updates-badge-omnyo")).toBeTruthy();
-    expect(screen.queryByTestId("sidebar-updates-badge-providers")).toBeNull();
-  });
-
   it("shows one compact update button with itemized tooltip linking to Settings", async () => {
-    renderBadge(
-      { appUpdateAvailable: true, appUpdate: privateAppUpdate() },
-      { compact: true },
-    );
+    renderBadge({ appUpdateAvailable: true, appUpdate: privateAppUpdate() });
 
     const chip = screen.getByTestId("sidebar-updates-badge");
 
@@ -286,98 +263,7 @@ describe("SidebarUpdatesBadge", () => {
     expect(chip.textContent).toBe("");
   });
 
-  it("forces a waiting idle-only update from the bottom bar after one confirmation", async () => {
-    const appUpdate = privateAppUpdate({
-      activity: {
-        code: null,
-        output: [],
-        phase: "preparing",
-        startedAt: "2026-10-27T18:00:00.000Z",
-        step: "Waiting for idle",
-        targetVersion: "0.46.170+private.1",
-      },
-      available: {
-        activation: "idle-only",
-        channel: "private",
-        commit: "b".repeat(40),
-        commitCount: null,
-        subjects: [],
-        version: "0.46.170+private.1",
-      },
-      installsWhenIdle: true,
-      runningThreadCount: 2,
-    });
-
-    applyAppUpdateMock.mockResolvedValue(
-      privateAppUpdate({
-        activity: {
-          output: [],
-          phase: "preparing",
-          startedAt: "2026-10-27T18:00:00.000Z",
-          step: "Preparing runtime",
-          targetVersion: "0.46.170+private.1",
-        },
-        runningThreadCount: 2,
-      }),
-    );
-    renderBadge({ appUpdateAvailable: true, appUpdate });
-
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Server update waits for idle chats. Click to force update",
-      }),
-    );
-
-    expect(
-      await screen.findByText("Update Omnyo to 0.46.170+private.1?"),
-    ).toBeTruthy();
-    expect(
-      screen.getByText(
-        "2 running chats pause now and resume automatically after Omnyo updates.",
-      ),
-    ).toBeTruthy();
-
-    expect(applyAppUpdateMock).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Update now" }));
-
-    await waitFor(() =>
-      expect(applyAppUpdateMock).toHaveBeenCalledWith({
-        confirmInterruptingThreads: true,
-      }),
-    );
-    expect(applyAppUpdateMock).toHaveBeenCalledOnce();
-    await waitFor(() =>
-      expect(
-        screen.queryByText("Update Omnyo to 0.46.170+private.1?"),
-      ).toBeNull(),
-    );
-  });
-
-  it("offers update-now for an update that is waiting for idle chats", () => {
-    const stopsRunningChatsAt = "2026-10-27T18:10:00.000Z";
-
-    renderBadge({
-      appUpdateAvailable: true,
-      appUpdate: privateAppUpdate({
-        activity: {
-          phase: "draining",
-          startedAt: "2026-10-27T18:00:00.000Z",
-          stopsRunningChatsAt,
-          targetVersion: "0.46.170+private.1",
-        },
-        installsWhenIdle: true,
-        runningThreadCount: 1,
-      }),
-    });
-
-    expect(
-      screen.getByRole("button", {
-        name: "Server update waits for idle chats (or force now). Click to force update",
-      }),
-    ).toBeTruthy();
-  });
-
-  it("shows the actual pause stage and links to update details", () => {
+  it("shows a loading spinner during update progress steps", () => {
     renderBadge({
       appUpdateAvailable: true,
       appUpdate: privateAppUpdate({
@@ -391,84 +277,16 @@ describe("SidebarUpdatesBadge", () => {
       }),
     });
 
-    expect(screen.getByRole("status", { name: "Pausing chats" })).toBeTruthy();
+    const badge = screen.getByTestId("sidebar-updates-badge");
+    expect(badge.getAttribute("aria-label")).toBe("Pausing chats");
     expect(
-      screen.getByRole("link", { name: "Pausing chats" }).textContent,
-    ).toBe("Pausing chats");
-    expect(screen.queryByRole("button", { name: /update/i })).toBeNull();
+      badge
+        .querySelector('[data-icon="Loading"]')
+        ?.classList.contains("animate-spin"),
+    ).toBe(true);
   });
 
-  it("keeps an acknowledged failure accessible and offers a retry", () => {
-    const failed = {
-      acknowledged: true,
-      errorCode: "runtime_update_busy",
-      finishedAt: "2026-11-01T06:24:56.542Z",
-      from: { commit: null, version: "0.46.169+private.1" },
-      id: "failed-update",
-      logTail: [],
-      message: "The worker is still busy. Chats resumed.",
-      outcome: "failed" as const,
-      phase: "prepare" as const,
-      to: { commit: null, version: "0.46.170+private.1" },
-    };
-
-    renderBadge({
-      appUpdateAvailable: true,
-      appUpdate: privateAppUpdate({ lastResult: failed }),
-    });
-
-    expect(
-      screen.getByRole("button", { name: "Retry Server update" }).textContent,
-    ).toBe("Retry Server");
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show Omnyo update failure details" }),
-    );
-    expect(getAppUpdateResultDetailsSnapshot()).toEqual(failed);
-  });
-
-  it.each([
-    ["Preparing runtime", "Preparing update"],
-    ["Waiting for worker", "Waiting for worker"],
-    ["Restarting", "Waiting for worker"],
-  ])("shows %s as %s before the restart starts", (step, label) => {
-    renderBadge({
-      appUpdateAvailable: true,
-      appUpdate: privateAppUpdate({
-        activity: {
-          output: [],
-          phase: "preparing",
-          startedAt: "2026-11-01T06:20:00.000Z",
-          step,
-          targetVersion: "0.46.170+private.1",
-        },
-      }),
-    });
-
-    expect(screen.getByRole("link", { name: label })).toBeDefined();
-    expect(screen.queryByText("Restarting Omnyo")).toBeNull();
-  });
-
-  it("shows Restarting Omnyo after the forced restart handoff", () => {
-    renderBadge({
-      appUpdateAvailable: true,
-      appUpdate: privateAppUpdate({
-        activity: {
-          output: [],
-          phase: "preparing",
-          startedAt: "2026-11-01T06:20:00.000Z",
-          step: "Restarting Omnyo",
-          targetVersion: "0.46.170+private.1",
-        },
-      }),
-    });
-
-    expect(
-      screen.getByRole("link", { name: "Restarting Omnyo" }),
-    ).toBeDefined();
-    expect(screen.queryByText("Waiting for worker")).toBeNull();
-  });
-
-  it("shows Restarting Omnyo while the launcher restarts", () => {
+  it("shows Restarting Omnyo in the summary while the launcher restarts", () => {
     renderBadge({
       appUpdateAvailable: true,
       appUpdate: privateAppUpdate({
@@ -482,11 +300,11 @@ describe("SidebarUpdatesBadge", () => {
     });
 
     expect(
-      screen.getByRole("link", { name: "Restarting Omnyo" }),
-    ).toBeDefined();
+      screen.getByTestId("sidebar-updates-badge").getAttribute("aria-label"),
+    ).toBe("Restarting Omnyo");
   });
 
-  it("shows a recovery blocker instead of an endless progress spinner", () => {
+  it("shows a warning icon instead of a spinner when an update is blocked", () => {
     renderBadge({
       appUpdate: privateAppUpdate({
         activity: {
@@ -504,33 +322,41 @@ describe("SidebarUpdatesBadge", () => {
       }),
     });
 
-    const blocked = screen.getByRole("link", { name: "Update blocked" });
-    expect(blocked.querySelector(".animate-spin")).toBeNull();
+    const badge = screen.getByTestId("sidebar-updates-badge");
+    expect(badge.getAttribute("aria-label")).toBe("Server update blocked");
+    expect(badge.querySelector(".animate-spin")).toBeNull();
+    expect(badge.querySelector('[data-icon="AlertTriangle"]')).not.toBeNull();
   });
 
-  it("relaunches into a downloaded desktop update from the sidebar", () => {
+  it("exposes Relaunch Desktop in the badge context menu when downloaded", async () => {
     const installUpdate = vi.fn(async () => {});
+
+    const desktopInfo = {
+      downloadState: "downloaded" as const,
+      lastCheckedAt: "2026-10-18T10:00:00.000Z",
+      latestVersion: "0.46.20",
+      pendingVersion: "0.46.20",
+      platform: "macos" as const,
+      updateAvailable: true,
+      updateDownloaded: true,
+      version: "0.46.19",
+    };
+
     window.omnyoDesktop = {
-      ...createOmnyoDesktopApi({
-        downloadState: "downloaded",
-        lastCheckedAt: "2026-10-18T10:00:00.000Z",
-        latestVersion: "0.46.20",
-        pendingVersion: "0.46.20",
-        platform: "macos",
-        updateAvailable: true,
-        updateDownloaded: true,
-        version: "0.46.19",
-      }),
+      ...createOmnyoDesktopApi(desktopInfo),
       installUpdate,
     };
-    renderBadge({ desktopUpdateReady: true });
+    renderBadge({ desktopUpdateReady: true, desktopInfo });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Relaunch Omnyo Desktop" }),
+    const badge = screen.getByTestId("sidebar-updates-badge");
+    expect(badge.getAttribute("aria-label")).toBe(
+      "Desktop 0.46.20 ready to relaunch",
     );
-
+    fireEvent.contextMenu(badge);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Relaunch Desktop" }),
+    );
     expect(installUpdate).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId("sidebar-updates-badge-omnyo")).toBeNull();
   });
 
   it("acknowledges offline machines across reloads without suppressing real updates", () => {
@@ -546,7 +372,7 @@ describe("SidebarUpdatesBadge", () => {
     });
 
     renderBadge({ machines: [offline] });
-    expect(screen.queryByTestId("sidebar-updates-badge-omnyo")).toBeNull();
+    expect(screen.queryByTestId("sidebar-updates-badge")).toBeNull();
 
     const warning = screen.getByRole("link", {
       name: "Work laptop is offline",
@@ -569,7 +395,7 @@ describe("SidebarUpdatesBadge", () => {
       appUpdateAvailable: true,
     });
     expect(screen.queryByTestId("sidebar-machines-attention-badge")).toBeNull();
-    expect(screen.getByTestId("sidebar-updates-badge-omnyo")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-updates-badge")).toBeTruthy();
     cleanup();
 
     renderBadge({
@@ -579,24 +405,21 @@ describe("SidebarUpdatesBadge", () => {
   });
 
   it("shows the footer machine warning as a borderless icon button only while a machine needs attention", () => {
-    renderBadge({ machines: [] }, { compact: true });
+    renderBadge({ machines: [] });
     expect(screen.queryByTestId("sidebar-machines-attention-badge")).toBeNull();
     cleanup();
 
-    renderBadge(
-      {
-        machines: [
-          machine({
-            host: makeHost({
-              id: "offline",
-              name: "Work laptop",
-              status: "disconnected",
-            }),
+    renderBadge({
+      machines: [
+        machine({
+          host: makeHost({
+            id: "offline",
+            name: "Work laptop",
+            status: "disconnected",
           }),
-        ],
-      },
-      { compact: true },
-    );
+        }),
+      ],
+    });
 
     const warning = screen.getByRole("link", {
       name: "Work laptop is offline",
@@ -612,28 +435,25 @@ describe("SidebarUpdatesBadge", () => {
   });
 
   it("uses a distinct machine icon alongside the compact update warning triangle", () => {
-    renderBadge(
-      {
-        appUpdateAvailable: true,
-        appUpdate: privateAppUpdate({
-          blocked: {
-            code: "app_update_handoff_uncertain",
-            reason: "update-unreadable",
-            message: "The active web interface changed.",
-          },
-        }),
-        machines: [
-          machine({
-            host: makeHost({
-              id: "offline",
-              name: "3090",
-              status: "disconnected",
-            }),
+    renderBadge({
+      appUpdateAvailable: true,
+      appUpdate: privateAppUpdate({
+        blocked: {
+          code: "app_update_handoff_uncertain",
+          reason: "update-unreadable",
+          message: "The active web interface changed.",
+        },
+      }),
+      machines: [
+        machine({
+          host: makeHost({
+            id: "offline",
+            name: "3090",
+            status: "disconnected",
           }),
-        ],
-      },
-      { compact: true },
-    );
+        }),
+      ],
+    });
 
     const machineWarning = screen.getByTestId(
       "sidebar-machines-attention-badge",
@@ -654,26 +474,23 @@ describe("SidebarUpdatesBadge", () => {
   });
 
   it("keeps the footer update failure a labelled borderless warning", () => {
-    renderBadge(
-      {
-        appUpdateAvailable: true,
-        appUpdate: privateAppUpdate({
-          lastResult: {
-            acknowledged: false,
-            errorCode: "runtime_update_busy",
-            finishedAt: "2026-11-01T06:24:56.542Z",
-            from: { commit: null, version: "0.46.169+private.1" },
-            id: "failed-update",
-            logTail: [],
-            message: "The worker is still busy. Chats resumed.",
-            outcome: "failed" as const,
-            phase: "prepare" as const,
-            to: { commit: null, version: "0.46.170+private.1" },
-          },
-        }),
-      },
-      { compact: true },
-    );
+    renderBadge({
+      appUpdateAvailable: true,
+      appUpdate: privateAppUpdate({
+        lastResult: {
+          acknowledged: false,
+          errorCode: "runtime_update_busy",
+          finishedAt: "2026-11-01T06:24:56.542Z",
+          from: { commit: null, version: "0.46.169+private.1" },
+          id: "failed-update",
+          logTail: [],
+          message: "The worker is still busy. Chats resumed.",
+          outcome: "failed" as const,
+          phase: "prepare" as const,
+          to: { commit: null, version: "0.46.170+private.1" },
+        },
+      }),
+    });
 
     const failure = screen.getByTestId("sidebar-updates-badge");
 
@@ -721,22 +538,7 @@ describe("SidebarUpdatesBadge", () => {
     expect(screen.queryByTestId("sidebar-machines-attention-badge")).toBeNull();
   });
 
-  it("shows only the provider chip when Omnyo itself is current", () => {
-    renderBadge({
-      machines: [
-        machine({ issues: [providerIssue("claude-code", "Claude Code")] }),
-      ],
-    });
-
-    expect(screen.queryByTestId("sidebar-updates-badge-omnyo")).toBeNull();
-    expect(
-      screen
-        .getByTestId("sidebar-updates-badge-providers")
-        .getAttribute("aria-label"),
-    ).toBe("Claude Code update available");
-  });
-
-  it("shows loading while a provider update runs and restores the download icon when it settles", () => {
+  it("shows provider update summary and loading spinner when a CLI update runs", () => {
     runningJobKeyStore.set("host-1:claude-code");
 
     renderBadge({
@@ -745,19 +547,24 @@ describe("SidebarUpdatesBadge", () => {
       ],
     });
 
-    const providerChip = screen.getByTestId("sidebar-updates-badge-providers");
-    const loadingIcon = providerChip.querySelector('[data-icon="Loading"]');
-    expect(loadingIcon).toBeTruthy();
-    expect(loadingIcon?.classList.contains("animate-spin")).toBe(true);
-    expect(providerChip.querySelector('[data-icon="Download"]')).toBeNull();
+    const badge = screen.getByTestId("sidebar-updates-badge");
+    expect(badge.getAttribute("aria-label")).toBe("Updating Claude Code");
+    expect(
+      badge
+        .querySelector('[data-icon="Loading"]')
+        ?.classList.contains("animate-spin"),
+    ).toBe(true);
 
     act(() => runningJobKeyStore.set(null));
 
-    expect(providerChip.querySelector('[data-icon="Loading"]')).toBeNull();
-    expect(providerChip.querySelector('[data-icon="Download"]')).toBeTruthy();
+    expect(badge.getAttribute("aria-label")).toBe(
+      "Claude Code update available",
+    );
+    expect(badge.querySelector('[data-icon="Loading"]')).toBeNull();
+    expect(badge.querySelector('[data-icon="Download"]')).toBeTruthy();
   });
 
-  it("renders no provider chip when a CLI is not installed", () => {
+  it("renders no update badge when a CLI is not installed", () => {
     renderBadge({
       machines: [
         machine({
@@ -766,13 +573,13 @@ describe("SidebarUpdatesBadge", () => {
       ],
     });
 
-    expect(screen.queryByTestId("sidebar-updates-badge-providers")).toBeNull();
-    expect(screen.queryByTestId("sidebar-updates-badge-omnyo")).toBeNull();
+    expect(screen.queryByTestId("sidebar-updates-badge")).toBeNull();
   });
 
-  it("still shows the Omnyo chip when the only provider issue is a missing CLI", () => {
+  it("shows only Server update when the only provider issue is a missing CLI", () => {
     renderBadge({
       appUpdateAvailable: true,
+      appUpdate: privateAppUpdate(),
       machines: [
         machine({
           issues: [missingInstallIssue("codex", "Codex")],
@@ -780,53 +587,12 @@ describe("SidebarUpdatesBadge", () => {
       ],
     });
 
-    expect(screen.getByTestId("sidebar-updates-badge-omnyo")).toBeTruthy();
-    expect(screen.queryByTestId("sidebar-updates-badge-providers")).toBeNull();
+    expect(
+      screen.getByTestId("sidebar-updates-badge").getAttribute("aria-label"),
+    ).toBe("Server 0.46.170+private.1 available");
   });
 
-  it("renders one mark per provider in a stable order when only CLIs have updates", async () => {
-    renderBadge({
-      appUpdateAvailable: false,
-      machines: [
-        machine({
-          host: host("host-1"),
-          issues: [providerIssue("claude-code", "Claude Code")],
-        }),
-        machine({
-          host: host("host-2"),
-          issues: [
-            providerIssue("claude-code", "Claude Code"),
-            providerIssue("codex", "Codex"),
-          ],
-        }),
-      ],
-    });
-
-    const providerChip = screen.getByTestId("sidebar-updates-badge-providers");
-    expect(providerChip.getAttribute("aria-label")).toBe(
-      "Claude Code and Codex updates available",
-    );
-    await waitFor(() =>
-      expect(
-        providerChip.querySelectorAll(
-          "[data-provider-icon] [data-provider-logo]",
-        ).length,
-      ).toBe(2),
-    );
-    expect(
-      [...providerChip.querySelectorAll("[data-provider-icon]")].map((node) =>
-        node.getAttribute("data-provider-icon"),
-      ),
-    ).toEqual(["claude-code", "codex"]);
-    expect(
-      [...providerChip.querySelectorAll("[data-provider-icon]")].every((node) =>
-        node.classList.contains("flex"),
-      ),
-    ).toBe(true);
-    expect(screen.queryByTestId("sidebar-updates-badge-omnyo")).toBeNull();
-  });
-
-  it("collapses Desktop, Server, and Provider CLIs into one compact button and one multi-category chip", () => {
+  it("collapses Desktop, Server, and Provider CLIs into one compact summary", () => {
     const desktopInfo = {
       downloadState: "downloaded" as const,
       lastCheckedAt: "2026-10-18T10:00:00.000Z",
@@ -840,7 +606,7 @@ describe("SidebarUpdatesBadge", () => {
 
     window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo);
 
-    const multiInventory = {
+    renderBadge({
       desktopInfo,
       desktopUpdateReady: true,
       appUpdateAvailable: true,
@@ -851,24 +617,13 @@ describe("SidebarUpdatesBadge", () => {
           issues: [providerIssue("codex", "Codex")],
         }),
       ],
-    };
+    });
 
-    renderBadge(multiInventory, { compact: true });
     expect(screen.getAllByTestId("sidebar-updates-badge")).toHaveLength(1);
-    const compactLink = screen.getByTestId("sidebar-updates-badge");
-    expect(compactLink.getAttribute("aria-label")).toBe(
+    expect(
+      screen.getByTestId("sidebar-updates-badge").getAttribute("aria-label"),
+    ).toBe(
       "3 updates: Desktop 1.0.241 ready to relaunch · Server 0.46.170+private.1 available · Codex update available",
     );
-    expect(screen.queryByTestId("sidebar-updates-badge-relaunch")).toBeNull();
-    expect(screen.queryByTestId("sidebar-updates-badge-omnyo")).toBeNull();
-    expect(screen.queryByTestId("sidebar-updates-badge-providers")).toBeNull();
-    cleanup();
-
-    renderBadge(multiInventory, { compact: false });
-    const expandedLink = screen.getByTestId("sidebar-updates-badge");
-    expect(expandedLink.textContent).toBe("3 updates");
-    expect(screen.queryByTestId("sidebar-updates-badge-relaunch")).toBeNull();
-    expect(screen.queryByTestId("sidebar-updates-badge-omnyo")).toBeNull();
-    expect(screen.queryByTestId("sidebar-updates-badge-providers")).toBeNull();
   });
 });

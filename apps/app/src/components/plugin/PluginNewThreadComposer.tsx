@@ -1,5 +1,5 @@
 import { useContext, useState, type KeyboardEventHandler } from "react";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import type {
   ExperimentalNewThreadPendingChat,
   NewThreadComposerProps as PluginComposerProps,
@@ -20,40 +20,12 @@ import {
   prefetchThreadQueuedMessages,
 } from "@/hooks/cache-owners/thread-runtime-cache-owner";
 import { useSendThreadMessage } from "@/hooks/mutations/thread-runtime-mutations";
-import {
-  threadDetailBootstrapQueryKey,
-  threadTimelineQueryKey,
-} from "@/hooks/queries/query-keys";
-import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
 import { chatFileDropSurfaceProps } from "@/lib/chat-file-drop";
-import { createPendingChat } from "@/lib/pending-chat-creations";
-import { movePendingChatDraft } from "@/lib/pending-chat-draft-transfer";
 import { sdk } from "@/lib/sdk";
 import { takeNewChatStagedCallback } from "@/lib/send-outbox/new-chat-staging";
-import { startTypeAheadCapture } from "@/lib/typed-ahead";
-import { LazyThreadDetailView } from "@/views/thread-detail/LazyThreadDetailView";
-import { PendingThreadChat } from "@/views/thread-detail/PendingThreadChat";
+import { launchPendingChat } from "@/views/launch-pending-chat";
 import { useNewThreadSurfaceOptions } from "@/views/new-chat/useNewThreadSurfaceOptions";
 import { useOpenThreadInLayout } from "@/views/thread-detail/useOpenThreadInLayout";
-
-async function preparePendingPluginChat(
-  queryClient: QueryClient,
-  threadId: string,
-): Promise<void> {
-  await Promise.all([
-    prefetchThreadOpen(queryClient, threadId, true),
-    LazyThreadDetailView.preload(),
-  ]);
-
-  if (
-    queryClient.getQueryState(threadDetailBootstrapQueryKey(threadId))
-      ?.status !== "success" ||
-    queryClient.getQueryState(threadTimelineQueryKey(threadId))?.status !==
-      "success"
-  ) {
-    throw new Error("The new chat could not load yet.");
-  }
-}
 
 function submitPendingPluginChat({
   pendingChat,
@@ -64,7 +36,7 @@ function submitPendingPluginChat({
 }: {
   pendingChat: ExperimentalNewThreadPendingChat;
   request: NewThreadComposerSubmission;
-  queryClient: QueryClient;
+  queryClient: ReturnType<typeof useQueryClient>;
   openThread: ReturnType<typeof useOpenThreadInLayout>;
   sendMessage: ReturnType<typeof useSendThreadMessage>;
 }): Promise<void> {
@@ -78,10 +50,10 @@ function submitPendingPluginChat({
     },
   };
 
-  const pending = createPendingChat({
+  return launchPendingChat({
     request: requestWithExplicitProvider,
     ...(onDurablyStaged === undefined ? {} : { onDurablyStaged }),
-    queueOwner: queryClient,
+    queryClient,
     create: async (preparedRequest) => {
       const {
         sectionId: _sectionId,
@@ -119,24 +91,13 @@ function submitPendingPluginChat({
       return thread;
     },
     send: sendMessage.mutateAsync,
-    renderer: PendingThreadChat,
-    prepare: (threadId) => preparePendingPluginChat(queryClient, threadId),
-  });
-
-  startTypeAheadCapture();
-  pendingChat.onOpen?.();
-  openThread({ projectId: request.projectId, threadId: pending.id }, "replace");
-
-  return pending.completion.then(
-    () => undefined,
-    (error: unknown) => {
-      movePendingChatDraft(request.projectId, pending.id, {
-        kind: "new-thread",
-      });
-      pendingChat.onError?.(error);
-      throw error;
+    captureTypeAhead: true,
+    onOpen: (threadId) => {
+      pendingChat.onOpen?.();
+      openThread({ projectId: request.projectId, threadId }, "replace");
     },
-  );
+    onFailure: (error) => pendingChat.onError?.(error),
+  }).then(() => undefined);
 }
 
 export function PluginNewThreadComposer(props: PluginComposerProps) {

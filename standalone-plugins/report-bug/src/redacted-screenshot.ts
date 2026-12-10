@@ -41,8 +41,6 @@ const MAX_PNG_BYTES = 900_000;
 const TITLE_AND_NAV_REDACTION_SELECTOR = [
   '[data-testid="thread-title-bar-title"]',
   '[data-testid="thread-header-meta"]',
-  '[data-testid="app-top-rail-breadcrumbs"]',
-  '[data-testid="app-title-bar-page-chrome"]',
   "[data-sidebar-thread-id]",
   "[data-sidebar-selectable-thread]",
   "[data-sidebar-windowed-item]",
@@ -53,6 +51,7 @@ const TITLE_AND_NAV_REDACTION_SELECTOR = [
   '[data-testid="notification-row"]',
   '[data-testid="command-palette"] [role="option"]',
   '[data-testid="plugin-panel-title-bar-title"]',
+  '[data-testid="sidebar-project-title"]',
   '[data-testid="nav-rail-projects"]',
 ].join(", ");
 
@@ -480,8 +479,6 @@ function collectWireframeRegions(doc: Document, width: number, height: number): 
   };
 
   pushRects('[data-sidebar="sidebar"]', "sidebar", 4);
-  pushRects('[data-testid="app-window-title-bar"]', "header", 4);
-  pushRects('[data-testid="app-footer"]', "chrome", 4);
   pushRects("[data-promptbox]", "composer", 4);
   pushRects(
     `${TITLE_AND_NAV_REDACTION_SELECTOR}, [data-timeline-row-id], [data-message-column]`,

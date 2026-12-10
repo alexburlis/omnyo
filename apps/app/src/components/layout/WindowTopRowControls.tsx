@@ -15,9 +15,8 @@ import { useProjectRailCatalog } from "@/components/sidebar/project-rail-catalog
 import { SidebarHistoryNavigationControls } from "@/components/sidebar/SidebarHistoryNavigationControls";
 import { RouteAnchor } from "@/components/ui/app-route-anchor";
 import {
-  useIsSidebarCompactViewport,
-  useIsSidebarShowing,
-  useOptionalSidebar,
+  useOptionalIsSidebarShowing,
+  useOptionalSidebarActions,
 } from "@/components/ui/sidebar.js";
 import { appCommandTarget } from "@/lib/app-command-targets";
 import { NEEDS_YOU_ROUTE_PATH } from "@/lib/needs-you-model";
@@ -129,17 +128,16 @@ export function WindowTopRowControls({
   placement: "sidebar" | "pane-header";
   onNavigate?: () => void;
 }) {
-  const sidebar = useOptionalSidebar();
+  const isSidebarShowing = useOptionalIsSidebarShowing();
+  const sidebarActions = useOptionalSidebarActions();
   const inRouter = useInRouterContext();
   const shortcut = useAppCommandShortcut("sidebar.toggle");
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
 
-  if (!sidebar) return null;
+  if (isSidebarShowing === null || sidebarActions === null) return null;
 
-  const isExpanded = sidebar.isCompactViewport
-    ? sidebar.openMobile
-    : sidebar.open;
+  const isExpanded = isSidebarShowing;
 
   const toggleLabel = isExpanded ? "Hide sidebar" : "Show sidebar";
 
@@ -166,7 +164,7 @@ export function WindowTopRowControls({
               aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
               {...appCommandTarget("sidebar.toggle")}
               className={TOP_ROW_ICON_BUTTON_CLASS}
-              onClick={sidebar.toggleSidebar}
+              onClick={sidebarActions.toggleSidebar}
             >
               <Icon name="PanelLeft" aria-hidden />
             </Button>
@@ -205,12 +203,11 @@ export function WindowTopRowControls({
 }
 
 export function WindowLeftColumnTopRow() {
-  const isCompactViewport = useIsSidebarCompactViewport();
-  const isSidebarShowing = useIsSidebarShowing();
+  const isSidebarShowing = useOptionalIsSidebarShowing() ?? false;
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
 
-  if (isCompactViewport) return null;
+  if (!isSidebarShowing) return null;
 
   return (
     <div

@@ -43,7 +43,6 @@ import {
   projectFilePreviewQueryKey,
   projectPromptHistoryQueryKey,
   projectSourceBranchesQueryKey,
-  projectsQueryKey,
   serverMoveStatusQueryKey,
   shelvedThreadsListQueryKey,
   systemAppUpdateQueryKey,
@@ -2169,7 +2168,7 @@ describe("createRealtimeCacheEffects", () => {
     const { emitProject, invalidated, seed } =
       createRealtimeEffectsTestContext();
 
-    const projectsKey = projectsQueryKey();
+    const sidebarKey = sidebarNavigationQueryKey();
 
     const localPathKey = hostPathExistenceQueryKey("host-1", [
       "/workspace/project",
@@ -2199,7 +2198,7 @@ describe("createRealtimeCacheEffects", () => {
     const p2Branches = projectSourceBranchesQueryKey("project-2", "host-1");
 
     seed([
-      [projectsKey, []],
+      [sidebarKey, {}],
       [localPathKey, []],
       [p1Paths, []],
       [p2Paths, []],
@@ -2208,7 +2207,7 @@ describe("createRealtimeCacheEffects", () => {
     ]);
 
     emitProject("project-1", ["project-sources-changed"]);
-    expect(invalidated(projectsKey)).toBe(true);
+    expect(invalidated(sidebarKey)).toBe(true);
     expect(invalidated(localPathKey)).toBe(true);
     expect(invalidated(p1Paths)).toBe(true);
     expect(invalidated(p1Branches)).toBe(true);
@@ -2593,14 +2592,13 @@ describe("createRealtimeCacheEffects", () => {
 
     const threadFn = vi.fn<() => Promise<string>>().mockResolvedValue("t");
     const sidebarFn = vi.fn<() => Promise<string>>().mockResolvedValue("s");
-    const projectsFn = vi.fn<() => Promise<string>>().mockResolvedValue("p");
+    const hostsFn = vi.fn<() => Promise<string>>().mockResolvedValue("h");
 
     const observers = [
       watch(K.timeline(), timelineFn, { refetchOnWindowFocus: false }).observer,
       watch(K.thread(), threadFn, { refetchOnWindowFocus: false }).observer,
       watch(K.sidebar(), sidebarFn, { refetchOnWindowFocus: false }).observer,
-      watch(projectsQueryKey(), projectsFn, { refetchOnWindowFocus: false })
-        .observer,
+      watch(hostsQueryKey(), hostsFn, { refetchOnWindowFocus: false }).observer,
     ];
 
     const inactiveTimelineKey = K.timeline("thr_inactive");
@@ -2618,7 +2616,7 @@ describe("createRealtimeCacheEffects", () => {
     await vi.waitFor(() => expect(sidebarFn).toHaveBeenCalledTimes(2));
     expect(threadFn).toHaveBeenCalledTimes(2);
     expect(timelineFn).toHaveBeenCalledTimes(2);
-    expect(projectsFn).toHaveBeenCalledTimes(1);
+    expect(hostsFn).toHaveBeenCalledTimes(1);
     expect(queryClient.getQueryState(inactiveTimelineKey)?.fetchStatus).toBe(
       "idle",
     );
@@ -2804,12 +2802,12 @@ describe("createRealtimeCacheEffects", () => {
 
       const timelineKey = K.timeline();
       const workStatusKey = K.workStatus();
-      const projectsKey = projectsQueryKey();
+      const sidebarKey = sidebarNavigationQueryKey();
       const configKey = systemConfigQueryKey();
       seed([
         [timelineKey, { rows: [] }],
         [workStatusKey, null],
-        [projectsKey, []],
+        [sidebarKey, {}],
         [configKey, {}],
       ]);
 
@@ -2823,14 +2821,14 @@ describe("createRealtimeCacheEffects", () => {
 
       expect(invalidated(timelineKey)).toBe(true);
       expect(invalidated(workStatusKey)).toBe(false);
-      expect(invalidated(projectsKey)).toBe(false);
+      expect(invalidated(sidebarKey)).toBe(false);
       expect(invalidated(configKey)).toBe(false);
 
       visibility.setVisible(true);
       await vi.advanceTimersByTimeAsync(250);
       expect(invalidated(timelineKey)).toBe(true);
       expect(invalidated(workStatusKey)).toBe(true);
-      expect(invalidated(projectsKey)).toBe(true);
+      expect(invalidated(sidebarKey)).toBe(true);
       expect(invalidated(configKey)).toBe(true);
     });
   });

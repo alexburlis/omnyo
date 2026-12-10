@@ -1,5 +1,4 @@
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
-import { cn } from "@omnyo/shared-ui/lib/utils";
 import { SidebarFooterCustomizeHeader } from "./SidebarFooterCustomizeHeader";
 import { useSidebarFooterPreferences } from "./sidebarFooterPreferences";
 import { defineSplit, SplitLoadFailure } from "@/lib/define-split";
@@ -9,17 +8,15 @@ import type { SidebarFooterCustomizeProps } from "./SidebarFooterCustomize";
 
 function FooterCustomizePlaceholder({
   onDone,
-  placement = "sidebar",
   retry,
 }: SidebarFooterCustomizeProps & {
   retry?: () => void;
 }) {
-  const preferences = useSidebarFooterPreferences(placement);
-  const isAppFooter = placement === "footer";
+  const preferences = useSidebarFooterPreferences("sidebar");
 
   return (
     <div
-      className={cn("py-1", !isAppFooter && "rounded-lg bg-sidebar-accent/40")}
+      className="rounded-lg bg-sidebar-accent/40 py-1"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented) {
           event.preventDefault();

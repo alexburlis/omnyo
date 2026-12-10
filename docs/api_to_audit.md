@@ -709,8 +709,7 @@ runtime keeps exporting and implementing the hook, so installed plugins and
 host builds of plugins that still import it keep working. The frontend export
 parity test lists it as a runtime-only export; nothing in this repository
 calls it (the runtime test in `PluginAppOverlays.test.tsx` only checks it
-still resolves). Its `experimental_archiveEnvironmentThreads` moved to
-`experimental_useArchiveEnvironmentThreads`. Remove at the next major version.
+still resolves). Remove at the next major version.
 
 `PluginThreadListProps.searchQuery` is `@internal` the same way. The sidebar
 search field it carried is gone, so the host passes `""`. Lists built against
@@ -3380,40 +3379,6 @@ width budget or low-priority hiding contract beyond its own layout, and
 whether the hard-coded usage and Resources choices should become ordering
 preferences.
 
-## `app.slots.experimental_titleBarCenter` (`@omnyo/plugin-sdk/app`)
-
-**What it does.** Mounts additive plugin React components in the center
-column of the window's top rail, between the left cluster (window controls,
-then the breadcrumbs or a single pane's thread title) and the right cluster
-(thread controls and the right-panel toggle). They follow any
-`experimental_threadCompanion` toolbar rows. A registration is
-`{ id, component }`; `id` is unique within the
-plugin (letters, digits, `-`, `_`). The component receives
-`ExperimentalTitleBarCenterProps`, which is deliberately empty, and reads live
-state through SDK hooks. Registrations mount in plugin load order with the
-standard PluginSlotMount contexts and crash boundary, so a crash hides only
-that registration. Nothing renders when no plugin registers. The container is
-a no-drag region, so the components receive pointer events inside the desktop
-window's drag area. Registrations disappear on disable or unload; frontend
-reload mounts a new registration generation. Phone-width layouts have no top
-rail and do not mount the slot.
-
-**Core caller (2026-10-25).** The core caller is `PluginTitleBarCenter`
-(`apps/app/src/components/plugin/PluginTitleBarCenter.tsx`). It renders the
-registrations in one flex row and takes a `className`, so the top rail can
-place the row in its center column. Core registers no content of its own.
-
-**Audit before stabilizing.** Check several plugins registering at once: how
-they share the center column, and whether the host needs an ordering
-preference or a width budget. Check narrow desktop widths, where the thread
-title and the right cluster compete with the center content. Check
-drag exceptions in the desktop apps: whether the no-drag container blocks
-window dragging more than its content needs, and whether plugins need finer
-drag regions. Check keyboard order: Tab should reach the center content
-between the left cluster and the right cluster. Also check route changes,
-reload, disable and crash recovery, and decide from observed usage whether
-the component needs props such as a compact-width flag.
-
 ## `app.slots.experimental_appOverlay` (`@omnyo/plugin-sdk/app`)
 
 **What it does.** Mounts an additive plugin React component once per Omnyo app
@@ -4112,21 +4077,7 @@ reimplementing it, and `indicatorLabel` carries the matching accessible string.
    line, and decide whether bulk actions and undo belong here.
 8. **Permission.** Decide whether `archive` and `requestDelete` need any plugin
    permission gate beyond installation trust.
-9. **`experimental_useSidebarThreadPullRequest`.** Per-row and opt-in, because
-   a PR lookup hits the git host and therefore cannot sit on the payload every
-   sidebar loads. It reuses the host's environment-keyed query, so threads
-   sharing a worktree share one lookup and the host keeps its own staleness and
-   refetch rules. `PluginSidebarPullRequest` also exposes
-   `experimental_autoMerge`, nullable `experimental_inMergeQueue` (null means
-   the queue lookup failed), and `experimental_checks`, `experimental_review`,
-   and `experimental_mergeability` with normalized `state` fields. Attention
-   includes `queued`; failures precede waiting states and generic blocking is
-   a fallback after checks and reviews. Before stabilizing, confirm the state
-   summaries and unknown-queue semantics meet sidebar needs;
-   a sidebar of many distinct worktrees does not stampede the git host; and
-   returning `null` for "lookup failed" (rather than an error) is the right
-   failure for a row that should simply show nothing.
-10. **`experimental_useSidebarThreadSplit`.** Gives a custom row the built-in
+9. **`experimental_useSidebarThreadSplit`.** Gives a custom row the built-in
     drag-to-split gesture: spread `splitProps` onto the row, gate any affordance
     on `isAvailable`, and read `layout` to paint where the thread already sits.
     The host owns every rule — the drag engages only after the pointer leaves the
@@ -4216,7 +4167,7 @@ the top right of the thread pane, outside the scrolling timeline. That needs
 room beside the centered 760px chat column: 16px on each side of the card plus a 44px reserve
 for the scrollbar and the table-of-contents rail, with a 24px hysteresis band
 so it never flaps. Without room, it is a `"toolbar"` row in the title bar's
-center column, before `experimental_titleBarCenter` registrations. Each split
+center column. Each split
 pane shows its aside when it fits; only the focused pane takes the toolbar,
 and an unfocused pane without room shows nothing. The host adds no toggle:
 the `"toolbar"` row is the component's own control, so Glance opens its card
@@ -4238,7 +4189,7 @@ of its own; Glance is the first consumer.
 **Audit before stabilizing.**
 
 1. **Several companions.** Check how asides stack in one column and how
-   toolbar rows share the center column with `experimental_titleBarCenter`;
+   toolbar rows share the center column;
    decide whether the host needs a width budget.
 2. **Fixed geometry.** The fit rule uses constants for the chat column, the
    card, and the rail reserve. Confirm them against the table-of-contents rail
@@ -4313,7 +4264,7 @@ Implementation: `apps/app/src/components/plugin/PluginThreadView.tsx`, used by
 6. **Crash scope.** Confirm per-thread crash disabling is right, or whether a
    crash should disable the view everywhere like the thread list.
 
-## `app.slots.experimental_threadAction` / `experimental_useThreadActions` / `experimental_useThreadActionRegistrations` / `experimental_ThreadActionsMenu` / `experimental_ThreadActionsContextMenu` / `experimental_THREAD_ACTION_GROUPS` (`@omnyo/plugin-sdk/app`)
+## `app.slots.experimental_threadAction` / `experimental_useThreadActions` / `experimental_ThreadActionsMenu` / `experimental_ThreadActionsContextMenu` / `experimental_THREAD_ACTION_GROUPS` (`@omnyo/plugin-sdk/app`)
 
 **What it does.** A registration is `{ id, title, icon, useData?, item }`.
 `useData` is a React hook the host calls once for the whole app, in one
@@ -4399,8 +4350,6 @@ copy link keyboard command (`Mod+Shift+C` by default) runs
 `experimental_useThreadActions(thread, { keys?, requestRename? })` returns
 `{ key, pluginId, action }` with `run(value?)` bound to the caller's
 `requestRename`, contained, and resolving when the action settles.
-`experimental_useThreadActionRegistrations()` lists registrations with their
-static title and icon, independent of any thread (the row-actions picker).
 `experimental_ThreadActionsMenu` (a drawer at compact width) takes `trigger`
 as a render function: it receives the Radix trigger's props and ref
 (`PluginThreadActionsTriggerProps`) and must spread them onto its button. The
@@ -4433,27 +4382,6 @@ menu surface against the same registrations.
 4. **Inline items.** `inline` exists for surface-specific entries that are not
    about a thread. Confirm it should stay a component prop rather than a
    registration.
-
-## `experimental_useArchiveEnvironmentThreads` (`@omnyo/plugin-sdk/app`)
-
-**What it does.** Returns `(environmentId) => Promise<void>`, the same
-function core's environment-group archive uses (`ThreadActionsProvider`'s
-`archiveEnvironmentThreads`): the bound SDK's optimistic
-`environments.archiveThreads`, closing the archived threads' split panes,
-moving off a route that shows one, and one Undo toast that unarchives them and
-returns to that route. It rejects after Omnyo has shown an error toast. It is the
-one host UI flow of the deprecated `experimental_useSidebarThreadActions` that
-plain SDK calls cannot reproduce; the thread list's environment group menu is
-the caller.
-
-**Audit before stabilizing.**
-
-1. **Scope.** A per-flow hook was the smallest honest path. If more host UI
-   flows need exposing (thread archive and delete outside a menu), decide
-   whether they become thread actions, bound-SDK side effects, or a small
-   flows area instead of one hook each.
-2. **Undo route repair.** The toast's route restore assumes the user has not
-   navigated since; confirm that matches plugin-hosted surfaces.
 
 ## `app.slots.experimental_browserToolbarAction` (`@omnyo/plugin-sdk/app`)
 

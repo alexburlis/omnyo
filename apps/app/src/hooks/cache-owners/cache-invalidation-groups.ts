@@ -15,7 +15,6 @@ import {
   projectPromptHistoryQueryKey,
   projectPromptHistoryQueryKeyPrefix,
   projectSourceBranchesQueryKeyPrefix,
-  projectsQueryKey,
   sidebarNavigationQueryKey,
   threadQueuedMessagesQueryKey,
   threadPendingInteractionsQueryKey,
@@ -42,11 +41,7 @@ interface ThreadListInvalidationArgs extends ProjectScopedInvalidationArgs {
 }
 
 export function getProjectListInvalidationQueryKeys(): QueryKey[] {
-  return [
-    projectsQueryKey(),
-    sidebarNavigationQueryKey(),
-    threadSearchQueryKeyPrefix(),
-  ];
+  return [sidebarNavigationQueryKey(), threadSearchQueryKeyPrefix()];
 }
 
 export function getProjectPromptHistoryInvalidationQueryKeys({
@@ -61,7 +56,6 @@ export function getProjectSourceDependentInvalidationQueryKeys({
   projectId,
 }: ProjectScopedInvalidationArgs): QueryKey[] {
   const sharedKeys: QueryKey[] = [
-    projectsQueryKey(),
     sidebarNavigationQueryKey(),
     hostPathExistenceQueryKeyPrefix(),
   ];

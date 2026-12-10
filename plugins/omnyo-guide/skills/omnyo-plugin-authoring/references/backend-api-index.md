@@ -334,7 +334,6 @@ Read the installed declarations for exact current signatures.
 - `PluginSidebarThread`
 - `PluginSidebarThreadActivity`
 - `PluginSidebarThreadIndicator`
-- `PluginSidebarThreadPullRequestState`
 - `PluginSidebarThreadSplit`
 - `PluginSidebarThreadsState`
 - `PluginSourceCodeRendererProps`

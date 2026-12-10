@@ -28,7 +28,6 @@ export function makePluginRegistrationSet(
     settingsSections: [],
     appOverlays: [],
     sidebarFooterCards: [],
-    titleBarCenters: [],
     sidebarEntries: [],
     navPanels: [],
     threadPanelActions: [],

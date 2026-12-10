@@ -20,7 +20,7 @@ import "./editor.css";
 export default definePluginApp((app) => {
   app.contentScripts.register(projectRowMarksScript);
   app.slots.experimental_projectSidebarItems(projectSidebarItems);
-  app.slots.commandPaletteAction(projectPaletteAction);
+  app.commands.register(projectPaletteAction);
   app.slots.experimental_threadAction(projectThreadAction);
   app.slots.experimental_threadAction(compactCanvasAction);
   app.slots.experimental_appOverlay({ id: "project-entry-points", component: ProjectEntryPoints });

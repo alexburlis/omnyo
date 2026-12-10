@@ -1,5 +1,5 @@
 import { DndContext } from "@dnd-kit/core";
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import {
   SortableContext,
   verticalListSortingStrategy,
@@ -31,28 +31,21 @@ export function SidebarFooterSettings() {
 
 export function FooterItemControls({
   placement,
-  onReorderingChange,
 }: {
   placement: SidebarFooterPlacement;
-  onReorderingChange?: (reordering: boolean) => void;
 }) {
   const preferences = useSidebarFooterPreferences(placement);
   const dragging = useRef(false);
 
-  useEffect(() => () => onReorderingChange?.(false), [onReorderingChange]);
-
   const { dndContextProps, onClickCapture } = useReorderDnd({
     onDragStart() {
       dragging.current = true;
-      onReorderingChange?.(true);
     },
     onDragCancel() {
       dragging.current = false;
-      onReorderingChange?.(false);
     },
     onDragEnd(event) {
       dragging.current = false;
-      onReorderingChange?.(false);
 
       if (
         typeof event.active.id === "string" &&
@@ -82,9 +75,6 @@ export function FooterItemControls({
               key={item.key}
               item={item}
               visible={preferences.footer.includes(item)}
-              disabled={
-                preferences.isFull && !preferences.footer.includes(item)
-              }
               onVisibleChange={(visible) =>
                 visible
                   ? preferences.addToFooter(item.key)
@@ -101,12 +91,10 @@ export function FooterItemControls({
 function FooterSettingsRow({
   item,
   visible,
-  disabled,
   onVisibleChange,
 }: {
   item: FooterItem;
   visible: boolean;
-  disabled: boolean;
   onVisibleChange(visible: boolean): void;
 }) {
   const { dragBindings, setNodeRef, style } = useSidebarSortable({
@@ -136,7 +124,6 @@ function FooterSettingsRow({
       <span className="min-w-0 flex-1 truncate text-sm">{item.label}</span>
       <Switch
         checked={visible}
-        disabled={disabled}
         onCheckedChange={onVisibleChange}
         aria-label={`Show ${item.label} in footer`}
       />

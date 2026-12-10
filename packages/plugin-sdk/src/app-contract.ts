@@ -705,32 +705,6 @@ export interface ExperimentalSidebarFooterCardRegistration {
 }
 
 /**
- * Props passed to an `experimental_titleBarCenter` component.
- *
- * Deliberately empty while the component reads live app state through SDK
- * hooks; versioned additive like the other slot props.
- */
-export interface ExperimentalTitleBarCenterProps {}
-
-/**
- * Mount an additive component in the center column of the window's top rail,
- * between the left cluster (window controls, then the breadcrumbs or a single
- * pane's thread title) and the right cluster (thread controls and the
- * right-panel toggle). The host mounts every registration in plugin load
- * order after any `experimental_threadCompanion` toolbar items, with the
- * ordinary plugin contexts and crash boundary, renders nothing when no plugin
- * registers, and lets the component receive pointer events inside the desktop
- * window's drag region. A crash hides only that registration. Render one
- * compact row; the left cluster truncates before it reaches it. Phone-width
- * layouts have no top rail and do not mount it.
- */
-export interface ExperimentalTitleBarCenterRegistration {
-  /** Unique within the plugin; letters, digits, `-`, `_`. */
-  id: string;
-  component: ComponentType<ExperimentalTitleBarCenterProps>;
-}
-
-/**
  * What an `experimental_sidebarEntry` status hook reports. `dot` lights the
  * row's indicator (`"attention"` amber, `"failed"` red); `tooltip` replaces
  * the registration's idle tooltip while set; `state` shows a muted
@@ -1416,17 +1390,6 @@ export interface PluginSidebarPullRequest {
     | "merged"
     | "closed"
     | "none";
-}
-
-export interface PluginSidebarThreadPullRequestState {
-  /** True while the first lookup for this thread's environment is in flight. */
-  isLoading: boolean;
-  /**
-   * The pull request, or null when the branch has none, the thread has no
-   * environment, or the lookup could not run (a git-host hiccup). A row should
-   * treat null as "nothing to show", never as an error.
-   */
-  pullRequest: PluginSidebarPullRequest | null;
 }
 
 /** One project in the sidebar's live view. */
@@ -2191,14 +2154,6 @@ export interface PluginThreadActionEntry {
   action: PluginBoundThreadAction;
 }
 
-/** One row of {@link PluginSdkApp.experimental_useThreadActionRegistrations}. */
-export interface PluginThreadActionRegistrationInfo {
-  key: string;
-  pluginId: string;
-  title: string;
-  icon: IconName;
-}
-
 /** Options for {@link PluginSdkApp.experimental_useThreadActions}. */
 export interface PluginThreadActionsOptions {
   /** Return only these keys, in this order. Omit for every action in menu order. */
@@ -2865,14 +2820,6 @@ export interface PluginAppSlots {
    */
   experimental_sidebarFooterCard(
     registration: ExperimentalSidebarFooterCardRegistration,
-  ): void;
-  /**
-   * Render an additive component in the top rail's center column (see
-   * {@link ExperimentalTitleBarCenterRegistration}). Experimental: see
-   * docs/api_to_audit.md.
-   */
-  experimental_titleBarCenter(
-    registration: ExperimentalTitleBarCenterRegistration,
   ): void;
   /**
    * Add a labeled row under "New chat" that opens one of this plugin's
@@ -4906,16 +4853,6 @@ export interface PluginSdkApp {
    */
   experimental_useThreadGroupActions(): PluginThreadGroupActions;
   /**
-   * Archive an environment's active thread trees the way Omnyo's own list does:
-   * optimistic removal, closing their split panes, leaving a route that shows
-   * one of them, and one Undo toast that restores them and the route. The
-   * promise rejects after Omnyo has shown an error toast. Experimental: see
-   * docs/api_to_audit.md.
-   */
-  experimental_useArchiveEnvironmentThreads(): (
-    environmentId: string,
-  ) => Promise<void>;
-  /**
    * Every thread action for one thread, in menu order (see
    * {@link PluginThreadAction} for grouping): Omnyo's own registrations first,
    * then plugins' in registration order. Registrations' `useData` hooks run
@@ -4927,12 +4864,6 @@ export interface PluginSdkApp {
     thread: PluginThreadActionTarget,
     options?: PluginThreadActionsOptions,
   ): readonly PluginThreadActionEntry[];
-  /**
-   * Every registered thread action with its static title and icon, in menu
-   * order and independent of any thread: what a quick-action picker lists.
-   * Experimental: see docs/api_to_audit.md.
-   */
-  experimental_useThreadActionRegistrations(): readonly PluginThreadActionRegistrationInfo[];
   /**
    * Omnyo's thread menu behind a trigger (see
    * {@link PluginThreadActionsMenuProps}): the same items, order, choice
@@ -4957,20 +4888,6 @@ export interface PluginSdkApp {
     readonly settings: "3_settings";
     readonly lifecycle: "4_lifecycle";
   };
-  /**
-   * The pull request for one thread's branch (see
-   * {@link PluginSidebarThreadPullRequestState}).
-   *
-   * Per row and opt-in, because it costs a git-host lookup: it is NOT on the
-   * thread payload every sidebar loads. Threads sharing an environment share
-   * one query, and the host owns the polling and staleness rules — an open PR
-   * with pending checks refreshes, a merged one does not.
-   *
-   * Experimental: see docs/api_to_audit.md.
-   */
-  experimental_useSidebarThreadPullRequest(
-    threadId: string,
-  ): PluginSidebarThreadPullRequestState;
   /**
    * Per-row drag-to-split support (see {@link PluginSidebarThreadSplit}).
    * Call it once per rendered row, like the built-in sidebar does.

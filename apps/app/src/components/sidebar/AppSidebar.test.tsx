@@ -25,7 +25,7 @@ const commands = vi.hoisted(() => ({
 }));
 
 const badge = vi.hoisted(() => ({
-  calls: [] as Array<{ compact?: boolean }>,
+  calls: [] as Array<Record<string, unknown>>,
 }));
 
 const team = vi.hoisted(() => ({
@@ -178,7 +178,7 @@ vi.mock("./SidebarPluginAttentionGlyph", () => ({
 }));
 
 vi.mock("./SidebarUpdatesBadge", () => ({
-  SidebarUpdatesBadge: (props: { compact?: boolean }) => {
+  SidebarUpdatesBadge: (props: Record<string, unknown>) => {
     badge.calls.push(props);
 
     return <span data-testid="updates-badge" />;
@@ -316,7 +316,7 @@ describe("AppSidebar", () => {
     expect(rowClicks).not.toHaveBeenCalled();
   });
 
-  it("renders the updates badge in compact mode on compact viewports", () => {
+  it("renders the updates badge on compact viewports only", () => {
     team.role = "owner";
     team.userId = "user_1";
 
@@ -337,6 +337,5 @@ describe("AppSidebar", () => {
     );
 
     expect(badge.calls.length).toBeGreaterThan(0);
-    expect(badge.calls.every((call) => call.compact === true)).toBe(true);
   });
 });
