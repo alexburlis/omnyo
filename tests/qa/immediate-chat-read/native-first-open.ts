@@ -614,7 +614,8 @@ async function prepare(name: string) {
     if (
       (live || fixture) &&
       request.method === "GET" &&
-      (process.argv.includes("--isolated-snapshot-read") ||
+      (live ||
+        process.argv.includes("--isolated-snapshot-read") ||
         condition === "startup-shell-hold") &&
       url.pathname === "/__qa_private_read_state"
     )
@@ -1876,7 +1877,10 @@ async function observePrivateRevisit(
   );
   await collectPrivateDigests(win, kind);
 
-  if (await evaluate(win, "globalThis.__nativeChatReadProof?.imageMs===null"))
+  if (
+    !(profiling && process.argv.includes("--live-untimed")) &&
+    (await evaluate(win, "globalThis.__nativeChatReadProof?.imageMs===null"))
+  )
     await jumpToPrivateImage(win, kind);
   report.cases.push({
     kind: kind + "-document",
