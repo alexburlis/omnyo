@@ -20,6 +20,9 @@
 .ct-list::-webkit-scrollbar {
   display: none;
 }
+[data-sidebar="content"]:has(.ct-shell) {
+  scrollbar-gutter: auto;
+}
 .ct-scrollbar {
   position: absolute;
   right: 0;

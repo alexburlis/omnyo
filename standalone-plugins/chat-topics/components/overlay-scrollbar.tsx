@@ -128,22 +128,14 @@ export function OverlayScrollbar({
 
     const resize = new ResizeObserver(schedule);
     resize.observe(list);
+    const mutation = new MutationObserver(schedule);
 
-    for (const child of Array.from(list.children)) resize.observe(child);
-
-    const mutation = new MutationObserver((records) => {
-      for (const record of records) {
-        for (const node of Array.from(record.addedNodes))
-          if (node instanceof Element) resize.observe(node);
-
-        for (const node of Array.from(record.removedNodes))
-          if (node instanceof Element) resize.unobserve(node);
-      }
-
-      schedule();
+    mutation.observe(list, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style", "hidden"],
     });
-
-    mutation.observe(list, { childList: true });
     list.addEventListener("scroll", onScroll, { passive: true });
     rail.addEventListener("pointerenter", onRailEnter);
     rail.addEventListener("pointerleave", onRailLeave);
