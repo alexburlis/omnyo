@@ -240,6 +240,7 @@ export interface UseThreadSearchResult {
   isError: boolean;
   isFetching: boolean;
   isLoading: boolean;
+  refetch: () => Promise<unknown>;
 }
 
 interface BuildThreadSubsetListFiltersArgs {
@@ -810,6 +811,7 @@ export function useThreadSearch({
     isError: threadSearchQuery.isError,
     isFetching: threadSearchQuery.isFetching,
     isLoading: threadSearchQuery.isLoading,
+    refetch: threadSearchQuery.refetch,
   };
 }
 

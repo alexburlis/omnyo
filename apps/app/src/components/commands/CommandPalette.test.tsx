@@ -236,6 +236,7 @@ vi.mock("@/hooks/queries/thread-queries", async (importOriginal) => {
       isError: modeState.searchError,
       isFetching: false,
       isLoading: modeState.searchLoading,
+      refetch: vi.fn().mockResolvedValue(undefined),
     }),
   };
 });

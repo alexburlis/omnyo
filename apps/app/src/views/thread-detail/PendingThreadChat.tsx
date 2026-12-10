@@ -162,9 +162,7 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
           {pending.status === "failed" ? (
             <div className="mt-2">
               <RouteAnchor
-                href={getProjectComposeRoutePath({
-                  projectId: request.projectId,
-                })}
+                href={getProjectComposeRoutePath(request.projectId)}
                 className="text-xs font-medium text-foreground underline"
               >
                 Return to New chat

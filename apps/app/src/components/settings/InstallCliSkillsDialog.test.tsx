@@ -10,7 +10,7 @@ import { InstallCliSkillsDialog } from "./InstallCliSkillsDialog";
 
 function renderInstallDialog(
   hostList: Host[],
-  onInstall: ReturnType<typeof vi.fn>,
+  onInstall: (hostIds: string[]) => void,
 ) {
   return render(
     <TooltipProvider>

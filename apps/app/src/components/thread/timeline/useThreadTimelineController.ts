@@ -108,6 +108,7 @@ export interface UseThreadTimelineControllerResult {
   isLoadingOlderTimelineRows: boolean;
   loadOlderTimelineRows: () => Promise<void>;
   pendingTodos: ThreadTimelineResponse["pendingTodos"];
+  refetchLatestTimeline: () => Promise<unknown>;
   timelineError: Error | null;
   timelineLoading: boolean;
   isReadOnlyDisplay: boolean;

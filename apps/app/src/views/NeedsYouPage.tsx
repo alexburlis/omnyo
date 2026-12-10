@@ -310,7 +310,7 @@ export default function NeedsYouPage() {
                   <EmptyStateBlock
                     icon="Bell"
                     title={`No ${NEEDS_YOU_SPACE_FILTERS.find((entry) => entry.id === filter)?.label ?? filter} items need you`}
-                    action={
+                    actions={
                       <Button
                         type="button"
                         variant="soft"
