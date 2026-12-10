@@ -34,8 +34,6 @@ async function startApp(): Promise<void> {
   importLegacyBrowserPreferences();
 
   try {
-    if (window.__omnyoPrioritizeSavedRead)
-      await window.__omnyoPrioritizeSavedRead();
     await import("./app-entry");
   } catch {
     showStartupError("Could not start the app", "Reload to try again.");

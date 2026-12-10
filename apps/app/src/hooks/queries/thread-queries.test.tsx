@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { setThreadOpenReadAuthority } from "../cache-owners/thread-open-read-authority";
 
 import {
   act,
@@ -305,29 +304,14 @@ beforeEach(() => {
   });
 });
 
-vi.mock("@/lib/enrolled-chat-read-scope", () => ({
-  getEnrolledChatReadScope: () => "test",
-  subscribeEnrolledChatReadScope: () => () => {},
-}));
-
-afterEach(() => setThreadOpenReadAuthority(null));
-
 describe("concurrent runtime and timeline reads", () => {
   it("opens a new chat after a restart even when another chat has a recent snapshot", async () => {
-    setThreadOpenReadAuthority({
-      enrollment: "test",
-      memberId: "member",
-      runtimeId: "before-restart",
-      projectIds: new Set([THREAD_WITH_INCLUDES.projectId]),
-      threadIds: new Set([THREAD_WITH_INCLUDES.id]),
-    });
     const { queryClient, wrapper } = createQueryClientTestHarness();
     const oldRuntime = "before-restart";
     const threadId = THREAD_WITH_INCLUDES.id;
     expect(
       seedThreadOpenSnapshot(queryClient, threadId, {
-        schema: 3,
-        scope: JSON.stringify(["test", "member", "before-restart"]),
+        schema: 2,
         key: `${window.location.origin}\u0000${threadId}`,
         origin: window.location.origin,
         threadId,
@@ -1180,14 +1164,6 @@ describe("useThreadDetailBootstrap", () => {
   it.each([false, true])(
     "completes background timeline reads without exact cache scans and persists only inactive queries (active=%s)",
     async (active) => {
-      setThreadOpenReadAuthority({
-        enrollment: "test",
-        memberId: "member",
-        runtimeId: RUNTIME_IDENTITY.runtimeId,
-        projectIds: new Set([THREAD_WITH_INCLUDES.projectId]),
-        threadIds: new Set(["thread-1"]),
-      });
-
       const { queryClient } = createQueryClientTestHarness({
         queries: {
           queryKeyHashFn: (key) => JSON.stringify(["global", key]),

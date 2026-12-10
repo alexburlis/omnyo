@@ -10,8 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { build } from "vite";
-import { expect, it, vi } from "vitest";
-import { enrolledOfflineShell } from "../vite-enrolled-offline-shell";
+import { expect, it } from "vitest";
 import { routeModulePreload } from "../vite-route-modulepreload";
 
 type PreloadLink = {
@@ -21,20 +20,10 @@ type PreloadLink = {
   setAttribute: (name: string, value: string) => void;
 };
 
-function runRoutePreloadGate(
-  source: string,
-  pathname: string,
-  options: { priority?: () => Promise<void>; initialUrls?: string[] } = {},
-): string[] {
-  const urls = [...(options.initialUrls ?? [])];
-
-  const links: PreloadLink[] = urls.map((href) => ({
-    href,
-    setAttribute() {},
-  }));
+function runRoutePreloadGate(source: string, pathname: string): string[] {
+  const urls: string[] = [];
 
   const add = (node: PreloadLink) => {
-    links.push(node);
     urls.push(node.href ?? "");
   };
 
@@ -44,8 +33,6 @@ function runRoutePreloadGate(
         Object.assign(this, { [name]: value });
       },
     }),
-    querySelectorAll: () =>
-      links.map((link) => ({ getAttribute: () => link.href })),
     head: {
       append: (...nodes: PreloadLink[]) => nodes.forEach(add),
       appendChild: add,
@@ -56,12 +43,7 @@ function runRoutePreloadGate(
   runInNewContext(source, {
     document,
     location,
-    window: {
-      location,
-      ...(options.priority
-        ? { __omnyoPrioritizeSavedRead: options.priority }
-        : {}),
-    },
+    window: { location },
   });
 
   return urls;
@@ -227,7 +209,7 @@ it("preloads the workspace closure only when the shared route decision accepts t
   }
 });
 
-it("holds explicit bootstrap and route preloads only behind the saved-read gate, without changing entry or offline closures", async () => {
+it("emits static modulepreload tags for explicit bootstrap modules without gating", async () => {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "omnyo-route-static-preload-")),
   );
@@ -261,7 +243,6 @@ it("holds explicit bootstrap and route preloads only behind the saved-read gate,
           [],
           ["src/app-entry.tsx"],
         ),
-        enrolledOfflineShell(),
       ],
     });
 
@@ -287,92 +268,14 @@ it("holds explicit bootstrap and route preloads only behind the saved-read gate,
 
     expect(
       staticPreloads.some((href) => /\/app-entry-[\w-]+\.js$/.test(href)),
-    ).toBe(false);
+    ).toBe(true);
     const source = gateSource ?? "";
-    const ordinary = runRoutePreloadGate(source, "/threads/thr_example");
-    const bootstrap = runRoutePreloadGate(source, "/settings");
-    expect(bootstrap.some((href) => /\/app-entry-[\w-]+\.js$/.test(href))).toBe(
+    expect(source).not.toContain("__omnyoPrioritizeSavedRead");
+    expect(runRoutePreloadGate(source, "/settings")).toEqual([]);
+    const threadUrls = runRoutePreloadGate(source, "/threads/thr_example");
+    expect(threadUrls.some((href) => href.includes("ThreadDetailView"))).toBe(
       true,
     );
-    expect(bootstrap.some((href) => href.includes("ThreadDetailView"))).toBe(
-      false,
-    );
-    expect(ordinary).toEqual(expect.arrayContaining(bootstrap));
-    expect(ordinary.some((href) => href.includes("ThreadDetailView"))).toBe(
-      true,
-    );
-    let resume: () => void = () => {};
-
-    const waiting = new Promise<void>((resolve) => {
-      resume = resolve;
-    });
-
-    const priority = vi.fn(() => waiting);
-
-    const held = runRoutePreloadGate(source, "/threads/thr_example", {
-      priority,
-    });
-
-    expect(priority).toHaveBeenCalledOnce();
-    expect(priority).toHaveBeenCalledWith("preload");
-    expect(held).toEqual([]);
-    resume();
-    await waiting;
-    await Promise.resolve();
-    expect(held).toEqual(ordinary);
-
-    const resolved = runRoutePreloadGate(source, "/threads/thr_example", {
-      priority: () => Promise.resolve(),
-    });
-
-    await Promise.resolve();
-    expect(resolved).toEqual(ordinary);
-    expect(
-      runRoutePreloadGate(source, "/threads/thr_example", {
-        initialUrls: ordinary,
-      }),
-    ).toEqual(ordinary);
-    expect(new Set(ordinary).size).toBe(ordinary.length);
-    vi.useFakeTimers();
-
-    try {
-      const capped = runRoutePreloadGate(source, "/threads/thr_example", {
-        priority: () => new Promise((resolve) => setTimeout(resolve, 200)),
-      });
-
-      await vi.advanceTimersByTimeAsync(199);
-      expect(capped).toEqual([]);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(capped).toEqual(ordinary);
-      expect(source).not.toContain("setTimeout");
-    } finally {
-      vi.useRealTimers();
-    }
-
-    const worker = await readFile(
-      join(root, "dist/enrolled-shell-worker.js"),
-      "utf8",
-    );
-
-    const manifest = JSON.parse(
-      /^const shellManifest = (.+);$/m.exec(worker)![1]!,
-    );
-
-    for (const output of result.output) {
-      if (
-        output.type === "chunk" &&
-        (output.isEntry ||
-          [
-            "app-entry.tsx",
-            "entry-dep.js",
-            "SplitWorkspaceRoute.tsx",
-            "ThreadDetailView.tsx",
-          ].some((name) =>
-            Object.keys(output.modules).some((id) => id.endsWith("/" + name)),
-          ))
-      )
-        expect(manifest.required).toContain("/" + output.fileName);
-    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -28,7 +28,6 @@ import { installAppStateQueryEvents } from "@/lib/query/app-state-query-events";
 import { createProfileQueryClient } from "@/lib/query/query-client";
 import type { ProfileClient } from "@/lib/sdk";
 import { getAppProfileClientRegistry } from "./client-registry";
-import { clearNativeReadGrant } from "@/lib/native/read-grant";
 import { getActiveProfileConnector } from "./connector";
 
 export type ProfileRemoval =
@@ -94,14 +93,8 @@ export function ProfilesProvider({ children }: { children: ReactNode }) {
       activeProfile,
       connection,
       addProfile: (input) => store.addProfile(input),
-      async updateProfile(id, patch) {
-        if (patch.credential !== undefined || patch.serverUrl !== undefined)
-          await clearNativeReadGrant(id);
-
-        return store.updateProfile(id, patch);
-      },
+      updateProfile: (id, patch) => store.updateProfile(id, patch),
       async removeProfile(id) {
-        await clearNativeReadGrant(id);
         await store.removeProfile(id);
         getAppProfileClientRegistry().disposeClient(id);
 

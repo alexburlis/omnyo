@@ -1,4 +1,3 @@
-import { getThreadOpenReadAuthority } from "./thread-open-read-authority";
 import type { QueryClient } from "@tanstack/react-query";
 import { timelineRowSchema } from "@omnyo/server-contract";
 import type {
@@ -60,7 +59,7 @@ export const THREAD_TIMELINE_DETAIL_CACHE_MAX_QUERIES_PER_THREAD = 8;
 
 const DISPLAY_CACHE_STORAGE_KEY = "omnyo.threadTimelineDisplay.v1";
 
-const DISPLAY_CACHE_VERSION = 3;
+const DISPLAY_CACHE_VERSION = 2;
 
 const persistedDisplayRecordEnvelopeSchema = z
   .object({
@@ -81,7 +80,6 @@ const persistedDisplayRowArraySchema = z.array(timelineRowSchema);
 const persistedDisplayCacheEnvelopeSchema = z
   .object({
     version: z.literal(DISPLAY_CACHE_VERSION),
-    scope: z.string().min(1),
     runtimeId: z.string().min(1).nullable(),
     records: z.array(persistedDisplayRecordEnvelopeSchema),
   })
@@ -101,7 +99,6 @@ interface PersistedDisplayRecord {
 
 interface PersistedDisplayCache {
   version: typeof DISPLAY_CACHE_VERSION;
-  scope: string;
   runtimeId: string | null;
   records: PersistedDisplayRecord[];
 }
@@ -454,7 +451,6 @@ interface PendingDisplayWrite {
   cancel: () => void;
   origin: string;
   threadId: string;
-  authorizationKey: string;
   candidates: Map<
     ThreadTimelineResponse,
     {
@@ -662,25 +658,11 @@ function validateDisplayRecordRows(record: PersistedDisplayRecord): boolean {
 }
 
 function readDisplayCache(): PersistedDisplayCache {
-  const authority = getThreadOpenReadAuthority();
-
-  if (authority === null)
-    return {
-      version: DISPLAY_CACHE_VERSION,
-      scope: "",
-      runtimeId: null,
-      records: [],
-    };
   ensureDisplayCacheStorageListener();
   const storage = getLocalStorage();
 
   if (!storage) {
-    return {
-      version: DISPLAY_CACHE_VERSION,
-      scope: "",
-      runtimeId: null,
-      records: [],
-    };
+    return { version: DISPLAY_CACHE_VERSION, runtimeId: null, records: [] };
   }
 
   try {
@@ -689,18 +671,10 @@ function readDisplayCache(): PersistedDisplayCache {
     if (!serialized) {
       decodedDisplayCache = null;
 
-      return {
-        version: DISPLAY_CACHE_VERSION,
-        scope: "",
-        runtimeId: null,
-        records: [],
-      };
+      return { version: DISPLAY_CACHE_VERSION, runtimeId: null, records: [] };
     }
 
-    if (
-      decodedDisplayCache?.serialized === serialized &&
-      decodedDisplayCache.cache.scope === authority.key
-    ) {
+    if (decodedDisplayCache?.serialized === serialized) {
       return decodedDisplayCache.cache;
     }
 
@@ -711,44 +685,19 @@ function readDisplayCache(): PersistedDisplayCache {
     if (!parsed.success) {
       storage.removeItem(DISPLAY_CACHE_STORAGE_KEY);
 
-      return {
-        version: DISPLAY_CACHE_VERSION,
-        scope: "",
-        runtimeId: null,
-        records: [],
-      };
+      return { version: DISPLAY_CACHE_VERSION, runtimeId: null, records: [] };
     }
 
-    if (parsed.data.scope !== authority.key)
-      return {
-        version: DISPLAY_CACHE_VERSION,
-        scope: authority.key,
-        runtimeId: null,
-        records: [],
-      };
     const cache = parsed.data as PersistedDisplayCache;
-    cache.records = cache.records.filter(
-      (record) =>
-        authority.threadIds.has(record.threadId) &&
-        record.runtimeId === authority.runtimeId,
-    );
     decodedDisplayCache = { serialized, cache };
 
     return cache;
   } catch {
-    return {
-      version: DISPLAY_CACHE_VERSION,
-      scope: "",
-      runtimeId: null,
-      records: [],
-    };
+    return { version: DISPLAY_CACHE_VERSION, runtimeId: null, records: [] };
   }
 }
 
 function writeDisplayCache(cache: PersistedDisplayCache): void {
-  const authority = getThreadOpenReadAuthority();
-
-  if (authority === null || cache.scope !== authority.key) return;
   const storage = getLocalStorage();
 
   if (!storage) return;
@@ -780,7 +729,6 @@ function cacheForRuntime(
 
   return {
     version: DISPLAY_CACHE_VERSION,
-    scope: getThreadOpenReadAuthority()?.key ?? "",
     runtimeId,
     records: cache.records.filter(
       (record) =>
@@ -806,12 +754,7 @@ function persistDisplayRecords(
     .slice(0, maxThreads);
 
   let totalBytes =
-    utf8Bytes({
-      version: DISPLAY_CACHE_VERSION,
-      scope: getThreadOpenReadAuthority()?.key ?? "",
-      runtimeId,
-      records: [],
-    }) +
+    utf8Bytes({ version: DISPLAY_CACHE_VERSION, runtimeId, records: [] }) +
     Math.max(0, ordered.length - 1) +
     ordered.reduce(
       (sum, record) => sum + persistedDisplayRecordBytes(record),
@@ -833,7 +776,6 @@ function persistDisplayRecords(
 
   writeDisplayCache({
     version: DISPLAY_CACHE_VERSION,
-    scope: getThreadOpenReadAuthority()?.key ?? "",
     runtimeId,
     records: ordered,
   });
@@ -931,8 +873,6 @@ export function readPersistedThreadTimelineDisplay({
   runtimeId: string;
   threadId: string;
 }): PersistedThreadTimelineDisplay | null {
-  if (getThreadOpenReadAuthority(threadId)?.runtimeId !== runtimeId)
-    return null;
   const cache = cacheForRuntime(runtimeId);
 
   const record = cache.records.find(
@@ -974,7 +914,6 @@ export function peekPersistedThreadTimelineDisplay({
   origin: string;
   threadId: string;
 }): PersistedThreadTimelineDisplay | null {
-  if (getThreadOpenReadAuthority(threadId) === null) return null;
   const now = Date.now();
   const cache = readDisplayCache();
 
@@ -1054,7 +993,6 @@ function computePersistedDisplayMaxBytes(
 
   const envelopeBytes = utf8Bytes({
     version: DISPLAY_CACHE_VERSION,
-    scope: getThreadOpenReadAuthority()?.key ?? "",
     runtimeId,
     records: [],
   });
@@ -1088,17 +1026,9 @@ export function schedulePersistedThreadTimelineDisplay({
   threadId: string;
   queryClient?: QueryClient;
 }): void {
-  const authority = getThreadOpenReadAuthority(threadId);
   const historySnapshot = response.timelinePage.historySnapshot;
 
   if (!historySnapshot || !response.rows.length) return;
-
-  if (
-    !authority ||
-    authority.source === "grant" ||
-    authority.runtimeId !== runtimeId
-  )
-    return;
 
   const targetCount = queryClient
     ? (threadOpenPreloadTargetsByClient.get(queryClient)?.size ?? 1)
@@ -1108,14 +1038,13 @@ export function schedulePersistedThreadTimelineDisplay({
   const scope = persistedDisplayScope(origin, runtimeId, threadId);
   const previous = pendingDisplayWrites.get(scope);
 
-  if (previous?.authorizationKey === authority.key) {
+  if (previous) {
     previous.candidates.delete(response);
     previous.candidates.set(response, candidate);
 
     return;
   }
 
-  previous?.cancel();
   let cancelIdle: () => void = () => {};
 
   const scheduleExecution = (): (() => void) => {
@@ -1134,13 +1063,6 @@ export function schedulePersistedThreadTimelineDisplay({
 
   const callback = () => {
     if (pendingDisplayWrites.get(scope) !== job) return;
-    const current = getThreadOpenReadAuthority(threadId);
-
-    if (current?.key !== job.authorizationKey || current.source === "grant") {
-      pendingDisplayWrites.delete(scope);
-
-      return;
-    }
 
     if (isForegroundThreadOpenBusy()) {
       void whenForegroundThreadIdle().then(() => {
@@ -1206,7 +1128,6 @@ export function schedulePersistedThreadTimelineDisplay({
       cancelIdle();
       job.candidates.clear();
     },
-    authorizationKey: authority.key,
     origin,
     threadId,
     candidates: new Map([[response, candidate]]),
@@ -1815,30 +1736,4 @@ export function prewarmThreadOlderPage(
       retry: false,
     })
     .finally(() => signal.removeEventListener("abort", cancel));
-}
-
-export function prunePersistedThreadTimelineDisplays(): void {
-  const authority = getThreadOpenReadAuthority();
-
-  if (authority === null) {
-    clearPersistedThreadTimelineDisplays();
-
-    return;
-  }
-
-  const cache = cacheForRuntime(authority.runtimeId);
-  persistDisplayRecords(
-    authority.runtimeId,
-    cache.records.filter(
-      (record) =>
-        authority.threadIds.has(record.threadId) &&
-        record.runtimeId === authority.runtimeId,
-    ),
-  );
-}
-
-export function previouslyOpenedThreadIds(): string[] {
-  return [...readDisplayCache().records]
-    .sort((a, b) => b.accessedAt - a.accessedAt)
-    .map((record) => record.threadId);
 }

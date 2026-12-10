@@ -232,7 +232,6 @@ export interface BootCacheDeps {
   install: (reads: BootReads) => void;
   now?: () => number;
   onBootFailure?: () => void;
-  onSignedOut?: () => void;
   onSnapshotReadTimeout?: () => void;
 }
 
@@ -284,24 +283,13 @@ export interface BootCache {
 }
 
 export async function startBootCache(deps: BootCacheDeps): Promise<BootCache> {
-  const observeOutcome = (outcome: BootOutcome): BootOutcome => {
-    if (outcome.kind === "signed-out") deps.onSignedOut?.();
-
-    return outcome;
-  };
-
-  const page =
-    deps.page === null
-      ? null
-      : { ...deps.page, outcome: deps.page.outcome.then(observeOutcome) };
-
   const now = deps.now ?? Date.now;
   const sessionStartedAt = now();
 
   const reads = createBootReads({
     origin: deps.origin,
-    page,
-    requestBoot: async (parts) => observeOutcome(await deps.requestBoot(parts)),
+    page: deps.page,
+    requestBoot: deps.requestBoot,
     now,
     onBootFailure: deps.onBootFailure,
   });
@@ -320,11 +308,11 @@ export async function startBootCache(deps: BootCacheDeps): Promise<BootCache> {
   });
 
   const displayed =
-    page === null
+    deps.page === null
       ? await storedDisplay
       : await Promise.race([
           storedDisplay,
-          page.outcome.then((outcome) =>
+          deps.page.outcome.then((outcome) =>
             outcome.kind === "failed" ? storedDisplay : null,
           ),
         ]);
@@ -393,7 +381,8 @@ export async function startBootCache(deps: BootCacheDeps): Promise<BootCache> {
     }, BOOT_SNAPSHOT_WRITE_DELAY_MS);
   };
 
-  const settled = page === null ? Promise.resolve() : page.outcome.then(settle);
+  const settled =
+    deps.page === null ? Promise.resolve() : deps.page.outcome.then(settle);
 
   return {
     persist,

@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { readReplicaScopeSchema } from "./read-replica-scope.js";
 import { nativeFontScaleSchema, safeAreaInsetsSchema } from "./handshake.js";
 
 const bridgeResponseSchema = z.discriminatedUnion("ok", [
@@ -25,13 +24,6 @@ export function parseAppPath(value: unknown): string | null {
 }
 
 export const shellToPageEventSchema = z.discriminatedUnion("type", [
-  z
-    .object({
-      type: z.literal("read-replica-scope-changed"),
-      scope: readReplicaScopeSchema.nullable(),
-      revoked: z.literal(true).optional(),
-    })
-    .strict(),
   z
     .object({ type: z.literal("safe-area"), safeArea: safeAreaInsetsSchema })
     .strict(),

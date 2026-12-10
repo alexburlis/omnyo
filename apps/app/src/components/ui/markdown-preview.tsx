@@ -1,5 +1,3 @@
-import { useEarlyLiveThumbnail } from "@/lib/useEarlyLiveThumbnail";
-import { useThreadThumbnail } from "@/lib/enrolled-thumbnail-store";
 import { ManagedPreviewLink } from "./managed-preview-link.js";
 import { parseLoopbackPreviewUrl } from "@omnyo/client-core";
 import {
@@ -1393,21 +1391,6 @@ function MarkdownRenderedImage({
   const imageUrl = typeof src === "string" ? src : "";
 
   const fastPreview = buildFastInlineImageSources(imageUrl, "markdown");
-  const { linkRouting } = useMarkdownMediaConfig();
-
-  const savedReplicaSrc = useThreadThumbnail(
-    linkRouting?.previewThreadId,
-    fastPreview?.src ?? imageUrl,
-  );
-
-  const liveReplica = useEarlyLiveThumbnail(
-    linkRouting?.previewThreadId,
-    fastPreview?.src ?? imageUrl,
-    fastPreview?.srcSet ?? imageAttributes.srcSet,
-    fastPreview?.sizes ?? imageAttributes.sizes,
-  );
-
-  const replicaSrc = savedReplicaSrc ?? liveReplica?.url;
 
   if (!imageUrl) return null;
 
@@ -1417,7 +1400,7 @@ function MarkdownRenderedImage({
   const eagerPreview =
     fastPreview !== null && (loading ?? imagePriority) === "eager";
 
-  if (eagerPreview && !replicaSrc && !liveReplica) {
+  if (eagerPreview) {
     preload(fastPreview.src, {
       as: "image",
       imageSrcSet: fastPreview.srcSet,
@@ -1483,17 +1466,8 @@ function MarkdownRenderedImage({
         <img
           ref={imgRef}
           {...restAttributes}
-          src={
-            replicaSrc ??
-            (liveReplica?.kind === "pending"
-              ? undefined
-              : (fastPreview?.src ?? imageUrl))
-          }
-          srcSet={
-            replicaSrc || liveReplica
-              ? undefined
-              : (fastPreview?.srcSet ?? srcSet)
-          }
+          src={fastPreview?.src ?? imageUrl}
+          srcSet={fastPreview?.srcSet ?? srcSet}
           sizes={fastPreview?.sizes ?? sizes}
           alt={typeof alt === "string" ? alt : "Image"}
           className={cn(
@@ -1507,12 +1481,9 @@ function MarkdownRenderedImage({
           fetchPriority={
             fetchPriority ?? (imagePriority === "eager" ? "high" : undefined)
           }
-          data-enrolled-thumbnail-src={fastPreview?.src ?? imageUrl}
           data-markdown-image=""
           data-markdown-image-offset={sourceOffset}
-          data-markdown-image-original-src={
-            fastPreview || replicaSrc ? imageUrl : undefined
-          }
+          data-markdown-image-original-src={fastPreview ? imageUrl : undefined}
           onPointerEnter={
             fastPreview
               ? () => prefetchImageUrl(buildFastLightboxImageUrl(imageUrl))

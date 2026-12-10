@@ -1,12 +1,3 @@
-import { LOCAL_AUTH_COOKIE_NAME } from "@omnyo/config/local-auth";
-import { readGrantOperationSchema } from "@omnyo/domain/native-read-grant";
-import { beginGrantedConnectOpen } from "./granted-connect-open.js";
-import { createDesktopReadGrant } from "./desktop-read-grant.js";
-import {
-  desktopReadGrantBinding,
-  issueDesktopReadGrant,
-  type DesktopReadGrantContext,
-} from "./desktop-read-grant-enrollment.js";
 import { desktopWindowIsFocused } from "./desktop-window-chrome-state.js";
 import { registerDesktopNativeMenuIpc } from "./desktop-native-menu-ipc.js";
 import { createSettingsWindowController } from "./desktop-settings-window.js";
@@ -33,17 +24,6 @@ import {
   resolveDesktopBuildPlatform,
 } from "../scripts/desktop-release-channel.mjs";
 import { profileDesktopRenderer } from "./desktop-renderer-profile.js";
-import {
-  createReadReplicaScopeOwner,
-  verifyReadReplicaEnrollment,
-  verifyLocalReadReplicaOwnership,
-  verifyRegisteredLocalReadReplica,
-} from "./read-replica-scope.js";
-import {
-  OMNYO_DESKTOP_GET_READ_REPLICA_SCOPE_CHANNEL,
-  OMNYO_DESKTOP_READ_REPLICA_SCOPE_CHANGED_CHANNEL,
-  OMNYO_DESKTOP_READ_REPLICA_GRANT_CHANNEL,
-} from "@omnyo/desktop-contract";
 import { registerServerChoiceIpc } from "./server-choice-ipc.js";
 import {
   countElectronLoopbackOutboxEntries,
@@ -139,7 +119,6 @@ import {
 import { createNodeOmnyoSdk } from "@omnyo/sdk";
 import { z } from "zod";
 import {
-  assertTrustedApplicationIpcSender,
   assertTrustedDedicatedWindowIpcSender,
   createTrustedIpcRegistrar,
   isTrustedApplicationIpcSender,
@@ -241,10 +220,7 @@ import {
   installConnectDesktopSession,
   type ConnectDesktopSessionResult,
 } from "./connect-desktop-session.js";
-import {
-  CONNECT_ACCOUNT_SESSION_COOKIE,
-  isConnectReadSessionCookie,
-} from "./connect-account-cookie.js";
+import { CONNECT_ACCOUNT_SESSION_COOKIE } from "./connect-account-cookie.js";
 import {
   createConnectCredentialCache,
   type ConnectCredentialCache,
@@ -782,8 +758,6 @@ let desktopBridgePath: string | null = null;
 
 let desktopUserDataPath: string | null = null;
 
-let desktopReadGrants: ReturnType<typeof createDesktopReadGrant> | null = null;
-
 let builtinDataDir: string | null = null;
 
 let serverMoveNoticeStore: ServerMoveNoticeStore | null = null;
@@ -793,108 +767,6 @@ let machineServiceNoticeStore: ServerMoveNoticeStore | null = null;
 let movedMachineConnection: Promise<void> | null = null;
 
 let localServerMove: DesktopServerMove | null = null;
-
-const readReplicaScopeOwner = createReadReplicaScopeOwner({
-  current() {
-    const target = serverTargetStore?.getTarget();
-
-    if (target === undefined || target.kind === "custom") return null;
-    const local = target.kind === "builtin";
-    const credential = local ? currentRuntime : cachedConnectCredential;
-
-    if (credential === null) return null;
-
-    if (
-      local &&
-      (builtinDataDir === null ||
-        Object.keys(
-          readDesktopLocalAuthHeaders({
-            dataDir: builtinDataDir,
-            serverUrl: activeServerOrigin(),
-          }),
-        ).length === 0)
-    )
-      return null;
-
-    if (
-      !local &&
-      (connectServerSyncSkipReason === "not-paired" ||
-        connectServerSyncSkipReason === "unauthorized")
-    )
-      return null;
-
-    return {
-      generation: serverTargetGeneration,
-      credential,
-      serverOrigin: new URL(activeServerOrigin()).origin,
-    };
-  },
-  async verify(enrollment) {
-    const target = serverTargetStore?.getTarget();
-
-    if (target === undefined || target.kind === "custom") return null;
-    const serverOrigin = enrollment.serverOrigin;
-
-    const fetchImpl: typeof fetch = (input, init) =>
-      net.fetch(input instanceof URL ? input.href : input, {
-        ...init,
-        redirect: "error",
-        signal: init?.signal ?? AbortSignal.timeout(5000),
-      });
-
-    if (target.kind === "builtin") {
-      if (currentRuntime !== enrollment.credential || builtinDataDir === null)
-        return null;
-
-      const headers = readDesktopLocalAuthHeaders({
-        dataDir: builtinDataDir,
-        serverUrl: serverOrigin,
-      });
-
-      if (Object.keys(headers).length === 0) return null;
-
-      return verifyLocalReadReplicaOwnership({
-        serverOrigin,
-        fetchImpl: (input, init) =>
-          fetchImpl(input, {
-            ...init,
-            headers: {
-              ...headers,
-              ...Object.fromEntries(new Headers(init?.headers)),
-            },
-          }),
-      });
-    }
-
-    const credential = cachedConnectCredential;
-
-    if (credential === null || credential !== enrollment.credential)
-      return null;
-
-    return verifyReadReplicaEnrollment({
-      credential,
-      serverOrigin,
-      target: { kind: "connect", handle: target.server.handle },
-      fetchImpl: (input, init) =>
-        fetchImpl(input, {
-          ...init,
-          redirect: "error",
-          signal: init?.signal ?? AbortSignal.timeout(5000),
-        }),
-    });
-  },
-  changed(revoked) {
-    for (const id of applicationWindowWebContentsIds) {
-      const contents = electronWebContents.fromId(id);
-
-      if (contents && !contents.isDestroyed())
-        contents.send(
-          OMNYO_DESKTOP_READ_REPLICA_SCOPE_CHANGED_CHANNEL,
-          revoked === true,
-        );
-    }
-  },
-});
 
 function activeServerOrigin(): string {
   const target = serverTargetStore?.getTarget();
@@ -906,30 +778,6 @@ function activeServerOrigin(): string {
   return currentRuntime?.serverUrl ?? builtinServerUrl;
 }
 
-function currentDesktopReadGrantContext(): DesktopReadGrantContext | null {
-  const target = serverTargetStore?.getTarget();
-
-  return target
-    ? {
-        target,
-        origin: new URL(activeServerOrigin()).origin,
-        dataDir: builtinDataDir,
-        credential: cachedConnectCredential,
-        connectUnavailable:
-          connectServerSyncSkipReason === "unauthorized" ||
-          connectServerSyncSkipReason === "not-paired",
-      }
-    : null;
-}
-
-const desktopGrantSessionFetch: typeof fetch = (input, init) =>
-  net.fetch(input instanceof URL ? input.href : input, {
-    ...init,
-    credentials: "include",
-    redirect: "error",
-    signal: init?.signal ?? AbortSignal.timeout(5000),
-  });
-
 let watchingBrokerCookies = false;
 
 function onSessionCookieChanged(
@@ -938,6 +786,8 @@ function onSessionCookieChanged(
   _cause: string,
   removed: boolean,
 ): void {
+  if (removed) return;
+
   const cookieHost = (cookie.domain ?? "").replace(/^\./u, "").toLowerCase();
 
   if (cookieHost.length === 0) return;
@@ -951,19 +801,6 @@ function onSessionCookieChanged(
   }
 
   if (targetHost === cookieHost || targetHost.endsWith(`.${cookieHost}`)) {
-    if (removed) {
-      if (
-        (_cause === "explicit" || _cause === "expired-overwrite") &&
-        (cookie.name === LOCAL_AUTH_COOKIE_NAME ||
-          isConnectReadSessionCookie(cookie.name))
-      ) {
-        void desktopReadGrants?.clear();
-        readReplicaScopeOwner.clear(true);
-      }
-
-      return;
-    }
-
     desktopBrowserBrokerClient?.retryIfDisconnected();
   }
 }
@@ -2230,13 +2067,7 @@ async function authenticateConnectTarget(
 
 async function clearCachedConnectCredential(): Promise<void> {
   cachedConnectCredential = null;
-  const activeConnect = serverTargetStore?.getTarget().kind === "connect";
-
-  if (activeConnect) readReplicaScopeOwner.clear(true);
-  await Promise.all([
-    connectCredentialCache?.clear(),
-    activeConnect ? desktopReadGrants?.clear() : undefined,
-  ]);
+  await connectCredentialCache?.clear();
 }
 
 async function readLocalServerMoveCredential(
@@ -2640,7 +2471,6 @@ async function applyServerTarget(): Promise<void> {
 
   connectSessionRenewal?.stop();
   serverTargetGeneration += 1;
-  readReplicaScopeOwner.clear();
   const generation = serverTargetGeneration;
   const isCurrent = (): boolean => serverTargetGeneration === generation;
 
@@ -2690,27 +2520,10 @@ async function applyServerTarget(): Promise<void> {
   } else if (target.kind === "connect") {
     serverMoveCoordinator.stopWatcher();
 
-    const { authentication: result, earlyPage } = await beginGrantedConnectOpen(
-      {
-        authenticate: () =>
-          authenticateConnectTarget(
-            target.server.url,
-            target.server.handle,
-            isCurrent,
-          ),
-        hasGrant: async () => {
-          const context = currentDesktopReadGrantContext();
-          const binding = context && (await desktopReadGrantBinding(context));
-
-          return Boolean(binding && (await desktopReadGrants?.get(binding)));
-        },
-        open: (allowed) => loadRemoteServerTarget(target.server.url, allowed),
-        revoke: async () => {
-          await desktopReadGrants?.clear();
-          readReplicaScopeOwner.clear(true);
-        },
-        isCurrent,
-      },
+    const result = await authenticateConnectTarget(
+      target.server.url,
+      target.server.handle,
+      isCurrent,
     );
 
     if (!isCurrent()) {
@@ -2722,12 +2535,6 @@ async function applyServerTarget(): Promise<void> {
         `[desktop] Connect authentication failed (${result.code}): ${result.detail}`,
       );
       const unauthorized = result.code === "unauthorized";
-
-      if (!unauthorized && earlyPage && (await earlyPage) && isCurrent()) {
-        refreshApplicationMenu();
-
-        return;
-      }
 
       await loadStartupError({
         actions: [
@@ -2761,24 +2568,7 @@ async function applyServerTarget(): Promise<void> {
       remoteServerUrl: target.server.url,
     });
     desktopBrowserBrokerClient?.retryIfDisconnected();
-    const earlyLoaded = earlyPage && (await earlyPage);
-
-    if (!isCurrent()) return;
-    const expectedOrigin = new URL(target.server.url).origin;
-
-    const hasAppOrigin = [...applicationWindowWebContentsIds].some((id) => {
-      const page = electronWebContents.fromId(id);
-
-      return (
-        page &&
-        !page.isDestroyed() &&
-        parseHttpOrigin(page.getURL()) === expectedOrigin
-      );
-    });
-
-    const loaded =
-      (earlyLoaded && hasAppOrigin) ||
-      (await loadRemoteServerTarget(target.server.url, isCurrent));
+    const loaded = await loadRemoteServerTarget(target.server.url, isCurrent);
 
     if (!isCurrent()) {
       return;
@@ -3359,83 +3149,6 @@ async function finishQuit(): Promise<void> {
 }
 
 function registerDesktopUpdateIpc(): void {
-  trustedApplicationIpc.handle(
-    OMNYO_DESKTOP_GET_READ_REPLICA_SCOPE_CHANNEL,
-    async (event) => {
-      const generation = serverTargetGeneration;
-      const target = serverTargetStore?.getTarget();
-
-      const context = currentDesktopReadGrantContext();
-      const binding = context && (await desktopReadGrantBinding(context));
-      const grant = binding ? await desktopReadGrants?.get(binding) : null;
-
-      const scope = grant
-        ? {
-            serverOrigin: grant.serverOrigin,
-            serverIdentity: grant.serverIdentity,
-          }
-        : target?.kind === "custom" && builtinDataDir !== null
-          ? await verifyRegisteredLocalReadReplica({
-              dataDir: builtinDataDir,
-              targetUrl: target.url,
-              fetchImpl: (input, init) =>
-                net.fetch(input instanceof URL ? input.href : input, {
-                  ...init,
-                  redirect: "error",
-                  signal: init?.signal ?? AbortSignal.timeout(5000),
-                }),
-            })
-          : await readReplicaScopeOwner.get();
-
-      assertTrustedApplicationIpcSender(event, applicationIpcSenderOptions);
-
-      return generation === serverTargetGeneration ? scope : null;
-    },
-  );
-  trustedApplicationIpc.handle(
-    OMNYO_DESKTOP_READ_REPLICA_GRANT_CHANNEL,
-    async (event, raw) => {
-      const operation = readGrantOperationSchema.parse(raw);
-      const generation = serverTargetGeneration;
-      const store = desktopReadGrants;
-
-      if (!store) return null;
-
-      if (operation === "clear") {
-        await store.clear();
-
-        return null;
-      }
-
-      const context = currentDesktopReadGrantContext();
-      const binding = context && (await desktopReadGrantBinding(context));
-
-      if (!context || !binding || generation !== serverTargetGeneration)
-        return null;
-
-      const grant =
-        operation === "get"
-          ? await store.get(binding)
-          : await store.refresh(binding, async () => {
-              const result = await issueDesktopReadGrant(
-                context,
-                desktopGrantSessionFetch,
-              );
-
-              const current = currentDesktopReadGrantContext();
-
-              return generation === serverTargetGeneration &&
-                current &&
-                binding === (await desktopReadGrantBinding(current))
-                ? result
-                : { kind: "unavailable" };
-            });
-
-      assertTrustedApplicationIpcSender(event, applicationIpcSenderOptions);
-
-      return generation === serverTargetGeneration ? grant : null;
-    },
-  );
   registerServerChoiceIpc({
     applicationWindowWebContentsIds,
     getAllowedAppOrigin: getAllowedApplicationOrigin,
@@ -4426,16 +4139,6 @@ async function runDesktopApp(): Promise<void> {
   machineServiceNoticeStore = createServerMoveNoticeStore({
     storagePath: join(userDataPath, MACHINE_SERVICE_NOTICE_FILE_NAME),
   });
-  desktopReadGrants = createDesktopReadGrant({
-    userDataPath,
-    onRevoked: () => readReplicaScopeOwner.clear(true),
-    onNarrowed: () => readReplicaScopeOwner.clear(),
-    encryption: safeStorage,
-    canProtect: () =>
-      safeStorage.isEncryptionAvailable() &&
-      (process.platform !== "linux" ||
-        safeStorage.getSelectedStorageBackend() !== "basic_text"),
-  });
   connectCredentialCache = createConnectCredentialCache({
     encryption: safeStorage,
     userDataPath,
@@ -4450,15 +4153,6 @@ async function runDesktopApp(): Promise<void> {
     },
     onSkipped(reason) {
       connectServerSyncSkipReason = reason;
-
-      if (
-        (reason === "not-paired" || reason === "unauthorized") &&
-        serverTargetStore?.getTarget().kind === "connect"
-      ) {
-        void desktopReadGrants?.clear();
-        readReplicaScopeOwner.clear(true);
-      }
-
       refreshApplicationMenu();
     },
     onServers(servers) {
@@ -4469,15 +4163,6 @@ async function runDesktopApp(): Promise<void> {
       const synced = servers.find(
         (server) => server.handle === selected?.handle,
       );
-
-      if (
-        selected !== null &&
-        synced === undefined &&
-        serverTargetStore?.getTarget().kind === "connect"
-      ) {
-        void desktopReadGrants?.clear();
-        readReplicaScopeOwner.clear(true);
-      }
 
       if (synced !== undefined) {
         void serverTargetStore?.refreshConnectServer({

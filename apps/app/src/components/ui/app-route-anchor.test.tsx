@@ -13,8 +13,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PluginContext } from "@/components/plugin/plugin-context";
 import { experimental_useAppNavigate } from "@/lib/plugin-sdk-hooks";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import * as enrolledScope from "@/lib/enrolled-chat-read-scope";
-import { setThreadOpenReadAuthority } from "@/hooks/cache-owners/thread-open-read-authority";
 import {
   rememberThreadOpenRuntimeId,
   rememberThreadTimelineRuntimeId,
@@ -164,23 +162,11 @@ describe("RouteAnchor transition navigation", () => {
     });
   });
 
-  it("navigates to a synced never-opened chat in the tap commit", () => {
+  it("navigates to a cached chat in the tap commit", () => {
     const client = new QueryClient();
     const threadId = "thr-synced";
     const projectId = "project";
     const pathname = `/projects/${projectId}/threads/${threadId}`;
-
-    const native = vi
-      .spyOn(enrolledScope, "getEnrolledChatReadScope")
-      .mockReturnValue("enrollment");
-
-    setThreadOpenReadAuthority({
-      enrollment: "enrollment",
-      memberId: "member",
-      runtimeId: "runtime",
-      projectIds: new Set([projectId]),
-      threadIds: new Set([threadId]),
-    });
 
     try {
       client.setQueryData(threadDetailBootstrapQueryKey(threadId), {
@@ -209,8 +195,6 @@ describe("RouteAnchor transition navigation", () => {
       expect(samples.at(-1)).toEqual({ isPending: false, pathname });
       expect(samples.some((sample) => sample.isPending)).toBe(false);
     } finally {
-      native.mockRestore();
-      setThreadOpenReadAuthority(null);
       client.clear();
     }
   });

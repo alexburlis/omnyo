@@ -36,8 +36,6 @@ module.exports = ({ config }) => {
         ...config.extra,
         eas: { projectId: identity.easProjectId },
         omnyoMobileVariant: variant,
-        omnyoQaInspectable:
-          process.env.OMNYO_PRIVATE_IOS_QA_INSPECTABLE === "1",
       },
       plugins: ["./plugins/with-private-ios", ...config.plugins],
       ios: {
