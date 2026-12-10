@@ -11,6 +11,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, expect, it, vi } from "vitest";
+import { useEffect } from "react";
 import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
 import {
   makeProjectWithThreadsResponse,
@@ -31,10 +32,22 @@ import {
   resetSidebarBootstrapCacheForTest,
 } from "@/lib/sidebar-bootstrap-cache";
 import { setThreadOpenReadAuthority } from "@/hooks/cache-owners/thread-open-read-authority";
+import {
+  clearThreadOpenProjections,
+  readThreadOpenProjection,
+  setThreadOpenProjection,
+} from "@/hooks/cache-owners/thread-open-projection";
+import {
+  threadDetailBootstrapQueryKey,
+  threadTimelineQueryKey,
+} from "@/hooks/queries/query-keys";
 import { startEnrolledChatSynchronization } from "@/hooks/useActiveThreadPreloading";
 import { readThreadThumbnail } from "@/lib/enrolled-thumbnail-store";
 import { PaneContext } from "./PaneContext";
-import { GrantedThreadTimeline } from "./GrantedThreadTimeline";
+import {
+  GrantedThreadTimeline,
+  ThreadDetailReadBoundary,
+} from "./GrantedThreadTimeline";
 
 const state = vi.hoisted(() => ({
   scope: "" as string | null,
@@ -94,6 +107,7 @@ afterEach(() => {
   cleanup();
   stop?.();
   client?.clear();
+  clearThreadOpenProjections();
   setThreadOpenReadAuthority(null);
   resetSidebarBootstrapCacheForTest();
   state.snapshots.clear();
@@ -278,6 +292,11 @@ it.each([false, true])(
       "[data-page-scroll-viewport]",
     )!;
 
+    expect(viewport.parentElement?.parentElement?.className).toContain("flex");
+    expect(viewport.parentElement?.parentElement?.className).toContain(
+      "flex-col",
+    );
+
     viewport.scrollTop = 0;
     fireEvent.wheel(viewport, { deltaY: -100 });
     expect(await screen.findByText("Historical image body.")).toBeTruthy();
@@ -301,3 +320,218 @@ it.each([false, true])(
     expect(readThreadThumbnail("t", image)).toBeNull();
   },
 );
+
+it("keeps a live thread mounted without flashing when a first-screen snapshot exists or refreshes", () => {
+  state.scope = JSON.stringify([window.location.origin, "server"]);
+  setThreadOpenReadAuthority({
+    source: "live",
+    enrollment: state.scope,
+    memberId: "member",
+    runtimeId: "runtime",
+    projectIds: new Set(["p"]),
+    threadIds: new Set(["t"]),
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise(() => {})),
+  );
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(threadDetailBootstrapQueryKey("t"), {
+    ...makeThreadResponse({ id: "t", projectId: "p" }),
+    environment: null,
+    host: null,
+  });
+  client.setQueryData(
+    threadTimelineQueryKey("t"),
+    makeThreadTimelineResponse({ runtimeId: "runtime" }),
+  );
+
+  let mounts = 0;
+  let unmounts = 0;
+
+  function LiveProbe() {
+    useEffect(() => {
+      mounts += 1;
+
+      return () => {
+        unmounts += 1;
+      };
+    }, []);
+
+    return <p>Live thread mounted</p>;
+  }
+
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/projects/p/threads/t"]}>
+        <TooltipProvider>
+          <PaneContext.Provider
+            value={{
+              paneId: "main",
+              isFocused: true,
+              isSplitPane: false,
+              secondaryPanelHost: null,
+              reservesWindowPanelToggle: false,
+              onRequestClose: null,
+              isMaximized: false,
+              onToggleMaximize: null,
+              isBoundedPane: false,
+              isTopRow: true,
+              ownsWindowTopLeft: true,
+              navigateInPane: () => {},
+            }}
+          >
+            <ThreadDetailReadBoundary
+              projectId="p"
+              threadId="t"
+              timelineEnabled
+            >
+              <LiveProbe />
+            </ThreadDetailReadBoundary>
+          </PaneContext.Provider>
+        </TooltipProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  expect(screen.getByText("Live thread mounted")).toBeTruthy();
+  expect(mounts).toBe(1);
+  expect(unmounts).toBe(0);
+
+  act(() => {
+    setThreadOpenProjection("t", {
+      scope: JSON.stringify([state.scope, "member", "runtime"]),
+      threadId: "t",
+      projectId: "p",
+      savedAt: Date.now(),
+      rows: [
+        conversationRow({
+          id: "saved",
+          threadId: "t",
+          text: "Saved first screen row",
+        }),
+      ],
+    });
+    setThreadOpenReadAuthority({
+      source: "live",
+      enrollment: state.scope!,
+      memberId: "member",
+      runtimeId: "runtime",
+      projectIds: new Set(["p"]),
+      threadIds: new Set(["t"]),
+    });
+  });
+
+  expect(screen.getByText("Live thread mounted")).toBeTruthy();
+  expect(
+    screen.queryByText("Saved first screen. More history needs a connection."),
+  ).toBeNull();
+  expect(screen.queryByText("Saved first screen row")).toBeNull();
+  expect(mounts).toBe(1);
+  expect(unmounts).toBe(0);
+});
+
+it("exits GrantedThreadTimeline immediately on grant -> live transition even with a first-screen projection", () => {
+  state.scope = JSON.stringify([window.location.origin, "server"]);
+  setThreadOpenReadAuthority({
+    source: "grant",
+    expiresAt: Date.now() + 3_600_000,
+    enrollment: state.scope,
+    memberId: "member",
+    runtimeId: "runtime",
+    projectIds: new Set(["p"]),
+    threadIds: new Set(["t"]),
+  });
+  setThreadOpenProjection("t", {
+    scope: JSON.stringify([state.scope, "member", "runtime"]),
+    threadId: "t",
+    projectId: "p",
+    savedAt: Date.now(),
+    rows: [
+      conversationRow({
+        id: "saved",
+        threadId: "t",
+        text: "Saved first screen row",
+      }),
+    ],
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise(() => {})),
+  );
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  let mounts = 0;
+
+  function LiveProbe() {
+    useEffect(() => {
+      mounts += 1;
+    }, []);
+
+    return <p>Live thread mounted</p>;
+  }
+
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/projects/p/threads/t"]}>
+        <TooltipProvider>
+          <PaneContext.Provider
+            value={{
+              paneId: "main",
+              isFocused: true,
+              isSplitPane: false,
+              secondaryPanelHost: null,
+              reservesWindowPanelToggle: false,
+              onRequestClose: null,
+              isMaximized: false,
+              onToggleMaximize: null,
+              isBoundedPane: false,
+              isTopRow: true,
+              ownsWindowTopLeft: true,
+              navigateInPane: () => {},
+            }}
+          >
+            <ThreadDetailReadBoundary
+              projectId="p"
+              threadId="t"
+              timelineEnabled
+            >
+              <LiveProbe />
+            </ThreadDetailReadBoundary>
+          </PaneContext.Provider>
+        </TooltipProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  expect(screen.getByText("Saved first screen row")).toBeTruthy();
+  expect(
+    screen.getByText("Saved first screen. More history needs a connection."),
+  ).toBeTruthy();
+  expect(mounts).toBe(0);
+
+  act(() => {
+    setThreadOpenReadAuthority({
+      source: "live",
+      enrollment: state.scope!,
+      memberId: "member",
+      runtimeId: "runtime",
+      projectIds: new Set(["p"]),
+      threadIds: new Set(["t"]),
+    });
+  });
+
+  expect(screen.getByText("Live thread mounted")).toBeTruthy();
+  expect(
+    screen.queryByText("Saved first screen. More history needs a connection."),
+  ).toBeNull();
+  expect(mounts).toBe(1);
+
+  act(() => {
+    state.scope = null;
+
+    for (const listener of state.listeners) listener();
+    setThreadOpenReadAuthority(null);
+  });
+  expect(readThreadOpenProjection("t")).toBeNull();
+});

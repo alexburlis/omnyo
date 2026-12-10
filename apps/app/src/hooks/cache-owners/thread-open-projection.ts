@@ -76,7 +76,7 @@ export function setThreadOpenProjection(
         expiryTimers.delete(first.value);
       }
     }
-  } else projections.delete(threadId);
+  } else if (!projections.delete(threadId)) return;
 
   for (const listener of listeners) listener();
 }

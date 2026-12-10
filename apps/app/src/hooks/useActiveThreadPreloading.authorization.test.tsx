@@ -16,9 +16,15 @@ import {
   makeProjectWithThreadsResponse,
   makeSidebarBootstrapResponse,
 } from "@/test/fixtures/projects";
+import { OmnyoHttpError } from "@/lib/sdk";
+import {
+  teamMeQueryKey,
+  teamMembersQueryKey,
+} from "./cache-owners/team-cache-owner";
 import {
   threadQueryKey,
   threadDetailBootstrapQueryKey,
+  threadOpenRuntimeIdentityQueryKey,
   threadTimelineQueryKey,
   sidebarNavigationQueryKey,
 } from "./queries/query-keys";
@@ -43,6 +49,8 @@ const state = vi.hoisted(() => ({
   fetch: vi.fn(),
   grant: null as unknown,
   nativeClear: vi.fn(async () => {}),
+  seedSnapshots: vi.fn(async () => {}),
+  pruneDisplays: vi.fn(),
   snapshotSeed: vi.fn(),
   snapshots: new Map(),
   targets: vi.fn(),
@@ -82,7 +90,7 @@ vi.mock("@/lib/enrolled-thumbnail-store", () => ({
 vi.mock("./cache-owners/thread-open-snapshots", () => ({
   loadThreadOpenSnapshots: async () => state.snapshots,
   seedThreadOpenSnapshot: state.snapshotSeed,
-  seedThreadOpenSnapshots: async () => {},
+  seedThreadOpenSnapshots: state.seedSnapshots,
   clearThreadOpenSnapshots: state.clear,
   createThreadOpenSnapshotWriter: () => ({
     setTargets: state.targets,
@@ -90,6 +98,19 @@ vi.mock("./cache-owners/thread-open-snapshots", () => ({
     dispose() {},
   }),
 }));
+
+vi.mock("./cache-owners/thread-open-cache-owner", async (original) => {
+  const actual =
+    await original<typeof import("./cache-owners/thread-open-cache-owner")>();
+
+  return {
+    ...actual,
+    prunePersistedThreadTimelineDisplays: () => {
+      state.pruneDisplays();
+      actual.prunePersistedThreadTimelineDisplays();
+    },
+  };
+});
 
 vi.mock("./queries/thread-queries", async (original) => ({
   ...(await original<typeof import("./queries/thread-queries")>()),
@@ -119,6 +140,8 @@ beforeEach(() => {
   state.snapshotSeed.mockReset();
   state.snapshotSeed.mockReturnValue(true);
   state.nativeClear.mockClear();
+  state.seedSnapshots.mockClear();
+  state.pruneDisplays.mockClear();
   state.allowBackground = false;
   state.prefetch.mockReset();
   state.prefetch.mockResolvedValue(undefined);
@@ -473,4 +496,258 @@ it("revokes the native preview on confirmed catalog shrink but stays quiet on ro
   } finally {
     window.removeEventListener("omnyo-saved-read-revoked", revoked);
   }
+});
+
+it("does not clear snapshots, prune displays, or re-seed on steady-state 60s refreshes or unchanged sidebar updates", async () => {
+  vi.useFakeTimers();
+  dispose = startEnrolledChatSynchronization(client);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(getEnrolledChatSyncStatus().phase).toBe("authorized");
+
+  state.clear.mockClear();
+  state.seedSnapshots.mockClear();
+  state.pruneDisplays.mockClear();
+
+  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(state.clear).not.toHaveBeenCalled();
+  expect(state.seedSnapshots).not.toHaveBeenCalled();
+  expect(state.pruneDisplays).not.toHaveBeenCalled();
+
+  client.setQueryData(
+    sidebarNavigationQueryKey(),
+    makeSidebarBootstrapResponse({
+      projects: [
+        makeProjectWithThreadsResponse({
+          id: "project",
+          threads: [
+            { ...threads[0]!, updatedAt: threads[0]!.updatedAt + 1_000 },
+            ...threads.slice(1),
+          ],
+        }),
+      ],
+    }),
+  );
+
+  expect(state.clear).not.toHaveBeenCalled();
+  expect(state.seedSnapshots).not.toHaveBeenCalled();
+  expect(state.pruneDisplays).not.toHaveBeenCalled();
+  expect(getThreadOpenReadAuthority()?.source).toBe("live");
+});
+
+it("clears the native read grant on optimistic catalog shrink without firing saved-read-revoked early", async () => {
+  const revoked = vi.fn();
+  window.addEventListener("omnyo-saved-read-revoked", revoked);
+
+  try {
+    dispose = startEnrolledChatSynchronization(client);
+    await waitFor(() =>
+      expect(getThreadOpenReadAuthority("t0")).not.toBeNull(),
+    );
+    client.setQueryData(
+      threadTimelineQueryKey("t0"),
+      makeThreadTimelineResponse({ runtimeId: "runtime" }),
+    );
+    client.setQueryData(
+      threadTimelineQueryKey("t1"),
+      makeThreadTimelineResponse({ runtimeId: "runtime" }),
+    );
+    state.nativeClear.mockClear();
+    state.clear.mockClear();
+
+    client.setQueryData(
+      sidebarNavigationQueryKey(),
+      makeSidebarBootstrapResponse({
+        projects: [
+          makeProjectWithThreadsResponse({
+            id: "project",
+            threads: threads.slice(1),
+          }),
+        ],
+      }),
+    );
+
+    expect(state.nativeClear).toHaveBeenCalledOnce();
+    expect(state.clear).toHaveBeenCalledOnce();
+    expect(getThreadOpenReadAuthority("t0")).toBeNull();
+    expect(client.getQueryData(threadTimelineQueryKey("t0"))).toBeUndefined();
+    expect(getThreadOpenReadAuthority("t1")).not.toBeNull();
+    expect(client.getQueryData(threadTimelineQueryKey("t1"))).toBeDefined();
+    expect(revoked).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("omnyo-saved-read-revoked", revoked);
+  }
+});
+
+it("does not double-wipe caches across authorized -> pending -> authorized, and still revokes on pending -> denied", async () => {
+  const revoked = vi.fn();
+  window.addEventListener("omnyo-saved-read-revoked", revoked);
+
+  try {
+    dispose = startEnrolledChatSynchronization(client);
+    await waitFor(() =>
+      expect(getEnrolledChatSyncStatus().phase).toBe("authorized"),
+    );
+    state.clear.mockClear();
+
+    const removeQueriesSpy = vi.spyOn(client, "removeQueries");
+
+    state.scope = null;
+    state.status = "pending";
+
+    for (const listener of state.listeners) listener();
+    expect(client.getQueryData(sidebarNavigationQueryKey())).toBeUndefined();
+    expect(state.clear).not.toHaveBeenCalled();
+    expect(revoked).not.toHaveBeenCalled();
+    expect(removeQueriesSpy).toHaveBeenCalled();
+
+    removeQueriesSpy.mockClear();
+    const normalFetch = state.fetch.getMockImplementation()!;
+    state.fetch.mockImplementation(() => new Promise(() => {}));
+    state.scope = "enrolled";
+    state.status = "authorized";
+
+    for (const listener of state.listeners) listener();
+    await Promise.resolve();
+    expect(removeQueriesSpy).not.toHaveBeenCalled();
+
+    state.fetch.mockImplementation(normalFetch);
+    dispose();
+    dispose = startEnrolledChatSynchronization(client);
+    await waitFor(() =>
+      expect(getEnrolledChatSyncStatus().phase).toBe("authorized"),
+    );
+
+    state.scope = null;
+    state.status = "pending";
+
+    for (const listener of state.listeners) listener();
+    state.clear.mockClear();
+    state.nativeClear.mockClear();
+    revoked.mockClear();
+
+    state.status = "denied";
+
+    for (const listener of state.listeners) listener();
+    expect(revoked).toHaveBeenCalledOnce();
+    expect(state.nativeClear).toHaveBeenCalled();
+    expect(state.clear).toHaveBeenCalledOnce();
+  } finally {
+    window.removeEventListener("omnyo-saved-read-revoked", revoked);
+  }
+});
+
+it("ignores team members removal and idle 5-minute GC while still revoking on explicit authority removal", async () => {
+  vi.useFakeTimers();
+  dispose = startEnrolledChatSynchronization(client);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(getEnrolledChatSyncStatus().phase).toBe("authorized");
+
+  client.setQueryData(teamMembersQueryKey(), { members: [] });
+  client.removeQueries({ queryKey: teamMembersQueryKey(), exact: true });
+  expect(getThreadOpenReadAuthority()?.source).toBe("live");
+  expect(client.getQueryData(sidebarNavigationQueryKey())).toBeDefined();
+
+  const visibilityDescriptor = Object.getOwnPropertyDescriptor(
+    document,
+    "visibilityState",
+  );
+
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    value: "hidden",
+  });
+
+  try {
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    expect(client.getQueryData(threadOpenRuntimeIdentityQueryKey())).toBe(
+      "runtime",
+    );
+    expect(getThreadOpenReadAuthority()?.source).toBe("live");
+  } finally {
+    if (visibilityDescriptor) {
+      Object.defineProperty(document, "visibilityState", visibilityDescriptor);
+    } else {
+      Reflect.deleteProperty(document, "visibilityState");
+    }
+  }
+
+  const normalFetch = state.fetch.getMockImplementation()!;
+  client.setQueryData(teamMeQueryKey(), {
+    userId: "member",
+    role: "member",
+    hasExecutionHost: true,
+  });
+  state.fetch.mockImplementation(() => new Promise(() => {}));
+  client.removeQueries({ queryKey: teamMeQueryKey(), exact: true });
+  expect(getThreadOpenReadAuthority()).toBeNull();
+
+  state.fetch.mockImplementation(normalFetch);
+  dispose();
+  dispose = startEnrolledChatSynchronization(client);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(getThreadOpenReadAuthority()?.source).toBe("live");
+
+  state.fetch.mockImplementation(() => new Promise(() => {}));
+  client.removeQueries({
+    queryKey: threadOpenRuntimeIdentityQueryKey(),
+    exact: true,
+  });
+  expect(getThreadOpenReadAuthority()).toBeNull();
+});
+
+it("narrows only the missing thread on a single-thread 404 while still revoking the whole session on 401/403", async () => {
+  dispose = startEnrolledChatSynchronization(client);
+  await waitFor(() => expect(getThreadOpenReadAuthority("t1")).not.toBeNull());
+  client.setQueryData(
+    threadTimelineQueryKey("t1"),
+    makeThreadTimelineResponse({ runtimeId: "runtime" }),
+  );
+  client.setQueryData(
+    threadTimelineQueryKey("t2"),
+    makeThreadTimelineResponse({ runtimeId: "runtime" }),
+  );
+  state.nativeClear.mockClear();
+  state.clear.mockClear();
+
+  await client
+    .fetchQuery({
+      queryKey: threadTimelineQueryKey("t1"),
+      queryFn: async () => {
+        throw new OmnyoHttpError({
+          status: 404,
+          message: "Not found",
+          body: null,
+          code: null,
+        });
+      },
+    })
+    .catch(() => {});
+
+  expect(getThreadOpenReadAuthority("t1")).toBeNull();
+  expect(client.getQueryData(threadTimelineQueryKey("t1"))).toBeUndefined();
+  expect(state.nativeClear).toHaveBeenCalledOnce();
+  expect(state.clear).toHaveBeenCalledOnce();
+  expect(getThreadOpenReadAuthority("t2")).not.toBeNull();
+  expect(client.getQueryData(threadTimelineQueryKey("t2"))).toBeDefined();
+  expect(client.getQueryData(sidebarNavigationQueryKey())).toBeDefined();
+
+  state.fetch.mockImplementation(() => new Promise(() => {}));
+  await client
+    .fetchQuery({
+      queryKey: threadTimelineQueryKey("t2"),
+      queryFn: async () => {
+        throw new OmnyoHttpError({
+          status: 403,
+          message: "Forbidden",
+          body: null,
+          code: null,
+        });
+      },
+    })
+    .catch(() => {});
+
+  expect(getThreadOpenReadAuthority()).toBeNull();
+  expect(client.getQueryData(sidebarNavigationQueryKey())).toBeUndefined();
+  expect(client.getQueryData(threadTimelineQueryKey("t2"))).toBeUndefined();
 });

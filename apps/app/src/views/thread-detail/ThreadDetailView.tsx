@@ -1,5 +1,5 @@
 import { useThreadOpenProjection } from "@/hooks/cache-owners/thread-open-projection";
-import { GrantedThreadTimeline } from "./GrantedThreadTimeline";
+import { ThreadDetailReadBoundary } from "./GrantedThreadTimeline";
 import { useGrantedThreadReadOnly } from "@/hooks/cache-owners/thread-open-read-authority";
 import { GrantedReadStatus } from "@/components/thread/GrantedReadStatus";
 import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
@@ -12,10 +12,6 @@ import {
   environmentPullRequestQueryKey,
   threadListQueryKey,
 } from "@/hooks/queries/query-keys";
-import {
-  hasPersistedThreadTimelineDisplay,
-  hasThreadOpenDisplay,
-} from "@/hooks/cache-owners/thread-open-cache-owner";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import {
   focusThreadViewScope,
@@ -30,7 +26,6 @@ import {
 import { KeptThreadLifecycleScope } from "@/lib/kept-thread-lifecycle";
 import {
   AfterThreadReadPaint,
-  ThreadInitialLoad,
   useThreadInitialLoadPending,
 } from "@/components/thread/ThreadInitialLoad";
 import { getPanelTabHistoryKey } from "@/components/secondary-panel/recentlyClosedPanelTabs";
@@ -801,33 +796,10 @@ export function ThreadDetailView(props: ThreadDetailViewProps) {
 function LoadingThreadDetailView(
   props: ThreadRoutePathArgs & { timelineEnabled: boolean },
 ) {
-  const { isBoundedPane } = usePaneContext();
-  const queryClient = useQueryClient();
-  const grantedReadOnly = useGrantedThreadReadOnly(props.threadId);
-  const projection = useThreadOpenProjection(props.threadId);
-
   return (
-    <ThreadInitialLoad
-      key={props.threadId}
-      threadId={props.threadId}
-      initiallyReady={
-        projection !== null ||
-        hasThreadOpenDisplay(queryClient, props.projectId, props.threadId) ||
-        (props.timelineEnabled &&
-          hasPersistedThreadTimelineDisplay(props.threadId))
-      }
-      fallback={
-        <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
-          <ThreadTimelineLoadingSkeleton />
-        </ThreadRouteLoadingSkeleton>
-      }
-    >
-      {grantedReadOnly || projection !== null ? (
-        <GrantedThreadTimeline {...props} />
-      ) : (
-        <ThreadDetailViewInternal {...props} />
-      )}
-    </ThreadInitialLoad>
+    <ThreadDetailReadBoundary {...props}>
+      <ThreadDetailViewInternal {...props} />
+    </ThreadDetailReadBoundary>
   );
 }
 
@@ -862,6 +834,7 @@ function ThreadDetailViewContent(
 ) {
   const { projectId, threadId, timelineEnabled } = props;
   const grantedReadOnly = useGrantedThreadReadOnly(threadId);
+  const projection = useThreadOpenProjection(threadId);
 
   const {
     isFocused,
@@ -2989,9 +2962,12 @@ function ThreadDetailViewContent(
         threadQueryState.status === "loading" ||
         (threadQueryState.status === "unavailable" &&
           !thread &&
-          timelineRows.length > 0)));
+          (timelineRows.length > 0 || (projection?.rows.length ?? 0) > 0))));
 
   if (showReadOnlyCachedTimeline) {
+    const readOnlyTimelineRows =
+      timelineRows.length > 0 ? timelineRows : (projection?.rows ?? []);
+
     return (
       <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
         <GrantedReadStatus />
@@ -2999,9 +2975,9 @@ function ThreadDetailViewContent(
         threadQueryState.status === "unavailable" ? (
           <ThreadLoadFailure error={threadLoadError} />
         ) : null}
-        {timelineRows.length > 0 ? (
+        {readOnlyTimelineRows.length > 0 ? (
           <div
-            className="flex h-full min-h-0 flex-col"
+            className="flex min-h-0 flex-1 flex-col"
             data-cached-thread-timeline-display=""
           >
             <BottomAnchoredScrollBody
@@ -3026,7 +3002,7 @@ function ThreadDetailViewContent(
                 projectId={projectId}
                 includePluginMessageActions={false}
                 showOngoingIndicator={false}
-                timelineRows={timelineRows}
+                timelineRows={readOnlyTimelineRows}
                 threadId={threadId}
                 readOnly
                 unreadDividerPlacement={null}

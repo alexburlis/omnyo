@@ -1,7 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { TimelineRow } from "@omnyo/server-contract";
-import { useThreadOpenProjection } from "@/hooks/cache-owners/thread-open-projection";
+import {
+  hasPersistedThreadTimelineDisplay,
+  hasThreadOpenDisplay,
+} from "@/hooks/cache-owners/thread-open-cache-owner";
+import {
+  readThreadOpenProjection,
+  useThreadOpenProjection,
+} from "@/hooks/cache-owners/thread-open-projection";
+import { useGrantedThreadReadOnly } from "@/hooks/cache-owners/thread-open-read-authority";
 import { GrantedReadStatus } from "@/components/thread/GrantedReadStatus";
+import { ThreadInitialLoad } from "@/components/thread/ThreadInitialLoad";
 import { BottomAnchoredScrollBody } from "@/components/ui/bottom-anchored-scroll-body";
 import { ThreadTimelineSurface } from "@/components/thread/timeline/ThreadTimelineSurface";
 import { ThreadTimelineLoadingSkeleton } from "@/components/thread/timeline/ThreadTimelineLoadingSkeleton";
@@ -10,6 +20,38 @@ import { useThreadTimelineController } from "@/components/thread/timeline/useThr
 import type { ThreadRoutePathArgs } from "@/lib/route-paths";
 import { usePaneContext } from "./PaneContext";
 import { ThreadRouteLoadingSkeleton } from "./ThreadRouteLoadingSkeleton";
+
+export function ThreadDetailReadBoundary({
+  children,
+  ...props
+}: ThreadRoutePathArgs & {
+  timelineEnabled: boolean;
+  children: ReactNode;
+}) {
+  const { isBoundedPane } = usePaneContext();
+  const queryClient = useQueryClient();
+  const grantedReadOnly = useGrantedThreadReadOnly(props.threadId);
+
+  return (
+    <ThreadInitialLoad
+      key={props.threadId}
+      threadId={props.threadId}
+      initiallyReady={
+        readThreadOpenProjection(props.threadId) !== null ||
+        hasThreadOpenDisplay(queryClient, props.projectId, props.threadId) ||
+        (props.timelineEnabled &&
+          hasPersistedThreadTimelineDisplay(props.threadId))
+      }
+      fallback={
+        <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
+          <ThreadTimelineLoadingSkeleton />
+        </ThreadRouteLoadingSkeleton>
+      }
+    >
+      {grantedReadOnly ? <GrantedThreadTimeline {...props} /> : children}
+    </ThreadInitialLoad>
+  );
+}
 
 export function GrantedThreadTimeline({
   threadId,
@@ -61,7 +103,10 @@ export function GrantedThreadTimeline({
     <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
       <GrantedReadStatus />
       {partial && (
-        <p role="status" className="px-3 py-1 text-xs text-muted-foreground">
+        <p
+          role="status"
+          className="shrink-0 px-3 py-1 text-xs text-muted-foreground"
+        >
           Saved first screen. More history needs a connection.
         </p>
       )}

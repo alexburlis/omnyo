@@ -966,6 +966,7 @@ export function useThreadOpenRuntimeIdentity(threadId: string, enabled = true) {
     queryKey: threadOpenRuntimeIdentityQueryKey(),
     queryFn: readServerRuntimeId,
     enabled,
+    gcTime: Number.POSITIVE_INFINITY,
     staleTime: resolveThreadOpenRuntimeIdentityStaleMs(),
     refetchOnMount: () =>
       wsManager.getConnectionState() === "connected" ? true : "always",
@@ -1274,6 +1275,7 @@ export function fetchThreadOpenRuntimeId(
   return queryClient.fetchQuery({
     queryKey: threadOpenRuntimeIdentityQueryKey(),
     queryFn: readServerRuntimeId,
+    gcTime: Number.POSITIVE_INFINITY,
     staleTime: resolveThreadOpenRuntimeIdentityStaleMs(),
     retry: shouldRetryTransientReadQuery,
     retryDelay: TRANSIENT_READ_RETRY_DELAY_MS,

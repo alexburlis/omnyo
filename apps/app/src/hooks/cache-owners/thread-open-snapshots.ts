@@ -1,8 +1,9 @@
 import { allowedThreadThumbnailUrl } from "@/lib/enrolled-thumbnail-url";
 import { z } from "zod";
 import {
-  setThreadOpenProjection,
   pruneThreadOpenProjections,
+  readThreadOpenProjection,
+  setThreadOpenProjection,
 } from "./thread-open-projection";
 import {
   captureThreadThumbnails,
@@ -713,6 +714,20 @@ export function seedThreadOpenSnapshot(
   )
     return false;
 
+  const knownRuntimeId =
+    queryClient.getQueryData<string>(threadOpenRuntimeIdentityQueryKey()) ??
+    getThreadOpenRuntimeId(queryClient);
+
+  if (knownRuntimeId !== undefined && knownRuntimeId !== record.runtimeId)
+    return false;
+
+  if (
+    queryClient.getQueryData(threadDetailBootstrapQueryKey(threadId)) !==
+      undefined ||
+    queryClient.getQueryData(threadTimelineQueryKey(threadId)) !== undefined
+  )
+    return false;
+
   if (record.coverage === "first-screen") {
     if (
       measureThreadOpenSnapshotBytes({ ...record, thumbnails: undefined }) >
@@ -744,20 +759,6 @@ export function seedThreadOpenSnapshot(
 
     return true;
   }
-
-  const knownRuntimeId =
-    queryClient.getQueryData<string>(threadOpenRuntimeIdentityQueryKey()) ??
-    getThreadOpenRuntimeId(queryClient);
-
-  if (knownRuntimeId !== undefined && knownRuntimeId !== record.runtimeId)
-    return false;
-
-  if (
-    queryClient.getQueryData(threadDetailBootstrapQueryKey(threadId)) !==
-      undefined ||
-    queryClient.getQueryData(threadTimelineQueryKey(threadId)) !== undefined
-  )
-    return false;
 
   const snapshot = parseSnapshot(record);
 
@@ -1166,7 +1167,17 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
       return;
     const [kind, threadId] = event.query.queryKey;
 
-    if (typeof threadId !== "string" || !ranks.has(threadId)) return;
+    if (typeof threadId !== "string") return;
+
+    if (
+      kind === threadTimelineQueryKey(threadId)[0] &&
+      getThreadOpenReadAuthority(threadId)?.source !== "grant" &&
+      !event.query.state.isInvalidated &&
+      readThreadOpenProjection(threadId) !== null
+    )
+      setThreadOpenProjection(threadId, null);
+
+    if (!ranks.has(threadId)) return;
 
     if (
       kind === threadTimelineQueryKey(threadId)[0] ||

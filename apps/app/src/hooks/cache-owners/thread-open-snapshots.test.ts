@@ -24,6 +24,7 @@ import {
   rememberThreadOpenRuntimeId,
 } from "./thread-open-cache-owner";
 import {
+  createThreadOpenSnapshotWriter,
   seedThreadOpenSnapshot,
   mergeEncounteredRows,
   applyViewedSnapshotPatch,
@@ -208,6 +209,105 @@ describe("thread open snapshots", () => {
     expect(
       queryClient.getQueryData(threadDetailBootstrapQueryKey("thread")),
     ).toBeUndefined();
+  });
+
+  it("never overwrites already-loaded live thread data with a first-screen snapshot", () => {
+    const value = record();
+    value.timeline = makeThreadTimelineResponse({
+      runtimeId: "runtime",
+      rows: [
+        conversationRow({ threadId: "thread", text: "Saved first screen" }),
+      ],
+    });
+    const compact = compactThreadOpenSnapshot(value)!;
+
+    const withTimeline = client();
+    withTimeline.setQueryData(
+      threadTimelineQueryKey("thread"),
+      makeThreadTimelineResponse({ runtimeId: "runtime", maxSeq: 40 }),
+    );
+    expect(seedThreadOpenSnapshot(withTimeline, "thread", compact)).toBe(false);
+    expect(readThreadOpenProjection("thread")).toBeNull();
+
+    const withBootstrap = client();
+    withBootstrap.setQueryData(
+      threadDetailBootstrapQueryKey("thread"),
+      record().bootstrap,
+    );
+    expect(seedThreadOpenSnapshot(withBootstrap, "thread", compact)).toBe(
+      false,
+    );
+    expect(readThreadOpenProjection("thread")).toBeNull();
+
+    const staleRuntime = client();
+    rememberThreadOpenRuntimeId(staleRuntime, "newer-runtime");
+    expect(seedThreadOpenSnapshot(staleRuntime, "thread", compact)).toBe(false);
+    expect(readThreadOpenProjection("thread")).toBeNull();
+
+    const coldClient = client();
+    expect(seedThreadOpenSnapshot(coldClient, "thread", compact)).toBe(true);
+    expect(readThreadOpenProjection("thread")).not.toBeNull();
+  });
+
+  it("clears a thread projection when live timeline arrives even if the thread is outside snapshot writer ranks", async () => {
+    const queryClient = client();
+    setThreadOpenReadAuthority({
+      source: "live",
+      enrollment: "enrolled",
+      memberId: "member",
+      runtimeId: "runtime",
+      projectIds: new Set(["project"]),
+      threadIds: new Set(["thread"]),
+    });
+    setThreadOpenProjection("thread", {
+      scope: JSON.stringify(["enrolled", "member", "runtime"]),
+      threadId: "thread",
+      projectId: "project",
+      savedAt: Date.now(),
+      rows: [
+        conversationRow({ threadId: "thread", text: "Saved first screen" }),
+      ],
+    });
+
+    const writer = createThreadOpenSnapshotWriter(queryClient);
+
+    try {
+      writer.setTargets(new Set(["other-thread"]));
+      await queryClient.fetchQuery({
+        queryKey: threadTimelineQueryKey("thread"),
+        queryFn: async () =>
+          makeThreadTimelineResponse({ runtimeId: "runtime", maxSeq: 5 }),
+      });
+      expect(readThreadOpenProjection("thread")).toBeNull();
+
+      setThreadOpenReadAuthority({
+        source: "grant",
+        expiresAt: Date.now() + 60_000,
+        enrollment: "enrolled",
+        memberId: "member",
+        runtimeId: "runtime",
+        projectIds: new Set(["project"]),
+        threadIds: new Set(["thread"]),
+      });
+      setThreadOpenProjection("thread", {
+        scope: JSON.stringify(["enrolled", "member", "runtime"]),
+        threadId: "thread",
+        projectId: "project",
+        savedAt: Date.now(),
+        rows: [
+          conversationRow({ threadId: "thread", text: "Saved first screen" }),
+        ],
+      });
+      await queryClient.fetchQuery({
+        queryKey: threadTimelineQueryKey("thread"),
+        queryFn: async () =>
+          makeThreadTimelineResponse({ runtimeId: "runtime", maxSeq: 6 }),
+        staleTime: 0,
+      });
+      expect(readThreadOpenProjection("thread")).not.toBeNull();
+    } finally {
+      writer.dispose();
+    }
   });
 });
 

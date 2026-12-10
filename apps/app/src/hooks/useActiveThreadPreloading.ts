@@ -173,7 +173,7 @@ export function createActiveThreadPreloader(queryClient: QueryClient) {
   let targets = new Set<string>();
   let hotTargets = new Set<string>();
   let olderTargets = new Set<string>();
-  let seedGeneration = 0;
+  const seededTargets = new Set<string>();
   void loadThreadOpenSnapshots();
   const snapshotWriter = createThreadOpenSnapshotWriter(queryClient);
   const retainedObservers = new Map<string, (() => void)[]>();
@@ -858,15 +858,27 @@ export function createActiveThreadPreloader(queryClient: QueryClient) {
           );
       }
 
-      seedGeneration += 1;
-      const generation = seedGeneration;
-      void seedThreadOpenSnapshots(
-        queryClient,
-        [...hotTargets],
-        () => !isDisposed() && generation === seedGeneration,
+      const targetsToSeed = [...hotTargets].filter(
+        (threadId) =>
+          !seededTargets.has(threadId) &&
+          queryClient.getQueryData(threadDetailBootstrapQueryKey(threadId)) ===
+            undefined &&
+          queryClient.getQueryData(threadTimelineQueryKey(threadId)) ===
+            undefined,
       );
+
+      if (targetsToSeed.length > 0) {
+        for (const threadId of targetsToSeed) seededTargets.add(threadId);
+        void seedThreadOpenSnapshots(
+          queryClient,
+          targetsToSeed,
+          () => !isDisposed(),
+        );
+      }
     },
     dispose: () => {
+      seededTargets.clear();
+
       if (scheduler.kind === "scheduled") {
         clearTimeout(scheduler.timer);
       } else if (scheduler.kind === "waiting-startup") {
@@ -942,6 +954,24 @@ export const ENROLLED_CHAT_REFRESH_MS = 60_000;
 
 /** Establish permission from live responses before restoring any persisted content. */
 function createEnrolledChatSynchronization(queryClient: QueryClient) {
+  for (const key of [
+    threadOpenRuntimeIdentityQueryKey(),
+    sidebarNavigationQueryKey(),
+    teamMeQueryKey(),
+  ]) {
+    const existingDefaults = queryClient.getQueryDefaults(key);
+
+    if (existingDefaults.gcTime === undefined) {
+      queryClient.setQueryDefaults(key, {
+        ...existingDefaults,
+        gcTime: Number.POSITIVE_INFINITY,
+      });
+    }
+  }
+
+  const isTeamMeQueryKey = (queryKey: readonly unknown[]) =>
+    queryKey[0] === teamMeQueryKey()[0] && queryKey[1] === teamMeQueryKey()[1];
+
   let controller: AbortController | null = null;
   let preloader: ReturnType<typeof createActiveThreadPreloader> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -994,9 +1024,29 @@ function createEnrolledChatSynchronization(queryClient: QueryClient) {
     return changed;
   };
 
+  const narrowAuthority = (
+    authority: NonNullable<ReturnType<typeof getThreadOpenReadAuthority>>,
+    nextProjectIds: ReadonlySet<string>,
+    nextThreadIds: ReadonlySet<string>,
+    removedThreadIds: ReadonlySet<string>,
+  ) => {
+    void clearNativeReadGrant().catch(() => {});
+    setThreadOpenReadAuthority({
+      ...authority,
+      projectIds: nextProjectIds,
+      threadIds: nextThreadIds,
+    });
+    evictThreadReads(removedThreadIds);
+    retainEnrolledChatThumbnails(authority.enrollment, nextThreadIds);
+    void clearThreadOpenSnapshots();
+    prunePersistedThreadTimelineDisplays();
+  };
+
   let epoch = 0;
 
   const evictThreadReads = (threadIds?: ReadonlySet<string>) => {
+    if (threadIds !== undefined && threadIds.size === 0) return;
+
     for (const queryKey of [
       allThreadQueryKeyPrefix(),
       allThreadDetailBootstrapQueryKeyPrefix(),
@@ -1020,7 +1070,7 @@ function createEnrolledChatSynchronization(queryClient: QueryClient) {
   };
 
   const reset = (purge = true) => {
-    if (purge && hadAuthority)
+    if (purge && (hadAuthority || lastAuthorityKey !== null))
       window.dispatchEvent(new Event("omnyo-saved-read-revoked"));
     epoch += 1;
     refreshing = false;
@@ -1049,6 +1099,7 @@ function createEnrolledChatSynchronization(queryClient: QueryClient) {
       });
 
       evictThreadReads();
+      hadAuthority = false;
     }
 
     if (grantTimer !== null) clearTimeout(grantTimer);
@@ -1058,10 +1109,6 @@ function createEnrolledChatSynchronization(queryClient: QueryClient) {
       void clearNativeReadGrant().catch(() => {});
       clearPersistedThreadTimelineDisplays();
       clearCachedSidebarBootstrap();
-    }
-
-    if (purge) {
-      hadAuthority = false;
       lastAuthorityKey = null;
     }
 
@@ -1159,21 +1206,33 @@ function createEnrolledChatSynchronization(queryClient: QueryClient) {
         runtime.runtimeId,
       ]);
 
-      if (
+      const nextProjectIds = new Set(
+        [...catalog.projects, catalog.personalProject].map(
+          (project) => project.id,
+        ),
+      );
+
+      const nextThreadIds = new Set(threads.map((thread) => thread.id));
+
+      const removedThreadIds =
+        previous === null
+          ? new Set<string>()
+          : new Set(
+              [...previous.threadIds].filter((id) => !nextThreadIds.has(id)),
+            );
+
+      const removedProject =
         previous !== null &&
-        [...previous.threadIds].some(
-          (id) => !threads.some((thread) => thread.id === id),
-        )
-      )
+        [...previous.projectIds].some((id) => !nextProjectIds.has(id));
+
+      const authorityChanged =
+        (previous !== null && previous.key !== key) ||
+        (lastAuthorityKey !== null && lastAuthorityKey !== key);
+
+      if (removedThreadIds.size > 0 || removedProject)
         void clearNativeReadGrant().catch(() => {});
 
-      if (
-        (previous !== null && previous.key !== key) ||
-        (lastAuthorityKey !== null && lastAuthorityKey !== key)
-      ) {
-        reset();
-        void clearThreadOpenSnapshots();
-      }
+      if (authorityChanged) reset();
 
       if (
         getThreadOpenRuntimeId(queryClient) !== undefined &&
@@ -1189,28 +1248,24 @@ function createEnrolledChatSynchronization(queryClient: QueryClient) {
         enrollment,
         memberId: membership.userId,
         runtimeId: runtime.runtimeId,
-        projectIds: new Set(
-          [...catalog.projects, catalog.personalProject].map(
-            (project) => project.id,
-          ),
-        ),
-        threadIds: new Set(threads.map((thread) => thread.id)),
+        projectIds: nextProjectIds,
+        threadIds: nextThreadIds,
       });
 
-      if (previous !== null)
-        evictThreadReads(
-          new Set(
-            [...previous.threadIds].filter(
-              (id) => !threads.some((thread) => thread.id === id),
-            ),
-          ),
-        );
-      retainEnrolledChatThumbnails(
-        enrollment,
-        new Set(threads.map((thread) => thread.id)),
-      );
-      void clearThreadOpenSnapshots();
-      prunePersistedThreadTimelineDisplays();
+      if (removedThreadIds.size > 0) evictThreadReads(removedThreadIds);
+      retainEnrolledChatThumbnails(enrollment, nextThreadIds);
+
+      if (
+        previous === null ||
+        previous.source !== "live" ||
+        authorityChanged ||
+        removedThreadIds.size > 0 ||
+        removedProject
+      ) {
+        void clearThreadOpenSnapshots();
+        prunePersistedThreadTimelineDisplays();
+      }
+
       hadAuthority = true;
       lastAuthorityKey = key;
       publishSyncStatus({
@@ -1378,11 +1433,23 @@ function createEnrolledChatSynchronization(queryClient: QueryClient) {
 
   const unsubscribeScope = subscribeEnrolledChatReadScope(() => {
     const status = getEnrolledChatReadScopeStatus();
+    const enrollment = getEnrolledChatReadScope();
+
+    if (status === "authorized" && enrollment !== null) {
+      const current = getThreadOpenReadAuthority();
+
+      if (current !== null && current.enrollment === enrollment) return;
+
+      if (hadAuthority || controller !== null || current !== null) reset(false);
+
+      if (!disposed) startReads();
+
+      return;
+    }
+
     reset(status === "denied");
 
     if (status === "denied") void clearThreadOpenSnapshots();
-
-    if (status === "authorized" && !disposed) startReads();
   });
 
   const unsubscribeCache = queryClient.getQueryCache().subscribe((event) => {
@@ -1391,7 +1458,7 @@ function createEnrolledChatSynchronization(queryClient: QueryClient) {
 
     if (
       event.type === "removed" &&
-      (kind === teamMeQueryKey()[0] ||
+      (isTeamMeQueryKey(event.query.queryKey) ||
         kind === sidebarNavigationQueryKey()[0] ||
         kind === threadOpenRuntimeIdentityQueryKey()[0])
     ) {
@@ -1409,23 +1476,50 @@ function createEnrolledChatSynchronization(queryClient: QueryClient) {
       rememberThreadListPreference();
 
     if (
-      event.query.state.error instanceof OmnyoHttpError &&
-      [401, 403, 404].includes(event.query.state.error.status) &&
-      (kind === allThreadTimelineQueryKeyPrefix()[0] ||
-        kind === allThreadDetailBootstrapQueryKeyPrefix()[0] ||
-        kind === teamMeQueryKey()[0] ||
-        kind === sidebarNavigationQueryKey()[0] ||
-        kind === threadOpenRuntimeIdentityQueryKey()[0])
+      event.action.type === "error" &&
+      event.query.state.error instanceof OmnyoHttpError
     ) {
-      revoke();
+      const status = event.query.state.error.status;
 
-      return;
+      const isThreadRead =
+        kind === allThreadTimelineQueryKeyPrefix()[0] ||
+        kind === allThreadDetailBootstrapQueryKeyPrefix()[0];
+
+      const isAuthorityRead =
+        isTeamMeQueryKey(event.query.queryKey) ||
+        kind === sidebarNavigationQueryKey()[0] ||
+        kind === threadOpenRuntimeIdentityQueryKey()[0];
+
+      if (
+        (status === 401 ||
+          status === 403 ||
+          (status === 404 && isAuthorityRead)) &&
+        (isThreadRead || isAuthorityRead)
+      ) {
+        revoke();
+
+        return;
+      }
+
+      if (status === 404 && isThreadRead) {
+        const threadId = event.query.queryKey[1];
+
+        if (typeof threadId === "string" && authority.threadIds.has(threadId)) {
+          const nextThreadIds = new Set(authority.threadIds);
+          nextThreadIds.delete(threadId);
+          narrowAuthority(
+            authority,
+            authority.projectIds,
+            nextThreadIds,
+            new Set([threadId]),
+          );
+        }
+
+        return;
+      }
     }
 
-    if (
-      event.query.queryKey[0] === teamMeQueryKey()[0] &&
-      event.query.queryKey[1] === "me"
-    ) {
+    if (isTeamMeQueryKey(event.query.queryKey)) {
       if (event.action.type !== "success") return;
       const membership = membershipSchema.safeParse(event.query.state.data);
 
@@ -1478,39 +1572,38 @@ function createEnrolledChatSynchronization(queryClient: QueryClient) {
           authority.threadIds.has(thread.id),
         );
 
-        if (
-          event.action.manual !== true &&
-          [...authority.threadIds].some(
-            (id) => !verifiedThreads.some((thread) => thread.id === id),
-          )
-        ) {
-          window.dispatchEvent(new Event("omnyo-saved-read-revoked"));
-          void clearNativeReadGrant().catch(() => {});
+        const nextProjectIds = new Set(
+          [...catalog.data.projects, catalog.data.personalProject]
+            .map((project) => project.id)
+            .filter((id) => authority.projectIds.has(id)),
+        );
+
+        const nextThreadIds = new Set(
+          verifiedThreads.map((thread) => thread.id),
+        );
+
+        const removedThreadIds = new Set(
+          [...authority.threadIds].filter((id) => !nextThreadIds.has(id)),
+        );
+
+        const removedProject = [...authority.projectIds].some(
+          (id) => !nextProjectIds.has(id),
+        );
+
+        const narrowed = removedThreadIds.size > 0 || removedProject;
+
+        if (narrowed) {
+          if (event.action.manual !== true)
+            window.dispatchEvent(new Event("omnyo-saved-read-revoked"));
+          narrowAuthority(
+            authority,
+            nextProjectIds,
+            nextThreadIds,
+            removedThreadIds,
+          );
         }
 
-        setThreadOpenReadAuthority({
-          ...authority,
-          projectIds: new Set(
-            [...catalog.data.projects, catalog.data.personalProject]
-              .map((project) => project.id)
-              .filter((id) => authority.projectIds.has(id)),
-          ),
-          threadIds: new Set(verifiedThreads.map((thread) => thread.id)),
-        });
-        evictThreadReads(
-          new Set(
-            [...authority.threadIds].filter(
-              (id) => !verifiedThreads.some((thread) => thread.id === id),
-            ),
-          ),
-        );
         writeCachedSidebarBootstrap(catalog.data);
-        retainEnrolledChatThumbnails(
-          authority.enrollment,
-          new Set(verifiedThreads.map((thread) => thread.id)),
-        );
-        void clearThreadOpenSnapshots();
-        prunePersistedThreadTimelineDisplays();
         preloader?.update(
           verifiedThreads,
           event.action.manual === true

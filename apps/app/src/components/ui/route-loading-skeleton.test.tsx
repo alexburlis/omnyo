@@ -49,4 +49,20 @@ describe("RouteLoadingSkeleton", () => {
     expect(header?.className).toContain("px-4");
     expect(header?.className).not.toContain("pl-12");
   });
+
+  it("gives the body slot a flex-column layout so nested scroll viewports clamp height", () => {
+    render(
+      <RouteLoadingSkeleton isBoundedPane={false}>
+        <div data-testid="body-child" />
+      </RouteLoadingSkeleton>,
+    );
+
+    const bodySlot = screen.getByTestId("body-child").parentElement;
+
+    expect(bodySlot?.className).toContain("flex");
+    expect(bodySlot?.className).toContain("flex-col");
+    expect(bodySlot?.className).toContain("min-h-0");
+    expect(bodySlot?.className).toContain("flex-1");
+    expect(bodySlot?.className).toContain("overflow-hidden");
+  });
 });

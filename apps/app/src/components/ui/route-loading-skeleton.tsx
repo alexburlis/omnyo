@@ -63,7 +63,7 @@ export function RouteLoadingSkeleton({
       ) : null}
       <div
         className={cn(
-          "mx-auto min-h-0 w-full flex-1 overflow-hidden px-4 max-md:px-3",
+          "mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden px-4 max-md:px-3",
           maxWidthClassName,
         )}
       >

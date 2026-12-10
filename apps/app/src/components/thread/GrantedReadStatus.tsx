@@ -10,7 +10,10 @@ export function GrantedReadStatus() {
   if (!granted) return null;
 
   return (
-    <p role="status" className="px-3 py-1 text-xs text-muted-foreground">
+    <p
+      role="status"
+      className="shrink-0 px-3 py-1 text-xs text-muted-foreground"
+    >
       Saved copy ·{" "}
       {timestamp !== null && (
         <>
