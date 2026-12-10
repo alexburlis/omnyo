@@ -7,14 +7,11 @@ import {
   getPromptDraftAccessor,
   restoreFailedPromptDraft,
 } from "@/hooks/usePromptDraftStorage";
+import { mergeRecoveredPromptDraftV1 } from "@/lib/prompt-draft-recovery-v1";
 import { resolvePendingThreadDraftScope } from "@/lib/pending-chat-creations";
 import { appToast } from "@/components/ui/app-toast";
 import { appendPromptText } from "@/lib/composer-attachment-submission";
-import {
-  arePromptDraftStatesEqual,
-  emptyPromptDraftState,
-  type PromptDraftState,
-} from "@omnyo/client-core";
+import { emptyPromptDraftState } from "@omnyo/client-core";
 import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
 import type { PromptBoxHandle, PromptVoiceConfig } from "./PromptBoxInternal";
 
@@ -53,6 +50,7 @@ function sendWithPendingTranscript(
   current.setDraft(emptyPromptDraftState());
   const sendReservation = originDraft.reserveSubmission?.();
   let transcriptionFailed = false;
+  let transcriptRequested = false;
   let resolveTranscript: (text: string) => void = () => {};
 
   let rejectTranscript: (error: Error) => void = () => {};
@@ -64,35 +62,40 @@ function sendWithPendingTranscript(
 
   transcript.catch(() => {});
 
-  submitVoiceDraft(
+  const submission = submitVoiceDraft(
     submittedDraft,
-    () => transcript,
+    () => {
+      transcriptRequested = true;
+
+      return transcript;
+    },
     sendReservation,
     capturedUploads,
-  ).catch((error: unknown) => {
-    if (transcriptionFailed) return;
-    appToast.error("Voice message not sent", {
-      persistent: true,
-      description:
-        error instanceof Error && error.message.length > 0
-          ? `${error.message} The transcript is back in the composer.`
-          : "The transcript is back in the composer.",
-    });
-  });
-
-  stop(
-    (text) => {
+  ).then(
+    () => true,
+    (error: unknown) => {
       if (!transcriptionFailed) {
-        resolveTranscript(text);
-
-        return;
+        appToast.error("Voice message not sent", {
+          persistent: true,
+          description:
+            error instanceof Error && error.message.length > 0
+              ? error.message
+              : "Review your draft before sending again.",
+        });
       }
 
-      const recovered = currentVoiceDraft(originDraft);
-      recovered.setDraft(appendPromptText(recovered.getCurrent(), text));
-      appToast.message("Transcript added to the recovered draft", {
-        description: "Review the draft before sending.",
-      });
+      return false;
+    },
+  );
+
+  stop(
+    async (text) => {
+      if (!transcriptionFailed) resolveTranscript(text);
+      const sent = await submission;
+
+      if (transcriptionFailed || (!sent && !transcriptRequested)) {
+        addRecoveredTranscript(originDraft, text);
+      }
     },
     () => {
       transcriptionFailed = true;
@@ -102,6 +105,14 @@ function sendWithPendingTranscript(
     false,
     onCaptureReleased,
   );
+}
+
+function addRecoveredTranscript(draft: VoiceDraft, text: string) {
+  const current = currentVoiceDraft(draft);
+  current.setDraft(appendPromptText(current.getCurrent(), text));
+  appToast.message("Transcript added to draft", {
+    description: "Review the draft before sending.",
+  });
 }
 
 export function usePromptVoice(
@@ -183,7 +194,7 @@ export function usePromptVoice(
           ? currentVoiceDraft(originDraft).getCurrent()
           : null;
 
-      let capturedUploads = submittedDraft
+      const capturedUploads = submittedDraft
         ? originDraft?.captureAttachments?.()
         : null;
 
@@ -197,44 +208,24 @@ export function usePromptVoice(
             })
           : null;
 
-      let restoredPrefix: {
-        previous: PromptDraftState;
-        restored: PromptDraftState;
-      } | null = null;
-
       if (submittedDraft && originDraft)
         currentVoiceDraft(originDraft).setDraft(emptyPromptDraftState());
 
-      let sendReservation = submittedDraft
+      const sendReservation = submittedDraft
         ? originDraft?.reserveSubmission?.()
         : undefined;
 
       voiceInput.stop(
         async (text) => {
-          if (recoverToDraft && originDraft) {
-            const current = currentVoiceDraft(originDraft);
-            current.setDraft(appendPromptText(current.getCurrent(), text));
-            appToast.message("Transcript added to the recovered draft", {
-              description: "Review the draft before sending.",
-            });
+          if (recoverToDraft) {
+            if (originDraft) addRecoveredTranscript(originDraft, text);
+            else origin.editor?.insertTextAtCursor(text);
 
             return;
           }
 
           if (submittedDraft && originDraft?.submitDraft) {
             const completedDraft = appendPromptText(submittedDraft, text);
-
-            if (
-              restoredPrefix &&
-              arePromptDraftStatesEqual(
-                currentVoiceDraft(originDraft).getCurrent(),
-                restoredPrefix.restored,
-              )
-            ) {
-              currentVoiceDraft(originDraft).setDraft(restoredPrefix.previous);
-            }
-
-            sendReservation ??= originDraft.reserveSubmission?.();
 
             try {
               const submission = originDraft.submitDraft(
@@ -249,8 +240,6 @@ export function usePromptVoice(
               await submission;
             } finally {
               sendReservation?.cancel();
-              sendReservation = undefined;
-              capturedUploads = null;
             }
 
             return;
@@ -272,30 +261,29 @@ export function usePromptVoice(
           }
         },
         () => {
-          sendReservation?.cancel();
-          sendReservation = undefined;
+          if (!send || recoverToDraft) return;
+          recoverToDraft = true;
 
-          if (capturedUploads) {
-            capturedUploads.restore();
-            capturedUploads = null;
-            recoverToDraft = true;
+          if (!submittedDraft || !originDraft) return;
+          sendReservation?.cancel();
+          capturedUploads?.restore();
+
+          if (originDraft.draftScope) {
+            restoreFailedPromptDraft(
+              resolvePendingThreadDraftScope(originDraft.draftScope),
+              submittedDraft,
+            );
+          } else {
+            const current = currentVoiceDraft(originDraft);
+            current.setDraft(
+              mergeRecoveredPromptDraftV1(current.getCurrent(), submittedDraft),
+            );
           }
 
-          if (restoredPrefix || !submittedDraft || !originDraft?.draftScope)
-            return;
-          const previous = currentVoiceDraft(originDraft).getCurrent();
-          restoreFailedPromptDraft(
-            resolvePendingThreadDraftScope(originDraft.draftScope),
-            submittedDraft,
-          );
-          restoredPrefix = {
-            previous,
-            restored: currentVoiceDraft(originDraft).getCurrent(),
-          };
           prefixRecovery?.complete();
         },
         submittedDraft === null,
-        true,
+        send ? "Transcribing before sending…" : "Transcribing for draft…",
         !send
           ? () => shellHaptic("selection")
           : originDraft?.submitDraft || originDraft?.submit

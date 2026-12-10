@@ -3914,8 +3914,14 @@ describe("PromptBoxInternal compact layout", () => {
       const view = render(<PromptBoxInternal {...props} />);
       const form = document.querySelector("[data-promptbox]");
       expect(form?.hasAttribute("data-promptbox-compact")).toBe(true);
+      expect(screen.getByRole("status").textContent).toBe(
+        state === "recording" ? "Recording" : "Transcribing…",
+      );
       expect(
-        screen.getByRole("button", { name: "Send voice input" }),
+        screen.getByRole("button", {
+          name:
+            state === "recording" ? "Cancel recording" : "Cancel transcription",
+        }),
       ).toBeTruthy();
       expect(screen.queryByRole("textbox")).toBeNull();
 

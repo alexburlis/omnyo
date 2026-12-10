@@ -10,6 +10,7 @@ import {
 import {
   and,
   eq,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -20,6 +21,7 @@ import {
   sql,
 } from "drizzle-orm";
 import {
+  getLatestCompletedThreadContextClearSequence,
   getLatestThreadSequence,
   createQueuedThreadMessageInTransaction,
   deleteThread,
@@ -45,6 +47,7 @@ import {
   isThreadQueueAutoSendPaused,
   listQueuedThreadMessages,
   markThreadStorageDeleted,
+  nativeThreadImports,
   threads,
   type DbNotifier,
   type DbQueryConnection,
@@ -1298,6 +1301,84 @@ export function ensureThreadCanStartRequest(thread: Thread): void {
   }
 }
 
+function isUnmaterializedClaudeStartSession(
+  db: DbQueryConnection,
+  thread: Pick<Thread, "id" | "originKind" | "providerId">,
+): boolean {
+  if (thread.providerId !== "claude-code" || thread.originKind === "fork") {
+    return false;
+  }
+
+  const contextClearSequence =
+    getLatestCompletedThreadContextClearSequence(db, {
+      threadId: thread.id,
+    }) ?? 0;
+
+  if (contextClearSequence === 0) {
+    const imported = db
+      .select({ threadId: nativeThreadImports.threadId })
+      .from(nativeThreadImports)
+      .where(eq(nativeThreadImports.threadId, thread.id))
+      .limit(1)
+      .get();
+
+    if (imported !== undefined) {
+      return false;
+    }
+  }
+
+  const materialized = db
+    .select({ id: events.id })
+    .from(events)
+    .where(
+      and(
+        eq(events.threadId, thread.id),
+        gt(events.sequence, contextClearSequence),
+        or(
+          inArray(events.type, [
+            "turn/input/accepted",
+            "turn/started",
+            "turn/completed",
+          ]),
+          and(
+            eq(events.type, "system/thread-provisioning"),
+            sql`json_extract(${events.data}, '$.provisioningId') LIKE 'thread-start:%'`,
+          ),
+        ),
+      ),
+    )
+    .limit(1)
+    .get();
+
+  if (materialized !== undefined) {
+    return false;
+  }
+
+  const failedStart = db
+    .select({ id: events.id })
+    .from(events)
+    .where(
+      and(
+        eq(events.threadId, thread.id),
+        gt(events.sequence, contextClearSequence),
+        or(
+          eq(events.type, "client/turn/rejected"),
+          and(
+            eq(events.type, "system/error"),
+            inArray(sql`json_extract(${events.data}, '$.code')`, [
+              "provider_turn_start_failed",
+              "thread_command_failed",
+            ]),
+          ),
+        ),
+      ),
+    )
+    .limit(1)
+    .get();
+
+  return failedStart !== undefined;
+}
+
 export async function prepareReadyThreadTurnCommand(
   deps: LoggedWorkSessionDeps,
   args: ThreadStartCommandArgs,
@@ -1306,10 +1387,17 @@ export async function prepareReadyThreadTurnCommand(
     hostId: args.environment.hostId,
   });
 
-  const providerThreadId = requireDispatchableProviderThreadId(
+  const storedProviderThreadId = requireDispatchableProviderThreadId(
     deps,
     args.thread.id,
   );
+
+  const providerThreadId =
+    storedProviderThreadId !== null &&
+    args.fork === null &&
+    isUnmaterializedClaudeStartSession(deps.db, args.thread)
+      ? null
+      : storedProviderThreadId;
 
   if (providerThreadId) {
     const preparedCommand = await prepareTurnSubmitCommandPayload(deps, {

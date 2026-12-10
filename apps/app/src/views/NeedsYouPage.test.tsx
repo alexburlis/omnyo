@@ -72,7 +72,12 @@ function entry(
 function LocationProbe() {
   const location = useLocation();
 
-  return <output data-testid="route">{location.pathname}</output>;
+  return (
+    <output data-testid="route">
+      {location.pathname}
+      {location.search}
+    </output>
+  );
 }
 
 function renderPage(path = "/needs-you") {
@@ -441,5 +446,28 @@ describe("Needs you", () => {
       within(failedSection).queryByText("Failed: Upstream request timed out"),
     ).toBeNull();
     expect(within(failedSection).getByText("Retry limit reached")).toBeTruthy();
+  });
+
+  it("starts Needs You triage mode for waiting items while failed items open normal thread URLs", async () => {
+    renderPage();
+
+    const waitingSection = await screen.findByRole("region", {
+      name: "Agents waiting",
+    });
+
+    fireEvent.click(
+      within(waitingSection).getByRole("button", { name: /Start triage/u }),
+    );
+    expect(screen.getByTestId("route").textContent).toBe(
+      "/projects/proj_1/threads/thr_wait?triage=needs-you",
+    );
+
+    const failedSection = screen.getByRole("region", { name: "Failed" });
+    fireEvent.click(
+      within(failedSection).getByRole("button", { name: "Open" }),
+    );
+    expect(screen.getByTestId("route").textContent).toBe(
+      "/projects/proj_1/threads/thr_problem",
+    );
   });
 });

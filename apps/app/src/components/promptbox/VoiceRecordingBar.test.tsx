@@ -63,11 +63,12 @@ describe("VoiceRecordingBar", () => {
     expect(onSend).toHaveBeenCalledOnce();
   });
 
-  it.each(["starting", "transcribing"] as const)(
-    "disables completion actions while %s but still allows cancellation",
-    (state) => {
-      const onConfirm = vi.fn();
-      const onSend = vi.fn();
+  it.each([
+    ["starting", "Starting microphone…", "Cancel voice input"],
+    ["transcribing", "Transcribing…", "Cancel transcription"],
+  ] as const)(
+    "shows %s and keeps only cancellation available",
+    (state, status, cancelLabel) => {
       const onCancel = vi.fn();
       render(
         <VoiceRecordingBar
@@ -76,67 +77,38 @@ describe("VoiceRecordingBar", () => {
           microphoneWarning={null}
           stream={null}
           submitIcon="CornerDownLeft"
-          onConfirm={onConfirm}
-          onSend={onSend}
+          onConfirm={vi.fn()}
+          onSend={vi.fn()}
           onCancel={onCancel}
         />,
       );
 
-      const confirm = screen.getByRole("button", {
-        name:
-          state === "starting"
-            ? "Starting voice input"
-            : "Transcribing voice input",
-      });
-
-      expect(confirm).toHaveProperty("disabled", true);
-      fireEvent.click(confirm);
-      expect(onConfirm).not.toHaveBeenCalled();
-
-      const send = screen.getByRole("button", { name: "Send voice input" });
-      expect(send).toHaveProperty("disabled", true);
-      expect(confirm.querySelector('[data-icon-name="Spinner"]')).toBeTruthy();
-      fireEvent.click(send);
-      expect(onSend).not.toHaveBeenCalled();
-
-      const cancel = screen.getByRole("button", {
-        name:
-          state === "starting" ? "Cancel voice input" : "Cancel transcription",
-      });
-
-      fireEvent.click(cancel);
+      expect(screen.getByRole("status").textContent).toBe(status);
+      expect(screen.queryByTestId("waveform")).toBeNull();
+      expect(screen.getAllByRole("button")).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: cancelLabel }));
       expect(onCancel).toHaveBeenCalledOnce();
     },
   );
 
-  it("shows transcription progress on the action that was pressed", () => {
-    const props = {
-      isCompact: false,
-      stream: null,
-      microphoneWarning: null,
-      submitIcon: "ArrowUp" as const,
-      onConfirm: vi.fn(),
-      onSend: vi.fn(),
-      onCancel: vi.fn(),
-    };
+  it("shows the microphone warning while recording", () => {
+    const warning =
+      "No audio detected. Check your microphone or choose another.";
 
-    const { rerender } = render(
-      <VoiceRecordingBar state="recording" {...props} />,
+    render(
+      <VoiceRecordingBar
+        isCompact
+        state="recording"
+        microphoneWarning={warning}
+        stream={null}
+        submitIcon="ArrowUp"
+        onConfirm={vi.fn()}
+        onSend={vi.fn()}
+        onCancel={vi.fn()}
+      />,
     );
 
-    const send = screen.getByRole("button", { name: "Send voice input" });
-    expect(send.querySelector('[data-icon-name="ArrowUp"]')).toBeTruthy();
-    fireEvent.click(send);
-    rerender(<VoiceRecordingBar state="transcribing" {...props} />);
-
-    const sending = screen.getByRole("button", {
-      name: "Transcribing and sending",
-    });
-
-    expect(sending.querySelector('[data-icon-name="Spinner"]')).toBeTruthy();
-    expect(sending.className).toContain("disabled:opacity-100");
-    const stop = screen.getByRole("button", { name: "Stop and add to draft" });
-    expect(stop.querySelector('[data-icon-name="Spinner"]')).toBeNull();
-    expect(stop.className).not.toContain("disabled:opacity-100");
+    expect(screen.getByRole("status").textContent).toBe(warning);
+    expect(screen.queryByTestId("waveform")).toBeNull();
   });
 });

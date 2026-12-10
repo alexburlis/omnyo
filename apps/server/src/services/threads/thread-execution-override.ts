@@ -1,12 +1,16 @@
+import { eq } from "drizzle-orm";
 import {
   getProjectExecutionDefaults,
   getThread,
   getThreadExecutionOverride,
   LOCAL_OWNER_USER_ID,
+  providerModelCatalogs,
   setThreadExecutionOverride,
+  type StoredProviderModelCatalog,
   type ThreadExecutionOverride,
 } from "@omnyo/db";
 import {
+  providerModelCatalogDependsOnWorkspace,
   reconcileReasoningLevel,
   type AvailableModel,
   type CallerExecutionInputSource,
@@ -14,7 +18,10 @@ import {
   type Thread,
 } from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
-import type { LoggedWorkSessionDeps } from "../../types.js";
+import type {
+  LoggedWorkSessionDeps,
+  ServerRuntimeConfig,
+} from "../../types.js";
 import type { ProviderRegistryService } from "../providers/provider-registry.js";
 import { resolveSystemExecutionOptionsForValidation } from "../system/execution-options.js";
 import { getLastExecutionOptions } from "./thread-events.js";
@@ -44,6 +51,229 @@ interface RecoverThreadModelOverrideArgs {
   reasoningLevel: ReasoningLevel | undefined;
   reasoningLevelSource: CallerExecutionInputSource | undefined;
   thread: Thread;
+}
+
+interface CatalogModelIdentifier {
+  id: string | null;
+  model: string | null;
+}
+
+export interface AssertModelAllowedForProviderArgs {
+  hostId: string | null;
+  providerId: string;
+  model: string;
+  cwd?: string | null;
+  claudeProfileId?: string | null;
+  ownerUserId?: string;
+}
+
+function parseCatalogModelList(json: string): CatalogModelIdentifier[] {
+  try {
+    const parsed: unknown = JSON.parse(json);
+
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+
+    const entries: CatalogModelIdentifier[] = [];
+
+    for (const item of parsed) {
+      if (typeof item !== "object" || item === null) {
+        continue;
+      }
+
+      const record = item as { id?: unknown; model?: unknown };
+      const id = typeof record.id === "string" ? record.id : null;
+      const model = typeof record.model === "string" ? record.model : null;
+
+      if (id !== null || model !== null) {
+        entries.push({ id, model });
+      }
+    }
+
+    return entries;
+  } catch {
+    return [];
+  }
+}
+
+function parseStoredCatalogModels(
+  row: StoredProviderModelCatalog,
+): CatalogModelIdentifier[] {
+  return [
+    ...parseCatalogModelList(row.modelsJson),
+    ...parseCatalogModelList(row.selectedOnlyModelsJson),
+  ];
+}
+
+function catalogContainsModel(
+  entries: readonly CatalogModelIdentifier[],
+  model: string,
+  allowSuffix = false,
+): boolean {
+  return entries.some(
+    (candidate) =>
+      candidate.model === model ||
+      candidate.id === model ||
+      (allowSuffix && (candidate.model?.endsWith(`/${model}`) ?? false)),
+  );
+}
+
+function buildCatalogScopeKeys(args: {
+  claudeProfileId: string | null;
+  cwd: string | null;
+  ownerUserId: string;
+  workspaceScoped: boolean;
+}): { exactScopeKey: string; hostFallbackScopeKey: string } {
+  const workspaceScope =
+    args.workspaceScoped && args.cwd !== null ? args.cwd : "";
+
+  const baseScope =
+    args.claudeProfileId === null
+      ? workspaceScope
+      : workspaceScope === ""
+        ? `claude-profile:${args.claudeProfileId}`
+        : `claude-profile:${args.claudeProfileId}\0${workspaceScope}`;
+
+  const exactScopeKey =
+    args.ownerUserId === LOCAL_OWNER_USER_ID
+      ? baseScope
+      : baseScope === ""
+        ? `actor:${args.ownerUserId}`
+        : `actor:${args.ownerUserId}\0${baseScope}`;
+
+  const hostFallbackScopeKey =
+    args.ownerUserId === LOCAL_OWNER_USER_ID ? "" : `actor:${args.ownerUserId}`;
+
+  return { exactScopeKey, hostFallbackScopeKey };
+}
+
+function scopeKeyMatchesActor(scopeKey: string, actorUserId: string): boolean {
+  if (!scopeKey.startsWith("actor:")) {
+    return true;
+  }
+
+  return (
+    scopeKey === `actor:${actorUserId}` ||
+    scopeKey.startsWith(`actor:${actorUserId}\0`)
+  );
+}
+
+/**
+ * Rejects models known to belong to another provider when creating, sending,
+ * queuing, or continuing a thread without rejecting unlisted same-provider IDs.
+ */
+export function assertModelAllowedForProvider(
+  deps: {
+    config: Pick<ServerRuntimeConfig, "customModels">;
+    db: LoggedWorkSessionDeps["db"];
+    providerRegistry: LoggedWorkSessionDeps["providerRegistry"];
+  },
+  args: AssertModelAllowedForProviderArgs,
+): void {
+  const customModels = deps.config?.customModels ?? [];
+
+  if (
+    customModels.some(
+      (entry) =>
+        entry.providerId === args.providerId && entry.model === args.model,
+    )
+  ) {
+    return;
+  }
+
+  const registration = deps.providerRegistry.get(args.providerId);
+
+  if (
+    (registration?.fallbackModels ?? []).some(
+      (candidate) =>
+        candidate.model === args.model || candidate.id === args.model,
+    )
+  ) {
+    return;
+  }
+
+  const hostRows =
+    args.hostId === null
+      ? []
+      : deps.db
+          .select()
+          .from(providerModelCatalogs)
+          .where(eq(providerModelCatalogs.hostId, args.hostId))
+          .all();
+
+  const workspaceScoped =
+    registration !== null &&
+    providerModelCatalogDependsOnWorkspace(
+      registration.info.capabilities.modelCatalogScope,
+    );
+
+  const actorUserId = args.ownerUserId ?? LOCAL_OWNER_USER_ID;
+  const claudeProfileId = args.claudeProfileId ?? null;
+
+  const { exactScopeKey, hostFallbackScopeKey } = buildCatalogScopeKeys({
+    claudeProfileId,
+    cwd: args.cwd ?? null,
+    ownerUserId: actorUserId,
+    workspaceScoped,
+  });
+
+  const providerRows = hostRows.filter(
+    (row) => row.providerId === args.providerId,
+  );
+
+  const matchingProviderRow =
+    providerRows.find((row) => row.scopeKey === exactScopeKey) ??
+    (claudeProfileId === null && exactScopeKey !== hostFallbackScopeKey
+      ? providerRows.find((row) => row.scopeKey === hostFallbackScopeKey)
+      : undefined);
+
+  if (
+    matchingProviderRow !== undefined &&
+    catalogContainsModel(
+      parseStoredCatalogModels(matchingProviderRow),
+      args.model,
+      true,
+    )
+  ) {
+    return;
+  }
+
+  if (
+    providerRows.some(
+      (row) =>
+        scopeKeyMatchesActor(row.scopeKey, actorUserId) &&
+        catalogContainsModel(parseStoredCatalogModels(row), args.model, true),
+    )
+  ) {
+    return;
+  }
+
+  const belongsToOtherProviderCatalog = hostRows.some(
+    (row) =>
+      row.providerId !== args.providerId &&
+      scopeKeyMatchesActor(row.scopeKey, actorUserId) &&
+      catalogContainsModel(parseStoredCatalogModels(row), args.model),
+  );
+
+  const belongsToOtherProviderFallback = deps.providerRegistry
+    .list()
+    .some(
+      (other) =>
+        other.info.id !== args.providerId &&
+        (other.fallbackModels ?? []).some(
+          (candidate) =>
+            candidate.model === args.model || candidate.id === args.model,
+        ),
+    );
+
+  if (belongsToOtherProviderCatalog || belongsToOtherProviderFallback) {
+    throw new ApiError(
+      400,
+      "invalid_request",
+      `Model "${args.model}" is not available in ${args.providerId}'s model catalog. Choose a model offered by ${args.providerId}; changing providers requires starting a new thread.`,
+    );
+  }
 }
 
 export function resolveThreadExecutionOverrideUpdate(

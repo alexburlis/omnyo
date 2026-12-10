@@ -68,8 +68,7 @@ keep their existing
 omnyo thread interactions resolution path; Claude Code uses them for questions
 only in plan mode or when the ask-user-question plugin is disabled.
 
-Questions open in a Decision view without the chat, so make them self-contained
-and put what the owner must see in context or an option preview.
+Questions open in a fullscreen Decision Screen that replaces the chat and its header, so make `context` exhaustive and self-contained (facts, trade-offs, recommendation, fenced code/diff blocks, or option previews) and do not repeat the same prose in a chat message beforehand.
 
 A child chat (spawned with a parent, not a fork or handoff) never asks the owner
 while its parent is live. Neither does a chat another chat started: a chat

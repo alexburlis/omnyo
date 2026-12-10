@@ -16,7 +16,6 @@ function Banners() {
         tone="error"
         icon="Unavailable"
         heading="Blocked"
-        meta="Next: You"
         data-story-banner="blocked"
       >
         Follow up in this chat when the dependency is ready (Active chats
@@ -26,20 +25,20 @@ function Banners() {
         tone="error"
         icon="CircleX"
         role="alert"
-        heading="Child run failed"
-        meta="Next: You · Retry or dismiss"
+        heading="Child chat failed"
+        meta="+2 more"
         data-story-banner="failed-actions"
         actions={
           <>
             <Button variant="ghost" size="xs">
               <Icon name="ArrowUpRight" aria-hidden="true" />
-              <span>Open failed chat</span>
+              <span>Open chat</span>
             </Button>
             <Button variant="soft" size="xs">
               Retry
             </Button>
-            <Button variant="ghost" size="xs">
-              Dismiss
+            <Button variant="ghost" size="icon-xs" aria-label="Dismiss">
+              <Icon name="X" aria-hidden="true" />
             </Button>
           </>
         }

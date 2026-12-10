@@ -108,6 +108,7 @@ import { createClientTurnRequestId } from "./thread-events.js";
 import { scheduleThreadProvisioningAdvance } from "./thread-provisioning.js";
 import { buildThreadStatusChangeMetadata } from "./thread-runtime-display.js";
 import { resolveSystemProviderModels } from "../system/execution-options.js";
+import { assertModelAllowedForProvider } from "./thread-execution-override.js";
 import {
   getEnvironmentProvider,
   listEnvironmentCompositions,
@@ -1246,6 +1247,19 @@ export async function createThreadFromRequest(
     });
   }
 
+  if (requestedModel !== null) {
+    assertModelAllowedForProvider(deps, {
+      hostId: childHostId,
+      providerId: request.providerId,
+      model: requestedModel,
+      ...(modelCatalogCwd !== undefined ? { cwd: modelCatalogCwd } : {}),
+      ...(request.claudeProfileBinding == null
+        ? {}
+        : { claudeProfileId: request.claudeProfileBinding.profileId }),
+      ownerUserId,
+    });
+  }
+
   const catalogExecutionDefaults = await resolveCatalogExecutionDefaults(deps, {
     ...(request.claudeProfileBinding == null
       ? {}
@@ -1312,6 +1326,25 @@ export async function createThreadFromRequest(
     });
 
   const placedHostId = hostIdForEnvironmentIntent(deps, environmentIntent);
+
+  const resolvedModel =
+    requestedModel ?? resolvedExecutionDefaults?.model ?? null;
+
+  if (
+    resolvedModel !== null &&
+    (requestedModel === null || (childHostId === null && placedHostId !== null))
+  ) {
+    assertModelAllowedForProvider(deps, {
+      hostId: placedHostId ?? childHostId,
+      providerId: request.providerId,
+      model: resolvedModel,
+      ...(modelCatalogCwd !== undefined ? { cwd: modelCatalogCwd } : {}),
+      ...(request.claudeProfileBinding == null
+        ? {}
+        : { claudeProfileId: request.claudeProfileBinding.profileId }),
+      ownerUserId,
+    });
+  }
 
   if (placedHostId !== null) {
     assertHostAllowsExecutionForUser(deps, {

@@ -10,7 +10,7 @@ Keep Omnyo from starting more agent threads than your machines can handle. When 
 
 ## How it works
 
-Before Omnyo sends a message to an idle thread, the plugin counts the threads that are running. If the count meets the limit for that host, or the overall limit, the message waits. The thread shows why it waits. A message to a thread that is already running is not held. A thread that Omnyo is compacting automatically before its prompt cache expires does not count. When a thread goes idle, fails, is archived, or finishes that compaction, the plugin rechecks the line.
+Before Omnyo sends a message to an idle thread, the plugin counts the threads that are running. If the count meets the limit for that host, or the overall limit, the message waits. The thread shows why it waits. A message to a thread that is already running is not held. Standalone compaction in an existing chat can start at capacity. Automatic compaction before the prompt cache expires also runs outside the running count. When a thread goes idle, fails, is archived, or finishes that compaction, the plugin rechecks the line.
 
 With overflow on, a waiting new chat moves before its first turn when its machine is full and the overall limit still has room. The plugin picks the eligible machine with the most free slots. A machine is eligible when Omnyo can start the chat there, the machine takes overflow, and it meets the project's needs. A project without declared needs stays on machines with the same operating system as the machine it was started for. Each machine reports its system, architecture, full Xcode and NVIDIA GPU, and can carry tags such as `dia` for things Omnyo cannot detect.
 
@@ -27,7 +27,7 @@ Use the `omnyo concurrency-limit` command:
 - `omnyo concurrency-limit overflow on|off` switches overflow.
 - `omnyo concurrency-limit needs <project-id> <needs>|same-os` sets what a project's chats need, from `macos`, `windows`, `linux`, `arm64`, `x64`, `xcode`, `nvidia-gpu` or `tag:<name>`.
 
-Add `--json` for machine-readable output. Limits go from 0 to 10000. A limit of 0 holds every new turn in that scope. To move one waiting chat by hand, use `omnyo thread start-on <thread-id> --machine <machine>`.
+Add `--json` for machine-readable output. Limits go from 0 to 10000. A limit of 0 holds ordinary turns in that scope. Standalone compaction in existing chats can still start. To move one waiting chat by hand, use `omnyo thread start-on <thread-id> --machine <machine>`.
 
 ## Credits
 

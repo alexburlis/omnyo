@@ -165,6 +165,24 @@ function describeStaticAlert(
   const activeCount = permissions.launchAgentRepair.activeThreadCount;
 
   if (attribution.status === "standaloneNode" && fdaDenied) {
+    if (repairPhase === "scheduled_when_idle") {
+      return {
+        heading: `macOS permissions blocked on ${hostName}`,
+        message:
+          activeCount > 0
+            ? `Allow Full Disk Access in System Settings. Background service switch is queued for idle (${activeCount} active chat${activeCount === 1 ? "" : "s"}).`
+            : "Allow Full Disk Access in System Settings. Background service switch is queued for idle.",
+      };
+    }
+
+    if (repairPhase === "restarting") {
+      return {
+        heading: `macOS permissions blocked on ${hostName}`,
+        message:
+          "Allow Full Disk Access in System Settings. Reloading background service under Omnyo.app…",
+      };
+    }
+
     return {
       heading: `macOS permissions blocked on ${hostName}`,
       message:
@@ -233,6 +251,7 @@ export function MacosPermissionsCatcherBannerView({
   } = useMacosPermissionsActions({
     hostId: host.id,
     isThisMachine,
+    fullDiskAccessStatus: permissions.fullDiskAccess.status,
     attributionStatus: attribution.status,
     pendingWhenIdle: permissions.launchAgentRepair.pendingWhenIdle,
     onRecheck,

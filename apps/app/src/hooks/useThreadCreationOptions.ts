@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type {
   AvailableModel,
   PermissionMode,
@@ -25,6 +26,7 @@ import type {
   ExistingThreadExecutionInputSources,
   SystemExecutionOptionsModelLoadError,
   SystemExecutionOptionsModelNotice,
+  SystemExecutionOptionsResponse,
   SystemProvidersQuery,
 } from "@omnyo/server-contract";
 import {
@@ -54,12 +56,17 @@ import {
   resolveServiceTierOptions,
 } from "@omnyo/domain";
 import { selectPrimaryHost, useHosts } from "./queries/host-queries";
+import { allSystemExecutionOptionsQueryKeyPrefix } from "./queries/query-keys";
 import {
   useKnownProviderModelCatalogScope,
   useSystemProviderStates,
   useSystemConfig,
   useSystemExecutionOptions,
 } from "./queries/system-queries";
+import {
+  modelCatalogCacheKey,
+  readCachedModelCatalog,
+} from "@/lib/model-catalog-cache";
 import {
   usePromptBoxEnvironmentPreference,
   usePromptBoxModelPreference,
@@ -502,6 +509,7 @@ export function useThreadCreationOptions(
     : undefined;
 
   const hostsQuery = useHosts();
+  const queryClient = useQueryClient();
   const systemConfig = useSystemConfig();
 
   const claudeHostId = resolveClaudeProfileHostId
@@ -832,6 +840,85 @@ export function useThreadCreationOptions(
     return supportByProvider;
   }, [serviceTierSettings, providers]);
 
+  const foreignProviderModels = useMemo(() => {
+    if (!effectiveProviderId) {
+      return undefined;
+    }
+
+    const foreign = new Set<string>();
+
+    const addCatalogModels = (
+      catalog:
+        | Pick<SystemExecutionOptionsResponse, "models" | "selectedOnlyModels">
+        | null
+        | undefined,
+    ) => {
+      if (!catalog) return;
+
+      for (const model of [...catalog.models, ...catalog.selectedOnlyModels]) {
+        if (model.model) foreign.add(model.model);
+
+        if (model.id) foreign.add(model.id);
+      }
+    };
+
+    for (const [
+      queryKey,
+      data,
+    ] of queryClient.getQueriesData<SystemExecutionOptionsResponse>({
+      queryKey: allSystemExecutionOptionsQueryKeyPrefix(),
+    })) {
+      const providerId = queryKey[3];
+
+      if (
+        typeof providerId === "string" &&
+        providerId.length > 0 &&
+        providerId !== effectiveProviderId &&
+        data !== undefined &&
+        data.modelLoadError === null
+      ) {
+        addCatalogModels(data);
+      }
+    }
+
+    const routeEnvId = executionOptionsRouting.environmentId ?? null;
+    const routeHostId = executionOptionsRouting.hostId ?? null;
+
+    for (const provider of providers) {
+      if (provider.id === effectiveProviderId) continue;
+
+      addCatalogModels(
+        readCachedModelCatalog(
+          modelCatalogCacheKey({
+            environmentId: routeEnvId,
+            hostId: routeHostId,
+            providerId: provider.id,
+          }),
+        ),
+      );
+
+      if (routeEnvId !== null) {
+        addCatalogModels(
+          readCachedModelCatalog(
+            modelCatalogCacheKey({
+              environmentId: null,
+              hostId: routeHostId,
+              providerId: provider.id,
+            }),
+          ),
+        );
+      }
+    }
+
+    return foreign.size > 0 ? foreign : undefined;
+  }, [
+    effectiveProviderId,
+    executionOptionsRouting.environmentId,
+    executionOptionsRouting.hostId,
+    providers,
+    queryClient,
+  ]);
+
   const baseCatalogSelection = useMemo(
     () =>
       resolveModelCatalogSelection({
@@ -842,6 +929,7 @@ export function useThreadCreationOptions(
         preferredReasoningLevel,
         sessionOptionSelections: requestedSessionOptionSelections,
         hiddenModels,
+        foreignProviderModels,
         provider: selectedProviderInfo,
         catalogIsVerified: modelCatalogIsVerified,
         formatModelLabel,
@@ -849,6 +937,7 @@ export function useThreadCreationOptions(
     [
       executionOptionsQuery.data?.models,
       executionOptionsQuery.data?.selectedOnlyModels,
+      foreignProviderModels,
       hiddenModels,
       modelCatalogIsVerified,
       preferredReasoningLevel,
@@ -914,6 +1003,7 @@ export function useThreadCreationOptions(
             preferredReasoningLevel,
             sessionOptionSelections: requestedSessionOptionSelections,
             hiddenModels,
+            foreignProviderModels,
             provider: selectedProviderInfo,
             catalogIsVerified: modelCatalogIsVerified,
             formatModelLabel,
@@ -921,6 +1011,7 @@ export function useThreadCreationOptions(
     [
       baseCatalogSelection,
       executionOptionsQuery.data,
+      foreignProviderModels,
       selectedCatalog,
       hiddenModels,
       modelCatalogIsVerified,

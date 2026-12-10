@@ -22,7 +22,14 @@ import {
   TimelineTurnActivityTooltip,
 } from "./TimelineTurnActivityLine";
 import { hideBannerPendingTimelineRows } from "./single-ask";
-import type { PendingInteraction } from "@omnyo/domain";
+import type { PendingInteraction, ThreadQuestion } from "@omnyo/domain";
+import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
+import {
+  selectCollapsedDecisionProseIds,
+  useCachedThreadNativeQuestions,
+  useCollapsedProseDecisionIds,
+  type CollapsedDecisionProseReason,
+} from "@/components/thread/decision-view/decision-duplicate-prose";
 import {
   findUpdatePauseResumedAt,
   foldWarningsIntoFinishedTurns,
@@ -231,6 +238,7 @@ import { canonicalAppOrigin } from "@/lib/canonical-app-origin";
 
 export interface ThreadTimelineRowsProps {
   displayedPendingInteractions?: readonly PendingInteraction[];
+  nativeQuestions?: readonly ThreadQuestion[];
   completion?: ThreadWorkSummary;
   initialExpanded?: ReadonlySet<string>;
   canSpawnChild?: boolean;
@@ -411,9 +419,19 @@ interface ConversationRowProps {
 }
 
 interface ConversationRowContentProps extends ConversationRowProps {
+  collapsedDecisionReason?: CollapsedDecisionProseReason;
   showTimestamp: boolean;
   streaming: boolean;
 }
+
+const EMPTY_COLLAPSED_DECISION_PROSE: ReadonlyMap<
+  string,
+  CollapsedDecisionProseReason
+> = new Map();
+
+const CollapsedDecisionProseContext = createContext<
+  ReadonlyMap<string, CollapsedDecisionProseReason>
+>(EMPTY_COLLAPSED_DECISION_PROSE);
 
 const TimelineRendererStaticContext =
   createContext<TimelineRendererStaticContextValue | null>(null);
@@ -818,6 +836,122 @@ function buildRowConsumerMessageActions(
     }));
 }
 
+function collapseDecisionProseLabel(
+  reason: CollapsedDecisionProseReason,
+): string {
+  switch (reason) {
+    case "question":
+      return "Pre-ask context shown in decision";
+    case "plan_review":
+      return "Plan intro shown in decision";
+    case "approval":
+      return "Pre-approval note shown in decision";
+    case "prose_ask":
+      return "Message shown in decision";
+  }
+}
+
+function collapseDecisionProsePreview(text: string): string {
+  const cleaned = text
+    .replace(/```[\s\S]*?```/g, " [code] ")
+    .replace(/^[#>*\-\s]+/gm, "")
+    .replace(/[*`~]/g, "")
+    .replace(/(^|[^\w])_+|_+([^\w]|$)/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (cleaned.length <= 96) return cleaned;
+
+  return `${cleaned.slice(0, 95).trimEnd()}…`;
+}
+
+function CollapsedDecisionProseRow({
+  row,
+  reason,
+  children,
+}: {
+  row: Extract<TimelineConversationViewRow, { role: "assistant" }>;
+  reason: CollapsedDecisionProseReason;
+  children: ReactNode;
+}) {
+  const [showRaw, setShowRaw] = useState(false);
+  const { target } = useSearchMessageLocation();
+
+  const isSearchTarget =
+    target !== null &&
+    (target.threadId === null || target.threadId === row.threadId) &&
+    (target.match === "message"
+      ? row.messageSeq === target.seq
+      : row.sourceSeqStart <= target.seq && target.seq <= row.sourceSeqEnd);
+
+  const expanded = showRaw || isSearchTarget;
+  const label = collapseDecisionProseLabel(reason);
+
+  if (!expanded) {
+    const preview = collapseDecisionProsePreview(row.text);
+
+    return (
+      <div
+        data-collapsed-decision-prose={row.id}
+        data-collapsed-decision-prose-reason={reason}
+        data-collapsed-decision-prose-state="collapsed"
+        className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-dashed border-border/60 bg-muted/20 px-2.5 py-1.5 text-xs text-muted-foreground"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Icon name="ChevronRight" className="size-3.5 shrink-0 opacity-70" />
+          <span className="shrink-0 font-medium text-muted-foreground">
+            {label}
+          </span>
+          {preview ? (
+            <span className="min-w-0 truncate text-subtle-foreground">
+              · {preview}
+            </span>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowRaw(true)}
+          className={cn(
+            "shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+            CONTROL_HOVER_TRANSITION,
+          )}
+        >
+          Show raw
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-collapsed-decision-prose={row.id}
+      data-collapsed-decision-prose-reason={reason}
+      data-collapsed-decision-prose-state="expanded"
+      className="space-y-1.5"
+    >
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-border/50 bg-muted/15 px-2.5 py-1 text-[11px] text-muted-foreground">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Icon name="ChevronDown" className="size-3 shrink-0 opacity-70" />
+          <span className="truncate">{label}</span>
+        </span>
+        {showRaw ? (
+          <button
+            type="button"
+            onClick={() => setShowRaw(false)}
+            className={cn(
+              "shrink-0 rounded px-1.5 py-0.5 font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+              CONTROL_HOVER_TRANSITION,
+            )}
+          >
+            Hide raw
+          </button>
+        ) : null}
+      </div>
+      {children}
+    </div>
+  );
+}
+
 function ConversationRow({
   row,
   showAssistantMessageActions,
@@ -828,9 +962,22 @@ function ConversationRow({
 
   const activeTurnId = useContext(ActiveAssistantTurnIdContext);
   const receiptedAnswerIds = useContext(ReceiptedAnswerIdsContext);
+  const collapsedDecisionProse = useContext(CollapsedDecisionProseContext);
+
+  const streaming =
+    row.role === "assistant" &&
+    (row.status === undefined
+      ? row.id === streamingAssistantMessageId
+      : row.status === "streaming");
+
+  const collapsedDecisionReason =
+    row.role === "assistant" && !streaming
+      ? collapsedDecisionProse.get(row.id)
+      : undefined;
 
   return (
     <ConversationRowContent
+      collapsedDecisionReason={collapsedDecisionReason}
       row={row}
       showAssistantMessageActions={showAssistantMessageActions}
       showTimestamp={
@@ -839,12 +986,7 @@ function ConversationRow({
           !receiptedAnswerIds.has(row.id) &&
           (activeTurnId === null || row.turnId !== activeTurnId))
       }
-      streaming={
-        row.role === "assistant" &&
-        (row.status === undefined
-          ? row.id === streamingAssistantMessageId
-          : row.status === "streaming")
-      }
+      streaming={streaming}
     />
   );
 }
@@ -865,6 +1007,7 @@ function InlineMessageEditorHost({
 }
 
 const ConversationRowContent = memo(function ConversationRowContent({
+  collapsedDecisionReason,
   row,
   showAssistantMessageActions,
   showTimestamp,
@@ -1065,7 +1208,7 @@ const ConversationRowContent = memo(function ConversationRowContent({
   const messageCompletion =
     row.id === completionMessageId ? completion : undefined;
 
-  return (
+  const assistantMessage = (
     <ConversationMessageContent
       attachments={row.attachments}
       id={row.id}
@@ -1100,6 +1243,16 @@ const ConversationRowContent = memo(function ConversationRowContent({
       workspaceRootPath={workspaceRootPath}
     />
   );
+
+  if (collapsedDecisionReason !== undefined && !streaming) {
+    return (
+      <CollapsedDecisionProseRow row={row} reason={collapsedDecisionReason}>
+        {assistantMessage}
+      </CollapsedDecisionProseRow>
+    );
+  }
+
+  return assistantMessage;
 });
 
 function TimelineUnreadDivider({
@@ -3203,6 +3356,29 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
     [props.completion, props.timelineRows, scopeActive],
   );
 
+  const cachedNativeQuestions = useCachedThreadNativeQuestions(props.threadId);
+
+  const resolvedNativeQuestions =
+    props.nativeQuestions ?? cachedNativeQuestions;
+
+  const absorbedProseIds = useCollapsedProseDecisionIds(props.threadId);
+
+  const collapsedDecisionProse = useMemo(
+    () =>
+      selectCollapsedDecisionProseIds({
+        rows: props.timelineRows,
+        pendingInteractions: props.displayedPendingInteractions,
+        nativeQuestions: resolvedNativeQuestions,
+        absorbedProseIds,
+      }),
+    [
+      absorbedProseIds,
+      props.displayedPendingInteractions,
+      props.timelineRows,
+      resolvedNativeQuestions,
+    ],
+  );
+
   const staticContextValue = useMemo<TimelineRendererStaticContextValue>(
     () => ({
       completion: props.completion,
@@ -3294,29 +3470,33 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
                     <StickyUserMessage rows={rows} />
                   ) : null}
                   <MarkdownTablesContainedContext.Provider value>
-                    <MaintenanceRunOutcomesContext.Provider
-                      value={maintenanceRunOutcomes}
+                    <CollapsedDecisionProseContext.Provider
+                      value={collapsedDecisionProse}
                     >
-                      <TimelineRowsList
-                        hasPagedHistory={props.hasPagedHistory}
-                        hasOlderTimelineRows={props.hasOlderTimelineRows}
-                        isLoadingOlderTimelineRows={
-                          props.isLoadingOlderTimelineRows
-                        }
-                        onLoadOlderRows={props.onLoadOlderRows}
-                        rows={rows}
-                        scopeActive={scopeActive}
-                        showAssistantMessageActions={!props.readOnly}
-                        compactActivityIntents={false}
-                        spacing="top-level"
-                        unreadDividerAutoScroll={
-                          props.unreadDividerAutoScroll ?? false
-                        }
-                        unreadDividerPlacement={
-                          props.unreadDividerPlacement ?? null
-                        }
-                      />
-                    </MaintenanceRunOutcomesContext.Provider>
+                      <MaintenanceRunOutcomesContext.Provider
+                        value={maintenanceRunOutcomes}
+                      >
+                        <TimelineRowsList
+                          hasPagedHistory={props.hasPagedHistory}
+                          hasOlderTimelineRows={props.hasOlderTimelineRows}
+                          isLoadingOlderTimelineRows={
+                            props.isLoadingOlderTimelineRows
+                          }
+                          onLoadOlderRows={props.onLoadOlderRows}
+                          rows={rows}
+                          scopeActive={scopeActive}
+                          showAssistantMessageActions={!props.readOnly}
+                          compactActivityIntents={false}
+                          spacing="top-level"
+                          unreadDividerAutoScroll={
+                            props.unreadDividerAutoScroll ?? false
+                          }
+                          unreadDividerPlacement={
+                            props.unreadDividerPlacement ?? null
+                          }
+                        />
+                      </MaintenanceRunOutcomesContext.Provider>
+                    </CollapsedDecisionProseContext.Provider>
                   </MarkdownTablesContainedContext.Provider>
                   {hasSelectionActions ? (
                     <TimelineSelectionMenu

@@ -9,7 +9,6 @@ import { Notice } from "@omnyo/shared-ui/notice";
 import type { StatusTone } from "@omnyo/shared-ui/status-row";
 import type { GlanceRpcContract, NoticeAction } from "../contract";
 import type { WorkSummary } from "./chat-card";
-import { concreteNextActors, formatNextActors } from "./presentation";
 
 export interface StatusBannerProps {
   threadId: string;
@@ -17,44 +16,36 @@ export interface StatusBannerProps {
   className?: string;
 }
 
+type WorkFailure = WorkSummary["failures"][number];
+
+type FailureOrigin = { kind: "child"; threadId: string } | { kind: "run" } | { kind: "job" };
+
 type BannerEntry =
   | {
       key: string;
       kind: "failed";
-      icon: string;
-      tone: StatusTone;
+      origin: FailureOrigin;
       title: string;
       text: string;
-      next: string;
-      targetThreadId: string;
+      next: string | null;
+      more: string[];
       failureId: string | null;
       turnId: string | null;
-      noticeAction: null;
     }
   | {
       key: string;
       kind: "blocked";
-      icon: string;
-      tone: StatusTone;
       title: string;
       text: string;
-      next: string;
-      targetThreadId: null;
-      failureId: null;
-      turnId: null;
-      noticeAction: null;
     }
   | {
       key: string;
       kind: "notice";
-      icon: string;
       tone: StatusTone;
       title: string;
       text: string;
       next: string | null;
       targetThreadId: string | null;
-      failureId: null;
-      turnId: null;
       noticeAction: NoticeAction | null;
     };
 
@@ -63,6 +54,12 @@ type BannerActionState =
   | { kind: "retrying"; key: string }
   | { kind: "dismissing"; key: string }
   | { kind: "error"; key: string; message: string };
+
+const failureTitles: Record<FailureOrigin["kind"], string> = {
+  child: "Child chat failed",
+  run: "Run failed",
+  job: "Background job failed",
+};
 
 /** Returns true when work state contains an actionable failure, blocker, or notice. */
 export function hasActionableWorkBanner(work: WorkSummary | null): boolean {
@@ -73,66 +70,51 @@ export function hasActionableWorkBanner(work: WorkSummary | null): boolean {
   return (work.notices?.length ?? 0) > 0;
 }
 
+function failureOrigin(failure: WorkFailure | undefined, threadId: string): FailureOrigin {
+  if (failure === undefined || failure.sourceId === null || failure.sourceId === threadId)
+    return { kind: "run" };
+
+  if (failure.code === "child-failed") return { kind: "child", threadId: failure.sourceId };
+
+  return { kind: "job" };
+}
+
 function buildBannerEntries(threadId: string, work: WorkSummary): BannerEntry[] {
   const entries: BannerEntry[] = [];
 
   if (work.primary.label === "failed") {
-    const primaryFailure = work.failures[0];
-    const extraCount = work.failures.length > 1 ? work.failures.length - 1 : 0;
-    const targetThreadId = primaryFailure?.sourceId ?? threadId;
-    const baseText = primaryFailure ? primaryFailure.text : work.primary.reason.text;
-    const text = extraCount > 0 ? `${baseText} (+${extraCount} more)` : baseText;
-
-    const next =
-      primaryFailure?.next ?? formatNextActors("failed", work) ?? "You · Retry or dismiss";
+    const [primaryFailure, ...otherFailures] = work.failures;
+    const origin = failureOrigin(primaryFailure, threadId);
 
     entries.push({
-      key: `failed:${primaryFailure?.failureId ?? targetThreadId}`,
+      key: `failed:${primaryFailure?.failureId ?? primaryFailure?.sourceId ?? threadId}`,
       kind: "failed",
-      icon: "CircleX",
-      tone: "error",
-      title: targetThreadId !== threadId ? "Child run failed" : "Run failed",
-      text,
-      next,
-      targetThreadId,
+      origin,
+      title: failureTitles[origin.kind],
+      text: primaryFailure?.text ?? work.primary.reason.text,
+      next: primaryFailure?.next ?? null,
+      more: otherFailures.map((failure) => failure.text),
       failureId: primaryFailure?.failureId ?? null,
       turnId: primaryFailure?.turnId ?? null,
-      noticeAction: null,
     });
   } else if (work.primary.label === "blocked") {
-    const concrete = concreteNextActors(work);
-    const next = concrete.length > 0 ? concrete.join(", ") : "Resolve the blocker to continue.";
-
     entries.push({
       key: `blocked:${threadId}`,
       kind: "blocked",
-      icon: "Unavailable",
-      tone: "error",
       title: "Blocked",
       text: work.primary.reason.text,
-      next,
-      targetThreadId: null,
-      failureId: null,
-      turnId: null,
-      noticeAction: null,
     });
   }
 
   for (const notice of work.notices ?? []) {
-    const tone: StatusTone = notice.severity === "warning" ? "warning" : "neutral";
-    const icon = notice.severity === "warning" ? "AlertTriangle" : "Info";
-
     entries.push({
       key: `notice:${notice.id}`,
       kind: "notice",
-      icon,
-      tone,
+      tone: notice.severity === "warning" ? "warning" : "neutral",
       title: notice.title,
       text: notice.text,
       next: notice.next ?? null,
       targetThreadId: notice.sourceId,
-      failureId: null,
-      turnId: null,
       noticeAction: notice.action ?? null,
     });
   }
@@ -140,11 +122,30 @@ function buildBannerEntries(threadId: string, work: WorkSummary): BannerEntry[] 
   return entries;
 }
 
-/** Renders one-row status banners with explicit failure reasons and recovery actions. */
+function entryIcon(entry: BannerEntry): string {
+  if (entry.kind === "failed") return "CircleX";
+
+  if (entry.kind === "blocked") return "Unavailable";
+
+  return entry.tone === "warning" ? "AlertTriangle" : "Info";
+}
+
+function actionThreadId(entry: BannerEntry, threadId: string): string | null {
+  if (entry.kind === "notice") return entry.targetThreadId ?? threadId;
+
+  if (entry.kind === "blocked") return null;
+
+  if (entry.origin.kind === "child") return entry.origin.threadId;
+
+  return entry.origin.kind === "run" ? threadId : null;
+}
+
+/** Renders compact status banners that say what failed and offer only actions that work for its source. */
 export function StatusBanner({ threadId, work, className }: StatusBannerProps) {
   const rpc = useRpc<GlanceRpcContract>();
   const navigate = experimental_useAppNavigate();
   const [actionState, setActionState] = useState<BannerActionState>({ kind: "idle" });
+  const [expanded, setExpanded] = useState<string | null>(null);
   const pending = useRef(false);
   const mounted = useRef(false);
 
@@ -160,13 +161,11 @@ export function StatusBanner({ threadId, work, className }: StatusBannerProps) {
 
   if (entries.length === 0) return null;
 
-  type BannerRpcResult = { ok: true };
-
   const runAction = (
     nextPending: BannerActionState,
     key: string,
     fallbackError: string,
-    task: () => Promise<BannerRpcResult>,
+    task: () => Promise<{ ok: true }>,
   ) => {
     if (pending.current) return;
 
@@ -195,64 +194,94 @@ export function StatusBanner({ threadId, work, className }: StatusBannerProps) {
         const isRetrying = actionState.kind === "retrying" && actionState.key === entry.key;
         const isDismissing = actionState.kind === "dismissing" && actionState.key === entry.key;
         const busy = isRetrying || isDismissing;
+        const target = actionThreadId(entry, threadId);
 
-        const childThreadId =
-          entry.targetThreadId !== null && entry.targetThreadId !== threadId
-            ? entry.targetThreadId
-            : null;
+        const openThreadId =
+          entry.kind === "failed" && entry.origin.kind === "child" ? entry.origin.threadId : null;
 
         const canRetry =
-          entry.kind === "failed" || (entry.kind === "notice" && entry.targetThreadId !== null);
+          (entry.kind === "failed" && target !== null) ||
+          (entry.kind === "notice" && entry.targetThreadId !== null);
 
-        const canDismiss = entry.kind === "failed" || entry.noticeAction !== null;
+        const canDismiss =
+          (entry.kind === "failed" && target !== null) ||
+          (entry.kind === "notice" && entry.noticeAction !== null);
 
-        const hasActions = childThreadId !== null || canRetry || canDismiss;
+        const more = entry.kind === "failed" ? entry.more : [];
+        const showMore = more.length > 0 && expanded === entry.key;
+        const next = entry.kind === "blocked" ? null : entry.next;
+        const actionError = actionState.kind === "error" && actionState.key === entry.key;
+
+        const retry = () => {
+          if (target === null) return;
+
+          runAction(
+            { kind: "retrying", key: entry.key },
+            entry.key,
+            "Could not retry run. Try again.",
+            () => rpc.call("work.retryFailure", { threadId: target }),
+          );
+        };
+
+        const dismiss = () => {
+          if (target === null) return;
+
+          runAction(
+            { kind: "dismissing", key: entry.key },
+            entry.key,
+            "Could not dismiss status. Try again.",
+            () =>
+              rpc.call("work.dismissFailure", {
+                threadId: target,
+                failureId: entry.kind === "failed" ? entry.failureId : null,
+                turnId: entry.kind === "failed" ? entry.turnId : null,
+                noticeAction: entry.kind === "notice" ? entry.noticeAction : null,
+              }),
+          );
+        };
 
         return (
           <Notice
             key={entry.key}
-            tone={entry.tone}
-            icon={entry.icon}
-            role={entry.tone === "error" ? "alert" : "status"}
+            tone={entry.kind === "notice" ? entry.tone : "error"}
+            icon={entryIcon(entry)}
+            role={entry.kind === "notice" ? "status" : "alert"}
             aria-label={entry.title}
             data-glance-status-banner={entry.kind}
             heading={entry.title}
-            meta={entry.next === null ? null : `Next: ${entry.next}`}
+            meta={
+              more.length > 0 ? (
+                <button
+                  type="button"
+                  aria-expanded={showMore}
+                  className="cursor-pointer underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  onClick={() => setExpanded(showMore ? null : entry.key)}
+                >
+                  {showMore ? "Show less" : `+${more.length} more`}
+                </button>
+              ) : null
+            }
             actions={
-              hasActions ? (
+              openThreadId !== null || canRetry || canDismiss ? (
                 <>
-                  {childThreadId !== null ? (
+                  {openThreadId !== null ? (
                     <Button
                       variant="ghost"
                       size="xs"
                       disabled={busy}
                       onClick={() =>
-                        navigate.toThread(childThreadId, {
+                        navigate.toThread(openThreadId, {
                           experimental_userInitiated: true,
                         })
                       }
                     >
                       <Icon name="ArrowUpRight" aria-hidden="true" />
-                      <span>Open failed chat</span>
+                      <span>Open chat</span>
                     </Button>
                   ) : null}
 
                   {canRetry ? (
-                    <Button
-                      variant="soft"
-                      size="xs"
-                      disabled={busy}
-                      onClick={() => {
-                        const target = entry.targetThreadId ?? threadId;
-
-                        runAction(
-                          { kind: "retrying", key: entry.key },
-                          entry.key,
-                          "Could not retry run. Try again.",
-                          () => rpc.call("work.retryFailure", { threadId: target }),
-                        );
-                      }}
-                    >
+                    <Button variant="soft" size="xs" disabled={busy} onClick={retry}>
                       {isRetrying ? "Retrying…" : "Retry"}
                     </Button>
                   ) : null}
@@ -260,40 +289,39 @@ export function StatusBanner({ threadId, work, className }: StatusBannerProps) {
                   {canDismiss ? (
                     <Button
                       variant="ghost"
-                      size="xs"
+                      size="icon-xs"
                       disabled={busy}
-                      onClick={() => {
-                        const target = entry.targetThreadId ?? threadId;
-
-                        runAction(
-                          { kind: "dismissing", key: entry.key },
-                          entry.key,
-                          "Could not dismiss status. Try again.",
-                          () =>
-                            rpc.call("work.dismissFailure", {
-                              threadId: target,
-                              failureId: entry.failureId,
-                              turnId: entry.turnId,
-                              noticeAction: entry.noticeAction,
-                            }),
-                        );
-                      }}
+                      aria-label={isDismissing ? "Dismissing…" : "Dismiss"}
+                      className="text-muted-foreground hover:text-foreground"
+                      onClick={dismiss}
                     >
-                      {isDismissing ? "Dismissing…" : "Dismiss"}
+                      <Icon name="X" aria-hidden="true" />
                     </Button>
                   ) : null}
                 </>
               ) : null
             }
             footer={
-              actionState.kind === "error" && actionState.key === entry.key ? (
-                <p role="alert" className="pl-5.5 text-destructive-text">
-                  {actionState.message}
-                </p>
+              showMore || actionError ? (
+                <div className="space-y-0.5 pl-5.5">
+                  {showMore ? (
+                    <ul className="space-y-0.5 text-muted-foreground">
+                      {more.map((text, index) => (
+                        <li key={`${index}:${text}`}>{text}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {actionError ? (
+                    <p role="alert" className="text-destructive-text">
+                      {actionState.message}
+                    </p>
+                  ) : null}
+                </div>
               ) : null
             }
           >
             {entry.text}
+            {next === null ? null : <span className="text-muted-foreground"> {next}</span>}
           </Notice>
         );
       })}

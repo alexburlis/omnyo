@@ -179,7 +179,7 @@ describe("provider gating", () => {
             properties: {
               question: { minLength: 1, description: expect.any(String) },
               header: { minLength: 1, description: expect.any(String) },
-              context: { maxLength: 4096, description: expect.any(String) },
+              context: { maxLength: 32768, description: expect.any(String) },
               multiSelect: { type: "boolean", default: false },
               options: {
                 minItems: 2,
@@ -423,9 +423,9 @@ describe("asking a question", () => {
     const host = await createHost();
     await expect(
       host.harness.callAgentTool(TOOL_NAME, {
-        questions: [{ ...questions[0], context: "x".repeat(4097) }],
+        questions: [{ ...questions[0], context: "x".repeat(32769) }],
       }),
-    ).rejects.toThrow(/4096/);
+    ).rejects.toThrow(/32768/);
     expect(host.harness.pendingInteractions).toHaveLength(0);
   });
 

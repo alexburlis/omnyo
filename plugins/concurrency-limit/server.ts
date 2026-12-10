@@ -6,6 +6,7 @@ import {
   type PluginApi,
   type PluginThreadEventName,
 } from "@omnyo/plugin-sdk";
+import { isStandaloneBuiltinCompactCommand } from "@omnyo/plugin-sdk/provider-bridge";
 import { z } from "zod";
 import {
   concurrencyLimitHostContract,
@@ -1448,7 +1449,13 @@ export default async function concurrencyLimitPlugin(
   }
 
   api.experimental_hooks.on("message.dispatch", async (context) => {
-    if (context.attempt === "join-turn") return { action: "proceed" };
+    if (
+      context.attempt === "join-turn" ||
+      (context.thread.status !== "pending" &&
+        isStandaloneBuiltinCompactCommand(context.input.blocks))
+    ) {
+      return { action: "proceed" };
+    }
 
     return readDispatchReadiness(context, true);
   });

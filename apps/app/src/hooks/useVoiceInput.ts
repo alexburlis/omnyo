@@ -75,7 +75,7 @@ interface VoiceRecording {
   onTranscript: UseVoiceInputOptions["onTranscript"];
   onTranscriptionError: (() => void) | undefined;
   onCaptureReleased: (() => void) | undefined;
-  progressToast: boolean;
+  progressToast: string | false;
   previousDelivery: Promise<void>;
   releaseDelivery: (() => void) | null;
   ownedStream: MediaStream | null;
@@ -687,7 +687,7 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         onTranscript: options.onTranscript,
         onTranscriptionError: undefined,
         onCaptureReleased: undefined,
-        progressToast: true,
+        progressToast: "Transcribing recording…",
         previousDelivery: Promise.resolve(),
         releaseDelivery: null,
         ownedStream: stream,
@@ -838,9 +838,12 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
 
           if (!background) setState("transcribing");
 
+          const progressMessage =
+            attempt > 1 ? "Retrying transcription…" : recording.progressToast;
+
           const toastId =
-            background && recording.progressToast
-              ? appToast.loading("Transcribing voice input")
+            background && progressMessage
+              ? appToast.loading(progressMessage)
               : undefined;
 
           const abortController = new AbortController();
@@ -1094,7 +1097,7 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
       onTranscript?: UseVoiceInputOptions["onTranscript"],
       onTranscriptionError?: () => void,
       orderedDelivery = true,
-      progressToast = true,
+      progressToast: string | false = "Transcribing recording…",
       onCaptureReleased?: () => void,
     ) => {
       if (state !== "recording") {

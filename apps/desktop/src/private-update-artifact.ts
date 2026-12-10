@@ -363,7 +363,7 @@ export async function inspectInstalledPrivateUpdate(
     await execute(
       "/usr/bin/codesign",
       ["--verify", "--deep", "--strict", appRoot],
-      { timeout: 30000, maxBuffer: 131072 },
+      { timeout: 120000, maxBuffer: 131072 },
     );
 
     gate = "signing team";

@@ -247,7 +247,7 @@ it("keeps pinned status chips inline without remounting while collapsing extras 
   expect(pinnedMounts).toBe(1);
 
   act(() => {
-    availableWidth = 150;
+    availableWidth = 132;
 
     for (const callback of [...resizeCallbacks]) callback();
   });

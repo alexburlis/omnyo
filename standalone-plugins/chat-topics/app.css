@@ -1,4 +1,5 @@
 .ct-shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -12,9 +13,57 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-gutter: stable;
+  scrollbar-width: none;
   scroll-padding-block-end: 20px;
   padding: 0 6px 8px;
+}
+.ct-list::-webkit-scrollbar {
+  display: none;
+}
+[data-sidebar="content"]:has(.ct-shell) {
+  scrollbar-gutter: auto;
+}
+.ct-scrollbar {
+  position: absolute;
+  right: 0;
+  z-index: 6;
+  width: 10px;
+  touch-action: none;
+}
+.ct-scrollbar[hidden] {
+  display: none;
+}
+.ct-scrollbar-thumb {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 3px;
+  min-height: 24px;
+  border-radius: 3px 0 0 3px;
+  background: color-mix(in oklab, var(--foreground) 24%, transparent);
+  opacity: 0;
+  transition:
+    opacity 350ms ease,
+    width 160ms ease,
+    background-color 160ms ease;
+  will-change: transform;
+}
+.ct-scrollbar:not([data-phase="hidden"]) .ct-scrollbar-thumb {
+  opacity: 1;
+  transition-duration: 120ms, 160ms, 160ms;
+}
+.ct-scrollbar:hover .ct-scrollbar-thumb,
+.ct-scrollbar[data-phase="dragging"] .ct-scrollbar-thumb {
+  width: 6px;
+  background: color-mix(in oklab, var(--foreground) 42%, transparent);
+}
+.ct-scrollbar[data-phase="dragging"] .ct-scrollbar-thumb {
+  background: color-mix(in oklab, var(--foreground) 55%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ct-scrollbar-thumb {
+    transition: none;
+  }
 }
 .ct-toolbar {
   position: sticky;
@@ -2659,6 +2708,13 @@
 .ct-row-link[data-row-state="running"] .ct-row-title,
 .ct-row-link[data-row-state="done"] .ct-row-title {
   color: var(--muted-foreground);
+}
+.ct-row-link[data-row-state="needs-input"] .ct-row-summary {
+  color: color-mix(
+    in oklab,
+    var(--warning-text, var(--warning, #d97706)) 72%,
+    var(--muted-foreground)
+  );
 }
 .ct-run-age {
   flex-shrink: 0;

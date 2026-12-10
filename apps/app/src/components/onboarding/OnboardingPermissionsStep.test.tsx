@@ -272,4 +272,71 @@ describe("OnboardingPermissionsStep", () => {
 
     expect(screen.queryByTestId("macos-app-drag-tile")).toBeNull();
   });
+
+  it("polls onRecheck after clicking Open System Settings and stops + dismisses helper when granted", () => {
+    vi.useFakeTimers();
+
+    try {
+      const openMacosPrivacySettings = vi.fn();
+      const dismissMacosPermissionHelper = vi.fn();
+      const onRecheck = vi.fn();
+
+      window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo, {
+        ...createNoopDesktopBrowserApi(),
+        openMacosPrivacySettings,
+        dismissMacosPermissionHelper,
+      });
+
+      const { rerender } = render(
+        <OnboardingPermissionsStep
+          chrome={chrome}
+          hostId="host_mac"
+          permissions={makePermissions({
+            overall: "needsAttention",
+            fullDiskAccess: { status: "denied" },
+          })}
+          checking={false}
+          onRecheck={onRecheck}
+          onBack={vi.fn()}
+          onContinue={vi.fn()}
+          onSkip={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open System Settings" }),
+      );
+      expect(openMacosPrivacySettings).toHaveBeenCalledWith("fullDiskAccess");
+
+      vi.advanceTimersByTime(2_000);
+      expect(onRecheck).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(2_000);
+      expect(onRecheck).toHaveBeenCalledTimes(2);
+
+      rerender(
+        <OnboardingPermissionsStep
+          chrome={chrome}
+          hostId="host_mac"
+          permissions={makePermissions({
+            overall: "ready",
+            fullDiskAccess: { status: "granted" },
+          })}
+          checking={false}
+          onRecheck={onRecheck}
+          onBack={vi.fn()}
+          onContinue={vi.fn()}
+          onSkip={vi.fn()}
+        />,
+      );
+
+      expect(dismissMacosPermissionHelper).toHaveBeenCalled();
+
+      onRecheck.mockClear();
+      vi.advanceTimersByTime(6_000);
+      expect(onRecheck).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

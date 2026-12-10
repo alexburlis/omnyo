@@ -1,7 +1,14 @@
 import { saveQuestionNoteImage } from "@/lib/question-note-image";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { MarkdownPreview } from "./markdown-preview";
 import { buildMarkdownMessageLinkRouting } from "./markdown-link-routing";
+import { highlightMarkdownCode } from "./markdown-code-highlight";
+import "./markdown-code-highlight.css";
+import {
+  DecisionDiffViewer,
+  detectCodeOrDiffLanguage,
+} from "@/components/thread/decision-view/DecisionCodeAndDiff";
+import { highlightCommand } from "@/components/thread/timeline/TimelineCodeBlock";
 import { flushSync } from "react-dom";
 import {
   QuestionForm as SharedQuestionForm,
@@ -134,7 +141,7 @@ export function QuestionMarkdown({
   );
 }
 
-/** An option preview: images and HTML render as Markdown, anything else keeps its spacing. */
+/** An option preview: images, HTML, and fenced code render as Markdown; diffs and code get syntax highlighting. */
 export function QuestionPreview({
   preview,
   threadId,
@@ -142,8 +149,42 @@ export function QuestionPreview({
   preview: string;
   threadId?: string;
 }) {
+  const detectedLanguage = useMemo(
+    () => (isRichPreview(preview) ? null : detectCodeOrDiffLanguage(preview)),
+    [preview],
+  );
+
+  const highlightedHtml = useMemo(() => {
+    if (detectedLanguage === null || preview.length > 128_000) return null;
+
+    if (detectedLanguage === "shell") {
+      return highlightCommand(preview.replace(/^\$\s+/u, ""));
+    }
+
+    return highlightMarkdownCode({ code: preview, language: detectedLanguage });
+  }, [detectedLanguage, preview]);
+
   if (isRichPreview(preview))
     return <QuestionMarkdown content={preview} threadId={threadId} />;
+
+  if (detectedLanguage === "diff") {
+    return (
+      <div className="max-h-80 overflow-auto">
+        <DecisionDiffViewer patchText={preview} />
+      </div>
+    );
+  }
+
+  if (highlightedHtml !== null) {
+    return (
+      <pre
+        data-question-preview-language={detectedLanguage ?? undefined}
+        className="omnyo-code-highlight max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-(--material-line) bg-surface-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground"
+      >
+        <code dangerouslySetInnerHTML={{ __html: highlightedHtml }} />
+      </pre>
+    );
+  }
 
   return (
     <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-(--material-line) bg-surface-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground">
@@ -181,8 +222,9 @@ export function QuestionForm({
         {...props}
         {...options}
         renderRichPreview={(preview) =>
-          isRichPreview(preview) ? (
-            <QuestionMarkdown content={preview} threadId={threadId} />
+          isRichPreview(preview) ||
+          detectCodeOrDiffLanguage(preview) !== null ? (
+            <QuestionPreview preview={preview} threadId={threadId} />
           ) : null
         }
         renderRichContext={(context) => (

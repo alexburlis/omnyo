@@ -51,6 +51,7 @@ import {
 } from "./thread-provisioning.js";
 import { buildThreadStatusChangeMetadata } from "./thread-runtime-display.js";
 import { buildExecutionOptions } from "./thread-commands.js";
+import { assertModelAllowedForProvider } from "./thread-execution-override.js";
 import {
   isQueuedMessageHeldByFailurePause,
   releaseFailurePauseForQueuedRecovery,
@@ -426,6 +427,22 @@ export async function continueThread(
           },
           { threadId },
         );
+
+        const env =
+          thread.environmentId === null
+            ? null
+            : getEnvironment(deps.db, thread.environmentId);
+
+        assertModelAllowedForProvider(deps, {
+          hostId: env?.hostId ?? null,
+          providerId: thread.providerId,
+          model: execution.model,
+          ...(env?.path != null ? { cwd: env.path } : {}),
+          ...(thread.claudeProfileBinding == null
+            ? {}
+            : { claudeProfileId: thread.claudeProfileBinding.profileId }),
+          ownerUserId: thread.ownerUserId,
+        });
 
         const updated = updateQueuedThreadMessage(deps.db, deps.hub, {
           id: queued.id,

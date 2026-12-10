@@ -1,19 +1,32 @@
 import { useState, type ReactNode } from "react";
+import type { PendingInteraction } from "@omnyo/domain";
 import type { Question } from "@omnyo/shared-ui/question-form-state";
 import { ThreadQuestionFormHost } from "@/components/thread/user-questions/ThreadQuestionFormHost";
-import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
+import {
+  conversationRow,
+  fileChangeRow,
+} from "@/test/fixtures/thread-timeline-rows";
 import { StoryCard, StoryRow } from "../../../../.ladle/story-card";
 import { selectDecisionBackgroundMessages } from "./decision-background";
 import type { DecisionContextSource } from "./DecisionContextPane";
 import { DecisionMinimizedBar } from "./DecisionMinimizedBar";
 import { DecisionView } from "./DecisionView";
-import type { DecisionRequest } from "./useThreadDecisionRequest";
+import type { NeedsYouTriageController } from "./needs-you-triage";
+import type {
+  ApprovalDecisionRequest,
+  DecisionRequest,
+  PlanReviewDecisionRequest,
+  ProseAskDecisionRequest,
+  QuestionDecisionRequest,
+} from "./useThreadDecisionRequest";
 
 export default {
   title: "thread/Decision View",
 };
 
 const THREAD_ID = "thr_story_decision";
+
+const THREAD_TITLE = "Exhaustive Decision Screen redesign";
 
 const PROVIDER = "Claude Code";
 
@@ -48,6 +61,8 @@ const layoutQuestion: Question = {
 
 const previewQuestion: Question = {
   ...layoutQuestion,
+  context:
+    "Compare the two implementations below. Both remove the extra stacked chrome and share `--card-edge` borders.\n\n```diff\n--- a/src/header.tsx\n+++ b/src/header.tsx\n@@ -12,4 +12,2 @@\n-  <ThreadDetailHeader />\n-  <PromptBand />\n+  <DecisionHeader height={40} />\n```",
   options: [
     {
       value: "tabs",
@@ -55,14 +70,14 @@ const previewQuestion: Question = {
       description: "Every section one click away.",
       recommended: true,
       preview:
-        "```tsx\n<Tabs>\n  <Tab>General</Tab>\n  <Tab>Agents</Tab>\n  <Tab>Machines</Tab>\n</Tabs>\n```",
+        '```tsx\n<Tabs defaultValue="general">\n  <Tab value="general">General</Tab>\n  <Tab value="agents">Agents</Tab>\n  <Tab value="machines">Machines</Tab>\n</Tabs>\n```',
     },
     {
       value: "sidebar",
       label: "Sidebar navigation",
       description: "Scales to many sections.",
       preview:
-        "```tsx\n<Sidebar>\n  <SidebarItem>General</SidebarItem>\n  <SidebarItem>Agents</SidebarItem>\n</Sidebar>\n```",
+        "--- a/src/settings.tsx\n+++ b/src/settings.tsx\n@@ -4,3 +4,5 @@\n export function Settings() {\n-  return <Tabs />;\n+  return (\n+    <SidebarLayout searchable />\n+  );\n }",
     },
   ],
 };
@@ -108,11 +123,12 @@ const providerQuestion: Question = {
   ],
 };
 
-function request(
+function questionRequest(
   questions: Question[],
-  overrides: Partial<DecisionRequest> = {},
-): DecisionRequest {
+  overrides: Partial<QuestionDecisionRequest> = {},
+): QuestionDecisionRequest {
   return {
+    kind: "question",
     key: `story:${questions.map((question) => question.id).join(",")}`,
     source: "native",
     optional: false,
@@ -124,11 +140,90 @@ function request(
     busy: false,
     cancelDisabled: false,
     error: null,
-    submit: () => new Promise((resolve) => setTimeout(resolve, 900)),
+    submit: () => new Promise((resolve) => setTimeout(resolve, 400)),
     cancel: async () => {},
     ...overrides,
   };
 }
+
+const commandApprovalInteraction: PendingInteraction = {
+  id: "pi_story_cmd",
+  threadId: THREAD_ID,
+  turnId: "turn_1",
+  providerId: "claude-code",
+  providerThreadId: "prov_1",
+  providerRequestId: "req_1",
+  status: "pending",
+  statusReason: null,
+  createdAt: ASKED_AT,
+  resolvedAt: null,
+  resolution: null,
+  payload: {
+    kind: "approval",
+    reason: "Run release check and inspect diff before tagging",
+    availableDecisions: ["allow_once", "allow_for_session", "deny"],
+    subject: {
+      kind: "command",
+      itemId: "item_cmd_1",
+      command:
+        'pnpm --filter @omnyo/app test -- --run && cat <<\'EOF\' > /tmp/check.json\n{"release": "2.14.0", "dryRun": true}\nEOF',
+      cwd: "/Users/alex/worktrees/omnyo/alex--exhaustive-decision-screen",
+      actions: [],
+      sessionGrant: null,
+    },
+  },
+};
+
+const fileChangeApprovalInteraction: PendingInteraction = {
+  id: "pi_story_file",
+  threadId: THREAD_ID,
+  turnId: "turn_2",
+  providerId: "claude-code",
+  providerThreadId: "prov_1",
+  providerRequestId: "req_2",
+  status: "pending",
+  statusReason: null,
+  createdAt: ASKED_AT,
+  resolvedAt: null,
+  resolution: null,
+  payload: {
+    kind: "approval",
+    reason: "Apply DecisionView header takeover and diff highlighting",
+    availableDecisions: ["allow_once", "allow_for_session", "deny"],
+    subject: {
+      kind: "file_change",
+      itemId: "item_file_1",
+      writeScope:
+        "/Users/alex/worktrees/omnyo/alex--exhaustive-decision-screen",
+      sessionGrant: null,
+    },
+  },
+};
+
+const planApprovalInteraction: PendingInteraction = {
+  id: "pi_story_plan",
+  threadId: THREAD_ID,
+  turnId: "turn_3",
+  providerId: "claude-code",
+  providerThreadId: "prov_1",
+  providerRequestId: "req_3",
+  status: "pending",
+  statusReason: null,
+  createdAt: ASKED_AT,
+  resolvedAt: null,
+  resolution: null,
+  payload: {
+    kind: "approval",
+    reason: "Ready to implement the Decision Screen?",
+    availableDecisions: ["allow_once", "allow_for_session", "deny"],
+    subject: {
+      kind: "plan",
+      itemId: "item_plan_1",
+      plan: "## Goal\nReplace the stacked 321 px chrome with a single **40 px** fullscreen Decision header.\n\n### Changes\n1. Route `DecisionView` into `SecondaryPanelLayout.mainTakeover`.\n2. Highlight shell commands and unified diffs with semantic colors:\n\n```diff\n--- a/apps/app/src/components/ui/markdown-code-highlight.css\n+++ b/apps/app/src/components/ui/markdown-code-highlight.css\n@@ -14,2 +14,4 @@\n .omnyo-code-highlight .sh__line--diff-add {\n   background: color-mix(in srgb, var(--diff-added) 14%, transparent);\n+  --sh-identifier: var(--diff-added);\n+  box-shadow: inset 2px 0 0 var(--diff-added);\n }\n```\n\n3. Collapse duplicate pre-ask prose permanently with a **Show raw** toggle.",
+      planFilePath: "docs/plans/decision-screen.md",
+    },
+  },
+};
 
 const backgroundRows = [
   conversationRow({
@@ -145,6 +240,27 @@ const backgroundRows = [
   }),
 ];
 
+const fileChangeRows = [
+  fileChangeRow({
+    id: "work_file_1",
+    callId: "item_file_1",
+    createdAt: ASKED_AT - 5_000,
+    approvalStatus: "waiting_for_approval",
+    path: "apps/app/src/components/ui/markdown-code-highlight.css",
+    kind: "update",
+    diff: "@@ -14,3 +14,5 @@\n .omnyo-code-highlight .sh__line--diff-add {\n   background: color-mix(in srgb, var(--diff-added) 14%, transparent);\n+  --sh-identifier: var(--diff-added);\n+  box-shadow: inset 2px 0 0 var(--diff-added);\n }\n",
+  }),
+  fileChangeRow({
+    id: "work_file_2",
+    callId: "item_file_1",
+    createdAt: ASKED_AT - 4_000,
+    approvalStatus: "waiting_for_approval",
+    path: "apps/app/src/components/secondary-panel/SecondaryPanelLayout.tsx",
+    kind: "update",
+    diff: "@@ -41,2 +41,6 @@\n   main: ReactNode;\n+  mainTakeover?: ReactNode;\n }\n",
+  }),
+];
+
 const backgroundContext: DecisionContextSource = {
   background: selectDecisionBackgroundMessages(backgroundRows, {
     askedAt: ASKED_AT,
@@ -153,17 +269,64 @@ const backgroundContext: DecisionContextSource = {
   onOpenInChat: () => {},
 };
 
+const fileDiffContext: DecisionContextSource = {
+  background: selectDecisionBackgroundMessages(backgroundRows, {
+    askedAt: ASKED_AT,
+  }),
+  timeline: {
+    timelineRows: fileChangeRows,
+    projectId: "proj_story",
+    workspaceRootPath:
+      "/Users/alex/worktrees/omnyo/alex--exhaustive-decision-screen",
+  },
+  onOpenInChat: () => {},
+};
+
+const sampleTriage: NeedsYouTriageController = {
+  active: true,
+  index: 1,
+  total: 5,
+  prevTarget: {
+    projectId: "proj_story",
+    threadId: "thr_prev",
+    title: "Migrate OAuth token store",
+  },
+  nextTarget: {
+    projectId: "proj_story",
+    threadId: "thr_next",
+    title: "Review Sentry alert rules",
+  },
+  goToAdjacent: () => {},
+  advanceAfterResolve: () => {},
+  exitTriage: () => {},
+};
+
+function promptPreviewFor(decision: DecisionRequest): string {
+  switch (decision.kind) {
+    case "question":
+      return decision.questions[0]?.prompt ?? "";
+    case "plan_review":
+      return decision.title;
+    case "approval":
+      return decision.payload.reason ?? "Approval needed";
+    case "prose_ask":
+      return decision.needsYou.text;
+  }
+}
+
 function Stage({
   width,
   height,
   decision,
   context,
+  triage = null,
   initiallyMinimized = false,
 }: {
   width: number;
   height: number;
   decision: DecisionRequest;
   context?: DecisionContextSource;
+  triage?: NeedsYouTriageController | null;
   initiallyMinimized?: boolean;
 }) {
   const [minimized, setMinimized] = useState(initiallyMinimized);
@@ -177,7 +340,7 @@ function Stage({
         <div className="absolute inset-x-0 bottom-0 px-4 pb-2">
           <DecisionMinimizedBar
             threadId={THREAD_ID}
-            prompt={decision.questions[0]?.prompt ?? ""}
+            prompt={promptPreviewFor(decision)}
             providerName={PROVIDER}
             askedAt={decision.askedAt}
             onAnswer={() => setMinimized(false)}
@@ -188,8 +351,10 @@ function Stage({
           <DecisionView
             request={decision}
             threadId={THREAD_ID}
+            threadTitle={THREAD_TITLE}
             providerName={PROVIDER}
             context={context}
+            triage={triage}
             onMinimize={() => setMinimized(true)}
           />
         </ThreadQuestionFormHost>
@@ -220,12 +385,12 @@ export function WideBackground() {
   return (
     <Frame
       label="wide pane, transcript background"
-      hint="no agent context or previews, so the left column shows what the agent said before asking"
+      hint="single 40px header replaces pane chrome; prompt sits in the right answer column"
     >
       <Stage
         width={1100}
-        height={720}
-        decision={request([layoutQuestion])}
+        height={680}
+        decision={questionRequest([layoutQuestion])}
         context={backgroundContext}
       />
     </Frame>
@@ -235,14 +400,185 @@ export function WideBackground() {
 export function WideCompare() {
   return (
     <Frame
-      label="wide pane, option previews"
-      hint="previews and a background: the switch starts on Compare options"
+      label="wide pane, code & diff option previews"
+      hint="brief + option previews with syntax and diff highlighting"
     >
       <Stage
         width={1100}
-        height={720}
-        decision={request([previewQuestion])}
+        height={680}
+        decision={questionRequest([previewQuestion])}
         context={backgroundContext}
+      />
+    </Frame>
+  );
+}
+
+export function PlanReview() {
+  const decision: PlanReviewDecisionRequest = {
+    kind: "plan_review",
+    key: "pi:story_plan",
+    optional: false,
+    interaction: planApprovalInteraction,
+    interactionId: planApprovalInteraction.id,
+    askedAt: ASKED_AT,
+    title: "Ready to implement the Decision Screen?",
+    plan:
+      planApprovalInteraction.payload.kind === "approval" &&
+      planApprovalInteraction.payload.subject.kind === "plan"
+        ? planApprovalInteraction.payload.subject.plan
+        : "",
+    planFilePath: "docs/plans/decision-screen.md",
+    availableDecisions: ["allow_once", "allow_for_session", "deny"],
+    busy: false,
+    loadingDecision: null,
+    error: null,
+    decide: async () => {},
+  };
+
+  return (
+    <Frame
+      label="plan review"
+      hint="fullscreen plan brief on the left, numbered approval choices and optional note on the right"
+    >
+      <Stage
+        width={1100}
+        height={680}
+        decision={decision}
+        context={backgroundContext}
+      />
+    </Frame>
+  );
+}
+
+export function CommandApproval() {
+  const decision: ApprovalDecisionRequest = {
+    kind: "approval",
+    key: "pi:story_cmd",
+    optional: false,
+    interaction: commandApprovalInteraction,
+    interactionId: commandApprovalInteraction.id,
+    askedAt: ASKED_AT,
+    payload:
+      commandApprovalInteraction.payload.kind === "approval"
+        ? commandApprovalInteraction.payload
+        : ({} as never),
+    subject:
+      commandApprovalInteraction.payload.kind === "approval" &&
+      commandApprovalInteraction.payload.subject.kind !== "plan"
+        ? commandApprovalInteraction.payload.subject
+        : ({} as never),
+    availableDecisions: ["allow_once", "allow_for_session", "deny"],
+    busy: false,
+    loadingDecision: null,
+    error: null,
+    decide: async () => {},
+  };
+
+  return (
+    <Frame
+      label="command approval"
+      hint="syntax-highlighted shell command + heredoc with working directory and approval choices"
+    >
+      <Stage
+        width={1100}
+        height={680}
+        decision={decision}
+        context={backgroundContext}
+      />
+    </Frame>
+  );
+}
+
+export function FileChangeDiffApproval() {
+  const decision: ApprovalDecisionRequest = {
+    kind: "approval",
+    key: "pi:story_file",
+    optional: false,
+    interaction: fileChangeApprovalInteraction,
+    interactionId: fileChangeApprovalInteraction.id,
+    askedAt: ASKED_AT,
+    payload:
+      fileChangeApprovalInteraction.payload.kind === "approval"
+        ? fileChangeApprovalInteraction.payload
+        : ({} as never),
+    subject:
+      fileChangeApprovalInteraction.payload.kind === "approval" &&
+      fileChangeApprovalInteraction.payload.subject.kind !== "plan"
+        ? fileChangeApprovalInteraction.payload.subject
+        : ({} as never),
+    availableDecisions: ["allow_once", "allow_for_session", "deny"],
+    busy: false,
+    loadingDecision: null,
+    error: null,
+    decide: async () => {},
+  };
+
+  return (
+    <Frame
+      label="file-change diff approval"
+      hint="live file diffs rendered with proper added/removed colors in the left context column"
+    >
+      <Stage
+        width={1100}
+        height={680}
+        decision={decision}
+        context={fileDiffContext}
+      />
+    </Frame>
+  );
+}
+
+export function ProseAsk() {
+  const decision: ProseAskDecisionRequest = {
+    kind: "prose_ask",
+    key: "prose:story",
+    optional: true,
+    interactionId: null,
+    askedAt: ASKED_AT,
+    needsYou: {
+      latch: "latch_story",
+      text: "Approve opening the PR against main",
+      targetThreadId: THREAD_ID,
+      targetProjectId: "proj_story",
+      action: {
+        kind: "approve",
+        label: "Approve",
+        exactReply: "Approved: opening the PR against main.",
+      },
+    },
+    busy: false,
+    error: null,
+    sendReply: async () => {},
+    dismiss: () => {},
+  };
+
+  return (
+    <Frame
+      label="prose ask (1-click expand)"
+      hint="opened from NeedsYouLip; quick-reply option or custom reply"
+    >
+      <Stage
+        width={1100}
+        height={680}
+        decision={decision}
+        context={backgroundContext}
+      />
+    </Frame>
+  );
+}
+
+export function TriageMode() {
+  return (
+    <Frame
+      label="Needs You triage mode"
+      hint="2 of 5 indicator and prev/next navigation in the 40px header"
+    >
+      <Stage
+        width={1100}
+        height={680}
+        decision={questionRequest(multiQuestions)}
+        context={backgroundContext}
+        triage={sampleTriage}
       />
     </Frame>
   );
@@ -256,8 +592,8 @@ export function MultiQuestion() {
     >
       <Stage
         width={1100}
-        height={720}
-        decision={request(multiQuestions)}
+        height={680}
+        decision={questionRequest(multiQuestions)}
         context={backgroundContext}
       />
     </Frame>
@@ -270,7 +606,11 @@ export function NoContext() {
       label="no context"
       hint="nothing to show beside the answer, so one centred column"
     >
-      <Stage width={1100} height={720} decision={request([layoutQuestion])} />
+      <Stage
+        width={1100}
+        height={680}
+        decision={questionRequest([layoutQuestion])}
+      />
     </Frame>
   );
 }
@@ -283,8 +623,8 @@ export function Narrow560() {
     >
       <Stage
         width={560}
-        height={860}
-        decision={request(multiQuestions.slice(1))}
+        height={820}
+        decision={questionRequest(multiQuestions.slice(1))}
         context={backgroundContext}
       />
     </Frame>
@@ -295,12 +635,12 @@ export function MinimizedBar() {
   return (
     <Frame
       label="minimized"
-      hint="Esc or Minimize leaves one line above the composer; Answer brings it back"
+      hint="Esc or Chat leaves one line above the composer; Answer brings it back"
     >
       <Stage
         width={1100}
         height={240}
-        decision={request([layoutQuestion])}
+        decision={questionRequest([layoutQuestion])}
         context={backgroundContext}
         initiallyMinimized
       />
@@ -316,8 +656,8 @@ export function ProviderQuestion() {
     >
       <Stage
         width={1100}
-        height={720}
-        decision={request([providerQuestion], {
+        height={680}
+        decision={questionRequest([providerQuestion], {
           key: "pi:story",
           source: "provider",
           cancelLabel: "Cancel",
@@ -339,8 +679,8 @@ export function ErrorState() {
     >
       <Stage
         width={1100}
-        height={720}
-        decision={request([layoutQuestion], {
+        height={680}
+        decision={questionRequest([layoutQuestion], {
           error: "The connection to this machine dropped. Submit it again.",
         })}
         context={backgroundContext}
@@ -357,8 +697,8 @@ export function Sending() {
     >
       <Stage
         width={1100}
-        height={720}
-        decision={request([layoutQuestion], {
+        height={680}
+        decision={questionRequest([layoutQuestion], {
           busy: true,
           cancelDisabled: true,
         })}
