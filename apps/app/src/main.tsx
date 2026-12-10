@@ -1,6 +1,5 @@
 import { assertBrowserStorageMigrationV1 } from "./lib/legacy-browser-storage-v1";
 import { importLegacyBrowserPreferences } from "./lib/legacy-browser-preferences";
-import "./app.css";
 
 function showStartupError(headingText: string, detailText: string): void {
   const root = document.getElementById("root");
