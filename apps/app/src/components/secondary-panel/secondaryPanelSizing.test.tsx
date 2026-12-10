@@ -45,6 +45,59 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("clamps an opened panel so the split workspace keeps its minimum width", () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 0, 1101, 600),
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const group = createRef<ImperativePanelGroupHandle>();
+  const workspaceMinimum = 661;
+
+  function Workspace() {
+    const { ref, minimum } = useSecondaryPanelSizing(1, workspaceMinimum);
+
+    return (
+      <div ref={ref}>
+        <PanelGroup direction="horizontal" ref={group}>
+          <Panel
+            id="main"
+            data-testid="main"
+            collapsible
+            minSize={minimum.min * 100}
+            defaultSize={100}
+          />
+          <Panel
+            id="secondary"
+            data-testid="secondary"
+            collapsible
+            minSize={(1 - minimum.max) * 100}
+            maxSize={(1 - minimum.min) * 100}
+            defaultSize={0}
+          />
+        </PanelGroup>
+      </div>
+    );
+  }
+
+  render(<Workspace />);
+
+  const size = (id: string) =>
+    Number(screen.getByTestId(id).getAttribute("data-panel-size"));
+
+  act(() => group.current?.setLayout([100 - 50.5, 50.5]));
+  expect((size("main") / 100) * 1100).toBeCloseTo(workspaceMinimum, 0);
+  expect((size("secondary") / 100) * 1100).toBeCloseTo(
+    1100 - workspaceMinimum,
+    0,
+  );
+});
+
 it("revalidates pixel minimums on container resize while preserving explicit collapse", () => {
   let width = 2400;
   let notify = () => {};

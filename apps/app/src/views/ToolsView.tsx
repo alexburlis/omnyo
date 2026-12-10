@@ -85,10 +85,18 @@ import type {
   SecondaryPanelTabReorderHandler,
 } from "@/components/secondary-panel/secondaryPanelTab";
 
+const RESOURCE_PAGE_INLINE_INSET_CLASS =
+  "px-4 @min-[22.5rem]/tools-pane:md:px-5";
+
 function ResourceBodyFallback() {
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-5xl px-4 pb-4 pt-2 md:px-5">
+    <div className="@container/tools-pane h-full overflow-y-auto">
+      <div
+        className={cn(
+          "mx-auto w-full max-w-5xl pb-4 pt-2",
+          RESOURCE_PAGE_INLINE_INSET_CLASS,
+        )}
+      >
         <div className="space-y-2">
           <Skeleton className="h-8 w-full" />
           <Skeleton className="h-24 w-full rounded-md" />
@@ -123,12 +131,13 @@ function ResourceScrollPage({
   }
 
   return (
-    <div className="relative h-full overflow-hidden">
+    <div className="@container/tools-pane relative h-full overflow-hidden">
       <div ref={scrollRef} className="h-full overflow-y-auto">
         <div ref={topSentinelRef} aria-hidden className="h-0" />
         <div
           className={cn(
-            "mx-auto box-border min-h-full w-full space-y-4 px-4 pb-4 pt-3 md:px-5 md:pt-4",
+            "mx-auto box-border min-h-full w-full space-y-4 pb-4 pt-3 md:pt-4",
+            RESOURCE_PAGE_INLINE_INSET_CLASS,
             "max-w-5xl",
           )}
         >

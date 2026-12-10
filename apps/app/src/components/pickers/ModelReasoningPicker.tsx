@@ -1969,7 +1969,8 @@ export function ModelReasoningPicker({
     <div
       className={cn(
         "flex min-w-0 flex-wrap items-center gap-1",
-        presentation === "footer" && "max-md:flex-nowrap",
+        presentation === "footer" &&
+          "max-md:flex-nowrap @max-[22rem]/promptbox-shell:flex-nowrap",
       )}
     >
       {switcherFavorites === null ? (

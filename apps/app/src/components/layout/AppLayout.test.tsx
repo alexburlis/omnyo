@@ -94,12 +94,16 @@ vi.mock("./AppLayoutSidebar", async () => {
 
   return {
     AppLayoutSidebar: ({
+      mode,
       onResizeMouseDown,
     }: {
+      mode: string;
       onResizeMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
     }) => (
       <Sidebar>
-        <div data-testid="sidebar-body">App sidebar</div>
+        <div data-testid="sidebar-body" data-mode={mode}>
+          App sidebar
+        </div>
         <div data-testid="resize-handle" onMouseDown={onResizeMouseDown} />
       </Sidebar>
     ),
@@ -718,6 +722,53 @@ describe("AppLayout Back to app", () => {
     });
 
     expect(screen.getByTestId("location").textContent).toBe(SETTINGS_ROUTE);
+  });
+});
+
+describe("AppLayout plugin detail held by the split", () => {
+  it("keeps the app shell when the split holds the routed plugin detail pane", () => {
+    const store = createStore();
+    store.set(splitLayoutAtom, {
+      root: {
+        type: "split",
+        dir: "row",
+        sizes: [0.5, 0.5],
+        children: [
+          {
+            type: "pane",
+            paneId: "pane-1",
+            content: { kind: "plugin-detail", pluginId: "ui-patterns" },
+          },
+          {
+            type: "pane",
+            paneId: "pane-2",
+            content: {
+              kind: "thread",
+              projectId: "proj_one",
+              threadId: "thr_one",
+            },
+          },
+        ],
+      },
+      focusedPaneId: "pane-1",
+    });
+    render(
+      <JotaiProvider store={store}>
+        {layoutTree("/plugins/ui-patterns", null)}
+      </JotaiProvider>,
+    );
+
+    expect(screen.getByTestId("sidebar-body").dataset.mode).toBe("app");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByTestId("location").textContent).toBe(
+      "/plugins/ui-patterns",
+    );
+  });
+
+  it("keeps the Plugins shell for a plugin detail the split does not hold", () => {
+    renderLayout("/plugins/ui-patterns");
+
+    expect(screen.getByTestId("sidebar-body").dataset.mode).toBe("plugins");
   });
 });
 

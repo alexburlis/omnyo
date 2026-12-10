@@ -87,7 +87,7 @@ function ArrangementGlyph({ side }: { side: SplitSide }) {
   );
 }
 
-export function PaneMaximizeButton() {
+export function PaneMaximizeButton({ className }: { className?: string }) {
   const { isMaximized, onToggleMaximize, onMoveToSide } = usePaneContext();
   const shortcut = useAppCommandShortcut("pane.maximize.toggle");
 
@@ -95,6 +95,7 @@ export function PaneMaximizeButton() {
 
   return (
     <PaneArrangementButton
+      className={className}
       command="pane.maximize.toggle"
       isFullScreen={isMaximized}
       onMoveToSide={onMoveToSide ?? undefined}

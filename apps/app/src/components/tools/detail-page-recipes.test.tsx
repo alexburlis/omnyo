@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import { ResourceDetailPage } from "@omnyo/shared-ui/resource-list";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { SkillSummary } from "@omnyo/server-contract";
 import { type PluginListItem } from "@/hooks/queries/plugin-settings-queries";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
@@ -64,18 +65,20 @@ function renderPlugin(
   return render(
     <MemoryRouter>
       <QueryClientWrapper>
-        <PluginDetail
-          isLoading={false}
-          plugin={plugin}
-          pending={false}
-          openSourceDisabled
-          onToggle={() => {}}
-          onEdit={() => {}}
-          onOpenSource={() => {}}
-          onDelete={() => {}}
-          catalogEntries={[]}
-          onOpenPlugin={() => undefined}
-        />
+        <TooltipProvider>
+          <PluginDetail
+            isLoading={false}
+            plugin={plugin}
+            pending={false}
+            openSourceDisabled
+            onToggle={() => {}}
+            onEdit={() => {}}
+            onOpenSource={() => {}}
+            onDelete={() => {}}
+            catalogEntries={[]}
+            onOpenPlugin={() => undefined}
+          />
+        </TooltipProvider>
       </QueryClientWrapper>
     </MemoryRouter>,
   );
@@ -105,6 +108,32 @@ describe("Resource detail header", () => {
     expect(titleRow?.contains(screen.getByText("Category"))).toBe(true);
     expect(titleColumn?.contains(leading)).toBe(false);
     expect(titleAndIcon?.contains(leading)).toBe(true);
+  });
+
+  it("wraps the actions below a title block that keeps a readable minimum width", () => {
+    render(
+      <ResourceDetailPage
+        leading={<span>Leading icon</span>}
+        title="Chat Topics"
+        lifecycleControl={<button type="button">On</button>}
+        overflowMenu={<button type="button">More</button>}
+      >
+        <div>Content</div>
+      </ResourceDetailPage>,
+    );
+
+    const titleBlock = screen.getByRole("heading", { name: "Chat Topics" })
+      .parentElement?.parentElement?.parentElement;
+
+    const actions = screen.getByRole("button", { name: "On" }).parentElement;
+    const headerRow = actions?.parentElement;
+
+    expect(titleBlock?.parentElement).toBe(headerRow);
+    expect(headerRow?.className).toContain("flex-wrap");
+    expect(headerRow?.className).toContain("gap-y-2");
+    expect(titleBlock?.className).toContain("min-w-[min(100%,10rem)]");
+    expect(titleBlock?.className).toContain("flex-1");
+    expect(actions?.className).toContain("shrink-0");
   });
 });
 

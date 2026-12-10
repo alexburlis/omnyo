@@ -266,6 +266,337 @@ describe("secondary panel tab-strip edge fades", () => {
   });
 });
 
+describe("secondary panel tab-strip narrow labels", () => {
+  it("fits whole icon slots, steps by one slot and keeps focused tabs visible", () => {
+    let resizeCallback: ResizeObserverCallback | undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          resizeCallback = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+
+    const makeTab = (id: string, label: string) => ({
+      label,
+      isPinned: false,
+      leadingVisual: createElement("span", { "data-icon": id }),
+      statusLabel: null,
+      onSelect: vi.fn(),
+      onClose: vi.fn(),
+      renderContent: () => null,
+      tab: { id, kind: "new-tab" as const },
+    });
+
+    const tabs = [
+      makeTab("one", "zsh"),
+      makeTab("two", "zsh 2"),
+      makeTab("three", "New tab"),
+    ];
+
+    const { container } = render(
+      createElement(SecondaryPanelTabStrip, {
+        activeTabId: "two",
+        tabs,
+        onReorderTab: vi.fn(),
+        usesDesktopChrome: false,
+        isPanelOpen: true,
+      }),
+    );
+
+    const strip = container.querySelector<HTMLElement>(
+      '[data-testid="secondary-panel-tab-strip"]',
+    )!;
+
+    const content = container.querySelector<HTMLElement>(
+      "[data-secondary-panel-tab-content]",
+    )!;
+
+    const viewport = content.parentElement!;
+
+    const scrollRegion = container.querySelector<HTMLElement>(
+      "[data-secondary-panel-tab-scroll-region]",
+    )!;
+
+    const leftButton = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Scroll tabs left"]',
+    )!;
+
+    const rightButton = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Scroll tabs right"]',
+    )!;
+
+    const availableWidth = 75;
+
+    const pillWidth = (wrapper: Element) =>
+      wrapper.querySelector(".sr-only") === null ? 90 : 28;
+
+    const wrappers = Array.from(
+      content.querySelectorAll("[data-secondary-panel-tab]"),
+    );
+
+    expect(wrappers).toHaveLength(3);
+
+    const contentWidth = () =>
+      wrappers.reduce(
+        (total, wrapper) => total + pillWidth(wrapper),
+        4 * (wrappers.length - 1),
+      );
+
+    const stripWidth = () => Math.min(contentWidth(), availableWidth);
+
+    wrappers.forEach((wrapper, index) => {
+      Object.defineProperties(wrapper, {
+        offsetWidth: { configurable: true, get: () => pillWidth(wrapper) },
+        offsetLeft: {
+          configurable: true,
+          get: () =>
+            wrappers
+              .slice(0, index)
+              .reduce((total, item) => total + pillWidth(item) + 4, 0),
+        },
+      });
+    });
+
+    for (const button of [leftButton, rightButton]) {
+      Object.defineProperty(button, "offsetWidth", {
+        configurable: true,
+        get: () => (button.classList.contains("w-5") ? 20 : 0),
+      });
+    }
+
+    Object.defineProperty(content, "scrollWidth", { get: contentWidth });
+    Object.defineProperty(strip, "clientWidth", { get: stripWidth });
+    Object.defineProperty(container, "clientWidth", { get: () => 200 });
+    Object.defineProperties(viewport, {
+      scrollWidth: { configurable: true, get: contentWidth },
+      clientWidth: {
+        configurable: true,
+        get: () =>
+          Number.parseFloat(scrollRegion.style.width) ||
+          stripWidth() - leftButton.offsetWidth - rightButton.offsetWidth,
+      },
+      scrollLeft: { configurable: true, value: 0, writable: true },
+    });
+    container.getBoundingClientRect = () =>
+      ({ right: availableWidth }) as DOMRect;
+    strip.getBoundingClientRect = () => ({ right: stripWidth() }) as DOMRect;
+
+    const activeTabScrollWidths: string[] = [];
+    Object.defineProperty(wrappers[1]!, "scrollIntoView", {
+      configurable: true,
+      value: () => activeTabScrollWidths.push(scrollRegion.style.width),
+    });
+
+    act(() => resizeCallback?.([], {} as ResizeObserver));
+    act(() => resizeCallback?.([], {} as ResizeObserver));
+    act(() => resizeCallback?.([], {} as ResizeObserver));
+
+    expect(
+      Array.from(content.querySelectorAll("button[aria-pressed]")).every(
+        (button) => button.querySelector(".sr-only") !== null,
+      ),
+    ).toBe(true);
+    expect(scrollRegion.style.width).toBe("28px");
+    expect(activeTabScrollWidths.at(-1)).toBe("28px");
+    expect(viewport.classList.contains("snap-x")).toBe(true);
+    expect(viewport.classList.contains("snap-mandatory")).toBe(true);
+    expect(content.classList.contains("[&>*]:snap-start")).toBe(true);
+    expect(content.classList.contains("[&_button]:ring-inset")).toBe(true);
+    expect(
+      container
+        .querySelector("[data-overflow-fade='right']")
+        ?.classList.contains("opacity-0"),
+    ).toBe(true);
+    expect(rightButton.classList.contains("opacity-100")).toBe(true);
+
+    const scrollBy = vi.fn();
+    Object.defineProperty(viewport, "scrollBy", {
+      configurable: true,
+      value: scrollBy,
+    });
+    fireEvent.click(rightButton);
+    expect(scrollBy).toHaveBeenCalledWith({ left: 32, behavior: "smooth" });
+
+    fireEvent.wheel(viewport, { deltaY: 5 });
+    expect(viewport.scrollLeft).toBe(0);
+    fireEvent.wheel(viewport, { deltaY: 12 });
+    expect(viewport.scrollLeft).toBe(32);
+    fireEvent.wheel(viewport, { deltaY: 100 });
+    expect(viewport.scrollLeft).toBe(64);
+    fireEvent.wheel(viewport, { deltaY: 10 });
+    fireEvent.wheel(viewport, { deltaY: -10 });
+    expect(viewport.scrollLeft).toBe(64);
+    fireEvent.wheel(viewport, { deltaY: -20 });
+    expect(viewport.scrollLeft).toBe(32);
+    viewport.scrollLeft = 0;
+
+    expect(screen.getByRole("button", { name: "Close zsh 2" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Close zsh" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "zsh 2" }));
+    expect(tabs[1]!.onSelect).toHaveBeenCalledTimes(1);
+    expect(tabs[1]!.onClose).not.toHaveBeenCalled();
+
+    const lastWrapper = wrappers[2]!;
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(lastWrapper, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+
+    const lastButton = screen.getByRole("button", { name: "New tab" });
+
+    const matches = vi
+      .spyOn(lastButton, "matches")
+      .mockImplementation((selector) => selector === ":focus-visible");
+
+    act(() => lastButton.focus());
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      inline: "nearest",
+      block: "nearest",
+    });
+
+    scrollIntoView.mockClear();
+    matches.mockImplementation(() => false);
+    act(() => lastButton.blur());
+    act(() => lastButton.focus());
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("drops inactive labels, then all labels, before a tab is cut to a sliver", () => {
+    let resizeCallback: ResizeObserverCallback | undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          resizeCallback = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+
+    const makeTab = (
+      id: string,
+      label: string,
+      statusLabel: string | null,
+    ) => ({
+      label,
+      isPinned: false,
+      leadingVisual: createElement("span", { "data-icon": id }),
+      statusLabel,
+      onSelect: vi.fn(),
+      onClose: vi.fn(),
+      renderContent: () => null,
+      tab: { id, kind: "new-tab" as const },
+    });
+
+    const terminalTab = makeTab("term", "Terminal", "exited");
+
+    const { container } = render(
+      createElement(SecondaryPanelTabStrip, {
+        activeTabId: "new",
+        tabs: [terminalTab, makeTab("new", "New tab", null)],
+        onReorderTab: vi.fn(),
+        usesDesktopChrome: false,
+        isPanelOpen: true,
+      }),
+    );
+
+    const strip = container.querySelector<HTMLElement>(
+      '[data-testid="secondary-panel-tab-strip"]',
+    )!;
+
+    const content = container.querySelector<HTMLElement>(
+      "[data-secondary-panel-tab-content]",
+    )!;
+
+    let availableWidth = 400;
+    let rowWidth = 460;
+
+    const contentWidth = () =>
+      Array.from(content.querySelectorAll("button[aria-pressed]")).reduce(
+        (total, button) =>
+          total + (button.querySelector(".sr-only") === null ? 90 : 28),
+        0,
+      );
+
+    const stripWidth = () => Math.min(contentWidth(), availableWidth);
+
+    Object.defineProperty(content, "scrollWidth", { get: contentWidth });
+    Object.defineProperty(strip, "clientWidth", { get: stripWidth });
+    Object.defineProperty(container, "clientWidth", { get: () => rowWidth });
+    container.getBoundingClientRect = () =>
+      ({ right: availableWidth }) as DOMRect;
+    strip.getBoundingClientRect = () => ({ right: stripWidth() }) as DOMRect;
+
+    const resize = (width: number, row = width + 60) => {
+      availableWidth = width;
+      rowWidth = row;
+      act(() => resizeCallback?.([], {} as ResizeObserver));
+    };
+
+    const terminal = () =>
+      screen.getByRole("button", { name: /^Terminal ?\(exited\)$/ });
+
+    const newTab = () => screen.getByRole("button", { name: /^New tab$/ });
+
+    const isIconOnly = (button: HTMLElement) =>
+      button.querySelector(".sr-only") !== null;
+
+    resize(400);
+    expect(isIconOnly(terminal())).toBe(false);
+    expect(isIconOnly(newTab())).toBe(false);
+
+    resize(130);
+    expect(isIconOnly(terminal())).toBe(true);
+    expect(terminal().getAttribute("aria-label")).toBe("Terminal (exited)");
+    expect(terminal().textContent).not.toContain("(exited)");
+    expect(terminal().closest("[title]")?.getAttribute("title")).toBe(
+      "Terminal (exited)",
+    );
+    expect(isIconOnly(newTab())).toBe(false);
+    expect(screen.queryByRole("button", { name: "Close Terminal" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Close New tab" })).toBeTruthy();
+
+    fireEvent.click(terminal());
+    expect(terminalTab.onSelect).toHaveBeenCalledTimes(1);
+    expect(terminalTab.onClose).not.toHaveBeenCalled();
+
+    fireEvent(
+      terminal(),
+      new MouseEvent("auxclick", { bubbles: true, button: 1 }),
+    );
+    expect(terminalTab.onClose).toHaveBeenCalledTimes(1);
+
+    resize(70);
+    expect(isIconOnly(terminal())).toBe(true);
+    expect(isIconOnly(newTab())).toBe(true);
+    expect(newTab().getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Close New tab" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Close Terminal" })).toBeNull();
+
+    resize(130);
+    expect(isIconOnly(terminal())).toBe(true);
+    expect(isIconOnly(newTab())).toBe(false);
+
+    resize(190);
+    expect(isIconOnly(terminal())).toBe(false);
+    expect(isIconOnly(newTab())).toBe(false);
+    expect(terminal().textContent).toContain("(exited)");
+
+    resize(70);
+    expect(isIconOnly(newTab())).toBe(true);
+
+    resize(150, 300);
+    expect(isIconOnly(terminal())).toBe(false);
+    expect(isIconOnly(newTab())).toBe(false);
+  });
+});
+
 function makeCloseMenuTabs(
   pinnedIndexes: readonly number[] = [],
 ): SecondaryPanelTabStripProps["tabs"] {

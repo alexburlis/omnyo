@@ -169,15 +169,24 @@ function renderSegment(
   },
   wrap: boolean,
   ledgerStyle: LedgerSegmentStyle | null,
+  shimmerTitle: boolean,
 ): ReactNode {
   const widthClass = wrap
     ? "whitespace-pre-wrap"
     : segment.truncate
       ? cn(
           "min-w-0 truncate whitespace-pre",
-          isParentheticalQualifier(segment.text) && "shrink-[1000]",
+          isParentheticalQualifier(segment.text)
+            ? shimmerTitle
+              ? "shrink-[1000000000000]"
+              : "shrink-[1000]"
+            : shimmerTitle && "shrink-[1000000000]",
         )
-      : "shrink-0 whitespace-pre";
+      : segment.shimmer
+        ? "min-w-0 truncate whitespace-pre"
+        : shimmerTitle
+          ? "min-w-0 shrink-[1000000] truncate whitespace-pre"
+          : "shrink-0 whitespace-pre";
 
   const toneClass =
     ledgerStyle !== null
@@ -206,7 +215,10 @@ function renderSegment(
       return (
         <span
           key={index}
-          className="inline-flex min-w-0 items-baseline gap-1.5 overflow-hidden"
+          className={cn(
+            "inline-flex min-w-0 items-baseline gap-1.5 overflow-hidden",
+            shimmerTitle && "shrink-[1000000000]",
+          )}
         >
           {renderSegment(
             { ...segment, text: name, truncate: true },
@@ -215,6 +227,7 @@ function renderSegment(
             interactive,
             wrap,
             { ...ledgerStyle, splitPath: false },
+            false,
           )}
           <span
             className={cn(
@@ -498,6 +511,8 @@ export function TimelineTitleView({
           splitPath: segment.accent === "file",
         };
 
+  const hasShimmer = title.segments.some((segment) => segment.shimmer);
+
   const decorations = title.decorations
     .map((decoration, index) =>
       ledger === undefined
@@ -532,6 +547,7 @@ export function TimelineTitleView({
               { onClick, linkHref },
               wrap,
               ledgerStyle(segment, index),
+              hasShimmer,
             )}
           </Fragment>
         );

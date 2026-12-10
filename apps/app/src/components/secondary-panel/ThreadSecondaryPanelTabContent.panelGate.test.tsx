@@ -4,6 +4,7 @@ import {
   act,
   cleanup,
   render as renderBase,
+  screen,
   waitFor,
   type RenderOptions,
 } from "@testing-library/react";
@@ -125,6 +126,62 @@ describe("GitDiffTabContent panel gating", () => {
     await waitFor(() => {
       expect(sdk.environments.diffFiles).toHaveBeenCalledTimes(2);
     });
+  });
+});
+
+describe("GitDiffTabContent truncated diff notice", () => {
+  it("shows a compact status notice that keeps the full explanation", async () => {
+    vi.mocked(sdk.environments.diffFiles).mockResolvedValue({
+      ...emptyDiff,
+      truncated: true,
+      files: [
+        {
+          path: "src/index.ts",
+          previousPath: null,
+          changeKind: "modified",
+          additions: 1,
+          deletions: 0,
+          binary: false,
+          origin: "tracked",
+          loadMode: "on_demand",
+        },
+      ],
+    });
+    const { wrapper: Wrapper } = createQueryClientTestHarness();
+
+    render(
+      <Wrapper>
+        <GitDiffTabContent
+          environmentId={ENVIRONMENT_ID}
+          target={TARGET}
+          isPanelOpen
+          gitDiffPresentation={{
+            view: "unified",
+            overflow: "scroll",
+            showLineNumbers: true,
+          }}
+          fileFilter=""
+        />
+      </Wrapper>,
+    );
+
+    const notice = (
+      await screen.findByText("Showing the first 1 changed files")
+    ).closest("section")!;
+
+    expect(notice.getAttribute("role")).toBe("status");
+    expect(notice.getAttribute("data-notice-tone")).toBe("neutral");
+    expect(notice.classList.contains("@container")).toBe(true);
+    expect(notice.textContent).toContain("Showing the first 1 changed files");
+
+    const explanation = screen.getByText(
+      "There are more changes than this panel can list.",
+    );
+
+    expect(explanation.classList.contains("@max-[20rem]:sr-only")).toBe(true);
+    expect(notice.getAttribute("title")).toBe(
+      "Showing the first 1 changed files. There are more changes than this panel can list.",
+    );
   });
 });
 

@@ -50,6 +50,12 @@ import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
 import { PluginComposerHostProvider } from "@/components/plugin/plugin-composer-host";
 import { usePanelResizeSnap } from "@/components/secondary-panel/usePanelResizeSnap";
 import {
+  PANE_MIN_WIDTH_PX,
+  SPLIT_DIVIDER_WIDTH_PX,
+  splitTreeMinimumWidth,
+} from "@/lib/split-layout/sizing";
+import type { LayoutNode } from "@/lib/split-layout/types";
+import {
   type PaneSecondaryPanelRegistry,
   usePaneSecondaryPanelModel,
 } from "./PaneContext";
@@ -60,6 +66,7 @@ interface SplitWorkspaceSecondaryPanelHostProps {
   children: ReactNode;
   focusedPaneId: string;
   isPaneMaximized: boolean;
+  layoutRoot: LayoutNode;
   registry: PaneSecondaryPanelRegistry;
 }
 
@@ -67,9 +74,20 @@ export function SplitWorkspaceSecondaryPanelHost({
   children,
   focusedPaneId,
   isPaneMaximized,
+  layoutRoot,
   registry,
 }: SplitWorkspaceSecondaryPanelHostProps) {
-  const { ref: sizingRef, minimum: minimumSize } = useSecondaryPanelSizing(1);
+  const workspaceMinimumWidth = useMemo(
+    () =>
+      isPaneMaximized ? PANE_MIN_WIDTH_PX : splitTreeMinimumWidth(layoutRoot),
+    [isPaneMaximized, layoutRoot],
+  );
+
+  const { ref: sizingRef, minimum: minimumSize } = useSecondaryPanelSizing(
+    SPLIT_DIVIDER_WIDTH_PX,
+    workspaceMinimumWidth,
+  );
+
   const model = usePaneSecondaryPanelModel(registry, focusedPaneId);
 
   const focusTransitionsReady = usePanelCollapseTransitionsReady(

@@ -1,3 +1,5 @@
+import { matchPath } from "react-router-dom";
+import { PLUGIN_DETAIL_ROUTE_PATH } from "@/lib/route-paths";
 import { splitLayoutAtom } from "./atoms";
 import {
   countPanes,
@@ -63,4 +65,14 @@ export function holdsPluginDetailPane(
   return (
     findPaneByContent(layout.root, { kind: "plugin-detail", pluginId }) !== null
   );
+}
+
+export function holdsPluginDetailRoute(
+  layout: SplitLayout | null,
+  pathname: string,
+): boolean {
+  const pluginId = matchPath(PLUGIN_DETAIL_ROUTE_PATH, pathname)?.params
+    .pluginId;
+
+  return pluginId !== undefined && holdsPluginDetailPane(layout, pluginId);
 }

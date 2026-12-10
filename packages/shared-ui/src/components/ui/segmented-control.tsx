@@ -47,6 +47,7 @@ export interface SegmentedControlOption<Value extends string> {
   label: ReactNode;
   icon?: IconName;
   ariaLabel?: string;
+  title?: string;
   disabled?: boolean;
 }
 
@@ -166,6 +167,7 @@ export function SegmentedControl<Value extends string>({
             role="radio"
             aria-checked={selected}
             aria-label={option.ariaLabel}
+            title={option.title}
             tabIndex={selected ? 0 : -1}
             disabled={option.disabled}
             onClick={() => onValueChange(option.value)}
