@@ -183,8 +183,10 @@ import {
   MACOS_GUIDANCE_PANEL_HEIGHT,
   MACOS_GUIDANCE_PANEL_WIDTH,
   MACOS_PRIVACY_PANE_META,
+  MACOS_SPOTLIGHT_SETTINGS_URL,
   renderMacosPermissionGuidanceHtml,
   resolveMacosAppBundleForDrag,
+  resolveMacosSpotlightDragPaths,
 } from "../src/macos-permission-guidance.js";
 import { OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL } from "../src/macos-permission-guidance-ipc.js";
 
@@ -389,5 +391,33 @@ describe("createMacosPermissionGuidanceController", () => {
         OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL,
       )?.size ?? 0,
     ).toBe(0);
+  });
+
+  it("filters and deduplicates Spotlight drag folder paths and opens Spotlight settings", () => {
+    expect(
+      resolveMacosSpotlightDragPaths(
+        [
+          "/Users/alex/projects/",
+          "/Users/alex/projects",
+          "relative/path",
+          "/Users/alex/bad\npath",
+          "/Users/alex/missing",
+          "/Users/alex/.omnyo",
+        ],
+        (candidate) =>
+          candidate === "/Users/alex/projects" ||
+          candidate === "/Users/alex/.omnyo",
+      ),
+    ).toEqual(["/Users/alex/projects", "/Users/alex/.omnyo"]);
+
+    const controller = createMacosPermissionGuidanceController({
+      preloadPath: "/tmp/preload.js",
+      iconPath: "/tmp/icon.png",
+    });
+
+    expect(controller.openSpotlightSettings()).toBe(true);
+    expect(electronTestState.openExternal).toHaveBeenCalledWith(
+      MACOS_SPOTLIGHT_SETTINGS_URL,
+    );
   });
 });

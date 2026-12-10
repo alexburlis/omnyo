@@ -2,14 +2,20 @@
 
 import {
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
 import type { HostMacosSpotlightResponse } from "@omnyo/server-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MacosSpotlightActionClient } from "@/hooks/queries/macos-spotlight-queries";
+import {
+  createNoopDesktopBrowserApi,
+  createOmnyoDesktopApi,
+} from "@/test/omnyo-desktop-test-utils";
 import {
   MacosSpotlightControl,
   MacosSpotlightSection,
@@ -49,6 +55,7 @@ function makeSpotlight(
 
 afterEach(() => {
   cleanup();
+  delete window.omnyoDesktop;
 });
 
 describe("MacosSpotlightControl", () => {
@@ -225,5 +232,64 @@ describe("MacosSpotlightControl", () => {
         hostId: "host_mac",
       });
     });
+  });
+
+  it("renders a single multi-folder drag tile on desktop when Spotlight Privacy requires System Settings", async () => {
+    const startMacosSpotlightFoldersDrag = vi.fn();
+    const openMacosSpotlightSettings = vi.fn();
+
+    const desktopInfo: OmnyoDesktopInfo = {
+      lastCheckedAt: null,
+      latestVersion: null,
+      pendingVersion: null,
+      platform: "macos",
+      updateAvailable: false,
+      updateDownloaded: false,
+      version: "1.0.0",
+    };
+
+    window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo, {
+      ...createNoopDesktopBrowserApi(),
+      openMacosSpotlightSettings,
+      startMacosSpotlightFoldersDrag,
+    });
+
+    const applyMacosSpotlight = vi.fn().mockResolvedValue({
+      status: "requires_system_settings",
+      indexingEnabled: true,
+      addedPaths: ["/Users/alex/projects", "/Users/alex/.omnyo"],
+      alreadyExcludedPaths: [],
+      totalExclusions: 0,
+      backupPath:
+        "/Users/alex/.omnyo/backups/spotlight/VolumeConfiguration.plist",
+      restartedMds: false,
+    });
+
+    render(
+      <MacosSpotlightControl
+        hostId="host_mac"
+        spotlight={makeSpotlight()}
+        hostsApi={{ applyMacosSpotlight }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Exclude folders" }));
+
+    const dragTile = await waitFor(() =>
+      screen.getByTestId("macos-spotlight-drag-tile"),
+    );
+
+    const dragEvent = createEvent.dragStart(dragTile);
+    fireEvent(dragTile, dragEvent);
+    expect(dragEvent.defaultPrevented).toBe(true);
+    expect(startMacosSpotlightFoldersDrag).toHaveBeenCalledWith([
+      "/Users/alex/projects",
+      "/Users/alex/.omnyo",
+    ]);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open Spotlight Privacy" }),
+    );
+    expect(openMacosSpotlightSettings).toHaveBeenCalledOnce();
   });
 });

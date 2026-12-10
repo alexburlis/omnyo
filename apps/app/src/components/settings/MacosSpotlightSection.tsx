@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   HostMacosSpotlightResponse,
   MacosSpotlightFolderCategory,
 } from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Notice } from "@omnyo/shared-ui/notice";
 import {
   StatusList,
@@ -102,6 +103,128 @@ function spotlightRowPresentation({
   };
 }
 
+export interface MacosSpotlightDragTileProps {
+  folderPaths: readonly string[];
+  onStartDrag: (paths: readonly string[]) => void;
+  className?: string;
+}
+
+export function MacosSpotlightDragTile({
+  folderPaths,
+  onStartDrag,
+  className,
+}: MacosSpotlightDragTileProps) {
+  const [dragPulse, setDragPulse] = useState(false);
+  const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current !== null) {
+        clearTimeout(pulseTimerRef.current);
+      }
+    };
+  }, []);
+
+  if (folderPaths.length === 0) {
+    return null;
+  }
+
+  const triggerDragPulse = () => {
+    setDragPulse(true);
+
+    if (pulseTimerRef.current !== null) {
+      clearTimeout(pulseTimerRef.current);
+    }
+
+    pulseTimerRef.current = setTimeout(() => {
+      setDragPulse(false);
+    }, 350);
+  };
+
+  const countLabel = `${folderPaths.length} ${folderPaths.length === 1 ? "folder" : "folders"}`;
+
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/25 px-3 py-2.5",
+        className,
+      )}
+    >
+      <div className="min-w-[min(100%,14rem)] flex-1 space-y-1">
+        <p className="text-xs font-medium text-foreground">
+          Drag all {countLabel} into Spotlight Privacy
+        </p>
+        <p className="text-[11px] leading-4 text-muted-foreground">
+          Drop this tile onto System Settings → Spotlight → Search Privacy to
+          add every folder at once.
+        </p>
+      </div>
+
+      <div
+        draggable
+        role="img"
+        data-testid="macos-spotlight-drag-tile"
+        aria-label={`Drag ${countLabel} into Spotlight Privacy`}
+        onDragStart={(event) => {
+          event.preventDefault();
+          triggerDragPulse();
+          onStartDrag(folderPaths);
+        }}
+        className={cn(
+          "flex h-13 w-48 shrink-0 cursor-grab select-none items-center gap-2.5 rounded-lg border border-primary/40 bg-primary/8 px-3 transition active:scale-[0.985] active:cursor-grabbing hover:bg-primary/14",
+          dragPulse && "scale-[0.985] bg-primary/18",
+        )}
+      >
+        <Icon
+          name="Folder"
+          aria-hidden
+          className="size-5 shrink-0 text-primary"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-xs font-semibold leading-4 text-foreground">
+            {countLabel}
+          </div>
+          <div className="truncate text-[11px] leading-3.5 text-muted-foreground">
+            Drag all at once
+          </div>
+        </div>
+        <svg
+          width="10"
+          height="14"
+          viewBox="0 0 10 14"
+          aria-hidden="true"
+          className="shrink-0 stroke-muted-foreground/70"
+        >
+          <line
+            x1="1"
+            y1="2"
+            x2="9"
+            y2="2"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+          <line
+            x1="1"
+            y1="7"
+            x2="9"
+            y2="7"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+          <line
+            x1="1"
+            y1="12"
+            x2="9"
+            y2="12"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+        </svg>
+      </div>
+    </div>
+  );
+}
+
 export interface MacosSpotlightControlProps {
   hostId: string | null;
   spotlight: HostMacosSpotlightResponse | null;
@@ -125,10 +248,12 @@ export function MacosSpotlightControl({
     actionState,
     applyExclusions,
     canApply,
+    canDragSpotlightFolders,
     canOpenSpotlightSettings,
     canRestore,
     openSpotlightSettings,
     restoreBackup,
+    startSpotlightFoldersDrag,
   } = useMacosSpotlightActions({
     hostId,
     onRefresh,
@@ -150,6 +275,17 @@ export function MacosSpotlightControl({
   const isDisabled = spotlight?.indexingState === "disabled";
   const pendingCount = spotlight?.pendingCount ?? 0;
   const recommendedFolders = spotlight?.recommendedFolders ?? [];
+
+  const pendingFolderPaths = recommendedFolders
+    .filter((folder) => !folder.excluded)
+    .map((folder) => folder.path);
+
+  const dragPaths =
+    actionState.status === "requires_system_settings" &&
+    actionState.result.addedPaths.length > 0
+      ? actionState.result.addedPaths
+      : pendingFolderPaths;
+
   const needsSetup = isDisabled || pendingCount > 0;
   const canRunSetup = canApply && (spotlight?.canApplyInApp ?? false);
 
@@ -260,9 +396,22 @@ export function MacosSpotlightControl({
           }
         >
           {actionState.result.indexingEnabled
-            ? "Spotlight indexing is enabled and a config snapshot was backed up. macOS restricts direct plist writes, so add the folders below in System Settings → Spotlight → Search Privacy (press ⌘⇧. to select hidden folders)."
-            : "macOS restricts direct Spotlight plist writes. Open System Settings → Spotlight → Search Privacy and add the folders below (press ⌘⇧. to select hidden folders)."}
+            ? canDragSpotlightFolders
+              ? "Spotlight indexing is enabled and a config snapshot was backed up. Open Spotlight Privacy, then drag the tile below onto the list to add every folder at once."
+              : "Spotlight indexing is enabled and a config snapshot was backed up. macOS restricts direct plist writes, so add the folders below in System Settings → Spotlight → Search Privacy (press ⌘⇧. to select hidden folders)."
+            : canDragSpotlightFolders
+              ? "Open Spotlight Privacy, then drag the tile below onto the list to exclude every folder at once."
+              : "macOS restricts direct Spotlight plist writes. Open System Settings → Spotlight → Search Privacy and add the folders below (press ⌘⇧. to select hidden folders)."}
         </Notice>
+      ) : null}
+
+      {actionState.status === "requires_system_settings" &&
+      canDragSpotlightFolders &&
+      dragPaths.length > 0 ? (
+        <MacosSpotlightDragTile
+          folderPaths={dragPaths}
+          onStartDrag={startSpotlightFoldersDrag}
+        />
       ) : null}
 
       {foldersExpanded && recommendedFolders.length > 0 ? (

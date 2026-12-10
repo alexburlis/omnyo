@@ -16,6 +16,7 @@ import type {
   HostMacosSpotlightResponse,
   HostMacosSpotlightRestoreResponse,
 } from "@omnyo/server-contract";
+import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
 import { sdk } from "@/lib/sdk";
 import type { QueryOptions } from "./query-helpers";
 import { hostMacosSpotlightQueryKey } from "./query-keys";
@@ -85,6 +86,7 @@ export function useMacosSpotlightActions({
   hostsApi?: MacosSpotlightActionClient;
 }) {
   const queryClient = useContext(QueryClientContext);
+  const desktopBrowser = getDesktopBrowserApi();
   const api = hostsApi ?? sdk?.hosts;
 
   const [actionState, setActionState] = useState<MacosSpotlightActionState>({
@@ -108,7 +110,11 @@ export function useMacosSpotlightActions({
     hostId !== null && typeof api?.restoreMacosSpotlight === "function";
 
   const canOpenSpotlightSettings =
-    hostId !== null && typeof api?.openMacosSpotlightSettings === "function";
+    desktopBrowser?.openMacosSpotlightSettings !== undefined ||
+    (hostId !== null && typeof api?.openMacosSpotlightSettings === "function");
+
+  const canDragSpotlightFolders =
+    desktopBrowser?.startMacosSpotlightFoldersDrag !== undefined;
 
   const applyExclusions = useCallback(
     async (options?: {
@@ -194,6 +200,12 @@ export function useMacosSpotlightActions({
   );
 
   const openSpotlightSettings = useCallback(async (): Promise<void> => {
+    if (desktopBrowser?.openMacosSpotlightSettings !== undefined) {
+      desktopBrowser.openMacosSpotlightSettings();
+
+      return;
+    }
+
     if (
       hostId === null ||
       typeof api?.openMacosSpotlightSettings !== "function"
@@ -212,15 +224,28 @@ export function useMacosSpotlightActions({
             : "Could not open Spotlight settings.",
       });
     }
-  }, [api, hostId]);
+  }, [api, desktopBrowser, hostId]);
+
+  const startSpotlightFoldersDrag = useCallback(
+    (paths: readonly string[]): void => {
+      if (paths.length === 0) {
+        return;
+      }
+
+      desktopBrowser?.startMacosSpotlightFoldersDrag?.(paths);
+    },
+    [desktopBrowser],
+  );
 
   return {
     actionState,
     applyExclusions,
     canApply,
+    canDragSpotlightFolders,
     canOpenSpotlightSettings,
     canRestore,
     openSpotlightSettings,
     restoreBackup,
+    startSpotlightFoldersDrag,
   };
 }
