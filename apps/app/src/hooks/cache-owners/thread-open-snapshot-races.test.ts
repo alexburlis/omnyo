@@ -246,6 +246,32 @@ it("revokes project membership even if a stale thread id is still present", asyn
   expect(disk.has(revoked.key)).toBe(false);
 });
 
+it("schedules a saved read without serializing the timeline before idle, even when the query is then evicted", async () => {
+  const value = writer();
+  const client = clients.at(-1)!;
+  const timeline = client.getQueryData(threadTimelineQueryKey("t"));
+  const stringify = vi.spyOn(JSON, "stringify");
+  value.setTargets(new Set(["t"]));
+  value.schedule("t");
+  value.schedule("t");
+
+  const measuredTimeline = () =>
+    stringify.mock.calls.some(
+      ([candidate]) =>
+        candidate &&
+        typeof candidate === "object" &&
+        Reflect.get(candidate, "timeline") === timeline,
+    );
+
+  expect(measuredTimeline()).toBe(false);
+  client.removeQueries({ queryKey: threadTimelineQueryKey("t"), exact: true });
+  await releaseRead();
+  expect(measuredTimeline()).toBe(true);
+  expect(disk.get(record().key)?.timeline.rows[0]).toMatchObject({
+    text: "Saved body",
+  });
+});
+
 it("does not delete a re-added warm target when the queued write flushes", async () => {
   const value = writer();
   value.setTargets(new Set(["t"]));

@@ -271,8 +271,33 @@ try {
     flags.includes("--live-preflight") ||
     flags.includes("--live-untimed");
 
+  const misses = measured.flatMap((row) => {
+    const metrics = [];
+
+    if (!row.imageOnly) {
+      metrics.push(["text", row.textMs], ["title", row.titleMs]);
+
+      if (row.kind.startsWith("private-"))
+        metrics.push(["firstSidebar", row.sidebarFirstVisibleMs]);
+    }
+
+    if (row.imageExpected) metrics.push(["image", row.imageMs]);
+
+    return metrics
+      .filter(([, ms]) => typeof ms !== "number" || ms >= 200)
+      .map(([metric, ms]) => ({ kind: row.kind, metric, ms: ms ?? null }));
+  });
+
   const assessment = {
     acceptedTiming: !diagnosticOnly && functionalPass,
+    budget200ms: {
+      met:
+        !diagnosticOnly &&
+        functionalPass &&
+        measured.length > 0 &&
+        misses.length === 0,
+      misses,
+    },
     indexSha256: finalReceipt?.indexSha256,
     functionalPass,
     rows: measured.map((row) => ({
@@ -280,15 +305,17 @@ try {
       textMs: row.textMs,
       imageMs: row.imageMs,
       sidebarMs: row.sidebarMs,
+      firstSidebarMs: row.sidebarFirstVisibleMs,
+      imageFromLastActionMs: row.imageFromLastActionMs,
       titleMs: row.titleMs,
       within200ms: {
-        text: typeof row.textMs === "number" && row.textMs <= 200,
-        image: typeof row.imageMs === "number" && row.imageMs <= 200,
-        title: typeof row.titleMs === "number" && row.titleMs <= 200,
+        text: typeof row.textMs === "number" && row.textMs < 200,
+        image: typeof row.imageMs === "number" && row.imageMs < 200,
+        title: typeof row.titleMs === "number" && row.titleMs < 200,
         firstSidebar:
           typeof row.sidebarFirstVisibleMs === "number" &&
-          row.sidebarFirstVisibleMs <= 200,
-        sidebar: typeof row.sidebarMs === "number" && row.sidebarMs <= 200,
+          row.sidebarFirstVisibleMs < 200,
+        sidebar: typeof row.sidebarMs === "number" && row.sidebarMs < 200,
       },
     })),
   };

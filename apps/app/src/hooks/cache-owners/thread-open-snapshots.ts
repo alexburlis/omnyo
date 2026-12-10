@@ -628,14 +628,12 @@ export function selectThreadOpenSnapshots(
   for (const record of ordered) {
     const compact = compactThreadOpenSnapshot(record);
 
-    if (
-      !compact ||
-      bytes + measureThreadOpenSnapshotBytes(compact) >
-        THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES
-    )
-      continue;
+    if (!compact) continue;
+    const compactBytes = measureThreadOpenSnapshotBytes(compact);
+
+    if (bytes + compactBytes > THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES) continue;
     selected.push(compact);
-    bytes += measureThreadOpenSnapshotBytes(compact);
+    bytes += compactBytes;
   }
 
   let fullCount = 0;
@@ -1044,73 +1042,85 @@ function whenIdle(callback: () => void): void {
 export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
   const pending = new Map<string, SnapshotRecord>();
   let fullTargets: ReadonlySet<string> = new Set();
-  let pendingBytes = 0;
-  let targets: ReadonlySet<string> = new Set();
+  let ranks = new Map<string, number>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
   const flush = () => {
-    timer = null;
-
     if (disposed) return;
-    whenIdle(() => {
-      const origin = currentOrigin();
 
-      const authority = getThreadOpenReadAuthority();
+    if (isForegroundThreadOpenBusy()) {
+      void whenForegroundThreadIdle().then(() => whenIdle(flush));
 
+      return;
+    }
+
+    timer = null;
+    const authority = getThreadOpenReadAuthority();
+    const records: SnapshotRecord[] = [];
+
+    for (const record of pending.values()) {
       if (
-        disposed ||
-        origin === null ||
-        authority === null ||
-        authority.source === "grant"
+        !authority ||
+        authority.source === "grant" ||
+        record.scope !== authority.key ||
+        !ranks.has(record.threadId) ||
+        !authority.threadIds.has(record.threadId) ||
+        !isPlainObject(record.bootstrap) ||
+        typeof record.bootstrap.projectId !== "string" ||
+        !authority.projectIds.has(record.bootstrap.projectId)
       )
-        return;
+        continue;
+      const thumbnails = captureThreadThumbnails(record.threadId);
 
-      const records = [...pending.values()].filter(
-        (record) =>
-          targets.has(record.threadId) && record.scope === authority.key,
-      );
+      if (fullTargets.has(record.threadId) || record.priority === -1) {
+        records.push({ ...record, thumbnails });
+      } else {
+        const compact = compactThreadOpenSnapshot(record);
 
-      pending.clear();
-      pendingBytes = 0;
+        if (compact) records.push({ ...compact, thumbnails });
+      }
+    }
 
-      if (records.length > 0) void writeRecords(records);
-    });
+    pending.clear();
+
+    if (records.length) void writeRecords(records);
   };
 
   const schedule = (threadId: string) => {
     const authority = getThreadOpenReadAuthority(threadId);
     const origin = currentOrigin();
 
-    const bootstrap = queryClient.getQueryData<ThreadWithIncludesResponse>(
+    const detail = queryClient.getQueryState<ThreadWithIncludesResponse>(
       threadDetailBootstrapQueryKey(threadId),
     );
 
-    const timeline = queryClient.getQueryData<ThreadTimelineResponse>(
-      threadTimelineQueryKey(threadId),
-    );
+    const timelineKey = threadTimelineQueryKey(threadId);
+
+    const timelineQuery = queryClient
+      .getQueryCache()
+      .get<ThreadTimelineResponse>(
+        queryClient.defaultQueryOptions({ queryKey: timelineKey }).queryHash,
+      );
+
+    const bootstrap = detail?.data;
+    const timeline = timelineQuery?.state.data;
+    const rank = ranks.get(threadId);
 
     if (
       !authority ||
       authority.source === "grant" ||
       !origin ||
-      !targets.has(threadId) ||
+      rank === undefined ||
       !bootstrap ||
       !timeline ||
       timeline.delta !== undefined ||
       timeline.runtimeId !== authority.runtimeId ||
       !authority.projectIds.has(bootstrap.projectId) ||
-      queryClient.getQueryState(threadDetailBootstrapQueryKey(threadId))
-        ?.isInvalidated ||
-      queryClient.getQueryState(threadTimelineQueryKey(threadId))?.isInvalidated
+      detail.isInvalidated ||
+      timelineQuery.state.isInvalidated
     )
       return;
-
-    const active =
-      queryClient
-        .getQueryCache()
-        .find({ queryKey: threadTimelineQueryKey(threadId), exact: true })
-        ?.isActive() === true;
 
     const record: SnapshotRecord = {
       schema: SNAPSHOT_SCHEMA_VERSION,
@@ -1120,48 +1130,29 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
       threadId,
       runtimeId: authority.runtimeId,
       savedAt: Date.now(),
-      priority: active ? -1 : [...targets].indexOf(threadId),
+      priority: timelineQuery.isActive() ? -1 : rank,
       bootstrap,
       timeline,
-      thumbnails: captureThreadThumbnails(threadId),
     };
 
-    const saved =
-      (fullTargets.has(threadId) || active) &&
-      measureThreadOpenSnapshotBytes(record) <=
-        THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES
-        ? record
-        : compactThreadOpenSnapshot(record);
-
-    if (saved) {
-      const previous = pending.get(threadId);
-
-      if (previous) pendingBytes -= measureThreadOpenSnapshotBytes(previous);
-
-      const next =
-        saved.coverage === "first-screen"
-          ? { ...saved, thumbnails: record.thumbnails }
-          : saved;
-
-      pending.set(threadId, next);
-      pendingBytes += measureThreadOpenSnapshotBytes(next);
-
-      if (pendingBytes > THREAD_OPEN_SNAPSHOT_MAX_TOTAL_BYTES) {
-        const bounded = selectThreadOpenSnapshots([...pending.values()]);
-        pending.clear();
-        pendingBytes = 0;
-
-        for (const item of bounded) {
-          pending.set(item.threadId, item);
-          pendingBytes += measureThreadOpenSnapshotBytes(item);
-        }
+    if (
+      pending.size >= THREAD_OPEN_SNAPSHOT_MAX_SAVED_THREADS &&
+      !pending.has(threadId)
+    ) {
+      for (const id of pending.keys()) {
+        if (!ranks.has(id)) pending.delete(id);
       }
     }
+
+    pending.set(threadId, record);
 
     setThreadOpenProjection(threadId, null);
 
     if (timer === null)
-      timer = setTimeout(flush, THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS);
+      timer = setTimeout(
+        () => whenIdle(flush),
+        THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS,
+      );
   };
 
   const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
@@ -1173,7 +1164,7 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
       return;
     const [kind, threadId] = event.query.queryKey;
 
-    if (typeof threadId !== "string" || !targets.has(threadId)) return;
+    if (typeof threadId !== "string" || !ranks.has(threadId)) return;
 
     if (
       kind === threadTimelineQueryKey(threadId)[0] ||
@@ -1186,10 +1177,15 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
     schedule,
     setTargets(next: ReadonlySet<string>, full: ReadonlySet<string> = next) {
       fullTargets = new Set(full);
-      targets = new Set(next);
+      ranks = new Map(
+        Array.from(next)
+          .slice(0, THREAD_OPEN_SNAPSHOT_MAX_SAVED_THREADS)
+          .map((id, index) => [id, index]),
+      );
     },
     dispose() {
       disposed = true;
+      pending.clear();
 
       unsubscribe();
 

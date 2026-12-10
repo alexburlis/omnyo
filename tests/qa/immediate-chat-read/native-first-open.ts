@@ -1064,18 +1064,26 @@ function probe(href: string) {
     globalThis.__startNativeReadProbe=(epoch=0)=>{
       globalThis.__stopNativeReadProbe?.();
       if(privateRead){globalThis.__privateReadNodes={};globalThis.__privateSurfaceNodes={};globalThis.__privateImageFramePromise=null;globalThis.__privateImageAction=null;}
-      const proof={commonTextMs:null,shellMs:null,textMs:null,imageMs:null,titleMs:null,sidebarMs:null,sidebarFirstVisibleMs:null,sidebarAlreadyVisible:false,blobImage:false,timeOrigin:performance.timeOrigin,epoch,timeout:false,firstRafMs:null,mutationMs:null,imageMountMs:null,imageReadyMs:null,liveHandoffMs:null,longTasks:[],observerScans:0,observerCpuMs:0,surfaces:{}};
+      const proof={commonTextMs:null,shellMs:null,textMs:null,imageMs:null,titleMs:null,sidebarMs:null,sidebarFirstVisibleMs:null,sidebarAlreadyVisible:false,blobImage:false,timeOrigin:performance.timeOrigin,epoch,timeout:false,firstRafMs:null,mutationMs:null,imageMountMs:null,imageReadyMs:null,liveHandoffMs:null,longTasks:[],observerScans:0,observerCpuMs:0,observerCpuThroughTextMs:null,surfaces:{}};
       globalThis.__nativeChatReadProof=proof;
       let raf=0,dirty=true,candidates=[],rootObserved=false,tasks=null;
       const watched=new WeakSet(),observers=[],mediaMatches=new WeakMap();
       const mediaKey=(src)=>{try{const u=new URL(src,location.href);if(u.origin!==location.origin)return null;u.searchParams.delete('thumbnailWidth');u.searchParams.delete('thumbnailMode');u.searchParams.sort();return u.pathname+'?'+u.searchParams.toString();}catch{return null;}};
       const privateImageMatches=(image)=>{if(!image?.complete||image.naturalWidth<=32||image.naturalHeight<=32)return false;if(expectedMediaRows.length&&!expectedMediaRows.includes(image.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')))return false;if(mediaKey(image.getAttribute('data-enrolled-thumbnail-src')||image.getAttribute('data-markdown-image-original-src')||image.currentSrc)===mediaKey(expectedMediaPath))return true;const cached=mediaMatches.get(image);if(cached!==undefined)return cached===true;mediaMatches.set(image,null);if(!/^(blob:|data:)/.test(image.currentSrc))return false;fetch(image.currentSrc).then(r=>r.arrayBuffer()).then(bytes=>crypto.subtle.digest('SHA-256',bytes)).then(bytes=>{const hash=Array.from(new Uint8Array(bytes)).map(v=>v.toString(16).padStart(2,'0')).join('');mediaMatches.set(image,hash===expectedMediaDigest);dirty=true;}).catch(()=>mediaMatches.set(image,false));return false;};
       const clip=(el,rect)=>{const view=el.ownerDocument.defaultView;let r={left:Math.max(0,rect.left),top:Math.max(0,rect.top),right:Math.min(view.innerWidth,rect.right),bottom:Math.min(view.innerHeight,rect.bottom)};for(let p=el.parentElement;p;p=p.parentElement){const s=view.getComputedStyle(p);if(/hidden|clip|auto|scroll/.test(s.overflowX+s.overflowY)){const c=p.getBoundingClientRect();r={left:Math.max(r.left,c.left),right:Math.min(r.right,c.right),top:Math.max(r.top,c.top),bottom:Math.min(r.bottom,c.bottom)};}}return r;};
-      const visible=(el,frame)=>{
+      const checkVisible=(el,frame)=>{
         if(!el||!el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
         let r=clip(el,el.getBoundingClientRect());if(r.right<=r.left||r.bottom<=r.top)return false;
         if(frame){if(!frame.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;const f=frame.getBoundingClientRect();const outer=clip(frame,{left:f.left+r.left,top:f.top+r.top,right:f.left+r.right,bottom:f.top+r.bottom});if(outer.right<=outer.left||outer.bottom<=outer.top)return false;const x=(outer.left+outer.right)/2,y=(outer.top+outer.bottom)/2;const top=document.elementFromPoint(x,y);if(top!==frame)return false;r={left:x-f.left,right:x-f.left,top:y-f.top,bottom:y-f.top};}
         const hit=el.ownerDocument.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);return !!hit&&(el.contains(hit)||hit.contains(el));
+      };
+      let visibleInScan=null;
+      const visible=(el,frame)=>{
+        if(!el)return false;
+        if(visibleInScan?.has(el))return visibleInScan.get(el);
+        const result=checkVisible(el,frame);
+        visibleInScan?.set(el,result);
+        return result;
       };
       const watch=(doc)=>{if(!doc?.documentElement||watched.has(doc))return;watched.add(doc);const o=new MutationObserver(()=>{dirty=true;});o.observe(doc.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','src','srcset','data-enrolled-thumbnail-src','data-markdown-image-original-src']});observers.push(o);};
       const lookup=()=>{
@@ -1095,7 +1103,7 @@ function probe(href: string) {
       try{tasks=new PerformanceObserver(list=>{for(const entry of list.getEntries())if(proof.longTasks.length<20)proof.longTasks.push({start:entry.startTime-epoch,duration:entry.duration});});tasks.observe({entryTypes:['longtask']});}catch{}
       const stop=()=>{cancelAnimationFrame(raf);for(const o of observers)o.disconnect();tasks?.disconnect();};globalThis.__stopNativeReadProbe=stop;
       const handoff=()=>{if(!['saved-iframe','early-live-iframe'].includes(proof.textSurface)){proof.liveHandoffMs=proof.textMs;return;}let pending=false;const done=()=>{observer.disconnect();document.removeEventListener('omnyo-chat-read-painted',queue);document.removeEventListener('load',queue,true);clearTimeout(timer);};const check=()=>{pending=false;dirty=true;lookup();const live=candidates.find(c=>c.surface==='canonical'&&c.root?.matches('[data-chat-read-thread][data-chat-read-painted]')&&c.root.getAttribute('data-chat-read-painted')===expected);if(live&&visible(live.row,null)&&visible(live.image,null)&&pixels(live.image)){proof.liveHandoffMs=performance.now()-epoch;proof.handoffImageWidth=live.image.naturalWidth;proof.handoffImageHeight=live.image.naturalHeight;if(!privateRead){proof.handoffPixels=pixels(live.image);proof.handoffRowId=live.row.getAttribute('data-timeline-row-id');}else globalThis.__privateHandoffNodes={text:live.row,image:live.image,title:live.title,sidebarFirst:live.anySidebar};done();}};const queue=()=>{if(!pending){pending=true;requestAnimationFrame(check);}};const observer=new MutationObserver(queue);observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true});document.addEventListener('omnyo-chat-read-painted',queue);document.addEventListener('load',queue,true);const timer=setTimeout(done,45000);globalThis.__stopNativeReadProbe=()=>{stop();done();};queue();};
-      function scan(){const scanStarted=performance.now();try{
+      function scan(){const scanStarted=performance.now();visibleInScan=new WeakMap();try{
         if(dirty||!rootObserved){lookup();rootObserved=!!document.documentElement;}
         if(proof.firstRafMs===null)proof.firstRafMs=performance.now()-epoch;
         if(proof.shellMs===null){const shell=document.querySelector('iframe[data-native-saved-reader]')??document.querySelector('main')??document.querySelector('[data-thread-initial-load]');if(visible(shell,null))proof.shellMs=performance.now()-epoch;}
@@ -1110,14 +1118,14 @@ function probe(href: string) {
           if(proof.sidebarFirstVisibleMs===null&&c.anySidebar&&visible(c.anySidebar,c.frame)){proof.sidebarFirstVisibleMs=performance.now()-epoch;if(privateRead)globalThis.__privateReadNodes={...globalThis.__privateReadNodes,sidebarFirst:c.anySidebar};if(!privateRead)proof.sidebarFirstVisibleTitle=c.anySidebar.textContent.trim();proof.sidebarFirstVisibleSurface=c.surface;}
           if(proof.titleMs===null&&visible(c.title,c.frame)){proof.titleMs=performance.now()-epoch;proof.titleSurface=c.surface;if(privateRead)globalThis.__privateReadNodes={...globalThis.__privateReadNodes,title:c.title};}
           if(proof.sidebarMs===null&&visible(c.sidebar,c.frame)){proof.sidebarMs=performance.now()-epoch;proof.sidebarSurface=c.surface;}
-          if(proof.textMs===null&&visible(c.row,c.frame)){proof.textMs=performance.now()-epoch;proof.textSurface=c.surface;if(!privateRead)proof.rowId=c.row.getAttribute('data-timeline-row-id');if(privateRead)globalThis.__privateReadNodes={...globalThis.__privateReadNodes,text:c.row};proof.exactTextVerified=expectedText!==null;proof.mountedBodyCount=[...c.root.querySelectorAll('[data-timeline-row-kind]')].filter(el=>el.getBoundingClientRect().height>0).length;const rect=c.row.getBoundingClientRect();proof.targetGeometry={x:rect.x,y:rect.y,width:rect.width,height:rect.height};proof.targetGeometrySpace=c.frame?'iframe':'top';if(c.frame){const f=c.frame.getBoundingClientRect();proof.targetFrameGeometry={x:f.x,y:f.y,width:f.width,height:f.height};}}
+          if(proof.textMs===null&&visible(c.row,c.frame)){proof.textMs=performance.now()-epoch;proof.observerCpuThroughTextMs=proof.observerCpuMs+performance.now()-scanStarted;proof.textSurface=c.surface;if(!privateRead)proof.rowId=c.row.getAttribute('data-timeline-row-id');if(privateRead)globalThis.__privateReadNodes={...globalThis.__privateReadNodes,text:c.row};proof.exactTextVerified=expectedText!==null;proof.mountedBodyCount=[...c.root.querySelectorAll('[data-timeline-row-kind]')].filter(el=>el.getBoundingClientRect().height>0).length;const rect=c.row.getBoundingClientRect();proof.targetGeometry={x:rect.x,y:rect.y,width:rect.width,height:rect.height};proof.targetGeometrySpace=c.frame?'iframe':'top';if(c.frame){const f=c.frame.getBoundingClientRect();proof.targetFrameGeometry={x:f.x,y:f.y,width:f.width,height:f.height};}}
           if(proof.imageReadyMs===null&&c.image?.complete&&c.image.naturalWidth>0)proof.imageReadyMs=performance.now()-epoch;
           if(proof.imageMs===null&&visible(c.image,c.frame)){const data=pixels(c.image);if(data){proof.imageWidth=c.image.naturalWidth;proof.imageHeight=c.image.naturalHeight;if(!privateRead)proof.imagePixels=data;else {proof.intendedMediaVerified=true;globalThis.__privateReadNodes={...globalThis.__privateReadNodes,image:c.image};}proof.blobImage=c.image.currentSrc.startsWith('blob:');proof.imageSurface=c.surface;proof.imageMs=performance.now()-epoch;if(privateRead)captureVisibleImage(c.image,proof.imageMs);if(globalThis.__privateImageAction){proof.imageFromLastActionMs=performance.now()-globalThis.__privateImageAction.at;proof.lastImageAction=globalThis.__privateImageAction.kind;proof.imageHadViewportIntersectionBeforeLastAction=globalThis.__privateImageAction.alreadyVisible;}}}
         }
         if(proof.textMs!==null&&proof.imageMs!==null&&proof.titleMs!==null&&(!${JSON.stringify(condition === "startup-shell-hold")}||proof.sidebarFirstVisibleMs!==null)){stop();handoff();return;}
         if(performance.now()-epoch>45000){proof.timeout=true;stop();return;}
         raf=requestAnimationFrame(scan);
-      }finally{proof.observerScans++;proof.observerCpuMs+=performance.now()-scanStarted;}}
+      }finally{visibleInScan=null;proof.observerScans++;proof.observerCpuMs+=performance.now()-scanStarted;}}
       raf=requestAnimationFrame(scan);
     };
     globalThis.__startNativeReadProbe();
@@ -1196,6 +1204,8 @@ async function collect(win: BrowserWindow, kind: string, expectImage = true) {
         : null,
   });
   await checkpoint(kind);
+
+  return result;
 }
 
 async function recordHandoff(win: BrowserWindow) {
@@ -1291,7 +1301,11 @@ async function startReadProfile(win: BrowserWindow) {
   return profiling;
 }
 
-async function finishReadProfile(win: BrowserWindow, kind: string) {
+async function finishReadProfile(
+  win: BrowserWindow,
+  kind: string,
+  visible?: { epoch: number; textMs: number | null } | null,
+) {
   const { profile } =
     await win.webContents.debugger.sendCommand("Profiler.stop");
 
@@ -1313,10 +1327,43 @@ async function finishReadProfile(win: BrowserWindow, kind: string) {
   for (const [id, node] of nodes)
     for (const child of node.children ?? []) parents.set(child, id);
   const counts = new Map<number, { self: number; total: number }>();
+  let start = profile.startTime;
+  let end = profile.endTime;
+
+  if (visible) {
+    const { metrics } = await win.webContents.debugger.sendCommand(
+      "Performance.getMetrics",
+    );
+
+    const navigationStart = metrics.find(
+      (metric: { name: string }) => metric.name === "NavigationStart",
+    )?.value;
+
+    if (!Number.isFinite(navigationStart) || visible.textMs === null)
+      throw new Error("Missing renderer clock or first visible text");
+    start = Math.round(navigationStart * 1_000_000 + visible.epoch * 1_000);
+    end = start + Math.round(visible.textMs * 1_000);
+
+    if (start < profile.startTime || end > profile.endTime)
+      throw new Error("First-paint window outside CPU profile");
+  }
+
+  let timestamp = profile.startTime;
+  let samples = 0;
 
   for (let i = 0; i < (profile.samples?.length ?? 0); i++) {
     const id = profile.samples[i];
-    const duration = profile.timeDeltas?.[i] ?? 0;
+    const next = timestamp + (profile.timeDeltas?.[i] ?? 0);
+
+    const duration = Math.max(
+      0,
+      Math.min(end, next) - Math.max(start, timestamp),
+    );
+
+    timestamp = next;
+
+    if (duration === 0) continue;
+    samples++;
 
     if (!counts.has(id)) counts.set(id, { self: 0, total: 0 });
     counts.get(id)!.self += duration;
@@ -1361,8 +1408,8 @@ async function finishReadProfile(win: BrowserWindow, kind: string) {
 
   report.cases.push({
     kind,
-    spanMs: (profile.endTime - profile.startTime) / 1000,
-    samples: profile.samples?.length ?? 0,
+    spanMs: (end - start) / 1000,
+    samples,
     top,
   });
 }
@@ -1738,6 +1785,9 @@ async function observePrivateRevisit(
     throw new Error("Private revisit navigation did not leave target");
   await checkpoint(kind);
   const profiling = await startReadProfile(win);
+
+  if (profiling)
+    await win.webContents.debugger.sendCommand("Performance.enable");
   const rendererId = win.webContents.getOSProcessId();
 
   const cpuSeconds = () =>
@@ -1788,11 +1838,13 @@ async function observePrivateRevisit(
       history.back();
     })()`,
   );
-  await collect(win, kind, false);
+  const visible = await collect(win, kind, false);
 
   if (profiling) {
     const finalCpu = cpuSeconds();
-    await finishReadProfile(win, kind + "-v8-profile");
+
+    if (!visible) throw new Error("Missing Back paint measurement");
+    await finishReadProfile(win, kind + "-prepaint-v8-profile", visible);
     report.cases.push({
       kind: kind + "-renderer-cpu",
       cpuSeconds:
