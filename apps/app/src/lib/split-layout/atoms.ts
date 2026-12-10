@@ -13,12 +13,7 @@ import {
   serializeSplitLayout,
   SPLIT_LAYOUT_STORAGE_KEY,
 } from "./persistence";
-import {
-  findPane,
-  getActiveContent,
-  removePane,
-  replacePaneContent,
-} from "./ops";
+import { findPane, getActiveContent, removePane } from "./ops";
 import type {
   ClosedPaneHistoryEntry,
   PaneNode,
@@ -302,16 +297,6 @@ export const closePanesForThreadsAtom = atom(
         : null;
 
     return { removedAny: true, focusedRoute };
-  },
-);
-
-export const replaceSplitPaneContentAtom = atom(
-  null,
-  (get, set, paneId: string, content: PaneNode["tabs"][number]["content"]) => {
-    const current = get(splitLayoutAtom);
-
-    if (current === null) return;
-    set(splitLayoutAtom, replacePaneContent(current, paneId, content));
   },
 );
 

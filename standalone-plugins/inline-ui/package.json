@@ -24,8 +24,6 @@
     "prepare:bundled": "omnyo-plugin-build prepare-bundled"
   },
   "dependencies": {
-    "clsx": "^2.1.1",
-    "tailwind-merge": "^3.5.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {

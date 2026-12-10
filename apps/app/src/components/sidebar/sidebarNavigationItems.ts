@@ -85,14 +85,6 @@ export const NEW_THREAD_NAVIGATION_ITEM_ID =
 
 export const CANVAS_NAVIGATION_ITEM_ID = "canvas/project-canvas";
 
-export function isCustomizableSidebarNavigationItem(
-  item: SidebarNavigationItem,
-): boolean {
-  return (
-    item.action.kind !== "new-thread" && item.id !== CANVAS_NAVIGATION_ITEM_ID
-  );
-}
-
 export const SEARCH_THREADS_NAVIGATION_ITEM_ID =
   BUILT_IN_SIDEBAR_NAVIGATION_KEYS.searchThreads;
 

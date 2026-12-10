@@ -17,8 +17,6 @@ export const ACP_AUTH_REQUIRED_CODE = -32000;
 
 export const ACP_RESOURCE_NOT_FOUND_CODE = -32002;
 
-export const ACP_REQUEST_CANCELLED_CODE = -32800;
-
 export interface AcpSessionUpdateNotification {
   sessionId: string;
   update: unknown;

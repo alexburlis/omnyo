@@ -4,8 +4,6 @@ export type Theme = "light" | "dark";
 
 export const DEFAULT_THEME: Theme = "dark";
 
-export const DARK_SCHEME_QUERY = "(prefers-color-scheme: dark)";
-
 export const THEME_STORAGE_KEY = "omnyo.theme";
 
 export const THEME_COLORS: Readonly<Record<Theme, string>> = {

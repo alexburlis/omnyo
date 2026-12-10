@@ -20,25 +20,6 @@ function SheetHead({ week, headingId }: { week: Week; headingId?: string }) {
   );
 }
 
-export function WeekArt({ week }: { week: Week }) {
-  return (
-    <div className="wf-sheet wf-sheet--art" aria-hidden="true">
-      <SheetHead week={week} />
-      <ol className="wf-week">
-        {week.days.map((entry) => (
-          <li key={entry.day}>
-            <span className="wf-week-row">
-              <span className="wf-week-day">{shortDay(entry.day)}</span>
-              <span className="wf-week-topic">{entry.topic}</span>
-              <span className="wf-week-format">{entry.format}</span>
-            </span>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
 export function WeekPicker({
   week,
   context,

@@ -170,8 +170,6 @@ export type CardPhase = (typeof cardPhases)[number];
 
 export type FactTone = (typeof factTones)[number];
 
-export type ProofKind = (typeof proofKinds)[number];
-
 export const proofLinkSchema = z.object({
   index: z.number().int().nonnegative(),
   linked: z.boolean(),

@@ -417,10 +417,6 @@ function touchCatalog(key: string): void {
   catalogIdleTimers.set(key, timer);
 }
 
-export function peekPiCatalog(cwd: string): Promise<PiCatalog> | null {
-  return catalogsByCwd.get(resolve(cwd)) ?? null;
-}
-
 export function getPiCatalog(
   cwd: string,
   extensionPath: string,

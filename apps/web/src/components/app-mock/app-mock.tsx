@@ -611,37 +611,3 @@ export function AppMock({ view }: { view: MockView }) {
     </div>
   );
 }
-
-export function PhoneMock() {
-  return (
-    <div className="am-phone" aria-hidden="true">
-      <div className="am-phone-screen">
-        <p className="am-phone-head">
-          <Icon name="sidebar" />
-          <b>Add CSV export</b>
-          <Icon name="more" />
-          <Icon name="branch" />
-          <Icon name="panel" />
-        </p>
-        <p className="am-say">
-          One question before I finish: should German invoices use semicolons as
-          the separator?
-        </p>
-        <p className="am-user">Yes, semicolons for de-DE.</p>
-        <p className="am-meta am-meta--end">Just now</p>
-        <p className="am-tools-head">
-          Edited 1 file, ran 1 command
-          <Icon name="chevron" />
-        </p>
-        <p className="am-working">Working…</p>
-        <p className="am-phone-composer">
-          Ask a follow-up
-          <Icon name="layers" />
-          <span className="am-phone-mic">
-            <Icon name="mic" />
-          </span>
-        </p>
-      </div>
-    </div>
-  );
-}

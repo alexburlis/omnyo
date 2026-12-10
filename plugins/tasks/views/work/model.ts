@@ -408,10 +408,6 @@ export function acceptsDrop(stage: WorkStage): boolean {
   return STAGE_STATUS[stage] !== null;
 }
 
-export function stageForStatus(status: TaskStatus): WorkStage | null {
-  return MOVE_TARGETS.find((stage) => STAGE_STATUS[stage] === status) ?? null;
-}
-
 export function movedItem(
   item: WorkItem,
   stage: WorkStage,

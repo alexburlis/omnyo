@@ -65,9 +65,3 @@ export function countNeedsYou(
 
   return { total: rows.length, failed, bySpace };
 }
-
-export function needsYouBellLabel(total: number, failed: number): string {
-  if (total === 0) return "Needs you";
-
-  return `Needs you, ${total} ${total === 1 ? "item" : "items"}${failed > 0 ? `, ${failed} failed` : ""}`;
-}

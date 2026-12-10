@@ -1,6 +1,5 @@
 import { useCallback, useState } from "react";
 import {
-  WORK_WINDOW_DAYS,
   type WorkStage,
   type WorkView,
   type WorkWindowDays,
@@ -31,9 +30,6 @@ export const WORK_GROUPINGS = [
 ] as const;
 
 export type WorkGrouping = (typeof WORK_GROUPINGS)[number];
-
-/** How far back Merged and Live reach, in days; `null` shows everything. */
-export const WORK_WINDOWS = WORK_WINDOW_DAYS;
 
 export type { WorkWindowDays };
 

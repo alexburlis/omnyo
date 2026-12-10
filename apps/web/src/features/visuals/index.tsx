@@ -18,8 +18,6 @@ const VISUALS = new Map<string, VisualModule>(
   ]),
 );
 
-export const visualIds = () => [...VISUALS.keys()];
-
 const terminalDemo = MODULES["./terminal.visual.tsx"]?.Demo;
 
 const DEMOS = new Map<string, ComponentType>(

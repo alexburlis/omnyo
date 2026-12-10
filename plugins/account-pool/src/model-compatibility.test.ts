@@ -9,7 +9,6 @@ import {
   LUNA,
   rejectionMessage,
   eventStream,
-  rejection,
   createPool,
 } from "./fixtures/codex-model-pool.js";
 

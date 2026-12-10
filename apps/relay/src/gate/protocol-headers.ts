@@ -79,8 +79,6 @@ export function withoutHopHeaders(
   );
 }
 
-export type GateAuthKind = "session" | "machine" | "anonymous";
-
 const VISITOR_FORWARDING_HEADERS: ReadonlySet<string> = new Set([
   "forwarded",
   "x-real-ip",

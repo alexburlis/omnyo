@@ -219,8 +219,6 @@ export function createActiveThreadPreloader(queryClient: QueryClient) {
       completedAt: Date.now(),
     });
 
-    for (const listener of syncListeners) listener();
-
     if (!shouldPreloadOtherChats()) return;
 
     const { synchronizeThreadThumbnails } =
@@ -924,24 +922,12 @@ export function getEnrolledChatReadReceipts() {
 
 let syncStatus: EnrolledChatSyncStatus = { phase: "idle" };
 
-const syncListeners = new Set<() => void>();
-
 function publishSyncStatus(status: EnrolledChatSyncStatus) {
   syncStatus = status;
-
-  for (const listener of syncListeners) listener();
 }
 
 export function getEnrolledChatSyncStatus() {
   return syncStatus;
-}
-
-export function subscribeEnrolledChatSyncStatus(listener: () => void) {
-  syncListeners.add(listener);
-
-  return () => {
-    syncListeners.delete(listener);
-  };
 }
 
 const membershipSchema = z.object({

@@ -33,7 +33,6 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@omnyo/connect-client": "workspace:*",
     "@omnyo/tsconfig": "workspace:*",
     "@omnyo/tunnel-client": "workspace:*",
     "@types/better-sqlite3": "^7.6.12",

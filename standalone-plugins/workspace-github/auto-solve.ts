@@ -23,8 +23,6 @@ export const githubAutoSolveOperationSchema = z.enum([
   "cleanup",
 ]);
 
-export type GithubAutoSolveOperation = z.infer<typeof githubAutoSolveOperationSchema>;
-
 export const githubAutoSolveInvocationSchema = z
   .object({
     instanceId: idSchema,

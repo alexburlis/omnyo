@@ -6,16 +6,6 @@ import type {
   SystemAppUpdateStatus,
 } from "@omnyo/server-contract";
 import { asHttpError } from "@/lib/http-error";
-import { formatScheduledTime } from "@/lib/relative-time";
-
-export function formatStopsRunningChatsAt(
-  activity: Extract<SystemAppUpdateStatus["activity"], { phase: "draining" }>,
-): string {
-  return formatScheduledTime({
-    timestamp: Date.parse(activity.stopsRunningChatsAt),
-    now: Date.now(),
-  });
-}
 
 export interface AppUpdateResultPresentation {
   description: string | null;

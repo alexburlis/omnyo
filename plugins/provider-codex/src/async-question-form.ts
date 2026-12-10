@@ -10,8 +10,6 @@ export const asyncQuestionPayloadSchema = z.object({
   questions: z.array(codexAsyncQuestionSchema).min(1),
 });
 
-export type AsyncQuestionPayload = z.infer<typeof asyncQuestionPayloadSchema>;
-
 const asyncQuestionAnswerSchema = z.object({
   selected: z.array(z.string().min(1)),
   freeText: z.string().min(1).optional(),

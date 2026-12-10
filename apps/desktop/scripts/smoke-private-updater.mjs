@@ -327,9 +327,12 @@ async function launch(appPath, scenario, feedUrl) {
           join(dir, "diagnostics.txt"),
           redactCredentialText(prefix + diagnostics).slice(prefix.length),
         );
-        code === 0
-          ? resolvePromise()
-          : reject(new Error("Owned updater fixture exited unsuccessfully"));
+
+        if (code === 0) {
+          resolvePromise();
+        } else {
+          reject(new Error("Owned updater fixture exited unsuccessfully"));
+        }
       } catch {
         reject(new Error("Owned fixture diagnostics withheld"));
       }

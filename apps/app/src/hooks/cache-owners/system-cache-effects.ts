@@ -1,5 +1,5 @@
 import type { QueryKey } from "@tanstack/react-query";
-import type { Environment, Host, ProviderInfo } from "@omnyo/domain";
+import type { Environment, ProviderInfo } from "@omnyo/domain";
 import type {
   SystemConfigResponse,
   SystemProviderCatalogEntry,
@@ -383,13 +383,4 @@ function getServerReconnectInvalidationQueryKeys(): QueryKey[] {
     allClaudeProfilesQueryKeyPrefix(),
     serverMoveStatusQueryKey(),
   ];
-}
-
-export function applyHostRenameResult({
-  host,
-  queryClient,
-}: QueryClientArg & { host: Host }): void {
-  queryClient.setQueryData<Host[]>(hostsQueryKey(), (hosts) =>
-    hosts?.map((current) => (current.id === host.id ? host : current)),
-  );
 }

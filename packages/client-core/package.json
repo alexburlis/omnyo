@@ -40,7 +40,6 @@
   "dependencies": {
     "@omnyo/desktop-contract": "workspace:*",
     "@omnyo/domain": "workspace:*",
-    "@omnyo/fuzzy-match": "workspace:*",
     "@omnyo/server-contract": "workspace:*",
     "@omnyo/thread-view": "workspace:*",
     "zod": "^4.3.6"

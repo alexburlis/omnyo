@@ -248,17 +248,6 @@ export function isActiveServerMember(
   return activeServerMemberRole(db, serverId, userId) !== null;
 }
 
-export function hasAnyActiveServerMembership(
-  db: Pick<RelayDb, "get">,
-  userId: string,
-): boolean {
-  return (
-    db.get<{ present: number } | undefined>(
-      sql`SELECT 1 AS present FROM server_member sm INNER JOIN server s ON s.id = sm.server_id WHERE sm.user_id = ${userId} AND sm.revoked_at IS NULL AND s.revoked_at IS NULL LIMIT 1`,
-    ) !== undefined
-  );
-}
-
 export function isActiveMemberByGitHubId(
   db: Pick<RelayDb, "get">,
   githubId: string,

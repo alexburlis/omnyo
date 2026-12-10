@@ -2012,11 +2012,7 @@ function useNow(intervalMs: number): number {
 
 const AUTO_UPDATE_CHECK_COOLDOWN_MS = 5 * 60_000;
 
-let lastAutoUpdateCheckAtByClient = new WeakMap<object, number>();
-
-export function resetUpdatesSettingsAutoCheckForTests(): void {
-  lastAutoUpdateCheckAtByClient = new WeakMap<object, number>();
-}
+const lastAutoUpdateCheckAtByClient = new WeakMap<object, number>();
 
 export function UpdatesSettingsSection() {
   const queryClient = useQueryClient();

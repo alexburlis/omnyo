@@ -5,9 +5,7 @@ import { experimental_workflowModelV1 } from "@omnyo/plugin-sdk/workflow-model";
 
 export type {
   ExperimentalWorkflowModelV1Capabilities as WorkflowModelCapabilities,
-  ExperimentalWorkflowModelV1Input as WorkflowModelInput,
   ExperimentalWorkflowModelV1Result as WorkflowModelResult,
-  ExperimentalWorkflowModelV1FailureCode as WorkflowModelFailureCode,
 } from "@omnyo/plugin-sdk/workflow-model";
 
 const {

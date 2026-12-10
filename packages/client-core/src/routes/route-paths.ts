@@ -146,10 +146,6 @@ export function getSkillsRoutePath(): string {
   return SKILLS_ROUTE_PATH;
 }
 
-export function getRegistrySkillsRoutePath(): string {
-  return REGISTRY_SKILLS_ROUTE_PATH;
-}
-
 interface SkillDetailRoutePathArgs {
   skillId: string;
 }

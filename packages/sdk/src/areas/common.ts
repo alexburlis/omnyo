@@ -40,20 +40,6 @@ export function pickDefined<
   return result;
 }
 
-export function omitUndefined<T extends Record<string, unknown>>(
-  source: T,
-): { [K in keyof T]: T[K] } {
-  const result = {} as { [K in keyof T]: T[K] };
-
-  for (const [key, value] of Object.entries(source)) {
-    if (value !== undefined) {
-      Reflect.set(result, key, value);
-    }
-  }
-
-  return result;
-}
-
 export async function readOk<TResponse extends SdkResponseLike>(
   transport: OmnyoSdkTransport,
   responsePromise: Promise<TResponse>,

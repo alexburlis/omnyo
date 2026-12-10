@@ -103,8 +103,6 @@ export type PreviewHost = z.infer<typeof previewHostSchema>;
 
 export const hostsInputSchema = z.object({}).strict();
 
-export type HostsInput = z.infer<typeof hostsInputSchema>;
-
 export const hostsOutputSchema = z
   .object({
     primaryHostId: z.string().min(1).nullable(),

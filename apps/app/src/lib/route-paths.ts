@@ -64,7 +64,6 @@ export {
   getSettingsMachineRoutePath,
   getSettingsProjectRoutePath,
   getSkillsRoutePath,
-  getRegistrySkillsRoutePath,
   getSkillDetailRoutePath,
   getRegistrySkillDetailRoutePath,
   getPluginsRoutePath,

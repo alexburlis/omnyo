@@ -19,8 +19,6 @@ export type CuratedCatalog = z.infer<(typeof curatedRpc)["catalogGet"]["output"]
 
 export type CuratedReview = z.infer<(typeof curatedRpc)["catalogReview"]["output"]>;
 
-export type CuratedReceipt = z.infer<(typeof curatedRpc)["catalogConfirm"]["output"]>;
-
 export type CatalogState =
   | { kind: "loading" }
   | { kind: "ready"; catalog: CuratedCatalog }

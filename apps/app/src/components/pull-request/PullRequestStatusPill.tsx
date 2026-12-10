@@ -1,16 +1,7 @@
 import type { ThreadPullRequest } from "@omnyo/domain";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import {
-  describePullRequestStatus,
-  getPullRequestStateDisplay,
-  getPullRequestGithubCheckStatus,
-} from "@/lib/pull-request-display";
-import { GithubFaviconIcon } from "./GithubFaviconIcon";
-
-const CHECKED_PULL_REQUEST_STATUS_MIN_WIDTH_CLASS = "min-w-9";
-
-const SINGLE_PULL_REQUEST_STATUS_MIN_WIDTH_CLASS = "min-w-4";
+import { getPullRequestStateDisplay } from "@/lib/pull-request-display";
 
 export function PullRequestStateIcon({
   pullRequest,
@@ -27,31 +18,5 @@ export function PullRequestStateIcon({
       className={cn("size-4 shrink-0", statusIcon.className, className)}
       aria-hidden="true"
     />
-  );
-}
-
-export function PullRequestStatusPill({
-  pullRequest,
-  className,
-}: {
-  pullRequest: ThreadPullRequest;
-  className?: string;
-}) {
-  const checkStatus = getPullRequestGithubCheckStatus(pullRequest);
-
-  return (
-    <span
-      title={describePullRequestStatus(pullRequest)}
-      className={cn(
-        "flex h-5 shrink-0 cursor-pointer items-center gap-1",
-        checkStatus !== null
-          ? CHECKED_PULL_REQUEST_STATUS_MIN_WIDTH_CLASS
-          : SINGLE_PULL_REQUEST_STATUS_MIN_WIDTH_CLASS,
-        className,
-      )}
-    >
-      <PullRequestStateIcon pullRequest={pullRequest} />
-      {checkStatus === null ? null : <GithubFaviconIcon status={checkStatus} />}
-    </span>
   );
 }

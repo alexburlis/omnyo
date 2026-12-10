@@ -62,10 +62,6 @@ export const codexResetRpcContract = defineRpcContract({
   },
 });
 
-export type CodexResetCreditsInput = z.infer<
-  typeof codexResetCreditsInputSchema
->;
-
 export type CodexRedeemResetInput = z.infer<typeof codexRedeemResetInputSchema>;
 
 export type CodexResetCredits = z.infer<typeof codexResetCreditsSchema>;

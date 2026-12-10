@@ -9,8 +9,6 @@ import { cleanNeedsYouSubtitle } from "./subtitle.ts";
 
 type FeedState = "failed" | "need" | "blk" | "run" | "wait";
 
-export type FeedFilter = "all" | "run";
-
 type CardState = FeedState | "idle" | "ext" | "done";
 
 export const CARD_LABEL: Readonly<Record<CardState, string>> = {

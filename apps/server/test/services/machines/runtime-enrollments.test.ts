@@ -251,7 +251,7 @@ describe("production machine enrollment wiring", () => {
 
       const acquire = vi.fn(
         async ({
-          hostId,
+          hostId: _hostId,
         }: {
           hostId: string;
         }): Promise<

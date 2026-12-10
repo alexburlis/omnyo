@@ -26,10 +26,6 @@ export function streamMarker(streamKey: string): string {
   return `<!-- omnyo-github-auto-stream:${streamKey} -->`;
 }
 
-export function hasStreamMarker(body: string, streamKey: string): boolean {
-  return body.split(/\r?\n/u).some((line) => line.trim() === streamMarker(streamKey));
-}
-
 export const LARGE_DIFF_FILE_LIMIT = 25;
 
 export type LargeDiffGuardResult = {

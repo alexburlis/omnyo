@@ -400,6 +400,4 @@ export type WorkPullRequest = z.infer<typeof workPullRequestSchema>;
 
 export type WorkSession = z.infer<typeof workSessionSchema>;
 
-export type WorkDeploySource = z.infer<typeof workDeploySourceSchema>;
-
 export type DeploySourceCheck = z.infer<typeof deploySourceCheckSchema>;

@@ -3,8 +3,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AccountAvatar } from "./AccountAvatar";
 import { AccountContextMenu } from "./AccountContextMenu";
-import { AccountCornerButton } from "./AccountCornerButton";
 
 const connection = vi.hoisted(
   (): { failed: number; problem: boolean; avatar: string | null } => ({
@@ -45,56 +45,68 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount() {
+function mountCornerMenu() {
   return render(
     <MemoryRouter>
       <TooltipProvider>
-        <AccountCornerButton
+        <AccountContextMenu
           isSettingsActive={false}
           settingsToggleRoutePath="/settings/general"
-        />
+        >
+          <button type="button">Account corner</button>
+        </AccountContextMenu>
         <Location />
       </TooltipProvider>
     </MemoryRouter>,
   );
 }
 
-describe("account Settings corner", () => {
-  it("opens or focuses the native macOS Settings singleton without changing the app route", () => {
+describe("AccountAvatar and AccountContextMenu", () => {
+  it("opens or focuses the native macOS Settings singleton from Open Settings without changing the route", async () => {
     const openSettingsWindow = vi.fn();
     vi.stubGlobal("omnyoDesktop", { platform: "macos", openSettingsWindow });
-    mount();
-    const button = screen.getByRole("button", { name: "Settings" });
-    fireEvent.click(button);
-    fireEvent.click(button);
-    expect(openSettingsWindow).toHaveBeenCalledTimes(2);
+    mountCornerMenu();
+    fireEvent.contextMenu(
+      screen.getByRole("button", { name: "Account corner" }),
+      {
+        button: 2,
+      },
+    );
+
+    await screen.findByRole("menu", { name: "Ada Lovelace account menu" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open Settings" }));
+    expect(openSettingsWindow).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("location").textContent).toBe("/");
-    expect(button.getAttribute("aria-pressed")).toBe("false");
   });
+
   it.each(["windows", "linux"])(
-    "keeps the route toggle on %s even when the desktop API exists",
-    (platform) => {
+    "navigates to Settings on %s even when the desktop API exists",
+    async (platform) => {
       const openSettingsWindow = vi.fn();
       vi.stubGlobal("omnyoDesktop", { platform, openSettingsWindow });
-      mount();
-      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      mountCornerMenu();
+      fireEvent.contextMenu(
+        screen.getByRole("button", { name: "Account corner" }),
+        { button: 2 },
+      );
+
+      await screen.findByRole("menu", { name: "Ada Lovelace account menu" });
+      fireEvent.click(screen.getByRole("menuitem", { name: "Open Settings" }));
       expect(openSettingsWindow).not.toHaveBeenCalled();
       expect(screen.getByTestId("location").textContent).toBe(
         "/settings/general",
       );
     },
   );
-  it("keeps the Settings name and navigation while showing initials", () => {
-    mount();
-    const button = screen.getByRole("button", { name: "Settings" });
+
+  it("renders initials and the connected indicator in AccountAvatar", () => {
+    const { container } = render(<AccountAvatar />);
     expect(screen.getByText("AL")).toBeTruthy();
-    expect(button.getAttribute("aria-pressed")).toBe("false");
-    expect(button.querySelector('[data-connection="connected"]')).toBeTruthy();
-    fireEvent.click(button);
-    expect(screen.getByTestId("location").textContent).toBe(
-      "/settings/general",
-    );
+    expect(
+      container.querySelector('[data-connection="connected"]'),
+    ).toBeTruthy();
   });
+
   it("uses the team avatar image once the shared primitive loads it", () => {
     vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(
       true,
@@ -103,17 +115,18 @@ describe("account Settings corner", () => {
       24,
     );
     connection.avatar = "https://example.test/avatar.png";
-    const { container } = mount();
+    const { container } = render(<AccountAvatar />);
     expect(container.querySelector("img")?.getAttribute("src")).toBe(
       connection.avatar,
     );
   });
+
   it.each([0, 1])(
     "distinguishes connecting from failed attempts (%s)",
     (failed) => {
       connection.problem = true;
       connection.failed = failed;
-      const { container } = mount();
+      const { container } = render(<AccountAvatar />);
       expect(
         container.querySelector(
           `[data-connection="${failed ? "problem" : "connecting"}"]`,
@@ -123,10 +136,13 @@ describe("account Settings corner", () => {
   );
 
   it("opens the account context menu on right-click and navigates to Settings or Team", async () => {
-    mount();
-    fireEvent.contextMenu(screen.getByRole("button", { name: "Settings" }), {
-      button: 2,
-    });
+    mountCornerMenu();
+    fireEvent.contextMenu(
+      screen.getByRole("button", { name: "Account corner" }),
+      {
+        button: 2,
+      },
+    );
 
     const menu = await screen.findByRole("menu", {
       name: "Ada Lovelace account menu",
@@ -151,9 +167,12 @@ describe("account Settings corner", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: "Account header" }), {
-      button: 2,
-    });
+    fireEvent.contextMenu(
+      screen.getByRole("button", { name: "Account header" }),
+      {
+        button: 2,
+      },
+    );
     await screen.findByRole("menu", { name: "Ada Lovelace account menu" });
     fireEvent.click(screen.getByRole("menuitem", { name: "Team settings" }));
     expect(screen.getByTestId("location").textContent).toBe("/settings/team");

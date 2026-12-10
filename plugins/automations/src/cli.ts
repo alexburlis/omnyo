@@ -44,7 +44,6 @@ import {
 import {
   automationScriptInterpreterSchema,
   permissionModeSchema,
-  reasoningLevelSchema,
 } from "./rpc-types.js";
 import { interpreterForPath } from "./script-files.js";
 

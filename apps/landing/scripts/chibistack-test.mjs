@@ -653,7 +653,6 @@ try {
 
   const exploreHtml = [];
   const exploreCatalogPaths = [];
-  let exploreCatalogItems = 0;
 
   if (exploreState === "inactive") {
     for (const path of [
@@ -768,7 +767,6 @@ try {
     });
     assert.match(catalogResponse.headers.get("x-robots-tag") ?? "", /noindex/);
     const items = validateExploreCatalog(await catalogResponse.json());
-    exploreCatalogItems = items.length;
 
     const kinds = new Set(items.map((item) => item.kind));
 

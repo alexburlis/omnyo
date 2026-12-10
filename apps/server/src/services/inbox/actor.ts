@@ -116,7 +116,3 @@ export function inboxActorFromHeaders(
 
   return OWNER_ACTOR;
 }
-
-export function isOwner(actor: InboxActor): boolean {
-  return actor.kind === "owner";
-}

@@ -52,10 +52,6 @@ export const EMPTY_SHARING_OPERATIONS: SharingOperationsState = {
   pendingCommentIds: {},
 };
 
-export function allSharingQueryKeyPrefix() {
-  return ["sharing"] as const;
-}
-
 export function sharingVisibilityQueryKey(
   resourceKind: SharedResourceKind,
   resourceId: string,

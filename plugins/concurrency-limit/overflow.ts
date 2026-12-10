@@ -41,8 +41,6 @@ export const projectNeedsSchema = z
   })
   .strict();
 
-export type ProjectNeeds = z.infer<typeof projectNeedsSchema>;
-
 export const overflowConfigurationSchema = z
   .object({
     enabled: z.boolean(),

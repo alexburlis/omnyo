@@ -967,29 +967,6 @@ function displayFromRecord(
   };
 }
 
-export function isPersistedThreadTimelineDisplayForRuntime({
-  origin,
-  runtimeId,
-  threadId,
-}: {
-  origin: string;
-  runtimeId: string;
-  threadId: string;
-}): boolean {
-  if (getThreadOpenReadAuthority(threadId)?.runtimeId !== runtimeId)
-    return false;
-  const now = Date.now();
-
-  const record = readDisplayCache().records.find(
-    (candidate) =>
-      candidate.origin === origin &&
-      candidate.threadId === threadId &&
-      now - candidate.savedAt <= THREAD_TIMELINE_DISPLAY_CACHE_MAX_AGE_MS,
-  );
-
-  return record !== undefined && record.runtimeId === runtimeId;
-}
-
 export function peekPersistedThreadTimelineDisplay({
   origin,
   threadId,

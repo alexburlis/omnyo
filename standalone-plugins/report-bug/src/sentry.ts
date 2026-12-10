@@ -57,12 +57,6 @@ export interface ServerBugReportContext {
   plugins: readonly ServerEnrichedPluginSummary[];
 }
 
-export interface DecodedEnvelopeAttachment {
-  filename: string;
-  contentType: string;
-  bytes: Uint8Array;
-}
-
 export interface BuildSentryFeedbackEnvelopeArgs {
   eventId: string;
   dsn: string;

@@ -40,8 +40,6 @@ export const cuaSandboxIdentity = z.object({
   processes: z.array(cuaGuestProcess).max(1024),
 });
 
-export type CuaSandboxIdentity = z.infer<typeof cuaSandboxIdentity>;
-
 export const cuaContainer = z.object({
   id: z.string().regex(/^[a-f0-9]{64}$/),
   name,
@@ -120,8 +118,6 @@ export const cuaRegistration = z.object({
   sandboxName: name,
   idleGraceMs: z.number().int().min(60_000).max(86_400_000).default(300_000),
 });
-
-export type CuaRegistration = z.infer<typeof cuaRegistration>;
 
 export const cuaConsumerAction = z.object({
   resourceId: z.string().uuid(),

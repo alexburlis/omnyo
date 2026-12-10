@@ -167,16 +167,6 @@ function modelHasNoAdvertisedReasoning(model: AvailableModel): boolean {
   );
 }
 
-export function selectedModelIdFromSelection(
-  selection: AcpSessionParams["modelSelection"],
-): string | undefined {
-  if (!selection) {
-    return undefined;
-  }
-
-  return "modelId" in selection ? selection.modelId : selection.model;
-}
-
 function applyNativeReasoningHintToModel(
   model: AvailableModel,
   nativeReasoning: AcpBridgeNativeReasoning | undefined,

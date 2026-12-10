@@ -12,10 +12,7 @@ export {
   OPERATION_PERMISSIONS,
 } from "@omnyo/server-contract/github-app-issuer";
 
-export {
-  gitHubAppRepositorySchema as repositorySchema,
-  gitHubAppOperationSchema as operationSchema,
-} from "@omnyo/server-contract/github-app";
+export { gitHubAppRepositorySchema as repositorySchema } from "@omnyo/server-contract/github-app";
 
 export interface GitHubAppConfig extends GitHubAppIssuerConfig {
   webhookSecret: string;

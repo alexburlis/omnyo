@@ -10,7 +10,3 @@ export function isEventsDroppedMessage(message: string): boolean {
 export function isRescanRequiredMessage(message: string): boolean {
   return message.includes(RESCAN_REQUIRED_MESSAGE);
 }
-
-export function leavesNativeWatchesBehind(message: string): boolean {
-  return message.includes("inotify_add_watch");
-}

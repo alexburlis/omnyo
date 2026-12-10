@@ -4,7 +4,6 @@ import { pluginCatalogSearchQueryOptions } from "@/hooks/queries/plugin-catalog-
 import { pluginListQueryOptions } from "@/hooks/queries/plugin-settings-queries";
 import { appQueryClient } from "@/lib/app-query-client";
 import { warmPluginCss } from "@/lib/plugin-css";
-import { NeedsYouRoute } from "@/views/NeedsYouRouteSplit";
 import { SplitWorkspaceRoute } from "@/views/SplitWorkspaceRouteSplit";
 import {
   LazyPluginDetailPaneView,
@@ -52,10 +51,6 @@ export function preloadPluginsRouteIntent(pluginId?: string): void {
   }
 }
 
-export function preloadNeedsYouRouteIntent(): void {
-  void NeedsYouRoute.preload();
-}
-
 export function getPluginPanelRouteIntent(
   pluginId: string | null | undefined,
 ): RouteIntentHandlers {
@@ -79,13 +74,5 @@ export function getPluginsRouteIntent(pluginId?: string): RouteIntentHandlers {
     onPointerEnter: preload,
     onFocus: preload,
     onPointerDown: preload,
-  };
-}
-
-export function getNeedsYouRouteIntent(): RouteIntentHandlers {
-  return {
-    onPointerEnter: preloadNeedsYouRouteIntent,
-    onFocus: preloadNeedsYouRouteIntent,
-    onPointerDown: preloadNeedsYouRouteIntent,
   };
 }

@@ -10,8 +10,6 @@ import {
 
 export const PROMPT_STACK_CARD_ROW_HEIGHT = 32;
 
-export const PROMPT_CONTEXT_BANNER_COLLAPSED_HEIGHT = 35;
-
 export const PROMPT_STACK_CARD_HEADER_BUTTON_CLASS = cn(
   "flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-none px-3.5 py-1.5 text-xs text-foreground transition-colors hover:bg-background/80",
   INSET_FOCUS_RING_CLASS,

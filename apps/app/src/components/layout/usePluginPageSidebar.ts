@@ -84,12 +84,3 @@ export function usePluginPageSidebarState(
 
   return { open: appOpen && !focused, setOpen, instantTransition };
 }
-
-export function usePluginPageSidebar(
-  appOpen: boolean,
-  setAppOpen: (open: boolean) => void,
-): [boolean, (open: boolean) => void] {
-  const { open, setOpen } = usePluginPageSidebarState(appOpen, setAppOpen);
-
-  return [open, setOpen];
-}

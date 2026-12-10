@@ -72,19 +72,6 @@ export function writeListMemoryScrollTop(key: string, scrollTop: number): void {
   }));
 }
 
-export function readListMemoryFilter(key: string): string | null {
-  const value = readListMemoryEntry(key)?.filter;
-
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-export function writeListMemoryFilter(
-  key: string,
-  filter: string | null,
-): void {
-  updateListMemoryEntry(key, (current) => ({ ...current, filter }));
-}
-
 export function touchListMemoryOrder(
   order: readonly string[],
   activeKey: string,

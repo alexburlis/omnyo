@@ -81,13 +81,6 @@ export function resolveAntigravityGeminiDir(
   );
 }
 
-export function resolveAntigravityConfigDir(
-  homeDir: string,
-  env: AcpNativeRootsEnvironment,
-): string {
-  return path.join(resolveAntigravityGeminiDir(homeDir, env), CONFIG_DIR_NAME);
-}
-
 async function readAntigravityPluginManifest(
   pluginRootPath: string,
 ): Promise<AntigravityPluginManifest | null> {

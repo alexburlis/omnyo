@@ -2384,36 +2384,3 @@ html[data-window-focused="true"]
   border: 2px solid var(--warning);
   border-right-color: transparent;
 }
-
-html[data-window-vibrancy] [data-rail-tile-badge],
-html[data-window-vibrancy] [data-rail-tile-running] {
-  --tw-ring-shadow: 0 0 #0000;
-}
-html[data-window-vibrancy] button:has([data-rail-tile-badge="failed"]) {
-  --rail-mask-failed: radial-gradient(
-    circle at 100% 0,
-    transparent 0 10px,
-    black 10px
-  );
-}
-html[data-window-vibrancy] button:has([data-rail-tile-badge="needs"]) {
-  --rail-mask-needs: radial-gradient(
-    circle at 0 0,
-    transparent 0 10px,
-    black 10px
-  );
-}
-html[data-window-vibrancy] button:has([data-rail-tile-running]) {
-  --rail-mask-running: radial-gradient(
-    ellipse 9px 5px at 50% 100%,
-    transparent 99%,
-    black
-  );
-}
-html[data-window-vibrancy] [data-rail-tile-face] {
-  mask-image:
-    var(--rail-mask-failed, linear-gradient(black, black)),
-    var(--rail-mask-needs, linear-gradient(black, black)),
-    var(--rail-mask-running, linear-gradient(black, black));
-  mask-composite: intersect;
-}

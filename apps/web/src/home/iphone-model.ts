@@ -29,9 +29,6 @@ const FRONT_STEPS = 5;
 
 const BACK_STEPS = 9;
 
-export const phoneScreenInset = (width: number) =>
-  width * (PHONE_EDGE + PHONE_BORDER);
-
 const BODY_VERTEX = `#version 300 es
 in vec2 plan;
 in vec2 corner;

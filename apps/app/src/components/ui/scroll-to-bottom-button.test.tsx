@@ -73,7 +73,6 @@ describe("surfaces that stay over the timeline do not blur their backdrop", () =
       "components/layout/AppLayout.tsx",
       "components/ui/sidebar.tsx",
       "components/sidebar/AppNavRail.tsx",
-      "components/sidebar/ProjectRail.tsx",
       "components/promptbox/PromptBoxInternal.tsx",
       "components/promptbox/banner/ThreadGoalCard.tsx",
       "components/notifications/NotificationCenter.tsx",

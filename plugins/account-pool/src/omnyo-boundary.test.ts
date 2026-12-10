@@ -1,9 +1,5 @@
 import { expect, it } from "vitest";
-import {
-  parentRequestHeaders,
-  readParentPool,
-  readHubHeaderV1,
-} from "./parent-pool.js";
+import { readParentPool } from "./parent-pool.js";
 
 const parentUrl = "https://parent.example.invalid/pool";
 

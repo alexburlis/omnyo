@@ -3,11 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  isLoopbackHost,
-  normalizeOrigin,
-  resolveRemoteTargetRoute,
-} from "../src/local-server-shortcut.js";
-import {
   countElectronLoopbackOutboxEntries,
   loopbackIndexedDbDirectory,
   recoverPendingLoopbackOutbox,
@@ -23,37 +18,7 @@ afterEach(() => {
   }
 });
 
-describe("remote target origin isolation and loopback outbox recovery", () => {
-  it("keeps connect and custom targets on their configured authenticated HTTPS origin without local shortcutting", () => {
-    expect(isLoopbackHost("127.0.0.1")).toBe(true);
-    expect(isLoopbackHost("alexb.omnyo.link")).toBe(false);
-    expect(normalizeOrigin("https://alexb.omnyo.link/threads/1")).toBe(
-      "https://alexb.omnyo.link",
-    );
-
-    expect(
-      resolveRemoteTargetRoute({
-        kind: "connect",
-        url: "https://alexb.omnyo.link",
-        handle: "alexb",
-      }),
-    ).toEqual({
-      kind: "connect-authenticated",
-      url: "https://alexb.omnyo.link",
-      handle: "alexb",
-    });
-
-    expect(
-      resolveRemoteTargetRoute({
-        kind: "custom",
-        url: "https://alexb.omnyo.link",
-      }),
-    ).toEqual({
-      kind: "custom-remote",
-      url: "https://alexb.omnyo.link",
-    });
-  });
-
+describe("loopback outbox recovery", () => {
   it("detects a pending send left in loopback IndexedDB on remote upgrade without replaying it and offers safe local recovery", async () => {
     const userDataPath = mkdtempSync(join(tmpdir(), "omnyo-outbox-upgrade-"));
     dirs.push(userDataPath);

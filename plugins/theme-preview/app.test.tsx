@@ -9,7 +9,6 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { toast } from "sonner";
 import {
   loadPluginApp,
   renderSlot,
