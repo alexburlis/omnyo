@@ -2,7 +2,9 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
   automationRunOwnsLatestRequest,
+  readIdleTurnOutcome,
   recoverAutomationAgentRun,
+  type IdleTurnOutcome,
 } from "./agent-retry.js";
 import {
   closeAutomationRun,
@@ -29,7 +31,11 @@ import type {
 type RunFailureHandler = (error: unknown) => void;
 
 type AgentThreadsSdk = {
-  events: Pick<PluginApi["sdk"]["threads"]["events"], "list">;
+  events: {
+    list(
+      args: Parameters<PluginApi["sdk"]["threads"]["events"]["list"]>[0],
+    ): Promise<unknown>;
+  };
   get(
     args: Parameters<PluginApi["sdk"]["threads"]["get"]>[0],
   ): Promise<unknown>;
@@ -502,22 +508,67 @@ export async function closeAutomationRunForSettledThread(
   const runs = listRunningAutomationRunsByThread(db, args.threadId);
   const now = Date.now();
   const changedProjects = new Set<string>();
+  let idleOutcome: IdleTurnOutcome | null = null;
 
   for (const run of runs) {
     const ownsRequest = await automationRunOwnsLatestRequest(api, run);
 
+    let closeFields: {
+      status: "succeeded" | "failed" | "skipped";
+      skipReason: string | null;
+      error: string | null;
+      transientFailure: boolean;
+    };
+
+    if (!ownsRequest) {
+      closeFields = {
+        status: "skipped",
+        skipReason:
+          "superseded: the original thread has a different turn request",
+        error: null,
+        transientFailure: false,
+      };
+    } else if (args.status === "failed") {
+      closeFields = {
+        status: "failed",
+        skipReason: null,
+        error: args.error ?? "Turn failed",
+        transientFailure: args.transientFailure,
+      };
+    } else {
+      idleOutcome ??= await readIdleTurnOutcome(api, args.threadId);
+
+      switch (idleOutcome.kind) {
+        case "completed":
+          closeFields = {
+            status: "succeeded",
+            skipReason: null,
+            error: null,
+            transientFailure: false,
+          };
+          break;
+        case "interrupted":
+          closeFields = {
+            status: "skipped",
+            skipReason: idleOutcome.reason,
+            error: null,
+            transientFailure: false,
+          };
+          break;
+        case "failed":
+          closeFields = {
+            status: "failed",
+            skipReason: null,
+            error: idleOutcome.error ?? "Turn failed",
+            transientFailure: false,
+          };
+          break;
+      }
+    }
+
     const closed = closeAutomationRun(db, {
       runId: run.id,
-      status: !ownsRequest
-        ? "skipped"
-        : args.status === "idle"
-          ? "succeeded"
-          : "failed",
-      skipReason: ownsRequest
-        ? null
-        : "superseded: the original thread has a different turn request",
-      error: args.status === "idle" ? null : (args.error ?? "Turn failed"),
-      transientFailure: args.status === "failed" && args.transientFailure,
+      ...closeFields,
       threadId: args.threadId,
       now,
     });
@@ -637,12 +688,42 @@ async function reconcileOutcome(
   }
 
   switch (thread.status) {
-    case "idle":
-      return {
-        status: "succeeded",
-        skipReason:
-          "interrupted: the server restarted before the agent run was observed to finish",
-      };
+    case "idle": {
+      let outcome: IdleTurnOutcome;
+
+      try {
+        outcome = await readIdleTurnOutcome(api, run.threadId);
+      } catch (error) {
+        api.log.warn(
+          `Could not check turn events for running automation run ${run.id}; leaving it running: ${errorMessage(error)}`,
+        );
+
+        return null;
+      }
+
+      switch (outcome.kind) {
+        case "completed":
+          return {
+            status: "succeeded",
+            skipReason:
+              "interrupted: the server restarted before the agent run was observed to finish",
+          };
+        case "interrupted":
+          return {
+            status: "skipped",
+            skipReason: outcome.reason,
+          };
+        case "failed":
+          return {
+            status: "failed",
+            error:
+              outcome.error ??
+              "Turn failed while the automations plugin was not running",
+            transientFailure: true,
+          };
+      }
+    }
+
     case "error":
       return {
         status: "failed",

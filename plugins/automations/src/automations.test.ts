@@ -52,6 +52,7 @@ import {
   withRuntimeNode,
 } from "./script-runner.js";
 import { executeScriptRun, reconcileRunningAutomationRuns } from "./run.js";
+import { recoverAutomationAgentRun } from "./agent-retry.js";
 import { createScriptWorkingDirectoryResolver } from "./working-directory.js";
 import { sweepDueAutomations } from "./sweep.js";
 import { createAutomationService } from "./service.js";
@@ -491,6 +492,10 @@ describe("data migrations", () => {
 describe("startup reconciliation", () => {
   function reconcileOmnyo(threads: {
     get: (args: { threadId: string }) => Promise<unknown>;
+    eventsList?: (args: {
+      threadId: string;
+      types?: readonly string[];
+    }) => Promise<unknown[]>;
   }) {
     const published: unknown[] = [];
 
@@ -500,6 +505,10 @@ describe("startup reconciliation", () => {
           experimental_inbox: unusedInbox,
           threads: {
             ...unusedThreadRecovery,
+            events: {
+              ...unusedThreadRecovery.events,
+              ...(threads.eventsList ? { list: threads.eventsList } : {}),
+            },
             get: threads.get,
             send: async () => {
               throw new Error("not expected");
@@ -694,6 +703,137 @@ describe("startup reconciliation", () => {
       consecutiveFailures: 3,
       enabled: true,
     });
+  });
+
+  it("settles an idle run as skipped on startup when the latest turn/completed is interrupted", async () => {
+    const db = createTestDb();
+    const automation = createScheduledAutomation(db, 0, "auto_interrupted");
+
+    const run = createManualRun(db, {
+      automationId: automation.id,
+      runMode: "agent",
+      now: 1000,
+    }).run;
+
+    setAutomationRunThread(db, {
+      runId: run.id,
+      threadId: "thr_interrupted",
+    });
+
+    const { api } = reconcileOmnyo({
+      get: async () => thread("thr_interrupted", "idle"),
+      eventsList: async ({ types }) => {
+        if (types?.includes("turn/completed")) {
+          return [
+            {
+              seq: 2,
+              type: "turn/completed",
+              data: { status: "interrupted" },
+            },
+          ];
+        }
+
+        if (types?.includes("client/turn/requested")) {
+          return [{ seq: 1, createdAt: 100, data: { requestId: "req_1" } }];
+        }
+
+        return [];
+      },
+    });
+
+    await reconcileRunningAutomationRuns(api, db);
+
+    const settled = listAutomationRuns(db, {
+      automationId: automation.id,
+      limit: 1,
+    })[0]!;
+
+    expect(settled.status).toBe("skipped");
+    expect(settled.status).not.toBe("succeeded");
+    expect(settled.skipReason).toBe(
+      "interrupted: the turn was stopped before completing",
+    );
+    expect(getAutomation(db, automation.id)).toMatchObject({
+      lastRunStatus: "skipped",
+      consecutiveFailures: 0,
+    });
+  });
+
+  it("recoverAutomationAgentRun settles as skipped when the recovered thread is idle after an interrupted turn", async () => {
+    const db = createTestDb();
+    const automation = createScheduledAutomation(db, 0, "auto_recover");
+
+    const failedRun = createManualRun(db, {
+      automationId: automation.id,
+      runMode: "agent",
+      now: 1000,
+    }).run;
+
+    setAutomationRunThread(db, {
+      runId: failedRun.id,
+      threadId: "thr_recover",
+    });
+    setAutomationRunTurnRequest(db, {
+      runId: failedRun.id,
+      turnRequestId: "req_1",
+    });
+    closeAutomationRun(db, {
+      runId: failedRun.id,
+      status: "failed",
+      error: "network drop",
+      transientFailure: true,
+      threadId: "thr_recover",
+      now: 1100,
+    });
+
+    const retryRun = createManualRun(db, {
+      automationId: automation.id,
+      runMode: "agent",
+      now: 2000,
+    }).run;
+
+    const { api } = reconcileOmnyo({
+      get: async () => thread("thr_recover", "idle"),
+      eventsList: async ({ types }) => {
+        if (types?.includes("turn/completed")) {
+          return [
+            {
+              seq: 2,
+              type: "turn/completed",
+              data: { status: "interrupted" },
+            },
+          ];
+        }
+
+        if (types?.includes("client/turn/requested")) {
+          return [{ seq: 1, createdAt: 100, data: { requestId: "req_1" } }];
+        }
+
+        return [];
+      },
+    });
+
+    const settledFailedRun = listAutomationRuns(db, {
+      automationId: automation.id,
+      limit: 10,
+    }).find((entry) => entry.id === failedRun.id)!;
+
+    await recoverAutomationAgentRun(api, db, {
+      automation,
+      run: retryRun,
+      failedRun: settledFailedRun,
+    });
+
+    const settledRetry = listAutomationRuns(db, {
+      automationId: automation.id,
+      limit: 10,
+    }).find((entry) => entry.id === retryRun.id)!;
+
+    expect(settledRetry.status).toBe("skipped");
+    expect(settledRetry.status).not.toBe("succeeded");
+    expect(settledRetry.skipReason).toBe(
+      "interrupted: the turn was stopped before completing",
+    );
   });
 });
 

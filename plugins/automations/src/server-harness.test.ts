@@ -209,6 +209,11 @@ async function bootAutomationsPlugin(
             status: "idle",
           };
         },
+        events: {
+          async list() {
+            return [];
+          },
+        },
       },
     },
   });
@@ -2706,6 +2711,135 @@ describe("automations server plugin harness", () => {
         "automation-runs-changed",
       ]),
     );
+
+    await harness.dispose();
+  });
+
+  it("closes an idle run as skipped instead of succeeded when the latest turn/completed is interrupted", async () => {
+    const { harness } = await bootAutomationsPlugin();
+
+    harness.sdk.stub(
+      "threads.events.list",
+      async (args: { types?: string[] }) => {
+        if (args.types?.includes("turn/completed")) {
+          return [
+            {
+              seq: 11,
+              type: "turn/completed",
+              data: { status: "interrupted" },
+            },
+          ];
+        }
+
+        if (args.types?.includes("client/turn/requested")) {
+          return [{ seq: 10, createdAt: 100, data: { requestId: "req_1" } }];
+        }
+
+        return [];
+      },
+    );
+
+    const automation = await createAgentAutomation(harness, {
+      name: "Interrupted sweep",
+    });
+
+    await harness.callRpcParsed(
+      "automations_run",
+      { projectId: PROJECT_ID, automationId: automation.id },
+      { schema: automationRunRpcResponseSchema },
+    );
+
+    await harness.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: "thr_spawned", projectId: PROJECT_ID }),
+      lastAssistantText: null,
+    });
+
+    const runs = (
+      await harness.callRpcParsed(
+        "automations_runs",
+        { projectId: PROJECT_ID, automationId: automation.id },
+        { schema: automationRunListResponseSchema },
+      )
+    ).runs;
+
+    expect(runs[0]).toMatchObject({
+      status: "skipped",
+      skipReason: "interrupted: the turn was stopped before completing",
+      error: null,
+      threadId: "thr_spawned",
+    });
+    expect(runs[0]?.status).not.toBe("succeeded");
+
+    const detail = await harness.callRpcParsed(
+      "automations_get",
+      { projectId: PROJECT_ID, automationId: automation.id },
+      { schema: automationDetailResponseSchema },
+    );
+
+    expect(detail).toMatchObject({
+      enabled: true,
+      lastRunStatus: "skipped",
+      lastRunThreadId: "thr_spawned",
+      lastError: null,
+    });
+
+    await harness.dispose();
+  });
+
+  it("closes an idle run as skipped when the latest turn request has no subsequent turn/completed", async () => {
+    const { harness } = await bootAutomationsPlugin();
+
+    harness.sdk.stub(
+      "threads.events.list",
+      async (args: { types?: string[] }) => {
+        if (args.types?.includes("turn/completed")) {
+          return [
+            {
+              seq: 5,
+              type: "turn/completed",
+              data: { status: "completed" },
+            },
+          ];
+        }
+
+        if (args.types?.includes("client/turn/requested")) {
+          return [{ seq: 10, createdAt: 100, data: { requestId: "req_2" } }];
+        }
+
+        return [];
+      },
+    );
+
+    const automation = await createAgentAutomation(harness, {
+      name: "Unfinished turn",
+    });
+
+    await harness.callRpcParsed(
+      "automations_run",
+      { projectId: PROJECT_ID, automationId: automation.id },
+      { schema: automationRunRpcResponseSchema },
+    );
+
+    await harness.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: "thr_spawned", projectId: PROJECT_ID }),
+      lastAssistantText: null,
+    });
+
+    const runs = (
+      await harness.callRpcParsed(
+        "automations_runs",
+        { projectId: PROJECT_ID, automationId: automation.id },
+        { schema: automationRunListResponseSchema },
+      )
+    ).runs;
+
+    expect(runs[0]).toMatchObject({
+      status: "skipped",
+      skipReason: "interrupted: the turn ended without completing",
+      error: null,
+      threadId: "thr_spawned",
+    });
+    expect(runs[0]?.status).not.toBe("succeeded");
 
     await harness.dispose();
   });

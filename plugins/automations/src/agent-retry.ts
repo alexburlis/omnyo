@@ -20,6 +20,21 @@ const requestSchema = z.object({
 
 const requestsSchema = z.array(requestSchema);
 
+const turnCompletedSchema = z.object({
+  seq: z.number(),
+  data: z.object({
+    status: z.enum(["completed", "failed", "interrupted"]),
+    error: z.object({ message: z.string() }).optional(),
+  }),
+});
+
+const turnCompletedEventsSchema = z.array(turnCompletedSchema);
+
+export type IdleTurnOutcome =
+  | { kind: "completed" }
+  | { kind: "interrupted"; reason: string }
+  | { kind: "failed"; error: string | null };
+
 const threadSchema = z.object({
   deletedAt: z.number().nullable(),
   archivedAt: z.number().nullable(),
@@ -57,6 +72,53 @@ async function readRequest(
       }),
     )[0] ?? null
   );
+}
+
+export async function readIdleTurnOutcome(
+  api: AgentRunApi,
+  threadId: string,
+): Promise<IdleTurnOutcome> {
+  const [completedRaw, latestRequest] = await Promise.all([
+    api.sdk.threads.events.list({
+      threadId,
+      types: ["turn/completed"],
+      order: "desc",
+      limit: "1",
+    }),
+    readRequest(api, threadId, "desc"),
+  ]);
+
+  const latestCompleted =
+    turnCompletedEventsSchema.parse(completedRaw)[0] ?? null;
+
+  if (
+    latestRequest !== null &&
+    (latestCompleted === null || latestCompleted.seq < latestRequest.seq)
+  ) {
+    return {
+      kind: "interrupted",
+      reason: "interrupted: the turn ended without completing",
+    };
+  }
+
+  if (latestCompleted === null) {
+    return { kind: "completed" };
+  }
+
+  switch (latestCompleted.data.status) {
+    case "completed":
+      return { kind: "completed" };
+    case "interrupted":
+      return {
+        kind: "interrupted",
+        reason: "interrupted: the turn was stopped before completing",
+      };
+    case "failed":
+      return {
+        kind: "failed",
+        error: latestCompleted.data.error?.message ?? null,
+      };
+  }
 }
 
 export async function automationRunOwnsLatestRequest(
@@ -142,12 +204,37 @@ export async function recoverAutomationAgentRun(
     }
 
     if (thread.status === "idle") {
-      closeAutomationRun(db, {
-        runId: args.run.id,
-        status: "succeeded",
-        threadId,
-        now: Date.now(),
-      });
+      const outcome = await readIdleTurnOutcome(api, threadId);
+
+      switch (outcome.kind) {
+        case "completed":
+          closeAutomationRun(db, {
+            runId: args.run.id,
+            status: "succeeded",
+            threadId,
+            now: Date.now(),
+          });
+          break;
+        case "interrupted":
+          closeAutomationRun(db, {
+            runId: args.run.id,
+            status: "skipped",
+            skipReason: outcome.reason,
+            threadId,
+            now: Date.now(),
+          });
+          break;
+        case "failed":
+          closeAutomationRun(db, {
+            runId: args.run.id,
+            status: "failed",
+            error: outcome.error ?? "Turn failed",
+            transientFailure: false,
+            threadId,
+            now: Date.now(),
+          });
+          break;
+      }
 
       return;
     }
