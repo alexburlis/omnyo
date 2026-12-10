@@ -345,6 +345,110 @@ describe("macos permission catcher runtime & routes", () => {
     ).toEqual([]);
   });
 
+  it("clears caught screenRecording issues as soon as live Screen Recording status is granted", async () => {
+    harness = await createTestAppHarness();
+
+    const { host, session } = seedHostSession(harness.deps, {
+      name: "Mac Pro",
+      platform: "darwin",
+    });
+
+    seedPrimaryHost(harness.deps, host.id);
+
+    let screenRecordingStatus: "denied" | "granted" | "unknown" | undefined =
+      "denied";
+
+    registerHostRpcResponder(harness, {
+      hostId: host.id,
+      sessionId: session.id,
+      handle: (request) => {
+        if (request.command.type === "host.macos_permissions") {
+          return {
+            ok: true,
+            result: {
+              platform: "darwin",
+              checkedAt: "2026-12-10T09:26:51.000Z",
+              overall: "ready",
+              fullDiskAccess: { status: "granted" },
+              ...(screenRecordingStatus === undefined
+                ? {}
+                : { screenRecording: { status: screenRecordingStatus } }),
+              launchAgentAttribution: {
+                status: "appBundle",
+                plistPath:
+                  "/Users/alex/Library/LaunchAgents/app.omnyo.private-coordinator.plist",
+                label: "app.omnyo.private-coordinator",
+                currentProgram: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+                appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+                appBundleInstalled: true,
+                plistUpdatedPendingRestart: false,
+                canRepairInApp: false,
+              },
+            },
+          };
+        }
+
+        throw new Error(`Unexpected command ${request.command.type}`);
+      },
+    });
+
+    observeDaemonEventsForMacosPermissions(harness.deps, {
+      hostId: host.id,
+      events: [
+        {
+          threadId: "thr_sr",
+          event: {
+            scope: { kind: "turn", turnId: "turn_sr" },
+            type: "item/completed",
+            threadId: "thr_sr",
+            providerThreadId: "prov_sr",
+            item: {
+              type: "toolCall",
+              id: "tool_sr",
+              tool: "capture_screen",
+              status: "failed",
+              error:
+                "CGWindowListCreateImage denied screen recording permission",
+            },
+          },
+        },
+      ],
+      now: new Date("2026-12-10T09:25:00.000Z"),
+    });
+
+    for (const status of ["denied", "unknown", undefined] as const) {
+      screenRecordingStatus = status;
+
+      const response = await harness.app.request(
+        `/api/v1/hosts/${host.id}/macos-permissions`,
+      );
+
+      expect(response.status).toBe(200);
+
+      const body = (await readJson(response)) as HostMacosPermissionsResponse;
+      expect(body.overall).toBe("needsAttention");
+      expect(body.caughtIssues.map((issue) => issue.permission)).toEqual([
+        "screenRecording",
+      ]);
+    }
+
+    screenRecordingStatus = "granted";
+
+    const grantedResponse = await harness.app.request(
+      `/api/v1/hosts/${host.id}/macos-permissions`,
+    );
+
+    expect(grantedResponse.status).toBe(200);
+
+    const grantedBody = (await readJson(
+      grantedResponse,
+    )) as HostMacosPermissionsResponse;
+
+    expect(grantedBody.overall).toBe("ready");
+    expect(grantedBody.screenRecording).toEqual({ status: "granted" });
+    expect(grantedBody.caughtIssues).toEqual([]);
+  });
+
   it("catches host RPC EPERM errors through callHostOnlineRpcForWork and exposes them in GET /hosts/:id/macos-permissions", async () => {
     harness = await createTestAppHarness();
 

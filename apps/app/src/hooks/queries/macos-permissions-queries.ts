@@ -83,6 +83,9 @@ export interface UseMacosPermissionsActionsArgs {
   fullDiskAccessStatus?:
     | HostMacosPermissionsResponse["fullDiskAccess"]["status"]
     | null;
+  screenRecordingStatus?:
+    | NonNullable<HostMacosPermissionsResponse["screenRecording"]>["status"]
+    | null;
   attributionStatus?:
     | HostMacosPermissionsResponse["launchAgentAttribution"]["status"]
     | null;
@@ -207,6 +210,7 @@ export function useMacosPermissionsActions({
   hostId,
   isThisMachine,
   fullDiskAccessStatus = null,
+  screenRecordingStatus = null,
   attributionStatus = null,
   pendingWhenIdle = false,
   onRecheck,
@@ -261,14 +265,23 @@ export function useMacosPermissionsActions({
   }, [attributionStatus, stopPolling]);
 
   useEffect(() => {
+    const polledPermission = settingsPollPermissionRef.current;
+
     if (
-      fullDiskAccessStatus === "granted" &&
-      settingsPollPermissionRef.current === "fullDiskAccess"
+      (polledPermission === "fullDiskAccess" &&
+        fullDiskAccessStatus === "granted") ||
+      (polledPermission === "screenRecording" &&
+        screenRecordingStatus === "granted")
     ) {
       stopSettingsPolling();
       desktopBrowser?.dismissMacosPermissionHelper?.();
     }
-  }, [desktopBrowser, fullDiskAccessStatus, stopSettingsPolling]);
+  }, [
+    desktopBrowser,
+    fullDiskAccessStatus,
+    screenRecordingStatus,
+    stopSettingsPolling,
+  ]);
 
   const effectiveRepairPhase: MacosLaunchAgentRepairPhase =
     attributionStatus === "appBundle"

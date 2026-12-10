@@ -12,6 +12,17 @@ export type MacosFullDiskAccessStatus = z.infer<
   typeof macosFullDiskAccessStatusSchema
 >;
 
+export const macosScreenRecordingStatusSchema = z.enum([
+  "granted",
+  "denied",
+  "unknown",
+  "notApplicable",
+]);
+
+export type MacosScreenRecordingStatus = z.infer<
+  typeof macosScreenRecordingStatusSchema
+>;
+
 export const macosLaunchAgentAttributionStatusSchema = z.enum([
   "appBundle",
   "standaloneNode",
@@ -108,6 +119,12 @@ export const macosPermissionsStatusSchema = z
         status: macosFullDiskAccessStatusSchema,
       })
       .strict(),
+    screenRecording: z
+      .object({
+        status: macosScreenRecordingStatusSchema,
+      })
+      .strict()
+      .optional(),
     launchAgentAttribution: z
       .object({
         status: macosLaunchAgentAttributionStatusSchema,

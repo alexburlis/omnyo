@@ -537,7 +537,10 @@ export function observeHostRpcErrorForMacosPermissions(
 export function reconcileCaughtMacosPermissions(
   db: DbConnection,
   hostId: string,
-  status: Pick<MacosPermissionsStatus, "platform" | "fullDiskAccess">,
+  status: Pick<
+    MacosPermissionsStatus,
+    "platform" | "fullDiskAccess" | "screenRecording"
+  >,
   now: Date = new Date(),
 ): MacosPermissionCaughtIssue[] {
   const state = getCatcherState(db);
@@ -558,6 +561,10 @@ export function reconcileCaughtMacosPermissions(
   if (status.fullDiskAccess.status === "granted") {
     byKind.delete("fullDiskAccess");
     byKind.delete("filesAndFolders");
+  }
+
+  if (status.screenRecording?.status === "granted") {
+    byKind.delete("screenRecording");
   }
 
   if (byKind.size === 0) {

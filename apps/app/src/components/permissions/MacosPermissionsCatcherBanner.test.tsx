@@ -319,4 +319,92 @@ describe("MacosPermissionsCatcherBannerView", () => {
       ).toBeTruthy(),
     );
   });
+
+  it("stops recovery polling and dismisses the helper when Screen Recording becomes granted", () => {
+    vi.useFakeTimers();
+
+    try {
+      const openMacosPrivacySettings = vi.fn();
+      const dismissMacosPermissionHelper = vi.fn();
+      const onRecheck = vi.fn();
+
+      window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo, {
+        ...createNoopDesktopBrowserApi(),
+        openMacosPrivacySettings,
+        dismissMacosPermissionHelper,
+      });
+
+      const screenRecordingIssue = {
+        permission: "screenRecording" as const,
+        source: "tool" as const,
+        summary: "Screen Recording permission blocked",
+        detail:
+          "macOS denied Screen Recording access while capturing display content.",
+        targetPath: null,
+        threadId: "thr_1",
+        detectedAt: "2026-12-10T09:25:00.000Z",
+        occurrenceCount: 1,
+      };
+
+      const deniedPermissions = makePermissions({
+        fullDiskAccess: { status: "granted" },
+        screenRecording: { status: "denied" },
+        caughtIssues: [screenRecordingIssue],
+      });
+
+      const { rerender } = render(
+        <MemoryRouter>
+          <MacosPermissionsCatcherBannerView
+            alert={{
+              kind: "caught",
+              host: macHost,
+              permissions: deniedPermissions,
+              issue: screenRecordingIssue,
+            }}
+            isThisMachine
+            onRecheck={onRecheck}
+            onDismissStatic={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open System Settings" }),
+      );
+      expect(openMacosPrivacySettings).toHaveBeenCalledWith("screenRecording");
+
+      vi.advanceTimersByTime(2_000);
+      expect(onRecheck).toHaveBeenCalledTimes(1);
+
+      const grantedPermissions = makePermissions({
+        fullDiskAccess: { status: "granted" },
+        screenRecording: { status: "granted" },
+        caughtIssues: [screenRecordingIssue],
+      });
+
+      rerender(
+        <MemoryRouter>
+          <MacosPermissionsCatcherBannerView
+            alert={{
+              kind: "caught",
+              host: macHost,
+              permissions: grantedPermissions,
+              issue: screenRecordingIssue,
+            }}
+            isThisMachine
+            onRecheck={onRecheck}
+            onDismissStatic={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+
+      expect(dismissMacosPermissionHelper).toHaveBeenCalledTimes(1);
+
+      onRecheck.mockClear();
+      vi.advanceTimersByTime(6_000);
+      expect(onRecheck).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

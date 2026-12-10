@@ -148,6 +148,7 @@ export function MacosPermissionsSection({
     hostId,
     isThisMachine,
     fullDiskAccessStatus: fdaStatus,
+    screenRecordingStatus: permissions.screenRecording?.status ?? null,
     attributionStatus: attribution.status,
     pendingWhenIdle: permissions.launchAgentRepair.pendingWhenIdle,
     onRecheck,

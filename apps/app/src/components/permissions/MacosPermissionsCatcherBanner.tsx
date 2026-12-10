@@ -285,6 +285,7 @@ export function MacosPermissionsCatcherBannerView({
     hostId: host.id,
     isThisMachine,
     fullDiskAccessStatus: permissions.fullDiskAccess.status,
+    screenRecordingStatus: permissions.screenRecording?.status ?? null,
     attributionStatus: attribution.status,
     pendingWhenIdle: permissions.launchAgentRepair.pendingWhenIdle,
     onRecheck,

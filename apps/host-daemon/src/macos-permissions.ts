@@ -18,6 +18,7 @@ import type {
   MacosLaunchAgentAttributionStatus,
   MacosPermissionsOverallStatus,
   MacosPermissionsStatus,
+  MacosScreenRecordingStatus,
 } from "@omnyo/host-daemon-contract";
 import { resolveHostPlatform } from "./host-platform.js";
 import { parseLaunchdPlist } from "./server-move/service-definition.js";
@@ -36,6 +37,9 @@ export interface InspectMacosPermissionsOptions {
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
   probePath?: (targetPath: string) => FullDiskAccessPathProbeResult;
+  probeScreenRecording?: () =>
+    | MacosScreenRecordingStatus
+    | Promise<MacosScreenRecordingStatus>;
   readPsOutput?: () => string | Promise<string>;
   readdir?: (dirPath: string) => string[];
   readFile?: (filePath: string) => string;
@@ -44,6 +48,14 @@ export interface InspectMacosPermissionsOptions {
 }
 
 const DEFAULT_MACOS_APP_BUNDLE = "/Applications/Omnyo.app";
+
+const SCREEN_RECORDING_PREFLIGHT_JXA = [
+  'ObjC.import("CoreGraphics");',
+  'ObjC.bindFunction("CGPreflightScreenCaptureAccess", ["bool", []]);',
+  "$.CGPreflightScreenCaptureAccess();",
+].join(" ");
+
+const SCREEN_RECORDING_PROBE_TIMEOUT_MS = 5_000;
 
 const execFileAsync = promisify(execFile);
 
@@ -93,6 +105,39 @@ function defaultProbePath(targetPath: string): FullDiskAccessPathProbeResult {
       return "missing";
     }
 
+    return "unknown";
+  }
+}
+
+export function parseScreenRecordingPreflightOutput(
+  stdout: string,
+): MacosScreenRecordingStatus {
+  const trimmed = stdout.trim();
+
+  if (trimmed === "true") {
+    return "granted";
+  }
+
+  if (trimmed === "false") {
+    return "denied";
+  }
+
+  return "unknown";
+}
+
+export async function defaultProbeScreenRecording(): Promise<MacosScreenRecordingStatus> {
+  try {
+    const { stdout } = await execFileAsync(
+      "/usr/bin/osascript",
+      ["-l", "JavaScript", "-e", SCREEN_RECORDING_PREFLIGHT_JXA],
+      {
+        encoding: "utf8",
+        timeout: SCREEN_RECORDING_PROBE_TIMEOUT_MS,
+      },
+    );
+
+    return parseScreenRecordingPreflightOutput(stdout);
+  } catch {
     return "unknown";
   }
 }
@@ -331,6 +376,7 @@ export async function inspectMacosPermissions(
       checkedAt,
       overall: "notApplicable",
       fullDiskAccess: { status: "notApplicable" },
+      screenRecording: { status: "notApplicable" },
       launchAgentAttribution: {
         status: "notApplicable",
         plistPath: null,
@@ -347,6 +393,10 @@ export async function inspectMacosPermissions(
   const homeDir = options.homeDir ?? homedir();
   const pid = options.pid ?? process.pid;
   const probePath = options.probePath ?? defaultProbePath;
+
+  const probeScreenRecording =
+    options.probeScreenRecording ?? defaultProbeScreenRecording;
+
   const readPsOutput = options.readPsOutput ?? defaultReadPsOutput;
   const readdir = options.readdir ?? defaultReaddir;
   const readFile = options.readFile ?? defaultReadFile;
@@ -354,7 +404,13 @@ export async function inspectMacosPermissions(
   const isExecutable = options.isExecutable ?? defaultIsExecutable;
 
   const fullDiskAccessStatus = resolveFullDiskAccessStatus(homeDir, probePath);
-  const ancestorCommands = parseAncestorCommands(pid, await readPsOutput());
+
+  const [psOutput, screenRecordingStatus] = await Promise.all([
+    readPsOutput(),
+    probeScreenRecording(),
+  ]);
+
+  const ancestorCommands = parseAncestorCommands(pid, psOutput);
 
   const appAncestorCommand =
     ancestorCommands.find((command) =>
@@ -412,6 +468,7 @@ export async function inspectMacosPermissions(
     checkedAt,
     overall,
     fullDiskAccess: { status: fullDiskAccessStatus },
+    screenRecording: { status: screenRecordingStatus },
     launchAgentAttribution: {
       status: attributionStatus,
       plistPath: matchingLaunchAgent?.plistPath ?? null,

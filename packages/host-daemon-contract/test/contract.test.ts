@@ -420,6 +420,7 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
     checkedAt: "2026-12-09T15:00:00.000Z",
     overall: "ready",
     fullDiskAccess: { status: "granted" },
+    screenRecording: { status: "granted" },
     launchAgentAttribution: {
       status: "appBundle",
       plistPath:

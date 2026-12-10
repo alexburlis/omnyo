@@ -1,6 +1,9 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { inspectMacosPermissions } from "./macos-permissions.js";
+import {
+  inspectMacosPermissions,
+  parseScreenRecordingPreflightOutput,
+} from "./macos-permissions.js";
 
 function coordinatorPlist(programArgs: string[]): string {
   const argsXml = programArgs
@@ -55,6 +58,9 @@ describe("inspectMacosPermissions", () => {
       probePath: () => {
         throw new Error("should not probe non-macOS hosts");
       },
+      probeScreenRecording: () => {
+        throw new Error("should not probe Screen Recording on non-macOS hosts");
+      },
     });
 
     expect(result).toEqual({
@@ -62,6 +68,7 @@ describe("inspectMacosPermissions", () => {
       checkedAt: "2026-12-09T15:00:00.000Z",
       overall: "notApplicable",
       fullDiskAccess: { status: "notApplicable" },
+      screenRecording: { status: "notApplicable" },
       launchAgentAttribution: {
         status: "notApplicable",
         plistPath: null,
@@ -98,6 +105,7 @@ describe("inspectMacosPermissions", () => {
         target === "/Library/Application Support/com.apple.TCC/TCC.db"
           ? "granted"
           : "missing",
+      probeScreenRecording: () => "granted",
       readPsOutput: () =>
         [
           " 6100     1 /Applications/Omnyo.app/Contents/MacOS/Omnyo /Users/alex/.omnyo/bin/launchd-supervisor.mjs",
@@ -125,6 +133,7 @@ describe("inspectMacosPermissions", () => {
       checkedAt: "2026-12-09T15:00:00.000Z",
       overall: "ready",
       fullDiskAccess: { status: "granted" },
+      screenRecording: { status: "granted" },
       launchAgentAttribution: {
         status: "appBundle",
         plistPath,
@@ -149,6 +158,7 @@ describe("inspectMacosPermissions", () => {
       canonicalPath: (target) => target,
       isExecutable: () => true,
       probePath: () => "denied",
+      probeScreenRecording: () => "denied",
       readPsOutput: () =>
         " 9001     1 /Applications/Omnyo.app/Contents/MacOS/Omnyo daemon.js",
       readdir: () => [],
@@ -156,6 +166,7 @@ describe("inspectMacosPermissions", () => {
 
     expect(result.overall).toBe("needsAttention");
     expect(result.fullDiskAccess).toEqual({ status: "denied" });
+    expect(result.screenRecording).toEqual({ status: "denied" });
     expect(result.launchAgentAttribution.status).toBe("appBundle");
   });
 
@@ -179,6 +190,7 @@ describe("inspectMacosPermissions", () => {
       isExecutable: (path) =>
         path === "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
       probePath: () => "denied",
+      probeScreenRecording: () => "denied",
       readPsOutput: () =>
         " 6109     1 /Users/alex/.nvm/versions/node/v24.22.1/bin/node omnyo-app.js",
       readdir: () => ["app.omnyo.private-coordinator.plist"],
@@ -227,6 +239,7 @@ describe("inspectMacosPermissions", () => {
       canonicalPath: (target) => target,
       isExecutable: () => true,
       probePath: () => "granted",
+      probeScreenRecording: () => "unknown",
       readPsOutput: () => " 7777     1 /opt/homebrew/bin/node daemon.js",
       readdir: () => ["app.omnyo.host-daemon.example.plist"],
       readFile: () =>
@@ -263,12 +276,14 @@ describe("inspectMacosPermissions", () => {
       canonicalPath: (target) => target,
       isExecutable: () => true,
       probePath: () => "granted",
+      probeScreenRecording: () => "denied",
       readPsOutput: () => " 5150     1 /opt/homebrew/bin/node dev-daemon.js",
       readdir: () => [],
     });
 
     expect(result.overall).toBe("ready");
     expect(result.fullDiskAccess).toEqual({ status: "granted" });
+    expect(result.screenRecording).toEqual({ status: "denied" });
     expect(result.launchAgentAttribution).toEqual({
       status: "directProcess",
       plistPath: null,
@@ -279,5 +294,15 @@ describe("inspectMacosPermissions", () => {
       plistUpdatedPendingRestart: false,
       canRepairInApp: false,
     });
+  });
+
+  it("parses CGPreflightScreenCaptureAccess JXA output accurately", () => {
+    expect(parseScreenRecordingPreflightOutput("true\n")).toBe("granted");
+    expect(parseScreenRecordingPreflightOutput("false\n")).toBe("denied");
+    expect(parseScreenRecordingPreflightOutput("  true  ")).toBe("granted");
+    expect(parseScreenRecordingPreflightOutput("")).toBe("unknown");
+    expect(parseScreenRecordingPreflightOutput("execution error")).toBe(
+      "unknown",
+    );
   });
 });
