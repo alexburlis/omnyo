@@ -58,7 +58,7 @@ vi.mock("ws", async (importOriginal) => {
 
 import { computeNetworkFingerprint, ConnectTunnel } from "./tunnel.js";
 import type { SharedCredential } from "./account-client.js";
-import { DEFAULT_CONNECT_BASE_URL } from "@omnyo/connect-client";
+import { DEFAULT_BASE_URL } from "@omnyo/connect-client";
 
 const SERVER_CREDENTIAL: SharedCredential = {
   baseUrl: TEST_ACCOUNT.baseUrl,
@@ -106,7 +106,7 @@ function createTunnelFixture(
     shares,
     readCredential: read,
     confirmRefusedCredential: confirmRefused,
-    defaultBaseUrl: DEFAULT_CONNECT_BASE_URL,
+    defaultBaseUrl: DEFAULT_BASE_URL,
     enabled: true,
     getLoopbackBaseUrl: () => "http://127.0.0.1:38886",
     log: pluginOmnyo.log,

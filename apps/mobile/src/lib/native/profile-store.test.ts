@@ -28,8 +28,16 @@ vi.mock("expo-secure-store", () => ({
   },
 }));
 
+vi.mock("react-native", () => ({ AppState: {} }));
+
+vi.mock("@react-native-cookies/cookies", () => ({
+  default: { set: vi.fn() },
+}));
+
+vi.mock("react-native-mmkv", () => ({ createMMKV: vi.fn() }));
+
 it("opens a fresh private installation with no saved server and writes nothing", async () => {
-  const { getProfileStore } = await import("./profile-store");
+  const { getProfileStore } = await import("./bindings");
 
   expect(await getProfileStore().load()).toMatchObject({
     status: "ready",

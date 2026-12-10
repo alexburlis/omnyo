@@ -2,7 +2,7 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import { getTunnelProof } from "@omnyo/tunnel-client";
 import { createAccountClient } from "./account-client.js";
 import { AccountLink } from "./account-link.js";
-import { resolveDefaultConnectBaseUrl } from "@omnyo/connect-client";
+import { resolveDefaultBaseUrl } from "@omnyo/connect-client";
 import { registerConnectCli } from "./cli.js";
 import { HostedConnectApi } from "./hosted.js";
 import { ShareHostResolver } from "./hosts.js";
@@ -85,7 +85,7 @@ export function createConnectPlugin(options: ConnectPluginOptions = {}) {
       readCredential: () => account.connectCredential(),
       confirmRefusedCredential: (credential) =>
         account.confirmRefusedCredential(credential),
-      defaultBaseUrl: resolveDefaultConnectBaseUrl(process.env),
+      defaultBaseUrl: resolveDefaultBaseUrl(process.env),
       enabled: currentSettings.remoteAccess,
       getLoopbackBaseUrl,
       tunnelProofToken: () => getTunnelProof(api.server.loopbackBaseUrl),

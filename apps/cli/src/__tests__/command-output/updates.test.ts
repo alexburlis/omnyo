@@ -389,7 +389,7 @@ describe("omnyo updates app command output", () => {
         lastResult: null,
         newTurnsPausedForUpdate: false,
         runningThreadCount: 0,
-        support: { kind: "supported", mode: "npm" },
+        support: { kind: "supported", mode: "private" },
       },
     });
 
@@ -428,7 +428,10 @@ describe("omnyo updates app command output", () => {
 
   it("omnyo updates app apply confirms before interrupting threads, then follows the restart", async () => {
     const statuses = [
-      appUpdateStatus({ runningThreadCount: 2 }),
+      appUpdateStatus({
+        runningThreadCount: 2,
+        support: { kind: "supported", mode: "source" },
+      }),
       appUpdateStatus({
         activity: {
           output: [],
@@ -638,7 +641,10 @@ describe("omnyo updates app command output", () => {
     const apply = vi.fn(async () => appUpdateStatus());
     stubServerApi({
       "v1.system.app-update.$get": vi.fn(async () =>
-        appUpdateStatus({ runningThreadCount: 1 }),
+        appUpdateStatus({
+          runningThreadCount: 1,
+          support: { kind: "supported", mode: "source" },
+        }),
       ),
       "v1.system.app-update.apply.$post": apply,
     });

@@ -3,17 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   UpdateCheckResult,
   UpdateDownloadedEvent,
-  UpdateInfo,
 } from "electron-updater";
 import {
   createDesktopAutoUpdateService,
   shouldEnableDesktopAutoUpdate,
-  type DesktopAutoUpdateAvailableHandler,
   type DesktopAutoUpdateDownloadedHandler,
   type DesktopAutoUpdateErrorArgs,
   type DesktopAutoUpdateErrorHandler,
   type DesktopAutoUpdateLogger,
-  type DesktopAutoUpdateNotAvailableHandler,
   type DesktopAutoUpdaterAdapter,
 } from "../src/desktop-auto-update.js";
 import { type DesktopAutoUpdateFeedConfig } from "../src/desktop-update-provider.js";
@@ -37,17 +34,12 @@ class DesktopAutoUpdaterAdapterStub implements DesktopAutoUpdaterAdapter {
   feedConfigs: DesktopAutoUpdateFeedConfig[] = [];
   forceDevUpdateConfig: boolean | null = null;
   logger: DesktopAutoUpdateLogger | null = null;
-  quitAndInstallCalls = 0;
   updateCheckResult: UpdateCheckResult | null = null;
   updateCheckError: Error | null = null;
 
   private readonly errorHandlers = new Set<DesktopAutoUpdateErrorHandler>();
-  private readonly updateAvailableHandlers =
-    new Set<DesktopAutoUpdateAvailableHandler>();
   private readonly updateDownloadedHandlers =
     new Set<DesktopAutoUpdateDownloadedHandler>();
-  private readonly updateNotAvailableHandlers =
-    new Set<DesktopAutoUpdateNotAvailableHandler>();
 
   checkForUpdates(): Promise<UpdateCheckResult | null> {
     this.checkForUpdatesCalls += 1;
@@ -71,21 +63,9 @@ class DesktopAutoUpdaterAdapterStub implements DesktopAutoUpdaterAdapter {
     }
   }
 
-  emitUpdateAvailable(info: UpdateInfo): void {
-    for (const handler of this.updateAvailableHandlers) {
-      handler(info);
-    }
-  }
-
   emitUpdateDownloaded(event: UpdateDownloadedEvent): void {
     for (const handler of this.updateDownloadedHandlers) {
       handler(event);
-    }
-  }
-
-  emitUpdateNotAvailable(info: UpdateInfo): void {
-    for (const handler of this.updateNotAvailableHandlers) {
-      handler(info);
     }
   }
 
@@ -93,20 +73,8 @@ class DesktopAutoUpdaterAdapterStub implements DesktopAutoUpdaterAdapter {
     this.errorHandlers.add(handler);
   }
 
-  onUpdateAvailable(handler: DesktopAutoUpdateAvailableHandler): void {
-    this.updateAvailableHandlers.add(handler);
-  }
-
   onUpdateDownloaded(handler: DesktopAutoUpdateDownloadedHandler): void {
     this.updateDownloadedHandlers.add(handler);
-  }
-
-  onUpdateNotAvailable(handler: DesktopAutoUpdateNotAvailableHandler): void {
-    this.updateNotAvailableHandlers.add(handler);
-  }
-
-  quitAndInstall(): void {
-    this.quitAndInstallCalls += 1;
   }
 
   setAutoDownload(enabled: boolean): void {
@@ -310,7 +278,6 @@ describe("desktop auto-update scheduler integration", () => {
     await owner.checkForUpdates();
     expect(updater.downloadUpdateCalls).toBe(1);
     expect(updater.autoInstallOnAppQuit).toBe(false);
-    expect(updater.quitAndInstallCalls).toBe(0);
   });
 
   it("rechecks the feed for newer releases without re-downloading the already downloaded candidate", async () => {

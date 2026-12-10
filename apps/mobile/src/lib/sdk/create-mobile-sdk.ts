@@ -1,5 +1,6 @@
 import {
   createBrowserOmnyoSdk,
+  realtimeUrlForServer,
   type BrowserOmnyoSdk,
 } from "@omnyo/sdk/browser";
 import type { ServerProfile } from "../profiles/profile";
@@ -8,7 +9,6 @@ import {
   type CreateMobileRealtimeOptions,
   type MobileRealtime,
 } from "../realtime/mobile-realtime";
-import { realtimeUrlForServer } from "../realtime/realtime-url";
 import { createRealtimeSocketFactory } from "../realtime/socket";
 import { createMobileFetch, type MobileFetchOptions } from "./mobile-fetch";
 

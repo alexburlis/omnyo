@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { terminateChildProcess } from "@omnyo/config/child-process-exit";
 
 export type LaunchdSupervisorState =
   | { phase: "starting" }
@@ -106,43 +107,15 @@ export function isDirectExecution(
 }
 
 function stopAuxiliaryProcess(auxiliary: ChildProcess | null): Promise<void> {
-  if (
-    auxiliary === null ||
-    auxiliary.exitCode !== null ||
-    auxiliary.signalCode !== null
-  ) {
+  if (auxiliary === null) {
     return Promise.resolve();
   }
 
-  return new Promise<void>((resolvePromise) => {
-    let settled = false;
-
-    const finish = () => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      clearTimeout(killTimer);
-      resolvePromise();
-    };
-
-    const killTimer = setTimeout(() => {
-      try {
-        auxiliary.kill("SIGKILL");
-      } catch {
-        finish();
-      }
-    }, 500);
-
-    auxiliary.once("exit", finish);
-    auxiliary.once("error", finish);
-
-    try {
-      auxiliary.kill("SIGTERM");
-    } catch {
-      finish();
-    }
+  return terminateChildProcess({
+    childProcess: auxiliary,
+    killTimeoutMs: 500,
+    signal: "SIGTERM",
+    timeoutMs: 500,
   });
 }
 

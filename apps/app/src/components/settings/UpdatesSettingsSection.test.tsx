@@ -401,7 +401,7 @@ const makeAppUpdateStatus = (
   lastResult: null,
   newTurnsPausedForUpdate: false,
   runningThreadCount: 0,
-  support: { kind: "supported", mode: "npm" },
+  support: { kind: "supported", mode: "source" },
   ...overrides,
 });
 
@@ -1807,44 +1807,6 @@ describe("UpdatesSettingsSection", () => {
       );
     },
   );
-
-  it("retries an unavailable release check from the app row", async () => {
-    mockAppUpdate({
-      available: null,
-      blocked: {
-        reason: "fetch-failed",
-        message: "Couldn't check npm for a newer release.",
-      },
-    });
-    setInventory({ systemVersion: makeSystemVersion({ latestVersion: null }) });
-    renderSection();
-
-    const retry = await screen.findByRole("button", {
-      name: "Latest unknown · Retry the release check",
-    });
-
-    expect(
-      screen.getByText("Couldn't check npm for a newer release."),
-    ).toBeDefined();
-    expect(retry.querySelector('[data-icon="CircleQuestion"]')).toBeNull();
-    await waitFor(() =>
-      expect(
-        btn("Latest unknown · Retry the release check").hasAttribute(
-          "disabled",
-        ),
-      ).toBe(false),
-    );
-
-    vi.mocked(sdk.system.version).mockClear();
-    mockAppUpdate({ available: null, blocked: null });
-    fireEvent.click(btn("Latest unknown · Retry the release check"));
-    await waitFor(() =>
-      expect(sdk.system.version).toHaveBeenCalledWith({ force: true }),
-    );
-    await waitFor(() =>
-      expect(qBtn("Latest unknown · Retry the release check")).toBeNull(),
-    );
-  });
 
   it("shows why a source checkout could not check for updates", async () => {
     mockAppUpdate({

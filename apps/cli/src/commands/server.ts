@@ -19,6 +19,7 @@ import type {
 } from "@omnyo/server-contract";
 import { action, CliExitError } from "../action.js";
 import { createCliOmnyoSdk } from "../client.js";
+import { resolveCliDataDir } from "../data-dir.js";
 import { resolveOmnyoCliVersion } from "../version.js";
 import { confirmDestructiveAction, outputJson } from "./helpers.js";
 import { resolveMachineHostId } from "./machine.js";
@@ -26,7 +27,6 @@ import {
   importServerArchive,
   isDefaultDataDir,
   probeMovedServer,
-  resolveLocalDataDir,
   unlockServerCopy,
 } from "./server-local.js";
 import {
@@ -769,7 +769,7 @@ export function registerServerCommands(
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (file: string, opts: LocalServerCommandOptions) => {
-        const dataDir = resolveLocalDataDir(opts.dataDir);
+        const dataDir = resolveCliDataDir(process.env, opts.dataDir);
 
         const result = await importServerArchive({
           archivePath: resolve(file),
@@ -821,7 +821,7 @@ export function registerServerCommands(
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (opts: UnlockCommandOptions) => {
-        const dataDir = resolveLocalDataDir(opts.dataDir);
+        const dataDir = resolveCliDataDir(process.env, opts.dataDir);
         const lock = await readServerMovedFile(dataDir);
 
         if (lock === null) {
@@ -918,7 +918,7 @@ export function registerServerCommands(
             opts.yes
               ? Promise.resolve(true)
               : confirmDestructiveAction(message),
-          dataDir: resolveLocalDataDir(opts.dataDir),
+          dataDir: resolveCliDataDir(process.env, opts.dataDir),
           installerOutput: opts.json ? "stderr" : "stdout",
           report: (line) => console.error(line),
         });
@@ -945,7 +945,7 @@ export function registerServerCommands(
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (opts: LocalServerCommandOptions) => {
-        const dataDir = resolveLocalDataDir(opts.dataDir);
+        const dataDir = resolveCliDataDir(process.env, opts.dataDir);
 
         if (!existsSync(join(dataDir, SERVER_CONNECT_HOLD_FILE_NAME))) {
           if (!outputJson(opts, { dataDir, connectHoldRemoved: false })) {
@@ -990,7 +990,7 @@ export function registerServerCommands(
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (opts: LocalServerCommandOptions) => {
-        const dataDir = resolveLocalDataDir(opts.dataDir);
+        const dataDir = resolveCliDataDir(process.env, opts.dataDir);
         const lock = await readServerMovedFile(dataDir);
 
         if (lock === null || lock.oldCopyEntries.length === 0) {

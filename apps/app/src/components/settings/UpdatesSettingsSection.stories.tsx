@@ -57,7 +57,7 @@ const IN_APP_UPDATE: SystemAppUpdateStatus = {
   lastResult: null,
   newTurnsPausedForUpdate: false,
   runningThreadCount: 0,
-  support: { kind: "supported", mode: "npm" },
+  support: { kind: "supported", mode: "private" },
 };
 
 const DESKTOP_UPDATE = {

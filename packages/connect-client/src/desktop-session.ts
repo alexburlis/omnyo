@@ -1,6 +1,5 @@
 import { z } from "zod";
-import type { ConnectCredential } from "./credential.js";
-import { ConnectListError } from "./errors.js";
+import { requestConnectJson, type ConnectRequestAuth } from "./http-json.js";
 
 const desktopSessionResponseSchema = z.object({
   cookie: z.object({
@@ -14,47 +13,16 @@ const desktopSessionResponseSchema = z.object({
 export type DesktopSession = z.infer<typeof desktopSessionResponseSchema>;
 
 export async function fetchDesktopSession(
-  credential: ConnectCredential,
+  auth: ConnectRequestAuth,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<DesktopSession> {
-  const url = `${credential.serverUrl.replace(/\/$/, "")}/api/connect/desktop-session`;
-  let response: Response;
-
-  try {
-    response = await fetchImpl(url, {
-      method: "POST",
-      redirect: "error",
-      headers: { "x-omnyo-connect-machine": credential.credential },
-    });
-  } catch (error) {
-    throw new ConnectListError(
-      "network",
-      error instanceof Error ? error.message : String(error),
-    );
-  }
-
-  if (response.status === 401 || response.status === 403) {
-    throw new ConnectListError(
-      "unauthorized",
-      "Desktop session not authorized",
-    );
-  }
-
-  if (!response.ok) {
-    throw new ConnectListError(
-      "network",
-      `Desktop session failed (${response.status})`,
-    );
-  }
-
-  const parsed = desktopSessionResponseSchema.safeParse(await response.json());
-
-  if (!parsed.success) {
-    throw new ConnectListError(
-      "invalid_response",
-      "Desktop session response failed schema validation",
-    );
-  }
-
-  return parsed.data;
+  return await requestConnectJson({
+    auth,
+    path: "/api/connect/desktop-session",
+    method: "POST",
+    label: "Desktop session",
+    unauthorizedMessage: "Desktop session not authorized",
+    schema: desktopSessionResponseSchema,
+    fetchImpl,
+  });
 }

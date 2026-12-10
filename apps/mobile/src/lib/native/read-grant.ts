@@ -7,7 +7,7 @@ import {
 } from "@omnyo/client-core/mobile-bridge";
 import type { ServerProfile } from "../profiles/profile";
 import { createReadGrantStore } from "../session/read-grant-store";
-import { expoSecureStorage } from "./expo-secure-storage";
+import { expoSecureStorage } from "./bindings";
 import { isShellNavigation, parseServerUrl } from "../shell/shell-url";
 
 export const nativeReadGrantStore = createReadGrantStore(expoSecureStorage);

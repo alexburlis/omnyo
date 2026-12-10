@@ -12,10 +12,13 @@ export {
 export { ConnectListError } from "./errors.js";
 
 export {
+  fetchAccountServerHandles,
   listAccountServers,
   type AccountServerWithUrl,
   type ListAccountServersResult,
 } from "./list-servers.js";
+
+export type { ConnectRequestAuth } from "./http-json.js";
 
 export { fetchDesktopSession, type DesktopSession } from "./desktop-session.js";
 
@@ -39,11 +42,9 @@ export {
 
 export {
   DEFAULT_BASE_URL,
-  DEFAULT_CONNECT_BASE_URL,
   isAllowedBaseUrl,
   normalizeOrigin,
   resolveDefaultBaseUrl,
-  resolveDefaultConnectBaseUrl,
   type BaseUrlAllowed,
 } from "./base-url.js";
 

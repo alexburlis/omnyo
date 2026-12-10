@@ -8,7 +8,7 @@ import {
   type HapticKind,
   type HapticsPreferenceStore,
 } from "./haptics-policy";
-import { getPreferencesStorage } from "../native/preferences-storage";
+import { getPreferencesStorage } from "../native";
 
 let store: HapticsPreferenceStore | null = null;
 

@@ -28,10 +28,7 @@ import {
 import plugin from "./server.js";
 import { createConnectPlugin } from "./plugin.js";
 import { ConnectTunnel } from "./tunnel.js";
-import {
-  DEFAULT_CONNECT_BASE_URL,
-  resolveDefaultConnectBaseUrl,
-} from "@omnyo/connect-client";
+import { DEFAULT_BASE_URL, resolveDefaultBaseUrl } from "@omnyo/connect-client";
 import type { ConnectStatus } from "./types.js";
 import { ShareHostResolver } from "./hosts.js";
 import {
@@ -102,25 +99,25 @@ function createConnectFakeHost(options?: {
   });
 }
 
-describe("resolveDefaultConnectBaseUrl", () => {
+describe("resolveDefaultBaseUrl", () => {
   it("uses the local Cloud origin only in development", () => {
     expect(
-      resolveDefaultConnectBaseUrl({
+      resolveDefaultBaseUrl({
         NODE_ENV: "development",
         OMNYO_DEV_CONNECT_BASE_URL: "http://omnyo.localhost:42745/",
       }),
     ).toBe("http://omnyo.localhost:42745");
     expect(
-      resolveDefaultConnectBaseUrl({
+      resolveDefaultBaseUrl({
         NODE_ENV: "production",
         OMNYO_DEV_CONNECT_BASE_URL: "http://omnyo.localhost:42745",
       }),
-    ).toBe(DEFAULT_CONNECT_BASE_URL);
-    expect(resolveDefaultConnectBaseUrl({ NODE_ENV: "development" })).toBe(
-      DEFAULT_CONNECT_BASE_URL,
+    ).toBe(DEFAULT_BASE_URL);
+    expect(resolveDefaultBaseUrl({ NODE_ENV: "development" })).toBe(
+      DEFAULT_BASE_URL,
     );
     expect(
-      resolveDefaultConnectBaseUrl({
+      resolveDefaultBaseUrl({
         NODE_ENV: "development",
         OMNYO_DEV_CONNECT_BASE_URL: "https://stg.omnyo.link/",
       }),
@@ -139,7 +136,7 @@ describe("resolveDefaultConnectBaseUrl", () => {
       "not a url",
     ]) {
       expect(() =>
-        resolveDefaultConnectBaseUrl({
+        resolveDefaultBaseUrl({
           NODE_ENV: "development",
           OMNYO_DEV_CONNECT_BASE_URL: value,
         }),
@@ -916,7 +913,7 @@ describe("ConnectTunnel share activation", () => {
       shares,
       readCredential: async () => null,
       confirmRefusedCredential: async () => undefined,
-      defaultBaseUrl: DEFAULT_CONNECT_BASE_URL,
+      defaultBaseUrl: DEFAULT_BASE_URL,
       enabled: true,
       getLoopbackBaseUrl: () => "http://127.0.0.1:38886",
       log: pluginOmnyo.log,
@@ -983,7 +980,7 @@ describe("ConnectTunnel share activation", () => {
       shares,
       readCredential: async () => null,
       confirmRefusedCredential: async () => undefined,
-      defaultBaseUrl: DEFAULT_CONNECT_BASE_URL,
+      defaultBaseUrl: DEFAULT_BASE_URL,
       enabled: true,
       getLoopbackBaseUrl: () => "http://127.0.0.1:38886",
       log: pluginOmnyo.log,
@@ -3201,7 +3198,7 @@ describe("connect CLI", () => {
       });
 
       for (const [env, expected] of [
-        [{ NODE_ENV: "production" }, DEFAULT_CONNECT_BASE_URL],
+        [{ NODE_ENV: "production" }, DEFAULT_BASE_URL],
         [
           {
             NODE_ENV: "development",
@@ -3217,7 +3214,7 @@ describe("connect CLI", () => {
           "http://omnyo.localhost:42745",
         ],
       ] as const) {
-        expect(resolveDefaultConnectBaseUrl(env)).toBe(expected);
+        expect(resolveDefaultBaseUrl(env)).toBe(expected);
       }
 
       for (const badOrigin of [
@@ -3226,7 +3223,7 @@ describe("connect CLI", () => {
         "https://evil.example/path",
       ]) {
         expect(() =>
-          resolveDefaultConnectBaseUrl({
+          resolveDefaultBaseUrl({
             NODE_ENV: "development",
             OMNYO_DEV_CONNECT_BASE_URL: badOrigin,
           }),

@@ -70,7 +70,7 @@ class FakeLauncher implements LauncherChannel {
         activity: { phase: "idle" },
         current: { kind: "npm", packageRoot: "/pkg/1.0.0", version: "1.0.0" },
         lastResult: null,
-        mode: "npm",
+        mode: "private",
         ...status,
       });
     }
@@ -97,7 +97,7 @@ function createService(args: {
   appSurface?: "desktop" | "web";
   isDevelopment?: boolean;
   launcher?: FakeLauncher | null;
-  mode?: "npm" | "source" | null;
+  mode?: "private" | "source" | null;
   now?: () => number;
   runningThreads?: number;
 }) {
@@ -114,7 +114,7 @@ function createService(args: {
     dataDir: "/unused-data-dir",
     launcher,
     logger: testLogger,
-    mode: args.mode === undefined ? "npm" : args.mode,
+    mode: args.mode === undefined ? "private" : args.mode,
     notifyChanged,
     ...(args.now === undefined ? {} : { now: args.now }),
     setDraining: vi.fn(),
@@ -179,7 +179,11 @@ describe("app update service", () => {
         phase: "preparing",
         startedAt: "2026-09-23T00:00:00.000Z",
         step: "Downloading omnyo-app 1.1.0",
-        target: { kind: "npm", version: "1.1.0" },
+        target: {
+          kind: "private",
+          runtimeSha256: "a".repeat(64),
+          version: "1.1.0",
+        },
         targetVersion: "1.1.0",
       },
     });
@@ -207,7 +211,11 @@ describe("app update service", () => {
   });
 
   it.each([
-    { kind: "npm" as const, version: "1.1.0" },
+    {
+      kind: "private" as const,
+      runtimeSha256: "a".repeat(64),
+      version: "1.1.0",
+    },
     { kind: "source" as const, commit: "b".repeat(40) },
   ])("maps $kind launcher status into activity and result", async (target) => {
     const { launcher, notifyChanged, service } = createService({});
@@ -2057,7 +2065,7 @@ describe("launcher channel", () => {
         activity: { phase: "idle" },
         current: { kind: "npm", packageRoot: "/pkg", version: "1.0.0" },
         lastResult: null,
-        mode: "npm",
+        mode: "private",
       },
     });
 
@@ -2076,8 +2084,11 @@ describe("launcher channel", () => {
 });
 
 describe("unpublished Omnyo registry admission", () => {
-  it("refuses unsupported npm mode without asking a provider or interrupting work", async () => {
-    const { service, launcher } = createService({ runningThreads: 2 });
+  it("refuses unmanaged mode without asking a provider or interrupting work", async () => {
+    const { service, launcher } = createService({
+      mode: null,
+      runningThreads: 2,
+    });
 
     const lookup = vi
       .spyOn(globalThis, "fetch")
@@ -2108,7 +2119,6 @@ describe("unpublished Omnyo registry admission", () => {
 
 describe("unpublished Omnyo ready-status admission", () => {
   it.each([
-    { label: "public registry", options: { mode: "npm" }, reason: "unmanaged" },
     { label: "unmanaged", options: { mode: null }, reason: "unmanaged" },
     {
       label: "desktop",
@@ -2134,11 +2144,11 @@ describe("unpublished Omnyo ready-status admission", () => {
 
       try {
         launcher?.push({
-          mode: options.mode === "npm" ? "npm" : "source",
+          mode: options.mode ?? "source",
           activity: {
             phase: "ready",
             startedAt: "2026-11-04T00:00:00.000Z",
-            target: { kind: "npm", version: "1.1.0" },
+            target: { kind: "source", commit: COMMIT_B },
             targetVersion: "1.1.0",
           },
         });

@@ -57,7 +57,6 @@ class FixtureUpdater extends EventEmitter implements DesktopAutoUpdaterAdapter {
   feed: DesktopAutoUpdateFeedConfig | null = null;
   autoInstallOnAppQuit: boolean | null = null;
   downloads = 0;
-  installs = 0;
   checks = 0;
   async checkForUpdates(): Promise<UpdateCheckResult> {
     this.checks += 1;
@@ -72,17 +71,8 @@ class FixtureUpdater extends EventEmitter implements DesktopAutoUpdaterAdapter {
   onError(handler: (args: DesktopAutoUpdateErrorArgs) => void): void {
     this.on("failure", handler);
   }
-  onUpdateAvailable(handler: (info: UpdateInfo) => void): void {
-    this.on("available", handler);
-  }
   onUpdateDownloaded(handler: (event: UpdateDownloadedEvent) => void): void {
     this.on("downloaded", handler);
-  }
-  onUpdateNotAvailable(handler: (info: UpdateInfo) => void): void {
-    this.on("unavailable", handler);
-  }
-  quitAndInstall(): void {
-    this.installs += 1;
   }
   setAutoDownload(): void {}
   setAutoInstallOnAppQuit(enabled: boolean): void {
@@ -98,12 +88,14 @@ class FixtureUpdater extends EventEmitter implements DesktopAutoUpdaterAdapter {
 function createService(
   updater: FixtureUpdater,
   configuredFeed: DesktopAutoUpdateFeedConfig | null = feed,
+  isInstalling?: () => boolean,
 ) {
   return createDesktopAutoUpdateService({
     currentVersion: "0.46.1",
     enabled: true,
     feedConfig: configuredFeed,
     forceDevUpdateConfig: false,
+    ...(isInstalling === undefined ? {} : { isInstalling }),
     logger,
     platform: "macos",
     updater,
@@ -119,22 +111,6 @@ async function downloadCandidate(
     ...update,
     downloadedFile: "/owned-fixture/update.zip",
   });
-}
-
-function lifecycle(calls: string[], refusal: string | null = null) {
-  return {
-    async acquireInstallHold(): Promise<void> {
-      calls.push("hold");
-
-      if (refusal !== null) throw new Error(refusal);
-    },
-    async stageNativeUpdate(): Promise<void> {
-      calls.push("native-ready");
-    },
-    async finishQuit(): Promise<void> {
-      calls.push("shutdown");
-    },
-  };
 }
 
 describe("private update lifecycle", () => {
@@ -186,99 +162,33 @@ describe("private update lifecycle", () => {
     expect(updater.downloads).toBe(0);
   });
 
-  it.each([
-    "active turn",
-    "pending plugin load",
-    "unknown local owner",
-    "admission hold exists",
-    "owner unavailable",
-  ])("refuses %s before native staging or runtime shutdown", async (reason) => {
+  it("skips background checks and preserves the downloaded candidate while private installation is active", async () => {
     const updater = new FixtureUpdater();
-    const service = createService(updater);
+    let installing = false;
+    const service = createService(updater, feed, () => installing);
     await downloadCandidate(updater, service);
-    const calls: string[] = [];
-    await expect(
-      Promise.resolve().then(() =>
-        service.installUpdate(lifecycle(calls, reason)),
-      ),
-    ).rejects.toThrow(reason);
-    expect(calls).toEqual(["hold"]);
-    expect(updater.installs).toBe(0);
-    expect(service.getInfo().updateDownloaded).toBe(true);
-  });
+    const downloaded = service.getDownloadedCandidate();
 
-  it("waits for native signature acceptance before shutdown and one install", async () => {
-    const updater = new FixtureUpdater();
-    const service = createService(updater);
-    await downloadCandidate(updater, service);
-    const calls: string[] = [];
-    await service.installUpdate(lifecycle(calls));
-    expect(calls).toEqual(["hold", "native-ready", "shutdown"]);
-    expect(updater.installs).toBe(1);
-  });
+    installing = true;
+    await service.checkForUpdates();
+    expect(updater.checks).toBe(1);
+    updater.emit("failure", {
+      error: new Error("late updater error during install"),
+      message: null,
+    });
+    expect(service.getDownloadedCandidate()).toBe(downloaded);
 
-  it("keeps Omnyo running when native staging rejects the signature", async () => {
-    const updater = new FixtureUpdater();
-    const service = createService(updater);
-    await downloadCandidate(updater, service);
-    const calls: string[] = [];
-    const install = lifecycle(calls);
-    install.stageNativeUpdate = async () => {
-      calls.push("native-rejected");
-      throw new Error("fixture signature rejected");
-    };
-
-    await expect(
-      Promise.resolve().then(() => service.installUpdate(install)),
-    ).rejects.toThrow("fixture signature rejected");
-    expect(calls).toEqual(["hold", "native-rejected"]);
-    expect(updater.installs).toBe(0);
-  });
-
-  it("does not install after an error invalidates the downloaded candidate", async () => {
-    const updater = new FixtureUpdater();
-    const service = createService(updater);
-    await downloadCandidate(updater, service);
+    installing = false;
     updater.emit("failure", {
       error: new Error("fixture digest mismatch"),
       message: null,
     });
-    const calls: string[] = [];
-    await expect(
-      Promise.resolve().then(() => service.installUpdate(lifecycle(calls))),
-    ).rejects.toThrow();
     expect(service.getInfo().updateDownloaded).toBe(false);
-    expect(calls).toEqual([]);
-    expect(updater.installs).toBe(0);
+    expect(() => service.getDownloadedCandidate()).toThrow(
+      /No verified private update/u,
+    );
   });
 
-  it("serializes duplicate install requests while native acceptance is pending", async () => {
-    const updater = new FixtureUpdater();
-    const service = createService(updater);
-    await downloadCandidate(updater, service);
-    const calls: string[] = [];
-    let accept: (() => void) | undefined;
-
-    const pending = new Promise<void>((resolve) => {
-      accept = resolve;
-    });
-
-    const install = lifecycle(calls);
-    install.stageNativeUpdate = async () => {
-      calls.push("native-pending");
-      await pending;
-    };
-
-    const first = service.installUpdate(install);
-    const second = service.installUpdate(install);
-    await expect.poll(() => calls).toEqual(["hold", "native-pending"]);
-    expect(updater.installs).toBe(0);
-    expect(calls).toEqual(["hold", "native-pending"]);
-    accept?.();
-    await Promise.all([first, second]);
-    expect(calls).toEqual(["hold", "native-pending", "shutdown"]);
-    expect(updater.installs).toBe(1);
-  });
   it("ignores an unsolicited downloaded event before a verified check", async () => {
     const updater = new FixtureUpdater();
     const service = createService(updater);
@@ -287,10 +197,9 @@ describe("private update lifecycle", () => {
       downloadedFile: "/owned-fixture/update.zip",
     });
     expect(service.getInfo().updateDownloaded).toBe(false);
-    await expect(
-      Promise.resolve().then(() => service.installUpdate(lifecycle([]))),
-    ).rejects.toThrow();
-    expect(updater.installs).toBe(0);
+    expect(() => service.getDownloadedCandidate()).toThrow(
+      /No verified private update/u,
+    );
   });
 
   it("ignores a late downloaded event after candidate invalidation", async () => {
@@ -306,9 +215,8 @@ describe("private update lifecycle", () => {
       downloadedFile: "/owned-fixture/update.zip",
     });
     expect(service.getInfo().updateDownloaded).toBe(false);
-    await expect(
-      Promise.resolve().then(() => service.installUpdate(lifecycle([]))),
-    ).rejects.toThrow();
-    expect(updater.installs).toBe(0);
+    expect(() => service.getDownloadedCandidate()).toThrow(
+      /No verified private update/u,
+    );
   });
 });

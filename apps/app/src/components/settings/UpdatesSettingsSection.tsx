@@ -636,7 +636,6 @@ export function OmnyoAppUpdateRows({
         status={appUpdate}
         applyPending={applyPending}
         settledStatus={settledStatus}
-        unavailableCheckControl={unavailableCheckControl}
         row={row}
         onApply={onApplyAppUpdate}
         onCancel={onCancelAppUpdate}
@@ -753,7 +752,6 @@ function InAppUpdateRow({
   installKind,
   applyPending,
   settledStatus,
-  unavailableCheckControl,
   row,
   onApply,
   onCancel,
@@ -765,7 +763,6 @@ function InAppUpdateRow({
   installKind: SystemVersionResponse["installKind"];
   applyPending: boolean;
   settledStatus: ReactNode;
-  unavailableCheckControl: ReactNode;
   row: OmnyoAppRowRenderer;
   onApply: ((intent: AppUpdateIntent) => void) | null;
   onCancel: (() => void) | null;
@@ -992,11 +989,7 @@ function InAppUpdateRow({
   if (status.blocked !== null) {
     return row(
       name,
-      status.support.kind === "supported" &&
-        status.support.mode === "npm" &&
-        status.blocked.reason === "fetch-failed"
-        ? unavailableCheckControl
-        : null,
+      null,
       undefined,
       <span>
         {status.blocked.message}

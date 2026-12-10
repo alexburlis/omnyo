@@ -437,7 +437,7 @@ describe("consumer-specific config", () => {
       loadServerConfig({
         env: createServerRuntimeEnv({ OMNYO_APP_UPDATE_MODE: "brew" }),
       }),
-    ).toThrow("OMNYO_APP_UPDATE_MODE must be one of npm, source");
+    ).toThrow("OMNYO_APP_UPDATE_MODE must be one of source, private");
   });
 
   it("defaults the server bind host to loopback", () => {

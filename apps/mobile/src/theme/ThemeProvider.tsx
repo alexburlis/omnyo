@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { Appearance, useColorScheme } from "react-native";
-import { getPreferencesStorage } from "@/lib/native/preferences-storage";
+import { getPreferencesStorage } from "@/lib/native";
 import {
   readLastAppearance,
   resolveNativeScheme,

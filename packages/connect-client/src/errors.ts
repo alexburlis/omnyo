@@ -8,6 +8,7 @@ export class ConnectListError extends Error {
   constructor(
     readonly code: ConnectListErrorCode,
     message: string,
+    readonly status?: number,
   ) {
     super(message);
     this.name = "ConnectListError";

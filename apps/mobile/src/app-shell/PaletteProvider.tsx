@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { useSystemConfig } from "@/data/system/system-queries";
-import { getPreferencesStorage } from "@/lib/native/preferences-storage";
+import { getPreferencesStorage } from "@/lib/native";
 import { useAppRevealed } from "./LaunchSplash";
 import { useProfiles } from "./ProfilesProvider";
 

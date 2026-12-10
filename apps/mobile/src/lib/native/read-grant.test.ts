@@ -13,7 +13,7 @@ vi.mock("expo-crypto", () => ({
     createHash("sha256").update(value).digest("hex"),
 }));
 
-vi.mock("./expo-secure-storage", () => ({
+vi.mock("./bindings", () => ({
   expoSecureStorage: {
     getItem: async (k: string) => state.entries.get(k) ?? null,
     setItem: async (k: string, v: string) => {

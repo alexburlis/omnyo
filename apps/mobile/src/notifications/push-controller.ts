@@ -9,7 +9,7 @@ import {
   type PushSubscriptionsApi,
 } from "@/data/notifications";
 import { describeThisDevice } from "@/lib/device-label";
-import { getPreferencesStorage } from "@/lib/native/preferences-storage";
+import { getPreferencesStorage } from "@/lib/native";
 import { createMobileFetch } from "@/lib/sdk/mobile-fetch";
 import { getPushNotificationsModule } from "./expo-push-module";
 

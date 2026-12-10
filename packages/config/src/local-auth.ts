@@ -254,3 +254,34 @@ export function readLocalAuthTokenSync(
 
   return readPrivateTokenFileSync(localAuthTokenPath(resolvedDataDir));
 }
+
+export function readLocalAuthHeadersSync(args: {
+  cli?: boolean;
+  dataDir?: string | null;
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+  serverUrl: string;
+}): Record<string, string> {
+  if (!isLoopbackServerUrl(args.serverUrl)) {
+    return {};
+  }
+
+  const token = readLocalAuthTokenSync({
+    ...(args.dataDir === undefined || args.dataDir === null
+      ? {}
+      : { dataDir: args.dataDir }),
+    ...(args.env === undefined ? {} : { env: args.env }),
+    ...(args.homeDir === undefined ? {} : { homeDir: args.homeDir }),
+    serverUrl: args.serverUrl,
+  });
+
+  if (token === null) {
+    return {};
+  }
+
+  return {
+    [LOCAL_AUTH_TOKEN_HEADER]: args.cli
+      ? deriveLocalCliAuthToken(token)
+      : token,
+  };
+}

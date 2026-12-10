@@ -51,6 +51,68 @@ export function waitForProcessExit(
   );
 }
 
+export function formatProcessExit(
+  result: ChildProcessExitResult,
+  options?: { codePrefix?: "code" | "exit code"; fallback?: string },
+): string {
+  if (result.code !== null) {
+    return `${options?.codePrefix ?? "code"} ${result.code}`;
+  }
+
+  if (result.signal !== null) {
+    return `signal ${result.signal}`;
+  }
+
+  return options?.fallback ?? "no exit code or signal";
+}
+
+export async function terminateChildProcess(args: {
+  childProcess: ChildProcess;
+  killSignal?: NodeJS.Signals;
+  killTimeoutMs: number;
+  onKillTimeout?: () => void;
+  signal: NodeJS.Signals;
+  timeoutMs: number;
+}): Promise<void> {
+  if (hasProcessExited(args.childProcess)) {
+    return;
+  }
+
+  try {
+    args.childProcess.kill(args.signal);
+  } catch {
+    if (hasProcessExited(args.childProcess)) {
+      return;
+    }
+  }
+
+  const gracefulResult = await waitForProcessExitWithTimeout({
+    childProcess: args.childProcess,
+    timeoutMs: args.timeoutMs,
+  });
+
+  if (gracefulResult === "exited") {
+    return;
+  }
+
+  args.onKillTimeout?.();
+
+  if (!hasProcessExited(args.childProcess)) {
+    try {
+      args.childProcess.kill(args.killSignal ?? "SIGKILL");
+    } catch {
+      if (hasProcessExited(args.childProcess)) {
+        return;
+      }
+    }
+  }
+
+  await waitForProcessExitWithTimeout({
+    childProcess: args.childProcess,
+    timeoutMs: args.killTimeoutMs,
+  });
+}
+
 export function waitForProcessExitWithTimeout(
   args: WaitForProcessExitWithTimeoutArgs,
 ): Promise<WaitForProcessExitWithTimeoutResult> {

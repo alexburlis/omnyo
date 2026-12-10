@@ -1,10 +1,8 @@
 import {
-  appRuntimeVerifyTokens,
-  clearOwnAppRuntimeFile,
   readAppRuntimeFile,
+  stopRecordedAppRuntime,
   type AppRuntimeFile,
 } from "@omnyo/config/app-runtime-file";
-import { stopVerifiedProcess } from "@omnyo/config/verified-process-stop";
 import type { VerifiedProcessOps } from "@omnyo/config/verified-process-stop";
 
 export interface ForeignRuntimeDetails {
@@ -76,42 +74,35 @@ export async function readForeignRuntimeDetails(
 export async function stopForeignRuntime(
   args: StopForeignRuntimeArgs,
 ): Promise<StopForeignRuntimeResult> {
-  const current = await readAppRuntimeFile(args.details.dataDir);
+  const result = await stopRecordedAppRuntime({
+    clearOnNotRunning: false,
+    dataDir: args.details.dataDir,
+    expectedPid: args.details.pid,
+    expectedStartedAt: args.details.startedAt,
+    killTimeoutMs: args.killTimeoutMs,
+    ...(args.processOps === undefined ? {} : { processOps: args.processOps }),
+    timeoutMs: args.timeoutMs,
+  });
 
-  if (
-    current !== null &&
-    (current.pid !== args.details.pid ||
-      current.startedAt !== args.details.startedAt)
-  ) {
+  if (result.kind === "not-found") {
     return { kind: "replaced" };
   }
 
-  const stopResult = await stopVerifiedProcess({
-    killTimeoutMs: args.killTimeoutMs,
-    pid: args.details.pid,
-    processOps: args.processOps,
-    signal: "SIGTERM",
-    startedAt: args.details.startedAt,
-    timeoutMs: args.timeoutMs,
-    verifyTokens: appRuntimeVerifyTokens(args.details.entryPath),
-  });
-
-  if (stopResult.kind === "unverified") {
-    return { kind: "unverified", pid: args.details.pid };
+  if (result.kind === "replaced") {
+    return { kind: "replaced" };
   }
 
-  if (stopResult.kind === "still-running") {
-    return { kind: "still-running", pid: args.details.pid };
+  if (result.kind === "unverified") {
+    return { kind: "unverified", pid: result.pid };
   }
 
-  if (stopResult.kind === "not-running") {
+  if (result.kind === "still-running") {
+    return { kind: "still-running", pid: result.pid };
+  }
+
+  if (result.kind === "not-running") {
     return { kind: "not-running" };
   }
-
-  await clearOwnAppRuntimeFile({
-    dataDir: args.details.dataDir,
-    pid: args.details.pid,
-  });
 
   return { kind: "stopped" };
 }

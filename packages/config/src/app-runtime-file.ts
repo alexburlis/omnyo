@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { z } from "zod";
-import { isProcessRunning } from "./verified-process-stop.js";
+import {
+  isProcessRunning,
+  stopVerifiedProcess,
+  type StopVerifiedProcessResult,
+  type VerifiedProcessOps,
+} from "./verified-process-stop.js";
 
 const APP_RUNTIME_FILE_NAME = "app-runtime.json";
 
@@ -98,6 +103,81 @@ export async function clearOwnAppRuntimeFile(args: {
 
 export function appRuntimeVerifyTokens(entryPath: string): string[] {
   return [entryPath, basename(entryPath)];
+}
+
+export type StopRecordedAppRuntimeResult =
+  | { kind: "not-found" }
+  | { kind: "replaced" }
+  | { kind: "not-running"; pid: number }
+  | { kind: "still-running"; pid: number }
+  | { kind: "stopped"; pid: number; usedKill: boolean }
+  | {
+      kind: "unverified";
+      pid: number;
+      reason: Extract<
+        StopVerifiedProcessResult,
+        { kind: "unverified" }
+      >["reason"];
+    };
+
+export async function stopRecordedAppRuntime(args: {
+  clearOnNotRunning?: boolean;
+  dataDir: string;
+  expectedPid?: number;
+  expectedStartedAt?: string;
+  killTimeoutMs: number;
+  processOps?: VerifiedProcessOps;
+  timeoutMs: number;
+}): Promise<StopRecordedAppRuntimeResult> {
+  const runtimeFile = await readAppRuntimeFile(args.dataDir);
+
+  if (runtimeFile === null) {
+    return { kind: "not-found" };
+  }
+
+  if (
+    (args.expectedPid !== undefined && runtimeFile.pid !== args.expectedPid) ||
+    (args.expectedStartedAt !== undefined &&
+      runtimeFile.startedAt !== args.expectedStartedAt)
+  ) {
+    return { kind: "replaced" };
+  }
+
+  const result = await stopVerifiedProcess({
+    killTimeoutMs: args.killTimeoutMs,
+    pid: runtimeFile.pid,
+    ...(args.processOps === undefined ? {} : { processOps: args.processOps }),
+    signal: "SIGTERM",
+    startedAt: runtimeFile.startedAt,
+    timeoutMs: args.timeoutMs,
+    verifyTokens: appRuntimeVerifyTokens(runtimeFile.entryPath),
+  });
+
+  if (result.kind === "unverified") {
+    return { kind: "unverified", pid: runtimeFile.pid, reason: result.reason };
+  }
+
+  if (result.kind === "still-running") {
+    return { kind: "still-running", pid: runtimeFile.pid };
+  }
+
+  if (result.kind === "not-running") {
+    if (args.clearOnNotRunning !== false) {
+      await clearOwnAppRuntimeFile({
+        dataDir: args.dataDir,
+        pid: runtimeFile.pid,
+      });
+    }
+
+    return { kind: "not-running", pid: runtimeFile.pid };
+  }
+
+  await clearOwnAppRuntimeFile({
+    dataDir: args.dataDir,
+    pid: runtimeFile.pid,
+  });
+
+  return { kind: "stopped", pid: runtimeFile.pid, usedKill: result.usedKill };
 }
 
 export async function readAppRuntimeFile(

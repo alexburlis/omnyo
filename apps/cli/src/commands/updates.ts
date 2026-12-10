@@ -271,10 +271,7 @@ function appRowFromStatus(args: {
             ? `${UPDATE_STATE_PRESENTATION["latest-unknown"].label} (${appUpdate.blocked.message})`
             : appUpdate.blocked !== null
               ? `${UPDATE_STATE_PRESENTATION["update-manually"].label} (${appUpdate.blocked.message})`
-              : appUpdate.support.mode === "npm" &&
-                  version.latestVersion === null
-                ? UPDATE_STATE_PRESENTATION["latest-unknown"].label
-                : UPDATE_STATE_PRESENTATION["up-to-date"].label
+              : UPDATE_STATE_PRESENTATION["up-to-date"].label
           : appUpdate.blocked !== null
             ? `${UPDATE_STATE_PRESENTATION["update-available"].label} (blocked: ${appUpdate.blocked.message})`
             : `${UPDATE_STATE_PRESENTATION["update-available"].label} (run: omnyo updates app apply)`;

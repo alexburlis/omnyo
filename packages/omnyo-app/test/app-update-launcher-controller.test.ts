@@ -3,7 +3,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  realpathSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -1008,58 +1007,6 @@ describe("launcher app update controller in private mode", () => {
     );
     expect(shutdowns).toEqual([]);
     expect(await controller.finalizeExit()).toBeNull();
-  });
-});
-
-describe("unpublished Omnyo registry admission", () => {
-  it("refuses an npm target before staging, pending changes, or installer calls", async () => {
-    const runner = vi.fn(failingRunner);
-    const dataDir = realpathSync(scratchDir());
-
-    const current = stagePackage({
-      packageRoot: join(dataDir, "current-runtime"),
-      version: "1.0.0",
-    });
-
-    const shutdowns: string[] = [];
-
-    const controller = createController({
-      current,
-      dataDir,
-      mode: "npm",
-      runner,
-      shutdowns,
-    });
-
-    const port = new FakeServerPort();
-    controller.attachServer(port);
-    port.emit("message", { channel: "omnyo-app-update/hello" });
-    await vi.waitFor(() =>
-      expect(port.statuses().at(-1)?.activity.phase).toBe("idle"),
-    );
-    writeFileSync(join(dataDir, "user-work.txt"), "opaque user bytes");
-    const beforeFiles = readdirSync(dataDir, { recursive: true }).sort();
-    const beforeState = await readAppUpdateState(dataDir);
-    port.request("unsupported-registry", {
-      target: { kind: "npm", version: "1.1.0" },
-      targetVersion: "1.1.0",
-      type: "apply",
-    });
-    expect(await port.response("unsupported-registry")).toMatchObject({
-      error: expect.stringMatching(
-        /public registry updates.*unavailable.*private/i,
-      ),
-    });
-    expect(runner).not.toHaveBeenCalled();
-    expect(readdirSync(dataDir, { recursive: true }).sort()).toEqual(
-      beforeFiles,
-    );
-    expect(readFileSync(join(dataDir, "user-work.txt"), "utf8")).toBe(
-      "opaque user bytes",
-    );
-    expect(await readAppUpdateState(dataDir)).toEqual(beforeState);
-    expect(port.statuses().at(-1)?.activity.phase).toBe("idle");
-    expect(shutdowns).toEqual([]);
   });
 });
 

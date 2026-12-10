@@ -1,10 +1,5 @@
 import { RealtimeTargetRetention } from "@omnyo/domain";
 import {
-  createBrowserOmnyoSdk,
-  type CreateBrowserOmnyoSdkArgs,
-  type OmnyoRealtimeUnsubscribe,
-} from "@omnyo/sdk/browser";
-import {
   changedMessageLenientSchema,
   pluginSignalLenientSchema,
   pongMessageLenientSchema,
@@ -21,12 +16,6 @@ import {
   type RealtimeSocketFactory,
   type RealtimeSocketLike,
 } from "./socket";
-
-type MobileSdkRealtimeSocketFactory = NonNullable<
-  CreateBrowserOmnyoSdkArgs["websocket"]
->;
-
-type MobileSdkRealtimeSocket = ReturnType<MobileSdkRealtimeSocketFactory>;
 
 export type MobileRealtimeConnectionState =
   | "connecting"
@@ -85,6 +74,12 @@ const REALTIME_CONNECTION_TIMEOUT_MS = 10_000;
 export const REALTIME_PING_INTERVAL_MS = 25_000;
 
 export const REALTIME_PONG_TIMEOUT_MS = 5_000;
+
+const RECONNECT_BACKOFF = {
+  minDelayMs: 1000,
+  maxDelayMs: 30_000,
+  growFactor: 1.5,
+} as const;
 
 export function reconnectDelayMs(
   attempt: number,
@@ -145,8 +140,23 @@ export function createMobileRealtime(
         pongTimer: ReturnType<typeof setTimeout>;
       };
 
-  let activeRawSocket: RealtimeSocketLike | null = null;
-  let sdkUnsubscribes: OmnyoRealtimeUnsubscribe[] = [];
+  type RawSocketPhase =
+    | {
+        kind: "opening";
+        timer: ReturnType<typeof setTimeout>;
+        errorMessage: string | null;
+      }
+    | { kind: "open" }
+    | { kind: "closed" };
+
+  interface ActiveConnection {
+    raw: RealtimeSocketLike;
+    close: () => void;
+  }
+
+  let activeConnection: ActiveConnection | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectAttempt = 0;
 
   let lifecycle: RealtimeLifecycle = {
     kind: "active",
@@ -184,9 +194,17 @@ export function createMobileRealtime(
   }
 
   function sendRaw(message: ClientMessage): void {
-    if (activeRawSocket && activeRawSocket.readyState === SOCKET_OPEN) {
-      activeRawSocket.send(JSON.stringify(message));
+    const raw = activeConnection?.raw;
+
+    if (raw && raw.readyState === SOCKET_OPEN) {
+      raw.send(JSON.stringify(message));
     }
+  }
+
+  function clearReconnectTimer(): void {
+    if (reconnectTimer === null) return;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
   }
 
   function clearPongTimer(): void {
@@ -207,7 +225,9 @@ export function createMobileRealtime(
   }
 
   function sendPing(): void {
-    if (!activeRawSocket || activeRawSocket.readyState !== SOCKET_OPEN) return;
+    const raw = activeConnection?.raw;
+
+    if (!raw || raw.readyState !== SOCKET_OPEN) return;
 
     if (Date.now() - lastServerActivityAt < REALTIME_PONG_TIMEOUT_MS) return;
     sendRaw({ type: "ping" });
@@ -227,7 +247,9 @@ export function createMobileRealtime(
   function startPingLoop(): void {
     if (heartbeat.kind !== "stopped") return;
 
-    if (!activeRawSocket || activeRawSocket.readyState !== SOCKET_OPEN) return;
+    const raw = activeConnection?.raw;
+
+    if (!raw || raw.readyState !== SOCKET_OPEN) return;
     const pingTimer = setInterval(sendPing, REALTIME_PING_INTERVAL_MS);
     heartbeat = { kind: "idle", pingTimer };
   }
@@ -263,10 +285,6 @@ export function createMobileRealtime(
   }
 
   function teardownRawSocket(raw: RealtimeSocketLike): void {
-    if (activeRawSocket === raw) {
-      activeRawSocket = null;
-    }
-
     raw.onopen = null;
     raw.onmessage = null;
     raw.onclose = null;
@@ -277,69 +295,80 @@ export function createMobileRealtime(
     } catch {}
   }
 
-  const websocketFactory: MobileSdkRealtimeSocketFactory = (url) => {
-    const raw = socketFactory(url);
-    activeRawSocket = raw;
+  function closeActiveConnection(): void {
+    const current = activeConnection;
 
-    type RawSocketPhase =
-      | {
-          kind: "opening";
-          timer: ReturnType<typeof setTimeout>;
-          errorMessage: string | null;
-        }
-      | { kind: "open" }
-      | { kind: "closed" };
+    if (current === null) return;
+    activeConnection = null;
+    current.close();
+  }
 
-    const clearConnectionTimer = (
-      current: Extract<RawSocketPhase, { kind: "opening" }>,
-    ) => {
-      clearTimeout(current.timer);
-    };
+  function scheduleReconnect(): void {
+    if (!isRunnable() || reconnectTimer !== null || activeConnection !== null) {
+      return;
+    }
 
-    const adapter: MobileSdkRealtimeSocket = {
-      onclose: null,
-      onerror: null,
-      onmessage: null,
-      onopen: null,
-      get readyState() {
-        return rawPhase.kind === "closed" ? 3 : raw.readyState;
-      },
-      send() {},
-      close() {
-        if (rawPhase.kind === "closed") return;
+    const delayMs = reconnectDelayMs(reconnectAttempt, RECONNECT_BACKOFF);
+    reconnectAttempt += 1;
 
-        if (rawPhase.kind === "opening") {
-          clearConnectionTimer(rawPhase);
-        }
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      openSocket();
+    }, delayMs);
+  }
 
-        rawPhase = { kind: "closed" };
-        teardownRawSocket(raw);
-      },
-    };
+  function openSocket(): void {
+    if (!isRunnable() || activeConnection !== null) return;
+    clearReconnectTimer();
+
+    const raw = socketFactory(options.url);
 
     let rawPhase: RawSocketPhase = {
       kind: "opening",
       timer: setTimeout(() => {
-        if (rawPhase.kind !== "opening" || activeRawSocket !== raw) return;
+        if (rawPhase.kind !== "opening" || activeConnection?.raw !== raw) {
+          return;
+        }
+
         rawPhase = { kind: "closed" };
+        activeConnection = null;
         teardownRawSocket(raw);
         setConnectionState(hasConnected ? "reconnecting" : "connecting");
         emitConnectFailed("handshake timeout");
-        adapter.onclose?.();
+        scheduleReconnect();
       }, connectionTimeoutMs),
       errorMessage: null,
     };
 
+    activeConnection = {
+      raw,
+      close() {
+        if (rawPhase.kind === "closed") return;
+
+        if (rawPhase.kind === "opening") {
+          clearTimeout(rawPhase.timer);
+        }
+
+        rawPhase = { kind: "closed" };
+
+        if (activeConnection?.raw === raw) {
+          activeConnection = null;
+        }
+
+        teardownRawSocket(raw);
+      },
+    };
+
     raw.onopen = () => {
-      if (rawPhase.kind !== "opening" || activeRawSocket !== raw) return;
-      clearConnectionTimer(rawPhase);
+      if (rawPhase.kind !== "opening" || activeConnection?.raw !== raw) return;
+      clearTimeout(rawPhase.timer);
       rawPhase = { kind: "open" };
+      reconnectAttempt = 0;
       const previousDisconnectedAt = disconnectedAt;
       disconnectedAt = null;
       lastServerActivityAt = Date.now();
       const reconnected = hasConnected;
       hasConnected = true;
-      adapter.onopen?.();
       setConnectionState("connected");
       startPingLoop();
 
@@ -358,7 +387,7 @@ export function createMobileRealtime(
     };
 
     raw.onmessage = (event) => {
-      if (rawPhase.kind === "closed" || activeRawSocket !== raw) return;
+      if (rawPhase.kind === "closed" || activeConnection?.raw !== raw) return;
 
       if (typeof event.data !== "string") return;
       noteServerActivity();
@@ -393,19 +422,19 @@ export function createMobileRealtime(
         return;
       }
 
-      adapter.onmessage?.({ data: event.data });
+      emitChanged(changed.data);
     };
 
     raw.onclose = (event) => {
-      if (rawPhase.kind === "closed" || activeRawSocket !== raw) return;
+      if (rawPhase.kind === "closed" || activeConnection?.raw !== raw) return;
       const previousPhase = rawPhase;
 
       if (previousPhase.kind === "opening") {
-        clearConnectionTimer(previousPhase);
+        clearTimeout(previousPhase.timer);
       }
 
       rawPhase = { kind: "closed" };
-      activeRawSocket = null;
+      activeConnection = null;
 
       if (isDisposed()) return;
 
@@ -416,89 +445,60 @@ export function createMobileRealtime(
 
         markSocketLost(Date.now());
         emitConnectFailed(message);
-        adapter.onclose?.();
+        scheduleReconnect();
 
         return;
       }
 
       if (heartbeat.kind === "awaiting-pong") {
         markSocketLost(lastServerActivityAt);
-        detachSdkListeners();
-        attachSdkListeners();
+        reconnectAttempt = 0;
+        openSocket();
 
         return;
       }
 
       markSocketLost(Date.now());
-      adapter.onclose?.();
+      scheduleReconnect();
     };
 
     raw.onerror = (event) => {
-      if (rawPhase.kind !== "opening" || activeRawSocket !== raw) return;
+      if (rawPhase.kind !== "opening" || activeConnection?.raw !== raw) return;
 
       if (event.message !== null) {
         rawPhase = { ...rawPhase, errorMessage: event.message };
       }
     };
-
-    return adapter;
-  };
-
-  const sdk = createBrowserOmnyoSdk({
-    baseUrl: "http://127.0.0.1",
-    realtimeUrl: options.url,
-    websocket: websocketFactory,
-  });
-
-  function attachSdkListeners(): void {
-    if (sdkUnsubscribes.length > 0 || !isRunnable()) return;
-
-    sdkUnsubscribes = [
-      sdk.subscribe({ event: "thread:changed", callback: emitChanged }),
-      sdk.subscribe({ event: "project:changed", callback: emitChanged }),
-      sdk.subscribe({ event: "environment:changed", callback: emitChanged }),
-      sdk.subscribe({ event: "host:changed", callback: emitChanged }),
-      sdk.subscribe({ event: "system:changed", callback: emitChanged }),
-    ];
-  }
-
-  function detachSdkListeners(): void {
-    const active = sdkUnsubscribes;
-    sdkUnsubscribes = [];
-
-    for (const unsubscribe of active) {
-      unsubscribe();
-    }
   }
 
   function reconnectNow(): void {
     if (!isRunnable()) return;
+    clearReconnectTimer();
+    reconnectAttempt = 0;
 
-    if (activeRawSocket !== null) {
+    if (activeConnection !== null) {
       const watermark =
-        activeRawSocket.readyState === SOCKET_OPEN
+        activeConnection.raw.readyState === SOCKET_OPEN
           ? lastServerActivityAt
           : Date.now();
 
-      detachSdkListeners();
+      closeActiveConnection();
       markSocketLost(watermark);
-    } else {
-      detachSdkListeners();
     }
 
-    attachSdkListeners();
+    openSocket();
   }
 
   function probeOrReconnect(): void {
     if (!isRunnable()) return;
 
-    if (!activeRawSocket) {
-      if (sdkUnsubscribes.length > 0) reconnectNow();
+    if (activeConnection === null) {
+      if (reconnectTimer !== null) reconnectNow();
 
       return;
     }
 
-    if (activeRawSocket.readyState === SOCKET_OPEN) sendPing();
+    if (activeConnection.raw.readyState === SOCKET_OPEN) sendPing();
   }
 
   function listen<T>(set: Set<T>, callback: T): () => void {
@@ -515,16 +515,18 @@ export function createMobileRealtime(
       lifecycle = { ...lifecycle, desired: "connected" };
 
       if (lifecycle.suspended) return;
-      attachSdkListeners();
+      openSocket();
     },
     disconnect() {
       if (lifecycle.kind === "active") {
         lifecycle = { ...lifecycle, desired: "disconnected" };
       }
 
+      clearReconnectTimer();
+      reconnectAttempt = 0;
       stopPingLoop();
-      const hadSocket = activeRawSocket !== null;
-      detachSdkListeners();
+      const hadSocket = activeConnection !== null;
+      closeActiveConnection();
 
       if (hadSocket && hasConnected && disconnectedAt === null) {
         disconnectedAt = Date.now();
@@ -536,7 +538,9 @@ export function createMobileRealtime(
       if (lifecycle.kind !== "active" || lifecycle.suspended) return;
       const wasConnected = lifecycle.desired === "connected";
       lifecycle = { ...lifecycle, suspended: true };
-      detachSdkListeners();
+      clearReconnectTimer();
+      reconnectAttempt = 0;
+      closeActiveConnection();
 
       if (wasConnected) {
         markSocketLost(Date.now());
@@ -556,7 +560,8 @@ export function createMobileRealtime(
       lifecycle = { ...lifecycle, suspended: false };
 
       if (lifecycle.desired !== "connected") return;
-      attachSdkListeners();
+      reconnectAttempt = 0;
+      openSocket();
     },
     probeOrReconnect,
     subscribe(target) {
@@ -578,8 +583,10 @@ export function createMobileRealtime(
     dispose() {
       if (lifecycle.kind === "disposed") return;
       lifecycle = { kind: "disposed" };
+      clearReconnectTimer();
+      reconnectAttempt = 0;
       stopPingLoop();
-      detachSdkListeners();
+      closeActiveConnection();
       changedCallbacks.clear();
       threadOpenCallbacks.clear();
       connectFailedCallbacks.clear();

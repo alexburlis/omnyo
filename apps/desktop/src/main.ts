@@ -103,6 +103,7 @@ import {
   APP_SURFACE_DESKTOP,
   APP_SURFACE_ENV_NAME,
 } from "@omnyo/config/app-surface";
+import { formatProcessExit } from "@omnyo/config/child-process-exit";
 import { resolveProdDataDir } from "@omnyo/config/runtime";
 import { isLoopbackServerUrl } from "@omnyo/config/local-auth";
 import {
@@ -1291,13 +1292,10 @@ function formatLogDirectory(): string {
 }
 
 function formatExitResult(result: OmnyoAppProcessExit): string {
-  if (result.code !== null) {
-    return `exit code ${result.code}`;
-  }
-
-  return result.signal === null
-    ? "without an exit code"
-    : `signal ${result.signal}`;
+  return formatProcessExit(result, {
+    codePrefix: "exit code",
+    fallback: "without an exit code",
+  });
 }
 
 function createDesktopPathContext(): DesktopPathContext {
@@ -4603,6 +4601,7 @@ async function runDesktopApp(): Promise<void> {
       }),
     forceDevUpdateConfig:
       !app.isPackaged && process.env.OMNYO_DESKTOP_AUTO_UPDATE === "1",
+    isInstalling: () => privateUpdateInstaller?.isInstalling() ?? false,
     logger: desktopLogger,
     platform: desktopPlatform,
     updater: createElectronAutoUpdaterAdapter(autoUpdater),

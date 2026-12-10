@@ -18,7 +18,7 @@ vi.mock("react-native", () => ({
   Platform: native.platform,
 }));
 
-vi.mock("../native/preferences-storage", () => ({
+vi.mock("../native", () => ({
   getPreferencesStorage: () => ({
     getString: () => native.savedPreference.value,
   }),

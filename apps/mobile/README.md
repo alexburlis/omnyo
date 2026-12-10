@@ -734,7 +734,7 @@ Beta App Review and another build of the same version usually does not.
   cookie and its server URL.
 - Preferences (theme mode `omnyo.theme`, haptics `omnyo.haptics.enabled`): MMKV
   store `omnyo.preferences`, one shared instance from
-  `src/lib/native/preferences-storage.ts`. Push state shares it:
+  `src/lib/native/bindings.ts`. Push state shares it:
   `omnyo.push.enabled.<profileId>` (+ `omnyo.push.enabledProfiles` index),
   `omnyo.push.registration.<profileId>` (+ `omnyo.push.registrations` index: the
   token / server row the phone registered, so a removed profile can still be

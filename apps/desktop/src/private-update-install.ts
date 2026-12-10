@@ -656,6 +656,9 @@ export function createPrivateDesktopUpdateInstaller(args: InstallerArgs) {
   return {
     install: (options?: { force?: boolean }) =>
       runOperation("install", options),
+    isInstalling(): boolean {
+      return inOperation && pendingOperation === "install";
+    },
     recover: () => runOperation("recover"),
     canQuitOrdinarily(): boolean {
       return (

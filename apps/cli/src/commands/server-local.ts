@@ -18,10 +18,7 @@ import {
   parseAppManagedConfig,
 } from "@omnyo/config/managed-app-config";
 import { isNewerSemver } from "@omnyo/config/release-version";
-import {
-  parseDataDirEnvValue,
-  resolveProdDataDir,
-} from "@omnyo/config/runtime";
+import { resolveProdDataDir } from "@omnyo/config/runtime";
 import {
   LOCAL_AUTH_TOKEN_HEADER,
   deriveLocalCliAuthToken,
@@ -188,28 +185,6 @@ async function pathExists(path: string): Promise<boolean> {
 
 export function isDefaultDataDir(dataDir: string): boolean {
   return dataDir === resolve(resolveProdDataDir({ homeDir: homedir() }));
-}
-
-export function resolveLocalDataDir(dataDirOption: string | undefined): string {
-  const homeDir = homedir();
-
-  if (dataDirOption !== undefined) {
-    if (dataDirOption.trim().length === 0) {
-      throw new Error("--data-dir must not be empty.");
-    }
-
-    return resolve(
-      parseDataDirEnvValue({ homeDir, rawDataDir: dataDirOption }),
-    );
-  }
-
-  const configured = process.env.OMNYO_DATA_DIR;
-
-  return resolve(
-    configured === undefined || configured.trim().length === 0
-      ? resolveProdDataDir({ homeDir })
-      : parseDataDirEnvValue({ homeDir, rawDataDir: configured }),
-  );
 }
 
 const PRE_CUTOVER_DATABASE_FILES_V1 = ["bb.db", "bb.db-wal", "bb.db-shm"];

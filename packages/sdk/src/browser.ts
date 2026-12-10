@@ -55,6 +55,8 @@ export {
   createHttpTransport,
 };
 
+export { realtimeUrlForServer } from "./realtime-url.js";
+
 export type { OmnyoSdk, OmnyoSdkAreas, OmnyoSdkContext, OmnyoSdkTransport };
 
 export type * from "./areas/skills.js";

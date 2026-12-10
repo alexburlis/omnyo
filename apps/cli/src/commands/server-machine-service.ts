@@ -2,11 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { access, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import {
-  appRuntimeVerifyTokens,
-  clearOwnAppRuntimeFile,
-  readAppRuntimeFile,
-} from "@omnyo/config/app-runtime-file";
+import { stopRecordedAppRuntime } from "@omnyo/config/app-runtime-file";
 import {
   formatAppConfigPath,
   parseAppManagedConfig,
@@ -16,7 +12,6 @@ import {
   findMachineServiceFile,
   MACHINE_INSTALLER_ENV_NAME,
 } from "@omnyo/config/machine-service";
-import { stopVerifiedProcess } from "@omnyo/config/verified-process-stop";
 import { readServerMovedFile } from "@omnyo/server-archive";
 
 const NODE_REQUIREMENT = "Node.js 22.19 or newer";
@@ -127,37 +122,26 @@ async function stopLocalApp(
   dataDir: string,
   report: (line: string) => void,
 ): Promise<void> {
-  const runtime = await readAppRuntimeFile(dataDir);
-
-  if (runtime === null) {
-    return;
-  }
-
-  const result = await stopVerifiedProcess({
+  const result = await stopRecordedAppRuntime({
+    dataDir,
     killTimeoutMs: RUNTIME_STOP_KILL_TIMEOUT_MS,
-    pid: runtime.pid,
-    signal: "SIGTERM",
-    startedAt: runtime.startedAt,
     timeoutMs: RUNTIME_STOP_TIMEOUT_MS,
-    verifyTokens: appRuntimeVerifyTokens(runtime.entryPath),
   });
 
   if (result.kind === "unverified") {
     throw new Error(
-      `Omnyo on this computer is recorded as pid ${String(runtime.pid)}, but that process doesn't look like it, so it was left alone. Quit the Omnyo desktop app or stop Omnyo, then run this command again.`,
+      `Omnyo on this computer is recorded as pid ${String(result.pid)}, but that process doesn't look like it, so it was left alone. Quit the Omnyo desktop app or stop Omnyo, then run this command again.`,
     );
   }
 
   if (result.kind === "still-running") {
     throw new Error(
-      `Omnyo (pid ${String(runtime.pid)}) did not stop, even after SIGKILL.`,
+      `Omnyo (pid ${String(result.pid)}) did not stop, even after SIGKILL.`,
     );
   }
 
-  await clearOwnAppRuntimeFile({ dataDir, pid: runtime.pid });
-
   if (result.kind === "stopped") {
-    report(`Stopped Omnyo on this computer (pid ${String(runtime.pid)}).`);
+    report(`Stopped Omnyo on this computer (pid ${String(result.pid)}).`);
   }
 }
 

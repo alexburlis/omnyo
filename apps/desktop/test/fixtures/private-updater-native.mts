@@ -206,57 +206,51 @@ async function main(): Promise<void> {
           });
 
           await report("artifact", { artifact, verifiedAsData: true });
-          await service.installUpdate({
-            async acquireInstallHold() {
-              calls.push("hold");
+          calls.push("hold");
 
-              if (config.scenario === "active-work")
-                throw new Error("Owned synthetic active work");
-              hold = true;
-              await report("hold", {
-                owner: "fixture-only",
-                artifactVersion: "1.0.284",
-              });
-            },
-            async stageNativeUpdate() {
-              await new Promise<void>((resolve, reject) => {
-                const timeout = setTimeout(
-                  () => done(new Error("Native fixture staging timed out")),
-                  60_000,
-                );
-
-                function accepted(): void {
-                  done();
-                }
-
-                function rejected(): void {
-                  done(new Error("Native fixture signature rejected"));
-                }
-
-                function done(error?: Error): void {
-                  clearTimeout(timeout);
-                  nativeUpdater.removeListener("update-downloaded", accepted);
-                  nativeUpdater.removeListener("error", rejected);
-
-                  if (error === undefined) resolve();
-                  else reject(error);
-                }
-
-                nativeUpdater.once("update-downloaded", accepted);
-                nativeUpdater.once("error", rejected);
-                nativeUpdater.checkForUpdates();
-              });
-            },
-            async finishQuit() {
-              if (!nativeReady || !hold)
-                throw new Error(
-                  "Native readiness/hold missing before fixture shutdown",
-                );
-              shutdowns += 1;
-              calls.push("shutdown");
-              await report("handoff", { calls, shutdowns, nativeReady, hold });
-            },
+          if (config.scenario === "active-work")
+            throw new Error("Owned synthetic active work");
+          hold = true;
+          await report("hold", {
+            owner: "fixture-only",
+            artifactVersion: "1.0.284",
           });
+          await new Promise<void>((resolve, reject) => {
+            const timeout = setTimeout(
+              () => done(new Error("Native fixture staging timed out")),
+              60_000,
+            );
+
+            function accepted(): void {
+              done();
+            }
+
+            function rejected(): void {
+              done(new Error("Native fixture signature rejected"));
+            }
+
+            function done(error?: Error): void {
+              clearTimeout(timeout);
+              nativeUpdater.removeListener("update-downloaded", accepted);
+              nativeUpdater.removeListener("error", rejected);
+
+              if (error === undefined) resolve();
+              else reject(error);
+            }
+
+            nativeUpdater.once("update-downloaded", accepted);
+            nativeUpdater.once("error", rejected);
+            nativeUpdater.checkForUpdates();
+          });
+
+          if (!nativeReady || !hold)
+            throw new Error(
+              "Native readiness/hold missing before fixture shutdown",
+            );
+          shutdowns += 1;
+          calls.push("shutdown");
+          await report("handoff", { calls, shutdowns, nativeReady, hold });
+          updater.quitAndInstall();
         } catch {
           await report("result", {
             calls,

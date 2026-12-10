@@ -4,10 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import {
-  managedProcessQosClamp,
-  spawnLoggedProcess,
-} from "./logged-process.js";
+import { spawnLoggedProcess } from "./logged-process.js";
 import { HOST_DAEMON_CHILD_BUNDLE_ENTRIES } from "./host-artifact-manifest.mjs";
 import { startHostDaemonLivenessMonitor } from "./host-daemon-liveness.js";
 import {
@@ -18,8 +15,7 @@ import {
 } from "./moved-responder.js";
 import { mutateManagedJsonFile } from "@omnyo/config/managed-json-file";
 import {
-  LOCAL_AUTH_TOKEN_HEADER,
-  deriveLocalCliAuthToken,
+  readLocalAuthHeadersSync,
   readLocalAuthTokenSync,
 } from "@omnyo/config/local-auth";
 import { access, readFile } from "node:fs/promises";
@@ -33,9 +29,8 @@ import {
   claimAppRuntimeFile,
   clearOwnAppRuntimeFile,
   formatAppRuntimeFilePath,
-  readAppRuntimeFile,
+  stopRecordedAppRuntime,
 } from "@omnyo/config/app-runtime-file";
-import { stopVerifiedProcess } from "@omnyo/config/verified-process-stop";
 import {
   findMachineServiceFile,
   HOST_DAEMON_RESTART_EXIT_CODE,
@@ -43,11 +38,13 @@ import {
   MACHINE_INSTALLER_ENV_NAME,
 } from "@omnyo/config/machine-service";
 import {
+  formatProcessExit,
   hasProcessExited,
+  terminateChildProcess,
   waitForProcessExit,
-  waitForProcessExitWithTimeout,
   type ChildProcessExitResult,
 } from "@omnyo/config/child-process-exit";
+import { stopVerifiedProcess } from "@omnyo/config/verified-process-stop";
 import {
   APP_SURFACE_DESKTOP,
   APP_SURFACE_ENV_NAME,
@@ -1547,16 +1544,7 @@ function readLauncherLocalAuthHeaders(args: {
   dataDir?: string;
   serverUrl: string;
 }): Record<string, string> {
-  const token = readLocalAuthTokenSync({
-    ...(args.dataDir === undefined ? {} : { dataDir: args.dataDir }),
-    serverUrl: args.serverUrl,
-  });
-
-  if (token === null) {
-    return {};
-  }
-
-  return { [LOCAL_AUTH_TOKEN_HEADER]: deriveLocalCliAuthToken(token) };
+  return readLocalAuthHeadersSync({ ...args, cli: true });
 }
 
 async function resolveClientSshTargetHostId(args: {
@@ -2382,7 +2370,6 @@ function spawnNamedManagedProcess(
   const childProcess = spawnLoggedProcess({
     ...args,
     logName: args.processName === "server" ? "server" : "host-daemon",
-    qosClamp: managedProcessQosClamp(args.processName),
   });
 
   let recoveryRequested = false;
@@ -2445,15 +2432,7 @@ async function waitForNamedProcessExit(args: {
 }
 
 function formatProcessExitResult(result: ProcessExitResult): string {
-  if (result.code !== null) {
-    return `code ${result.code}`;
-  }
-
-  if (result.signal !== null) {
-    return `signal ${result.signal}`;
-  }
-
-  return "no exit code or signal";
+  return formatProcessExit(result);
 }
 
 function formatManagedProcessName(processName: ManagedProcessName): string {
@@ -2483,33 +2462,16 @@ async function terminateProcessIfRunning(args: {
   processName: ManagedProcessName;
   signal: NodeJS.Signals;
 }): Promise<void> {
-  if (hasProcessExited(args.childProcess)) {
-    return;
-  }
-
-  args.childProcess.kill(args.signal);
-
-  const gracefulResult = await waitForProcessExitWithTimeout({
+  await terminateChildProcess({
     childProcess: args.childProcess,
+    killTimeoutMs: MANAGED_PROCESS_KILL_TIMEOUT_MS,
+    onKillTimeout: () =>
+      log(
+        yellow("!"),
+        `${args.processName} did not stop after ${MANAGED_PROCESS_TERMINATION_TIMEOUT_MS}ms - sending SIGKILL`,
+      ),
+    signal: args.signal,
     timeoutMs: MANAGED_PROCESS_TERMINATION_TIMEOUT_MS,
-  });
-
-  if (gracefulResult === "exited") {
-    return;
-  }
-
-  log(
-    yellow("!"),
-    `${args.processName} did not stop after ${MANAGED_PROCESS_TERMINATION_TIMEOUT_MS}ms - sending SIGKILL`,
-  );
-
-  if (!hasProcessExited(args.childProcess)) {
-    args.childProcess.kill("SIGKILL");
-  }
-
-  await waitForProcessExitWithTimeout({
-    childProcess: args.childProcess,
-    timeoutMs: MANAGED_PROCESS_KILL_TIMEOUT_MS,
   });
 }
 
@@ -4126,31 +4088,22 @@ async function runStopCommand(args: { dataDir: string }): Promise<void> {
     return;
   }
 
-  const runtimeFile = await readAppRuntimeFile(args.dataDir);
+  const result = await stopRecordedAppRuntime({
+    dataDir: args.dataDir,
+    killTimeoutMs: STOP_KILL_TIMEOUT_MS,
+    timeoutMs: STOP_TIMEOUT_MS,
+  });
 
-  if (runtimeFile === null) {
+  if (result.kind === "not-found") {
     log(dim("●"), `No running Omnyo recorded in ${args.dataDir}`);
 
     return;
   }
 
-  const result = await stopVerifiedProcess({
-    killTimeoutMs: STOP_KILL_TIMEOUT_MS,
-    pid: runtimeFile.pid,
-    signal: "SIGTERM",
-    startedAt: runtimeFile.startedAt,
-    timeoutMs: STOP_TIMEOUT_MS,
-    verifyTokens: appRuntimeVerifyTokens(runtimeFile.entryPath),
-  });
-
   if (result.kind === "not-running") {
-    await clearOwnAppRuntimeFile({
-      dataDir: args.dataDir,
-      pid: runtimeFile.pid,
-    });
     log(
       dim("●"),
-      `Omnyo was not running (removed a stale record of pid ${String(runtimeFile.pid)})`,
+      `Omnyo was not running (removed a stale record of pid ${String(result.pid)})`,
     );
 
     return;
@@ -4163,7 +4116,7 @@ async function runStopCommand(args: { dataDir: string }): Promise<void> {
         : "does not look like omnyo";
 
     process.stderr.write(
-      `Process ${String(runtimeFile.pid)} ${detail}, so it was left alone.\n`,
+      `Process ${String(result.pid)} ${detail}, so it was left alone.\n`,
     );
     process.exitCode = 1;
 
@@ -4172,21 +4125,19 @@ async function runStopCommand(args: { dataDir: string }): Promise<void> {
 
   if (result.kind === "still-running") {
     process.stderr.write(
-      `Omnyo (pid ${String(runtimeFile.pid)}) did not stop, even after SIGKILL.\n`,
+      `Omnyo (pid ${String(result.pid)}) did not stop, even after SIGKILL.\n`,
     );
     process.exitCode = 1;
 
     return;
   }
 
-  await clearOwnAppRuntimeFile({
-    dataDir: args.dataDir,
-    pid: runtimeFile.pid,
-  });
-  log(
-    green("✓"),
-    `Stopped Omnyo (pid ${String(runtimeFile.pid)})${result.usedKill ? " with SIGKILL" : ""}`,
-  );
+  if (result.kind === "stopped") {
+    log(
+      green("✓"),
+      `Stopped Omnyo (pid ${String(result.pid)})${result.usedKill ? " with SIGKILL" : ""}`,
+    );
+  }
 }
 
 function takeAppUpdateModeFromEnv(
@@ -4231,7 +4182,7 @@ async function resolveOwnAppRevision(args: {
   context: OmnyoAppStartContext;
   mode: AppUpdateMode;
 }): Promise<AppRevision | null> {
-  if (args.mode === "npm" || args.mode === "private") {
+  if (args.mode === "private") {
     const commit = readNpmRevisionSourceCommit(args.context.packageRoot);
 
     return {

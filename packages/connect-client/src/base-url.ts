@@ -1,7 +1,5 @@
 export const DEFAULT_BASE_URL = "https://omnyo.link";
 
-export const DEFAULT_CONNECT_BASE_URL = DEFAULT_BASE_URL;
-
 const STAGING_BASE_URL = "https://stg.omnyo.link";
 
 const DEV_BASE_URL_ERROR =
@@ -44,8 +42,6 @@ export function resolveDefaultBaseUrl(env: NodeJS.ProcessEnv): string {
 
   return url.origin;
 }
-
-export const resolveDefaultConnectBaseUrl = resolveDefaultBaseUrl;
 
 export type BaseUrlAllowed = (origin: string) => boolean;
 

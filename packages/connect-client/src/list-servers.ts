@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ConnectCredential } from "./credential.js";
+import { requestConnectJson, type ConnectRequestAuth } from "./http-json.js";
 import { deriveConnectBaseUrl, serverUrlForHandle } from "./urls.js";
-import { ConnectListError } from "./errors.js";
 
 const accountServerSchema = z.object({
   handle: z.string().min(1),
@@ -12,6 +12,10 @@ const accountServerSchema = z.object({
 
 const accountServersResponseSchema = z.object({
   servers: z.array(accountServerSchema),
+});
+
+const serverHandlesResponseSchema = z.object({
+  servers: z.array(z.object({ handle: z.string() })),
 });
 
 type AccountServer = z.infer<typeof accountServerSchema>;
@@ -37,69 +41,35 @@ function withAccountServerUrls(
   }));
 }
 
-async function fetchAccountServers(
-  credential: ConnectCredential,
+export async function fetchAccountServerHandles(
+  auth: ConnectRequestAuth,
   fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<AccountServer[]> {
-  const url = `${credential.serverUrl.replace(/\/$/, "")}/api/connect/servers`;
-  let res: Response;
+): Promise<string[]> {
+  const response = await requestConnectJson({
+    auth,
+    path: "/api/connect/servers",
+    label: "List servers",
+    schema: serverHandlesResponseSchema,
+    fetchImpl,
+  });
 
-  try {
-    res = await fetchImpl(url, {
-      method: "GET",
-      redirect: "error",
-      headers: { "x-omnyo-connect-machine": credential.credential },
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new ConnectListError("network", message);
-  }
-
-  if (res.status === 401 || res.status === 403) {
-    throw new ConnectListError(
-      "unauthorized",
-      `List servers failed (${res.status}): not authorized`,
-    );
-  }
-
-  if (!res.ok) {
-    throw new ConnectListError(
-      "network",
-      `List servers failed (${res.status})`,
-    );
-  }
-
-  let raw: unknown;
-
-  try {
-    raw = await res.json();
-  } catch {
-    throw new ConnectListError(
-      "invalid_response",
-      "List servers returned non-JSON",
-    );
-  }
-
-  const parsed = accountServersResponseSchema.safeParse(raw);
-
-  if (!parsed.success) {
-    throw new ConnectListError(
-      "invalid_response",
-      "List servers response failed schema validation",
-    );
-  }
-
-  return parsed.data.servers;
+  return response.servers.map((server) => server.handle);
 }
 
 export async function listAccountServers(
   credential: ConnectCredential,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<ListAccountServersResult> {
-  const servers = withAccountServerUrls(
-    await fetchAccountServers(credential, fetchImpl),
-    credential,
-  );
+  const { servers } = await requestConnectJson({
+    auth: credential,
+    path: "/api/connect/servers",
+    label: "List servers",
+    schema: accountServersResponseSchema,
+    fetchImpl,
+  });
 
-  return { servers, selfHandle: credential.handle };
+  return {
+    servers: withAccountServerUrls(servers, credential),
+    selfHandle: credential.handle,
+  };
 }

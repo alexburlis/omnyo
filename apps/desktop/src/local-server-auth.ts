@@ -2,7 +2,7 @@ import {
   deriveLocalSessionCookieValue,
   isLoopbackServerUrl,
   LOCAL_AUTH_COOKIE_NAME,
-  LOCAL_AUTH_TOKEN_HEADER,
+  readLocalAuthHeadersSync,
   readLocalAuthTokenSync,
 } from "@omnyo/config/local-auth";
 
@@ -23,22 +23,7 @@ export function readDesktopLocalAuthHeaders(args: {
   dataDir?: string | null;
   serverUrl: string;
 }): Record<string, string> {
-  if (!isLoopbackServerUrl(args.serverUrl)) {
-    return {};
-  }
-
-  const token = readLocalAuthTokenSync({
-    ...(args.dataDir === undefined || args.dataDir === null
-      ? {}
-      : { dataDir: args.dataDir }),
-    serverUrl: args.serverUrl,
-  });
-
-  if (token === null) {
-    return {};
-  }
-
-  return { [LOCAL_AUTH_TOKEN_HEADER]: token };
+  return readLocalAuthHeadersSync(args);
 }
 
 export function buildDesktopLocalFetch(args: {

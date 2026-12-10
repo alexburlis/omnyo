@@ -993,12 +993,7 @@ export function createAppUpdateService(
       return { kind: "unsupported", reason: "development" };
     }
 
-    if (
-      args.mode === null ||
-      args.mode === "npm" ||
-      args.launcher === null ||
-      !launcherConnected
-    ) {
+    if (args.mode === null || args.launcher === null || !launcherConnected) {
       return { kind: "unsupported", reason: "unmanaged" };
     }
 

@@ -107,7 +107,7 @@ describe("resolveAppUpdateAvailable", () => {
       lastResult: null,
       newTurnsPausedForUpdate: false,
       runningThreadCount: 0,
-      support: { kind: "supported", mode: "npm" },
+      support: { kind: "supported", mode: "private" },
       ...overrides,
     };
   }

@@ -29,7 +29,7 @@ interface StopVerifiedProcessArgs {
   verifyTokens: string[];
 }
 
-type StopVerifiedProcessResult =
+export type StopVerifiedProcessResult =
   | { command: string | null; kind: "unverified"; reason: UnverifiedReason }
   | { kind: "not-running" }
   | { kind: "still-running" }

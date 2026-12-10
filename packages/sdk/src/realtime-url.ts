@@ -86,3 +86,19 @@ export function resolveRealtimeUrl(args: ResolveRealtimeUrlArgs): string {
     "Omnyo SDK realtime requires an absolute baseUrl or realtimeUrl in this runtime.",
   );
 }
+
+/**
+ * Converts an HTTP(S) server URL into the matching WS(S) `/ws` endpoint URL.
+ */
+export function realtimeUrlForServer(serverUrl: string): string {
+  const url = new URL(serverUrl);
+
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error(`Unsupported server URL scheme: ${url.protocol}`);
+  }
+
+  return websocketUrlFromHttpUrl({
+    preservePathPrefix: true,
+    url,
+  });
+}

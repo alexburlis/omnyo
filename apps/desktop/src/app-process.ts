@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { posix as posixPath } from "node:path";
 import {
   hasProcessExited,
+  terminateChildProcess,
   waitForProcessExit,
   waitForProcessExitWithTimeout,
   type ChildProcessExitResult,
@@ -420,24 +421,12 @@ export function startOmnyoAppProcess(
         return;
       }
 
-      childProcess.kill(stopArgs.signal);
-
-      const gracefulResult = await waitForProcessExitWithTimeout({
+      await terminateChildProcess({
         childProcess,
+        killSignal: stopArgs.killSignal,
+        killTimeoutMs: stopArgs.killTimeoutMs,
+        signal: stopArgs.signal,
         timeoutMs: stopArgs.timeoutMs,
-      });
-
-      if (gracefulResult === "exited") {
-        return;
-      }
-
-      if (!hasProcessExited(childProcess)) {
-        childProcess.kill(stopArgs.killSignal);
-      }
-
-      await waitForProcessExitWithTimeout({
-        childProcess,
-        timeoutMs: stopArgs.killTimeoutMs,
       });
     },
   };

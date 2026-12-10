@@ -4,7 +4,6 @@ import type {
   AppUpdater,
   UpdateCheckResult,
   UpdateDownloadedEvent,
-  UpdateInfo,
 } from "electron-updater";
 import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
 import { type DesktopAutoUpdateFeedConfig } from "./desktop-update-provider.js";
@@ -23,13 +22,9 @@ export interface DesktopAutoUpdateLogger {
   warn(message: string): void;
 }
 
-export type DesktopAutoUpdateAvailableHandler = (info: UpdateInfo) => void;
-
 export type DesktopAutoUpdateDownloadedHandler = (
   event: UpdateDownloadedEvent,
 ) => void;
-
-export type DesktopAutoUpdateNotAvailableHandler = (info: UpdateInfo) => void;
 
 export interface DesktopAutoUpdateErrorArgs {
   error: Error;
@@ -44,10 +39,7 @@ export interface DesktopAutoUpdaterAdapter {
   checkForUpdates(): Promise<UpdateCheckResult | null>;
   downloadUpdate(): Promise<Array<string>>;
   onError(handler: DesktopAutoUpdateErrorHandler): void;
-  onUpdateAvailable(handler: DesktopAutoUpdateAvailableHandler): void;
   onUpdateDownloaded(handler: DesktopAutoUpdateDownloadedHandler): void;
-  onUpdateNotAvailable(handler: DesktopAutoUpdateNotAvailableHandler): void;
-  quitAndInstall(): void;
   setAutoDownload(enabled: boolean): void;
   setAutoInstallOnAppQuit(enabled: boolean): void;
   setFeedURL(config: DesktopAutoUpdateFeedConfig): void;
@@ -61,6 +53,7 @@ interface CreateDesktopAutoUpdateServiceArgs {
   feedConfig?: DesktopAutoUpdateFeedConfig | null;
   appId?: string;
   forceDevUpdateConfig: boolean;
+  isInstalling?: () => boolean;
   logger: DesktopAutoUpdateLogger;
   now?: () => number;
   platform: OmnyoDesktopInfo["platform"];
@@ -72,15 +65,8 @@ interface ShouldEnableDesktopAutoUpdateArgs {
   isPackaged: boolean;
 }
 
-export interface PrivateInstallLifecycle {
-  acquireInstallHold(): Promise<void>;
-  stageNativeUpdate(): Promise<void>;
-  finishQuit(): Promise<void>;
-}
-
 export interface DesktopAutoUpdateService extends DesktopUpdateService {
   getDownloadedCandidate(): { file: string; release: PrivateReleaseInfo };
-  installUpdate(lifecycle: PrivateInstallLifecycle): Promise<void>;
 }
 
 function createBaseInfo(
@@ -120,17 +106,8 @@ export function createElectronAutoUpdaterAdapter(
         handler({ error, message: message ?? null });
       });
     },
-    onUpdateAvailable(handler) {
-      updater.on("update-available", handler);
-    },
     onUpdateDownloaded(handler) {
       updater.on("update-downloaded", handler);
-    },
-    onUpdateNotAvailable(handler) {
-      updater.on("update-not-available", handler);
-    },
-    quitAndInstall() {
-      updater.quitAndInstall();
     },
     setAutoDownload(enabled) {
       updater.autoDownload = enabled;
@@ -267,7 +244,7 @@ export function createDesktopAutoUpdateService(
   };
 
   let checkSequence = 0;
-  let installing: Promise<void> | null = null;
+  const isInstalling = () => args.isInstalling?.() ?? false;
   let started = false;
   let lastLoggedUpToDateKey: string | null = null;
 
@@ -291,7 +268,7 @@ export function createDesktopAutoUpdateService(
     initialInfo: createBaseInfo(args.currentVersion, args.platform),
     now,
     runCheck,
-    shouldSkipCheck: () => installing !== null,
+    shouldSkipCheck: isInstalling,
   });
 
   function restoreDownloadedCandidate(
@@ -349,7 +326,7 @@ export function createDesktopAutoUpdateService(
     try {
       const result = await args.updater.checkForUpdates();
 
-      if (checkId !== checkSequence || installing !== null) return;
+      if (checkId !== checkSequence || isInstalling()) return;
 
       if (result === null || feed === null) {
         if (previousDownloaded !== null) {
@@ -430,13 +407,15 @@ export function createDesktopAutoUpdateService(
       if (checkId !== checkSequence) return;
 
       if (previousDownloaded !== null) {
-        if (installing === null) {
+        if (!isInstalling()) {
           args.logger.warn(describeUpdateFailure(stage, error, true));
           restoreDownloadedCandidate(previousDownloaded, checkedAt);
         }
 
         return;
       }
+
+      if (isInstalling()) return;
 
       fail(describeUpdateFailure(stage, error, false));
     }
@@ -459,7 +438,7 @@ export function createDesktopAutoUpdateService(
     args.updater.onUpdateDownloaded((event) => {
       const current = currentCandidateState();
 
-      if (current.kind !== "selected" || feed === null || installing !== null)
+      if (current.kind !== "selected" || feed === null || isInstalling())
         return;
 
       try {
@@ -507,6 +486,14 @@ export function createDesktopAutoUpdateService(
       const current = currentCandidateState();
       const detail = formatSafeDetail(error);
 
+      if (isInstalling()) {
+        args.logger.warn(
+          `Desktop updater error ignored while installation is active${detail}.`,
+        );
+
+        return;
+      }
+
       if (current.kind === "selected" && current.fallback !== null) {
         args.logger.warn(
           `Desktop updater error while checking newer update${detail}; keeping previous verified download.`,
@@ -542,30 +529,5 @@ export function createDesktopAutoUpdateService(
       scheduler.start();
     },
     getDownloadedCandidate,
-    installUpdate(lifecycle) {
-      if (installing !== null) return installing;
-
-      const operation = (async () => {
-        const candidate = getDownloadedCandidate();
-        await lifecycle.acquireInstallHold();
-        await lifecycle.stageNativeUpdate();
-
-        const current = currentCandidateState();
-
-        if (current.kind !== "downloaded" || current.candidate !== candidate)
-          throw new Error("Private update candidate was invalidated");
-        await lifecycle.finishQuit();
-        args.updater.quitAndInstall();
-      })();
-
-      installing = operation;
-      void operation
-        .finally(() => {
-          if (installing === operation) installing = null;
-        })
-        .catch(() => {});
-
-      return operation;
-    },
   };
 }

@@ -99,7 +99,7 @@ function appUpdateStatus(
     runningThreadCount: 0,
     installsWhenIdle: false,
     newTurnsPausedForUpdate: false,
-    support: { kind: "supported", mode: "npm" },
+    support: { kind: "supported", mode: "private" },
   };
 }
 

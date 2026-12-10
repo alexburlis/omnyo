@@ -202,12 +202,6 @@ export function createLauncherAppUpdateController(
     output: string[],
     setStep: (step: string) => void,
   ): Promise<AppRevision> => {
-    if (target.kind === "npm") {
-      throw new Error(
-        "Public registry updates are unavailable for Omnyo. Use the verified private release installer.",
-      );
-    }
-
     if (target.kind === "private") {
       setStep("Verifying staged runtime");
 
@@ -290,7 +284,7 @@ export function createLauncherAppUpdateController(
 
       await recordPrepareResult(
         intended,
-        target.kind === "npm" ? "install" : "prepare",
+        "prepare",
         errorMessage(error),
         [...output],
         "failed",
@@ -382,12 +376,6 @@ export function createLauncherAppUpdateController(
 
         if (abortController.signal.aborted) {
           throw new Error("Omnyo is shutting down.");
-        }
-
-        if (request.target.kind === "npm") {
-          throw new Error(
-            "Public registry updates are unavailable for Omnyo. Use the verified private release installer.",
-          );
         }
 
         applyTask = runApply(request.target, request.targetVersion).catch(

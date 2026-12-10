@@ -23,7 +23,7 @@ export const APP_UPDATE_PASSIVE_MODE = "passive";
 
 export const APP_UPDATE_STATE_SCHEMA_VERSION = 1;
 
-export const appUpdateModeSchema = z.enum(["npm", "source", "private"]);
+export const appUpdateModeSchema = z.enum(["source", "private"]);
 
 export type AppUpdateMode = z.infer<typeof appUpdateModeSchema>;
 
@@ -311,7 +311,6 @@ export function isNightlyAppVersion(version: string): boolean {
 }
 
 export const appUpdateTargetSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("npm"), version: z.string().min(1) }),
   z.object({ commit: gitCommitSchema, kind: z.literal("source") }),
   z.object({
     kind: z.literal("private"),

@@ -5,7 +5,7 @@ import {
   resolveContextSnapshot,
   type ContextSnapshot,
 } from "../context-env.js";
-import { cliFetch, createCliOmnyoSdk } from "../client.js";
+import { createCliOmnyoSdk } from "../client.js";
 import type { OmnyoSdk } from "@omnyo/sdk";
 import { outputJson } from "./helpers.js";
 import {
@@ -94,7 +94,7 @@ export function registerStatusCommand(
 
         const [configResult, pluginsResult, statusResult] =
           await Promise.allSettled([
-            cliFetch(`${getUrl()}/api/v1/system/config`),
+            sdk.system.config(),
             sdk.plugins.list(),
             context.projectId || context.threadId
               ? fetchStatusWithEnvironment({
@@ -105,17 +105,12 @@ export function registerStatusCommand(
               : null,
           ]);
 
-        if (configResult.status === "fulfilled" && configResult.value.ok) {
-          try {
-            const config = (await configResult.value.json()) as {
-              dataDir?: unknown;
-            };
-
-            if (typeof config.dataDir === "string") {
-              payload.dataDir = config.dataDir;
-              serverAvailable = true;
-            }
-          } catch {}
+        if (
+          configResult.status === "fulfilled" &&
+          typeof configResult.value.dataDir === "string"
+        ) {
+          payload.dataDir = configResult.value.dataDir;
+          serverAvailable = true;
         }
 
         if (serverAvailable) {
