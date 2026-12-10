@@ -23,11 +23,9 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type {
   ExperimentalAppOpenIntent,
-  ExperimentalProjectSidebarGroup,
   PluginSidebarThread,
   PluginThreadActionsInlineItem,
 } from "@omnyo/plugin-sdk/app";
-import { ProjectItems } from "./project-items.tsx";
 import { useChatSelected } from "./chat-selection.tsx";
 import { AnswerCard, AnswerSent } from "./answer-card.tsx";
 import { Peek, PeekRing } from "./peek.tsx";
@@ -1662,7 +1660,6 @@ export interface InboxFeedProps {
   threads: readonly PluginSidebarThread[];
   byId: ReadonlyMap<string, PluginSidebarThread>;
   projectNames: ReadonlyMap<string, string>;
-  coworkerGroups?: readonly ExperimentalProjectSidebarGroup[];
   coworkerClaims?: ReadonlySet<string>;
   activeThreadId: string | null;
   touch: boolean;
@@ -1683,7 +1680,6 @@ export function InboxFeed({
   threads,
   byId,
   projectNames,
-  coworkerGroups = [],
   coworkerClaims,
   activeThreadId,
   touch,
@@ -3165,27 +3161,10 @@ export function InboxFeed({
               <Icon name="ArrowUp" aria-hidden className="size-3" />
             </button>
           )}
-          {activeFilter === null && coworkerGroups.some((group) => group.items.length > 0) ? (
-            <section
-              className="ctf-section ctf-coworkers"
-              data-feed-section="coworkers"
-              aria-label="Coworkers"
-            >
-              <ProjectItems
-                groups={coworkerGroups}
-                heading="Coworkers"
-                projectNames={projectNames}
-                pinned={false}
-                activeThreadId={activeThreadId}
-                onNavigate={onNavigate}
-              />
-            </section>
-          ) : null}
           {visibleSections.map((key) => (
             <Fragment key={key}>{sectionBlocks[key]}</Fragment>
           ))}
-          {(activeFilter === null && coworkerGroups.some((group) => group.items.length > 0)) ||
-          visibleSections.some((key) => sectionBlocks[key] !== null) ? null : (
+          {visibleSections.some((key) => sectionBlocks[key] !== null) ? null : (
             <div className="ctf-empty" data-inbox-empty="">
               <Icon name="CircleCheck" aria-hidden className="ctf-empty-glyph" />
               <p className="ctf-empty-title">Nothing needs you</p>

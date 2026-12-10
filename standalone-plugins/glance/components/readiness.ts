@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { z } from "zod";
 import {
   experimental_useSidebarThreads,
@@ -271,13 +271,29 @@ export function useReadinessMap(threads: ReadonlyMap<string, PluginSidebarThread
   useReadinessSource();
   const current = useSyncExternalStore(subscribe, snapshot, snapshot);
 
-  return (threadId: string) =>
-    readinessOf(current, current.ids.has(threadId) && !hasOpenWork(threads.get(threadId)));
+  return useCallback(
+    (threadId: string) =>
+      readinessOf(current, current.ids.has(threadId) && !hasOpenWork(threads.get(threadId))),
+    [current, threads],
+  );
 }
 
+const refreshReadiness = () => readiness().resync();
+
+/**
+ * Thread-action data must keep its identity between renders: the host republishes
+ * the action registry whenever it changes, so a fresh object per render loops into
+ * a render storm that starves route transitions while a chat is running.
+ */
 export function useNotReadyAction() {
   const { threads } = experimental_useSidebarThreads();
-  const ready = useReadinessMap(new Map(threads.map((thread) => [thread.id, thread])));
 
-  return { ready, refresh: () => readiness().resync() };
+  const threadsById = useMemo(
+    () => new Map(threads.map((thread) => [thread.id, thread])),
+    [threads],
+  );
+
+  const ready = useReadinessMap(threadsById);
+
+  return useMemo(() => ({ ready, refresh: refreshReadiness }), [ready]);
 }

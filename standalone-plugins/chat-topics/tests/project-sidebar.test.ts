@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ExperimentalProjectSidebarGroup } from "@omnyo/plugin-sdk/app";
 import {
-  inboxCoworkerClaims,
-  inboxCoworkerGroups,
+  coworkerClaims,
   isCoworkerGroupItem,
   projectSidebarClaims,
   unclaimedProjectThreads,
+  withoutCoworkerItems,
 } from "../lib/project-sidebar.ts";
 
 const groups: readonly ExperimentalProjectSidebarGroup[] = [
@@ -152,7 +152,7 @@ it("claims experimental_claimedThreadIds without requiring child rows", () => {
   assert.deepEqual(unclaimedProjectThreads(rows, claims, "projects"), [rows[0], rows[1], rows[3]]);
 });
 
-it("groups coworker items for Inbox while excluding claimed coworker threads cleanly", () => {
+it("keeps coworker items out of the chat list while their runs stay claimed", () => {
   const mixedGroups: readonly ExperimentalProjectSidebarGroup[] = [
     ...groups,
     {
@@ -207,18 +207,16 @@ it("groups coworker items for Inbox while excluding claimed coworker threads cle
   assert.equal(isCoworkerGroupItem(mixedGroups[3]!.items[0]!, mixedGroups[3]!), true);
   assert.equal(isCoworkerGroupItem(mixedGroups[4]!.items[0]!, mixedGroups[4]!), true);
 
-  const coworkerGroups = inboxCoworkerGroups(mixedGroups);
-  assert.equal(coworkerGroups.length, 2);
   assert.deepEqual(
-    coworkerGroups.flatMap((group) => group.items.map((item) => item.id)),
-    ["sm:m1", "sm:m2"],
+    withoutCoworkerItems(mixedGroups).map((group) => group.key ?? group.projectId),
+    ["canvas/tree/p1", "p2", "missing"],
   );
 
-  const coworkerClaims = inboxCoworkerClaims(mixedGroups);
-  assert.deepEqual([...coworkerClaims].sort(), ["thr_home", "thr_legacy", "thr_step_1"]);
+  const claimed = coworkerClaims(mixedGroups);
+  assert.deepEqual([...claimed].sort(), ["thr_home", "thr_legacy", "thr_step_1"]);
 });
 
-it("claims experimental_finishedChildren thread IDs under both project and inbox claims", () => {
+it("claims experimental_finishedChildren thread IDs under both project and coworker claims", () => {
   const withFinished: readonly ExperimentalProjectSidebarGroup[] = [
     {
       projectId: "p1",
@@ -259,7 +257,7 @@ it("claims experimental_finishedChildren thread IDs under both project and inbox
 
   const claims = projectSidebarClaims(withFinished, new Set(["p1"]));
   assert.deepEqual([...(claims.get("p1") ?? [])].sort(), ["thr_finished", "thr_finished_extra"]);
-  assert.deepEqual([...inboxCoworkerClaims(withFinished)].sort(), [
+  assert.deepEqual([...coworkerClaims(withFinished)].sort(), [
     "thr_finished",
     "thr_finished_extra",
   ]);

@@ -165,8 +165,10 @@ A header stays pinned above the list. Its bar shows how your chats split between
 Needs you, Running, Finished and Waiting, and the four counts under it filter the
 list: click a count to show only that state, click it again or press Esc to show
 everything. Needs you includes Failed, and Finished includes Ready to archive. A
-filter opens its sections while it is on, hides Coworkers, and clears itself when
-its state empties.
+filter opens its sections while it is on and clears itself when its state empties.
+
+Coworkers (state machines and other bots) live in the Bots space, not here. Chats
+they own stay out of the list in both views.
 
 The list has seven sections, each with a heading and count, by default in this order:
 Needs you, Failed, Finished, Ready to archive, Running, Waiting and Shelf. A section with

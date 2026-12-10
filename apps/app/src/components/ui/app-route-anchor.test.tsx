@@ -215,6 +215,29 @@ describe("RouteAnchor transition navigation", () => {
     }
   });
 
+  it("opens a space or plugin panel in the tap commit instead of a transition", () => {
+    samples.length = 0;
+    optimisticSamples.length = 0;
+    render(
+      <MemoryRouter initialEntries={["/threads/thr-old"]}>
+        <RouteNavigationProvider>
+          <NavigationSampler />
+          <RouteAnchor href="/plugins/automations/automations">
+            open Bots
+          </RouteAnchor>
+        </RouteNavigationProvider>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("link", { name: "open Bots" }));
+
+    expect(samples).toEqual([
+      { isPending: false, pathname: "/threads/thr-old" },
+      { isPending: false, pathname: "/plugins/automations/automations" },
+    ]);
+    expect(optimisticSamples.every((path) => path === null)).toBe(true);
+  });
+
   it("commits thread route immediately on compact viewports without an intermediate pending frame", () => {
     const shell = installNativeShellForTest();
     samples.length = 0;

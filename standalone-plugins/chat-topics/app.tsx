@@ -18,10 +18,10 @@ import {
 import type { PluginSidebarThread, PluginThreadListProps } from "@omnyo/plugin-sdk/app";
 import { ProjectItems } from "./components/project-items.tsx";
 import {
-  inboxCoworkerClaims,
-  inboxCoworkerGroups,
+  coworkerClaims,
   projectSidebarClaims,
   unclaimedProjectThreads,
+  withoutCoworkerItems,
 } from "./lib/project-sidebar.ts";
 import { ChatSelection, useChatSelected } from "./components/chat-selection.tsx";
 import { ChatActionsMenu, ChatRowMenu } from "./components/chat-actions.tsx";
@@ -621,7 +621,7 @@ function ChatList(props: PluginThreadListProps) {
   const navigate = experimental_useAppNavigate();
   const collectedProjectItems = experimental_useProjectSidebarItems();
 
-  const projectItems = useMemo(
+  const knownProjectItems = useMemo(
     () =>
       collectedProjectItems.filter((group) =>
         projects.some((project) => project.id === group.projectId),
@@ -629,13 +629,15 @@ function ChatList(props: PluginThreadListProps) {
     [collectedProjectItems, projects],
   );
 
+  // Coworkers live in the Bots space. Their claims still keep their runs out of the list.
+  const projectItems = useMemo(() => withoutCoworkerItems(knownProjectItems), [knownProjectItems]);
+
   const claims = useMemo(
-    () => projectSidebarClaims(projectItems, new Set(projects.map((project) => project.id))),
-    [projectItems, projects],
+    () => projectSidebarClaims(knownProjectItems, new Set(projects.map((project) => project.id))),
+    [knownProjectItems, projects],
   );
 
-  const coworkerGroups = useMemo(() => inboxCoworkerGroups(projectItems), [projectItems]);
-  const coworkerClaims = useMemo(() => inboxCoworkerClaims(projectItems), [projectItems]);
+  const claimedByCoworkers = useMemo(() => coworkerClaims(knownProjectItems), [knownProjectItems]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   useScrollFade(scrollRef);
@@ -1198,8 +1200,7 @@ function ChatList(props: PluginThreadListProps) {
               threads={threads}
               byId={byId}
               projectNames={projectNames}
-              coworkerGroups={coworkerGroups}
-              coworkerClaims={coworkerClaims}
+              coworkerClaims={claimedByCoworkers}
               activeThreadId={effectiveActiveThreadId}
               touch={props.isCompactViewport}
               usage={usage}

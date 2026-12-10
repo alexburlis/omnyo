@@ -29,12 +29,14 @@ import {
   type CardView,
   type GlanceRpcContract,
 } from "../contract";
+import { useState } from "react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   READINESS_ENDED_EVENT,
   READINESS_EVENT,
   READINESS_REQUEST_EVENT,
+  useNotReadyAction,
 } from "../components/readiness";
 
 function tidyApp(initial: { threadIds: string[]; revision: number; stale?: boolean }) {
@@ -1975,6 +1977,35 @@ describe("Glance user journeys", () => {
     expect(archive).toHaveBeenCalledTimes(1);
     expect(slot.inspection.composer.text).toBe("Existing draft");
     expect(slot.inspection.composer.submits).toEqual([]);
+  });
+
+  it("keeps the not-ready action data stable across re-renders", async () => {
+    const seen: ReturnType<typeof useNotReadyAction>[] = [];
+    let rerender: () => void = () => {};
+
+    renderSlot(
+      {
+        component: () => {
+          const [, setTick] = useState(0);
+          rerender = () => setTick((tick) => tick + 1);
+          seen.push(useNotReadyAction());
+
+          return null;
+        },
+      },
+      {},
+      {
+        pluginId: "glance",
+        sdk: completionSdk(),
+        sidebarThreads: { threads: [thread("thr_one")] },
+      },
+    );
+
+    await waitFor(() => expect(seen.at(-1)?.ready("thr_one")).toBe("ready"));
+    const before = seen.at(-1);
+    act(() => rerender());
+    act(() => rerender());
+    expect(seen.at(-1)).toBe(before);
   });
 
   it.each([false, true])(
