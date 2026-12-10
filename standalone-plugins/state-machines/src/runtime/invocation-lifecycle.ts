@@ -153,6 +153,7 @@ export type InvocationEvent =
       confirmedLive: boolean;
       retrySafe: boolean;
       retainedBytes: number;
+      deadlineAt?: number;
       dueAt: number;
       candidate: InvocationResult | null;
       receivedAt: number | null;
@@ -841,7 +842,7 @@ export function transitionInvocation(
               phase: {
                 kind: "result-ready",
                 dispatchedAt: phase.dispatchedAt,
-                deadlineAt: phase.deadlineAt,
+                deadlineAt: event.deadlineAt ?? phase.deadlineAt,
                 dueAt: event.dueAt,
                 authority: phase.authority,
                 threadId: event.threadId,
@@ -858,7 +859,7 @@ export function transitionInvocation(
             phase: {
               kind: "running",
               dispatchedAt: phase.dispatchedAt,
-              deadlineAt: phase.deadlineAt,
+              deadlineAt: event.deadlineAt ?? phase.deadlineAt,
               dueAt: event.dueAt,
               authority: phase.authority,
               threadId: event.threadId,

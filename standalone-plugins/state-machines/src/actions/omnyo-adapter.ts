@@ -224,6 +224,15 @@ function commandObservation(
   };
 }
 
+const EXECUTING_THREAD_DISPLAY_STATUSES = new Set([
+  "active",
+  "starting",
+  "stopping",
+  "waiting-for-host",
+]);
+
+const PENDING_THREAD_DISPLAY_STATUSES = new Set(["pending", "waiting", "provisioning"]);
+
 function readArgument(path: string, context: ActionInvocation["context"]): string {
   let value: JsonValue = context;
 
@@ -422,7 +431,29 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
     return found.values().next().value ?? null;
   }
 
-  async function inspectAgent(invocation: ActionInvocation): Promise<InvocationObservation> {
+  async function drainQueuedMessages(threadId: string): Promise<void> {
+    try {
+      const queued = await api.sdk.threads.queuedMessages.list({ threadId });
+
+      for (const item of queued) {
+        try {
+          await api.sdk.threads.queuedMessages.delete({
+            threadId,
+            queuedMessageId: item.id,
+          });
+        } catch {
+          // Ignore rows that already dispatched or vanished concurrently.
+        }
+      }
+    } catch {
+      // Minimal test hosts may omit queuedMessages stubs.
+    }
+  }
+
+  async function inspectAgent(
+    invocation: ActionInvocation,
+    options: { cancelling?: boolean } = {},
+  ): Promise<InvocationObservation> {
     const threadId = await discover(invocation);
 
     if (!threadId)
@@ -452,16 +483,59 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       summaryOnly: "true",
     });
 
-    const active =
-      ["active", "pending", "waiting", "provisioning", "waiting-for-host"].includes(
-        thread.runtime.displayStatus,
-      ) ||
+    const isExecuting = EXECUTING_THREAD_DISPLAY_STATUSES.has(thread.runtime.displayStatus);
+    const isPendingStart = PENDING_THREAD_DISPLAY_STATUSES.has(thread.runtime.displayStatus);
+
+    const hasActiveBackground =
       thread.activeBackgroundAgentCount > 0 ||
-      thread.queuedMessageCount > 0 ||
       timeline.activeWorkflows.length > 0 ||
       timeline.activeBackgroundCommands.length > 0;
 
-    if (active) return { status: "running", confirmedLive: true, threadId };
+    if (thread.queuedMessageCount > 0) {
+      let queuedRows: Awaited<ReturnType<typeof api.sdk.threads.queuedMessages.list>> | null = null;
+
+      try {
+        queuedRows = await api.sdk.threads.queuedMessages.list({ threadId });
+      } catch {
+        queuedRows = null;
+      }
+
+      if (queuedRows === null) return { status: "running", confirmedLive: true, threadId };
+
+      const pending = queuedRows.filter((item) => item.failureReason === null);
+      const retryRow = pending.find((item) => item.payload.kind === "retry");
+
+      if (retryRow)
+        return {
+          status: "running",
+          confirmedLive: true,
+          threadId,
+          deferred: { kind: "provider-retry", resumeAt: retryRow.sendAt },
+        };
+
+      if (pending.length > 0) {
+        if (!isExecuting && !hasActiveBackground)
+          return {
+            status: "running",
+            confirmedLive: true,
+            threadId,
+            deferred: { kind: "concurrency-queue", resumeAt: pending[0]?.sendAt ?? null },
+          };
+
+        return { status: "running", confirmedLive: true, threadId };
+      }
+    }
+
+    if (isExecuting || hasActiveBackground)
+      return { status: "running", confirmedLive: true, threadId };
+
+    if (isPendingStart && !options.cancelling)
+      return {
+        status: "running",
+        confirmedLive: true,
+        threadId,
+        deferred: { kind: "concurrency-queue", resumeAt: null },
+      };
 
     const events = await api.sdk.threads.events.list({
       threadId,
@@ -470,15 +544,56 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
       limit: "5",
     });
 
-    if (!events.length)
+    if (!events.length) {
+      if (options.cancelling)
+        return {
+          status: "quiescent",
+          confirmedLive: false,
+          threadId,
+          result: { type: "cancelled", payload: {} },
+          retrySafe: false,
+        };
+
       return {
         status: "running",
         confirmedLive: false,
         threadId,
         reason: "Waiting for an executed turn or confirmed stop",
       };
+    }
 
     const failure = summarizeThreadEvents(events);
+
+    if ((failure.failed || thread.status === "error") && !options.cancelling) {
+      try {
+        const inbox = await api.sdk.experimental_inbox.failures({ threadId });
+
+        if (inbox.failures.some((item) => item.state === "deciding"))
+          return {
+            status: "running",
+            confirmedLive: false,
+            threadId,
+            deferred: { kind: "retry-decision" },
+            reason: "Waiting for automatic retry decision",
+          };
+      } catch {
+        // Minimal test hosts may omit experimental_inbox stubs.
+      }
+
+      try {
+        const continuation = await api.sdk.threads.experimental_continuationState({ threadId });
+
+        if (continuation.pending)
+          return {
+            status: "running",
+            confirmedLive: true,
+            threadId,
+            deferred: { kind: "provider-retry", resumeAt: continuation.retryAt },
+          };
+      } catch {
+        // Minimal test hosts may omit experimental_continuationState stubs.
+      }
+    }
 
     if (failure.failed) {
       const reason =
@@ -848,7 +963,8 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
 
         if (!threadId)
           throw new Error("INVOCATION_UNCERTAIN: exact worker unavailable for retirement");
-        const observation = await inspectAgent({ ...invocation, threadId });
+        await drainQueuedMessages(threadId);
+        const observation = await inspectAgent({ ...invocation, threadId }, { cancelling: true });
 
         if (observation.status !== "quiescent")
           throw new Error("STOP_PENDING: worker is not quiescent");
@@ -916,8 +1032,17 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
             confirmedLive: false,
             reason: "No exact worker is available to stop",
           };
-        await api.sdk.threads.stop({ threadId });
-        const observed = await inspectAgent({ ...invocation, threadId });
+        await drainQueuedMessages(threadId);
+        const current = await api.sdk.threads.get({ threadId });
+
+        if (
+          EXECUTING_THREAD_DISPLAY_STATUSES.has(current.runtime.displayStatus) ||
+          current.activeBackgroundAgentCount > 0
+        ) {
+          await api.sdk.threads.stop({ threadId });
+        }
+
+        const observed = await inspectAgent({ ...invocation, threadId }, { cancelling: true });
 
         if (observed.status === "quiescent")
           return { ...observed, result: { type: "cancelled", payload: {} } };

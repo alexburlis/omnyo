@@ -6,7 +6,7 @@ import { z } from "zod";
 import { rpcContract } from "../contract";
 import { createSentryPlugin } from "../server";
 import { hasRunMarker } from "../src/publication-identity";
-import { SentryAutoSolve } from "../src/auto-solve";
+import { formatSentryIssueTitle, SentryAutoSolve } from "../src/auto-solve";
 import { SentryRunner } from "../src/runner";
 import { incident, projects, route, sentryIssue } from "./fixtures";
 
@@ -1529,5 +1529,203 @@ describe("Sentry Auto-Solve & Fresh Chat RPCs", () => {
 
     expect(cancelledRow.state).toBe("cancelled");
     expect(JSON.parse(cancelledRow.payload)).toMatchObject({ lastOutcome: "cancelled" });
+  });
+
+  it("formats readable non-PII Sentry issue titles and avoids ?, bundler hashes, and empty culprit strings", () => {
+    expect(
+      formatSentryIssueTitle({
+        title: null,
+        culprit: "?(assets/startup-shell-plugins-CFJ-XVl2)",
+        exceptionType: "TypeError",
+      }),
+    ).toBe("startup-shell-plugins");
+
+    expect(
+      formatSentryIssueTitle({
+        title: null,
+        culprit: "?(assets/startup-shell-D3c8u331)",
+        exceptionType: "Error",
+      }),
+    ).toBe("startup-shell");
+
+    expect(
+      formatSentryIssueTitle({
+        title: null,
+        culprit: "?(assets/startup-shell-settings)",
+        exceptionType: "Error",
+      }),
+    ).toBe("startup-shell-settings");
+
+    expect(
+      formatSentryIssueTitle({
+        title: null,
+        culprit: "?(api/v1/plugin-app-assets/0123abcd/app)",
+        exceptionType: "Error",
+      }),
+    ).toBe("plugin app bundle");
+
+    expect(
+      formatSentryIssueTitle({
+        title: null,
+        culprit: "",
+        exceptionType: "TypeError",
+      }),
+    ).toBe("TypeError");
+
+    expect(
+      formatSentryIssueTitle({
+        title: null,
+        culprit: "",
+        exceptionType: "",
+      }),
+    ).toBe("Error");
+
+    expect(
+      formatSentryIssueTitle({
+        title: null,
+        culprit: "src/crash.ts",
+        exceptionType: "Error",
+      }),
+    ).toBe("src/crash.ts");
+  });
+
+  it("excludes failed attempts from dailyLimit until reaching the failed safety cap", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+
+    const host = createOwnerHost({
+      pluginId: "sentry",
+      settings: { apiOrigin: "https://sentry.example.test", apiToken: "fixture" },
+      experimental_callHostRpc: (request) => {
+        switch (request.method) {
+          case "inspectRepository":
+            return {
+              repositoryPath: baseRoute.repositoryPath,
+              commonDirectory: "/projects/umbrella/.git",
+              baseSha: "a".repeat(40),
+              branch: "main",
+              remoteUrl: "acme/app",
+              dirtyPaths: [],
+            };
+          case "worktreePath":
+            return { path: "/tmp/wt-as-budget" };
+          case "createWorktree": {
+            const parsed = z.object({ branch: z.string() }).parse(request.input);
+
+            return {
+              path: "/tmp/wt-as-budget",
+              branch: parsed.branch,
+              baseSha: "a".repeat(40),
+            };
+          }
+
+          default:
+            throw new Error(`Unexpected host call: ${request.method}`);
+        }
+      },
+    });
+
+    hosts.push(host);
+
+    const transport: typeof fetch = async (input) =>
+      Response.json(
+        new URL(String(input)).pathname.endsWith("/issues/")
+          ? [
+              {
+                ...sentryIssue("301"),
+                level: "error",
+                culprit: "?(assets/startup-shell-D3c8u331)",
+                lastSeen: "2026-12-01T11:00:00Z",
+              },
+              {
+                ...sentryIssue("302"),
+                level: "error",
+                culprit: "src/other.ts",
+                lastSeen: "2026-12-01T10:00:00Z",
+              },
+            ]
+          : {},
+      );
+
+    const connection = async () => ({
+      apiOrigin: "https://sentry.example.test",
+      apiToken: "fixture",
+    });
+
+    const runner = new SentryRunner(host.api, connection, transport);
+    const saved = runner.store.saveRoute(baseRoute);
+    const auto = new SentryAutoSolve(host.api, runner, connection, transport);
+    const now = new Date().toISOString();
+    const today = now.slice(0, 10);
+
+    const insert = runner.store.database.prepare(
+      "INSERT INTO auto_solve_attempts VALUES (?,?,?,?,?,?,?,?,?,?)",
+    );
+
+    for (let i = 0; i < 5; i++) {
+      insert.run(
+        `run_fail_${i}`,
+        "ins_budget",
+        baseRoute.projectId,
+        saved.id,
+        `acme/app:9${i}`,
+        today,
+        "failed",
+        JSON.stringify({ lastOutcome: "provider-error" }),
+        now,
+        now,
+      );
+    }
+
+    const allowedWithFailures = await auto.start({
+      ...makeInvocation("check-issues", { dailyLimit: 1 }, "try_budget_1"),
+      instanceId: "ins_budget",
+    });
+
+    expect(allowedWithFailures.result).toMatchObject({
+      outcome: "issue-found",
+      payload: { issueId: "301", issueTitle: "startup-shell" },
+    });
+
+    const reservedRunId = z
+      .object({ runId: z.string() })
+      .parse(allowedWithFailures.result?.payload).runId;
+
+    runner.store.database
+      .prepare("UPDATE auto_solve_attempts SET state='failed' WHERE id=?")
+      .run(reservedRunId);
+
+    for (let i = 5; i < 9; i++) {
+      insert.run(
+        `run_fail_${i}`,
+        "ins_budget",
+        baseRoute.projectId,
+        saved.id,
+        `acme/app:9${i}`,
+        today,
+        "failed",
+        JSON.stringify({ lastOutcome: "provider-error" }),
+        now,
+        now,
+      );
+    }
+
+    // 10 total failed attempts hit the safety cap (Math.max(1 * 2, 10) === 10).
+    const capped = await auto.start({
+      ...makeInvocation("check-issues", { dailyLimit: 1 }, "try_budget_2"),
+      instanceId: "ins_budget",
+    });
+
+    expect(capped.result).toMatchObject({ outcome: "no-issues" });
+
+    const stepLog = z
+      .object({ log: z.string() })
+      .parse(
+        runner.store.database
+          .prepare("SELECT log FROM auto_solve_steps WHERE attempt_id=?")
+          .get("try_budget_2"),
+      ).log;
+
+    expect(stepLog).toContain("Daily failure safety cap reached (10/10).");
   });
 });

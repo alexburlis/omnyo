@@ -335,10 +335,13 @@ export function createAccountPoolPlugin(
       }),
     });
 
-    const retryAvailability = async (input: {
-      threadId: string;
-      requestId: string;
-    }): Promise<RetryAvailability> => {
+    const retryAvailability = async (
+      input: {
+        threadId: string;
+        requestId: string;
+      },
+      actorUserId: string,
+    ): Promise<RetryAvailability> => {
       const provider = retryRouteSchema.safeParse(
         await api.storage.kv.get(`retry-route:${input.threadId}`),
       );
@@ -362,23 +365,39 @@ export function createAccountPoolPlugin(
         modelFamily(request.data.execution.model),
         request.data.execution.model,
         request.data.execution.serviceTier ?? null,
-        api.experimental_team?.getThreadOwnerUserId(input.threadId) ?? "",
+        actorUserId,
       );
     };
 
     api.rpc.register(
       retryAvailabilityContract,
       {
-        [retryAvailabilityMethod]: (input, context) => {
-          requirePoolOwner(context);
+        [retryAvailabilityMethod]: async (
+          input,
+          context,
+        ): Promise<RetryAvailability> => {
+          const isTrustedProviderRetryPlugin =
+            context.experimental_caller.kind === "plugin" &&
+            context.experimental_caller.pluginId === "provider-retry";
 
-          if (
-            api.experimental_team?.getThreadOwnerUserId(input.threadId) !==
-            context.experimental_callerUser?.userId
-          )
-            throw new Error("Thread routing is not authorized");
+          const threadOwnerUserId = api.experimental_team
+            ? api.experimental_team.getThreadOwnerUserId(input.threadId)
+            : "local-owner";
 
-          return retryAvailability(input);
+          if (!isTrustedProviderRetryPlugin) {
+            requirePoolOwner(context);
+
+            if (
+              api.experimental_team?.getThreadOwnerUserId(input.threadId) !==
+              context.experimental_callerUser?.userId
+            )
+              throw new Error("Thread routing is not authorized");
+          }
+
+          if (!threadOwnerUserId || !isAuthorizedActor(threadOwnerUserId))
+            return { kind: "not-routed" };
+
+          return retryAvailability(input, threadOwnerUserId);
         },
       },
       {

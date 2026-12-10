@@ -43,6 +43,8 @@ function readPrLabel(context: JsonObject, nestedPr: JsonObject | null): string |
   return null;
 }
 
+const VITE_HASH_SUFFIX = /-(?=[A-Za-z0-9_-]*[A-Z0-9])[A-Za-z0-9_-]{8}$/;
+
 function singleLine(text: string | null, max = 140): string | null {
   if (!text) return null;
 
@@ -51,6 +53,42 @@ function singleLine(text: string | null, max = 140): string | null {
   if (!normalized) return null;
 
   return normalized.length > max ? `${normalized.slice(0, max - 1)}…` : normalized;
+}
+
+/** Normalizes raw bundler frame titles and unwraps anonymous ?(...) wrappers for display. */
+export function cleanSubjectTitle(raw: string | null | undefined): string | null {
+  const normalized = singleLine(raw ?? null, 1_000);
+
+  if (!normalized) return null;
+
+  const frameMatch = /^\?\((.+)\)$/.exec(normalized);
+  const inner = (frameMatch?.[1] ?? normalized).trim();
+
+  if (!inner) return null;
+
+  const pluginAssetMatch = /^api\/v1\/plugin-app-assets\/[^/]+\/(.+)$/.exec(inner);
+
+  if (pluginAssetMatch) {
+    const assetName = (pluginAssetMatch[1] ?? "")
+      .replace(/\.(?:[cm]?js|map)$/i, "")
+      .replace(VITE_HASH_SUFFIX, "")
+      .trim();
+
+    return singleLine(assetName ? `plugin ${assetName} bundle` : "plugin bundle");
+  }
+
+  const assetMatch = /^(?:assets|chunks)\/(.+)$/.exec(inner);
+
+  if (assetMatch) {
+    const chunkName = (assetMatch[1] ?? "")
+      .replace(/\.(?:[cm]?js|map)$/i, "")
+      .replace(VITE_HASH_SUFFIX, "")
+      .trim();
+
+    return singleLine(chunkName);
+  }
+
+  return singleLine(frameMatch ? inner : normalized);
 }
 
 /** Extracts a semantic issue/PR/task subject from invocation context, if present. */
@@ -74,7 +112,7 @@ export function extractContextSubject(context: JsonObject): InvocationSubject | 
   const directSubject =
     readText(context, "subject") ?? readText(context, "target") ?? readText(nestedEvent, "subject");
 
-  const title = singleLine(
+  const title = cleanSubjectTitle(
     readText(context, "issueTitle") ??
       readText(nestedIssue, "title") ??
       readText(context, "prTitle") ??

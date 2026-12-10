@@ -60,6 +60,7 @@ import {
 } from "./definition/index.js";
 import { semanticHash, snapshotHash } from "./definition/hash.js";
 import { parseActionResult } from "./contracts/result.js";
+import { extractInvocationSubject } from "./subject.js";
 import { migrateStateMachines, row, rows, type StateMachineDatabase } from "./data/store.js";
 import { runtimeLimits as limits } from "./settings.js";
 import type {
@@ -96,6 +97,30 @@ interface AuthorityDecision {
   allowed: boolean;
   reference?: string;
   scope?: string;
+}
+
+const ISSUE_KEY_FIELDS = ["issueKey", "shortId", "eventKey", "issueUrl", "eventUrl"] as const;
+
+const SEMANTIC_ISSUE_KEY_SCHEMA = z.string().trim().min(1);
+
+const RECOVERY_STEP_STATUSES = new Set<AttemptStatus>([
+  "pending",
+  "dispatching",
+  "running",
+  "result-ready",
+  "cancel-requested",
+  "uncertain",
+  "succeeded",
+]);
+
+function semanticIssueKey(context: JsonObject): string | null {
+  for (const field of ISSUE_KEY_FIELDS) {
+    const parsed = SEMANTIC_ISSUE_KEY_SCHEMA.safeParse(context[field]);
+
+    if (parsed.success) return `${field}:${parsed.data}`;
+  }
+
+  return null;
 }
 
 export class StateMachineError extends Error {
@@ -1921,15 +1946,57 @@ export class StateMachineService {
       if (item.cause?.invocationId) attentionInvocationIds.add(item.cause.invocationId);
     }
 
-    return invocations.filter(
-      (invocation) =>
-        invocation.threadId !== null &&
-        invocation.entryId !== entryId &&
-        (invocation.status === "failed" ||
-          invocation.status === "timed-out" ||
-          invocation.status === "cancelled") &&
-        !attentionInvocationIds.has(invocation.invocationId),
-    );
+    const newestCycleByIssue = new Map<string, { cycleKey: string; dispatchedAt: number }>();
+    const highestRecoveryAttemptByCycleState = new Map<string, number>();
+
+    for (const invocation of invocations) {
+      if (invocation.threadId === null) continue;
+
+      const cycleKey = extractInvocationSubject(invocation.context, invocation.entryId).key;
+      const issueKey = semanticIssueKey(invocation.context);
+
+      if (issueKey !== null) {
+        const existing = newestCycleByIssue.get(issueKey);
+
+        if (!existing || invocation.dispatchedAt > existing.dispatchedAt) {
+          newestCycleByIssue.set(issueKey, { cycleKey, dispatchedAt: invocation.dispatchedAt });
+        }
+      }
+
+      if (RECOVERY_STEP_STATUSES.has(invocation.status)) {
+        const stateKey = `${cycleKey}\0${invocation.state.id}`;
+        const previousHighest = highestRecoveryAttemptByCycleState.get(stateKey) ?? 0;
+
+        if (invocation.attempt > previousHighest) {
+          highestRecoveryAttemptByCycleState.set(stateKey, invocation.attempt);
+        }
+      }
+    }
+
+    return invocations.filter((invocation) => {
+      if (invocation.threadId === null || invocation.entryId === entryId) return false;
+
+      if (
+        invocation.status !== "failed" &&
+        invocation.status !== "timed-out" &&
+        invocation.status !== "cancelled"
+      )
+        return false;
+
+      if (attentionInvocationIds.has(invocation.invocationId)) return false;
+
+      const cycleKey = extractInvocationSubject(invocation.context, invocation.entryId).key;
+      const issueKey = semanticIssueKey(invocation.context);
+
+      if (issueKey !== null && newestCycleByIssue.get(issueKey)?.cycleKey !== cycleKey) {
+        return false;
+      }
+
+      const recoveryAttempt =
+        highestRecoveryAttemptByCycleState.get(`${cycleKey}\0${invocation.state.id}`) ?? 0;
+
+      return recoveryAttempt <= invocation.attempt;
+    });
   }
   listInstanceThreadInvocations(instanceId: string, actor?: Actor): Invocation[] {
     this.ownedInstance(instanceId, actor);
@@ -3011,6 +3078,7 @@ export class StateMachineService {
       const status = current.status;
       const threadId = current.threadId;
       const live = current.confirmedLive;
+      const deadlineAt = current.deadlineAt;
       const candidate = current.candidate;
       const phase = instance.phase;
       const lifecycle = instance.lifecycle;
@@ -3036,6 +3104,7 @@ export class StateMachineService {
         (updated.status !== status ||
           updated.threadId !== threadId ||
           updated.confirmedLive !== live ||
+          updated.deadlineAt !== deadlineAt ||
           updated.candidate !== candidate ||
           instance.phase !== phase ||
           instance.lifecycle !== lifecycle)
@@ -3211,7 +3280,9 @@ export class StateMachineService {
     const confirmedLive = observation.confirmedLive;
     const retrySafe = observation.retrySafe ?? invocation.retrySafe;
     const retainedBytes = observation.retainedBytes ?? invocation.retainedBytes;
-    const dueAt = this.clock() + 1_000;
+    const now = this.clock();
+    let dueAt = now + 1_000;
+    let nextDeadlineAt = invocation.deadlineAt;
 
     if (observation.status === "uncertain" || observation.status === "not-found") {
       const observed = this.stepInvocation(invocation, {
@@ -3240,7 +3311,7 @@ export class StateMachineService {
     if (observation.result && !candidate) {
       boundJson(observation.result, 16_384);
       candidate = observation.result;
-      receivedAt = this.clock();
+      receivedAt = now;
     }
 
     if (observation.status === "running" || confirmedLive) {
@@ -3255,12 +3326,41 @@ export class StateMachineService {
           preserveExistingReason: true,
         });
 
+      if (
+        observation.status === "running" &&
+        observation.deferred &&
+        !options.cancelReason &&
+        invocation.cancelReason === null
+      ) {
+        switch (observation.deferred.kind) {
+          case "concurrency-queue":
+            nextDeadlineAt = Math.max(invocation.deadlineAt, now + invocation.state.deadlineMs);
+            dueAt = now + 5_000;
+            break;
+          case "provider-retry": {
+            const resumeAt = Math.max(now, observation.deferred.resumeAt ?? now);
+            nextDeadlineAt = Math.max(
+              invocation.deadlineAt,
+              resumeAt + invocation.state.deadlineMs,
+            );
+            dueAt = Math.min(Math.max(now + 5_000, resumeAt + 1_000), now + 60_000);
+            break;
+          }
+
+          case "retry-decision":
+            nextDeadlineAt = Math.max(invocation.deadlineAt, now + 60_000);
+            dueAt = now + 1_000;
+            break;
+        }
+      }
+
       next = this.stepInvocation(next, {
         kind: "observe-running",
         threadId,
         confirmedLive,
         retrySafe,
         retainedBytes,
+        deadlineAt: nextDeadlineAt,
         dueAt,
         candidate,
         receivedAt,

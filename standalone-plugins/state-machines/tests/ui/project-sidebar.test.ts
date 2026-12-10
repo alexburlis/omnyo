@@ -168,6 +168,12 @@ describe("state machine sidebar groups", () => {
       "This session was not authenticated with one of your authorized hardware keys.",
       "Hardware key required",
     ],
+    [
+      "failed",
+      "You’ve hit your usage limit. Try again at Dec 9th, 2026 3:39 AM.",
+      "Usage limit until Dec 9th 3:39 AM",
+    ],
+    ["failed", "You've hit your usage limit. Try again later.", "Usage limit reached"],
     ["failed", "Runner unavailable", "Runner unavailable"],
     ["failed", null, "Replication failed"],
   ] as const)(
@@ -210,10 +216,72 @@ describe("state machine sidebar groups", () => {
       });
 
       const run = groups[0]?.items[0]?.children?.[0];
-      expect(run?.label).toBe("OMNYO-19 · ?(assets/startup-shell-BYrEtISR)");
+      expect(run?.label).toBe("OMNYO-19 · startup-shell");
       expect(run?.experimental_subtitle).toBe(expected);
     },
   );
+
+  test("labels non-reproduce step timeouts and failures cleanly", () => {
+    const groups = buildStateMachineSidebarGroups({
+      projects: [makeProject()],
+      pluginId: "state-machines",
+      openMachine: vi.fn(),
+      openThread: vi.fn(),
+      threads: [],
+      machines: [
+        makeMachine({
+          machineId: "mch_sentry",
+          instances: [
+            {
+              instanceId: "ins_s",
+              cycles: [
+                {
+                  key: "run_timeout",
+                  label: "OMNYO-21",
+                  title: "?(assets/startup-shell-plugins-CFJ-XVl2)",
+                  updatedAt: 20,
+                  steps: [
+                    {
+                      invocationId: "inv_fix_1",
+                      threadId: "thr_fix_1",
+                      stateId: "fix",
+                      stateTitle: "Fix bug",
+                      status: "timed-out",
+                      failureReason: null,
+                      skipped: true,
+                    },
+                  ],
+                },
+                {
+                  key: "run_failed",
+                  label: "OMNYO-22",
+                  title: "?(api/v1/plugin-app-assets/0123abcd/app)",
+                  updatedAt: 10,
+                  steps: [
+                    {
+                      invocationId: "inv_fix_2",
+                      threadId: "thr_fix_2",
+                      stateId: "fix",
+                      stateTitle: "Fix bug",
+                      status: "failed",
+                      failureReason: null,
+                      skipped: true,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+
+    const children = groups[0]?.items[0]?.children ?? [];
+    expect(children.map((c) => [c.label, c.experimental_subtitle])).toEqual([
+      ["OMNYO-21 · startup-shell-plugins", "Step timed out"],
+      ["OMNYO-22 · plugin app bundle", "Step failed"],
+    ]);
+  });
 
   test("hides completed-only machines with no issues and keeps active coworkers without subtitles or chevrons", () => {
     const groups = buildStateMachineSidebarGroups({
