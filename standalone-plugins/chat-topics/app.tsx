@@ -89,6 +89,7 @@ import { findTag, type Tag } from "./lib/tags.ts";
 import { useSubchatExpansion } from "./lib/subchat-expansion.ts";
 import { useTags } from "./lib/use-tags.ts";
 import { useInboxPreferencesSync } from "./lib/use-inbox-sync.ts";
+import { OverlayScrollbar } from "./components/overlay-scrollbar.tsx";
 import "./app.css";
 import "./task-manager.css";
 
@@ -1346,6 +1347,7 @@ function ChatList(props: PluginThreadListProps) {
           {hint === null ? null : <HoverHint hint={hint} />}
         </ChatSelection>
       </InboxViewMenu>
+      <OverlayScrollbar target={scrollRef} topInset={toolbarHeight} />
       {taskManagerInFooter ? null : (
         <div className="ct-task-footer">
           <TaskManagerToggle />

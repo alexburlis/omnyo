@@ -148,13 +148,9 @@ function replicationStopTitle(step: SidebarStep): string {
   return step.status === "uncertain" ? "Replication outcome unknown" : "Replication failed";
 }
 
-function formatCycleLabel(cycle: SidebarCycle, problemStep: SidebarStep | undefined): string {
+function formatCycleLabel(cycle: SidebarCycle): string {
   const label = cycle.label.trim();
-
-  const title =
-    problemStep?.stateId === "reproduce"
-      ? replicationStopTitle(problemStep)
-      : (cycle.title?.trim() ?? "");
+  const title = cycle.title?.trim() ?? "";
 
   if (!title || title === label) return label;
 
@@ -165,6 +161,7 @@ function formatCycleLabel(cycle: SidebarCycle, problemStep: SidebarStep | undefi
 
 interface CycleEntry {
   label: string;
+  stopReason: string | null;
   instanceId: string;
   cycle: SidebarCycle;
   rowState: "checkoff" | "needs-input" | "running" | "done";
@@ -177,6 +174,7 @@ interface CycleEntry {
 
 interface CycleClassification {
   label: string;
+  stopReason: string | null;
   rowState: "checkoff" | "needs-input" | "running" | "done";
   completedAt: number | null;
   sortOrder: number;
@@ -284,7 +282,8 @@ function classifyCycle(args: {
       : null;
 
   const result = {
-    label: formatCycleLabel(cycle, problemStep),
+    label: formatCycleLabel(cycle),
+    stopReason: problemStep?.stateId === "reproduce" ? replicationStopTitle(problemStep) : null,
     rowState,
     completedAt,
     sortOrder: Math.max(cycle.updatedAt, latestThreadUpdatedAt),
@@ -370,6 +369,7 @@ function buildCycleSidebarItem(args: {
   return {
     id: itemId,
     label: entry.label,
+    ...(entry.stopReason !== null && { experimental_subtitle: entry.stopReason }),
     icon: rowIcon(entry.rowState),
     href,
     experimental_rowState: entry.rowState,
@@ -528,6 +528,7 @@ export function buildStateMachineSidebarGroups({
             instanceId: instance.instanceId,
             cycle,
             label: classified.label,
+            stopReason: classified.stopReason,
             rowState: classified.rowState,
             completedAt: classified.completedAt,
             sortOrder: classified.sortOrder,

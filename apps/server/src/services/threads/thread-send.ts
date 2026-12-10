@@ -44,7 +44,10 @@ import {
   getActiveTurnId,
   type TurnRequestRetryMarker,
 } from "./thread-events.js";
-import { recoverThreadModelOverride } from "./thread-execution-override.js";
+import {
+  assertModelAllowedForProvider,
+  recoverThreadModelOverride,
+} from "./thread-execution-override.js";
 import {
   ensureThreadCanStartRequest,
   prepareReadyThreadTurnCommand,
@@ -654,13 +657,15 @@ async function sendThreadMessageWithoutContextClear(
       ? input
       : input.filter((item) => !preparedAttachmentInputs.has(item));
 
+  const threadOwnerUserId = getThread(deps.db, thread.id)?.ownerUserId;
+
   const resolvedUnpreparedInput = await resolvePromptAttachmentReferences({
     db: deps.db,
     dataDir: deps.config.dataDir,
     input: unpreparedInput,
     projectId: thread.projectId,
     hostId: threadTargetHostId(deps, thread),
-    ownerUserId: getThread(deps.db, thread.id)?.ownerUserId,
+    ownerUserId: threadOwnerUserId,
   });
 
   const resolvedByInput = new Map(
@@ -705,6 +710,26 @@ async function sendThreadMessageWithoutContextClear(
       ? getActiveTurnId(deps, thread.id)
       : null;
 
+  const requestedModelSource =
+    payload.executionInputSources === undefined
+      ? "explicit"
+      : payload.executionInputSources.model;
+
+  if (payload.model !== undefined && requestedModelSource !== undefined) {
+    assertModelAllowedForProvider(deps, {
+      hostId: environment.hostId,
+      providerId: thread.providerId,
+      model: payload.model,
+      ...(environment.path !== null ? { cwd: environment.path } : {}),
+      ...(thread.claudeProfileBinding == null
+        ? {}
+        : { claudeProfileId: thread.claudeProfileBinding.profileId }),
+      ...(threadOwnerUserId !== undefined
+        ? { ownerUserId: threadOwnerUserId }
+        : {}),
+    });
+  }
+
   if (
     senderThreadId === null &&
     args.retryOf === undefined &&
@@ -732,6 +757,21 @@ async function sendThreadMessageWithoutContextClear(
     (await buildExecutionOptions(deps, payload, {
       threadId: thread.id,
     }));
+
+  if (execution.model !== payload.model || requestedModelSource === undefined) {
+    assertModelAllowedForProvider(deps, {
+      hostId: environment.hostId,
+      providerId: thread.providerId,
+      model: execution.model,
+      ...(environment.path !== null ? { cwd: environment.path } : {}),
+      ...(thread.claudeProfileBinding == null
+        ? {}
+        : { claudeProfileId: thread.claudeProfileBinding.profileId }),
+      ...(threadOwnerUserId !== undefined
+        ? { ownerUserId: threadOwnerUserId }
+        : {}),
+    });
+  }
 
   const permissionEscalation = resolvePermissionEscalation({
     initiator,

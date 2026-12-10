@@ -32,6 +32,7 @@ interface ResolveModelCatalogSelectionArgs {
   preferredReasoningLevel?: ReasoningLevel;
   sessionOptionSelections?: SessionOptionSelections;
   hiddenModels: ReadonlySet<string>;
+  foreignProviderModels?: ReadonlySet<string>;
   provider: ModelCatalogProvider | undefined;
   catalogIsVerified: boolean;
   formatModelLabel: ModelLabelFormatter;
@@ -200,6 +201,7 @@ export function resolveModelCatalogSelection({
   preferredReasoningLevel,
   sessionOptionSelections: requestedSessionOptionSelections,
   hiddenModels,
+  foreignProviderModels,
   provider,
   catalogIsVerified,
   formatModelLabel,
@@ -223,7 +225,19 @@ export function resolveModelCatalogSelection({
       model.model.endsWith(`/${rawSelectedModel}`),
     );
 
-    return prefixed.length === 1 ? prefixed[0].model : rawSelectedModel;
+    if (prefixed.length === 1) {
+      return prefixed[0].model;
+    }
+
+    if (
+      catalogIsVerified &&
+      models.length > 0 &&
+      foreignProviderModels?.has(rawSelectedModel)
+    ) {
+      return "";
+    }
+
+    return rawSelectedModel;
   })();
 
   const availableModels = [...models];
