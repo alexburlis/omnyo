@@ -2249,8 +2249,17 @@ async function runPrivateRead() {
     });
   }
 
-  await checkpoint("private-cold");
-  await bounded(win.webContents.loadURL(origin + href), 60000);
+  await checkpoint("private-cold-navigation");
+
+  const navigation = await bounded(
+    win.webContents.debugger.sendCommand("Page.navigate", {
+      url: origin + href,
+    }),
+    60000,
+  );
+
+  if (navigation.errorText) throw new Error("Private cold navigation failed");
+  await checkpoint("private-cold-observation");
   await collect(win, "private-cold", false);
   await collectPrivateDigests(win, "private-cold");
 

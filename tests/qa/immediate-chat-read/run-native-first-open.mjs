@@ -292,6 +292,22 @@ try {
       .map(([metric, ms]) => ({ kind: row.kind, metric, ms: ms ?? null }));
   });
 
+  const unavailable = [
+    ...(finalReceipt?.cases ?? [])
+      .filter(
+        (row) =>
+          row.kind.endsWith("-operation-failed") ||
+          row.kind.endsWith("-image-observation-failed"),
+      )
+      .map((row) => row.kind),
+    ...(finalReceipt?.error || !finalReceipt?.complete
+      ? [finalReceipt?.phase ?? "native-open"]
+      : []),
+  ];
+
+  for (const kind of unavailable)
+    misses.push({ kind, metric: "unobserved", ms: null });
+
   const assessment = {
     acceptedTiming: !diagnosticOnly && functionalPass,
     budget200ms: {
