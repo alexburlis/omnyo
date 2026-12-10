@@ -1456,6 +1456,8 @@ async function tap(
 }
 
 async function collectPrivateDigests(win: BrowserWindow, kind: string) {
+  report.privateStep = "verify-visible-content";
+
   const digest = await evaluate(
     win,
     `(async()=>{const progress=globalThis.__privateDigestProgress={stage:'text',hashCount:0,hashBytes:0};const nodes=globalThis.__privateReadNodes??{};const hash=async bytes=>{progress.hashCount++;progress.hashBytes+=bytes.byteLength;return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');};const result={surfaceDigests:{}};for(const [surface,items]of Object.entries(globalThis.__privateSurfaceNodes??{})){const hashes={};for(const [kind,node]of Object.entries(items)){hashes[kind+'Digest']=await hash(new TextEncoder().encode(node.textContent??''));if(kind==='text'||kind==='commonText')hashes[kind+'RowDigest']=await hash(new TextEncoder().encode(node.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')??''));}result.surfaceDigests[surface]=hashes;}if(nodes.text){const text=nodes.text.textContent??'';result.visibleTextLength=text.length;result.visibleTextDigest=await hash(new TextEncoder().encode(text));}if(nodes.title)result.visibleTitleDigest=await hash(new TextEncoder().encode(nodes.title.textContent??''));if(nodes.sidebarFirst){result.visibleSidebarTitleDigest=await hash(new TextEncoder().encode(nodes.sidebarFirst.textContent??''));result.visibleSidebarRowDigest=await hash(new TextEncoder().encode(nodes.sidebarFirst.getAttribute('data-sidebar-thread-id')??''));}const common=nodes.commonText??(${JSON.stringify(!live?.commonRowId)}?nodes.text:null);if(common){result.commonTextDigest=await hash(new TextEncoder().encode(common.textContent??''));result.commonRowDigest=await hash(new TextEncoder().encode(common.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')??''));result.privateCommonRowId=common.closest('[data-timeline-row-id]')?.getAttribute('data-timeline-row-id')??null;}const frame=globalThis.__privateImageFramePromise?await globalThis.__privateImageFramePromise:null;if(frame?.verificationOrigin==='captured-visible-frame'){Object.assign(result,frame);progress.stage='complete';return result;}let image=nodes.image;if(image){progress.stage='decode';const wantedRows=${JSON.stringify(live?.mediaRowIds ?? [])};const normalize=src=>{try{const u=new URL(src,location.href);u.searchParams.delete('thumbnailWidth');u.searchParams.delete('thumbnailMode');u.searchParams.sort();return u.pathname+'?'+u.searchParams.toString();}catch{return null;}};const wanted=normalize(${JSON.stringify(live?.mediaPath ?? "")});const select=()=>[document,...[...document.querySelectorAll('iframe[data-native-saved-reader],iframe[data-early-live-read]')].map(f=>f.contentDocument).filter(Boolean)].flatMap(d=>[...d.querySelectorAll('[data-timeline-row-id] img')]).find(el=>wantedRows.includes(el.closest('[data-timeline-row-id]').getAttribute('data-timeline-row-id'))&&[el.getAttribute('data-enrolled-thumbnail-src'),el.getAttribute('data-markdown-image-original-src'),el.currentSrc].some(src=>src&&normalize(src)===wanted));const isVisible=el=>{const doc=el.ownerDocument,view=doc.defaultView,rect=el.getBoundingClientRect();if(!view||!rect.width||!rect.height)return false;for(let p=el;p;p=p.parentElement){const style=view.getComputedStyle(p);if(style.visibility==='hidden'||style.display==='none'||Number(style.opacity)===0)return false;}const left=Math.max(0,rect.left),right=Math.min(rect.right,view.innerWidth),top=Math.max(0,rect.top),bottom=Math.min(rect.bottom,view.innerHeight);if(right<=left||bottom<=top)return false;const cx=(left+right)/2,cy=(top+bottom)/2,hit=doc.elementFromPoint(cx,cy);if(hit!==el&&!el.contains(hit))return false;const frame=view.frameElement;if(frame){const outer=frame.getBoundingClientRect(),outerHit=document.elementFromPoint(outer.left+cx,outer.top+cy);if(outerHit!==frame)return false;}return true;};const selectVerified=async()=>{const direct=select();if(direct&&isVisible(direct))return direct;for(const doc of [document,...[...document.querySelectorAll('iframe[data-native-saved-reader],iframe[data-early-live-read]')].map(f=>f.contentDocument).filter(Boolean)])for(const el of doc.querySelectorAll('[data-timeline-row-id] img')){if(!wantedRows.includes(el.closest('[data-timeline-row-id]').getAttribute('data-timeline-row-id'))||!isVisible(el)||!el.currentSrc.startsWith('blob:'))continue;try{const bytes=await (await fetch(el.currentSrc,{signal:AbortSignal.timeout(5000)})).arrayBuffer();if(await hash(bytes)===${JSON.stringify(live?.expectedVisibleMediaDigest ?? "")})return el;}catch{}}return null;};for(let attempt=0;attempt<3;attempt++){image=await selectVerified();if(!image)throw new Error('Exact visible media node unavailable during verification');const src=image.currentSrc;let timer;try{await Promise.race([image.decode(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Image verification decode timeout')),5000);})]);}catch(error){if(attempt===2)throw error;}finally{clearTimeout(timer);}result.imageDecodeAttempts=attempt+1;if(image.isConnected&&image.currentSrc===src&&image.complete)break;}if(!image.complete)throw new Error('Exact media decode did not settle');globalThis.__privateReadNodes.image=image;const row=image.closest('[data-timeline-row-id]');if(row)result.imageRowDigest=await hash(new TextEncoder().encode(row.getAttribute('data-timeline-row-id')));}result.imageCompleteForVerification=image?.complete??null;if(image?.complete&&image.naturalWidth>0&&image.naturalWidth*image.naturalHeight<=16777216){progress.stage='pixels';const capturedSource=image.currentSrc;const canvas=document.createElement('canvas');canvas.width=${JSON.stringify(live?.expectedPixelWidth ?? null)}||image.naturalWidth;canvas.height=${JSON.stringify(live?.expectedPixelHeight ?? null)}||image.naturalHeight;canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);result.decodedPixelDigest=await hash(canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data);result.imageSourceDigest=await hash(new TextEncoder().encode(capturedSource));result.imageWidth=image.naturalWidth;result.imageHeight=image.naturalHeight;result.pixelRasterWidth=canvas.width;result.pixelRasterHeight=canvas.height;progress.stage='source';const source=new URL(capturedSource,location.href);const response=['blob:','data:'].includes(source.protocol)?await fetch(capturedSource,{signal:AbortSignal.timeout(10000)}):null;if(response?.ok){const bytes=await response.arrayBuffer();result.sourceByteDigest=await hash(bytes);result.sourceByteCount=bytes.byteLength;const bitmap=await createImageBitmap(new Blob([bytes]));result.encodedImageWidth=bitmap.width;result.encodedImageHeight=bitmap.height;canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);result.canonicalPixelDigest=await hash(canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data);bitmap.close();}}progress.stage='complete';return result;})()`,
@@ -1466,6 +1468,7 @@ async function collectPrivateDigests(win: BrowserWindow, kind: string) {
     typeof digest.privateCapturedSource === "string" &&
     !digest.sourceByteDigest
   ) {
+    report.privateStep = "verify-observed-image-bytes";
     const pending = observedMediaResponses.get(digest.privateCapturedSource);
     const bytes = pending ? await bounded(pending, 10000) : null;
 
@@ -1475,16 +1478,26 @@ async function collectPrivateDigests(win: BrowserWindow, kind: string) {
         .digest("hex");
       digest.sourceByteCount = bytes.length;
 
-      const decoded = await evaluate(
-        win,
-        `(async()=>{const data=Uint8Array.from(atob(${JSON.stringify(bytes.toString("base64"))}),c=>c.charCodeAt(0));const bitmap=await createImageBitmap(new Blob([data]));const canvas=document.createElement('canvas');canvas.width=${live?.expectedPixelWidth ?? 720};canvas.height=${live?.expectedPixelHeight ?? 1560};canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data))).map(v=>v.toString(16).padStart(2,'0')).join('');const result={width:bitmap.width,height:bitmap.height,hash};bitmap.close();return result;})()`,
-        15000,
+      report.privateStep = "verify-observed-image-pixels";
+
+      const verifier = await createPrivateSnapshotVerifier(
+        win.webContents.session,
       );
 
-      digest.encodedImageWidth = decoded.width;
-      digest.encodedImageHeight = decoded.height;
-      digest.canonicalPixelDigest = decoded.hash;
-      digest.encodedProofSource = "actual-renderer-response-clone";
+      try {
+        const decoded = await evaluate(
+          verifier,
+          `(async()=>{const data=Uint8Array.from(atob(${JSON.stringify(bytes.toString("base64"))}),c=>c.charCodeAt(0));const bitmap=await createImageBitmap(new Blob([data]));const canvas=document.createElement('canvas');canvas.width=${live?.expectedPixelWidth ?? 720};canvas.height=${live?.expectedPixelHeight ?? 1560};canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data))).map(v=>v.toString(16).padStart(2,'0')).join('');const result={width:bitmap.width,height:bitmap.height,hash};bitmap.close();return result;})()`,
+          60000,
+        );
+
+        digest.encodedImageWidth = decoded.width;
+        digest.encodedImageHeight = decoded.height;
+        digest.canonicalPixelDigest = decoded.hash;
+        digest.encodedProofSource = "actual-renderer-response-clone";
+      } finally {
+        verifier.destroy();
+      }
     }
   }
 
@@ -1685,11 +1698,14 @@ async function jumpToPrivateImage(win: BrowserWindow, kind: string) {
       scrollActions: Math.min(count + 1, 10),
       ...proof,
     });
+
+    await inspect("globalThis.__stopNativeReadProbe?.()");
     await collectPrivateDigests(win, kind + "-image-jump");
     await checkpoint(kind + "-image-jump");
   } catch (error) {
     report.cases.push({
       kind: kind + "-image-observation-failed",
+      verificationStep: report.privateStep,
       imageExpected: true,
       imageOnly: true,
       imageMs: null,
