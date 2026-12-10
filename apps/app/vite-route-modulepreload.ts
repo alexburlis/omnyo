@@ -115,30 +115,37 @@ export function routeModulePreload(
         const source = [
           "(() => {",
           `  const isWorkspaceRoutePath = (${isWorkspaceRoutePath.toString()});`,
-          `  const urls = ${JSON.stringify([...staticPreloadFiles].map((file) => `${base}${file}`))};`,
-          `  if (isWorkspaceRoutePath(window.location.pathname, ${JSON.stringify(ROUTE_PATTERNS)})) {`,
-          `    urls.push(...${JSON.stringify(preloadUrls)});`,
-          `    if (new RegExp(${JSON.stringify(threadPattern)}, "i").test(window.location.pathname)) urls.push(...${JSON.stringify(threadUrls)});`,
+          `  if (!isWorkspaceRoutePath(window.location.pathname, ${JSON.stringify(ROUTE_PATTERNS)})) return;`,
+          `  const urls = ${JSON.stringify(preloadUrls)};`,
+          `  if (new RegExp(${JSON.stringify(threadPattern)}, "i").test(window.location.pathname)) urls.push(...${JSON.stringify(threadUrls)});`,
+          "  for (const href of urls) {",
+          '    const link = document.createElement("link");',
+          '    link.rel = "modulepreload";',
+          '    link.crossOrigin = "";',
+          "    link.href = href;",
+          "    document.head.appendChild(link);",
           "  }",
-          "  const preload = () => {",
-          `    const existing = new Set(Array.from(document.querySelectorAll('link[rel="modulepreload"]'), (link) => link.getAttribute("href")));`,
-          "    for (const href of new Set(urls)) {",
-          "      if (existing.has(href)) continue;",
-          '      const link = document.createElement("link");',
-          '      link.rel = "modulepreload";',
-          '      link.crossOrigin = "";',
-          "      link.href = href;",
-          "      document.head.appendChild(link);",
-          "      existing.add(href);",
-          "    }",
-          "  };",
-          "  const priority = window.__omnyoPrioritizeSavedRead;",
-          '  if (typeof priority === "function") void priority("preload").then(preload, preload);',
-          "  else preload();",
           "})();",
         ].join("\n");
 
-        return [{ tag: "script", children: source, injectTo: "head" as const }];
+        const staticTags = [...staticPreloadFiles].map((file) => ({
+          tag: "link",
+          attrs: {
+            rel: "modulepreload",
+            crossorigin: true,
+            href: `${base}${file}`,
+          },
+          injectTo: "head" as const,
+        }));
+
+        return [
+          ...staticTags,
+          {
+            tag: "script",
+            children: source,
+            injectTo: "head" as const,
+          },
+        ];
       },
     },
   };

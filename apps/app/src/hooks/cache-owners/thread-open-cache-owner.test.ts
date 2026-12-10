@@ -26,20 +26,6 @@ import {
   touchThreadOpenCache,
 } from "./thread-open-cache-owner";
 
-const authorization = vi.hoisted(() => ({ runtimeId: "runtime" }));
-
-beforeEach(() => {
-  authorization.runtimeId = "runtime";
-});
-
-vi.mock("./thread-open-read-authority", () => ({
-  getThreadOpenReadAuthority: () => ({
-    key: "test",
-    runtimeId: authorization.runtimeId,
-    threadIds: { has: () => true },
-  }),
-}));
-
 const clients: QueryClient[] = [];
 
 function warmThread() {
@@ -343,7 +329,6 @@ describe("persisted display writes for opened chats", () => {
   });
 
   it("writes the current runtime's display although storage still names the previous runtime", () => {
-    authorization.runtimeId = "runtime-old";
     readPersistedThreadTimelineDisplay({
       origin,
       runtimeId: "runtime-old",
@@ -358,7 +343,6 @@ describe("persisted display writes for opened chats", () => {
       peekPersistedThreadTimelineDisplay({ origin, threadId: "opened" })?.rows,
     ).toEqual([row("opened", "before restart")]);
 
-    authorization.runtimeId = "runtime-new";
     rememberThreadOpenRuntimeId(client, "runtime-new");
     schedule("opened", "runtime-new", "after restart", client);
     expect(

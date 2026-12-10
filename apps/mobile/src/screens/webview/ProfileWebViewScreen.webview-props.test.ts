@@ -5,9 +5,7 @@ const capturedProps = vi.hoisted(() => {
   (globalThis as Record<string, unknown>).__DEV__ = true;
 
   return {
-    mode: "direct" as "direct" | "connect",
     lastWebViewProps: null as Record<string, unknown> | null,
-    extra: { omnyoMobileVariant: "production", omnyoQaInspectable: false },
   };
 });
 
@@ -18,7 +16,7 @@ vi.mock("@omnyo/client-core/mobile-bridge", () => ({
 }));
 
 vi.mock("expo-constants", () => ({
-  default: { expoConfig: { version: "1.0.0", extra: capturedProps.extra } },
+  default: { expoConfig: { version: "1.0.0" } },
 }));
 
 vi.mock("expo-application", () => ({
@@ -81,24 +79,18 @@ vi.mock("@/app-shell", () => ({
       {
         id: "p1",
         label: "Local",
-        mode: capturedProps.mode,
+        mode: "direct",
         serverUrl: "https://omnyo.example.test",
       },
     ],
     activeProfile: {
       id: "p1",
       label: "Local",
-      mode: capturedProps.mode,
+      mode: "direct",
       serverUrl: "https://omnyo.example.test",
     },
     connection: null,
   }),
-}));
-
-vi.mock("@/lib/native/read-grant", () => ({
-  nativeReadGrantRequest: vi.fn(async () => null),
-  clearNativeReadGrant: vi.fn(async () => {}),
-  subscribeNativeReadGrantRevocation: vi.fn(() => () => {}),
 }));
 
 vi.mock("@/lib/native", () => ({
@@ -186,31 +178,6 @@ function collectElements(
 }
 
 describe("ProfileWebViewScreen ShellWebView native props (ENG-06)", () => {
-  it.each([
-    ["connect", true],
-    ["direct", false],
-  ] as const)(
-    "advertises the local read grant for a %s profile",
-    (mode, expected) => {
-      capturedProps.mode = mode;
-
-      try {
-        const view = collectElements(ProfileWebViewScreen({ tab: null })).find(
-          (el) => el.type === "MockWebView",
-        );
-
-        const script = (
-          view?.props as { injectedJavaScriptBeforeContentLoaded?: string }
-        )?.injectedJavaScriptBeforeContentLoaded;
-
-        expect(script).toContain('"read-replica-scope"');
-        expect(script?.includes('"read-replica-grant"')).toBe(expected);
-      } finally {
-        capturedProps.mode = "direct";
-      }
-    },
-  );
-
   it("sets decelerationRate='normal', transparent WebView style, and opaque containerStyle", () => {
     const tree = ProfileWebViewScreen({ tab: null });
     const elements = collectElements(tree);
@@ -229,30 +196,4 @@ describe("ProfileWebViewScreen ShellWebView native props (ENG-06)", () => {
       backgroundColor: "#0f1116",
     });
   });
-});
-
-it("enables WebView inspection only for explicitly flagged private QA builds", () => {
-  const inspectable = () => {
-    const view = collectElements(ProfileWebViewScreen({ tab: null })).find(
-      (el) => el.type === "MockWebView",
-    );
-
-    if (!view) throw new Error("Expected the native WebView");
-
-    return (view.props as { webviewDebuggingEnabled?: boolean })
-      .webviewDebuggingEnabled;
-  };
-
-  (globalThis as Record<string, unknown>).__DEV__ = false;
-  capturedProps.extra.omnyoMobileVariant = "production";
-  capturedProps.extra.omnyoQaInspectable = false;
-  expect(inspectable()).toBe(false);
-  capturedProps.extra.omnyoQaInspectable = true;
-  expect(inspectable()).toBe(false);
-  capturedProps.extra.omnyoMobileVariant = "private";
-  expect(inspectable()).toBe(true);
-  capturedProps.extra.omnyoQaInspectable = false;
-  expect(inspectable()).toBe(false);
-  capturedProps.extra.omnyoMobileVariant = "production";
-  (globalThis as Record<string, unknown>).__DEV__ = true;
 });

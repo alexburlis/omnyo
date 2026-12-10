@@ -52,14 +52,6 @@ vi.mock("@/hooks/useRealtimeSubscription", () => ({
   useThreadListRealtimeSubscription: vi.fn(),
 }));
 
-vi.mock("@/hooks/cache-owners/thread-open-read-authority", () => ({
-  getThreadOpenReadAuthority: () => ({
-    key: "test",
-    projectIds: { has: () => true },
-    threadIds: { has: () => true },
-  }),
-}));
-
 const PERSONAL_PROJECT: SidebarBootstrapResponse["personalProject"] =
   makeProjectWithThreadsResponse({
     id: "proj_personal",
@@ -313,8 +305,7 @@ describe("useSidebarNavigation", () => {
       });
 
       const stored = sidebarBootstrapResponseSchema.parse(
-        JSON.parse(window.localStorage.getItem(SIDEBAR_BOOTSTRAP_CACHE_KEY)!)
-          .data,
+        JSON.parse(window.localStorage.getItem(SIDEBAR_BOOTSTRAP_CACHE_KEY)!),
       );
 
       expect(stored.orderedProjectIds).toEqual(["proj_personal", "proj_felt"]);
@@ -322,11 +313,9 @@ describe("useSidebarNavigation", () => {
         MAX_CACHED_SIDEBAR_THREADS_PER_PROJECT,
       );
       expect(stored.projects[0]!.threads[0]!.id).toBe("thr_0");
-      expect(stored.personalProject.threads).toHaveLength(0);
-      expect(
-        stored.projects.flatMap((project) => project.threads).length +
-          stored.personalProject.threads.length,
-      ).toBe(MAX_CACHED_SIDEBAR_THREADS_PER_PROJECT);
+      expect(stored.personalProject.threads).toHaveLength(
+        MAX_CACHED_SIDEBAR_THREADS_PER_PROJECT,
+      );
       warm.unmount();
 
       resetSidebarBootstrapCacheForTest();
@@ -408,8 +397,7 @@ describe("useSidebarNavigation", () => {
       expect(readCachedSidebarBootstrap()?.projects[0]?.threads).toEqual([]);
 
       const stored = sidebarBootstrapResponseSchema.parse(
-        JSON.parse(window.localStorage.getItem(SIDEBAR_BOOTSTRAP_CACHE_KEY)!)
-          .data,
+        JSON.parse(window.localStorage.getItem(SIDEBAR_BOOTSTRAP_CACHE_KEY)!),
       );
 
       expect(stored.projects[0]?.threads).toEqual([]);

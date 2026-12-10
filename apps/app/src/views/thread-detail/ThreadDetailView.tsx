@@ -1,7 +1,3 @@
-import { useThreadOpenProjection } from "@/hooks/cache-owners/thread-open-projection";
-import { ThreadDetailReadBoundary } from "./GrantedThreadTimeline";
-import { useGrantedThreadReadOnly } from "@/hooks/cache-owners/thread-open-read-authority";
-import { GrantedReadStatus } from "@/components/thread/GrantedReadStatus";
 import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
@@ -26,8 +22,13 @@ import {
 import { KeptThreadLifecycleScope } from "@/lib/kept-thread-lifecycle";
 import {
   AfterThreadReadPaint,
+  ThreadInitialLoad,
   useThreadInitialLoadPending,
 } from "@/components/thread/ThreadInitialLoad";
+import {
+  hasPersistedThreadTimelineDisplay,
+  hasThreadOpenDisplay,
+} from "@/hooks/cache-owners/thread-open-cache-owner";
 import { getPanelTabHistoryKey } from "@/components/secondary-panel/recentlyClosedPanelTabs";
 import type { ThreadTimelineAddToChatHandler } from "@/components/thread/timeline";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
@@ -796,10 +797,26 @@ export function ThreadDetailView(props: ThreadDetailViewProps) {
 function LoadingThreadDetailView(
   props: ThreadRoutePathArgs & { timelineEnabled: boolean },
 ) {
+  const { isBoundedPane } = usePaneContext();
+  const queryClient = useQueryClient();
+
   return (
-    <ThreadDetailReadBoundary {...props}>
+    <ThreadInitialLoad
+      key={props.threadId}
+      threadId={props.threadId}
+      initiallyReady={
+        hasThreadOpenDisplay(queryClient, props.projectId, props.threadId) ||
+        (props.timelineEnabled &&
+          hasPersistedThreadTimelineDisplay(props.threadId))
+      }
+      fallback={
+        <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
+          <ThreadTimelineLoadingSkeleton />
+        </ThreadRouteLoadingSkeleton>
+      }
+    >
       <ThreadDetailViewInternal {...props} />
-    </ThreadDetailReadBoundary>
+    </ThreadInitialLoad>
   );
 }
 
@@ -844,8 +861,6 @@ function ThreadDetailViewContent(
   props: ThreadRoutePathArgs & { timelineEnabled: boolean },
 ) {
   const { projectId, threadId, timelineEnabled } = props;
-  const grantedReadOnly = useGrantedThreadReadOnly(threadId);
-  const projection = useThreadOpenProjection(threadId);
 
   const {
     isFocused,
@@ -2400,7 +2415,7 @@ function ThreadDetailViewContent(
   const isThreadTimelinePending = timelineLoading && timelineRows.length === 0;
   useThreadReadTracking({
     markThreadRead,
-    thread: timelineEnabled && !grantedReadOnly ? thread : undefined,
+    thread: timelineEnabled ? thread : undefined,
   });
 
   const {
@@ -2973,22 +2988,17 @@ function ThreadDetailViewContent(
     thread?.id === threadId && thread.projectId === projectId;
 
   const showReadOnlyCachedTimeline =
-    grantedReadOnly ||
-    (!hasCachedThreadSnapshot &&
-      (!hasThreadDetailBootstrapSettled ||
-        isThreadBootstrapUnavailable ||
-        threadQueryState.status === "loading" ||
-        (threadQueryState.status === "unavailable" &&
-          !thread &&
-          (timelineRows.length > 0 || (projection?.rows.length ?? 0) > 0))));
+    !hasCachedThreadSnapshot &&
+    (!hasThreadDetailBootstrapSettled ||
+      isThreadBootstrapUnavailable ||
+      threadQueryState.status === "loading" ||
+      (threadQueryState.status === "unavailable" &&
+        !thread &&
+        timelineRows.length > 0));
 
   if (showReadOnlyCachedTimeline) {
-    const readOnlyTimelineRows =
-      timelineRows.length > 0 ? timelineRows : (projection?.rows ?? []);
-
     return (
       <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
-        <GrantedReadStatus />
         {isThreadBootstrapUnavailable ||
         threadQueryState.status === "unavailable" ? (
           <ThreadLoadFailure
@@ -2996,7 +3006,7 @@ function ThreadDetailViewContent(
             onRetry={handleRetryThreadLoad}
           />
         ) : null}
-        {readOnlyTimelineRows.length > 0 ? (
+        {timelineRows.length > 0 ? (
           <div
             className="flex min-h-0 flex-1 flex-col"
             data-cached-thread-timeline-display=""
@@ -3026,7 +3036,7 @@ function ThreadDetailViewContent(
                 projectId={projectId}
                 includePluginMessageActions={false}
                 showOngoingIndicator={false}
-                timelineRows={readOnlyTimelineRows}
+                timelineRows={timelineRows}
                 threadId={threadId}
                 readOnly
                 unreadDividerPlacement={null}

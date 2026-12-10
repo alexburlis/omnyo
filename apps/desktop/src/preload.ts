@@ -20,10 +20,6 @@ import {
   omnyoDesktopLocalDaemonStatusPortSchema,
   omnyoDesktopNativeFileClassificationsSchema,
   omnyoDesktopServerChoicesSchema,
-  omnyoDesktopReadReplicaScopeSchema,
-  OMNYO_DESKTOP_GET_READ_REPLICA_SCOPE_CHANNEL,
-  OMNYO_DESKTOP_READ_REPLICA_GRANT_CHANNEL,
-  OMNYO_DESKTOP_READ_REPLICA_SCOPE_CHANGED_CHANNEL,
   omnyoDesktopSkillPackImportLinkSchema,
   omnyoDesktopWindowStateSchema,
   workflowImportReferenceSchema,
@@ -303,11 +299,6 @@ function addListener<T>(target: Set<T>, listener: T): () => void {
   };
 }
 
-import {
-  nativeReadGrantSchema,
-  readGrantOperationSchema,
-} from "@omnyo/domain/native-read-grant";
-
 async function invokeParsed<T>(
   channel: string,
   schema: z.ZodType<T>,
@@ -552,29 +543,6 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
 
     return () =>
       ipcRenderer.removeListener(WORKFLOW_IMPORT_READY_CHANNEL, handler);
-  },
-  readReplicaGrant: (operation) =>
-    invokeParsed(
-      OMNYO_DESKTOP_READ_REPLICA_GRANT_CHANNEL,
-      nativeReadGrantSchema.nullable(),
-      readGrantOperationSchema.parse(operation),
-    ),
-  getReadReplicaScope: () =>
-    invokeParsed(
-      OMNYO_DESKTOP_GET_READ_REPLICA_SCOPE_CHANNEL,
-      omnyoDesktopReadReplicaScopeSchema.nullable(),
-    ),
-  onReadReplicaScopeChange: (listener) => {
-    const handler = (_event: unknown, revoked: unknown) =>
-      listener(revoked === true);
-
-    ipcRenderer.on(OMNYO_DESKTOP_READ_REPLICA_SCOPE_CHANGED_CHANNEL, handler);
-
-    return () =>
-      ipcRenderer.removeListener(
-        OMNYO_DESKTOP_READ_REPLICA_SCOPE_CHANGED_CHANNEL,
-        handler,
-      );
   },
   getServerChoices: () =>
     invokeParsed(

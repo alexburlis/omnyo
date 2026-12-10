@@ -7,9 +7,6 @@ import {
   type PageCapability,
   type PageToShellMessage,
   type ShellToPageEvent,
-  type ReadReplicaScope,
-  type NativeReadGrant,
-  type ReadGrantOperation,
 } from "@omnyo/client-core/mobile-bridge";
 import { File, Paths } from "expo-file-system";
 import { requireOptionalNativeModule } from "expo";
@@ -67,18 +64,6 @@ function sanitizeShareFileName(raw: string): string {
 
 export interface ShellBridgeCallbacks {
   serverUrl: string | null;
-  readReplicaScope?(
-    pageUrl: string,
-  ): Promise<ReadReplicaScope | null> | ReadReplicaScope | null;
-  readReplicaGrant?(
-    operation: ReadGrantOperation,
-    pageUrl: string,
-    onRevoked: () => void,
-  ): Promise<NativeReadGrant | null>;
-  onChatReadPainted?(path: string): void;
-  onSavedRead?(
-    message: Extract<PageToShellMessage, { type: "saved-read" }>,
-  ): void;
   onReady(path: string): void;
   onPath(path: string): void;
   onCapabilities(capabilities: readonly PageCapability[]): void;
@@ -156,16 +141,8 @@ export function useShellBridge(
   );
 
   const handle = useCallback(
-    async (message: PageToShellMessage, pageUrl: string): Promise<void> => {
+    async (message: PageToShellMessage): Promise<void> => {
       switch (message.type) {
-        case "chat-read-painted":
-          callbacksRef.current.onChatReadPainted?.(message.path);
-
-          return;
-        case "saved-read":
-          callbacksRef.current.onSavedRead?.(message);
-
-          return;
         case "ready":
           callbacksRef.current.onReady(message.path);
 
@@ -216,42 +193,6 @@ export function useShellBridge(
 
         case "request": {
           const request = message.request;
-
-          if (request.kind === "read-replica-grant") {
-            try {
-              respond(message.id, {
-                ok: true,
-                result: {
-                  grant:
-                    (await callbacksRef.current.readReplicaGrant?.(
-                      request.payload.operation,
-                      pageUrl,
-                      () =>
-                        send({
-                          type: "read-replica-scope-changed",
-                          scope: null,
-                          revoked: true,
-                        }),
-                    )) ?? null,
-                },
-              });
-            } catch {
-              respond(message.id, { ok: true, result: { grant: null } });
-            }
-
-            return;
-          }
-
-          if (request.kind === "read-replica-scope") {
-            respond(message.id, {
-              ok: true,
-              result:
-                (await callbacksRef.current.readReplicaScope?.(pageUrl)) ??
-                null,
-            });
-
-            return;
-          }
 
           if (request.kind === "confirm" || request.kind === "prompt") {
             if (Platform.OS !== "ios" || alertOpenRef.current) {
@@ -410,7 +351,7 @@ export function useShellBridge(
         }
       }
     },
-    [releaseSharedFile, respond, send, setKeepAwake],
+    [releaseSharedFile, respond, setKeepAwake],
   );
 
   const onMessage = useCallback(
@@ -440,7 +381,7 @@ export function useShellBridge(
       }
 
       if (__DEV__) console.log("shell bridge", JSON.stringify(parsed.message));
-      void handle(parsed.message, event.nativeEvent.url);
+      void handle(parsed.message);
     },
     [handle],
   );

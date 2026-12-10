@@ -1,5 +1,3 @@
-import { useGrantedThreadReadOnly } from "@/hooks/cache-owners/thread-open-read-authority";
-import { readCachedThreadListProvider } from "@/lib/sidebar-bootstrap-cache";
 import { useEffect } from "react";
 import {
   markInitialThreadListResolved,
@@ -27,9 +25,8 @@ export const threadListProviderAtom = createSyncedPreferenceAtom(
 );
 
 export type ThreadListReplacement =
-  | (ResolvedReplacement<PluginThreadListSlot> & { corePendingFallback?: true })
+  | ResolvedReplacement<PluginThreadListSlot>
   | { kind: "loading" }
-  | { kind: "core" }
   | { kind: "preferences-error" };
 
 export interface ResolveThreadListReplacementArgs {
@@ -68,18 +65,11 @@ export function resolveThreadListReplacement(
 ): ThreadListReplacement {
   const preference = normalizeThreadListPreference(args.preference);
 
-  const preferred = resolvePreferredReplacement(
+  const resolved = resolvePreferredReplacement(
     args.slots,
     preference,
     BUNDLED_THREAD_LIST_PROVIDER,
   );
-
-  const resolved =
-    preferred.kind === "plugin" &&
-    (preference === AUTOMATIC_REPLACEMENT_PROVIDER ||
-      preference === BUNDLED_THREAD_LIST_PROVIDER)
-      ? { ...preferred, corePendingFallback: true as const }
-      : preferred;
 
   if (!args.preferencesReady) {
     return args.initialResolved && resolved.kind === "plugin"
@@ -87,18 +77,11 @@ export function resolveThreadListReplacement(
       : { kind: "loading" };
   }
 
-  const pending: ThreadListReplacement =
-    !args.initialResolved &&
-    (preference === AUTOMATIC_REPLACEMENT_PROVIDER ||
-      preference === BUNDLED_THREAD_LIST_PROVIDER)
-      ? { kind: "core" }
-      : { kind: "loading" };
-
   if (preference !== AUTOMATIC_REPLACEMENT_PROVIDER) {
     if (resolved.kind === "plugin") return resolved;
 
     if (!args.discovery.inventoryLoaded) {
-      return args.bootSettled ? { kind: "owner" } : pending;
+      return args.bootSettled ? { kind: "owner" } : { kind: "loading" };
     }
 
     const slashIndex = preference.indexOf("/");
@@ -110,7 +93,7 @@ export function resolveThreadListReplacement(
       args.discovery.startingPluginIds.has(pinnedPluginId) ||
       args.discovery.pendingEagerPluginIds.has(pinnedPluginId)
     ) {
-      return pending;
+      return { kind: "loading" };
     }
 
     return { kind: "owner" };
@@ -125,7 +108,7 @@ export function resolveThreadListReplacement(
   }
 
   if (!args.discovery.inventoryLoaded) {
-    return args.bootSettled ? resolved : pending;
+    return args.bootSettled ? resolved : { kind: "loading" };
   }
 
   if (
@@ -137,11 +120,11 @@ export function resolveThreadListReplacement(
       args.discovery,
       resolved.registration.pluginId,
     )
-      ? pending
+      ? { kind: "loading" }
       : resolved;
   }
 
-  return hasAnyUnresolved(args.discovery) ? pending : resolved;
+  return hasAnyUnresolved(args.discovery) ? { kind: "loading" } : resolved;
 }
 
 export function useThreadListReplacement(): ThreadListReplacement {
@@ -156,16 +139,14 @@ export function useThreadListReplacement(): ThreadListReplacement {
     threadListProviderAtom,
   );
 
-  const grantedRead = useGrantedThreadReadOnly();
-  const savedPreference = grantedRead ? readCachedThreadListProvider() : null;
   const discovery = usePluginFrontendDiscovery();
   const bootSettled = usePluginFrontendsSettled();
   const initialResolved = useInitialThreadListResolved();
 
   const result = resolveThreadListReplacement({
     slots: threadLists,
-    preference: savedPreference ?? preference,
-    preferencesReady: savedPreference !== null || preferencesReady,
+    preference,
+    preferencesReady,
     discovery,
     bootSettled,
     initialResolved,
@@ -181,7 +162,5 @@ export function useThreadListReplacement(): ThreadListReplacement {
     }
   }, [initialResolved, loadState, result.kind]);
 
-  return loadState === "failed" && savedPreference === null
-    ? { kind: "preferences-error" }
-    : result;
+  return loadState === "failed" ? { kind: "preferences-error" } : result;
 }

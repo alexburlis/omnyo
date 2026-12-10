@@ -12,7 +12,6 @@ import { installForeignDomMutationGuard } from "./lib/foreign-dom-mutation-guard
 import { installAppQueryClientBrowserEvents } from "./lib/query-client";
 import { appQueryClient } from "./lib/app-query-client";
 import { startAppBootCache } from "./lib/app-boot";
-import { startEnrolledChatSynchronization } from "./hooks/useActiveThreadPreloading";
 import { applyCachedAppThemeCss } from "./lib/themes";
 import { recoverInterruptedComposerSubmissions } from "./lib/composer-submission-journal";
 import { startSendOutbox } from "./lib/send-outbox/send-outbox";
@@ -109,7 +108,46 @@ function renderApp(): void {
   );
 }
 
-startEnrolledChatSynchronization(appQueryClient);
+function retireEnrolledShellWorker(): void {
+  if (typeof navigator !== "undefined" && navigator.serviceWorker) {
+    void navigator.serviceWorker
+      .getRegistrations()
+      .then((registrations) =>
+        Promise.all(
+          registrations
+            .filter(
+              (registration) =>
+                registration.active?.scriptURL.endsWith(
+                  "/enrolled-shell-worker.js",
+                ) ||
+                registration.waiting?.scriptURL.endsWith(
+                  "/enrolled-shell-worker.js",
+                ) ||
+                registration.installing?.scriptURL.endsWith(
+                  "/enrolled-shell-worker.js",
+                ),
+            )
+            .map((registration) => registration.unregister()),
+        ),
+      )
+      .catch(() => {});
+  }
+
+  if (typeof caches !== "undefined") {
+    void caches
+      .keys()
+      .then((names) =>
+        Promise.all(
+          names
+            .filter((name) => name.startsWith("omnyo-enrolled-shell-"))
+            .map((name) => caches.delete(name)),
+        ),
+      )
+      .catch(() => {});
+  }
+}
+
+retireEnrolledShellWorker();
 
 void startAppBootCache(appQueryClient).catch((error: unknown) => {
   console.error("[Omnyo] The saved startup copy could not be prepared", error);

@@ -1,6 +1,4 @@
-import { useEarlyLiveThumbnail } from "@/lib/useEarlyLiveThumbnail";
-import { useContext, useEffect, useState, type ImgHTMLAttributes } from "react";
-import { useThreadThumbnail } from "@/lib/enrolled-thumbnail-store";
+import { useContext, useEffect, useState } from "react";
 import type { TimelineConversationAttachments } from "@omnyo/server-contract";
 import type { PromptTextMention } from "@omnyo/domain";
 import { fileNameFromPath } from "@omnyo/thread-view";
@@ -148,28 +146,7 @@ export function buildAttachmentItems({
   };
 }
 
-function ConversationThumbnail({
-  threadId,
-  src,
-  srcSet,
-  ...attrs
-}: ImgHTMLAttributes<HTMLImageElement> & { threadId?: string }) {
-  const saved = useThreadThumbnail(threadId, src);
-  const live = useEarlyLiveThumbnail(threadId, src, srcSet, attrs.sizes);
-  const replica = saved ?? live?.url;
-
-  return (
-    <img
-      {...attrs}
-      data-enrolled-thumbnail-src={src}
-      src={replica ?? (live?.kind === "pending" ? undefined : src)}
-      srcSet={replica || live ? undefined : srcSet}
-    />
-  );
-}
-
 export function ConversationAttachments({
-  threadId,
   align = "start",
   filePaths,
   fileDetails,
@@ -278,8 +255,7 @@ export function ConversationAttachments({
                       {imageItem.anchorLabel}
                     </span>
                   ) : null}
-                  <ConversationThumbnail
-                    threadId={threadId}
+                  <img
                     src={
                       imageItem.localPreviewSrc ??
                       imageItem.thumbnail?.src ??

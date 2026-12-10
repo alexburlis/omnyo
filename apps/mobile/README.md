@@ -273,38 +273,6 @@ coverage. Test those separately once Firebase/signing are configured.
   plus `brew install mobile-dev-inc/tap/maestro`; the `e2e:ios` script sets
   `JAVA_HOME=/opt/homebrew/opt/openjdk@17` unless already set.
 
-## Private read replica scope
-
-The native bridge advertises `read-replica-scope`. Its optional
-`getReadReplicaScope()` method returns `{ serverOrigin, serverIdentity }` only
-for the active enrolled Connect profile with an installed, unexpired authenticated
-session and a page inside that profile's origin and mount path. Direct profiles
-and mismatched or revoked sessions return `null`. The identity partitions the
-cache by enrollment and canonical server URL; it contains no credential.
-
-`read-replica-scope-changed` carries `{ scope }`, including `scope: null` on
-revocation or expiry. Consumers must invalidate their current scope immediately,
-verify the live member and server runtime separately, and ignore stale in-flight
-replies. This signal is not server authorization and does not permit copying
-private data to another origin or profile.
-
-The native `read-replica-grant` request accepts only `get`, `refresh`, or `clear`.
-Refresh earns a 24-hour member/runtime ACL using authenticated native HTTP;
-get performs no coordinator request. The grant is bound to the enrolled
-profile's credential and stored in two bounded Keychain slots, with at most
-four independent operations in flight. Sign-out, credential changes, expiry
-and denied refresh revoke access. A later refresh cannot resurrect an older ACL.
-
-On startup, a valid local grant can display the bundled saved-chat document
-at the enrolled HTTPS base URL while the normal app loads underneath. The
-saved document hands over only when that selected chat reports painted read
-content. It never replaces an already successful live page after an unrelated
-network error. Cached private records remain partitioned by member and runtime.
-
-Private device QA builds can opt into Safari inspection with
-`OMNYO_PRIVATE_IOS_QA_INSPECTABLE=1` during native generation and bundling.
-The flag is honored only by the private variant; it is off by default.
-
 ## Develop
 
 ```bash
