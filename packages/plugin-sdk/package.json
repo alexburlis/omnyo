@@ -156,7 +156,7 @@
     "pack:private": "node scripts/pack-private.mjs"
   },
   "dependencies": {
-    "cross-spawn": "^7.0.6",
+    "cross-spawn": "^7.1.1",
     "zod": "^4.6.5"
   },
   "devDependencies": {
