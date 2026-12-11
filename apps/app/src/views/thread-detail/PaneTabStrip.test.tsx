@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Profiler } from "react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import {
   makeThreadListEntry,
   makeThreadWorkSummary,
@@ -74,6 +82,8 @@ vi.mock("@/lib/omnyo-desktop", () => ({
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function makeThreadTab(tabId: string, threadId: string): PaneTab {
@@ -83,13 +93,12 @@ function makeThreadTab(tabId: string, threadId: string): PaneTab {
   };
 }
 
-function renderStrip(
+function makePaneContext(
   tabs: readonly PaneTab[],
   activeTabId: string,
-  measuredWidthOverride: number,
   overrides: Partial<PaneContextValue> = {},
-) {
-  const value: PaneContextValue = {
+): PaneContextValue {
+  return {
     paneId: "pane-1",
     tabs,
     activeTabId,
@@ -117,6 +126,15 @@ function renderStrip(
     navigateInPane: vi.fn(),
     ...overrides,
   };
+}
+
+function renderStrip(
+  tabs: readonly PaneTab[],
+  activeTabId: string,
+  measuredWidthOverride: number,
+  overrides: Partial<PaneContextValue> = {},
+) {
+  const value = makePaneContext(tabs, activeTabId, overrides);
 
   return {
     value,
@@ -201,5 +219,119 @@ describe("PaneTabStrip", () => {
     );
     expect(value.onCloseTab).toHaveBeenCalledWith("tab-2");
     expect(value.onSelectTab).not.toHaveBeenCalled();
+  });
+
+  it("avoids redundant mount rerender when all tabs already fit", () => {
+    installControlledResizeObserver();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(500);
+    const onCommit = vi.fn();
+
+    const tabs: PaneTab[] = [
+      makeThreadTab("tab-1", "thr-active"),
+      makeThreadTab("tab-2", "thr-running"),
+      makeThreadTab("tab-3", "thr-needs"),
+      makeThreadTab("tab-4", "thr-failed"),
+    ];
+
+    const value = makePaneContext(tabs, "tab-1");
+
+    render(
+      <PaneContext.Provider value={value}>
+        <Profiler id="pane-tab-strip" onRender={onCommit}>
+          <PaneTabStrip />
+        </Profiler>
+      </PaneContext.Provider>,
+    );
+
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("pane-tab-overflow-chip")).toBeNull();
+  });
+
+  it("never reads active scrollWidth or re-renders on resize frames until visible count changes, and re-measures when active title changes", () => {
+    const observer = installControlledResizeObserver();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(290);
+
+    const scrollWidthSpy = vi
+      .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+      .mockReturnValue(0);
+
+    const onCommit = vi.fn();
+
+    const tabs: PaneTab[] = [
+      makeThreadTab("tab-1", "thr-active"),
+      makeThreadTab("tab-2", "thr-running"),
+      makeThreadTab("tab-3", "thr-needs"),
+      makeThreadTab("tab-4", "thr-failed"),
+    ];
+
+    const value = makePaneContext(tabs, "tab-1");
+
+    const originalThreads = threadsState.threads;
+
+    try {
+      const view = render(
+        <PaneContext.Provider value={value}>
+          <Profiler id="pane-tab-strip" onRender={onCommit}>
+            <PaneTabStrip />
+          </Profiler>
+        </PaneContext.Provider>,
+      );
+
+      expect(
+        screen.getByTestId("pane-tab-overflow-chip").textContent,
+      ).toContain("+2");
+
+      const commitsAfterMount = onCommit.mock.calls.length;
+      const scrollWidthReadsAfterMount = scrollWidthSpy.mock.calls.length;
+
+      const reportStripWidth = (width: number) => {
+        act(() => {
+          observer.trigger(
+            Array.from(observer.observed, (target) => ({
+              target,
+              contentRect: new DOMRect(0, 0, width, 28),
+              borderBoxSize: [],
+              contentBoxSize: [{ inlineSize: width, blockSize: 28 }],
+              devicePixelContentBoxSize: [],
+            })),
+          );
+        });
+      };
+
+      reportStripWidth(285);
+      reportStripWidth(280);
+
+      expect(onCommit).toHaveBeenCalledTimes(commitsAfterMount);
+      expect(scrollWidthSpy).toHaveBeenCalledTimes(scrollWidthReadsAfterMount);
+
+      reportStripWidth(500);
+
+      expect(screen.queryByTestId("pane-tab-overflow-chip")).toBeNull();
+      expect(onCommit.mock.calls.length).toBeGreaterThan(commitsAfterMount);
+      expect(scrollWidthSpy).toHaveBeenCalledTimes(scrollWidthReadsAfterMount);
+
+      threadsState.threads = [
+        makeThreadListEntry({
+          id: "thr-active",
+          title: "Active chat with a much longer updated title",
+          titleFallback: "Active chat with a much longer updated title",
+        }),
+        ...originalThreads.slice(1),
+      ];
+
+      view.rerender(
+        <PaneContext.Provider value={value}>
+          <Profiler id="pane-tab-strip" onRender={onCommit}>
+            <PaneTabStrip />
+          </Profiler>
+        </PaneContext.Provider>,
+      );
+
+      expect(scrollWidthSpy.mock.calls.length).toBeGreaterThan(
+        scrollWidthReadsAfterMount,
+      );
+    } finally {
+      threadsState.threads = originalThreads;
+    }
   });
 });

@@ -18,7 +18,7 @@ import { useAtomValue } from "jotai";
 import type { DiffFileEntry } from "@omnyo/server-contract";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
-import { Panel, PanelResizeHandle } from "react-resizable-panels";
+import { PanelResizeHandle } from "react-resizable-panels";
 import { Button } from "@omnyo/shared-ui/button";
 import { HEADER_PANE_ACTION_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
@@ -41,10 +41,8 @@ import {
   PANEL_TAB_CONTROL_CLASS,
   SECONDARY_PANEL_TOP_CHROME_BACKGROUND_CLASS,
 } from "./panelChromeClasses";
-import {
-  CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT,
-  useSecondaryPanelMinimum,
-} from "./secondaryPanelSizing";
+import { CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT } from "./secondaryPanelSizing";
+import { SecondaryPanelSizedPanel } from "./SecondaryPanelSizedPanel";
 import {
   RIGHT_PANEL_TOGGLE_ICON_NAME,
   resolveConversationCollapseControl,
@@ -578,7 +576,6 @@ function ThreadSecondaryPanelContent({
     [handleSecondaryPanelResize],
   );
 
-  const minimumSize = useSecondaryPanelMinimum();
   const hostLayout = useContext(SecondaryPanelHostLayoutContext);
 
   const handlePanelCollapse = useCallback(() => {
@@ -1670,7 +1667,7 @@ function ThreadSecondaryPanelContent({
         matchesSplitDividers={hostLayout !== null}
         hitTargetRef={resizeHitTargetRef}
       />
-      <Panel
+      <SecondaryPanelSizedPanel
         ref={resizablePanelRef}
         id={resizablePanelId}
         collapsible
@@ -1682,8 +1679,7 @@ function ThreadSecondaryPanelContent({
               : persistedWidthPercent
             : 0
         }
-        minSize={(1 - minimumSize.max) * 100}
-        maxSize={isConversationCollapsed ? 100 : (1 - minimumSize.min) * 100}
+        isConversationCollapsed={isConversationCollapsed}
         onCollapse={handlePanelCollapse}
         onResize={handlePanelResize}
         order={2}
@@ -1691,7 +1687,7 @@ function ThreadSecondaryPanelContent({
         className="relative min-w-0 overflow-visible"
       >
         {asideMarkup}
-      </Panel>
+      </SecondaryPanelSizedPanel>
     </>
   );
 }

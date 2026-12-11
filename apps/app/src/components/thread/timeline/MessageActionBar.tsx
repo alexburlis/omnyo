@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
@@ -27,6 +28,11 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import {
+  useMeasuredWidthSource,
+  useMeasuredWidthValue,
+  type MeasuredWidthSource,
+} from "@/lib/measured-width-source";
 import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { MESSAGE_ACTION_SLOT_HEIGHT_CLASS } from "./UserMessageBubble.js";
@@ -103,46 +109,20 @@ export function useMeasuredWidth({
   measureRef: (node: HTMLElement | null) => void;
   width: number | undefined;
 } {
-  const [width, setWidth] = useState<number | undefined>(undefined);
-  const observerRef = useRef<ResizeObserver | null>(null);
+  const { measureRef, source } = useMeasuredWidthSource({
+    enabled,
+    resolveTarget,
+  });
 
-  const measureRef = useCallback(
-    (node: HTMLElement | null) => {
-      observerRef.current?.disconnect();
-      observerRef.current = null;
-
-      if (!enabled || node === null || typeof ResizeObserver === "undefined") {
-        return;
-      }
-
-      const target = resolveTarget ? resolveTarget(node) : node;
-
-      if (target === null) {
-        return;
-      }
-
-      const observer = new ResizeObserver(([entry]) => {
-        const inlineSize =
-          entry.contentBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
-
-        setWidth(Math.floor(inlineSize));
-      });
-
-      observer.observe(target);
-      observerRef.current = observer;
-    },
-    [enabled, resolveTarget],
-  );
-
-  return { measureRef, width };
+  return { measureRef, width: useMeasuredWidthValue(source) };
 }
 
-export interface SharedMessageColumnWidth {
-  width: number | undefined;
-}
-
+/**
+ * The top-level timeline's column width. Consumers select what they derive
+ * from it, so a resize does not re-render every message's action row.
+ */
 export const MessageColumnWidthContext =
-  createContext<SharedMessageColumnWidth | null>(null);
+  createContext<MeasuredWidthSource | null>(null);
 
 const ACTION_BUTTON_CLASS = `inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground ${CONTROL_HOVER_TRANSITION} ${INSET_FOCUS_RING_CLASS} hover:text-foreground disabled:pointer-events-none disabled:[&_[data-icon-root]]:opacity-40`;
 
@@ -437,11 +417,9 @@ export function MessageActionBar({
 
   const sharedColumn = useContext(MessageColumnWidthContext);
 
-  const { measureRef, width: measuredSlotWidth } = useMeasuredWidth({
+  const { measureRef, source: slotSource } = useMeasuredWidthSource({
     enabled: rowActions.length > 0,
   });
-
-  const slotWidth = measuredSlotWidth ?? sharedColumn?.width;
 
   const [timeWidth, setTimeWidth] = useState(0);
   const hasTimestampAccessory = Boolean(timestampAccessory);
@@ -449,15 +427,71 @@ export function MessageActionBar({
   const { measureRef: accessoryMeasureRef, width: accessoryWidth = 0 } =
     useMeasuredWidth({ enabled: hasTimestampAccessory });
 
-  const availableWidth =
-    slotWidth === undefined
-      ? undefined
-      : slotWidth -
-        (floatsOverStepWork ? STEP_ROW_BACKDROP_INSET_PX : 0) -
-        (showTimestamp && timeWidth > 0 ? timeWidth + ACTION_ROW_GAP_PX : 0) -
-        (hasTimestampAccessory && accessoryWidth > 0
-          ? accessoryWidth + ACTION_ROW_GAP_PX
-          : 0);
+  const reservedWidth =
+    (floatsOverStepWork ? STEP_ROW_BACKDROP_INSET_PX : 0) +
+    (showTimestamp && timeWidth > 0 ? timeWidth + ACTION_ROW_GAP_PX : 0) +
+    (hasTimestampAccessory && accessoryWidth > 0
+      ? accessoryWidth + ACTION_ROW_GAP_PX
+      : 0);
+
+  const subscribeSlotWidth = useCallback(
+    (listener: () => void) => {
+      let unsubscribeColumn: (() => void) | null = null;
+
+      const syncColumnSubscription = () => {
+        if (slotSource.read() === undefined) {
+          if (unsubscribeColumn === null && sharedColumn !== null) {
+            unsubscribeColumn = sharedColumn.subscribe(listener);
+          }
+        } else if (unsubscribeColumn !== null) {
+          unsubscribeColumn();
+          unsubscribeColumn = null;
+        }
+      };
+
+      syncColumnSubscription();
+
+      const unsubscribeSlot = slotSource.subscribe(() => {
+        syncColumnSubscription();
+        listener();
+      });
+
+      return () => {
+        unsubscribeSlot();
+        unsubscribeColumn?.();
+      };
+    },
+    [sharedColumn, slotSource],
+  );
+
+  const actionCount = rowActions.length;
+
+  const selectInlineCount = () => {
+    const measuredSlotWidth = slotSource.read();
+
+    const slotWidth =
+      measuredSlotWidth !== undefined
+        ? measuredSlotWidth
+        : sharedColumn?.read();
+
+    return computeMessageActionRowLayout({
+      actionCount,
+      availableWidth:
+        slotWidth === undefined ? undefined : slotWidth - reservedWidth,
+      actionWidth: DESKTOP_ACTION_WIDTH_PX,
+    }).inlineCount;
+  };
+
+  /**
+   * Subscribe to the inline action count, not the raw width, so a window or
+   * pane resize re-renders the row only when an action moves into or out of
+   * the overflow menu.
+   */
+  const inlineCount = useSyncExternalStore(
+    subscribeSlotWidth,
+    selectInlineCount,
+    selectInlineCount,
+  );
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
@@ -468,12 +502,6 @@ export function MessageActionBar({
     },
     [measureRef],
   );
-
-  const { inlineCount } = computeMessageActionRowLayout({
-    actionCount: rowActions.length,
-    availableWidth,
-    actionWidth: DESKTOP_ACTION_WIDTH_PX,
-  });
 
   const menuActions = rowActions.slice(inlineCount);
 

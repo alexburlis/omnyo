@@ -124,10 +124,7 @@ import type {
   UserAttachmentImageSrcResolver,
 } from "./types.js";
 import { ConversationMessageContent } from "./ConversationMessageContent.js";
-import {
-  MessageColumnWidthContext,
-  useMeasuredWidth,
-} from "./MessageActionBar.js";
+import { MessageColumnWidthContext } from "./MessageActionBar.js";
 import { TimelineSelectionMenu } from "./TimelineSelectionMenu.js";
 import type { MessageProseSelection } from "./SelectableMessageProse.js";
 import { TimelineReasoningDetail } from "./TimelineReasoningDetail.js";
@@ -242,6 +239,7 @@ import {
 } from "./useHistoryRowWindow";
 import { StickyUserMessage } from "./StickyUserMessage.js";
 import { canonicalAppOrigin } from "@/lib/canonical-app-origin";
+import { useMeasuredWidthSource } from "@/lib/measured-width-source";
 
 export interface ThreadTimelineRowsProps {
   displayedPendingInteractions?: readonly PendingInteraction[];
@@ -3424,8 +3422,10 @@ function TimelineRowsList({
     );
   });
 
-  const { measureRef: messageColumnWidthSourceRef, width: messageColumnWidth } =
-    useMeasuredWidth({ enabled: isTopLevelList });
+  const {
+    measureRef: messageColumnWidthSourceRef,
+    source: messageColumnWidthSource,
+  } = useMeasuredWidthSource({ enabled: isTopLevelList });
 
   const attachList = useCallback(
     (node: HTMLDivElement | null) => {
@@ -3435,15 +3435,10 @@ function TimelineRowsList({
     [messageColumnWidthSourceRef],
   );
 
-  const messageColumnWidthValue = useMemo(
-    () => ({ width: messageColumnWidth }),
-    [messageColumnWidth],
-  );
-
   return (
     <TimelineSearchExpansionContext.Provider value={stableSearchExpandedRowIds}>
       <MessageColumnWidthContext.Provider
-        value={isTopLevelList ? messageColumnWidthValue : null}
+        value={isTopLevelList ? messageColumnWidthSource : null}
       >
         <div
           ref={isTopLevelList ? attachList : undefined}

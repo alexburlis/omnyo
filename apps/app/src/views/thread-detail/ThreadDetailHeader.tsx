@@ -8,7 +8,6 @@ import {
   Fragment,
   useCallback,
   useContext,
-  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -81,6 +80,7 @@ import {
   PaneHeaderMenuItems,
 } from "./PaneHeaderContextMenu";
 import { PaneTabStrip } from "./PaneTabStrip";
+import { useSplitPaneIsNarrow } from "./useSplitPaneIsNarrow";
 
 const NARROW_SPLIT_HEADER_MAX_WIDTH = 560;
 
@@ -158,7 +158,7 @@ export function ThreadDetailHeader({
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
-  const headerRef = useRef<HTMLElement>(null!);
+  const headerRef = useRef<HTMLElement>(null);
 
   const {
     beginPaneDrag,
@@ -188,39 +188,15 @@ export function ThreadDetailHeader({
     hostLayout?.onToggle ?? onToggleSecondaryPanel;
 
   const isSplitPaneHeader = beginPaneDrag !== undefined;
-  const [measuredPaneWidth, setMeasuredPaneWidth] = useState(0);
+
+  const isNarrowSplitPane = useSplitPaneIsNarrow(
+    headerRef,
+    isSplitPaneHeader && !isCompactViewport,
+    NARROW_SPLIT_HEADER_MAX_WIDTH,
+  );
 
   const usesResponsiveActionOverflow =
-    isCompactViewport ||
-    (isSplitPaneHeader &&
-      measuredPaneWidth > 0 &&
-      measuredPaneWidth < NARROW_SPLIT_HEADER_MAX_WIDTH);
-
-  useLayoutEffect(() => {
-    if (!isSplitPaneHeader || isCompactViewport) {
-      return;
-    }
-
-    const header = headerRef.current;
-    const pane = header.closest<HTMLElement>("[data-split-pane-id]");
-    const measuredElement = pane ?? header;
-
-    const measure = () => {
-      const width = measuredElement.getBoundingClientRect().width;
-
-      if (width > 0) {
-        setMeasuredPaneWidth(width);
-      }
-    };
-
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(measuredElement);
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [isCompactViewport, isSplitPaneHeader]);
+    isCompactViewport || (isSplitPaneHeader && isNarrowSplitPane);
 
   const handleTitlePointerDown = (event: ReactPointerEvent) => {
     if (isEditing || !beginPaneDrag || event.button !== 0) {
