@@ -221,6 +221,14 @@ export const HtmlFrame = memo(function HtmlFrame({
           clientY: anchor.clientY,
         });
 
+        if (input.wheelDeltaX !== undefined) {
+          Object.defineProperty(synthetic, "wheelDeltaX", { value: input.wheelDeltaX });
+        }
+
+        if (input.wheelDeltaY !== undefined) {
+          Object.defineProperty(synthetic, "wheelDeltaY", { value: input.wheelDeltaY });
+        }
+
         targetFrame.dispatchEvent(synthetic);
 
         return;
