@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   experimental_copyToClipboard,
   experimental_Icon as Icon,
   experimental_usePluginId,
   experimental_useThreadBootstrapData,
-  type ExperimentalThreadBootstrapData,
   UrlLink,
   useComposer,
   useRealtime,
@@ -555,14 +554,6 @@ export function resetDevServersCacheForTests(): void {
   shelfListeners.clear();
 }
 
-function parseBootstrapShelf(bootstrap: ExperimentalThreadBootstrapData): DevServerShelf | null {
-  if (bootstrap.status !== "ready") return null;
-
-  const parsed = rpcContract["servers.read"].output.safeParse(bootstrap.result);
-
-  return parsed.success ? parsed.data : null;
-}
-
 function stateFromShelf(shelf: DevServerShelf | null): DevServersData {
   if (shelf === null) return { kind: "empty" };
 
@@ -667,7 +658,16 @@ function useDevServers(threadId: string) {
   const pluginId = experimental_usePluginId();
   const connection = useRealtimeConnectionState();
   const bootstrap = experimental_useThreadBootstrapData(threadId, "servers.read");
-  const bootstrapShelf = parseBootstrapShelf(bootstrap);
+  const bootstrapResult = bootstrap.status === "ready" ? bootstrap.result : undefined;
+
+  const bootstrapShelf = useMemo(() => {
+    if (bootstrapResult === undefined) return null;
+
+    const parsed = rpcContract["servers.read"].output.safeParse(bootstrapResult);
+
+    return parsed.success ? parsed.data : null;
+  }, [bootstrapResult]);
+
   const bootstrapIsCurrent = bootstrap.status === "ready" && bootstrap.current;
   const bootstrapCurrentRef = useRef(bootstrapIsCurrent);
   bootstrapCurrentRef.current = bootstrapIsCurrent;

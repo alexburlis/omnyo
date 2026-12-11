@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadPluginApp,
@@ -182,6 +183,45 @@ afterEach(() => {
 });
 
 describe("Dev server shelf", () => {
+  it("settles with an empty current bootstrap in the composer", async () => {
+    const read = vi.fn(() => empty);
+    let commits = 0;
+
+    renderSlot(
+      {
+        component: () => (
+          <Profiler
+            id="composer-dev-servers"
+            onRender={() => {
+              if (++commits > 5) throw new Error("Empty bootstrap kept updating the composer");
+            }}
+          >
+            <ComposerDevServers />
+          </Profiler>
+        ),
+      },
+      {},
+      {
+        rpc: handlers(read),
+        composer: { scope: { kind: "thread", threadId: "thread-one" } },
+        realtimeConnectionState: "connected",
+        threadBootstrapData: {
+          "thread-one:servers.read": {
+            status: "ready",
+            result: empty,
+            updatedAt: Date.now(),
+            current: true,
+          },
+        },
+      },
+    );
+
+    await act(async () => {});
+
+    expect(read).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /Server details/u })).toBeNull();
+  });
+
   it("labels IPv4 loopback servers as localhost while preserving distinct ports and IPv6", async () => {
     const first = server("first", "online");
     first.preview.url = "http://127.0.0.1:3227/";
