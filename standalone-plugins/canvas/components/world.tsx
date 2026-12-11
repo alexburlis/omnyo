@@ -35,6 +35,12 @@ import {
 } from "../lib/layout";
 import { bufferedWorldWindow, rectContains } from "../lib/spatial";
 import { nextSemanticDetail, type SemanticDetail } from "../lib/semantic";
+import {
+  createWheelGestureState,
+  readLegacyWheelDeltas,
+  resolveWheelAction,
+  type WheelGestureState,
+} from "../lib/wheel";
 import { EdgeCanvasRenderer, EdgeLayerContext, type EdgeLayerRegistrar } from "./edges-canvas";
 import { GridCanvasRenderer, supportsCanvas2d } from "./grid-canvas";
 
@@ -257,6 +263,8 @@ export function WorldSurface({
     dirY: 0,
     scrollable: false,
   });
+
+  const wheelGestureRef = useRef<WheelGestureState>(createWheelGestureState());
 
   const gridRendererRef = useRef(new GridCanvasRenderer());
   const edgesRendererRef = useRef(new EdgeCanvasRenderer());
@@ -785,6 +793,7 @@ export function WorldSurface({
     wheelIdleTimerRef.current = window.setTimeout(() => {
       wheelIdleTimerRef.current = undefined;
       wheelActiveRef.current = false;
+      wheelGestureRef.current = createWheelGestureState();
       wheelTargetCacheRef.current = { target: null, dirX: 0, dirY: 0, scrollable: false };
       updateInteractingDom();
       const latest = viewportRef.current;
@@ -1025,8 +1034,6 @@ export function WorldSurface({
     if (target === null) return;
 
     function wheel(event: WheelEvent) {
-      const zooming = (event.ctrlKey || event.metaKey) && event.deltaY !== 0;
-
       if (!event.ctrlKey && !event.metaKey && target !== null) {
         const horizontal = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX;
         const vertical = event.shiftKey && event.deltaX === 0 ? 0 : event.deltaY;
@@ -1077,14 +1084,39 @@ export function WorldSurface({
 
       cancelGlide();
 
-      if (zooming) {
+      const { wheelDeltaX, wheelDeltaY } = readLegacyWheelDeltas(event);
+
+      const { action, nextState } = resolveWheelAction(
+        {
+          deltaX: event.deltaX,
+          deltaY: event.deltaY,
+          deltaMode: event.deltaMode,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          shiftKey: event.shiftKey,
+          wheelDeltaX,
+          wheelDeltaY,
+          timeStamp: event.timeStamp,
+        },
+        wheelGestureRef.current,
+      );
+
+      wheelGestureRef.current = nextState;
+
+      if (action.kind === "zoom") {
         const activeBounds = surfaceBoundsRef.current ?? bounds;
-        const factor = wheelZoomFactor(event.deltaY, event.deltaMode, event.ctrlKey);
+        const factor = wheelZoomFactor(action.deltaY, action.deltaMode, action.pinch);
         const x = event.clientX - activeBounds.left;
         const y = event.clientY - activeBounds.top;
         pushCameraLive(cameraZoom(viewportRef.current, factor, x, y));
       } else {
-        const delta = wheelPanDelta(event.deltaX, event.deltaY, event.deltaMode, event.shiftKey);
+        const delta = wheelPanDelta(
+          action.deltaX,
+          action.deltaY,
+          action.deltaMode,
+          action.horizontal,
+        );
+
         const current = viewportRef.current;
         pushCameraLive({ ...current, x: current.x + delta.x, y: current.y + delta.y });
       }
@@ -1575,7 +1607,7 @@ export function WorldSurface({
       data-canvas-grid={useCanvas2d ? "true" : undefined}
       data-detail={detail}
       role="region"
-      aria-label="Canvas board. Scroll with two fingers or hold Shift while scrolling to pan. Pinch or hold Ctrl or Cmd while scrolling to zoom. Drag the background or hold the middle mouse button to pan."
+      aria-label="Canvas board. Scroll with a mouse wheel or pinch on a trackpad to zoom. Scroll with two fingers on a trackpad, drag the background, hold the middle mouse button, or hold Shift while scrolling to pan."
       onDoubleClick={(event) => {
         if (
           !(event.target instanceof Element) ||
