@@ -19,8 +19,6 @@ function paneContext(isBoundedPane: boolean): PaneContextValue {
     paneId: "main",
     isFocused: true,
     isSplitPane: isBoundedPane,
-    secondaryPanelHost: null,
-    reservesWindowPanelToggle: false,
     onRequestClose: null,
     isMaximized: false,
     onToggleMaximize: null,
@@ -94,7 +92,9 @@ describe("LazyThreadDetailView", () => {
   it("leaves the header to the window title bar in a wide unbounded pane", () => {
     const skeleton = renderLoadingPane(false);
 
-    expect(skeleton.firstElementChild?.className).toContain("max-w-[760px]");
+    expect(skeleton.firstElementChild?.className).toContain(
+      "max-w-[var(--omnyo-chat-max-width,836px)]",
+    );
     expect(skeleton.querySelector(".pl-12")).toBeNull();
   });
 

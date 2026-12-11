@@ -12,9 +12,7 @@ import {
   ContextMenuSubContent,
   ContextMenuSubTrigger,
 } from "@omnyo/shared-ui/context-menu";
-import {
-  MENU_HINT_LABEL_CLASS,
-} from "@omnyo/shared-ui/menu-styles";
+import { MENU_HINT_LABEL_CLASS } from "@omnyo/shared-ui/menu-styles";
 import {
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -34,6 +32,7 @@ import {
   useDefaultRequestRename,
   useThreadActionEntries,
 } from "@/lib/thread-actions/thread-action-registry";
+import { PANE_MENU_GROUP } from "@/views/thread-detail/thread-header-menu-items";
 
 export type ThreadActionMenuSurface = "context" | "dropdown";
 
@@ -57,7 +56,15 @@ export function groupThreadActionMenuEntries(
   }
 
   return [...groups.entries()]
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .sort(([left], [right]) => {
+      if (left === right) return 0;
+
+      if (left === PANE_MENU_GROUP) return 1;
+
+      if (right === PANE_MENU_GROUP) return -1;
+
+      return left < right ? -1 : 1;
+    })
     .map(([, group]) => group);
 }
 

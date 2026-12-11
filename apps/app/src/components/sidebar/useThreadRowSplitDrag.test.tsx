@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import type { ReactNode } from "react";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
@@ -160,6 +167,298 @@ describe("useThreadRowSplitDrag — openInSplit (cmd-click / context-menu entry)
     const { store, openInSplit } = renderOpenInSplit("t9", null);
     openInSplit();
     expect(store.get(splitLayoutAtom)).toBeNull();
+    expect(navigateSpy).toHaveBeenCalledWith("/projects/p1/threads/t9");
+  });
+});
+
+function fakeRect(
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): DOMRect {
+  return {
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+describe("useThreadRowSplitDrag — real drag session integration", () => {
+  let mainEl: HTMLElement;
+  let escapeKeydowns = 0;
+  let escapeListener: (event: KeyboardEvent) => void;
+  let originalElementsFromPoint: PropertyDescriptor | undefined;
+
+  beforeEach(() => {
+    navigateSpy.mockClear();
+    compactState.value = false;
+    escapeKeydowns = 0;
+    escapeListener = (event: KeyboardEvent) => {
+      if (event.key === "Escape") escapeKeydowns += 1;
+    };
+
+    document.addEventListener("keydown", escapeListener);
+
+    originalElementsFromPoint = Object.getOwnPropertyDescriptor(
+      document,
+      "elementsFromPoint",
+    );
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true,
+      value: () => [],
+    });
+
+    mainEl = document.createElement("main");
+    Object.defineProperty(mainEl, "getBoundingClientRect", {
+      configurable: true,
+      value: () => fakeRect(300, 0, 900, 800),
+    });
+    document.body.append(mainEl);
+  });
+
+  afterEach(() => {
+    fireEvent(window, new MouseEvent("pointercancel", { bubbles: true }));
+    cleanup();
+
+    for (const el of document.querySelectorAll(
+      "[data-split-drag-overlay-visible]",
+    )) {
+      el.remove();
+    }
+
+    document.removeEventListener("keydown", escapeListener);
+    mainEl.remove();
+
+    if (originalElementsFromPoint) {
+      Object.defineProperty(
+        document,
+        "elementsFromPoint",
+        originalElementsFromPoint,
+      );
+    } else {
+      Reflect.deleteProperty(document, "elementsFromPoint");
+    }
+  });
+
+  function renderDragTarget({
+    layout,
+    fromContent,
+    onEngage,
+    sidebarRightEdge,
+  }: {
+    layout: SplitLayout | null;
+    fromContent?: boolean;
+    onEngage?: () => void;
+    sidebarRightEdge?: number;
+  }) {
+    const store = createStore();
+    store.set(splitLayoutAtom, layout);
+
+    function Row() {
+      const { onPointerDown } = useThreadRowSplitDrag({
+        projectId: "p1",
+        threadId: "t9",
+        getTitle: () => "Thread",
+        fromContent,
+        onEngage,
+      });
+
+      return (
+        <button type="button" onPointerDown={onPointerDown}>
+          Drag Thread
+        </button>
+      );
+    }
+
+    const body =
+      sidebarRightEdge === undefined ? (
+        <Row />
+      ) : (
+        <aside data-sidebar="sidebar" data-testid="sidebar">
+          <Row />
+        </aside>
+      );
+
+    render(body, {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <Provider store={store}>
+          <RouteNavigationProvider>{children}</RouteNavigationProvider>
+        </Provider>
+      ),
+    });
+
+    if (sidebarRightEdge !== undefined) {
+      Object.defineProperty(
+        screen.getByTestId("sidebar"),
+        "getBoundingClientRect",
+        {
+          configurable: true,
+          value: () => fakeRect(0, 0, sidebarRightEdge, 800),
+        },
+      );
+    }
+
+    return {
+      store,
+      button: screen.getByRole("button", { name: "Drag Thread" }),
+    };
+  }
+
+  it("uses sidebar gesture rules without a floating ghost when fromContent is omitted", () => {
+    const { store, button } = renderDragTarget({
+      layout: singlePane(),
+      sidebarRightEdge: 248,
+    });
+
+    fireEvent.pointerDown(button, { button: 0, clientX: 40, clientY: 200 });
+    fireEvent(
+      window,
+      new MouseEvent("pointermove", { clientX: 80, clientY: 200 }),
+    );
+    expect(escapeKeydowns).toBe(0);
+    expect(document.querySelector("[data-split-drag-label]")).toBeNull();
+
+    fireEvent(
+      window,
+      new MouseEvent("pointermove", { clientX: 1150, clientY: 400 }),
+    );
+    expect(escapeKeydowns).toBe(1);
+    expect(document.querySelector("[data-split-drag-ghost]")).toBeNull();
+    expect(
+      document.querySelector(
+        '[data-split-drag-overlay-visible="true"] [data-split-drag-label]',
+      )?.textContent,
+    ).toBe("Split right");
+
+    act(() => {
+      fireEvent(
+        window,
+        new MouseEvent("pointerup", { clientX: 1150, clientY: 400 }),
+      );
+    });
+    expect(countPanes(store.get(splitLayoutAtom)!.root)).toBe(2);
+    expect(navigateSpy).toHaveBeenCalledWith("/projects/p1/threads/t9");
+  });
+
+  it("renders a ghost, skips synthetic Escape, and calls onEngage when fromContent is true", () => {
+    const onEngage = vi.fn();
+
+    const { store, button } = renderDragTarget({
+      layout: singlePane(),
+      fromContent: true,
+      onEngage,
+    });
+
+    fireEvent.pointerDown(button, { button: 0, clientX: 400, clientY: 200 });
+    fireEvent(
+      window,
+      new MouseEvent("pointermove", { clientX: 408, clientY: 200 }),
+    );
+    expect(onEngage).not.toHaveBeenCalled();
+
+    fireEvent(
+      window,
+      new MouseEvent("pointermove", { clientX: 380, clientY: 200 }),
+    );
+    expect(onEngage).toHaveBeenCalledTimes(1);
+    expect(escapeKeydowns).toBe(0);
+    expect(document.querySelector("[data-split-drag-ghost]")?.textContent).toBe(
+      "Thread",
+    );
+
+    fireEvent(
+      window,
+      new MouseEvent("pointermove", { clientX: 1150, clientY: 400 }),
+    );
+    expect(
+      document.querySelector(
+        '[data-split-drag-overlay-visible="true"] [data-split-drag-label]',
+      )?.textContent,
+    ).toBe("Split right");
+
+    act(() => {
+      fireEvent(
+        window,
+        new MouseEvent("pointerup", { clientX: 1150, clientY: 400 }),
+      );
+    });
+    const layout = store.get(splitLayoutAtom)!;
+    expect(countPanes(layout.root)).toBe(2);
+    expect(findPaneByThread(layout.root, "p1", "t9")?.paneId).toBe(
+      layout.focusedPaneId,
+    );
+    expect(navigateSpy).toHaveBeenCalledWith("/projects/p1/threads/t9");
+  });
+
+  it("navigates via main fallback when splitLayoutAtom is null and zero panes exist in DOM", () => {
+    const onEngage = vi.fn();
+
+    const { store, button } = renderDragTarget({
+      layout: null,
+      fromContent: true,
+      onEngage,
+    });
+
+    expect(document.querySelectorAll("[data-split-pane-id]")).toHaveLength(0);
+    fireEvent.pointerDown(button, { button: 0, clientX: 500, clientY: 400 });
+    fireEvent(
+      window,
+      new MouseEvent("pointermove", { clientX: 750, clientY: 400 }),
+    );
+
+    expect(onEngage).toHaveBeenCalledTimes(1);
+    expect(
+      document.querySelector(
+        '[data-split-drag-overlay-visible="true"] [data-split-drag-label]',
+      )?.textContent,
+    ).toBe("Replace this chat");
+
+    act(() => {
+      fireEvent(
+        window,
+        new MouseEvent("pointerup", { clientX: 750, clientY: 400 }),
+      );
+    });
+    expect(store.get(splitLayoutAtom)).toBeNull();
+    expect(navigateSpy).toHaveBeenCalledWith("/projects/p1/threads/t9");
+  });
+
+  it("splits focusedPaneId via main fallback when 2 panes exist in state with zero DOM panes", () => {
+    const { store, button } = renderDragTarget({
+      layout: twoPanes(),
+      fromContent: true,
+    });
+
+    expect(document.querySelectorAll("[data-split-pane-id]")).toHaveLength(0);
+    fireEvent.pointerDown(button, { button: 0, clientX: 500, clientY: 400 });
+    fireEvent(
+      window,
+      new MouseEvent("pointermove", { clientX: 1150, clientY: 400 }),
+    );
+    expect(
+      document.querySelector(
+        '[data-split-drag-overlay-visible="true"] [data-split-drag-label]',
+      )?.textContent,
+    ).toBe("Split right");
+
+    act(() => {
+      fireEvent(
+        window,
+        new MouseEvent("pointerup", { clientX: 1150, clientY: 400 }),
+      );
+    });
+    const layout = store.get(splitLayoutAtom)!;
+    expect(countPanes(layout.root)).toBe(3);
+    expect(findPaneByThread(layout.root, "p1", "t9")?.paneId).toBe(
+      layout.focusedPaneId,
+    );
     expect(navigateSpy).toHaveBeenCalledWith("/projects/p1/threads/t9");
   });
 });

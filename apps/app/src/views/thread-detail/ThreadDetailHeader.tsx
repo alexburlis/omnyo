@@ -7,8 +7,6 @@ import { useThread } from "@/hooks/queries/thread-queries";
 import {
   Fragment,
   useCallback,
-  useContext,
-  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -66,7 +64,6 @@ import { useThreadActions } from "@/lib/thread-actions/thread-actions-context";
 import { ThreadTitle } from "@/components/thread/ThreadTitleMentions";
 import { useDefaultRequestRename } from "@/lib/thread-actions/thread-action-registry";
 import { getThreadLifecycle } from "@/lib/thread-lifecycle";
-import { SecondaryPanelHostLayoutContext } from "@/components/secondary-panel/SecondaryPanelHostLayoutContext";
 import { SharePopover } from "@/components/sharing/SharePopover";
 import { useTeamMe } from "@/lib/team";
 
@@ -79,14 +76,19 @@ import { usePaneContext } from "./PaneContext";
 import {
   PaneHeaderControls,
   PaneHeaderMenuItems,
+  usePaneMenuInlineItems,
 } from "./PaneHeaderContextMenu";
 import { PaneTabStrip } from "./PaneTabStrip";
+import type { PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk";
+import { useSplitPaneIsNarrow } from "./useSplitPaneIsNarrow";
 
-const NARROW_SPLIT_HEADER_MAX_WIDTH = 560;
+const NARROW_HEADER_MAX_WIDTH = 560;
 
 export interface ThreadDetailHeaderActionsMenuArgs {
   includeResponsiveActions: boolean;
   isCompactViewport: boolean;
+  /** The pane menu's rows, shown as the thread menu's last group. */
+  paneItems: readonly PluginThreadActionsInlineItem[];
   requestRename: (threadId: string) => void;
   requestShare?: () => void;
   onCloseAutoFocus: (event: Event) => void;
@@ -158,7 +160,7 @@ export function ThreadDetailHeader({
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
-  const headerRef = useRef<HTMLElement>(null!);
+  const headerRef = useRef<HTMLElement | null>(null);
 
   const {
     beginPaneDrag,
@@ -166,11 +168,13 @@ export function ThreadDetailHeader({
     isSplitPane,
     isTopRow,
     ownsWindowTopLeft,
-    reportSinglePaneRightPanel,
     tabs = [],
   } = usePaneContext();
 
   const hasMultipleTabs = !isCompactViewport && tabs.length >= 2;
+  const paneMenuItems = usePaneMenuInlineItems({ onRequestClose: onClosePane });
+  // INVARIANT: the pane rows live in exactly one "..." menu; the tab strip hides the thread menu, so the pane menu returns then.
+  const showsPaneMenu = hasMultipleTabs || actionsMenu === null;
 
   useAppCommandHandler("thread.rename", () => {
     if (!isFocused) return false;
@@ -179,48 +183,15 @@ export function ThreadDetailHeader({
     return true;
   });
 
-  const hostLayout = useContext(SecondaryPanelHostLayoutContext);
-
-  const effectiveSecondaryPanelOpen =
-    hostLayout?.isOpen ?? isSecondaryPanelOpen;
-
-  const effectiveToggleSecondaryPanel =
-    hostLayout?.onToggle ?? onToggleSecondaryPanel;
-
   const isSplitPaneHeader = beginPaneDrag !== undefined;
-  const [measuredPaneWidth, setMeasuredPaneWidth] = useState(0);
 
-  const usesResponsiveActionOverflow =
-    isCompactViewport ||
-    (isSplitPaneHeader &&
-      measuredPaneWidth > 0 &&
-      measuredPaneWidth < NARROW_SPLIT_HEADER_MAX_WIDTH);
+  const isNarrowHeader = useSplitPaneIsNarrow(
+    headerRef,
+    !isCompactViewport,
+    NARROW_HEADER_MAX_WIDTH,
+  );
 
-  useLayoutEffect(() => {
-    if (!isSplitPaneHeader || isCompactViewport) {
-      return;
-    }
-
-    const header = headerRef.current;
-    const pane = header.closest<HTMLElement>("[data-split-pane-id]");
-    const measuredElement = pane ?? header;
-
-    const measure = () => {
-      const width = measuredElement.getBoundingClientRect().width;
-
-      if (width > 0) {
-        setMeasuredPaneWidth(width);
-      }
-    };
-
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(measuredElement);
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [isCompactViewport, isSplitPaneHeader]);
+  const usesResponsiveActionOverflow = isCompactViewport || isNarrowHeader;
 
   const handleTitlePointerDown = (event: ReactPointerEvent) => {
     if (isEditing || !beginPaneDrag || event.button !== 0) {
@@ -239,8 +210,6 @@ export function ThreadDetailHeader({
     else startEditing();
   };
 
-  void reportSinglePaneRightPanel;
-
   const menu =
     actionsMenu == null ? null : (
       <span
@@ -252,6 +221,7 @@ export function ThreadDetailHeader({
         {actionsMenu({
           includeResponsiveActions: usesResponsiveActionOverflow,
           isCompactViewport,
+          paneItems: isCompactViewport ? [] : paneMenuItems,
           requestRename: requestRenameFromMenu,
           requestShare: hasTeam ? () => setShareOpen(true) : undefined,
           onCloseAutoFocus: handleActionsMenuCloseAutoFocus,
@@ -259,11 +229,19 @@ export function ThreadDetailHeader({
       </span>
     );
 
+  const archiveFoldsIntoMenu =
+    usesResponsiveActionOverflow &&
+    !isCompactViewport &&
+    !hasMultipleTabs &&
+    menu !== null;
+
+  // INVARIANT: below 26rem the title outranks companion and plugin chips.
   const workflowActions = isCompactViewport ? null : (
     <div
       className={cn(
         "flex items-center gap-1.5",
         "-mx-1 min-w-0 shrink overflow-x-clip px-1",
+        "@max-[26rem]/page-header:hidden",
       )}
       data-thread-header-workflow-actions=""
     >
@@ -299,7 +277,7 @@ export function ThreadDetailHeader({
               !isEditing &&
               "flex flex-1 items-center gap-1",
             isSplitPaneHeader &&
-              "-my-1 -ml-2 rounded-md px-2 py-1 transition-colors",
+              "-my-1 -ml-2 flex items-center rounded-md px-2 py-1 transition-colors",
           )}
         >
           {!isSplitPane || isFocused ? (
@@ -310,10 +288,7 @@ export function ThreadDetailHeader({
                 isCompactViewport
                   ? "text-sm font-normal"
                   : "text-[13.5px] font-semibold",
-                !isEditing &&
-                  !isSplitPaneHeader &&
-                  !isCompactViewport &&
-                  "shrink truncate",
+                !isEditing && !isCompactViewport && "shrink truncate",
                 isEditing && "overflow-visible",
                 isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
                 usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
@@ -332,10 +307,7 @@ export function ThreadDetailHeader({
                 isCompactViewport
                   ? "text-sm font-normal"
                   : "text-[13.5px] font-semibold",
-                !isEditing &&
-                  !isSplitPaneHeader &&
-                  !isCompactViewport &&
-                  "shrink truncate",
+                !isEditing && !isCompactViewport && "shrink truncate",
                 isEditing && "overflow-visible",
                 isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
                 usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
@@ -389,7 +361,11 @@ export function ThreadDetailHeader({
             Rename
           </ContextMenuItem>
         ) : null}
-        <PaneHeaderMenuItems surface="context" separatorBefore />
+        <PaneHeaderMenuItems
+          surface="context"
+          onRequestClose={onClosePane}
+          separatorBefore
+        />
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -423,25 +399,26 @@ export function ThreadDetailHeader({
           isCompactViewport || hasMultipleTabs ? "hidden" : "when-shared"
         }
       />
-      {isCompactViewport || hasMultipleTabs ? null : menu}
       <div
         className={cn(
-          "ml-1 flex shrink-0 items-center gap-0.5",
-          !isCompactViewport &&
-            !hasMultipleTabs &&
-            "before:mr-1 before:h-4 before:w-px before:shrink-0 before:bg-border before:content-[''] @max-[17rem]/page-header:ml-0 @max-[17rem]/page-header:before:hidden",
+          "flex shrink-0 items-center gap-0.5",
+          isCompactViewport && "ml-1",
         )}
         data-thread-header-pane-actions=""
       >
-        <ThreadArchiveHeaderButton
-          threadId={threadId}
-          compact={isCompactViewport}
-        />
+        {archiveFoldsIntoMenu ? null : (
+          <ThreadArchiveHeaderButton
+            threadId={threadId}
+            compact={isCompactViewport}
+          />
+        )}
+        {isCompactViewport || hasMultipleTabs ? null : menu}
         <PaneHeaderControls
           closeIconName="CloseThreadPane"
-          isSecondaryPanelOpen={effectiveSecondaryPanelOpen}
+          isSecondaryPanelOpen={isSecondaryPanelOpen}
           onRequestClose={onClosePane}
-          onToggleSecondaryPanel={effectiveToggleSecondaryPanel}
+          onToggleSecondaryPanel={onToggleSecondaryPanel}
+          showPaneMenu={showsPaneMenu}
         />
       </div>
     </>

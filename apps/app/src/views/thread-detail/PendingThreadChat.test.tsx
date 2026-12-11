@@ -178,8 +178,6 @@ function SplitPane({ children }: { children: ReactNode }) {
         paneId: "split-right",
         isFocused: true,
         isSplitPane: true,
-        secondaryPanelHost: null,
-        reservesWindowPanelToggle: false,
         onRequestClose: null,
         isMaximized: false,
         onToggleMaximize: null,

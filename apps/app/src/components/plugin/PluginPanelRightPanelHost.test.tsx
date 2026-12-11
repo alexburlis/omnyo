@@ -38,6 +38,10 @@ import {
 } from "@/lib/fixed-panel-tabs-state";
 import * as panelSplits from "@/components/secondary-panel/lazySecondaryPanelComponents";
 import { PluginPanelRightPanelHost } from "./PluginPanelRightPanelHost";
+import {
+  PaneContext,
+  type PaneContextValue,
+} from "@/views/thread-detail/PaneContext";
 import { resetRecentlyClosedPanelTabsForTest } from "@/components/secondary-panel/useThreadFileTabs";
 import { openPluginDetailsInWorkspace } from "./plugin-detail-opener";
 import { getPluginPagePanelStateId } from "./plugin-page-panel-state";
@@ -164,12 +168,17 @@ const hostState = vi.hoisted(() => ({
 }));
 
 const secondaryPanelState = vi.hoisted(() => ({
+  appearance: undefined as string | undefined,
+  canNavigateTabs: undefined as boolean | undefined,
   collapseEnabled: false,
   fixedTabs: [] as Array<{
     contentFillsRegion: boolean;
     hasRenderer: boolean;
     title: string;
   }>,
+  inlinePanelToggle: undefined as string | undefined,
+  layoutToggle: undefined as (() => void) | undefined,
+  reportToPane: undefined as boolean | undefined,
   splitPanelStateId: undefined as string | undefined,
   showsCollapseControl: false,
   tabKinds: [] as string[],
@@ -358,12 +367,16 @@ vi.mock("@/components/secondary-panel/SecondaryPanelLayout", () => ({
   SecondaryPanelLayout: ({
     collapse,
     main,
+    onToggle,
     open,
     renderPanel,
+    reportToPane,
   }: {
     collapse?: { active: boolean; onToggle: () => void };
     main: ReactNode;
+    onToggle: () => void;
     open: boolean;
+    reportToPane?: boolean;
     renderPanel: (options: {
       presentation: "inline";
       canShowNativeBrowserView: boolean;
@@ -372,6 +385,8 @@ vi.mock("@/components/secondary-panel/SecondaryPanelLayout", () => ({
     }) => ReactNode;
   }) => {
     secondaryPanelState.collapseEnabled = collapse !== undefined;
+    secondaryPanelState.layoutToggle = onToggle;
+    secondaryPanelState.reportToPane = reportToPane;
 
     return (
       <div data-testid="shared-secondary-panel-layout">
@@ -392,8 +407,11 @@ vi.mock("@/components/secondary-panel/SecondaryPanelLayout", () => ({
 vi.mock("@/components/secondary-panel/ThreadSecondaryPanel", () => ({
   ThreadSecondaryPanel: ({
     activeTab,
+    appearance,
+    canNavigateTabs,
     tabs,
     fixedTabs,
+    inlinePanelToggle,
     isOpen,
     onClose,
     onOpenNewTab,
@@ -404,6 +422,8 @@ vi.mock("@/components/secondary-panel/ThreadSecondaryPanel", () => ({
     splitPanelStateId,
   }: {
     activeTab: { id: string } | null;
+    appearance?: string;
+    canNavigateTabs?: boolean;
     tabs: Array<{
       contentFillsRegion?: boolean;
       label: string;
@@ -426,6 +446,7 @@ vi.mock("@/components/secondary-panel/ThreadSecondaryPanel", () => ({
         onFocusPane: () => void;
       }) => ReactNode;
     }>;
+    inlinePanelToggle?: string;
     isOpen: boolean;
     onClose: () => void;
     onOpenNewTab: () => void;
@@ -448,11 +469,14 @@ vi.mock("@/components/secondary-panel/ThreadSecondaryPanel", () => ({
       (tab) => tab.tab.id === activeTab?.id,
     );
 
+    secondaryPanelState.appearance = appearance;
+    secondaryPanelState.canNavigateTabs = canNavigateTabs;
     secondaryPanelState.fixedTabs = fixedTabs.map((tab) => ({
       contentFillsRegion: tab.contentFillsRegion === true,
       hasRenderer: tab.renderContent !== undefined,
       title: tab.title,
     }));
+    secondaryPanelState.inlinePanelToggle = inlinePanelToggle;
     secondaryPanelState.splitPanelStateId = splitPanelStateId;
     secondaryPanelState.showsCollapseControl =
       showConversationCollapseControl === true;
@@ -809,7 +833,12 @@ describe("PluginPanelRightPanelHost", () => {
     fixedTabState.fileOpeners = [];
     fixedTabState.newThreadPanelActions = [];
     catalogQueryState.queries = [];
+    secondaryPanelState.appearance = undefined;
+    secondaryPanelState.canNavigateTabs = undefined;
     secondaryPanelState.collapseEnabled = false;
+    secondaryPanelState.inlinePanelToggle = undefined;
+    secondaryPanelState.layoutToggle = undefined;
+    secondaryPanelState.reportToPane = undefined;
     secondaryPanelState.fixedTabs = [];
     secondaryPanelState.splitPanelStateId = undefined;
     secondaryPanelState.showsCollapseControl = false;
@@ -955,6 +984,72 @@ describe("PluginPanelRightPanelHost", () => {
     expect(
       await screen.findByRole("button", { name: "Show right panel" }),
     ).toBeTruthy();
+  });
+
+  it("opens an unfocused split pane's panel from the toggle it gives its layout", async () => {
+    const pane: PaneContextValue = {
+      paneId: "pane-right",
+      isFocused: false,
+      isSplitPane: true,
+      onRequestClose: null,
+      isMaximized: false,
+      onToggleMaximize: null,
+      isBoundedPane: true,
+      isTopRow: true,
+      ownsWindowTopLeft: false,
+      navigateInPane: () => undefined,
+    };
+
+    const panelStateId = getPluginPagePanelStateId({
+      panelPath: "board",
+      paneId: pane.paneId,
+      pluginId: "demo",
+    });
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <JotaiProvider store={createStore()}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/plugins/demo/board"]}>
+              <RouteNavigationProvider>
+                <PaneContext.Provider value={pane}>
+                  <div data-plugin-right-panel-toggle-portal={panelStateId} />
+                  <PluginPanelRightPanelHost
+                    panelPath="board"
+                    pluginId="demo"
+                    subPath=""
+                  >
+                    <div>Plugin page</div>
+                  </PluginPanelRightPanelHost>
+                </PaneContext.Provider>
+              </RouteNavigationProvider>
+            </MemoryRouter>
+          </TooltipProvider>
+        </JotaiProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen
+          .getByTestId("shared-secondary-panel-region")
+          .hasAttribute("hidden"),
+      ).toBe(true),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Show right panel" }),
+    ).toBeNull();
+
+    act(() => secondaryPanelState.layoutToggle?.());
+
+    await waitFor(() =>
+      expect(
+        screen
+          .getByTestId("shared-secondary-panel-region")
+          .hasAttribute("hidden"),
+      ).toBe(false),
+    );
+    expect(await screen.findByTestId("plugin-page-new-tab")).toBeTruthy();
   });
 
   it("maximizes and restores an ordinary plugin page panel and resets on close", async () => {
@@ -1752,5 +1847,97 @@ describe("PluginPanelRightPanelHost", () => {
     );
     expect(threadTabsApi.get).not.toHaveBeenCalled();
     expect(threadTabsApi.update).not.toHaveBeenCalled();
+  });
+
+  it("gates panel tab navigation, inspector chrome, and pane reporting by pane state", async () => {
+    const standalone = renderHost();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show right panel" }),
+    );
+    await screen.findByTestId("shared-thread-secondary-panel");
+    expect(secondaryPanelState.appearance).toBe("inspector");
+    expect(secondaryPanelState.inlinePanelToggle).toBe("button");
+    expect(secondaryPanelState.canNavigateTabs).toBe(true);
+    expect(secondaryPanelState.reportToPane).toBe(true);
+    standalone.unmount();
+
+    secondaryPanelState.appearance = undefined;
+    secondaryPanelState.canNavigateTabs = undefined;
+    secondaryPanelState.inlinePanelToggle = undefined;
+    secondaryPanelState.reportToPane = undefined;
+    fixedTabState.panelRegistered = false;
+
+    const unfocusedPane: PaneContextValue = {
+      paneId: "pane-unfocused",
+      isFocused: false,
+      isSplitPane: true,
+      onRequestClose: () => undefined,
+      isMaximized: false,
+      onToggleMaximize: () => undefined,
+      isBoundedPane: true,
+      isTopRow: true,
+      ownsWindowTopLeft: false,
+      navigateInPane: () => undefined,
+    };
+
+    const unfocusedPanelStateId = getPluginPagePanelStateId({
+      panelPath: "board",
+      paneId: unfocusedPane.paneId,
+      pluginId: "demo",
+    });
+
+    const restoredTab = createTerminalFixedPanelTab({
+      terminalId: "terminal-1",
+      target: {
+        kind: "thread",
+        threadId: "thread-restored-target",
+      },
+    });
+
+    localStorage.setItem(
+      getFixedPanelTabsStateStorageKey({ threadId: unfocusedPanelStateId }),
+      serializeFixedPanelTabsState({
+        state: createEmptyFixedPanelTabsState({
+          lastUsedAt: Date.now(),
+          secondary: {
+            activeTabId: restoredTab.id,
+            isOpen: true,
+            tabs: [restoredTab],
+          },
+        }),
+      }),
+    );
+
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <JotaiProvider store={createStore()}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/plugins/demo/board"]}>
+              <RouteNavigationProvider>
+                <PaneContext.Provider value={unfocusedPane}>
+                  <PluginPanelRightPanelHost
+                    panelPath="board"
+                    pluginId="demo"
+                    subPath=""
+                  >
+                    <div>Unfocused pane</div>
+                  </PluginPanelRightPanelHost>
+                </PaneContext.Provider>
+              </RouteNavigationProvider>
+            </MemoryRouter>
+          </TooltipProvider>
+        </JotaiProvider>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByTestId("shared-thread-secondary-panel");
+    expect(secondaryPanelState.appearance).toBe("inspector");
+    expect(secondaryPanelState.inlinePanelToggle).toBe("hidden");
+    expect(secondaryPanelState.canNavigateTabs).toBe(false);
+    expect(secondaryPanelState.reportToPane).toBe(false);
   });
 });

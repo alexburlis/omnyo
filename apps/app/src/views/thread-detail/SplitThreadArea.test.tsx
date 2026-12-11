@@ -11,12 +11,15 @@ import {
 import { createStore } from "jotai";
 import {
   Activity,
+  useCallback,
   useContext,
   useEffect,
-  useMemo,
+  useLayoutEffect,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -29,7 +32,9 @@ import {
   DIM_INACTIVE_SPLITS_STORAGE_KEY,
   dimInactiveSplitsAtom,
   maximizedPaneIdAtom,
+  pendingRightPanelRestoreAtom,
   splitLayoutAtom,
+  windowRightPanelOpenAtom,
 } from "@/lib/split-layout/atoms";
 import { wsManager } from "@/lib/ws";
 import {
@@ -60,15 +65,7 @@ import {
   markPluginFrontendsSettled,
   resetPluginFrontendBootStateForTest,
 } from "@/lib/plugin-frontend-boot-state";
-import {
-  usePluginComposerHost,
-  type PluginComposerHost,
-} from "@/components/plugin/plugin-composer-host";
-import {
-  PaneContext,
-  usePaneSecondaryPanelRegistration,
-  type PaneContextValue,
-} from "./PaneContext";
+import { PaneContext, type PaneContextValue } from "./PaneContext";
 import {
   RouteNavigationProvider,
   useRouteAnchorDelegate,
@@ -77,7 +74,6 @@ import {
   installNativeShellForTest,
   removeNativeShellForTest,
 } from "@/test/native-shell-test-utils";
-import { SecondaryPanelHostLayoutContext } from "@/components/secondary-panel/SecondaryPanelHostLayoutContext";
 import { SplitThreadArea } from "./SplitThreadArea";
 import {
   applyThreadOpenToLayout,
@@ -94,12 +90,6 @@ const viewportState = vi.hoisted(() => ({ compact: false }));
 
 const sidebarState = vi.hoisted(() => ({ showing: true, framed: false }));
 
-const panelFullScreenState = vi.hoisted(() => ({
-  isMainCollapsed: false,
-}));
-
-const panelGroupLayoutState = vi.hoisted(() => ({ layout: [100, 0] }));
-
 const commandHandlers = vi.hoisted(() => new Map<string, () => boolean>());
 
 const paneContextRenders = vi.hoisted(
@@ -111,14 +101,38 @@ const timelineProbe = vi.hoisted(() => ({
   calls: new Map<string, number>(),
 }));
 
-function HostedComposerScopeProbe({ threadId }: { threadId: string }) {
-  const composerHost = usePluginComposerHost();
+/** Mirrors SecondaryPanelLayout: each pane reports the panel it hosts inline. */
+function useReportPaneRightPanel(
+  pane: PaneContextValue | null,
+  isOpen: boolean,
+  setIsOpen: Dispatch<SetStateAction<boolean>>,
+) {
+  const reportRightPanel = pane?.reportRightPanel;
+  const onToggle = useCallback(() => setIsOpen((open) => !open), [setIsOpen]);
 
+  useLayoutEffect(() => {
+    if (reportRightPanel === undefined) return;
+    reportRightPanel({ isOpen, onToggle });
+
+    return () => reportRightPanel(null);
+  }, [isOpen, onToggle, reportRightPanel]);
+}
+
+function InlineMockPanel({
+  testId,
+  onHide,
+}: {
+  testId: string;
+  onHide: () => void;
+}) {
   return (
-    <div data-testid={`hosted-composer-scope-${threadId}`}>
-      {composerHost?.scope.kind === "thread"
-        ? composerHost.scope.threadId
-        : "missing"}
+    <div data-testid={testId}>
+      <button
+        type="button"
+        aria-label="Hide right panel"
+        aria-expanded="true"
+        onClick={onHide}
+      />
     </div>
   );
 }
@@ -130,35 +144,18 @@ function RootComposeFixture() {
     pane,
   ]);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
+  useReportPaneRightPanel(pane, isPanelOpen, setIsPanelOpen);
 
-  const panelModel = useMemo(
-    () => ({
-      composerHost: null,
-      contentKey: "new-thread",
-      isMainCollapsed: false,
-      isOpen: isPanelOpen,
-      panel: (
-        <div data-testid="hosted-new-thread-panel">
-          <button
-            type="button"
-            aria-label="Hide right panel"
-            aria-expanded="true"
-            onClick={() => setIsPanelOpen(false)}
-          />
-        </div>
-      ),
-      onToggle: () => setIsPanelOpen((open) => !open),
-      transitionsReady: true,
-    }),
-    [isPanelOpen],
+  return (
+    <div data-testid="root-compose-view">
+      {isPanelOpen ? (
+        <InlineMockPanel
+          testId="inline-new-thread-panel"
+          onHide={() => setIsPanelOpen(false)}
+        />
+      ) : null}
+    </div>
   );
-
-  usePaneSecondaryPanelRegistration(
-    pane?.secondaryPanelHost ?? null,
-    panelModel,
-  );
-
-  return <div data-testid="root-compose-view" />;
 }
 
 vi.mock("@omnyo/shared-ui/hooks/use-compact-viewport", () => ({
@@ -189,63 +186,6 @@ vi.mock("@/components/commands/AppCommandProvider", async () =>
   }),
 );
 
-vi.mock("react-resizable-panels", async () => {
-  const React = await import("react");
-
-  const PanelGroup = React.forwardRef<
-    {
-      getLayout: () => number[];
-      setLayout: (layout: number[]) => void;
-    },
-    React.HTMLAttributes<HTMLDivElement> & { children?: ReactNode }
-  >(({ children, ...props }, ref) => {
-    React.useImperativeHandle(
-      ref,
-      () => ({
-        getLayout: () => panelGroupLayoutState.layout,
-        setLayout: (layout: number[]) => {
-          panelGroupLayoutState.layout = layout;
-        },
-      }),
-      [],
-    );
-
-    return (
-      <div {...props} data-testid="workspace-panel-group">
-        {children}
-      </div>
-    );
-  });
-
-  PanelGroup.displayName = "MockPanelGroup";
-
-  const Panel = ({ children, id }: { children?: ReactNode; id?: string }) => (
-    <div data-testid="workspace-panel" data-panel-id={id}>
-      {children}
-    </div>
-  );
-
-  const PanelResizeHandle = ({
-    children,
-    className,
-    id,
-  }: {
-    children?: ReactNode;
-    className?: string;
-    id?: string;
-  }) => (
-    <div
-      id={id}
-      className={className}
-      data-testid="workspace-panel-resize-handle"
-    >
-      {children}
-    </div>
-  );
-
-  return { Panel, PanelGroup, PanelResizeHandle };
-});
-
 vi.mock("@/components/ui/sidebar.js", () => ({
   useIsSidebarShowing: () => sidebarState.showing,
   useOptionalIsSidebarShowing: () => sidebarState.showing,
@@ -273,37 +213,7 @@ vi.mock("@/components/plugin/PluginPanelRightPanelHost", () => ({
     const pane = useContext(PaneContext);
     const [isPanelOpen, setIsPanelOpen] = useState(false);
     const [isDetailTabOpen, setIsDetailTabOpen] = useState(false);
-
-    const panelModel = useMemo(
-      () => ({
-        composerHost: null,
-        contentKey: `plugin-panel:${pluginId}:${panelPath}`,
-        isMainCollapsed: false,
-        isOpen: isPanelOpen,
-        panel: (
-          <div data-testid="hosted-plugin-app-panel">
-            <div data-testid="workspace-panel-resize-handle" className="z-[30]">
-              <span data-panel-resize-hit-target="" />
-            </div>
-            {isPanelOpen ? (
-              <button
-                type="button"
-                aria-label="Hide right panel"
-                onClick={() => setIsPanelOpen(false)}
-              />
-            ) : null}
-          </div>
-        ),
-        onToggle: () => setIsPanelOpen((open) => !open),
-        transitionsReady: true,
-      }),
-      [isPanelOpen, panelPath, pluginId],
-    );
-
-    usePaneSecondaryPanelRegistration(
-      pane?.secondaryPanelHost ?? null,
-      panelModel,
-    );
+    useReportPaneRightPanel(pane, isPanelOpen, setIsPanelOpen);
 
     return (
       <div
@@ -317,34 +227,16 @@ vi.mock("@/components/plugin/PluginPanelRightPanelHost", () => ({
         <button type="button" onClick={() => setIsDetailTabOpen(true)}>
           Open plugin detail tab
         </button>
+        {isPanelOpen ? (
+          <InlineMockPanel
+            testId="inline-plugin-app-panel"
+            onHide={() => setIsPanelOpen(false)}
+          />
+        ) : null}
       </div>
     );
   },
 }));
-
-function HostedThreadMockPanel({
-  threadId,
-  fallbackToggle,
-}: {
-  threadId: string;
-  fallbackToggle: () => void;
-}) {
-  const hostLayout = useContext(SecondaryPanelHostLayoutContext);
-
-  return (
-    <div data-testid={`hosted-panel-${threadId}`}>
-      <HostedComposerScopeProbe threadId={threadId} />
-      {hostLayout?.isOpen !== false ? (
-        <button
-          type="button"
-          aria-label="Hide right panel"
-          aria-expanded="true"
-          onClick={() => (hostLayout?.onToggle ?? fallbackToggle)()}
-        />
-      ) : null}
-    </div>
-  );
-}
 
 vi.mock("./LazyThreadDetailView", () => ({
   LazyThreadDetailView: ({
@@ -380,42 +272,7 @@ vi.mock("./LazyThreadDetailView", () => ({
       pane?.navigateInPane(createdThread, { replace: true });
     }, [pane, threadId]);
     const [isPanelOpen, setIsPanelOpen] = useState(threadId === "thr-a");
-
-    const composerHost = useMemo<PluginComposerHost>(() => {
-      const draft = { attachments: [], mentions: [], text: "" };
-
-      return {
-        scope: { kind: "thread", threadId },
-        textEffectKey: `test-draft-${threadId}`,
-        getCurrent: () => draft,
-        subscribeDraft: () => () => {},
-        setDraft: () => undefined,
-        focus: () => undefined,
-      };
-    }, [threadId]);
-
-    const panelModel = useMemo(
-      () => ({
-        composerHost,
-        contentKey: threadId,
-        isMainCollapsed: panelFullScreenState.isMainCollapsed,
-        isOpen: isPanelOpen,
-        panel: (
-          <HostedThreadMockPanel
-            threadId={threadId}
-            fallbackToggle={() => setIsPanelOpen(false)}
-          />
-        ),
-        onToggle: () => setIsPanelOpen((open) => !open),
-        transitionsReady: true,
-      }),
-      [composerHost, isPanelOpen, threadId],
-    );
-
-    usePaneSecondaryPanelRegistration(
-      pane?.secondaryPanelHost ?? null,
-      panelModel,
-    );
+    useReportPaneRightPanel(pane, isPanelOpen, setIsPanelOpen);
 
     const draft = usePromptDraftStorage({
       kind: "thread",
@@ -478,6 +335,12 @@ vi.mock("./LazyThreadDetailView", () => ({
               move right
             </button>
           ) : null}
+          {isPanelOpen ? (
+            <InlineMockPanel
+              testId={`inline-panel-${threadId}`}
+              onHide={() => setIsPanelOpen(false)}
+            />
+          ) : null}
         </div>
       </Activity>
     );
@@ -492,6 +355,16 @@ function threadContent(threadId: string) {
     projectId: PERSONAL_PROJECT_ID,
     threadId,
   };
+}
+
+function splitPaneElement(paneId: string): HTMLElement {
+  const pane = document.querySelector(`[data-split-pane-id="${paneId}"]`);
+
+  if (!(pane instanceof HTMLElement)) {
+    throw new Error(`Expected split pane ${paneId}`);
+  }
+
+  return pane;
 }
 
 function stackingLayer(element: HTMLElement): number {
@@ -738,7 +611,11 @@ function registerDocsPanel() {
 function LocationProbe() {
   const location = useLocation();
 
-  return <div data-testid="location">{location.pathname}</div>;
+  return (
+    <div data-testid="location" data-location-key={location.key}>
+      {location.pathname}
+    </div>
+  );
 }
 
 function SidebarChatLink({ href }: { href: string }) {
@@ -880,8 +757,6 @@ beforeEach(() => {
   viewportState.compact = false;
   sidebarState.showing = true;
   sidebarState.framed = false;
-  panelFullScreenState.isMainCollapsed = false;
-  panelGroupLayoutState.layout = [100, 0];
   commandHandlers.clear();
   paneContextRenders.clear();
   timelineProbe.active = false;
@@ -1088,26 +963,29 @@ describe("SplitThreadArea", () => {
     await waitFor(() => expect(timelineProbe.calls.get("thr-b")).toBe(2));
   });
 
-  it("temporarily replaces panel full screen with a clean thread full screen", async () => {
-    panelFullScreenState.isMainCollapsed = true;
-    renderSplitArea({
+  it("keeps a maximized pane's own panel beside its chat", async () => {
+    const store = renderSplitArea({
       path: threadPath("thr-a"),
       layout: twoPaneLayout("pane-1"),
     });
 
-    expect(screen.queryByTestId("mock-collapsed-thread-rail")).toBeNull();
     fireEvent.click(await screen.findByTestId("maximize-thr-a"));
-
     expect(screen.getByTestId("maximize-thr-a").textContent).toBe("restore");
-    await waitFor(() => {
-      expect(panelGroupLayoutState.layout).toEqual([100, 0]);
-    });
 
-    fireEvent.click(screen.getByTestId("maximize-thr-a"));
-    expect(screen.queryByTestId("mock-collapsed-thread-rail")).toBeNull();
-    await waitFor(() => {
-      expect(panelGroupLayoutState.layout).toEqual([0, 100]);
-    });
+    const maximizedPane = splitPaneElement("pane-1");
+    expect(maximizedPane.dataset.maximized).toBe("true");
+    expect(within(maximizedPane).getByTestId("inline-panel-thr-a")).toBe(
+      screen.getByTestId("inline-panel-thr-a"),
+    );
+    expect(store.get(windowRightPanelOpenAtom)).toBe(true);
+
+    fireEvent.click(
+      within(maximizedPane).getByRole("button", { name: "Hide right panel" }),
+    );
+    await waitFor(() =>
+      expect(store.get(windowRightPanelOpenAtom)).toBe(false),
+    );
+    expect(screen.queryByTestId("inline-panel-thr-a")).toBeNull();
   });
 
   it("preserves a hidden pane's mounted scroll position through restore", async () => {
@@ -1860,81 +1738,113 @@ describe("SplitThreadArea", () => {
     expect(resizedRoot.sizes[1]).toBeCloseTo(0.3, 5);
   });
 
-  it("hosts one panel whose visibility survives focus changes between panes", async () => {
-    renderSplitArea({
+  it("hosts each pane's panel inside that pane across focus changes", async () => {
+    const store = renderSplitArea({
       path: threadPath("thr-a"),
       layout: twoPaneLayout("pane-1"),
     });
 
+    const paneA = splitPaneElement("pane-1");
+    const paneB = splitPaneElement("pane-2");
+
+    expect(within(paneA).getByTestId("inline-panel-thr-a")).toBeTruthy();
+    expect(screen.queryByTestId("inline-panel-thr-b")).toBeNull();
     expect(
-      screen.getByTestId("workspace-panel-group").dataset.splitResizeGridRoot,
-    ).toBe("");
-    expect(screen.queryByTestId("split-workspace-panel-toggle")).toBeNull();
-    expect(screen.getByTestId("hosted-panel-thr-a")).toBeTruthy();
-    expect(screen.getByTestId("hosted-composer-scope-thr-a").textContent).toBe(
-      "thr-a",
-    );
-    expect(screen.queryByTestId("hosted-panel-thr-b")).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Hide right panel" }),
-    ).toBeTruthy();
+      document.querySelector(
+        '[data-split-resize-grid-root=""] [data-panel-group]',
+      ),
+    ).toBeNull();
+    await waitFor(() => expect(store.get(windowRightPanelOpenAtom)).toBe(true));
 
     fireEvent.pointerDown(screen.getByTestId("pane-thr-b"));
-    await screen.findByTestId("hosted-panel-thr-b");
-    expect(screen.getByTestId("hosted-composer-scope-thr-b").textContent).toBe(
-      "thr-b",
-    );
-    expect(screen.queryByTestId("hosted-panel-thr-a")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Hide right panel" }));
     await waitFor(() =>
-      expect(
-        screen.queryByRole("button", { name: "Hide right panel" }),
-      ).toBeNull(),
+      expect(store.get(splitLayoutAtom)?.focusedPaneId).toBe("pane-2"),
+    );
+    expect(within(paneA).getByTestId("inline-panel-thr-a")).toBeTruthy();
+    expect(within(paneB).queryByTestId("inline-panel-thr-a")).toBeNull();
+    await waitFor(() =>
+      expect(store.get(windowRightPanelOpenAtom)).toBe(false),
+    );
+
+    fireEvent.click(
+      within(paneA).getByRole("button", { name: "Hide right panel" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("inline-panel-thr-a")).toBeNull(),
     );
 
     fireEvent.pointerDown(screen.getByTestId("pane-thr-a"));
-    await screen.findByTestId("hosted-panel-thr-a");
-    expect(
-      screen.queryByRole("button", { name: "Hide right panel" }),
-    ).toBeNull();
+    await waitFor(() =>
+      expect(store.get(splitLayoutAtom)?.focusedPaneId).toBe("pane-1"),
+    );
+    expect(store.get(windowRightPanelOpenAtom)).toBe(false);
   });
 
-  it("keeps the panel available for a focused new-thread pane", async () => {
-    renderSplitArea({
-      path: "/",
-      layout: {
-        version: 2,
-        root: {
-          type: "split",
-          dir: "row",
-          sizes: [0.5, 0.5],
-          children: [
-            createPaneNode("pane-1", threadContent("thr-a")),
-            createPaneNode("pane-2", newThreadContent),
-          ],
-        },
-        focusedPaneId: "pane-2",
-      },
-      routeContent: newThreadContent,
+  it("restores the focused pane's own panel from history", async () => {
+    const store = renderSplitArea({
+      path: threadPath("thr-b"),
+      layout: twoPaneLayout("pane-2"),
     });
 
-    const showPanel = await screen.findByRole("button", {
+    await screen.findByTestId("pane-thr-b");
+    expect(screen.queryByTestId("inline-panel-thr-b")).toBeNull();
+
+    const locationKey =
+      screen.getByTestId("location").dataset.locationKey ?? "";
+
+    act(() => {
+      store.set(pendingRightPanelRestoreAtom, { locationKey, isOpen: true });
+    });
+
+    await waitFor(() =>
+      expect(
+        within(splitPaneElement("pane-2")).getByTestId("inline-panel-thr-b"),
+      ).toBeTruthy(),
+    );
+    expect(store.get(pendingRightPanelRestoreAtom)).toBeNull();
+    expect(store.get(windowRightPanelOpenAtom)).toBe(true);
+    expect(
+      within(splitPaneElement("pane-1")).getByTestId("inline-panel-thr-a"),
+    ).toBeTruthy();
+  });
+
+  it("opens an unfocused new-chat pane's own panel from its header toggle", async () => {
+    const store = renderSplitArea({
+      path: threadPath("thr-a"),
+      layout: composerSplitLayout(),
+    });
+
+    await waitFor(() =>
+      expect(store.get(splitLayoutAtom)?.focusedPaneId).toBe("pane-1"),
+    );
+    const composerPane = splitPaneElement("pane-2");
+
+    const showPanel = await within(composerPane).findByRole("button", {
       name: "Show right panel",
     });
 
     expect(showPanel.hasAttribute("disabled")).toBe(false);
     fireEvent.click(showPanel);
 
-    expect(await screen.findByTestId("hosted-new-thread-panel")).toBeTruthy();
+    const panel = await within(composerPane).findByTestId(
+      "inline-new-thread-panel",
+    );
+
     expect(
-      screen
+      within(panel)
         .getByRole("button", { name: "Hide right panel" })
         .getAttribute("aria-expanded"),
     ).toBe("true");
+    expect(
+      within(composerPane).queryByRole("button", { name: "Show right panel" }),
+    ).toBeNull();
+    expect(store.get(splitLayoutAtom)?.focusedPaneId).toBe("pane-1");
+    expect(
+      within(splitPaneElement("pane-1")).getByTestId("inline-panel-thr-a"),
+    ).toBeTruthy();
   });
 
-  it("hosts the app panel while a plugin pane is focused", async () => {
+  it("gives an unfocused plugin pane its own panel toggle and inline panel", async () => {
     const layout = pluginSplitLayout();
     layout.focusedPaneId = "pane-1";
     renderSplitArea({
@@ -1943,120 +1853,78 @@ describe("SplitThreadArea", () => {
       routeAwareContent: true,
     });
 
-    expect(screen.queryByTestId("split-workspace-panel-toggle")).toBeNull();
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Hide right panel" }),
-      ).toBeTruthy(),
-    );
-    expect(
-      screen.queryByTestId("split-workspace-empty-panel-state"),
-    ).toBeNull();
-    const pluginPane = document.querySelector('[data-split-pane-id="pane-2"]');
+    const pluginPane = splitPaneElement("pane-2");
 
-    if (!(pluginPane instanceof HTMLElement)) {
-      throw new Error("Expected plugin split pane");
-    }
+    const showPanel = await within(pluginPane).findByRole("button", {
+      name: "Show right panel",
+    });
 
-    fireEvent.pointerDown(pluginPane);
-    expect(await screen.findByTestId("hosted-plugin-app-panel")).toBeTruthy();
-    expect(
-      screen.queryByTestId("split-workspace-empty-panel-state"),
-    ).toBeNull();
-
-    const panelResizeHandle = screen.getByTestId(
-      "workspace-panel-resize-handle",
-    );
-
-    expect(
-      panelResizeHandle.querySelector("[data-panel-resize-hit-target]"),
-    ).not.toBeNull();
-
-    const pluginHide = within(
-      screen.getByTestId("hosted-plugin-app-panel"),
-    ).getByRole("button", { name: "Hide right panel" });
-
-    expect(pluginHide.hasAttribute("disabled")).toBe(false);
     expect(
       pluginPane.querySelector('button[aria-label="Pane menu"]'),
     ).not.toBeNull();
     expect(
       pluginPane.querySelector('button[aria-label*="Maximize pane"]'),
     ).toBeNull();
+    expect(screen.queryByText("This pane has no right panel.")).toBeNull();
 
-    fireEvent.click(pluginHide);
-    await waitFor(() =>
-      expect(
-        within(pluginPane).getByRole("button", { name: "Show right panel" }),
-      ).toBeTruthy(),
+    fireEvent.click(showPanel);
+
+    const pluginPanel = await within(pluginPane).findByTestId(
+      "inline-plugin-app-panel",
     );
 
-    fireEvent.pointerDown(screen.getByTestId("pane-thr-a"));
-    expect(screen.getByTestId("hosted-panel-thr-a")).toBeTruthy();
     expect(
-      screen.queryByTestId("split-workspace-empty-panel-state"),
+      within(pluginPane).queryByRole("button", { name: "Show right panel" }),
     ).toBeNull();
-  });
+    expect(
+      within(splitPaneElement("pane-1")).getByTestId("inline-panel-thr-a"),
+    ).toBeTruthy();
 
-  it("keeps the right-panel resize target above a bounded pane header", async () => {
-    const layout = pluginSplitLayout();
-    layout.focusedPaneId = "pane-1";
-    renderSplitArea({
-      path: threadPath("thr-a"),
-      layout,
-      routeAwareContent: true,
-    });
-
-    const pluginPane = document.querySelector('[data-split-pane-id="pane-2"]');
-
-    if (!(pluginPane instanceof HTMLElement)) {
-      throw new Error("Expected plugin split pane");
-    }
-
-    fireEvent.pointerDown(pluginPane);
-    await screen.findByTestId("hosted-plugin-app-panel");
-
-    const panelResizeHandle = screen.getByTestId(
-      "workspace-panel-resize-handle",
-    );
-
-    const pluginPaneHeader = pluginPane.querySelector("header");
-    expect(pluginPaneHeader).toBeInstanceOf(HTMLElement);
-
-    if (pluginPaneHeader instanceof HTMLElement) {
-      expect(stackingLayer(pluginPaneHeader)).toBeLessThan(
-        stackingLayer(panelResizeHandle),
-      );
-    }
-  });
-
-  it("keeps a thread's open panel after focusing a plugin page", async () => {
-    const layout = pluginSplitLayout();
-    layout.focusedPaneId = "pane-2";
-    renderSplitArea({
-      path: "/plugins/docs/docs",
-      layout,
-      routeAwareContent: true,
-    });
-
-    await screen.findByTestId("hosted-plugin-app-panel");
-    fireEvent.click(screen.getByRole("button", { name: "Show right panel" }));
-    await within(screen.getByTestId("hosted-plugin-app-panel")).findByRole(
-      "button",
-      { name: "Hide right panel" },
-    );
-
-    fireEvent.pointerDown(screen.getByTestId("pane-thr-a"));
-    expect(await screen.findByTestId("hosted-panel-thr-a")).toBeTruthy();
-    await waitFor(() =>
-      expect(screen.queryByTestId("hosted-plugin-app-panel")).toBeNull(),
+    fireEvent.click(
+      within(pluginPanel).getByRole("button", { name: "Hide right panel" }),
     );
     expect(
-      screen.getByRole("button", { name: "Hide right panel" }),
+      await within(pluginPane).findByRole("button", {
+        name: "Show right panel",
+      }),
+    ).toBeTruthy();
+    expect(
+      within(splitPaneElement("pane-1")).getByTestId("inline-panel-thr-a"),
     ).toBeTruthy();
   });
 
-  it("moves the header right-panel toggle into the panel once opened", async () => {
+  it("keeps each pane's open panel when focus moves from a plugin page to a thread", async () => {
+    const layout = pluginSplitLayout();
+    layout.focusedPaneId = "pane-2";
+
+    const store = renderSplitArea({
+      path: "/plugins/docs/docs",
+      layout,
+      routeAwareContent: true,
+    });
+
+    const pluginPane = splitPaneElement("pane-2");
+    fireEvent.click(
+      await within(pluginPane).findByRole("button", {
+        name: "Show right panel",
+      }),
+    );
+    await within(pluginPane).findByTestId("inline-plugin-app-panel");
+    await waitFor(() => expect(store.get(windowRightPanelOpenAtom)).toBe(true));
+
+    fireEvent.pointerDown(screen.getByTestId("pane-thr-a"));
+    await waitFor(() =>
+      expect(store.get(splitLayoutAtom)?.focusedPaneId).toBe("pane-1"),
+    );
+    expect(
+      within(splitPaneElement("pane-1")).getByTestId("inline-panel-thr-a"),
+    ).toBeTruthy();
+    expect(within(pluginPane).getByTestId("inline-plugin-app-panel")).toBe(
+      screen.getByTestId("inline-plugin-app-panel"),
+    );
+  });
+
+  it("shows a pane's header toggle only while its own panel is closed", async () => {
     const layout = pluginSplitLayout();
     layout.focusedPaneId = "pane-2";
     renderSplitArea({
@@ -2065,22 +1933,31 @@ describe("SplitThreadArea", () => {
       routeAwareContent: true,
     });
 
-    await screen.findByTestId("hosted-plugin-app-panel");
-    const close = screen.getByRole("button", { name: "Close pane" });
-    expect(close.nextElementSibling?.getAttribute("aria-hidden")).toBe("true");
-    expect(screen.queryByTestId("split-workspace-panel-toggle")).toBeNull();
+    const pluginPane = splitPaneElement("pane-2");
 
-    fireEvent.click(screen.getByRole("button", { name: "Show right panel" }));
+    const close = await within(pluginPane).findByRole("button", {
+      name: "Close pane",
+    });
+
+    const showPanel = within(pluginPane).getByRole("button", {
+      name: "Show right panel",
+    });
+
+    expect(
+      close.compareDocumentPosition(showPanel) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+
+    fireEvent.click(showPanel);
     await waitFor(() =>
       expect(
-        screen.queryByRole("button", { name: "Show right panel" }),
+        within(pluginPane).queryByRole("button", { name: "Show right panel" }),
       ).toBeNull(),
     );
     expect(
-      within(screen.getByTestId("hosted-plugin-app-panel")).getByRole(
-        "button",
-        { name: "Hide right panel" },
-      ),
+      within(
+        within(pluginPane).getByTestId("inline-plugin-app-panel"),
+      ).getByRole("button", { name: "Hide right panel" }),
     ).toBeTruthy();
   });
 
@@ -2147,13 +2024,17 @@ describe("SplitThreadArea", () => {
     expect(
       screen.getByRole("button", { name: "Collapse notes sidebar" }),
     ).toBeTruthy();
-    expect(screen.queryByTestId("split-workspace-panel-toggle")).toBeNull();
     expect(screen.getAllByRole("button", { name: "Pane menu" })).toHaveLength(
       2,
     );
-    expect(
-      screen.getByRole("button", { name: "Show right panel" }),
-    ).toBeTruthy();
+
+    for (const paneId of ["pane-automations", "pane-docs"]) {
+      expect(
+        within(splitPaneElement(paneId)).getByRole("button", {
+          name: "Show right panel",
+        }),
+      ).toBeTruthy();
+    }
 
     fireEvent.click(screen.getAllByRole("button", { name: "Close pane" })[0]!);
 
@@ -2168,7 +2049,6 @@ describe("SplitThreadArea", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
     expect(screen.getByRole("button", { name: "Pane menu" })).toBeTruthy();
-    expect(screen.queryByTestId("split-workspace-panel-toggle")).toBeNull();
     const remainingHost = screen.getByTestId("plugin-browser-host");
     expect(remainingHost.dataset.flushPageInsets).toBe("true");
 
@@ -2602,6 +2482,7 @@ describe("SplitThreadArea", () => {
       expect(next.onMoveToSide).toBe(previous?.onMoveToSide);
       expect(next.navigateInPane).toBe(previous?.navigateInPane);
       expect(next.beginPaneDrag).toBe(previous?.beginPaneDrag);
+      expect(next.reportRightPanel).toBe(previous?.reportRightPanel);
     }
   });
 
@@ -3107,7 +2988,7 @@ describe("SplitThreadArea", () => {
       ).toBeNull();
       expect(document.querySelector("[data-app-page-header]")).not.toBeNull();
       expect(screen.getByRole("button", { name: "Pane menu" })).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Split right" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Split right" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
     });
 
@@ -3208,7 +3089,7 @@ describe("SplitThreadArea", () => {
     });
   });
 
-  it("places the panel toggle in the top-right pane header without a corner reserve", async () => {
+  it("gives every pane its own panel toggle and offers New chat beside instead of Split right", async () => {
     setPluginSlotRegistrations(
       "docs",
       makePluginRegistrationSet({
@@ -3247,21 +3128,29 @@ describe("SplitThreadArea", () => {
     });
 
     await screen.findByText("Docs panel");
-    expect(screen.queryByTestId("split-workspace-panel-toggle")).toBeNull();
 
-    const docsPane = document.querySelector<HTMLElement>(
-      '[data-split-pane-id="pane-docs"]',
+    const docsPane = splitPaneElement("pane-docs");
+    const newChatPane = splitPaneElement("pane-new");
+
+    expect(
+      within(docsPane).getByRole("button", { name: "Show right panel" }),
+    ).toBeTruthy();
+    expect(
+      within(newChatPane).getByRole("button", { name: "Show right panel" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Split right" })).toBeNull();
+
+    fireEvent.pointerDown(
+      within(docsPane).getByRole("button", { name: "Pane menu" }),
+      { button: 0, ctrlKey: false },
     );
-
     expect(
-      within(docsPane!).getByRole("button", { name: "Show right panel" }),
+      await screen.findByRole("menuitem", { name: "New chat beside" }),
     ).toBeTruthy();
-    expect(
-      within(docsPane!).getByRole("button", { name: "Split right" }),
-    ).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Split right" })).toBeNull();
   });
 
-  it("hides the header panel toggle once an open panel hosts it", async () => {
+  it("keeps each pane's header toggle independent of another pane's panel", async () => {
     const layout = pluginSplitLayout();
     layout.focusedPaneId = "pane-1";
     renderSplitArea({
@@ -3270,19 +3159,30 @@ describe("SplitThreadArea", () => {
       routeAwareContent: true,
     });
 
+    const threadPane = splitPaneElement("pane-1");
+    const pluginPane = splitPaneElement("pane-2");
+
     expect(
-      await screen.findByRole("button", { name: "Hide right panel" }),
+      await within(threadPane).findByRole("button", {
+        name: "Hide right panel",
+      }),
     ).toBeTruthy();
     expect(
-      screen.queryByRole("button", { name: "Show right panel" }),
-    ).toBeNull();
+      within(pluginPane).getAllByRole("button", { name: "Show right panel" }),
+    ).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Hide right panel" }));
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Show right panel" }),
-      ).toBeTruthy(),
+    fireEvent.click(
+      within(threadPane).getByRole("button", { name: "Hide right panel" }),
     );
+    await waitFor(() =>
+      expect(screen.queryByTestId("inline-panel-thr-a")).toBeNull(),
+    );
+    expect(
+      within(pluginPane).getAllByRole("button", { name: "Show right panel" }),
+    ).toHaveLength(1);
+    expect(
+      within(threadPane).queryByRole("button", { name: "Show right panel" }),
+    ).toBeNull();
   });
 
   it("uses automation breadcrumbs in the split-owned plugin header", async () => {
@@ -3670,7 +3570,7 @@ describe("SplitThreadArea", () => {
     ).toEqual(newThreadContent);
   });
 
-  it("gives desktop single-pane New chat and Extension headers PaneHeaderControls", async () => {
+  it("omits the pane header in single-pane New chat and renders PaneHeaderControls in split panes", async () => {
     renderSplitArea({
       path: "/",
       routeContent: newThreadContent,
@@ -3678,9 +3578,37 @@ describe("SplitThreadArea", () => {
     });
 
     expect(await screen.findByTestId("root-compose-view")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Pane menu" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Split right" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
+    expect(document.querySelector("[data-app-page-header]")).toBeNull();
+    expect(screen.queryByTestId("pane-header-fallback-title")).toBeNull();
+
+    cleanup();
+
+    renderSplitArea({
+      path: threadPath("thr-a"),
+      layout: composerSplitLayout(),
+    });
+
+    const composerPane = splitPaneElement("pane-2");
+    expect(
+      await within(composerPane).findByRole("button", { name: "Pane menu" }),
+    ).toBeTruthy();
+    expect(
+      within(composerPane).queryByRole("button", { name: "Split right" }),
+    ).toBeNull();
+
+    const fallbackTitle = within(composerPane).getByTestId(
+      "pane-header-fallback-title",
+    );
+
+    expect(fallbackTitle.textContent).toBe("New chat");
+    expect(fallbackTitle.classList.contains("text-[13.5px]")).toBe(true);
+    expect(fallbackTitle.classList.contains("font-semibold")).toBe(true);
+    expect(
+      fallbackTitle
+        .closest("[data-app-page-header]")
+        ?.querySelector("[data-thread-header-pane-actions]")
+        ?.classList.contains("gap-0.5"),
+    ).toBe(true);
   });
 
   it("highlights only panes matching hoveredRailSpaceAtom", async () => {

@@ -1,6 +1,8 @@
 import { useCallback } from "react";
 import type { AppCommandId } from "@omnyo/domain";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
+import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Button } from "@omnyo/shared-ui/button";
 import {
   ContextMenu,
@@ -43,10 +45,18 @@ interface SidebarHistoryNavButtonProps {
   onJumpToEntry: (index: number) => void;
 }
 
-const SIDEBAR_HISTORY_NAV_BUTTON_CLASS = cn(
-  "h-7 w-7 rounded-[8px] pointer-coarse:h-8 pointer-coarse:w-9",
-  "text-(--chrome-foreground) ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2",
+/**
+ * INVARIANT: same box, hover fill and glyph tone as the sidebar list header's
+ * and pane headers' icon buttons, so the top-left reads as one control family.
+ */
+export const TOP_ROW_ICON_BUTTON_CLASS = cn(
+  "size-7 shrink-0 rounded-[8px] p-0 hover:bg-state-hover",
+  CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+  FOCUS_RING_CLASS,
 );
+
+export const TOP_ROW_DISABLED_ICON_BUTTON_CLASS =
+  "cursor-default opacity-50 hover:bg-transparent hover:text-subtle-foreground pointer-fine:active:not-data-[state=open]:bg-none pointer-coarse:motion-safe:active:not-data-[state=open]:scale-100";
 
 function SidebarHistoryNavButton({
   command,
@@ -70,9 +80,8 @@ function SidebarHistoryNavButton({
                 variant="ghost"
                 size="icon"
                 className={cn(
-                  SIDEBAR_HISTORY_NAV_BUTTON_CLASS,
-                  disabled &&
-                    "cursor-default opacity-50 hover:bg-transparent hover:text-muted-foreground",
+                  TOP_ROW_ICON_BUTTON_CLASS,
+                  disabled && TOP_ROW_DISABLED_ICON_BUTTON_CLASS,
                 )}
                 onClick={onClick}
                 {...appCommandTarget(command)}

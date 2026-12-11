@@ -37,6 +37,7 @@ import {
   getRootComposeRoutePath,
 } from "@/lib/route-paths";
 import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
+import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
@@ -56,6 +57,11 @@ import {
   type SidebarScope,
   type SidebarSpace,
 } from "./sidebarScope";
+
+const SIDEBAR_LIST_HEADER_ICON_BUTTON_CLASS = cn(
+  "size-7 pointer-coarse:size-9 shrink-0 rounded-[8px] hover:bg-state-hover",
+  CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+);
 
 function RailJumpShortcutHint({ index }: { index: number }) {
   const commandId = RAIL_JUMP_APP_COMMAND_IDS[index];
@@ -169,7 +175,7 @@ export function SidebarListHeader({
             : `Switch project, ${scopedProject.name}`
         }
         className={cn(
-          "flex h-7 pointer-coarse:h-9 min-w-0 flex-1 items-center gap-1.5 rounded-[8px] px-1.5 text-left text-[13px] font-semibold text-sidebar-foreground transition-colors outline-none",
+          "mr-auto flex h-7 pointer-coarse:h-9 min-w-0 items-center gap-1.5 rounded-[8px] px-1.5 text-left text-[13.5px] font-semibold text-sidebar-foreground transition-colors outline-none",
           "hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-sidebar-ring",
         )}
       >
@@ -185,17 +191,19 @@ export function SidebarListHeader({
             className="size-4 shrink-0 rounded-[4px]"
           />
         )}
-        <span
-          data-testid="sidebar-project-title"
-          className="min-w-0 flex-1 truncate"
-        >
-          {scopedProject?.name ?? "All projects"}
+        <span className="flex min-w-0 items-center gap-1">
+          <span
+            data-testid="sidebar-project-title"
+            className="min-w-0 truncate"
+          >
+            {scopedProject?.name ?? "All projects"}
+          </span>
+          <Icon
+            name="ChevronDown"
+            className="size-3.5 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
         </span>
-        <Icon
-          name="ChevronDown"
-          className="size-3.5 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
       </button>
     </DropdownMenuTrigger>
   );
@@ -220,7 +228,7 @@ export function SidebarListHeader({
     <div
       data-testid={testId ?? "sidebar-list-header"}
       data-sidebar-project-scope={scopedProject?.id}
-      className="flex h-[42px] pointer-coarse:h-11 shrink-0 items-center gap-1 pr-2 pl-2"
+      className="flex h-[42px] pointer-coarse:h-11 shrink-0 items-center gap-0.5 px-1.5"
     >
       <DropdownMenu>
         {scopedMenuProps !== null ? (
@@ -323,7 +331,7 @@ export function SidebarListHeader({
             }
             {...appCommandTarget("thread.search")}
             aria-keyshortcuts={searchShortcut?.ariaKeyshortcuts}
-            className="size-7 pointer-coarse:size-9 shrink-0 rounded-[7px] text-muted-foreground hover:text-sidebar-foreground"
+            className={SIDEBAR_LIST_HEADER_ICON_BUTTON_CLASS}
             onClick={handleSearch}
           >
             <Icon name="Search" className="size-4" aria-hidden="true" />
@@ -349,7 +357,7 @@ export function SidebarListHeader({
                 }
                 {...appCommandTarget("thread.new")}
                 aria-keyshortcuts={newChatShortcut?.ariaKeyshortcuts}
-                className="size-7 pointer-coarse:size-9 shrink-0 rounded-[7px] text-muted-foreground hover:text-sidebar-foreground"
+                className={SIDEBAR_LIST_HEADER_ICON_BUTTON_CLASS}
                 onClick={handleNewChat}
               >
                 <Icon
@@ -366,10 +374,7 @@ export function SidebarListHeader({
             </TooltipContent>
           </Tooltip>
           {!isCompactViewport ? (
-            <div
-              data-footer-region="sidebar"
-              className="contents [&_.ct-task-toggle]:size-7"
-            >
+            <div data-footer-region="sidebar" className="contents">
               <PluginFooterSidebarCards />
             </div>
           ) : null}

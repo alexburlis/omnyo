@@ -1604,8 +1604,13 @@ export function ModelReasoningPicker({
       size="sm"
       aria-label={
         toggleShortcut
-          ? `Provider, model and reasoning (${toggleShortcut.label})`
-          : "Provider, model and reasoning"
+          ? `Provider, model and reasoning: ${triggerTitle} (${toggleShortcut.label})`
+          : `Provider, model and reasoning: ${triggerTitle}`
+      }
+      // A narrow host may collapse the trigger to its provider icon only when
+      // that icon exists; without it the button would render empty.
+      data-model-trigger-collapsible={
+        TriggerIcon === undefined ? undefined : ""
       }
       disabled={disabled}
       {...triggerInteractionProps}
@@ -1671,6 +1676,7 @@ export function ModelReasoningPicker({
               </>
             ) : triggerDisplay.longModel !== null ? (
               <span
+                data-model-trigger-single-label=""
                 className={cn(
                   "min-w-0 truncate",
                   triggerModelValueIsDestructive && "text-destructive-text",
@@ -1744,13 +1750,15 @@ export function ModelReasoningPicker({
         )}
       </span>
       {disabled ? null : (
-        <Icon
-          name="ChevronDown"
-          className={cn(
-            "size-3.5 shrink-0",
-            muted ? "text-subtle-foreground" : "text-muted-foreground",
-          )}
-        />
+        <span data-model-picker-chevron="" className="contents">
+          <Icon
+            name="ChevronDown"
+            className={cn(
+              "size-3.5 shrink-0",
+              muted ? "text-subtle-foreground" : "text-muted-foreground",
+            )}
+          />
+        </span>
       )}
       <AppCommandShortcutHint
         shortcut={disabled ? null : toggleShortcut}

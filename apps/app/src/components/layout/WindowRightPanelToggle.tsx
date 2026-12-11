@@ -7,6 +7,7 @@ import {
   ContextMenuShortcut,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
+import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -61,7 +62,10 @@ export function WindowRightPanelToggle({
             size="icon"
             data-testid="window-right-panel-toggle"
             {...appCommandTarget("panel.toggle")}
-            className={COARSE_POINTER_HEADER_ICON_BUTTON_CLASS}
+            className={cn(
+              COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
+              CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+            )}
             aria-label={shortcut ? `${label} (${shortcut.label})` : label}
             aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
             aria-expanded={isOpen}

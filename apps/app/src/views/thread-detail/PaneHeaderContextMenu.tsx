@@ -4,9 +4,11 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@omnyo/shared-ui/dropdown-menu";
+import type { PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -17,7 +19,10 @@ import {
 } from "@omnyo/shared-ui/context-menu";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
-import { HEADER_PANE_ACTION_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
+import {
+  HEADER_ICON_BUTTON_CLASS,
+  HEADER_PANE_ACTION_ICON_BUTTON_CLASS,
+} from "@/components/layout/AppPageHeader";
 import { WindowRightPanelToggle } from "@/components/layout/WindowRightPanelToggle";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import {
@@ -26,40 +31,136 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { SecondaryPanelHostLayoutContext } from "@/components/secondary-panel/SecondaryPanelHostLayoutContext";
-import { useContext, useState } from "react";
-import { useOptionalPaneContext, usePaneContext } from "./PaneContext";
+import { useState } from "react";
+import {
+  useOptionalPaneContext,
+  usePaneContext,
+  type PaneContextValue,
+} from "./PaneContext";
+import { PANE_MENU_GROUP } from "./thread-header-menu-items";
+
+const NEW_CHAT_BESIDE_LABEL = "New chat beside";
+
+interface PaneMenuActions {
+  newTab: (() => void) | null;
+  newChatBeside: { run: () => void; disabled: boolean } | null;
+  closeOtherTabs: (() => void) | null;
+  closePane: (() => void) | null;
+}
+
+/** `onRequestClose` overrides the pane's own when defined, as in PaneHeaderControls. */
+function getPaneMenuActions(
+  pane: PaneContextValue,
+  onRequestClose: (() => void) | null = pane.onRequestClose,
+): PaneMenuActions {
+  const tabs = pane.tabs ?? [];
+
+  return {
+    newTab: pane.onNewTab ?? null,
+    newChatBeside:
+      pane.onSplitRight === undefined
+        ? null
+        : {
+            run: pane.onSplitRight,
+            disabled: pane.canSplitRight === false,
+          },
+    closeOtherTabs:
+      tabs.length > 1 && pane.onCloseOtherTabs !== undefined
+        ? pane.onCloseOtherTabs
+        : null,
+    closePane:
+      pane.isSplitPane && onRequestClose !== null ? onRequestClose : null,
+  };
+}
+
+function hasPaneMenuActions(actions: PaneMenuActions): boolean {
+  return (
+    actions.newTab !== null ||
+    actions.newChatBeside !== null ||
+    actions.closeOtherTabs !== null ||
+    actions.closePane !== null
+  );
+}
+
+/**
+ * The pane menu's rows as thread-menu inline items, so a thread pane shows
+ * one merged "..." menu with the pane group last.
+ */
+export function usePaneMenuInlineItems({
+  onRequestClose,
+}: {
+  onRequestClose?: (() => void) | null;
+} = {}): PluginThreadActionsInlineItem[] {
+  const actions = getPaneMenuActions(usePaneContext(), onRequestClose);
+  const items: PluginThreadActionsInlineItem[] = [];
+
+  if (actions.newTab !== null) {
+    const run = actions.newTab;
+    items.push({
+      key: "pane/new-tab",
+      group: PANE_MENU_GROUP,
+      action: { icon: "Plus", label: "New tab", run: () => run() },
+    });
+  }
+
+  if (actions.newChatBeside !== null) {
+    const { run, disabled } = actions.newChatBeside;
+    items.push({
+      key: "pane/new-chat-beside",
+      group: PANE_MENU_GROUP,
+      action: {
+        icon: "Columns2",
+        label: NEW_CHAT_BESIDE_LABEL,
+        disabled,
+        run: () => run(),
+      },
+    });
+  }
+
+  if (actions.closeOtherTabs !== null) {
+    const run = actions.closeOtherTabs;
+    items.push({
+      key: "pane/close-other-tabs",
+      group: PANE_MENU_GROUP,
+      action: { icon: "X", label: "Close other tabs", run: () => run() },
+    });
+  }
+
+  if (actions.closePane !== null) {
+    const run = actions.closePane;
+    items.push({
+      key: "pane/close",
+      group: PANE_MENU_GROUP,
+      action: {
+        icon: "CloseThreadPane",
+        label: "Close pane",
+        run: () => run(),
+      },
+    });
+  }
+
+  return items;
+}
 
 export function PaneHeaderMenuItems({
   surface,
   separatorBefore = false,
+  onRequestClose,
   onSelectComplete,
 }: {
   surface: "context" | "dropdown";
   separatorBefore?: boolean;
+  onRequestClose?: (() => void) | null;
   onSelectComplete?: () => void;
 }) {
-  const {
-    tabs = [],
-    isSplitPane,
-    canSplitRight = true,
-    onNewTab,
-    onSplitRight,
-    onCloseOtherTabs,
-    onRequestClose,
-  } = usePaneContext();
-
+  const actions = getPaneMenuActions(usePaneContext(), onRequestClose);
+  const { newTab, newChatBeside, closeOtherTabs, closePane } = actions;
   const newTabShortcut = useAppCommandShortcut("pane.tab.new");
   const closePaneShortcut = useAppCommandShortcut("pane.close");
 
-  const hasClosePane = onRequestClose !== null && isSplitPane;
-  const hasCloseOtherTabs = tabs.length > 1 && onCloseOtherTabs !== undefined;
+  if (!hasPaneMenuActions(actions)) return null;
 
-  if (!onNewTab && !onSplitRight && !hasCloseOtherTabs && !hasClosePane) {
-    return null;
-  }
-
-  const run = (callback: (() => void) | undefined) => {
+  const run = (callback: (() => void) | null) => {
     onSelectComplete?.();
     callback?.();
   };
@@ -67,8 +168,9 @@ export function PaneHeaderMenuItems({
   if (surface === "dropdown") {
     return (
       <>
-        {onNewTab ? (
-          <DropdownMenuItem onSelect={() => run(onNewTab)}>
+        {separatorBefore ? <DropdownMenuSeparator /> : null}
+        {newTab ? (
+          <DropdownMenuItem onSelect={() => run(newTab)}>
             <Icon name="Plus" aria-hidden="true" />
             New tab
             {newTabShortcut ? (
@@ -78,23 +180,23 @@ export function PaneHeaderMenuItems({
             ) : null}
           </DropdownMenuItem>
         ) : null}
-        {onSplitRight ? (
+        {newChatBeside ? (
           <DropdownMenuItem
-            disabled={!canSplitRight}
-            onSelect={() => run(onSplitRight)}
+            disabled={newChatBeside.disabled}
+            onSelect={() => run(newChatBeside.run)}
           >
             <Icon name="Columns2" aria-hidden="true" />
-            Split right
+            {NEW_CHAT_BESIDE_LABEL}
           </DropdownMenuItem>
         ) : null}
-        {hasCloseOtherTabs ? (
-          <DropdownMenuItem onSelect={() => run(onCloseOtherTabs)}>
+        {closeOtherTabs ? (
+          <DropdownMenuItem onSelect={() => run(closeOtherTabs)}>
             <Icon name="X" aria-hidden="true" />
             Close other tabs
           </DropdownMenuItem>
         ) : null}
-        {hasClosePane ? (
-          <DropdownMenuItem onSelect={() => run(onRequestClose ?? undefined)}>
+        {closePane ? (
+          <DropdownMenuItem onSelect={() => run(closePane)}>
             <Icon name="CloseThreadPane" aria-hidden="true" />
             Close pane
             {closePaneShortcut ? (
@@ -111,8 +213,8 @@ export function PaneHeaderMenuItems({
   return (
     <>
       {separatorBefore ? <ContextMenuSeparator /> : null}
-      {onNewTab ? (
-        <ContextMenuItem onSelect={() => run(onNewTab)}>
+      {newTab ? (
+        <ContextMenuItem onSelect={() => run(newTab)}>
           <Icon name="Plus" aria-hidden="true" />
           New tab
           {newTabShortcut ? (
@@ -120,23 +222,23 @@ export function PaneHeaderMenuItems({
           ) : null}
         </ContextMenuItem>
       ) : null}
-      {onSplitRight ? (
+      {newChatBeside ? (
         <ContextMenuItem
-          disabled={!canSplitRight}
-          onSelect={() => run(onSplitRight)}
+          disabled={newChatBeside.disabled}
+          onSelect={() => run(newChatBeside.run)}
         >
           <Icon name="Columns2" aria-hidden="true" />
-          Split right
+          {NEW_CHAT_BESIDE_LABEL}
         </ContextMenuItem>
       ) : null}
-      {hasCloseOtherTabs ? (
-        <ContextMenuItem onSelect={() => run(onCloseOtherTabs)}>
+      {closeOtherTabs ? (
+        <ContextMenuItem onSelect={() => run(closeOtherTabs)}>
           <Icon name="X" aria-hidden="true" />
           Close other tabs
         </ContextMenuItem>
       ) : null}
-      {hasClosePane ? (
-        <ContextMenuItem onSelect={() => run(onRequestClose ?? undefined)}>
+      {closePane ? (
+        <ContextMenuItem onSelect={() => run(closePane)}>
           <Icon name="CloseThreadPane" aria-hidden="true" />
           Close pane
           {closePaneShortcut ? (
@@ -163,11 +265,7 @@ export function PaneHeaderContextMenu({
 
   const hasActions =
     extraItems !== undefined ||
-    (pane !== null &&
-      (Boolean(pane.onNewTab) ||
-        Boolean(pane.onSplitRight) ||
-        ((pane.tabs?.length ?? 0) > 1 && Boolean(pane.onCloseOtherTabs)) ||
-        (Boolean(pane.onRequestClose) && pane.isSplitPane)));
+    (pane !== null && hasPaneMenuActions(getPaneMenuActions(pane)));
 
   if (!hasActions) {
     return <>{children}</>;
@@ -194,49 +292,37 @@ export function PaneHeaderControls({
   isSecondaryPanelOpen: isRightPanelOpenProp,
   onRequestClose: onRequestCloseProp,
   onToggleSecondaryPanel: onToggleRightPanelProp,
+  showPaneMenu = true,
 }: {
   closeIconName?: "CloseThreadPane" | "ClosePluginPane";
   isSecondaryPanelOpen?: boolean;
   onRequestClose?: (() => void) | null;
   onToggleSecondaryPanel?: () => void;
+  /** False when the pane rows are merged into the header's own "..." menu. */
+  showPaneMenu?: boolean;
 }) {
+  const pane = usePaneContext();
+
   const {
-    tabs = [],
-    isLastPane = true,
     isSplitPane,
     isRightPanelOpen: contextRightPanelOpen = false,
     onToggleRightPanel: contextToggleRightPanel = null,
-    onRequestClose: contextOnRequestClose,
-    onNewTab,
-    onCloseOtherTabs,
-    onSplitRight,
-    canSplitRight = true,
-  } = usePaneContext();
+  } = pane;
 
   const onRequestClose =
-    onRequestCloseProp !== undefined
-      ? onRequestCloseProp
-      : contextOnRequestClose;
+    onRequestCloseProp !== undefined ? onRequestCloseProp : pane.onRequestClose;
 
-  const hostLayout = useContext(SecondaryPanelHostLayoutContext);
   const isCompactViewport = useIsCompactViewport();
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const isRightPanelOpen =
-    isRightPanelOpenProp ??
-    (isSplitPane ? hostLayout?.isOpen === true : contextRightPanelOpen);
-
-  const onToggleRightPanel =
-    onToggleRightPanelProp ??
-    (isSplitPane ? (hostLayout?.onToggle ?? null) : contextToggleRightPanel);
+  const isRightPanelOpen = isRightPanelOpenProp ?? contextRightPanelOpen;
+  const onToggleRightPanel = onToggleRightPanelProp ?? contextToggleRightPanel;
 
   const showClosePane = isSplitPane && onRequestClose !== null;
 
-  const hasMenuActions =
-    Boolean(onNewTab) ||
-    Boolean(onSplitRight) ||
-    (tabs.length > 1 && Boolean(onCloseOtherTabs)) ||
-    showClosePane;
+  const hasMenuActions = hasPaneMenuActions(
+    getPaneMenuActions(pane, onRequestClose),
+  );
 
   if (isCompactViewport) {
     return (
@@ -269,7 +355,7 @@ export function PaneHeaderControls({
 
   return (
     <>
-      {hasMenuActions ? (
+      {showPaneMenu && hasMenuActions ? (
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -280,16 +366,12 @@ export function PaneHeaderControls({
                   size="icon"
                   data-testid="pane-menu-button"
                   className={cn(
-                    "size-7 rounded-md p-0",
+                    HEADER_ICON_BUTTON_CLASS,
                     CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
                   )}
                   aria-label="Pane menu"
                 >
-                  <Icon
-                    name="MoreHorizontal"
-                    className="size-4"
-                    aria-hidden="true"
-                  />
+                  <Icon name="MoreHorizontal" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
             </TooltipTrigger>
@@ -303,6 +385,7 @@ export function PaneHeaderControls({
           >
             <PaneHeaderMenuItems
               surface="dropdown"
+              onRequestClose={onRequestClose}
               onSelectComplete={() => setMenuOpen(false)}
             />
           </DropdownMenuContent>
@@ -316,8 +399,7 @@ export function PaneHeaderControls({
               variant="ghost"
               size="icon"
               className={cn(
-                "size-7 rounded-md p-0",
-                HEADER_PANE_ACTION_ICON_BUTTON_CLASS,
+                HEADER_ICON_BUTTON_CLASS,
                 CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
               )}
               aria-label="Close pane"
@@ -329,41 +411,11 @@ export function PaneHeaderControls({
           <TooltipContent>Close pane</TooltipContent>
         </Tooltip>
       ) : null}
-      {isLastPane && (onSplitRight !== undefined || !isRightPanelOpen) ? (
-        <>
-          <span
-            aria-hidden="true"
-            className="mx-0.5 h-4 w-px shrink-0 bg-border"
-          />
-          {onSplitRight !== undefined ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  data-testid="pane-split-right-button"
-                  disabled={!canSplitRight}
-                  className={cn(
-                    "size-7 rounded-md p-0",
-                    CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
-                  )}
-                  aria-label="Split right"
-                  onClick={onSplitRight}
-                >
-                  <Icon name="Columns2" className="size-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Split right</TooltipContent>
-            </Tooltip>
-          ) : null}
-          {!isRightPanelOpen && onToggleRightPanel !== null ? (
-            <WindowRightPanelToggle
-              isOpen={false}
-              onToggle={onToggleRightPanel}
-            />
-          ) : null}
-        </>
+      {onToggleRightPanel !== null ? (
+        <WindowRightPanelToggle
+          isOpen={isRightPanelOpen}
+          onToggle={onToggleRightPanel}
+        />
       ) : null}
     </>
   );

@@ -7,7 +7,6 @@ import {
   type RefObject,
   type TransitionEvent,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -18,7 +17,7 @@ import { useAtomValue } from "jotai";
 import type { DiffFileEntry } from "@omnyo/server-contract";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
-import { Panel, PanelResizeHandle } from "react-resizable-panels";
+import { PanelResizeHandle } from "react-resizable-panels";
 import { Button } from "@omnyo/shared-ui/button";
 import { HEADER_PANE_ACTION_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
@@ -42,14 +41,16 @@ import {
   SECONDARY_PANEL_TOP_CHROME_BACKGROUND_CLASS,
 } from "./panelChromeClasses";
 import {
+  clampSecondaryPanelWidthPercent,
   CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT,
   useSecondaryPanelMinimum,
 } from "./secondaryPanelSizing";
+import { SecondaryPanelSizedPanel } from "./SecondaryPanelSizedPanel";
+import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import {
   RIGHT_PANEL_TOGGLE_ICON_NAME,
   resolveConversationCollapseControl,
 } from "./panelToggleControlState";
-import { SecondaryPanelHostLayoutContext } from "./SecondaryPanelHostLayoutContext";
 import { MobilePanelTabPager } from "./MobilePanelTabPager";
 import { SecondaryPanelTabStrip } from "./SecondaryPanelTabStrip";
 import { ImageTabLightboxProvider } from "./ImageTabLightboxContext";
@@ -79,7 +80,7 @@ import {
   filterDiffFilesByPath,
 } from "./git-diff/gitDiffPanelHelpers";
 import { useSecondaryPanelResize } from "./useSecondaryPanelResize";
-import { threadSecondaryPanelResizingAtom } from "./threadSecondaryPanelAtoms";
+import { resizingSecondaryPanelIdAtom } from "./threadSecondaryPanelAtoms";
 import { GitDiffToolbar } from "./GitDiffToolbar";
 import {
   GitDiffLoadingSkeleton,
@@ -488,6 +489,7 @@ function ThreadSecondaryPanelContent({
   onToggleConversationCollapse,
   renderAsDrawer,
 }: ThreadSecondaryPanelProps) {
+  const outerPaneContext = useOptionalPaneContext();
   const isInspector = appearance === "inspector" && !renderAsDrawer;
 
   const resolvedGitDiffTabStatus =
@@ -579,10 +581,14 @@ function ThreadSecondaryPanelContent({
   );
 
   const minimumSize = useSecondaryPanelMinimum();
-  const hostLayout = useContext(SecondaryPanelHostLayoutContext);
+
+  const clampedPersistedWidthPercent = clampSecondaryPanelWidthPercent(
+    persistedWidthPercent,
+    minimumSize,
+  );
 
   const handlePanelCollapse = useCallback(() => {
-    if (!isOpen || hostLayout?.isSuppressed) {
+    if (!isOpen) {
       return;
     }
 
@@ -592,7 +598,7 @@ function ThreadSecondaryPanelContent({
 
     hasPanelExpandedRef.current = false;
     onCollapse();
-  }, [hostLayout?.isSuppressed, isOpen, onCollapse]);
+  }, [isOpen, onCollapse]);
 
   const handlePanelTransitionEnd = useCallback(
     (event: TransitionEvent<HTMLElement>) => {
@@ -607,9 +613,6 @@ function ThreadSecondaryPanelContent({
     },
     [],
   );
-
-  const isLayoutOpen =
-    (hostLayout?.isOpen ?? isOpen) && !hostLayout?.isSuppressed;
 
   const [replacesVisiblePlaceholder] = useState(
     () => !renderAsDrawer && isInlinePanelPlaceholderVisible(),
@@ -628,7 +631,7 @@ function ThreadSecondaryPanelContent({
     resolvedGitDiffTabStatus === "eligible" &&
     activeFixedTab?.tab.kind === "git-diff";
 
-  const isDiffPanelLive = isDiffPanelActive && isLayoutOpen;
+  const isDiffPanelLive = isDiffPanelActive && isOpen;
 
   const isGitDiffEligibilityPending = (
     kind: FixedPanelViewTab["kind"] | undefined,
@@ -705,9 +708,8 @@ function ThreadSecondaryPanelContent({
       diffFiles.length,
     );
 
-  const isSecondaryPanelResizing = useAtomValue(
-    threadSecondaryPanelResizingAtom,
-  );
+  const isSecondaryPanelResizing =
+    useAtomValue(resizingSecondaryPanelIdAtom) === resizablePanelId;
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
 
@@ -727,6 +729,7 @@ function ThreadSecondaryPanelContent({
       sidebarKeepsCollapsedRail,
       reserveMacosTrafficLights:
         !isInspector &&
+        outerPaneContext?.isTopRow !== false &&
         shouldReserveMacosTrafficLights({
           desktopInfo,
           windowState: desktopWindowState,
@@ -1299,17 +1302,19 @@ function ThreadSecondaryPanelContent({
             data-testid="thread-secondary-panel-top-chrome"
             className={cn(
               isInspector
-                ? "flex h-12 shrink-0 items-center"
+                ? "flex h-10 shrink-0 items-center border-b border-(--card-edge)"
                 : CHROME_ROW_CLASS,
               "min-w-0 justify-between gap-2",
               renderAsDrawer ? "px-2" : "px-(--omnyo-panel-chrome-padding)",
               !isInspector &&
                 usesDesktopChrome &&
                 usesWindowChrome &&
+                outerPaneContext?.isTopRow !== false &&
                 MACOS_WINDOW_DRAG_CLASS,
               !isInspector &&
                 usesDesktopChrome &&
                 usesWindowChrome &&
+                outerPaneContext?.isTopRow !== false &&
                 MACOS_CHROME_CONTROL_AXIS_CLASS,
             )}
           >
@@ -1445,7 +1450,7 @@ function ThreadSecondaryPanelContent({
             <GitDiffTabContent
               environmentId={environmentId}
               target={gitDiffTarget}
-              isPanelOpen={isLayoutOpen}
+              isPanelOpen={isOpen}
               gitDiffPresentation={gitDiffPresentation}
               fileFilter={gitDiffFileFilter ?? ""}
               onClearPendingGitDiffIntent={onClearPendingGitDiffIntent}
@@ -1459,7 +1464,7 @@ function ThreadSecondaryPanelContent({
             <div className="flex min-h-0 flex-1 flex-col">
               {metadataContent}
             </div>
-          ) : isLayoutOpen ? (
+          ) : isOpen ? (
             <EmptyStateBlock
               icon="PanelRight"
               title="This panel view is unavailable"
@@ -1509,7 +1514,7 @@ function ThreadSecondaryPanelContent({
     <SidebarSplitContainer
       key={splitPanelStateId}
       activeTabId={globalActiveTabId}
-      canNavigateTabs={canNavigateTabs && isLayoutOpen}
+      canNavigateTabs={canNavigateTabs && isOpen}
       fixedTabIds={fixedTabs.map((tab) => tab.tab.id)}
       hasNewTabButton={showNewTabButton}
       onTabNavigated={(paneId, isNewTabButton) => {
@@ -1626,7 +1631,7 @@ function ThreadSecondaryPanelContent({
           ? {
               width: isConversationCollapsed
                 ? "100%"
-                : `var(--secondary-swipe-width, ${persistedWidthPercent}cqw)`,
+                : `var(--secondary-swipe-width, ${clampedPersistedWidthPercent}cqw)`,
             }
           : undefined
       }
@@ -1638,14 +1643,13 @@ function ThreadSecondaryPanelContent({
         renderAsDrawer && "min-w-0 flex-1",
         !renderAsDrawer && [
           "absolute inset-y-0 right-0",
-          hostLayout === null &&
-            !isConversationCollapsed &&
+          !isConversationCollapsed &&
             (isInspector
               ? "border-l border-(--card-edge)"
               : "border-l border-border-seam group-data-[framed]/sidebar-wrapper:border-(--card-edge)"),
           isSecondaryPanelResizing && "right-0 left-0",
           !isOpen && "pointer-events-none",
-          isLayoutOpen ? PANEL_SLIDE_OPEN_CLASS : PANEL_SLIDE_CLOSED_CLASS,
+          isOpen ? PANEL_SLIDE_OPEN_CLASS : PANEL_SLIDE_CLOSED_CLASS,
         ],
       )}
     >
@@ -1666,24 +1670,24 @@ function ThreadSecondaryPanelContent({
       <SecondaryPanelResizeHandle
         isOpen={isOpen}
         isConversationCollapsed={isConversationCollapsed}
+        id={`${resizablePanelId}-handle`}
+        panelId={resizablePanelId}
         isInspector={isInspector}
-        matchesSplitDividers={hostLayout !== null}
         hitTargetRef={resizeHitTargetRef}
       />
-      <Panel
+      <SecondaryPanelSizedPanel
         ref={resizablePanelRef}
         id={resizablePanelId}
         collapsible
         collapsedSize={0}
         defaultSize={
-          isLayoutOpen
+          isOpen
             ? isConversationCollapsed
               ? CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT
-              : persistedWidthPercent
+              : clampedPersistedWidthPercent
             : 0
         }
-        minSize={(1 - minimumSize.max) * 100}
-        maxSize={isConversationCollapsed ? 100 : (1 - minimumSize.min) * 100}
+        isConversationCollapsed={isConversationCollapsed}
         onCollapse={handlePanelCollapse}
         onResize={handlePanelResize}
         order={2}
@@ -1691,7 +1695,7 @@ function ThreadSecondaryPanelContent({
         className="relative min-w-0 overflow-visible"
       >
         {asideMarkup}
-      </Panel>
+      </SecondaryPanelSizedPanel>
     </>
   );
 }
@@ -1790,51 +1794,40 @@ function NewTabButton({
 }
 
 interface SecondaryPanelResizeHandleProps {
+  id: string;
+  panelId: string;
   isInspector: boolean;
   isOpen: boolean;
   isConversationCollapsed: boolean;
-  matchesSplitDividers: boolean;
   hitTargetRef: RefObject<HTMLSpanElement | null>;
 }
 
 function SecondaryPanelResizeHandle({
+  id,
+  panelId,
   isInspector,
   isOpen,
   isConversationCollapsed,
-  matchesSplitDividers,
   hitTargetRef,
 }: SecondaryPanelResizeHandleProps) {
-  const isResizing = useAtomValue(threadSecondaryPanelResizingAtom);
+  const isResizing = useAtomValue(resizingSecondaryPanelIdAtom) === panelId;
 
   return (
     <PanelResizeHandle
-      id="thread-detail-secondary-panel-handle"
+      id={id}
       disabled={!isOpen || isConversationCollapsed}
       data-panel-resize-snap-handle=""
       hitAreaMargins={{ coarse: 0, fine: 0 }}
       tabIndex={-1}
       className={cn(
-        "group relative shrink-0 overflow-visible",
+        "group relative shrink-0 overflow-visible bg-transparent",
         PANEL_RESIZE_HANDLE_LAYER_CLASS,
         PANEL_RESIZE_HANDLE_TRANSITION_CLASS,
         isConversationCollapsed ? "cursor-default" : "cursor-col-resize",
-        matchesSplitDividers
-          ? [
-              isInspector
-                ? "bg-(--card-edge) hover:bg-ring/40"
-                : "bg-border-seam hover:bg-ring/40",
-              isOpen && !isConversationCollapsed
-                ? "w-px opacity-100"
-                : "pointer-events-none w-0 opacity-0",
-              isResizing && "bg-ring/40",
-            ]
-          : [
-              "bg-transparent",
-              isOpen && !isConversationCollapsed
-                ? "w-0 opacity-100"
-                : "pointer-events-none w-0 opacity-0",
-              isResizing && "bg-accent/20",
-            ],
+        isOpen && !isConversationCollapsed
+          ? "w-0 opacity-100"
+          : "pointer-events-none w-0 opacity-0",
+        isResizing && "bg-accent/20",
       )}
       aria-label="Resize thread and right panel"
     >
@@ -1844,18 +1837,17 @@ function SecondaryPanelResizeHandle({
         data-panel-resize-hit-target=""
         className={PANEL_RESIZE_HIT_TARGET_CLASS}
       />
-      {matchesSplitDividers ? null : (
-        <span
-          className={cn(
-            "pointer-events-none absolute inset-y-0 left-full z-10 w-px transition-colors",
-            isResizing
-              ? "bg-accent-foreground/50"
-              : isInspector
-                ? "bg-(--card-edge) group-hover:bg-accent-foreground/35"
-                : "bg-border-seam group-hover:bg-accent-foreground/35",
-          )}
-        />
-      )}
+      <span
+        data-panel-resize-seam=""
+        className={cn(
+          "pointer-events-none absolute inset-y-0 left-full z-10 w-px transition-colors",
+          isResizing
+            ? "bg-accent-foreground/50"
+            : isInspector
+              ? "bg-(--card-edge) group-hover:bg-accent-foreground/35"
+              : "bg-border-seam group-hover:bg-accent-foreground/35",
+        )}
+      />
     </PanelResizeHandle>
   );
 }

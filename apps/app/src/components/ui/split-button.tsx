@@ -62,6 +62,10 @@ interface SplitButtonProps {
   secondaryActions: SplitButtonAction[];
   disabled?: boolean;
   className?: string;
+  /** Classes for the wrapper around both halves, e.g. one shared hover surface. */
+  groupClassName?: string;
+  primaryClassName?: string;
+  triggerClassName?: string;
   triggerLabel?: string;
   primaryTooltip?: string;
   triggerTooltip?: string;
@@ -75,6 +79,9 @@ function SplitButton({
   secondaryActions,
   disabled = false,
   className,
+  groupClassName,
+  primaryClassName,
+  triggerClassName,
   triggerLabel = "More actions",
   primaryTooltip,
   triggerTooltip,
@@ -95,6 +102,7 @@ function SplitButton({
       className={cn(
         base,
         "origin-right rounded-r-none border-r-0 pr-1 focus-visible:z-10",
+        primaryClassName,
       )}
       aria-label={primaryAction.label}
       aria-keyshortcuts={primaryAction.ariaKeyshortcuts}
@@ -116,6 +124,7 @@ function SplitButton({
           base,
           "origin-left rounded-l-none border-l-0 px-1 focus-visible:z-10",
           "data-[state=open]:bg-state-active data-[state=open]:text-foreground",
+          triggerClassName,
         )}
         aria-label={triggerLabel}
       >
@@ -125,7 +134,7 @@ function SplitButton({
   );
 
   return (
-    <div className="inline-flex items-center">
+    <div className={cn("inline-flex items-center", groupClassName)}>
       <OptionalTooltip content={primaryTooltip}>
         {primaryButton}
       </OptionalTooltip>

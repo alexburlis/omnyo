@@ -16,6 +16,7 @@ import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { SECTION_COUNT_CLASS } from "@omnyo/shared-ui/section-header";
 import { StatusDot } from "@omnyo/shared-ui/status-row";
 import { useProjectRailCatalog } from "@/components/sidebar/project-rail-catalog";
+import { useThreadRowSplitDrag } from "@/components/sidebar/useThreadRowSplitDrag";
 import {
   copyRouteLinkToClipboard,
   copyToClipboardWithToast,
@@ -138,6 +139,13 @@ function HomeNeedsRowButton({
   const kind = failed ? "failed" : row.kind;
   const continueThread = useContinueThread();
 
+  const split = useThreadRowSplitDrag({
+    projectId: row.projectId,
+    threadId: row.threadId,
+    getTitle: () => row.title,
+    fromContent: true,
+  });
+
   return (
     <li className="group/home-row relative flex items-center">
       <ContextMenu>
@@ -149,6 +157,7 @@ function HomeNeedsRowButton({
               kind === null ? undefined : HOME_CARD_KIND_DESCRIPTION[kind]
             }
             onClick={() => onOpen(row)}
+            onPointerDown={split.onPointerDown}
             className={cn(
               HOME_STATUS_ROW_CLASS,
               "min-w-0 flex-1",

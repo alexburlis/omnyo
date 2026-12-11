@@ -29,3 +29,30 @@ export function useSecondaryPanelSizing(
 }
 
 export const CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT = 100;
+
+/**
+ * The narrowest the chat (or page) beside an open panel may get while the
+ * pane is wide enough to also give the panel its own minimum.
+ */
+export const CHAT_WITH_PANEL_MIN_WIDTH_PX = 360;
+
+/**
+ * Clamps a stored or requested secondary-panel width percentage into the legal
+ * `[minSecondary, maxSecondary]` bounds for the current pane width so
+ * `react-resizable-panels` never snaps a collapsible panel to `0%`.
+ */
+export function clampSecondaryPanelWidthPercent(
+  percent: number,
+  minimum: { min: number; max: number },
+): number {
+  const minSecondary = Math.max(1, (1 - minimum.max) * 100);
+  const maxSecondary = Math.min(99, (1 - minimum.min) * 100);
+
+  if (minSecondary > maxSecondary) {
+    return Math.min(99, Math.max(1, minSecondary));
+  }
+
+  const resolvedPercent = Number.isFinite(percent) ? percent : minSecondary;
+
+  return Math.min(maxSecondary, Math.max(minSecondary, resolvedPercent));
+}

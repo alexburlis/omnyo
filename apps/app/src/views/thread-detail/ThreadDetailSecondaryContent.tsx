@@ -3,10 +3,7 @@ import { ThreadMetadataLoadingSkeleton } from "@/components/secondary-panel/Thre
 import type { ThreadDetailInspectorProps } from "./ThreadDetailInspectorBody";
 import { chatFileDropSurfaceProps } from "@/lib/chat-file-drop";
 import { useState, type ComponentProps, type ReactNode } from "react";
-import {
-  PluginComposerHostScopeProvider,
-  usePluginComposerHost,
-} from "@/components/plugin/plugin-composer-host";
+import { PluginComposerHostScopeProvider } from "@/components/plugin/plugin-composer-host";
 import { PluginThreadView } from "@/components/plugin/PluginThreadView";
 import { SecondaryPanelLayout } from "@/components/secondary-panel/SecondaryPanelLayout";
 import { LazyThreadSecondaryPanel } from "@/components/secondary-panel/lazySecondaryPanelComponents";
@@ -67,7 +64,6 @@ interface ThreadDetailSecondaryContentProps {
   isBoundedPane: boolean;
   onToggleSecondaryPanel: () => void;
   onToggleConversationCollapse: () => void;
-  renderHostedPanel: (panel: ReactNode) => ReactNode;
   metadata: ThreadMetadataContentProps;
   secondaryPanel: ThreadSecondaryPanelProps;
   timeline: ThreadTimelinePaneProps;
@@ -96,7 +92,6 @@ function ThreadDetailSecondaryContentBody({
   isBoundedPane,
   onToggleSecondaryPanel,
   onToggleConversationCollapse,
-  renderHostedPanel,
   metadata,
   secondaryPanel,
   timeline,
@@ -104,7 +99,6 @@ function ThreadDetailSecondaryContentBody({
   onActiveInspectorSubTabChange,
   commentFocusRequestCount = 0,
 }: ThreadDetailSecondaryContentProps) {
-  const composerHost = usePluginComposerHost();
   const chatWidthClassName = useChatWidthClassName();
   const pane = useOptionalPaneContext();
   const git = useThreadGit();
@@ -151,7 +145,6 @@ function ThreadDetailSecondaryContentBody({
         onClose={threadSecondaryPanelProps.onClose}
         panelGroupKey="thread-detail"
         resetKey={timeline.threadId}
-        contentKey={timeline.threadId}
         drawerLabel="Thread details"
         drawerFallback={<ThreadMetadataLoadingSkeleton />}
         mainPanelId="thread-detail-timeline-panel"
@@ -191,8 +184,6 @@ function ThreadDetailSecondaryContentBody({
           active: isConversationCollapsed,
           onToggle: onToggleConversationCollapse,
         }}
-        composerHost={composerHost}
-        renderHostedPanel={renderHostedPanel}
         renderPanel={({
           presentation,
           canShowNativeBrowserView,
@@ -203,7 +194,7 @@ function ThreadDetailSecondaryContentBody({
           <LazyThreadSecondaryPanel
             {...threadSecondaryPanelProps}
             appearance="inspector"
-            inlinePanelToggle="button"
+            inlinePanelToggle="hidden"
             drawerFallback={<ThreadMetadataLoadingSkeleton />}
             renderBrowserDeck={(activeBrowserTabId, pane) =>
               renderBrowserDeck?.({

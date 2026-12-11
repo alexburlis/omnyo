@@ -16,8 +16,6 @@ const context: PaneContextValue = {
   paneId: "pane-test",
   isFocused: true,
   isSplitPane: false,
-  secondaryPanelHost: null,
-  reservesWindowPanelToggle: false,
   onRequestClose: null,
   isMaximized: false,
   onToggleMaximize: null,
@@ -46,13 +44,11 @@ it.each([false, true])(
               onToggle={noop}
               onClose={noop}
               resetKey="test"
-              contentKey="test"
               drawerLabel="Details"
               drawerFallback={null}
               mainPanelId="chat"
               main={<div data-testid="chat">Chat</div>}
               renderPanel={() => <div data-testid="details">Details</div>}
-              composerHost={null}
             />
           </CompactViewportOverrideProvider>
         </PaneContext.Provider>
@@ -103,7 +99,7 @@ it.each([false, true])(
         zone: "center",
       });
       const target = chat.closest("[data-split-pane-id]");
-      expect(target?.contains(screen.getByTestId("details"))).toBe(false);
+      expect(target?.contains(screen.getByTestId("details"))).toBe(true);
     } finally {
       if (originalHitTest)
         Object.defineProperty(document, "elementsFromPoint", originalHitTest);

@@ -44,6 +44,8 @@ const THREAD_ACTION_COMMANDS: ReadonlyMap<string, KeyboardCommandId> = new Map([
   ["omnyo--core/shelve", "thread.shelve"],
   ["omnyo--core/archive", "thread.archive"],
   ["omnyo--core/rename", "thread.rename"],
+  ["pane/new-tab", "pane.tab.new"],
+  ["pane/close", "pane.close"],
 ]);
 
 const THREAD_ACTION_COMMAND_IDS = [...THREAD_ACTION_COMMANDS.values()];

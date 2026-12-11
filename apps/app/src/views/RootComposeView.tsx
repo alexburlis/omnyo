@@ -1158,10 +1158,13 @@ function RootComposeSurface({
     [openWorkspaceFile],
   );
 
+  const hasExternalHeader =
+    paneContext?.isSplitPane === true ||
+    paneContext?.isBoundedPane === true ||
+    (!isCompactViewport && (paneContext?.tabs?.length ?? 0) >= 2);
+
   const showPinnedToggle =
-    (paneContext === null || isCompactViewport) &&
-    (paneContext?.secondaryPanelHost ?? null) === null &&
-    (!isSecondaryPanelOpen || isCompactViewport);
+    !hasExternalHeader && (!isSecondaryPanelOpen || isCompactViewport);
 
   const rootPanelToggle = showPinnedToggle ? (
     <div
@@ -1276,6 +1279,7 @@ function RootComposeSurface({
                   projectId={surfaceProjectId}
                   secondaryPanel={{
                     activeTab: activeFixedSecondaryTab,
+                    canNavigateTabs: isFocusedPane,
                     canUseGitUi: false,
                     environmentId: rootPanelEnvironmentId ?? undefined,
                     metadataContent: rootPanelMetadataContent,

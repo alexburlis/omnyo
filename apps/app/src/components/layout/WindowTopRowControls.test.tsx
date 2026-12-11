@@ -21,7 +21,10 @@ import {
   SidebarProvider,
 } from "@/components/ui/sidebar";
 import { AppPageHeader } from "./AppPageHeader";
-import { WindowLeftColumnTopRow } from "./WindowTopRowControls";
+import {
+  WindowLeftColumnTopRow,
+  WindowTopRowControls,
+} from "./WindowTopRowControls";
 
 function TopRowHarness({
   initialOpen = true,
@@ -96,7 +99,45 @@ describe("WindowTopRowControls (M3)", () => {
       back.compareDocumentPosition(forward) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(controls.classList.contains("w-full")).toBe(false);
+    expect(controls.className).toContain("gap-0.5");
     expect(screen.queryByTestId("needs-you-pill")).toBeNull();
+
+    for (const button of [toggle, back, forward]) {
+      for (const className of [
+        "size-7",
+        "rounded-[8px]",
+        "text-subtle-foreground",
+      ]) {
+        expect(button.className).toContain(className);
+      }
+
+      expect(button.className).not.toContain("hover:bg-sidebar-accent");
+    }
+
+    expect(toggle.className).toContain("hover:bg-state-hover");
+    expect(toggle.className).toContain("hover:text-muted-foreground");
+
+    for (const disabledButton of [back, forward]) {
+      expect(disabledButton.getAttribute("aria-disabled")).toBe("true");
+      expect(disabledButton.className).toContain("hover:bg-transparent");
+      expect(disabledButton.className).toContain(
+        "hover:text-subtle-foreground",
+      );
+      expect(disabledButton.className).toContain(
+        "pointer-fine:active:not-data-[state=open]:bg-none",
+      );
+      expect(disabledButton.className).toContain(
+        "pointer-coarse:motion-safe:active:not-data-[state=open]:scale-100",
+      );
+      expect(disabledButton.className).not.toContain("hover:bg-state-hover");
+      expect(disabledButton.className).not.toContain(
+        "hover:text-muted-foreground",
+      );
+      expect(disabledButton.className).not.toContain(
+        "bg-[image:linear-gradient(var(--state-active),var(--state-active))]",
+      );
+      expect(disabledButton.className).not.toContain("scale-[0.97]");
+    }
 
     const headerRow = screen.getByTestId("app-page-header-content-row");
     expect(
@@ -130,5 +171,37 @@ describe("WindowTopRowControls (M3)", () => {
       back.compareDocumentPosition(forward) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(screen.queryByTestId("needs-you-pill")).toBeNull();
+  });
+
+  it("applies disabled hover and active suppression to static history buttons outside a router", () => {
+    render(
+      <CompactViewportOverrideProvider isCompactViewport={false}>
+        <SidebarProvider open={false}>
+          <WindowTopRowControls placement="pane-header" />
+        </SidebarProvider>
+      </CompactViewportOverrideProvider>,
+    );
+
+    const back = screen.getByRole("button", { name: "Back" });
+    const forward = screen.getByRole("button", { name: "Forward" });
+
+    for (const disabledButton of [back, forward]) {
+      expect(disabledButton.getAttribute("aria-disabled")).toBe("true");
+      expect(disabledButton.className).toContain("hover:bg-transparent");
+      expect(disabledButton.className).toContain(
+        "hover:text-subtle-foreground",
+      );
+      expect(disabledButton.className).toContain(
+        "pointer-fine:active:not-data-[state=open]:bg-none",
+      );
+      expect(disabledButton.className).toContain(
+        "pointer-coarse:motion-safe:active:not-data-[state=open]:scale-100",
+      );
+      expect(disabledButton.className).not.toContain("hover:bg-state-hover");
+      expect(disabledButton.className).not.toContain(
+        "bg-[image:linear-gradient(var(--state-active),var(--state-active))]",
+      );
+      expect(disabledButton.className).not.toContain("scale-[0.97]");
+    }
   });
 });

@@ -900,11 +900,9 @@ function ReadingColumnInspector() {
               onToggle={toggle}
               onClose={() => setOpen(false)}
               resetKey="reading-column-story"
-              contentKey="reading-column-story"
               mainPanelId="reading-column-story-chat"
               drawerLabel="Thread details"
               drawerFallback={null}
-              composerHost={null}
               mainHeader={
                 <AppPageHeader
                   isWindowDragRegion={false}
@@ -931,8 +929,8 @@ function ReadingColumnInspector() {
                 <div className="flex min-h-0 flex-1 flex-col">
                   <div className="flex flex-1 flex-col justify-end gap-4 overflow-auto px-6 pb-6">
                     <p>
-                      The inspector runs beside the whole chat column, including
-                      its header.
+                      The inspector runs beside the whole chat column below its
+                      continuous header.
                     </p>
                     <p className="text-muted-foreground">
                       Changes lead the Info tab. The file list, commits and
@@ -974,7 +972,7 @@ function ReadingColumnInspector() {
                   renderAsDrawer={presentation === "drawer"}
                   isConversationCollapsed={isMainCollapsed}
                   onToggleConversationCollapse={onToggleMainCollapse}
-                  inlinePanelToggle={isMainCollapsed ? "button" : "hidden"}
+                  inlinePanelToggle="hidden"
                   resizablePanelId={resizablePanelId}
                 />
               )}
@@ -991,7 +989,7 @@ export function FlushInspector() {
     <StoryCard>
       <StoryRow
         label="reading column"
-        hint="Full-height inspector; 48 px tabs; Changes first. Use the theme switch for both appearances."
+        hint="Continuous 48 px pane header; 40 px inspector tabs below; Changes first. Use the theme switch for both appearances."
       >
         <ReadingColumnInspector />
       </StoryRow>

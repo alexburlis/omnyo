@@ -73,9 +73,6 @@ export function AppPageHeader({
   const paneContext = useOptionalPaneContext();
   const isWorkspacePaneHeader = paneContext !== null && !isCompactViewport;
 
-  const showsPaneFocusRing =
-    paneContext !== null && paneContext.isSplitPane && paneContext.isFocused;
-
   const localHeaderRef = useRef<HTMLElement>(null);
   const toolbarScrolled = useContext(ToolbarScrollEdgeContext);
 
@@ -114,7 +111,6 @@ export function AppPageHeader({
     <header
       ref={composedHeaderRef}
       data-app-page-header=""
-      data-pane-focus-ring={showsPaneFocusRing ? "" : undefined}
       data-type-scale="chrome"
       data-scroll-under={scrollUnder ? "" : undefined}
       data-scrolled={scrollUnder && toolbarScrolled ? "" : undefined}
@@ -152,8 +148,6 @@ export function AppPageHeader({
           "border-b-[0.5px] border-border-hairline bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)] backdrop-blur-[20px] backdrop-saturate-[180%]",
         "@container/page-header relative shrink-0 select-none",
         isWorkspacePaneHeader ? "px-2" : "px-4",
-        showsPaneFocusRing &&
-          "shadow-[inset_0_-2px_0_0_var(--ring),inset_0_2px_0_0_var(--ring)]",
         usesDesktopChrome && isWindowDragRegion && MACOS_WINDOW_DRAG_CLASS,
         className,
       )}
@@ -195,7 +189,13 @@ export function AppPageHeader({
         {center ? (
           <div
             data-app-page-header-center=""
-            className="-my-1 -ml-2 flex min-w-16 flex-1 items-center overflow-hidden py-1 pl-2 pr-1 @[480px]/page-header:min-w-44"
+            className={cn(
+              "-my-1 -ml-2 flex flex-1 items-center overflow-hidden py-1 pl-2 pr-1",
+              // INVARIANT: a pane title keeps room for a readable name; the actions beside it clip or fold into "..." first.
+              isWorkspacePaneHeader
+                ? "min-w-16 @[20rem]/page-header:min-w-28 @[480px]/page-header:min-w-44"
+                : "min-w-16 @[480px]/page-header:min-w-44",
+            )}
           >
             <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2">
               {center}

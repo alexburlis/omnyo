@@ -1701,8 +1701,6 @@ describe("PromptBoxInternal controlled value sync", () => {
         paneId: "pane-2",
         isFocused,
         isSplitPane: true,
-        secondaryPanelHost: null,
-        reservesWindowPanelToggle: false,
         onRequestClose: null,
         isMaximized: false,
         onToggleMaximize: null,

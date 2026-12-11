@@ -1,7 +1,6 @@
 import { defineSplit, SplitLoadFailure } from "@/lib/define-split";
 import { type ComponentProps, type ReactNode } from "react";
 import { useAtomValue } from "jotai";
-import { Panel } from "react-resizable-panels";
 import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { FilePreviewLoading } from "./FilePreviewChrome";
@@ -9,10 +8,8 @@ import {
   PANEL_SLIDE_OPEN_CLASS,
   useVisibleInlinePanelPlaceholder,
 } from "./panelTransitionTokens";
-import {
-  CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT,
-  useSecondaryPanelMinimum,
-} from "./secondaryPanelSizing";
+import { CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT } from "./secondaryPanelSizing";
+import { SecondaryPanelSizedPanel } from "./SecondaryPanelSizedPanel";
 import { secondaryPanelWidthPercentAtom } from "./threadSecondaryPanelAtoms";
 
 type ThreadSecondaryPanelModule = typeof import("./ThreadSecondaryPanel");
@@ -44,12 +41,11 @@ function ThreadSecondaryPanelInlinePlaceholder({
   resizablePanelId,
   children,
 }: ThreadSecondaryPanelInlinePlaceholderProps) {
-  const minimumSize = useSecondaryPanelMinimum();
   const persistedWidthPercent = useAtomValue(secondaryPanelWidthPercentAtom);
   useVisibleInlinePanelPlaceholder(isOpen);
 
   return (
-    <Panel
+    <SecondaryPanelSizedPanel
       id={resizablePanelId}
       collapsible
       collapsedSize={0}
@@ -60,8 +56,7 @@ function ThreadSecondaryPanelInlinePlaceholder({
             : persistedWidthPercent
           : 0
       }
-      minSize={(1 - minimumSize.max) * 100}
-      maxSize={isConversationCollapsed ? 100 : (1 - minimumSize.min) * 100}
+      isConversationCollapsed={isConversationCollapsed}
       order={2}
       className={cn(
         "relative min-w-0 overflow-clip",
@@ -79,7 +74,7 @@ function ThreadSecondaryPanelInlinePlaceholder({
           {children ?? <SecondaryPanelContentSkeleton />}
         </div>
       ) : null}
-    </Panel>
+    </SecondaryPanelSizedPanel>
   );
 }
 

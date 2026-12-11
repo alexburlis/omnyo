@@ -177,7 +177,7 @@ function cell(name: string): HTMLElement {
 
 function openPicker(): HTMLElement {
   const trigger = screen.getByRole("button", {
-    name: "Provider, model and reasoning",
+    name: /^Provider, model and reasoning/,
     hidden: true,
   });
 
@@ -234,7 +234,7 @@ describe("PluginProviderModelPicker", () => {
     render(<ControlledPicker />, { wrapper });
 
     const trigger = screen.getByRole("button", {
-      name: "Provider, model and reasoning",
+      name: /^Provider, model and reasoning/,
     });
 
     expect(trigger.classList.contains("plugin-picker")).toBe(true);
@@ -430,7 +430,7 @@ describe("PluginProviderModelPicker", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Provider, model and reasoning" })
+        screen.getByRole("button", { name: /^Provider, model and reasoning/ })
           .textContent,
       ).toContain("GPT-Removed"),
     );
@@ -483,7 +483,7 @@ describe("PluginProviderModelPicker", () => {
     );
 
     const trigger = screen.getByRole("button", {
-      name: "Provider, model and reasoning",
+      name: /^Provider, model and reasoning/,
     });
 
     expect(trigger.textContent).toContain("GPT Retired");

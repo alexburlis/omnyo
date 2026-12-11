@@ -61,8 +61,6 @@ function renderRoute(
     paneId: "pane-pending-route",
     isFocused: true,
     isSplitPane: true,
-    secondaryPanelHost: null,
-    reservesWindowPanelToggle: false,
     onRequestClose: null,
     isMaximized: false,
     onToggleMaximize: null,

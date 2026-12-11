@@ -13,7 +13,6 @@ import {
   useAppCommandRunner,
 } from "@/components/commands/AppCommandProvider";
 import type { AppShortcutPresentation } from "@/lib/app-keybindings";
-import { SecondaryPanelHostLayoutContext } from "./SecondaryPanelHostLayoutContext";
 import { Panel, PanelGroup } from "react-resizable-panels";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { SidebarProvider } from "@/components/ui/sidebar";
@@ -31,10 +30,25 @@ import {
   sidebarSplitStorageKey,
 } from "./sidebarSplitLayout";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { Provider, createStore } from "jotai";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { secondaryPanelWidthLimits } from "@/lib/split-layout/sizing";
+import { SecondaryPanelMinimumContext } from "./secondaryPanelSizing";
+import {
+  resizingSecondaryPanelIdAtom,
+  secondaryPanelWidthPercentAtom,
+} from "./threadSecondaryPanelAtoms";
 import {
   ThreadSecondaryPanel,
   type SecondaryPanelRenderableTab,
 } from "./ThreadSecondaryPanel";
+
+vi.mock("react-resizable-panels", async () => {
+  const { loadBrowserResizablePanels } =
+    await import("@/test/mocks/resizable-panels");
+
+  return loadBrowserResizablePanels(import.meta.url);
+});
 
 const fullScreenShortcut = vi.hoisted(() => ({
   current: null as AppShortcutPresentation | null,
@@ -50,6 +64,7 @@ vi.mock("@/components/commands/AppCommandProvider", async (importOriginal) => ({
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.localStorage.clear();
   fullScreenShortcut.current = null;
@@ -414,7 +429,9 @@ describe("ThreadSecondaryPanel compact file content", () => {
 
     expect(screen.getByText("Plugin docs body")).toBeTruthy();
     expect(screen.getByText("Plugin activity body")).toBeTruthy();
-    expect(document.querySelectorAll("[data-split-pane-id]")).toHaveLength(2);
+    expect(
+      document.querySelectorAll("[data-sidebar-split-pane-id]"),
+    ).toHaveLength(2);
   });
 
   it("renders each split pane from the descriptor attached to its tab", () => {
@@ -511,7 +528,9 @@ describe("ThreadSecondaryPanel compact file content", () => {
 
     expect(screen.getByText("First tab body")).toBeTruthy();
     expect(screen.getByText("Second tab body")).toBeTruthy();
-    expect(document.querySelectorAll("[data-split-pane-id]")).toHaveLength(2);
+    expect(
+      document.querySelectorAll("[data-sidebar-split-pane-id]"),
+    ).toHaveLength(2);
     expect(
       screen.getAllByRole("button", { name: "Remove split" }),
     ).toHaveLength(2);
@@ -645,7 +664,10 @@ describe("ThreadSecondaryPanel compact file content", () => {
 
     view.rerender(renderPanel(false));
 
-    const restoredPanes = document.querySelectorAll("[data-split-pane-id]");
+    const restoredPanes = document.querySelectorAll(
+      "[data-sidebar-split-pane-id]",
+    );
+
     expect(restoredPanes).toHaveLength(2);
 
     const restoredTabGroups = document.querySelectorAll(
@@ -675,7 +697,7 @@ describe("ThreadSecondaryPanel remove-split control", () => {
     renderFixedTabSplit();
 
     const panes = Array.from(
-      document.querySelectorAll<HTMLElement>("[data-split-pane-id]"),
+      document.querySelectorAll<HTMLElement>("[data-sidebar-split-pane-id]"),
     );
 
     const removeControls = screen.getAllByRole("button", {
@@ -717,7 +739,9 @@ describe("ThreadSecondaryPanel remove-split control", () => {
 
     fireEvent.click(removeControl, { detail: 0 });
 
-    expect(document.querySelectorAll("[data-split-pane-id]")).toHaveLength(0);
+    expect(
+      document.querySelectorAll("[data-sidebar-split-pane-id]"),
+    ).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Remove split" })).toBeNull();
     expect(
       screen.getByRole("button", { name: "Show thread info panel" }),
@@ -829,12 +853,16 @@ describe("ThreadSecondaryPanel resize boundary", () => {
       name: "Resize thread and right panel",
     });
 
-    const seam = boundary.querySelector(
-      "span:not([data-panel-resize-hit-target])",
-    );
+    const seam = boundary.querySelector("[data-panel-resize-seam]");
 
     expect(boundary.tabIndex).toBe(-1);
     expect(seam?.className).toContain("bg-border-seam");
+    expect(seam?.classList.contains("inset-y-0")).toBe(true);
+    expect(
+      boundary
+        .querySelector("[data-panel-resize-hit-target]")
+        ?.classList.contains("top-12"),
+    ).toBe(false);
   });
 });
 
@@ -958,7 +986,7 @@ describe("ThreadSecondaryPanel full-screen control", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Move right" }));
 
     const panes = Array.from(
-      document.querySelectorAll<HTMLElement>("[data-split-pane-id]"),
+      document.querySelectorAll<HTMLElement>("[data-sidebar-split-pane-id]"),
     );
 
     expect(panes).toHaveLength(2);
@@ -1023,9 +1051,9 @@ describe("ThreadSecondaryPanel full-screen control", () => {
       name: "Open new tab in this pane",
     });
 
-    expect(focusedPaneNewTabControl.closest("[data-split-pane-id]")).toBe(
-      initiallyInactivePane,
-    );
+    expect(
+      focusedPaneNewTabControl.closest("[data-sidebar-split-pane-id]"),
+    ).toBe(initiallyInactivePane);
     expect(
       initiallyFocusedPane?.querySelector("[data-new-tab-control-reserved]"),
     ).not.toBeNull();
@@ -1105,7 +1133,7 @@ describe("ThreadSecondaryPanel full-screen control", () => {
     expect(restoreControls).toHaveLength(1);
 
     const panes = Array.from(
-      document.querySelectorAll<HTMLElement>("[data-split-pane-id]"),
+      document.querySelectorAll<HTMLElement>("[data-sidebar-split-pane-id]"),
     );
 
     expect(panes).toHaveLength(2);
@@ -1152,7 +1180,9 @@ describe("ThreadSecondaryPanel full-screen control", () => {
       panes.every((pane) => pane.getAttribute("aria-hidden") === null),
     ).toBe(true);
     expect(
-      document.querySelector('[data-split-pane-id][data-maximized="true"]'),
+      document.querySelector(
+        '[data-sidebar-split-pane-id][data-maximized="true"]',
+      ),
     ).toBeNull();
   });
 });
@@ -1253,7 +1283,7 @@ it("focuses New tab without opening it and resumes cycling from the button", asy
   expect(onOpenNewTab).toHaveBeenCalledOnce();
 });
 
-it("ignores tab navigation while chat maximize suppresses the panel and resumes after restore", () => {
+it("ignores tab navigation while the panel is closed and resumes once it opens", () => {
   const { wrapper: Wrapper } = createQueryClientTestHarness();
   const onSelect = vi.fn();
 
@@ -1268,42 +1298,38 @@ it("ignores tab navigation while chat maximize suppresses the panel and resumes 
     },
   });
 
-  const view = (isSuppressed: boolean) => (
+  const view = (isOpen: boolean) => (
     <Wrapper>
       <AppCommandProvider>
         <SidebarProvider>
           <TooltipProvider>
             <NextPanelTabButton />
-            <SecondaryPanelHostLayoutContext.Provider
-              value={{ isOpen: true, isSuppressed, pinsCornerToggle: false }}
-            >
-              <PanelGroup direction="horizontal">
-                <ThreadSecondaryPanel
-                  activeTab={infoFixedTab}
-                  canUseGitUi={false}
-                  fixedTabs={infoFixedTabs}
-                  tabs={[{ ...createTestRenderableTab(file), onSelect }]}
-                  splitPanelStateId="suppressed-panel-navigation"
-                  isOpen
-                  isConversationCollapsed={false}
-                  metadataContent={null}
-                  onClose={noop}
-                  onCollapse={noop}
-                  onTabReorder={noop}
-                  onOpenNewTab={noop}
-                  onPanelFocus={noop}
-                  onToggleConversationCollapse={noop}
-                  renderAsDrawer={false}
-                />
-              </PanelGroup>
-            </SecondaryPanelHostLayoutContext.Provider>
+            <PanelGroup direction="horizontal">
+              <ThreadSecondaryPanel
+                activeTab={infoFixedTab}
+                canUseGitUi={false}
+                fixedTabs={infoFixedTabs}
+                tabs={[{ ...createTestRenderableTab(file), onSelect }]}
+                splitPanelStateId="closed-panel-navigation"
+                isOpen={isOpen}
+                isConversationCollapsed={false}
+                metadataContent={null}
+                onClose={noop}
+                onCollapse={noop}
+                onTabReorder={noop}
+                onOpenNewTab={noop}
+                onPanelFocus={noop}
+                onToggleConversationCollapse={noop}
+                renderAsDrawer={false}
+              />
+            </PanelGroup>
           </TooltipProvider>
         </SidebarProvider>
       </AppCommandProvider>
     </Wrapper>
   );
 
-  const { rerender } = render(view(true));
+  const closed = render(view(false));
   const button = screen.getByRole("button", { name: "Next panel tab" });
   button.focus();
   fireEvent.click(button);
@@ -1311,16 +1337,20 @@ it("ignores tab navigation while chat maximize suppresses the panel and resumes 
   expect(document.activeElement).toBe(button);
   expect(
     screen
-      .getByRole("button", { name: "Show thread info panel" })
+      .getByRole("button", { name: "Show thread info panel", hidden: true })
       .getAttribute("aria-pressed"),
   ).toBe("true");
-  rerender(view(false));
-  fireEvent.click(button);
+  closed.unmount();
+
+  render(view(true));
+  const openButton = screen.getByRole("button", { name: "Next panel tab" });
+  openButton.focus();
+  fireEvent.click(openButton);
   expect(onSelect).toHaveBeenCalledOnce();
 });
 
 describe("ThreadSecondaryPanel card inspector", () => {
-  it("uses the full card height, a 48px header and the card fill without window drag chrome", () => {
+  it("uses the full card height, a 40px inspector header and the card fill without window drag chrome", () => {
     const { container } = renderPanel({
       appearance: "inspector",
       isConversationCollapsed: false,
@@ -1330,9 +1360,11 @@ describe("ThreadSecondaryPanel card inspector", () => {
     const inspector = container.querySelector("[data-thread-inspector]");
     expect(inspector?.classList.contains("h-full")).toBe(true);
     expect(inspector?.classList.contains("bg-background")).toBe(true);
-    expect(inspector?.classList.contains("border-(--card-edge)")).toBe(true);
     const chrome = screen.getByTestId("thread-secondary-panel-top-chrome");
-    expect(chrome.classList.contains("h-12")).toBe(true);
+    expect(chrome.classList.contains("h-10")).toBe(true);
+    expect(chrome.classList.contains("h-12")).toBe(false);
+    expect(chrome.classList.contains("border-b")).toBe(true);
+    expect(chrome.classList.contains("border-(--card-edge)")).toBe(true);
     expect(chrome.className).not.toContain("app-region:drag");
     expect(chrome.parentElement?.classList.contains("bg-background")).toBe(
       true,
@@ -1343,6 +1375,34 @@ describe("ThreadSecondaryPanel card inspector", () => {
       ),
     ).toBe(true);
   });
+
+  it("uses a full-height border and inset-y-0 resize seam below the continuous pane header", () => {
+    const { container } = renderPanel({
+      appearance: "inspector",
+      isConversationCollapsed: false,
+      onToggleConversationCollapse: noop,
+    });
+
+    const inspector = container.querySelector("[data-thread-inspector]");
+    expect(inspector?.classList.contains("border-l")).toBe(true);
+    expect(inspector?.classList.contains("border-(--card-edge)")).toBe(true);
+    expect(inspector?.classList.contains("before:top-12")).toBe(false);
+
+    const boundary = screen.getByRole("separator", {
+      name: "Resize thread and right panel",
+    });
+
+    const seam = boundary.querySelector("[data-panel-resize-seam]");
+    expect(seam?.classList.contains("top-12")).toBe(false);
+    expect(seam?.classList.contains("inset-y-0")).toBe(true);
+    expect(seam?.classList.contains("bg-(--card-edge)")).toBe(true);
+    expect(
+      boundary
+        .querySelector("[data-panel-resize-hit-target]")
+        ?.classList.contains("top-12"),
+    ).toBe(false);
+  });
+
   it("keeps the compact panel presentation and its hide control", () => {
     const { container } = renderPanel({
       appearance: "inspector",
@@ -1360,5 +1420,283 @@ describe("ThreadSecondaryPanel card inspector", () => {
         .getByTestId("thread-secondary-panel-top-chrome")
         .classList.contains("h-12"),
     ).toBe(false);
+  });
+});
+
+describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () => {
+  it("clamps a 15% stored width in a 500px pane safely above minSize instead of snapping to 0", () => {
+    const { queryClient } = createQueryClientTestHarness();
+    const store = createStore();
+    store.set(secondaryPanelWidthPercentAtom, 15);
+    const minimum = secondaryPanelWidthLimits(500, 360);
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <Provider store={store}>
+          <TooltipProvider>
+            <SecondaryPanelMinimumContext.Provider value={minimum}>
+              <PanelGroup direction="horizontal">
+                <Panel defaultSize={52} minSize={minimum.min * 100} order={1}>
+                  <div />
+                </Panel>
+                <ThreadSecondaryPanel
+                  activeTab={createThreadInfoFixedPanelTab()}
+                  appearance="inspector"
+                  canUseGitUi={false}
+                  fixedTabs={infoFixedTabs}
+                  tabs={[]}
+                  isOpen
+                  isConversationCollapsed={false}
+                  metadataContent={null}
+                  onClose={noop}
+                  onCollapse={noop}
+                  onTabReorder={noop}
+                  onOpenNewTab={noop}
+                  onPanelFocus={noop}
+                  onToggleConversationCollapse={noop}
+                  renderAsDrawer={false}
+                  resizablePanelId="panel-clamped"
+                />
+              </PanelGroup>
+            </SecondaryPanelMinimumContext.Provider>
+          </TooltipProvider>
+        </Provider>
+      </QueryClientProvider>,
+    );
+
+    const secondaryPanel = container.querySelector<HTMLElement>(
+      '[data-panel-id="panel-clamped"]',
+    );
+
+    expect(Number(secondaryPanel?.style.flexGrow)).toBe(48);
+    expect(
+      secondaryPanel
+        ?.querySelector("[data-right-panel]")
+        ?.getAttribute("aria-hidden"),
+    ).toBe("false");
+  });
+
+  it("isolates drag resize state and live width from already-open sibling split panes", () => {
+    const { queryClient } = createQueryClientTestHarness();
+    const store = createStore();
+    store.set(secondaryPanelWidthPercentAtom, 50);
+
+    const setPointerCapture = vi.fn();
+    const releasePointerCapture = vi.fn();
+    vi.stubGlobal(
+      "PointerEvent",
+      class MockPointerEvent extends MouseEvent {
+        readonly pointerId: number;
+
+        constructor(type: string, init: PointerEventInit = {}) {
+          super(type, init);
+          this.pointerId = init.pointerId ?? 0;
+        }
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return this.hasAttribute("data-panel-resize-snap-handle")
+          ? new DOMRect(500, 0, 0, 600)
+          : new DOMRect(0, 0, 1000, 600);
+      },
+    );
+
+    const originalSetPointerCapture = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "setPointerCapture",
+    );
+
+    const originalReleasePointerCapture = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "releasePointerCapture",
+    );
+
+    const originalHasPointerCapture = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "hasPointerCapture",
+    );
+
+    Object.defineProperty(HTMLElement.prototype, "setPointerCapture", {
+      configurable: true,
+      writable: true,
+      value: setPointerCapture,
+    });
+    Object.defineProperty(HTMLElement.prototype, "releasePointerCapture", {
+      configurable: true,
+      writable: true,
+      value: releasePointerCapture,
+    });
+    Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", {
+      configurable: true,
+      writable: true,
+      value: () => true,
+    });
+
+    try {
+      const { container } = render(
+        <QueryClientProvider client={queryClient}>
+          <Provider store={store}>
+            <TooltipProvider>
+              <div>
+                <PanelGroup
+                  direction="horizontal"
+                  data-split-resize-grid-root=""
+                >
+                  <Panel defaultSize={50} minSize={10} order={1}>
+                    <div />
+                  </Panel>
+                  <ThreadSecondaryPanel
+                    activeTab={createThreadInfoFixedPanelTab()}
+                    appearance="inspector"
+                    canUseGitUi={false}
+                    fixedTabs={infoFixedTabs}
+                    tabs={[]}
+                    isOpen
+                    isConversationCollapsed={false}
+                    metadataContent={null}
+                    onClose={noop}
+                    onCollapse={noop}
+                    onTabReorder={noop}
+                    onOpenNewTab={noop}
+                    onPanelFocus={noop}
+                    onToggleConversationCollapse={noop}
+                    renderAsDrawer={false}
+                    resizablePanelId="panel-pane-1"
+                  />
+                </PanelGroup>
+                <PanelGroup
+                  direction="horizontal"
+                  data-split-resize-grid-root=""
+                >
+                  <Panel defaultSize={50} minSize={10} order={1}>
+                    <div />
+                  </Panel>
+                  <ThreadSecondaryPanel
+                    activeTab={createThreadInfoFixedPanelTab()}
+                    appearance="inspector"
+                    canUseGitUi={false}
+                    fixedTabs={infoFixedTabs}
+                    tabs={[]}
+                    isOpen
+                    isConversationCollapsed={false}
+                    metadataContent={null}
+                    onClose={noop}
+                    onCollapse={noop}
+                    onTabReorder={noop}
+                    onOpenNewTab={noop}
+                    onPanelFocus={noop}
+                    onToggleConversationCollapse={noop}
+                    renderAsDrawer={false}
+                    resizablePanelId="panel-pane-2"
+                  />
+                </PanelGroup>
+              </div>
+            </TooltipProvider>
+          </Provider>
+        </QueryClientProvider>,
+      );
+
+      const panel1 = container.querySelector<HTMLElement>(
+        '[data-panel-id="panel-pane-1"]',
+      )!;
+
+      const panel2 = container.querySelector<HTMLElement>(
+        '[data-panel-id="panel-pane-2"]',
+      )!;
+
+      const handle1 = container.querySelector<HTMLElement>(
+        '[data-panel-resize-handle-id="panel-pane-1-handle"]',
+      )!;
+
+      const hitTarget1 = handle1.querySelector<HTMLElement>(
+        "[data-panel-resize-hit-target]",
+      )!;
+
+      fireEvent(
+        hitTarget1,
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          clientX: 500,
+          pointerId: 1,
+        }),
+      );
+
+      expect(store.get(resizingSecondaryPanelIdAtom)).toBe("panel-pane-1");
+      expect(
+        panel1
+          .querySelector("[data-right-panel]")
+          ?.classList.contains("left-0"),
+      ).toBe(true);
+      expect(
+        panel2
+          .querySelector("[data-right-panel]")
+          ?.classList.contains("left-0"),
+      ).toBe(false);
+
+      fireEvent(
+        window,
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          buttons: 1,
+          clientX: 600,
+          pointerId: 1,
+        }),
+      );
+      fireEvent(
+        window,
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          buttons: 1,
+          clientX: 650,
+          pointerId: 1,
+        }),
+      );
+      fireEvent(
+        window,
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          buttons: 0,
+          clientX: 650,
+          pointerId: 1,
+        }),
+      );
+
+      expect(store.get(resizingSecondaryPanelIdAtom)).toBeNull();
+      expect(Number(panel1.style.flexGrow)).toBeCloseTo(35, 1);
+      expect(Number(panel2.style.flexGrow)).toBe(50);
+      expect(store.get(secondaryPanelWidthPercentAtom)).toBeCloseTo(35, 1);
+    } finally {
+      if (originalSetPointerCapture) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "setPointerCapture",
+          originalSetPointerCapture,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "setPointerCapture");
+      }
+
+      if (originalReleasePointerCapture) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "releasePointerCapture",
+          originalReleasePointerCapture,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "releasePointerCapture");
+      }
+
+      if (originalHasPointerCapture) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "hasPointerCapture",
+          originalHasPointerCapture,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "hasPointerCapture");
+      }
+    }
   });
 });

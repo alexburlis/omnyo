@@ -297,21 +297,12 @@ export function AppSidebar({
         closeFooterCustomizing={closeFooterCustomizing}
         setNavigationCustomizing={setNavigationCustomizing}
       />
-      {isCompactViewport ? (
-        <SidebarListHeader
-          app="agents"
-          testId="app-sidebar-top-reserve-row"
-          isChatOnlyMember={isChatOnlyMember}
-          onNewChat={handleNewChat}
-        />
-      ) : (
-        <SidebarListHeader
-          app="agents"
-          testId="app-sidebar-top-reserve-row"
-          isChatOnlyMember={isChatOnlyMember}
-          onNewChat={handleNewChat}
-        />
-      )}
+      <SidebarListHeader
+        app="agents"
+        testId="app-sidebar-top-reserve-row"
+        isChatOnlyMember={isChatOnlyMember}
+        onNewChat={handleNewChat}
+      />
       {isChatOnlyMember ? null : <PluginSidebarEntry />}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {isChatOnlyMember ? (

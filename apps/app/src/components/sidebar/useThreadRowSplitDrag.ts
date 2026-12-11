@@ -9,12 +9,16 @@ interface UseThreadRowSplitDragArgs {
   projectId: string;
   threadId: string;
   getTitle: () => string;
+  fromContent?: boolean;
+  onEngage?: () => void;
 }
 
 export function useThreadRowSplitDrag({
   projectId,
   threadId,
   getTitle,
+  fromContent,
+  onEngage,
 }: UseThreadRowSplitDragArgs): {
   onPointerDown: ((event: ReactPointerEvent<HTMLElement>) => void) | undefined;
   openInSplit: () => void;
@@ -35,9 +39,11 @@ export function useThreadRowSplitDrag({
         navigate,
         content: { kind: "thread", projectId, threadId },
         label: getTitle(),
+        fromContent,
+        onEngage,
       });
     },
-    [getTitle, navigate, projectId, store, threadId],
+    [fromContent, getTitle, navigate, onEngage, projectId, store, threadId],
   );
 
   const openInSplit = useCallback(() => {

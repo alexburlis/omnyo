@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
+import { createStore } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboxEntry, InboxSnapshot } from "@omnyo/domain";
 import type { ExperimentalNeedsYouItem } from "@omnyo/plugin-sdk";
@@ -13,6 +15,21 @@ import { useLocation } from "react-router-dom";
 import { NeedsYouHost } from "@/components/notifications/NeedsYouHost";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { appToast } from "@/components/ui/app-toast";
+import type { SplitDragConfig } from "@/lib/split-drag";
+import {
+  countPanes,
+  createPaneNode,
+  findPane,
+  findPaneByThread,
+  findTabByContent,
+  getActiveContent,
+  type SplitLayout,
+} from "@/lib/split-layout";
+import {
+  splitLayoutAtom,
+  splitWorkspaceWidthAtom,
+} from "@/lib/split-layout/atoms";
+import { PANE_LIMIT_TOAST_MESSAGE } from "@/lib/split-layout/openPaneContentInSplit";
 import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
@@ -27,6 +44,15 @@ import { sdk } from "@/lib/sdk";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import NeedsYouPage from "./NeedsYouPage";
+
+const dragMocks = vi.hoisted(() => ({
+  begin: vi.fn<(config: SplitDragConfig) => void>(),
+}));
+
+vi.mock("@/lib/split-drag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/split-drag")>()),
+  beginSplitDrag: dragMocks.begin,
+}));
 
 const inbox = vi.hoisted(() => ({
   snapshot: null as InboxSnapshot | null,
@@ -92,7 +118,60 @@ function renderPage(path = "/needs-you") {
   );
 }
 
+function renderPageInMain({
+  layout,
+  workspaceWidth = null,
+  path = "/needs-you",
+}: {
+  layout: SplitLayout | null;
+  workspaceWidth?: number | null;
+  path?: string;
+}) {
+  const store = createStore();
+  store.set(splitLayoutAtom, layout);
+  store.set(splitWorkspaceWidthAtom, workspaceWidth);
+
+  renderWithProviders(
+    <SidebarProvider>
+      <NeedsYouHost enabled>
+        <main>
+          <NeedsYouPage />
+        </main>
+        <LocationProbe />
+      </NeedsYouHost>
+    </SidebarProvider>,
+    { store, router: { initialEntries: [path] }, tooltip: true },
+  );
+
+  return { store };
+}
+
+function twoPaneLayout(focusedPaneId = "pane-2"): SplitLayout {
+  return {
+    version: 2,
+    root: {
+      type: "split",
+      dir: "row",
+      sizes: [0.5, 0.5],
+      children: [
+        createPaneNode("pane-1", {
+          kind: "thread",
+          projectId: "proj_1",
+          threadId: "thr_existing_1",
+        }),
+        createPaneNode("pane-2", {
+          kind: "thread",
+          projectId: "proj_1",
+          threadId: "thr_existing_2",
+        }),
+      ],
+    },
+    focusedPaneId,
+  };
+}
+
 beforeEach(() => {
+  dragMocks.begin.mockClear();
   inbox.snapshot = {
     revision: "rev1",
     generatedAt: Date.now(),
@@ -124,6 +203,222 @@ afterEach(() => {
 });
 
 describe("Needs you", () => {
+  it("drags a chat row into the main view but not its buttons", async () => {
+    renderPageInMain({ layout: null });
+
+    const row = (await screen.findByText("Approve the outline")).closest("li");
+
+    if (row === null) throw new Error("Missing chat row");
+    fireEvent.pointerDown(within(row).getByRole("button", { name: "Open" }), {
+      button: 0,
+    });
+    expect(dragMocks.begin).not.toHaveBeenCalled();
+    fireEvent.pointerDown(row, { button: 0, clientX: 400, clientY: 100 });
+    expect(dragMocks.begin).toHaveBeenCalledTimes(1);
+
+    const config = dragMocks.begin.mock.calls[0]?.[0];
+
+    if (config === undefined) throw new Error("Expected split drag config");
+
+    expect(config.ghostLabel).toBe("Approve the outline");
+    expect(config.renderGhost).toBe(true);
+    expect(config.cancelSidebarReorderOnEngage).toBe(false);
+    expect(config.shouldEngage(408, 100)).toBe(false);
+    expect(config.shouldEngage(400, 120)).toBe(true);
+    expect(config.fallback).toEqual({
+      paneId: "__needs-you-main__",
+      container: screen.getByRole("main"),
+    });
+    expect(config.decide("__needs-you-main__", "right")).toEqual({
+      zone: "right",
+      label: "Split right",
+    });
+
+    act(() => {
+      config.onDrop({ paneId: "__needs-you-main__", zone: "right" });
+    });
+    expect(screen.getByTestId("route").textContent).toBe(
+      "/projects/proj_1/threads/thr_wait",
+    );
+  });
+
+  it("splits focusedPaneId when a 2-pane layout is stored and zero DOM panes exist", async () => {
+    const { store } = renderPageInMain({ layout: twoPaneLayout("pane-2") });
+
+    expect(document.querySelectorAll("[data-split-pane-id]")).toHaveLength(0);
+
+    const row = (await screen.findByText("Approve the outline")).closest("li");
+
+    if (row === null) throw new Error("Missing chat row");
+    fireEvent.pointerDown(row, { button: 0, clientX: 400, clientY: 100 });
+
+    const config = dragMocks.begin.mock.calls[0]?.[0];
+
+    if (config === undefined) throw new Error("Expected split drag config");
+
+    expect(config.fallback).toEqual({
+      paneId: "pane-2",
+      container: screen.getByRole("main"),
+    });
+    expect(config.decide("pane-2", "right")).toEqual({
+      zone: "right",
+      label: "Split right",
+    });
+
+    act(() => {
+      config.onDrop({ paneId: "pane-2", zone: "right" });
+    });
+
+    const next = store.get(splitLayoutAtom)!;
+    expect(countPanes(next.root)).toBe(3);
+    expect(findPaneByThread(next.root, "proj_1", "thr_wait")?.paneId).toBe(
+      next.focusedPaneId,
+    );
+    expect(screen.getByTestId("route").textContent).toBe(
+      "/projects/proj_1/threads/thr_wait",
+    );
+  });
+
+  it("replaces, focuses existing, and respects width limits on 2-pane Needs-you fallback drops", async () => {
+    const toastSpy = vi
+      .spyOn(appToast, "message")
+      .mockImplementation(() => "toast-id");
+
+    const { store } = renderPageInMain({
+      layout: twoPaneLayout("pane-2"),
+      workspaceWidth: 700,
+    });
+
+    const row = (await screen.findByText("Approve the outline")).closest("li");
+
+    if (row === null) throw new Error("Missing chat row");
+    fireEvent.pointerDown(row, { button: 0, clientX: 400, clientY: 100 });
+    const config = dragMocks.begin.mock.calls[0]?.[0];
+
+    if (config === undefined) throw new Error("Expected split drag config");
+
+    act(() => {
+      config.onDrop({ paneId: "__needs-you-main__", zone: "right" });
+    });
+
+    const tabbed = store.get(splitLayoutAtom)!;
+    expect(countPanes(tabbed.root)).toBe(2);
+    expect(
+      findTabByContent(tabbed.root, {
+        kind: "thread",
+        projectId: "proj_1",
+        threadId: "thr_wait",
+      }),
+    ).not.toBeNull();
+    expect(toastSpy).toHaveBeenCalledWith(PANE_LIMIT_TOAST_MESSAGE);
+
+    cleanup();
+    dragMocks.begin.mockClear();
+
+    const { store: centerStore } = renderPageInMain({
+      layout: twoPaneLayout("pane-2"),
+    });
+
+    const failRow = (await screen.findByText("Recover failed run")).closest(
+      "li",
+    );
+
+    if (failRow === null) throw new Error("Missing failed row");
+    fireEvent.pointerDown(failRow, { button: 0, clientX: 400, clientY: 100 });
+    const failConfig = dragMocks.begin.mock.calls[0]?.[0];
+
+    if (failConfig === undefined) throw new Error("Expected split drag config");
+
+    expect(failConfig.decide("pane-2", "center")).toEqual({
+      zone: "center",
+      label: "Replace this chat",
+    });
+
+    act(() => {
+      failConfig.onDrop({ paneId: "__needs-you-main__", zone: "center" });
+    });
+
+    const replaced = centerStore.get(splitLayoutAtom)!;
+    expect(countPanes(replaced.root)).toBe(2);
+    expect(getActiveContent(findPane(replaced.root, "pane-2")!)).toEqual({
+      kind: "thread",
+      projectId: "proj_1",
+      threadId: "thr_problem",
+    });
+
+    cleanup();
+    dragMocks.begin.mockClear();
+
+    inbox.snapshot = {
+      ...inbox.snapshot!,
+      inbox: [entry("thr_existing_1", "Already open task", "needs-you")],
+    };
+
+    const { store: focusStore } = renderPageInMain({
+      layout: twoPaneLayout("pane-2"),
+    });
+
+    const openRow = (await screen.findByText("Already open task")).closest(
+      "li",
+    );
+
+    if (openRow === null) throw new Error("Missing open task row");
+    fireEvent.pointerDown(openRow, { button: 0, clientX: 400, clientY: 100 });
+    const focusConfig = dragMocks.begin.mock.calls[0]?.[0];
+
+    if (focusConfig === undefined)
+      throw new Error("Expected split drag config");
+
+    expect(focusConfig.decide("pane-2", "right")).toEqual({
+      zone: "center",
+      label: "Already open — focus pane",
+    });
+
+    act(() => {
+      focusConfig.onDrop({ paneId: "pane-2", zone: "center" });
+    });
+
+    const focused = focusStore.get(splitLayoutAtom)!;
+    expect(countPanes(focused.root)).toBe(2);
+    expect(focused.focusedPaneId).toBe("pane-1");
+    expect(screen.getByTestId("route").textContent).toBe(
+      "/projects/proj_1/threads/thr_existing_1",
+    );
+  });
+
+  it("does not drag plugin rows that are not chats", async () => {
+    setPluginSlotRegistrations(
+      "team-chat",
+      makePluginRegistrationSet({
+        needsYouSources: [
+          {
+            id: "mentions",
+            useItems: () => [
+              {
+                id: "mention",
+                space: "team",
+                kind: "mention",
+                title: "Mention in Engineering",
+                projectId: "proj_1",
+                open: vi.fn(),
+                dismiss: async () => () => {},
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    renderPage();
+
+    const row = (await screen.findByText("Mention in Engineering")).closest(
+      "li",
+    );
+
+    if (row === null) throw new Error("Missing mention row");
+    fireEvent.pointerDown(row, { button: 0, clientX: 400, clientY: 100 });
+    expect(dragMocks.begin).not.toHaveBeenCalled();
+  });
+
   it("combines inbox and plugin items and filters by space", async () => {
     const team: readonly ExperimentalNeedsYouItem[] = [
       {

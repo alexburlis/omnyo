@@ -101,6 +101,88 @@ describe("Thread recovery banner", () => {
     );
   });
 
+  it("restacks the rate-limit card for a narrow chat pane", () => {
+    recovery({
+      available: false,
+      pending: true,
+      canRetryNow: true,
+      action: "retry-queued",
+      retryAt: Date.now() + 900_000,
+      retryAttempt: 6,
+      failureLabel: "Rate limited",
+      cause:
+        "429 https://api.example.com/v1/messages?request_id=req_0123456789abcdefghijklmnopqrstuvwxyz",
+      message: "Next attempt scheduled.",
+    });
+    render(
+      <ThreadContinueControl
+        threadId="thr-recovery"
+        errored
+        modelControl={<span>Model</span>}
+      />,
+    );
+
+    const card = screen.getByRole("region", { name: "Thread recovery" });
+    expect(card.classList.contains("@container/thread-recovery")).toBe(true);
+
+    const notice = screen.getByTestId("thread-continue-control");
+
+    for (const token of [
+      "@max-[32rem]/thread-recovery:[&_[data-notice-actions]]:float-none",
+      "@max-[32rem]/thread-recovery:[&_[data-notice-actions]]:ml-0",
+      "@max-[32rem]/thread-recovery:[&_[data-notice-actions]]:mt-1.5",
+    ]) {
+      expect(notice.classList.contains(token)).toBe(true);
+    }
+
+    expect(
+      screen
+        .getByText("Next attempt scheduled.")
+        .classList.contains("@max-[32rem]/thread-recovery:block"),
+    ).toBe(true);
+    // The countdown restacks through Notice's inline meta wrapper itself; a
+    // block element nested inside that inline span leaves an empty line box.
+    const countdown = screen.getByText(/Retrying in 15m · attempt 6/);
+    expect(
+      countdown.classList.contains("@max-[32rem]/thread-recovery:block"),
+    ).toBe(false);
+    const metaBlockSelector = [...notice.classList]
+      .filter((token) => token.endsWith("]:block"))
+      .map((token) => /:\[&_(.+)\]:block$/u.exec(token)?.[1])
+      .find((selector) => selector !== undefined);
+    expect(metaBlockSelector).toBe("[data-notice-meta]");
+    const metaWrapper = notice.querySelector(metaBlockSelector ?? "");
+    expect(metaWrapper?.contains(countdown)).toBe(true);
+    expect(countdown.parentElement).toBe(metaWrapper);
+    expect(
+      notice.classList.contains(
+        "@max-[32rem]/thread-recovery:[&_[data-notice-meta]]:ml-0",
+      ),
+    ).toBe(true);
+
+    const otherModel = screen.getByRole("button", {
+      name: "Retry with another model",
+    });
+
+    expect(otherModel.textContent).toContain("Other model");
+    expect(
+      screen
+        .getByText("Other model")
+        .classList.contains("@max-[20rem]/thread-recovery:inline"),
+    ).toBe(true);
+
+    const errorBlock = screen.getByText(/request_id=req_/);
+    expect(errorBlock.classList.contains("wrap-anywhere")).toBe(true);
+    expect(errorBlock.classList.contains("break-words")).toBe(false);
+    expect(
+      errorBlock
+        .closest("[data-error-detail]")
+        ?.parentElement?.classList.contains(
+          "@max-[32rem]/thread-recovery:pl-0",
+        ),
+    ).toBe(true);
+  });
+
   it("keeps claimed recovery unavailable for another dispatch", () => {
     recovery({
       available: false,

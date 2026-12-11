@@ -23,7 +23,7 @@ export function ErrorDetail({
         className,
       )}
     >
-      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words py-1.5 pl-2.5 pr-8 font-mono text-2xs leading-4 text-foreground/85 select-text [overflow-wrap:anywhere]">
+      <pre className="max-h-40 overflow-auto whitespace-pre-wrap py-1.5 pl-2.5 pr-8 font-mono text-2xs leading-4 text-foreground/85 select-text wrap-anywhere">
         {text}
       </pre>
       <CopyButton

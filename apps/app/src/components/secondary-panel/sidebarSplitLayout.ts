@@ -975,6 +975,7 @@ const sidebarSplitStateSchema = z
     ),
     layout: z
       .object({
+        version: z.literal(2).optional(),
         root: layoutNodeSchema,
         focusedPaneId: z.string().min(1),
       })

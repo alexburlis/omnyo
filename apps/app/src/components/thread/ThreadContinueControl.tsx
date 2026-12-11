@@ -194,6 +194,24 @@ function retryCountdownLabel(at: number, now: number): string {
   return `Retrying in ${hours}h ${minutes % 60}m`;
 }
 
+/**
+ * The recovery card is a container so a narrow chat pane can restack it:
+ * heading, hint and countdown each take their own line, the actions move to
+ * their own right-aligned row instead of floating beside wrapped text, and
+ * the error block drops its icon indent so long output gets the width.
+ */
+const RECOVERY_CARD_CONTAINER_CLASS = "@container/thread-recovery";
+
+// The countdown restacks through Notice's own meta wrapper: a block span nested
+// inside that inline wrapper would leave an empty 20px line box above it.
+const RECOVERY_NOTICE_NARROW_CLASS =
+  "@max-[32rem]/thread-recovery:[&_[data-notice-actions]]:float-none @max-[32rem]/thread-recovery:[&_[data-notice-actions]]:ml-0 @max-[32rem]/thread-recovery:[&_[data-notice-actions]]:mt-1.5 @max-[32rem]/thread-recovery:[&_[data-notice-meta]]:block @max-[32rem]/thread-recovery:[&_[data-notice-meta]]:ml-0";
+
+const RECOVERY_LINE_NARROW_CLASS = "@max-[32rem]/thread-recovery:block";
+
+const RECOVERY_FOOTER_CLASS =
+  "space-y-1 pl-5.5 pt-0.5 @max-[32rem]/thread-recovery:pl-0";
+
 function errorText(error: unknown): string | null {
   return error === null || error === undefined
     ? null
@@ -324,12 +342,16 @@ export function ThreadContinueControl({
     return (
       <PromptStackCard
         ariaLabel="Thread recovery"
-        className="border-destructive/25 bg-destructive/[0.04] py-1.5 pl-3.5 pr-1.5"
+        className={cn(
+          RECOVERY_CARD_CONTAINER_CLASS,
+          "border-destructive/25 bg-destructive/[0.04] py-1.5 pl-3.5 pr-1.5",
+        )}
       >
         <Notice
           variant="bare"
           tone="error"
           role="alert"
+          className={RECOVERY_NOTICE_NARROW_CLASS}
           data-testid="thread-continue-control"
           heading="This chat stopped, and its recovery status didn’t load"
           actions={
@@ -356,7 +378,7 @@ export function ThreadContinueControl({
           }
           footer={
             loadError !== null || actionErrorRow !== null ? (
-              <div className="space-y-1 pl-5.5 pt-0.5">
+              <div className={RECOVERY_FOOTER_CLASS}>
                 {loadError !== null ? <ErrorDetail text={loadError} /> : null}
                 {actionErrorRow}
               </div>
@@ -401,6 +423,7 @@ export function ThreadContinueControl({
     <PromptStackCard
       ariaLabel="Thread recovery"
       className={cn(
+        RECOVERY_CARD_CONTAINER_CLASS,
         "py-1.5 pl-3.5 pr-1.5",
         !isAutoRetrying && "border-destructive/25 bg-destructive/[0.04]",
       )}
@@ -410,6 +433,7 @@ export function ThreadContinueControl({
         tone={isAutoRetrying ? "neutral" : "error"}
         icon={isAutoRetrying ? "Clock" : "AlertCircle"}
         role={isAutoRetrying ? "status" : "alert"}
+        className={RECOVERY_NOTICE_NARROW_CLASS}
         data-testid="thread-continue-control"
         heading={phase.title}
         meta={
@@ -437,9 +461,21 @@ export function ThreadContinueControl({
                       type="button"
                       size="xs"
                       variant="soft"
+                      aria-label="Retry with another model"
                       disabled={continuation.isPending}
                     >
-                      <span>Retry with another model</span>
+                      <span
+                        aria-hidden="true"
+                        className="@max-[20rem]/thread-recovery:hidden"
+                      >
+                        Retry with another model
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="hidden @max-[20rem]/thread-recovery:inline"
+                      >
+                        Other model
+                      </span>
                       <Icon
                         name="ChevronDown"
                         className="text-muted-foreground"
@@ -563,7 +599,7 @@ export function ThreadContinueControl({
         }
         footer={
           hasFooter ? (
-            <div className="space-y-1 pl-5.5 pt-0.5">
+            <div className={RECOVERY_FOOTER_CLASS}>
               {phase.error !== null ? <ErrorDetail text={phase.error} /> : null}
               {actionErrorRow}
             </div>
@@ -571,7 +607,12 @@ export function ThreadContinueControl({
         }
       >
         {phase.hint !== null ? (
-          <span className="whitespace-pre-line text-muted-foreground">
+          <span
+            className={cn(
+              "whitespace-pre-line text-muted-foreground",
+              RECOVERY_LINE_NARROW_CLASS,
+            )}
+          >
             {phase.hint}
           </span>
         ) : null}

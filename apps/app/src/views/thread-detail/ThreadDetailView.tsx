@@ -136,6 +136,7 @@ import { toThreadActionTarget } from "@/lib/thread-actions/thread-action-target"
 import { Button } from "@omnyo/shared-ui/button";
 import { ThreadOwnerRecovery } from "@/components/thread/ThreadOwnerRecovery";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { PluginThreadHeaderActions } from "@/components/plugin/PluginThreadHeaderActions";
 
@@ -862,13 +863,8 @@ function ThreadDetailViewContent(
 ) {
   const { projectId, threadId, timelineEnabled } = props;
 
-  const {
-    isFocused,
-    isMaximized: isPaneMaximized,
-    navigateInPane,
-    onRequestClose,
-    isBoundedPane,
-  } = usePaneContext();
+  const { isFocused, navigateInPane, onRequestClose, isBoundedPane } =
+    usePaneContext();
 
   const queryClient = useQueryClient();
   const navigate = useImmediateRouteNavigate();
@@ -2063,12 +2059,7 @@ function ThreadDetailViewContent(
   });
   useWindowRightPanel({ isOpen: isSecondaryPanelOpen, enabled: isFocused });
   useAppCommandHandler("panel.fullScreen.toggle", () => {
-    if (
-      !isFocused ||
-      !isSecondaryPanelOpen ||
-      renderSecondaryPanelAsDrawer ||
-      isPaneMaximized
-    ) {
+    if (!isFocused || !isSecondaryPanelOpen || renderSecondaryPanelAsDrawer) {
       return false;
     }
 
@@ -3185,6 +3176,7 @@ function ThreadDetailViewContent(
         actionsMenu={({
           includeResponsiveActions,
           isCompactViewport,
+          paneItems,
           requestRename,
           requestShare,
           onCloseAutoFocus,
@@ -3200,8 +3192,9 @@ function ThreadDetailViewContent(
                 className={cn(
                   triggerProps.className,
                   "relative rounded-md p-0",
-                  "data-[state=open]:bg-state-active data-[state=open]:text-foreground",
                   HEADER_ICON_BUTTON_CLASS,
+                  CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+                  "data-[state=open]:bg-state-active data-[state=open]:text-foreground",
                 )}
                 aria-label="Thread actions"
                 onClick={(event) => {
@@ -3243,6 +3236,7 @@ function ThreadDetailViewContent(
               responsiveItems: includeResponsiveActions
                 ? responsiveWorkspaceActions
                 : [],
+              paneItems,
             })}
             requestRename={requestRename}
             onCloseAutoFocus={onCloseAutoFocus}
@@ -3586,19 +3580,6 @@ function ThreadDetailViewContent(
               isBoundedPane={isBoundedPane}
               onToggleSecondaryPanel={toggleSecondaryPanel}
               onToggleConversationCollapse={toggleConversationCollapse}
-              renderHostedPanel={(panel) => (
-                <MarkdownLocalFileContextMenuContext.Provider
-                  value={getLocalFileContextMenuItems}
-                >
-                  <MarkdownLocalFileOpenTargetsContext.Provider
-                    value={fileOpenTargets}
-                  >
-                    <UrlOpenRoutingProvider openInAppBrowser={openBrowser}>
-                      {panel}
-                    </UrlOpenRoutingProvider>
-                  </MarkdownLocalFileOpenTargetsContext.Provider>
-                </MarkdownLocalFileContextMenuContext.Provider>
-              )}
               metadata={{
                 thread,
                 projectId,

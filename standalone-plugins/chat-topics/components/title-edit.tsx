@@ -96,6 +96,7 @@ export function useInlineTextEdit({
         aria-label={label}
         aria-invalid={state.error !== null}
         value={state.value}
+        onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();

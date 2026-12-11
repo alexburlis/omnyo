@@ -111,8 +111,6 @@ function paneContext(paneId: string, isFocused: boolean): PaneContextValue {
     onToggleMaximize: vi.fn(),
     ownsWindowTopLeft: paneId === "pane-first",
     paneId,
-    reservesWindowPanelToggle: false,
-    secondaryPanelHost: null,
   };
 }
 

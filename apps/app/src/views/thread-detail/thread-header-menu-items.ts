@@ -10,6 +10,9 @@ export const THREAD_HEADER_CHANGES_GROUP = "00_changes";
 
 export const THREAD_HEADER_ACTIONS_GROUP = "0_header";
 
+/** Sorts after every thread action group, so pane rows close the menu. */
+export const PANE_MENU_GROUP = "\uffff_pane";
+
 export type ReadyThreadHeaderGit = Extract<
   ExperimentalThreadGit,
   { status: "ready" }
@@ -64,6 +67,7 @@ export function buildThreadHeaderMenuItems({
   navigate,
   requestShare,
   responsiveItems,
+  paneItems,
 }: {
   threadId: string;
   isCompactViewport: boolean;
@@ -74,6 +78,8 @@ export function buildThreadHeaderMenuItems({
   navigate: (href: string) => void;
   requestShare?: () => void;
   responsiveItems: readonly PluginThreadActionsInlineItem[];
+  /** The pane menu's rows; their group sorts after every thread group. */
+  paneItems: readonly PluginThreadActionsInlineItem[];
 }): PluginThreadActionsInlineItem[] {
   const items: PluginThreadActionsInlineItem[] = [];
 
@@ -188,7 +194,7 @@ export function buildThreadHeaderMenuItems({
     );
   }
 
-  items.push(...responsiveItems);
+  items.push(...responsiveItems, ...paneItems);
 
   return items;
 }

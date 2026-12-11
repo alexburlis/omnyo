@@ -22,6 +22,8 @@ import { maximizedPaneIdAtom, splitLayoutAtom } from "@/lib/split-layout/atoms";
 import type { SplitLayout } from "@/lib/split-layout";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { ThreadActionsProvider } from "@/components/thread/ThreadActionsProvider";
+import { threadAttentionQueryKey } from "@/hooks/cache-owners/thread-attention-cache-owner";
+import { SidebarThreadEntriesProvider } from "@/lib/sidebar-thread-entries";
 import { SplitThreadArea } from "./SplitThreadArea";
 
 export default {
@@ -130,7 +132,7 @@ const activeTimeline = storyTimeline(
   `Use ${MENTIONED_THREAD_ID} as context, make the divider thinner, and let the header carry focus. Resolve the exact inline-code reference \`${MENTIONED_THREAD_ID}\` too.`,
   [
     `The split seam now matches ${MENTIONED_THREAD_ID}: one pixel with a wider invisible resize target.`,
-    "The same hairline treatment is applied where the secondary panel meets the split workspace, so the seams read as one system.",
+    "Each pane hosts its own right panel, and that seam starts below the pane header so the panel reads as part of its chat.",
     "Inactive panes receive a subtle background scrim while messages and status rows remain readable and interactive.",
     "The inactive scrim trades places as focus moves between panes while both composers remain fully legible.",
     "The timeline scrollbar now stays invisible at rest and returns briefly while the pane is actively scrolling.",
@@ -205,6 +207,10 @@ function createStoryQueryClient(): QueryClient {
   }
 
   queryClient.setQueryData(threadQueryKey(mentionedThread.id), mentionedThread);
+  queryClient.setQueryData(threadAttentionQueryKey, {
+    questions: [],
+    callbacks: [],
+  });
 
   return queryClient;
 }
@@ -224,19 +230,21 @@ function SplitWorkspaceStory({ maximized = false }: { maximized?: boolean }) {
     <QueryClientProvider client={queryClient}>
       <JotaiProvider store={store}>
         <ActionHistoryProvider>
-          <ThreadActionsProvider>
-            <SidebarProvider>
-              <div className="flex h-screen min-h-[640px] w-full flex-col bg-background p-4 md:p-5">
-                <SplitThreadArea
-                  routeContent={{
-                    kind: "thread",
-                    projectId: PROJECT_ID,
-                    threadId: ACTIVE_THREAD_ID,
-                  }}
-                />
-              </div>
-            </SidebarProvider>
-          </ThreadActionsProvider>
+          <SidebarThreadEntriesProvider navigation={undefined}>
+            <ThreadActionsProvider>
+              <SidebarProvider>
+                <div className="flex h-screen min-h-[640px] w-full flex-col bg-background p-4 md:p-5">
+                  <SplitThreadArea
+                    routeContent={{
+                      kind: "thread",
+                      projectId: PROJECT_ID,
+                      threadId: ACTIVE_THREAD_ID,
+                    }}
+                  />
+                </div>
+              </SidebarProvider>
+            </ThreadActionsProvider>
+          </SidebarThreadEntriesProvider>
         </ActionHistoryProvider>
       </JotaiProvider>
     </QueryClientProvider>
