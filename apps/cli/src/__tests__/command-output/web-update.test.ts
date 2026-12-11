@@ -294,3 +294,108 @@ it("refuses to replace an active generation until it is named", async () => {
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+it("uses batch uploads when begin returns missingPaths and falls back cleanly on 404 from batch 0", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "omnyo-web-cli-"));
+
+  try {
+    const html = "<!doctype html><p>batch</p>";
+    const asset = "console.log('asset');";
+
+    const build = {
+      schema: 1,
+      sourceCommit: "a".repeat(40),
+      compatibilityHash: "b".repeat(64),
+      files: [
+        {
+          path: "index.html",
+          size: Buffer.byteLength(html),
+          sha256: createHash("sha256").update(html).digest("hex"),
+        },
+        {
+          path: "assets/app.js",
+          size: Buffer.byteLength(asset),
+          sha256: createHash("sha256").update(asset).digest("hex"),
+        },
+      ],
+    };
+
+    await writeFile(join(directory, "index.html"), html);
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(join(directory, "assets"), { recursive: true });
+    await writeFile(join(directory, "assets/app.js"), asset);
+    await writeFile(join(directory, "web-build.json"), JSON.stringify(build));
+
+    const uploadBatch = vi.fn(async (request) => ({
+      ok: true,
+      uploaded: request.json.files.length,
+    }));
+
+    const uploadSingle = vi.fn(async () => ({ ok: true }));
+
+    stubServerApi({
+      "v1.system.web-update.$get": vi.fn(async () => ({
+        supported: true,
+        compatibilityHash: build.compatibilityHash,
+        active: null,
+        previous: null,
+        inactiveReason: null,
+      })),
+      "v1.system.web-update.begin.$post": vi.fn(async () => ({
+        uploadId: "00000000-0000-4000-8000-000000000000",
+        missingPaths: ["index.html"],
+      })),
+      "v1.system.web-update.upload-batch.$post": uploadBatch,
+      "v1.system.web-update.upload.$post": uploadSingle,
+      "v1.system.web-update.apply.$post": vi.fn(async () =>
+        webStatus(activeGeneration),
+      ),
+      "v1.system.web-update.abort.$post": vi.fn(async () => ({ ok: true })),
+    });
+
+    await runCommand(
+      ["updates", "web", "apply", "--directory", directory],
+      register,
+    );
+    expect(uploadBatch).toHaveBeenCalledOnce();
+    expect(uploadBatch.mock.calls[0]).toMatchObject([
+      { json: { files: [{ path: "index.html" }] } },
+    ]);
+    expect(uploadSingle).not.toHaveBeenCalled();
+
+    const uploadBatch404 = vi.fn(async () => {
+      throw Object.assign(new Error("Route not found"), { status: 404 });
+    });
+
+    const uploadSingleFallback = vi.fn(async () => ({ ok: true }));
+
+    stubServerApi({
+      "v1.system.web-update.$get": vi.fn(async () => ({
+        supported: true,
+        compatibilityHash: build.compatibilityHash,
+        active: null,
+        previous: null,
+        inactiveReason: null,
+      })),
+      "v1.system.web-update.begin.$post": vi.fn(async () => ({
+        uploadId: "00000000-0000-4000-8000-000000000001",
+        missingPaths: ["index.html"],
+      })),
+      "v1.system.web-update.upload-batch.$post": uploadBatch404,
+      "v1.system.web-update.upload.$post": uploadSingleFallback,
+      "v1.system.web-update.apply.$post": vi.fn(async () =>
+        webStatus(activeGeneration),
+      ),
+      "v1.system.web-update.abort.$post": vi.fn(async () => ({ ok: true })),
+    });
+
+    await runCommand(
+      ["updates", "web", "apply", "--directory", directory],
+      register,
+    );
+    expect(uploadBatch404).toHaveBeenCalledOnce();
+    expect(uploadSingleFallback).toHaveBeenCalledOnce();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

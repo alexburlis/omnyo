@@ -1030,12 +1030,28 @@ export function createRealEffects({ root, env = process.env }) {
           );
 
           const chunks = [];
+          let settled = false;
+
+          const finish = (error, value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+
+            if (error) reject(error);
+            else resolvePromise(value);
+          };
+
+          const timer = setTimeout(() => {
+            child.kill("SIGTERM");
+            finish(new Error("gh api timed out"));
+          }, 30_000);
+
           child.stdout.on("data", (chunk) => chunks.push(chunk));
-          child.once("error", reject);
+          child.once("error", (error) => finish(error));
           child.once("close", (code) =>
             code === 0
-              ? resolvePromise(Buffer.concat(chunks).toString("utf8"))
-              : reject(new Error("gh api failed")),
+              ? finish(null, Buffer.concat(chunks).toString("utf8"))
+              : finish(new Error("gh api failed")),
           );
         });
 
@@ -1047,10 +1063,25 @@ export function createRealEffects({ root, env = process.env }) {
 
         if (
           asset &&
+          asset.state === "uploaded" &&
           asset.size === expectedSize &&
           /^sha256:[a-f0-9]{64}$/iu.test(asset.digest ?? "")
         ) {
-          return asset.digest.slice("sha256:".length);
+          const reachabilityUrl =
+            typeof asset.browser_download_url === "string" &&
+            asset.browser_download_url.length > 0
+              ? asset.browser_download_url
+              : `https://github.com/${repo}/releases/download/${tag}/${assetName}`;
+
+          const probe = await fetch(reachabilityUrl, {
+            method: "HEAD",
+            redirect: "follow",
+            signal: AbortSignal.timeout(15_000),
+          });
+
+          if (probe.ok) {
+            return asset.digest.slice("sha256:".length).toLowerCase();
+          }
         }
       } catch {}
 

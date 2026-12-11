@@ -476,24 +476,6 @@ export function cachedTailwind(
             const rawMeta = await readFile(metaPath, "utf8");
             const meta: unknown = JSON.parse(rawMeta);
 
-            if (
-              isRecord(meta) &&
-              meta.schema === 1 &&
-              isRecord(meta.scannedFiles)
-            ) {
-              const parsed: Record<string, ScannedFileRecord> = {};
-
-              for (const [key, entry] of Object.entries(meta.scannedFiles)) {
-                const rec = parseScannedFileRecord(entry);
-
-                if (rec !== null) {
-                  parsed[key] = rec;
-                }
-              }
-
-              previousScannedFiles = parsed;
-            }
-
             const typedMeta = parseTailwindCacheMeta(
               meta,
               toolchainHash,

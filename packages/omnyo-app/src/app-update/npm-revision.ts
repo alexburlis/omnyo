@@ -181,6 +181,21 @@ export async function markNpmRevisionActivated(
   }
 }
 
+function compareTreePaths(left: string, right: string): number {
+  const leftSegments = left.split("/");
+  const rightSegments = right.split("/");
+  const count = Math.min(leftSegments.length, rightSegments.length);
+
+  for (let index = 0; index < count; index += 1) {
+    const a = leftSegments[index]!;
+    const b = rightSegments[index]!;
+
+    if (a !== b) return a < b ? -1 : 1;
+  }
+
+  return leftSegments.length - rightSegments.length;
+}
+
 async function runtimeTreeDigest(root: string): Promise<string> {
   type TreeRecord =
     | { path: string; link: string }
@@ -218,9 +233,7 @@ async function runtimeTreeDigest(root: string): Promise<string> {
   }
 
   await collect("");
-  entries.sort((left, right) =>
-    left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
-  );
+  entries.sort((left, right) => compareTreePaths(left.path, right.path));
 
   const records = new Array<TreeRecord>(entries.length);
   let nextIndex = 0;

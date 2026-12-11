@@ -164,17 +164,29 @@ async function webStatus() {
 }
 
 async function appUpdateStatus() {
-  try {
-    const { stdout } = await execFileAsync(
-      omnyo,
-      ["updates", "app", "--json"],
-      { cwd: repoRoot },
-    );
+  for (const args of [
+    ["updates", "app", "status", "--no-check", "--json"],
+    ["updates", "app", "--json"],
+  ]) {
+    try {
+      const { stdout } = await execFileAsync(omnyo, args, { cwd: repoRoot });
 
-    return JSON.parse(stdout);
-  } catch {
-    return null;
+      return JSON.parse(stdout);
+    } catch (error) {
+      const stderr = error?.stderr ? String(error.stderr) : "";
+
+      if (
+        args.includes("--no-check") &&
+        /unknown option '--no-check'/u.test(stderr)
+      ) {
+        continue;
+      }
+
+      return null;
+    }
   }
+
+  return null;
 }
 
 async function isAncestor(ancestor, commit) {
@@ -218,13 +230,16 @@ async function main() {
   if (!prepareOnly) {
     const activityPhase = appStatus?.activity?.phase;
 
-    if (
+    const isDrainingOrRestarting =
+      appStatus?.newTurnsPausedForUpdate === true ||
       activityPhase === "draining" ||
       activityPhase === "restarting" ||
-      activityPhase === "installing"
-    )
+      (activityPhase === "preparing" &&
+        appStatus?.activity?.step === "Draining for restart");
+
+    if (isDrainingOrRestarting)
       fail(
-        `an app update is already in progress (${activityPhase}); wait for restart before publishing a web update.`,
+        `an app update is already in progress (${activityPhase ?? "draining"}); wait for restart before publishing a web update.`,
       );
 
     if (!status.supported)
@@ -255,6 +270,7 @@ async function main() {
     distDirectory,
     runtimeInputs,
     compatibilityHash,
+    compatibilityHashCommit: commit,
   });
 
   if (build.sourceCommit !== commit)
@@ -295,7 +311,7 @@ async function main() {
     });
     applied = await applyUpdate();
   } else {
-    [, applied] = await Promise.all([
+    const [, applyOutcome] = await Promise.allSettled([
       uploadPrivateWebSourcemaps({
         distDirectory,
         sourcemapsDirectory,
@@ -304,6 +320,9 @@ async function main() {
       }),
       applyUpdate(),
     ]);
+
+    if (applyOutcome.status === "rejected") throw applyOutcome.reason;
+    applied = applyOutcome.value;
   }
 
   if (applied.active?.sourceCommit !== commit)

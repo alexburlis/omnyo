@@ -5,7 +5,6 @@ import {
   lstat,
   mkdir,
   mkdtemp,
-  readdir,
   readFile,
   rename,
   rm,
@@ -204,17 +203,6 @@ try {
     { flag: "wx" },
   );
   await copyPrivateSdkArtifact(stage, outputDirectory);
-
-  for (const existing of await readdir(outputDirectory)) {
-    if (
-      existing.startsWith("omnyo-plugin-sdk-") &&
-      existing.endsWith(".tgz") &&
-      existing !== artifact.file
-    ) {
-      await rm(join(outputDirectory, existing), { force: true });
-    }
-  }
-
   process.stdout.write(`${JSON.stringify(artifact)}\n`);
 } finally {
   await rm(stage, { recursive: true, force: true });

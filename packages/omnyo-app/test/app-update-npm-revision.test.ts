@@ -208,4 +208,69 @@ describe("pruneNpmRevisions", () => {
     expect((await pruneNpmRevisions(args)).removed).toEqual([version]);
     expect(existsSync(installDir)).toBe(false);
   });
+
+  it("matches runtimePublicationTreeDigest even when sibling dirs share a hyphen prefix like pino and pino-pretty", async () => {
+    const dataDir = scratchDir();
+    const version = "1.5.0";
+    const installDir = join(formatAppUpdateVersionsDir(dataDir), version);
+    const packageRoot = formatNpmRevisionPackageRoot(dataDir, version);
+
+    writePackage(packageRoot, version, [
+      ...NPM_REVISION_REQUIRED_FILES,
+      "node_modules/pino/package.json",
+      "node_modules/pino-pretty/package.json",
+    ]);
+    writeFileSync(
+      join(packageRoot, "dist", "runtime-identity.json"),
+      JSON.stringify({ runtimeSha256: "a".repeat(64) }),
+    );
+    const receiptPath = join(dataDir, "publisher-receipt.json");
+
+    const receipt = {
+      id: "job-pino",
+      status: "complete",
+      sourceCommit: "b".repeat(40),
+    };
+
+    writeFileSync(receiptPath, JSON.stringify(receipt));
+
+    const marker = {
+      schema: 1,
+      owner: "omnyo-runtime-publication",
+      jobId: "job-pino",
+      sourceCommit: receipt.sourceCommit,
+      version,
+      runtimeSha256: "a".repeat(64),
+      receiptPath,
+      treeSha256: await runtimePublicationTreeDigest(installDir),
+      activated: false,
+    };
+
+    writeFileSync(
+      join(installDir, ".publication.json"),
+      JSON.stringify(marker),
+    );
+    mkdirSync(join(dataDir, "private-server-update"));
+    writeFileSync(
+      join(dataDir, "private-server-update", "approved.json"),
+      JSON.stringify({
+        schema: 2,
+        activation: "idle-only",
+        version: "1.6.0",
+        protocolVersion: 1,
+        sourceCommit: "c".repeat(40),
+        runtimeSha256: "d".repeat(64),
+        stagedAt: new Date().toISOString(),
+      }),
+    );
+
+    const outcome = await pruneNpmRevisions({
+      bootstrapEntryPath: join(dataDir, "bundled", "dist", "omnyo-app.js"),
+      dataDir,
+      keepPackageRoots: [formatNpmRevisionPackageRoot(dataDir, "1.6.0")],
+    });
+
+    expect(outcome.removed).toEqual([version]);
+    expect(existsSync(installDir)).toBe(false);
+  });
 });

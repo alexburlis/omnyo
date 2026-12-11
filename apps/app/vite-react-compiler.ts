@@ -597,11 +597,13 @@ export async function cachedReactCompiler(cacheDirectory?: string): Promise<
           fileURLToPath(import.meta.url),
           fileURLToPath(workerUrl),
           ...config.configFileDependencies.filter((file) => {
-            const normalized = file.replaceAll("\\", "/");
+            const rel = relative(root, file).replaceAll("\\", "/");
 
             return (
-              !normalized.includes("/src/") &&
-              !normalized.includes("/packages/")
+              !rel.startsWith("src/") &&
+              !rel.includes("/src/") &&
+              !rel.startsWith("packages/") &&
+              !rel.includes("/packages/")
             );
           }),
         ]),

@@ -551,7 +551,10 @@ async function afterPack(context) {
   await verifyRuntimeIdentity(runtimeRoot, runtimeIdentity);
 
   await writeFile(
-    path.join(context.appOutDir, ".smoke-npm-receipt.json"),
+    path.join(
+      path.dirname(context.appOutDir),
+      `.smoke-npm-receipt-${path.basename(context.appOutDir)}.json`,
+    ),
     JSON.stringify({
       binarySignature: `${binaryStat.dev}:${binaryStat.ino}:${binaryStat.size}:${binaryStat.mtimeNs}`,
       runtimeSha256: runtimeIdentity.runtimeSha256,

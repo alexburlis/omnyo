@@ -25,7 +25,6 @@ import {
 } from "../../../scripts/build-utils.mjs";
 import {
   readWebSourceCommit,
-  runtimeInputPaths,
   uncommittedBuildInputs,
   writeWebBuildManifest,
 } from "../../../scripts/web-build-manifest.mjs";
@@ -301,22 +300,15 @@ await rm(resolve(packagedWebDist, "web-build.json"), { force: true });
 
 const webSourceCommit = await readWebSourceCommit(packagedWebDist);
 
-const runtimeInputs = await runtimeInputPaths({
-  repoRoot: workspaceRoot,
-  commit: webSourceCommit,
-});
-
 const uncommittedWebInputs = await uncommittedBuildInputs({
   repoRoot: workspaceRoot,
   commit: webSourceCommit,
-  runtimeInputs,
 });
 
 if (uncommittedWebInputs.length === 0) {
   const webBuild = await writeWebBuildManifest({
     repoRoot: workspaceRoot,
     distDirectory: packagedWebDist,
-    runtimeInputs,
   });
 
   process.stdout.write(

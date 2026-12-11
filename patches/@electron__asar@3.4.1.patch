@@ -1,5 +1,17 @@
+diff --git a/lib/asar.js b/lib/asar.js
+index fd94e84..a2a033a 100644
+--- a/lib/asar.js
++++ b/lib/asar.js
+@@ -209,6 +209,7 @@ async function createPackageFromStreams(dest, streams) {
+                     link: undefined,
+                     mode: stream.stat.mode,
+                     unpack: stream.unpacked,
++                    sourcePath: stream.sourcePath,
+                 });
+                 return filesystem.insertFile(filename, stream.streamGenerator, stream.unpacked, {
+                     type: 'file',
 diff --git a/lib/disk.js b/lib/disk.js
-index 2a477720ef1ae97015829ff7192672433453bfb7..911c5d62163c3a9b0ccd0551f96786f38bd853c7 100644
+index 2a47772..911c5d6 100644
 --- a/lib/disk.js
 +++ b/lib/disk.js
 @@ -41,6 +41,8 @@ exports.uncacheFilesystem = uncacheFilesystem;

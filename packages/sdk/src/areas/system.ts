@@ -610,13 +610,25 @@ export function createSystemArea(args: CreateSdkAreaArgs): SystemArea {
     },
     async webUpdateUpload(input) {
       return transport.readJson(
-        transport.api.v1.system["web-update"].upload.$post({ json: input }),
+        transport.api.v1.system["web-update"].upload.$post({
+          json: {
+            uploadId: input.uploadId,
+            path: input.path,
+            content: input.content,
+          },
+        }),
       );
     },
     async webUpdateUploadBatch(input) {
       return transport.readJson(
         transport.api.v1.system["web-update"]["upload-batch"].$post({
-          json: input,
+          json: {
+            uploadId: input.uploadId,
+            files: input.files.map((file) => ({
+              path: file.path,
+              content: file.content,
+            })),
+          },
         }),
       );
     },

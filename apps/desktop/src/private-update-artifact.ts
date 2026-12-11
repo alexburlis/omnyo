@@ -215,6 +215,7 @@ export async function inspectDownloadedPrivateUpdate(args: {
     ino: bigint;
     size: bigint;
     mtimeNs: bigint;
+    ctimeNs: bigint;
     sha512: string;
   };
 }): Promise<PrivateUpdateArtifact> {
@@ -228,12 +229,14 @@ export async function inspectDownloadedPrivateUpdate(args: {
     const expectedFile =
       preverified &&
       initialStat.isFile() &&
+      initialStat.size <= BigInt(2 * 1024 ** 3) &&
       args.release.files[0] &&
       Number(initialStat.size) === args.release.files[0].size &&
       initialStat.dev === preverified.dev &&
       initialStat.ino === preverified.ino &&
       initialStat.size === preverified.size &&
       initialStat.mtimeNs === preverified.mtimeNs &&
+      initialStat.ctimeNs === preverified.ctimeNs &&
       preverified.sha512 === args.release.files[0].sha512
         ? args.release.files[0]
         : await verifyExpectedFileDigest(
@@ -368,7 +371,8 @@ export async function inspectDownloadedPrivateUpdate(args: {
           finalStat.dev === initialStat.dev &&
           finalStat.ino === initialStat.ino &&
           finalStat.size === initialStat.size &&
-          finalStat.mtimeNs === initialStat.mtimeNs
+          finalStat.mtimeNs === initialStat.mtimeNs &&
+          finalStat.ctimeNs === initialStat.ctimeNs
         ) {
           return true;
         }

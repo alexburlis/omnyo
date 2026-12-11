@@ -77,7 +77,14 @@ export const webUpdateUploadBatchSchema = z
     uploadId: z.string().uuid(),
     files: z.array(webUpdateUploadBatchItemSchema).min(1).max(128),
   })
-  .strict();
+  .strict()
+  .refine(
+    (batch) =>
+      new Set(batch.files.map((file) => file.path)).size ===
+        batch.files.length &&
+      batch.files.reduce((sum, file) => sum + file.content.length, 0) <=
+        24 * 1024 * 1024,
+  );
 
 export type WebUpdateUploadBatch = z.infer<typeof webUpdateUploadBatchSchema>;
 

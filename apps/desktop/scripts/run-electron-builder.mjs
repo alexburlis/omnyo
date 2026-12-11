@@ -132,9 +132,13 @@ async function prepareElectronDistCache(targetArch) {
 
   const markerPath = join(cacheDir, ".version");
 
+  const defaultAppPath = (root) =>
+    join(root, "Electron.app", "Contents", "Resources", "default_app.asar");
+
   try {
     if (
       existsSync(join(cacheDir, "Electron.app")) &&
+      !existsSync(defaultAppPath(cacheDir)) &&
       (await readFile(markerPath, "utf8")).trim() === electronVersion
     ) {
       return cacheDir;
@@ -180,15 +184,27 @@ async function prepareElectronDistCache(targetArch) {
       return null;
     }
 
+    await rm(defaultAppPath(stageDir), { force: true });
     await writeFile(join(stageDir, ".version"), `${electronVersion}\n`, "utf8");
     await rm(cacheDir, { recursive: true, force: true });
     await rename(stageDir, cacheDir);
 
-    return existsSync(join(cacheDir, "Electron.app")) ? cacheDir : null;
+    return existsSync(join(cacheDir, "Electron.app")) &&
+      !existsSync(defaultAppPath(cacheDir))
+      ? cacheDir
+      : null;
   } catch {
     await rm(stageDir, { recursive: true, force: true });
 
-    return existsSync(join(cacheDir, "Electron.app")) ? cacheDir : null;
+    try {
+      return existsSync(join(cacheDir, "Electron.app")) &&
+        !existsSync(defaultAppPath(cacheDir)) &&
+        (await readFile(markerPath, "utf8")).trim() === electronVersion
+        ? cacheDir
+        : null;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -210,17 +226,20 @@ function macFileExclusions(targetArch) {
   return [
     "!**/node_modules/better-sqlite3/deps/**",
     "!**/node_modules/better-sqlite3/prebuilds/linux-*",
+    "!**/node_modules/better-sqlite3/prebuilds/linuxmusl-*",
     "!**/node_modules/better-sqlite3/prebuilds/win32-*",
     "!**/node_modules/better-sqlite3/prebuilds/android-*",
     ...(targetArch === "arm64"
       ? [
-          "!**/node_modules/better-sqlite3/prebuilds/darwin-x64",
+          "!**/node_modules/better-sqlite3/prebuilds/darwin-x64*",
+          "!**/node_modules/better-sqlite3/prebuilds/darwin-x64/**",
           "!**/node_modules/@img/sharp-darwin-x64/**",
           "!**/node_modules/@img/sharp-libvips-darwin-x64/**",
         ]
       : targetArch === "x64"
         ? [
-            "!**/node_modules/better-sqlite3/prebuilds/darwin-arm64",
+            "!**/node_modules/better-sqlite3/prebuilds/darwin-arm64*",
+            "!**/node_modules/better-sqlite3/prebuilds/darwin-arm64/**",
             "!**/node_modules/@img/sharp-darwin-arm64/**",
             "!**/node_modules/@img/sharp-libvips-darwin-arm64/**",
           ]

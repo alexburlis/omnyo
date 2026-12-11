@@ -375,11 +375,17 @@ export async function writeWebBuildManifest({
   distDirectory,
   runtimeInputs,
   compatibilityHash: precomputedCompatibilityHash,
+  compatibilityHashCommit,
 }) {
   const sourceCommit = await readWebSourceCommit(distDirectory);
 
+  const reusableCompatibilityHash =
+    precomputedCompatibilityHash && compatibilityHashCommit === sourceCommit
+      ? precomputedCompatibilityHash
+      : undefined;
+
   const [compatibilityHash, files] = await Promise.all([
-    precomputedCompatibilityHash ??
+    reusableCompatibilityHash ??
       computeWebCompatibilityHash({
         repoRoot,
         commit: sourceCommit,

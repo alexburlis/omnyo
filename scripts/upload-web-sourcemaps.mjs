@@ -30,6 +30,8 @@ const DEFAULT_SENTRY_URL = "https://de.sentry.io";
 
 const DEFAULT_SENTRY_PROJECT = "omnyo";
 
+const SOURCEMAP_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
 const RELEASE_PATTERN = /^web-[a-f0-9]{64}$/;
 
 function parseArgs(argv) {
@@ -39,6 +41,7 @@ function parseArgs(argv) {
   let org;
   let project;
   let url;
+  let noCache = process.env.OMNYO_SENTRY_SOURCEMAP_CACHE === "0";
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -62,6 +65,8 @@ function parseArgs(argv) {
     } else if (arg === "--url" && next !== undefined) {
       url = next;
       index += 1;
+    } else if (arg === "--no-cache") {
+      noCache = true;
     }
   }
 
@@ -72,6 +77,7 @@ function parseArgs(argv) {
     org,
     project,
     url,
+    noCache,
   };
 }
 
@@ -211,23 +217,32 @@ async function main() {
     (args.project ?? process.env.SENTRY_PROJECT ?? "").trim() ||
     DEFAULT_SENTRY_PROJECT;
 
-  const cachePath = resolveGitCommonCacheDir(
-    args.distDir,
-    "sentry-sourcemaps-v1.json",
-  );
+  const cachePath = args.noCache
+    ? null
+    : resolveGitCommonCacheDir(args.distDir, "sentry-sourcemaps-v1.json");
 
   const [entries, cache] = await Promise.all([
     collectSourcemapEntries(args.sourcemapsDir),
     loadSourcemapUploadCache(cachePath),
   ]);
 
+  const now = Date.now();
   const scopePrefix = `${sentryUrl}\0${org}\0${project}\0`;
 
+  const isFreshCacheMatch = (cached, digest) =>
+    cached !== null &&
+    typeof cached === "object" &&
+    cached.digest === digest &&
+    typeof cached.uploadedAt === "number" &&
+    Number.isFinite(cached.uploadedAt) &&
+    cached.uploadedAt <= now &&
+    now - cached.uploadedAt < SOURCEMAP_CACHE_TTL_MS;
+
   const uncachedEntries = entries.filter((entry) => {
-    if (entry.debugId === null) return true;
+    if (args.noCache || entry.debugId === null) return true;
     const key = `${scopePrefix}${entry.debugId}\0${entry.relMapPath}`;
 
-    return cache.entries[key] !== entry.digest;
+    return !isFreshCacheMatch(cache.entries[key], entry.digest);
   });
 
   if (entries.length > 0 && uncachedEntries.length === 0) {
@@ -241,23 +256,29 @@ async function main() {
   let uploadDir = args.sourcemapsDir;
   let tempStageDir = null;
 
-  if (
-    uncachedEntries.length < entries.length &&
-    uncachedEntries.length > 0 &&
-    uncachedEntries.every((entry) => entry.debugId !== null)
-  ) {
-    tempStageDir = await mkdtemp(join(tmpdir(), "omnyo-sourcemaps-stage-"));
-    await mapLimit(uncachedEntries, 32, async (entry) => {
-      await linkOrCopyFile(entry.mapPath, join(tempStageDir, entry.relMapPath));
-
-      if (entry.jsPath !== null && entry.relJsPath !== null) {
-        await linkOrCopyFile(entry.jsPath, join(tempStageDir, entry.relJsPath));
-      }
-    });
-    uploadDir = tempStageDir;
-  }
-
   try {
+    if (
+      uncachedEntries.length < entries.length &&
+      uncachedEntries.length > 0 &&
+      uncachedEntries.every((entry) => entry.debugId !== null)
+    ) {
+      tempStageDir = await mkdtemp(join(tmpdir(), "omnyo-sourcemaps-stage-"));
+      await mapLimit(uncachedEntries, 32, async (entry) => {
+        await linkOrCopyFile(
+          entry.mapPath,
+          join(tempStageDir, entry.relMapPath),
+        );
+
+        if (entry.jsPath !== null && entry.relJsPath !== null) {
+          await linkOrCopyFile(
+            entry.jsPath,
+            join(tempStageDir, entry.relJsPath),
+          );
+        }
+      });
+      uploadDir = tempStageDir;
+    }
+
     const { stdout, stderr } = await execFileAsync(
       "sentry-cli",
       [
@@ -286,25 +307,44 @@ async function main() {
   }
 
   if (cachePath !== null) {
+    const latest = await loadSourcemapUploadCache(cachePath);
+    const uploadedAt = Date.now();
+    const merged = {};
+
+    for (const [key, value] of Object.entries(latest.entries)) {
+      if (
+        value !== null &&
+        typeof value === "object" &&
+        typeof value.digest === "string" &&
+        typeof value.uploadedAt === "number" &&
+        Number.isFinite(value.uploadedAt) &&
+        uploadedAt - value.uploadedAt < SOURCEMAP_CACHE_TTL_MS
+      ) {
+        merged[key] = value;
+      }
+    }
+
     for (const entry of uncachedEntries) {
       if (entry.debugId === null) continue;
       const key = `${scopePrefix}${entry.debugId}\0${entry.relMapPath}`;
-      cache.entries[key] = entry.digest;
+      merged[key] = { digest: entry.digest, uploadedAt };
     }
 
-    const keys = Object.keys(cache.entries);
+    const keys = Object.keys(merged);
 
     if (keys.length > 10_000) {
       const trimmed = {};
 
       for (const key of keys.slice(-8_000)) {
-        trimmed[key] = cache.entries[key];
+        trimmed[key] = merged[key];
       }
 
-      cache.entries = trimmed;
+      latest.entries = trimmed;
+    } else {
+      latest.entries = merged;
     }
 
-    await atomicWriteFile(cachePath, `${JSON.stringify(cache)}\n`).catch(
+    await atomicWriteFile(cachePath, `${JSON.stringify(latest)}\n`).catch(
       () => undefined,
     );
   }

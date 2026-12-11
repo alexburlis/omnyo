@@ -1,17 +1,37 @@
 diff --git a/dist/cjs/sign.js b/dist/cjs/sign.js
-index 080036e410e2e4b0445f841416b3d5966915c66a..9c660cff260bc5d4864752f15e1c6a159f19b619 100644
+index 080036e..bd64c88 100644
 --- a/dist/cjs/sign.js
 +++ b/dist/cjs/sign.js
-@@ -169,7 +169,7 @@ async function signApplication(opts, identity) {
+@@ -169,9 +169,26 @@ async function signApplication(opts, identity) {
          }
          return false;
      }
 -    const children = await (0, util_1.walkAsync)((0, util_1.getAppContentsPath)(opts));
-+    const children = await (0, util_1.walkAsync)((0, util_1.getAppContentsPath)(opts), shouldIgnoreFilePath);
++    const contentsPath = path.resolve((0, util_1.getAppContentsPath)(opts));
++    const contentsRealPath = await fs.realpath(contentsPath).catch(() => contentsPath);
++    const walkedChildren = await (0, util_1.walkAsync)(contentsPath, shouldIgnoreFilePath);
      if (opts.binaries)
-         children.push(...opts.binaries);
+-        children.push(...opts.binaries);
++        walkedChildren.push(...opts.binaries);
++    const dedupedByRealPath = new Map();
++    for (const candidate of walkedChildren) {
++        const resolved = path.resolve(candidate);
++        const realPath = await fs.realpath(resolved).catch(() => resolved);
++        const lstatInfo = await fs.lstat(resolved).catch(() => null);
++        const isCanonical = (!lstatInfo || !lstatInfo.isSymbolicLink()) && (resolved === realPath ||
++            (realPath.startsWith(contentsRealPath + path.sep) &&
++                resolved.startsWith(contentsPath + path.sep) &&
++                resolved.slice(contentsPath.length) === realPath.slice(contentsRealPath.length)));
++        const existing = dedupedByRealPath.get(realPath);
++        if (!existing || (!existing.isCanonical && isCanonical)) {
++            dedupedByRealPath.set(realPath, { filePath: candidate, isCanonical });
++        }
++    }
++    const children = [...dedupedByRealPath.values()].map((entry) => entry.filePath);
      const args = ['--sign', identity.hash || identity.name, '--force'];
-@@ -186,10 +186,10 @@ async function signApplication(opts, identity) {
+     if (opts.keychain) {
+         args.push('--keychain', opts.keychain);
+@@ -186,10 +203,10 @@ async function signApplication(opts, identity) {
          const bDepth = b.split(path.sep).length;
          return bDepth - aDepth;
      });
@@ -24,13 +44,24 @@ index 080036e410e2e4b0445f841416b3d5966915c66a..9c660cff260bc5d4864752f15e1c6a15
          }
          const perFileOptions = await mergeOptionsForFile(opts.optionsForFile ? opts.optionsForFile(filePath) : null, defaultOptionsForFile(filePath, opts.platform));
          // preAutoEntitlements should only be applied to the top level app bundle.
-@@ -264,7 +264,31 @@ async function signApplication(opts, identity) {
+@@ -264,7 +281,56 @@ async function signApplication(opts, identity) {
              perFileArgs.push(...perFileOptions.additionalArguments);
          }
          await (0, util_1.execFileAsync)('codesign', perFileArgs.concat('--entitlements', perFileOptions.entitlements, filePath));
 +    };
-+    const depthGroups = [];
++    const macOsDir = path.resolve(path.join(contentsPath, 'MacOS'));
++    const mainExecutables = [];
++    const depthChildren = [];
 +    for (const filePath of children) {
++        if (path.resolve(path.dirname(filePath)) === macOsDir) {
++            mainExecutables.push(filePath);
++        }
++        else {
++            depthChildren.push(filePath);
++        }
++    }
++    const depthGroups = [];
++    for (const filePath of depthChildren) {
 +        const depth = filePath.split(path.sep).length;
 +        const last = depthGroups[depthGroups.length - 1];
 +        if (last && last.depth === depth) {
@@ -42,22 +73,36 @@ index 080036e410e2e4b0445f841416b3d5966915c66a..9c660cff260bc5d4864752f15e1c6a15
 +    }
 +    for (const group of depthGroups) {
 +        const queue = [...group.files];
-+        const workerCount = Math.min(6, queue.length);
-+        await Promise.all(Array.from({ length: workerCount }, async () => {
-+            while (queue.length > 0) {
++        const workerCount = Math.min(4, queue.length);
++        let firstError = null;
++        await Promise.allSettled(Array.from({ length: workerCount }, async () => {
++            while (firstError === null && queue.length > 0) {
 +                const next = queue.shift();
 +                if (next !== undefined) {
-+                    await signOneFile(next);
++                    try {
++                        await signOneFile(next);
++                    }
++                    catch (err) {
++                        if (firstError === null) {
++                            firstError = err;
++                        }
++                    }
 +                }
 +            }
 +        }));
++        if (firstError !== null) {
++            throw firstError;
++        }
++    }
++    for (const filePath of mainExecutables) {
++        await signOneFile(filePath);
      }
 +    await signOneFile(opts.app);
      // Verify code sign
      (0, util_1.debugLog)('Verifying...');
      await verifySignApplication(opts);
 diff --git a/dist/cjs/util.js b/dist/cjs/util.js
-index 77e64b56872bc65bcb0f60ecfbec84eb3da02c6f..040fbc52dcbcf19ef9dfdec0b1d8f2cdb953f5d8 100644
+index 77e64b5..040fbc5 100644
 --- a/dist/cjs/util.js
 +++ b/dist/cjs/util.js
 @@ -101,7 +101,16 @@ exports.detectElectronPlatform = detectElectronPlatform;

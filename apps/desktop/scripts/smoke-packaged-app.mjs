@@ -312,6 +312,11 @@ async function hasValidPackagedNpmReceipt(appBinary) {
       ? resolve(dirname(appBinary), "../../..")
       : dirname(appBinary);
 
+  const receiptPath = join(
+    dirname(outDir),
+    `.smoke-npm-receipt-${basename(outDir)}.json`,
+  );
+
   const resourcesPath =
     process.platform === "darwin"
       ? resolve(dirname(appBinary), "..", "Resources")
@@ -319,9 +324,7 @@ async function hasValidPackagedNpmReceipt(appBinary) {
 
   try {
     const [receipt, binaryStat, runtimeIdentity] = await Promise.all([
-      readFile(join(outDir, ".smoke-npm-receipt.json"), "utf8").then(
-        JSON.parse,
-      ),
+      readFile(receiptPath, "utf8").then(JSON.parse),
       stat(appBinary, { bigint: true }),
       readFile(
         join(

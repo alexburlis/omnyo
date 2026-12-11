@@ -127,8 +127,6 @@ export function registerWebUpdateCommands(
             `Web upload ${uploadId}: ${build.sourceCommit}, ${build.files.length} verified files (${filesToUpload.length} to upload, ${reusedCount} reused).`,
           );
 
-          let applied = false;
-
           try {
             const readVerifiedFile = async (
               file: (typeof build.files)[number],
@@ -155,106 +153,133 @@ export function registerWebUpdateCommands(
 
             const MAX_BATCH_FILES = 64;
             const MAX_BATCH_RAW_BYTES = 12 * 1024 * 1024;
-            const batches: Array<(typeof filesToUpload)[number][]> = [];
-            let currentBatch: (typeof filesToUpload)[number][] = [];
-            let currentBatchBytes = 0;
+            const UPLOAD_CONCURRENCY = 4;
 
-            for (const file of filesToUpload) {
-              if (
-                currentBatch.length > 0 &&
-                (currentBatch.length >= MAX_BATCH_FILES ||
-                  currentBatchBytes + file.size > MAX_BATCH_RAW_BYTES)
-              ) {
-                batches.push(currentBatch);
-                currentBatch = [];
-                currentBatchBytes = 0;
-              }
+            const runPool = async <T>(
+              items: readonly T[],
+              limit: number,
+              worker: (item: T) => Promise<void>,
+            ) => {
+              if (items.length === 0) return;
 
-              currentBatch.push(file);
-              currentBatchBytes += file.size;
-            }
+              let nextIndex = 0;
+              let hasError = false;
+              let firstError: unknown;
+              const workerCount = Math.min(limit, items.length);
 
-            if (currentBatch.length > 0) {
-              batches.push(currentBatch);
-            }
+              await Promise.allSettled(
+                Array.from({ length: workerCount }, async () => {
+                  while (!hasError) {
+                    const index = nextIndex;
+                    nextIndex += 1;
+
+                    if (index >= items.length) return;
+                    const item = items[index];
+
+                    if (item === undefined) continue;
+
+                    try {
+                      await worker(item);
+                    } catch (error) {
+                      if (!hasError) {
+                        hasError = true;
+                        firstError = error;
+                      }
+                    }
+                  }
+                }),
+              );
+
+              if (hasError) throw firstError;
+            };
 
             const uploadSingleFiles = async (
               files: (typeof filesToUpload)[number][],
             ) => {
-              for (let index = 0; index < files.length; index += 8) {
-                const results = await Promise.allSettled(
-                  files.slice(index, index + 8).map(async (file) => {
-                    const verified = await readVerifiedFile(file);
+              await runPool(files, UPLOAD_CONCURRENCY, async (file) => {
+                const verified = await readVerifiedFile(file);
 
-                    await system.webUpdateUpload({
-                      uploadId,
-                      path: verified.path,
-                      content: verified.content,
-                    });
-                  }),
-                );
-
-                const failure = results.find(
-                  (result) => result.status === "rejected",
-                );
-
-                if (failure?.status === "rejected") throw failure.reason;
-              }
+                await system.webUpdateUpload({
+                  uploadId,
+                  path: verified.path,
+                  content: verified.content,
+                });
+              });
             };
 
-            let batchSupported = true;
-
-            for (let index = 0; index < batches.length; index += 4) {
-              if (!batchSupported) {
-                await uploadSingleFiles(batches.slice(index).flat());
-                break;
-              }
-
-              const slice = batches.slice(index, index + 4);
-
-              const results = await Promise.allSettled(
-                slice.map(async (batch) => {
-                  const verifiedFiles = await Promise.all(
-                    batch.map(readVerifiedFile),
-                  );
-
-                  await system.webUpdateUploadBatch({
-                    uploadId,
-                    files: verifiedFiles.map(({ path, content }) => ({
-                      path,
-                      content,
-                    })),
-                  });
-                }),
+            const uploadBatch = async (
+              batch: (typeof filesToUpload)[number][],
+            ) => {
+              const verifiedFiles = await Promise.all(
+                batch.map(readVerifiedFile),
               );
 
-              const failure = results.find(
-                (result) => result.status === "rejected",
-              );
+              await system.webUpdateUploadBatch({
+                uploadId,
+                files: verifiedFiles.map(({ path, content }) => ({
+                  path,
+                  content,
+                })),
+              });
+            };
 
-              if (failure?.status === "rejected") {
-                const err = failure.reason;
+            const supportsBatchEndpoint = Array.isArray(
+              beginResult.missingPaths,
+            );
 
-                const statusCode =
-                  typeof err === "object" && err !== null && "status" in err
-                    ? Number(err.status)
-                    : 0;
+            if (!supportsBatchEndpoint) {
+              await uploadSingleFiles(filesToUpload);
+            } else {
+              const batches: Array<(typeof filesToUpload)[number][]> = [];
+              let currentBatch: (typeof filesToUpload)[number][] = [];
+              let currentBatchBytes = 0;
 
-                const message =
-                  err instanceof Error ? err.message : String(err);
-
+              for (const file of filesToUpload) {
                 if (
-                  index === 0 &&
-                  (statusCode === 404 ||
-                    statusCode === 405 ||
-                    /\b(?:404|405|not_found)\b/i.test(message))
+                  currentBatch.length > 0 &&
+                  (currentBatch.length >= MAX_BATCH_FILES ||
+                    currentBatchBytes + file.size > MAX_BATCH_RAW_BYTES)
                 ) {
-                  batchSupported = false;
-                  await uploadSingleFiles(batches.flat());
-                  break;
+                  batches.push(currentBatch);
+                  currentBatch = [];
+                  currentBatchBytes = 0;
                 }
 
-                throw failure.reason;
+                currentBatch.push(file);
+                currentBatchBytes += file.size;
+              }
+
+              if (currentBatch.length > 0) {
+                batches.push(currentBatch);
+              }
+
+              if (batches.length > 0) {
+                let batch0Supported = true;
+
+                try {
+                  await uploadBatch(batches[0]!);
+                } catch (err) {
+                  const statusCode =
+                    typeof err === "object" && err !== null && "status" in err
+                      ? Number(err.status)
+                      : 0;
+
+                  if (statusCode === 404 || statusCode === 405) {
+                    batch0Supported = false;
+                  } else {
+                    throw err;
+                  }
+                }
+
+                if (!batch0Supported) {
+                  await uploadSingleFiles(filesToUpload);
+                } else if (batches.length > 1) {
+                  await runPool(
+                    batches.slice(1),
+                    UPLOAD_CONCURRENCY,
+                    uploadBatch,
+                  );
+                }
               }
             }
 
@@ -263,16 +288,12 @@ export function registerWebUpdateCommands(
               expectedActive,
             });
 
-            applied = true;
-
             if (!outputJson(options, result))
               console.log(
                 "Web interface published. Reload the page when ready; running chats continue.",
               );
           } finally {
-            if (!applied) {
-              await system.webUpdateAbort({ uploadId }).catch(() => undefined);
-            }
+            await system.webUpdateAbort({ uploadId }).catch(() => undefined);
           }
         },
       ),

@@ -896,3 +896,44 @@ it("uploads batches concurrently, guards concurrent abort, and detects public as
     }),
   ).rejects.toThrow("unavailable");
 });
+
+it("drains all workers in a failing uploadBatch before abort removes staging", async () => {
+  const paths = Array.from({ length: 18 }, (_, i) => `assets/f-${i}.js`);
+
+  const files = new Map<string, string>([
+    ["index.html", "<!doctype html><p>batch-drain</p>"],
+    ...paths.map((p, i) => [p, `export const v = ${i};`] as const),
+  ]);
+
+  const descriptor: WebBuild = {
+    schema: 1,
+    sourceCommit: "d".repeat(40),
+    compatibilityHash,
+    files: [...files.entries()].map(([path, content]) => ({
+      path,
+      size: Buffer.byteLength(content),
+      sha256: createHash("sha256").update(content).digest("hex"),
+    })),
+  };
+
+  const { uploadId } = await sdk.system.webUpdateBegin({
+    build: descriptor,
+    expectedActive: null,
+  });
+
+  const badBatch = descriptor.files.map((file, index) => ({
+    path: file.path,
+    content: Buffer.from(
+      index === 0 ? "wrong-bytes" : (files.get(file.path) ?? ""),
+    ).toString("base64"),
+  }));
+
+  await expect(
+    sdk.system.webUpdateUploadBatch({ uploadId, files: badBatch }),
+  ).rejects.toThrow();
+
+  await sdk.system.webUpdateAbort({ uploadId });
+  await expect(
+    stat(join(directory, "private-web-updates", "staging", uploadId)),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+});

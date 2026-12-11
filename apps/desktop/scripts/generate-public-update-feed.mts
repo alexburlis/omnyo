@@ -72,12 +72,14 @@ try {
     beforeStat.dev === afterStat.dev &&
     beforeStat.ino === afterStat.ino &&
     beforeStat.size === afterStat.size &&
-    beforeStat.mtimeNs === afterStat.mtimeNs
+    beforeStat.mtimeNs === afterStat.mtimeNs &&
+    beforeStat.ctimeNs === afterStat.ctimeNs
       ? {
           dev: afterStat.dev,
           ino: afterStat.ino,
           size: afterStat.size,
           mtimeNs: afterStat.mtimeNs,
+          ctimeNs: afterStat.ctimeNs,
           sha512,
         }
       : undefined;

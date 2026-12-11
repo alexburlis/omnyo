@@ -90,7 +90,9 @@ function fileWithTsExtension(base) {
     }
   }
 
-  fileWithTsExtensionCache.set(base, resolved);
+  if (resolved !== null) {
+    fileWithTsExtensionCache.set(base, resolved);
+  }
 
   return resolved;
 }
@@ -121,7 +123,9 @@ function findWorkspacePackageDir(packageName) {
     }
   }
 
-  workspacePackageDirCache.set(packageName, found);
+  if (found !== null) {
+    workspacePackageDirCache.set(packageName, found);
+  }
 
   return found;
 }
@@ -153,8 +157,6 @@ function resolveWorkspaceSource(moduleName) {
   const packageDir = findWorkspacePackageDir(packageName);
 
   if (!packageDir || !isWorkspaceSource(packageDir + path.sep)) {
-    workspaceSourceCache.set(moduleName, null);
-
     return null;
   }
 
@@ -163,8 +165,6 @@ function resolveWorkspaceSource(moduleName) {
   const entry = packageJson.exports?.[subpath];
 
   if (!entry) {
-    workspaceSourceCache.set(moduleName, null);
-
     return null;
   }
 
@@ -174,7 +174,9 @@ function resolveWorkspaceSource(moduleName) {
   const resolved =
     typeof source === "string" ? path.resolve(packageDir, source) : null;
 
-  workspaceSourceCache.set(moduleName, resolved);
+  if (resolved !== null) {
+    workspaceSourceCache.set(moduleName, resolved);
+  }
 
   return resolved;
 }

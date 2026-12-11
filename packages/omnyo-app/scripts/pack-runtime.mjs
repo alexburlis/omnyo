@@ -45,7 +45,7 @@ function createTarHeader({ nameBytes, mode, size, typeFlag }) {
   header.write("0000000\0", 108, "ascii");
   header.write("0000000\0", 116, "ascii");
   header.write(size.toString(8).padStart(11, "0") + "\0", 124, "ascii");
-  header.write("00000000000\0", 136, "ascii");
+  header.write("03560136244\0", 136, "ascii");
   header.fill(0x20, 148, 156);
   header.write(typeFlag, 156, "ascii");
   header.write("ustar\0", 257, "ascii");
@@ -63,20 +63,38 @@ function createTarHeader({ nameBytes, mode, size, typeFlag }) {
 }
 
 function writeChunk(stream, chunk) {
+  if (stream.destroyed || stream.errored) {
+    throw stream.errored ?? new Error("Tar stream closed before write");
+  }
+
   if (stream.write(chunk)) return null;
 
   return new Promise((resolveDrain, rejectDrain) => {
-    const onError = (error) => {
+    const cleanup = () => {
+      stream.off("error", onError);
       stream.off("drain", onDrain);
+      stream.off("close", onClose);
+    };
+
+    const onError = (error) => {
+      cleanup();
       rejectDrain(error);
     };
 
+    const onClose = () => {
+      cleanup();
+      rejectDrain(
+        stream.errored ?? new Error("Tar stream closed before draining"),
+      );
+    };
+
     const onDrain = () => {
-      stream.off("error", onError);
+      cleanup();
       resolveDrain();
     };
 
     stream.once("error", onError);
+    stream.once("close", onClose);
     stream.once("drain", onDrain);
   });
 }
@@ -128,12 +146,15 @@ async function resolvePackFileList(rootDir) {
   const req = createRequire(import.meta.url);
   const pkg = JSON.parse(await readFile(join(rootDir, "package.json"), "utf8"));
 
-  if (
-    (!Array.isArray(pkg.bundleDependencies) ||
-      pkg.bundleDependencies.length === 0) &&
-    (!Array.isArray(pkg.bundledDependencies) ||
-      pkg.bundledDependencies.length === 0)
-  ) {
+  const hasBundledDeps =
+    pkg.bundleDependencies === true ||
+    pkg.bundledDependencies === true ||
+    (Array.isArray(pkg.bundleDependencies) &&
+      pkg.bundleDependencies.length > 0) ||
+    (Array.isArray(pkg.bundledDependencies) &&
+      pkg.bundledDependencies.length > 0);
+
+  if (!hasBundledDeps) {
     for (const base of candidates) {
       const modPath = join(base, "npm-packlist/lib/index.js");
 
@@ -154,7 +175,7 @@ async function resolvePackFileList(rootDir) {
 
   const listed = await execute(
     "npm",
-    ["pack", rootDir, "--dry-run", "--json"],
+    ["pack", rootDir, "--dry-run", "--json", "--ignore-scripts"],
     { maxBuffer: 10_000_000 },
   );
 
@@ -199,7 +220,7 @@ try {
     ),
   );
 
-  const { readRuntimeIdentity, runtimeIdentityDigest } = await import(
+  const { createRuntimeIdentity, readRuntimeIdentity } = await import(
     pathToFileURL(join(stage, "dist/runtime-identity-verifier.js")).href
   );
 
@@ -210,6 +231,7 @@ try {
     .looseObject({
       name: z.literal("omnyo-app"),
       version: z.string().min(1),
+      bin: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
       devDependencies: z.record(z.string(), z.string()).optional(),
     })
     .parse(JSON.parse(await readFile(manifestPath, "utf8")));
@@ -223,28 +245,25 @@ try {
 
   await writeFile(manifestPath, updatedManifestBytes);
 
-  const manifestSha256 = createHash("sha256")
-    .update(updatedManifestBytes)
-    .digest("hex");
-
-  const updatedFiles = originalIdentity.files.map((entry) =>
-    entry.path === "package.json"
-      ? { path: entry.path, sha256: manifestSha256 }
-      : entry,
-  );
-
-  const updatedIdentity = {
-    schemaVersion: originalIdentity.schemaVersion,
+  const updatedIdentity = await createRuntimeIdentity(stage, {
     runtimeVersion: originalIdentity.runtimeVersion,
     hostDaemonProtocolVersion: originalIdentity.hostDaemonProtocolVersion,
-    files: updatedFiles,
-    runtimeSha256: runtimeIdentityDigest(updatedFiles),
-  };
+  });
 
   await writeFile(
     join(stage, "dist/runtime-identity.json"),
     JSON.stringify(updatedIdentity) + "\n",
   );
+
+  const binPaths = new Set();
+
+  if (typeof manifest.bin === "string") {
+    binPaths.add(manifest.bin.replace(/^\.\//u, ""));
+  } else if (manifest.bin && typeof manifest.bin === "object") {
+    for (const value of Object.values(manifest.bin)) {
+      if (typeof value === "string") binPaths.add(value.replace(/^\.\//u, ""));
+    }
+  }
 
   await mkdir(destination, { recursive: true });
   const filename = `${manifest.name}-${manifest.version}.tgz`;
@@ -253,8 +272,9 @@ try {
 
   const fileStats = await mapLimit(sortedPaths, 32, async (filePath) => {
     const info = await stat(join(stage, filePath));
+    const mode = binPaths.has(filePath) ? info.mode | 0o111 : info.mode;
 
-    return { path: filePath, size: info.size, mode: info.mode };
+    return { path: filePath, size: info.size, mode };
   });
 
   const unpackedSize = fileStats.reduce((sum, entry) => sum + entry.size, 0);
@@ -279,6 +299,8 @@ try {
     meter,
     createWriteStream(targetTarball, { mode: 0o644 }),
   );
+
+  writePipeline.catch(() => undefined);
 
   const zeroPadBlocks = Array.from({ length: 512 }, (_, pad) =>
     Buffer.alloc(pad),
