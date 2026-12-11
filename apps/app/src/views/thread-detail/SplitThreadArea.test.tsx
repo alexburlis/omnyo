@@ -3571,7 +3571,7 @@ describe("SplitThreadArea", () => {
   });
 
   it("omits the pane header in single-pane New chat and renders PaneHeaderControls in split panes", async () => {
-    const singleView = renderSplitArea({
+    renderSplitArea({
       path: "/",
       routeContent: newThreadContent,
       routeAwareContent: true,
@@ -3581,7 +3581,7 @@ describe("SplitThreadArea", () => {
     expect(document.querySelector("[data-app-page-header]")).toBeNull();
     expect(screen.queryByTestId("pane-header-fallback-title")).toBeNull();
 
-    singleView.unmount();
+    cleanup();
 
     renderSplitArea({
       path: threadPath("thr-a"),

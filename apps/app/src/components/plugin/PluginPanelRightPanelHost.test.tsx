@@ -1849,14 +1849,22 @@ describe("PluginPanelRightPanelHost", () => {
     expect(threadTabsApi.update).not.toHaveBeenCalled();
   });
 
-  it("gates panel tab navigation, inspector chrome, and pane reporting by pane state", () => {
+  it("gates panel tab navigation, inspector chrome, and pane reporting by pane state", async () => {
     const standalone = renderHost();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show right panel" }),
+    );
+    await screen.findByTestId("shared-thread-secondary-panel");
     expect(secondaryPanelState.appearance).toBe("inspector");
     expect(secondaryPanelState.inlinePanelToggle).toBe("button");
     expect(secondaryPanelState.canNavigateTabs).toBe(true);
     expect(secondaryPanelState.reportToPane).toBe(true);
     standalone.unmount();
 
+    secondaryPanelState.appearance = undefined;
+    secondaryPanelState.canNavigateTabs = undefined;
+    secondaryPanelState.inlinePanelToggle = undefined;
+    secondaryPanelState.reportToPane = undefined;
     fixedTabState.panelRegistered = false;
 
     const unfocusedPane: PaneContextValue = {
@@ -1871,6 +1879,34 @@ describe("PluginPanelRightPanelHost", () => {
       ownsWindowTopLeft: false,
       navigateInPane: () => undefined,
     };
+
+    const unfocusedPanelStateId = getPluginPagePanelStateId({
+      panelPath: "board",
+      paneId: unfocusedPane.paneId,
+      pluginId: "demo",
+    });
+
+    const restoredTab = createTerminalFixedPanelTab({
+      terminalId: "terminal-1",
+      target: {
+        kind: "thread",
+        threadId: "thread-restored-target",
+      },
+    });
+
+    localStorage.setItem(
+      getFixedPanelTabsStateStorageKey({ threadId: unfocusedPanelStateId }),
+      serializeFixedPanelTabsState({
+        state: createEmptyFixedPanelTabsState({
+          lastUsedAt: Date.now(),
+          secondary: {
+            activeTabId: restoredTab.id,
+            isOpen: true,
+            tabs: [restoredTab],
+          },
+        }),
+      }),
+    );
 
     render(
       <QueryClientProvider
@@ -1898,6 +1934,7 @@ describe("PluginPanelRightPanelHost", () => {
       </QueryClientProvider>,
     );
 
+    await screen.findByTestId("shared-thread-secondary-panel");
     expect(secondaryPanelState.appearance).toBe("inspector");
     expect(secondaryPanelState.inlinePanelToggle).toBe("hidden");
     expect(secondaryPanelState.canNavigateTabs).toBe(false);

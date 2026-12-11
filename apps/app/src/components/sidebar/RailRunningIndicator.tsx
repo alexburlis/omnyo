@@ -270,12 +270,14 @@ export function RailRunningIndicator() {
         onOpenAutoFocus={(event) => {
           if (!pinned) event.preventDefault();
         }}
+        onCloseAutoFocus={(event) => {
+          if (!pinned) event.preventDefault();
+        }}
         onPointerEnter={() => {
           leftWhileDraggingRef.current = false;
           cancelScheduledClose();
         }}
         onPointerLeave={scheduleHoverClose}
-        onInteractOutside={closeAll}
         onEscapeKeyDown={closeAll}
       >
         <div className="flex items-center justify-between border-b border-border-hairline px-3 py-2">

@@ -226,6 +226,13 @@ describe("useThreadRowSplitDrag — real drag session integration", () => {
   afterEach(() => {
     fireEvent(window, new MouseEvent("pointercancel", { bubbles: true }));
     cleanup();
+
+    for (const el of document.querySelectorAll(
+      "[data-split-drag-overlay-visible]",
+    )) {
+      el.remove();
+    }
+
     document.removeEventListener("keydown", escapeListener);
     mainEl.remove();
 
@@ -324,9 +331,11 @@ describe("useThreadRowSplitDrag — real drag session integration", () => {
     );
     expect(escapeKeydowns).toBe(1);
     expect(document.querySelector("[data-split-drag-ghost]")).toBeNull();
-    expect(document.querySelector("[data-split-drag-label]")?.textContent).toBe(
-      "Split right",
-    );
+    expect(
+      document.querySelector(
+        '[data-split-drag-overlay-visible="true"] [data-split-drag-label]',
+      )?.textContent,
+    ).toBe("Split right");
 
     act(() => {
       fireEvent(
@@ -368,9 +377,11 @@ describe("useThreadRowSplitDrag — real drag session integration", () => {
       window,
       new MouseEvent("pointermove", { clientX: 1150, clientY: 400 }),
     );
-    expect(document.querySelector("[data-split-drag-label]")?.textContent).toBe(
-      "Split right",
-    );
+    expect(
+      document.querySelector(
+        '[data-split-drag-overlay-visible="true"] [data-split-drag-label]',
+      )?.textContent,
+    ).toBe("Split right");
 
     act(() => {
       fireEvent(
@@ -403,9 +414,11 @@ describe("useThreadRowSplitDrag — real drag session integration", () => {
     );
 
     expect(onEngage).toHaveBeenCalledTimes(1);
-    expect(document.querySelector("[data-split-drag-label]")?.textContent).toBe(
-      "Replace this chat",
-    );
+    expect(
+      document.querySelector(
+        '[data-split-drag-overlay-visible="true"] [data-split-drag-label]',
+      )?.textContent,
+    ).toBe("Replace this chat");
 
     act(() => {
       fireEvent(
@@ -429,9 +442,11 @@ describe("useThreadRowSplitDrag — real drag session integration", () => {
       window,
       new MouseEvent("pointermove", { clientX: 1150, clientY: 400 }),
     );
-    expect(document.querySelector("[data-split-drag-label]")?.textContent).toBe(
-      "Split right",
-    );
+    expect(
+      document.querySelector(
+        '[data-split-drag-overlay-visible="true"] [data-split-drag-label]',
+      )?.textContent,
+    ).toBe("Split right");
 
     act(() => {
       fireEvent(

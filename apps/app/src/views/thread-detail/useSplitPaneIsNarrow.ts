@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /**
  * Whether `headerRef` is narrower than `maxWidth`. Holds the breakpoint, not
@@ -11,10 +11,14 @@ export function useSplitPaneIsNarrow(
   maxWidth: number,
 ): boolean {
   const [isNarrow, setIsNarrow] = useState(false);
+  const isNarrowRef = useRef(false);
 
   useLayoutEffect(() => {
     if (!enabled) {
-      setIsNarrow(false);
+      if (isNarrowRef.current) {
+        isNarrowRef.current = false;
+        setIsNarrow(false);
+      }
 
       return;
     }
@@ -27,7 +31,12 @@ export function useSplitPaneIsNarrow(
 
     const updateWidth = (width: number) => {
       if (Number.isFinite(width) && width > 0) {
-        setIsNarrow(width < maxWidth);
+        const next = width < maxWidth;
+
+        if (isNarrowRef.current !== next) {
+          isNarrowRef.current = next;
+          setIsNarrow(next);
+        }
       }
     };
 

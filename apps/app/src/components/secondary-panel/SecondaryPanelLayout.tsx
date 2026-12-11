@@ -394,14 +394,6 @@ export function SecondaryPanelLayout({
       )}
     >
       {main}
-      {mainTakeover ? (
-        <div
-          data-pane-takeover=""
-          className="pointer-events-auto absolute inset-0 z-40 min-h-0 min-w-0 empty:hidden"
-        >
-          {mainTakeover}
-        </div>
-      ) : null}
     </div>
   );
 
@@ -412,7 +404,7 @@ export function SecondaryPanelLayout({
         data-split-pane-id={
           paneContext?.isSplitPane ? undefined : paneContext?.paneId
         }
-        className="flex min-h-0 w-full min-w-0 flex-1 flex-col"
+        className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col"
       >
         {mainHeader}
         <PanelGroup
@@ -451,6 +443,14 @@ export function SecondaryPanelLayout({
             {inlinePanel}
           </SecondaryPanelMinimumContext.Provider>
         </PanelGroup>
+        {mainTakeover ? (
+          <div
+            data-pane-takeover=""
+            className="pointer-events-auto absolute inset-0 z-40 min-h-0 min-w-0 empty:hidden"
+          >
+            {mainTakeover}
+          </div>
+        ) : null}
       </div>
       {renderAsDrawer ? (
         <CompactSecondaryPanelShelf

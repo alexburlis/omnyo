@@ -109,6 +109,13 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
   afterEach(() => {
     fireEvent(window, new MouseEvent("pointercancel", { bubbles: true }));
     cleanup();
+
+    for (const el of document.querySelectorAll(
+      "[data-split-drag-overlay-visible]",
+    )) {
+      el.remove();
+    }
+
     vi.restoreAllMocks();
     document.removeEventListener("keydown", escapeListener);
     mainEl.remove();
@@ -209,9 +216,11 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
     expect(document.querySelector("[data-split-drag-ghost]")?.textContent).toBe(
       "Thread thr_3",
     );
-    expect(document.querySelector("[data-split-drag-label]")?.textContent).toBe(
-      "Split right",
-    );
+    expect(
+      document.querySelector(
+        '[data-split-drag-overlay-visible="true"] [data-split-drag-label]',
+      )?.textContent,
+    ).toBe("Split right");
 
     act(() => {
       fireEvent(
@@ -244,9 +253,11 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
     );
 
     expect(onEngage).toHaveBeenCalledTimes(1);
-    expect(document.querySelector("[data-split-drag-label]")?.textContent).toBe(
-      "Split right",
-    );
+    expect(
+      document.querySelector(
+        '[data-split-drag-overlay-visible="true"] [data-split-drag-label]',
+      )?.textContent,
+    ).toBe("Split right");
 
     act(() => {
       fireEvent(
@@ -277,9 +288,11 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
       window,
       new MouseEvent("pointermove", { clientX: 750, clientY: 400 }),
     );
-    expect(document.querySelector("[data-split-drag-label]")?.textContent).toBe(
-      "Replace this chat",
-    );
+    expect(
+      document.querySelector(
+        '[data-split-drag-overlay-visible="true"] [data-split-drag-label]',
+      )?.textContent,
+    ).toBe("Replace this chat");
 
     act(() => {
       fireEvent(
@@ -295,6 +308,14 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
     );
     expect(replaced.focusedPaneId).toBe("pane-2");
 
+    cleanup();
+
+    for (const el of document.querySelectorAll(
+      "[data-split-drag-overlay-visible]",
+    )) {
+      el.remove();
+    }
+
     const { store: existingStore, button: existingBtn } = renderDragRow({
       layout: twoPanes("pane-2"),
       threadId: "thr_1",
@@ -309,9 +330,11 @@ describe("usePaneContentSplitDrag — real drag session and fallback drops", () 
       window,
       new MouseEvent("pointermove", { clientX: 1150, clientY: 400 }),
     );
-    expect(document.querySelector("[data-split-drag-label]")?.textContent).toBe(
-      "Already open — focus pane",
-    );
+    expect(
+      document.querySelector(
+        '[data-split-drag-overlay-visible="true"] [data-split-drag-label]',
+      )?.textContent,
+    ).toBe("Already open — focus pane");
 
     act(() => {
       fireEvent(

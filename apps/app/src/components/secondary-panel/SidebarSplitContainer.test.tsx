@@ -1109,17 +1109,31 @@ describe("SidebarSplitContainer", () => {
     expect(screen.queryByTestId("iframe-drag-guard-overlay")).toBeNull();
   });
 
-  it("keeps right-panel separators out of the tab order", () => {
+  it("supports keyboard resizing on right-panel separators", () => {
     persistState(createTwoPaneState());
     renderContainer({
       renderPane: ({ paneId }) => <div>{paneId}</div>,
     });
 
     const separator = screen.getByRole("separator");
-    fireEvent.keyDown(separator, { key: "ArrowRight" });
+    const previous = separator.previousElementSibling;
+    const next = separator.nextElementSibling;
 
-    expect(separator.tabIndex).toBe(-1);
+    if (!(previous instanceof HTMLElement) || !(next instanceof HTMLElement)) {
+      throw new Error("Expected a resize pair");
+    }
+
+    expect(separator.tabIndex).toBe(0);
+    expect(separator.getAttribute("aria-valuenow")).toBe("50");
+
+    fireEvent.keyDown(separator, { key: "ArrowRight" });
+    expect(Number.parseFloat(previous.style.flex)).toBeCloseTo(0.53, 2);
+    expect(Number.parseFloat(next.style.flex)).toBeCloseTo(0.47, 2);
     expect(document.querySelector("[data-split-resize-snap-guide]")).toBeNull();
+
+    fireEvent.keyDown(separator, { key: "Home" });
+    expect(Number.parseFloat(previous.style.flex)).toBeCloseTo(0.5, 2);
+    expect(Number.parseFloat(next.style.flex)).toBeCloseTo(0.5, 2);
   });
 
   it("does not resize or persist when the divider is pressed and released in place", () => {

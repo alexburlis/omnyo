@@ -340,8 +340,6 @@ describe("RootComposeSecondaryContent desktop layout", () => {
     expect(
       screen.getByTestId("root-compose-drag-strip-toggle-cutout"),
     ).toBeTruthy();
-    expect(capturedSecondaryPanelProps.appearance).toBe("inspector");
-    expect(capturedSecondaryPanelProps.inlinePanelToggle).toBe("button");
   });
 
   it("does not create a native pointer dead zone in a lower split pane", () => {
