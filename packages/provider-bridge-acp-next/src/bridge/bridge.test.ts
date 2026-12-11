@@ -2354,6 +2354,128 @@ describe("acp bridge", () => {
     expect(env.threadEventsOfType("provider/error")).toHaveLength(0);
   });
 
+  it("fails an Antigravity turn on mid-turn 404 banner without killing the process", async () => {
+    const launchLog = join(env.workspaceDir, "midturn-404-launches.log");
+
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+      envVars: { FAKE_ACP_LAUNCH_LOG: launchLog },
+    });
+
+    const launches = () => readFileSync(launchLog, "utf8").trim().split("\n");
+    expect(launches()).toHaveLength(1);
+
+    await env.completeTurnWith(providerThreadId, "tool-then-antigravity-404");
+
+    expect(env.threadEventsOfType("turn/completed").at(-1)).toMatchObject({
+      status: "failed",
+    });
+    expect(env.threadEventsOfType("provider/error").at(-1)).toMatchObject({
+      message: "Provider entity not found",
+      detail: "⚠ NOT_FOUND (code 404): Requested entity was not found.",
+      errorInfo: {
+        category: "unknown",
+        providerCode: "NOT_FOUND",
+        httpStatusCode: 404,
+      },
+    });
+    expect(await env.completeTurnWith(providerThreadId, "follow-up")).toBe(
+      "echo:follow-up",
+    );
+    expect(launches()).toHaveLength(1);
+  });
+
+  it("fails on mid-turn Antigravity quota warning, releases the process, and resumes on the next turn", async () => {
+    const launchLog = join(env.workspaceDir, "midturn-quota-launches.log");
+
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+      envVars: { FAKE_ACP_RESUME_SESSION: "1", FAKE_ACP_LAUNCH_LOG: launchLog },
+    });
+
+    const launches = () => readFileSync(launchLog, "utf8").trim().split("\n");
+    const originalPid = Number(launches()[0]!.split(" ")[1]);
+
+    await env.completeTurnWith(
+      providerThreadId,
+      "tool-then-antigravity-warning-quota",
+    );
+
+    expect(env.threadEventsOfType("turn/completed").at(-1)).toMatchObject({
+      status: "failed",
+    });
+    expect(
+      env.threadEventsOfType("provider/rateLimits/updated").at(-1),
+    ).toMatchObject({
+      rateLimits: {
+        providerId: "antigravity",
+        status: "blocked",
+        windows: [
+          expect.objectContaining({
+            providerKey: "individual_quota",
+            status: "blocked",
+          }),
+        ],
+      },
+    });
+    expect(env.threadEventsOfType("provider/error").at(-1)).toMatchObject({
+      errorInfo: {
+        category: "rate-limit",
+        providerCode: "individual_quota_reached",
+        httpStatusCode: null,
+      },
+    });
+    await vi.waitFor(() =>
+      expect(() => process.kill(originalPid, 0)).toThrow(),
+    );
+    expect(launches()).toHaveLength(1);
+    expect(await env.completeTurnWith(providerThreadId, "follow-up")).toBe(
+      "echo:follow-up",
+    );
+    expect(launches()).toHaveLength(2);
+    expect(env.notifications("session/replaced").at(-1)?.params).toMatchObject({
+      providerThreadId,
+      contextLost: false,
+    });
+  });
+
+  it("fails immediately as overloaded without a duplicate warning when an unfinished execute tool hits a 503 banner", async () => {
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+    });
+
+    await env.completeTurnWith(
+      providerThreadId,
+      "pending-execute-then-antigravity-503",
+    );
+
+    expect(env.threadEventsOfType("turn/completed").at(-1)).toMatchObject({
+      status: "failed",
+    });
+    expect(env.threadEventsOfType("provider/error").at(-1)).toMatchObject({
+      message: "Provider overloaded",
+      errorInfo: {
+        category: "overloaded",
+        providerCode: "UNAVAILABLE",
+        httpStatusCode: 503,
+      },
+    });
+    expect(env.notifications("error")).toHaveLength(0);
+    expect(env.threadEventsOfType("provider/warning")).toHaveLength(0);
+    expect(
+      env.threadEventsOfType("item/completed").find((event) => {
+        const item = event.item as { type?: string } | undefined;
+
+        return item?.type === "commandExecution";
+      }),
+    ).toMatchObject({
+      item: {
+        type: "commandExecution",
+        status: "failed",
+      },
+    });
+  });
+
   it("auto-allows permission requests in full mode", async () => {
     const { providerThreadId } = await env.startThread({
       permissionMode: "full",

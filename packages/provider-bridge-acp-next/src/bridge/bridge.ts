@@ -59,6 +59,7 @@ import {
   type AcpDeltaTranslator,
 } from "../delta-translation.js";
 import {
+  classifyAntigravityErrorText,
   compactionOutcomeForEndTurn,
   grokContextUsageFromPromptResult,
   grokContextWindowSizeFromSessionModels,
@@ -1674,32 +1675,11 @@ function openAgentTurn(session: AcpThreadSession): void {
   armAgentTurnQuietTimer(session);
 }
 
-function failAntigravityCapacityTurn(session: AcpThreadSession): boolean {
-  const text = session.model.currentAgentText(2048);
-
-  if (text === undefined || !isAntigravityCapacityBanner(text)) {
-    return false;
-  }
-
-  emitSessionError(session, text.trim());
-  setActivePromptKind(session, null);
-
-  return true;
-}
-
 function finishAgentTurn(
   session: AcpThreadSession,
   stopReason: "end_turn" | "cancelled",
 ): void {
   if (session.activePromptKind !== "agent") {
-    return;
-  }
-
-  if (
-    stopReason === "end_turn" &&
-    session.dialect.id === "antigravity" &&
-    failAntigravityCapacityTurn(session)
-  ) {
     return;
   }
 
@@ -2262,13 +2242,19 @@ function runTurn(
         stopReason === "end_turn" &&
         !session.stopping &&
         !session.cancelRequested &&
-        session.dialect.id === "antigravity"
+        session.dialect.id === "antigravity" &&
+        session.model.hasUnfinishedToolCalls("execute")
       ) {
-        if (failAntigravityCapacityTurn(session)) {
-          return;
-        }
+        const trailingText = session.model.currentAgentText(2048);
 
-        if (session.model.hasUnfinishedToolCalls("execute")) {
+        const isAntigravityTerminalError =
+          trailingText !== undefined &&
+          (isAntigravityCapacityBanner(trailingText) ||
+            classifyAntigravityErrorText(trailingText, Date.now(), {
+              requireWarningPrefix: true,
+            }) !== undefined);
+
+        if (!isAntigravityTerminalError) {
           session.promptWorkOpen = false;
           session.model.promptSettled({ stopReason });
           setActivePromptKind(session, "agent");
