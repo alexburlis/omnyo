@@ -115,3 +115,48 @@ test("real Workdesk actions stay global; Archive and Undo preserve approval auth
     false,
   );
 });
+
+test("the Workdesk source stays mounted and refreshes after a failed list request", async (t) => {
+  const app = await loadPluginApp(() => import("../views"));
+  const source = app.needsYouSources.find(
+    (entry) => entry.id === "open-actions",
+  );
+
+  assert.ok(source);
+  const useSourceItems = source.useItems;
+  let available = false;
+
+  function Source() {
+    return React.createElement(
+      "output",
+      { "aria-label": "Workdesk source" },
+      useSourceItems().length,
+    );
+  }
+
+  const slot = renderSlot(
+    { component: Source },
+    {},
+    {
+      rpc: {
+        list: () => {
+          if (!available) throw new Error("Service unavailable");
+          return { items: [], total: 0 };
+        },
+      },
+    },
+  );
+
+  t.after(() => slot.lifecycle.unmount());
+  const listCalls = () =>
+    slot.inspection.rpcCalls.filter((call) => call.method === "list").length;
+  await waitFor(() => assert.equal(listCalls(), 1));
+
+  await slot.behavior.emitRealtime("changed", {});
+  await waitFor(() => assert.equal(listCalls(), 2));
+
+  available = true;
+  await slot.behavior.emitRealtime("changed", {});
+  await waitFor(() => assert.equal(listCalls(), 3));
+  assert.equal(slot.getByLabelText("Workdesk source").textContent, "0");
+});

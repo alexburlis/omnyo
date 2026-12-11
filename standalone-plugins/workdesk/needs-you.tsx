@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ExperimentalNeedsYouItem } from "@omnyo/plugin-sdk";
 import {
   experimental_useAppNavigate,
@@ -59,24 +59,13 @@ export function useWorkdeskNeedsYouItems(): readonly ExperimentalNeedsYouItem[] 
     },
   });
 
-  useRealtime(
-    "changed",
-    useCallback(() => {
-      void resource.refresh();
-    }, [resource.refresh]),
-  );
+  const { invalidate } = resource;
+  useRealtime("changed", invalidate);
   useEffect(() => {
-    const update = () => {
-      void resource.refresh();
-    };
+    window.addEventListener(changeEvent, invalidate);
 
-    window.addEventListener(changeEvent, update);
-
-    return () => window.removeEventListener(changeEvent, update);
-  }, [resource.refresh]);
-
-  if (resource.status === "error")
-    throw new Error("Workdesk actions are unavailable");
+    return () => window.removeEventListener(changeEvent, invalidate);
+  }, [invalidate]);
 
   const dismissed = useMemo(() => {
     void revision;
@@ -84,7 +73,7 @@ export function useWorkdeskNeedsYouItems(): readonly ExperimentalNeedsYouItem[] 
     return readDismissed();
   }, [revision]);
 
-  const data = resource.data;
+  const data = resource.status === "error" ? undefined : resource.data;
 
   return useMemo(
     () =>

@@ -27,14 +27,13 @@ export function useGithubNeedsYouItems(): readonly ExperimentalNeedsYouItem[] {
   const { status, error: statusError } = useStatus();
   const [revision, setRevision] = useState(0);
 
-  if (error || failed || statusError)
-    throw new Error(error || statusError || "GitHub owner identity is unavailable");
+  const available = !error && !failed && !statusError;
 
   const dismissed = useMemo(() => {
     void revision;
 
-    return viewer ? readDismissed(viewer) : null;
-  }, [revision, viewer]);
+    return available && viewer ? readDismissed(viewer) : null;
+  }, [available, revision, viewer]);
 
   return useMemo(() => {
     if (!viewer || !items || !status || dismissed === null) return EMPTY_ITEMS;
