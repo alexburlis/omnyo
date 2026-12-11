@@ -7,7 +7,6 @@ import { useThread } from "@/hooks/queries/thread-queries";
 import {
   Fragment,
   useCallback,
-  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -81,6 +80,7 @@ import {
 } from "./PaneHeaderContextMenu";
 import { PaneTabStrip } from "./PaneTabStrip";
 import type { PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk";
+import { useSplitPaneIsNarrow } from "./useSplitPaneIsNarrow";
 
 const NARROW_HEADER_MAX_WIDTH = 560;
 
@@ -184,39 +184,14 @@ export function ThreadDetailHeader({
   });
 
   const isSplitPaneHeader = beginPaneDrag !== undefined;
-  const [measuredHeaderWidth, setMeasuredHeaderWidth] = useState(0);
 
-  const usesResponsiveActionOverflow =
-    isCompactViewport ||
-    (measuredHeaderWidth > 0 && measuredHeaderWidth < NARROW_HEADER_MAX_WIDTH);
+  const isNarrowHeader = useSplitPaneIsNarrow(
+    headerRef,
+    !isCompactViewport,
+    NARROW_HEADER_MAX_WIDTH,
+  );
 
-  useLayoutEffect(() => {
-    if (isCompactViewport) {
-      return;
-    }
-
-    const header = headerRef.current;
-
-    if (header === null) {
-      return;
-    }
-
-    const measure = () => {
-      const width = header.getBoundingClientRect().width;
-
-      if (width > 0) {
-        setMeasuredHeaderWidth(width);
-      }
-    };
-
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(header);
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [isCompactViewport]);
+  const usesResponsiveActionOverflow = isCompactViewport || isNarrowHeader;
 
   const handleTitlePointerDown = (event: ReactPointerEvent) => {
     if (isEditing || !beginPaneDrag || event.button !== 0) {

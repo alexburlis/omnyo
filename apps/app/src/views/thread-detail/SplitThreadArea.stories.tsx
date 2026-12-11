@@ -22,6 +22,8 @@ import { maximizedPaneIdAtom, splitLayoutAtom } from "@/lib/split-layout/atoms";
 import type { SplitLayout } from "@/lib/split-layout";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { ThreadActionsProvider } from "@/components/thread/ThreadActionsProvider";
+import { threadAttentionQueryKey } from "@/hooks/cache-owners/thread-attention-cache-owner";
+import { SidebarThreadEntriesProvider } from "@/lib/sidebar-thread-entries";
 import { SplitThreadArea } from "./SplitThreadArea";
 
 export default {
@@ -205,6 +207,10 @@ function createStoryQueryClient(): QueryClient {
   }
 
   queryClient.setQueryData(threadQueryKey(mentionedThread.id), mentionedThread);
+  queryClient.setQueryData(threadAttentionQueryKey, {
+    questions: [],
+    callbacks: [],
+  });
 
   return queryClient;
 }
@@ -224,19 +230,21 @@ function SplitWorkspaceStory({ maximized = false }: { maximized?: boolean }) {
     <QueryClientProvider client={queryClient}>
       <JotaiProvider store={store}>
         <ActionHistoryProvider>
-          <ThreadActionsProvider>
-            <SidebarProvider>
-              <div className="flex h-screen min-h-[640px] w-full flex-col bg-background p-4 md:p-5">
-                <SplitThreadArea
-                  routeContent={{
-                    kind: "thread",
-                    projectId: PROJECT_ID,
-                    threadId: ACTIVE_THREAD_ID,
-                  }}
-                />
-              </div>
-            </SidebarProvider>
-          </ThreadActionsProvider>
+          <SidebarThreadEntriesProvider navigation={undefined}>
+            <ThreadActionsProvider>
+              <SidebarProvider>
+                <div className="flex h-screen min-h-[640px] w-full flex-col bg-background p-4 md:p-5">
+                  <SplitThreadArea
+                    routeContent={{
+                      kind: "thread",
+                      projectId: PROJECT_ID,
+                      threadId: ACTIVE_THREAD_ID,
+                    }}
+                  />
+                </div>
+              </SidebarProvider>
+            </ThreadActionsProvider>
+          </SidebarThreadEntriesProvider>
         </ActionHistoryProvider>
       </JotaiProvider>
     </QueryClientProvider>

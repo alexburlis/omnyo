@@ -1,0 +1,55 @@
+import { useLayoutEffect, useState, type RefObject } from "react";
+
+/**
+ * Whether `headerRef` is narrower than `maxWidth`. Holds the breakpoint, not
+ * the raw width, so a window or divider resize re-renders the header only when
+ * it crosses it.
+ */
+export function useSplitPaneIsNarrow(
+  headerRef: RefObject<HTMLElement | null>,
+  enabled: boolean,
+  maxWidth: number,
+): boolean {
+  const [isNarrow, setIsNarrow] = useState(false);
+
+  useLayoutEffect(() => {
+    if (!enabled) {
+      setIsNarrow(false);
+
+      return;
+    }
+
+    const header = headerRef.current;
+
+    if (!header || typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    const updateWidth = (width: number) => {
+      if (Number.isFinite(width) && width > 0) {
+        setIsNarrow(width < maxWidth);
+      }
+    };
+
+    updateWidth(header.getBoundingClientRect().width);
+
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry === undefined) return;
+
+      const width =
+        entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect?.width;
+
+      if (typeof width === "number") {
+        updateWidth(width);
+      }
+    });
+
+    observer.observe(header);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [enabled, headerRef, maxWidth]);
+
+  return enabled && isNarrow;
+}

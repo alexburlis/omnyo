@@ -4,10 +4,12 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderWithoutProviders,
   screen,
   within,
 } from "@testing-library/react";
+import { Profiler, type ReactElement } from "react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   resetPluginLogoStoreForTest,
@@ -24,11 +26,18 @@ import {
   findMessageActionTooltipCollisionBoundary,
   formatShortMessageTime,
   MessageActionBar,
+  MessageColumnWidthContext,
 } from "./MessageActionBar";
+import { createMeasuredWidthSource } from "@/lib/measured-width-source";
 import { TimelineStepRailContext } from "./timeline-step-rail";
 import { buildMessageActions } from "./message-actions";
 
 const TIMESTAMP = Date.UTC(2026, 8, 30, 16, 5);
+
+/** Desktop actions render Radix tooltips, which need the app's provider. */
+function render(ui: ReactElement) {
+  return renderWithoutProviders(ui, { wrapper: TooltipProvider });
+}
 
 afterEach(() => {
   cleanup();
@@ -300,6 +309,188 @@ describe("MessageActionBar", () => {
       "Summarize",
       "Translate",
     ]);
+  });
+
+  it("re-renders on resize only when the inline action count changes", () => {
+    const resizeObserver = installControlledResizeObserver();
+    const onCommit = vi.fn();
+
+    render(
+      <Profiler id="message-action-bar" onRender={onCommit}>
+        <MessageActionBar
+          timestamp={TIMESTAMP}
+          alignment="end"
+          actions={buildMessageActions({
+            messageText: "An answer.",
+            onEdit: vi.fn(),
+            onAddToChat: vi.fn(),
+            onFork: vi.fn(),
+          })}
+        />
+      </Profiler>,
+    );
+    resizeObserver.reportWidth(72);
+    const commitsAtFirstWidth = onCommit.mock.calls.length;
+
+    resizeObserver.reportWidth(73);
+    resizeObserver.reportWidth(74);
+
+    expect(onCommit).toHaveBeenCalledTimes(commitsAtFirstWidth);
+
+    resizeObserver.reportWidth(30);
+
+    expect(onCommit.mock.calls.length).toBeGreaterThan(commitsAtFirstWidth);
+    expect(screen.queryByRole("button", { name: "Copy message" })).toBeNull();
+  });
+
+  it("ignores shared column updates once the row measures its own width, and falls back when detached", () => {
+    const observer = installSharedControlledResizeObserver();
+    const backingColumn = createMeasuredWidthSource();
+    backingColumn.write(320);
+
+    const readSpy = vi.fn(backingColumn.read);
+    const subscribeSpy = vi.fn(backingColumn.subscribe);
+    const sharedColumn = { read: readSpy, subscribe: subscribeSpy };
+    const onCommit = vi.fn();
+
+    const actions = buildMessageActions({
+      messageText: "An answer.",
+      onEdit: vi.fn(),
+      onAddToChat: vi.fn(),
+      onFork: vi.fn(),
+    });
+
+    const view = render(
+      <MessageColumnWidthContext.Provider value={sharedColumn}>
+        <Profiler id="message-action-bar" onRender={onCommit}>
+          <MessageActionBar
+            timestamp={TIMESTAMP}
+            alignment="end"
+            actions={actions}
+          />
+        </Profiler>
+      </MessageColumnWidthContext.Provider>,
+    );
+
+    expect(subscribeSpy).toHaveBeenCalledTimes(1);
+    expect(readSpy).toHaveBeenCalled();
+
+    act(() => {
+      backingColumn.write(72);
+    });
+
+    expect(screen.getByRole("button", { name: "Copy message" })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Fork into new chat" }),
+    ).toBeNull();
+
+    act(() => {
+      observer.trigger(
+        Array.from(observer.observed, (target) => ({
+          target,
+          contentRect: new DOMRect(0, 0, 320, 20),
+          borderBoxSize: [],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        })),
+      );
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Fork into new chat" }),
+    ).toBeTruthy();
+
+    const commitsAfterSlotMeasured = onCommit.mock.calls.length;
+    readSpy.mockClear();
+
+    act(() => {
+      backingColumn.write(30);
+      backingColumn.write(120);
+      backingColumn.write(30);
+    });
+
+    expect(readSpy).not.toHaveBeenCalled();
+    expect(onCommit).toHaveBeenCalledTimes(commitsAfterSlotMeasured);
+    expect(
+      screen.getByRole("button", { name: "Fork into new chat" }),
+    ).toBeTruthy();
+
+    view.rerender(
+      <MessageColumnWidthContext.Provider value={sharedColumn}>
+        <Profiler id="message-action-bar" onRender={onCommit}>
+          <MessageActionBar
+            timestamp={TIMESTAMP}
+            alignment="end"
+            actions={[]}
+          />
+        </Profiler>
+      </MessageColumnWidthContext.Provider>,
+    );
+
+    view.rerender(
+      <MessageColumnWidthContext.Provider value={sharedColumn}>
+        <Profiler id="message-action-bar" onRender={onCommit}>
+          <MessageActionBar
+            timestamp={TIMESTAMP}
+            alignment="end"
+            actions={actions}
+          />
+        </Profiler>
+      </MessageColumnWidthContext.Provider>,
+    );
+
+    expect(screen.queryByRole("button", { name: "Copy message" })).toBeNull();
+
+    act(() => {
+      backingColumn.write(320);
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Fork into new chat" }),
+    ).toBeTruthy();
+  });
+
+  it("ignores ResizeObserver entries without a positive finite width (such as triggerObserved)", () => {
+    const observer = installSharedControlledResizeObserver();
+
+    render(
+      <MessageActionBar
+        timestamp={TIMESTAMP}
+        alignment="end"
+        actions={buildMessageActions({
+          messageText: "An answer.",
+          onEdit: vi.fn(),
+          onAddToChat: vi.fn(),
+          onFork: vi.fn(),
+        })}
+      />,
+    );
+
+    act(() => {
+      observer.triggerObserved();
+      observer.trigger(
+        Array.from(observer.observed, (target) => ({
+          target,
+          contentRect: new DOMRect(0, 0, 0, 20),
+          borderBoxSize: [],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        })),
+      );
+      observer.trigger(
+        Array.from(observer.observed, (target) => ({
+          target,
+          contentRect: new DOMRect(0, 0, Number.NaN, 20),
+          borderBoxSize: [],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        })),
+      );
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Fork into new chat" }),
+    ).toBeTruthy();
   });
 
   it("puts every candidate in the menu when none fit", () => {

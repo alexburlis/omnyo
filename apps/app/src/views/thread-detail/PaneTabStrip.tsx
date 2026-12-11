@@ -1,10 +1,11 @@
 import {
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
@@ -27,6 +28,7 @@ import { PluginItemIcon } from "@/components/plugin/PluginIcon";
 import { ThreadStatusGlyph } from "@/components/thread/ThreadStatusGlyph";
 import { useResolveThreadTitle } from "@/components/thread/ThreadTitleMentions";
 import { useSidebarNavigationThreadSelection } from "@/hooks/queries/sidebar-navigation-query";
+import { createMeasuredWidthSource } from "@/lib/measured-width-source";
 import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
 import {
   usePluginNavPanelChrome,
@@ -49,37 +51,35 @@ export interface PartitionPaneTabsResult {
   hiddenTabs: PaneTab[];
 }
 
-/**
- * Keeps the active tab at natural width (clipping only if the strip itself is
- * narrower than the active tab alone), shrinks inactive tabs down to 100 px,
- * and folds trailing inactive tabs into the `+N` overflow menu.
- */
-export function partitionPaneTabsForWidth({
-  tabs,
-  activeTabId,
-  containerWidth,
-  activeNaturalWidth,
-}: {
+interface PaneTabsFitArgs {
   tabs: readonly PaneTab[];
   activeTabId: string;
   containerWidth: number;
   activeNaturalWidth: number;
-}): PartitionPaneTabsResult {
-  if (tabs.length <= 1 || containerWidth <= 0) {
-    return { visibleTabs: [...tabs], hiddenTabs: [] };
-  }
+}
 
-  const activeIndex = tabs.findIndex((tab) => tab.tabId === activeTabId);
-  const safeActiveIndex = activeIndex === -1 ? 0 : activeIndex;
-  const activeTab = tabs[safeActiveIndex]!;
-  const inactiveTabs = tabs.filter((_, index) => index !== safeActiveIndex);
+/**
+ * How many inactive tabs stay visible beside the active tab. The partition is
+ * fully determined by this count, so components can subscribe to it instead
+ * of the raw strip width.
+ */
+export function countVisibleInactivePaneTabs({
+  tabs,
+  containerWidth,
+  activeNaturalWidth,
+}: PaneTabsFitArgs): number {
+  const inactiveCount = Math.max(0, tabs.length - 1);
+
+  if (tabs.length <= 1 || containerWidth <= 0) {
+    return inactiveCount;
+  }
 
   const allFitWidth =
     activeNaturalWidth +
-    inactiveTabs.length * (INACTIVE_TAB_MIN_WIDTH_PX + TAB_GAP_PX);
+    inactiveCount * (INACTIVE_TAB_MIN_WIDTH_PX + TAB_GAP_PX);
 
   if (allFitWidth <= containerWidth) {
-    return { visibleTabs: [...tabs], hiddenTabs: [] };
+    return inactiveCount;
   }
 
   const remainingForInactive = Math.max(
@@ -91,29 +91,51 @@ export function partitionPaneTabsForWidth({
     remainingForInactive / (INACTIVE_TAB_MIN_WIDTH_PX + TAB_GAP_PX),
   );
 
-  const keepCountFromStart = Math.max(0, visibleInactiveSlots);
-  const keptInactiveIds = new Set<string>();
+  return Math.min(inactiveCount, Math.max(0, visibleInactiveSlots));
+}
 
-  for (
-    let index = 0;
-    index < inactiveTabs.length && keptInactiveIds.size < keepCountFromStart;
-    index += 1
-  ) {
-    keptInactiveIds.add(inactiveTabs[index]!.tabId);
+export function partitionPaneTabsByVisibleInactiveCount(
+  tabs: readonly PaneTab[],
+  activeTabId: string,
+  visibleInactiveCount: number,
+): PartitionPaneTabsResult {
+  if (tabs.length <= 1) {
+    return { visibleTabs: [...tabs], hiddenTabs: [] };
   }
 
+  const activeIndex = tabs.findIndex((tab) => tab.tabId === activeTabId);
+  const safeActiveIndex = activeIndex === -1 ? 0 : activeIndex;
   const visibleTabs: PaneTab[] = [];
   const hiddenTabs: PaneTab[] = [];
+  let keptInactive = 0;
 
-  for (const tab of tabs) {
-    if (tab.tabId === activeTab.tabId || keptInactiveIds.has(tab.tabId)) {
+  tabs.forEach((tab, index) => {
+    if (index === safeActiveIndex) {
+      visibleTabs.push(tab);
+    } else if (keptInactive < visibleInactiveCount) {
+      keptInactive += 1;
       visibleTabs.push(tab);
     } else {
       hiddenTabs.push(tab);
     }
-  }
+  });
 
   return { visibleTabs, hiddenTabs };
+}
+
+/**
+ * Keeps the active tab at natural width (clipping only if the strip itself is
+ * narrower than the active tab alone), shrinks inactive tabs down to 100 px,
+ * and folds trailing inactive tabs into the `+N` overflow menu.
+ */
+export function partitionPaneTabsForWidth(
+  args: PaneTabsFitArgs,
+): PartitionPaneTabsResult {
+  return partitionPaneTabsByVisibleInactiveCount(
+    args.tabs,
+    args.activeTabId,
+    countVisibleInactivePaneTabs(args),
+  );
 }
 
 export function resolveMostUrgentTabTone(
@@ -276,8 +298,21 @@ export function PaneTabStrip({
   const containerRef = useRef<HTMLDivElement>(null);
   const activeTabRef = useRef<HTMLDivElement>(null);
 
-  const [measuredWidth, setMeasuredWidth] = useState(
-    measuredWidthOverride ?? 0,
+  /**
+   * The strip width lives outside React state; the strip subscribes to the
+   * visible-tab count it implies, so a resize re-renders it only when a tab
+   * moves into or out of the overflow menu.
+   */
+  const [stripWidth] = useState(createMeasuredWidthSource);
+
+  /**
+   * A width first measured in the layout effect has no store subscriber yet
+   * (useSyncExternalStore subscribes in a passive effect), so the layout
+   * effect re-renders before paint when it changed the width.
+   */
+  const [, rerenderWithMeasuredWidth] = useReducer(
+    (revision: number) => revision + 1,
+    0,
   );
 
   const [measuredActiveWidth, setMeasuredActiveWidth] = useState(0);
@@ -299,63 +334,114 @@ export function PaneTabStrip({
     [navPanelChrome, resolveThreadTitle, tabs, threads],
   );
 
-  const updateMeasurements = useCallback(() => {
-    const container = containerRef.current;
-
-    if (measuredWidthOverride !== undefined) {
-      setMeasuredWidth(measuredWidthOverride);
-    } else if (container !== null) {
-      const nextWidth = container.clientWidth;
-
-      if (nextWidth > 0) setMeasuredWidth(nextWidth);
-    }
-
-    const activeEl = activeTabRef.current;
-
-    if (activeEl !== null && activeEl.scrollWidth > 0) {
-      setMeasuredActiveWidth(activeEl.scrollWidth);
-    }
-  }, [measuredWidthOverride]);
+  const activePresentation = presentations.get(activeTabId);
+  const activeTitle = activePresentation?.title ?? "";
 
   useLayoutEffect(() => {
-    updateMeasurements();
-  }, [activeTabId, tabs, updateMeasurements]);
+    const activeEl = activeTabRef.current;
+    const rawActiveWidth = activeEl?.scrollWidth ?? 0;
+    const nextActiveWidth = rawActiveWidth > 0 ? rawActiveWidth : 0;
+
+    setMeasuredActiveWidth(nextActiveWidth);
+
+    const container = containerRef.current;
+
+    if (measuredWidthOverride !== undefined || container === null) {
+      return;
+    }
+
+    const nextWidth = container.clientWidth;
+
+    if (nextWidth <= 0) {
+      return;
+    }
+
+    const prevWidth = stripWidth.read() ?? 0;
+
+    const activeWidthForCount =
+      nextActiveWidth > 0
+        ? nextActiveWidth
+        : estimateTabNaturalWidth(activeTitle);
+
+    const beforeCount = countVisibleInactivePaneTabs({
+      tabs,
+      activeTabId,
+      containerWidth: prevWidth,
+      activeNaturalWidth: activeWidthForCount,
+    });
+
+    const afterCount = countVisibleInactivePaneTabs({
+      tabs,
+      activeTabId,
+      containerWidth: nextWidth,
+      activeNaturalWidth: activeWidthForCount,
+    });
+
+    if (stripWidth.write(nextWidth) && afterCount !== beforeCount) {
+      rerenderWithMeasuredWidth();
+    }
+  }, [activeTabId, activeTitle, measuredWidthOverride, stripWidth, tabs]);
 
   useEffect(() => {
     const container = containerRef.current;
 
-    if (container === null || typeof ResizeObserver === "undefined") {
+    if (
+      measuredWidthOverride !== undefined ||
+      container === null ||
+      typeof ResizeObserver === "undefined"
+    ) {
       return;
     }
 
-    const observer = new ResizeObserver(updateMeasurements);
+    const observer = new ResizeObserver(([entry]) => {
+      const inlineSize = entry?.contentBoxSize?.[0]?.inlineSize;
+
+      const rawWidth =
+        typeof inlineSize === "number" &&
+        Number.isFinite(inlineSize) &&
+        inlineSize > 0
+          ? inlineSize
+          : (entry?.contentRect?.width ?? container.clientWidth);
+
+      const nextWidth = Math.floor(rawWidth);
+
+      if (Number.isFinite(nextWidth) && nextWidth > 0) {
+        stripWidth.write(nextWidth);
+      }
+    });
+
     observer.observe(container);
 
     return () => observer.disconnect();
-  }, [updateMeasurements]);
-
-  const activePresentation = presentations.get(activeTabId);
+  }, [measuredWidthOverride, stripWidth]);
 
   const activeNaturalWidth =
     measuredActiveWidth > 0
       ? measuredActiveWidth
-      : estimateTabNaturalWidth(activePresentation?.title ?? "");
+      : estimateTabNaturalWidth(activeTitle);
+
+  const selectVisibleInactiveCount = () =>
+    countVisibleInactivePaneTabs({
+      tabs,
+      activeTabId,
+      containerWidth: measuredWidthOverride ?? stripWidth.read() ?? 0,
+      activeNaturalWidth,
+    });
+
+  const visibleInactiveCount = useSyncExternalStore(
+    stripWidth.subscribe,
+    selectVisibleInactiveCount,
+    selectVisibleInactiveCount,
+  );
 
   const { visibleTabs, hiddenTabs } = useMemo(
     () =>
-      partitionPaneTabsForWidth({
+      partitionPaneTabsByVisibleInactiveCount(
         tabs,
         activeTabId,
-        containerWidth: measuredWidthOverride ?? measuredWidth,
-        activeNaturalWidth,
-      }),
-    [
-      activeNaturalWidth,
-      activeTabId,
-      measuredWidth,
-      measuredWidthOverride,
-      tabs,
-    ],
+        visibleInactiveCount,
+      ),
+    [activeTabId, tabs, visibleInactiveCount],
   );
 
   const mostUrgentHiddenTone = useMemo(

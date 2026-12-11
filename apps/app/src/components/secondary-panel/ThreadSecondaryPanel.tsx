@@ -17,7 +17,7 @@ import { useAtomValue } from "jotai";
 import type { DiffFileEntry } from "@omnyo/server-contract";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
-import { Panel, PanelResizeHandle } from "react-resizable-panels";
+import { PanelResizeHandle } from "react-resizable-panels";
 import { Button } from "@omnyo/shared-ui/button";
 import { HEADER_PANE_ACTION_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
@@ -45,6 +45,7 @@ import {
   CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT,
   useSecondaryPanelMinimum,
 } from "./secondaryPanelSizing";
+import { SecondaryPanelSizedPanel } from "./SecondaryPanelSizedPanel";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import {
   RIGHT_PANEL_TOGGLE_ICON_NAME,
@@ -1674,7 +1675,7 @@ function ThreadSecondaryPanelContent({
         isInspector={isInspector}
         hitTargetRef={resizeHitTargetRef}
       />
-      <Panel
+      <SecondaryPanelSizedPanel
         ref={resizablePanelRef}
         id={resizablePanelId}
         collapsible
@@ -1686,8 +1687,7 @@ function ThreadSecondaryPanelContent({
               : clampedPersistedWidthPercent
             : 0
         }
-        minSize={(1 - minimumSize.max) * 100}
-        maxSize={isConversationCollapsed ? 100 : (1 - minimumSize.min) * 100}
+        isConversationCollapsed={isConversationCollapsed}
         onCollapse={handlePanelCollapse}
         onResize={handlePanelResize}
         order={2}
@@ -1695,7 +1695,7 @@ function ThreadSecondaryPanelContent({
         className="relative min-w-0 overflow-visible"
       >
         {asideMarkup}
-      </Panel>
+      </SecondaryPanelSizedPanel>
     </>
   );
 }
