@@ -1,4 +1,91 @@
+diff --git a/out/asar/asarUtil.js b/out/asar/asarUtil.js
+index 50aa8915b26195aa53fad9d7092fd9e1043badd6..9d29e4f3a9f6fb3417bc746708bfda15b284f975 100644
+--- a/out/asar/asarUtil.js
++++ b/out/asar/asarUtil.js
+@@ -11,7 +11,20 @@ const appFileCopier_1 = require("../util/appFileCopier");
+ const unpackDetector_1 = require("./unpackDetector");
+ const stream_1 = require("stream");
+ const os = require("os");
+-const resolvePath = async (file) => (file && (await (0, fs_1.exists)(file)) ? fs.realpath(file).catch(() => path.resolve(file)) : undefined);
++const resolvedPathCache = new Map();
++const resolvePath = (file) => {
++    if (!file) {
++        return Promise.resolve(undefined);
++    }
++    const cached = resolvedPathCache.get(file);
++    if (cached !== undefined) {
++        return cached;
++    }
++    const pending = (0, fs_1.exists)(file)
++        .then(ok => (ok ? fs.realpath(file).catch(() => path.resolve(file)) : undefined));
++    resolvedPathCache.set(file, pending);
++    return pending;
++};
+ const resolvePaths = async (filepaths) => {
+     return Promise.all(filepaths.map(resolvePath)).then(paths => paths.filter((it) => it != null));
+ };
+@@ -194,7 +207,7 @@ class AsarPackager {
+         };
+         // Handle regular files
+         if (!stat.isSymbolicLink()) {
+-            return { ...baseConfig, type: "file" };
++            return { ...baseConfig, type: "file", sourcePath: file };
+         }
+         // Handle symlinks - make relative to source location
+         let link = await (0, fs_extra_1.readlink)(file);
+diff --git a/out/electron/ElectronFramework.js b/out/electron/ElectronFramework.js
+index c6d8781c580fcb45de10e9be59e38b8411e4a884..b2b0090061520da0274b2af8cadf377eb4229d7a 100644
+--- a/out/electron/ElectronFramework.js
++++ b/out/electron/ElectronFramework.js
+@@ -5,6 +5,8 @@ exports.removeUnusedLanguagesIfNeeded = removeUnusedLanguagesIfNeeded;
+ exports.createElectronFrameworkSupport = createElectronFrameworkSupport;
+ const builder_util_1 = require("builder-util");
+ const fs_extra_1 = require("fs-extra");
++const nodeFs = require("fs/promises");
++const { constants: fsConstants } = require("fs");
+ const path = require("path");
+ const tiny_async_pool_1 = require("tiny-async-pool");
+ const index_1 = require("../index");
+@@ -192,9 +194,19 @@ async function unpack(prepareOptions, downloadOptions, _distMacOsAppName) {
+             const destination = packager.getElectronDestinationDir(prepareOptions.appOutDir);
+             builder_util_1.log.info({ source, destination }, "copying unpacked Electron");
+             await (0, fs_extra_1.emptyDir)(prepareOptions.appOutDir);
+-            await (0, builder_util_1.copyDir)(source, destination, {
+-                isUseHardLink: builder_util_1.DO_NOT_USE_HARD_LINKS,
+-            });
++            if (process.platform === "darwin") {
++                await nodeFs.mkdir(path.dirname(destination), { recursive: true });
++                await nodeFs.cp(source, destination, {
++                    recursive: true,
++                    mode: fsConstants.COPYFILE_FICLONE,
++                    verbatimSymlinks: true,
++                });
++            }
++            else {
++                await (0, builder_util_1.copyDir)(source, destination, {
++                    isUseHardLink: builder_util_1.DO_NOT_USE_HARD_LINKS,
++                });
++            }
+             return false;
+         }
+         throw new Error(`The specified electronDist is neither a zip file nor a directory: ${resolvedDist}. Please provide a valid path to the Electron zip file or cache directory.`);
+diff --git a/out/targets/ArchiveTarget.js b/out/targets/ArchiveTarget.js
+index 13abcfc5af6ed46598fd10f3ab018e21ab7e1f57..3bb3a9da7d51123f81179f9841ab6157ff864034 100644
+--- a/out/targets/ArchiveTarget.js
++++ b/out/targets/ArchiveTarget.js
+@@ -63,7 +63,9 @@ class ArchiveTarget extends core_1.Target {
+                 await (0, archive_1.archive)(format, artifactPath, dirToArchive, archiveOptions);
+                 if (this.isWriteUpdateInfo && format === "zip") {
+                     if (isMac) {
+-                        updateInfo = await (0, differentialUpdateInfoBuilder_1.createBlockmap)(artifactPath, this, packager, artifactName);
++                        if (process.env.OMNYO_SKIP_MAC_BLOCKMAP !== "1") {
++                            updateInfo = await (0, differentialUpdateInfoBuilder_1.createBlockmap)(artifactPath, this, packager, artifactName);
++                        }
+                     }
+                     else {
+                         updateInfo = await (0, differentialUpdateInfoBuilder_1.appendBlockmap)(artifactPath);
 diff --git a/out/targets/appimage/appImageUtil.js b/out/targets/appimage/appImageUtil.js
+index 12f078abd42700857b239b0e53cd568c1b1836b7..25841e35e18ba942507e8e659592eeb711806482 100644
 --- a/out/targets/appimage/appImageUtil.js
 +++ b/out/targets/appimage/appImageUtil.js
 @@ -19,6 +19,7 @@ async function buildStaticRuntimeAppImage(appimageToolVersion, opts) {
@@ -9,3 +96,117 @@ diff --git a/out/targets/appimage/appImageUtil.js b/out/targets/appimage/appImag
          // Copy app directory to stage
          // mksquashfs doesn't support merging, so we copy the entire app dir
          await (0, builder_util_1.copyDir)(appDir, stageDir);
+diff --git a/out/util/macosIconComposer.js b/out/util/macosIconComposer.js
+index f1053dc9a0958f7752c933c4b49089dfb06d77cc..5d5d62848d46f3fbedb352ccec7422b2cf8f15b5 100644
+--- a/out/util/macosIconComposer.js
++++ b/out/util/macosIconComposer.js
+@@ -3,13 +3,15 @@
+ Object.defineProperty(exports, "__esModule", { value: true });
+ exports.generateAssetCatalogForIcon = generateAssetCatalogForIcon;
+ const builder_util_1 = require("builder-util");
++const crypto = require("node:crypto");
++const { constants: fsConstants } = require("node:fs");
+ const fs = require("fs/promises");
+ const os = require("node:os");
+ const path = require("node:path");
+ const plist = require("plist");
+ const semver = require("semver");
+ const INVALID_ACTOOL_VERSION_ERROR = new Error("Failed to check actool version. Is Xcode 26 or higher installed? See output of the `actool --version` CLI command for more details.");
+-async function checkActoolVersion(tmpDir) {
++async function readActoolVersionInfo(tmpDir) {
+     const acToolOutputFileName = path.resolve(tmpDir, "actool.log");
+     let versionInfo = undefined;
+     let acToolOutputFile = null;
+@@ -35,6 +37,31 @@ async function checkActoolVersion(tmpDir) {
+     if (!semver.gte(semver.coerce(acToolVersion), "26.0.0")) {
+         throw new Error(`Unsupported actool version. Must be on actool 26.0.0 or higher but found ${acToolVersion}. Install Xcode 26 or higher to get a supported version of actool.`);
+     }
++    return versionInfo["com.apple.actool.version"];
++}
++async function hashIconDirectory(inputPath) {
++    const entries = [];
++    async function walk(dir, prefix) {
++        const names = (await fs.readdir(dir)).sort();
++        for (const name of names) {
++            const fullPath = path.join(dir, name);
++            const relPath = prefix ? `${prefix}/${name}` : name;
++            const info = await fs.lstat(fullPath);
++            if (info.isDirectory()) {
++                entries.push(["d", relPath]);
++                await walk(fullPath, relPath);
++            }
++            else if (info.isFile()) {
++                const digest = crypto.createHash("sha256").update(await fs.readFile(fullPath)).digest("hex");
++                entries.push(["f", relPath, digest]);
++            }
++            else if (info.isSymbolicLink()) {
++                entries.push(["l", relPath, await fs.readlink(fullPath)]);
++            }
++        }
++    }
++    await walk(inputPath, "");
++    return entries;
+ }
+ /**
+  * Generates an asset catalog and extra assets that are useful for packaging the app.
+@@ -49,8 +76,29 @@ async function generateAssetCatalogForIcon(inputPath) {
+             force: true,
+         });
+     };
++    let cacheEntryDir = null;
+     try {
+-        await checkActoolVersion(tmpDir);
++        const [actoolVersion, inputEntries] = await Promise.all([
++            readActoolVersionInfo(tmpDir),
++            hashIconDirectory(inputPath),
++        ]);
++        const cacheKey = crypto
++            .createHash("sha256")
++            .update(JSON.stringify({ actoolVersion, inputEntries }))
++            .digest("hex")
++            .slice(0, 32);
++        cacheEntryDir = path.join(os.tmpdir(), "omnyo-actool-cache", cacheKey);
++        try {
++            const [assetCatalog, icnsFile] = await Promise.all([
++                fs.readFile(path.resolve(cacheEntryDir, "Assets.car")),
++                fs.readFile(path.resolve(cacheEntryDir, "Icon.icns")),
++            ]);
++            await cleanup();
++            return { assetCatalog, icnsFile };
++        }
++        catch {
++            // Cache miss or incomplete cache entry: compile fresh below.
++        }
+     }
+     catch (error) {
+         await cleanup();
+@@ -91,8 +139,27 @@ async function generateAssetCatalogForIcon(inputPath) {
+             "--platform",
+             "macosx",
+         ]);
+-        const assetCatalog = await fs.readFile(path.resolve(outputPath, "Assets.car"));
+-        const icnsFile = await fs.readFile(path.resolve(outputPath, "Icon.icns"));
++        const [assetCatalog, icnsFile] = await Promise.all([
++            fs.readFile(path.resolve(outputPath, "Assets.car")),
++            fs.readFile(path.resolve(outputPath, "Icon.icns")),
++        ]);
++        if (cacheEntryDir) {
++            const stageCacheDir = `${cacheEntryDir}.tmp-${process.pid}`;
++            try {
++                await fs.rm(stageCacheDir, { recursive: true, force: true });
++                await fs.mkdir(stageCacheDir, { recursive: true });
++                await Promise.all([
++                    fs.copyFile(path.resolve(outputPath, "Assets.car"), path.resolve(stageCacheDir, "Assets.car"), fsConstants.COPYFILE_FICLONE),
++                    fs.copyFile(path.resolve(outputPath, "Icon.icns"), path.resolve(stageCacheDir, "Icon.icns"), fsConstants.COPYFILE_FICLONE),
++                ]);
++                await fs.mkdir(path.dirname(cacheEntryDir), { recursive: true });
++                await fs.rm(cacheEntryDir, { recursive: true, force: true });
++                await fs.rename(stageCacheDir, cacheEntryDir);
++            }
++            catch {
++                await fs.rm(stageCacheDir, { recursive: true, force: true }).catch(() => {});
++            }
++        }
+         return { assetCatalog, icnsFile };
+     }
+     finally {

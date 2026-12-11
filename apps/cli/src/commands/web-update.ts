@@ -104,17 +104,33 @@ export function registerWebUpdateCommands(
               `Web generation ${active.id} (source ${active.sourceCommit}) is active, and this command cannot check that the build contains it. Publish with pnpm private:web, or pass --replace-active ${active.id} only to remove your own live change or when you were explicitly told to replace it.`,
           );
 
-          const { uploadId } = await system.webUpdateBegin({
+          const beginResult = await system.webUpdateBegin({
             build,
             expectedActive,
           });
 
+          const { uploadId } = beginResult;
+
+          const missingSet =
+            beginResult.missingPaths === undefined
+              ? null
+              : new Set(beginResult.missingPaths);
+
+          const filesToUpload =
+            missingSet === null
+              ? build.files
+              : build.files.filter((file) => missingSet.has(file.path));
+
+          const reusedCount = build.files.length - filesToUpload.length;
+
           console.error(
-            `Web upload ${uploadId}: ${build.sourceCommit}, ${build.files.length} verified files.`,
+            `Web upload ${uploadId}: ${build.sourceCommit}, ${build.files.length} verified files (${filesToUpload.length} to upload, ${reusedCount} reused).`,
           );
 
           try {
-            const upload = async (file: (typeof build.files)[number]) => {
+            const readVerifiedFile = async (
+              file: (typeof build.files)[number],
+            ) => {
               const path = join(directory, file.path);
               const entry = await lstat(path);
 
@@ -127,23 +143,144 @@ export function registerWebUpdateCommands(
                 createHash("sha256").update(bytes).digest("hex") !== file.sha256
               )
                 throw new Error("Web build bytes changed after verification.");
-              await system.webUpdateUpload({
-                uploadId,
+
+              return {
                 path: file.path,
                 content: bytes.toString("base64"),
+                rawSize: bytes.length,
+              };
+            };
+
+            const MAX_BATCH_FILES = 64;
+            const MAX_BATCH_RAW_BYTES = 12 * 1024 * 1024;
+            const UPLOAD_CONCURRENCY = 4;
+
+            const runPool = async <T>(
+              items: readonly T[],
+              limit: number,
+              worker: (item: T) => Promise<void>,
+            ) => {
+              if (items.length === 0) return;
+
+              let nextIndex = 0;
+              let hasError = false;
+              let firstError: unknown;
+              const workerCount = Math.min(limit, items.length);
+
+              await Promise.allSettled(
+                Array.from({ length: workerCount }, async () => {
+                  while (!hasError) {
+                    const index = nextIndex;
+                    nextIndex += 1;
+
+                    if (index >= items.length) return;
+                    const item = items[index];
+
+                    if (item === undefined) continue;
+
+                    try {
+                      await worker(item);
+                    } catch (error) {
+                      if (!hasError) {
+                        hasError = true;
+                        firstError = error;
+                      }
+                    }
+                  }
+                }),
+              );
+
+              if (hasError) throw firstError;
+            };
+
+            const uploadSingleFiles = async (
+              files: (typeof filesToUpload)[number][],
+            ) => {
+              await runPool(files, UPLOAD_CONCURRENCY, async (file) => {
+                const verified = await readVerifiedFile(file);
+
+                await system.webUpdateUpload({
+                  uploadId,
+                  path: verified.path,
+                  content: verified.content,
+                });
               });
             };
 
-            for (let index = 0; index < build.files.length; index += 4) {
-              const results = await Promise.allSettled(
-                build.files.slice(index, index + 4).map(upload),
+            const uploadBatch = async (
+              batch: (typeof filesToUpload)[number][],
+            ) => {
+              const verifiedFiles = await Promise.all(
+                batch.map(readVerifiedFile),
               );
 
-              const failure = results.find(
-                (result) => result.status === "rejected",
-              );
+              await system.webUpdateUploadBatch({
+                uploadId,
+                files: verifiedFiles.map(({ path, content }) => ({
+                  path,
+                  content,
+                })),
+              });
+            };
 
-              if (failure?.status === "rejected") throw failure.reason;
+            const supportsBatchEndpoint = Array.isArray(
+              beginResult.missingPaths,
+            );
+
+            if (!supportsBatchEndpoint) {
+              await uploadSingleFiles(filesToUpload);
+            } else {
+              const batches: Array<(typeof filesToUpload)[number][]> = [];
+              let currentBatch: (typeof filesToUpload)[number][] = [];
+              let currentBatchBytes = 0;
+
+              for (const file of filesToUpload) {
+                if (
+                  currentBatch.length > 0 &&
+                  (currentBatch.length >= MAX_BATCH_FILES ||
+                    currentBatchBytes + file.size > MAX_BATCH_RAW_BYTES)
+                ) {
+                  batches.push(currentBatch);
+                  currentBatch = [];
+                  currentBatchBytes = 0;
+                }
+
+                currentBatch.push(file);
+                currentBatchBytes += file.size;
+              }
+
+              if (currentBatch.length > 0) {
+                batches.push(currentBatch);
+              }
+
+              if (batches.length > 0) {
+                let batch0Supported = true;
+
+                try {
+                  await uploadBatch(batches[0]!);
+                } catch (err) {
+                  const statusCode =
+                    typeof err === "object" && err !== null && "status" in err
+                      ? Number(err.status)
+                      : 0;
+
+                  if (statusCode === 404 || statusCode === 405) {
+                    batch0Supported = false;
+                  } else {
+                    throw err;
+                  }
+                }
+
+                if (!batch0Supported) {
+                  await uploadSingleFiles(filesToUpload);
+                } else if (batches.length > 1) {
+                  await runPool(
+                    batches.slice(1),
+                    UPLOAD_CONCURRENCY,
+                    uploadBatch,
+                  );
+                }
+              }
             }
 
             const result = await system.webUpdateApply({
@@ -156,7 +293,7 @@ export function registerWebUpdateCommands(
                 "Web interface published. Reload the page when ready; running chats continue.",
               );
           } finally {
-            await system.webUpdateAbort({ uploadId });
+            await system.webUpdateAbort({ uploadId }).catch(() => undefined);
           }
         },
       ),

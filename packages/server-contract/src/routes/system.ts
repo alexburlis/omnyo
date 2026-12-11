@@ -60,6 +60,7 @@ import {
   webUpdateApplySchema,
   webUpdateBeginSchema,
   webUpdateRollbackSchema,
+  webUpdateUploadBatchSchema,
   webUpdateUploadSchema,
   type WebUpdateStatus,
 } from "../api/web-update.js";
@@ -301,12 +302,17 @@ export const systemRoutes = {
   webUpdateBegin: postRoute(
     "/system/web-update/begin",
     jsonRequest(webUpdateBeginSchema),
-    jsonResponse<{ uploadId: string }>(),
+    jsonResponse<{ uploadId: string; missingPaths?: string[] }>(),
   ),
   webUpdateUpload: postRoute(
     "/system/web-update/upload",
     jsonRequest(webUpdateUploadSchema),
     jsonResponse<{ ok: true }>(),
+  ),
+  webUpdateUploadBatch: postRoute(
+    "/system/web-update/upload-batch",
+    jsonRequest(webUpdateUploadBatchSchema),
+    jsonResponse<{ ok: true; uploaded: number }>(),
   ),
   webUpdateApply: postRoute(
     "/system/web-update/apply",

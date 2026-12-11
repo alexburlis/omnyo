@@ -20,7 +20,7 @@ import { columnWidths, printBorderlessTable } from "../table.js";
 import { confirmDestructiveAction, outputJson } from "./helpers.js";
 import { resolveMachineId, selectMachines } from "./machine.js";
 
-const APP_UPDATE_POLL_INTERVAL_MS = 1_000;
+const APP_UPDATE_POLL_INTERVAL_MS = 250;
 
 const APP_UPDATE_WAIT_TIMEOUT_MS = 15 * 60 * 1000;
 
@@ -488,11 +488,18 @@ function registerAppUpdateCommands(
   app
     .command("status", { isDefault: true })
     .description("Show whether Omnyo can update itself and what is available")
+    .option(
+      "--no-check",
+      "Read cached status without querying the remote update feed",
+    )
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: AppUpdateStatusOptions) => {
+      action(async (opts: AppUpdateStatusOptions & { check?: boolean }) => {
         const sdk = createCliOmnyoSdk(getUrl());
-        const status = await sdk.system.appUpdate({ force: true });
+
+        const status = await sdk.system.appUpdate({
+          force: opts.check !== false,
+        });
 
         if (outputJson(opts, status)) return;
         printAppUpdateStatus(status);

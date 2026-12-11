@@ -60,9 +60,29 @@ try {
   gate = "archive binding";
 
   await verifyPrivateUpdateArchiveMatchesApp(file, appRoot);
+  const beforeStat = await stat(file, { bigint: true });
   const hash = createHash("sha512");
 
   for await (const chunk of createReadStream(file)) hash.update(chunk);
+
+  const sha512 = hash.digest("base64");
+  const afterStat = await stat(file, { bigint: true });
+
+  const preverifiedSha512 =
+    beforeStat.dev === afterStat.dev &&
+    beforeStat.ino === afterStat.ino &&
+    beforeStat.size === afterStat.size &&
+    beforeStat.mtimeNs === afterStat.mtimeNs &&
+    beforeStat.ctimeNs === afterStat.ctimeNs
+      ? {
+          dev: afterStat.dev,
+          ino: afterStat.ino,
+          size: afterStat.size,
+          mtimeNs: afterStat.mtimeNs,
+          ctimeNs: afterStat.ctimeNs,
+          sha512,
+        }
+      : undefined;
 
   const release: PrivateReleaseInfo = {
     version: installed.version,
@@ -70,8 +90,8 @@ try {
     files: [
       {
         url: basename(file),
-        sha512: hash.digest("base64"),
-        size: (await stat(file)).size,
+        sha512,
+        size: Number(afterStat.size),
       },
     ],
     omnyoPrivate: {
@@ -88,6 +108,7 @@ try {
     currentVersion: "0.0.0",
     expectedAppId,
     expectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+    preverifiedSha512,
   });
   gate = "output creation";
   await writeFile(output, stringify(release, { schema: "yaml-1.1" }), {

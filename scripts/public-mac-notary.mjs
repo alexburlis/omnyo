@@ -67,36 +67,26 @@ async function main() {
     throw new Error("notary-credentials-unavailable");
 
   if (!check) {
-    stage = "verify-signature";
-    await execute(codesign, ["--verify", "--deep", "--strict", app], {
-      env,
-      timeout: 60000,
-    });
+    stage = "verify-signature-and-team";
 
-    stage = "verify-signing-team";
-
-    const identity = await execute(codesign, ["-dv", "--verbose=4", app], {
-      env,
-      timeout: 30000,
-    });
+    const [, identity] = await Promise.all([
+      execute(codesign, ["--verify", "--deep", "--strict", app], {
+        env,
+        timeout: 60000,
+      }),
+      execute(codesign, ["-dv", "--verbose=4", app], {
+        env,
+        timeout: 30000,
+      }),
+    ]);
 
     if (!/^TeamIdentifier=Z7T4C33A35$/mu.test(identity.stderr))
       throw new Error("notary-signing-team-differs");
-  } else {
-    stage = "verify-signing-identity";
-
-    const identities = await execute(
-      "/usr/bin/security",
-      ["find-identity", "-v", "-p", "codesigning"],
-      { env, timeout: 30000 },
-    );
-
-    if (!identities.stdout.includes("Z7T4C33A35"))
-      throw new Error("notary-signing-team-unavailable");
   }
 
   if (signatureOnly) {
     stage = "write-result";
+    const [sha256, info] = await Promise.all([digest(archive), stat(archive)]);
     await writeFile(
       resultPath,
       JSON.stringify(
@@ -113,8 +103,8 @@ async function main() {
           },
           stapled: false,
           archive: {
-            sha256: await digest(archive),
-            bytes: (await stat(archive)).size,
+            sha256,
+            bytes: info.size,
           },
         },
         null,
@@ -140,23 +130,35 @@ async function main() {
     );
 
     if (check) {
-      stage = "read-notary-history";
-      await execute(
-        xcrun,
-        [
-          "notarytool",
-          "history",
-          "--key",
-          key,
-          "--key-id",
-          process.env.ASC_KEY_ID,
-          "--issuer",
-          process.env.ASC_ISSUER_ID,
-          "--output-format",
-          "json",
-        ],
-        { env, timeout: 60000, maxBuffer: 1024 ** 2 },
-      );
+      stage = "verify-signing-and-notary";
+
+      const [identities] = await Promise.all([
+        execute(
+          "/usr/bin/security",
+          ["find-identity", "-v", "-p", "codesigning"],
+          { env, timeout: 30000 },
+        ),
+        execute(
+          xcrun,
+          [
+            "notarytool",
+            "history",
+            "--key",
+            key,
+            "--key-id",
+            process.env.ASC_KEY_ID,
+            "--issuer",
+            process.env.ASC_ISSUER_ID,
+            "--output-format",
+            "json",
+          ],
+          { env, timeout: 60000, maxBuffer: 1024 ** 2 },
+        ),
+      ]);
+
+      if (!identities.stdout.includes("Z7T4C33A35"))
+        throw new Error("notary-signing-team-unavailable");
+
       await writeFile(
         resultPath,
         JSON.stringify({
@@ -229,6 +231,12 @@ async function main() {
     await rename(staged, archive);
     staged = null;
     stage = "write-result";
+
+    const [archiveSha256, archiveInfo] = await Promise.all([
+      digest(archive),
+      stat(archive),
+    ]);
+
     await writeFile(
       resultPath,
       JSON.stringify(
@@ -242,8 +250,8 @@ async function main() {
           notarization: { id: notarization.id, status: notarization.status },
           stapled: true,
           archive: {
-            sha256: await digest(archive),
-            bytes: (await stat(archive)).size,
+            sha256: archiveSha256,
+            bytes: archiveInfo.size,
           },
         },
         null,

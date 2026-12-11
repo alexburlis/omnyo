@@ -145,6 +145,8 @@ export function desktopBuildSelection(channel) {
     privateContinuity: channel !== "public-beta",
     outputDirectory: channel === "public-beta" ? "dist-public-beta" : "dist",
     excludedArtifacts:
-      channel === "public-beta" ? ["private-electron-trust-probe.cjs"] : [],
+      channel === "public-beta"
+        ? ["private-electron-trust-probe.cjs", "**/*.map"]
+        : [],
   };
 }

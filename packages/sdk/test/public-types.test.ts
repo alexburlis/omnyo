@@ -410,6 +410,7 @@ type ExpectedSystemKey =
   | "webUpdateStatus"
   | "webUpdateBegin"
   | "webUpdateUpload"
+  | "webUpdateUploadBatch"
   | "webUpdateApply"
   | "webUpdateAbort"
   | "webUpdateRollback"

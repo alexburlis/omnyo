@@ -1,0 +1,73 @@
+diff --git a/lib/asar.js b/lib/asar.js
+index fd94e84..a2a033a 100644
+--- a/lib/asar.js
++++ b/lib/asar.js
+@@ -209,6 +209,7 @@ async function createPackageFromStreams(dest, streams) {
+                     link: undefined,
+                     mode: stream.stat.mode,
+                     unpack: stream.unpacked,
++                    sourcePath: stream.sourcePath,
+                 });
+                 return filesystem.insertFile(filename, stream.streamGenerator, stream.unpacked, {
+                     type: 'file',
+diff --git a/lib/disk.js b/lib/disk.js
+index 2a47772..911c5d6 100644
+--- a/lib/disk.js
++++ b/lib/disk.js
+@@ -41,6 +41,8 @@ exports.uncacheFilesystem = uncacheFilesystem;
+ exports.uncacheAll = uncacheAll;
+ exports.readFileSync = readFileSync;
+ const path = __importStar(require("path"));
++const nodeFsPromises = __importStar(require("fs/promises"));
++const { constants: nodeFsConstants } = __importStar(require("fs"));
+ const wrapped_fs_1 = __importDefault(require("./wrapped-fs"));
+ const pickle_1 = require("./pickle");
+ const filesystem_1 = require("./filesystem");
+@@ -95,6 +97,7 @@ async function streamFilesystem(dest, filesystem, lists) {
+     var _a, e_1, _b, _c;
+     const out = await createFilesystemWriteStream(filesystem, dest);
+     const { files, links } = lists;
++    const unpackedQueue = [];
+     try {
+         for (var _d = true, files_1 = __asyncValues(files), files_1_1; files_1_1 = await files_1.next(), _a = files_1_1.done, !_a; _d = true) {
+             _c = files_1_1.value;
+@@ -102,10 +105,7 @@ async function streamFilesystem(dest, filesystem, lists) {
+             const file = _c;
+             // the file should not be packed into archive
+             if (file.unpack) {
+-                const targetFile = path.join(`${dest}.unpacked`, file.filename);
+-                await wrapped_fs_1.default.mkdirp(path.dirname(targetFile));
+-                const writeStream = wrapped_fs_1.default.createWriteStream(targetFile, { mode: file.mode });
+-                await pipeline(file.streamGenerator(), writeStream);
++                unpackedQueue.push(file);
+             }
+             else {
+                 await streamTransformedFile(file.streamGenerator(), out);
+@@ -119,6 +119,27 @@ async function streamFilesystem(dest, filesystem, lists) {
+         }
+         finally { if (e_1) throw e_1.error; }
+     }
++    if (unpackedQueue.length > 0) {
++        const unpackedRoot = `${dest}.unpacked`;
++        const dirs = [...new Set(unpackedQueue.map((file) => path.dirname(path.join(unpackedRoot, file.filename))))];
++        for (let offset = 0; offset < dirs.length; offset += 32) {
++            await Promise.all(dirs.slice(offset, offset + 32).map((dir) => wrapped_fs_1.default.mkdirp(dir)));
++        }
++        for (let offset = 0; offset < unpackedQueue.length; offset += 32) {
++            await Promise.all(unpackedQueue.slice(offset, offset + 32).map(async (file) => {
++                const targetFile = path.join(unpackedRoot, file.filename);
++                if (file.sourcePath) {
++                    await nodeFsPromises.copyFile(file.sourcePath, targetFile, nodeFsConstants.COPYFILE_FICLONE);
++                    if (file.mode !== undefined) {
++                        await nodeFsPromises.chmod(targetFile, file.mode & 0o7777);
++                    }
++                    return;
++                }
++                const writeStream = wrapped_fs_1.default.createWriteStream(targetFile, { mode: file.mode });
++                await pipeline(file.streamGenerator(), writeStream);
++            }));
++        }
++    }
+     for (const file of links.filter((f) => f.unpack && f.link)) {
+         // the symlink needs to be recreated outside in .unpacked
+         await createSymlink(dest, file.filename, file.link);

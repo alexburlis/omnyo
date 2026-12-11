@@ -57,6 +57,11 @@ export function registerWebUpdateRoutes(app: Hono, service: WebUpdateService) {
 
     return context.json(await service.upload(input));
   });
+  post(routes.webUpdateUploadBatch, async (context, input) => {
+    authorize(context);
+
+    return context.json(await service.uploadBatch(input));
+  });
   post(routes.webUpdateApply, async (context, input) => {
     authorize(context);
 

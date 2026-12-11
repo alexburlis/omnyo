@@ -84,46 +84,47 @@ export async function buildHostArtifact({ packageRoot, protocolVersion }) {
     await mkdir(join(stage, "dist"), { recursive: true });
     await mkdir(join(stage, "host-daemon/dist"), { recursive: true });
 
-    await copyPrivateSdkArtifact(
-      join(packageRoot, "dist", "plugin-sdk"),
-      join(stage, "dist", "plugin-sdk"),
-    );
-
-    for (const name of [
-      "omnyo-app.js",
-      "omnyo-host-daemon.js",
-      "omnyo.js",
-      "machine-state.mjs",
-      "state-admission.mjs",
-      "runtime-identity-verifier.js",
-    ]) {
-      const target = join(stage, "dist", name);
-      await copyFile(
-        join(packageRoot, "dist", name),
-        target,
+    await Promise.all([
+      copyPrivateSdkArtifact(
+        join(packageRoot, "dist", "plugin-sdk"),
+        join(stage, "dist", "plugin-sdk"),
+      ),
+      ...[
+        "omnyo-app.js",
+        "omnyo-host-daemon.js",
+        "omnyo.js",
+        "machine-state.mjs",
+        "state-admission.mjs",
+        "runtime-identity-verifier.js",
+      ].map(async (name) => {
+        const target = join(stage, "dist", name);
+        await copyFile(
+          join(packageRoot, "dist", name),
+          target,
+          constants.COPYFILE_FICLONE,
+        );
+        await chmod(target, 0o755);
+      }),
+      Promise.all(
+        daemonFiles.map((name) =>
+          copyFile(
+            join(packageRoot, "host-daemon/dist", name),
+            join(stage, "host-daemon/dist", name),
+            constants.COPYFILE_FICLONE,
+          ),
+        ),
+      ).then(() => chmod(join(stage, "host-daemon/dist/omnyo"), 0o755)),
+      cp(
+        join(packageRoot, "host-daemon/dist/omnyo-chunks"),
+        join(stage, "host-daemon/dist/omnyo-chunks"),
+        { recursive: true, mode: constants.COPYFILE_FICLONE },
+      ),
+      copyFile(
+        join(packageRoot, "README.md"),
+        join(stage, "README.md"),
         constants.COPYFILE_FICLONE,
-      );
-      await chmod(target, 0o755);
-    }
-
-    for (const name of daemonFiles)
-      await copyFile(
-        join(packageRoot, "host-daemon/dist", name),
-        join(stage, "host-daemon/dist", name),
-        constants.COPYFILE_FICLONE,
-      );
-    await chmod(join(stage, "host-daemon/dist/omnyo"), 0o755);
-    await cp(
-      join(packageRoot, "host-daemon/dist/omnyo-chunks"),
-      join(stage, "host-daemon/dist/omnyo-chunks"),
-      { recursive: true, mode: constants.COPYFILE_FICLONE },
-    );
-
-    await copyFile(
-      join(packageRoot, "README.md"),
-      join(stage, "README.md"),
-      constants.COPYFILE_FICLONE,
-    );
+      ),
+    ]);
 
     await writeFile(
       join(stage, "package.json"),

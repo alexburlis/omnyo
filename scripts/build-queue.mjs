@@ -472,7 +472,7 @@ export async function withBuildQueue(options, fn) {
   const scope = resolveScopeOption(opts, priority, cwd, label);
   const preemptible = opts.preemptible !== false;
   const timeoutMs = opts.timeoutMs ?? 30 * 60_000;
-  const pollMs = opts.pollMs ?? 200;
+  const pollMs = opts.pollMs ?? 150;
 
   const heldTicketId = process.env.OMNYO_BUILD_QUEUE_HELD?.trim();
 
@@ -692,7 +692,7 @@ function parseCliArgs(argv) {
   let supersedeScope;
   let preemptible = true;
   let timeoutMs = 30 * 60_000;
-  let pollMs = 200;
+  let pollMs = 150;
   let status = false;
   let json = false;
   let help = false;

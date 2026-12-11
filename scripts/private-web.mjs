@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
   computeWebCompatibilityHash,
+  runtimeInputPaths,
   uncommittedBuildInputs,
   writeWebBuildManifest,
 } from "./web-build-manifest.mjs";
@@ -162,6 +163,32 @@ async function webStatus() {
   return JSON.parse(stdout);
 }
 
+async function appUpdateStatus() {
+  for (const args of [
+    ["updates", "app", "status", "--no-check", "--json"],
+    ["updates", "app", "--json"],
+  ]) {
+    try {
+      const { stdout } = await execFileAsync(omnyo, args, { cwd: repoRoot });
+
+      return JSON.parse(stdout);
+    } catch (error) {
+      const stderr = error?.stderr ? String(error.stderr) : "";
+
+      if (
+        args.includes("--no-check") &&
+        /unknown option '--no-check'/u.test(stderr)
+      ) {
+        continue;
+      }
+
+      return null;
+    }
+  }
+
+  return null;
+}
+
 async function isAncestor(ancestor, commit) {
   try {
     await execFileAsync(
@@ -184,27 +211,41 @@ async function main() {
     await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: repoRoot })
   ).stdout.trim();
 
-  const uncommitted = await uncommittedBuildInputs({ repoRoot, commit });
+  const runtimeInputs = await runtimeInputPaths({ repoRoot, commit });
+
+  const [uncommitted, compatibilityHash, status, appStatus] = await Promise.all(
+    [
+      uncommittedBuildInputs({ repoRoot, commit, runtimeInputs }),
+      computeWebCompatibilityHash({ repoRoot, commit, runtimeInputs }),
+      prepareOnly ? Promise.resolve(null) : webStatus(),
+      prepareOnly ? Promise.resolve(null) : appUpdateStatus(),
+    ],
+  );
 
   if (uncommitted.length > 0)
     fail(
       `commit or remove these build input changes first:\n  ${uncommitted.join("\n  ")}`,
     );
 
-  let status = null;
-
   if (!prepareOnly) {
-    status = await webStatus();
+    const activityPhase = appStatus?.activity?.phase;
+
+    const isDrainingOrRestarting =
+      appStatus?.newTurnsPausedForUpdate === true ||
+      activityPhase === "draining" ||
+      activityPhase === "restarting" ||
+      (activityPhase === "preparing" &&
+        appStatus?.activity?.step === "Draining for restart");
+
+    if (isDrainingOrRestarting)
+      fail(
+        `an app update is already in progress (${activityPhase ?? "draining"}); wait for restart before publishing a web update.`,
+      );
 
     if (!status.supported)
       fail(
         "the server's runtime has no packaged web-build.json, so it cannot take web-only updates. Ship a full Omnyo release.",
       );
-
-    const compatibilityHash = await computeWebCompatibilityHash({
-      repoRoot,
-      commit,
-    });
 
     if (compatibilityHash !== status.compatibilityHash)
       fail(
@@ -220,17 +261,17 @@ async function main() {
       );
   }
 
-  await run("pnpm", [
-    "exec",
-    "turbo",
-    "run",
-    "build",
-    "--filter=@omnyo/app^...",
-  ]);
+  await run("pnpm", ["exec", "turbo", "run", "topo", "--filter=@omnyo/app"]);
 
   await run("pnpm", ["--filter", "@omnyo/app", "run", "build"]);
 
-  const build = await writeWebBuildManifest({ repoRoot, distDirectory });
+  const build = await writeWebBuildManifest({
+    repoRoot,
+    distDirectory,
+    runtimeInputs,
+    compatibilityHash,
+    compatibilityHashCommit: commit,
+  });
 
   if (build.sourceCommit !== commit)
     fail(`the web build is stamped ${build.sourceCommit}, not ${commit}`);
@@ -241,23 +282,48 @@ async function main() {
 
   if (prepareOnly) return;
 
-  await uploadPrivateWebSourcemaps({
-    distDirectory,
-    sourcemapsDirectory,
-    skipSourcemaps,
-    requireSourcemaps,
-  });
+  const applyUpdate = async () => {
+    const { stdout } = await execFileAsync(
+      omnyo,
+      [
+        "updates",
+        "web",
+        "apply",
+        "--directory",
+        distDirectory,
+        "--json",
+        ...(status.active ? ["--replace-active", status.active.id] : []),
+      ],
+      { cwd: repoRoot, maxBuffer: 10 * 1024 ** 2 },
+    );
 
-  await run(omnyo, [
-    "updates",
-    "web",
-    "apply",
-    "--directory",
-    distDirectory,
-    ...(status.active ? ["--replace-active", status.active.id] : []),
-  ]);
+    return JSON.parse(stdout);
+  };
 
-  const applied = await webStatus();
+  let applied;
+
+  if (requireSourcemaps) {
+    await uploadPrivateWebSourcemaps({
+      distDirectory,
+      sourcemapsDirectory,
+      skipSourcemaps,
+      requireSourcemaps,
+    });
+    applied = await applyUpdate();
+  } else {
+    const [, applyOutcome] = await Promise.allSettled([
+      uploadPrivateWebSourcemaps({
+        distDirectory,
+        sourcemapsDirectory,
+        skipSourcemaps,
+        requireSourcemaps,
+      }),
+      applyUpdate(),
+    ]);
+
+    if (applyOutcome.status === "rejected") throw applyOutcome.reason;
+    applied = applyOutcome.value;
+  }
 
   if (applied.active?.sourceCommit !== commit)
     fail(

@@ -181,39 +181,93 @@ export async function markNpmRevisionActivated(
   }
 }
 
-async function runtimeTreeDigest(root: string): Promise<string> {
-  const records: Array<
-    | { path: string; link: string }
-    | { path: string; directory: true }
-    | { path: string; bytes: number; sha256: string }
-  > = [];
+function compareTreePaths(left: string, right: string): number {
+  const leftSegments = left.split("/");
+  const rightSegments = right.split("/");
+  const count = Math.min(leftSegments.length, rightSegments.length);
 
-  async function walk(relative: string): Promise<void> {
-    for (const name of (
-      await readdir(relative ? join(root, relative) : root)
-    ).sort()) {
-      if (!relative && name === ".publication.json") continue;
-      const path = relative ? relative + "/" + name : name;
-      const entry = await lstat(join(root, path));
+  for (let index = 0; index < count; index += 1) {
+    const a = leftSegments[index]!;
+    const b = rightSegments[index]!;
 
-      if (entry.isSymbolicLink())
-        records.push({ path, link: await readlink(join(root, path)) });
-      else if (entry.isDirectory()) {
-        records.push({ path, directory: true });
-        await walk(path);
-      } else if (entry.isFile()) {
-        const bytes = await readFile(join(root, path));
-        records.push({
-          path,
-          bytes: bytes.length,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-        });
-      } else
-        throw new Error("Runtime publication contains an unsupported file.");
-    }
+    if (a !== b) return a < b ? -1 : 1;
   }
 
-  await walk("");
+  return leftSegments.length - rightSegments.length;
+}
+
+async function runtimeTreeDigest(root: string): Promise<string> {
+  type TreeRecord =
+    | { path: string; link: string }
+    | { path: string; directory: true }
+    | { path: string; bytes: number; sha256: string };
+
+  const entries: Array<{
+    path: string;
+    kind: "symlink" | "directory" | "file";
+  }> = [];
+
+  async function collect(relative: string): Promise<void> {
+    const names = (
+      await readdir(relative ? join(root, relative) : root)
+    ).sort();
+
+    await Promise.all(
+      names.map(async (name) => {
+        if (!relative && name === ".publication.json") return;
+        const path = relative ? relative + "/" + name : name;
+        const info = await lstat(join(root, path));
+
+        if (info.isSymbolicLink()) {
+          entries.push({ path, kind: "symlink" });
+        } else if (info.isDirectory()) {
+          entries.push({ path, kind: "directory" });
+          await collect(path);
+        } else if (info.isFile()) {
+          entries.push({ path, kind: "file" });
+        } else {
+          throw new Error("Runtime publication contains an unsupported file.");
+        }
+      }),
+    );
+  }
+
+  await collect("");
+  entries.sort((left, right) => compareTreePaths(left.path, right.path));
+
+  const records = new Array<TreeRecord>(entries.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(32, Math.max(1, entries.length));
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const index = nextIndex;
+        nextIndex += 1;
+
+        if (index >= entries.length) return;
+        const item = entries[index];
+
+        if (item === undefined) continue;
+
+        if (item.kind === "symlink") {
+          records[index] = {
+            path: item.path,
+            link: await readlink(join(root, item.path)),
+          };
+        } else if (item.kind === "directory") {
+          records[index] = { path: item.path, directory: true };
+        } else {
+          const bytes = await readFile(join(root, item.path));
+          records[index] = {
+            path: item.path,
+            bytes: bytes.length,
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+          };
+        }
+      }
+    }),
+  );
 
   return createHash("sha256").update(JSON.stringify(records)).digest("hex");
 }

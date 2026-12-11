@@ -45,9 +45,9 @@ async function assertPathExists(pathToCheck, label) {
   }
 }
 
-async function copyBuildOutput({ from, label, to }) {
+async function copyBuildOutput({ from, label, to, excludeSuffixes = [] }) {
   await assertPathExists(from, label);
-  await copyDirectory({ from, to });
+  await copyDirectory({ from, to, excludeSuffixes });
 }
 
 async function buildPublicSdkDeclarationsStep() {
@@ -91,9 +91,12 @@ async function copyFilteredHostDaemonOutput() {
       .filter((entry) => {
         const relative = `host-daemon/dist/${entry.name}`;
 
-        return packageJson.files.some(
-          (included) =>
-            included === relative || included.startsWith(`${relative}/`),
+        return (
+          !entry.name.endsWith(".map") &&
+          packageJson.files.some(
+            (included) =>
+              included === relative || included.startsWith(`${relative}/`),
+          )
         );
       })
       .map((entry) => {
@@ -105,6 +108,7 @@ async function copyFilteredHostDaemonOutput() {
               force: false,
               mode: fsConstants.COPYFILE_FICLONE,
               recursive: true,
+              filter: (src) => !src.endsWith(".map"),
             })
           : copyFile(from, to, fsConstants.COPYFILE_FICLONE);
       }),
@@ -152,6 +156,7 @@ const stages = await Promise.allSettled([
           executable: true,
           outfile: resolve(packageRoot, "dist", outputName),
           packageRoot,
+          sourcemap: false,
         }),
       ),
       copyPrivateSdkArtifact(
@@ -163,18 +168,21 @@ const stages = await Promise.allSettled([
         entryPoint: resolve(packageRoot, "src", "public-sdk.ts"),
         outfile: resolve(packageRoot, "dist", "index.js"),
         packageRoot,
+        sourcemap: false,
       }),
       buildNodeEsmEntry({
         cleanDist: false,
         entryPoint: resolve(packageRoot, "src", "state-admission.ts"),
         outfile: resolve(packageRoot, "dist", "state-admission.mjs"),
         packageRoot,
+        sourcemap: false,
       }),
       buildNodeEsmEntry({
         cleanDist: false,
         entryPoint: resolve(packageRoot, "src", "machine-state.ts"),
         outfile: resolve(packageRoot, "dist", "machine-state.mjs"),
         packageRoot,
+        sourcemap: false,
       }),
       buildNodeEsmEntry({
         cleanDist: false,
@@ -182,12 +190,14 @@ const stages = await Promise.allSettled([
         executable: true,
         outfile: resolve(packageRoot, "dist", "launchd-supervisor.mjs"),
         packageRoot,
+        sourcemap: false,
       }),
       buildNodeEsmEntry({
         cleanDist: false,
         entryPoint: resolve(scriptsDir, "prune-omnyo-chunks.mjs"),
         outfile: resolve(packageRoot, "dist", "prune-omnyo-chunks.mjs"),
         packageRoot,
+        sourcemap: false,
       }),
       buildNodeEsmEntry({
         cleanDist: false,
@@ -200,6 +210,7 @@ const stages = await Promise.allSettled([
         ),
         outfile: resolve(packageRoot, "dist", "runtime-identity-verifier.js"),
         packageRoot,
+        sourcemap: false,
       }),
     ]);
   }),
@@ -216,11 +227,13 @@ const stages = await Promise.allSettled([
   runBuildStep("server-and-builtin-assets", async () => {
     await Promise.all([
       copyBuildOutput({
+        excludeSuffixes: [".map"],
         from: resolve(workspaceRoot, "apps", "server", "dist"),
         label: "@omnyo/server dist",
         to: resolve(packageRoot, "server", "dist"),
       }).then(() =>
         copyBuildOutput({
+          excludeSuffixes: [".map"],
           from: resolve(workspaceRoot, "packages", "bundled-plugins", "dist"),
           label: "@omnyo/bundled-plugins dist",
           to: resolve(packageRoot, "server", "dist", "builtin-plugins"),

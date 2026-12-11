@@ -60,13 +60,14 @@ export async function readBundledPluginCandidateSource(args: {
   pluginName: string;
 }): Promise<BundledPluginCandidateSource> {
   const nested = `plugins/${args.pluginName}`;
+  const standalone = `standalone-plugins/${args.pluginName}`;
   const directory = await realpath(args.directory);
   const topLevel = await git(directory, ["rev-parse", "--show-toplevel"]);
 
   if (topLevel.status !== 0) return { kind: "unknown", root: nested };
   const repository = await realpath(topLevel.stdout.trim());
 
-  const root = [nested, args.pluginName].find((candidate) => {
+  const root = [nested, standalone, args.pluginName].find((candidate) => {
     const location = relative(join(repository, candidate), directory);
 
     return !(
