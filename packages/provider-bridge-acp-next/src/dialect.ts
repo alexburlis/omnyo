@@ -522,11 +522,17 @@ export const OPENCODE_ACP_DIALECT: AcpDialect = {
 };
 
 const ANTIGRAVITY_CAPACITY_BANNER_PATTERN =
-  /^(?:⚠\s*)?Our servers are experiencing high traffic right now,\s*please try again in a minute\.\s*\(UNAVAILABLE\s*\(code 503\):\s*No capacity available for model [^\r\n)]+\)$/u;
+  /^(?:⚠\uFE0F?[ \t]*)?Our servers are experiencing high traffic right now,\s*please try again in a minute\.(?:\s*\(UNAVAILABLE\s*\(code 503\):\s*[^\r\n)]+\))?$/u;
 
 export function isAntigravityCapacityBanner(text: string): boolean {
   return ANTIGRAVITY_CAPACITY_BANNER_PATTERN.test(text.trim());
 }
+
+export interface AntigravityErrorClassifyOptions {
+  readonly requireWarningPrefix?: boolean;
+}
+
+const ANTIGRAVITY_ERROR_MAX_CHARS = 1024;
 
 const ANTIGRAVITY_QUOTA_MAX_CHARS = 300;
 
@@ -541,6 +547,47 @@ const ANTIGRAVITY_RESETS_IN_PATTERN =
 
 const DURATION_TOKEN_PATTERN =
   /(\d+(?:\.\d+)?)\s*(d(?:ays?)?|h(?:ours?|rs?)?|m(?:in(?:utes?|s)?)?|s(?:ec(?:onds?|s)?)?)/gi;
+
+const KNOWN_GOOGLE_GRPC_STATUS_CODES = new Set([
+  "INVALID_ARGUMENT",
+  "FAILED_PRECONDITION",
+  "OUT_OF_RANGE",
+  "UNAUTHENTICATED",
+  "PERMISSION_DENIED",
+  "NOT_FOUND",
+  "ABORTED",
+  "ALREADY_EXISTS",
+  "RESOURCE_EXHAUSTED",
+  "CANCELLED",
+  "DATA_LOSS",
+  "UNKNOWN",
+  "INTERNAL",
+  "UNIMPLEMENTED",
+  "UNAVAILABLE",
+  "DEADLINE_EXCEEDED",
+]);
+
+const PASCAL_GRPC_STATUS_TO_CODE: Readonly<Record<string, string>> = {
+  invalidargument: "INVALID_ARGUMENT",
+  failedprecondition: "FAILED_PRECONDITION",
+  outofrange: "OUT_OF_RANGE",
+  unauthenticated: "UNAUTHENTICATED",
+  permissiondenied: "PERMISSION_DENIED",
+  notfound: "NOT_FOUND",
+  aborted: "ABORTED",
+  alreadyexists: "ALREADY_EXISTS",
+  resourceexhausted: "RESOURCE_EXHAUSTED",
+  cancelled: "CANCELLED",
+  dataloss: "DATA_LOSS",
+  unknown: "UNKNOWN",
+  internal: "INTERNAL",
+  unimplemented: "UNIMPLEMENTED",
+  unavailable: "UNAVAILABLE",
+  deadlineexceeded: "DEADLINE_EXCEEDED",
+};
+
+const CONTEXT_WINDOW_EXCEEDED_BODY_PATTERN =
+  /\b(?:context\s+(?:length|window)|too many tokens|exceeds?\s+the\s+maximum\s+(?:number\s+of\s+)?tokens|input\s+token\s+count\s+exceeds)\b/i;
 
 function durationUnitMs(unit: string): number {
   switch (unit[0]?.toLowerCase()) {
@@ -583,16 +630,170 @@ function parseAntigravityResetAtMs(text: string, nowMs: number): number | null {
     : null;
 }
 
-function classifyAntigravityStandaloneReply(
+function unwrapAntigravityExecutorWrapper(text: string): string {
+  const stripped = text
+    .replace(
+      /^(?:agent executor error:\s*)?(?:generating and executing:\s*)?/i,
+      "",
+    )
+    .trim();
+
+  const transportMatch =
+    /^transport error\s*\([A-Za-z]+,\s*HTTP\s+\d{3}\):\s*([\s\S]+)$/i.exec(
+      stripped,
+    );
+
+  if (transportMatch === null) {
+    return stripped;
+  }
+
+  const transportBody = transportMatch[1] ?? "";
+
+  const embeddedCanonical =
+    /:\s*(([A-Z][A-Z0-9_]+)\s*\(code\s+\d{3}\):\s*[\s\S]+)$/.exec(
+      transportBody,
+    );
+
+  if (
+    embeddedCanonical !== null &&
+    KNOWN_GOOGLE_GRPC_STATUS_CODES.has(embeddedCanonical[2] ?? "")
+  ) {
+    return embeddedCanonical[1] ?? stripped;
+  }
+
+  return stripped;
+}
+
+function classifyGoogleStatusError(
+  grpcCode: string,
+  httpStatusCode: number,
+  body: string,
+): { category: ProviderErrorInfo["category"]; message: string } {
+  if (grpcCode === "RESOURCE_EXHAUSTED" || httpStatusCode === 429) {
+    return { category: "rate-limit", message: "Provider rate limit reached" };
+  }
+
+  if (grpcCode === "UNAVAILABLE" || httpStatusCode === 503) {
+    return { category: "overloaded", message: "Provider overloaded" };
+  }
+
+  if (
+    grpcCode === "DEADLINE_EXCEEDED" ||
+    httpStatusCode === 408 ||
+    httpStatusCode === 504
+  ) {
+    return {
+      category: "connection-failed",
+      message: "Provider connection failed",
+    };
+  }
+
+  if (
+    grpcCode === "UNAUTHENTICATED" ||
+    grpcCode === "PERMISSION_DENIED" ||
+    httpStatusCode === 401 ||
+    httpStatusCode === 403
+  ) {
+    return {
+      category: "unauthorized",
+      message: "Provider authorization failed",
+    };
+  }
+
+  if (
+    grpcCode === "INVALID_ARGUMENT" ||
+    grpcCode === "FAILED_PRECONDITION" ||
+    grpcCode === "OUT_OF_RANGE" ||
+    httpStatusCode === 400
+  ) {
+    return CONTEXT_WINDOW_EXCEEDED_BODY_PATTERN.test(body)
+      ? {
+          category: "context-window-exceeded",
+          message: "Context window exceeded",
+        }
+      : { category: "bad-request", message: "Provider rejected request" };
+  }
+
+  if (grpcCode === "CANCELLED" || httpStatusCode === 499) {
+    return {
+      category: "stream-disconnected",
+      message: "Provider stream disconnected",
+    };
+  }
+
+  if (grpcCode === "NOT_FOUND" || httpStatusCode === 404) {
+    return { category: "unknown", message: "Provider entity not found" };
+  }
+
+  if (
+    grpcCode === "INTERNAL" ||
+    grpcCode === "DATA_LOSS" ||
+    grpcCode === "UNIMPLEMENTED" ||
+    httpStatusCode >= 500
+  ) {
+    return { category: "internal", message: "Provider internal error" };
+  }
+
+  return { category: "unknown", message: "Provider error" };
+}
+
+function parseGoogleStatusBanner(
+  candidate: string,
+): { grpcCode: string; httpStatusCode: number; body: string } | undefined {
+  const grpcStatusMatch =
+    /^([A-Z][A-Z0-9_]+)\s*\(code\s+(\d{3})\):\s*([^\r\n]+)$/.exec(candidate);
+
+  const transportStatusMatch =
+    grpcStatusMatch === null
+      ? /^transport error\s*\(([A-Za-z]+),\s*HTTP\s+(\d{3})\):\s*([^\r\n]+)$/i.exec(
+          candidate,
+        )
+      : null;
+
+  const rawCode =
+    grpcStatusMatch !== null
+      ? grpcStatusMatch[1]
+      : transportStatusMatch !== null
+        ? PASCAL_GRPC_STATUS_TO_CODE[
+            (transportStatusMatch[1] ?? "").toLowerCase()
+          ]
+        : undefined;
+
+  const match = grpcStatusMatch ?? transportStatusMatch;
+
+  if (match === null || rawCode === undefined) {
+    return undefined;
+  }
+
+  const httpStatusCode = Number(match[2]);
+  const body = (match[3] ?? "").trim();
+
+  if (
+    !KNOWN_GOOGLE_GRPC_STATUS_CODES.has(rawCode) ||
+    !Number.isInteger(httpStatusCode) ||
+    httpStatusCode < 100 ||
+    httpStatusCode > 599 ||
+    body.length === 0
+  ) {
+    return undefined;
+  }
+
+  return { grpcCode: rawCode, httpStatusCode, body };
+}
+
+export function classifyAntigravityErrorText(
   text: string,
   nowMs: number,
+  options?: AntigravityErrorClassifyOptions,
 ): AcpTurnReplyClassification | undefined {
   const detail = text.trim();
+  const hasWarningPrefix = /^⚠\uFE0F?/u.test(detail);
   const trimmed = detail.replace(/^⚠\uFE0F?[ \t]*/u, "");
+  const requireWarningPrefix = options?.requireWarningPrefix === true;
 
   if (
     trimmed.length === 0 ||
-    trimmed.length > ANTIGRAVITY_QUOTA_MAX_CHARS ||
+    trimmed.length > ANTIGRAVITY_ERROR_MAX_CHARS ||
     trimmed.startsWith(">") ||
     trimmed.includes("```") ||
     /\r?\n\s*\r?\n/.test(trimmed)
@@ -613,46 +814,144 @@ function classifyAntigravityStandaloneReply(
     return undefined;
   }
 
-  if (!ANTIGRAVITY_QUOTA_HEAD_PATTERN.test(trimmed)) {
+  if (ANTIGRAVITY_CAPACITY_BANNER_PATTERN.test(detail)) {
+    return {
+      message: "Provider overloaded",
+      detail,
+      errorInfo: {
+        category: "overloaded",
+        providerCode: "UNAVAILABLE",
+        httpStatusCode: 503,
+      },
+    };
+  }
+
+  if (requireWarningPrefix && !hasWarningPrefix) {
     return undefined;
   }
 
-  const resetsAtMs = parseAntigravityResetAtMs(trimmed, nowMs);
+  const candidate = unwrapAntigravityExecutorWrapper(trimmed);
 
-  if (resetsAtMs === null && !ANTIGRAVITY_QUOTA_BARE_PATTERN.test(trimmed)) {
-    return undefined;
-  }
+  const explicit429Match =
+    /^(?:RESOURCE_EXHAUSTED\s*\(code\s+429\)|transport error\s*\(ResourceExhausted,\s*HTTP\s+429\)):\s*([\s\S]+)$/i.exec(
+      candidate,
+    );
 
-  return {
-    message: "Individual quota reached",
-    detail,
-    errorInfo: {
-      category: "rate-limit",
-      providerCode: "individual_quota_reached",
-      httpStatusCode: null,
-    },
-    rateLimits: {
-      providerId: "antigravity",
-      status: "blocked",
-      kind: "subscription-window",
-      windows: [
-        {
-          providerKey: "individual_quota",
-          label: "Individual quota",
-          status: "blocked",
-          resetsAtMs,
+  const hasExplicit429 = explicit429Match !== null;
+  const quotaBody = (explicit429Match?.[1] ?? candidate).trim();
+
+  if (
+    quotaBody.length <= ANTIGRAVITY_QUOTA_MAX_CHARS &&
+    ANTIGRAVITY_QUOTA_HEAD_PATTERN.test(quotaBody)
+  ) {
+    const resetsAtMs = parseAntigravityResetAtMs(quotaBody, nowMs);
+
+    if (resetsAtMs !== null || ANTIGRAVITY_QUOTA_BARE_PATTERN.test(quotaBody)) {
+      return {
+        message: "Individual quota reached",
+        detail,
+        errorInfo: {
+          category: "rate-limit",
+          providerCode: "individual_quota_reached",
+          httpStatusCode: hasExplicit429 ? 429 : null,
         },
-      ],
-      reachedReason: "rate_limit_reached",
-      overageStatus: null,
-      overageReason: null,
-    },
-  };
+        rateLimits: {
+          providerId: "antigravity",
+          status: "blocked",
+          kind: "subscription-window",
+          windows: [
+            {
+              providerKey: "individual_quota",
+              label: "Individual quota",
+              status: "blocked",
+              resetsAtMs,
+            },
+          ],
+          reachedReason: "rate_limit_reached",
+          overageStatus: null,
+          overageReason: null,
+        },
+      };
+    }
+  }
+
+  if (lines.length !== 1) {
+    return undefined;
+  }
+
+  if (
+    /^There was a network issue connecting to the server,\s*please try again\.$/i.test(
+      candidate,
+    ) ||
+    /^request failed:\s*[^\r\n]+$/i.test(candidate)
+  ) {
+    return {
+      message: "Provider connection failed",
+      detail,
+      errorInfo: {
+        category: "connection-failed",
+        providerCode: "network_error",
+        httpStatusCode: null,
+      },
+    };
+  }
+
+  if (
+    /^(?:error getting token source:\s*)?You are not logged into Antigravity\.?$/i.test(
+      candidate,
+    ) ||
+    /^Error:\s*authentication required\.[^\r\n]*$/i.test(candidate)
+  ) {
+    return {
+      message: "Provider authorization failed",
+      detail,
+      errorInfo: {
+        category: "unauthorized",
+        providerCode: "unauthenticated",
+        httpStatusCode: 401,
+      },
+    };
+  }
+
+  if (/^A response attempt was discarded due to [^\r\n]+$/i.test(candidate)) {
+    return {
+      message: "Provider internal error",
+      detail,
+      errorInfo: {
+        category: "internal",
+        providerCode: "response_discarded",
+        httpStatusCode: null,
+      },
+    };
+  }
+
+  const parsedStatus = parseGoogleStatusBanner(candidate);
+
+  if (parsedStatus !== undefined) {
+    const mapped = classifyGoogleStatusError(
+      parsedStatus.grpcCode,
+      parsedStatus.httpStatusCode,
+      parsedStatus.body,
+    );
+
+    return {
+      message: mapped.message,
+      detail,
+      errorInfo: {
+        category: mapped.category,
+        providerCode: parsedStatus.grpcCode,
+        httpStatusCode: parsedStatus.httpStatusCode,
+      },
+    };
+  }
+
+  return undefined;
 }
 
 export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   id: "antigravity",
-  classifyStandaloneReply: classifyAntigravityStandaloneReply,
+  classifyStandaloneReply: (text, nowMs) =>
+    classifyAntigravityErrorText(text, nowMs),
 };
 
 const BUILT_IN_DIALECTS: readonly AcpDialect[] = [

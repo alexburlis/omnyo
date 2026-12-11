@@ -37,9 +37,7 @@ const usageOnLoad = flag("FAKE_ACP_USAGE_ON_LOAD");
 
 const replayUserMessageOnLoad = flag("FAKE_ACP_REPLAY_ON_LOAD");
 
-const externalUserMessageAfterLoad = flag(
-  "FAKE_ACP_EXTERNAL_USER_AFTER_LOAD",
-);
+const externalUserMessageAfterLoad = flag("FAKE_ACP_EXTERNAL_USER_AFTER_LOAD");
 
 const usageSessionId = str("FAKE_ACP_USAGE_SESSION_ID");
 
@@ -929,6 +927,45 @@ async function handlePrompt(message) {
       status: "completed",
       rawOutput: "Done",
     });
+  } else if (text.includes("tool-then-antigravity-404")) {
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-404",
+      title: "Read",
+      kind: "read",
+      status: "completed",
+    });
+    notifyUpdate(
+      messageChunk(
+        "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n",
+      ),
+    );
+  } else if (text.includes("tool-then-antigravity-warning-quota")) {
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-quota-midturn",
+      title: "Run",
+      kind: "execute",
+      status: "completed",
+    });
+    notifyUpdate(
+      messageChunk(
+        "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 96h51m50s.\n",
+      ),
+    );
+  } else if (text.includes("pending-execute-then-antigravity-503")) {
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-exec-503",
+      title: "Run build",
+      kind: "execute",
+      status: "in_progress",
+    });
+    notifyUpdate(
+      messageChunk(
+        "\n⚠ Our servers are experiencing high traffic right now, please try again in a minute. (UNAVAILABLE (code 503): No capacity available for model gemini-4-neon-high on the server)\n",
+      ),
+    );
   } else if (text.includes("tool-then-antigravity-quota")) {
     notifyUpdate({
       sessionUpdate: "tool_call",
@@ -1273,10 +1310,7 @@ async function handleMessage(message) {
           },
           message.params?.sessionId,
         );
-        notifyUpdate(
-          messageChunk("replayed reply"),
-          message.params?.sessionId,
-        );
+        notifyUpdate(messageChunk("replayed reply"), message.params?.sessionId);
       }
 
       if (failLoad) return sendError(message.id, -32000, "session/load failed");

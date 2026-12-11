@@ -6,6 +6,7 @@ import {
   GROK_ACP_DIALECT,
   OMP_ACP_DIALECT,
   OPENCODE_ACP_DIALECT,
+  classifyAntigravityErrorText,
   grokContextUsageFromPromptResult,
   grokContextWindowSizeFromSessionModels,
   isAntigravityCapacityBanner,
@@ -480,6 +481,320 @@ describe("ANTIGRAVITY_ACP_DIALECT.classifyStandaloneReply", () => {
       expect(
         ANTIGRAVITY_ACP_DIALECT.classifyStandaloneReply?.(reply, nowMs),
       ).toBeUndefined();
+    }
+  });
+});
+
+describe("classifyAntigravityErrorText", () => {
+  const nowMs = 1_700_000_000_000;
+
+  it("classifies gRPC status banners including 404, 429, 400, 401, 403, 500, and 504", () => {
+    expect(
+      classifyAntigravityErrorText(
+        "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n",
+        nowMs,
+        { requireWarningPrefix: true },
+      ),
+    ).toEqual({
+      message: "Provider entity not found",
+      detail: "⚠ NOT_FOUND (code 404): Requested entity was not found.",
+      errorInfo: {
+        category: "unknown",
+        providerCode: "NOT_FOUND",
+        httpStatusCode: 404,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).",
+        nowMs,
+        { requireWarningPrefix: true },
+      ),
+    ).toEqual({
+      message: "Provider rate limit reached",
+      detail:
+        "⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).",
+      errorInfo: {
+        category: "rate-limit",
+        providerCode: "RESOURCE_EXHAUSTED",
+        httpStatusCode: 429,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
+        nowMs,
+      ),
+    ).toEqual({
+      message: "Provider rejected request",
+      detail:
+        "⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
+      errorInfo: {
+        category: "bad-request",
+        providerCode: "INVALID_ARGUMENT",
+        httpStatusCode: 400,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "⚠ INVALID_ARGUMENT (code 400): Input token count exceeds the maximum number of tokens allowed.",
+        nowMs,
+      ),
+    ).toEqual({
+      message: "Context window exceeded",
+      detail:
+        "⚠ INVALID_ARGUMENT (code 400): Input token count exceeds the maximum number of tokens allowed.",
+      errorInfo: {
+        category: "context-window-exceeded",
+        providerCode: "INVALID_ARGUMENT",
+        httpStatusCode: 400,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "⚠ UNAUTHENTICATED (code 401): Request had invalid authentication credentials.",
+        nowMs,
+      ),
+    ).toEqual({
+      message: "Provider authorization failed",
+      detail:
+        "⚠ UNAUTHENTICATED (code 401): Request had invalid authentication credentials.",
+      errorInfo: {
+        category: "unauthorized",
+        providerCode: "UNAUTHENTICATED",
+        httpStatusCode: 401,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "⚠ PERMISSION_DENIED (code 403): The caller does not have permission.",
+        nowMs,
+      ),
+    ).toEqual({
+      message: "Provider authorization failed",
+      detail:
+        "⚠ PERMISSION_DENIED (code 403): The caller does not have permission.",
+      errorInfo: {
+        category: "unauthorized",
+        providerCode: "PERMISSION_DENIED",
+        httpStatusCode: 403,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "⚠ INTERNAL (code 500): Internal error encountered.",
+        nowMs,
+      ),
+    ).toEqual({
+      message: "Provider internal error",
+      detail: "⚠ INTERNAL (code 500): Internal error encountered.",
+      errorInfo: {
+        category: "internal",
+        providerCode: "INTERNAL",
+        httpStatusCode: 500,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "⚠ DEADLINE_EXCEEDED (code 504): Deadline expired before operation could complete.",
+        nowMs,
+      ),
+    ).toEqual({
+      message: "Provider connection failed",
+      detail:
+        "⚠ DEADLINE_EXCEEDED (code 504): Deadline expired before operation could complete.",
+      errorInfo: {
+        category: "connection-failed",
+        providerCode: "DEADLINE_EXCEEDED",
+        httpStatusCode: 504,
+      },
+    });
+  });
+
+  it("classifies 429 individual quota notices with resetsAtMs and enforces requireWarningPrefix on bare quota text", () => {
+    const wrappedQuota =
+      "⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 98h59m59s.";
+
+    expect(
+      classifyAntigravityErrorText(wrappedQuota, nowMs, {
+        requireWarningPrefix: true,
+      }),
+    ).toEqual({
+      message: "Individual quota reached",
+      detail: wrappedQuota,
+      errorInfo: {
+        category: "rate-limit",
+        providerCode: "individual_quota_reached",
+        httpStatusCode: 429,
+      },
+      rateLimits: {
+        providerId: "antigravity",
+        status: "blocked",
+        kind: "subscription-window",
+        windows: [
+          {
+            providerKey: "individual_quota",
+            label: "Individual quota",
+            status: "blocked",
+            resetsAtMs: nowMs + ((98 * 60 + 59) * 60 + 59) * 1_000,
+          },
+        ],
+        reachedReason: "rate_limit_reached",
+        overageStatus: null,
+        overageReason: null,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "Individual quota reached. Resets in 3h.",
+        nowMs,
+        { requireWarningPrefix: true },
+      ),
+    ).toBeUndefined();
+
+    expect(
+      classifyAntigravityErrorText(
+        "⚠ Individual quota reached. Resets in 3h.",
+        nowMs,
+        { requireWarningPrefix: true },
+      ),
+    ).toMatchObject({
+      errorInfo: {
+        category: "rate-limit",
+        providerCode: "individual_quota_reached",
+        httpStatusCode: null,
+      },
+    });
+  });
+
+  it("classifies network, traffic, auth, discarded response, and Go executor wrapper banners", () => {
+    expect(
+      classifyAntigravityErrorText(
+        "⚠ There was a network issue connecting to the server, please try again.",
+        nowMs,
+        { requireWarningPrefix: true },
+      ),
+    ).toEqual({
+      message: "Provider connection failed",
+      detail:
+        "⚠ There was a network issue connecting to the server, please try again.",
+      errorInfo: {
+        category: "connection-failed",
+        providerCode: "network_error",
+        httpStatusCode: null,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        'request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": dial tcp: lookup daily-cloudcode-pa.googleapis.com: no such host',
+        nowMs,
+      ),
+    ).toMatchObject({
+      message: "Provider connection failed",
+      errorInfo: {
+        category: "connection-failed",
+        providerCode: "network_error",
+        httpStatusCode: null,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "⚠ Our servers are experiencing high traffic right now, please try again in a minute.",
+        nowMs,
+        { requireWarningPrefix: true },
+      ),
+    ).toEqual({
+      message: "Provider overloaded",
+      detail:
+        "⚠ Our servers are experiencing high traffic right now, please try again in a minute.",
+      errorInfo: {
+        category: "overloaded",
+        providerCode: "UNAVAILABLE",
+        httpStatusCode: 503,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "Our servers are experiencing high traffic right now, please try again in a minute. (UNAVAILABLE (code 503): No capacity available for model gemini-4-neon-high on the server)",
+        nowMs,
+        { requireWarningPrefix: true },
+      ),
+    ).toMatchObject({
+      message: "Provider overloaded",
+      errorInfo: {
+        category: "overloaded",
+        providerCode: "UNAVAILABLE",
+        httpStatusCode: 503,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "⚠ You are not logged into Antigravity.",
+        nowMs,
+      ),
+    ).toEqual({
+      message: "Provider authorization failed",
+      detail: "⚠ You are not logged into Antigravity.",
+      errorInfo: {
+        category: "unauthorized",
+        providerCode: "unauthenticated",
+        httpStatusCode: 401,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "⚠ A response attempt was discarded due to an unspecified provider stop reason",
+        nowMs,
+      ),
+    ).toEqual({
+      message: "Provider internal error",
+      detail:
+        "⚠ A response attempt was discarded due to an unspecified provider stop reason",
+      errorInfo: {
+        category: "internal",
+        providerCode: "response_discarded",
+        httpStatusCode: null,
+      },
+    });
+
+    expect(
+      classifyAntigravityErrorText(
+        "agent executor error: generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.: NOT_FOUND (code 404): Requested entity was not found.",
+        nowMs,
+      ),
+    ).toMatchObject({
+      message: "Provider entity not found",
+      errorInfo: {
+        category: "unknown",
+        providerCode: "NOT_FOUND",
+        httpStatusCode: 404,
+      },
+    });
+  });
+
+  it("rejects ordinary warnings, embedded quotes, unknown status codes, fences, blockquotes, and multi-paragraph prose", () => {
+    for (const candidate of [
+      "⚠ Be careful before deleting this branch.",
+      "I saw ⚠ NOT_FOUND (code 404): Requested entity was not found. in the logs.",
+      "⚠ FAKE_STATUS (code 999): something",
+      "```text\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n```",
+      "> ⚠ NOT_FOUND (code 404): Requested entity was not found.",
+      "⚠ NOT_FOUND (code 404): Requested entity was not found.\n\nNext steps:",
+    ]) {
+      expect(classifyAntigravityErrorText(candidate, nowMs)).toBeUndefined();
     }
   });
 });

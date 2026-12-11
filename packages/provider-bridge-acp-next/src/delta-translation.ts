@@ -40,10 +40,12 @@ import {
   acpWarningNotificationParamsSchema,
 } from "./bridge-protocol.js";
 import {
+  classifyAntigravityErrorText,
   GENERIC_ACP_DIALECT,
   isAntigravityCapacityBanner,
   type AcpDelegationReport,
   type AcpDialect,
+  type AcpTurnReplyClassification,
 } from "./dialect.js";
 import {
   delegationPresentation,
@@ -203,12 +205,18 @@ interface AcpOpenToolCall {
   parentRef?: string;
 }
 
-const STANDALONE_REPLY_BUFFER_MAX_CHARS = 512;
+const REPLY_ERROR_BUFFER_MAX_CHARS = 1024;
+
+const ANTIGRAVITY_TRAILING_WARNING_CHUNK_PATTERN =
+  /^\r?\n⚠\uFE0F?[ \t]+[^\r\n]+\r?\n?$/u;
 
 interface AcpTurnOutputState {
   assistantText: string;
   hasNonAssistantOutput: boolean;
   capped: boolean;
+  trailingAssistantText: string;
+  trailingCapped: boolean;
+  lastAssistantChunk: string | undefined;
 }
 
 export function createAcpDeltaTranslator(
@@ -231,6 +239,9 @@ export function createAcpDeltaTranslator(
         assistantText: "",
         hasNonAssistantOutput: false,
         capped: false,
+        trailingAssistantText: "",
+        trailingCapped: false,
+        lastAssistantChunk: undefined,
       };
       turnOutputByThread.set(key, state);
     }
@@ -244,13 +255,30 @@ export function createAcpDeltaTranslator(
   ): void {
     const state = threadOutputState(context);
 
+    if (text.length > 0) {
+      state.lastAssistantChunk =
+        text.length <= REPLY_ERROR_BUFFER_MAX_CHARS ? text : undefined;
+    }
+
+    if (!state.trailingCapped) {
+      if (
+        state.trailingAssistantText.length + text.length >
+        REPLY_ERROR_BUFFER_MAX_CHARS
+      ) {
+        state.trailingCapped = true;
+        state.trailingAssistantText = "";
+      } else {
+        state.trailingAssistantText += text;
+      }
+    }
+
     if (state.capped || state.hasNonAssistantOutput) {
       return;
     }
 
     if (
       state.assistantText.length + text.length >
-      STANDALONE_REPLY_BUFFER_MAX_CHARS
+      REPLY_ERROR_BUFFER_MAX_CHARS
     ) {
       state.capped = true;
       state.assistantText = "";
@@ -267,6 +295,9 @@ export function createAcpDeltaTranslator(
     const state = threadOutputState(context);
     state.hasNonAssistantOutput = true;
     state.assistantText = "";
+    state.trailingAssistantText = "";
+    state.trailingCapped = false;
+    state.lastAssistantChunk = undefined;
   }
 
   function takeTurnOutput(
@@ -1435,43 +1466,104 @@ export function createAcpDeltaTranslator(
         : "failed";
   }
 
+  function buildClassifiedFailureDeltas(
+    closed: readonly ThreadDelta[],
+    failure: AcpTurnReplyClassification,
+  ): ThreadDelta[] {
+    return [
+      ...closed,
+      ...(failure.rateLimits === undefined
+        ? []
+        : ([
+            {
+              kind: "provider.rateLimits",
+              rateLimits: failure.rateLimits,
+            },
+          ] satisfies ThreadDelta[])),
+      {
+        kind: "provider.error",
+        message: failure.message,
+        detail: failure.detail,
+        category: failure.errorInfo.category,
+        errorInfo: failure.errorInfo,
+        settlesTurn: true,
+      },
+    ];
+  }
+
+  function classifyTurnEndFailure(
+    turnOutput: AcpTurnOutputState,
+  ): AcpTurnReplyClassification | undefined {
+    const timestamp = now();
+
+    if (
+      !turnOutput.hasNonAssistantOutput &&
+      !turnOutput.capped &&
+      dialect.classifyStandaloneReply !== undefined
+    ) {
+      const standalone = dialect.classifyStandaloneReply(
+        turnOutput.assistantText,
+        timestamp,
+      );
+
+      if (standalone !== undefined) {
+        return standalone;
+      }
+    }
+
+    if (dialect.id !== "antigravity") {
+      return undefined;
+    }
+
+    if (
+      !turnOutput.trailingCapped &&
+      turnOutput.trailingAssistantText.length > 0
+    ) {
+      const trailing = classifyAntigravityErrorText(
+        turnOutput.trailingAssistantText,
+        timestamp,
+        {
+          requireWarningPrefix: !isAntigravityCapacityBanner(
+            turnOutput.trailingAssistantText,
+          ),
+        },
+      );
+
+      if (trailing !== undefined) {
+        return trailing;
+      }
+    }
+
+    if (
+      turnOutput.lastAssistantChunk !== undefined &&
+      ANTIGRAVITY_TRAILING_WARNING_CHUNK_PATTERN.test(
+        turnOutput.lastAssistantChunk,
+      )
+    ) {
+      return classifyAntigravityErrorText(
+        turnOutput.lastAssistantChunk,
+        timestamp,
+        { requireWarningPrefix: true },
+      );
+    }
+
+    return undefined;
+  }
+
   function translateTurnCompleted(
     stopReason: AcpStopReason,
     context: AcpDeltaTranslationContext | undefined,
   ): ThreadDelta[] {
     const turnOutput = takeTurnOutput(context);
 
-    if (
-      stopReason === "end_turn" &&
-      dialect.classifyStandaloneReply !== undefined &&
-      turnOutput !== undefined &&
-      !turnOutput.hasNonAssistantOutput &&
-      !turnOutput.capped
-    ) {
-      const failure = dialect.classifyStandaloneReply(
-        turnOutput.assistantText,
-        now(),
-      );
+    if (stopReason === "end_turn" && turnOutput !== undefined) {
+      const failure = classifyTurnEndFailure(turnOutput);
 
       if (failure !== undefined) {
-        return [
-          ...flushOpenTurnWork(context, "failed"),
-          ...(failure.rateLimits === undefined
-            ? []
-            : ([
-                {
-                  kind: "provider.rateLimits",
-                  rateLimits: failure.rateLimits,
-                },
-              ] satisfies ThreadDelta[])),
-          {
-            kind: "provider.error",
-            message: failure.message,
-            detail: failure.detail,
-            errorInfo: failure.errorInfo,
-            settlesTurn: true,
-          },
-        ];
+        const closed = flushOpenTurnWork(context, "failed");
+        clearThreadCalls(context);
+
+        return buildClassifiedFailureDeltas(closed, failure);
       }
     }
 
@@ -1508,23 +1600,20 @@ export function createAcpDeltaTranslator(
       const closed = flushOpenTurnWork(context, "failed");
       clearThreadCalls(context);
 
+      if (dialect.id === "antigravity") {
+        const classified = classifyAntigravityErrorText(detail, now());
+
+        if (classified !== undefined) {
+          return buildClassifiedFailureDeltas(closed, classified);
+        }
+      }
+
       return [
         ...closed,
         {
           kind: "provider.error",
           message: "Provider error",
           detail,
-          ...(dialect.id === "antigravity" &&
-          isAntigravityCapacityBanner(detail)
-            ? {
-                category: "overloaded" as const,
-                errorInfo: {
-                  category: "overloaded" as const,
-                  httpStatusCode: 503,
-                  providerCode: "UNAVAILABLE",
-                },
-              }
-            : {}),
           settlesTurn: true,
         },
       ];

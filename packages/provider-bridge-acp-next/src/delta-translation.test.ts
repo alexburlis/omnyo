@@ -3649,4 +3649,382 @@ describe("antigravity quota notice translation", () => {
       }),
     );
   });
+
+  it("fails a mid-turn Antigravity reply when a tool call is followed by a 404 warning banner", () => {
+    const { translate } = createAntigravityHarness();
+    translate({
+      jsonrpc: "2.0",
+      method: ACP_TURN_STARTED_METHOD,
+      params: { threadId: THREAD_ID },
+    });
+    translate(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-1",
+        title: "Read",
+        kind: "read",
+        status: "completed",
+      }),
+    );
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n",
+        },
+      }),
+    );
+    const endEvents = translate(turnCompletedEvent("end_turn"));
+
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "provider/error",
+        message: "Provider entity not found",
+        detail: "⚠ NOT_FOUND (code 404): Requested entity was not found.",
+        errorInfo: {
+          category: "unknown",
+          providerCode: "NOT_FOUND",
+          httpStatusCode: 404,
+        },
+      }),
+    );
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "failed",
+      }),
+    );
+  });
+
+  it("fails a mid-turn Antigravity reply with blocked rateLimits when a tool call is followed by a warning quota banner", () => {
+    const nowMs = 1_700_000_000_000;
+    const { translate } = createAntigravityHarness(nowMs);
+    translate({
+      jsonrpc: "2.0",
+      method: ACP_TURN_STARTED_METHOD,
+      params: { threadId: THREAD_ID },
+    });
+    translate(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-1",
+        title: "Run",
+        kind: "execute",
+        status: "completed",
+      }),
+    );
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 96h51m50s.\n",
+        },
+      }),
+    );
+    const endEvents = translate(turnCompletedEvent("end_turn"));
+
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "provider/rateLimits/updated",
+        rateLimits: expect.objectContaining({
+          providerId: "antigravity",
+          status: "blocked",
+          windows: [
+            expect.objectContaining({
+              providerKey: "individual_quota",
+              resetsAtMs: nowMs + ((96 * 60 + 51) * 60 + 50) * 1_000,
+            }),
+          ],
+        }),
+      }),
+    );
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "provider/error",
+        message: "Individual quota reached",
+        errorInfo: {
+          category: "rate-limit",
+          providerCode: "individual_quota_reached",
+          httpStatusCode: null,
+        },
+      }),
+    );
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "failed",
+      }),
+    );
+  });
+
+  it("fails a mid-turn Antigravity reply when reasoning is followed by a network issue banner", () => {
+    const { translate } = createAntigravityHarness();
+    translate({
+      jsonrpc: "2.0",
+      method: ACP_TURN_STARTED_METHOD,
+      params: { threadId: THREAD_ID },
+    });
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "Checking repository state." },
+      }),
+    );
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: "\n⚠ There was a network issue connecting to the server, please try again.\n",
+        },
+      }),
+    );
+    const endEvents = translate(turnCompletedEvent("end_turn"));
+
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "provider/error",
+        message: "Provider connection failed",
+        errorInfo: {
+          category: "connection-failed",
+          providerCode: "network_error",
+          httpStatusCode: null,
+        },
+      }),
+    );
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "failed",
+      }),
+    );
+  });
+
+  it("fails standalone and mid-turn generic 429 RESOURCE_EXHAUSTED Antigravity banners", () => {
+    const banner =
+      "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n";
+
+    for (const includeTool of [false, true]) {
+      const { translate } = createAntigravityHarness();
+      translate({
+        jsonrpc: "2.0",
+        method: ACP_TURN_STARTED_METHOD,
+        params: { threadId: THREAD_ID },
+      });
+
+      if (includeTool) {
+        translate(
+          updateEvent({
+            sessionUpdate: "tool_call",
+            toolCallId: "call-1",
+            title: "Read",
+            kind: "read",
+            status: "completed",
+          }),
+        );
+      }
+
+      translate(
+        updateEvent({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: banner },
+        }),
+      );
+      const endEvents = translate(turnCompletedEvent("end_turn"));
+
+      expect(endEvents).toContainEqual(
+        expect.objectContaining({
+          type: "provider/error",
+          message: "Provider rate limit reached",
+          errorInfo: {
+            category: "rate-limit",
+            providerCode: "RESOURCE_EXHAUSTED",
+            httpStatusCode: 429,
+          },
+        }),
+      );
+      expect(endEvents).toContainEqual(
+        expect.objectContaining({
+          type: "turn/completed",
+          status: "failed",
+        }),
+      );
+    }
+  });
+
+  it("fails an Antigravity turn interrupted mid-stream by a trailing warning banner chunk", () => {
+    const { translate } = createAntigravityHarness();
+    translate({
+      jsonrpc: "2.0",
+      method: ACP_TURN_STARTED_METHOD,
+      params: { threadId: THREAD_ID },
+    });
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Here is what I checked so far." },
+      }),
+    );
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: "\n⚠ There was a network issue connecting to the server, please try again.\n",
+        },
+      }),
+    );
+    const endEvents = translate(turnCompletedEvent("end_turn"));
+
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "provider/error",
+        message: "Provider connection failed",
+        errorInfo: {
+          category: "connection-failed",
+          providerCode: "network_error",
+          httpStatusCode: null,
+        },
+      }),
+    );
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "failed",
+      }),
+    );
+  });
+
+  it("completes normally when an earlier warning banner is recovered by later tool calls and final text", () => {
+    const { translate } = createAntigravityHarness();
+    translate({
+      jsonrpc: "2.0",
+      method: ACP_TURN_STARTED_METHOD,
+      params: { threadId: THREAD_ID },
+    });
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: "\n⚠ There was a network issue connecting to the server, please try again.\n",
+        },
+      }),
+    );
+    translate(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-recover",
+        title: "Read",
+        kind: "read",
+        status: "completed",
+      }),
+    );
+    translate(
+      updateEvent({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Finished reconciling all branches." },
+      }),
+    );
+    const endEvents = translate(turnCompletedEvent("end_turn"));
+
+    expect(endEvents).toContainEqual(
+      expect.objectContaining({
+        type: "turn/completed",
+        status: "completed",
+      }),
+    );
+    expect(endEvents.some((event) => event.type === "provider/error")).toBe(
+      false,
+    );
+  });
+
+  it("classifies Antigravity JSON-RPC error envelopes into structured errorInfo and rateLimits", () => {
+    const nowMs = 1_700_000_000_000;
+
+    const h404 = createAntigravityHarness(nowMs);
+    h404.translate(turnStartedEvent());
+
+    const events404 = h404.translate(
+      rpc("error", {
+        threadId: THREAD_ID,
+        message: "⚠ NOT_FOUND (code 404): Requested entity was not found.",
+      }),
+    );
+
+    expect(events404).toContainEqual(
+      expect.objectContaining({
+        type: "provider/error",
+        message: "Provider entity not found",
+        errorInfo: {
+          category: "unknown",
+          providerCode: "NOT_FOUND",
+          httpStatusCode: 404,
+        },
+      }),
+    );
+    expect(events404).toContainEqual(
+      expect.objectContaining({ type: "turn/completed", status: "failed" }),
+    );
+
+    const hNetwork = createAntigravityHarness(nowMs);
+    hNetwork.translate(turnStartedEvent());
+
+    const eventsNetwork = hNetwork.translate(
+      rpc("error", {
+        threadId: THREAD_ID,
+        message:
+          "⚠ There was a network issue connecting to the server, please try again.",
+      }),
+    );
+
+    expect(eventsNetwork).toContainEqual(
+      expect.objectContaining({
+        type: "provider/error",
+        message: "Provider connection failed",
+        errorInfo: {
+          category: "connection-failed",
+          providerCode: "network_error",
+          httpStatusCode: null,
+        },
+      }),
+    );
+
+    const hQuota = createAntigravityHarness(nowMs);
+    hQuota.translate(turnStartedEvent());
+
+    const eventsQuota = hQuota.translate(
+      rpc("error", {
+        threadId: THREAD_ID,
+        message: "⚠ Individual quota reached. Resets in 2h.",
+      }),
+    );
+
+    expect(eventsQuota).toContainEqual(
+      expect.objectContaining({
+        type: "provider/rateLimits/updated",
+        rateLimits: expect.objectContaining({
+          status: "blocked",
+          windows: [
+            expect.objectContaining({
+              resetsAtMs: nowMs + 2 * 3_600_000,
+            }),
+          ],
+        }),
+      }),
+    );
+    expect(eventsQuota).toContainEqual(
+      expect.objectContaining({
+        type: "provider/error",
+        message: "Individual quota reached",
+        errorInfo: {
+          category: "rate-limit",
+          providerCode: "individual_quota_reached",
+          httpStatusCode: null,
+        },
+      }),
+    );
+  });
 });
