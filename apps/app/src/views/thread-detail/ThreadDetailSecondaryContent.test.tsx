@@ -49,7 +49,6 @@ import {
   DefaultPaneContextProvider,
   PaneContext,
   type PaneContextValue,
-  type PaneSecondaryPanelViewModel,
 } from "./PaneContext";
 
 type ThreadDetailSecondaryContentProps = ComponentProps<
@@ -232,17 +231,6 @@ vi.mock("./ThreadTimelinePane", async (importOriginal) => {
 
 const noop = () => {};
 
-let publishedHostedPanel: PaneSecondaryPanelViewModel | null = null;
-
-const hostedPaneRegistration = {
-  clear: () => {
-    publishedHostedPanel = null;
-  },
-  publish: (model: PaneSecondaryPanelViewModel) => {
-    publishedHostedPanel = model;
-  },
-};
-
 function FooterComposerHostPublisher({ threadId }: { threadId: string }) {
   const promptDraft = usePromptDraftStorage({
     kind: "thread",
@@ -351,7 +339,6 @@ function createProps(
     } as ThreadDetailSecondaryContentProps["metadata"],
     onToggleConversationCollapse: noop,
     onToggleSecondaryPanel: noop,
-    renderHostedPanel: (panel) => panel,
     secondaryPanel: {
       activeTab: null,
       canUseGitUi: false,
@@ -386,7 +373,7 @@ function createProps(
 }
 
 function renderThreadDetail(
-  hosted: boolean,
+  inSplitPane: boolean,
   isMetadataLoading = false,
   isConversationCollapsed = false,
   git: ReturnType<typeof useThreadGit> = null,
@@ -405,7 +392,7 @@ function renderThreadDetail(
     </CompactViewportOverrideProvider>
   );
 
-  if (!hosted) {
+  if (!inSplitPane) {
     return render(
       <MemoryRouter>
         <DefaultPaneContextProvider onRequestClose={null} navigateInPane={noop}>
@@ -419,8 +406,6 @@ function renderThreadDetail(
     paneId: "pane-test",
     isFocused: true,
     isSplitPane: true,
-    secondaryPanelHost: hostedPaneRegistration,
-    reservesWindowPanelToggle: false,
     onRequestClose: noop,
     isMaximized: false,
     onToggleMaximize: noop,
@@ -444,7 +429,6 @@ beforeAll(async () => {
 
 afterEach(() => {
   cleanup();
-  publishedHostedPanel = null;
   secondaryPanelMockState.renderActualPanel = false;
   secondaryPanelMockState.renderBrowserDeck = undefined;
   timelinePaneRenders.mockClear();
@@ -471,7 +455,7 @@ describe("ThreadDetailSecondaryContent", () => {
     ).toBeTruthy();
     expect(screen.queryByText("No thread details available.")).toBeNull();
   });
-  it("retains Git and inspector contexts when Info is mounted in the external split host", async () => {
+  it("retains Git and inspector contexts when Info is mounted inside a split pane", async () => {
     setPluginSlotRegistrations(
       "automations",
       makePluginRegistrationSet({
@@ -483,33 +467,28 @@ describe("ThreadDetailSecondaryContent", () => {
     renderThreadDetail(true, false, false, { status: "loading" });
     await screen.findByTestId("thread-timeline-pane");
 
-    if (publishedHostedPanel === null)
-      throw new Error("Expected a published hosted panel");
-    render(<div>{publishedHostedPanel.panel}</div>);
+    expect(screen.getByTestId("inline-secondary-panel")).toBeTruthy();
     const metadata = await screen.findByTestId("metadata-content");
     expect(metadata.getAttribute("data-git-status")).toBe("loading");
     expect(metadata.getAttribute("data-inspector-tab")).toBe("thread-info");
   });
 
-  it("publishes the hosted panel and keeps the header interactive while the main pane is collapsed", () => {
+  it("keeps the header continuous above inert when the main pane is collapsed", () => {
     renderThreadDetail(true, false, true);
 
     expect(screen.getByTestId("header").closest("[inert]")).toBeNull();
+
+    const collapsedMain = screen
+      .getByTestId("thread-timeline-pane")
+      .closest("[inert]");
+
+    expect(collapsedMain).not.toBeNull();
     expect(
-      screen.getByTestId("thread-timeline-pane").closest("[inert]"),
-    ).not.toBeNull();
-
-    if (publishedHostedPanel === null) {
-      throw new Error("Expected the focused pane to publish its panel model");
-    }
-
-    expect(publishedHostedPanel).toMatchObject({
-      contentKey: "thread-1",
-      isMainCollapsed: true,
-    });
+      screen.getByTestId("inline-secondary-panel").closest("[inert]"),
+    ).toBeNull();
   });
 
-  it("renders the right panel toggle inside the inline panel header", async () => {
+  it("omits the redundant hide toggle on desktop because the continuous header hosts it", async () => {
     secondaryPanelMockState.renderActualPanel = true;
     const { wrapper: QueryWrapper } = createQueryClientTestHarness();
     render(
@@ -529,17 +508,19 @@ describe("ThreadDetailSecondaryContent", () => {
       </QueryWrapper>,
     );
 
-    await screen.findByTestId(
+    const topChrome = await screen.findByTestId(
       "thread-secondary-panel-top-chrome",
       {},
       { timeout: 5_000 },
     );
+
+    expect(topChrome.classList.contains("h-10")).toBe(true);
     expect(
-      screen.getByRole("button", { name: "Hide right panel" }),
-    ).toBeDefined();
+      screen.queryByRole("button", { name: "Hide right panel" }),
+    ).toBeNull();
   });
 
-  it("keeps the thread header inside the timeline column beside the panel", async () => {
+  it("renders the continuous thread header above the split panel group", async () => {
     renderThreadDetail(false);
 
     const sidePanel = await screen.findByTestId(
@@ -548,9 +529,11 @@ describe("ThreadDetailSecondaryContent", () => {
       { timeout: 5_000 },
     );
 
+    const header = screen.getByTestId("header");
     const timelinePanel = screen.getByTestId("panel");
     const panelGroup = screen.getByTestId("panel-group");
-    expect(timelinePanel.contains(screen.getByTestId("header"))).toBe(true);
+    expect(panelGroup.contains(header)).toBe(false);
+    expect(timelinePanel.contains(header)).toBe(false);
     expect(timelinePanel.contains(sidePanel)).toBe(false);
     expect(panelGroup.contains(timelinePanel)).toBe(true);
     expect(panelGroup.contains(sidePanel)).toBe(true);
@@ -780,8 +763,8 @@ describe("ThreadDetailSecondaryContent thread view slot", () => {
     expect(within(pane).getByTestId("footer")).toBeTruthy();
     expect(screen.getAllByTestId("footer")).toHaveLength(1);
     expect(
-      screen.getByTestId("panel").contains(screen.getByTestId("header")),
-    ).toBe(true);
+      screen.getByTestId("panel-group").contains(screen.getByTestId("header")),
+    ).toBe(false);
     expect(view.contains(screen.getByTestId("header"))).toBe(false);
   });
 

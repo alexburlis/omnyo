@@ -9,14 +9,19 @@ import { setCompactSidebarDrawerShowing } from "@/components/ui/sidebar-mobile-d
 import {
   PaneContext,
   type PaneContextValue,
-  type PaneSecondaryPanelViewModel,
+  type PaneRightPanelState,
 } from "@/views/thread-detail/PaneContext";
 import {
+  CHAT_WITH_PANEL_MIN_WIDTH_PX,
   SecondaryPanelLayout,
   type SecondaryPanelRenderArgs,
 } from "./SecondaryPanelLayout";
 
 type DrawerShellCallback = (open: boolean) => void;
+
+const jotaiState = vi.hoisted(() => ({
+  persistedWidthPercent: 40,
+}));
 
 const panelGroupState = vi.hoisted(() => ({
   getLayout: vi.fn(() => [60, 40]),
@@ -33,7 +38,7 @@ vi.mock("@/lib/browser-view-bounds-sync", () => ({
 
 vi.mock("jotai", async (importOriginal) => ({
   ...(await importOriginal<typeof import("jotai")>()),
-  useAtomValue: () => 40,
+  useAtomValue: () => jotaiState.persistedWidthPercent,
 }));
 
 vi.mock("react-resizable-panels", async () => {
@@ -64,8 +69,27 @@ vi.mock("react-resizable-panels", async () => {
 
   PanelGroup.displayName = "MockPanelGroup";
 
-  const Panel = ({ children }: { children?: ReactNode }) =>
-    React.createElement("div", { "data-testid": "main-panel" }, children);
+  const Panel = ({
+    children,
+    defaultSize,
+    id,
+    minSize,
+  }: {
+    children?: ReactNode;
+    defaultSize?: number;
+    id?: string;
+    minSize?: number;
+  }) =>
+    React.createElement(
+      "div",
+      {
+        "data-testid": "main-panel",
+        "data-panel-id": id,
+        "data-default-size": defaultSize,
+        "data-min-size": minSize,
+      },
+      children,
+    );
 
   return { Panel, PanelGroup };
 });
@@ -104,11 +128,20 @@ interface QueuedAnimationFrames {
   size: () => number;
 }
 
+interface SplitPaneArgs {
+  isFocused: boolean;
+  isSplitPane?: boolean;
+  reportRightPanel?: (state: PaneRightPanelState | null) => void;
+}
+
 interface RenderLayoutArgs {
   collapseActive?: boolean;
   isCompactViewport: boolean;
+  mainHeader?: ReactNode;
   onClose?: () => void;
-  isFocusedHosted?: boolean;
+  onToggle?: () => void;
+  reportToPane?: boolean;
+  splitPane?: SplitPaneArgs;
   open: boolean;
   panelGroupKey?: string;
   renderPanel: (args: SecondaryPanelRenderArgs) => ReactNode;
@@ -117,35 +150,25 @@ interface RenderLayoutArgs {
 
 const noop = () => {};
 
-let publishedHostedPanel: PaneSecondaryPanelViewModel | null = null;
-
-const hostedPaneRegistration = {
-  clear: () => {
-    publishedHostedPanel = null;
-  },
-  publish: (model: PaneSecondaryPanelViewModel) => {
-    publishedHostedPanel = model;
-  },
-};
-
-function withHostedPane(
+function withSplitPane(
   children: ReactNode,
-  isFocusedHosted: boolean | undefined,
+  splitPane: SplitPaneArgs | undefined,
 ): ReactNode {
-  if (isFocusedHosted === undefined) {
+  if (splitPane === undefined) {
     return children;
   }
 
+  const isSplitPane = splitPane.isSplitPane ?? true;
+
   const value: PaneContextValue = {
     paneId: "pane-test",
-    isFocused: isFocusedHosted,
-    isSplitPane: true,
-    secondaryPanelHost: hostedPaneRegistration,
-    reservesWindowPanelToggle: false,
+    isFocused: splitPane.isFocused,
+    isSplitPane,
+    reportRightPanel: splitPane.reportRightPanel,
     onRequestClose: noop,
     isMaximized: false,
     onToggleMaximize: noop,
-    isBoundedPane: true,
+    isBoundedPane: isSplitPane,
     isTopRow: true,
     ownsWindowTopLeft: true,
     navigateInPane: noop,
@@ -158,20 +181,21 @@ function renderLayout(args: RenderLayoutArgs) {
   let renderArgs = args;
 
   const renderContent = () =>
-    withHostedPane(
+    withSplitPane(
       <CompactViewportOverrideProvider
         isCompactViewport={renderArgs.isCompactViewport}
       >
         <SecondaryPanelLayout
           open={renderArgs.open}
-          onToggle={noop}
+          onToggle={renderArgs.onToggle ?? noop}
           onClose={renderArgs.onClose ?? noop}
           panelGroupKey={renderArgs.panelGroupKey}
           resetKey={renderArgs.resetKey}
-          contentKey={renderArgs.resetKey}
+          reportToPane={renderArgs.reportToPane}
           drawerLabel="Details"
           drawerFallback={<div data-testid="drawer-fallback" />}
           mainPanelId="test-main-panel"
+          mainHeader={renderArgs.mainHeader}
           main={<main data-testid="main-content" />}
           collapse={
             renderArgs.collapseActive === undefined
@@ -179,10 +203,9 @@ function renderLayout(args: RenderLayoutArgs) {
               : { active: renderArgs.collapseActive, onToggle: noop }
           }
           renderPanel={renderArgs.renderPanel}
-          composerHost={null}
         />
       </CompactViewportOverrideProvider>,
-      renderArgs.isFocusedHosted,
+      renderArgs.splitPane,
     );
 
   const view = render(renderContent());
@@ -309,7 +332,7 @@ afterEach(() => {
 });
 
 beforeEach(() => {
-  publishedHostedPanel = null;
+  jotaiState.persistedWidthPercent = 40;
   panelGroupState.getLayout.mockReset().mockReturnValue([60, 40]);
   panelGroupState.setLayout.mockReset();
   vi.mocked(dispatchBrowserViewBoundsSync).mockReset();
@@ -502,26 +525,26 @@ describe("SecondaryPanelLayout", () => {
     expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([60, 40]);
   });
 
-  it("publishes one hosted panel model and gates native content on pane focus", () => {
-    const frames = installAnimationFrameQueue();
+  it("hosts a split pane's panel inline and gates native content on pane focus", () => {
     const renderPanel = createPanelRenderer();
 
     const view = renderLayout({
       collapseActive: true,
       isCompactViewport: false,
-      isFocusedHosted: true,
+      splitPane: { isFocused: true },
       open: true,
       renderPanel,
       resetKey: "thread-1",
     });
 
-    expect(screen.queryByTestId("panel-group")).toBeNull();
-    expect(publishedHostedPanel).toMatchObject({
-      contentKey: "thread-1",
-      isMainCollapsed: true,
-      isOpen: true,
-      transitionsReady: false,
-    });
+    expect(screen.getByTestId("panel-group")).not.toBeNull();
+    expect(screen.getByTestId("inline-secondary-panel")).not.toBeNull();
+    expect(screen.getByTestId("main-panel").dataset.panelId).toBe(
+      "test-main-panel-pane-test",
+    );
+    expect(
+      screen.getByTestId("main-content").closest("[data-split-pane-id]"),
+    ).toBeNull();
     expect(renderPanel).toHaveBeenLastCalledWith(
       expect.objectContaining({
         presentation: "inline",
@@ -530,17 +553,64 @@ describe("SecondaryPanelLayout", () => {
         resizablePanelId: "thread-detail-secondary-panel-pane-test",
       }),
     );
-    expect(publishedHostedPanel?.onToggle).toBe(noop);
 
-    act(() => {
-      frames.flushAll();
-      frames.flushAll();
-    });
-    expect(publishedHostedPanel?.transitionsReady).toBe(true);
-
-    view.rerenderWith({ isFocusedHosted: false });
+    view.rerenderWith({ splitPane: { isFocused: false } });
     expect(renderPanel).toHaveBeenLastCalledWith(
       expect.objectContaining({ canShowNativeBrowserView: false }),
+    );
+    expect(screen.getByTestId("inline-secondary-panel")).not.toBeNull();
+  });
+
+  it("reports its panel to the pane with a stable toggle, even while unfocused", () => {
+    const reportRightPanel =
+      vi.fn<(state: PaneRightPanelState | null) => void>();
+
+    const firstToggle = vi.fn();
+    const secondToggle = vi.fn();
+
+    const view = renderLayout({
+      isCompactViewport: false,
+      onToggle: firstToggle,
+      splitPane: { isFocused: false, reportRightPanel },
+      open: false,
+      renderPanel: createPanelRenderer(),
+      resetKey: "thread-1",
+    });
+
+    const closedReport = reportRightPanel.mock.lastCall?.[0];
+    expect(closedReport).toMatchObject({ isOpen: false });
+    closedReport?.onToggle();
+    expect(firstToggle).toHaveBeenCalledTimes(1);
+
+    view.rerenderWith({ open: true, onToggle: secondToggle });
+    const openReport = reportRightPanel.mock.lastCall?.[0];
+    expect(openReport).toMatchObject({ isOpen: true });
+    expect(openReport?.onToggle).toBe(closedReport?.onToggle);
+    openReport?.onToggle();
+    expect(secondToggle).toHaveBeenCalledTimes(1);
+    expect(firstToggle).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+    expect(reportRightPanel).toHaveBeenLastCalledWith(null);
+  });
+
+  it("keeps the chat beside an open panel at its minimum width", () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 800,
+    } as DOMRect);
+
+    renderLayout({
+      isCompactViewport: false,
+      open: true,
+      renderPanel: createPanelRenderer(),
+      resetKey: "thread-1",
+    });
+
+    expect(Number(screen.getByTestId("main-panel").dataset.minSize)).toBe(
+      (CHAT_WITH_PANEL_MIN_WIDTH_PX / 800) * 100,
+    );
+    expect(screen.getByTestId("main-panel").dataset.panelId).toBe(
+      "test-main-panel",
     );
   });
 
@@ -824,5 +894,84 @@ describe("compact sidebar and right panel", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     act(() => setCompactSidebarDrawerShowing(false));
+  });
+
+  it("keeps mainHeader continuous above the panel group and outside inert when collapsed", () => {
+    jotaiState.persistedWidthPercent = 40;
+
+    renderLayout({
+      collapseActive: true,
+      isCompactViewport: false,
+      mainHeader: <header data-testid="continuous-header" />,
+      open: true,
+      renderPanel: createPanelRenderer(),
+      splitPane: { isFocused: true, isSplitPane: false },
+      resetKey: "thread-1",
+    });
+
+    const header = screen.getByTestId("continuous-header");
+    const main = screen.getByTestId("main-content");
+    const paneRoot = header.closest("[data-split-pane-id]");
+
+    expect(paneRoot?.getAttribute("data-split-pane-id")).toBe("pane-test");
+    expect(header.closest("[inert]")).toBeNull();
+    expect(screen.getByTestId("panel-group").contains(header)).toBe(false);
+    expect(main.closest("[inert]")).not.toBeNull();
+  });
+
+  it("does not emit intermediate null reports on open transitions and respects reportToPane", () => {
+    const reportRightPanel =
+      vi.fn<(state: PaneRightPanelState | null) => void>();
+
+    const view = renderLayout({
+      isCompactViewport: false,
+      open: false,
+      reportToPane: true,
+      splitPane: { isFocused: true, reportRightPanel },
+      renderPanel: createPanelRenderer(),
+      resetKey: "thread-1",
+    });
+
+    expect(reportRightPanel).toHaveBeenCalledTimes(1);
+    expect(reportRightPanel).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isOpen: false }),
+    );
+
+    view.rerenderWith({ open: true });
+    expect(reportRightPanel).toHaveBeenCalledTimes(2);
+    expect(reportRightPanel).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isOpen: true }),
+    );
+
+    view.rerenderWith({ reportToPane: false });
+    expect(reportRightPanel).toHaveBeenLastCalledWith(null);
+
+    view.unmount();
+    expect(reportRightPanel).toHaveBeenLastCalledWith(null);
+  });
+
+  it("clamps a 15% stored width in a 500px pane safely above minSize instead of snapping to 0", () => {
+    jotaiState.persistedWidthPercent = 15;
+    panelGroupState.getLayout.mockReturnValue([85, 15]);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 500,
+    } as DOMRect);
+
+    try {
+      renderLayout({
+        isCompactViewport: false,
+        open: true,
+        renderPanel: createPanelRenderer(),
+        resetKey: "thread-1",
+      });
+
+      expect(Number(screen.getByTestId("main-panel").dataset.defaultSize)).toBe(
+        52,
+      );
+      expect(panelGroupState.setLayout).toHaveBeenLastCalledWith([52, 48]);
+    } finally {
+      jotaiState.persistedWidthPercent = 40;
+      panelGroupState.getLayout.mockReturnValue([60, 40]);
+    }
   });
 });

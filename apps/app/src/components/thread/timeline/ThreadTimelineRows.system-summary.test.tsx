@@ -221,4 +221,39 @@ describe("system summary overflow", () => {
     expect(screen.getByText("provider_timeout").tagName).toBe("CODE");
     expect(screen.getByText("Timeout after 30s")).toBeTruthy();
   });
+
+  it("wraps long monospace error detail inside its card and tightens it in narrow panes", () => {
+    renderRow(
+      systemRow({
+        id: "err-long",
+        systemKind: "error",
+        title: "Rate limited",
+        status: "error",
+        detail:
+          "429 https://api.example.com/v1/messages?request_id=req_0123456789abcdefghijklmnopqrstuvwxyz",
+        errorCode: "rate_limit_exceeded_for_this_organization_and_model",
+      }),
+    );
+
+    const detail = screen.getByText(/request_id=req_/);
+    expect(detail.tagName).toBe("PRE");
+    expect(detail.classList.contains("wrap-anywhere")).toBe(true);
+    expect(detail.classList.contains("break-words")).toBe(false);
+
+    for (const token of [
+      "@max-[34rem]/page:px-3",
+      "@max-[34rem]/page:py-2",
+      "@max-[34rem]/page:text-2xs",
+      "@max-[34rem]/page:leading-4",
+    ]) {
+      expect(detail.classList.contains(token)).toBe(true);
+    }
+
+    const code = screen.getByText(
+      "rate_limit_exceeded_for_this_organization_and_model",
+    );
+
+    expect(code.classList.contains("min-w-0")).toBe(true);
+    expect(code.classList.contains("wrap-anywhere")).toBe(true);
+  });
 });

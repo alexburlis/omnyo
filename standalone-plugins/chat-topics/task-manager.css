@@ -3,19 +3,30 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border: 0;
-  border-radius: var(--radius-md, 6px);
-  color: var(--muted-foreground);
+  border-radius: 8px;
+  color: var(--subtle-foreground, var(--muted-foreground));
   background: transparent;
   cursor: pointer;
   touch-action: manipulation;
 }
-.ct-task-toggle:hover,
+.ct-task-toggle:hover {
+  color: var(--muted-foreground);
+  background: var(--state-hover, color-mix(in oklab, var(--foreground) 6%, transparent));
+}
 .ct-task-toggle[aria-checked="true"] {
   color: var(--foreground);
-  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+  background: var(--state-active, color-mix(in oklab, var(--foreground) 12%, transparent));
+}
+.ct-task-toggle[aria-checked="true"]:hover {
+  color: var(--foreground);
+  background: color-mix(
+    in oklab,
+    var(--state-active, color-mix(in oklab, var(--foreground) 12%, transparent)) 94%,
+    var(--foreground)
+  );
 }
 .ct-task-toggle:focus-visible,
 .ct-task-overview :focus-visible {
@@ -264,8 +275,8 @@
   }
 
   .ct-task-toggle {
-    width: 44px;
-    height: 44px;
+    width: 36px;
+    height: 36px;
   }
 }
 @keyframes ct-task-overview-in {

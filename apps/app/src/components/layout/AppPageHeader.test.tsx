@@ -16,6 +16,10 @@ import {
   MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS,
 } from "@/lib/omnyo-desktop";
 import { createOmnyoDesktopApi } from "@/test/omnyo-desktop-test-utils";
+import {
+  PaneContext,
+  type PaneContextValue,
+} from "@/views/thread-detail/PaneContext";
 import { AppPageHeader } from "./AppPageHeader";
 
 const macosDesktopInfo: OmnyoDesktopInfo = {
@@ -164,6 +168,56 @@ describe("row height and control axis", () => {
       MACOS_CHROME_CONTROL_AXIS_CLASS,
     );
   });
+});
+
+it("draws no focus ring on a focused split pane and keeps room for its title", () => {
+  const pane: PaneContextValue = {
+    paneId: "left",
+    isFocused: true,
+    isSplitPane: true,
+    onRequestClose: null,
+    isBoundedPane: true,
+    isTopRow: true,
+    ownsWindowTopLeft: false,
+    navigateInPane: () => {},
+  };
+
+  render(
+    <CompactViewportOverrideProvider isCompactViewport={false}>
+      <SidebarProvider open>
+        <PaneContext.Provider value={pane}>
+          <AppPageHeader center={<span>Title</span>} actions={<button />} />
+        </PaneContext.Provider>
+      </SidebarProvider>
+    </CompactViewportOverrideProvider>,
+  );
+
+  const header = document.querySelector("header")!;
+  expect(header.hasAttribute("data-pane-focus-ring")).toBe(false);
+  expect(header.className).not.toContain("var(--ring)");
+
+  const center = header.querySelector("[data-app-page-header-center]")!;
+  expect(center.classList.contains("min-w-16")).toBe(true);
+  expect(center.classList.contains("@[20rem]/page-header:min-w-28")).toBe(true);
+  expect(center.classList.contains("@[480px]/page-header:min-w-44")).toBe(true);
+  expect(center.classList.contains("min-w-28")).toBe(false);
+});
+
+it("uses the wider non-workspace center min-width breakpoints without the 20rem split step", () => {
+  render(
+    <CompactViewportOverrideProvider isCompactViewport={false}>
+      <SidebarProvider open>
+        <AppPageHeader center={<span>Title</span>} actions={<button />} />
+      </SidebarProvider>
+    </CompactViewportOverrideProvider>,
+  );
+
+  const center = document.querySelector("[data-app-page-header-center]")!;
+  expect(center.classList.contains("min-w-16")).toBe(true);
+  expect(center.classList.contains("@[480px]/page-header:min-w-44")).toBe(true);
+  expect(center.classList.contains("@[20rem]/page-header:min-w-28")).toBe(
+    false,
+  );
 });
 
 it("keeps compact header surfaces and omits the desktop fade", () => {

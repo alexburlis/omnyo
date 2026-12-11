@@ -130,7 +130,7 @@ const activeTimeline = storyTimeline(
   `Use ${MENTIONED_THREAD_ID} as context, make the divider thinner, and let the header carry focus. Resolve the exact inline-code reference \`${MENTIONED_THREAD_ID}\` too.`,
   [
     `The split seam now matches ${MENTIONED_THREAD_ID}: one pixel with a wider invisible resize target.`,
-    "The same hairline treatment is applied where the secondary panel meets the split workspace, so the seams read as one system.",
+    "Each pane hosts its own right panel, and that seam starts below the pane header so the panel reads as part of its chat.",
     "Inactive panes receive a subtle background scrim while messages and status rows remain readable and interactive.",
     "The inactive scrim trades places as focus moves between panes while both composers remain fully legible.",
     "The timeline scrollbar now stays invisible at rest and returns briefly while the pane is actively scrolling.",

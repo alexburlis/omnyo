@@ -73,7 +73,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding: 6px 2px;
+  padding: 6px 0;
   background: var(--sidebar, var(--background));
 }
 [data-sidebar="panel"][data-vaul-drawer-direction] .ct-toolbar {
@@ -195,16 +195,17 @@
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):not(:has([data-ct-trailing])) {
     --ct-age-inset: 20px;
   }
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row) > .ct-age-slot {
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):not(:has([data-ct-trailing])):has(
+      > .ct-rail[data-action="true"]
+    ) {
+    --ct-age-inset: 46px;
+  }
+  :is(.ct-row-link, .ctf-row-link, .ctf-kid) > .ct-age-slot {
     position: relative;
     display: block;
     flex: none;
     align-self: stretch;
     width: 0;
-    margin-inline-start: -6px;
-  }
-  :is(.ctf-row-main, .ctf-kid-row) > .ct-age-slot {
-    margin-inline-start: -8px;
   }
   .ct-age-slot > .ct-age {
     position: absolute;
@@ -220,32 +221,6 @@
     color: var(--muted-foreground);
     opacity: 0;
   }
-  .ct-age-slot > .ct-open-beside {
-    position: absolute;
-    inset-block: 0;
-    right: var(--ct-age-inset, 0px);
-    margin-block: auto;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
-    color: var(--muted-foreground);
-    background: transparent;
-    border: 0;
-    cursor: pointer;
-    opacity: 0;
-    pointer-events: none;
-  }
-  .ct-age-slot > .ct-open-beside:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-  .ct-age-slot > .ct-open-beside:hover {
-    color: var(--foreground);
-    background: color-mix(in oklab, var(--foreground) 8%, transparent);
-  }
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover .ct-age-slot > .ct-age,
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible) .ct-age-slot > .ct-age,
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(.cg-row-menu[data-state="open"])
@@ -258,19 +233,6 @@
     .ct-age-slot
     > .ct-age {
     opacity: 1;
-  }
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover .ct-age-slot:has(> .ct-open-beside) > .ct-age,
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible)
-    .ct-age-slot:has(> .ct-open-beside)
-    > .ct-age {
-    opacity: 0;
-    pointer-events: none;
-  }
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover .ct-age-slot > .ct-open-beside,
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible) .ct-age-slot > .ct-open-beside,
-  .ct-age-slot > .ct-open-beside:focus-visible {
-    opacity: 1;
-    pointer-events: auto;
   }
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover
     :is(.ct-row-title, .ct-row-summary, .ctf-title, .ctf-kid-title),
@@ -294,21 +256,6 @@
       #000 calc(100% - var(--ct-cover) - 16px),
       transparent calc(100% - var(--ct-cover))
     );
-  }
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover:has(> .ct-rail[data-action="true"])
-    :is(.ct-row-title, .ct-row-summary, .ctf-title, .ctf-kid-title),
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible):has(> .ct-rail[data-action="true"])
-    :is(.ct-row-title, .ct-row-summary, .ctf-title, .ctf-kid-title),
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(.cg-row-menu[data-state="open"]):has(
-      > .ct-rail[data-action="true"]
-    )
-    :is(.ct-row-title, .ct-row-summary, .ctf-title, .ctf-kid-title),
-  :is(
-      .ctf-row[data-menu-open="true"] > .ctf-row-surface > .ctf-row-main,
-      .ctf-kid-row[data-menu-open="true"]
-    ):has(> .ct-rail[data-action="true"])
-    :is(.ctf-title, .ctf-kid-title) {
-    --ct-cover: calc(var(--ct-age-inset, 0px) + 56px);
   }
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover
     .ct-rail-end
@@ -1954,10 +1901,10 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
 .ctf-row[data-wait-in] {
   padding-inline-start: var(--ctf-content);
 }
-.ctf-row[data-wait-in] .ctf-row-link {
+.ctf-row[data-wait-in] > .ctf-row-surface > .ctf-row-main > .ctf-row-link {
   padding-inline-start: 6px;
 }
-.ctf-row[data-wait-in] .ctf-row-detail {
+.ctf-row[data-wait-in] > .ctf-row-surface > .ctf-row-detail {
   padding-inline-start: 30px;
 }
 .ctf-row[data-wait-in]::before {
@@ -2015,7 +1962,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
       .ctf-row[data-menu-open="true"] > .ctf-row-surface > .ctf-row-main
     ) {
     & > .ct-rail {
-      padding-inline-end: 0;
+      padding-inline-end: var(--ct-rest-reserve, 0px);
     }
     & :is(.ct-rail-kids, .ct-continuation, .ct-dot + .ct-dot) {
       width: 0;
@@ -2033,6 +1980,53 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
     & :is(.ct-continuation, .ct-dot + .ct-dot) {
       margin-inline-start: -8px;
     }
+  }
+}
+/* Waiting rows keep the trailing cluster [chip][retry][menu] in a fixed 4px
+ * rhythm. The rail reserves the room for the hover actions at rest too, so the
+ * chip never moves or sits under the actions, and the title ellipsises before
+ * the chip instead of fading under it. The gutter already shows the time, so
+ * the hover age is not repeated. */
+@media (hover: hover) and (pointer: fine) {
+  .ctf-row[data-wait-in] > .ctf-row-surface > .ctf-row-main:has(.ctf-wait-chip) > .ct-rail {
+    --ct-rest-reserve: 24px;
+
+    padding-inline-end: var(--ct-rest-reserve);
+  }
+  .ctf-row[data-wait-in]
+    > .ctf-row-surface
+    > .ctf-row-main:has(.ctf-wait-chip)
+    > .ct-rail[data-action="true"] {
+    --ct-rest-reserve: 52px;
+  }
+  .ctf-row[data-wait-in]
+    > .ctf-row-surface
+    > .ctf-row-main:has(.ctf-wait-chip)
+    > .ct-rail[data-action="true"]
+    > .ct-rail-end {
+    gap: 4px;
+  }
+  .ctf-row[data-wait-in] > .ctf-row-surface > .ctf-row-main .ct-age-slot {
+    display: none;
+  }
+  .ctf-row[data-wait-in] > .ctf-row-surface > .ctf-row-main:has(.ctf-wait-chip) .ctf-title {
+    text-overflow: ellipsis;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }
+  .ctf-row[data-wait-in]
+    > .ctf-row-surface
+    > .ctf-row-main:not(:has(.ctf-wait-chip)):is(
+      :hover,
+      :has(:focus-visible),
+      :has(.cg-row-menu[data-state="open"])
+    )
+    .ctf-title,
+  .ctf-row[data-wait-in][data-menu-open="true"]
+    > .ctf-row-surface
+    > .ctf-row-main:not(:has(.ctf-wait-chip))
+    .ctf-title {
+    --ct-cover: var(--ct-age-inset, 0px);
   }
 }
 .ctf-wait-chip {
@@ -2070,7 +2064,8 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   margin-inline: -21px 2px;
 }
 .ctf-row:is([data-wait-lane="chat"], [data-wait-lane="event"])
-  .ctf-row-detail[data-wait-condition] {
+  > .ctf-row-surface
+  > .ctf-row-detail[data-wait-condition] {
   color: color-mix(in oklab, var(--brand, var(--foreground)) 70%, var(--ctf-label3));
 }
 .ctf-button[data-ghost] {
@@ -2526,56 +2521,12 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
 }
 .ctf-pulse {
   --ctf-pulse-need: var(--attention, var(--foreground));
-  --ctf-pulse-run: color-mix(in oklab, var(--foreground) 62%, transparent);
-  --ctf-pulse-done: var(--success, var(--foreground));
-  --ctf-pulse-wait: color-mix(in oklab, var(--foreground) 24%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 2px 2px 0;
   container-type: inline-size;
-}
-.ctf-pulse-bar {
-  display: flex;
-  gap: 2px;
-  height: 4px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: color-mix(in oklab, var(--foreground) 7%, transparent);
-}
-.ctf-pulse-segment {
-  position: relative;
-  flex: 0 0 0;
-  min-width: 4px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: var(--ctf-pulse-tone);
-  transition:
-    flex-grow var(--motion-duration-slow, 350ms) var(--motion-ease-smooth, ease),
-    opacity var(--motion-duration-fast, 150ms);
-}
-.ctf-pulse-segment[data-dim] {
-  opacity: 0.3;
-}
-.ctf-pulse [data-pulse="need"] {
-  --ctf-pulse-tone: var(--ctf-pulse-need);
-}
-.ctf-pulse [data-pulse="run"] {
-  --ctf-pulse-tone: var(--ctf-pulse-run);
-}
-.ctf-pulse [data-pulse="done"] {
-  --ctf-pulse-tone: var(--ctf-pulse-done);
-}
-.ctf-pulse [data-pulse="wait"] {
-  --ctf-pulse-tone: var(--ctf-pulse-wait);
 }
 .ctf-pulse-cells {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 2px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--rail-track, color-mix(in oklab, var(--foreground) 5%, transparent));
 }
 @container (max-width: 211px) {
   .ctf-pulse-cells {
@@ -2594,14 +2545,13 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   cursor: pointer;
 }
 .ctf-pulse-cell:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+  background: var(--state-hover, color-mix(in oklab, var(--foreground) 6%, transparent));
 }
 .ctf-pulse-cell[aria-pressed="true"] {
-  background: var(--rail-thumb, var(--background));
-  box-shadow: var(
-    --rail-thumb-shadow,
-    inset 0 0 0 0.5px color-mix(in oklab, var(--ink, var(--foreground)) 10%, transparent)
-  );
+  background: var(--sidebar-accent, color-mix(in oklab, var(--foreground) 12%, transparent));
+}
+.ctf-pulse-cell[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--state-active, color-mix(in oklab, var(--foreground) 16%, transparent));
 }
 .ctf-pulse-cell:disabled {
   cursor: default;
@@ -2961,12 +2911,6 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ctf-pulse-segment {
-    transition: none;
-  }
-  .ctf-pulse-segment[data-pulse="run"]::after {
-    animation: none;
-  }
   .ctf-progress-fill {
     transition: none;
   }

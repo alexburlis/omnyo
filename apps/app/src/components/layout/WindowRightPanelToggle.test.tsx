@@ -22,3 +22,11 @@ it("shows the owning pane's controlled inspector state", () => {
   expect(second).toHaveBeenCalledOnce();
   expect(first).toHaveBeenCalledOnce();
 });
+
+it("uses the subtle header icon foreground like its sibling pane buttons", () => {
+  render(<WindowRightPanelToggle isOpen={false} onToggle={vi.fn()} />);
+
+  expect(screen.getByTestId("window-right-panel-toggle").className).toContain(
+    "text-subtle-foreground",
+  );
+});

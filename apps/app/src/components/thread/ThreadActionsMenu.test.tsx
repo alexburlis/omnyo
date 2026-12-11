@@ -58,6 +58,7 @@ import {
   ThreadActionsContextMenu,
   ThreadActionsMenu,
 } from "./ThreadActionsMenu";
+import { PANE_MENU_GROUP } from "@/views/thread-detail/thread-header-menu-items";
 
 const hostActions = vi.hoisted(() => ({
   archiveThreadAsync: vi.fn(async () => {}),
@@ -102,7 +103,12 @@ vi.mock("@/hooks/queries/system-queries", () => ({
 }));
 
 function commandBinding(
-  command: "thread.archive" | "thread.copyLink" | "thread.shelve",
+  command:
+    | "thread.archive"
+    | "thread.copyLink"
+    | "thread.shelve"
+    | "pane.tab.new"
+    | "pane.close",
   key: string,
   modifier: "alt" | "shift",
 ): Parameters<typeof applyAppKeybindingOverrides>[0][number] {
@@ -900,6 +906,94 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
     );
     expect(await shortcutBeside("Rename")).toBe("");
     expect(await shortcutBeside("Pin")).toBe("");
+  });
+
+  it("shows pane shortcuts beside the pane rows merged into the menu", async () => {
+    shortcutState.keybindings = [
+      commandBinding("pane.tab.new", "t", "shift"),
+      commandBinding("pane.close", "w", "shift"),
+    ];
+
+    const paneRow = (key: string, label: string) => ({
+      key,
+      group: PANE_MENU_GROUP,
+      action: { icon: "Plus" as const, label, run: () => undefined },
+    });
+
+    renderSurface(
+      surface,
+      {
+        thread: baseThread,
+        inline: [
+          paneRow("pane/new-tab", "New tab"),
+          paneRow("pane/close", "Close pane"),
+        ],
+      },
+      { commands: true },
+    );
+    await surface.open();
+
+    const shortcutBeside = async (name: string) =>
+      (await screen.findByRole("menuitem", { name })).textContent?.slice(
+        name.length,
+      );
+
+    expect(await shortcutBeside("New tab")).toBe(
+      surface.compact ? "" : "Ctrl + Shift + T",
+    );
+    expect(await shortcutBeside("Close pane")).toBe(
+      surface.compact ? "" : "Ctrl + Shift + W",
+    );
+  });
+
+  it("sorts the pane group after letter-prefixed plugin groups such as lifecycle", async () => {
+    renderSurface(
+      surface,
+      {
+        thread: baseThread,
+        inline: [
+          {
+            key: "pane/new-tab",
+            group: PANE_MENU_GROUP,
+            action: { icon: "Plus", label: "New tab", run: vi.fn() },
+          },
+          {
+            key: "pane/close",
+            group: PANE_MENU_GROUP,
+            action: {
+              icon: "CloseThreadPane",
+              label: "Close pane",
+              run: vi.fn(),
+            },
+          },
+        ],
+      },
+      {
+        threadActions: [
+          {
+            id: "glance-lifecycle",
+            title: "Glance lifecycle",
+            icon: "Info",
+            group: "lifecycle",
+            item: () => ({
+              label: "Glance lifecycle",
+              icon: "Info",
+              run: vi.fn(),
+            }),
+          },
+        ],
+      },
+    );
+    await surface.open();
+
+    const rows = await menuRows();
+    const lifecycleIndex = rows.indexOf("Glance lifecycle");
+    const newTabIndex = rows.indexOf("New tab");
+    const closePaneIndex = rows.indexOf("Close pane");
+
+    expect(lifecycleIndex).toBeGreaterThan(-1);
+    expect(newTabIndex).toBeGreaterThan(lifecycleIndex);
+    expect(closePaneIndex).toBe(newTabIndex + 1);
   });
 
   it("falls back to Omnyo's rename dialog when the surface has no editor", async () => {

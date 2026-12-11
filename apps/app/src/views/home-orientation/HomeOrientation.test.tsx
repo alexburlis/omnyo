@@ -2,19 +2,31 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
+import { createStore, Provider } from "jotai";
 import type { ReactNode } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboxEntry, InboxSnapshot, ThreadListEntry } from "@omnyo/domain";
 import {
   makeThreadListEntry,
   makeThreadWorkSummary,
 } from "@omnyo/test-helpers/domain-fixtures";
+import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
+import type { SplitDragConfig } from "@/lib/split-drag";
+import {
+  countPanes,
+  createPaneNode,
+  findPaneByThread,
+  type SplitLayout,
+} from "@/lib/split-layout";
+import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import { HomeGreeting, HomeStatusCards } from "./HomeOrientation";
 import {
   homeCountsLine,
@@ -33,6 +45,7 @@ const mocks = vi.hoisted(() => ({
   setScope: vi.fn(),
   setOpen: vi.fn(),
   openThread: vi.fn(),
+  beginSplitDrag: vi.fn<(config: SplitDragConfig) => void>(),
   catalog: { current: { entries: [] as unknown[] } },
 }));
 
@@ -58,6 +71,11 @@ vi.mock("@/components/sidebar/sidebarScope", () => ({
 
 vi.mock("@/components/ui/sidebar", () => ({
   useSidebarActions: () => ({ setOpen: mocks.setOpen }),
+}));
+
+vi.mock("@/lib/split-drag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/split-drag")>()),
+  beginSplitDrag: mocks.beginSplitDrag,
 }));
 
 vi.mock("@omnyo/shared-ui/icon", () => ({ Icon: () => null }));
@@ -145,6 +163,43 @@ function setCatalogThreads(threads: ThreadListEntry[]): void {
   mocks.catalog.current = {
     entries: [{ project: { id: "project-1", name: "omnyo", threads } }],
   };
+}
+
+function LocationProbe() {
+  const location = useLocation();
+
+  return <output data-testid="home-route">{location.pathname}</output>;
+}
+
+function renderStatusCardsInMain(layout: SplitLayout | null) {
+  const store = createStore();
+  store.set(splitLayoutAtom, layout);
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  render(
+    <>
+      <main>
+        <HomeStatusCards />
+      </main>
+      <LocationProbe />
+    </>,
+    {
+      wrapper: ({ children: tree }: { children: ReactNode }) => (
+        <Provider store={store}>
+          <MemoryRouter initialEntries={["/"]}>
+            <RouteNavigationProvider>
+              <QueryClientProvider client={client}>{tree}</QueryClientProvider>
+            </RouteNavigationProvider>
+          </MemoryRouter>
+        </Provider>
+      ),
+    },
+  );
+
+  return { store };
 }
 
 function renderWithClient(children: ReactNode) {
@@ -603,6 +658,86 @@ describe("HomeStatusCards", () => {
       screen.getByRole("heading", { name: "Needs you 1 chat" }),
     ).toBeTruthy();
     expect(row.textContent).toBe("QuestionRelayomnyo · 12m ago");
+  });
+
+  it("lets the owner drag a waiting row into the main view to split", async () => {
+    mocks.snapshot.mockResolvedValue(snapshot([entry("Relay", QUESTION)]));
+
+    const { store } = renderStatusCardsInMain({
+      version: 2,
+      root: createPaneNode("pane-1", { kind: "new-thread" }),
+      focusedPaneId: "pane-1",
+    });
+
+    fireEvent.pointerDown(
+      await screen.findByRole("button", { name: "Open Relay" }),
+      { button: 0, clientX: 400, clientY: 100 },
+    );
+
+    expect(mocks.beginSplitDrag).toHaveBeenCalledTimes(1);
+    const config = mocks.beginSplitDrag.mock.calls[0]?.[0];
+
+    if (config === undefined) throw new Error("Expected split drag config");
+
+    expect(config.ghostLabel).toBe("Relay");
+    expect(config.renderGhost).toBe(true);
+    expect(config.cancelSidebarReorderOnEngage).toBe(false);
+    expect(config.shouldEngage(405, 105)).toBe(false);
+    expect(config.shouldEngage(380, 100)).toBe(true);
+    expect(config.fallback).toEqual({
+      paneId: "pane-1",
+      container: screen.getByRole("main"),
+    });
+    expect(config.decide("pane-1", "right")).toEqual({
+      zone: "right",
+      label: "Split right",
+    });
+
+    act(() => {
+      config.onDrop({ paneId: "pane-1", zone: "right" });
+    });
+
+    const next = store.get(splitLayoutAtom)!;
+    expect(countPanes(next.root)).toBe(2);
+    expect(findPaneByThread(next.root, "project-1", "Relay")?.paneId).toBe(
+      next.focusedPaneId,
+    );
+    expect(screen.getByTestId("home-route").textContent).toBe(
+      "/projects/project-1/threads/Relay",
+    );
+  });
+
+  it("navigates on drop via main fallback when splitLayoutAtom is null", async () => {
+    mocks.snapshot.mockResolvedValue(snapshot([entry("Relay", QUESTION)]));
+
+    const { store } = renderStatusCardsInMain(null);
+
+    fireEvent.pointerDown(
+      await screen.findByRole("button", { name: "Open Relay" }),
+      { button: 0, clientX: 400, clientY: 100 },
+    );
+
+    const config = mocks.beginSplitDrag.mock.calls[0]?.[0];
+
+    if (config === undefined) throw new Error("Expected split drag config");
+
+    expect(config.fallback).toEqual({
+      paneId: "__needs-you-main__",
+      container: screen.getByRole("main"),
+    });
+    expect(config.decide("__needs-you-main__", "center")).toEqual({
+      zone: "center",
+      label: "Replace this chat",
+    });
+
+    act(() => {
+      config.onDrop({ paneId: "__needs-you-main__", zone: "center" });
+    });
+
+    expect(store.get(splitLayoutAtom)).toBeNull();
+    expect(screen.getByTestId("home-route").textContent).toBe(
+      "/projects/project-1/threads/Relay",
+    );
   });
 
   it("opens the chat from its row", async () => {

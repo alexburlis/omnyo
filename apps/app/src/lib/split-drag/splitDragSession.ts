@@ -37,6 +37,7 @@ export interface SplitDragConfig {
   cancelSidebarReorderOnEngage?: boolean;
   fadeSourceOnEngage?: boolean;
   renderGhost?: boolean;
+  paneDataAttr?: string;
 }
 
 interface ResolvedTarget {
@@ -111,12 +112,14 @@ export function beginSplitDrag(config: SplitDragConfig): void {
     return phase;
   };
 
+  const paneDataAttr = config.paneDataAttr ?? SPLIT_PANE_DATA_ATTR;
+
   const resolveTarget = (
     clientX: number,
     clientY: number,
   ): ResolvedTarget | null => {
-    const paneEl = paneElementAt(clientX, clientY);
-    const paneId = paneEl?.getAttribute(SPLIT_PANE_DATA_ATTR) ?? null;
+    const paneEl = paneElementAt(clientX, clientY, paneDataAttr);
+    const paneId = paneEl?.getAttribute(paneDataAttr) ?? null;
 
     if (
       paneEl &&
@@ -290,11 +293,15 @@ function swallowNextClick(): void {
   );
 }
 
-function paneElementAt(clientX: number, clientY: number): HTMLElement | null {
+function paneElementAt(
+  clientX: number,
+  clientY: number,
+  paneDataAttr: string,
+): HTMLElement | null {
   for (const element of document.elementsFromPoint(clientX, clientY)) {
     const pane =
       element instanceof HTMLElement
-        ? element.closest<HTMLElement>(`[${SPLIT_PANE_DATA_ATTR}]`)
+        ? element.closest<HTMLElement>(`[${paneDataAttr}]`)
         : null;
 
     if (pane) {

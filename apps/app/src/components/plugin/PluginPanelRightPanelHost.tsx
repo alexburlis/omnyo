@@ -238,8 +238,8 @@ export function PluginPanelRightPanelHost({
     ) ?? null;
 
   const paneContext = useOptionalPaneContext();
+  const hasPaneContext = paneContext !== null;
   const isFocused = paneContext?.isFocused ?? true;
-  const isHostedBySplitWorkspace = paneContext?.secondaryPanelHost != null;
   const resolvedPaneId = paneId ?? paneContext?.paneId;
   const panelHostId = resolvedPaneId ?? "standalone";
 
@@ -707,8 +707,6 @@ export function PluginPanelRightPanelHost({
   const togglePortalTargetRef = useRef<HTMLElement | null>(null);
   togglePortalTargetRef.current = togglePortalTarget;
 
-  const reportSinglePaneRightPanel = paneContext?.reportSinglePaneRightPanel;
-
   useLayoutEffect(() => {
     let frame: number | null = null;
 
@@ -774,28 +772,6 @@ export function PluginPanelRightPanelHost({
       observer.disconnect();
     };
   }, [panel, panelStateId]);
-
-  useEffect(() => {
-    if (
-      !isFocused ||
-      panel === null ||
-      isHostedBySplitWorkspace ||
-      reportSinglePaneRightPanel === undefined
-    ) {
-      return;
-    }
-
-    reportSinglePaneRightPanel({ isOpen, onToggle: togglePanel });
-
-    return () => reportSinglePaneRightPanel(null);
-  }, [
-    isFocused,
-    isHostedBySplitWorkspace,
-    isOpen,
-    panel,
-    reportSinglePaneRightPanel,
-    togglePanel,
-  ]);
 
   const pluginDetailTabs = useMemo<readonly SecondaryPanelRenderableTab[]>(
     () =>
@@ -1071,6 +1047,9 @@ export function PluginPanelRightPanelHost({
       return (
         <LazyThreadSecondaryPanel
           drawerFallback={drawerFallback}
+          appearance="inspector"
+          inlinePanelToggle={hasPaneContext ? "hidden" : "button"}
+          canNavigateTabs={isFocused}
           activeTab={activeTab}
           canUseGitUi={false}
           metadataContent={null}
@@ -1108,7 +1087,9 @@ export function PluginPanelRightPanelHost({
       activePluginDetailId,
       activeTab,
       fixedTabs,
+      hasPaneContext,
       hidePanel,
+      isFocused,
       isOpen,
       openNewTab,
       panelStateId,
@@ -1133,9 +1114,9 @@ export function PluginPanelRightPanelHost({
         open={isOpen}
         onToggle={togglePanel}
         onClose={hidePanel}
+        reportToPane={panel !== null}
         panelGroupKey={`plugin-panel-host:${panelHostId}`}
         resetKey={panelStateId}
-        contentKey={panelStateId}
         drawerLabel="Right panel"
         drawerFallback={null}
         mainPanelId={`plugin-panel-main-${panelHostId}`}
@@ -1144,7 +1125,6 @@ export function PluginPanelRightPanelHost({
           onToggle: () => setIsPanelFullPage((current) => !current),
         }}
         main={children}
-        composerHost={null}
         renderPanel={renderPanel}
       />
     </div>
@@ -1155,7 +1135,6 @@ export function PluginPanelRightPanelHost({
       {panel !== null &&
       togglePortalTarget !== null &&
       !isOpen &&
-      !isHostedBySplitWorkspace &&
       paneContext === null
         ? createPortal(
             <PluginChromePortalContent>

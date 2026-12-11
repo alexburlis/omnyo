@@ -157,8 +157,6 @@ const splitPaneContext: PaneContextValue = {
   paneId: "test-pane",
   isFocused: true,
   isSplitPane: true,
-  secondaryPanelHost: null,
-  reservesWindowPanelToggle: false,
   onRequestClose: null,
   isMaximized: false,
   onToggleMaximize: null,
@@ -228,7 +226,7 @@ function readyPreferences() {
 }
 
 function getTrigger(): HTMLElement {
-  return screen.getByRole("button", { name: "Provider, model and reasoning" });
+  return screen.getByRole("button", { name: /^Provider, model and reasoning/ });
 }
 
 function openFavorites(): void {
@@ -2711,7 +2709,7 @@ describe("ModelReasoningPicker favorites switcher", () => {
     ]);
     expect(segments(track).at(-1)).toBe("All models");
     expect(
-      screen.queryByRole("button", { name: "Provider, model and reasoning" }),
+      screen.queryByRole("button", { name: /^Provider, model and reasoning/ }),
     ).toBeNull();
     expect(track.closest("[aria-live]")?.getAttribute("aria-live")).toBe("off");
 
@@ -2957,7 +2955,7 @@ describe("ModelReasoningPicker favorites switcher", () => {
 
     expect(
       await screen.findByRole("button", {
-        name: "Provider, model and reasoning",
+        name: /^Provider, model and reasoning/,
       }),
     ).not.toBeNull();
     expect(switcher()).toBeNull();
@@ -3007,7 +3005,7 @@ describe("ModelReasoningPicker favorites switcher", () => {
     renderPicker(tiers);
 
     const pill = await screen.findByRole("button", {
-      name: "Provider, model and reasoning",
+      name: /^Provider, model and reasoning/,
     });
 
     expect(

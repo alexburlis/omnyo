@@ -29,8 +29,6 @@ function renderStartingChats(projectId: string) {
     paneId: "pane-starting-chats",
     isFocused: true,
     isSplitPane: false,
-    secondaryPanelHost: null,
-    reservesWindowPanelToggle: false,
     onRequestClose: null,
     isMaximized: false,
     onToggleMaximize: null,

@@ -1413,7 +1413,7 @@ function TimelineSystemDetailBlock({
       contentKey={detail}
       className="overflow-hidden rounded-2xl border border-border bg-card"
     >
-      <pre className="whitespace-pre-wrap break-words px-4 py-3 font-mono text-xs leading-5 text-muted-foreground">
+      <pre className="whitespace-pre-wrap px-4 py-3 font-mono text-xs leading-5 text-muted-foreground wrap-anywhere @max-[34rem]/page:px-3 @max-[34rem]/page:py-2 @max-[34rem]/page:text-2xs @max-[34rem]/page:leading-4">
         {detail}
       </pre>
     </TimelineDetailScroll>
@@ -1591,9 +1591,9 @@ function TimelineExpandableBodyContent({
         return (
           <div className="space-y-1.5">
             {row.errorCode ? (
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <span>Error code</span>
-                <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] leading-tight text-subtle-foreground">
+              <div className="flex items-baseline gap-1.5 text-xs text-muted-foreground">
+                <span className="shrink-0">Error code</span>
+                <code className="min-w-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] leading-tight text-subtle-foreground wrap-anywhere">
                   {row.errorCode}
                 </code>
               </div>
@@ -2535,7 +2535,7 @@ function TimelineRowView({
           {row.kind === "system" &&
           row.systemKind === "error" &&
           row.errorCode ? (
-            <code className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] leading-tight text-subtle-foreground">
+            <code className="min-w-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] leading-tight text-subtle-foreground wrap-anywhere">
               {row.errorCode}
             </code>
           ) : null}

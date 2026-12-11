@@ -20,13 +20,9 @@ import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewpor
 import { useResponsiveDrawerRealization } from "@omnyo/shared-ui/responsive-overlay";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CompactSecondaryPanelShelf } from "./CompactSecondaryPanelShelf";
-import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
 import { dispatchBrowserViewBoundsSync } from "@/lib/browser-view-bounds-sync";
-import {
-  useOptionalPaneContext,
-  usePaneSecondaryPanelRegistration,
-  type PaneSecondaryPanelViewModel,
-} from "@/views/thread-detail/PaneContext";
+import { useLatestRef } from "@/hooks/useLatestRef";
+import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import {
   PANEL_COLLAPSE_TRANSITION_CLASS,
   usePanelCollapseTransitionsReady,
@@ -38,11 +34,15 @@ import {
 } from "@/components/ui/sidebar-mobile-drawer-visibility";
 import { PluginDetailPanelContext } from "@/components/plugin/plugin-detail-navigation";
 import {
+  CHAT_WITH_PANEL_MIN_WIDTH_PX,
+  clampSecondaryPanelWidthPercent,
   SecondaryPanelMinimumContext,
   useSecondaryPanelSizing,
 } from "./secondaryPanelSizing";
 
 const FULL_PANEL_SIZE_PERCENT = 100;
+
+export { CHAT_WITH_PANEL_MIN_WIDTH_PX };
 
 function noopToggleMainCollapse(): void {}
 
@@ -60,20 +60,18 @@ interface SecondaryPanelLayoutProps {
   onClose: () => void;
   panelGroupKey?: Key;
   resetKey: Key;
-  contentKey: string;
   drawerLabel: string;
   drawerFallback: ReactNode;
   mainPanelId: string;
   mainHeader?: ReactNode;
   main: ReactNode;
   mainTakeover?: ReactNode;
+  reportToPane?: boolean;
   collapse?: {
     active: boolean;
     onToggle: () => void;
   };
   renderPanel: (args: SecondaryPanelRenderArgs) => ReactNode;
-  renderHostedPanel?: (panel: ReactNode) => ReactNode;
-  composerHost: PluginComposerHost | null;
 }
 
 export function SecondaryPanelLayout({
@@ -82,19 +80,23 @@ export function SecondaryPanelLayout({
   onClose,
   panelGroupKey,
   resetKey,
-  contentKey,
   drawerLabel,
   drawerFallback,
   mainPanelId,
   mainHeader,
   main,
   mainTakeover,
+  reportToPane = true,
   collapse,
   renderPanel: renderWorkspacePanel,
-  renderHostedPanel,
-  composerHost,
 }: SecondaryPanelLayoutProps) {
-  const { ref: sizingRef, minimum: minimumSize } = useSecondaryPanelSizing();
+  const { ref: sizingRef, minimum: minimumSize } = useSecondaryPanelSizing(
+    0,
+    CHAT_WITH_PANEL_MIN_WIDTH_PX,
+  );
+
+  const minimumSizeRef = useLatestRef(minimumSize);
+
   const paneContext = useOptionalPaneContext();
   const pluginDetails = useContext(PluginDetailPanelContext);
 
@@ -107,8 +109,27 @@ export function SecondaryPanelLayout({
     [pluginDetails, renderWorkspacePanel],
   );
 
-  const secondaryPanelHost = paneContext?.secondaryPanelHost ?? null;
   const renderAsDrawer = useIsCompactViewport();
+  const reportRightPanel = paneContext?.reportRightPanel;
+  const onToggleRef = useLatestRef(onToggle);
+
+  const togglePanelFromPane = useCallback(
+    () => onToggleRef.current(),
+    [onToggleRef],
+  );
+
+  useLayoutEffect(() => {
+    if (reportRightPanel === undefined) return;
+    reportRightPanel(
+      reportToPane ? { isOpen: open, onToggle: togglePanelFromPane } : null,
+    );
+  }, [open, reportRightPanel, reportToPane, togglePanelFromPane]);
+
+  useLayoutEffect(() => {
+    if (reportRightPanel === undefined) return;
+
+    return () => reportRightPanel(null);
+  }, [reportRightPanel]);
 
   const sidebarDrawerShowing = useSyncExternalStore(
     subscribeCompactSidebarDrawerShowing,
@@ -134,6 +155,11 @@ export function SecondaryPanelLayout({
 
   const persistedSecondaryWidthPercent = useAtomValue(
     secondaryPanelWidthPercentAtom,
+  );
+
+  const clampedPersistedSecondaryWidthPercent = clampSecondaryPanelWidthPercent(
+    persistedSecondaryWidthPercent,
+    minimumSize,
   );
 
   const isMainCollapsed = open && !renderAsDrawer && collapse?.active === true;
@@ -170,9 +196,48 @@ export function SecondaryPanelLayout({
       return;
     }
 
-    const secondaryWidth = persistedSecondaryWidthRef.current;
+    const secondaryWidth = clampSecondaryPanelWidthPercent(
+      persistedSecondaryWidthRef.current,
+      minimumSizeRef.current,
+    );
+
     group.setLayout([FULL_PANEL_SIZE_PERCENT - secondaryWidth, secondaryWidth]);
-  }, [isMainCollapsed, open, renderAsDrawer]);
+  }, [isMainCollapsed, minimumSizeRef, open, renderAsDrawer]);
+
+  useLayoutEffect(() => {
+    const group = horizontalPanelGroupRef.current;
+
+    if (group === null || renderAsDrawer || !open || isMainCollapsed) {
+      return;
+    }
+
+    const layout = group.getLayout();
+
+    if (layout.length !== 2) {
+      return;
+    }
+
+    const currentSecondary = layout[1];
+
+    if (currentSecondary === undefined) {
+      return;
+    }
+
+    const targetSecondary =
+      currentSecondary > 0
+        ? clampSecondaryPanelWidthPercent(currentSecondary, minimumSize)
+        : clampSecondaryPanelWidthPercent(
+            persistedSecondaryWidthRef.current,
+            minimumSize,
+          );
+
+    if (Math.abs(currentSecondary - targetSecondary) > 0.01) {
+      group.setLayout([
+        FULL_PANEL_SIZE_PERCENT - targetSecondary,
+        targetSecondary,
+      ]);
+    }
+  }, [isMainCollapsed, minimumSize, open, renderAsDrawer]);
 
   const [isCompactDrawerContentSettled, setIsCompactDrawerContentSettled] =
     useState(false);
@@ -274,14 +339,16 @@ export function SecondaryPanelLayout({
     [cancelCompactDrawerContentSettleFrame, realizePanel],
   );
 
+  const splitPaneId = paneContext?.isSplitPane ? paneContext.paneId : null;
+
   const canShowNativeBrowserView = renderAsDrawer
     ? open && isCompactDrawerContentSettled
-    : open && (secondaryPanelHost === null || paneContext?.isFocused === true);
+    : open && (splitPaneId === null || paneContext?.isFocused === true);
 
   const resizablePanelId =
-    secondaryPanelHost === null || paneContext === null
+    splitPaneId === null
       ? undefined
-      : `thread-detail-secondary-panel-${paneContext.paneId}`;
+      : `thread-detail-secondary-panel-${splitPaneId}`;
 
   const inlinePanel = useMemo(
     () =>
@@ -317,82 +384,52 @@ export function SecondaryPanelLayout({
     [canShowNativeBrowserView, collapse?.onToggle, renderAsDrawer, renderPanel],
   );
 
-  const hostedPanelModel = useMemo<PaneSecondaryPanelViewModel>(
-    () => ({
-      composerHost,
-      contentKey,
-      isMainCollapsed,
-      isOpen: open,
-      panel: renderHostedPanel?.(inlinePanel) ?? inlinePanel,
-      onToggle,
-      transitionsReady,
-    }),
-    [
-      composerHost,
-      contentKey,
-      inlinePanel,
-      isMainCollapsed,
-      onToggle,
-      open,
-      renderHostedPanel,
-      transitionsReady,
-    ],
-  );
-
-  usePaneSecondaryPanelRegistration(secondaryPanelHost, hostedPanelModel);
-
-  const mainTakeoverNode = mainTakeover ? (
-    <div
-      data-pane-takeover=""
-      className="pointer-events-auto absolute inset-0 z-40 min-h-0 min-w-0 empty:hidden"
-    >
-      {mainTakeover}
-    </div>
-  ) : null;
-
   const mainContent = (
     <div
-      data-split-pane-id={
-        secondaryPanelHost === null ? paneContext?.paneId : undefined
-      }
       inert={isMainCollapsed}
       className={cn(
-        "relative flex min-h-0 min-w-0 flex-1 flex-col transition-opacity",
-        secondaryPanelHost === null && "h-full",
+        "relative flex h-full min-h-0 min-w-0 flex-1 flex-col transition-opacity",
         PANEL_COLLAPSE_TRANSITION_CLASS,
         isMainCollapsed && "opacity-0",
       )}
     >
-      {secondaryPanelHost === null ? mainHeader : null}
       {main}
-      {secondaryPanelHost === null ? mainTakeoverNode : null}
+      {mainTakeover ? (
+        <div
+          data-pane-takeover=""
+          className="pointer-events-auto absolute inset-0 z-40 min-h-0 min-w-0 empty:hidden"
+        >
+          {mainTakeover}
+        </div>
+      ) : null}
     </div>
   );
 
-  if (secondaryPanelHost !== null) {
-    return (
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {mainHeader}
-        {mainContent}
-        {mainTakeoverNode}
-      </div>
-    );
-  }
-
   return (
     <>
-      <div ref={sizingRef} className="flex min-h-0 w-full min-w-0 flex-1">
+      <div
+        ref={sizingRef}
+        data-split-pane-id={
+          paneContext?.isSplitPane ? undefined : paneContext?.paneId
+        }
+        className="flex min-h-0 w-full min-w-0 flex-1 flex-col"
+      >
+        {mainHeader}
         <PanelGroup
           key={panelGroupKey ?? resetKey}
           ref={horizontalPanelGroupRef}
           data-split-resize-grid-root=""
           direction="horizontal"
-          className="@container h-full min-w-0 flex-1"
+          className="@container min-h-0 min-w-0 flex-1"
           style={{ overflow: "clip" }}
           data-panel-collapse-instant={transitionsReady ? undefined : ""}
         >
           <Panel
-            id={mainPanelId}
+            id={
+              splitPaneId === null
+                ? mainPanelId
+                : `${mainPanelId}-${splitPaneId}`
+            }
             {...(collapse === undefined
               ? {}
               : { collapsible: true, collapsedSize: 0 })}
@@ -400,7 +437,8 @@ export function SecondaryPanelLayout({
               isMainCollapsed
                 ? 0
                 : open && !renderAsDrawer
-                  ? FULL_PANEL_SIZE_PERCENT - persistedSecondaryWidthPercent
+                  ? FULL_PANEL_SIZE_PERCENT -
+                    clampedPersistedSecondaryWidthPercent
                   : FULL_PANEL_SIZE_PERCENT
             }
             minSize={minimumSize.min * 100}

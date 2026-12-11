@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
 import { useWindowRightPanel } from "@/components/layout/WindowRightPanelToggle";
 import { onDesktopCloseWindowRequest } from "@/lib/desktop-close-window-request";
-import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 
 interface RootComposePanelCommandHandlersProps {
   isFocused: boolean;
@@ -24,14 +23,6 @@ export function RootComposePanelCommandHandlers({
     return true;
   });
   useWindowRightPanel({ isOpen, enabled: isFocused });
-  const paneContext = useOptionalPaneContext();
-  const reportSinglePaneRightPanel = paneContext?.reportSinglePaneRightPanel;
-  useEffect(() => {
-    if (!isFocused || reportSinglePaneRightPanel === undefined) return;
-    reportSinglePaneRightPanel({ isOpen, onToggle });
-
-    return () => reportSinglePaneRightPanel(null);
-  }, [isFocused, isOpen, onToggle, reportSinglePaneRightPanel]);
   useAppCommandHandler("panel.close", () => {
     if (!isFocused) return false;
 

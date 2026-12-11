@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
 import { chromium, webkit } from "playwright-core";
 import {
   createBrowserPluginModuleLoader,
@@ -15,6 +16,8 @@ import {
 } from "./inbox-fixtures.ts";
 
 const origin = "https://chat-topics-row.test";
+
+const zodRoot = dirname(createRequire(import.meta.url).resolve("zod/package.json"));
 
 const moduleSources = await loadReactPluginRuntimeSources(import.meta.url, {
   includeSonner: true,
@@ -190,24 +193,46 @@ try {
     await page.locator("[data-feed]").waitFor();
   };
 
-  await page.route(`${origin}/**`, (route) =>
-    route.request().url().endsWith("/__chat-topics-row-fixture.js")
-      ? route.fulfill({ contentType: "text/javascript", body: bundle })
-      : route.fulfill({
-          contentType: "text/html",
-          body: "<!doctype html><html><head></head><body></body></html>",
-        }),
-  );
+  await page.route(`${origin}/**`, async (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+
+    if (pathname === "/__chat-topics-row-fixture.js")
+      return route.fulfill({ contentType: "text/javascript", body: bundle });
+
+    if (pathname.startsWith("/__zod/")) {
+      const target = resolve(zodRoot, pathname.slice("/__zod/".length));
+
+      if (!target.startsWith(`${zodRoot}/`)) return route.abort();
+
+      return route.fulfill({
+        contentType: "text/javascript",
+        body: await readFile(target, "utf8"),
+      });
+    }
+
+    return route.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><html><head></head><body></body></html>",
+    });
+  });
   await page.addInitScript(
     `globalThis.__createPluginModuleLoader = ${createBrowserPluginModuleLoader.toString()};`,
   );
   await page.goto(origin);
   await page.evaluate(
-    ([sources, groupsOnly]) => {
+    async ([sources, groupsOnly]) => {
       const load = globalThis.__createPluginModuleLoader()(sources);
+      const zod = await import("/__zod/index.js");
 
       const react = load("react");
       const MenuState = react.createContext(null);
+      const PopoverState = react.createContext(false);
+
+      const noopComponent = ({ children }) => children ?? null;
+
+      const forwardDiv = react.forwardRef(({ children, ...props }, ref) =>
+        react.createElement("div", { ref, ...props }, children),
+      );
 
       const renderItem =
         (onSelect) =>
@@ -349,6 +374,7 @@ try {
         reactDomClient: load("react-dom/client"),
         sonner: load("sonner"),
         jsxRuntime: load("react/jsx-runtime"),
+        zod,
         clsx: { clsx: joinClasses, default: joinClasses },
         tailwindMerge: {
           extendTailwindMerge:
@@ -356,7 +382,19 @@ try {
             (...inputs) =>
               joinClasses(inputs),
         },
+        classVarianceAuthority: {
+          cva:
+            (base = "") =>
+            (options) =>
+              joinClasses(base, options?.className, options?.class),
+          cx: joinClasses,
+        },
         sharedUiIcon: { Icon: IconStub },
+        nativePresentation: {
+          NativePresentationProvider: noopComponent,
+          useNativePresentation: () => ({ haptic: () => {} }),
+          useNativePresentationRequest: () => ({ error: null, retry: () => {} }),
+        },
         nativeContextMenu: {
           ContextMenuShortcut: ({ children }) => react.createElement("span", null, children),
           NativeContextMenuContent: () => null,
@@ -385,6 +423,75 @@ try {
           experimental_THREAD_ACTION_GROUPS: { organize: "organize" },
         },
         radixContextMenu: contextMenu,
+        radixPopover: {
+          Root: ({ open, children }) =>
+            react.createElement(PopoverState.Provider, { value: Boolean(open) }, children),
+          Popover: ({ open, children }) =>
+            react.createElement(PopoverState.Provider, { value: Boolean(open) }, children),
+          Trigger: noopComponent,
+          PopoverTrigger: noopComponent,
+          Anchor: react.forwardRef(({ children }, _ref) => children ?? null),
+          PopoverAnchor: react.forwardRef(({ children }, _ref) => children ?? null),
+          Portal: ({ children }) => (react.useContext(PopoverState) ? children : null),
+          PopoverPortal: ({ children }) => (react.useContext(PopoverState) ? children : null),
+          Content: forwardDiv,
+          PopoverContent: forwardDiv,
+          Arrow: () => null,
+          PopoverArrow: () => null,
+          Close: () => null,
+          PopoverClose: () => null,
+          createPopoverScope: () => () => ({}),
+        },
+        radixDropdownMenu: {
+          Root: noopComponent,
+          DropdownMenu: noopComponent,
+          Trigger: noopComponent,
+          DropdownMenuTrigger: noopComponent,
+          Portal: () => null,
+          DropdownMenuPortal: () => null,
+          Content: () => null,
+          DropdownMenuContent: () => null,
+          Group: noopComponent,
+          DropdownMenuGroup: noopComponent,
+          Item: () => null,
+          DropdownMenuItem: () => null,
+          CheckboxItem: () => null,
+          DropdownMenuCheckboxItem: () => null,
+          ItemIndicator: () => null,
+          DropdownMenuItemIndicator: () => null,
+          Label: () => null,
+          DropdownMenuLabel: () => null,
+          RadioGroup: noopComponent,
+          DropdownMenuRadioGroup: noopComponent,
+          RadioItem: () => null,
+          DropdownMenuRadioItem: () => null,
+          Separator: () => null,
+          DropdownMenuSeparator: () => null,
+          Sub: noopComponent,
+          DropdownMenuSub: noopComponent,
+          SubTrigger: () => null,
+          DropdownMenuSubTrigger: () => null,
+          SubContent: () => null,
+          DropdownMenuSubContent: () => null,
+          Arrow: () => null,
+          DropdownMenuArrow: () => null,
+          createDropdownMenuScope: () => () => ({}),
+        },
+        radixTooltip: {
+          Provider: noopComponent,
+          TooltipProvider: noopComponent,
+          Root: noopComponent,
+          Tooltip: noopComponent,
+          Trigger: noopComponent,
+          TooltipTrigger: noopComponent,
+          Portal: () => null,
+          TooltipPortal: () => null,
+          Content: () => null,
+          TooltipContent: () => null,
+          Arrow: () => null,
+          TooltipArrow: () => null,
+          createTooltipScope: () => () => ({}),
+        },
       };
     },
     [moduleSources, groupsOnly],
@@ -591,6 +698,8 @@ try {
       },
       requests: [],
       shelfMoves: [],
+      splitPointerDowns: [],
+      shortcuts: {},
       diagnostics: [],
       mode: "success",
       release: null,
@@ -733,6 +842,7 @@ try {
       },
       threads: {
         update,
+        experimental_continue: async () => {},
         experimental_reorderShelved: async (input) => {
           fixture.shelfMoves.push(input);
           fixture.patch(input.threadId, { experimental_shelfSortKey: "a0" });
@@ -930,8 +1040,17 @@ try {
       useSidebarThreadRowStatus: () => null,
       useSidebarThreadRowStatuses: () => marks,
       useSidebarThreadDraft: (threadId) => ({ hasUnsubmittedDraft: threadId === "pinned" }),
-      useSidebarThreadShortcut: () => null,
-      experimental_useSidebarThreadSplit: () => ({ splitProps: {} }),
+      useSidebarThreadShortcut: (threadId) => fixture.shortcuts[threadId] ?? null,
+      experimental_useSidebarThreadSplit: (threadId) => ({
+        splitProps: {
+          onPointerDown: (event) => {
+            fixture.splitPointerDowns.push({
+              threadId,
+              tag: event.target instanceof Element ? event.target.tagName : null,
+            });
+          },
+        },
+      }),
       experimental_useWindowOpenItems: () => ({ focusedThreadId: null, openThreadIds: new Set() }),
       experimental_useThreadActions: () => [],
       experimental_ThreadActionsContextMenu: ({ children }) => children,
@@ -1331,6 +1450,12 @@ try {
       }),
     );
     await expandRunning();
+
+    const finishedToggle = page.locator(
+      '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
+    );
+
+    if ((await finishedToggle.count()) > 0) await finishedToggle.click();
     const parent = page.locator('[data-feed-row="active"]');
     await parent.waitFor();
     assert.equal(await parent.getAttribute("data-state"), "run");
@@ -1400,6 +1525,12 @@ try {
       )
       .waitFor();
     await expandRunning();
+
+    const finishedToggle = page.locator(
+      '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
+    );
+
+    if ((await finishedToggle.count()) > 0) await finishedToggle.click();
     assert.equal(
       await page
         .locator(
@@ -2129,6 +2260,12 @@ try {
       }),
     );
     await expandRunning();
+
+    const finishedToggle = page.locator(
+      '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
+    );
+
+    if ((await finishedToggle.count()) > 0) await finishedToggle.click();
     const running = page.locator('[data-feed-section="run"] [data-feed-row="active"]');
     await running.waitFor();
     assert.equal(await running.locator(".ctf-title").textContent(), "Active chat");
@@ -2285,6 +2422,12 @@ try {
       }),
     );
     await expandRunning();
+
+    const finishedToggle = page.locator(
+      '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
+    );
+
+    if ((await finishedToggle.count()) > 0) await finishedToggle.click();
     const mother = page.locator('[data-feed-row="human"]');
     await mother.waitFor();
     await mother.locator(":scope > .ctf-row-surface > .ctf-row-main .ct-kids").click();
@@ -2383,6 +2526,9 @@ try {
     !childToggleOnly &&
     !process.argv.includes("--motion-only")
   ) {
+    await setScope(null);
+    await leadingDot("active").waitFor();
+
     for (const id of ["active", "callback"]) {
       assert.equal(await leadingDot(id).getAttribute("data-dot"), "run");
       assert.equal(await leadingDot(id).getAttribute("role"), "img");
@@ -2430,6 +2576,9 @@ try {
     checks.push("state sections in order, newest created first inside each");
 
     assert.equal(await page.locator(".ct-row-meta, .ct-row-meta-text").count(), 0);
+
+    await setScope(null);
+    await leadingDot("active").waitFor();
 
     for (const id of ["active", "callback"]) {
       const box = await row(id).boundingBox();
@@ -2545,6 +2694,644 @@ try {
     assert.deepEqual(
       requests.map((entry) => entry.threadId),
       ["active", "active", "active", "active"],
+    );
+
+    const measureRowGeometry = (locator) =>
+      locator.evaluate((element) => {
+        const box = (selector) => {
+          const node = element.querySelector(selector);
+
+          if (node === null) return null;
+          const rect = node.getBoundingClientRect();
+          const style = getComputedStyle(node);
+
+          const hit =
+            rect.width > 0 && rect.height > 0
+              ? document.elementFromPoint(
+                  (rect.left + rect.right) / 2,
+                  (rect.top + rect.bottom) / 2,
+                )
+              : null;
+
+          return {
+            left: rect.left,
+            right: rect.right,
+            top: rect.top,
+            bottom: rect.bottom,
+            width: rect.width,
+            height: rect.height,
+            shown: rect.width > 0 && Number(style.opacity) === 1,
+            onTop: hit !== null && node.contains(hit),
+          };
+        };
+
+        const link = element.querySelector(".ct-row-link, .ctf-row-link, .ctf-kid");
+        const title = element.querySelector(".ct-row-title, .ctf-title, .ctf-kid-title");
+        const ageSlot = link?.querySelector(":scope > .ct-age-slot") ?? null;
+        const linkChildren = link === null ? [] : Array.from(link.children);
+        const ageIndex = ageSlot === null ? -1 : linkChildren.indexOf(ageSlot);
+
+        const linkTrailing = linkChildren.filter((child) => child.hasAttribute("data-ct-trailing"));
+
+        const trailingNodes = Array.from(element.querySelectorAll("[data-ct-trailing]"));
+
+        return {
+          hovered: element.matches(":hover"),
+          waitIn: element.closest("[data-wait-in]")?.getAttribute("data-wait-in") ?? null,
+          link: box(".ct-row-link, .ctf-row-link, .ctf-kid"),
+          titleStyle:
+            title === null
+              ? null
+              : {
+                  cover: getComputedStyle(title).getPropertyValue("--ct-cover").trim(),
+                  ageInset: getComputedStyle(title).getPropertyValue("--ct-age-inset").trim(),
+                  maskImage: getComputedStyle(title).maskImage,
+                },
+          ageInsideLink: ageSlot !== null,
+          ageBeforeTrailing:
+            ageSlot !== null &&
+            linkTrailing.every((node) => ageIndex !== -1 && ageIndex < linkChildren.indexOf(node)),
+          ageSlot:
+            ageSlot === null
+              ? null
+              : {
+                  width: ageSlot.getBoundingClientRect().width,
+                  display: getComputedStyle(ageSlot).display,
+                },
+          age: box(".ct-age"),
+          retry: box(".ct-retry-button"),
+          menu: box(".cg-row-menu"),
+          continuation: box(".ct-continuation"),
+          pin: box(".ct-pin"),
+          kbd: box("kbd"),
+          waitChip: box(".ctf-wait-chip"),
+          trailing: trailingNodes.map((node) => {
+            const rect = node.getBoundingClientRect();
+
+            return {
+              className: node.className,
+              tag: node.tagName,
+              left: rect.left,
+              right: rect.right,
+              top: rect.top,
+              bottom: rect.bottom,
+              width: rect.width,
+              height: rect.height,
+            };
+          }),
+        };
+      });
+
+    const apart = (a, b) =>
+      a === null ||
+      b === null ||
+      a.width <= 0 ||
+      b.width <= 0 ||
+      a.right <= b.left + 0.5 ||
+      b.right <= a.left + 0.5 ||
+      a.bottom <= b.top + 0.5 ||
+      b.bottom <= a.top + 0.5;
+
+    const assertAgeRowHoverGeometry = async (label, locator, options = {}) => {
+      await page.mouse.move(1000, 700);
+      await frame();
+      await locator.hover({ position: { x: 40, y: 12 } });
+      await frame();
+      const sample = await measureRowGeometry(locator);
+      assert.equal(sample.ageInsideLink, true, `${label}: RowAgeSlot stays inside row link`);
+      assert.equal(sample.ageBeforeTrailing, true, `${label}: RowAgeSlot precedes trailing marks`);
+      assert.ok(sample.age !== null && sample.age.shown, `${label}: age shown on hover`);
+      assert.ok(sample.menu !== null && sample.menu.shown, `${label}: menu shown on hover`);
+      assert.ok(
+        sample.age.left >= sample.link.left - 0.5,
+        `${label}: age stays inside row link bounds`,
+      );
+      assert.ok(
+        apart(sample.age, sample.menu) && sample.age.right <= sample.menu.left + 0.5,
+        `${label}: age clears row menu: ${JSON.stringify(sample)}`,
+      );
+
+      if (options.plain)
+        assert.equal(sample.trailing.length, 0, `${label}: plain row has no trailing marks`);
+
+      if (options.retry) {
+        assert.ok(sample.retry !== null && sample.retry.shown, `${label}: retry shown on hover`);
+        assert.ok(
+          apart(sample.age, sample.retry) && sample.age.right <= sample.retry.left + 0.5,
+          `${label}: age clears retry button: ${JSON.stringify(sample)}`,
+        );
+        assert.ok(
+          apart(sample.retry, sample.menu) && sample.retry.right <= sample.menu.left + 0.5,
+          `${label}: retry clears row menu: ${JSON.stringify(sample)}`,
+        );
+      }
+
+      if (options.trailingSelector) {
+        const mark = await locator.locator(options.trailingSelector).boundingBox();
+        assert.ok(mark !== null && mark.width > 0, `${label}: trailing mark visible`);
+
+        const markBox = {
+          left: mark.x,
+          right: mark.x + mark.width,
+          top: mark.y,
+          bottom: mark.y + mark.height,
+          width: mark.width,
+          height: mark.height,
+        };
+
+        assert.ok(
+          apart(sample.age, markBox) && sample.age.right <= markBox.left + 0.5,
+          `${label}: age clears trailing mark ${options.trailingSelector}: ${JSON.stringify(sample)}`,
+        );
+        assert.ok(
+          apart(markBox, sample.menu) && markBox.right <= sample.menu.left + 0.5,
+          `${label}: trailing mark ${options.trailingSelector} clears menu: ${JSON.stringify(sample)}`,
+        );
+      }
+    };
+
+    const togglePaint = (locator) =>
+      locator.evaluate((node) => {
+        const style = getComputedStyle(node);
+
+        return { bg: style.backgroundColor, color: style.color };
+      });
+
+    const taskToggle = page.getByRole("switch", { name: "Task Manager" });
+    await taskToggle.waitFor();
+    const taskToggleBox = await taskToggle.boundingBox();
+    assert.ok(
+      taskToggleBox !== null &&
+        Math.round(taskToggleBox.width) === 28 &&
+        Math.round(taskToggleBox.height) === 28,
+      `Task Manager toggle matches 28x28 header sizing: ${JSON.stringify(taskToggleBox)}`,
+    );
+    await page.mouse.move(1000, 700);
+    await frame();
+    const toggleRest = await togglePaint(taskToggle);
+    await taskToggle.hover();
+    await frame();
+    const toggleHoverOff = await togglePaint(taskToggle);
+    assert.notEqual(toggleHoverOff.bg, toggleRest.bg, "Task Manager toggle shows hover surface");
+    await taskToggle.click();
+    assert.equal(await taskToggle.getAttribute("aria-checked"), "true");
+    await page.mouse.move(1000, 700);
+    await frame();
+    const toggleCheckedRest = await togglePaint(taskToggle);
+    assert.notEqual(
+      toggleCheckedRest.bg,
+      toggleHoverOff.bg,
+      "checked Task Manager toggle differs visually from unchecked hover",
+    );
+    assert.notEqual(
+      toggleCheckedRest.color,
+      toggleRest.color,
+      "checked Task Manager toggle promotes foreground color",
+    );
+    await taskToggle.hover();
+    await frame();
+    const toggleCheckedHover = await togglePaint(taskToggle);
+    assert.notEqual(
+      toggleCheckedHover.bg,
+      toggleRest.bg,
+      "hovering checked Task Manager toggle stays accented",
+    );
+    assert.notEqual(
+      toggleCheckedHover.bg,
+      toggleHoverOff.bg,
+      "hovering checked Task Manager toggle never dims to unchecked hover",
+    );
+    assert.equal(
+      toggleCheckedHover.color,
+      toggleCheckedRest.color,
+      "hovering checked Task Manager toggle preserves foreground contrast",
+    );
+    await taskToggle.click();
+    await page.mouse.move(1000, 700);
+    await frame();
+    checks.push("Task Manager toggle uses 28px header sizing and preserves checked hover contrast");
+
+    await page.evaluate((failedWork) => {
+      const fixture = globalThis.__rowInteractions;
+      const oldTimestamp = Date.now() - 48 * 3_600_000;
+      fixture.append(5);
+      fixture.patch("pinned", { createdAt: oldTimestamp });
+      fixture.patch("error", { createdAt: oldTimestamp, experimental_work: failedWork });
+      fixture.patch("active", {
+        createdAt: oldTimestamp,
+        originKind: "handoff",
+        sourceThreadId: "callback",
+      });
+      fixture.patch("human", { createdAt: oldTimestamp });
+      fixture.patch("callback", { createdAt: oldTimestamp });
+      fixture.patch("extra-0", {
+        parentThreadId: "human",
+        isPinned: true,
+        createdAt: oldTimestamp,
+        status: "idle",
+      });
+      fixture.patch("extra-1", { createdAt: oldTimestamp, status: "idle" });
+      fixture.patch("extra-2", { isHidden: true });
+      fixture.patch("extra-3", { isHidden: true });
+      fixture.patch("extra-4", { isHidden: true });
+      fixture.shortcuts.human = { label: "⌘1" };
+      fixture.render();
+    }, work("failed"));
+    await frame();
+
+    const readToggle = page.locator('.ct-section[data-section="read"][aria-expanded="false"]');
+
+    if ((await readToggle.count()) > 0) await readToggle.click();
+
+    await row("human").locator(".ct-kids").click();
+    await row("extra-0").waitFor();
+
+    await assertAgeRowHoverGeometry("projects-plain", row("extra-1"), { plain: true });
+    await assertAgeRowHoverGeometry("projects-failed", row("error"), { retry: true });
+    await assertAgeRowHoverGeometry("projects-continuation", row("active"), {
+      trailingSelector: ".ct-continuation",
+    });
+    await assertAgeRowHoverGeometry("projects-pin", row("extra-0"), {
+      trailingSelector: ".ct-pin",
+    });
+    await assertAgeRowHoverGeometry("projects-kbd", row("human"), {
+      trailingSelector: "kbd",
+    });
+
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      fixture.shortcuts = {};
+      fixture.render();
+    });
+    await frame();
+    await edit();
+    await page.evaluate(() => {
+      globalThis.__rowInteractions.splitPointerDowns = [];
+    });
+    const inputBox = await input.boundingBox();
+    assert.ok(inputBox !== null, "rename editor visible for pointer drag guard check");
+    await page.mouse.move(inputBox.x + 8, inputBox.y + inputBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(inputBox.x + 40, inputBox.y + inputBox.height / 2);
+    await page.mouse.up();
+    await frame();
+    assert.equal(
+      await page.evaluate(() => globalThis.__rowInteractions.splitPointerDowns.length),
+      0,
+      "dragging inside rename input never initiates split drag",
+    );
+    await row("active").locator(".ct-row-link").dispatchEvent("pointerdown", {
+      bubbles: true,
+      button: 0,
+    });
+    await frame();
+    assert.equal(
+      await page.evaluate(() => globalThis.__rowInteractions.splitPointerDowns.length),
+      0,
+      "pointerdown on active row link while renaming never initiates split drag",
+    );
+    await input.press("Escape");
+    await input.waitFor({ state: "detached" });
+    checks.push(
+      "Projects rows enforce non-overlap age/retry/trailing/menu geometry and rename guard",
+    );
+
+    await setScope({ kind: "inbox" });
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      const oldTimestamp = Date.now() - 48 * 3_600_000;
+      fixture.patch("pinned", { createdAt: oldTimestamp, isPinned: false });
+      fixture.patch("error", { createdAt: oldTimestamp });
+      fixture.patch("active", {
+        createdAt: oldTimestamp,
+        originKind: null,
+        sourceThreadId: null,
+      });
+      fixture.patch("human", { createdAt: oldTimestamp, isPinned: false });
+      fixture.patch("callback", { createdAt: oldTimestamp });
+      fixture.patch("extra-2", {
+        isHidden: false,
+        createdAt: oldTimestamp,
+        title: "Scheduled non-chip waiting chat with a long title for mask verification",
+        displayTitle: "Scheduled non-chip waiting chat with a long title for mask verification",
+      });
+      fixture.patch("extra-3", {
+        isHidden: false,
+        createdAt: oldTimestamp,
+        title: "Event non-chip waiting chat with trailing result count",
+        displayTitle: "Event non-chip waiting chat with trailing result count",
+      });
+      fixture.patch("extra-4", {
+        isHidden: false,
+        createdAt: oldTimestamp,
+        title: "Plain check waiting chat with a long title for mask verification",
+        displayTitle: "Plain check waiting chat with a long title for mask verification",
+      });
+      fixture.patch("extra-0", {
+        parentThreadId: "extra-2",
+        isPinned: false,
+        createdAt: oldTimestamp,
+        status: "idle",
+      });
+      fixture.patch("extra-1", {
+        parentThreadId: null,
+        isPinned: false,
+        createdAt: oldTimestamp,
+        status: "idle",
+      });
+      fixture.render();
+    });
+    await supplyInbox(
+      inboxSnapshot({
+        inbox: [
+          needsYou("human", "Needs input"),
+          inboxEntry("error", {
+            title: "Failed inbox chat",
+            state: "failed",
+            reason: { kind: "failure", label: "Failed run", threadId: "error" },
+            card: {
+              ...inboxEntry("error").card,
+              kind: "problem",
+              primary: { kind: "archive", label: "Archive", doneLabel: "Archived" },
+              failure: { threadId: "error", label: "Tool failed" },
+            },
+          }),
+          inboxEntry("extra-1", { title: "Plain finished chat" }),
+        ],
+        running: [
+          inboxEntry("active", {
+            title: "Running chat",
+            view: "running",
+            card: null,
+            running: { label: "Indexing repository files", progress: { done: 2, total: 5 } },
+          }),
+        ],
+        waiting: [
+          inboxWaiting("callback", {
+            group: "comes-back",
+            kind: "retry",
+            retry: { at: Date.now() + 30_000, attempt: 2, maxAttempts: 3 },
+            reason: "Retrying tool",
+          }),
+          inboxWaiting("extra-2", {
+            group: "comes-back",
+            kind: "scheduled",
+            checkAt: Date.now() + 60_000,
+            retry: null,
+            checking: false,
+            reason: "Scheduled check",
+          }),
+          {
+            ...inboxWaiting("extra-3", {
+              group: "comes-back",
+              kind: "event",
+              retry: null,
+              checking: false,
+              reason: "Background listener",
+            }),
+            pendingResults: 1,
+          },
+          inboxWaiting("extra-4", {
+            group: "comes-back",
+            kind: "check",
+            checkAt: Date.now() + 90_000,
+            retry: null,
+            checking: false,
+            reason: "Periodic check",
+          }),
+        ],
+      }),
+    );
+    await expandRunning();
+
+    const finishedFold = page.locator(
+      '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
+    );
+
+    if ((await finishedFold.count()) > 0) await finishedFold.click();
+
+    const waitingFold = page.locator(
+      '[data-feed-section="waiting"] .ctf-shelf-toggle[aria-expanded="false"]',
+    );
+
+    if ((await waitingFold.count()) > 0) await waitingFold.click();
+
+    const pulse = page.locator(".ctf-pulse");
+    await pulse.waitFor();
+
+    const pulseChrome = await pulse.evaluate((node) => {
+      const style = getComputedStyle(node);
+
+      return {
+        bg: style.backgroundColor,
+        borderTop: style.borderTopStyle,
+        borderBottom: style.borderBottomStyle,
+        shadow: style.boxShadow,
+      };
+    });
+
+    assert.deepEqual(
+      pulseChrome,
+      {
+        bg: "rgba(0, 0, 0, 0)",
+        borderTop: "none",
+        borderBottom: "none",
+        shadow: "none",
+      },
+      "stats strip is flattened without card-inside-card chrome",
+    );
+    const pulseCell = pulse.locator(".ctf-pulse-cell:not(:disabled)").first();
+    await page.mouse.move(1000, 700);
+    await frame();
+    const pulseRest = await togglePaint(pulseCell);
+    await pulseCell.hover();
+    await frame();
+    const pulseHoverOff = await togglePaint(pulseCell);
+    assert.notEqual(pulseHoverOff.bg, pulseRest.bg, "stats strip cell shows hover surface");
+    await pulseCell.click();
+    assert.equal(await pulseCell.getAttribute("aria-pressed"), "true");
+    await page.mouse.move(1000, 700);
+    await frame();
+    const pulsePressedRest = await togglePaint(pulseCell);
+    assert.notEqual(
+      pulsePressedRest.bg,
+      pulseHoverOff.bg,
+      "pressed stats strip cell stays distinct from unpressed hover",
+    );
+    await pulseCell.hover();
+    await frame();
+    const pulsePressedHover = await togglePaint(pulseCell);
+    assert.notEqual(
+      pulsePressedHover.bg,
+      pulseHoverOff.bg,
+      "hovering pressed stats strip cell never dims to 6% hover surface",
+    );
+    assert.notEqual(
+      pulsePressedHover.bg,
+      pulseRest.bg,
+      "hovering pressed stats strip cell stays highlighted",
+    );
+    await pulseCell.click();
+    assert.equal(await pulseCell.getAttribute("aria-pressed"), "false");
+    await page.mouse.move(1000, 700);
+    await frame();
+    checks.push("Inbox stats strip is flattened and keeps pressed cell contrast on hover");
+
+    await assertAgeRowHoverGeometry(
+      "inbox-plain",
+      page.locator('[data-feed-row="extra-1"] > .ctf-row-surface > .ctf-row-main'),
+      { plain: true },
+    );
+    await assertAgeRowHoverGeometry(
+      "inbox-failed",
+      page.locator('[data-feed-row="error"] > .ctf-row-surface > .ctf-row-main'),
+      { retry: true },
+    );
+
+    const runningDetail = page.locator(
+      '[data-feed-row="active"] > .ctf-row-surface > .ctf-row-detail',
+    );
+
+    await runningDetail.waitFor();
+
+    await page.evaluate(() => {
+      globalThis.__rowInteractions.splitPointerDowns = [];
+    });
+    const detailBox = await runningDetail.boundingBox();
+    assert.ok(detailBox !== null, "second-line detail box exists on running row");
+    await page.mouse.move(detailBox.x + 20, detailBox.y + detailBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    await frame();
+
+    const secondLineDrags = await page.evaluate(
+      () => globalThis.__rowInteractions.splitPointerDowns,
+    );
+
+    assert.ok(
+      secondLineDrags.length >= 1 && secondLineDrags.every((entry) => entry.threadId === "active"),
+      `dragging from second line initiates split drag: ${JSON.stringify(secondLineDrags)}`,
+    );
+
+    await page.evaluate(() => {
+      globalThis.__rowInteractions.splitPointerDowns = [];
+    });
+    const failedMain = page.locator('[data-feed-row="error"] > .ctf-row-surface > .ctf-row-main');
+    await failedMain.hover({ position: { x: 40, y: 12 } });
+    await frame();
+    await failedMain
+      .locator(".ct-retry-button")
+      .dispatchEvent("pointerdown", { bubbles: true, button: 0 });
+    await failedMain
+      .locator(".cg-row-menu")
+      .dispatchEvent("pointerdown", { bubbles: true, button: 0 });
+
+    const humanBody = page.locator('[data-feed-row="human"] .ctf-card-body');
+
+    if ((await humanBody.count()) > 0)
+      await humanBody.first().dispatchEvent("pointerdown", { bubbles: true, button: 0 });
+    await frame();
+    assert.equal(
+      await page.evaluate(() => globalThis.__rowInteractions.splitPointerDowns.length),
+      0,
+      "interactive buttons and card body inside .ctf-row-surface never start split drag",
+    );
+    checks.push("Dragging from a row second line initiates split drag while controls ignore it");
+
+    const waitingChipMain = page.locator(
+      '[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main',
+    );
+
+    await page.mouse.move(1000, 700);
+    await frame();
+    await waitingChipMain.hover({ position: { x: 40, y: 12 } });
+    await frame();
+    const chipGeometry = await measureRowGeometry(waitingChipMain);
+    assert.ok(chipGeometry.waitChip !== null && chipGeometry.waitChip.shown, "wait chip visible");
+    assert.equal(chipGeometry.ageSlot?.display, "none", "wait chip hides age slot");
+    assert.equal(chipGeometry.titleStyle?.maskImage, "none", "wait chip disables title fade mask");
+    assert.ok(
+      apart(chipGeometry.waitChip, chipGeometry.menu) &&
+        chipGeometry.waitChip.right <= chipGeometry.menu.left + 0.5,
+      `wait chip clears hover menu: ${JSON.stringify(chipGeometry)}`,
+    );
+
+    const waitingPlainNoChipMain = page.locator(
+      '[data-feed-row="extra-4"] > .ctf-row-surface > .ctf-row-main',
+    );
+
+    await page.mouse.move(1000, 700);
+    await frame();
+    await waitingPlainNoChipMain.hover({ position: { x: 40, y: 12 } });
+    await frame();
+
+    const plainNoChipGeometry = await measureRowGeometry(waitingPlainNoChipMain);
+
+    assert.equal(plainNoChipGeometry.waitChip, null, "check waiting row renders no chip");
+    assert.equal(plainNoChipGeometry.ageSlot?.display, "none", "check waiting row hides age slot");
+    assert.equal(
+      plainNoChipGeometry.titleStyle?.cover,
+      "20px",
+      `plain non-chip waiting row drops phantom 30px age cover on hover: ${JSON.stringify(plainNoChipGeometry)}`,
+    );
+
+    const waitingNoChipMain = page.locator(
+      '[data-feed-row="extra-2"] > .ctf-row-surface > .ctf-row-main',
+    );
+
+    await page.mouse.move(1000, 700);
+    await frame();
+    await waitingNoChipMain.hover({ position: { x: 40, y: 12 } });
+    await frame();
+
+    const noChipGeometry = await measureRowGeometry(waitingNoChipMain);
+
+    assert.equal(noChipGeometry.waitChip, null, "scheduled waiting row renders no chip");
+    assert.equal(noChipGeometry.ageSlot?.display, "none", "scheduled waiting row hides age slot");
+    assert.equal(
+      noChipGeometry.titleStyle?.cover,
+      "0px",
+      `non-chip waiting row with subchat toggle drops phantom 30px cover: ${JSON.stringify(noChipGeometry)}`,
+    );
+
+    const waitingTrailingMain = page.locator(
+      '[data-feed-row="extra-3"] > .ctf-row-surface > .ctf-row-main',
+    );
+
+    await page.mouse.move(1000, 700);
+    await frame();
+    await waitingTrailingMain.hover({ position: { x: 40, y: 12 } });
+    await frame();
+    const trailingNoChipGeometry = await measureRowGeometry(waitingTrailingMain);
+    assert.equal(trailingNoChipGeometry.waitChip, null, "event waiting row renders no chip");
+    assert.equal(
+      trailingNoChipGeometry.ageSlot?.display,
+      "none",
+      "event waiting row hides age slot",
+    );
+    assert.equal(
+      trailingNoChipGeometry.titleStyle?.cover,
+      "0px",
+      `non-chip waiting row with trailing mark keeps 0px hover cover: ${JSON.stringify(trailingNoChipGeometry)}`,
+    );
+    assert.ok(trailingNoChipGeometry.trailing.length >= 1, "event waiting row keeps trailing mark");
+    assert.ok(
+      apart(trailingNoChipGeometry.trailing[0], trailingNoChipGeometry.menu),
+      `waiting trailing mark clears hover menu: ${JSON.stringify(trailingNoChipGeometry)}`,
+    );
+
+    await waitingNoChipMain.hover({ position: { x: 40, y: 12 } });
+    await waitingNoChipMain.locator(".ct-kids").click();
+
+    const nestedKid = page
+      .locator('[data-feed-row="extra-2"] .ctf-kid-row')
+      .filter({ has: page.locator('[data-sidebar-thread-id="extra-0"]') })
+      .first();
+
+    await nestedKid.waitFor();
+    await assertAgeRowHoverGeometry("nested-kid-under-waiting", nestedKid);
+    checks.push(
+      "Waiting rows avoid phantom hover masks and never hide age or leak layout into nested KidRow",
     );
   }
 
@@ -3591,6 +4378,12 @@ try {
       }),
     );
     await expandRunning();
+
+    const finishedToggle = page.locator(
+      '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
+    );
+
+    if ((await finishedToggle.count()) > 0) await finishedToggle.click();
     await page.locator('[data-feed-row="human"] .ctf-row-mark[data-dot="run"]').waitFor();
 
     for (const width of [240, 320, 480]) {
@@ -3668,6 +4461,12 @@ try {
         );
         await page.locator("[data-feed]").waitFor();
         await expandRunning();
+
+        const finishedToggle = page.locator(
+          '[data-feed-section="finished"] .ctf-shelf-toggle[aria-expanded="false"]',
+        );
+
+        if ((await finishedToggle.count()) > 0) await finishedToggle.click();
       }
 
       const link = (id) => page.locator(`[data-sidebar-thread-id="${id}"]`).first();

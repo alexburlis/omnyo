@@ -76,7 +76,7 @@ export function PluginPanelHeaderCenter({
       )}
       <p
         className={cn(
-          "truncate text-sm font-semibold transition-colors",
+          "min-w-0 truncate text-[13.5px] font-semibold transition-colors",
           pane?.isSplitPane && !pane.isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
         )}
       >
@@ -141,7 +141,7 @@ export function PluginPanelHeaderActions({
   });
 
   return (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex shrink-0 items-center gap-0.5">
       <PluginPanelHeaderContent panel={panel} subPath={subPath} />
       {paneActions}
       <div data-plugin-right-panel-toggle-portal={panelStateId} />

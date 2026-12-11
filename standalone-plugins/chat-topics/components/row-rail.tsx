@@ -142,34 +142,10 @@ export function SubChatToggle({
   );
 }
 
-export function RowAgeSlot({
-  at,
-  verb,
-  onOpenBeside,
-}: {
-  at: number;
-  verb: string;
-  onOpenBeside?: () => void;
-}) {
+export function RowAgeSlot({ at, verb }: { at: number; verb: string }) {
   return (
     <span className="ct-age-slot">
       <RowAge at={at} verb={verb} />
-      {onOpenBeside !== undefined ? (
-        <button
-          type="button"
-          className="ct-open-beside"
-          aria-label="Open beside"
-          title="Open beside"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            onOpenBeside();
-          }}
-        >
-          <Icon name="Columns2" className="size-3" aria-hidden />
-        </button>
-      ) : null}
     </span>
   );
 }

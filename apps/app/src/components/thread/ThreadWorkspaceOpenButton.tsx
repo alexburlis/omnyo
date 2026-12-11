@@ -98,10 +98,17 @@ export function ThreadWorkspaceOpenButton({
           <AppCommandShortcutHint shortcut={shortcut} />
           <SplitButton
             disabled={isPending}
-            className={cn(
-              "border-transparent bg-transparent px-1 shadow-none hover:bg-state-hover",
-              CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+            groupClassName={cn(
+              "group/open-in rounded-md transition-colors has-[[data-state=open]]:bg-state-active",
+              !isPending && "hover:bg-state-hover",
             )}
+            className={cn(
+              "border-0 border-transparent bg-transparent shadow-none hover:border-transparent hover:bg-transparent",
+              CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+              !isPending && "group-hover/open-in:text-muted-foreground",
+            )}
+            primaryClassName="pl-1.5 pr-0"
+            triggerClassName="pl-0.5 pr-1 data-[state=open]:bg-transparent"
             primaryAction={primaryAction}
             primaryTooltip={`Open in ${preferredTarget.label}`}
             secondaryActions={secondaryActions}

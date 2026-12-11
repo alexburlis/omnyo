@@ -7,7 +7,22 @@ import {
 } from "@/lib/browser-storage";
 import { hasThreadId } from "@/lib/thread-id";
 
-export const threadSecondaryPanelResizingAtom = atom(false);
+export const resizingSecondaryPanelIdAtom = atom<string | null>(null);
+
+export const threadSecondaryPanelResizingAtom = atom(
+  (get) => get(resizingSecondaryPanelIdAtom) !== null,
+);
+
+let nextSecondaryPanelDragCommitSequence = 0;
+
+export interface SecondaryPanelDragCommit {
+  panelId: string;
+  widthPercent: number;
+  sequence: number;
+}
+
+export const secondaryPanelDragCommitAtom =
+  atom<SecondaryPanelDragCommit | null>(null);
 
 type ResolvedThreadSecondaryPanelThreadId = string;
 
@@ -35,6 +50,19 @@ export const secondaryPanelWidthPercentAtom = atomWithStorage<number>(
   DEFAULT_SECONDARY_PANEL_WIDTH_PERCENT,
   secondaryPanelWidthStorage,
   { getOnInit: true },
+);
+
+export const commitDraggedSecondaryPanelWidthAtom = atom(
+  null,
+  (_get, set, update: { panelId: string; widthPercent: number }) => {
+    nextSecondaryPanelDragCommitSequence += 1;
+    set(secondaryPanelDragCommitAtom, {
+      panelId: update.panelId,
+      widthPercent: update.widthPercent,
+      sequence: nextSecondaryPanelDragCommitSequence,
+    });
+    set(secondaryPanelWidthPercentAtom, update.widthPercent);
+  },
 );
 
 export const PREVIEW_SECONDARY_PANEL_WIDTH_PERCENT = 60;

@@ -26,6 +26,7 @@ import {
 import { canSplitRootAtWidth } from "@/lib/split-layout/sizing";
 import {
   countPanes,
+  findPane,
   findTabByContent,
   listPanes,
   MAX_PANES,
@@ -40,12 +41,15 @@ import {
   beginSplitDrag,
   decideThreadDrop,
   shouldEngageSidebarSplitDrag,
+  SPLIT_PANE_DATA_ATTR,
   type SplitDragFallbackTarget,
 } from "@/lib/split-drag";
 
 const SIDEBAR_SELECTOR = '[data-sidebar="sidebar"]';
 
 const MAIN_CONTENT_SELECTOR = "main";
+
+const MAIN_FALLBACK_PANE_ID = "__needs-you-main__";
 
 const CONTENT_DRAG_ENGAGE_DISTANCE_PX = 12;
 
@@ -97,6 +101,7 @@ interface PaneContentSplitOptions {
   enabled: boolean;
   label: string;
   onNavigate?: () => void;
+  onEngage?: () => void;
   fromContent?: boolean;
 }
 
@@ -149,6 +154,7 @@ export function usePaneContentSplitActions() {
         enabled,
         label,
         onNavigate,
+        onEngage,
         fromContent,
       }: PaneContentSplitOptions,
     ) => {
@@ -160,6 +166,7 @@ export function usePaneContentSplitActions() {
         content,
         label,
         onNavigate,
+        onEngage,
         fromContent,
       });
     },
@@ -182,6 +189,7 @@ interface BeginSidebarPaneContentSplitDragArgs {
   content: PaneContent;
   label: string;
   onNavigate?: () => void;
+  onEngage?: () => void;
   fromContent?: boolean;
 }
 
@@ -192,6 +200,7 @@ export function beginSidebarPaneContentSplitDrag({
   content,
   label,
   onNavigate,
+  onEngage,
   fromContent = false,
 }: BeginSidebarPaneContentSplitDragArgs): void {
   const rowEl = event.currentTarget;
@@ -200,7 +209,7 @@ export function beginSidebarPaneContentSplitDrag({
   const startX = event.clientX;
   const startY = event.clientY;
   const startLayout = store.get(splitLayoutAtom);
-  const fallback = singlePaneFallback(startLayout);
+  const fallback = resolveSplitFallback(startLayout, fromContent);
   beginSplitDrag({
     ghostLabel: label,
     cancelSidebarReorderOnEngage: !fromContent,
@@ -214,7 +223,8 @@ export function beginSidebarPaneContentSplitDrag({
         : undefined,
     sourceEl: rowEl,
     fadeSourceOnEngage: false,
-    renderGhost: false,
+    renderGhost: fromContent,
+    ...(onEngage ? { onEngage } : {}),
     ...(fallback ? { fallback } : {}),
     shouldEngage: (x, y) =>
       fromContent
@@ -229,7 +239,13 @@ export function beginSidebarPaneContentSplitDrag({
     decide: (_paneId, zone) => {
       const layout = store.get(splitLayoutAtom);
 
-      if (layout === null) return null;
+      if (layout === null) {
+        return decideThreadDrop({
+          zone,
+          threadAlreadyOpen: false,
+          atMaxPanes: false,
+        });
+      }
 
       return decideThreadDrop({
         zone,
@@ -240,7 +256,13 @@ export function beginSidebarPaneContentSplitDrag({
     onDrop: (target) => {
       const layout = store.get(splitLayoutAtom);
 
-      if (layout === null) return;
+      if (layout === null) {
+        onNavigate?.();
+        void navigate(routeForContent(content));
+
+        return;
+      }
+
       const existing = findTabByContent(layout.root, content);
 
       if (existing !== null) {
@@ -253,11 +275,17 @@ export function beginSidebarPaneContentSplitDrag({
         return;
       }
 
+      const fallbackPaneId = resolveFallbackPaneId(layout);
+
+      const targetPaneId =
+        target.paneId === MAIN_FALLBACK_PANE_ID ||
+        findPane(layout.root, target.paneId) === null
+          ? fallbackPaneId
+          : target.paneId;
+
       if (target.zone === "center") {
         const replacePaneId =
-          countPanes(layout.root) >= MAX_PANES
-            ? layout.focusedPaneId
-            : target.paneId;
+          countPanes(layout.root) >= MAX_PANES ? fallbackPaneId : targetPaneId;
 
         const next = replacePaneContent(layout, replacePaneId, content);
 
@@ -271,7 +299,7 @@ export function beginSidebarPaneContentSplitDrag({
       const candidateSplit =
         countPanes(layout.root) >= MAX_PANES
           ? null
-          : splitPane(layout, target.paneId, target.zone, content);
+          : splitPane(layout, targetPaneId, target.zone, content);
 
       let width: number | null = null;
 
@@ -289,7 +317,7 @@ export function beginSidebarPaneContentSplitDrag({
 
       const next = canSplit
         ? candidateSplit
-        : openTab(layout, layout.focusedPaneId, content);
+        : openTab(layout, fallbackPaneId, content);
 
       if (!canSplit) {
         appToast.message(PANE_LIMIT_TOAST_MESSAGE);
@@ -300,6 +328,38 @@ export function beginSidebarPaneContentSplitDrag({
       void navigate(routeForContent(content));
     },
   });
+}
+
+function resolveFallbackPaneId(layout: SplitLayout): string {
+  return (
+    findPane(layout.root, layout.focusedPaneId)?.paneId ??
+    listPanes(layout.root)[0]?.paneId ??
+    layout.focusedPaneId
+  );
+}
+
+function resolveSplitFallback(
+  layout: SplitLayout | null,
+  fromContent: boolean,
+): SplitDragFallbackTarget | null {
+  const single = singlePaneFallback(layout);
+
+  if (single !== null) {
+    return single;
+  }
+
+  if (
+    !fromContent ||
+    document.querySelector(`[${SPLIT_PANE_DATA_ATTR}]`) !== null
+  ) {
+    return null;
+  }
+
+  return {
+    paneId:
+      layout === null ? MAIN_FALLBACK_PANE_ID : resolveFallbackPaneId(layout),
+    container: document.querySelector<HTMLElement>(MAIN_CONTENT_SELECTOR),
+  };
 }
 
 function singlePaneFallback(

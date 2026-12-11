@@ -20,8 +20,6 @@ const pane: PaneContextValue = {
   paneId: "plugin",
   isFocused: true,
   isSplitPane: true,
-  secondaryPanelHost: null,
-  reservesWindowPanelToggle: false,
   onRequestClose: null,
   isMaximized: false,
   onToggleMaximize: null,
@@ -91,5 +89,12 @@ describe("split plugin headers", () => {
     const view = showHeader("demo", "tool", "Debug console", false);
     expect(screen.getByText("Debug console")).toBeDefined();
     expect(view.container.querySelector("[data-pane-scope-chip]")).toBeNull();
+  });
+  it("sets the title in the thread header's type so split panes match", () => {
+    showHeader("tasks", "tasks", "Tasks", false);
+    const title = screen.getByText("Work");
+    expect(title.classList.contains("text-[13.5px]")).toBe(true);
+    expect(title.classList.contains("font-semibold")).toBe(true);
+    expect(title.classList.contains("text-sm")).toBe(false);
   });
 });

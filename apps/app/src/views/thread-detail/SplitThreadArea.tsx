@@ -99,13 +99,10 @@ import {
 import {
   DefaultPaneContextProvider,
   PaneContext,
-  createPaneSecondaryPanelRegistry,
   useOptionalPaneContext,
   type PaneContextValue,
   type PaneNavigationOptions,
   type PaneRightPanelState,
-  type PaneSecondaryPanelRegistration,
-  type PaneSecondaryPanelRegistry,
 } from "./PaneContext";
 import { LazyThreadDetailView as ThreadDetailView } from "./LazyThreadDetailView";
 import { LazyRootComposeView as RootComposeView } from "@/views/LazyRootComposeView";
@@ -150,7 +147,6 @@ import {
   MACOS_WINDOW_NO_DRAG_CLASS,
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
-import { SplitWorkspaceSecondaryPanelHost } from "./SplitWorkspaceSecondaryPanelHost";
 import { CONTEXT_INACTIVE_TEXT_CLASS } from "@omnyo/shared-ui/context-selection";
 import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import {
@@ -320,11 +316,6 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
 
   const [maximizedPaneId, setMaximizedPaneIdAtom] =
     useAtom(maximizedPaneIdAtom);
-
-  const secondaryPanelRegistry = useMemo(
-    () => createPaneSecondaryPanelRegistry(),
-    [],
-  );
 
   const routeThread = useMemo<ThreadRoutePathArgs | null>(
     () => (projectId && threadId ? { projectId, threadId } : null),
@@ -562,33 +553,90 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
     paneId: string;
   } | null>(null);
 
-  const [singlePaneRightPanel, setSinglePaneRightPanel] =
-    useState<PaneRightPanelState | null>(null);
+  const [paneRightPanels, setPaneRightPanels] = useState<
+    ReadonlyMap<string, PaneRightPanelState>
+  >(() => new Map());
+
+  const paneRightPanelsRef = useRef(new Map<string, PaneRightPanelState>());
+
+  const reportPaneRightPanel = useCallback(
+    (paneId: string, state: PaneRightPanelState | null) => {
+      const refCurrent = paneRightPanelsRef.current.get(paneId);
+
+      if (state === null) {
+        if (refCurrent !== undefined) {
+          paneRightPanelsRef.current.delete(paneId);
+        }
+      } else if (
+        refCurrent === undefined ||
+        refCurrent.isOpen !== state.isOpen ||
+        refCurrent.onToggle !== state.onToggle
+      ) {
+        paneRightPanelsRef.current.set(paneId, state);
+      }
+
+      setPaneRightPanels((previous) => {
+        const current = previous.get(paneId);
+
+        if (state === null) {
+          if (current === undefined) return previous;
+          const next = new Map(previous);
+          next.delete(paneId);
+
+          return next;
+        }
+
+        if (
+          current !== undefined &&
+          current.isOpen === state.isOpen &&
+          current.onToggle === state.onToggle
+        ) {
+          return previous;
+        }
+
+        return new Map(previous).set(paneId, state);
+      });
+    },
+    [],
+  );
 
   const pendingRightPanelRestore = useAtomValue(pendingRightPanelRestoreAtom);
 
+  const focusedRightPanelPaneId =
+    effectiveMaximizedPaneId ?? layout?.focusedPaneId ?? null;
+
+  const focusedRightPanel =
+    focusedRightPanelPaneId === null
+      ? null
+      : (paneRightPanels.get(focusedRightPanelPaneId) ?? null);
+
   useLayoutEffect(() => {
-    if (panes.length !== 1) return;
-    store.set(windowRightPanelOpenAtom, singlePaneRightPanel?.isOpen ?? false);
+    const liveFocusedRightPanel =
+      focusedRightPanelPaneId === null
+        ? null
+        : (paneRightPanelsRef.current.get(focusedRightPanelPaneId) ??
+          focusedRightPanel);
+
+    store.set(windowRightPanelOpenAtom, liveFocusedRightPanel?.isOpen ?? false);
 
     if (
       pendingRightPanelRestore === null ||
       pendingRightPanelRestore.locationKey !== location.key ||
-      singlePaneRightPanel === null
+      liveFocusedRightPanel === null
     ) {
       return;
     }
 
-    if (singlePaneRightPanel.isOpen !== pendingRightPanelRestore.isOpen) {
-      singlePaneRightPanel.onToggle();
+    if (liveFocusedRightPanel.isOpen !== pendingRightPanelRestore.isOpen) {
+      liveFocusedRightPanel.onToggle();
     }
 
     store.set(pendingRightPanelRestoreAtom, null);
   }, [
+    focusedRightPanel,
+    focusedRightPanelPaneId,
     location.key,
-    panes.length,
     pendingRightPanelRestore,
-    singlePaneRightPanel,
     store,
   ]);
 
@@ -1315,14 +1363,11 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
             activeTabId={firstPane.activeTabId}
             paneId={firstPane.paneId}
             paneCount={1}
-            isLastPane
             isFocused
             isSplitPane={false}
             timelineEnabled
-            secondaryPanelRegistry={null}
-            reservesWindowPanelToggle={false}
-            singlePaneRightPanel={singlePaneRightPanel}
-            reportSinglePaneRightPanel={setSinglePaneRightPanel}
+            rightPanel={paneRightPanels.get(firstPane.paneId) ?? null}
+            onReportRightPanel={reportPaneRightPanel}
             onClosePane={
               firstContent.kind === "new-thread" && firstPane.tabs.length === 1
                 ? null
@@ -1351,43 +1396,36 @@ function SplitThreadAreaContent({ routeContent }: SplitThreadAreaProps) {
         ref={preservedScrollWorkspaceRef}
         className="relative -m-4 flex min-h-0 min-w-0 flex-1 overflow-hidden md:-m-5"
       >
-        <SplitWorkspaceSecondaryPanelHost
+        <SplitTree
+          node={layout.root}
+          path={EMPTY_PATH}
+          paneCount={panes.length}
+          isTopRow
+          isLeftEdge
+          dimsInactiveSplits={dimsInactiveSplits}
+          hoveredRailSpace={hoveredRailSpace}
           focusedPaneId={effectiveMaximizedPaneId ?? layout.focusedPaneId}
-          isPaneMaximized={effectiveMaximizedPaneId !== null}
-          layoutRoot={layout.root}
-          registry={secondaryPanelRegistry}
-        >
-          <SplitTree
-            node={layout.root}
-            path={EMPTY_PATH}
-            paneCount={panes.length}
-            isTopRow
-            isLeftEdge
-            isRightEdge
-            dimsInactiveSplits={dimsInactiveSplits}
-            hoveredRailSpace={hoveredRailSpace}
-            focusedPaneId={effectiveMaximizedPaneId ?? layout.focusedPaneId}
-            maximizedPaneId={effectiveMaximizedPaneId}
-            secondaryPanelRegistry={secondaryPanelRegistry}
-            onFocusPane={(paneId) => {
-              setKeyboardFocusRequest(null);
-              focusPane(paneId);
-            }}
-            onFocusWithinPane={focusPane}
-            onClosePane={closePane}
-            onSelectTab={activatePaneTab}
-            onCloseTab={closePaneTab}
-            onCloseOtherTabs={closeOtherPaneTabs}
-            onNewTab={openNewTabInPane}
-            onSplitRight={splitRightFromPane}
-            onToggleMaximizePane={toggleMaximizePane}
-            onMovePaneToSide={movePaneToSide}
-            onResize={resize}
-            onNavigateInPane={navigateInPane}
-            onBeginPaneDrag={beginPaneDrag}
-            onPruneStalePane={pruneStalePane}
-          />
-        </SplitWorkspaceSecondaryPanelHost>
+          maximizedPaneId={effectiveMaximizedPaneId}
+          rightPanels={paneRightPanels}
+          onReportRightPanel={reportPaneRightPanel}
+          onFocusPane={(paneId) => {
+            setKeyboardFocusRequest(null);
+            focusPane(paneId);
+          }}
+          onFocusWithinPane={focusPane}
+          onClosePane={closePane}
+          onSelectTab={activatePaneTab}
+          onCloseTab={closePaneTab}
+          onCloseOtherTabs={closeOtherPaneTabs}
+          onNewTab={openNewTabInPane}
+          onSplitRight={splitRightFromPane}
+          onToggleMaximizePane={toggleMaximizePane}
+          onMovePaneToSide={movePaneToSide}
+          onResize={resize}
+          onNavigateInPane={navigateInPane}
+          onBeginPaneDrag={beginPaneDrag}
+          onPruneStalePane={pruneStalePane}
+        />
       </div>
     </>
   );
@@ -1520,6 +1558,11 @@ function SplitPaneCommandHandlers({
   return null;
 }
 
+type ReportPaneRightPanel = (
+  paneId: string,
+  state: PaneRightPanelState | null,
+) => void;
+
 interface SplitTreeProps {
   node: LayoutNode;
   path: SplitPath;
@@ -1528,10 +1571,10 @@ interface SplitTreeProps {
   hoveredRailSpace: ReturnType<typeof sidebarSpaceForPaneContent>;
   isTopRow: boolean;
   isLeftEdge: boolean;
-  isRightEdge: boolean;
   focusedPaneId: string;
   maximizedPaneId: string | null;
-  secondaryPanelRegistry: PaneSecondaryPanelRegistry;
+  rightPanels: ReadonlyMap<string, PaneRightPanelState>;
+  onReportRightPanel: ReportPaneRightPanel;
   onFocusPane: (paneId: string) => void;
   onFocusWithinPane: (paneId: string) => void;
   onClosePane: (paneId: string) => void;
@@ -1553,8 +1596,7 @@ interface SplitTreeProps {
 }
 
 function SplitTree(props: SplitTreeProps) {
-  const { node, path, isTopRow, isLeftEdge, isRightEdge, focusedPaneId } =
-    props;
+  const { node, path, isTopRow, isLeftEdge, focusedPaneId } = props;
 
   if (node.type === "pane") {
     const isFocused = node.paneId === focusedPaneId;
@@ -1602,13 +1644,12 @@ function SplitTree(props: SplitTreeProps) {
           activeTabId={node.activeTabId}
           paneId={node.paneId}
           paneCount={props.paneCount}
-          isLastPane={isMaximized || (isTopRow && isRightEdge)}
           isFocused={isFocused}
           isMaximized={isMaximized}
           isSplitPane
           timelineEnabled={!isHiddenByMaximize}
-          secondaryPanelRegistry={props.secondaryPanelRegistry}
-          reservesWindowPanelToggle={isMaximized || (isTopRow && isRightEdge)}
+          rightPanel={props.rightPanels.get(node.paneId) ?? null}
+          onReportRightPanel={props.onReportRightPanel}
           onClosePane={props.onClosePane}
           onSelectTab={props.onSelectTab}
           onCloseTab={props.onCloseTab}
@@ -1673,10 +1714,6 @@ function SplitTree(props: SplitTreeProps) {
               path={[...path, index]}
               isTopRow={isTopRow && (node.dir === "row" || index === 0)}
               isLeftEdge={isLeftEdge && (node.dir === "col" || index === 0)}
-              isRightEdge={
-                isRightEdge &&
-                (node.dir === "col" || index === node.children.length - 1)
-              }
             />
           </div>
         </Fragment>
@@ -1691,15 +1728,13 @@ interface WorkspacePaneContentProps {
   activeTabId: string;
   paneId: string;
   paneCount: number;
-  isLastPane: boolean;
   isFocused: boolean;
   isMaximized?: boolean;
   isSplitPane: boolean;
   timelineEnabled: boolean;
-  secondaryPanelRegistry: PaneSecondaryPanelRegistry | null;
-  reservesWindowPanelToggle: boolean;
-  singlePaneRightPanel?: PaneRightPanelState | null;
-  reportSinglePaneRightPanel?: (state: PaneRightPanelState | null) => void;
+  /** The right panel this pane last reported hosting, or null when it has none. */
+  rightPanel: PaneRightPanelState | null;
+  onReportRightPanel: ReportPaneRightPanel;
   onClosePane: ((paneId: string) => void) | null;
   onSelectTab: (paneId: string, tabId: string) => void;
   onCloseTab: (paneId: string, tabId: string) => void;
@@ -1722,15 +1757,12 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
   activeTabId,
   paneId,
   paneCount,
-  isLastPane,
   isFocused,
   isMaximized = false,
   isSplitPane,
   timelineEnabled,
-  secondaryPanelRegistry,
-  reservesWindowPanelToggle,
-  singlePaneRightPanel,
-  reportSinglePaneRightPanel,
+  rightPanel,
+  onReportRightPanel,
   onClosePane,
   onSelectTab,
   onCloseTab,
@@ -1788,24 +1820,13 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
     [onBeginPaneDrag, paneId],
   );
 
-  const secondaryPanelHost = useMemo<PaneSecondaryPanelRegistration | null>(
-    () =>
-      secondaryPanelRegistry === null
-        ? null
-        : {
-            publish: (model) => secondaryPanelRegistry.publish(paneId, model),
-            clear: () => secondaryPanelRegistry.clear(paneId),
-          },
-    [paneId, secondaryPanelRegistry],
+  const reportRightPanel = useCallback(
+    (state: PaneRightPanelState | null) => onReportRightPanel(paneId, state),
+    [onReportRightPanel, paneId],
   );
 
-  const isRightPanelOpen = isSplitPane
-    ? false
-    : (singlePaneRightPanel?.isOpen ?? false);
-
-  const onToggleRightPanel = isSplitPane
-    ? null
-    : (singlePaneRightPanel?.onToggle ?? null);
+  const isRightPanelOpen = rightPanel?.isOpen ?? false;
+  const onToggleRightPanel = rightPanel?.onToggle ?? null;
 
   const handleToggleMaximize = useMemo(
     () =>
@@ -1829,14 +1850,12 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
       tabs,
       activeTabId,
       paneCount,
-      isLastPane,
       isFocused,
       isMaximized,
       isSplitPane,
       isRightPanelOpen,
       onToggleRightPanel,
-      secondaryPanelHost,
-      reservesWindowPanelToggle,
+      reportRightPanel,
       onRequestClose,
       onToggleMaximize: handleToggleMaximize,
       onMoveToSide: handleMoveToSide,
@@ -1851,9 +1870,6 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
       ownsWindowTopLeft,
       navigateInPane,
       beginPaneDrag,
-      reportSinglePaneRightPanel: isSplitPane
-        ? undefined
-        : reportSinglePaneRightPanel,
     }),
     [
       activeTabId,
@@ -1868,7 +1884,6 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
       handleToggleMaximize,
       isBoundedPane,
       isFocused,
-      isLastPane,
       isMaximized,
       isRightPanelOpen,
       isSplitPane,
@@ -1879,9 +1894,7 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
       ownsWindowTopLeft,
       paneCount,
       paneId,
-      reportSinglePaneRightPanel,
-      reservesWindowPanelToggle,
-      secondaryPanelHost,
+      reportRightPanel,
       tabs,
     ],
   );
@@ -1889,7 +1902,6 @@ const WorkspacePaneContent = memo(function WorkspacePaneContent({
   const renderNonThread = (item: Exclude<PaneContent, { kind: "thread" }>) => (
     <NonThreadPaneContent
       content={item}
-      onRequestClose={onRequestClose}
       beginPaneDrag={beginPaneDrag}
       isBoundedPane={isBoundedPane}
       isTopRow={isTopRow}
@@ -2070,14 +2082,12 @@ function StandalonePaneContent({
 
 function NonThreadPaneContent({
   content,
-  onRequestClose,
   beginPaneDrag,
   isBoundedPane,
   isTopRow,
   ownsWindowTopLeft,
 }: {
   content: Exclude<PaneContent, { kind: "thread" }>;
-  onRequestClose: (() => void) | null;
   beginPaneDrag?: (event: ReactPointerEvent, label: string) => void;
   isBoundedPane: boolean;
   isTopRow: boolean;
@@ -2132,8 +2142,6 @@ function NonThreadPaneContent({
     if (event.button === 0) beginPaneDrag?.(event, label);
   };
 
-  void onRequestClose;
-
   const closeIconName =
     content.kind === "new-thread" ? "CloseThreadPane" : "ClosePluginPane";
 
@@ -2142,7 +2150,11 @@ function NonThreadPaneContent({
       className="flex shrink-0 items-center gap-0.5"
       data-thread-header-pane-actions=""
     >
-      <PaneHeaderControls closeIconName={closeIconName} />
+      <PaneHeaderControls
+        closeIconName={closeIconName}
+        isSecondaryPanelOpen={paneContext?.isRightPanelOpen ?? false}
+        onToggleSecondaryPanel={paneContext?.onToggleRightPanel ?? undefined}
+      />
     </div>
   );
 
@@ -2180,7 +2192,11 @@ function NonThreadPaneContent({
           panel={panel}
           subPath={content.kind === "plugin-panel" ? content.subPath : ""}
         />
-      ) : isBoundedPane || !isCompactViewport ? (
+      ) : (
+          content.kind === "new-thread"
+            ? isBoundedPane || hasMultipleTabs
+            : isBoundedPane || !isCompactViewport
+        ) ? (
         <AppPageHeader
           isWindowDragRegion={isTopRow}
           ownsWindowTopLeft={ownsWindowTopLeft}
@@ -2204,7 +2220,8 @@ function NonThreadPaneContent({
                   }
                   className={cn(
                     "relative flex min-w-0 flex-1 items-center",
-                    isBoundedPane && "-my-1 -ml-2 rounded-md px-2 py-1",
+                    isBoundedPane &&
+                      "-my-1 -ml-2 rounded-md px-2 py-1 transition-colors",
                     isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
                     beginPaneDrag &&
                       cn(
@@ -2223,8 +2240,12 @@ function NonThreadPaneContent({
                     <PluginPanelHeaderCenter chrome={panelChrome} />
                   ) : (
                     <p
+                      data-testid="pane-header-fallback-title"
                       className={cn(
-                        "relative truncate text-sm font-normal transition-colors",
+                        "relative min-w-0 truncate transition-colors",
+                        isCompactViewport
+                          ? "text-sm font-normal"
+                          : "text-[13.5px] font-semibold",
                         isSplitPane &&
                           !isFocused &&
                           CONTEXT_INACTIVE_TEXT_CLASS,

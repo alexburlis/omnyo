@@ -392,7 +392,7 @@ export function SidebarSplitContainer({
 
     const pane = hasMultiplePanes
       ? containerRef.current?.querySelector<HTMLElement>(
-          '[data-split-pane-id][data-focused="true"]:not([aria-hidden="true"])',
+          '[data-sidebar-split-pane-id][data-focused="true"]:not([aria-hidden="true"])',
         )
       : containerRef.current;
 
@@ -559,6 +559,7 @@ export function SidebarSplitContainer({
         ghostLabel: label,
         sourceEl: sourceElement,
         targetBoundary,
+        paneDataAttr: "data-sidebar-split-pane-id",
         fallback: {
           paneId: sourcePaneId,
           container: targetBoundary,
@@ -856,8 +857,6 @@ function SidebarSplitLeaf(props: SidebarSplitLeafProps) {
     paneId: pane.paneId,
     isFocused,
     isSplitPane: true,
-    secondaryPanelHost: null,
-    reservesWindowPanelToggle: showOuterControls,
     onRequestClose: null,
     isMaximized,
     onToggleMaximize: () => props.onToggleMaximize(pane.paneId),
@@ -889,7 +888,7 @@ function SidebarSplitLeaf(props: SidebarSplitLeafProps) {
           isHiddenByMaximize && "invisible pointer-events-none",
           isMaximized && "absolute inset-0 z-30",
         )}
-        data-split-pane-id={pane.paneId}
+        data-sidebar-split-pane-id={pane.paneId}
         data-focused={isFocused ? "true" : "false"}
         data-maximized={isMaximized ? "true" : undefined}
       >

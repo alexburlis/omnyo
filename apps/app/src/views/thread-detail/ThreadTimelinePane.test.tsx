@@ -76,6 +76,23 @@ it("forwards pane callbacks to the timeline and conversation outline", () => {
   ).not.toBeNull();
 });
 
+it("trims the transcript and composer gutters from the pane width, not the viewport", () => {
+  renderPane();
+
+  const transcript = screen
+    .getByTestId("timeline")
+    .closest("[data-page-content-column]");
+
+  const composer = screen.getByText("Chat composer").parentElement;
+  const narrowGutter = "@max-[34rem]/page:px-3";
+
+  expect(transcript?.classList.contains(narrowGutter)).toBe(true);
+  expect(composer?.classList.contains(narrowGutter)).toBe(true);
+  expect(transcript?.closest(".\\@container\\/page")).not.toBeNull();
+  expect(composer?.closest(".\\@container\\/page")).not.toBeNull();
+  expect(transcript?.classList.contains("px-4")).toBe(true);
+});
+
 it("applies chat width to the conversation and composer and remembers it on reopen", async () => {
   const view = renderPane();
 

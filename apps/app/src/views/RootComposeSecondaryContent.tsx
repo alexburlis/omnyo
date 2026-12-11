@@ -4,7 +4,6 @@ import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { PluginHomepageSections } from "@/components/plugin/PluginHomepageSections";
-import { usePluginComposerHost } from "@/components/plugin/plugin-composer-host";
 import { SecondaryPanelLayout } from "@/components/secondary-panel/SecondaryPanelLayout";
 import { LazyThreadSecondaryPanel } from "@/components/secondary-panel/lazySecondaryPanelComponents";
 import { PAGE_SHELL_CONTENT_STYLE } from "@/components/ui/page-shell-content-style.js";
@@ -75,15 +74,18 @@ export function RootComposeSecondaryContent({
   secondaryPanel,
 }: RootComposeSecondaryContentProps) {
   const paneContext = useOptionalPaneContext();
-  const secondaryPanelHost = paneContext?.secondaryPanelHost ?? null;
-  const composerHost = usePluginComposerHost();
+  const isSplitPane = paneContext?.isSplitPane === true;
+
+  const hasExternalHeader =
+    isSplitPane ||
+    paneContext?.isBoundedPane === true ||
+    (!isCompactHomeLayout && (paneContext?.tabs?.length ?? 0) >= 2);
+
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
 
   const rendersWindowDragStrip =
-    usesDesktopChrome &&
-    paneContext?.isTopRow !== false &&
-    (paneContext === null || isCompactHomeLayout);
+    usesDesktopChrome && !hasExternalHeader && paneContext?.isTopRow !== false;
 
   const { renderBrowserDeck, ...threadSecondaryPanelProps } = secondaryPanel;
 
@@ -99,7 +101,7 @@ export function RootComposeSecondaryContent({
             MACOS_WINDOW_DRAG_CLASS,
           )}
         >
-          {!isSecondaryPanelOpen && secondaryPanelHost === null ? (
+          {!isSecondaryPanelOpen && !hasExternalHeader ? (
             <div
               data-testid="root-compose-drag-strip-toggle-cutout"
               className={cn(
@@ -150,12 +152,10 @@ export function RootComposeSecondaryContent({
         onToggle={onToggleSecondaryPanel}
         onClose={threadSecondaryPanelProps.onClose}
         resetKey="new-thread"
-        contentKey="new-thread"
         drawerLabel="Right panel"
         drawerFallback={<DrawerPanelLoadingSkeleton />}
         mainPanelId="root-compose-main-panel"
         main={mainContent}
-        composerHost={composerHost}
         renderPanel={({
           presentation,
           canShowNativeBrowserView,
@@ -164,6 +164,10 @@ export function RootComposeSecondaryContent({
         }) => (
           <LazyThreadSecondaryPanel
             {...threadSecondaryPanelProps}
+            appearance="inspector"
+            inlinePanelToggle={
+              isSplitPane || hasExternalHeader ? "hidden" : "button"
+            }
             drawerFallback={<DrawerPanelLoadingSkeleton />}
             renderBrowserDeck={(activeBrowserTabId, pane) =>
               renderBrowserDeck?.({

@@ -23,6 +23,7 @@ import {
   openPaneContentInTab,
 } from "@/lib/split-layout/openPaneContentInSplit";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
+import { usePaneContentSplitActions } from "./usePaneContentSplitDrag";
 import { useProjectRailCatalog } from "./project-rail-catalog";
 import {
   SIDEBAR_SCOPE_KEEPING_NAVIGATION_STATE,
@@ -47,18 +48,37 @@ export function RailRunningIndicator() {
   const routerNavigate = useNavigate();
   const store = useStore();
   const isCompactViewport = useIsCompactViewport();
+  const splitActions = usePaneContentSplitActions();
 
   const [pinned, setPinned] = useState(false);
   const [hovering, setHovering] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const draggingRowRef = useRef(false);
+  const leftWhileDraggingRef = useRef(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
   const open = pinned || hovering;
   const runningCount = catalog.inbox.running;
 
+  const cancelScheduledClose = () => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const stopRowDragTracking = () => {
+    draggingRowRef.current = false;
+    leftWhileDraggingRef.current = false;
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
+  };
+
   useEffect(() => {
     return () => {
-      if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current);
+      stopRowDragTracking();
+      cancelScheduledClose();
     };
   }, []);
 
@@ -70,22 +90,45 @@ export function RailRunningIndicator() {
     return () => window.clearInterval(timer);
   }, [open]);
 
-  const cancelScheduledClose = () => {
-    if (closeTimerRef.current !== null) {
-      clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
-  };
-
   const scheduleHoverClose = () => {
     cancelScheduledClose();
+
+    if (draggingRowRef.current) {
+      leftWhileDraggingRef.current = true;
+
+      return;
+    }
+
     closeTimerRef.current = setTimeout(() => {
       setHovering(false);
       closeTimerRef.current = null;
     }, HOVER_CLOSE_DELAY_MS);
   };
 
+  const startRowDragTracking = () => {
+    stopRowDragTracking();
+    cancelScheduledClose();
+    draggingRowRef.current = true;
+
+    const finish = () => {
+      const shouldScheduleHoverClose = leftWhileDraggingRef.current;
+      stopRowDragTracking();
+
+      if (shouldScheduleHoverClose) {
+        scheduleHoverClose();
+      }
+    };
+
+    window.addEventListener("pointerup", finish, true);
+    window.addEventListener("pointercancel", finish, true);
+    dragCleanupRef.current = () => {
+      window.removeEventListener("pointerup", finish, true);
+      window.removeEventListener("pointercancel", finish, true);
+    };
+  };
+
   const closeAll = () => {
+    stopRowDragTracking();
     cancelScheduledClose();
     setPinned(false);
     setHovering(false);
@@ -174,6 +217,7 @@ export function RailRunningIndicator() {
           aria-label={buttonLabel}
           aria-expanded={open}
           onPointerEnter={() => {
+            leftWhileDraggingRef.current = false;
             cancelScheduledClose();
             setHovering(true);
           }}
@@ -226,7 +270,10 @@ export function RailRunningIndicator() {
         onOpenAutoFocus={(event) => {
           if (!pinned) event.preventDefault();
         }}
-        onPointerEnter={cancelScheduledClose}
+        onPointerEnter={() => {
+          leftWhileDraggingRef.current = false;
+          cancelScheduledClose();
+        }}
         onPointerLeave={scheduleHoverClose}
         onInteractOutside={closeAll}
         onEscapeKeyDown={closeAll}
@@ -302,6 +349,20 @@ export function RailRunningIndicator() {
                     <a
                       key={entry.threadId}
                       href={route}
+                      onPointerDown={(event) => {
+                        if (!isCompactViewport && event.button === 0) {
+                          startRowDragTracking();
+                        }
+
+                        splitActions.beginDrag(event, {
+                          content,
+                          enabled: true,
+                          label: entry.title,
+                          fromContent: true,
+                          onEngage: closeAll,
+                          onNavigate: closeAll,
+                        });
+                      }}
                       onClick={(event) => {
                         const intent = classifyOpenIntent(event);
 

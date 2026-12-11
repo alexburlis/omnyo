@@ -33,12 +33,18 @@ interface PanelProps {
 interface RenderRootComposeArgs {
   isCompactViewport: boolean;
   isSecondaryPanelOpen: boolean;
+  isSplitPane?: boolean;
   isTopRow?: boolean;
 }
 
 type TestDesktopWindow = {
   omnyoDesktop?: { platform: "macos" };
 };
+
+const capturedSecondaryPanelProps = vi.hoisted(() => ({
+  appearance: undefined as string | undefined,
+  inlinePanelToggle: undefined as string | undefined,
+}));
 
 const panelGroupState = vi.hoisted(() => ({
   getLayout: vi.fn(() => [60, 40]),
@@ -121,19 +127,28 @@ vi.mock("@/components/secondary-panel/ThreadSecondaryPanel", async () => {
   const React = await import("react");
 
   const ThreadSecondaryPanel = ({
+    appearance,
     browserDeck,
+    inlinePanelToggle,
     isOpen,
     renderAsDrawer,
     showNewTabButton,
   }: {
+    appearance?: string;
     browserDeck?: ReactNode;
+    inlinePanelToggle?: string;
     isOpen: boolean;
     renderAsDrawer: boolean;
     showNewTabButton?: boolean;
-  }) =>
-    React.createElement(
+  }) => {
+    capturedSecondaryPanelProps.appearance = appearance;
+    capturedSecondaryPanelProps.inlinePanelToggle = inlinePanelToggle;
+
+    return React.createElement(
       "section",
       {
+        "data-appearance": appearance,
+        "data-inline-panel-toggle": inlinePanelToggle,
         "data-open": String(isOpen),
         "data-show-new-tab-button": String(showNewTabButton),
         "data-testid": renderAsDrawer
@@ -142,6 +157,7 @@ vi.mock("@/components/secondary-panel/ThreadSecondaryPanel", async () => {
       },
       browserDeck,
     );
+  };
 
   return { ThreadSecondaryPanel };
 });
@@ -176,19 +192,18 @@ function createSecondaryPanel(
 function withPaneContext(
   children: ReactNode,
   isTopRow: boolean | undefined,
+  isSplitPane = true,
 ): ReactNode {
   if (isTopRow === undefined) return children;
 
   const value: PaneContextValue = {
     paneId: "pane-test",
     isFocused: true,
-    isSplitPane: true,
-    secondaryPanelHost: null,
-    reservesWindowPanelToggle: false,
+    isSplitPane,
     onRequestClose: noop,
     isMaximized: false,
     onToggleMaximize: noop,
-    isBoundedPane: true,
+    isBoundedPane: isSplitPane,
     isTopRow,
     ownsWindowTopLeft: isTopRow,
     navigateInPane: noop,
@@ -216,7 +231,9 @@ function renderRootCompose(args: RenderRootComposeArgs) {
     </CompactViewportOverrideProvider>
   );
 
-  const view = render(withPaneContext(content, renderArgs.isTopRow));
+  const view = render(
+    withPaneContext(content, renderArgs.isTopRow, renderArgs.isSplitPane),
+  );
 
   return {
     ...view,
@@ -241,7 +258,13 @@ function renderRootCompose(args: RenderRootComposeArgs) {
         </CompactViewportOverrideProvider>
       );
 
-      view.rerender(withPaneContext(nextContent, renderArgs.isTopRow));
+      view.rerender(
+        withPaneContext(
+          nextContent,
+          renderArgs.isTopRow,
+          renderArgs.isSplitPane,
+        ),
+      );
     },
   };
 }
@@ -249,6 +272,8 @@ function renderRootCompose(args: RenderRootComposeArgs) {
 afterEach(() => {
   cleanup();
   clearDesktopChrome();
+  capturedSecondaryPanelProps.appearance = undefined;
+  capturedSecondaryPanelProps.inlinePanelToggle = undefined;
   panelGroupState.setLayout.mockReset();
 });
 
@@ -268,18 +293,55 @@ describe("RootComposeSecondaryContent desktop layout", () => {
     expect(screen.getByTestId("plugin-homepage-sections")).not.toBeNull();
   });
 
-  it("keeps the drag strip on a split pane that touches the window top edge", () => {
+  it("suppresses the drag strip and hides the inline panel toggle in a split pane", () => {
+    setMacosDesktopChrome();
+
+    renderRootCompose({
+      isCompactViewport: false,
+      isSecondaryPanelOpen: true,
+      isTopRow: true,
+    });
+
+    expect(
+      screen.queryByTestId("root-compose-main-window-drag-strip"),
+    ).toBeNull();
+    expect(capturedSecondaryPanelProps.appearance).toBe("inspector");
+    expect(capturedSecondaryPanelProps.inlinePanelToggle).toBe("hidden");
+  });
+
+  it("keeps the drag strip and inline panel toggle when standalone on the top row", () => {
+    setMacosDesktopChrome();
+
+    renderRootCompose({
+      isCompactViewport: false,
+      isSecondaryPanelOpen: true,
+    });
+
+    expect(
+      screen.getByTestId("root-compose-main-window-drag-strip"),
+    ).toBeTruthy();
+    expect(capturedSecondaryPanelProps.appearance).toBe("inspector");
+    expect(capturedSecondaryPanelProps.inlinePanelToggle).toBe("button");
+  });
+
+  it("keeps the drag strip and cutout in a non-split single pane on the top row", () => {
     setMacosDesktopChrome();
 
     renderRootCompose({
       isCompactViewport: false,
       isSecondaryPanelOpen: false,
+      isSplitPane: false,
       isTopRow: true,
     });
 
     expect(
       screen.getByTestId("root-compose-main-window-drag-strip"),
     ).toBeTruthy();
+    expect(
+      screen.getByTestId("root-compose-drag-strip-toggle-cutout"),
+    ).toBeTruthy();
+    expect(capturedSecondaryPanelProps.appearance).toBe("inspector");
+    expect(capturedSecondaryPanelProps.inlinePanelToggle).toBe("button");
   });
 
   it("does not create a native pointer dead zone in a lower split pane", () => {

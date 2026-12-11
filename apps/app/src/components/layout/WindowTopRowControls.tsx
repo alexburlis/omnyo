@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useInRouterContext } from "react-router-dom";
-import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -11,7 +10,11 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
-import { SidebarHistoryNavigationControls } from "@/components/sidebar/SidebarHistoryNavigationControls";
+import {
+  SidebarHistoryNavigationControls,
+  TOP_ROW_DISABLED_ICON_BUTTON_CLASS,
+  TOP_ROW_ICON_BUTTON_CLASS,
+} from "@/components/sidebar/SidebarHistoryNavigationControls";
 import {
   useOptionalIsSidebarShowing,
   useOptionalSidebarActions,
@@ -27,20 +30,25 @@ import {
   shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
 
-const TOP_ROW_ICON_BUTTON_CLASS = cn(
-  "h-7 w-7 shrink-0 rounded-[8px] p-0",
-  "text-(--chrome-foreground) hover:bg-sidebar-accent hover:text-sidebar-foreground",
-  FOCUS_RING_CLASS,
-);
+/**
+ * INVARIANT: nav rail width + 1px framed-card edge + the list header's 6px
+ * inset, so the sidebar toggle glyph sits directly above the list header's
+ * leading glyph. Still clears the macOS traffic lights (they end near x=70).
+ */
+const TOP_ROW_TRAFFIC_LIGHT_RESERVE_CLASS =
+  "pl-[calc(var(--omnyo-nav-rail-width)+7px)]";
 
 function StaticDisabledHistoryButtons() {
   return (
-    <div className="flex shrink-0 items-center gap-1">
+    <div className="flex shrink-0 items-center gap-0.5">
       <Button
         type="button"
         variant="ghost"
         size="icon"
-        className={cn(TOP_ROW_ICON_BUTTON_CLASS, "cursor-default opacity-50")}
+        className={cn(
+          TOP_ROW_ICON_BUTTON_CLASS,
+          TOP_ROW_DISABLED_ICON_BUTTON_CLASS,
+        )}
         aria-label="Back"
         aria-disabled="true"
       >
@@ -50,7 +58,10 @@ function StaticDisabledHistoryButtons() {
         type="button"
         variant="ghost"
         size="icon"
-        className={cn(TOP_ROW_ICON_BUTTON_CLASS, "cursor-default opacity-50")}
+        className={cn(
+          TOP_ROW_ICON_BUTTON_CLASS,
+          TOP_ROW_DISABLED_ICON_BUTTON_CLASS,
+        )}
         aria-label="Forward"
         aria-disabled="true"
       >
@@ -86,7 +97,7 @@ export function WindowTopRowControls({
         data-testid="window-top-row-controls"
         data-placement={placement}
         className={cn(
-          "flex min-w-0 items-center gap-1",
+          "flex min-w-0 items-center gap-0.5",
           usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
         )}
       >
@@ -123,7 +134,7 @@ export function WindowTopRowControls({
           <SidebarHistoryNavigationControls
             showShortcutHints={false}
             onNavigate={onNavigate}
-            className="gap-1"
+            className="gap-0.5"
           />
         ) : (
           <StaticDisabledHistoryButtons />
@@ -152,7 +163,7 @@ export function WindowLeftColumnTopRow() {
       data-testid="window-left-top-row"
       className={cn(
         "flex h-14 shrink-0 items-center pt-2 pr-3",
-        reserveTrafficLights ? "pl-[84px]" : "pl-3",
+        reserveTrafficLights ? TOP_ROW_TRAFFIC_LIGHT_RESERVE_CLASS : "pl-3",
         usesDesktopChrome && MACOS_WINDOW_DRAG_CLASS,
       )}
     >

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { makeProviderInfo } from "@omnyo/test-helpers/domain-fixtures";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -64,7 +65,10 @@ function makeExecutionControlsProps(
   };
 }
 
-function renderExecutionControls(props: ExecutionControlsProps) {
+function renderExecutionControls(
+  props: ExecutionControlsProps,
+  { compact = false }: { compact?: boolean } = {},
+) {
   const { queryClient, wrapper } = createQueryClientTestHarness();
   const config = makeSystemConfig();
   queryClient.setQueryData(systemConfigQueryKey(), {
@@ -73,9 +77,11 @@ function renderExecutionControls(props: ExecutionControlsProps) {
   });
 
   return render(
-    <TooltipProvider>
-      <ExecutionControls {...props} />
-    </TooltipProvider>,
+    <CompactViewportOverrideProvider isCompactViewport={compact}>
+      <TooltipProvider>
+        <ExecutionControls {...props} />
+      </TooltipProvider>
+    </CompactViewportOverrideProvider>,
     { wrapper },
   );
 }
@@ -88,12 +94,102 @@ afterEach(() => {
 });
 
 describe("ExecutionControls", () => {
+  it("collapses the model trigger to its icon in a narrow prompt shell", () => {
+    renderExecutionControls(makeExecutionControlsProps());
+
+    const trigger = screen.getByRole("button", {
+      name: /^Provider, model and reasoning/,
+    });
+
+    for (const target of [
+      "data-promptbox-compact-label",
+      "data-model-trigger-single-label",
+      "data-promptbox-compact-chip",
+      "data-model-picker-reasoning-same",
+      "data-model-picker-chevron",
+    ]) {
+      expect(
+        trigger.classList.contains(
+          `@max-[26rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[${target}]]:hidden`,
+        ),
+      ).toBe(true);
+    }
+
+    expect(trigger.querySelector("[data-model-picker-chevron]")).not.toBeNull();
+  });
+
+  it("collapses a single-label model like GPT-5 with an icon only on desktop and never on compact viewports", () => {
+    const ProviderIcon = ({ className }: { className?: string }) => (
+      <svg className={className} data-testid="codex-icon" />
+    );
+
+    const baseProps = makeExecutionControlsProps();
+
+    const props: ExecutionControlsProps = {
+      ...baseProps,
+      provider: {
+        ...baseProps.provider,
+        options: [
+          { value: "codex", label: "Codex", icon: ProviderIcon },
+          { value: "claude", label: "Claude Code" },
+        ],
+      },
+    };
+
+    const { unmount } = renderExecutionControls(props, { compact: false });
+
+    const desktopTrigger = screen.getByRole("button", {
+      name: /^Provider, model and reasoning/,
+    });
+
+    expect(desktopTrigger.hasAttribute("data-model-trigger-collapsible")).toBe(
+      true,
+    );
+    expect(
+      desktopTrigger.querySelector("[data-model-trigger-single-label]")
+        ?.textContent,
+    ).toBe("GPT-5");
+
+    for (const target of [
+      "data-promptbox-compact-label",
+      "data-model-trigger-single-label",
+      "data-promptbox-compact-chip",
+      "data-model-picker-reasoning-same",
+      "data-model-picker-chevron",
+    ]) {
+      expect(
+        desktopTrigger.classList.contains(
+          `@max-[26rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[${target}]]:hidden`,
+        ),
+      ).toBe(true);
+    }
+
+    unmount();
+
+    renderExecutionControls(props, { compact: true });
+
+    const compactTrigger = screen.getByRole("button", {
+      name: /^Provider, model and reasoning/,
+    });
+
+    expect(compactTrigger.hasAttribute("data-model-trigger-collapsible")).toBe(
+      true,
+    );
+    expect(
+      compactTrigger.querySelector("[data-model-trigger-single-label]")
+        ?.textContent,
+    ).toBe("GPT-5");
+    expect(compactTrigger.className).not.toContain(
+      "@max-[26rem]/promptbox-shell:",
+    );
+  });
+
   it("shows only the locked provider's group when provider changes are locked", () => {
     renderExecutionControls(makeExecutionControlsProps());
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Provider, model and reasoning",
+        name: /^Provider, model and reasoning/,
       }),
     );
 
@@ -106,7 +202,7 @@ describe("ExecutionControls", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Provider, model and reasoning",
+        name: /^Provider, model and reasoning/,
       }),
     );
 
@@ -122,7 +218,7 @@ describe("ExecutionControls", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Provider, model and reasoning",
+        name: /^Provider, model and reasoning/,
       }),
     );
     fireEvent.click(
@@ -152,7 +248,7 @@ describe("ExecutionControls", () => {
     });
 
     const trigger = screen.getByRole("button", {
-      name: "Provider, model and reasoning",
+      name: /^Provider, model and reasoning/,
     });
 
     expect(trigger.textContent).toContain("o4-Mini");

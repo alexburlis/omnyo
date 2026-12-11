@@ -722,7 +722,6 @@ export function PluginsView({ detailKey }: { detailKey?: string } = {}) {
         onClose={closePanel}
         panelGroupKey="extensions-plugin-details"
         resetKey="extensions-plugin-details"
-        contentKey={activePluginId ?? "extensions-plugins"}
         drawerLabel="Plugin details"
         drawerFallback={<ResourceBodyFallback />}
         mainPanelId="extensions-main-panel"
@@ -732,7 +731,6 @@ export function PluginsView({ detailKey }: { detailKey?: string } = {}) {
           onToggle: () => setIsPluginDetailFullPage((current) => !current),
         }}
         renderPanel={renderPanel}
-        composerHost={null}
       />
     </div>
   );

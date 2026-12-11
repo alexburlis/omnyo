@@ -19,8 +19,6 @@ function paneContext(isBoundedPane: boolean): PaneContextValue {
     paneId: "main",
     isFocused: true,
     isSplitPane: isBoundedPane,
-    secondaryPanelHost: null,
-    reservesWindowPanelToggle: false,
     onRequestClose: null,
     isMaximized: false,
     onToggleMaximize: null,

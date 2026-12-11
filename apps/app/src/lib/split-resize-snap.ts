@@ -1,4 +1,5 @@
-import { splitWidthLimits } from "@/lib/split-layout/sizing";
+import { secondaryPanelWidthLimits } from "@/lib/split-layout/sizing";
+import { CHAT_WITH_PANEL_MIN_WIDTH_PX } from "@/components/secondary-panel/secondaryPanelSizing";
 import { clampSplitPairFraction } from "@/lib/split-layout";
 
 export type SplitResizeAxis = "x" | "y";
@@ -193,7 +194,7 @@ export function createSplitResizeSnapSession(
       const contentSpan = span - extent;
 
       const panelLimits = usesPanelWidthLimits
-        ? splitWidthLimits(contentSpan)
+        ? secondaryPanelWidthLimits(contentSpan, CHAT_WITH_PANEL_MIN_WIDTH_PX)
         : null;
 
       const clamp = (fraction: number) =>

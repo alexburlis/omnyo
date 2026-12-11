@@ -9,7 +9,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { ComponentPropsWithRef, KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
+import type {
+  ComponentPropsWithRef,
+  KeyboardEvent,
+  MouseEvent,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+  RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { toast as sonnerToast } from "sonner";
 import {
@@ -24,6 +31,7 @@ import {
 import type {
   ExperimentalAppOpenIntent,
   PluginSidebarThread,
+  PluginSidebarThreadSplit,
   PluginThreadActionsInlineItem,
 } from "@omnyo/plugin-sdk/app";
 import { useChatSelected } from "./chat-selection.tsx";
@@ -370,6 +378,27 @@ export function openFromClick(
 const ROW_CLICK_EXCLUDED =
   "a, button, input, textarea, select, [role], [contenteditable], .ctf-card-body";
 
+const ROW_POINTER_EXCLUDED =
+  "a, button, input, textarea, select, [role='button'], [contenteditable], .ctf-card-body";
+
+function beginSurfaceSplitDrag(
+  event: ReactPointerEvent<HTMLDivElement>,
+  editing: boolean,
+  onPointerDown: PluginSidebarThreadSplit["splitProps"]["onPointerDown"],
+) {
+  if (editing || onPointerDown === undefined) return;
+
+  const target = event.target;
+
+  if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
+
+  const excluded = target.closest(ROW_POINTER_EXCLUDED);
+
+  if (excluded !== null && event.currentTarget.contains(excluded)) return;
+
+  onPointerDown(event);
+}
+
 function openRowFromClick(
   event: MouseEvent<HTMLDivElement>,
   open: (split: boolean, openIntent: ExperimentalAppOpenIntent) => void,
@@ -673,6 +702,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
   const tagItems = tagMenuItems(context.tags, tag, (tagId) => context.pickTag(thread.id, tagId));
   const titleEdit = useInlineTitleEdit(thread);
   const rename = context.touch ? undefined : titleEdit.start;
+  const { splitProps } = experimental_useSidebarThreadSplit(thread.id);
 
   const prefetchHandlers = useThreadPrefetchHandlers({
     threadId: thread.id,
@@ -703,7 +733,10 @@ function KidRow({ node, thread, context }: KidRowProps) {
             aria-current={active ? "page" : undefined}
             onPointerEnter={prefetchHandlers.onPointerEnter}
             onPointerLeave={prefetchHandlers.onPointerLeave}
-            onPointerDown={prefetchHandlers.onPointerDown}
+            onPointerDown={(event) => {
+              if (!titleEdit.isEditing) splitProps.onPointerDown?.(event);
+              prefetchHandlers.onPointerDown(event);
+            }}
             onFocus={prefetchHandlers.onFocus}
             onClick={(event) =>
               openFromClick(event, (_split, openIntent) =>
@@ -730,17 +763,11 @@ function KidRow({ node, thread, context }: KidRowProps) {
               <ThreadUsage usage={context.usage} threadId={thread.id} status={thread.status} />
             </span>
             <RenameAlert edit={titleEdit} />
+            {titleEdit.isEditing ? null : (
+              <RowAgeSlot at={threadActivityAt(thread)} verb="Last activity" />
+            )}
             <ContinuationMark node={node} />
           </a>
-          {titleEdit.isEditing ? null : (
-            <RowAgeSlot
-              at={threadActivityAt(thread)}
-              verb="Last activity"
-              onOpenBeside={
-                context.touch ? undefined : () => context.openThread(thread.id, "beside")
-              }
-            />
-          )}
           <RowRail
             kids={
               node.children.length === 0 ? null : (
@@ -775,15 +802,24 @@ interface ItemLinkProps extends Omit<ComponentPropsWithRef<"a">, "children" | "t
   label: string;
   summary: string | null;
   editing: boolean;
+  splitProps: PluginSidebarThreadSplit["splitProps"];
   context: FeedContext;
   children: ReactNode;
 }
 
-function ItemLink({ item, label, summary, editing, context, children, ...trigger }: ItemLinkProps) {
+function ItemLink({
+  item,
+  label,
+  summary,
+  editing,
+  splitProps,
+  context,
+  children,
+  ...trigger
+}: ItemLinkProps) {
   const threadId = itemThreadId(item);
   const targetThreadId = item.family === null ? openTarget(item.entry, context.threads) : threadId;
   const shortcut = useSidebarThreadShortcut(threadId);
-  const { splitProps } = experimental_useSidebarThreadSplit(threadId);
 
   const active =
     context.focusedThreadId !== null
@@ -811,7 +847,8 @@ function ItemLink({ item, label, summary, editing, context, children, ...trigger
       }}
       onPointerDown={(event) => {
         trigger.onPointerDown?.(event);
-        splitProps.onPointerDown?.(event);
+
+        if (!editing) splitProps.onPointerDown?.(event);
         prefetchHandlers.onPointerDown(event);
       }}
       onFocus={(event) => {
@@ -1043,6 +1080,7 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
   const node = context.tree.nodes.get(threadId);
   const tag = context.tagOf(threadId);
   const titleEdit = useInlineTitleEdit(thread);
+  const { splitProps } = experimental_useSidebarThreadSplit(threadId);
 
   if (card === null || shown === null) return null;
   const rename = context.touch ? undefined : titleEdit.start;
@@ -1099,6 +1137,9 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
       >
         <div
           className="ctf-row-surface"
+          onPointerDown={(event) =>
+            beginSurfaceSplitDrag(event, titleEdit.isEditing, splitProps.onPointerDown)
+          }
           onClick={(event) =>
             openRowFromClick(event, (_split, openIntent) => context.open(item, openIntent))
           }
@@ -1114,6 +1155,7 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
             <ItemLink
               item={item}
               editing={titleEdit.isEditing}
+              splitProps={splitProps}
               label={`${entry.title}. ${kind}${project === undefined ? "" : `. ${project}`}`}
               summary={summary}
               context={context}
@@ -1134,15 +1176,14 @@ function FeedCard({ item, context }: { item: Item; context: FeedContext }) {
               ) : null}
               {titleEdit.editor ?? <span className="ctf-title">{entry.title}</span>}
               <RenameAlert edit={titleEdit} />
+              {thread === undefined || titleEdit.isEditing ? null : (
+                <RowAgeSlot
+                  at={itemActivityAt(item, context.byId, context.tree)}
+                  verb="Last activity"
+                />
+              )}
               {node === undefined ? null : <ContinuationMark node={node} />}
             </ItemLink>
-            {thread === undefined || titleEdit.isEditing ? null : (
-              <RowAgeSlot
-                at={itemActivityAt(item, context.byId, context.tree)}
-                verb="Last activity"
-                onOpenBeside={context.touch ? undefined : () => context.open(item, "beside")}
-              />
-            )}
             <RowMenu
               thread={thread}
               tag={tag}
@@ -1319,6 +1360,7 @@ function FeedRow({
   const tag = context.tagOf(threadId);
   const title = item.family?.thread.displayTitle ?? entry.title;
   const titleEdit = useInlineTitleEdit(thread);
+  const { splitProps } = experimental_useSidebarThreadSplit(threadId);
   const rename = context.touch ? undefined : titleEdit.start;
   const shelfRoot = !item.nested && item.section === "shelf" && context.shelfRoots.has(threadId);
   const menuItems = reportEventMenuItems(item, context);
@@ -1360,6 +1402,9 @@ function FeedRow({
       >
         <div
           className="ctf-row-surface"
+          onPointerDown={(event) =>
+            beginSurfaceSplitDrag(event, titleEdit.isEditing, splitProps.onPointerDown)
+          }
           onClick={(event) =>
             openRowFromClick(event, (_split, openIntent) => context.open(item, openIntent))
           }
@@ -1372,6 +1417,7 @@ function FeedRow({
             <ItemLink
               item={item}
               editing={titleEdit.isEditing}
+              splitProps={splitProps}
               label={`${title}. ${dotLabel}${
                 (wait?.label ?? detail) === null ? "" : `. ${wait?.label ?? detail}`
               }`}
@@ -1391,16 +1437,15 @@ function FeedRow({
               ) : null}
               {titleEdit.editor ?? <span className="ctf-title">{title}</span>}
               <RenameAlert edit={titleEdit} />
+              {thread === undefined || titleEdit.isEditing ? null : (
+                <RowAgeSlot
+                  at={itemActivityAt(item, context.byId, context.tree)}
+                  verb="Last activity"
+                />
+              )}
               {wait?.chip == null ? null : <WaitChip chip={wait.chip} title={wait.label} />}
               {node === undefined ? null : <ContinuationMark node={node} />}
             </ItemLink>
-            {thread === undefined || titleEdit.isEditing ? null : (
-              <RowAgeSlot
-                at={itemActivityAt(item, context.byId, context.tree)}
-                verb="Last activity"
-                onOpenBeside={context.touch ? undefined : () => context.open(item, "beside")}
-              />
-            )}
             <RowMenu
               thread={thread}
               tag={tag}

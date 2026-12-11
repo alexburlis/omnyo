@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk";
+import { groupThreadActionMenuEntries } from "@/components/thread/ThreadActionMenuItems";
 import {
   buildThreadHeaderMenuItems,
   THREAD_HEADER_ACTIONS_GROUP,
   THREAD_HEADER_CHANGES_GROUP,
+  PANE_MENU_GROUP,
   type ReadyThreadHeaderGit,
 } from "./thread-header-menu-items";
 
@@ -38,6 +40,7 @@ function build(
     ],
     navigate: vi.fn(),
     responsiveItems: [WORKSPACE_ITEM],
+    paneItems: [],
     ...overrides,
   });
 }
@@ -93,6 +96,48 @@ describe("buildThreadHeaderMenuItems", () => {
         ({ action }) => action.label,
       ),
     ).toEqual(["Jump to message…"]);
+  });
+
+  it("appends the pane rows after every other item, including letter-prefixed plugin groups like lifecycle", () => {
+    const paneItem: PluginThreadActionsInlineItem = {
+      key: "pane/new-chat-beside",
+      group: PANE_MENU_GROUP,
+      action: { icon: "Columns2", label: "New chat beside", run: vi.fn() },
+    };
+
+    const lifecycleItem: PluginThreadActionsInlineItem = {
+      key: "glance/lifecycle",
+      group: "lifecycle",
+      action: { icon: "Info", label: "Lifecycle status", run: vi.fn() },
+    };
+
+    const built = build({
+      isCompactViewport: false,
+      responsiveItems: [WORKSPACE_ITEM, lifecycleItem],
+      paneItems: [paneItem],
+    });
+
+    expect(built.map(({ key }) => key)).toEqual([
+      "thread/outline",
+      "workspace/finder",
+      "glance/lifecycle",
+      "pane/new-chat-beside",
+    ]);
+
+    const grouped = groupThreadActionMenuEntries(
+      [],
+      built.map(({ key, group, action }) => ({
+        key,
+        group,
+        action: { ...action, run: vi.fn() },
+      })),
+    );
+
+    expect(grouped.map((group) => group.map(({ key }) => key))).toEqual([
+      ["thread/outline", "workspace/finder"],
+      ["glance/lifecycle"],
+      ["pane/new-chat-beside"],
+    ]);
   });
 
   it("reports a disconnected machine and omits an unknown one", () => {

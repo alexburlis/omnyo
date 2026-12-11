@@ -343,12 +343,10 @@ function Harness({
                   onToggle={() => {}}
                   onClose={() => {}}
                   resetKey={THREAD_ID}
-                  contentKey={THREAD_ID}
                   drawerLabel="Thread details"
                   drawerFallback={null}
                   mainPanelId="thread-detail-timeline-panel"
                   renderPanel={() => null}
-                  composerHost={null}
                   mainHeader={
                     <header data-testid="pane-header">
                       Chat header chrome

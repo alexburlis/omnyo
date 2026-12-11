@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
 import {
@@ -19,6 +19,7 @@ import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
 import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
 import { NotificationHistory } from "@/components/notifications/NotificationCenter";
+import { usePaneContentSplitDrag } from "@/components/sidebar/usePaneContentSplitDrag";
 import { appToast } from "@/components/ui/app-toast";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { useContinueAllThreads } from "@/hooks/queries/thread-continuation-queries";
@@ -61,6 +62,30 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
       });
   };
 
+  const threadProjectId = row.space === "agents" ? row.projectId : null;
+
+  const split = usePaneContentSplitDrag({
+    content: {
+      kind: "thread",
+      projectId: threadProjectId ?? "",
+      threadId: row.id,
+    },
+    enabled: threadProjectId !== null && threadProjectId !== undefined,
+    label: row.title,
+    fromContent: true,
+  });
+
+  const handleRowPointerDown = (event: PointerEvent<HTMLLIElement>) => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest("button, a, input")
+    ) {
+      return;
+    }
+
+    split.onPointerDown?.(event);
+  };
+
   const handleRowKey = (event: KeyboardEvent<HTMLLIElement>) => {
     if (event.key === "Enter" && event.target === event.currentTarget) {
       event.preventDefault();
@@ -79,6 +104,7 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
           data-needs-you-item={row.id}
           className="flex min-w-0 flex-wrap items-start gap-2 px-3 py-2.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           onKeyDown={handleRowKey}
+          onPointerDown={handleRowPointerDown}
         >
           <Icon
             name={row.kind === "failed" ? "CircleAlert" : "Circle"}

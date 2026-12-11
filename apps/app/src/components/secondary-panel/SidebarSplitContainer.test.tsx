@@ -38,8 +38,8 @@ let nextPaneInstance = 0;
 
 function listPaneIds(): string[] {
   return Array.from(
-    document.querySelectorAll<HTMLElement>("[data-split-pane-id]"),
-    (pane) => pane.dataset.splitPaneId,
+    document.querySelectorAll<HTMLElement>("[data-sidebar-split-pane-id]"),
+    (pane) => pane.dataset.sidebarSplitPaneId,
   ).filter((paneId): paneId is string => paneId !== undefined);
 }
 
@@ -285,7 +285,7 @@ describe("SidebarSplitContainer", () => {
     expect(activate).toHaveBeenCalledTimes(1);
     expect(
       document.querySelector(
-        `[data-split-pane-id="${secondPaneId}"][data-focused="true"]`,
+        `[data-sidebar-split-pane-id="${secondPaneId}"][data-focused="true"]`,
       ),
     ).not.toBeNull();
   });
@@ -384,7 +384,9 @@ describe("SidebarSplitContainer", () => {
         screen.getAllByTestId(/active-tab-/).map((tab) => tab.textContent),
       ).toEqual(["tab-a", "terminal-a"]),
     );
-    expect(document.querySelectorAll("[data-split-pane-id]")).toHaveLength(2);
+    expect(
+      document.querySelectorAll("[data-sidebar-split-pane-id]"),
+    ).toHaveLength(2);
   });
 
   it("appends a transient launcher instead of restoring its removed position", async () => {
@@ -478,7 +480,7 @@ describe("SidebarSplitContainer", () => {
       );
 
       const panes = Array.from(
-        document.querySelectorAll<HTMLElement>("[data-split-pane-id]"),
+        document.querySelectorAll<HTMLElement>("[data-sidebar-split-pane-id]"),
       );
 
       expect(panes).toHaveLength(2);
@@ -631,8 +633,8 @@ describe("SidebarSplitContainer", () => {
     });
 
     const paneIds = Array.from(
-      document.querySelectorAll<HTMLElement>("[data-split-pane-id]"),
-      (pane) => pane.dataset.splitPaneId,
+      document.querySelectorAll<HTMLElement>("[data-sidebar-split-pane-id]"),
+      (pane) => pane.dataset.sidebarSplitPaneId,
     ).filter((paneId): paneId is string => paneId !== undefined);
 
     expect(paneIds).toHaveLength(2);
@@ -735,7 +737,7 @@ describe("SidebarSplitContainer", () => {
     await waitFor(() =>
       expect(
         document.querySelector(
-          `[data-split-pane-id="${paneToMaximize}"][data-maximized="true"]`,
+          `[data-sidebar-split-pane-id="${paneToMaximize}"][data-maximized="true"]`,
         ),
       ).not.toBeNull(),
     );
@@ -745,7 +747,7 @@ describe("SidebarSplitContainer", () => {
     if (hiddenPaneId === undefined) return;
 
     const hiddenPane = document.querySelector(
-      `[data-split-pane-id="${hiddenPaneId}"]`,
+      `[data-sidebar-split-pane-id="${hiddenPaneId}"]`,
     );
 
     if (!(hiddenPane instanceof HTMLElement)) {
@@ -771,7 +773,9 @@ describe("SidebarSplitContainer", () => {
     );
     await waitFor(() =>
       expect(
-        document.querySelector('[data-split-pane-id][data-maximized="true"]'),
+        document.querySelector(
+          '[data-sidebar-split-pane-id][data-maximized="true"]',
+        ),
       ).toBeNull(),
     );
     expect(hiddenPane.getAttribute("aria-hidden")).toBeNull();
@@ -800,7 +804,7 @@ describe("SidebarSplitContainer", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Split / }));
 
     const panes = Array.from(
-      document.querySelectorAll<HTMLElement>("[data-split-pane-id]"),
+      document.querySelectorAll<HTMLElement>("[data-sidebar-split-pane-id]"),
     );
 
     expect(panes).toHaveLength(2);
@@ -840,13 +844,13 @@ describe("SidebarSplitContainer", () => {
       });
 
       const panes = Array.from(
-        document.querySelectorAll<HTMLElement>("[data-split-pane-id]"),
+        document.querySelectorAll<HTMLElement>("[data-sidebar-split-pane-id]"),
       );
 
       expect(panes).toHaveLength(2);
 
       for (const pane of panes) {
-        const paneId = pane.dataset.splitPaneId;
+        const paneId = pane.dataset.sidebarSplitPaneId;
         expect(
           pane.querySelector(`[data-testid='header-${paneId}']`),
         ).not.toBeNull();
@@ -933,7 +937,7 @@ describe("SidebarSplitContainer", () => {
     expect(Number.parseFloat(next.style.flex)).toBeCloseTo(0.251, 3);
 
     const panes = Array.from(
-      document.querySelectorAll<HTMLElement>("[data-split-pane-id]"),
+      document.querySelectorAll<HTMLElement>("[data-sidebar-split-pane-id]"),
     );
 
     expect(Number.parseFloat(panes[0]?.style.height ?? "0")).toBeCloseTo(
@@ -1438,7 +1442,9 @@ describe("SidebarSplitContainer", () => {
       fireEvent.click(screen.getByRole("button", { name: "Split tab-a" })),
     ).not.toThrow();
 
-    expect(document.querySelectorAll("[data-split-pane-id]")).toHaveLength(2);
+    expect(
+      document.querySelectorAll("[data-sidebar-split-pane-id]"),
+    ).toHaveLength(2);
     expect(window.localStorage.getItem(storageKey)).toBeNull();
     expect(warn).toHaveBeenCalledOnce();
     expect(setItem).toHaveBeenCalledWith(storageKey, expect.any(String));

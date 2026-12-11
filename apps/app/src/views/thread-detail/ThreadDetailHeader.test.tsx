@@ -11,6 +11,7 @@ import {
 import type { ReactNode, Ref } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThreadDetailHeader } from "./ThreadDetailHeader";
+import { PANE_MENU_GROUP } from "./thread-header-menu-items";
 import { PaneContext, type PaneContextValue } from "./PaneContext";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
 import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
@@ -148,8 +149,6 @@ const PANE_CONTEXT: PaneContextValue = {
   paneId: "main",
   isFocused: true,
   isSplitPane: false,
-  secondaryPanelHost: null,
-  reservesWindowPanelToggle: false,
   onRequestClose: null,
   isMaximized: false,
   onToggleMaximize: null,
@@ -348,13 +347,15 @@ describe("ThreadDetailHeader", () => {
     await waitFor(() => expect(screen.queryByText("Shelved")).toBeNull());
   });
 
-  it("hides the desktop header toggle while the right panel is open", () => {
+  it("keeps the desktop header toggle visible in place while the right panel is open", () => {
+    const onToggle = vi.fn();
+
     render(
       <PaneContext.Provider value={PANE_CONTEXT}>
         <ThreadDetailHeader
           actionsMenu={null}
           isSecondaryPanelOpen
-          onToggleSecondaryPanel={vi.fn()}
+          onToggleSecondaryPanel={onToggle}
           threadId={THREAD_ID}
           threadTitle="Panel state"
         />
@@ -364,9 +365,10 @@ describe("ThreadDetailHeader", () => {
     expect(
       screen.queryByRole("button", { name: "Show right panel" }),
     ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Hide right panel" }),
-    ).toBeNull();
+    const hideButton = screen.getByRole("button", { name: "Hide right panel" });
+    expect(hideButton.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(hideButton);
+    expect(onToggle).toHaveBeenCalledOnce();
   });
 
   it("retains the compact trigger while the open shelf hides page actions", () => {
@@ -421,13 +423,12 @@ describe("ThreadDetailHeader", () => {
     },
   );
 
-  it("shows Pane menu and Close pane in a split header while its panel is open", () => {
+  it("shows Pane menu, Close pane, and the open right-panel toggle in a split header while its panel is open", () => {
     render(
       <PaneContext.Provider
         value={{
           ...PANE_CONTEXT,
           isSplitPane: true,
-          secondaryPanelHost: { clear: vi.fn(), publish: vi.fn() },
           onRequestClose: vi.fn(),
         }}
       >
@@ -447,109 +448,356 @@ describe("ThreadDetailHeader", () => {
     expect(
       screen.queryByRole("button", { name: "Show right panel" }),
     ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Hide right panel" }),
-    ).toBeNull();
+    const hideButton = screen.getByRole("button", { name: "Hide right panel" });
+    expect(hideButton.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("moves secondary controls into overflow for narrow split panes", () => {
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-      bottom: 40,
-      height: 40,
-      left: 0,
-      right: 360,
-      top: 0,
-      width: 360,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
+  it.each([
+    { label: "narrow split panes", isSplitPane: true, withDrag: true },
+    {
+      label: "narrow single-pane desktop headers",
+      isSplitPane: false,
+      withDrag: false,
+    },
+  ])(
+    "moves secondary controls into overflow for $label",
+    ({ isSplitPane, withDrag }) => {
+      queryHarness.queryClient.setQueryData(
+        threadQueryKey(THREAD_ID),
+        makeThreadResponse({ id: THREAD_ID }),
+      );
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+        bottom: 40,
+        height: 40,
+        left: 0,
+        right: 360,
+        top: 0,
+        width: 360,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
 
-    const splitContext: PaneContextValue = {
-      ...PANE_CONTEXT,
-      isFocused: true,
-      isSplitPane: true,
-      beginPaneDrag: vi.fn(),
-    };
+      const paneContext: PaneContextValue = {
+        ...PANE_CONTEXT,
+        isFocused: true,
+        isSplitPane,
+        beginPaneDrag: withDrag ? vi.fn() : undefined,
+      };
+
+      render(
+        <PaneContext.Provider value={paneContext}>
+          <ThreadDetailHeader
+            actionsMenu={({ includeResponsiveActions }) => (
+              <>
+                <span>Thread menu</span>
+                {includeResponsiveActions ? (
+                  <span>Responsive menu actions</span>
+                ) : null}
+              </>
+            )}
+            isSecondaryPanelOpen={false}
+            onClosePane={isSplitPane ? vi.fn() : undefined}
+            onToggleSecondaryPanel={vi.fn()}
+            threadId={THREAD_ID}
+            threadTitle="Narrow header"
+            workspaceOpenButton={<button>Open workspace</button>}
+          />
+        </PaneContext.Provider>,
+      );
+
+      expect(screen.queryByText("Open workspace")).toBeNull();
+      expect(screen.getByText("Thread menu")).not.toBeNull();
+      expect(screen.getByText("Responsive menu actions")).not.toBeNull();
+      expect(screen.queryByRole("button", { name: "Archive chat" })).toBeNull();
+
+      if (isSplitPane) {
+        const closePane = screen.getByRole("button", { name: "Close pane" });
+        expect(closePane.classList).toContain("header-icon-button");
+        expect(closePane.classList).not.toContain("header-pane-action-button");
+
+        const closeIcon = closePane.querySelector(
+          '[data-icon="CloseThreadPane"]',
+        );
+
+        expect(closeIcon).not.toBeNull();
+        expect(closeIcon?.querySelectorAll("path")).toHaveLength(1);
+        expect(closeIcon?.querySelector("path")?.getAttribute("d")).toContain(
+          "M18 6L6.00081 17.9992",
+        );
+      }
+    },
+  );
+
+  it("measures the header directly instead of an enclosing wide split-pane wrapper", () => {
+    queryHarness.queryClient.setQueryData(
+      threadQueryKey(THREAD_ID),
+      makeThreadResponse({ id: THREAD_ID }),
+    );
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const width = this.tagName === "HEADER" ? 360 : 840;
+
+        return {
+          bottom: 40,
+          height: 40,
+          left: 0,
+          right: width,
+          top: 0,
+          width,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        };
+      },
+    );
 
     render(
-      <PaneContext.Provider value={splitContext}>
-        <ThreadDetailHeader
-          actionsMenu={({ includeResponsiveActions }) => (
-            <>
-              <span>Thread menu</span>
-              {includeResponsiveActions ? (
-                <span>Responsive menu actions</span>
-              ) : null}
-            </>
-          )}
-          isSecondaryPanelOpen={false}
-          onClosePane={vi.fn()}
-          onToggleSecondaryPanel={vi.fn()}
-          threadId={THREAD_ID}
-          threadTitle="Narrow split"
-          workspaceOpenButton={<button>Open workspace</button>}
-        />
-      </PaneContext.Provider>,
+      <div data-split-pane-id="pane-with-inspector">
+        <PaneContext.Provider
+          value={{
+            ...PANE_CONTEXT,
+            isFocused: true,
+            isSplitPane: true,
+            beginPaneDrag: vi.fn(),
+          }}
+        >
+          <ThreadDetailHeader
+            actionsMenu={({ includeResponsiveActions }) => (
+              <>
+                <span>Thread menu</span>
+                {includeResponsiveActions ? (
+                  <span>Responsive menu actions</span>
+                ) : null}
+              </>
+            )}
+            isSecondaryPanelOpen
+            onClosePane={vi.fn()}
+            onToggleSecondaryPanel={vi.fn()}
+            threadId={THREAD_ID}
+            threadTitle="Narrow beside inspector"
+            workspaceOpenButton={<button>Open workspace</button>}
+          />
+        </PaneContext.Provider>
+      </div>,
     );
 
     expect(screen.queryByText("Open workspace")).toBeNull();
-    expect(screen.getByText("Thread menu")).not.toBeNull();
     expect(screen.getByText("Responsive menu actions")).not.toBeNull();
-    const closePane = screen.getByRole("button", { name: "Close pane" });
-    expect(closePane.classList).toContain("header-pane-action-button");
-    const closeIcon = closePane.querySelector('[data-icon="CloseThreadPane"]');
-    expect(closeIcon).not.toBeNull();
-    expect(closeIcon?.querySelectorAll("path")).toHaveLength(1);
-    expect(closeIcon?.querySelector("path")?.getAttribute("d")).toContain(
-      "M18 6L6.00081 17.9992",
-    );
+    expect(screen.queryByRole("button", { name: "Archive chat" })).toBeNull();
   });
 
-  it("keeps responsive controls inline and out of the menu for wide split panes", () => {
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-      bottom: 40,
-      height: 40,
-      left: 0,
-      right: 720,
-      top: 0,
-      width: 720,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
+  it.each([
+    { label: "wide split panes", isSplitPane: true, withDrag: true },
+    {
+      label: "wide single-pane desktop headers",
+      isSplitPane: false,
+      withDrag: false,
+    },
+  ])(
+    "keeps responsive controls inline and out of the menu for $label",
+    ({ isSplitPane, withDrag }) => {
+      queryHarness.queryClient.setQueryData(
+        threadQueryKey(THREAD_ID),
+        makeThreadResponse({ id: THREAD_ID }),
+      );
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+        bottom: 40,
+        height: 40,
+        left: 0,
+        right: 720,
+        top: 0,
+        width: 720,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
 
-    const splitContext: PaneContextValue = {
-      ...PANE_CONTEXT,
-      isFocused: true,
-      isSplitPane: true,
-      beginPaneDrag: vi.fn(),
+      const paneContext: PaneContextValue = {
+        ...PANE_CONTEXT,
+        isFocused: true,
+        isSplitPane,
+        beginPaneDrag: withDrag ? vi.fn() : undefined,
+      };
+
+      render(
+        <PaneContext.Provider value={paneContext}>
+          <ThreadDetailHeader
+            actionsMenu={({ includeResponsiveActions }) => (
+              <>
+                <span>Thread menu</span>
+                {includeResponsiveActions ? (
+                  <span>Responsive menu actions</span>
+                ) : null}
+              </>
+            )}
+            isSecondaryPanelOpen={false}
+            onClosePane={isSplitPane ? vi.fn() : undefined}
+            onToggleSecondaryPanel={vi.fn()}
+            threadId={THREAD_ID}
+            threadTitle="Wide header"
+            workspaceOpenButton={<button>Open workspace</button>}
+          />
+        </PaneContext.Provider>,
+      );
+
+      expect(screen.getByText("Open workspace")).not.toBeNull();
+      expect(screen.getByText("Thread menu")).not.toBeNull();
+      expect(screen.queryByText("Responsive menu actions")).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Archive chat" }),
+      ).not.toBeNull();
+    },
+  );
+
+  it("merges the pane rows into the one thread menu and drops the split button and seams", () => {
+    const menuArgs: { current: ThreadDetailHeaderActionsMenuArgs | null } = {
+      current: null,
     };
 
+    const onSplitRight = vi.fn();
+    const onClosePane = vi.fn();
+
     render(
-      <PaneContext.Provider value={splitContext}>
+      <PaneContext.Provider
+        value={{
+          ...PANE_CONTEXT,
+          isSplitPane: true,
+          beginPaneDrag: vi.fn(),
+          onNewTab: vi.fn(),
+          onSplitRight,
+          canSplitRight: false,
+          onRequestClose: vi.fn(),
+        }}
+      >
         <ThreadDetailHeader
-          actionsMenu={({ includeResponsiveActions }) => (
-            <>
-              <span>Thread menu</span>
-              {includeResponsiveActions ? (
-                <span>Responsive menu actions</span>
-              ) : null}
-            </>
-          )}
+          actionsMenu={(args) => {
+            menuArgs.current = args;
+
+            return <button type="button">Thread actions</button>;
+          }}
           isSecondaryPanelOpen={false}
-          onClosePane={vi.fn()}
+          onClosePane={onClosePane}
           onToggleSecondaryPanel={vi.fn()}
           threadId={THREAD_ID}
-          threadTitle="Wide split"
-          workspaceOpenButton={<button>Open workspace</button>}
+          threadTitle="Merged menu"
         />
       </PaneContext.Provider>,
     );
 
-    expect(screen.getByText("Open workspace")).not.toBeNull();
-    expect(screen.getByText("Thread menu")).not.toBeNull();
-    expect(screen.queryByText("Responsive menu actions")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pane menu" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Split right" })).toBeNull();
+    expect(screen.queryByTestId("pane-split-right-button")).toBeNull();
+    expect(screen.getByRole("button", { name: "Close pane" })).not.toBeNull();
+
+    const paneActions = document.querySelector(
+      "[data-thread-header-pane-actions]",
+    );
+
+    expect(paneActions?.className).not.toContain("before:");
+    expect(paneActions?.querySelector('[aria-hidden="true"].w-px')).toBeNull();
+
+    const paneItems = menuArgs.current?.paneItems ?? [];
+
+    expect(paneItems.map(({ group, action }) => [group, action.label])).toEqual(
+      [
+        [PANE_MENU_GROUP, "New tab"],
+        [PANE_MENU_GROUP, "New chat beside"],
+        [PANE_MENU_GROUP, "Close pane"],
+      ],
+    );
+    expect(paneItems[1]?.action.disabled).toBe(true);
+    void paneItems[2]?.action.run({ requestRename: vi.fn() });
+    expect(onClosePane).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the pane menu, renamed to New chat beside, when there is no thread menu and forwards custom onClosePane", () => {
+    const onSplitRight = vi.fn();
+    const contextClose = vi.fn();
+    const customClose = vi.fn();
+
+    render(
+      <PaneContext.Provider
+        value={{
+          ...PANE_CONTEXT,
+          isSplitPane: true,
+          onSplitRight,
+          onRequestClose: contextClose,
+        }}
+      >
+        <ThreadDetailHeader
+          actionsMenu={null}
+          isSecondaryPanelOpen={false}
+          onClosePane={customClose}
+          onToggleSecondaryPanel={vi.fn()}
+          threadId={THREAD_ID}
+          threadTitle="Pane menu only"
+        />
+      </PaneContext.Provider>,
+    );
+
+    const paneMenu = screen.getByRole("button", { name: "Pane menu" });
+    expect(paneMenu.classList).toContain("header-icon-button");
+    fireEvent.pointerDown(paneMenu, { button: 0, ctrlKey: false });
+    fireEvent.click(screen.getByRole("menuitem", { name: "New chat beside" }));
+    expect(onSplitRight).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("menuitem", { name: "Split right" })).toBeNull();
+
+    fireEvent.pointerDown(paneMenu, { button: 0, ctrlKey: false });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close pane" }));
+    expect(customClose).toHaveBeenCalledOnce();
+    expect(contextClose).not.toHaveBeenCalled();
+  });
+
+  it("shows each split pane's own panel toggle, not only the last pane's", () => {
+    const onToggle = vi.fn();
+
+    render(
+      <PaneContext.Provider
+        value={{
+          ...PANE_CONTEXT,
+          isSplitPane: true,
+          onRequestClose: vi.fn(),
+        }}
+      >
+        <ThreadDetailHeader
+          actionsMenu={null}
+          isSecondaryPanelOpen={false}
+          onToggleSecondaryPanel={onToggle}
+          threadId={THREAD_ID}
+          threadTitle="Left pane"
+        />
+      </PaneContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Show right panel" }));
+    expect(onToggle).toHaveBeenCalledOnce();
+  });
+
+  it("lets the split title truncate and hides companion and plugin chips in thin headers", () => {
+    render(
+      <PaneContext.Provider
+        value={{ ...PANE_CONTEXT, isSplitPane: true, beginPaneDrag: vi.fn() }}
+      >
+        <ThreadDetailHeader
+          actionsMenu={null}
+          isSecondaryPanelOpen={false}
+          onToggleSecondaryPanel={vi.fn()}
+          pluginActions={<button type="button">Plugin chip</button>}
+          threadId={THREAD_ID}
+          threadTitle="A long split pane title"
+        />
+      </PaneContext.Provider>,
+    );
+
+    expect(screen.getByTestId("thread-header-title").classList).toContain(
+      "truncate",
+    );
+    expect(
+      screen
+        .getByText("Plugin chip")
+        .closest("[data-thread-header-workflow-actions]")?.classList,
+    ).toContain("@max-[26rem]/page-header:hidden");
   });
 
   it("renders serialized mentions in the thread title as pills", () => {
@@ -1019,8 +1267,8 @@ describe("ThreadDetailHeader", () => {
       ).toEqual([
         "Commit",
         "Open in",
-        "Thread actions",
         "Archive chat",
+        "Thread actions",
         "Show right panel",
       ]);
       expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
@@ -1418,7 +1666,7 @@ it("renders the fixed Archive chat button left of the panel toggle and archives 
   expect(mocks.unarchiveThread).toHaveBeenCalledWith(archivedThread);
 });
 
-it("leaves Archive chat to its menu and drops the pane-action seam in headers under 17rem", async () => {
+it("leaves Archive chat to its menu under 17rem and keeps it beside the thread menu without a seam", async () => {
   queryHarness.queryClient.setQueryData(
     threadQueryKey(THREAD_ID),
     makeThreadResponse({ id: THREAD_ID }),
@@ -1449,9 +1697,7 @@ it("leaves Archive chat to its menu and drops the pane-action seam in headers un
   });
 
   expect(archiveButton.classList).toContain("@max-[17rem]/page-header:hidden");
-  expect(
-    screen.getByRole("button", { name: "Pane menu" }).classList,
-  ).not.toContain("@max-[17rem]/page-header:hidden");
+  const threadActions = screen.getByRole("button", { name: "Thread actions" });
   expect(
     screen.getByRole("button", { name: "Close pane" }).classList,
   ).not.toContain("@max-[17rem]/page-header:hidden");
@@ -1460,8 +1706,10 @@ it("leaves Archive chat to its menu and drops the pane-action seam in headers un
     "[data-thread-header-pane-actions]",
   );
 
-  expect(paneActions?.classList).toContain(
-    "@max-[17rem]/page-header:before:hidden",
-  );
-  expect(screen.getByRole("button", { name: "Thread actions" })).not.toBeNull();
+  expect(paneActions?.contains(threadActions)).toBe(true);
+  expect(
+    archiveButton.compareDocumentPosition(threadActions) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(paneActions?.className).not.toContain("before:");
 });

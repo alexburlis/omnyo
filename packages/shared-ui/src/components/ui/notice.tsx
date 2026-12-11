@@ -106,7 +106,9 @@ export function Notice({
         {meta === undefined || meta === null ? null : (
           <>
             {" "}
-            <span className="ml-0.5 text-muted-foreground">{meta}</span>
+            <span data-notice-meta="" className="ml-0.5 text-muted-foreground">
+              {meta}
+            </span>
           </>
         )}
         {actions === undefined || actions === null ? null : (

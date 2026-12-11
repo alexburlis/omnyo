@@ -23,7 +23,7 @@ its subagents.
 
 Command-click selects chats; Shift-click selects a range. Press Command+A to
 select the displayed list and Escape to clear it. On Windows or Linux use Ctrl.
-Use the row menu to open a split.
+Drag a row into the main view, or use the row menu, to open a split.
 
 ## Chat groups
 
