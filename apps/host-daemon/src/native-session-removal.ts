@@ -167,7 +167,7 @@ async function verifyCodexOrigin(file: string, id: string) {
   throw new Error("Unrecognized Codex session origin");
 }
 
-async function codexSessionExists(root: string, id: string) {
+async function codexRolloutPaths(root: string, id: string) {
   const state = path.join(root, "state_5.sqlite");
 
   if (!(await checkedPath(state)))
@@ -180,7 +180,7 @@ async function codexSessionExists(root: string, id: string) {
       .prepare("SELECT source, rollout_path FROM threads WHERE id = ?")
       .get(id);
 
-    if (!row) return false;
+    if (!row) return null;
 
     if (row.source !== "vscode" || typeof row.rollout_path !== "string")
       throw new Error("Unexpected Codex session source");
@@ -197,15 +197,54 @@ async function codexSessionExists(root: string, id: string) {
     )
       throw new Error("Unexpected Codex rollout location");
 
-    if (await checkedPath(file)) {
-      await verifyCodexOrigin(file, id);
-      await requireIdle(file);
-    }
+    const plain = file.endsWith(".zst") ? file.slice(0, -4) : file;
 
-    return true;
+    return [plain, plain + ".zst"] as const;
   } finally {
     db.close();
   }
+}
+
+async function codexRollout(paths: readonly [string, string]) {
+  const [plain, compressed] = await Promise.all(
+    paths.map((file) => checkedPath(file)),
+  );
+
+  if (plain && compressed) throw new Error("Ambiguous Codex rollout");
+
+  if (plain) return { file: paths[0], stat: plain };
+
+  if (compressed) return { file: paths[1], stat: compressed };
+
+  return null;
+}
+
+async function verifyCodexRollout(root: string, id: string) {
+  const paths = await codexRolloutPaths(root, id);
+
+  if (!paths) return null;
+  const before = await codexRollout(paths);
+
+  if (!before) throw new Error("Missing Codex rollout");
+  await verifyCodexOrigin(before.file, id);
+  await requireIdle(before.file);
+
+  const [after, current] = await Promise.all([
+    codexRollout(paths),
+    codexRolloutPaths(root, id),
+  ]);
+
+  if (
+    !after ||
+    after.file !== before.file ||
+    after.stat.dev !== before.stat.dev ||
+    after.stat.ino !== before.stat.ino ||
+    after.stat.ctimeMs !== before.stat.ctimeMs ||
+    current?.[0] !== paths[0]
+  )
+    throw new Error("Codex rollout changed during cleanup");
+
+  return paths;
 }
 
 export async function removeNativeSessions(
@@ -239,10 +278,17 @@ export async function removeNativeSessions(
     } else if (sessions.providerId === "codex") {
       const root = env.CODEX_HOME || path.join(home, ".codex");
 
-      if (!(await codexSessionExists(root, id))) continue;
+      const paths = await verifyCodexRollout(root, id);
+
+      if (!paths) continue;
       await run("codex", ["delete", "--force", id]);
 
-      if (await codexSessionExists(root, id))
+      const [indexed, remaining] = await Promise.all([
+        codexRolloutPaths(root, id),
+        codexRollout(paths),
+      ]);
+
+      if (indexed || remaining)
         throw new Error("Codex retained the deleted session");
     } else if (sessions.providerId === "acp-antigravity") {
       const file = path.join(

@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   execPortableFile,
@@ -143,6 +144,139 @@ it("delegates exact UUID deletion to Codex and requires index removal", async ()
     );
     expect(execute).toHaveBeenCalledTimes(2);
     expect(db.prepare("SELECT id FROM threads").all()).toEqual([{ id: other }]);
+  } finally {
+    db.close();
+  }
+});
+
+async function codexPair(indexCompressed = false, archived = false) {
+  const root = path.join(home, ".codex");
+  const folder = path.join(root, archived ? "archived_sessions" : "sessions");
+  await fs.mkdir(folder, { recursive: true });
+  const plain = path.join(folder, "rollout-" + id + ".jsonl");
+  const compressed = plain + ".zst";
+  const sibling = path.join(folder, "rollout-" + other + ".jsonl.zst");
+  const db = new DatabaseSync(path.join(root, "state_5.sqlite"));
+
+  const header = (key: string, originator: string) =>
+    zstdCompressSync(
+      JSON.stringify({
+        type: "session_meta",
+        payload: { id: key, originator },
+      }) + "\n",
+    );
+
+  const control = header(other, "codex_cli_rs");
+  await fs.writeFile(sibling, control);
+  db.exec(
+    "CREATE TABLE threads(id TEXT PRIMARY KEY,source TEXT,rollout_path TEXT)",
+  );
+  const insert = db.prepare("INSERT INTO threads VALUES(?,?,?)");
+  insert.run(id, "vscode", indexCompressed ? compressed : plain);
+  insert.run(other, "cli", sibling);
+
+  return { db, plain, compressed, sibling, header, control };
+}
+
+it.each([
+  [false, false],
+  [false, true],
+  [true, false],
+])(
+  "checks the compressed Codex rollout before deletion (indexed compressed %s, archived %s)",
+  async (indexCompressed, archived) => {
+    const { db, compressed, header, sibling, control } = await codexPair(
+      indexCompressed,
+      archived,
+    );
+
+    try {
+      await fs.writeFile(compressed, header(id, "omnyo"));
+      execute.mockImplementationOnce(async () => {
+        db.prepare("DELETE FROM threads WHERE id=?").run(id);
+        await fs.unlink(compressed);
+
+        return { stdout: "", stderr: "" };
+      });
+      await clean("codex");
+      await clean("codex");
+      expect(inspectDirectoryProcesses).toHaveBeenCalledWith(compressed);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(execute).toHaveBeenCalledWith(
+        "codex",
+        ["delete", "--force", id],
+        expect.anything(),
+      );
+      expect(await fs.readFile(sibling)).toEqual(control);
+      expect(db.prepare("SELECT id FROM threads").all()).toEqual([
+        { id: other },
+      ]);
+    } finally {
+      db.close();
+    }
+  },
+);
+
+it("refuses missing, foreign, ambiguous, busy or malformed compressed Codex rollouts", async () => {
+  const { db, compressed, plain, header, sibling, control } = await codexPair();
+
+  try {
+    await fs.writeFile(compressed, header(id, "codex_cli_rs"));
+    await expect(clean("codex")).rejects.toThrow("origin");
+    await fs.writeFile(compressed, header(other, "omnyo"));
+    await expect(clean("codex")).rejects.toThrow("origin");
+    await fs.writeFile(compressed, "invalid zstd");
+    await expect(clean("codex")).rejects.toThrow("origin");
+    await fs.writeFile(compressed, header(id, "omnyo"));
+    await fs.writeFile(plain, "");
+    await expect(clean("codex")).rejects.toThrow("Ambiguous");
+    await fs.unlink(plain);
+    vi.mocked(inspectDirectoryProcesses).mockResolvedValueOnce({
+      kind: "busy",
+      message: "busy",
+    });
+    await expect(clean("codex")).rejects.toThrow("in use");
+    await fs.unlink(compressed);
+    await expect(clean("codex")).rejects.toThrow("Missing Codex rollout");
+    await fs.symlink(sibling, compressed);
+    await expect(clean("codex")).rejects.toThrow("Unsafe");
+    expect(execute).not.toHaveBeenCalled();
+    expect(await fs.readFile(sibling)).toEqual(control);
+  } finally {
+    db.close();
+  }
+});
+
+it("rejects a compressed rollout replaced during the idle check", async () => {
+  const { db, compressed, header } = await codexPair();
+
+  try {
+    await fs.writeFile(compressed, header(id, "omnyo"));
+    vi.mocked(inspectDirectoryProcesses).mockImplementationOnce(async () => {
+      await fs.rename(compressed, compressed + ".old");
+      await fs.writeFile(compressed, header(id, "codex_cli_rs"));
+
+      return { kind: "idle" as const };
+    });
+    await expect(clean("codex")).rejects.toThrow("changed");
+    expect(execute).not.toHaveBeenCalled();
+  } finally {
+    db.close();
+  }
+});
+
+it("detects an indexed deletion that leaves a compressed rollout behind", async () => {
+  const { db, compressed, header } = await codexPair();
+
+  try {
+    await fs.writeFile(compressed, header(id, "bb"));
+    execute.mockImplementationOnce(async () => {
+      db.prepare("DELETE FROM threads WHERE id=?").run(id);
+
+      return { stdout: "", stderr: "" };
+    });
+    await expect(clean("codex")).rejects.toThrow("retained");
+    expect((await fs.stat(compressed)).isFile()).toBe(true);
   } finally {
     db.close();
   }
