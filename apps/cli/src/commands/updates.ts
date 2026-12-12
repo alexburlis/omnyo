@@ -207,7 +207,11 @@ function formatAvailableTarget(status: SystemAppUpdateStatus): string | null {
 
   if (available === null) return null;
 
-  if (available.commit === null || available.channel === "private") {
+  if (
+    available.commit === null ||
+    available.channel === "private" ||
+    available.channel === "public"
+  ) {
     return available.version;
   }
 
@@ -552,6 +556,7 @@ function registerAppUpdateCommands(
 
         if (
           status.support.mode !== "private" &&
+          status.support.mode !== "public" &&
           status.runningThreadCount > 0 &&
           !confirmInterruptingThreads
         ) {

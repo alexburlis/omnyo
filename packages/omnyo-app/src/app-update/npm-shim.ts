@@ -35,7 +35,7 @@ export interface RunNpmShimArgs {
     revision: NpmAppRevision,
     mode: LauncherUpdateMode,
   ) => LauncherRun;
-  updateMode: "private";
+  updateMode: "private" | "public";
   useBundled: boolean;
 }
 

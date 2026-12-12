@@ -127,6 +127,7 @@ import {
 import { readNpmRevisionSourceCommit } from "./app-update/npm-revision.js";
 import { runNpmShim, spawnNpmLauncher } from "./app-update/npm-shim.js";
 import { isPrivateServerUpdateEnabled } from "./app-update/private-revision.js";
+import { isPublicServerUpdateEnabled } from "./app-update/public-revision.js";
 import { runCheckedCommand, runCommand } from "./app-update/run-command.js";
 import { readSourceRevision } from "./app-update/source-checkout.js";
 import { runSourceShim } from "./app-update/source-shim.js";
@@ -4161,28 +4162,53 @@ function isRunningUnderAppUpdateShim(env: NodeJS.ProcessEnv): boolean {
   return env[APP_UPDATE_SHIM_PROTOCOL_ENV_NAME] !== undefined;
 }
 
-function shouldRunNpmAppUpdateShim(args: {
+function resolveNpmShimUpdateMode(args: {
   enabled: boolean;
   options: RunOmnyoAppOptions;
   runtime: OmnyoAppRuntimeState;
   underShim: boolean;
-}): boolean {
-  return (
-    args.enabled &&
-    !args.underShim &&
-    args.options.worktreePolicy === null &&
-    isPrivateServerUpdateEnabled({ dataDir: args.runtime.context.dataDir }) &&
-    !runsFromSourceCheckout(import.meta.url) &&
-    parseAppSurface(args.runtime.env[APP_SURFACE_ENV_NAME]) !==
+}): "public" | "private" | null {
+  if (
+    !args.enabled ||
+    args.underShim ||
+    args.options.worktreePolicy !== null ||
+    runsFromSourceCheckout(import.meta.url) ||
+    parseAppSurface(args.runtime.env[APP_SURFACE_ENV_NAME]) ===
       APP_SURFACE_DESKTOP
-  );
+  ) {
+    return null;
+  }
+
+  if (isPublicServerUpdateEnabled({ dataDir: args.runtime.context.dataDir })) {
+    return "public";
+  }
+
+  if (isPrivateServerUpdateEnabled({ dataDir: args.runtime.context.dataDir })) {
+    return "private";
+  }
+
+  return null;
+}
+
+function resolveEffectiveChildAppUpdateMode(args: {
+  dataDir: string;
+  mode: AppUpdateMode | null;
+}): AppUpdateMode | null {
+  if (
+    args.mode === "private" &&
+    isPublicServerUpdateEnabled({ dataDir: args.dataDir })
+  ) {
+    return "public";
+  }
+
+  return args.mode;
 }
 
 async function resolveOwnAppRevision(args: {
   context: OmnyoAppStartContext;
   mode: AppUpdateMode;
 }): Promise<AppRevision | null> {
-  if (args.mode === "private") {
+  if (args.mode === "private" || args.mode === "public") {
     const commit = readNpmRevisionSourceCommit(args.context.packageRoot);
 
     return {
@@ -4420,14 +4446,14 @@ export async function runApp(
 
   assertOmnyoAppArtifacts(runtime.context);
 
-  if (
-    shouldRunNpmAppUpdateShim({
-      options,
-      enabled: parsedArgs.options.noInAppUpdates !== true,
-      runtime,
-      underShim: underAppUpdateShim,
-    })
-  ) {
+  const npmShimUpdateMode = resolveNpmShimUpdateMode({
+    options,
+    enabled: parsedArgs.options.noInAppUpdates !== true,
+    runtime,
+    underShim: underAppUpdateShim,
+  });
+
+  if (npmShimUpdateMode !== null) {
     const launcherArgs = cliArgs.filter((arg) => arg !== "--bundled");
     process.exitCode = await runNpmShim({
       bundled: {
@@ -4439,7 +4465,7 @@ export async function runApp(
       output: shimOutput,
       spawnLauncher: (revision, mode) =>
         spawnNpmLauncher({ cliArgs: launcherArgs, mode, revision }),
-      updateMode: "private",
+      updateMode: npmShimUpdateMode,
       useBundled: parsedArgs.options.bundled === true,
     });
 
@@ -4553,21 +4579,29 @@ export async function runApp(
     },
   );
 
+  const effectiveAppUpdateMode = resolveEffectiveChildAppUpdateMode({
+    dataDir: context.dataDir,
+    mode: appUpdateMode,
+  });
+
   const ownAppRevision =
-    appUpdateMode === null
+    effectiveAppUpdateMode === null
       ? null
-      : await resolveOwnAppRevision({ context, mode: appUpdateMode });
+      : await resolveOwnAppRevision({
+          context,
+          mode: effectiveAppUpdateMode,
+        });
 
   const appUpdateController: LauncherAppUpdateController | null =
-    appUpdateMode === null || ownAppRevision === null
+    effectiveAppUpdateMode === null || ownAppRevision === null
       ? null
       : createLauncherAppUpdateController({
           current: ownAppRevision,
           dataDir: context.dataDir,
           log: (message) => log(dim("●"), message),
-          mode: appUpdateMode,
+          mode: effectiveAppUpdateMode,
           repoRoot:
-            appUpdateMode === "source"
+            effectiveAppUpdateMode === "source"
               ? resolve(context.packageRoot, "..", "..")
               : null,
           requestShutdown: (message) => {
@@ -4598,11 +4632,11 @@ export async function runApp(
         const serverEnv = createServerEnv({
           context,
           env:
-            appUpdateController === null || appUpdateMode === null
+            appUpdateController === null || effectiveAppUpdateMode === null
               ? fullStackRuntime.serverEnv
               : {
                   ...fullStackRuntime.serverEnv,
-                  [APP_UPDATE_MODE_ENV_NAME]: appUpdateMode,
+                  [APP_UPDATE_MODE_ENV_NAME]: effectiveAppUpdateMode,
                 },
           install: await resolveOwnAppInstall({
             context,

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -23,7 +24,7 @@ export const APP_UPDATE_PASSIVE_MODE = "passive";
 
 export const APP_UPDATE_STATE_SCHEMA_VERSION = 1;
 
-export const appUpdateModeSchema = z.enum(["source", "private"]);
+export const appUpdateModeSchema = z.enum(["source", "private", "public"]);
 
 export type AppUpdateMode = z.infer<typeof appUpdateModeSchema>;
 
@@ -145,6 +146,42 @@ export const EMPTY_APP_UPDATE_STATE: AppUpdateState = {
 };
 
 export const PRIVATE_SERVER_UPDATE_DIR_NAME = "private-server-update";
+
+export const PUBLIC_SERVER_UPDATE_CONFIG_FILE_NAME =
+  "public-server-update.json";
+
+export const publicServerUpdateConfigSchema = z
+  .object({
+    schema: z.literal(1),
+    enabled: z.boolean(),
+    channel: z.literal("public-beta"),
+  })
+  .strict();
+
+export type PublicServerUpdateConfig = z.infer<
+  typeof publicServerUpdateConfigSchema
+>;
+
+export function formatPublicServerUpdateConfigPath(dataDir: string): string {
+  return join(dataDir, PUBLIC_SERVER_UPDATE_CONFIG_FILE_NAME);
+}
+
+export function isPublicServerUpdateConfigEnabledSync(
+  dataDir: string,
+): boolean {
+  try {
+    const raw = readFileSync(
+      formatPublicServerUpdateConfigPath(dataDir),
+      "utf8",
+    );
+
+    const parsed = publicServerUpdateConfigSchema.safeParse(JSON.parse(raw));
+
+    return parsed.success && parsed.data.enabled;
+  } catch {
+    return false;
+  }
+}
 
 const privateServerUpdateManifestFields = {
   version: z.string().regex(RELEASE_VERSION_PATTERN),
@@ -310,6 +347,8 @@ export function isNightlyAppVersion(version: string): boolean {
   return /-nightly\.\d+\.\d+$/u.test(version);
 }
 
+const publicReleaseFileNameSchema = z.string().regex(/^[A-Za-z0-9._-]+\.zip$/u);
+
 export const appUpdateTargetSchema = z.discriminatedUnion("kind", [
   z.object({ commit: gitCommitSchema, kind: z.literal("source") }),
   z.object({
@@ -317,9 +356,45 @@ export const appUpdateTargetSchema = z.discriminatedUnion("kind", [
     runtimeSha256: z.string().regex(/^[0-9a-f]{64}$/u),
     version: z.string().min(1),
   }),
+  z.object({
+    kind: z.literal("public"),
+    protocolVersion: z.number().int().positive(),
+    sha512: z.string().min(1),
+    size: z.number().int().positive(),
+    url: publicReleaseFileNameSchema,
+    version: z.string().regex(RELEASE_VERSION_PATTERN),
+  }),
 ]);
 
 export type AppUpdateTarget = z.infer<typeof appUpdateTargetSchema>;
+
+export const publicUpdateIncomingSchema = z
+  .object({
+    protocolVersion: z.number().int().positive(),
+    releaseDate: z.string().min(1).nullable(),
+    sha512: z.string().min(1),
+    size: z.number().int().positive(),
+    url: publicReleaseFileNameSchema,
+    version: z.string().regex(RELEASE_VERSION_PATTERN),
+  })
+  .strict();
+
+export type PublicUpdateIncoming = z.infer<typeof publicUpdateIncomingSchema>;
+
+export const publicUpdateCheckSchema = z
+  .object({
+    blocked: z
+      .object({
+        message: z.string(),
+        reason: z.enum(["fetch-failed", "update-unreadable"]),
+      })
+      .nullable(),
+    currentVersion: z.string().min(1),
+    incoming: publicUpdateIncomingSchema.nullable(),
+  })
+  .strict();
+
+export type PublicUpdateCheck = z.infer<typeof publicUpdateCheckSchema>;
 
 export const appUpdateBlockReasonSchema = z.enum([
   "detached-head",
@@ -390,6 +465,7 @@ export type LauncherAppUpdateStatus = z.infer<
 
 export const appUpdateLauncherRequestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("check-source") }),
+  z.object({ type: z.literal("check-public") }),
   z.object({
     target: appUpdateTargetSchema,
     targetVersion: z.string().min(1),

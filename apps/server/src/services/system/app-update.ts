@@ -1,6 +1,7 @@
 import semver from "semver";
 import { randomUUID } from "node:crypto";
 import {
+  publicUpdateCheckSchema,
   readPrivateServerUpdateManifest,
   sourceUpdateCheckSchema,
   type AppRevision,
@@ -11,6 +12,7 @@ import {
   type AppUpdateTarget,
   type LauncherAppUpdateStatus,
   type PrivateServerUpdateManifest,
+  type PublicUpdateCheck,
   type SourceUpdateCheck,
 } from "@omnyo/config/app-update";
 import type { AppSurface } from "@omnyo/config/app-surface";
@@ -110,7 +112,7 @@ type PrivateUpdatePhase =
 
 interface PendingPrivateUpdate {
   waitsIndefinitely: boolean;
-  deliveryApproval: PrivateDeliveryApproval;
+  deliveryApproval: PrivateDeliveryApproval | null;
   startedAt: string;
   stopsRunningChatsAt: number;
   targetVersion: string;
@@ -236,6 +238,9 @@ export function createAppUpdateService(
   let sourceCheck: SourceUpdateCheck | null = null;
   let lastSourceCheckAttemptAt: number | null = null;
   let sourceCheckInflight: Promise<SourceUpdateCheck | null> | null = null;
+  let publicCheck: PublicUpdateCheck | null = null;
+  let lastPublicCheckAttemptAt: number | null = null;
+  let publicCheckInflight: Promise<PublicUpdateCheck | null> | null = null;
   let launcherConnected = args.launcher !== null;
   let confirmedInterruptingThreads = false;
   let decidedReadyAt: string | null = null;
@@ -365,6 +370,8 @@ export function createAppUpdateService(
     manifest: PrivateServerUpdateManifest;
     deliveryApproval: PrivateDeliveryApproval;
   } | null> => {
+    if (args.mode !== "private") return null;
+
     const latest = await readPrivateManifest();
 
     if (
@@ -627,6 +634,8 @@ export function createAppUpdateService(
     };
 
     const deliveryIssue = async (): Promise<UpdateIssue | null> => {
+      if (current.deliveryApproval === null) return null;
+
       try {
         if (args.privateDelivery === undefined)
           throw new Error(
@@ -926,7 +935,7 @@ export function createAppUpdateService(
     if (decidedReadyAt === readyAt) return;
     decidedReadyAt = readyAt;
 
-    if (args.mode === "private") {
+    if (args.mode === "private" || args.mode === "public") {
       decidePrivateRestart(launcher);
 
       return;
@@ -1060,6 +1069,66 @@ export function createAppUpdateService(
     return sourceCheck;
   };
 
+  const refreshPublicCheck = (
+    launcher: LauncherChannel,
+  ): Promise<PublicUpdateCheck | null> => {
+    if (publicCheckInflight !== null) return publicCheckInflight;
+    lastPublicCheckAttemptAt = now();
+
+    const request = (async () => {
+      try {
+        const parsed = publicUpdateCheckSchema.safeParse(
+          await launcher.request({ type: "check-public" }),
+        );
+
+        if (!parsed.success) {
+          args.logger.warn(
+            { issue: parsed.error.message },
+            "Launcher returned an invalid public update check",
+          );
+
+          return publicCheck;
+        }
+
+        publicCheck = parsed.data;
+
+        return parsed.data;
+      } catch (error) {
+        args.logger.warn(
+          { error: errorMessage(error) },
+          "Public update check failed",
+        );
+
+        return publicCheck;
+      }
+    })();
+
+    publicCheckInflight = request;
+    void request.finally(() => {
+      if (publicCheckInflight === request) publicCheckInflight = null;
+    });
+
+    return request;
+  };
+
+  const readPublicCheck = async (
+    launcher: LauncherChannel,
+    forceRefresh: boolean,
+  ): Promise<PublicUpdateCheck | null> => {
+    if (forceRefresh) {
+      return refreshPublicCheck(launcher);
+    }
+
+    if (
+      lastPublicCheckAttemptAt === null ||
+      now() - lastPublicCheckAttemptAt >= sourceCheckTtlMs
+    ) {
+      void refreshPublicCheck(launcher).then(() => args.notifyChanged());
+    }
+
+    return publicCheck;
+  };
+
   const readPrivateManifest = () =>
     readPrivateServerUpdateManifest(args.dataDir);
 
@@ -1134,6 +1203,37 @@ export function createAppUpdateService(
 
     if (support.mode === "private") {
       return readPrivateAvailability();
+    }
+
+    if (support.mode === "public") {
+      const check = await readPublicCheck(args.launcher, forceRefresh);
+
+      if (check === null) {
+        return forceRefresh
+          ? {
+              available: null,
+              blocked: {
+                reason: "fetch-failed",
+                message: "Could not check the public release feed.",
+              },
+            }
+          : { available: null, blocked: null };
+      }
+
+      return {
+        available:
+          check.incoming === null ||
+          !semver.gt(check.incoming.version, currentVersion())
+            ? null
+            : {
+                channel: "public",
+                commit: null,
+                commitCount: null,
+                subjects: [],
+                version: check.incoming.version,
+              },
+        blocked: check.blocked,
+      };
     }
 
     const check = await readSourceCheck(args.launcher, forceRefresh);
@@ -1618,6 +1718,171 @@ export function createAppUpdateService(
     return getStatus({ forceRefresh: false });
   };
 
+  const applyPublic = async (
+    launcher: LauncherChannel,
+    confirmInterruptingThreads: boolean,
+    drainNewTurns = false,
+  ): Promise<SystemAppUpdateStatus> => {
+    const generation = cancellationGeneration;
+
+    const requireNotCancelled = (): void => {
+      if (generation !== cancellationGeneration) {
+        throw new ApiError(
+          409,
+          "app_update_rejected",
+          "The update was cancelled.",
+        );
+      }
+    };
+
+    const current = pending;
+
+    if (current !== null) {
+      if (isCancelledPhase(currentPendingPhase(current))) {
+        throw new ApiError(
+          409,
+          "app_update_in_progress",
+          "The update is being cancelled.",
+        );
+      }
+
+      let changed = false;
+
+      if (confirmInterruptingThreads && !confirmedInterruptingThreads) {
+        confirmedInterruptingThreads = true;
+        changed = true;
+      }
+
+      if (
+        drainNewTurns &&
+        !current.drainNewTurns &&
+        !confirmedInterruptingThreads
+      ) {
+        current.drainNewTurns = true;
+        pauseNewTurns();
+        changed = true;
+      }
+
+      if (changed) {
+        args.notifyChanged();
+
+        if (launcherStatus?.activity.phase === "ready") {
+          restartWhenReady(launcher);
+        }
+      }
+
+      return getStatus({ forceRefresh: false });
+    }
+
+    if (launcherStatus !== null && launcherStatus.activity.phase !== "idle") {
+      throw new ApiError(
+        409,
+        "app_update_in_progress",
+        "An update is already in progress.",
+      );
+    }
+
+    const check = await readPublicCheck(launcher, true);
+    requireNotCancelled();
+
+    if (check === null) {
+      throw new ApiError(
+        409,
+        "app_update_blocked",
+        "Could not check the public release feed.",
+      );
+    }
+
+    if (check.blocked !== null) {
+      throw new ApiError(409, "app_update_blocked", check.blocked.message);
+    }
+
+    if (
+      check.incoming === null ||
+      !semver.gt(check.incoming.version, currentVersion())
+    ) {
+      throw new ApiError(
+        409,
+        "app_update_unavailable",
+        "Omnyo is already up to date.",
+      );
+    }
+
+    if (pending !== null) {
+      return applyPublic(launcher, confirmInterruptingThreads, drainNewTurns);
+    }
+
+    const incoming = check.incoming;
+
+    const target: AppUpdateTarget = {
+      kind: "public",
+      protocolVersion: incoming.protocolVersion,
+      sha512: incoming.sha512,
+      size: incoming.size,
+      url: incoming.url,
+      version: incoming.version,
+    };
+
+    const appliedAt = now();
+    const drain = Boolean(drainNewTurns) && !confirmInterruptingThreads;
+
+    const softDrainAt = drain
+      ? appliedAt
+      : softDrainAfterMs === null
+        ? null
+        : appliedAt + softDrainAfterMs;
+
+    confirmedInterruptingThreads = confirmInterruptingThreads;
+    decidedReadyAt = null;
+    pending = {
+      waitsIndefinitely: true,
+      deliveryApproval: null,
+      startedAt: new Date(appliedAt).toISOString(),
+      stopsRunningChatsAt: appliedAt + PRIVATE_IDLE_WAIT_MS,
+      targetVersion: incoming.version,
+      holdOwnerId: null,
+      phase: { kind: "waiting", idleWaitReason: null },
+      restartDeadline: null,
+      cancelling: null,
+      drainNewTurns: drain,
+      drainTransferToken: null,
+      softDrainAt,
+    };
+    args.notifyChanged();
+
+    try {
+      await launcher.request({
+        target,
+        targetVersion: incoming.version,
+        type: "apply",
+      });
+    } catch (error) {
+      endPending();
+      throw new ApiError(409, "app_update_rejected", errorMessage(error));
+    }
+
+    requireNotCancelled();
+
+    if (drain && pending !== null) {
+      pauseNewTurns();
+    }
+
+    args.logger.info(
+      {
+        targetVersion: incoming.version,
+        stopsRunningThreads: confirmInterruptingThreads,
+        drainNewTurns: drain,
+      },
+      confirmInterruptingThreads
+        ? "Public Omnyo update forced; running chats pause and resume after the restart"
+        : drain
+          ? "Public Omnyo update draining; new turns paused while running chats finish"
+          : "Public Omnyo update scheduled; waiting for idle chats without interrupting running work",
+    );
+
+    return getStatus({ forceRefresh: false });
+  };
+
   const cancelPending = (
     current: PendingPrivateUpdate,
     message: string,
@@ -1790,6 +2055,10 @@ export function createAppUpdateService(
           confirmInterruptingThreads,
           drainNewTurns,
         );
+      }
+
+      if (args.mode === "public") {
+        return applyPublic(launcher, confirmInterruptingThreads, drainNewTurns);
       }
 
       if (launcherStatus !== null && launcherStatus.activity.phase !== "idle") {

@@ -94,12 +94,18 @@ function sourceCheck(
 }
 
 function createService(args: {
+  acquireRestartHold?: (
+    ownerId: string,
+    closePluginLeases: readonly string[],
+  ) => Promise<void>;
   appSurface?: "desktop" | "web";
   isDevelopment?: boolean;
   launcher?: FakeLauncher | null;
-  mode?: "private" | "source" | null;
+  mode?: "private" | "public" | "source" | null;
   now?: () => number;
+  releaseRestartHold?: (ownerId: string) => Promise<void>;
   runningThreads?: number;
+  setDraining?: (draining: boolean) => void;
 }) {
   const notifyChanged = vi.fn();
 
@@ -107,6 +113,9 @@ function createService(args: {
     args.launcher === undefined ? new FakeLauncher() : args.launcher;
 
   const service = createAppUpdateService({
+    ...(args.acquireRestartHold === undefined
+      ? {}
+      : { acquireRestartHold: args.acquireRestartHold }),
     currentCommit: null,
     appSurface: args.appSurface ?? "web",
     config: { appVersion: "1.0.0", isDevelopment: args.isDevelopment ?? false },
@@ -117,11 +126,16 @@ function createService(args: {
     mode: args.mode === undefined ? "private" : args.mode,
     notifyChanged,
     ...(args.now === undefined ? {} : { now: args.now }),
-    setDraining: vi.fn(),
+    ...(args.releaseRestartHold === undefined
+      ? {}
+      : { releaseRestartHold: args.releaseRestartHold }),
+    setDraining: args.setDraining ?? vi.fn(),
     stopRunningThreads: async () => undefined,
   });
 
-  launcher?.push({});
+  launcher?.push(
+    args.mode === "public" || args.mode === "source" ? { mode: args.mode } : {},
+  );
 
   return { launcher, notifyChanged, service };
 }
@@ -2204,6 +2218,144 @@ describe("source update confirmation reset", () => {
       expect(launcher.requests.at(-1)).toMatchObject({
         type: "cancel",
       });
+    } finally {
+      service.dispose();
+    }
+  });
+});
+
+describe("public coordinator updates", () => {
+  const publicTarget = {
+    kind: "public" as const,
+    protocolVersion: 271,
+    sha512: "A".repeat(86) + "==",
+    size: 1024,
+    url: "omnyo-1.0.1-arm64.zip",
+    version: "1.0.1",
+  };
+
+  const publicIncoming = {
+    protocolVersion: publicTarget.protocolVersion,
+    releaseDate: "2026-12-12T10:00:00.000Z",
+    sha512: publicTarget.sha512,
+    size: publicTarget.size,
+    url: publicTarget.url,
+    version: publicTarget.version,
+  };
+
+  it("checks the public feed, applies with drain, and restarts when idle without private delivery approval", async () => {
+    const launcher = new FakeLauncher();
+    const acquireRestartHold = vi.fn(async () => undefined);
+    const releaseRestartHold = vi.fn(async () => undefined);
+    const drainingStates: boolean[] = [];
+
+    launcher.respond = async (request) => {
+      if (request.type === "check-public") {
+        return {
+          blocked: null,
+          currentVersion: "1.0.0",
+          incoming: publicIncoming,
+        };
+      }
+
+      return null;
+    };
+
+    const { service } = createService({
+      acquireRestartHold,
+      launcher,
+      mode: "public",
+      releaseRestartHold,
+      runningThreads: 0,
+      setDraining: (draining) => drainingStates.push(draining),
+    });
+
+    try {
+      const status = await service.getStatus({ forceRefresh: true });
+      expect(status.support).toEqual({ kind: "supported", mode: "public" });
+      expect(status.available).toEqual({
+        channel: "public",
+        commit: null,
+        commitCount: null,
+        subjects: [],
+        version: "1.0.1",
+      });
+
+      const applied = await service.apply({
+        confirmInterruptingThreads: false,
+        drainNewTurns: true,
+      });
+
+      expect(applied.newTurnsPausedForUpdate).toBe(true);
+      expect(launcher.requests.at(-1)).toEqual({
+        target: publicTarget,
+        targetVersion: "1.0.1",
+        type: "apply",
+      });
+
+      launcher.push({
+        mode: "public",
+        activity: {
+          phase: "ready",
+          startedAt: "2026-12-12T10:01:00.000Z",
+          target: publicTarget,
+          targetVersion: "1.0.1",
+        },
+      });
+
+      await vi.waitFor(() =>
+        expect(launcher.requests.at(-1)).toEqual({ type: "restart" }),
+      );
+      expect(acquireRestartHold).toHaveBeenCalledTimes(1);
+      expect(drainingStates).toContain(true);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it("cancels a draining public update and resumes new turns", async () => {
+    const launcher = new FakeLauncher();
+    const drainingStates: boolean[] = [];
+
+    launcher.respond = async (request) => {
+      if (request.type === "check-public") {
+        return {
+          blocked: null,
+          currentVersion: "1.0.0",
+          incoming: publicIncoming,
+        };
+      }
+
+      return null;
+    };
+
+    const { service } = createService({
+      launcher,
+      mode: "public",
+      runningThreads: 1,
+      setDraining: (draining) => drainingStates.push(draining),
+    });
+
+    try {
+      await service.apply({
+        confirmInterruptingThreads: false,
+        drainNewTurns: true,
+      });
+
+      launcher.push({
+        mode: "public",
+        activity: {
+          phase: "ready",
+          startedAt: "2026-12-12T10:02:00.000Z",
+          target: publicTarget,
+          targetVersion: "1.0.1",
+        },
+      });
+
+      const cancelled = await service.cancel();
+      expect(cancelled.newTurnsPausedForUpdate).toBe(false);
+      expect(launcher.requests.at(-1)).toMatchObject({ type: "cancel" });
+      expect(drainingStates.at(-1)).toBe(false);
     } finally {
       service.dispose();
     }

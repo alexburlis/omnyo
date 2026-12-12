@@ -1010,6 +1010,103 @@ describe("launcher app update controller in private mode", () => {
   });
 });
 
+describe("public launcher updates", () => {
+  const publicTarget = {
+    kind: "public" as const,
+    protocolVersion: 271,
+    sha512: "A".repeat(86) + "==",
+    size: 1024,
+    url: "omnyo-1.0.346-arm64.zip",
+    version: "1.0.346",
+  };
+
+  it("checks, stages, drains, and hands off a public release update", async () => {
+    const dataDir = scratchDir();
+    const shutdowns: string[] = [];
+
+    const current = stagePackage({
+      packageRoot: formatNpmRevisionPackageRoot(dataDir, "1.0.345"),
+      version: "1.0.345",
+    });
+
+    const staged = stagePackage({
+      packageRoot: formatNpmRevisionPackageRoot(dataDir, "1.0.346"),
+      version: "1.0.346",
+    });
+
+    const checkPublicRelease = vi.fn(async () => ({
+      blocked: null,
+      currentVersion: "1.0.345",
+      incoming: {
+        protocolVersion: publicTarget.protocolVersion,
+        releaseDate: "2026-12-12T10:00:00.000Z",
+        sha512: publicTarget.sha512,
+        size: publicTarget.size,
+        url: publicTarget.url,
+        version: publicTarget.version,
+      },
+    }));
+
+    const stagePublicRevision = vi.fn(async () => staged);
+
+    const controller = createLauncherAppUpdateController({
+      checkPublicRelease,
+      current,
+      dataDir,
+      log: () => undefined,
+      mode: "public",
+      repoRoot: null,
+      requestShutdown: (message) => shutdowns.push(message),
+      restartNoticeMs: 0,
+      runner: failingRunner,
+      stagePublicRevision,
+    });
+
+    controllers.push(controller);
+
+    const port = new FakeServerPort();
+    controller.attachServer(port);
+
+    port.request("check", { type: "check-public" });
+    const checkResponse = await port.response("check");
+    expect(checkResponse).toMatchObject({
+      error: null,
+      result: { currentVersion: "1.0.345", incoming: { version: "1.0.346" } },
+    });
+
+    port.request("apply", {
+      target: publicTarget,
+      targetVersion: "1.0.346",
+      type: "apply",
+    });
+    await vi.waitFor(() =>
+      expect(port.statuses().at(-1)?.activity.phase).toBe("ready"),
+    );
+
+    port.request("restart", { type: "restart" });
+    await vi.waitFor(() => expect(shutdowns).toHaveLength(1));
+
+    expect(await controller.finalizeExit()).toBe(APP_UPDATE_RESTART_EXIT_CODE);
+    expect(await readAppUpdateState(dataDir)).toMatchObject({
+      current: {
+        kind: "npm",
+        packageRoot: staged.packageRoot,
+        version: "1.0.346",
+      },
+      pending: { from: current, to: staged },
+    });
+  });
+
+  it("rejects check-public when not in public mode", async () => {
+    const { port } = setUpPrivate({ stagedSha256: PRIVATE_DIGEST });
+    port.request("check", { type: "check-public" });
+    const response = await port.response("check");
+    expect(response).toMatchObject({
+      error: "This Omnyo is not configured for public release updates.",
+    });
+  });
+});
+
 describe("canonical launcher update channels", () => {
   it.each([
     { name: "hello", schema: serverToLauncherMessageSchema, fields: {} },

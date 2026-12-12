@@ -150,6 +150,7 @@ export async function readServerBrokerDescriptor(args: {
 
   const dataDirs = new Set([
     args.dataDir,
+    join(args.homeDir, ".omnyo"),
     join(args.homeDir, ".omnyo-machines", serverHost),
     join(args.homeDir, ".bb-machines", serverHost),
     ...extraDirs,
