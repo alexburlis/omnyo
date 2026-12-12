@@ -65,7 +65,7 @@ export function createManualMachineProviderRecord(
       },
       async remove(context) {
         context.report.step(
-          `Uninstall the machine service with its original installer: install-machine.sh --uninstall --host-id ${context.hostId} (on Windows: node "%USERPROFILE%\\.omnyo-machines\\<server>\\install-machine-windows.mjs" --uninstall --host-id ${context.hostId})`,
+          `Uninstall the machine service with its original installer: install-machine.sh --uninstall --host-id ${context.hostId} (on Windows: & '<path-to-node.exe>' "$env:USERPROFILE\\.omnyo-machines\\<server>\\install-machine-windows.mjs" --uninstall --host-id ${context.hostId}, using the Node.js executable from setup or its private copy under $env:LOCALAPPDATA\\Omnyo)`,
         );
 
         return { status: "removed" };

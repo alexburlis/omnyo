@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -110,6 +110,16 @@ function detail(text) {
 }
 
 export function parseArguments(argv) {
+  if (argv.length === 2 && argv[0] === "--startup") {
+    argv = [
+      "--start",
+      "--host-id",
+      argv[1],
+      "--data-dir",
+      dirname(fileURLToPath(import.meta.url)),
+    ];
+  }
+
   const options = {
     action: null,
     bootstrapEnv: null,
@@ -238,18 +248,31 @@ function quotePowerShell(value) {
 }
 
 export function startupCommand({ dataDir, hostId, nodePath }) {
+  const home = homedir();
+
+  function startupPath(path) {
+    return path.startsWith(home + sep)
+      ? `($HOME+${quotePowerShell(path.slice(home.length))})`
+      : quotePowerShell(path);
+  }
+
   const command = [
     "&",
-    quotePowerShell(nodePath),
-    quotePowerShell(join(dataDir, INSTALLER_FILE_NAME)),
-    "--start",
-    "--host-id",
+    startupPath(nodePath),
+    startupPath(join(dataDir, INSTALLER_FILE_NAME)),
+    "--startup",
     quotePowerShell(hostId),
-    "--data-dir",
-    quotePowerShell(dataDir),
   ].join(" ");
 
-  return `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "${command.replaceAll('"', '\\"')}"`;
+  const line = `powershell.exe -NoProfile -NonInteractive -W Hidden -C "${command.replaceAll('"', '\\"')}"`;
+
+  if (line.length > 260) {
+    throw new InstallError(
+      "The Windows sign-in command exceeds 260 characters. Use a shorter Node.js or machine directory path.",
+    );
+  }
+
+  return line;
 }
 
 function readText(path) {
@@ -796,10 +819,7 @@ async function installRuntimeArchive({ dataDir, npmPrefix, tarball, journal }) {
   try {
     child = spawn(launch.command, launch.args, {
       cwd: dataDir,
-      env: {
-        ...withoutLegacyInstallerEnvironmentV1(),
-        PATH: `${dirname(process.execPath)};${process.env.PATH ?? ""}`,
-      },
+      env: withoutLegacyInstallerEnvironmentV1(),
       stdio: ["ignore", log, log],
       windowsHide: true,
       windowsVerbatimArguments: launch.verbatim,
@@ -2240,7 +2260,11 @@ function findInstallation(hostId, requestedDataDir) {
 export function legacyProfileRemoval(dataDir, hostId) {
   if (!dataDir.split(/[\\/]/u).includes(LEGACY_WORKER_ROOT_V1)) return null;
 
-  return `node "${join(dataDir, INSTALLER_FILE_NAME)}" --uninstall --host-id ${hostId}`;
+  return removalCommand(join(dataDir, INSTALLER_FILE_NAME), hostId);
+}
+
+function removalCommand(installer, hostId) {
+  return `& ${quotePowerShell(process.execPath)} ${quotePowerShell(installer)} --uninstall --host-id ${hostId}`;
 }
 
 async function assertInstallationAdmission(dataDir, helperPath, forStart) {
@@ -2416,7 +2440,13 @@ async function runInstall(options) {
     const npmPrefix = join(canonicalDataDir, "npm");
     const root = packageRoot(npmPrefix);
 
-    if (previousService !== null) {
+    if (previousService === null) {
+      startupCommand({
+        dataDir: canonicalDataDir,
+        hostId: bootstrap.hostId,
+        nodePath: process.execPath,
+      });
+    } else {
       step("Stopping the host daemon before updating it");
       await stopService(canonicalDataDir, previousService);
     }
@@ -2501,9 +2531,11 @@ async function runInstall(options) {
     await startService(canonicalDataDir, service);
     await registerStartup(canonicalDataDir, service);
     done("The host daemon starts when you sign in to Windows");
-    detail(`Omnyo CLI for this machine: ${join(npmPrefix, "omnyo.cmd")}`);
     detail(
-      `To remove this machine: node "${installerCopy}" --uninstall --host-id ${bootstrap.hostId}`,
+      `Omnyo CLI for this machine: & ${quotePowerShell(process.execPath)} ${quotePowerShell(join(root, "dist", "omnyo.js"))}`,
+    );
+    detail(
+      `To remove this machine: ${removalCommand(installerCopy, bootstrap.hostId)}`,
     );
   } finally {
     if (preparedPackage.packageDir !== null)
@@ -2519,6 +2551,8 @@ async function main() {
       "This installer supports Windows only. Use install.sh on macOS and Linux.",
     );
   }
+
+  process.env.PATH = `${dirname(process.execPath)};${process.env.PATH ?? ""}`;
 
   if (options.action === null) {
     await runInstall(options);
