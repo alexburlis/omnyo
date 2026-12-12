@@ -1,0 +1,8 @@
+@import "./app.css";
+
+/* Ladle imports app.css directly. Keep its story layouts out of live windows. */
+@source not "./**/*.stories.*";
+@source not "../.ladle";
+/* Tailwind picks up local variables named container. The unused .container
+   width breakpoints trigger a document restyle during a window resize. */
+@source not inline("container");

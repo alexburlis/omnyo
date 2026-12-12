@@ -762,7 +762,7 @@ describe("plugin app runtime shim", () => {
     );
     await writeFile(
       join(dir, "app.tsx"),
-      'export default function App() { return <div className="flex p-2" />; }\n',
+      'export default function App() { return <div className="container flex p-2" />; }\n',
     );
 
     const toolchain = await testToolchain();
@@ -774,6 +774,7 @@ describe("plugin app runtime shim", () => {
 
     const firstCss = await readFile(first.cssPath, "utf8");
     expect(firstCss).toContain(".flex{");
+    expect(firstCss).toContain(".container{");
 
     await rm(join(dir, "dist"), { recursive: true, force: true });
 
@@ -797,6 +798,21 @@ describe("plugin app runtime shim", () => {
 
     const thirdCss = await readFile(third.cssPath, "utf8");
     expect(thirdCss).toContain(".mt-9{");
+    expect(thirdCss.includes(".container{")).toBe(false);
     expect(thirdCss).not.toBe(firstCss);
+
+    await writeFile(
+      join(dir, "app.tsx"),
+      'export default function App() { const container = document.body; return <div className="@container flex" />; }\n',
+    );
+
+    const bundled = await buildPluginApp(dir, "bundled", toolchain, {
+      minify: true,
+      cacheDir,
+    });
+
+    const builtinCss = await readFile(bundled.cssPath, "utf8");
+    expect(builtinCss).toContain("container-type:inline-size");
+    expect(builtinCss).not.toContain(".container{");
   });
 });

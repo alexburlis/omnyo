@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -1424,45 +1425,52 @@ describe("ThreadSecondaryPanel card inspector", () => {
 });
 
 describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () => {
-  it("clamps a 15% stored width in a 500px pane safely above minSize instead of snapping to 0", () => {
+  it("applies current size limits without re-rendering the active tab on pane resize", () => {
     const { queryClient } = createQueryClientTestHarness();
     const store = createStore();
     store.set(secondaryPanelWidthPercentAtom, 15);
-    const minimum = secondaryPanelWidthLimits(500, 360);
+    const renderContent = vi.fn(() => <div>Thread info content</div>);
 
-    const { container } = render(
+    const group = (
+      <PanelGroup direction="horizontal">
+        <Panel defaultSize={52} minSize={52} order={1} />
+        <ThreadSecondaryPanel
+          activeTab={infoFixedTab}
+          appearance="inspector"
+          canUseGitUi={false}
+          fixedTabs={[{ ...infoFixedTabDescriptor, renderContent }]}
+          tabs={[]}
+          isOpen
+          isConversationCollapsed={false}
+          metadataContent={null}
+          onClose={noop}
+          onCollapse={noop}
+          onTabReorder={noop}
+          onOpenNewTab={noop}
+          onPanelFocus={noop}
+          onToggleConversationCollapse={noop}
+          renderAsDrawer={false}
+          resizablePanelId="panel-clamped"
+        />
+      </PanelGroup>
+    );
+
+    const layout = (width: number) => (
       <QueryClientProvider client={queryClient}>
         <Provider store={store}>
           <TooltipProvider>
-            <SecondaryPanelMinimumContext.Provider value={minimum}>
-              <PanelGroup direction="horizontal">
-                <Panel defaultSize={52} minSize={minimum.min * 100} order={1}>
-                  <div />
-                </Panel>
-                <ThreadSecondaryPanel
-                  activeTab={createThreadInfoFixedPanelTab()}
-                  appearance="inspector"
-                  canUseGitUi={false}
-                  fixedTabs={infoFixedTabs}
-                  tabs={[]}
-                  isOpen
-                  isConversationCollapsed={false}
-                  metadataContent={null}
-                  onClose={noop}
-                  onCollapse={noop}
-                  onTabReorder={noop}
-                  onOpenNewTab={noop}
-                  onPanelFocus={noop}
-                  onToggleConversationCollapse={noop}
-                  renderAsDrawer={false}
-                  resizablePanelId="panel-clamped"
-                />
-              </PanelGroup>
+            <SecondaryPanelMinimumContext.Provider
+              value={secondaryPanelWidthLimits(width, 360)}
+            >
+              {group}
             </SecondaryPanelMinimumContext.Provider>
           </TooltipProvider>
         </Provider>
-      </QueryClientProvider>,
+      </QueryClientProvider>
     );
+
+    const view = render(layout(500));
+    const { container } = view;
 
     const secondaryPanel = container.querySelector<HTMLElement>(
       '[data-panel-id="panel-clamped"]',
@@ -1474,6 +1482,14 @@ describe("ThreadSecondaryPanel width clamp and per-pane resize isolation", () =>
         ?.querySelector("[data-right-panel]")
         ?.getAttribute("aria-hidden"),
     ).toBe("false");
+    expect(screen.getByText("Thread info content")).toBeTruthy();
+    renderContent.mockClear();
+
+    view.rerender(layout(800));
+    expect(renderContent).not.toHaveBeenCalled();
+
+    act(() => store.set(secondaryPanelWidthPercentAtom, 20));
+    expect(Number(secondaryPanel?.style.flexGrow)).toBeCloseTo(30);
   });
 
   it("isolates drag resize state and live width from already-open sibling split panes", () => {

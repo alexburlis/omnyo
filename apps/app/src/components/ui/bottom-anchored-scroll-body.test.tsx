@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -138,12 +138,14 @@ function Probe() {
 function renderTimeline({
   ids,
   heights,
+  animateFollowLatest = false,
   footer = null,
   footerHeight = 0,
   viewState = null,
 }: {
   ids: string[];
   heights: Map<string, number>;
+  animateFollowLatest?: boolean;
   footer?: ReactNode;
   footerHeight?: number;
   viewState?: TimelineScrollViewState | null;
@@ -154,7 +156,7 @@ function renderTimeline({
     <BottomAnchoredScrollBody
       footer={footer}
       maxWidthClassName="max-w-none"
-      animateFollowLatest={false}
+      animateFollowLatest={animateFollowLatest}
       viewState={viewState}
     >
       <Probe />
@@ -200,6 +202,20 @@ function renderTimeline({
   };
 }
 
+function resizeViewport(viewport: HTMLElement, width: number) {
+  act(() =>
+    resizeObserver.trigger([
+      {
+        target: viewport,
+        contentRect: new DOMRect(0, 0, width, VIEWPORT_HEIGHT),
+        borderBoxSize: [],
+        contentBoxSize: [],
+        devicePixelContentBoxSize: [],
+      },
+    ]),
+  );
+}
+
 function uniformHeights(ids: string[], height = 100) {
   return new Map(ids.map((id) => [id, height]));
 }
@@ -217,6 +233,146 @@ afterEach(() => {
 });
 
 describe("BottomAnchoredScrollBody", () => {
+  it("tracks reflow without animating behind a drag or pulling a reader to the bottom", () => {
+    const ids = rowIds("row", 20);
+
+    const timeline = renderTimeline({
+      ids,
+      heights: uniformHeights(ids),
+      animateFollowLatest: true,
+    });
+
+    const { viewport, layout } = timeline;
+    resizeViewport(viewport, 800);
+    layout.heights.set("row-19", 250);
+    resizeViewport(viewport, 740);
+    expect(viewport.scrollTop).toBe(timeline.maxScroll());
+    layout.heights.set("row-19", 395);
+    timeline.deliverScrollEvent();
+    resizeViewport(viewport, 720);
+    expect(viewport.scrollTop).toBe(timeline.maxScroll());
+    timeline.userScrollTo(620);
+    const anchor = timeline.rowTop("row-6");
+    layout.heights.set("row-0", 300);
+    resizeViewport(viewport, 700);
+    expect(timeline.rowTop("row-6")).toBe(anchor);
+    expect(anchorApi?.isAtBottom).toBe(false);
+  });
+
+  it("measures distant rows once per width change burst and restores on interaction, idle or unmount", () => {
+    const ids = rowIds("row", 24);
+
+    const { viewport, unmount } = renderTimeline({
+      ids,
+      heights: uniformHeights(ids),
+    });
+
+    const resize = (width: number) => resizeViewport(viewport, width);
+
+    const rows = viewport.querySelectorAll<HTMLElement>(
+      "[data-timeline-row-id]",
+    );
+
+    const offscreen = rows[0]!;
+    const approaching = rows[1]!;
+    const selected = rows[2]!;
+    const expanded = rows[3]!;
+    const focused = rows[4]!;
+    const visible = rows[23]!;
+    const near = rows[15]!;
+    const measure = vi.mocked(offscreen.getBoundingClientRect);
+    offscreen.style.containIntrinsicBlockSize = "125px";
+    const button = document.createElement("button");
+    focused.append(button);
+    button.focus({ preventScroll: true });
+    const details = document.createElement("details");
+    details.open = true;
+    expanded.append(details);
+    const selection = document.getSelection();
+    selection?.selectAllChildren(selected);
+
+    const revealByViewport = new Map<
+      Element | Document,
+      (row: HTMLElement) => void
+    >();
+
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(
+          callback: IntersectionObserverCallback,
+          options: IntersectionObserverInit,
+        ) {
+          if (options.root) {
+            revealByViewport.set(options.root, (target) => {
+              callback(
+                [
+                  {
+                    target,
+                    isIntersecting: true,
+                    intersectionRatio: 1,
+                    boundingClientRect: target.getBoundingClientRect(),
+                    intersectionRect: target.getBoundingClientRect(),
+                    rootBounds: null,
+                    time: performance.now(),
+                  },
+                ],
+                this as unknown as IntersectionObserver,
+              );
+            });
+          }
+        }
+
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.useFakeTimers();
+
+    try {
+      resize(800);
+      resize(800);
+      expect(offscreen.style.contentVisibility).toBe("");
+      measure.mockClear();
+      resize(790);
+      expect(offscreen.style.contentVisibility).toBe("hidden");
+      expect(offscreen.style.containIntrinsicBlockSize).toBe("100px");
+
+      for (const activeRow of [near, visible, focused, expanded, selected]) {
+        expect(activeRow.style.contentVisibility).toBe("");
+      }
+
+      vi.advanceTimersByTime(40);
+      resize(780);
+      expect(measure).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(120);
+      expect(offscreen.style.contentVisibility).toBe("hidden");
+      vi.advanceTimersByTime(40);
+      expect(offscreen.style.contentVisibility).toBe("");
+      expect(offscreen.style.containIntrinsicBlockSize).toBe("125px");
+      expect(viewport.scrollTop).toBe(1900);
+      expect(document.activeElement).toBe(button);
+      expect(selection?.toString()).toBe("row-2");
+      resize(770);
+      expect(approaching.style.contentVisibility).toBe("hidden");
+      revealByViewport.get(viewport)?.(approaching);
+      expect(approaching.style.contentVisibility).toBe("");
+      expect(offscreen.style.contentVisibility).toBe("hidden");
+      fireEvent.wheel(viewport);
+      resize(760);
+      expect(offscreen.style.contentVisibility).toBe("");
+      vi.advanceTimersByTime(160);
+      resize(750);
+      expect(offscreen.style.contentVisibility).toBe("hidden");
+      unmount();
+      expect(offscreen.style.contentVisibility).toBe("");
+    } finally {
+      selection?.removeAllRanges();
+      vi.useRealTimers();
+    }
+  });
+
   it("opens at the latest message and follows new content", () => {
     const ids = rowIds("row", 20);
     const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });

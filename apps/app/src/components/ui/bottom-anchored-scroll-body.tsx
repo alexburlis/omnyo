@@ -18,6 +18,7 @@ import {
   prefersReducedMotion,
 } from "@omnyo/shared-ui/motion";
 import { notifyToolbarScrollEdge } from "@/components/layout/useToolbarScrollEdge";
+import { trackTimelineWidth } from "./timeline-resize";
 import { PAGE_SHELL_CONTENT_STYLE } from "./page-shell-content-style.js";
 import { PAGE_SCROLL_TO_TOP_EVENT } from "@/lib/page-scroll-to-top";
 import { isEditableKeyboardTarget } from "@/lib/app-keybindings";
@@ -1186,11 +1187,21 @@ export function BottomAnchoredScrollBody({
       footerHeightRef.current = footerElement.offsetHeight;
     }
 
+    const timelineWidth = trackTimelineWidth(scrollArea, () => {
+      if (modeRef.current.kind === "following-bottom") {
+        latestRef.current.scrollToBottom();
+      }
+    });
+
     const resizeObserver =
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver((entries) => {
             for (const entry of entries) {
+              if (entry.target === scrollArea) {
+                timelineWidth.resize(entry.contentRect.width);
+              }
+
               if (entry.target === footerElement) {
                 footerHeightRef.current = footerElement.offsetHeight;
               }
@@ -1202,8 +1213,19 @@ export function BottomAnchoredScrollBody({
               modeRef.current.kind === "following-bottom" &&
               scrollArea.scrollHeight === lastScrollHeightRef.current &&
               scrollArea.clientHeight === lastClientHeightRef.current &&
-              footerHeightRef.current === lastFooterHeightRef.current
+              footerHeightRef.current === lastFooterHeightRef.current &&
+              isNearBottom(scrollArea)
             ) {
+              return;
+            }
+
+            if (
+              modeRef.current.kind === "following-bottom" &&
+              (timelineWidth.active ||
+                scrollArea.clientHeight !== lastClientHeightRef.current)
+            ) {
+              latestRef.current.scrollToBottom();
+
               return;
             }
 
@@ -1230,6 +1252,7 @@ export function BottomAnchoredScrollBody({
 
     return () => {
       resizeObserver?.disconnect();
+      timelineWidth.finish();
       scrollArea.removeEventListener("scroll", onScroll);
       scrollArea.removeEventListener("wheel", onWheel);
       scrollArea.removeEventListener("touchmove", onTouchMove);

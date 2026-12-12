@@ -13,7 +13,7 @@ import { build } from "vite";
 import { expect, it } from "vitest";
 import { cachedTailwind } from "../vite-tailwind-cache";
 
-const workspace = fileURLToPath(new URL("../../../../", import.meta.url));
+const workspace = fileURLToPath(new URL("../../../", import.meta.url));
 
 it("reuses exact Tailwind CSS output and invalidates on candidate, new file, or CSS edits", async () => {
   const temporary = resolve(workspace, ".tmp");
@@ -111,4 +111,37 @@ it("reuses exact Tailwind CSS output and invalidates on candidate, new file, or 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+}, 30_000);
+
+it("keeps story and unused container breakpoints out of the app stylesheet", async () => {
+  const root = resolve(workspace, "apps/app");
+  const html = await readFile(resolve(root, "index.html"), "utf8");
+  const entry = html.match(/<link rel="stylesheet" href="\/(.*?)"/u)?.[1];
+
+  if (!entry) throw new Error("Missing startup stylesheet");
+
+  const result = await build({
+    root,
+    configFile: false,
+    logLevel: "silent",
+    plugins: [tailwindcss()],
+    resolve: { alias: { "@": resolve(root, "src") } },
+    build: { write: false, rollupOptions: { input: resolve(root, entry) } },
+  });
+
+  if (Array.isArray(result) || !("output" in result)) {
+    throw new Error("Expected single build output");
+  }
+
+  const css = result.output
+    .flatMap((item) =>
+      item.type === "asset" && item.fileName.endsWith(".css")
+        ? [String(item.source)]
+        : [],
+    )
+    .join("\n");
+
+  expect(css.includes("container-type:inline-size")).toBe(true);
+  expect(css.includes(".container{")).toBe(false);
+  expect(css.includes("--story-doc-width")).toBe(false);
 }, 30_000);
