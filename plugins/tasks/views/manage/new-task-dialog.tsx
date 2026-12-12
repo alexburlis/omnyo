@@ -18,6 +18,7 @@ import {
   type StagedAttachment,
 } from "../../components/staged-attachments.js";
 import {
+  useProjectMilestones,
   useProjects,
   useTasksQuery,
   useTasksRpc,
@@ -265,23 +266,8 @@ export function NewTaskDialog({
         : undefined,
   };
 
-  const milestonesQuery = useTasksQuery(
-    async (rpc) => ({
-      projectId: effectiveProjectId,
-      milestones: effectiveProjectId
-        ? (await rpc.call("listMilestones", { projectId: effectiveProjectId }))
-            .milestones
-        : [],
-    }),
-    ["projects:changed"],
-    [effectiveProjectId],
-    { enabled: open },
-  );
-
   const projectMilestones =
-    milestonesQuery.data?.projectId === effectiveProjectId
-      ? milestonesQuery.data.milestones
-      : [];
+    useProjectMilestones(open ? effectiveProjectId : null).data ?? [];
 
   // INVARIANT: a milestone from another project never reaches createTask.
   const chosenMilestone = projectMilestones.some(

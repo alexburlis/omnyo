@@ -1,7 +1,12 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import { CanvasSidebar, CanvasSidebarView, groupCanvases } from "../components/canvas-sidebar";
+import {
+  CanvasSidebar,
+  CanvasSidebarView,
+  canvasListForScope,
+  groupCanvases,
+} from "../components/canvas-sidebar";
 import type { AccessListEntry } from "../access-contract";
 
 beforeEach(() => {
@@ -50,6 +55,15 @@ const peopleCanvas = entry("people", {
 });
 
 describe("Canvas sidebar grouping", () => {
+  it.each([
+    { projectId: null, expected: [privateCanvas, teamCanvas, peopleCanvas] },
+    { projectId: "team", expected: [teamCanvas] },
+    { projectId: "unshared", expected: [] },
+  ])("filters accessible canvases for project $projectId", ({ projectId, expected }) => {
+    expect(canvasListForScope([privateCanvas, teamCanvas, peopleCanvas], projectId)).toEqual(
+      expected,
+    );
+  });
   it("keeps every owned canvas in Mine with private defaults for uninitialized projects", () => {
     const groups = groupCanvases({
       viewer: owner,
@@ -198,6 +212,42 @@ describe("Canvas sidebar grouping", () => {
     fireEvent.click(view.getByRole("button", { name: "Try again" }));
     await view.findByRole("button", { name: /Team designs/u });
     expect(viewer).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { projectId: "private", names: ["Private designs"] },
+    { projectId: "new", names: ["New project"] },
+    { projectId: null, names: ["Private designs", "New project", "Team designs"] },
+  ])("shows the owner's accessible boards for project $projectId", async ({ projectId, names }) => {
+    const view = renderSlot(
+      { component: CanvasSidebar },
+      { subPath: "", onNavigate: () => {} },
+      {
+        pluginId: "canvas",
+        projectScope: { projectId },
+        sidebarThreads: {
+          projects: [
+            {
+              id: "new",
+              name: "New project",
+              isPersonal: false,
+              href: "/projects/new",
+              settingsHref: "/projects/new/settings",
+            },
+          ],
+        },
+        rpc: {
+          "access.viewer": () => owner,
+          "access.list": () => [privateCanvas, teamCanvas],
+        },
+      },
+    );
+
+    await waitFor(() => {
+      for (const title of ["Private designs", "New project", "Team designs"]) {
+        expect(Boolean(view.queryByText(title))).toBe(names.includes(title));
+      }
+    });
   });
   it("opens the canonical project route and closes the host sidebar", async () => {
     const onNavigate = vi.fn();

@@ -42,6 +42,78 @@ export interface NeedsYouRow extends ExperimentalNeedsYouItem {
   details?: readonly string[];
 }
 
+function reviewIdentity(row: NeedsYouRow): string | null {
+  const review = row.experimental_review;
+
+  return row.kind === "review" && review
+    ? JSON.stringify([
+        review.repository.trim().toLowerCase(),
+        review.number,
+        review.reviewer.trim().toLowerCase(),
+      ])
+    : null;
+}
+
+function reviewPriority(row: NeedsYouRow): number {
+  const review = row.experimental_review;
+
+  return review?.source === "work" ? (review.archived ? 2 : 1) : 0;
+}
+
+export function reconcileNeedsYouReviews(
+  rows: readonly NeedsYouRow[],
+): NeedsYouRow[] {
+  const claims = new Map<string, { index: number; priority: number }>();
+  const archivedGithubVersions = new Map<string, number>();
+
+  for (const [index, row] of rows.entries()) {
+    const identity = reviewIdentity(row);
+
+    if (identity === null) continue;
+
+    const review = row.experimental_review;
+
+    if (review?.source === "github" && review.archived) {
+      if (row.since !== undefined && Number.isFinite(row.since))
+        archivedGithubVersions.set(
+          identity,
+          Math.max(
+            archivedGithubVersions.get(identity) ?? -Infinity,
+            row.since,
+          ),
+        );
+      continue;
+    }
+
+    const priority = reviewPriority(row);
+    const current = claims.get(identity);
+
+    if (current === undefined || priority > current.priority)
+      claims.set(identity, { index, priority });
+  }
+
+  return rows.filter((row, index) => {
+    const identity = reviewIdentity(row);
+
+    if (identity === null) return true;
+
+    if (
+      claims.get(identity)?.index !== index ||
+      row.experimental_review?.archived
+    )
+      return false;
+
+    const archivedVersion = archivedGithubVersions.get(identity);
+
+    return (
+      archivedVersion === undefined ||
+      row.since === undefined ||
+      !Number.isFinite(row.since) ||
+      row.since > archivedVersion
+    );
+  });
+}
+
 export function inboxNeedsYouEntries(
   snapshot: InboxSnapshot | null,
 ): InboxEntry[] {

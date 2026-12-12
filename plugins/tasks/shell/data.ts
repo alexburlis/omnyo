@@ -592,6 +592,18 @@ export function useProjects() {
   );
 }
 
+export function useProjectMilestones(projectId: string | null) {
+  return useTasksQuery(
+    async (rpc) =>
+      projectId === null
+        ? []
+        : (await rpc.call("listMilestones", { projectId })).milestones,
+    ["projects:changed"],
+    [projectId],
+    { enabled: projectId !== null },
+  );
+}
+
 export function usePresets(options: { enabled?: boolean } = {}) {
   return useTasksQuery(
     async (rpc) => (await rpc.call("listPresets")).presets,

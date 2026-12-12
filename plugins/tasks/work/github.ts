@@ -23,6 +23,7 @@ export interface GhRunner {
 }
 
 export type GitHubPullRequestSnapshot = PullRequestSnapshot & {
+  reviewRequestsComplete: boolean;
   reviewRequests: Array<{
     kind: "user" | "team";
     login: string;
@@ -396,7 +397,7 @@ export function buildPullRequestQuery(numbers: number[]): string {
   fragment WorkPr on PullRequest {
     number url title state isDraft mergedAt updatedAt headRefName baseRefName reviewDecision
     mergeCommit { oid }
-    reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
+    reviewRequests(first: 20) { pageInfo { hasNextPage } nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
     timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) {
       nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer { __typename ... on User { login } } } }
     }
@@ -429,6 +430,7 @@ const nodeSchema = z.object({
   reviewDecision: z.string().nullable(),
   mergeCommit: z.object({ oid: z.string() }).nullable(),
   reviewRequests: z.object({
+    pageInfo: z.object({ hasNextPage: z.boolean() }).optional(),
     nodes: z.array(
       z.object({ requestedReviewer: reviewerSchema.nullable() }).nullable(),
     ),
@@ -545,6 +547,7 @@ export function parsePullRequestNode(
     reviewDecision: node.reviewDecision,
     ghUpdatedAt: node.updatedAt,
     reviewRequests,
+    reviewRequestsComplete: node.reviewRequests.pageInfo?.hasNextPage === false,
   };
 }
 

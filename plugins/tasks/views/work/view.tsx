@@ -1,14 +1,15 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   experimental_useAppNavigate,
   experimental_useViewStateSlot,
+  experimental_useScope,
 } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import { LoadError } from "@/components/ui/load-error";
 import { WorkInspectorSkeleton } from "./loading";
 import { useNowTick } from "../activity/time";
 import { NewTaskDialog } from "../manage/new-task-dialog";
-import { useWorkSession } from "../../shell/data";
+import { useProjectMilestones, useWorkSession } from "../../shell/data";
 import {
   tasksRouteToSubPath,
   useTasksNavigation,
@@ -29,7 +30,12 @@ import {
 } from "./data";
 import { WorkDetail } from "./detail";
 import { DeploySourceDialog } from "./deploy-source-dialog";
-import { moveDecision, movedItem, summaryMilestones } from "./model";
+import {
+  moveDecision,
+  movedItem,
+  NO_MILESTONE,
+  summaryMilestones,
+} from "./model";
 import { WorkPage, isWorkViewSnapshot } from "./page";
 import { useWorkViewPreference } from "./preferences";
 import { ProviderNamesContext, useHostProviderNames } from "./people";
@@ -59,6 +65,7 @@ export function WorkView({ route }: { route: WorkRoute }) {
   const providerNames = useHostProviderNames();
   const navigation = useTasksNavigation();
   const navigate = experimental_useAppNavigate();
+  const { projectId: appProjectId } = experimental_useScope();
   const viewer = useWorkSession();
   const session = viewer.data;
   const now = useNowTick();
@@ -78,14 +85,14 @@ export function WorkView({ route }: { route: WorkRoute }) {
     who: route.who,
     view: route.view,
     projectId: route.projectId,
-    appProjectId: null,
+    appProjectId,
     milestoneId: route.milestoneId,
     earlierStages: false,
     stages,
     windowDays,
   });
 
-  const summary = useWorkSummary({ who: route.who, appProjectId: null });
+  const summary = useWorkSummary({ who: route.who, appProjectId });
 
   const milestones = useMemo(
     () => summaryMilestones(summary.data),
@@ -122,6 +129,95 @@ export function WorkView({ route }: { route: WorkRoute }) {
 
   const detail = useWorkItem(route.itemKey);
   const itemDetail = detail.data;
+
+  const linkedProjectId =
+    itemDetail &&
+    appProjectId !== null &&
+    itemDetail.appProjectId !== appProjectId
+      ? itemDetail.projectId
+      : null;
+
+  const linkedMilestones = useProjectMilestones(linkedProjectId);
+  const previousScope = useRef(appProjectId);
+  useEffect(() => {
+    if (appProjectId === null) {
+      previousScope.current = null;
+
+      return;
+    }
+
+    const scopeChanged = previousScope.current !== appProjectId;
+
+    if (
+      summary.data === undefined &&
+      (route.projectId !== null || route.filters.milestones.length > 0)
+    )
+      return;
+
+    const project = summary.data?.projects.find(
+      (entry) => entry.projectId === route.projectId,
+    );
+
+    const projectChanged = route.projectId !== null && project === undefined;
+
+    const milestoneChanged =
+      route.milestoneId !== null &&
+      !project?.milestones.some(
+        (milestone) => milestone.id === route.milestoneId,
+      );
+
+    const milestoneFilters = route.filters.milestones.filter(
+      (id) =>
+        id === NO_MILESTONE ||
+        milestones.some(
+          (milestone) =>
+            milestone.id === id &&
+            (project === undefined ||
+              milestone.projectId === project.projectId),
+        ),
+    );
+
+    const filtersChanged =
+      milestoneFilters.length !== route.filters.milestones.length;
+
+    if (
+      (scopeChanged || projectChanged) &&
+      route.itemKey !== null &&
+      itemDetail === undefined &&
+      !detail.error
+    )
+      return;
+    previousScope.current = appProjectId;
+
+    const itemChanged =
+      route.itemKey !== null &&
+      (scopeChanged || projectChanged) &&
+      itemDetail?.appProjectId !== appProjectId;
+
+    if (!projectChanged && !milestoneChanged && !filtersChanged && !itemChanged)
+      return;
+    openedRef.current = null;
+    navigation.go(
+      {
+        ...route,
+        projectId: projectChanged ? null : route.projectId,
+        milestoneId: milestoneChanged ? null : route.milestoneId,
+        filters: filtersChanged
+          ? { ...route.filters, milestones: milestoneFilters }
+          : route.filters,
+        itemKey: itemChanged ? null : route.itemKey,
+      },
+      { replace: true },
+    );
+  }, [
+    appProjectId,
+    detail.error,
+    itemDetail,
+    milestones,
+    navigation,
+    route,
+    summary.data,
+  ]);
   const actions = useWorkActions();
   const data = ledger.data;
   const canConnect = session?.capabilities.configureDeploySources === true;
@@ -313,6 +409,7 @@ export function WorkView({ route }: { route: WorkRoute }) {
   const inspector = (close: () => void) => (
     <>
       {sectionState("Item", detail)}
+      {linkedProjectId !== null && sectionState("Milestones", linkedMilestones)}
       {itemDetail && session ? (
         <WorkDetail
           key={itemDetail.key}
@@ -331,9 +428,13 @@ export function WorkView({ route }: { route: WorkRoute }) {
               );
             })
           }
-          milestones={milestones.filter(
-            (milestone) => milestone.projectId === itemDetail.projectId,
-          )}
+          milestones={
+            linkedProjectId !== null
+              ? (linkedMilestones.data ?? [])
+              : milestones.filter(
+                  (milestone) => milestone.projectId === itemDetail.projectId,
+                )
+          }
           onMilestoneChange={(milestoneId) =>
             changeItem(async () => {
               successfulTaskMutation(

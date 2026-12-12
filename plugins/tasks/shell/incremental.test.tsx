@@ -2,7 +2,7 @@
 import { cleanup, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import { makeTask } from "../test-fixtures.js";
+import { makeTask, withTasksTooltipProvider } from "../test-fixtures.js";
 import type { Task } from "../shared/contract.js";
 
 if (!window.matchMedia) {
@@ -19,6 +19,8 @@ if (!window.matchMedia) {
 }
 
 const app = await loadPluginApp(() => import("../app"));
+
+const panel = withTasksTooltipProvider(app.navPanels[0]!);
 
 const PROJECT_ID = "01HZZZZZZZZZZZZZZZZZZZZZP1";
 
@@ -119,7 +121,7 @@ describe("incremental task list updates", () => {
     const calls = counters();
 
     const slot = renderSlot(
-      app.navPanels[0]!,
+      panel,
       { subPath: "all" },
       { rpc: trackedRpc(store, calls) },
     );
@@ -150,7 +152,7 @@ describe("incremental task list updates", () => {
     const calls = counters();
 
     const slot = renderSlot(
-      app.navPanels[0]!,
+      panel,
       { subPath: "all" },
       { rpc: trackedRpc(store, calls) },
     );
@@ -174,7 +176,7 @@ describe("incremental task list updates", () => {
     const calls = counters();
 
     const slot = renderSlot(
-      app.navPanels[0]!,
+      panel,
       { subPath: "all" },
       { rpc: trackedRpc(store, calls) },
     );
@@ -199,7 +201,7 @@ describe("incremental board updates", () => {
     const calls = counters();
 
     const slot = renderSlot(
-      app.navPanels[0]!,
+      panel,
       { subPath: `${PROJECT_ID}?view=board` },
       { rpc: trackedRpc(store, calls) },
     );
@@ -229,7 +231,7 @@ describe("incremental board updates", () => {
     const calls = counters();
 
     const slot = renderSlot(
-      app.navPanels[0]!,
+      panel,
       { subPath: `${PROJECT_ID}?view=board` },
       { rpc: trackedRpc(store, calls) },
     );

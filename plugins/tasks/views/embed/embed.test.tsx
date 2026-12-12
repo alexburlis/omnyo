@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
-import { makeTask } from "../../test-fixtures.js";
+import { makeTask, withTasksTooltipProvider } from "../../test-fixtures.js";
 
 if (!window.matchMedia) {
   window.matchMedia = (query: string) => ({
@@ -17,7 +17,19 @@ if (!window.matchMedia) {
   });
 }
 
-const app = await loadPluginApp(() => import("../../app"));
+const loadedApp = await loadPluginApp(() => import("../../app"));
+
+const app = {
+  ...loadedApp,
+  messageDirectives: loadedApp.messageDirectives.map((directive) => ({
+    ...directive,
+    ...withTasksTooltipProvider(directive),
+  })),
+  threadPanelActions: loadedApp.threadPanelActions.map((action) => ({
+    ...action,
+    ...withTasksTooltipProvider(action),
+  })),
+};
 
 afterEach(cleanup);
 

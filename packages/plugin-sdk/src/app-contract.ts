@@ -1912,6 +1912,16 @@ export interface ExperimentalNeedsYouItem {
   /** Null or omitted for items that span projects. */
   projectId?: string | null;
   since?: number;
+  /** Shared identity for review items; Work owns a matching GitHub review. */
+  experimental_review?: {
+    repository: string;
+    number: number;
+    /** GitHub login of the requested reviewer, not the Omnyo user ID. */
+    reviewer: string;
+    source: "work" | "github";
+    /** Work archives its claim until Undo or removal. GitHub archives a PR version. */
+    archived?: boolean;
+  };
   open(): void;
   /** Archive the item and return the operation that restores it. */
   dismiss(): Promise<() => void | Promise<void>>;
@@ -1921,8 +1931,13 @@ export interface ExperimentalNeedsYouItem {
 
 export interface ExperimentalNeedsYouSourceRegistration {
   id: string;
-  /** Return the owner's waiting items across all projects. */
-  useItems(): readonly ExperimentalNeedsYouItem[];
+  /**
+   * Return the owner's waiting items across all projects. GitHub can also return
+   * archived review claims when the host passes { includeArchivedReviewClaims: true }.
+   */
+  useItems(options?: {
+    includeArchivedReviewClaims?: boolean;
+  }): readonly ExperimentalNeedsYouItem[];
 }
 
 /** A plugin panel destination that can open beside the active pane. */

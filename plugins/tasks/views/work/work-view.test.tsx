@@ -105,6 +105,7 @@ interface SetupOptions {
   workSummary?: () => unknown;
   getWorkItem?: () => unknown;
   subPath?: string;
+  projectScope?: { projectId: string | null };
   items?: WorkItem[];
   /** Replaces the ledger read; `real` is the normal answer. */
   listWorkItems?: (read: number, real: () => unknown) => unknown;
@@ -142,6 +143,12 @@ function setup(options: SetupOptions = {}) {
     const filters = workLedgerFiltersSchema.parse(raw);
 
     const items = state.items.filter((item) => {
+      if (
+        filters.appProjectId !== null &&
+        item.appProjectId !== filters.appProjectId
+      )
+        return false;
+
       if (filters.projectId !== null && item.projectId !== filters.projectId)
         return false;
 
@@ -195,7 +202,25 @@ function setup(options: SetupOptions = {}) {
 
   const rpc = {
     workSession: options.workSession ?? (() => session),
-    workSummary: options.workSummary ?? (() => WORK_SUMMARY),
+    workSummary:
+      options.workSummary ??
+      ((raw: unknown) => {
+        const { appProjectId } = tasksRpcContract.workSummary.input.parse(raw);
+
+        if (appProjectId === null) return WORK_SUMMARY;
+
+        const scoped = WORK_ITEMS.filter(
+          (item) => item.appProjectId === appProjectId,
+        );
+
+        return {
+          ...WORK_SUMMARY,
+          counts: { ...WORK_SUMMARY.counts, all: scoped.length },
+          projects: WORK_SUMMARY.projects.filter((project) =>
+            scoped.some((item) => item.projectId === project.projectId),
+          ),
+        };
+      }),
     listProjects: () => ({ projects }),
     listWorkItems: (raw: unknown) => {
       state.reads++;
@@ -302,6 +327,7 @@ function setup(options: SetupOptions = {}) {
     { subPath: options.subPath ?? "" },
     {
       rpc,
+      projectScope: options.projectScope,
       ...(options.savedPosition
         ? {
             experimental_viewState: {
@@ -482,6 +508,124 @@ describe("the Work app route", () => {
     ).toBeDefined();
   });
 
+  it("drops incompatible Work filters and the old inspector when switching app projects", async () => {
+    const beta = STORY_MILESTONES[0];
+
+    if (!beta) throw new Error("Missing Beta milestone");
+    const subPath = `work/everything?project=${ATLAS}&milestone=${beta.id}&priority=medium&ms=${beta.id}&item=ATL-311`;
+    const projectScope = { projectId: "proj_atl" };
+    const { slot } = setup({ subPath, projectScope });
+    await slot.findByRole("button", { name: "Close" });
+    expect(slot.inspection.navigateCalls).toHaveLength(0);
+    projectScope.projectId = "proj_bcn";
+    await act(async () =>
+      slot.lifecycle.rerender(<RouteHarness subPath={subPath} />),
+    );
+    await waitFor(() =>
+      expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({
+        method: "toPluginPanel",
+        options: { subPath: "work/everything?priority=medium", replace: true },
+      }),
+    );
+    await followNavigation(slot);
+    expect(slot.queryByRole("button", { name: "Close" })).toBeNull();
+    await waitFor(() =>
+      expect(
+        slot.inspection.rpcCalls
+          .filter(({ method }) => method === "listWorkItems")
+          .at(-1)?.input,
+      ).toMatchObject({
+        appProjectId: "proj_bcn",
+        projectId: null,
+        milestoneId: null,
+      }),
+    );
+  });
+
+  it.each([true, false])(
+    "repairs a saved route for the current app project with an explicit Work project set to %s",
+    async (explicitProject) => {
+      const beta = STORY_MILESTONES[0];
+
+      if (!beta) throw new Error("Missing Beta milestone");
+
+      const scope = explicitProject
+        ? `project=${ATLAS}&milestone=${beta.id}&`
+        : "";
+
+      const { slot } = setup({
+        subPath: `work/all?${scope}ms=${beta.id}`,
+        projectScope: { projectId: "proj_bcn" },
+      });
+
+      await waitFor(() =>
+        expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({
+          method: "toPluginPanel",
+          options: { subPath: "work/all", replace: true },
+        }),
+      );
+      await followNavigation(slot);
+
+      const beacon = WORK_ITEMS.find(
+        (item) => item.appProjectId === "proj_bcn",
+      );
+
+      if (!beacon) throw new Error("Missing Beacon item");
+      expect(await slot.findByText(beacon.title)).toBeTruthy();
+    },
+  );
+
+  it("removes a foreign route milestone and preserves applicable filters and the item link", async () => {
+    const [beta, , spring] = STORY_MILESTONES;
+
+    if (!beta || !spring) throw new Error("Missing milestone fixtures");
+
+    const { slot } = setup({
+      subPath: `work/everything?project=${ATLAS}&milestone=${spring.id}&ms=${spring.id},${beta.id},none&item=ATL-311`,
+      projectScope: { projectId: "proj_atl" },
+    });
+
+    await waitFor(() =>
+      expect(lastSubPath(slot)).toBe(
+        `work/everything?project=${ATLAS}&ms=${beta.id}%2Cnone&item=ATL-311`,
+      ),
+    );
+    await followNavigation(slot);
+    expect(await slot.findByRole("button", { name: "Close" })).toBeTruthy();
+  });
+
+  it("keeps the item and its milestone choices when a global link opens in another app project", async () => {
+    const { slot, state } = setup({
+      subPath: `work/needs_review?item=${WORK_DETAIL.key}`,
+      projectScope: { projectId: "proj_bcn" },
+    });
+
+    expect(await slot.findByText(WORK_DETAIL.title)).toBeTruthy();
+    fireEvent.click(await slot.findByRole("combobox", { name: "Milestone" }));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Public launch" }),
+    );
+    await waitFor(() =>
+      expect(state.updates).toEqual([
+        { taskId: WORK_DETAIL.id, milestoneId: STORY_MILESTONES[1]?.id },
+      ]),
+    );
+    expect(slot.inspection.navigateCalls).toHaveLength(0);
+  });
+
+  it("keeps a compatible item while dropping a stale project from a saved link", async () => {
+    const { slot } = setup({
+      subPath: `work/everything?project=stale&item=${WORK_DETAIL.key}`,
+      projectScope: { projectId: WORK_DETAIL.appProjectId },
+    });
+
+    await waitFor(() =>
+      expect(lastSubPath(slot)).toBe(`work/everything?item=${WORK_DETAIL.key}`),
+    );
+    await followNavigation(slot);
+    expect(await slot.findByRole("button", { name: "Close" })).toBeTruthy();
+  });
+
   it("still opens a single-stage view from its URL", async () => {
     const { slot } = setup({ subPath: "work/live" });
     await waitFor(() =>
@@ -506,6 +650,57 @@ describe("the Work app route", () => {
       sidebar.querySelectorAll("[role=radiogroup] > [role=radio]").length,
     ).toBeGreaterThan(0);
   });
+
+  it.each(["board", "list"] as const)(
+    "scopes the Work %s and sidebar as the app project changes",
+    async (layout) => {
+      const subPath = layout === "list" ? "work/all?layout=list" : "";
+      const projectScope: { projectId: string | null } = { projectId: null };
+      const { slot } = setup({ subPath, projectScope });
+      const sidebar = within(slot.getByRole("navigation", { name: "Work" }));
+
+      const atlas = WORK_ITEMS.find(
+        (item) => item.appProjectId === "proj_atl",
+      )!;
+
+      const beacon = WORK_ITEMS.find(
+        (item) => item.appProjectId === "proj_bcn",
+      )!;
+
+      await slot.findByText(beacon.title);
+      expect(slot.getByText(atlas.title)).toBeTruthy();
+      expect(
+        sidebar.getByRole("button", { name: "Active work 35" }),
+      ).toBeTruthy();
+
+      const select = async (projectId: string | null) => {
+        projectScope.projectId = projectId;
+        await act(async () =>
+          slot.lifecycle.rerender(<RouteHarness subPath={subPath} />),
+        );
+      };
+
+      await select("proj_atl");
+      await waitFor(() => expect(slot.queryByText(beacon.title)).toBeNull());
+      expect(slot.getByText(atlas.title)).toBeTruthy();
+
+      const scopedCount = WORK_ITEMS.filter(
+        (item) => item.appProjectId === "proj_atl",
+      ).length;
+
+      expect(
+        await sidebar.findByRole("button", {
+          name: `Active work ${scopedCount}`,
+        }),
+      ).toBeTruthy();
+
+      await select(null);
+      expect(await slot.findByText(beacon.title)).toBeTruthy();
+      expect(
+        await sidebar.findByRole("button", { name: "Active work 35" }),
+      ).toBeTruthy();
+    },
+  );
 
   it("sends the selected Me or Everyone scope through actual route navigation", async () => {
     const { slot } = setup();

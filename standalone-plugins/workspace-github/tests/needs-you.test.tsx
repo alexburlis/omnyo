@@ -89,6 +89,15 @@ it("contributes only the owner's requested reviews globally, with local Archive 
     const first = current[0];
 
     if (!first) throw new Error("Missing requested review");
+    expect(first).toMatchObject({
+      id: "pr:acme/alpha#1",
+      experimental_review: {
+        repository: "acme/alpha",
+        number: 1,
+        reviewer: "octocat",
+        source: "github",
+      },
+    });
     first.open();
     expect(slot.inspection.navigateCalls).toContainEqual({
       method: "toPluginPanel",
@@ -183,7 +192,7 @@ it("filters the real GitHub page by the host project without narrowing source da
   }
 });
 
-it("retains a local archive across mounts and resurfaces a changed review request", async () => {
+it("retains the archived version across mounts and resurfaces a changed review request", async () => {
   const app = await loadPluginApp(() => import("../app"));
   const source = app.needsYouSources.find((entry) => entry.id === "review-requests");
 
@@ -193,7 +202,7 @@ it("retains a local archive across mounts and resurfaces a changed review reques
   let requested = pull(1, "acme/alpha");
 
   function Source() {
-    current = useSourceItems();
+    current = useSourceItems({ includeArchivedReviewClaims: true });
 
     return <output aria-label="Review source">{current.length}</output>;
   }
@@ -212,19 +221,29 @@ it("retains a local archive across mounts and resurfaces a changed review reques
 
   if (!item) throw new Error("Missing requested review");
   await act(async () => item.dismiss());
-  await waitFor(() => expect(current).toHaveLength(0));
+  await waitFor(() =>
+    expect(current[0]).toMatchObject({
+      since: Date.parse(requested.updatedAt),
+      experimental_review: { archived: true },
+    }),
+  );
   first.lifecycle.unmount();
   const next = renderSlot({ component: Source }, {}, options);
 
   try {
-    expect(current).toHaveLength(0);
+    await waitFor(() => expect(current[0]?.experimental_review?.archived).toBe(true));
     expect(next.inspection.rpcCalls.some((call) => call.method === "listItems")).toBe(false);
     requested = { ...requested, updatedAt: "2026-11-21T00:00:00Z" };
     await next.behavior.emitRealtime("data-changed", {});
     await waitFor(() =>
       expect(next.inspection.rpcCalls.some((call) => call.method === "listItems")).toBe(true),
     );
-    await waitFor(() => expect(current).toHaveLength(1));
+    await waitFor(() =>
+      expect(current[0]).toMatchObject({
+        since: Date.parse(requested.updatedAt),
+        experimental_review: { archived: false },
+      }),
+    );
   } finally {
     next.lifecycle.unmount();
   }

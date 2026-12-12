@@ -2,7 +2,7 @@
 import {
   cleanup,
   fireEvent,
-  render,
+  render as renderInDom,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -11,6 +11,8 @@ import {
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { cliActor } from "../../access";
 import { createComment, createStore } from "../../api/index.js";
 import { makeWorkSession, PRIYA } from "../../test-fixtures.js";
@@ -60,6 +62,10 @@ vi.mock("../../editor/tasks-editor.js", () => ({
     />
   ),
 }));
+
+function render(ui: ReactNode) {
+  return renderInDom(ui, { wrapper: TooltipProvider });
+}
 
 beforeEach(() => {
   sessionState.data = makeWorkSession();

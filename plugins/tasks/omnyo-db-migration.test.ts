@@ -138,7 +138,7 @@ test("upgrades populated task links once without rewriting applied statements or
     ]);
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 12 });
+    ).toEqual({ count: 13 });
     expect(
       db
         .prepare(
@@ -207,17 +207,60 @@ test("pins the statement hash for v12", () => {
   );
 });
 
-test("the previous build tolerates schema version 12", async () => {
+test("v13 adds per-user review dismissals once and preserves existing milestones", async () => {
+  const { db, harness } = legacyFixture();
+
+  try {
+    initializeTasksSchema(db, MIGRATIONS.slice(0, 12));
+    db.prepare(`INSERT INTO milestones
+      (id, project_id, name, position, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)`).run(
+      "prior-milestone",
+      "stable-project",
+      "Beta",
+      "then",
+      "then",
+    );
+
+    const previous = db
+      .prepare("SELECT * FROM schema_version ORDER BY version")
+      .all();
+
+    const dismissals = () =>
+      db.prepare("PRAGMA table_info(work_needs_you_dismissals)").all();
+
+    expect(dismissals()).toEqual([]);
+    initializeTasksSchema(db);
+    initializeTasksSchema(db);
+    expect(dismissals()).toEqual([
+      expect.objectContaining({ name: "user_id", pk: 1 }),
+      expect.objectContaining({ name: "item_key", pk: 2 }),
+      expect.objectContaining({ name: "pr_id" }),
+      expect.objectContaining({ name: "reviewer_login" }),
+      expect.objectContaining({ name: "dismissed_at" }),
+      expect.objectContaining({ name: "token" }),
+    ]);
+    expect(
+      db.prepare("SELECT * FROM schema_version ORDER BY version").all(),
+    ).toEqual([...previous, expect.objectContaining({ version: 13 })]);
+    expect(db.prepare("SELECT id, name FROM milestones").all()).toEqual([
+      { id: "prior-milestone", name: "Beta" },
+    ]);
+  } finally {
+    await harness.dispose();
+  }
+});
+
+test("the previous build tolerates schema version 13", async () => {
   const { db, harness } = legacyFixture();
 
   try {
     initializeTasksSchema(db);
     expect(() =>
-      initializeTasksSchema(db, MIGRATIONS.slice(0, 9)),
+      initializeTasksSchema(db, MIGRATIONS.slice(0, 12)),
     ).not.toThrow();
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 12 });
+    ).toEqual({ count: 13 });
     db.prepare(`
       INSERT INTO tasks (
         id, project_id, number, title, description, status, priority, due_date,
@@ -408,7 +451,7 @@ test("v12 adds milestones to a fresh database", async () => {
     });
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 12 });
+    ).toEqual({ count: 13 });
   } finally {
     await harness.dispose();
   }
@@ -440,7 +483,7 @@ test("v12 upgrades a populated v11 database without touching its rows", async ()
     });
     expect(
       db.prepare("SELECT version FROM schema_version ORDER BY version").all(),
-    ).toHaveLength(12);
+    ).toHaveLength(13);
     expect(
       db
         .prepare(

@@ -3,7 +3,11 @@ import { cleanup, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import type { Label, Task, TaskThread } from "../../shared/contract.js";
-import { makeTask, rpcInput } from "../../test-fixtures.js";
+import {
+  makeTask,
+  rpcInput,
+  withTasksTooltipProvider,
+} from "../../test-fixtures.js";
 
 window.matchMedia ??= (query: string) => ({
   matches: false,
@@ -98,7 +102,7 @@ function renderList(fixture: ListFixture) {
   const calls = { listComments: 0, listAttachments: 0 };
 
   const slot = renderSlot(
-    app.navPanels[0]!,
+    withTasksTooltipProvider(app.navPanels[0]!),
     { subPath: PROJECT_ID },
     {
       rpc: {

@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { createStore } from "jotai";
+import { useEffect, useMemo, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboxEntry, InboxSnapshot } from "@omnyo/domain";
 import type { ExperimentalNeedsYouItem } from "@omnyo/plugin-sdk";
@@ -417,6 +418,208 @@ describe("Needs you", () => {
     if (row === null) throw new Error("Missing mention row");
     fireEvent.pointerDown(row, { button: 0, clientX: 400, clientY: 100 });
     expect(dragMocks.begin).not.toHaveBeenCalled();
+  });
+
+  it.each(["github", "work"] as const)(
+    "keeps Work ownership through Archive and Undo when %s arrives first",
+    async (firstSource) => {
+      const openWork = vi.fn();
+      const openGithub = vi.fn();
+      const dismissGithub = vi.fn(async () => () => {});
+
+      const message = vi
+        .spyOn(appToast, "message")
+        .mockReturnValue("toast-review");
+
+      const github: readonly ExperimentalNeedsYouItem[] = [
+        {
+          id: "github-original-id",
+          space: "tools",
+          kind: "review",
+          title: "GitHub review",
+          experimental_review: {
+            repository: "Example/Work",
+            number: 418,
+            reviewer: "OctoCat",
+            source: "github",
+          },
+          open: openGithub,
+          dismiss: dismissGithub,
+        },
+      ];
+
+      let publishArchive!: (archived: boolean) => void;
+
+      function useWorkReviews(): readonly ExperimentalNeedsYouItem[] {
+        const [archived, setArchived] = useState(false);
+        useEffect(() => {
+          publishArchive = setArchived;
+        }, []);
+
+        return useMemo<readonly ExperimentalNeedsYouItem[]>(
+          () => [
+            {
+              id: "work-original-id",
+              space: "work",
+              kind: "review",
+              title: "Work review",
+              experimental_review: {
+                repository: "example/work",
+                number: 418,
+                reviewer: "octocat",
+                source: "work",
+                archived,
+              },
+              open: openWork,
+              dismiss: async () => {
+                setArchived(true);
+
+                return () => setArchived(false);
+              },
+            },
+          ],
+          [archived],
+        );
+      }
+
+      const registrations = {
+        work: () =>
+          setPluginSlotRegistrations(
+            "tasks",
+            makePluginRegistrationSet({
+              needsYouSources: [{ id: "reviews", useItems: useWorkReviews }],
+            }),
+          ),
+        github: () =>
+          setPluginSlotRegistrations(
+            "workspace-github",
+            makePluginRegistrationSet({
+              needsYouSources: [{ id: "reviews", useItems: () => github }],
+            }),
+          ),
+      };
+
+      registrations[firstSource]();
+      renderPage();
+      await screen.findByText(
+        firstSource === "work" ? "Work review" : "GitHub review",
+      );
+      await act(async () =>
+        registrations[firstSource === "work" ? "github" : "work"](),
+      );
+      await screen.findByText("Work review");
+      await act(async () => publishArchive(true));
+      await waitFor(() => expect(screen.queryByText("Work review")).toBeNull());
+      expect(screen.queryByText("GitHub review")).toBeNull();
+      await act(async () => publishArchive(false));
+      const title = await screen.findByText("Work review");
+      expect(screen.queryByText("GitHub review")).toBeNull();
+      expect(screen.getByRole("button", { name: "All, 3" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Work, 1" })).toBeTruthy();
+      const row = title.closest("li");
+
+      if (row === null) throw new Error("Missing Work review row");
+      expect(row.getAttribute("data-needs-you-item")).toBe("work-original-id");
+      fireEvent.click(within(row).getByRole("button", { name: "Open" }));
+      expect(openWork).toHaveBeenCalledOnce();
+      expect(openGithub).not.toHaveBeenCalled();
+      fireEvent.click(within(row).getByRole("button", { name: "Archive" }));
+      await waitFor(() => expect(screen.queryByText("Work review")).toBeNull());
+      expect(screen.queryByText("GitHub review")).toBeNull();
+      expect(screen.getByRole("button", { name: "All, 2" })).toBeTruthy();
+      expect(dismissGithub).not.toHaveBeenCalled();
+      await act(async () => message.mock.calls[0]?.[1]?.undo?.());
+      await screen.findByText("Work review");
+      expect(screen.queryByText("GitHub review")).toBeNull();
+      expect(screen.getByRole("button", { name: "All, 3" })).toBeTruthy();
+    },
+  );
+
+  it("keeps a GitHub review archived when Work arrives and restores Work on Undo", async () => {
+    const message = vi
+      .spyOn(appToast, "message")
+      .mockReturnValue("toast-review");
+
+    const shared = {
+      repository: "example/work",
+      number: 418,
+      reviewer: "octocat",
+    };
+
+    function useGithubReviews({
+      includeArchivedReviewClaims = false,
+    }: {
+      includeArchivedReviewClaims?: boolean;
+    } = {}): readonly ExperimentalNeedsYouItem[] {
+      const [archived, setArchived] = useState(false);
+
+      return archived && !includeArchivedReviewClaims
+        ? []
+        : [
+            {
+              id: "github-review",
+              space: "tools",
+              kind: "review",
+              title: "GitHub review",
+              since: 20,
+              experimental_review: { ...shared, source: "github", archived },
+              open: vi.fn(),
+              dismiss: async () => {
+                setArchived(true);
+
+                return () => setArchived(false);
+              },
+            },
+          ];
+    }
+
+    setPluginSlotRegistrations(
+      "workspace-github",
+      makePluginRegistrationSet({
+        needsYouSources: [{ id: "reviews", useItems: useGithubReviews }],
+      }),
+    );
+    renderPage();
+
+    const row = (await screen.findByText("GitHub review")).closest("li");
+
+    if (row === null) throw new Error("Missing GitHub review row");
+    fireEvent.click(within(row).getByRole("button", { name: "Archive" }));
+    await waitFor(() => {
+      expect(screen.queryByText("GitHub review")).toBeNull();
+      expect(message).toHaveBeenCalledOnce();
+    });
+
+    await act(async () => {
+      setPluginSlotRegistrations(
+        "tasks",
+        makePluginRegistrationSet({
+          needsYouSources: [
+            {
+              id: "reviews",
+              useItems: () => [
+                {
+                  id: "work-review",
+                  space: "work",
+                  kind: "review",
+                  title: "Work review",
+                  since: 10,
+                  experimental_review: { ...shared, source: "work" },
+                  open: vi.fn(),
+                  dismiss: async () => () => {},
+                },
+              ],
+            },
+          ],
+        }),
+      );
+    });
+    expect(screen.queryByText("Work review")).toBeNull();
+    expect(screen.getByRole("button", { name: "All, 2" })).toBeTruthy();
+
+    await act(async () => message.mock.calls[0]?.[1]?.undo?.());
+    await screen.findByText("Work review");
+    expect(screen.queryByText("GitHub review")).toBeNull();
   });
 
   it("combines inbox and plugin items and filters by space", async () => {
