@@ -20,6 +20,7 @@ function createRepoFixture() {
   git(["init", "-b", "main"]);
   git(["config", "user.name", "Omnyo Test"]);
   git(["config", "user.email", "test@omnyo.local"]);
+  git(["config", "commit.gpgsign", "false"]);
 
   const save = (files, message = "update") => {
     for (const [relPath, content] of Object.entries(files)) {

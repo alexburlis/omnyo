@@ -35,3 +35,13 @@ export const LINUX_FEED_NAMES = Object.freeze({
 });
 
 export const PUBLIC_LINUX_RELEASE_URL = `https://github.com/${RELEASES_REPOSITORY}/releases/download/${LINUX_RELEASE_TAG}/`;
+
+export const ANDROID_RELEASE_TAG = "android";
+
+export const ANDROID_PACKAGE_NAME = "com.omnyohq.app";
+
+export const ANDROID_ALIAS_ASSET_NAME = "Omnyo-Android.apk";
+
+export const ANDROID_METADATA_NAME = "latest.json";
+
+export const PUBLIC_ANDROID_RELEASE_URL = `https://github.com/${RELEASES_REPOSITORY}/releases/download/${ANDROID_RELEASE_TAG}/`;

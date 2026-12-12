@@ -35,3 +35,13 @@ export const LINUX_FEED_NAMES: Readonly<{
 }>;
 
 export const PUBLIC_LINUX_RELEASE_URL: string;
+
+export const ANDROID_RELEASE_TAG: string;
+
+export const ANDROID_PACKAGE_NAME: string;
+
+export const ANDROID_ALIAS_ASSET_NAME: string;
+
+export const ANDROID_METADATA_NAME: string;
+
+export const PUBLIC_ANDROID_RELEASE_URL: string;

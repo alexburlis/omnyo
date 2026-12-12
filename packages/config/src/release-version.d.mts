@@ -40,3 +40,4 @@ export declare function compareReleaseVersions(
   right: string,
 ): -1 | 0 | 1;
 export declare function macBundleVersion(version: string): string;
+export declare function deriveAndroidVersionCode(version: string): number;

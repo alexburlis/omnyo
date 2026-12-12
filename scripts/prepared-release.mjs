@@ -13,6 +13,7 @@ import {
   withReleaseQueue,
 } from "./public-mac-release.mjs";
 import { prepareIos } from "./prepared-ios.mjs";
+import { assertPreparedVersionParity } from "./lib/release-version-parity.mjs";
 
 const execute = promisify(execFile);
 
@@ -67,6 +68,11 @@ export function parsePipeline([mode, ...args]) {
       version: string,
       "output-dir": string,
       "ios-job": string,
+      "windows-receipt": string,
+      "linux-receipt": string,
+      "android-receipt": string,
+      "require-desktop-lockstep": { type: "boolean" },
+      "require-mobile-lockstep": { type: "boolean" },
       "after-pr": string,
       "credential-overlay": string,
       "host-signing-overlay": string,
@@ -284,6 +290,11 @@ export async function runPipeline({
   const { mode, version } = options;
   const directory = resolve(options["output-dir"]);
   const jobPath = options["ios-job"];
+  const windowsReceiptPath = options["windows-receipt"];
+  const linuxReceiptPath = options["linux-receipt"];
+  const androidReceiptPath = options["android-receipt"];
+  const requireDesktopLockstep = Boolean(options["require-desktop-lockstep"]);
+  const requireMobileLockstep = Boolean(options["require-mobile-lockstep"]);
   const relay = Boolean(options["relay-assets"]);
   const publish = mode === "publish";
 
@@ -317,15 +328,53 @@ export async function runPipeline({
   const receiptPath = join(directory, "checks.json");
   const scope = { schema: 1, ...identity, checks, relay };
 
-  const verifyInputs = async (verifyOnly) => {
-    const ios = jobPath
-      ? await effects.ios({ jobPath, identity, verifyOnly })
-      : null;
+  const readCompanionReceipt = async (path, label) => {
+    if (!path) return null;
+    const resolved = resolve(path);
 
-    return { ...scope, ios };
+    if ((await effects.realpath(resolved)) !== resolved) {
+      throw new Error(`Expected a direct ${label} receipt path`);
+    }
+
+    return JSON.parse(await effects.readText(resolved));
+  };
+
+  const verifyInputs = async (verifyOnly) => {
+    const [ios, windows, linux, android] = await Promise.all([
+      jobPath ? effects.ios({ jobPath, identity, verifyOnly }) : null,
+      readCompanionReceipt(windowsReceiptPath, "windows"),
+      readCompanionReceipt(linuxReceiptPath, "linux"),
+      readCompanionReceipt(androidReceiptPath, "android"),
+    ]);
+
+    const hasCompanions =
+      windows !== null ||
+      linux !== null ||
+      android !== null ||
+      requireDesktopLockstep ||
+      requireMobileLockstep;
+
+    if (!hasCompanions) {
+      return { ...scope, ios };
+    }
+
+    const parity = assertPreparedVersionParity({
+      expectedVersion: version,
+      expectedCommit: sourceCommit,
+      mac: identity,
+      windows,
+      linux,
+      ios,
+      android,
+      requireDesktopLockstep,
+      requireMobileLockstep,
+    });
+
+    return { ...scope, ios, windows, linux, android, parity };
   };
 
   let verifiedIos;
+  let verifiedParity = null;
 
   const requireChecks = async () => {
     if ((await effects.realpath(receiptPath)) !== receiptPath)
@@ -341,6 +390,7 @@ export async function runPipeline({
         "Local verification differs from the selected source or channels",
       );
     verifiedIos = expected.ios;
+    verifiedParity = expected.parity ?? null;
   };
 
   try {
@@ -418,6 +468,7 @@ export async function runPipeline({
       feed: prepared.feed,
       relay,
       iosBuild: verifiedIos?.iosBuild ?? null,
+      ...(verifiedParity === null ? {} : { parity: verifiedParity }),
     };
 
     if (publish) {

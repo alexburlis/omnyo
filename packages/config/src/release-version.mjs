@@ -174,3 +174,15 @@ export function macBundleVersion(version) {
 
   return parsed.revision === null ? parsed.numeric : String(parsed.revision);
 }
+
+export function deriveAndroidVersionCode(version) {
+  const parsed = requireReleaseVersion(version);
+
+  if (parsed.minor >= 100 || parsed.patch >= 1000) {
+    throw new Error(
+      `Release version ${version} exceeds Android versionCode packing range (minor < 100, patch < 1000)`,
+    );
+  }
+
+  return parsed.major * 100_000 + parsed.minor * 1_000 + parsed.patch;
+}
