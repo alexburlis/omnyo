@@ -65,6 +65,12 @@ export interface AcpSessionModel {
   agentWorkSettled(stopReason: string): AcpSessionEvent[];
   currentAgentText(maxLength?: number): string | undefined;
   hasUnfinishedToolCalls(kind?: string): boolean;
+  detachAfterReply(
+    matches: (
+      call: AcpToolCallEntity,
+      laterExecutionCompleted: boolean,
+    ) => boolean,
+  ): string[];
   closeUnfinishedToolCalls(status: string): AcpSessionEvent[];
 }
 
@@ -878,6 +884,40 @@ export function createAcpSessionModel(
       }
 
       return combined.length > 0 ? combined : undefined;
+    },
+
+    detachAfterReply(matches) {
+      if (
+        currentMessage?.role !== "agent" ||
+        !currentMessage.content.some(
+          (block) =>
+            block.type === "text" &&
+            typeof block.text === "string" &&
+            block.text.trim() !== "",
+        )
+      ) {
+        return [];
+      }
+
+      const detached: string[] = [];
+
+      let laterExecutionCompleted = false;
+
+      for (const [id, call] of [...toolCalls].reverse()) {
+        if (call.kind === "execute" && call.status === "completed") {
+          laterExecutionCompleted = true;
+        }
+
+        if (
+          !isTerminalToolCallStatus(call.status) &&
+          matches(call, laterExecutionCompleted)
+        ) {
+          toolCalls.delete(id);
+          detached.push(id);
+        }
+      }
+
+      return detached;
     },
 
     hasUnfinishedToolCalls(kind?: string) {

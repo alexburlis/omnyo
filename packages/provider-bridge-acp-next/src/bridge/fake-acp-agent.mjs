@@ -953,6 +953,10 @@ async function handlePrompt(message) {
         "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 96h51m50s.\n",
       ),
     );
+  } else if (text.startsWith("turn-updates:")) {
+    for (const update of JSON.parse(text.slice("turn-updates:".length))) {
+      notifyUpdate(update);
+    }
   } else if (text.includes("pending-execute-then-antigravity-503")) {
     notifyUpdate({
       sessionUpdate: "tool_call",
