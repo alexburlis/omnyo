@@ -7,6 +7,15 @@ import {
   type ConnectCredential,
 } from "@omnyo/connect-client";
 
+export const BOT_ACCESS_COOKIE = "omnyo_bot_access";
+
+const CONNECT_COOKIES = new Set([
+  "__Secure-omnyo-connect.desktop_session",
+  "omnyo-connect.desktop_session",
+  "__Secure-bb-connect.desktop_session",
+  "bb-connect.desktop_session",
+]);
+
 const rpcSuccessSchema = z.object({
   ok: z.literal(true),
   result: z.object({
@@ -220,6 +229,7 @@ export function createAccountCookieSource(args: {
 export async function installConnectDesktopSession(args: {
   cookieStore: DesktopCookieStore;
   mintCookie: DesktopSessionCookieSource;
+  isCurrent?: () => boolean;
   remoteServerUrl: string;
 }): Promise<ConnectDesktopSessionResult> {
   const minted = await args.mintCookie();
@@ -230,6 +240,14 @@ export async function installConnectDesktopSession(args: {
 
   const { cookie } = minted;
   const remoteOrigin = new URL(args.remoteServerUrl).origin;
+
+  if (!CONNECT_COOKIES.has(cookie.name)) {
+    return failure("invalid_response", "Unexpected Connect session cookie");
+  }
+
+  if (args.isCurrent && !args.isCurrent()) {
+    return failure("request_rejected", "The active server changed");
+  }
 
   try {
     await args.cookieStore.set({
@@ -271,4 +289,40 @@ export async function installConnectDesktopSession(args: {
   }
 
   return { expiresAt: cookie.expiresAt, ok: true };
+}
+
+export async function leaveDesktopBotSession(args: {
+  origin: string;
+  cookies: Pick<DesktopCookieStore, "get"> & {
+    remove(url: string, name: string): Promise<void>;
+  };
+  fetch: (url: string, init: RequestInit) => Promise<Response>;
+  warn: (message: string) => void;
+}): Promise<void> {
+  const { cookies, origin } = args;
+  const sessions = await cookies.get({ name: BOT_ACCESS_COOKIE, url: origin });
+
+  if (sessions.length === 0) return;
+
+  try {
+    const response = await args.fetch(`${origin}/api/v1/system/bot-access`, {
+      method: "POST",
+      credentials: "include",
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
+      headers: {
+        "content-type": "application/json",
+        origin,
+        "x-omnyo-app-surface": "desktop",
+      },
+      body: JSON.stringify({ action: "logout" }),
+    });
+
+    if (!response.ok)
+      args.warn("The previous server did not confirm bot sign-out.");
+  } catch {
+    args.warn("Could not reach the previous server to end bot access.");
+  } finally {
+    await cookies.remove(origin, BOT_ACCESS_COOKIE);
+  }
 }

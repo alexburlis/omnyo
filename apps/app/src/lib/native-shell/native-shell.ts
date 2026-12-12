@@ -81,6 +81,7 @@ const KNOWN_CAPABILITIES: Record<NativeCapability, true> = {
   "share-file": true,
   "font-scale": true,
   "confirm-prompt": true,
+  "bot-access": true,
   appearance: true,
 };
 

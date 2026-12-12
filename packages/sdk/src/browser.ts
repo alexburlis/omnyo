@@ -24,6 +24,13 @@ export interface CreateBrowserOmnyoSdkArgs extends CreateBrowserTransportArgs {
 
 export type BrowserOmnyoSdk = OmnyoSdkAreas;
 
+export {
+  botAccessStateSchema,
+  type BotAccessCommand,
+  type BotAccessEntry,
+  type BotAccessState,
+} from "@omnyo/server-contract";
+
 export function createBrowserTransport(
   args: CreateBrowserTransportArgs = {},
 ): OmnyoSdkTransport {

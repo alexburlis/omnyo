@@ -26,6 +26,7 @@ export type ProbeFetch = (
 ) => Promise<{
   ok: boolean;
   status: number;
+  headers?: Pick<Headers, "get">;
   json(): Promise<unknown>;
 }>;
 
@@ -48,7 +49,10 @@ async function getJson(
   url: string,
   timeoutMs: number,
   extraHeaders?: Record<string, string>,
-): Promise<{ ok: true; body: unknown } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; body: unknown }
+  | { ok: false; error: string; localLogin?: boolean }
+> {
   try {
     const response = await fetchImpl(url, {
       headers: {
@@ -59,7 +63,14 @@ async function getJson(
     });
 
     if (!response.ok) {
-      return { ok: false, error: `HTTP ${response.status}` };
+      const localLogin =
+        response.status === 401 &&
+        response.headers?.get("x-omnyo-gate-reauth") !== "1" &&
+        z
+          .object({ code: z.literal("local_auth_required") })
+          .safeParse(await response.json().catch(() => null)).success;
+
+      return { ok: false, error: `HTTP ${response.status}`, localLogin };
     }
 
     try {
@@ -82,7 +93,13 @@ async function probeStep<T>(
   extraHeaders?: Record<string, string>,
 ): Promise<
   | { ok: true; data: T }
-  | { ok: false; serverUrl: string; stage: ProbeStage; error: string }
+  | {
+      ok: false;
+      serverUrl: string;
+      stage: ProbeStage;
+      error: string;
+      localLogin?: true;
+    }
 > {
   const response = await getJson(
     fetchImpl,
@@ -92,7 +109,13 @@ async function probeStep<T>(
   );
 
   if (!response.ok) {
-    return { ok: false, serverUrl: base, stage, error: response.error };
+    return {
+      ok: false,
+      serverUrl: base,
+      stage,
+      error: response.error,
+      ...(response.localLogin ? { localLogin: true } : {}),
+    };
   }
 
   const parsed = schema.safeParse(response.body);
@@ -137,7 +160,13 @@ export async function probeServer(
     extraHeaders,
   );
 
-  if (!config.ok) return config;
+  if (!config.ok) {
+    if (config.localLogin && extraHeaders === undefined) {
+      return { ok: true, serverUrl: base, advertisedServerUrl: null };
+    }
+
+    return config;
+  }
 
   return {
     ok: true,

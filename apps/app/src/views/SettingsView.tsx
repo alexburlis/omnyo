@@ -4,6 +4,7 @@ import { SettingsRootList } from "@/components/settings/SettingsRootList";
 import { SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
 import "@omnyo/shared-ui/icon-extended";
 import { defaultAppSettings } from "@omnyo/domain";
+import { BotAccessSettingsPage } from "@/components/settings/BotAccessSettingsPage";
 import { MobileAppSection } from "@/components/settings/MobileAppSection";
 import { MachineEnvironmentSettings } from "@/components/settings/MachineEnvironmentSettings";
 import { ProvidersSettingsSection } from "@/components/settings/ProvidersSettingsSection";
@@ -56,6 +57,7 @@ const pages = {
   "environment-variables": MachineEnvironmentSettings,
   updates: UpdatesSettingsSection,
   mobile: MobileAppSection,
+  "bot-access": BotAccessSettingsPage,
   marketplaces: MarketplacesSettingsSection,
   archived: ArchivedThreadsSettingsSection,
 } satisfies Record<CoreSettingsSectionId, React.ComponentType>;

@@ -111,6 +111,10 @@ const bridgeRequestSchema = z.discriminatedUnion("kind", [
       payload: shareFilePayloadSchema,
     })
     .strict(),
+  z.strictObject({
+    kind: z.literal("bot-access"),
+    payload: z.strictObject({ id: z.string().min(1).max(128) }),
+  }),
   z
     .object({
       kind: z.literal("refresh-auth"),

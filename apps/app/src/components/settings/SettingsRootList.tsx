@@ -21,8 +21,8 @@ const GROUPS: readonly {
   sections: readonly SettingsNavSection[];
 }[] = [
   { heading: "Preferences", sections: SETTINGS_NAV_SECTIONS.slice(0, 6) },
-  { heading: "Workspace", sections: SETTINGS_NAV_SECTIONS.slice(6, 11) },
-  { heading: "Updates & plugins", sections: SETTINGS_NAV_SECTIONS.slice(11) },
+  { heading: "Workspace", sections: SETTINGS_NAV_SECTIONS.slice(6, 12) },
+  { heading: "Updates & plugins", sections: SETTINGS_NAV_SECTIONS.slice(12) },
 ];
 
 const ROW_CLASS =
@@ -58,7 +58,7 @@ function RowContent({
 export function SettingsRootList() {
   const [filter, setFilter] = useState("");
   const preference = useThemePreference();
-  const isMember = useTeamMe().data?.role === "member";
+  const role = useTeamMe().data?.role;
   const normalizedFilter = filter.trim().toLocaleLowerCase();
 
   const appearance = { system: "System", light: "Light", dark: "Dark" }[
@@ -115,11 +115,11 @@ export function SettingsRootList() {
         </div>
       ) : null}
       {GROUPS.map((group) => {
-        const roleAllowed = isMember
-          ? group.sections.filter((section) =>
-              isMemberAllowedSettingsSection(section.id),
-            )
-          : group.sections;
+        const roleAllowed = group.sections.filter((section) =>
+          section.id === "bot-access"
+            ? role === "owner"
+            : role !== "member" || isMemberAllowedSettingsSection(section.id),
+        );
 
         const visible =
           normalizedFilter === ""

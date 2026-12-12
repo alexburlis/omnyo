@@ -1,3 +1,5 @@
+import type { MessageBoxOptions } from "electron";
+import { attachBotOwnerDialog } from "../src/bot-owner-dialog.js";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -139,6 +141,74 @@ afterEach(async () => {
 });
 
 describe("Omnyo app process", () => {
+  it("only accepts the current native decision across both child process hops", async () => {
+    const app = startOmnyoAppProcess({
+      bridgePath: join(__dirname, "fixtures", "bot-owner-bridge.mjs"),
+      cwd: __dirname,
+      env: { ...process.env, OMNYO_APP_SURFACE: "desktop" },
+      logLineLimit: 20,
+      runtime: {
+        executablePath: process.execPath,
+        kind: "direct",
+        mode: "node",
+      },
+    });
+
+    processes.push(app);
+    let firstNonce: string | null = null;
+    app.childProcess.on("message", (message: { nonce: string }) => {
+      firstNonce ??= message.nonce;
+    });
+
+    const aborted = vi.fn();
+
+    const decisions = vi
+      .fn<(options: MessageBoxOptions) => Promise<number>>(async () => 1)
+      .mockImplementationOnce(async () => 1)
+      .mockImplementationOnce(async () => {
+        app.childProcess.send({
+          channel: "omnyo-bot-owner/decision",
+          nonce: firstNonce,
+          allowed: true,
+        });
+
+        return 0;
+      })
+      .mockImplementationOnce(
+        async ({ signal }) =>
+          new Promise((resolve) => {
+            signal?.addEventListener("abort", () => {
+              aborted();
+              resolve(1);
+            });
+          }),
+      );
+
+    attachBotOwnerDialog(app.childProcess, decisions);
+    expect((await app.exit).code).toBe(0);
+    expect(app.logs.text().split("\n")).toEqual([
+      "allowed",
+      "denied",
+      "denied",
+      "allowed",
+    ]);
+    expect(aborted).toHaveBeenCalledOnce();
+    expect(decisions).toHaveBeenCalledTimes(4);
+    expect(decisions).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        buttons: ["Decline", "Allow bot administration"],
+        defaultId: 0,
+        cancelId: 0,
+        message: expect.stringContaining("Local browser"),
+        detail: expect.stringMatching(
+          /Alex[\s\S]+This Mac[\s\S]+abcdef12[\s\S]+seven days/u,
+        ),
+      }),
+    );
+    expect(app.logs.text()).not.toContain(firstNonce);
+  });
+
   it("uses the dev Node executable without Electron node mode", () => {
     const env = createOmnyoAppProcessEnv({
       env: {

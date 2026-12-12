@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { humanActionContext } from "../services/system/bot-access.js";
 import { BOOT_COMPACT_HEADER_NAME } from "@omnyo/config/app-surface";
 import { clearPluginHomeThreads } from "@omnyo/db";
 import type { PluginUpdateJobs } from "../services/plugins/plugin-update-jobs.js";
@@ -11,6 +12,7 @@ import type { createNodeWebSocket } from "@hono/node-ws";
 import type { WSContext, WSMessageReceive, WSEvents } from "hono/ws";
 import {
   OMNYO_HTTP_CALLER_USER_CONTEXT_KEY,
+  OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY,
   OMNYO_HTTP_CALLER_SURFACE_CONTEXT_KEY,
   type PluginCliContext,
   type ExperimentalPluginWebSocket,
@@ -1564,6 +1566,16 @@ export function registerPluginRoutes(
       getRequestCallerSurface(context, callerResolution.caller) as never,
     );
 
+    if (
+      callerResolution.caller.kind === "client" &&
+      (auth === "local" || auth === "local-binary")
+    ) {
+      context.set(
+        OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY as never,
+        (() => humanActionContext(context)) as never,
+      );
+    }
+
     return plugins.invokeHttpRoute(fresh.owner, fresh.value, context);
   });
 
@@ -1662,6 +1674,7 @@ export function registerPluginRoutes(
       context.req.raw.signal,
       getRequestPrincipal(context),
       getRequestCallerSurface(context, callerResolution.caller),
+      () => humanActionContext(context),
     );
 
     if (!outcome.ok) {

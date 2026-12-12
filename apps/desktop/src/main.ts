@@ -219,12 +219,15 @@ import {
   type ConnectServerSyncSkipReason,
 } from "./connect-server-sync.js";
 import {
+  BOT_ACCESS_COOKIE,
   createAccountCookieSource,
+  leaveDesktopBotSession,
   createCredentialCookieSource,
   createLocalServerCookieSource,
   installConnectDesktopSession,
   type ConnectDesktopSessionResult,
 } from "./connect-desktop-session.js";
+import { attachBotOwnerDialog } from "./bot-owner-dialog.js";
 import { CONNECT_ACCOUNT_SESSION_COOKIE } from "./connect-account-cookie.js";
 import {
   createConnectCredentialCache,
@@ -1355,6 +1358,12 @@ function buildServerMenuArgs(): ServerMenuArgs {
     selectServer(serverId) {
       void setActiveServerTarget(serverId);
     },
+    ...(serverTargetStore?.getTarget().kind === "connect"
+      ? {
+          signInToConnect: () =>
+            openConnectSignIn(getFocusedApplicationWindow()),
+        }
+      : {}),
     servers: buildMenuServerItems(connectServers),
     setServerUrl() {
       void openSetServerUrlDialog();
@@ -1734,7 +1743,10 @@ function startSystemNotifications(serverUrl: string): void {
         url: serverUrl,
       });
 
-      return cookies.map(({ name, value }) => `${name}=${value}`).join("; ");
+      return cookies
+        .filter((cookie) => cookie.name !== BOT_ACCESS_COOKIE)
+        .map(({ name, value }) => `${name}=${value}`)
+        .join("; ");
     },
     getHeaders: () =>
       readDesktopLocalAuthHeaders({
@@ -1952,13 +1964,61 @@ async function authenticateConnectTarget(
   remoteServerUrl: string,
   targetHandle: string,
   isCurrent: () => boolean,
+  signIn: "automatic" | "account" = "automatic",
 ): Promise<ConnectDesktopSessionResult> {
   const cookieStore = session.defaultSession.cookies;
   let cachedFailure: ConnectDesktopSessionResult | null = null;
 
+  const accountUrl = deriveConnectBaseUrl(remoteServerUrl);
+
+  const accountCookieName = CONNECT_ACCOUNT_SESSION_COOKIE;
+
+  const accountCookies = await cookieStore.get({
+    name: accountCookieName,
+    url: accountUrl,
+  });
+
+  const accountCookie = accountCookies.find(
+    (cookie) => cookie.name === accountCookieName,
+  );
+
+  if (accountCookie !== undefined) {
+    const accountResult = await installConnectDesktopSession({
+      cookieStore,
+      isCurrent,
+      mintCookie: createAccountCookieSource({
+        accountCookie,
+        remoteServerUrl,
+        targetHandle,
+      }),
+      remoteServerUrl,
+    });
+
+    if (signIn === "account" && accountResult.ok && isCurrent()) {
+      await cookieStore.remove(remoteServerUrl, "__Host-omnyo-gate");
+    }
+
+    if (
+      signIn === "account" ||
+      accountResult.ok ||
+      accountResult.code !== "unauthorized"
+    ) {
+      return accountResult;
+    }
+
+    cachedFailure = accountResult;
+  } else if (signIn === "account") {
+    return {
+      code: "unauthorized",
+      detail: "Omnyo Connect sign-in is no longer valid",
+      ok: false,
+    };
+  }
+
   if (cachedConnectCredential !== null) {
     const cachedResult = await installConnectDesktopSession({
       cookieStore,
+      isCurrent,
       mintCookie: createCredentialCookieSource({
         credential: cachedConnectCredential,
       }),
@@ -1994,60 +2054,12 @@ async function authenticateConnectTarget(
   const movedCredential = await readLocalServerMoveCredential(remoteServerUrl);
 
   if (movedCredential !== null) {
-    const movedResult = await installConnectDesktopSession({
+    return installConnectDesktopSession({
       cookieStore,
-      mintCookie: createCredentialCookieSource({
-        credential: movedCredential,
-      }),
+      isCurrent,
+      mintCookie: createCredentialCookieSource({ credential: movedCredential }),
       remoteServerUrl,
     });
-
-    if (movedResult.ok || movedResult.code !== "unauthorized") {
-      return movedResult;
-    }
-
-    cachedFailure = movedResult;
-  }
-
-  const accountUrl = deriveConnectBaseUrl(remoteServerUrl);
-
-  const accountCookieName = CONNECT_ACCOUNT_SESSION_COOKIE;
-
-  const accountCookies = await cookieStore.get({
-    name: accountCookieName,
-    url: accountUrl,
-  });
-
-  const accountCookie = accountCookies.find(
-    (cookie) => cookie.name === accountCookieName,
-  );
-
-  if (accountCookie !== undefined) {
-    const accountResult = await installConnectDesktopSession({
-      cookieStore,
-      mintCookie: createAccountCookieSource({
-        accountCookie,
-        remoteServerUrl,
-        targetHandle,
-      }),
-      remoteServerUrl,
-    });
-
-    if (accountResult.ok || accountResult.code !== "unauthorized") {
-      return accountResult;
-    }
-
-    cachedFailure = accountResult;
-  }
-
-  if (movedCredential !== null) {
-    return (
-      cachedFailure ?? {
-        code: "unauthorized",
-        detail: "Omnyo Connect rejected this app",
-        ok: false,
-      }
-    );
   }
 
   const localRuntimeReady = await ensureBuiltinRuntimeAttached();
@@ -2065,6 +2077,7 @@ async function authenticateConnectTarget(
 
   const localResult = await installConnectDesktopSession({
     cookieStore,
+    isCurrent,
     mintCookie: createLocalServerCookieSource({
       headers: readDesktopLocalAuthHeaders({
         dataDir: builtinDataDir,
@@ -2348,6 +2361,15 @@ async function runStartupAction(
   }
 }
 
+async function endBotAccess(origin: string): Promise<void> {
+  await leaveDesktopBotSession({
+    origin,
+    cookies: session.defaultSession.cookies,
+    fetch: (url, init) => net.fetch(url, init),
+    warn: (message) => desktopLogger.warn(`[desktop] ${message}`),
+  });
+}
+
 function openConnectSignIn(parentWindow: BrowserWindow | null): void {
   const target = serverTargetStore?.getTarget();
 
@@ -2406,7 +2428,7 @@ function openConnectSignIn(parentWindow: BrowserWindow | null): void {
       currentTarget?.kind === "connect" &&
       currentTarget.server.url === targetUrl
     ) {
-      void applyServerTarget();
+      void applyServerTarget("account");
     }
   };
 
@@ -2416,13 +2438,8 @@ function openConnectSignIn(parentWindow: BrowserWindow | null): void {
 
     if (connectSignInWindow === signInWindow) connectSignInWindow = null;
   });
-  void session.defaultSession.cookies
-    .remove(accountUrl, cookieName)
-    .catch((error: unknown) => {
-      desktopLogger.warn(
-        `[desktop] could not clear Omnyo Connect sign-in: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    })
+  void endBotAccess(new URL(targetUrl).origin)
+    .then(() => session.defaultSession.cookies.remove(accountUrl, cookieName))
     .then(async () => {
       if (!signInWindow.isDestroyed()) {
         await signInWindow.loadURL(signInUrl.toString());
@@ -2477,7 +2494,9 @@ async function loadServerMovedView(move: DesktopServerMove): Promise<void> {
   });
 }
 
-async function applyServerTarget(): Promise<void> {
+async function applyServerTarget(
+  signIn: "automatic" | "account" = "automatic",
+): Promise<void> {
   workflowImportServerUrl = null;
   startupErrorPage = null;
   desktopBrowserBrokerClient?.reconnect();
@@ -2490,6 +2509,13 @@ async function applyServerTarget(): Promise<void> {
   serverTargetGeneration += 1;
   const generation = serverTargetGeneration;
   const isCurrent = (): boolean => serverTargetGeneration === generation;
+  const previous = parseHttpOrigin(currentWindowUrl);
+
+  if (previous !== null && previous !== parseHttpOrigin(activeServerOrigin())) {
+    await endBotAccess(previous);
+
+    if (!isCurrent()) return;
+  }
 
   if (serverTargetStore.getTarget().kind === "builtin") {
     await serverMoveCoordinator.activateIfLocked();
@@ -2541,6 +2567,7 @@ async function applyServerTarget(): Promise<void> {
       target.server.url,
       target.server.handle,
       isCurrent,
+      signIn,
     );
 
     if (!isCurrent()) {
@@ -3533,6 +3560,21 @@ async function spawnOwnedRuntime(
       platform: process.platform,
       processExecPath: process.execPath,
     }),
+  });
+
+  attachBotOwnerDialog(omnyoProcess.childProcess, async (options) => {
+    if (quitting || currentRuntime?.appProcess !== omnyoProcess) return 0;
+    const generation = serverTargetGeneration;
+    const parent = getFocusedApplicationWindow();
+
+    if (parent === null) return 0;
+    const result = await dialog.showMessageBox(parent, options);
+
+    return !quitting &&
+      generation === serverTargetGeneration &&
+      currentRuntime?.appProcess === omnyoProcess
+      ? result.response
+      : 0;
   });
 
   const runtime: DesktopRuntime = {

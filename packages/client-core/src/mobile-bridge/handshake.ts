@@ -22,6 +22,7 @@ export const NATIVE_CAPABILITIES = [
   "open-native",
   "keep-awake",
   "refresh-auth",
+  "bot-access",
   "open-settings",
   "share-file",
   "font-scale",
