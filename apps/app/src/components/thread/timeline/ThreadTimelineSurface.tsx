@@ -261,14 +261,11 @@ export function ThreadTimelineSurface({
     SHORT_LIVED_STATUS_DELAY_MS,
   );
 
-  const statusInComposer = ongoingIndicatorPlacement === "composer";
   const hasPendingTodoSteps = (pendingTodos?.items.length ?? 0) > 0;
 
   const isOngoingIndicatorVisible =
     showWorkingIndicator &&
-    (!statusInComposer ||
-      activeThinkingDetails !== undefined ||
-      hasPendingTodoSteps) &&
+    ongoingIndicatorPlacement === "timeline" &&
     (timelineRowsWithPendingStop.length > 0 || isOngoingIndicatorSustained);
 
   const showLoadOlderRows =
@@ -379,24 +376,23 @@ export function ThreadTimelineSurface({
           ) : null}
           {showCatchUpIndicator ? <DelayedCatchUpIndicator /> : null}
           <HeightTransition visible={isOngoingIndicatorVisible}>
-            <TimelineWorkingIndicator
-              key={ongoingIndicatorKey}
-              details={activeThinkingDetails}
-              reasoningId={activeThinking?.id}
-              isThinking={showActiveThinking}
-              label={liveActivity.label}
-              pendingTodos={pendingTodos}
-              startedAt={
-                hasPendingTodoSteps
-                  ? (liveActivity.startedAt ??
-                    activeTurnStartedAt(visibleTimelineRows) ??
-                    undefined)
-                  : statusInComposer
-                    ? undefined
+            {ongoingIndicatorPlacement === "timeline" ? (
+              <TimelineWorkingIndicator
+                key={ongoingIndicatorKey}
+                details={activeThinkingDetails}
+                reasoningId={activeThinking?.id}
+                isThinking={showActiveThinking}
+                label={liveActivity.label}
+                pendingTodos={pendingTodos}
+                startedAt={
+                  hasPendingTodoSteps
+                    ? (liveActivity.startedAt ??
+                      activeTurnStartedAt(visibleTimelineRows) ??
+                      undefined)
                     : liveActivity.startedAt
-              }
-              statusInComposer={statusInComposer}
-            />
+                }
+              />
+            ) : null}
           </HeightTransition>
         </ConversationTimeline>
       </PreviewAnnouncementsProvider>

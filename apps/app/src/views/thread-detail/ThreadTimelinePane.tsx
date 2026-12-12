@@ -41,7 +41,7 @@ export function ThreadTimelinePane({
           loadOlderTimelineRows={surface.onLoadOlderRows}
         />
       }
-      surface={{ ...surface, ongoingIndicatorPlacement: "composer" }}
+      surface={surface}
       viewState={viewState}
     />
   );

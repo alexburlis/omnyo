@@ -1464,6 +1464,24 @@ html[data-window-vibrancy]
     var(--motion-ease-out) both;
 }
 
+@keyframes omnyo-composer-glow-pulse {
+  50% {
+    opacity: 0.6;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-composer-working="open"][data-timeline-activity]
+    > .omnyo-composer-working-frame
+    > [data-composer-prompt-visible]::after {
+    animation:
+      omnyo-composer-glow-in var(--motion-duration-slow) var(--motion-ease-out)
+        backwards,
+      omnyo-composer-glow-pulse 3.2s ease-in-out var(--motion-duration-slow)
+        infinite;
+  }
+}
+
 [data-composer-working="closed"]
   > .omnyo-composer-working-frame
   > [data-composer-prompt-visible]::after {

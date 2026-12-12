@@ -9,13 +9,17 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { ActiveThinking, ThreadTimelinePendingTodos } from "@omnyo/domain";
+import { summarizeLiveActivity } from "@/components/thread/timeline/live-activity";
 import type { TimelineRow } from "@omnyo/server-contract";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import { LiveDurationText } from "@/components/thread/timeline/LiveDurationText";
 import { useIsOverflowing } from "@/components/thread/timeline/conversation-message-overflow";
 
-export interface ComposerWorkingState {
+export type ComposerWorkingState = "timeline" | ComposerWorkingTabState;
+
+interface ComposerWorkingTabState {
   label: string;
   detail: string;
   thinking: boolean;
@@ -46,8 +50,39 @@ export function activeTurnStartedAt(
   return startedAt;
 }
 
+export function resolveComposerWorkingState({
+  activeThinking,
+  rows,
+  pendingTodos,
+}: {
+  activeThinking: ActiveThinking | null;
+  rows: readonly TimelineRow[];
+  pendingTodos: ThreadTimelinePendingTodos | null;
+}): ComposerWorkingState {
+  if (pendingTodos?.items.length) return "timeline";
+
+  const activity = summarizeLiveActivity({
+    activeThinking,
+    rows,
+    label: undefined,
+  });
+
+  if (activity.isThinking && activeThinking?.text.trim()) return "timeline";
+
+  const label =
+    activity.label ?? (activity.isThinking ? "Thinking" : "Working");
+
+  return {
+    label,
+    detail: activity.detail ?? label,
+    thinking: activity.isThinking,
+    startedAt: activity.startedAt ?? activeTurnStartedAt(rows),
+  };
+}
+
 interface ComposerWorkingContextValue {
-  shown: ComposerWorkingState | null;
+  tab: ComposerWorkingTabState | null;
+  timelineActivity: boolean;
   visible: boolean;
   allowQueueHost: boolean;
   queueHostClaimed: boolean;
@@ -72,7 +107,10 @@ export function ComposerWorkingProvider({
 
   if (
     state !== null &&
+    state !== shown &&
     (shown === null ||
+      shown === "timeline" ||
+      state === "timeline" ||
       shown.label !== state.label ||
       shown.detail !== state.detail ||
       shown.thinking !== state.thinking ||
@@ -100,7 +138,8 @@ export function ComposerWorkingProvider({
 
   const value = useMemo(
     () => ({
-      shown,
+      tab: shown === "timeline" ? null : shown,
+      timelineActivity: shown === "timeline",
       visible,
       allowQueueHost,
       queueHostClaimed: allowQueueHost && queueHostClaims > 0,
@@ -124,16 +163,22 @@ export function ComposerWorkingDock({
   showActivity?: boolean;
 }) {
   const working = useContext(ComposerWorkingContext);
-  const shown = working?.shown ?? null;
+  const tab = working?.tab ?? null;
+  const timelineActivity = working?.timelineActivity ?? false;
   const visible = working?.visible ?? false;
 
   const tabOnComposer =
-    showActivity && shown !== null && !working?.queueHostClaimed;
+    showActivity && tab !== null && !working?.queueHostClaimed;
 
   return (
     <div
+      data-timeline-activity={timelineActivity ? "" : undefined}
       data-composer-working={
-        shown === null ? undefined : visible ? "open" : "closed"
+        tab === null && !timelineActivity
+          ? undefined
+          : visible
+            ? "open"
+            : "closed"
       }
       className={cn(
         "relative transition-[padding-top] duration-(--motion-duration-base) ease-smooth motion-reduce:transition-none",
@@ -141,11 +186,11 @@ export function ComposerWorkingDock({
       )}
     >
       {tabOnComposer ? (
-        <ComposerWorkingTab state={shown} visible={visible} />
+        <ComposerWorkingTab state={tab} visible={visible} />
       ) : null}
       <div className="omnyo-composer-working-frame relative">
         {children}
-        {shown === null ? null : (
+        {tab === null ? null : (
           <span aria-hidden="true" className="omnyo-composer-working-sweep" />
         )}
       </div>
@@ -162,8 +207,9 @@ export function ComposerWorkingQueueHost({
 }) {
   const working = useContext(ComposerWorkingContext);
   const claimQueueHost = working?.claimQueueHost;
+  const tab = working?.tab ?? null;
   const hosting = active && working?.allowQueueHost === true;
-  const tabOnComposer = !hosting && working?.visible === true;
+  const tabOnComposer = !hosting && tab !== null && working?.visible === true;
 
   useLayoutEffect(() => {
     if (!hosting || claimQueueHost === undefined) return;
@@ -171,7 +217,7 @@ export function ComposerWorkingQueueHost({
     return claimQueueHost();
   }, [claimQueueHost, hosting]);
 
-  const shown = hosting ? (working?.shown ?? null) : null;
+  const shown = hosting ? tab : null;
   const visible = working?.visible ?? false;
 
   return (
@@ -202,7 +248,7 @@ function ComposerWorkingTab({
   state,
   visible,
 }: {
-  state: ComposerWorkingState;
+  state: ComposerWorkingTabState;
   visible: boolean;
 }) {
   const label = trimEllipsis(state.label);

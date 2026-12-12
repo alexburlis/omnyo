@@ -178,10 +178,7 @@ import {
   type WorkspaceChangedFileSelection,
 } from "@/components/workspace/workspace-change-summary";
 import { FloatingThreadGoal } from "@/components/promptbox/banner/ThreadGoalCard";
-import {
-  activeTurnStartedAt,
-  type ComposerWorkingState,
-} from "@/components/promptbox/ComposerWorkingTab";
+import { resolveComposerWorkingState } from "@/components/promptbox/ComposerWorkingTab";
 import {
   ThreadCompanionHost,
   ThreadPaneTopOverlay,
@@ -244,7 +241,6 @@ import {
   ThreadTimelineSurface,
   type HostConnectionNotice,
 } from "@/components/thread/timeline/ThreadTimelineSurface";
-import { summarizeLiveActivity } from "@/components/thread/timeline/live-activity";
 import {
   shouldLoadThreadStorageFileList,
   useThreadStorageViewer,
@@ -3323,42 +3319,18 @@ function ThreadDetailViewContent(
     isRunningThreadRuntimeDisplayStatus(thread.runtime.displayStatus) &&
     !isThreadTimelinePending;
 
-  const composerLiveActivity = showOngoingIndicator
-    ? summarizeLiveActivity({
+  const timelineTodos =
+    thread.archivedAt === null && threadEnvironmentGoneStatus === null
+      ? pendingTodos
+      : null;
+
+  const composerWorking = showOngoingIndicator
+    ? resolveComposerWorkingState({
         activeThinking,
-        label: undefined,
-        rows: timelineRows,
+        rows: displayedTimelineRows,
+        pendingTodos: timelineTodos,
       })
     : null;
-
-  const composerWorkingBaseLabel =
-    composerLiveActivity?.label ??
-    (composerLiveActivity?.isThinking ? "Thinking" : "Working");
-
-  const activeTodoItems = pendingTodos?.items ?? [];
-  const hasActiveTodoSteps = activeTodoItems.length > 0;
-
-  const completedTodoCount = activeTodoItems.filter(
-    (item) => item.status === "completed",
-  ).length;
-
-  const activeTodoStepText =
-    activeTodoItems.find((item) => item.status === "in_progress")?.text ?? null;
-
-  const composerWorkingLabel = hasActiveTodoSteps
-    ? `${completedTodoCount}/${activeTodoItems.length} steps · ${activeTodoStepText ?? composerWorkingBaseLabel}`
-    : composerWorkingBaseLabel;
-
-  const composerWorking: ComposerWorkingState | null =
-    composerLiveActivity === null
-      ? null
-      : {
-          label: composerWorkingLabel,
-          detail: composerLiveActivity.detail ?? composerWorkingLabel,
-          thinking: composerLiveActivity.isThinking,
-          startedAt:
-            composerLiveActivity.startedAt ?? activeTurnStartedAt(timelineRows),
-        };
 
   const composerFooter = (
     <AfterThreadReadPaint fallback={loadingComposer}>
@@ -3381,7 +3353,7 @@ function ThreadDetailViewContent(
         pendingInteractions={pendingInteractions}
         queuedMessageCount={thread.queuedMessageCount}
         pendingTodos={pendingTodos}
-        hideTodoCard={showOngoingIndicator && hasActiveTodoSteps}
+        hideTodoCard={composerWorking === "timeline"}
         activePromptMode={activePromptMode}
         providerCommands={providerCommands}
         sessionOptions={sessionOptions}
@@ -3692,11 +3664,9 @@ function ThreadDetailViewContent(
                 resolveMentionLink,
                 readOnly: isReadOnlyDisplay,
                 showOngoingIndicator,
-                pendingTodos:
-                  thread.archivedAt === null &&
-                  threadEnvironmentGoneStatus === null
-                    ? pendingTodos
-                    : null,
+                ongoingIndicatorPlacement:
+                  composerWorking === "timeline" ? "timeline" : "composer",
+                pendingTodos: timelineTodos,
                 timelineRows: displayedTimelineRows,
                 isStopping: thread.status === "stopping",
                 stoppingAnchorAt: thread.updatedAt,
