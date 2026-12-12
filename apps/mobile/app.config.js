@@ -9,8 +9,59 @@ const {
 module.exports = ({ config }) => {
   const variant = process.env.OMNYO_MOBILE_VARIANT ?? "production";
 
-  if (!["production", "dev", "private"].includes(variant)) {
-    throw new Error("OMNYO_MOBILE_VARIANT must be production, dev or private");
+  if (!["production", "dev", "private", "public"].includes(variant)) {
+    throw new Error(
+      "OMNYO_MOBILE_VARIANT must be production, dev, private or public",
+    );
+  }
+
+  if (variant === "public") {
+    const version = process.env.OMNYO_PUBLIC_MOBILE_VERSION;
+    const versionCodeRaw = process.env.OMNYO_PUBLIC_ANDROID_VERSION_CODE;
+
+    if (!version || !/^\d+\.\d+\.\d+$/u.test(version)) {
+      throw new Error("OMNYO_PUBLIC_MOBILE_VERSION must be X.Y.Z");
+    }
+
+    if (!versionCodeRaw || !/^[1-9]\d*$/u.test(versionCodeRaw)) {
+      throw new Error(
+        "OMNYO_PUBLIC_ANDROID_VERSION_CODE must be a positive integer",
+      );
+    }
+
+    const googleServicesFile = process.env.GOOGLE_SERVICES_JSON
+      ? resolve(process.env.GOOGLE_SERVICES_JSON)
+      : null;
+
+    if (googleServicesFile && !existsSync(googleServicesFile)) {
+      throw new Error(
+        "GOOGLE_SERVICES_JSON must point to an existing Firebase configuration file",
+      );
+    }
+
+    return {
+      ...config,
+      name: "Omnyo",
+      slug: "omnyo",
+      scheme: "omnyo",
+      owner: undefined,
+      version,
+      extra: {
+        ...config.extra,
+        omnyoMobileVariant: variant,
+      },
+      plugins: ["./plugins/with-android-release-signing", ...config.plugins],
+      ios: {
+        ...config.ios,
+        bundleIdentifier: "com.omnyohq.app",
+      },
+      android: {
+        ...config.android,
+        package: "com.omnyohq.app",
+        versionCode: Number(versionCodeRaw),
+        googleServicesFile: googleServicesFile ?? undefined,
+      },
+    };
   }
 
   if (variant === "private") {
