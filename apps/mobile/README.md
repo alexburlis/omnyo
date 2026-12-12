@@ -628,13 +628,15 @@ push key); nobody needs a local Xcode signing setup to ship.
   `eas build -p ios --profile <profile> [--auto-submit]` with
   `EXPO_TOKEN`. EAS builds, then uploads to TestFlight; the job waits for
   both and fails when either fails. Logs are on expo.dev under the project's
-  Builds and Submissions (the run summary links them). After a submit, the
-  job runs `scripts/testflight-distribute.mjs`, which waits for App Store
-  Connect to process the build, submits it for Beta App Review when it has
-  none, and adds it to the external group named by the `external_group`
-  input (default `External testers`; empty skips the step). Run the script
-  by hand with `node scripts/testflight-distribute.mjs --version X.Y.Z
---build N` from `apps/mobile` with the `.p8` in place.
+  Builds and Submissions (the run summary links them). Owner-only Internal
+  TestFlight via `private-ship.mjs --release` is the default iOS channel and
+  needs no Beta App Review. If distributing a build explicitly with
+  `scripts/testflight-distribute.mjs`, pass `--group <name>` (plus
+  `--allow-external` for any non-internal group and Beta App Review
+  submission) — the script has no external default group and refuses external
+  groups without `--allow-external`. Run it by hand with `node
+  scripts/testflight-distribute.mjs --version X.Y.Z --build N --group <name>
+  [--allow-external]` from `apps/mobile` with the `.p8` in place.
   Run it alone from the Actions tab ("Mobile iOS (EAS)") or
   `gh workflow run mobile-ios-eas.yml -f profile=production -f submit=true`.
   The nightly `publish-bb-app.yml` calls the same workflow after the npm

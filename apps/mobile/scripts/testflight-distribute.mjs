@@ -1,23 +1,33 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { createSign } from "node:crypto";
+import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 const ASC_BASE_URL = "https://api.appstoreconnect.apple.com";
 
 const POLL_INTERVAL_MS = 30_000;
 
-function parseArgs(argv) {
+/** Parse CLI arguments for TestFlight group distribution. */
+export function parseArgs(argv) {
   const options = {
     version: "",
     build: "",
-    group: "External testers",
+    group: "",
+    allowExternal: false,
     keyPath: "./asc-api-key.p8",
     timeoutMinutes: 45,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
+
+    if (flag === "--allow-external") {
+      options.allowExternal = true;
+      continue;
+    }
+
     const value = argv[index + 1];
 
     switch (flag) {
@@ -52,7 +62,9 @@ function parseArgs(argv) {
   }
 
   if (!options.group) {
-    throw new Error("--group must be a beta group name.");
+    throw new Error(
+      "--group is required (internal TestFlight is the default; pass --allow-external explicitly for external groups).",
+    );
   }
 
   if (!Number.isFinite(options.timeoutMinutes) || options.timeoutMinutes <= 0) {
@@ -60,6 +72,15 @@ function parseArgs(argv) {
   }
 
   return options;
+}
+
+/** Reject external TestFlight group distribution unless explicitly unlocked. */
+export function assertGroupAllowed(group, { groupName, allowExternal }) {
+  if (!group?.isInternal && !allowExternal) {
+    throw new Error(
+      `Refusing to distribute to external TestFlight group '${groupName}' without --allow-external (internal TestFlight is the default).`,
+    );
+  }
 }
 
 function readSubmitConfig() {
@@ -229,6 +250,10 @@ async function main() {
   const request = createClient({ keyId, issuerId, privateKey });
 
   const group = await findBetaGroup(request, appId, options.group);
+  assertGroupAllowed(group, {
+    groupName: options.group,
+    allowExternal: options.allowExternal,
+  });
 
   const build = await waitForBuild(request, {
     appId,
@@ -265,7 +290,15 @@ async function main() {
   );
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+const isDirectRun =
+  process.argv[1] &&
+  process.argv[1] !== "-" &&
+  realpathSync(resolve(process.argv[1])) ===
+    realpathSync(fileURLToPath(import.meta.url));
+
+if (isDirectRun) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  });
+}
