@@ -2685,6 +2685,10 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         ? null
         : callerContext(user, surface);
 
+      const passiveWait =
+        owner.pluginId === "omnyo-account" &&
+        method === "omnyo-account.v1.waitForStatusChange";
+
       const outcome = await invokeWrapped(
         owner,
         `rpc ${method}`,
@@ -2722,6 +2726,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
               );
         },
         signal ?? undefined,
+        passiveWait ? { passiveWait: true } : undefined,
       );
 
       if (outcome.ok) return { ok: true, result: outcome.value };

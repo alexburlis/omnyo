@@ -725,6 +725,11 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   const disposalFailures = new Set<string>();
   const executingInstances = new Set<LoadedPlugin>();
 
+  const passiveWaitInvocations = new WeakMap<
+    LoadedPlugin,
+    Set<Promise<void>>
+  >();
+
   function frameworkHeld(row: InstalledPluginRow): boolean {
     return (
       isServerMoveFrozen(deps.db) &&
@@ -736,10 +741,18 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   function getMaintenanceActivity() {
     return {
       pluginLoads: pendingLoads,
-      pluginInvocations: [...executingInstances].reduce(
-        (total, instance) => total + instance.invocations.size,
-        0,
-      ),
+      pluginInvocations: [...executingInstances].reduce((total, instance) => {
+        if (
+          instance.stopping.signal.aborted ||
+          instance.released.signal.aborted
+        ) {
+          return total + instance.invocations.size;
+        }
+
+        const passiveCount = passiveWaitInvocations.get(instance)?.size ?? 0;
+
+        return total + Math.max(0, instance.invocations.size - passiveCount);
+      }, 0),
       hungServices:
         [...hungServices.values()].reduce(
           (total, hung) => total + hung.size,
@@ -1411,6 +1424,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     label: string,
     run: (signal: AbortSignal) => T | Promise<T>,
     callerSignal?: AbortSignal,
+    options?: { passiveWait?: boolean },
   ): Promise<PluginInvocationOutcome<T>> {
     const id = instance.pluginId;
 
@@ -1458,9 +1472,28 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     );
 
     instance.invocations.add(settled);
+
+    if (options?.passiveWait === true) {
+      let passive = passiveWaitInvocations.get(instance);
+
+      if (passive === undefined) {
+        passive = new Set();
+        passiveWaitInvocations.set(instance, passive);
+      }
+
+      passive.add(settled);
+    }
+
     executingInstances.add(instance);
     void settled.then(() => {
       instance.invocations.delete(settled);
+      const passive = passiveWaitInvocations.get(instance);
+
+      if (passive !== undefined) {
+        passive.delete(settled);
+
+        if (passive.size === 0) passiveWaitInvocations.delete(instance);
+      }
 
       if (instance.invocations.size === 0) executingInstances.delete(instance);
       const elapsedMs = performance.now() - startedAt;

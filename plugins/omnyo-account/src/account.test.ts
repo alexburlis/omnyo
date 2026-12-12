@@ -651,6 +651,29 @@ describe("omnyo-account.v1.waitForStatusChange", () => {
     await expect(waiting).resolves.toEqual(current);
   });
 
+  it("settles immediately when the caller or plugin abort signal fires", async () => {
+    const host = await loadAccount();
+    const current = await status(host);
+    const controller = new AbortController();
+
+    const waiting = rpc(
+      host,
+      WAIT_FOR_STATUS_CHANGE_METHOD,
+      { afterRevision: current.revision },
+      { signal: controller.signal },
+    );
+
+    let settled = false;
+    void waiting.then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(settled).toBe(false);
+
+    controller.abort();
+    await expect(waiting).resolves.toEqual(current);
+  });
+
   it("keeps revisions increasing across reloads", async () => {
     const host = await loadAccount();
     const first = await status(host);

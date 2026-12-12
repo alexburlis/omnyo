@@ -135,20 +135,25 @@ export class AccountService {
     };
   }
 
-  waitForStatusChange(afterRevision: number): Promise<AccountStatus> {
-    if (this.revision > afterRevision || this.disposed) {
+  waitForStatusChange(
+    afterRevision: number,
+    signal?: AbortSignal,
+  ): Promise<AccountStatus> {
+    if (this.revision > afterRevision || this.disposed || signal?.aborted) {
       return Promise.resolve(this.status());
     }
 
     return new Promise((resolve) => {
       const finish = () => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", finish);
         this.waiters.delete(finish);
         resolve(this.status());
       };
 
       const timer = setTimeout(finish, LONG_POLL_TIMEOUT_MS);
       timer.unref?.();
+      signal?.addEventListener("abort", finish, { once: true });
       this.waiters.add(finish);
     });
   }

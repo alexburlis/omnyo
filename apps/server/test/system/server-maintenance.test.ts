@@ -365,4 +365,119 @@ describe("server maintenance release", () => {
       setServerUpdateDraining(fixture.db, false);
     }
   });
+
+  it("acquires maintenance while omnyo-account passive long-poll waitForStatusChange is in flight", async () => {
+    await fixture.maintenance.release(fixture.input);
+
+    const rootDir = join(
+      fixture.deps.config.dataDir,
+      "release-fixtures",
+      "omnyo-account",
+    );
+
+    await mkdir(rootDir, { recursive: true });
+    await writeFile(
+      join(rootDir, "package.json"),
+      JSON.stringify({
+        name: "omnyo-plugin-omnyo-account-fixture",
+        type: "module",
+        version: "0.1.0",
+        omnyo: {
+          name: "Omnyo Account Fixture",
+          description: "Passive wait maintenance fixture",
+          branding: { icon: "UserRound" },
+          server: "./server.js",
+        },
+      }),
+    );
+    await writeFile(
+      join(rootDir, "server.js"),
+      `import { defineRpcContract } from "@omnyo/plugin-sdk";
+import { z } from "zod";
+
+const contract = defineRpcContract({
+  "omnyo-account.v1.waitForStatusChange": {
+    input: z.object({ afterRevision: z.number().int() }),
+    output: z.object({ state: z.string(), revision: z.number().int() }),
+  },
+});
+
+export default function plugin(api) {
+  api.rpc.register(contract, {
+    "omnyo-account.v1.waitForStatusChange": (_input, context) =>
+      new Promise((resolve) => {
+        if (context.experimental_signal.aborted) {
+          resolve({ state: "signed-out", revision: 1 });
+          return;
+        }
+
+        context.experimental_signal.addEventListener(
+          "abort",
+          () => resolve({ state: "signed-out", revision: 1 }),
+          { once: true },
+        );
+      }),
+  });
+}
+`,
+    );
+    upsertInstalledPlugin(fixture.db, {
+      id: "omnyo-account",
+      source: `path:${rootDir}`,
+      provenance: { kind: "direct" },
+      sourceIntent: { kind: "path", canonicalPath: rootDir },
+      exactResolution: { kind: "path" },
+      updateState: {
+        lastCheckAt: null,
+        availableCompatibleVersion: null,
+        newestIncompatibleVersion: null,
+        statusDetail: null,
+      },
+      activeArtifactId: null,
+      rootDir,
+      version: "0.1.0",
+      enabled: true,
+      enabledFollowsDefault: false,
+    });
+    await fixture.plugins.start();
+
+    const lookup = fixture.plugins.getRpcHandler(
+      "omnyo-account",
+      "omnyo-account.v1.waitForStatusChange",
+    );
+
+    expect(lookup.outcome).toBe("found");
+
+    if (lookup.outcome !== "found") {
+      throw new Error("expected passive wait handler");
+    }
+
+    const pendingWait = fixture.plugins.invokeRpcHandler(
+      lookup.owner,
+      "omnyo-account.v1.waitForStatusChange",
+      lookup.value,
+      { afterRevision: 1 },
+      { kind: "plugin", pluginId: "connect" },
+      null,
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(fixture.plugins.getMaintenanceActivity().pluginInvocations).toBe(0);
+
+    const acquired = await fixture.maintenance.acquire({
+      ...fixture.input,
+      id: "maintenance-with-passive-wait",
+      ownerId: "desktop-updater",
+      expectedRuntimeId: fixture.maintenance.status().runtime.runtimeId,
+      expectedDataDir: fixture.deps.config.dataDir,
+    });
+
+    expect(acquired.acquired).toBe(true);
+    expect(acquired.hold.phase).toBe("held");
+    await expect(pendingWait).resolves.toMatchObject({
+      ok: true,
+      result: { state: "signed-out", revision: 1 },
+    });
+    expect(fixture.plugins.getMaintenanceActivity().pluginInvocations).toBe(0);
+  });
 });
