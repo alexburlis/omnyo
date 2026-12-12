@@ -9,4 +9,5 @@ export const LazyTerminalOutputBlock = defineSplit<TerminalOutputBlockProps>({
       (module) => module.TerminalOutputBlock,
     ),
   loading: () => <TimelineRowBodyPlaceholder />,
+  allowImportAfterBodyTimeout: true,
 });

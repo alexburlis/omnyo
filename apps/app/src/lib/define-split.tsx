@@ -94,9 +94,10 @@ class SplitDownloadError extends Error {
 async function downloadBeforeImport(
   id: string,
   priority: RequestPriority,
+  allowImportAfterBodyTimeout: boolean,
 ): Promise<{
   assetName: string | undefined;
-  preflight: "downloaded" | "unlisted";
+  preflight?: "downloaded" | "unlisted";
 }> {
   const assetName = splitImportAssetName(id);
   let traceRequestFailure = false;
@@ -116,8 +117,19 @@ async function downloadBeforeImport(
 
     const delay = DOWNLOAD_RETRY_DELAYS[attempt];
 
-    if (delay === undefined)
+    if (delay === undefined) {
+      if (
+        allowImportAfterBodyTimeout &&
+        result.kind === "timeout" &&
+        result.downloadPhase === "body" &&
+        result.online !== false
+      ) {
+        return { assetName };
+      }
+
       throw new SplitDownloadError(id, result, attempt + 1);
+    }
+
     traceRequestFailure =
       attempt === DOWNLOAD_RETRY_DELAYS.length - 1 &&
       result.kind !== "http" &&
@@ -131,6 +143,7 @@ export function defineSplit<P extends object>({
   load,
   loading: Loading,
   error: ErrorView = SplitLoadFailure,
+  allowImportAfterBodyTimeout = false,
   mountWhen,
   keepMounted = false,
   unmounted: Unmounted,
@@ -139,6 +152,7 @@ export function defineSplit<P extends object>({
   load: () => Promise<ComponentType<P>>;
   loading: ComponentType<P>;
   error?: ComponentType<P & FailureProps>;
+  allowImportAfterBodyTimeout?: boolean;
   mountWhen?: (props: P) => boolean;
   keepMounted?: boolean;
   unmounted?: ComponentType<P>;
@@ -159,7 +173,7 @@ export function defineSplit<P extends object>({
   const getLoaded = () => loaded;
 
   const loadModule = (priority: RequestPriority) => {
-    pending ??= downloadBeforeImport(id, priority)
+    pending ??= downloadBeforeImport(id, priority, allowImportAfterBodyTimeout)
       .then(async ({ assetName, preflight }) => {
         importAttempts += 1;
 

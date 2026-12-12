@@ -465,6 +465,7 @@ it.each(["headers", "body"])(
       id,
       load,
       loading: () => <p>Waiting for stalled feature</p>,
+      allowImportAfterBodyTimeout: phase === "headers",
     });
 
     try {
@@ -483,6 +484,46 @@ it.each(["headers", "body"])(
     }
   },
 );
+
+it("imports terminal output after its preliminary fetches time out reading the body", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+
+  const manifest = installSplitManifest({
+    "terminal-body-timeout": ["/assets/terminal-body-timeout.js"],
+  });
+
+  const fetch = vi.fn(async (_url: string, { signal }: RequestInit) => ({
+    ok: true,
+    arrayBuffer: () =>
+      new Promise<never>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+          once: true,
+        });
+      }),
+  }));
+
+  vi.stubGlobal("fetch", fetch);
+  const load = vi.fn(async () => () => <p>Terminal output rendered</p>);
+
+  const Split = defineSplit({
+    id: "terminal-body-timeout",
+    load,
+    loading: () => null,
+    allowImportAfterBodyTimeout: true,
+  });
+
+  try {
+    render(<Split />);
+    await act(async () => vi.advanceTimersByTimeAsync(32_000));
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(load).toHaveBeenCalledOnce();
+    expect(screen.getByText("Terminal output rendered")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    manifest.remove();
+  }
+});
 
 it("offers a full reload without retrying when the browser refuses a downloaded module", async () => {
   vi.useFakeTimers();
