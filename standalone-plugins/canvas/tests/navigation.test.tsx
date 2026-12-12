@@ -218,6 +218,53 @@ it("zooms on plain mouse scroll around the pointer and pans on Shift+wheel or ho
   });
 });
 
+it("zooms on macOS mouse wheel ticks at non-100% Electron/browser zoom directly and over HTML frames", () => {
+  vi.stubGlobal("devicePixelRatio", 2.200000047683716);
+  const { container, surface, world } = setup(true);
+  const start = viewport(world);
+  const pointer = worldAt(world, 30, 30);
+
+  const slowUp = new WheelEvent("wheel", {
+    deltaX: 0,
+    deltaY: -3.6365855035654957,
+    clientX: 130,
+    clientY: 80,
+    bubbles: true,
+    cancelable: true,
+  });
+
+  Object.defineProperties(slowUp, {
+    wheelDeltaX: { value: 0 },
+    wheelDeltaY: { value: 109 },
+  });
+  surface.dispatchEvent(slowUp);
+  const afterSlowUp = viewport(world);
+  expect(afterSlowUp.zoom).toBeGreaterThan(start.zoom * 1.04);
+  expect(worldAt(world, 30, 30).x).toBeCloseTo(pointer.x);
+  expect(worldAt(world, 30, 30).y).toBeCloseTo(pointer.y);
+
+  const frame = container.querySelector<HTMLIFrameElement>(".cnv-frame");
+
+  if (!frame || !frame.contentWindow) throw new Error("Missing visual frame");
+  Object.defineProperties(frame, { clientWidth: { value: 400 }, clientHeight: { value: 200 } });
+  vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(new DOMRect(200, 150, 200, 100));
+
+  act(() =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: frame.contentWindow,
+        data: wheelData({
+          deltaX: 0,
+          deltaY: 54.20920514606985,
+          wheelDeltaX: 0,
+          wheelDeltaY: -109,
+        }),
+      }),
+    ),
+  );
+  expect(viewport(world).zoom).toBeLessThan(afterSlowUp.zoom);
+});
+
 it("pans in 2D on two-finger trackpad scroll and zooms on pinch and Safari gestures", () => {
   const { surface, world } = setup();
   const start = viewport(world);
