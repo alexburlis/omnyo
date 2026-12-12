@@ -1,12 +1,18 @@
 # ACP providers
 
 First-party plugin for ACP (Agent Client Protocol) agent providers: Cursor,
-opencode, omp, Grok Build, Hermes Agent, and Google Antigravity (`agy`).
+opencode, omp, Grok Build, Hermes Agent, and Select **Antigravity** in a new chat to install Google's CLI on the selected
+machine. Omnyo also detects an existing `agy` on PATH or in ~/.local/bin.
+Sign in there with `agy acp --login`. Chats, workflows, subagents and
+automations use the [official ACP interface](https://antigravity.google/docs/cli/acp/)
+with the machine's current sign-in. Omnyo keeps permission prompts in place.
+Unattended work can pause for approval.
 
-Google Antigravity (`acp-antigravity`) activates automatically whenever the
-`agy` CLI (`>= 1.5.1`) is installed on a machine (on `PATH` or
-`~/.local/bin/agy`)—no Custom agents JSON entry is required. Sessions run
-exclusively over `agy acp`; sign in with `agy acp --login`.
+Antigravity requires CLI 1.5.1 or later. Account Pooler can check
+[quota windows](https://antigravity.google/docs/cli/commands/usage/) on
+1.5.22 or later. Omnyo checks login status on 1.5.28 or later.
+Credentials stay in the CLI. Omnyo never rotates Antigravity accounts.
+See [Google's terms, section 6](https://antigravity.google/terms/).
 
 OpenCode Go usage appears under OpenCode in the Provider usage panel for the
 selected machine. It reads the official Go endpoint using the machine's OpenCode

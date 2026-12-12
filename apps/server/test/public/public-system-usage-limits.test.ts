@@ -97,16 +97,16 @@ describe("GET /api/v1/system/usage-limits", () => {
 
       try {
         await Promise.all(Array.from({ length: 8 }, read));
-        expect(count()).toBe(3);
+        expect(count()).toBe(4);
         await read();
-        expect(count()).toBe(3);
+        expect(count()).toBe(4);
         await Promise.all(Array.from({ length: 8 }, () => read(true)));
-        expect(count()).toBe(6);
+        expect(count()).toBe(8);
         await read();
-        expect(count()).toBe(6);
+        expect(count()).toBe(8);
         harness.hub.notifyHost(host.id, ["host-connected"], OWNER_AUDIENCE);
         await read();
-        expect(count()).toBe(9);
+        expect(count()).toBe(12);
       } finally {
         responder.unregister();
       }
@@ -286,7 +286,7 @@ describe("GET /api/v1/system/usage-limits", () => {
             ? [request.command.providerId]
             : [],
         ),
-      ).toEqual(["codex", "claude-code", "acp-cursor"]);
+      ).toEqual(["codex", "claude-code", "acp-cursor", "acp-antigravity"]);
     });
   });
 });

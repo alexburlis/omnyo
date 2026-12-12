@@ -154,6 +154,50 @@ function render(
   );
 }
 
+it("reads native Antigravity quota only on the chosen connected machine", async () => {
+  const usageLimits = vi.fn().mockResolvedValue({
+    "acp-antigravity": {
+      status: "ok",
+      windows: [
+        { label: "Gemini Models · Weekly", usedPercent: 73, resetsAt: null },
+      ],
+    },
+  });
+
+  const slot = renderSlot(
+    app.settingsSections[0]!,
+    {},
+    {
+      rpc: { "status.get": () => status([]), "config.get": () => config() },
+      sdk: {
+        hosts: {
+          list: vi.fn().mockResolvedValue([
+            { id: "mac", name: "Mac", status: "connected" },
+            { id: "linux", name: "Linux", status: "connected" },
+            { id: "offline", name: "Offline", status: "disconnected" },
+          ]),
+        },
+        system: { usageLimits },
+      },
+    },
+  );
+
+  fireEvent.click(await slot.findByText("Choose machine"));
+  const picker = await slot.findByLabelText("Antigravity machine");
+  expect(slot.queryByText("Offline")).toBeNull();
+  fireEvent.change(picker, { target: { value: "linux" } });
+  expect(usageLimits).not.toHaveBeenCalled();
+  fireEvent.click(slot.getByText("Check quota"));
+  expect(await slot.findByText("27% left")).toBeTruthy();
+  expect(usageLimits).toHaveBeenCalledWith({
+    providerId: "acp-antigravity",
+    hostId: "linux",
+    refresh: true,
+  });
+  fireEvent.change(picker, { target: { value: "mac" } });
+  expect(slot.queryByText("27% left")).toBeNull();
+});
+
 async function openAddMenu(
   slot: ReturnType<typeof render>,
   provider: "Claude" | "Codex",

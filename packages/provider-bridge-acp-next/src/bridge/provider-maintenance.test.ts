@@ -2,10 +2,12 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { parseAntigravityUsage } from "../acp/antigravity-usage.js";
 import {
   CURSOR_ACP_MAINTENANCE,
   __testing,
   getAcpProviderHealth,
+  getAcpProviderInstallationRun,
   getAcpProviderInstallationStatus,
   getAcpProviderUsage,
 } from "../acp/provider-maintenance.js";
@@ -174,6 +176,123 @@ describe("ACP provider maintenance", () => {
     });
 
     expect(usage).toEqual({ supported: false });
+  });
+
+  it("reads official quota windows without reading credentials or invoking a prompt", async () => {
+    const { command, env } = createFakeAgyBinary("1.5.28");
+
+    const output = JSON.stringify({
+      status: "SUCCESS",
+      response:
+        "Gemini Models\tWeekly Limit Remaining\t27%\t2026-01-01T00:00:00Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\n",
+    });
+
+    writeFileSync(
+      command,
+      '#!/bin/sh\ncase "$*" in\n--version) echo 1.5.28;;\n"login --status") exit 0;;\n"usage --json") echo stderr >&2; printf "%s" \'' +
+        output +
+        "';;\n*) exit 7;;\nesac\n",
+    );
+
+    const target = {
+      maintenance: undefined,
+      dialectId: "antigravity",
+      command,
+      env,
+    };
+
+    expect(await getAcpProviderHealth(target)).toMatchObject({
+      health: { status: "ready" },
+    });
+    expect(await getAcpProviderUsage(target)).toMatchObject({
+      supported: true,
+      usage: {
+        status: "ok",
+        windows: [
+          {
+            label: "Gemini Models · Weekly",
+            usedPercent: 73,
+            resetsAt: "2026-01-01T00:00:00Z",
+          },
+          {
+            label: "Claude and GPT models · Five Hour",
+            usedPercent: 0,
+            resetsAt: null,
+          },
+        ],
+      },
+    });
+  });
+
+  it.each([
+    "",
+    "private diagnostic",
+    "Gemini\tWeekly Limit Remaining\t105%\t",
+    "Gemini\tWeekly Limit Remaining\t3\t",
+    "Gemini\tWeekly Limit Remaining\t7%\tinvalid",
+  ])(
+    "rejects malformed or count-only output without disclosing it",
+    (response) => {
+      const usage = parseAntigravityUsage(
+        JSON.stringify({ status: "SUCCESS", response }),
+      );
+
+      expect(usage.status).toBe("error");
+      expect(JSON.stringify(usage)).not.toContain("private diagnostic");
+    },
+  );
+
+  it("reports signed out and suppresses raw errors", async () => {
+    const { command, env } = createFakeAgyBinary("1.5.28");
+    writeFileSync(
+      command,
+      '#!/bin/sh\ncase "$*" in\n--version) echo 1.5.28;;\n"login --status") exit 1;;\n*) echo private >&2; exit 7;;\nesac\n',
+    );
+
+    const target = {
+      maintenance: undefined,
+      dialectId: "antigravity",
+      command,
+      env,
+    };
+
+    expect(await getAcpProviderHealth(target)).toMatchObject({
+      health: { status: "unauthenticated" },
+    });
+    expect(await getAcpProviderUsage(target)).toMatchObject({
+      usage: { status: "unauthenticated" },
+    });
+  });
+
+  it("offers only the official installer for a missing AGY binary", async () => {
+    const { command, env } = createFakeAgyBinary("1.5.28");
+
+    const target = {
+      maintenance: undefined,
+      dialectId: "antigravity",
+      command: path.join(command, "missing", "agy"),
+      env,
+    };
+
+    expect(await getAcpProviderInstallationStatus(target)).toMatchObject({
+      installed: false,
+      installAction: {
+        kind: "install",
+        command: expect.stringContaining(
+          "https://antigravity.google/cli/install.",
+        ),
+      },
+    });
+    expect(
+      await getAcpProviderInstallationRun({ ...target, action: "install" }),
+    ).toMatchObject({ available: true, verification: { kind: "installed" } });
+    expect(
+      await getAcpProviderInstallationRun({
+        ...target,
+        command,
+        action: "install",
+      }),
+    ).toMatchObject({ available: false });
   });
 
   it("reports Antigravity 1.5.20 as ready and version-supported", async () => {

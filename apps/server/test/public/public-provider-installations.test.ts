@@ -80,11 +80,13 @@ function installationStatus(providerId: string) {
   const executableName =
     providerId === "claude-code"
       ? "claude"
-      : providerId === "acp-cursor"
-        ? "cursor-agent"
-        : providerId === "pi"
-          ? "pi"
-          : "codex";
+      : providerId === "acp-antigravity"
+        ? "agy"
+        : providerId === "acp-cursor"
+          ? "cursor-agent"
+          : providerId === "pi"
+            ? "pi"
+            : "codex";
 
   return {
     executableName,
@@ -181,7 +183,7 @@ describe("public provider installation routes", () => {
       const read = async () => {
         const response = await harness.app.request(url);
         expect(response.status).toBe(200);
-        expect(Object.keys(await response.json())).toHaveLength(4);
+        expect(Object.keys(await response.json())).toHaveLength(5);
       };
 
       const count = () =>
@@ -190,9 +192,9 @@ describe("public provider installation routes", () => {
         ).length;
 
       await Promise.all(Array.from({ length: 8 }, read));
-      expect(count()).toBe(4);
+      expect(count()).toBe(5);
       await read();
-      expect(count()).toBe(4);
+      expect(count()).toBe(5);
 
       const installed = await harness.app.request(
         `${API}/hosts/${host.id}/provider-clis/install`,
@@ -205,10 +207,10 @@ describe("public provider installation routes", () => {
 
       expect(installed.status).toBe(200);
       await read();
-      expect(count()).toBe(8);
+      expect(count()).toBe(10);
       harness.hub.notifyHost(host.id, ["host-connected"], OWNER_AUDIENCE);
       await read();
-      expect(count()).toBe(12);
+      expect(count()).toBe(15);
 
       const realNow = Date.now();
 
@@ -218,7 +220,7 @@ describe("public provider installation routes", () => {
 
       try {
         await read();
-        expect(count()).toBe(16);
+        expect(count()).toBe(20);
       } finally {
         clock.mockRestore();
         responder.unregister();
@@ -249,12 +251,14 @@ describe("public provider installation routes", () => {
         "claude-code",
         "pi",
         "acp-cursor",
+        "acp-antigravity",
       ]);
       expect(Object.values(body).map((status) => status.displayName)).toEqual([
         "Codex",
         "Claude Code",
         "Pi",
         "Cursor",
+        "Antigravity",
       ]);
       expect(
         responder.requests
@@ -264,7 +268,7 @@ describe("public provider installation routes", () => {
               ? request.command.providerId
               : null,
           ),
-      ).toEqual(["acp-antigravity"]);
+      ).toEqual([]);
       expect(
         responder.requests
           .filter(
@@ -276,7 +280,13 @@ describe("public provider installation routes", () => {
               ? request.command.providerId
               : null,
           ),
-      ).toEqual(["codex", "claude-code", "pi", "acp-cursor"]);
+      ).toEqual([
+        "codex",
+        "claude-code",
+        "pi",
+        "acp-cursor",
+        "acp-antigravity",
+      ]);
     });
   });
 
@@ -314,11 +324,17 @@ describe("public provider installation routes", () => {
 
       expect(response.status).toBe(200);
       const body = (await readJson(response)) as ProviderCliStatusResponse;
-      expect(Object.keys(body)).toEqual(["codex", "pi", "acp-cursor"]);
+      expect(Object.keys(body)).toEqual([
+        "codex",
+        "pi",
+        "acp-cursor",
+        "acp-antigravity",
+      ]);
       expect(Object.values(body).map((status) => status.displayName)).toEqual([
         "Codex",
         "Pi",
         "Cursor",
+        "Antigravity",
       ]);
       expect(warn).toHaveBeenCalledWith(
         {

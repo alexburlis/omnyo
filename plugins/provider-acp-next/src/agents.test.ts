@@ -400,12 +400,12 @@ describe("acpProviderDeclaration", () => {
       light: "#111827",
       dark: "#F5F5F5",
     });
-    expect(antigravity.experimental_visibility).toBe("installed");
-    expect(antigravity.maintenance?.usage).toBe(false);
+    expect(antigravity.experimental_visibility).toBeUndefined();
+    expect(antigravity.maintenance?.usage).toBe(true);
     expect(antigravity.maintenance?.installation).toBe(true);
     expect(antigravity.capabilities.supportsManualCompaction).toBe(true);
     expect(antigravity.capabilities.supportsNativeUserQuestion).toBe(true);
-    expect(antigravity.capabilities.interactiveOnly).toBe(true);
+    expect(antigravity.capabilities.interactiveOnly).toBeUndefined();
     expect(cursor.capabilities.supportsNativeUserQuestion).toBe(false);
     expect(cursor.capabilities.interactiveOnly).toBeUndefined();
     expect(antigravity.capabilities.fork).toBe("none");

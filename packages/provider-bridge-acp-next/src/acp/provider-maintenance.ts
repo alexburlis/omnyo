@@ -30,6 +30,10 @@ import {
   isAntigravityVersionSupported,
   parseAntigravityVersion,
 } from "../antigravity-catalog.js";
+import {
+  antigravityLoginStatus,
+  readAntigravityUsage,
+} from "./antigravity-usage.js";
 import { readOpenCodeGoUsage } from "./opencode-usage.js";
 
 const execFileAsync = promisify(execFile);
@@ -169,6 +173,31 @@ export interface AcpMaintenanceDialect {
   readUsage(): Promise<ProviderUsageResult>;
 }
 
+function nativeAntigravity(args: {
+  dialectId?: string;
+  command: string | null;
+}) {
+  return (
+    args.dialectId === "antigravity" &&
+    args.command !== null &&
+    /^agy(?:\.exe)?$/iu.test(path.basename(args.command))
+  );
+}
+
+function installerFor(args: {
+  command: string | null;
+  dialectId?: string;
+  maintenance: AcpMaintenanceDialect | undefined;
+}) {
+  if (nativeAntigravity(args))
+    return downloadedInstallerCommand(
+      "https://antigravity.google/cli/install.sh",
+      { powershellUrl: "https://antigravity.google/cli/install.ps1" },
+    );
+
+  return args.maintenance?.installer() ?? null;
+}
+
 function healthResult(args: {
   maintenance: AcpMaintenanceDialect | undefined;
   status:
@@ -264,6 +293,7 @@ export async function getAcpProviderHealth(args: {
         supported: true,
         health: {
           ...result.health,
+          canInstall: nativeAntigravity(args),
           loginCommand: "agy acp --login",
         },
       };
@@ -296,10 +326,20 @@ export async function getAcpProviderHealth(args: {
     });
 
     if (isAntigravity && result.supported) {
+      const status =
+        versionUnsupported || !nativeAntigravity(args)
+          ? null
+          : await antigravityLoginStatus(
+              resolvedCommand,
+              args.env ?? process.env,
+              version,
+            );
+
       return {
         supported: true,
         health: {
           ...result.health,
+          status: status ?? result.health.status,
           loginCommand: "agy acp --login",
         },
       };
@@ -360,6 +400,8 @@ export async function getAcpProviderInstallationStatus(args: {
     parseAntigravityVersion(currentVersion) !== null &&
     !isAntigravityVersionSupported(currentVersion);
 
+  const installer = installed ? null : installerFor(args);
+
   return buildInstallationStatus({
     executableName,
     executablePath: resolvedExecutable,
@@ -371,11 +413,8 @@ export async function getAcpProviderInstallationStatus(args: {
     npmPackageName: null,
     npmGlobalPackageVersion: null,
     installAction:
-      args.maintenance !== undefined && !installed
-        ? createInstallationAction(
-            "install",
-            args.maintenance.installer().displayCommand,
-          )
+      installer !== null
+        ? createInstallationAction("install", installer.displayCommand)
         : null,
     needsUpdate: false,
     versionUnsupported,
@@ -383,6 +422,8 @@ export async function getAcpProviderInstallationStatus(args: {
 }
 
 export async function getAcpProviderInstallationRun(args: {
+  env?: NodeJS.ProcessEnv;
+  dialectId?: string;
   maintenance: AcpMaintenanceDialect | undefined;
   command: string | null;
   action: "install" | "update";
@@ -395,6 +436,7 @@ export async function getAcpProviderInstallationRun(args: {
 function buildAcpProviderInstallationRun(
   status: ProviderInstallationStatus,
   args: {
+    dialectId?: string;
     maintenance: AcpMaintenanceDialect | undefined;
     command: string | null;
     action: "install" | "update";
@@ -405,7 +447,7 @@ function buildAcpProviderInstallationRun(
     action: args.action,
     status,
     unavailableReason: "not",
-    command: () => args.maintenance?.installer() ?? null,
+    command: () => installerFor(args),
     verification: { kind: "installed" },
   });
 }
@@ -532,6 +574,15 @@ export async function getAcpProviderUsage(args: {
     args.command,
     args.env,
   );
+
+  if (args.dialectId === "antigravity") {
+    if (!nativeAntigravity(args)) return { supported: false };
+
+    if (resolvedExecutable === null)
+      return { supported: true, usage: { status: "not_installed" } };
+
+    return readAntigravityUsage(resolvedExecutable, args.env);
+  }
 
   const readUsage =
     args.dialectId === "opencode"

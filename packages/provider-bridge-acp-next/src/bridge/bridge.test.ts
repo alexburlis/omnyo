@@ -3509,7 +3509,7 @@ describe("acp bridge", () => {
     });
   }, 20_000);
 
-  it("maps legacy antigravity-orchestrator selection to native gemini-pro-orchestrator over ACP and disables provider/usage", async () => {
+  it("maps legacy antigravity-orchestrator selection to native gemini-pro-orchestrator over ACP and skips native quota commands on a custom launcher", async () => {
     const requestLog = join(env.workspaceDir, "agy-legacy-orch-requests.log");
 
     const customModels = [
