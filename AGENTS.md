@@ -14,3 +14,9 @@
 - **Check queue state first**: Run `pnpm run queue:status` to see the active holder and queued jobs instead of launching duplicate builds.
 - **Supersede & preemption policy**: Same-worktree/same-task dev rebuilds (`--supersede auto`) abort older stale runs and collapse queued duplicates; different worktrees queue FIFO; `--priority release` preempts running normal dev work while point-of-no-return publish/upload phases use `--no-preempt` so external mutations are never aborted mid-flight.
 - **Omnyo-only scope**: This queue coordinates `<gitCommonDir>/omnyo-cache/build-queue` strictly for the Omnyo repository and never blocks other projects.
+
+# Local App Delivery & Plugin Overrides
+
+- **Follow public releases by default.** Keep the local Omnyo desktop app (`/Applications/Omnyo.app` on `dev.omnyo.beta` using the public `public-beta-mac.yml` updater), server, web UI, and bundled plugins on clean released public versions so local usage matches what users receive. Do not replace `/Applications/Omnyo.app` with `dev.omnyo.private` unless explicitly requested.
+- **Do not apply local overrides or hot-swaps unless explicitly requested in that task.** Avoid running `install-runtime.mjs`, `omnyo plugin install path:...` for bundled plugins, `omnyo plugin update --directory ...`, `pnpm private:web`, or private-only local builds against a running Omnyo instance unless the user specifically asks for a local hot-swap or override.
+- **Normal dev/fix flow:** Implement and verify changes in a linked worktree, submit via PR into `main`, fast-forward the clean `main` checkout after merge, retire the worktree, and let changes reach the local Omnyo install through regular releases (keep official bundled plugins on `builtin:<name>`, not `path:` overrides).
