@@ -570,15 +570,18 @@ no edit or deployment per release.
 ### Preparing a public Mac release
 
 Use one designated publishing Mac and one clean linked worktree. The goal is
-**under 120 seconds** from the request to ship through verified availability.
-Record the original request time in Unix milliseconds. Keep that time across
-retries. Count any preparation, approval and queue time after the request.
-For a release with several destinations, report the time the last required
-destination becomes available. The Mac command measures only the Mac feed
-and selected relay assets. A missed target never cancels a write or relaxes
+**under 120 seconds** from the request to ship through the last required live
+verification, excluding only time waiting for Apple notarization. Record the
+original request time in Unix milliseconds and keep it across retries. Count
+PR intake, checks, queueing, preparation, approval, submission, stapling,
+publishing and readbacks. Missing the target never cancels a write or relaxes
 verification.
 
-1. Run `pnpm release:plan --summary` and review what changed. Keep the two
+1. Run `pnpm -s release:plan --summary --json` once. The Markdown table goes
+   to stderr and JSON goes to stdout. Confirm the channel decisions and
+   resolve unknown baselines. If the exact candidate has already been
+   prepared, reuse its output directory and channel inputs at step 3.
+   Otherwise, prepare ahead of the ship request when authorized. Keep the two
    package versions equal in the reviewed release PR. Its merge subject must
    be `Release Omnyo <version>`. Install locked dependencies through the
    build queue. Choose a new absolute, owner-only output directory outside
@@ -608,16 +611,18 @@ Use the same channel options throughout. For `--after-pr`, rebuild `COMMON`
 with the merged SHA before readiness and publication. Supply the relay upload
 credential through the protected environment at publication. Use a pre-issued
 internal iOS job for mobile delivery. Preparation can build that job and checks
-the IPA, symbols and launch smoke evidence. TestFlight upload, Apple processing and hosted
-deployments remain separate operations under their existing approvals.
+the IPA, symbols and launch smoke evidence. TestFlight upload, Apple processing
+and hosted deployments remain separate operations under their existing approvals.
 
 The queue serializes builds and publication across linked worktrees on this
 Mac. The signed ZIP and Apple submission ID survive interruptions. During
 Apple's online review, the queue can run local lint, typechecks, CLI build,
 script tests and optional iOS work. The runtime build already builds the web
-app, server and host daemon. Preparation checks Apple's acceptance, signing
-team, staple and Gatekeeper, then checks the repacked download and bundled
-host signature before generating the feed. Keep the output directory private.
+app, server and host daemon. After Apple's acceptance, the publisher verifies
+the signing team and staples the app. It extracts the final ZIP, then runs
+Gatekeeper, ticket validation, host signature verification and feed generation
+together. All must pass before it saves the feed and prepared receipt. Keep the
+output directory private.
 
 Readiness and publication check the exact main commit, GitHub statuses and
 CodeQL results, local checks, notarization, file hashes, release assets and
@@ -627,11 +632,16 @@ then `Omnyo-macOS.zip`, then `public-beta-mac.yml`. It refuses to overwrite a
 conflicting versioned ZIP. It allows up to three minutes per asset for stale
 or missing public bytes to converge. The result reports `elapsedMs` for the
 publish command and `requestElapsedMs` from the supplied request time.
-The result includes `requestedAtMs`, `verifiedAtMs` and `macMet`. Without a
-request time the timing verdict stays null. With companion builds, a late Mac
-proves a miss and a fast Mac leaves `met` null. Record the verified time for
-each required live destination. Subtract the original request time from the
-latest verified time to evaluate the full release.
+The publisher records `requestedAtMs` and `verifiedAtMs`. It subtracts only
+the part of the accepted `notarytool wait` interval inside that window. A
+prepared candidate whose Apple wait ended earlier gets zero credit. No
+recorded wait also means zero credit. Missing request time leaves the
+verdict unknown. `nonAppleMs` is the duration after subtracting `appleWaitMs`.
+`macMet` covers the Mac feed and any selected relay assets. A late Mac proves
+a miss. A fast Mac with companion builds leaves `met` null until the operator
+checks the other destinations. Use the last verified time across every
+required destination minus `requestedAtMs` and `appleWaitMs` for the overall
+result. Exactly 120,000 ms misses the target.
 
 After an interruption, repeat the same command with the merged SHA and
 directory. Preparation resumes a known Apple submission. If only submission

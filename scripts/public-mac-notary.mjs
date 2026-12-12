@@ -127,23 +127,42 @@ async function notaryCommand(xcrun, command, credentialArgs, timeout) {
   return JSON.parse(result.stdout);
 }
 
-async function stapleAndRepack({ xcrun, spctl, ditto }, app, output) {
+async function stapleAndRepack({ xcrun, spctl, ditto }, app, output, mode) {
   stage = "staple-ticket";
   await execute(xcrun, ["stapler", "staple", app], {
     env,
     timeout: 2 * minute,
   });
-  stage = "validate-ticket";
-  await execute(xcrun, ["stapler", "validate", app], { env, timeout: minute });
-  stage = "assess-gatekeeper";
-  await execute(spctl, ["--assess", "--type", "execute", "--verbose=2", app], {
-    env,
-    timeout: minute,
-  });
+
+  if (mode !== "phased") {
+    stage = "validate-ticket";
+    await execute(xcrun, ["stapler", "validate", app], {
+      env,
+      timeout: minute,
+    });
+    stage = "assess-gatekeeper";
+    await execute(
+      spctl,
+      ["--assess", "--type", "execute", "--verbose=2", app],
+      {
+        env,
+        timeout: minute,
+      },
+    );
+  }
+
   stage = "repack-archive";
   await execute(
     ditto,
-    ["-c", "-k", "--sequesterRsrc", "--keepParent", app, output],
+    [
+      "-c",
+      "-k",
+      "--sequesterRsrc",
+      "--keepParent",
+      ...(mode === "phased" ? ["--zlibCompressionLevel", "1"] : []),
+      app,
+      output,
+    ],
     { env, timeout: 15 * minute },
   );
 }
@@ -177,7 +196,12 @@ async function finishNotarization({
   sealPath,
   submission,
 }) {
-  const notarization = { id: submission, status: "Accepted" };
+  const notarization = {
+    id: submission.id,
+    status: "Accepted",
+    ...(submission.wait ? { wait: submission.wait } : {}),
+  };
+
   stage = "validate-notarization-output";
   const result = await readJson(resultPath);
 
@@ -224,7 +248,7 @@ async function finishNotarization({
       throw new Error("notary-archive-app-is-not-a-directory");
 
     await verifySignature(tools.codesign, extractedApp);
-    await stapleAndRepack(tools, extractedApp, replacement);
+    await stapleAndRepack(tools, extractedApp, replacement, "phased");
 
     stage = "seal-notarization-output";
     await syncPath(replacement);
@@ -344,6 +368,8 @@ async function runPhase({
     await withNotaryKey(async (credentialArgs) => {
       stage = "wait-for-notarization";
 
+      const startedAtMs = Date.now();
+
       const accepted = await notaryCommand(
         tools.xcrun,
         ["wait", existing.id, "--timeout", "30m"],
@@ -351,12 +377,17 @@ async function runPhase({
         31 * minute,
       );
 
+      const endedAtMs = Date.now();
       stage = "validate-notarization-result";
 
       if (accepted.id !== existing.id || accepted.status !== "Accepted")
         throw new Error("notary-not-accepted");
 
-      await writeAtomicJson(checkpointPath, { ...existing, state: "accepted" });
+      await writeAtomicJson(checkpointPath, {
+        ...existing,
+        state: "accepted",
+        wait: { startedAtMs, endedAtMs },
+      });
     });
 
     return;
@@ -373,7 +404,7 @@ async function runPhase({
     resultPath,
     identity,
     sealPath,
-    submission: existing.id,
+    submission: existing,
   });
 }
 
@@ -511,7 +542,7 @@ async function main() {
     let staged = null;
 
     try {
-      await stapleAndRepack(tools, app, replacement);
+      await stapleAndRepack(tools, app, replacement, "standalone");
       staged = archive + ".stapled";
       stage = "stage-archive";
       await execute("/bin/cp", ["-pc", replacement, staged], {

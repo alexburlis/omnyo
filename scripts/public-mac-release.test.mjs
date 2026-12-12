@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import {
   afterMerge,
   parsePipeline,
+  releaseTiming,
   runPipeline,
   verifyCheckRuns,
 } from "./prepared-release.mjs";
@@ -1181,6 +1182,110 @@ test("a prepared release overlaps checks with the Apple wait and measures the en
       .filter(([kind]) => kind === "ios")
       .every(([, verifyOnly]) => verifyOnly),
   );
+});
+
+test("the three final checks and feed generation overlap but all must succeed before sealing", async () => {
+  const effects = createEffects();
+  const checked = Promise.withResolvers();
+  const running = new Set();
+  const seen = new Set();
+
+  const runCheck = async (label) => {
+    seen.add(label);
+    running.add(label);
+
+    if (running.size === 4) checked.resolve();
+    await checked.promise;
+    running.delete(label);
+  };
+
+  const exec = effects.exec;
+  effects.exec = async (action, opts) => {
+    const [program] = action.argv;
+
+    if (action.argv.includes("desktop:public-update-feed"))
+      await runCheck("feed");
+
+    if (program === "xcrun") await runCheck("ticket");
+
+    if (program === "spctl") {
+      await runCheck("gatekeeper");
+      throw new Error("Gatekeeper rejected the archive");
+    }
+
+    return exec(action, opts);
+  };
+
+  effects.verifyBundledHostArtifactSignature = () => runCheck("host");
+  await assert.rejects(run(["--prepare"], effects), /Gatekeeper rejected/u);
+  assert.equal(seen.size, 4);
+  assert.equal(running.size, 0);
+  assert.equal(effects.files.has("/out/prepared-release.json"), false);
+  assert.equal(effects.files.has("/out/" + FEED_NAME), false);
+  assert.ok(!effects.calls.some((call) => call.includes("upload")));
+});
+
+test("unusable or missing Apple evidence never grants a time credit", () => {
+  for (const wait of [
+    null,
+    {},
+    { startedAtMs: 500, endedAtMs: 125001 },
+    { startedAtMs: 10000, endedAtMs: 5000 },
+    { startedAtMs: 1, endedAtMs: 1.5 },
+  ]) {
+    const timing = releaseTiming(5000, 125000, wait);
+    assert.equal(timing.appleWaitMs, 0);
+    assert.equal(timing.met, false);
+  }
+
+  assert.equal(releaseTiming(null, 125000, null).met, null);
+});
+
+test("only Apple's accepted online wait inside the request window is excluded", async () => {
+  const { effects, runMode } = pipelineFixture();
+  const exec = effects.exec;
+  const before = effects.now();
+  effects.exec = async (action, options) => {
+    if (action.argv.includes("wait")) effects.advance(310000);
+    const outcome = await exec(action, options);
+
+    if (action.argv.includes("finish")) {
+      const file = "/out/notary-result.json";
+      const result = JSON.parse(effects.files.get(file));
+      result.notarization.wait = {
+        startedAtMs: before + 5000,
+        endedAtMs: before + 305000,
+      };
+      effects.files.set(file, JSON.stringify(result));
+    }
+
+    return outcome;
+  };
+
+  await runMode("prepare");
+  effects.advance(109999);
+
+  const measure = (time) =>
+    runMode("publish", ["--requested-at-ms", String(time)]);
+
+  const full = await measure(before);
+  assert.equal(full.requestElapsedMs, 419999);
+  assert.equal(full.appleWaitMs, 300000);
+  assert.equal(full.nonAppleMs, 119999);
+  assert.equal(full.met, true);
+  const partial = await measure(before + 105000);
+  assert.equal(partial.appleWaitMs, 200000);
+  assert.equal(partial.nonAppleMs, 114999);
+  const ready = await measure(effects.now());
+  assert.equal(ready.appleWaitMs, 0);
+  assert.equal(ready.nonAppleMs, 0);
+  effects.advance(1);
+  assert.equal((await measure(before)).met, false);
+  const path = "/out/prepared-release.json";
+  const receipt = JSON.parse(effects.files.get(path));
+  receipt.appleWait.endedAtMs++;
+  effects.files.set(path, JSON.stringify(receipt));
+  await assert.rejects(measure(before), /Apple wait differs/u);
 });
 
 test("a fast Mac cannot establish live delivery of a companion build", async () => {

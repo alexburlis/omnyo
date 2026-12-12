@@ -118,7 +118,7 @@ switch (tool) {
     }
     break;
   case "ditto":
-    record([tool, args[0], args.at(-2), args.at(-1)]);
+    record([tool, ...args]);
     if (args[0] === "-x") {
       assert.equal(fs.readFileSync(args[2], "utf8"), archive);
       fs.mkdirSync(path.join(args[3], "Omnyo.app"), { recursive: true });
@@ -216,11 +216,15 @@ test("submit, wait and finish resume using the signed archive and private checkp
   await f.run("wait");
   await f.run("finish");
 
+  const { wait } = await f.readJson(f.checkpoint);
+  assert.ok(wait.startedAtMs > 0 && wait.endedAtMs >= wait.startedAtMs);
+  assert.ok(wait.endedAtMs <= Date.now());
+
   const expected = {
     schema: 1,
     status: "complete",
     ...identity,
-    notarization: { id: submission, status: "Accepted" },
+    notarization: { id: submission, status: "Accepted", wait },
     stapled: true,
     archive: archiveIdentity(stapled),
   };
@@ -232,6 +236,12 @@ test("submit, wait and finish resume using the signed archive and private checkp
   assert.equal(await readFile(f.archive, "utf8"), original);
 
   const calls = await f.calls();
+  assert.ok(
+    !calls.some(
+      ([tool, command, action]) =>
+        tool === "spctl" || (command === "stapler" && action === "validate"),
+    ),
+  );
   assert.deepEqual(
     calls.filter(([, command]) => command === "notarytool"),
     [
@@ -239,6 +249,19 @@ test("submit, wait and finish resume using the signed archive and private checkp
       ["xcrun", "notarytool", "wait", submission, "--timeout", "30m"],
     ],
   );
+
+  const repack = calls.find(
+    ([tool, mode]) => tool === "ditto" && mode === "-c",
+  );
+
+  assert.deepEqual(repack.slice(1, -2), [
+    "-c",
+    "-k",
+    "--sequesterRsrc",
+    "--keepParent",
+    "--zlibCompressionLevel",
+    "1",
+  ]);
 
   const stagedApp = calls.find(
     ([, command, action]) => command === "stapler" && action === "staple",
@@ -297,6 +320,7 @@ test("simultaneous submit invocations send the archive once", async (t) => {
 
   assert.ok(results.some((result) => result.status === "fulfilled"));
   assert.equal((await f.readJson(f.checkpoint)).state, "submitted");
+  assert.equal((await f.readJson(f.checkpoint)).wait, undefined);
   assert.equal(
     (await f.calls()).filter(([, command]) => command === "notarytool").length,
     1,
@@ -337,6 +361,7 @@ test("wait and finish require the original archive, release identity and accepte
     /validate-notarization-result/u,
   );
   assert.equal((await f.readJson(f.checkpoint)).state, "submitted");
+  assert.equal((await f.readJson(f.checkpoint)).wait, undefined);
 
   await f.setConfig({ teamId: "WRONGTEAM" });
   await f.run("wait", credentials);
@@ -351,6 +376,14 @@ test("wait and finish require the original archive, release identity and accepte
 test("legacy combined invocation keeps its receipt and replaces its input ZIP", async (t) => {
   const f = await fixture(t);
   await f.run(undefined, credentials);
+  const calls = await f.calls();
+  assert.ok(!calls.some((call) => call.includes("--zlibCompressionLevel")));
+  assert.ok(calls.some(([tool]) => tool === "spctl"));
+  assert.ok(
+    calls.some(
+      ([, command, action]) => command === "stapler" && action === "validate",
+    ),
+  );
 
   assert.equal(await readFile(f.archive, "utf8"), stapled);
   assert.deepEqual(await f.readJson(f.result), {

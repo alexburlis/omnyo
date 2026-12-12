@@ -58,6 +58,28 @@ const checks = [
   ["--filter", "omnyo-app", "test", "test/app-update-npm-revision.test.ts"],
 ];
 
+export function releaseTiming(requestedAt, finishedAt, wait) {
+  if (requestedAt === null || finishedAt < requestedAt)
+    return { appleWaitMs: null, nonAppleMs: null, met: null };
+
+  const valid =
+    wait &&
+    Number.isSafeInteger(wait.startedAtMs) &&
+    Number.isSafeInteger(wait.endedAtMs) &&
+    wait.startedAtMs > 0 &&
+    wait.endedAtMs <= finishedAt &&
+    wait.endedAtMs >= wait.startedAtMs &&
+    wait.endedAtMs - wait.startedAtMs <= 31 * 60_000;
+
+  const appleWaitMs = valid
+    ? Math.max(0, wait.endedAtMs - Math.max(wait.startedAtMs, requestedAt))
+    : 0;
+
+  const nonAppleMs = finishedAt - requestedAt - appleWaitMs;
+
+  return { appleWaitMs, nonAppleMs, met: nonAppleMs < targetMs };
+}
+
 export function parsePipeline([mode, ...args]) {
   const string = { type: "string" };
 
@@ -494,10 +516,8 @@ export async function runPipeline({
       const requestElapsedMs =
         requestedAt === null ? null : finishedAt - requestedAt;
 
-      const macMet =
-        requestElapsedMs === null || finishedAt < start
-          ? null
-          : requestElapsedMs < targetMs;
+      const timing = releaseTiming(requestedAt, finishedAt, prepared.appleWait);
+      const macMet = finishedAt < start ? null : timing.met;
 
       const needsOtherReadbacks =
         verifiedParity !== null || verifiedIos !== null;
@@ -509,6 +529,8 @@ export async function runPipeline({
         requestedAtMs: requestedAt,
         verifiedAtMs: finishedAt,
         requestElapsedMs,
+        appleWaitMs: timing.appleWaitMs,
+        nonAppleMs: timing.nonAppleMs,
         macMet,
         met: needsOtherReadbacks && macMet === true ? null : macMet,
       };
