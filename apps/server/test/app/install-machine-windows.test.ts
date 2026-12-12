@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   HOST_ARTIFACT_SIGNING_PUBLIC_KEYS,
@@ -497,6 +497,33 @@ describe("Windows machine installer", () => {
       hostId: "host_1234567890",
       dataDir: dirname(INSTALL_MACHINE_WINDOWS_SCRIPT_PATH),
     });
+  });
+
+  it("keeps the Run command within 260 characters without repeating the user profile", async () => {
+    const { startupCommand } = await loadInstaller();
+
+    const settings = {
+      dataDir: join(homedir(), ".omnyo-machines", "server.example.com"),
+      hostId: "host_1234567890",
+      nodePath: join(
+        homedir(),
+        "AppData",
+        "Local",
+        "Omnyo",
+        "node-v24.24.0-win-x64",
+        "node.exe",
+      ),
+    };
+
+    const command = startupCommand(settings);
+    expect(command.match(/\$HOME/gu)).toHaveLength(2);
+    expect(command.length).toBeLessThanOrEqual(260);
+    expect(() =>
+      startupCommand({
+        ...settings,
+        dataDir: join(settings.dataDir, "x".repeat(120)),
+      }),
+    ).toThrow("260 characters");
   });
 
   it("serves a PowerShell error when the request carries no usable enrollment", async () => {

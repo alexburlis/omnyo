@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -248,15 +248,31 @@ function quotePowerShell(value) {
 }
 
 export function startupCommand({ dataDir, hostId, nodePath }) {
+  const home = homedir();
+
+  function startupPath(path) {
+    return path.startsWith(home + sep)
+      ? `($HOME+${quotePowerShell(path.slice(home.length))})`
+      : quotePowerShell(path);
+  }
+
   const command = [
     "&",
-    quotePowerShell(nodePath),
-    quotePowerShell(join(dataDir, INSTALLER_FILE_NAME)),
+    startupPath(nodePath),
+    startupPath(join(dataDir, INSTALLER_FILE_NAME)),
     "--startup",
     quotePowerShell(hostId),
   ].join(" ");
 
-  return `powershell.exe -NoProfile -NonInteractive -W Hidden -C "${command.replaceAll('"', '\\"')}"`;
+  const line = `powershell.exe -NoProfile -NonInteractive -W Hidden -C "${command.replaceAll('"', '\\"')}"`;
+
+  if (line.length > 260) {
+    throw new InstallError(
+      "The Windows sign-in command exceeds 260 characters. Use a shorter Node.js or machine directory path.",
+    );
+  }
+
+  return line;
 }
 
 function readText(path) {
@@ -2424,7 +2440,13 @@ async function runInstall(options) {
     const npmPrefix = join(canonicalDataDir, "npm");
     const root = packageRoot(npmPrefix);
 
-    if (previousService !== null) {
+    if (previousService === null) {
+      startupCommand({
+        dataDir: canonicalDataDir,
+        hostId: bootstrap.hostId,
+        nodePath: process.execPath,
+      });
+    } else {
       step("Stopping the host daemon before updating it");
       await stopService(canonicalDataDir, previousService);
     }
