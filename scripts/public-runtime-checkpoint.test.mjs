@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { build } from "esbuild";
 import {
   mkdir,
@@ -9,11 +10,19 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { preparePublicRuntime } from "./public-runtime-checkpoint.mjs";
+import {
+  hostArtifactKeyIdFromRawPublicKey,
+  hostArtifactSignatureMessage,
+} from "../packages/host-daemon-contract/src/host-artifact-signature.ts";
+import {
+  preparePublicRuntime,
+  refreshPublicRuntimeIdentity,
+  verifyBundledHostArtifactSignature,
+} from "./public-runtime-checkpoint.mjs";
 
 const sourceCommit = "a".repeat(40);
 
@@ -222,4 +231,113 @@ test("keeps an existing receipt and removes only its rejected snapshot", async (
   });
   assert.equal(await readFile(receiptPath, "utf8"), "existing receipt\n");
   assert.deepEqual(await readdir(f.outputDirectory), ["runtime-prepared.json"]);
+});
+
+test("refreshPublicRuntimeIdentity includes newly written dist/host-artifact-signature.json", async (t) => {
+  const f = await fixture(t);
+  await writeFile(
+    join(f.packageRoot, "dist/host-artifact-signature.json"),
+    '{"signed":true}\n',
+  );
+  await assert.rejects(
+    preparePublicRuntime({ ...f, identity }),
+    /inventory|mismatch|changed|extra|differs/iu,
+  );
+  await refreshPublicRuntimeIdentity({ root: f.root, identity });
+  await preparePublicRuntime({ ...f, identity });
+  assert.equal(
+    await readFile(
+      join(f.outputDirectory, "runtime/dist/host-artifact-signature.json"),
+      "utf8",
+    ),
+    '{"signed":true}\n',
+  );
+});
+
+test("verifyBundledHostArtifactSignature accepts valid bundled Ed25519 signature and rejects tampering", async (t) => {
+  const scratchDir = await mkdtemp(join(tmpdir(), "omnyo-bundled-sig-"));
+  t.after(() => rm(scratchDir, { recursive: true, force: true }));
+
+  const appPath = join(scratchDir, "Omnyo.app");
+
+  const distDir = join(
+    appPath,
+    "Contents/Resources/app.asar.unpacked/node_modules/omnyo-app/dist",
+  );
+
+  await mkdir(distDir, { recursive: true });
+
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+
+  const rawPublic = publicKey
+    .export({ format: "der", type: "spki" })
+    .subarray(-32);
+
+  const keyId = hostArtifactKeyIdFromRawPublicKey(rawPublic);
+  const typeBuf = Buffer.from("ssh-ed25519", "utf8");
+  const wireKey = Buffer.alloc(4 + typeBuf.length + 4 + rawPublic.length);
+  wireKey.writeUInt32BE(typeBuf.length, 0);
+  typeBuf.copy(wireKey, 4);
+  wireKey.writeUInt32BE(rawPublic.length, 4 + typeBuf.length);
+  rawPublic.copy(wireKey, 8 + typeBuf.length);
+  const publicKeyLine = `ssh-ed25519 ${wireKey.toString("base64")}`;
+
+  const tarballBytes = Buffer.from("signed-host-tarball");
+  const digest = createHash("sha256").update(tarballBytes).digest("hex");
+
+  const descriptor = {
+    schemaVersion: 1,
+    version: identity.version,
+    protocolVersion: identity.protocolVersion,
+    digest,
+    size: tarballBytes.length,
+  };
+
+  const subject = {
+    version: descriptor.version,
+    protocolVersion: descriptor.protocolVersion,
+    digest,
+  };
+
+  const sigRecord = {
+    schemaVersion: 1,
+    keyId,
+    ...subject,
+    signature: sign(
+      null,
+      Buffer.from(hostArtifactSignatureMessage(subject), "utf8"),
+      privateKey,
+    ).toString("base64"),
+  };
+
+  await writeFile(join(distDir, "host-artifact.tgz"), tarballBytes);
+  await writeFile(
+    join(distDir, "host-artifact.json"),
+    JSON.stringify(descriptor),
+  );
+  await writeFile(
+    join(distDir, "host-artifact-signature.json"),
+    JSON.stringify(sigRecord),
+  );
+
+  const verified = await verifyBundledHostArtifactSignature({
+    appPath,
+    identity,
+    publicKeys: [publicKeyLine],
+  });
+
+  assert.deepEqual(verified, sigRecord);
+
+  await writeFile(
+    join(distDir, "host-artifact-signature.json"),
+    JSON.stringify({ ...sigRecord, version: "9.9.9" }),
+  );
+  await assert.rejects(
+    verifyBundledHostArtifactSignature({
+      appPath,
+      identity,
+      publicKeys: [publicKeyLine],
+    }),
+    /missing, mismatched, or invalid/u,
+  );
 });

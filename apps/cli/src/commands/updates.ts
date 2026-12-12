@@ -295,11 +295,14 @@ function appRowFromStatus(args: {
     ];
   }
 
-  if (version.source === "private") {
+  if (version.source === "private" || version.source === "public") {
+    const label =
+      version.source === "public" ? "Public release" : "Private release";
+
     return [
       "omnyo-app",
       version.currentVersion,
-      `Private release (${version.upgradeCommand})`,
+      `${label} (${version.upgradeCommand})`,
     ];
   }
 

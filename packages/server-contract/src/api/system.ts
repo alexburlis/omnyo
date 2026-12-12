@@ -602,7 +602,7 @@ export const systemVersionResponseSchema = z.object({
   installKind: z.enum(["desktop", "npm", "source"]).nullable(),
   currentVersion: z.string(),
   latestVersion: z.string().nullable(),
-  source: z.enum(["npm", "private"]),
+  source: z.enum(["npm", "private", "public"]),
   updateAvailable: z.boolean(),
   isDevelopment: z.boolean(),
   upgradeCommand: z.string(),

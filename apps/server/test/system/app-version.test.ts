@@ -117,4 +117,50 @@ describe("current private version metadata", () => {
       provider.mockRestore();
     }
   });
+
+  it("reports public release metadata when updateMode is public or desktop runs a public build", async () => {
+    const publicCoordinator = createAppVersionService({
+      sourceCommit: null,
+      installKind: "npm",
+      updateMode: "public",
+      config: { appVersion: "1.0.349", isDevelopment: false },
+    });
+
+    await expect(
+      publicCoordinator.getSystemVersion({ forceRefresh: true }),
+    ).resolves.toMatchObject({
+      currentVersion: "1.0.349",
+      source: "public",
+      latestVersion: null,
+      updateAvailable: false,
+      upgradeCommand:
+        "Update from Settings -> Updates or run omnyo updates app apply",
+    });
+
+    const publicDesktop = createAppVersionService({
+      sourceCommit: null,
+      installKind: "desktop",
+      config: { appVersion: "1.0.349", isDevelopment: false },
+    });
+
+    await expect(
+      publicDesktop.getSystemVersion({ forceRefresh: true }),
+    ).resolves.toMatchObject({
+      currentVersion: "1.0.349",
+      source: "public",
+    });
+
+    const privateDesktop = createAppVersionService({
+      sourceCommit: null,
+      installKind: "desktop",
+      config: { appVersion: "0.46.3+private.1", isDevelopment: false },
+    });
+
+    await expect(
+      privateDesktop.getSystemVersion({ forceRefresh: true }),
+    ).resolves.toMatchObject({
+      currentVersion: "0.46.3+private.1",
+      source: "private",
+    });
+  });
 });

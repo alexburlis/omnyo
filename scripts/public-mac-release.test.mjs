@@ -105,6 +105,12 @@ function createEffects({
     },
     prepareRuntime: async ({ outputDirectory }) =>
       files.set(`${outputDirectory}/runtime-prepared.json`, "{}"),
+    refreshRuntimeIdentity: async () => {
+      calls.push(["refresh-runtime-identity"]);
+    },
+    verifyBundledHostArtifactSignature: async ({ appPath }) => {
+      calls.push(["verify-bundled-host-artifact-signature", appPath]);
+    },
     fileSize: async (path) => Buffer.byteLength(files.get(path)),
     sha256: async (path) => digest(files.get(path)),
     downloadText: async (url) => {
@@ -183,6 +189,7 @@ test("parses modes and the output directory", () => {
     mode: "publish",
     outputDirectory: null,
     credentialOverlay: null,
+    hostSigningOverlay: null,
   });
   assert.equal(parseArguments(["--plan"]).mode, "plan");
   assert.equal(parseArguments(["--prepare"]).mode, "prepare");
@@ -191,8 +198,17 @@ test("parses modes and the output directory", () => {
     parseArguments(["--prepare", "--output-dir", "/x"]).outputDirectory,
     "/x",
   );
+  assert.equal(
+    parseArguments(["--prepare", "--host-signing-overlay", "/sign.1p"])
+      .hostSigningOverlay,
+    "/sign.1p",
+  );
   assert.throws(() => parseArguments(["--plan", "--prepare"]), /combined/u);
   assert.throws(() => parseArguments(["--output-dir"]), /needs a path/u);
+  assert.throws(
+    () => parseArguments(["--host-signing-overlay"]),
+    /needs a path/u,
+  );
   assert.throws(() => parseArguments(["--publish"]), /Unknown argument/u);
 });
 
@@ -778,6 +794,8 @@ test("buildSteps includes redacted relay public asset sync before uploading feed
   const identity = {
     version: "1.0.240",
     sourceCommit: "a".repeat(40),
+    overlay: "/overlay.env",
+    hostSigningOverlay: "/signing.env",
     tools: { op: "op" },
   };
 
@@ -869,5 +887,48 @@ test("promote skips pre-upload HTTP probe when releaseAssetStatus reports missin
     effects.calls.some(
       ([kind, asset]) => kind === "asset-status" && asset === zip,
     ),
+  );
+});
+
+test("prepare signs host artifact via --host-signing-overlay, refreshes runtime identity, and verifies bundled signature", async () => {
+  const effects = createEffects();
+  effects.files.set("/signing.1p", "");
+
+  await run(["--prepare", "--host-signing-overlay", "/signing.1p"], effects);
+
+  const signIndex = effects.calls.findIndex(
+    ([kind, ...argv]) =>
+      kind === "exec" &&
+      argv[0] === "/usr/local/bin/op" &&
+      argv.includes("/signing.1p") &&
+      argv.includes("scripts/sign-host-artifact.mjs") &&
+      argv.includes("packages/omnyo-app/dist/host-artifact-signature.json"),
+  );
+
+  const refreshIndex = effects.calls.findIndex(
+    ([kind]) => kind === "refresh-runtime-identity",
+  );
+
+  const desktopBuildIndex = effects.calls.findIndex(
+    ([kind, ...argv]) => kind === "exec" && argv.includes("desktop:build"),
+  );
+
+  const verifySigIndex = effects.calls.findIndex(
+    ([kind]) => kind === "verify-bundled-host-artifact-signature",
+  );
+
+  assert.ok(signIndex >= 0);
+  assert.ok(refreshIndex > signIndex);
+  assert.ok(desktopBuildIndex > refreshIndex);
+  assert.ok(verifySigIndex > desktopBuildIndex);
+});
+
+test("rejects --host-signing-overlay inside the checkout", async () => {
+  const effects = createEffects();
+  effects.files.set("/repo/signing.1p", "");
+
+  await assert.rejects(
+    run(["--plan", "--host-signing-overlay", "/repo/signing.1p"], effects),
+    /host signing credential overlay must be outside the checkout/u,
   );
 });

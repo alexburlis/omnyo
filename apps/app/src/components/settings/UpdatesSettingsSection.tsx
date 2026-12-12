@@ -674,13 +674,15 @@ export function OmnyoAppUpdateRows({
     );
   }
 
-  if (systemVersion.source === "private") {
+  if (systemVersion.source === "private" || systemVersion.source === "public") {
     return row(
       <RowName
         name={rowName}
         detail={
           <span className="shrink-0 text-2xs text-muted-foreground">
-            Private release
+            {systemVersion.source === "public"
+              ? "Public release"
+              : "Private release"}
           </span>
         }
         current={systemVersion.currentVersion}

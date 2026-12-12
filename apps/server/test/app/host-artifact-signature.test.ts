@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/server.js";
 import {
+  BUNDLED_HOST_ARTIFACT_SIGNATURE_RELATIVE_PATH,
   createHostArtifactSignatureReader,
   HOST_ARTIFACT_SIGNATURES_DIRECTORY,
 } from "../../src/services/install/omnyo-app-artifact.js";
@@ -163,6 +165,107 @@ describe("host artifact signature reader", () => {
     ).resolves.toBeNull();
     expect(test.logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ reason: "invalid" }),
+      expect.any(String),
+    );
+  });
+
+  it("reads a matching bundled release signature when dataDir has no signature directory", async () => {
+    const dataDir = await scratch();
+    const packageRoot = await scratch();
+
+    const bundledSignaturePath = join(
+      packageRoot,
+      BUNDLED_HOST_ARTIFACT_SIGNATURE_RELATIVE_PATH,
+    );
+
+    await mkdir(join(packageRoot, "dist"), { recursive: true });
+    await writeFile(bundledSignaturePath, JSON.stringify(record()));
+
+    const logger = { warn: vi.fn() };
+
+    const bundledReader = createHostArtifactSignatureReader({
+      bundledSignaturePath,
+      dataDir,
+      logger,
+    });
+
+    await expect(bundledReader.read(subject)).resolves.toEqual(record());
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("resolves a bundled signature automatically from a packaged serverEntryUrl", async () => {
+    const dataDir = await scratch();
+    const packageRoot = await scratch();
+    await mkdir(join(packageRoot, "dist"), { recursive: true });
+    await mkdir(join(packageRoot, "server/dist"), { recursive: true });
+    await writeFile(
+      join(packageRoot, "package.json"),
+      JSON.stringify({
+        name: "omnyo-app",
+        version: VERSION,
+        dependencies: {},
+        engines: { node: ">=22" },
+        os: ["darwin"],
+      }),
+    );
+    await writeFile(
+      join(packageRoot, BUNDLED_HOST_ARTIFACT_SIGNATURE_RELATIVE_PATH),
+      JSON.stringify(record()),
+    );
+
+    const logger = { warn: vi.fn() };
+
+    const packagedReader = createHostArtifactSignatureReader({
+      dataDir,
+      logger,
+      serverEntryUrl: pathToFileURL(join(packageRoot, "server/dist/index.js"))
+        .href,
+    });
+
+    await expect(packagedReader.read(subject)).resolves.toEqual(record());
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("falls back to dataDir when a bundled signature is absent and reports mismatched bundled signatures", async () => {
+    const dataDir = await scratch();
+    const packageRoot = await scratch();
+
+    const bundledSignaturePath = join(
+      packageRoot,
+      BUNDLED_HOST_ARTIFACT_SIGNATURE_RELATIVE_PATH,
+    );
+
+    const logger = { warn: vi.fn() };
+
+    const bundledReader = createHostArtifactSignatureReader({
+      bundledSignaturePath,
+      dataDir,
+      logger,
+    });
+
+    await writeSignature(dataDir, JSON.stringify(record()));
+    await expect(bundledReader.read(subject)).resolves.toEqual(record());
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    const emptyDataDir = await scratch();
+    await mkdir(join(packageRoot, "dist"), { recursive: true });
+    await writeFile(
+      bundledSignaturePath,
+      JSON.stringify(record({ version: "9.9.9" })),
+    );
+
+    const mismatchedReader = createHostArtifactSignatureReader({
+      bundledSignaturePath,
+      dataDir: emptyDataDir,
+      logger,
+    });
+
+    await expect(mismatchedReader.read(subject)).resolves.toBeNull();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: "mismatched",
+        signatureFile: BUNDLED_HOST_ARTIFACT_SIGNATURE_RELATIVE_PATH,
+      }),
       expect.any(String),
     );
   });
