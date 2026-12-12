@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { PromptInput, ThreadQueuedMessage } from "@omnyo/domain";
+import { promptDraftToInput } from "@omnyo/client-core";
+import type { ThreadQueuedMessage } from "@omnyo/domain";
 import type { SendQueuedMessageMode } from "@omnyo/server-contract";
 import type {
   QueuedMessageGroupBoundaryRequest,
@@ -133,7 +134,6 @@ interface UseQueuedMessageActionsArgs {
   inlineEditingQueuedMessage: InlineQueuedMessageEditState | null;
   beginQueuedMessageEditSave?: BeginQueuedMessageEditSave | undefined;
   dismissInlineQueuedMessageEditor: () => void;
-  activeComposerDraftInput: PromptInput[];
 }
 
 interface UseQueuedMessageActionsResult {
@@ -161,7 +161,6 @@ export function useQueuedMessageActions({
   inlineEditingQueuedMessage,
   beginQueuedMessageEditSave,
   dismissInlineQueuedMessageEditor,
-  activeComposerDraftInput,
 }: UseQueuedMessageActionsArgs): UseQueuedMessageActionsResult {
   const history = useActionHistory();
   const updateQueuedMessage = useUpdateThreadQueuedMessage();
@@ -250,11 +249,14 @@ export function useQueuedMessageActions({
       !inlineEditingQueuedMessage ||
       inlineEditingQueuedMessage.queuedMessageId.startsWith(
         "optimistic-queued-",
-      ) ||
-      activeComposerDraftInput.length === 0
+      )
     ) {
       return;
     }
+
+    const input = promptDraftToInput(inlineEditingQueuedMessage.draft);
+
+    if (input.length === 0) return;
 
     if (
       inlineEditingQueuedMessage.ownerThreadId !== threadId ||
@@ -296,7 +298,7 @@ export function useQueuedMessageActions({
         ...requestExecution,
         expectedUpdatedAt,
         id: ownerThreadId,
-        input: activeComposerDraftInput,
+        input,
         queuedMessageId,
       });
 
@@ -345,7 +347,6 @@ export function useQueuedMessageActions({
       }
     }
   }, [
-    activeComposerDraftInput,
     beginQueuedMessageEditSave,
     dismissInlineQueuedMessageEditor,
     history,

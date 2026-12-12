@@ -1069,7 +1069,7 @@ function QuestionNoteInput({
                 size="icon-sm"
                 disabled={controller.disabled || controller.voiceBusy}
                 onClick={() => picker.current?.click()}
-                className="absolute bottom-1.5 right-1.5 text-muted-foreground hover:text-foreground group-has-[[data-voice-input-idle]]/note:right-9"
+                className="absolute bottom-1.5 right-1.5 text-muted-foreground hover:text-foreground note-voice-idle:right-9"
               >
                 <Icon
                   name={controller.savingImage ? "Spinner" : "Paperclip"}
@@ -1091,8 +1091,8 @@ function QuestionNoteInput({
             className={cn(
               "pointer-events-none absolute top-[9px]",
               hasImageAttach
-                ? "right-9 group-has-[[data-voice-input-idle]]/note:right-[68px]"
-                : "right-2.5 group-has-[[data-voice-input-idle]]/note:right-10",
+                ? "right-9 note-voice-idle:right-[68px]"
+                : "right-2.5 note-voice-idle:right-10",
             )}
           />
         ) : null}

@@ -6,6 +6,7 @@ import {
   getRenderablePatchText,
   type RenderablePatchText,
 } from "@omnyo/client-core";
+import { normalizeParsedDiffFile } from "../../git-diff/git-diff-parsing.js";
 import { GitDiffCard } from "../../git-diff/GitDiffCard.js";
 import { EventCodeBlock } from "../../ui/event-code-block.js";
 import type { DiffPresentation } from "@/components/code/code-rendering";
@@ -54,27 +55,9 @@ function parseRenderablePatch(
       return null;
     }
 
-    const fileDiff =
-      typeof rawFileDiff.prevName === "string" &&
-      rawFileDiff.prevName.startsWith("a/") &&
-      rawFileDiff.name.startsWith("b/")
-        ? rawFileDiff.prevName.slice(2) === rawFileDiff.name.slice(2)
-          ? {
-              ...rawFileDiff,
-              name: rawFileDiff.name.slice(2),
-              prevName: undefined,
-              type: "change" as const,
-            }
-          : {
-              ...rawFileDiff,
-              name: rawFileDiff.name.slice(2),
-              prevName: rawFileDiff.prevName.slice(2),
-            }
-        : rawFileDiff;
-
     return {
       disableLineNumbers: patchText.disableLineNumbers,
-      fileDiff,
+      fileDiff: normalizeParsedDiffFile(rawFileDiff),
       patch: patchText.patch,
     };
   } catch {

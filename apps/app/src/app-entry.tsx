@@ -26,7 +26,6 @@ import {
   createRootErrorHandler,
   installWebErrorReporting,
 } from "./lib/web-error-reporting";
-import "./app.css";
 import "./platform-behavior.css";
 
 installForeignDomMutationGuard();

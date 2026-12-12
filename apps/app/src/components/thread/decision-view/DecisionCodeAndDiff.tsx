@@ -1,46 +1,34 @@
 import { useMemo } from "react";
-import { parsePatchFiles, type FileDiffMetadata } from "@pierre/diffs";
 import type { TimelineFileChange, TimelineRow } from "@omnyo/server-contract";
-import { GitDiffCard } from "@/components/git-diff/GitDiffCard";
-import type { DiffPresentation } from "@/components/code/code-rendering";
-import { TimelineFileDiffBlock } from "@/components/thread/timeline/TimelineFileDiffBlock";
+import { defineSplit } from "@/lib/define-split";
+import { DiffLoadingSkeleton } from "@/components/code/code-loading-skeletons";
+import type { DecisionPatchProps } from "./DecisionPatch";
+import { LazyTimelineFileDiffBlock } from "@/components/thread/timeline/LazyTimelineFileDiffBlock";
 import { highlightCommand } from "@/components/thread/timeline/TimelineCodeBlock";
 import { CopyButton } from "@/components/ui/copy-button";
 import { highlightMarkdownCode } from "@/components/ui/markdown-code-highlight";
 import "@/components/ui/markdown-code-highlight.css";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 
-const UNIFIED_DIFF_PRESENTATION: DiffPresentation = {
-  view: "unified",
-  overflow: "scroll",
-  showLineNumbers: true,
-};
-
 export function looksLikeUnifiedDiff(text: string): boolean {
-  const lines = text.split("\n");
-
-  if (
-    lines.some(
-      (line) =>
-        line.startsWith("diff --git ") ||
-        /^@@\s+-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/u.test(line),
-    )
-  ) {
-    return true;
-  }
-
   let diffLines = 0;
 
-  for (const line of lines) {
+  for (const line of text.split("\n")) {
+    if (
+      line.startsWith("diff --git ") ||
+      /^@@\s+-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/u.test(line)
+    )
+      return true;
+
     if (
       (line.startsWith("+") && !line.startsWith("+++")) ||
       (line.startsWith("-") && !line.startsWith("---"))
     ) {
-      diffLines += 1;
+      if (++diffLines === 2) return true;
     }
   }
 
-  return diffLines >= 2;
+  return false;
 }
 
 export function detectCodeOrDiffLanguage(text: string): string | null {
@@ -96,60 +84,6 @@ export function detectCodeOrDiffLanguage(text: string): string | null {
   }
 
   return null;
-}
-
-function normalizeParsedDiffFile(file: FileDiffMetadata): FileDiffMetadata {
-  const oldPath = file.prevName;
-  const newPath = file.name;
-
-  if (
-    typeof oldPath === "string" &&
-    oldPath.startsWith("a/") &&
-    newPath.startsWith("b/")
-  ) {
-    const strippedOld = oldPath.slice(2);
-    const strippedNew = newPath.slice(2);
-
-    if (strippedOld === strippedNew) {
-      return {
-        ...file,
-        name: strippedNew,
-        prevName: undefined,
-        type: "change",
-      };
-    }
-
-    return {
-      ...file,
-      name: strippedNew,
-      prevName: strippedOld,
-    };
-  }
-
-  return file;
-}
-
-export function tryParseUnifiedDiffFiles(
-  patchText: string,
-): FileDiffMetadata[] | null {
-  if (
-    !patchText.includes("@@ ") ||
-    (!patchText.includes("+++ ") && !patchText.includes("diff --git "))
-  ) {
-    return null;
-  }
-
-  try {
-    const parsed = parsePatchFiles(patchText);
-
-    const files = parsed
-      .flatMap((entry) => entry.files)
-      .map(normalizeParsedDiffFile);
-
-    return files.length > 0 ? files : null;
-  } catch {
-    return null;
-  }
 }
 
 export function selectFileChangeTimelineItems(
@@ -243,38 +177,18 @@ export function DecisionHighlightedCode({
   );
 }
 
-export function DecisionDiffViewer({
-  patchText,
-  workspaceRootPath,
-  className,
-}: {
-  patchText: string;
-  workspaceRootPath?: string;
-  className?: string;
-}) {
-  const files = useMemo(() => tryParseUnifiedDiffFiles(patchText), [patchText]);
+const LazyDecisionPatch = defineSplit<DecisionPatchProps>({
+  id: "decision-patch",
+  load: () => import("./DecisionPatch").then((module) => module.DecisionPatch),
+  loading: DiffLoadingSkeleton,
+});
 
-  if (files !== null) {
-    return (
-      <div
-        data-decision-diff-viewer="rich"
-        className={cn("flex min-w-0 flex-col gap-2.5", className)}
-      >
-        {files.map((fileDiff, index) => (
-          <GitDiffCard
-            key={`${fileDiff.name}:${index}`}
-            fileDiff={fileDiff}
-            patchText={files.length === 1 ? patchText : undefined}
-            presentation={UNIFIED_DIFF_PRESENTATION}
-            filePathRoot={workspaceRootPath}
-            cardClassName="overflow-hidden rounded-xl border border-(--material-line) bg-background"
-          />
-        ))}
-      </div>
-    );
-  }
+export function DecisionDiffViewer(
+  props: Omit<DecisionPatchProps, "children">,
+) {
+  const { patchText, className } = props;
 
-  return (
+  const plain = (
     <DecisionHighlightedCode
       code={patchText}
       language="diff"
@@ -282,6 +196,14 @@ export function DecisionDiffViewer({
       className={className}
     />
   );
+
+  if (
+    !patchText.includes("@@ ") ||
+    (!patchText.includes("+++ ") && !patchText.includes("diff --git "))
+  )
+    return plain;
+
+  return <LazyDecisionPatch {...props}>{plain}</LazyDecisionPatch>;
 }
 
 export function DecisionFileChangesDiffList({
@@ -296,7 +218,7 @@ export function DecisionFileChangesDiffList({
   return (
     <div data-decision-file-diffs="" className="flex min-w-0 flex-col gap-2.5">
       {changes.map((change, index) => (
-        <TimelineFileDiffBlock
+        <LazyTimelineFileDiffBlock
           key={`${change.path}:${index}`}
           change={change}
           workspaceRootPath={workspaceRootPath}

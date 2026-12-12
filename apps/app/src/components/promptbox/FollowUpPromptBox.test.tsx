@@ -1657,10 +1657,7 @@ describe("FollowUpPromptBox", () => {
       }
 
       props.composer.steerActiveThreadOnEnter = setting;
-      props.composer.queuedSendForecast = {
-        waitingOn: { kind: "host-offline", hostName: "Mac Pro" },
-        sendAt: null,
-      };
+      props.composer.sendWouldQueue = true;
       render(<FollowUpPromptBox {...props} />);
 
       expect(screen.queryByRole("status", { name: /Mac Pro/ })).toBeNull();
@@ -1670,6 +1667,18 @@ describe("FollowUpPromptBox", () => {
       ).not.toBe("Queue message (Enter)");
     },
   );
+
+  it("labels the ready send button when this message would queue", () => {
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+    if (!props.composer) throw new Error("Missing composer");
+    props.composer.sendWouldQueue = true;
+    render(<FollowUpPromptBox {...props} />);
+    expect(screen.getByTestId("prompt-box").dataset.submitIcon).toBe("ListEnd");
+    expect(screen.getByText("Modifier submit").getAttribute("title")).toBe(
+      "Queue message (Enter)",
+    );
+  });
 
   it("keeps save shortcuts without offering an alternate send action in a ready editor", () => {
     const props = createFollowUpPromptBoxProps({ kind: "ready" });
@@ -2032,10 +2041,7 @@ describe("FollowUpPromptBox", () => {
       props.composer.promptPlaceholder = "Ask for follow-up changes";
       props.typeahead.command.triggers = ["/"];
 
-      props.composer.queuedSendForecast = {
-        waitingOn: { kind: "host-offline", hostName: "Mac Pro" },
-        sendAt: null,
-      };
+      props.composer.sendWouldQueue = true;
 
       const create = vi
         .spyOn(sdk.terminals, "create")

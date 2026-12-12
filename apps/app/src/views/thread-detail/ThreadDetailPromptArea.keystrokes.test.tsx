@@ -33,6 +33,7 @@ import {
   usePluginComposerHost,
   usePluginComposerHostDraft,
 } from "@/components/plugin/plugin-composer-host";
+import { LazyFollowUpPromptBox } from "@/components/promptbox/LazyFollowUpPromptBox";
 import { LazyQueuedMessagesList } from "@/components/promptbox/banner/LazyQueuedMessagesList";
 import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { ThreadDetailPromptArea } from "./ThreadDetailPromptArea";
@@ -51,6 +52,7 @@ const mocks = vi.hoisted(() => ({
     run: <T,>(send: () => Promise<T>) => send(),
     cancel: () => {},
   }),
+  promptAreaRenders: vi.fn(),
   sendMessageMutateAsync: vi.fn(),
   shellProbeRenders: vi.fn(),
   updateQueuedMessageMutateAsync: vi.fn(),
@@ -192,35 +194,39 @@ vi.mock("@/hooks/usePromptMentions", () => ({
 }));
 
 vi.mock("@/hooks/useThreadCreationOptions", () => ({
-  useThreadCreationOptions: () => ({
-    activeModel: null,
-    executionInputSources: mocks.executionInputSources,
-    hasMultipleProviders: false,
-    isLoadingModels: false,
-    modelLoadError: null,
-    modelLoadFailed: false,
-    modelOptions: [],
-    catalogModelOptions: [],
-    moreModelOptions: [],
-    permissionMode: "auto",
-    permissionModeOptions: [],
-    providers: [],
-    providerOptions: [],
-    reasoningLevel: "medium",
-    reasoningOptions: [],
-    selectedModel: "gpt-5",
-    selectedProviderComposerActions: [],
-    selectedProviderDisplayName: "Codex",
-    selectedProviderId: "codex",
-    serviceTier: undefined,
-    serviceTierSupportByProvider: {},
-    setPermissionMode: vi.fn(),
-    setReasoningLevel: vi.fn(),
-    setSelectedModel: vi.fn(),
-    setServiceTier: vi.fn(),
-    supportsPermissionModeSelection: true,
-    supportsServiceTier: false,
-  }),
+  useThreadCreationOptions: () => {
+    mocks.promptAreaRenders();
+
+    return {
+      activeModel: null,
+      executionInputSources: mocks.executionInputSources,
+      hasMultipleProviders: false,
+      isLoadingModels: false,
+      modelLoadError: null,
+      modelLoadFailed: false,
+      modelOptions: [],
+      catalogModelOptions: [],
+      moreModelOptions: [],
+      permissionMode: "auto",
+      permissionModeOptions: [],
+      providers: [],
+      providerOptions: [],
+      reasoningLevel: "medium",
+      reasoningOptions: [],
+      selectedModel: "gpt-5",
+      selectedProviderComposerActions: [],
+      selectedProviderDisplayName: "Codex",
+      selectedProviderId: "codex",
+      serviceTier: undefined,
+      serviceTierSupportByProvider: {},
+      setPermissionMode: vi.fn(),
+      setReasoningLevel: vi.fn(),
+      setSelectedModel: vi.fn(),
+      setServiceTier: vi.fn(),
+      supportsPermissionModeSelection: true,
+      supportsServiceTier: false,
+    };
+  },
 }));
 
 vi.mock("@/hooks/mutations/project-mutations", () => ({
@@ -439,7 +445,12 @@ let threadId = "";
 
 let testQueryClient: QueryClient;
 
-beforeAll(() => LazyQueuedMessagesList.preload());
+beforeAll(async () => {
+  await Promise.all([
+    LazyQueuedMessagesList.preload(),
+    LazyFollowUpPromptBox.preload(),
+  ]);
+});
 
 beforeEach(() => {
   testQueryClient = new QueryClient({
@@ -469,12 +480,20 @@ describe("ThreadDetailPromptArea published composer host", () => {
 
     const typed = "abcdefghijklmnopqrstu";
 
-    for (let index = 1; index <= typed.length; index += 1) {
+    const ownerRendersBeforeTyping = mocks.promptAreaRenders.mock.calls.length;
+    fireEvent.change(input, { target: { value: typed[0] } });
+    const ownerRendersAfterFirstKey = mocks.promptAreaRenders.mock.calls.length;
+    expect(ownerRendersAfterFirstKey).toBeGreaterThan(ownerRendersBeforeTyping);
+
+    for (let index = 2; index <= typed.length; index += 1) {
       fireEvent.change(input, { target: { value: typed.slice(0, index) } });
     }
 
     expect(input.value).toBe(typed);
     expect(screen.getByTestId("published-host-draft").textContent).toBe(typed);
+    expect(mocks.promptAreaRenders).toHaveBeenCalledTimes(
+      ownerRendersAfterFirstKey,
+    );
     expect(shellRenderCount()).toBe(rendersAfterMount);
     expect(observedShellHosts().at(-1)).toBe(hostAfterMount);
   });

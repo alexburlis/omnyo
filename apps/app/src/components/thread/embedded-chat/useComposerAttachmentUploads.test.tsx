@@ -2,7 +2,7 @@
 
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { InlineComposerDraftSession } from "./useActiveComposerDraft";
+import type { InlineComposerDraftSession } from "./useInlineQueuedMessageEditing";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import { createDeferredPromise } from "@omnyo/test-helpers";

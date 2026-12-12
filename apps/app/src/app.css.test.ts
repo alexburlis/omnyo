@@ -14,6 +14,20 @@ describe("app.css chrome geometry", () => {
   });
 });
 
+describe("chat style invalidation", () => {
+  it("limits the footer sibling queries to rendered Glance elements", () => {
+    const targets = css.match(
+      /\[data-omnyo-plugin-slot-id="glance-ready\/ready"\]\s*>\s*\*/g,
+    );
+
+    expect(targets).toHaveLength(3);
+    expect(css).toContain(":where([data-conversation-timeline]):only-child");
+    expect(css).not.toMatch(
+      /\[data-sidebar-thread-trailing-indicator\]\s*>\s*\*/,
+    );
+  });
+});
+
 describe("app.css compact prompt controls", () => {
   it("lets designated controls shrink in both compact containers", () => {
     expect(

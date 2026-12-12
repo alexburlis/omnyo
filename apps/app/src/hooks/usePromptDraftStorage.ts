@@ -11,7 +11,6 @@ import {
   withPromptImageAliasHighWater,
   parsePromptDraftStorage,
   parseRecoverablePromptDraftStorage,
-  promptDraftToInput,
 } from "@omnyo/client-core";
 
 import { assertBrowserStorageMigrationV1 } from "@/lib/legacy-browser-storage-v1";
@@ -461,10 +460,17 @@ export function usePromptDraftSnapshot(
   );
 }
 
+export function isPromptDraftInputEmpty({
+  attachments,
+  text,
+}: Pick<PromptDraftState, "text" | "attachments">): boolean {
+  return attachments.length === 0 && !/\S/u.test(text);
+}
+
 export function usePromptDraftInputEmpty(source: PromptDraftSource): boolean {
   return useSyncExternalStore(
     source.subscribe,
-    () => promptDraftToInput(source.getCurrent()).length === 0,
+    () => isPromptDraftInputEmpty(source.getCurrent()),
     () => true,
   );
 }

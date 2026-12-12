@@ -270,17 +270,13 @@
         if (darkTheme) document.documentElement.classList.add("dark");
       })();
     </script>
+    <link rel="stylesheet" href="/src/app.css" />
   </head>
   <body class="omnyo-app-shell">
     <div id="root"></div>
     <script>
-      // Pre-paint the palette (Nord, Dracula, a custom theme, ...) cached by
-      // applyAppThemeCss from the previous load, so a non-default palette does
-      // not flash the default one until main.tsx runs. Runs at the end of
-      // <body> so the <style> lands after the app stylesheet Vite injects into
-      // <head>, where its :root/.dark overrides win by source order.
-      // applyCachedAppThemeCss reuses this element by id and re-appends it if
-      // anything (dev-mode style tags) got inserted after it.
+      // Append the cached palette after the base stylesheet so its overrides
+      // apply before the app starts. applyCachedAppThemeCss reuses this element.
       (function () {
         if (document.documentElement.dataset.omnyoStorageMigrationError) return;
         var css = null;

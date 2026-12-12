@@ -102,7 +102,6 @@ import {
   type AutoCompactionOffer,
   type CompactBeforeSendOffer,
 } from "@/components/promptbox/CompactBeforeSendChip";
-import type { QueuedSendForecast } from "@/components/promptbox/QueuedSendForecastHint";
 import { ThreadExecutionMachine } from "./ThreadExecutionMachine";
 
 type PromptBoxWithScrollAnchorProps = ComponentProps<
@@ -182,7 +181,7 @@ export interface FollowUpComposerProps {
   canModifierSubmit: boolean;
   steerActiveThreadOnEnter: boolean;
   submitMode: FollowUpSubmitMode;
-  queuedSendForecast?: QueuedSendForecast | null;
+  sendWouldQueue?: boolean;
   threadRuntimeDisplayStatus: ThreadRuntimeDisplayStatus;
 }
 
@@ -346,8 +345,8 @@ function FollowUpPromptBoxWithComposer({
   const canQueueFollowUp = submitMode.kind === "queue" || isStopping;
   const canSubmit = submitMode.kind === "ready" || canQueueFollowUp;
 
-  const readySendForecast =
-    submitMode.kind === "ready" ? (composer.queuedSendForecast ?? null) : null;
+  const readySendWouldQueue =
+    submitMode.kind === "ready" && composer.sendWouldQueue;
 
   const isLoadingExecutionOptions =
     submitMode.kind === "blocked" &&
@@ -999,12 +998,12 @@ function FollowUpPromptBoxWithComposer({
                 }
               : {
                   label:
-                    readySendForecast !== null ||
+                    readySendWouldQueue ||
                     (canQueueFollowUp && !steerOnPrimarySubmit)
                       ? "Queue message"
                       : composer.submitLabel,
                   icon:
-                    readySendForecast !== null ||
+                    readySendWouldQueue ||
                     (canQueueFollowUp && !steerOnPrimarySubmit)
                       ? "ListEnd"
                       : composer.submitIcon,
@@ -1030,7 +1029,7 @@ function FollowUpPromptBoxWithComposer({
                       ? `Compact ${formatCompactTokenCount(compactBeforeSend.tokens)} tokens, then send (Enter)`
                       : canSubmit && composer.submitTitle !== undefined
                         ? composer.submitTitle
-                        : readySendForecast !== null
+                        : readySendWouldQueue
                           ? "Queue message (Enter)"
                           : isStopping
                             ? "Queue for after the stop (Enter)"

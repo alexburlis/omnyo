@@ -640,9 +640,9 @@ export function useAttachmentHistory({
       const { view } = currentEditor;
       const tr = closeHistory(view.state.tr);
 
-      for (const { pos, node, anchor } of collectPromptImageAnchors(
-        tr.doc,
-      ).reverse()) {
+      for (const { pos, node, anchor } of collectPromptImageAnchors(tr.doc)
+        .slice()
+        .reverse()) {
         const binding = resolvePromptImageAnchor(items, anchor);
 
         if (

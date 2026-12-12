@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { importLegacyBrowserPreferences } from "./legacy-browser-preferences";
 
 class MemoryStorage implements Storage {
@@ -210,6 +210,22 @@ describe("importLegacyBrowserPreferences", () => {
     expect(local.entries()).toEqual({
       "bb.sidebar.open": "false",
       "omnyo.onboarding.seen": "1",
+    });
+  });
+
+  it("enumerates each storage key once, including when retiring old caches", () => {
+    const local = new MemoryStorage({
+      "bb.threadTimelineDisplay.v1": "cached",
+      "omnyo.sidebar.open": "true",
+      "bb.sidebar.width": "320",
+    });
+
+    const readKey = vi.spyOn(local, "key");
+    importLegacyBrowserPreferences({ local, session: new MemoryStorage() });
+    expect(readKey).toHaveBeenCalledTimes(3);
+    expect(local.entries()).toEqual({
+      "omnyo.sidebar.open": "true",
+      "omnyo.sidebar.width": "320",
     });
   });
 

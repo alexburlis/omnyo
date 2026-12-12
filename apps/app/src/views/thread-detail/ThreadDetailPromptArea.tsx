@@ -198,11 +198,15 @@ import {
   type PromptDraftAttachment,
   type PromptDraftState,
 } from "@omnyo/client-core";
+import { isPromptDraftInputEmpty } from "@/hooks/usePromptDraftStorage";
 import {
   FollowUpPromptBox,
-  type FollowUpComposerProps,
   type FollowUpSubmitMode,
 } from "@/components/promptbox/FollowUpPromptBox";
+import {
+  LiveDraftFollowUpPromptBox,
+  type LiveDraftFollowUpComposerProps,
+} from "@/components/promptbox/LiveDraftFollowUpPromptBox";
 import type { ComposerWorkingState } from "@/components/promptbox/ComposerWorkingTab";
 import type { SendMessageMutationLike } from "./threadDetailMutationTypes";
 import {
@@ -477,9 +481,7 @@ export function ThreadDetailPromptArea({
     beginEditQueuedMessage,
     beginQueuedMessageEditSave,
     promptDraft,
-    currentPromptDraft,
-    currentPromptDraftInput,
-    activeComposerDraftInput,
+    promptDraftInputEmpty,
     setBottomAttachmentError,
     bottomPendingUploads,
     captureBottomUploads,
@@ -951,7 +953,6 @@ export function ThreadDetailPromptArea({
     inlineEditingQueuedMessage,
     beginQueuedMessageEditSave,
     dismissInlineQueuedMessageEditor,
-    activeComposerDraftInput,
   });
 
   const isQueueMutationPending =
@@ -1108,7 +1109,7 @@ export function ThreadDetailPromptArea({
   const setSelection = useQueuedComposerSelection(applySelection);
 
   const hasPromptDraftInput =
-    currentPromptDraftInput.length > 0 || bottomPendingUploads.length > 0;
+    !promptDraftInputEmpty || bottomPendingUploads.length > 0;
 
   const predictedSendWait = usePredictedSendWait({
     enabled:
@@ -1127,13 +1128,7 @@ export function ThreadDetailPromptArea({
     if (sendWouldQueue) void LazyQueuedMessagesList.preload();
   }, [sendWouldQueue]);
 
-  const queuedSendForecast = useMemo(
-    () =>
-      predictedSendWait === null || !hasPromptDraftInput
-        ? null
-        : { waitingOn: predictedSendWait, sendAt: null },
-    [hasPromptDraftInput, predictedSendWait],
-  );
+  const queueOnSend = sendWouldQueue && hasPromptDraftInput;
 
   const canSubmitModifierShortcut =
     !shouldHideComposer &&
@@ -1178,10 +1173,7 @@ export function ThreadDetailPromptArea({
       capturedUploads: CapturedAttachmentUploads | null = null,
       heldWait?: ExpectedPluginWait,
     ) => {
-      if (
-        promptDraftToInput(submittedDraft).length === 0 &&
-        capturedUploads === null
-      )
+      if (isPromptDraftInputEmpty(submittedDraft) && capturedUploads === null)
         return false;
 
       const sourcePathname = window.location.pathname;
@@ -1206,7 +1198,7 @@ export function ThreadDetailPromptArea({
             },
             draft:
               submission.input.length > 0 &&
-              promptDraftToInput(submittedDraft).length === 0
+              isPromptDraftInputEmpty(submittedDraft)
                 ? { ...submittedDraft, text: "Uploading attachments" }
                 : submittedDraft,
             seed: handoffSeed,
@@ -1792,18 +1784,14 @@ export function ThreadDetailPromptArea({
     [handleModifierSubmit],
   );
 
-  const bottomComposerConfig = useMemo<FollowUpComposerProps>(
+  const bottomComposerConfig = useMemo<LiveDraftFollowUpComposerProps>(
     () => ({
       history: {
-        currentDraft: currentPromptDraft,
         entries: promptHistoryDrafts,
         onSelectEntry: restoreHistoryDraft,
         resetKey: thread.id,
       },
       isFollowUpSubmitting: false,
-      message: currentPromptDraft.text,
-      mentionRanges: currentPromptDraft.mentions,
-      onChangeMessage: promptDraft.setTextAndMentions,
       onModifierSubmit: handleBottomComposerModifierSubmit,
       onSubmit: handleBottomComposerSubmit,
       ...(isHandoffSelection
@@ -1818,21 +1806,19 @@ export function ThreadDetailPromptArea({
       canModifierSubmit: canSubmitModifierShortcut,
       steerActiveThreadOnEnter,
       submitMode,
-      queuedSendForecast,
+      sendWouldQueue: queueOnSend,
       threadRuntimeDisplayStatus: runtimeDisplayStatus,
     }),
     [
-      queuedSendForecast,
+      queueOnSend,
       canSubmitModifierShortcut,
       compactPromptPlaceholder,
-      currentPromptDraft,
       handleBottomComposerModifierSubmit,
       handleBottomComposerSubmit,
       isHandoffSelection,
       promptHistoryDrafts,
       promptPlaceholder,
       restoreHistoryDraft,
-      promptDraft.setTextAndMentions,
       runtimeDisplayStatus,
       steerActiveThreadOnEnter,
       submitMode,
@@ -1840,14 +1826,12 @@ export function ThreadDetailPromptArea({
     ],
   );
 
-  const sentMessageEditInput = useMemo(
-    () => (sentMessageEdit ? promptDraftToInput(sentMessageEdit.draft) : []),
-    [sentMessageEdit],
-  );
+  const sentMessageEditEmpty =
+    !sentMessageEdit || isPromptDraftInputEmpty(sentMessageEdit.draft);
 
   const canSubmitSentMessageEdit =
     sentMessageEdit !== undefined &&
-    sentMessageEditInput.length > 0 &&
+    !sentMessageEditEmpty &&
     submitMode.kind !== "blocked" &&
     !hasPendingInteraction &&
     !shouldHideComposer &&
@@ -1862,12 +1846,12 @@ export function ThreadDetailPromptArea({
 
   const sentMessageEditSubmitMode = useMemo<FollowUpSubmitMode>(
     () =>
-      canSubmitSentMessageEdit || sentMessageEditInput.length === 0
+      canSubmitSentMessageEdit || sentMessageEditEmpty
         ? { kind: "ready" }
         : submitMode.kind === "blocked"
           ? submitMode
           : { kind: "blocked", reason: "unavailable" },
-    [canSubmitSentMessageEdit, sentMessageEditInput.length, submitMode],
+    [canSubmitSentMessageEdit, sentMessageEditEmpty, submitMode],
   );
 
   const handleSentMessageEditSubmit = useCallback(() => {
@@ -1877,14 +1861,9 @@ export function ThreadDetailPromptArea({
 
     sentMessageEdit.onSubmit({
       execution: followUpExecutionSelection,
-      input: sentMessageEditInput,
+      input: promptDraftToInput(sentMessageEdit.draft),
     });
-  }, [
-    canSubmitSentMessageEdit,
-    followUpExecutionSelection,
-    sentMessageEdit,
-    sentMessageEditInput,
-  ]);
+  }, [canSubmitSentMessageEdit, followUpExecutionSelection, sentMessageEdit]);
 
   const bottomExecutionConfig = useMemo(
     () =>
@@ -2722,8 +2701,7 @@ export function ThreadDetailPromptArea({
       !shouldHideComposer &&
       readOnlyViewerPermission === null &&
       !isHandoffSelection &&
-      !hasPromptDraftInput &&
-      currentPromptDraft.attachments.length === 0,
+      !hasPromptDraftInput,
   );
 
   const mobileNeedsYouRow =
@@ -2829,7 +2807,9 @@ export function ThreadDetailPromptArea({
         onReplyWithComment={onReplyWithComment}
       />
     ) : (
-      <FollowUpPromptBox
+      <LiveDraftFollowUpPromptBox
+        promptBox={FollowUpPromptBox}
+        promptDraft={promptDraft}
         id={THREAD_DETAIL_COMPOSER_TEXTAREA_ID}
         machineId={environmentHostId}
         attachments={bottomAttachmentsConfig}
@@ -2935,7 +2915,6 @@ export function ThreadDetailPromptArea({
         activePromptMode={isHandoffSelection ? null : activePromptMode}
         composer={shouldHideComposer ? null : bottomComposerConfig}
         pluginComposerHost={normalPluginComposerHost}
-        voiceDraft={promptDraft}
         pluginComposerScope={normalPluginComposerHost.scope}
         textEffects={promptTextEffects}
         collapseResetKey={thread.id}

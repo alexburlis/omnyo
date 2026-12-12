@@ -376,11 +376,13 @@
   }
 }
 
+/* A universal target after :has() invalidates whole chat subtrees on text
+   edits in Blink. Keep the indicator and timeline targets explicit. */
 .omnyo-sidebar-hover-actions-row:not(
     [data-sidebar-row-presentation="owned"]
   ):has(a[data-needs-you="callback"])
   [data-sidebar-thread-trailing-indicator]
-  > * {
+  > :where([data-icon-root], span[aria-label]) {
   color: var(--timeline-accent);
 }
 
@@ -1934,13 +1936,14 @@ html[data-window-vibrancy]
 }
 
 @layer utilities {
+  /* Glance renders banner elements or nothing. Matching :empty inside this
+     sibling query restyles the message history on every editor text change. */
   [data-page-content-column]:has(
       + [data-scroll-footer]
-        [data-omnyo-plugin="glance"][data-omnyo-plugin-slot-id="glance-ready/ready"]:not(
-          :empty
-        )
+        [data-omnyo-plugin="glance"][data-omnyo-plugin-slot-id="glance-ready/ready"]
+        > *
     )
-    > :only-child {
+    > :where([data-conversation-timeline]):only-child {
     justify-content: safe flex-end;
   }
 
@@ -1949,9 +1952,8 @@ html[data-window-vibrancy]
     ),
   [data-page-content-column]:has(
     + [data-scroll-footer]
-      [data-omnyo-plugin="glance"][data-omnyo-plugin-slot-id="glance-ready/ready"]:not(
-        :empty
-      )
+      [data-omnyo-plugin="glance"][data-omnyo-plugin-slot-id="glance-ready/ready"]
+      > *
   ) {
     @apply pb-1;
   }
@@ -1961,9 +1963,8 @@ html[data-window-vibrancy]
     > div
     > [data-overflow-fade="above"],
   [data-scroll-footer]:has(
-      [data-omnyo-plugin="glance"][data-omnyo-plugin-slot-id="glance-ready/ready"]:not(
-          :empty
-        )
+      [data-omnyo-plugin="glance"][data-omnyo-plugin-slot-id="glance-ready/ready"]
+        > *
     )
     > div
     > [data-overflow-fade="above"] {

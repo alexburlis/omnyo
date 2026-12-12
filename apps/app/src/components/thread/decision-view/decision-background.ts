@@ -10,7 +10,7 @@ export type DecisionBackgroundMessage = Extract<
 
 const MAX_BACKGROUND_MESSAGES = 10;
 
-function flattenThreadRows(rows: readonly TimelineRow[]): TimelineRow[] {
+export function flattenThreadRows(rows: readonly TimelineRow[]): TimelineRow[] {
   const flat: TimelineRow[] = [];
 
   const visit = (source: readonly TimelineRow[]) => {
@@ -26,7 +26,7 @@ function flattenThreadRows(rows: readonly TimelineRow[]): TimelineRow[] {
   return flat;
 }
 
-function isBackgroundMessage(
+export function isBackgroundMessage(
   row: TimelineRow,
 ): row is DecisionBackgroundMessage {
   return (
@@ -53,13 +53,18 @@ export function selectDecisionBackgroundMessages(
             row.interactionId === options.interactionId,
         );
 
-  const candidates =
-    anchorIndex >= 0
-      ? flat.slice(0, anchorIndex).filter(isBackgroundMessage)
-      : flat.filter(
-          (row): row is DecisionBackgroundMessage =>
-            isBackgroundMessage(row) && row.createdAt <= options.askedAt,
-        );
+  const messages: DecisionBackgroundMessage[] = [];
 
-  return candidates.slice(-MAX_BACKGROUND_MESSAGES).reverse();
+  for (let i = (anchorIndex < 0 ? flat.length : anchorIndex) - 1; i >= 0; i--) {
+    const row = flat[i]!;
+
+    if (!isBackgroundMessage(row)) continue;
+
+    if (anchorIndex < 0 && row.createdAt > options.askedAt) continue;
+    messages.push(row);
+
+    if (messages.length === MAX_BACKGROUND_MESSAGES) break;
+  }
+
+  return messages;
 }

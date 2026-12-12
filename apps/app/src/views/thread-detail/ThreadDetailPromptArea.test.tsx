@@ -60,6 +60,7 @@ import {
   onTestFinished,
   vi,
 } from "vitest";
+import { LazyFollowUpPromptBox } from "@/components/promptbox/LazyFollowUpPromptBox";
 import { LazyQueuedMessagesList } from "@/components/promptbox/banner/LazyQueuedMessagesList";
 import type { ComposerWorkingState } from "@/components/promptbox/ComposerWorkingTab";
 import { workflowRow } from "@/test/fixtures/thread-timeline-rows";
@@ -663,19 +664,22 @@ vi.mock("@/hooks/useCommandSuggestions", () => ({
   }),
 }));
 
-vi.mock("@/hooks/usePromptDraftStorage", async () => {
+vi.mock("@/hooks/usePromptDraftStorage", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/hooks/usePromptDraftStorage")>();
+
   const { useMemo } = await import("react");
 
   return {
-    usePromptDraftStorage: () => {
+    ...actual,
+    usePromptDraftController: () => mocks.promptDraft,
+    usePromptDraftSnapshot: () => {
       const { text, mentions, attachments } = mocks.promptDraft;
 
-      const draft = useMemo(
+      return useMemo(
         () => ({ text, mentions, attachments }),
         [text, mentions, attachments],
       );
-
-      return { ...mocks.promptDraft, draft };
     },
   };
 });
@@ -993,7 +997,12 @@ function renderPromptArea(options: RenderPromptAreaOptions = {}) {
   });
 }
 
-beforeAll(() => LazyQueuedMessagesList.preload());
+beforeAll(async () => {
+  await Promise.all([
+    LazyQueuedMessagesList.preload(),
+    LazyFollowUpPromptBox.preload(),
+  ]);
+});
 
 beforeEach(() => {
   mocks.compactViewport = false;

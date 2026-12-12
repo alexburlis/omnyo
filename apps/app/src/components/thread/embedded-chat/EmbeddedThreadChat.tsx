@@ -22,7 +22,6 @@ import {
 import type { SendMessageDelivery } from "@omnyo/server-contract";
 import type { ComposerSubmitOptions, JsonValue } from "@omnyo/plugin-sdk";
 import type { ModelPickerSelection } from "@/components/pickers/model-picker-selection";
-import type { HistoryConfig } from "@/components/promptbox/PromptBoxInternal";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { BottomAnchoredScrollBody } from "@/components/ui/bottom-anchored-scroll-body";
@@ -33,7 +32,10 @@ import {
 } from "@/components/ui/page-shell.js";
 import { useChatWidthClassName } from "@/lib/chat-width-preference";
 import { LazyFollowUpPromptBox } from "@/components/promptbox/LazyFollowUpPromptBox";
-import type { FollowUpComposerProps } from "@/components/promptbox/FollowUpPromptBox";
+import {
+  LiveDraftFollowUpPromptBox,
+  type LiveDraftFollowUpComposerProps,
+} from "@/components/promptbox/LiveDraftFollowUpPromptBox";
 import {
   useComposerHostDraftNotifier,
   useComposerHostSelection,
@@ -381,34 +383,27 @@ function EmbeddedThreadChatWithComposer({
     queuedMessages: queuedMessagesData ?? null,
   });
 
-  const {
-    inlineEditingQueuedMessage,
-    inlineEditingQueuedMessageRef,
-    updateInlineQueuedMessage,
-    dismissInlineQueuedMessageEditor,
-    beginEditQueuedMessage,
-    beginQueuedMessageEditSave,
-    promptDraft,
-    currentPromptDraft,
-    currentPromptDraftInput,
-    activeComposerDraftInput,
-    handleChangeMessage,
-    bottomAttachmentError,
-    setBottomAttachmentError,
-    handleAttachBottomFiles,
-    isAttachingBottomFiles,
-    bottomPendingUploads,
-    captureBottomUploads,
-    setInlineAttachmentError,
-    bottomAttachmentsConfig,
-    ...inlineEditorController
-  } = useFollowUpComposerController({
+  const followUpController = useFollowUpComposerController({
     ownerThreadId: threadId,
     projectId,
     draftScope: composer.draftScope,
     queuedMessages,
     targetHostId: composer.executionEnvironmentHostId,
   });
+
+  const {
+    inlineEditingQueuedMessage,
+    dismissInlineQueuedMessageEditor,
+    beginEditQueuedMessage,
+    beginQueuedMessageEditSave,
+    promptDraft,
+    promptDraftInputEmpty,
+    setBottomAttachmentError,
+    bottomPendingUploads,
+    captureBottomUploads,
+    setInlineAttachmentError,
+    bottomAttachmentsConfig,
+  } = followUpController;
 
   const { typeaheadConfig, promptActions } = useComposerTypeahead({
     projectId,
@@ -451,13 +446,12 @@ function EmbeddedThreadChatWithComposer({
     inlineEditingQueuedMessage,
     beginQueuedMessageEditSave,
     dismissInlineQueuedMessageEditor,
-    activeComposerDraftInput,
   });
 
   const clearSubmittedDraft = promptDraft.clearIfCurrentMatches;
   const restoreFailedDraft = promptDraft.restoreFailedDraft;
 
-  const submitMode = useMemo<FollowUpComposerProps["submitMode"]>(
+  const submitMode = useMemo<LiveDraftFollowUpComposerProps["submitMode"]>(
     () =>
       buildFollowUpSubmitMode({
         hasPendingInteraction: hasComposerBlockingPendingInteraction,
@@ -659,7 +653,7 @@ function EmbeddedThreadChatWithComposer({
   );
 
   const hasPromptDraftInput =
-    currentPromptDraftInput.length > 0 || bottomPendingUploads.length > 0;
+    !promptDraftInputEmpty || bottomPendingUploads.length > 0;
 
   const canSubmitModifierShortcut = canSubmitFollowUpShortcut({
     hasPromptDraftInput,
@@ -777,10 +771,6 @@ function EmbeddedThreadChatWithComposer({
   );
 
   const activeBottomComposerIdentityRef = useRef<string | null>(null);
-  const currentPromptDraftRef = useRef(currentPromptDraft);
-  useLayoutEffect(() => {
-    currentPromptDraftRef.current = currentPromptDraft;
-  }, [currentPromptDraft]);
   useLayoutEffect(() => {
     activeBottomComposerIdentityRef.current = bottomComposerHostIdentity;
 
@@ -792,7 +782,7 @@ function EmbeddedThreadChatWithComposer({
       }
     };
   }, [bottomComposerHostIdentity]);
-  const subscribeBottomDraft = useComposerHostDraftNotifier(currentPromptDraft);
+  const subscribeBottomDraft = useComposerHostDraftNotifier(promptDraft);
 
   const bottomSelection = useMemo(
     () => ({
@@ -832,10 +822,7 @@ function EmbeddedThreadChatWithComposer({
       scope: bottomScope,
       draftScope: composer.draftScope,
       textEffectKey: storedPromptDraftKey,
-      getCurrent: () =>
-        activeBottomComposerIdentityRef.current === identity
-          ? currentPromptDraftRef.current
-          : getStoredPromptDraft(),
+      getCurrent: getStoredPromptDraft,
       subscribeDraft: subscribeBottomDraft,
       getSelection,
       subscribeSelection,
@@ -893,17 +880,13 @@ function EmbeddedThreadChatWithComposer({
       ? "Provisioning thread..."
       : (composer.placeholder ?? "Reply…");
 
-  const bottomComposerConfig = useMemo<FollowUpComposerProps>(
+  const bottomComposerConfig = useMemo<LiveDraftFollowUpComposerProps>(
     () => ({
       history: {
-        currentDraft: currentPromptDraft,
         entries: [],
         onSelectEntry: restoreHistoryDraft,
-      } satisfies HistoryConfig,
+      },
       isFollowUpSubmitting: false,
-      message: currentPromptDraft.text,
-      mentionRanges: currentPromptDraft.mentions,
-      onChangeMessage: promptDraft.setTextAndMentions,
       onModifierSubmit: handleModifierSubmit,
       onSubmit: handleSubmit,
       compactPromptPlaceholder: composerPlaceholder,
@@ -916,12 +899,10 @@ function EmbeddedThreadChatWithComposer({
     [
       canSubmitModifierShortcut,
       composerPlaceholder,
-      currentPromptDraft,
       displayStatus,
       handleModifierSubmit,
       handleSubmit,
       restoreHistoryDraft,
-      promptDraft.setTextAndMentions,
       steerActiveThreadOnEnter,
       submitMode,
     ],
@@ -1020,28 +1001,7 @@ function EmbeddedThreadChatWithComposer({
   );
 
   const { inlineEditor } = useFollowUpInlineQueuedEditor({
-    controller: {
-      inlineEditingQueuedMessage,
-      inlineEditingQueuedMessageRef,
-      updateInlineQueuedMessage,
-      dismissInlineQueuedMessageEditor,
-      beginEditQueuedMessage,
-      beginQueuedMessageEditSave,
-      promptDraft,
-      currentPromptDraft,
-      currentPromptDraftInput,
-      activeComposerDraftInput,
-      handleChangeMessage,
-      bottomAttachmentError,
-      setBottomAttachmentError,
-      handleAttachBottomFiles,
-      isAttachingBottomFiles,
-      bottomPendingUploads,
-      captureBottomUploads,
-      setInlineAttachmentError,
-      bottomAttachmentsConfig,
-      ...inlineEditorController,
-    },
+    controller: followUpController,
     queuedComposerProviderId: selectedProviderId,
     supportsServiceTier,
     bottomExecutionConfig,
@@ -1133,7 +1093,9 @@ function EmbeddedThreadChatWithComposer({
     <div className={cn("relative", surfaceClassName)}>
       <OverflowFade placement="above" tone={surfaceTone} />
       <div className="px-4 pb-4 pt-2">
-        <LazyFollowUpPromptBox
+        <LiveDraftFollowUpPromptBox
+          promptBox={LazyFollowUpPromptBox}
+          promptDraft={promptDraft}
           attachments={bottomAttachmentsConfig}
           attention={null}
           stack={null}
@@ -1145,7 +1107,6 @@ function EmbeddedThreadChatWithComposer({
           pendingInteraction={pendingInteractionBanner}
           composer={bottomComposerConfig}
           pluginComposerHost={bottomPluginComposerHost}
-          voiceDraft={promptDraft}
           pluginComposerScope={bottomPluginComposerHost?.scope ?? null}
           textEffects={bottomComposerTextEffects}
           contextWindowUsage={null}

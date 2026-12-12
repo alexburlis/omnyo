@@ -60,14 +60,24 @@ export function isPendingImageAnchorPath(path: string): boolean {
   return path.startsWith(PENDING_IMAGE_ANCHOR_PREFIX);
 }
 
+interface PositionedAnchor {
+  pos: number;
+  node: ProseMirrorNode;
+  anchor: PromptImageAnchorRef;
+}
+
+const imageAnchors = new WeakMap<
+  ProseMirrorNode,
+  readonly PositionedAnchor[]
+>();
+
 export function collectPromptImageAnchors(
   doc: ProseMirrorNode,
-): { pos: number; node: ProseMirrorNode; anchor: PromptImageAnchorRef }[] {
-  const anchors: {
-    pos: number;
-    node: ProseMirrorNode;
-    anchor: PromptImageAnchorRef;
-  }[] = [];
+): readonly PositionedAnchor[] {
+  const cached = imageAnchors.get(doc);
+
+  if (cached) return cached;
+  const anchors: PositionedAnchor[] = [];
 
   doc.descendants((node, pos) => {
     if (node.type.name !== "mention") return;
@@ -76,6 +86,8 @@ export function collectPromptImageAnchors(
     if (anchor) anchors.push({ pos, node, anchor });
   });
 
+  imageAnchors.set(doc, anchors);
+
   return anchors;
 }
 
@@ -83,10 +95,10 @@ export function markPromptImageAnchorSync(tr: Transaction): Transaction {
   return tr.setMeta(promptImageAnchorSyncKey, true);
 }
 
-function trackedAnchors(doc: ProseMirrorNode) {
+function trackedAnchors(positions: readonly PositionedAnchor[]) {
   const anchors = new Map<string, PromptImageAnchorRef>();
 
-  for (const { anchor } of collectPromptImageAnchors(doc))
+  for (const { anchor } of positions)
     anchors.set(`${anchor.label}\0${anchor.path}`, anchor);
 
   return anchors;
@@ -118,12 +130,17 @@ export const PromptImageAnchorSync = Extension.create<{
 
           if (!handlers) return null;
 
+          const positions = collectPromptImageAnchors(newState.doc);
+
           if (
             transactions.some((transaction) => transaction.docChanged) &&
             transactions.every(isUserEdit)
           ) {
-            const before = trackedAnchors(oldState.doc);
-            const after = trackedAnchors(newState.doc);
+            const previous = collectPromptImageAnchors(oldState.doc);
+
+            if (previous.length === 0 && positions.length === 0) return null;
+            const before = trackedAnchors(previous);
+            const after = trackedAnchors(positions);
 
             const removed = [...before].flatMap(([key, anchor]) =>
               after.has(key) ? [] : [anchor],
@@ -152,11 +169,10 @@ export const PromptImageAnchorSync = Extension.create<{
             }
           }
 
+          if (positions.length === 0) return null;
           const tr = newState.tr;
 
-          for (const { pos, node, anchor } of collectPromptImageAnchors(
-            newState.doc,
-          )) {
+          for (const { pos, node, anchor } of positions) {
             if (!isPendingImageAnchorPath(anchor.path)) continue;
             const resolved = handlers.resolvePending(anchor.path);
 
