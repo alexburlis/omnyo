@@ -31,7 +31,11 @@ import {
   compareReleaseNumbers,
   parseReleaseVersion,
 } from "../packages/config/src/release-version.mjs";
-import { preparePublicRuntime } from "./public-runtime-checkpoint.mjs";
+import {
+  preparePublicRuntime,
+  refreshPublicRuntimeIdentity,
+  verifyBundledHostArtifactSignature,
+} from "./public-runtime-checkpoint.mjs";
 
 const PUBLIC_SOURCE_ORIGIN = `https://github.com/${RELEASES_REPOSITORY}.git`;
 
@@ -45,10 +49,11 @@ export const REDACTED_NAMES = [
   "ASC_PRIVATE_KEY_BASE64",
   "ASC_KEY_ID",
   "ASC_ISSUER_ID",
+  "OMNYO_HOST_ARTIFACT_SIGNING_KEY",
   "PUBLIC_ASSET_UPLOAD_TOKEN",
 ];
 
-const USAGE = `Usage: pnpm public:mac-release [--plan | --prepare | --promote] [--credential-overlay PATH] [--output-dir PATH]
+const USAGE = `Usage: pnpm public:mac-release [--plan | --prepare | --promote] [--credential-overlay PATH] [--host-signing-overlay PATH] [--output-dir PATH]
 
   (no mode)    build, sign, notarize, verify, create the feed and publish
   --prepare    build, notarize and save the verified archive, feed and receipt
@@ -56,6 +61,9 @@ const USAGE = `Usage: pnpm public:mac-release [--plan | --prepare | --promote] [
   --plan       print the steps without running any of them
   --credential-overlay PATH
                notary credential references outside the checkout
+  --host-signing-overlay PATH
+               host-artifact signing key references outside the checkout
+               (defaults to --credential-overlay)
   --output-dir PATH
                directory for logs, results and the feed
                (default: $OMNYO_RELEASE_OUTPUT_DIR/<version> or <tmpdir>/omnyo-public-mac-release/<version>)`;
@@ -67,6 +75,7 @@ export function parseArguments(argv) {
     mode: "publish",
     outputDirectory: null,
     credentialOverlay: null,
+    hostSigningOverlay: null,
   };
 
   let modeFlag = null;
@@ -81,7 +90,8 @@ export function parseArguments(argv) {
       options.mode = argument.slice(2);
     } else if (
       argument === "--output-dir" ||
-      argument === "--credential-overlay"
+      argument === "--credential-overlay" ||
+      argument === "--host-signing-overlay"
     ) {
       const value = argv[index + 1];
 
@@ -89,7 +99,9 @@ export function parseArguments(argv) {
         throw new Error(argument + " needs a path");
 
       if (argument === "--output-dir") options.outputDirectory = value;
-      else options.credentialOverlay = value;
+      else if (argument === "--credential-overlay")
+        options.credentialOverlay = value;
+      else options.hostSigningOverlay = value;
       index += 1;
     } else if (argument === "--help" || argument === "-h") {
       options.mode = "help";
@@ -287,7 +299,13 @@ export async function preflight({ root, effects, options, env = process.env }) {
   const tools = await resolveReleaseTools({ env, exists: effects.exists });
 
   if (options.mode === "promote")
-    return { ...identity, sourceCommit, overlay: "", tools };
+    return {
+      ...identity,
+      sourceCommit,
+      overlay: "",
+      hostSigningOverlay: "",
+      tools,
+    };
 
   if (options.credentialOverlay === null)
     throw new Error("--credential-overlay is required");
@@ -297,16 +315,26 @@ export async function preflight({ root, effects, options, env = process.env }) {
     effects.realpath(root),
   ]);
 
-  const relativeOverlay = relative(checkout, overlay);
+  const assertOutsideCheckout = (candidate, label) => {
+    const rel = relative(checkout, candidate);
 
-  if (
-    !isAbsolute(relativeOverlay) &&
-    relativeOverlay !== ".." &&
-    !relativeOverlay.startsWith("../")
-  )
-    throw new Error(
-      "The notary credential overlay must be outside the checkout",
+    if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith("../"))
+      throw new Error(`The ${label} must be outside the checkout`);
+  };
+
+  assertOutsideCheckout(overlay, "notary credential overlay");
+
+  const hostSigningOverlay =
+    options.hostSigningOverlay === null
+      ? overlay
+      : await effects.realpath(resolve(options.hostSigningOverlay));
+
+  if (options.hostSigningOverlay !== null) {
+    assertOutsideCheckout(
+      hostSigningOverlay,
+      "host signing credential overlay",
     );
+  }
 
   if (tools.op === null)
     throw new Error(
@@ -315,13 +343,15 @@ export async function preflight({ root, effects, options, env = process.env }) {
 
   const requiredPaths = [tools.op, overlay];
 
+  if (hostSigningOverlay !== overlay) requiredPaths.push(hostSigningOverlay);
+
   if (tools.redact !== null) requiredPaths.push(tools.redact);
 
   for (const path of requiredPaths)
     if (!(await effects.exists(path)))
       throw new Error(`Required release input is missing: ${path}`);
 
-  return { ...identity, sourceCommit, overlay, tools };
+  return { ...identity, sourceCommit, overlay, hostSigningOverlay, tools };
 }
 
 function exec(argv, { cwd, env = {}, timeoutMs = 5 * MINUTE, redact = false }) {
@@ -496,6 +526,28 @@ export function buildSteps({
           },
           timeoutMs: 30 * MINUTE,
         }),
+        exec(
+          [
+            identity.tools.op,
+            "run",
+            "--env-file",
+            identity.hostSigningOverlay,
+            "--",
+            "node",
+            "scripts/sign-host-artifact.mjs",
+            "--descriptor",
+            "packages/omnyo-app/dist/host-artifact.json",
+            "--tarball",
+            "packages/omnyo-app/dist/host-artifact.tgz",
+            "--out",
+            "packages/omnyo-app/dist/host-artifact-signature.json",
+          ],
+          { cwd: root, timeoutMs: 2 * MINUTE, redact: true },
+        ),
+        check(
+          "refresh runtime identity after signing host artifact",
+          (effects) => effects.refreshRuntimeIdentity({ root, identity }),
+        ),
         check(
           "snapshot the verified runtime for coordinator staging",
           (effects) =>
@@ -595,6 +647,14 @@ export function buildSteps({
           { cwd: root },
         ),
         exec(["xcrun", "stapler", "validate", extractedApp], { cwd: root }),
+        check(
+          "verify bundled host artifact release signature inside extracted app",
+          (effects) =>
+            effects.verifyBundledHostArtifactSignature({
+              appPath: extractedApp,
+              identity,
+            }),
+        ),
       ],
     },
     {
@@ -1105,6 +1165,8 @@ export function createRealEffects({ root, env = process.env }) {
     makeDirectory: (path) => mkdir(path, { recursive: true, mode: 0o700 }),
     copyFile: (from, to) => copyFile(from, to, constants.COPYFILE_FICLONE),
     prepareRuntime: preparePublicRuntime,
+    refreshRuntimeIdentity: refreshPublicRuntimeIdentity,
+    verifyBundledHostArtifactSignature,
     fileSize: async (path) => (await stat(path)).size,
     sha256: hashFile,
     releaseAssetStatus: (repo, tag, assetName, expectedSize) =>

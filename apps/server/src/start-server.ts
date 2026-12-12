@@ -469,13 +469,14 @@ async function runServerWithDataDirLock(
     pendingInteractions.start();
   setPluginToolCallRegistry(new PluginToolCallRegistry({ logger }));
 
+  const appUpdateMode = serverConfig.OMNYO_APP_UPDATE_MODE ?? null;
+
   const appVersion = createAppVersionService({
     installKind: serverConfig.OMNYO_APP_INSTALL_KIND ?? null,
     sourceCommit: serverConfig.OMNYO_APP_SOURCE_COMMIT ?? null,
+    updateMode: appUpdateMode,
     config: runtimeConfig,
   });
-
-  const appUpdateMode = serverConfig.OMNYO_APP_UPDATE_MODE ?? null;
 
   const updateHostId = readPrimaryHostIdFromDataDir({
     dataDir: serverConfig.OMNYO_DATA_DIR,

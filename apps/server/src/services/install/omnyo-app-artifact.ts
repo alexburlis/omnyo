@@ -175,19 +175,84 @@ export async function resolveOmnyoAppPackage(
 
 export const HOST_ARTIFACT_SIGNATURES_DIRECTORY = "host-artifact-signatures";
 
+export const BUNDLED_HOST_ARTIFACT_SIGNATURE_RELATIVE_PATH =
+  "dist/host-artifact-signature.json";
+
 const SIGNATURE_DIGEST_PATTERN = /^[a-f0-9]{64}$/u;
 
+type SignatureFileReadResult =
+  | { kind: "ok"; record: HostArtifactSignatureRecord }
+  | { kind: "missing" }
+  | { kind: "error"; reason: "unreadable" | "invalid" | "mismatched" };
+
+async function readAndMatchSignatureFile(
+  filePath: string,
+  subject: HostArtifactSignatureSubject,
+): Promise<SignatureFileReadResult> {
+  let text: string;
+
+  try {
+    text = await readFile(filePath, "utf8");
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ENOENT"
+      ? { kind: "missing" }
+      : { kind: "error", reason: "unreadable" };
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { kind: "error", reason: "invalid" };
+  }
+
+  const record = parseHostArtifactSignatureRecord(parsed);
+
+  if (record === null) return { kind: "error", reason: "invalid" };
+
+  return record.version === subject.version &&
+    record.protocolVersion === subject.protocolVersion &&
+    record.digest === subject.digest
+    ? { kind: "ok", record }
+    : { kind: "error", reason: "mismatched" };
+}
+
 export function createHostArtifactSignatureReader(options: {
+  bundledSignaturePath?: string;
   dataDir: string;
   logger: HostArtifactSignatureLogger;
+  serverEntryUrl?: string;
 }): HostArtifactSignatureReader {
   const warned = new Set<string>();
+  let bundledPathPromise: Promise<string | null> | undefined;
+
+  function resolveBundledSignaturePath(): Promise<string | null> {
+    if (options.bundledSignaturePath !== undefined) {
+      return Promise.resolve(options.bundledSignaturePath);
+    }
+
+    if (options.serverEntryUrl === undefined) {
+      return Promise.resolve(null);
+    }
+
+    bundledPathPromise ??= resolveOmnyoAppPackage(options.serverEntryUrl)
+      .then((resolved) =>
+        resolved.layout === "packaged"
+          ? join(resolved.root, BUNDLED_HOST_ARTIFACT_SIGNATURE_RELATIVE_PATH)
+          : null,
+      )
+      .catch(() => null);
+
+    return bundledPathPromise;
+  }
 
   function unavailable(
     subject: HostArtifactSignatureSubject,
     reason: "missing" | "unreadable" | "invalid" | "mismatched",
+    signatureFile = `${HOST_ARTIFACT_SIGNATURES_DIRECTORY}/${subject.digest}.json`,
   ): null {
-    const key = `${subject.digest}:${reason}`;
+    const key = `${subject.digest}:${reason}:${signatureFile}`;
 
     if (!warned.has(key)) {
       warned.add(key);
@@ -195,7 +260,7 @@ export function createHostArtifactSignatureReader(options: {
         {
           artifactDigest: subject.digest,
           reason,
-          signatureFile: `${HOST_ARTIFACT_SIGNATURES_DIRECTORY}/${subject.digest}.json`,
+          signatureFile,
         },
         "The served Omnyo host artifact has no usable release signature; machines that require signed updates will not install it. Run the release signing step for this artifact.",
       );
@@ -208,43 +273,47 @@ export function createHostArtifactSignatureReader(options: {
     async read(subject) {
       if (!SIGNATURE_DIGEST_PATTERN.test(subject.digest))
         return unavailable(subject, "invalid");
-      let text: string;
 
-      try {
-        text = await readFile(
-          join(
-            options.dataDir,
-            HOST_ARTIFACT_SIGNATURES_DIRECTORY,
-            `${subject.digest}.json`,
-          ),
-          "utf8",
+      const bundledPath = await resolveBundledSignaturePath();
+      let bundledError: "unreadable" | "invalid" | "mismatched" | null = null;
+
+      if (bundledPath !== null) {
+        const bundledResult = await readAndMatchSignatureFile(
+          bundledPath,
+          subject,
         );
-      } catch (error) {
+
+        if (bundledResult.kind === "ok") return bundledResult.record;
+
+        if (bundledResult.kind === "error") {
+          bundledError = bundledResult.reason;
+        }
+      }
+
+      const dataDirResult = await readAndMatchSignatureFile(
+        join(
+          options.dataDir,
+          HOST_ARTIFACT_SIGNATURES_DIRECTORY,
+          `${subject.digest}.json`,
+        ),
+        subject,
+      );
+
+      if (dataDirResult.kind === "ok") return dataDirResult.record;
+
+      if (dataDirResult.kind === "error") {
+        return unavailable(subject, dataDirResult.reason);
+      }
+
+      if (bundledError !== null) {
         return unavailable(
           subject,
-          error instanceof Error && "code" in error && error.code === "ENOENT"
-            ? "missing"
-            : "unreadable",
+          bundledError,
+          BUNDLED_HOST_ARTIFACT_SIGNATURE_RELATIVE_PATH,
         );
       }
 
-      let parsed: unknown;
-
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        return unavailable(subject, "invalid");
-      }
-
-      const record = parseHostArtifactSignatureRecord(parsed);
-
-      if (record === null) return unavailable(subject, "invalid");
-
-      return record.version === subject.version &&
-        record.protocolVersion === subject.protocolVersion &&
-        record.digest === subject.digest
-        ? record
-        : unavailable(subject, "mismatched");
+      return unavailable(subject, "missing");
     },
   };
 }

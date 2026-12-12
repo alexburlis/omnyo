@@ -150,6 +150,28 @@ describe("omnyo updates command output", () => {
     expect(output).not.toContain("npx omnyo-app");
   });
 
+  it("omnyo updates reports public release ownership cleanly", async () => {
+    const { payloads } = await run(["updates"], {
+      "v1.system.version.$get": {
+        ...version,
+        currentVersion: "1.0.349",
+        source: "public",
+        latestVersion: null,
+        updateAvailable: false,
+        upgradeCommand:
+          "Update from Settings -> Updates or run omnyo updates app apply",
+      },
+      "v1.hosts.$get": [],
+    });
+
+    const output = payloads().join("\n");
+    expect(output).toContain("1.0.349");
+    expect(output).toContain(
+      "Public release (Update from Settings -> Updates or run omnyo updates app apply)",
+    );
+    expect(output).not.toContain("Private release");
+  });
+
   it("omnyo updates apply runs each available provider update", async () => {
     const { payloads, spies } = await run(["updates", "apply"], {
       "v1.hosts.$get": hosts,

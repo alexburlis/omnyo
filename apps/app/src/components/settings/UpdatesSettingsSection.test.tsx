@@ -1311,6 +1311,27 @@ describe("UpdatesSettingsSection", () => {
     ).toBeNull();
   });
 
+  it("shows public server release ownership without private wording", async () => {
+    setInventory({
+      systemVersion: makeSystemVersion({
+        currentVersion: "1.0.349",
+        source: "public",
+        latestVersion: null,
+        upgradeCommand:
+          "Update from Settings -> Updates or run omnyo updates app apply",
+      }),
+    });
+    renderSection();
+
+    expect(await screen.findByText("Public release")).toBeDefined();
+    expect(
+      screen.getByText(
+        "Update from Settings -> Updates or run omnyo updates app apply",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByText("Private release")).toBeNull();
+  });
+
   it("checks for desktop updates through the desktop bridge", async () => {
     const desktopInfo = makeDesktopInfo({
       downloadState: "downloaded",

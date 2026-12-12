@@ -1044,6 +1044,7 @@ export function createApp(
   const hostArtifactSignatures = createHostArtifactSignatureReader({
     dataDir: deps.config.dataDir,
     logger: deps.logger,
+    serverEntryUrl: import.meta.url,
   });
 
   const serverMoveOptions: ServerMoveAppOptions = options?.serverMove ?? {
