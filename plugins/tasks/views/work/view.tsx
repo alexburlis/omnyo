@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   experimental_useAppNavigate,
   experimental_useViewStateSlot,
+  experimental_useScope,
 } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
 import { LoadError } from "@/components/ui/load-error";
@@ -59,6 +60,7 @@ export function WorkView({ route }: { route: WorkRoute }) {
   const providerNames = useHostProviderNames();
   const navigation = useTasksNavigation();
   const navigate = experimental_useAppNavigate();
+  const { projectId: appProjectId } = experimental_useScope();
   const viewer = useWorkSession();
   const session = viewer.data;
   const now = useNowTick();
@@ -78,14 +80,14 @@ export function WorkView({ route }: { route: WorkRoute }) {
     who: route.who,
     view: route.view,
     projectId: route.projectId,
-    appProjectId: null,
+    appProjectId,
     milestoneId: route.milestoneId,
     earlierStages: false,
     stages,
     windowDays,
   });
 
-  const summary = useWorkSummary({ who: route.who, appProjectId: null });
+  const summary = useWorkSummary({ who: route.who, appProjectId });
 
   const milestones = useMemo(
     () => summaryMilestones(summary.data),
@@ -122,6 +124,47 @@ export function WorkView({ route }: { route: WorkRoute }) {
 
   const detail = useWorkItem(route.itemKey);
   const itemDetail = detail.data;
+  const previousScope = useRef(appProjectId);
+  useEffect(() => {
+    if (appProjectId === previousScope.current) return;
+
+    if (appProjectId === null) {
+      previousScope.current = null;
+
+      return;
+    }
+
+    if (route.projectId !== null && !summary.data) return;
+
+    const projectChanged =
+      route.projectId !== null &&
+      !summary.data?.projects.some(
+        (project) => project.projectId === route.projectId,
+      );
+
+    if (
+      !projectChanged &&
+      route.itemKey !== null &&
+      itemDetail === undefined &&
+      !detail.error
+    )
+      return;
+    previousScope.current = appProjectId;
+
+    const itemChanged =
+      route.itemKey !== null && itemDetail?.appProjectId !== appProjectId;
+
+    if (!projectChanged && !itemChanged) return;
+    openedRef.current = null;
+    navigation.go(
+      {
+        ...route,
+        ...(projectChanged ? { projectId: null, milestoneId: null } : {}),
+        itemKey: null,
+      },
+      { replace: true },
+    );
+  }, [appProjectId, detail.error, itemDetail, navigation, route, summary.data]);
   const actions = useWorkActions();
   const data = ledger.data;
   const canConnect = session?.capabilities.configureDeploySources === true;

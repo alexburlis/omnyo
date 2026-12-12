@@ -23,6 +23,7 @@ import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
 import {
   countNeedsYou,
   inboxNeedsYouEntries,
+  reconcileNeedsYouReviews,
   NEEDS_YOU_ROUTE_PATH,
   RECENT_NOTIFICATIONS_PATH,
   type NeedsYouRow,
@@ -343,6 +344,11 @@ function hasSameItems(
       a.projectId !== b.projectId ||
       a.since !== b.since ||
       a.code !== b.code ||
+      a.experimental_review?.repository !== b.experimental_review?.repository ||
+      a.experimental_review?.number !== b.experimental_review?.number ||
+      a.experimental_review?.reviewer !== b.experimental_review?.reviewer ||
+      a.experimental_review?.source !== b.experimental_review?.source ||
+      a.experimental_review?.archived !== b.experimental_review?.archived ||
       !hasSameItemActions(a.actions, b.actions)
     ) {
       return false;
@@ -424,14 +430,15 @@ export function NeedsYouHost({
   );
 
   const allRows = useMemo(
-    () => [
-      ...inboxNeedsYouEntries(inbox.snapshot).map((entry) =>
-        toInboxRow(entry, navigate, inbox.refresh, queryClient),
-      ),
-      ...Array.from(pluginItems, ([key, items]) =>
-        items.map((item) => ({ ...item, key: `${key}/${item.id}` })),
-      ).flat(),
-    ],
+    () =>
+      reconcileNeedsYouReviews([
+        ...inboxNeedsYouEntries(inbox.snapshot).map((entry) =>
+          toInboxRow(entry, navigate, inbox.refresh, queryClient),
+        ),
+        ...Array.from(pluginItems, ([key, items]) =>
+          items.map((item) => ({ ...item, key: `${key}/${item.id}` })),
+        ).flat(),
+      ]),
     [inbox.snapshot, inbox.refresh, navigate, pluginItems, queryClient],
   );
 
@@ -484,7 +491,8 @@ export function NeedsYouHost({
       .dismiss()
       .then(
         (undo) => {
-          setHidden((current) => new Set(current).add(row.key));
+          if (row.experimental_review?.source !== "work")
+            setHidden((current) => new Set(current).add(row.key));
           appToast.message("Archived", {
             undo: () => {
               void Promise.resolve()

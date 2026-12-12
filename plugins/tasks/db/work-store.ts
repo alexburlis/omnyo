@@ -309,6 +309,20 @@ export function createWorkStore(db: Database) {
           firstSeenAt,
         );
       }
+
+      db.prepare<[string]>(`DELETE FROM work_needs_you_dismissals
+        WHERE pr_id = ? AND NOT EXISTS (
+          SELECT 1 FROM work_pr_review_requests r
+          WHERE r.pr_id = work_needs_you_dismissals.pr_id AND r.kind = 'user'
+            AND r.login = work_needs_you_dismissals.reviewer_login COLLATE NOCASE
+        )`).run(prId);
+      db.prepare<[string]>(`DELETE FROM work_needs_you_dismissals
+        WHERE pr_id = ? AND EXISTS (
+          SELECT 1 FROM work_pr_review_requests r
+          WHERE r.pr_id = work_needs_you_dismissals.pr_id AND r.kind = 'user'
+            AND r.login = work_needs_you_dismissals.reviewer_login COLLATE NOCASE
+            AND julianday(r.requested_at) > julianday(work_needs_you_dismissals.dismissed_at)
+        )`).run(prId);
     },
   );
 

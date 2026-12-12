@@ -89,6 +89,15 @@ it("contributes only the owner's requested reviews globally, with local Archive 
     const first = current[0];
 
     if (!first) throw new Error("Missing requested review");
+    expect(first).toMatchObject({
+      id: "pr:acme/alpha#1",
+      experimental_review: {
+        repository: "acme/alpha",
+        number: 1,
+        reviewer: "octocat",
+        source: "github",
+      },
+    });
     first.open();
     expect(slot.inspection.navigateCalls).toContainEqual({
       method: "toPluginPanel",

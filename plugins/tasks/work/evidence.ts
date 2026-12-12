@@ -350,7 +350,26 @@ export async function refreshPullRequests(
           at,
         );
 
-        store.work.replaceReviewRequests(pr.id, result.reviewRequests, at);
+        const terminal = result.state === "merged" || result.state === "closed";
+
+        const reviews = terminal
+          ? []
+          : result.reviewRequestsComplete
+            ? result.reviewRequests
+            : [
+                ...result.reviewRequests,
+                ...previousReviews.filter(
+                  (previous) =>
+                    !result.reviewRequests.some(
+                      (current) =>
+                        current.kind === previous.kind &&
+                        current.login.toLowerCase() ===
+                          previous.login.toLowerCase(),
+                    ),
+                ),
+              ];
+
+        store.work.replaceReviewRequests(pr.id, reviews, at);
         const bodies: string[] = [];
 
         if (

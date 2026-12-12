@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { COMPACT_VIEWPORT_QUERY } from "@/components/ui/hooks/use-compact-viewport";
 import type { Task } from "../../shared/contract.js";
-import { makeTask } from "../../test-fixtures.js";
+import { makeTask, withTasksTooltipProvider } from "../../test-fixtures.js";
 
 window.matchMedia = (query: string) => ({
   matches: query === COMPACT_VIEWPORT_QUERY,
@@ -74,7 +74,7 @@ const tasks = [
 
 function renderList() {
   return renderSlot(
-    app.navPanels[0]!,
+    withTasksTooltipProvider(app.navPanels[0]!),
     { subPath: PROJECT_ID },
     {
       rpc: {

@@ -96,7 +96,8 @@ function LegacyNavigationPanelContent({
 }
 
 function WorkNavigationPanelContent({ route }: { route: WorkRoute }) {
-  const summary = useWorkSummary({ who: route.who, appProjectId: null });
+  const { projectId: appProjectId } = experimental_useScope();
+  const summary = useWorkSummary({ who: route.who, appProjectId });
   const session = useWorkSession();
   const navigation = useTasksNavigation();
   const rpc = useTasksRpc();

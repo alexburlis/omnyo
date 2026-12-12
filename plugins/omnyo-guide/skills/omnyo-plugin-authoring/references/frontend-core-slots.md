@@ -276,6 +276,10 @@ tooltip: string | null, state: "paused" | "error" | null }`. The row shows a
   includes an ID, space, kind, title, Open action and dismiss action that
   returns its undo operation. Return items across all projects for the bell.
   Read `experimental_useScope()` separately to scope a plugin page.
+  Work and GitHub identify a review with `experimental_review`, using the
+  repository, PR number and reviewer's GitHub login. Work owns the matching
+  entry. An archived Work item keeps its claim with `archived: true` and hides
+  the matching GitHub entry. Undo restores the Work entry.
 - `experimental_threadInfoSection` → `{ threadId, projectId }`. Register
   `{ id, order?, component }` to contribute a section after Changes in the
   thread inspector's Info tab. Sections use ascending order, defaulting to

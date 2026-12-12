@@ -11,6 +11,7 @@ import {
   makeWorkSession,
   PRIYA,
   rpcInput,
+  withTasksTooltipProvider,
 } from "../../test-fixtures.js";
 
 if (!globalThis.ResizeObserver) {
@@ -44,7 +45,15 @@ const renderSlot: typeof renderPluginSlot = (definition, props, options) =>
     rpc: { workSession: () => makeWorkSession(), ...options?.rpc },
   });
 
-const app = await loadPluginApp(() => import("../../app"));
+const loadedApp = await loadPluginApp(() => import("../../app"));
+
+const app = {
+  ...loadedApp,
+  navPanels: loadedApp.navPanels.map((panel) => ({
+    ...panel,
+    ...withTasksTooltipProvider(panel),
+  })),
+};
 
 const { derivePrefix } = await import("./shared.js");
 

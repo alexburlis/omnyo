@@ -16,6 +16,7 @@ import {
   makeTask,
   makeWorkSession,
   rpcInput,
+  withTasksTooltipProvider,
 } from "../test-fixtures";
 
 if (!globalThis.ResizeObserver) {
@@ -308,7 +309,7 @@ describe("member-safe existing Tasks surfaces", () => {
     "renders %s for a member without owner RPCs initially or after live invalidation",
     async (surface) => {
       const slot = renderSlot(
-        { component: SurfaceHarness },
+        withTasksTooltipProvider({ component: SurfaceHarness }),
         { surface },
         { rpc: rpcFor(PRIYA) },
       );
@@ -347,7 +348,7 @@ describe("member-safe existing Tasks surfaces", () => {
     "keeps %s usable for the owner with its administrative controls",
     async (surface) => {
       const slot = renderSlot(
-        { component: SurfaceHarness },
+        withTasksTooltipProvider({ component: SurfaceHarness }),
         { surface },
         { rpc: rpcFor(OWNER) },
       );
@@ -426,7 +427,7 @@ describe("member-safe existing Tasks surfaces", () => {
     }
 
     const slot = renderSlot(
-      { component: ChatHarness },
+      withTasksTooltipProvider({ component: ChatHarness }),
       {},
       { rpc: rpcFor(PRIYA) },
     );

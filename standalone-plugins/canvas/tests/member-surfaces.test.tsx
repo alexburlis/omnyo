@@ -127,56 +127,71 @@ it.each(["thread", "new-thread"] as const)(
   },
 );
 
-it("lists team and specifically shared canvases in the member overview without core project membership", async () => {
-  const entries: AccessListEntry[] = [
-    {
-      projectId: "team-canvas",
-      projectName: "Team roadmap",
-      ownerUserId: "local-owner",
-      ownerName: "Riley Chen",
-      visibility: "team",
-      teamLevel: "edit",
-      peopleCount: 3,
-      level: "edit",
-    },
-    {
-      projectId: "people-canvas",
-      projectName: "Private review",
-      ownerUserId: "local-owner",
-      ownerName: "Riley Chen",
-      visibility: "people",
-      teamLevel: "edit",
-      peopleCount: 2,
-      level: "view",
-    },
-  ];
+it.each([
+  { projectId: null, teamVisible: true, sharedVisible: true },
+  { projectId: "team-canvas", teamVisible: true, sharedVisible: false },
+  { projectId: "people-canvas", teamVisible: false, sharedVisible: true },
+  { projectId: "unshared", teamVisible: false, sharedVisible: false },
+])(
+  "scopes the member overview to accessible boards for project $projectId",
+  async ({ projectId, teamVisible, sharedVisible }) => {
+    const entries: AccessListEntry[] = [
+      {
+        projectId: "team-canvas",
+        projectName: "Team roadmap",
+        ownerUserId: "local-owner",
+        ownerName: "Riley Chen",
+        visibility: "team",
+        teamLevel: "edit",
+        peopleCount: 3,
+        level: "edit",
+      },
+      {
+        projectId: "people-canvas",
+        projectName: "Private review",
+        ownerUserId: "local-owner",
+        ownerName: "Riley Chen",
+        visibility: "people",
+        teamLevel: "edit",
+        peopleCount: 2,
+        level: "view",
+      },
+    ];
 
-  type OverviewContract = Pick<CanvasRpcContract, "access.viewer" | "access.list">;
+    type OverviewContract = Pick<CanvasRpcContract, "access.viewer" | "access.list">;
 
-  const rpc: PluginRpcTestHandlers<OverviewContract> = {
-    "access.viewer": () => member,
-    "access.list": () => entries,
-  };
+    const rpc: PluginRpcTestHandlers<OverviewContract> = {
+      "access.viewer": () => member,
+      "access.list": () => entries,
+    };
 
-  const view = renderSlot<Record<string, never>, OverviewContract>(
-    { component: CanvasOverview },
-    {},
-    {
-      pluginId: "canvas",
-      sidebarThreads: { status: "ready", projects: [], threads: [] },
-      rpc,
-      sdk: { projects: { list: async () => [] } },
-    },
-  );
+    const view = renderSlot<Record<string, never>, OverviewContract>(
+      { component: CanvasOverview },
+      {},
+      {
+        pluginId: "canvas",
+        sidebarThreads: { status: "ready", projects: [], threads: [] },
+        projectScope: { projectId },
+        rpc,
+        sdk: { projects: { list: async () => [] } },
+      },
+    );
 
-  expect(await view.findByText("Team roadmap")).toBeTruthy();
-  expect(view.getByText("Private review")).toBeTruthy();
-  expect(view.getByText("Northwind Studio")).toBeTruthy();
-  expect(view.getByText("Shared with me")).toBeTruthy();
-  expect(view.getByText("from Riley Chen")).toBeTruthy();
-  expect(view.queryByRole("button", { name: "New canvas" })).toBeNull();
-  expect(view.rpcCalls.some((call) => call.method === "project.get")).toBe(false);
-});
+    if (!teamVisible && !sharedVisible) {
+      expect(await view.findByText("Nothing is shared with you yet.")).toBeTruthy();
+    } else {
+      expect(await view.findByText(teamVisible ? "Team roadmap" : "Private review")).toBeTruthy();
+    }
+
+    expect(Boolean(view.queryByText("Team roadmap"))).toBe(teamVisible);
+    expect(Boolean(view.queryByText("Private review"))).toBe(sharedVisible);
+    expect(Boolean(view.queryByText("Northwind Studio"))).toBe(teamVisible);
+    expect(Boolean(view.queryByText("Shared with me"))).toBe(sharedVisible);
+    expect(Boolean(view.queryByText("from Riley Chen"))).toBe(sharedVisible);
+    expect(view.queryByRole("button", { name: "New canvas" })).toBeNull();
+    expect(view.rpcCalls.some((call) => call.method === "project.get")).toBe(false);
+  },
+);
 
 function Page() {
   return (
