@@ -19,9 +19,15 @@ import {
   deriveAndroidVersionCode,
   parseReleaseVersion,
 } from "../packages/config/src/release-version.mjs";
-import { applyReleaseVersionParity } from "./lib/release-version-parity.mjs";
+import { planPublicHot } from "./lib/public-hot-plan.mjs";
+import {
+  applyReleaseVersionParity,
+  DESKTOP_LOCKSTEP_CHANNEL_IDS,
+} from "./lib/release-version-parity.mjs";
 
 const RELEASES_REPO = "alexburlis/omnyo";
+
+const DESKTOP_BASELINE_KEYS = ["publicMac", "publicWindows", "publicLinux"];
 
 const CONTAINER_PACKAGED_TESTS = new Set([
   "apps/demo-server/test.mjs",
@@ -469,6 +475,7 @@ function discoverYamlFeedsBaseline(
 ) {
   try {
     const versions = [];
+    const sources = new Set();
 
     for (const feedName of feedNames) {
       const yaml = downloadReleaseAsset(repository, tag, feedName, execCommand);
@@ -477,6 +484,14 @@ function discoverYamlFeedsBaseline(
 
       if (!version) return { commit: null, version: null };
       versions.push(version);
+
+      const sourceLines = yaml
+        .split(/\r?\n/u)
+        .filter((line) => line.startsWith("omnyoSourceCommit:"));
+
+      if (sourceLines.length > 1) return { commit: null, version };
+      const value = sourceLines[0]?.slice("omnyoSourceCommit:".length).trim();
+      sources.add(value?.replace(/^(['"])([0-9a-f]{40})\1$/u, "$2") ?? null);
     }
 
     const unique = [...new Set(versions)];
@@ -487,10 +502,32 @@ function discoverYamlFeedsBaseline(
 
     const [version] = unique;
 
-    return {
-      commit: resolveCommitForReleaseVersion(repository, version),
-      version,
-    };
+    if (sources.size !== 1) return { commit: null, version };
+    const [source] = sources;
+
+    if (source !== null) {
+      const valid =
+        /^[a-f0-9]{40}$/u.test(source) &&
+        readPackageVersionAtCommit(repository, source) === version;
+
+      return { commit: valid ? source : null, version, stamped: valid };
+    }
+
+    const legacy = resolveCommitForReleaseVersion(repository, version);
+
+    if (
+      legacy &&
+      git(repository, [
+        "ls-tree",
+        "--name-only",
+        legacy,
+        "--",
+        "apps/server/src/services/system/public-hot-update.ts",
+      ]).trim() !== ""
+    )
+      return { commit: null, version };
+
+    return { commit: legacy, version };
   } catch {
     return { commit: null, version: null };
   }
@@ -708,6 +745,7 @@ export function classifyPublicChannels({
   baselines = {},
   liveVersions = {},
   privatePlan = null,
+  publicHot = null,
   allowExternalTestflight = false,
   allowPublicAppStore = false,
 }) {
@@ -838,35 +876,77 @@ export function classifyPublicChannels({
       "Public Android baseline unavailable (pass --public-android-base or run online).",
   });
 
-  const publicMacChannel = buildStandardChannel({
+  const buildDesktopChannel = (details) => {
+    const channel = buildStandardChannel({
+      ...details,
+      matcher: (path) => matchesPublicMac(path, macDepDirs),
+    });
+
+    switch (publicHot?.kind) {
+      case "hot":
+      case "current":
+        return {
+          ...channel,
+          status: "skip",
+          changedPaths: [],
+          command: null,
+          reason:
+            "The public desktop binaries are compatible with the candidate.",
+        };
+      case "unknown":
+        return {
+          ...channel,
+          status: "baseline-unknown",
+          command: null,
+          reason: publicHot.reason,
+        };
+      case "compiled": {
+        if (!publicHot.changedPaths?.length) return channel;
+
+        const changedPaths = [
+          ...new Set([...channel.changedPaths, ...publicHot.changedPaths]),
+        ].sort();
+
+        return {
+          ...channel,
+          status: "required",
+          changedPaths,
+          command: details.command,
+          reason: publicHot.reason,
+        };
+      }
+
+      default:
+        return channel;
+    }
+  };
+
+  const publicMacChannel = buildDesktopChannel({
     id: "public-mac",
     name: "Public Mac (macos / public-beta)",
     baseline: baselines.publicMac ?? null,
     liveVersion: liveVersions.publicMac ?? null,
     command: macCommand,
-    matcher: (path) => matchesPublicMac(path, macDepDirs),
     baselineHint:
       "Public Mac baseline unavailable (pass --public-mac-base or run online).",
   });
 
-  const publicWindowsChannel = buildStandardChannel({
+  const publicWindowsChannel = buildDesktopChannel({
     id: "public-windows",
     name: "Public Windows (windows / x64+arm64)",
     baseline: baselines.publicWindows ?? null,
     liveVersion: liveVersions.publicWindows ?? null,
     command: windowsCommand,
-    matcher: (path) => matchesPublicMac(path, macDepDirs),
     baselineHint:
       "Public Windows baseline unavailable (pass --public-windows-base or run online).",
   });
 
-  const publicLinuxChannel = buildStandardChannel({
+  const publicLinuxChannel = buildDesktopChannel({
     id: "public-linux",
     name: "Public Linux (linux / x64+arm64 AppImage)",
     baseline: baselines.publicLinux ?? null,
     liveVersion: liveVersions.publicLinux ?? null,
     command: linuxCommand,
-    matcher: (path) => matchesPublicMac(path, macDepDirs),
     baselineHint:
       "Public Linux baseline unavailable (pass --public-linux-base or run online).",
   });
@@ -1024,6 +1104,46 @@ export function classifyPublicChannels({
     },
   });
 
+  if (publicHot) {
+    const desktopDrift = parity.desktop.status === "drift-sync-required";
+
+    const requiresHotUpdate =
+      publicHot.kind === "hot" && !parity.desktop.required;
+
+    const baselineUnknown =
+      !desktopDrift && ["unknown", "unavailable"].includes(publicHot.kind);
+
+    const hotChannel = {
+      id: "public-hot",
+      name: "Public web and bundled plugins",
+      defaultScope: "required",
+      optInOnly: false,
+      status: requiresHotUpdate
+        ? "required"
+        : baselineUnknown
+          ? "baseline-unknown"
+          : "skip",
+      route: requiresHotUpdate ? "public-hot-update" : null,
+      baseline: publicHot.sourceCommit ?? publicHot.baseCommit ?? null,
+      compiledBaseline: publicHot.baseCommit ?? null,
+      liveVersion: publicMacChannel.liveVersion,
+      candidate: headCommit,
+      changedPaths: publicHot.changedPaths ?? [],
+      web: publicHot.web ?? false,
+      plugins: publicHot.plugins ?? [],
+      command: requiresHotUpdate
+        ? `pnpm release:hot --prepare --base ${publicHot.baseCommit} --commit ${headCommit} --out "$OUTPUT"`
+        : null,
+      reason: desktopDrift ? parity.desktop.reason : publicHot.reason,
+    };
+
+    const lastDesktopIndex = channels.findIndex(
+      (channel) => channel.id === DESKTOP_LOCKSTEP_CHANNEL_IDS.at(-1),
+    );
+
+    channels.splice(lastDesktopIndex + 1, 0, hotChannel);
+  }
+
   return {
     schema: 1,
     candidate: headCommit,
@@ -1033,10 +1153,90 @@ export function classifyPublicChannels({
   };
 }
 
+export function requirePublicHotDesktopBaseline(
+  repository,
+  baseCommit,
+  execCommand = execFileSync,
+) {
+  const version = readPackageVersionAtCommit(repository, baseCommit);
+  const parsed = parseReleaseVersion(version);
+
+  if (!parsed || parsed.revision !== null)
+    throw new Error("Invalid public desktop version");
+
+  for (const discover of [
+    discoverPublicMacBaseline,
+    discoverPublicWindowsBaseline,
+    discoverPublicLinuxBaseline,
+  ]) {
+    const live = discover(repository, execCommand);
+
+    if (!live.stamped || live.commit !== baseCommit || live.version !== version)
+      throw new Error("Desktop feeds do not match the hot baseline");
+  }
+}
+
+async function resolvePublicHotPlan({
+  repository,
+  headCommit,
+  baselines,
+  liveVersions,
+  offline,
+  planHot,
+}) {
+  const baseCommit = baselines.publicMac;
+  const baseVersion = readPackageVersionAtCommit(repository, baseCommit);
+  const parsedVersion = parseReleaseVersion(baseVersion);
+
+  if (
+    !baseCommit ||
+    !parsedVersion ||
+    parsedVersion.revision !== null ||
+    DESKTOP_BASELINE_KEYS.some(
+      (key) =>
+        baselines[key] !== baseCommit ||
+        (liveVersions[key] ?? baseVersion) !== baseVersion,
+    )
+  ) {
+    return {
+      kind: "unavailable",
+      reason:
+        "Public hot updates require Mac, Windows, and Linux to resolve to the same compiled source and version.",
+    };
+  }
+
+  if (baseCommit === headCommit) {
+    return {
+      kind: "current",
+      baseCommit,
+      reason: "The candidate is the compiled desktop baseline.",
+    };
+  }
+
+  const plan = await planHot({
+    repoRoot: repository,
+    baseCommit,
+    commit: headCommit,
+    offline,
+  });
+
+  if (plan.baseCommit !== baseCommit || plan.commit !== headCommit) {
+    throw new Error(
+      "Public hot-update plan did not match the candidate and compiled baseline.",
+    );
+  }
+
+  return plan;
+}
+
 /**
  * Resolve baselines (live unless `--offline`) and classify all release channels.
  */
-export function planReleaseChannels(options, execCommand = execFileSync) {
+export async function planReleaseChannels(
+  options,
+  execCommand = execFileSync,
+  planHot = planPublicHot,
+) {
   const repository = resolve(options.sourceDirectory ?? process.cwd());
 
   const macLive =
@@ -1102,12 +1302,29 @@ export function planReleaseChannels(options, execCommand = execFileSync) {
         )
       : null;
 
+  const head = options.head ?? "HEAD";
+  const headCommit = tryCommit(repository, head);
+
+  if (!headCommit) {
+    throw new Error(`Unable to resolve candidate commit '${head}'.`);
+  }
+
+  const publicHot = await resolvePublicHotPlan({
+    repository,
+    headCommit,
+    baselines,
+    liveVersions,
+    offline: Boolean(options.offline),
+    planHot,
+  });
+
   return classifyPublicChannels({
     repository,
-    head: options.head ?? "HEAD",
+    head: headCommit,
     baselines,
     liveVersions,
     privatePlan,
+    publicHot,
     allowExternalTestflight: Boolean(options.allowExternalTestflight),
     allowPublicAppStore: Boolean(options.allowPublicAppStore),
   });
@@ -1168,7 +1385,7 @@ function usage() {
     "  --private-plan <path>            Read JSON output saved from private-delivery-plan.mjs",
     "  --allow-external-testflight      Include opt-in external TestFlight distribution",
     "  --allow-public-app-store         Include opt-in Public App Store submission checks",
-    "  --offline                        Skip live gh/coolify/private-delivery-plan lookups",
+    "  --offline                        Skip live release feed, hot-update, and deployment lookups",
     "  --summary                        Render Markdown summary table instead of JSON",
     "  --help                           Show this help text",
   ].join("\n");
@@ -1187,7 +1404,7 @@ if (isDirectRun) {
     if (options.help) {
       process.stdout.write(`${usage()}\n`);
     } else {
-      const plan = planReleaseChannels(options);
+      const plan = await planReleaseChannels(options);
       process.stdout.write(
         options.summary
           ? `${formatSummaryTable(plan)}\n`

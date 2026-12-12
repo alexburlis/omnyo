@@ -131,6 +131,7 @@ export interface PluginServiceDeps {
   dataDir: string;
   vault: SecretVault;
   appVersion: string;
+  appCommit?: string | null;
   bundledPlugins?: readonly BundledPluginRegistration[];
   bundledPluginReplacements?: readonly BundledPluginReplacement[];
   watchBuiltinPluginSources?: boolean;

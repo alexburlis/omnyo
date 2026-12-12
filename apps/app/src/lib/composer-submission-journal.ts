@@ -6,6 +6,7 @@ import {
 import type { PromptDraftScope } from "@/hooks/usePromptDraftStorage";
 import { assertBrowserStorageMigrationV1 } from "./legacy-browser-storage-v1";
 import { createRandomUuid } from "./random-uuid";
+import { registerWebInterfaceRefreshBlocker } from "./web-interface-refresh-blockers";
 
 import {
   consumableComposerSubmissionEntriesSchema as entriesSchema,
@@ -18,6 +19,8 @@ type Entry = z.infer<typeof entriesSchema>[number];
 let sessionKey: string | undefined;
 
 let entries: Entry[] | undefined;
+
+registerWebInterfaceRefreshBlocker(() => (entries?.length ?? 0) > 0);
 
 function storageKey(): string | null {
   if (typeof window === "undefined") return null;

@@ -267,6 +267,7 @@ export function PendingInteractionShell({
           ref={rootRef}
           aria-label={label}
           data-testid={testId}
+          data-web-interface-refresh-blocked=""
           data-expanded={isExpanded ? "" : undefined}
           className="@container min-w-0 max-w-full rounded-2xl border border-border bg-surface-recessed text-xs text-muted-foreground"
         >
@@ -351,6 +352,7 @@ export function PendingInteractionShell({
       ref={rootRef}
       aria-label={label}
       data-testid={testId}
+      data-web-interface-refresh-blocked=""
       data-expanded={isExpanded ? "" : undefined}
       onKeyDown={handleKeyDown}
       style={

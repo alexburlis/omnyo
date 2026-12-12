@@ -1,4 +1,5 @@
 import { pluginRestartConflict } from "./plugin-activation.js";
+import { publicBuiltinArtifactMatchesRuntime } from "./builtin-plugin-artifacts.js";
 import { findProviderEnvironmentContainingPath } from "@omnyo/db";
 import { realpathSync } from "node:fs";
 import { resolve, isAbsolute, sep } from "node:path";
@@ -841,6 +842,39 @@ export function createPluginRegistration(context: PluginSubsystemContext) {
     return getInstalledPluginRegistration(deps.db, manifest.id);
   }
 
+  async function retainsBundledArtifact(
+    row: InstalledPluginRow,
+    bundled: BundledPluginRegistration,
+  ): Promise<boolean> {
+    if (
+      row.sourceKind !== "builtin" ||
+      row.sourceBuiltinName !== bundled.name ||
+      row.activeArtifactId === null
+    ) {
+      return false;
+    }
+
+    const artifact = getPluginArtifact(deps.db, row.activeArtifactId);
+
+    if (artifact?.bundledRootDir !== null)
+      return artifact?.bundledRootDir === bundled.rootDir;
+
+    try {
+      return await publicBuiltinArtifactMatchesRuntime({
+        db: deps.db,
+        dataDir: deps.dataDir,
+        row,
+        runtime: deps,
+      });
+    } catch (error) {
+      logger.warn(
+        `bundled plugin ${bundled.name} public runtime identity is unavailable: ${error instanceof Error ? error.message : String(error)}`,
+      );
+
+      return false;
+    }
+  }
+
   async function reconcileBundled(
     mode: "startup" | "resume" = "startup",
   ): Promise<void> {
@@ -887,11 +921,8 @@ export function createPluginRegistration(context: PluginSubsystemContext) {
       );
 
       if (
-        existing?.sourceKind === "builtin" &&
-        existing.sourceBuiltinName === bundled.name &&
-        existing.activeArtifactId !== null &&
-        getPluginArtifact(deps.db, existing.activeArtifactId)
-          ?.bundledRootDir === bundled.rootDir
+        existing !== undefined &&
+        (await retainsBundledArtifact(existing, bundled))
       ) {
         if (
           existing.removedAt === null &&
@@ -949,6 +980,7 @@ export function createPluginRegistration(context: PluginSubsystemContext) {
         }) ||
         existing.version !== manifest.version ||
         existing.rootDir !== bundled.rootDir ||
+        existing.activeArtifactId !== null ||
         existing.enabled !== enabled
       ) {
         upsertInstalledPlugin(deps.db, {

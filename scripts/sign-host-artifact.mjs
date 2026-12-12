@@ -83,7 +83,7 @@ async function checkTarball(path, descriptor) {
     refuse("tarball_mismatch");
 }
 
-function readPrivateKey(privateKeyPem) {
+export function readPrivateKey(privateKeyPem) {
   if (typeof privateKeyPem !== "string" || privateKeyPem.trim() === "")
     refuse("signing_key_missing");
   let key;

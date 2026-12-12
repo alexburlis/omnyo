@@ -207,7 +207,7 @@ import {
   raceTimeout,
   settledWithin,
 } from "./plugin-time-box.js";
-import { createPluginUpdates } from "./plugin-updates.js";
+import { createPluginUpdates, type PluginUpdates } from "./plugin-updates.js";
 
 import {
   formatWireLookupFailure,
@@ -344,6 +344,7 @@ export interface PluginService {
     id: string,
     request?: PluginApplyUpdateRequest,
   ): Promise<PluginApplyUpdateOutcome>;
+  applyPublicBuiltinUpdate: PluginUpdates["applyPublicBuiltinUpdate"];
   remove(id: string): Promise<boolean>;
   pruneCache(args: PluginCachePruneRequest): Promise<PluginCachePruneResponse>;
   setEnabled(
@@ -798,6 +799,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     buildThreadDto,
     builtinSourceWatchers,
     checkCompatibility,
+    canReplaceWhenIdle,
     disposeAll,
     disposeOne,
     disposeForReplacement,
@@ -918,7 +920,14 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
   const managedPluginArtifacts = subsystem.artifacts;
   const { installGitSource, installNpmSource } = managedPluginArtifacts;
 
-  const pluginUpdates = createPluginUpdates(subsystem);
+  const pluginUpdates = createPluginUpdates(
+    subsystem,
+    (row) =>
+      hostArtifactReconciliationReady &&
+      !loadPassActive &&
+      !suspendedPluginIds.has(row.id) &&
+      canReplaceWhenIdle(row),
+  );
 
   function resolveAgentToolPresentation(
     pluginId: string,

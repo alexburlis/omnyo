@@ -9,6 +9,7 @@ import {
   formatSummaryTable,
   parseArgs,
   planReleaseChannels,
+  requirePublicHotDesktopBaseline,
 } from "./release-channel-plan.mjs";
 
 function createRepoFixture() {
@@ -100,8 +101,10 @@ function createRepoFixture() {
       "standalone-plugins/chat-topics/src/index.ts":
         "export const topics = 1;\n",
     },
-    "base",
+    "Release Omnyo 1.0.344",
   );
+
+  git(["update-ref", "refs/remotes/origin/main", base]);
 
   const channelMap = (plan) =>
     Object.fromEntries(plan.channels.map((channel) => [channel.id, channel]));
@@ -567,7 +570,7 @@ test("stale or invalid protected iOS evidence cannot produce a skip or release",
   }
 });
 
-test("an invalid explicit iOS baseline prevents reuse of a valid saved private plan", (t) => {
+test("an invalid explicit iOS baseline prevents reuse of a valid saved private plan", async (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
 
@@ -579,7 +582,7 @@ test("an invalid explicit iOS baseline prevents reuse of a valid saved private p
     JSON.stringify(privateIosPlan(head, repo.base, [path])),
   );
 
-  const plan = planReleaseChannels(
+  const plan = await planReleaseChannels(
     parseArgs([
       "--offline",
       "--source-directory",
@@ -620,4 +623,295 @@ test("SDK guide templates are packaged inputs even when written in Markdown", ()
   } finally {
     repo.cleanup();
   }
+});
+
+function planWithDesktopFeeds(
+  repo,
+  head,
+  planHot,
+  { desktopVersions = {}, offline = false } = {},
+) {
+  const versions = {
+    macos: "1.0.344",
+    windows: "1.0.344",
+    linux: "1.0.344",
+    ...desktopVersions,
+  };
+
+  return planReleaseChannels(
+    {
+      sourceDirectory: repo.root,
+      head,
+      publicAndroidBase: repo.base,
+      iosBase: repo.base,
+      landingBase: repo.base,
+      demoBase: repo.base,
+      relayBase: repo.base,
+      ...(offline && {
+        offline,
+        publicMacBase: repo.base,
+        publicWindowsBase: repo.base,
+        publicLinuxBase: repo.base,
+      }),
+    },
+    (command, args) => {
+      assert.equal(
+        offline,
+        false,
+        "offline planner invoked a live feed command",
+      );
+      assert.equal(command, "gh");
+      assert.deepEqual(args.slice(0, 2), ["release", "download"]);
+      assert.ok(Object.hasOwn(versions, args[2]));
+
+      return `version: ${versions[args[2]]}\n`;
+    },
+    planHot,
+  );
+}
+
+test("aligned live desktop feeds route compatible web and plugin changes through one hot update", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const webPath = "apps/app/src/index.ts";
+  const pluginPath = "standalone-plugins/chat-topics/src/index.ts";
+
+  const priorHotCommit = repo.save({
+    [webPath]: "export const app = 2;\n",
+  });
+
+  const head = repo.save({
+    [webPath]: "export const app = 3;\n",
+    [pluginPath]: "export const topics = 2;\n",
+  });
+
+  const plan = await planWithDesktopFeeds(repo, head, async (input) => {
+    assert.deepEqual(input, {
+      repoRoot: repo.root,
+      commit: head,
+      baseCommit: repo.base,
+      offline: false,
+    });
+
+    return {
+      kind: "hot",
+      reason: "Compatible web and plugin inputs changed.",
+      sourceCommit: priorHotCommit,
+      baseCommit: repo.base,
+      commit: head,
+      changedPaths: [webPath, pluginPath],
+      web: true,
+      plugins: ["chat-topics"],
+    };
+  });
+
+  const byId = repo.channelMap(plan);
+
+  for (const id of ["public-mac", "public-windows", "public-linux"]) {
+    assert.equal(byId[id].status, "skip", id);
+    assert.equal(byId[id].command, null, id);
+    assert.equal(byId[id].targetVersion, "1.0.344", id);
+  }
+
+  assert.equal(plan.parity.desktop.status, "aligned");
+  assert.equal(plan.parity.mobile.status, "aligned");
+  assert.equal(byId["public-hot"].status, "required");
+  assert.equal(byId["public-hot"].baseline, priorHotCommit);
+  assert.equal(byId["public-hot"].compiledBaseline, repo.base);
+  assert.deepEqual(byId["public-hot"].changedPaths, [webPath, pluginPath]);
+  assert.equal(byId["public-hot"].web, true);
+  assert.deepEqual(byId["public-hot"].plugins, ["chat-topics"]);
+  assert.equal(
+    byId["public-hot"].command,
+    `pnpm release:hot --prepare --base ${repo.base} --commit ${head} --out "$OUTPUT"`,
+  );
+  assert.match(formatSummaryTable(plan), /public-hot-update/u);
+});
+
+test("compatible web changes still require mobile lockstep when they change mobile inputs", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const themePath = "apps/app/src/components/ui/theme.css";
+  const head = repo.save({ [themePath]: ":root { color: red }\n" });
+
+  const plan = await planWithDesktopFeeds(
+    repo,
+    head,
+    async ({ baseCommit, commit }) => ({
+      kind: "hot",
+      reason: "Compatible web inputs changed.",
+      baseCommit,
+      commit,
+      changedPaths: [themePath],
+      web: true,
+    }),
+  );
+
+  const byId = repo.channelMap(plan);
+  assert.equal(byId["public-hot"].status, "required");
+  assert.equal(plan.parity.desktop.status, "aligned");
+  assert.equal(plan.parity.mobile.status, "lockstep-release-required");
+  assert.equal(byId["public-android"].status, "required");
+  assert.equal(byId["internal-testflight-ios"].status, "required");
+});
+
+test("an already published compatible plugin change keeps desktop and hot releases skipped", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const pluginHead = repo.save({
+    "standalone-plugins/chat-topics/src/index.ts": "export const topics = 2;\n",
+  });
+
+  const head = repo.save({ "README.md": "Documentation\n" });
+
+  const plan = await planWithDesktopFeeds(
+    repo,
+    head,
+    async ({ baseCommit, commit }) => ({
+      kind: "current",
+      reason:
+        "The active public generation matches the candidate's payload inputs.",
+      sourceCommit: pluginHead,
+      baseCommit,
+      commit,
+    }),
+  );
+
+  const byId = repo.channelMap(plan);
+  assert.equal(byId["public-hot"].status, "skip");
+  assert.equal(byId["public-hot"].baseline, pluginHead);
+  assert.equal(byId["public-hot"].command, null);
+  assert.equal(plan.parity.desktop.status, "aligned");
+  assert.equal(plan.parity.mobile.status, "aligned");
+});
+
+test("verified compiled input changes still trigger desktop lockstep", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const path = "scripts/build-node-entry.mjs";
+  const head = repo.save({ [path]: "export const hostBuild = 1;\n" });
+
+  const plan = await planWithDesktopFeeds(
+    repo,
+    head,
+    async ({ baseCommit, commit }) => ({
+      kind: "compiled",
+      reason: "The compiled runtime inputs changed.",
+      changedPaths: [path],
+      baseCommit,
+      commit,
+    }),
+  );
+
+  const byId = repo.channelMap(plan);
+  assert.equal(byId["public-hot"].status, "skip");
+  assert.equal(plan.parity.desktop.status, "lockstep-release-required");
+  assert.equal(plan.parity.mobile.status, "aligned");
+
+  for (const id of ["public-mac", "public-windows", "public-linux"]) {
+    assert.equal(byId[id].status, "required", id);
+    assert.deepEqual(byId[id].changedPaths, [path], id);
+  }
+});
+
+test("desktop drift skips the hot comparison and still requires compiled lockstep", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const plan = await planWithDesktopFeeds(
+    repo,
+    repo.base,
+    async () => {
+      assert.fail("Called the hot planner while desktop feeds were drifted.");
+    },
+    { desktopVersions: { windows: "1.0.343" } },
+  );
+
+  assert.equal(repo.channelMap(plan)["public-hot"].status, "skip");
+  assert.equal(plan.parity.desktop.status, "drift-sync-required");
+});
+
+test("an unchanged desktop baseline skips the hot comparison", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const plan = await planWithDesktopFeeds(repo, repo.base, async () => {
+    assert.fail("Called the hot planner without any new committed input.");
+  });
+
+  assert.equal(repo.channelMap(plan)["public-hot"].status, "skip");
+  assert.equal(plan.parity.desktop.status, "aligned");
+  assert.equal(plan.parity.mobile.status, "aligned");
+});
+
+test("unverifiable hot state holds both update routes without claiming desktop alignment", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const head = repo.save({
+    "apps/app/src/index.ts": "export const app = 2;\n",
+  });
+
+  const plan = await planWithDesktopFeeds(
+    repo,
+    head,
+    async ({ baseCommit, commit, offline }) => {
+      assert.equal(offline, true);
+
+      return {
+        kind: "unknown",
+        reason: "Public hot-update baseline unavailable.",
+        baseCommit,
+        commit,
+      };
+    },
+    { offline: true },
+  );
+
+  const byId = repo.channelMap(plan);
+  assert.equal(plan.parity.desktop.status, "baseline-unknown");
+  assert.equal(plan.parity.desktop.required, false);
+
+  for (const id of [
+    "public-mac",
+    "public-windows",
+    "public-linux",
+    "public-hot",
+  ]) {
+    assert.equal(byId[id].status, "baseline-unknown", id);
+    assert.equal(byId[id].command, null, id);
+  }
+});
+
+test("hot publication requires all five exact packaged source stamps even at the same version", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+  let count = 0;
+
+  const feed = () =>
+    "version: 1.0.344\nomnyoSourceCommit: '" + repo.base + "'\n";
+
+  requirePublicHotDesktopBaseline(repo.root, repo.base, () => {
+    count++;
+
+    return feed();
+  });
+  assert.equal(count, 5);
+  assert.throws(() =>
+    requirePublicHotDesktopBaseline(
+      repo.root,
+      repo.base,
+      () => "version: 1.0.344\n",
+    ),
+  );
+  count = 0;
+  assert.throws(() =>
+    requirePublicHotDesktopBaseline(repo.root, repo.base, () =>
+      ++count === 5 ? feed().replace(repo.base, "a".repeat(40)) : feed(),
+    ),
+  );
 });

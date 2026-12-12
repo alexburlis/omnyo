@@ -15,6 +15,11 @@
       "types": "./src/host-artifact-signature.ts",
       "default": "./src/host-artifact-signature.ts"
     },
+    "./public-hot-update": {
+      "source": "./src/public-hot-update.ts",
+      "types": "./src/public-hot-update.ts",
+      "default": "./src/public-hot-update.ts"
+    },
     "./local": {
       "source": "./src/local.ts",
       "types": "./src/local.ts",

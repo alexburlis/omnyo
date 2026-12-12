@@ -121,6 +121,7 @@ import { TerminalCloseConfirmHost } from "./components/thread/terminal/terminal-
 import { ServerMoveOverlay } from "./components/machines/ServerMoveOverlay";
 import { OnboardingGate } from "./components/onboarding/OnboardingGate";
 import { AppUpdateHost } from "./components/app-update/AppUpdateHost";
+import { WebInterfaceRefreshHost } from "./components/app-update/WebInterfaceRefreshHost";
 import { DesktopUpdatePromptHost } from "./components/app-update/DesktopUpdatePromptHost";
 import { DesktopVersionMenuHost } from "./components/app-update/DesktopVersionMenuHost";
 import { PluginInstallJobsHost } from "./components/plugin/PluginInstallJobsHost";
@@ -858,6 +859,7 @@ export function App() {
                     <DesktopZoomIndicator />
                     <ProviderCliInstallLogDialogHost />
                     <TerminalCloseConfirmHost />
+                    <WebInterfaceRefreshHost />
                     <DesktopUpdatePromptHost />
                     <DesktopVersionMenuHost />
                     <LocalAuthUnlockOverlay />
