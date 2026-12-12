@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseNodeArgs } from "node:util";
+import { parseArgs as parseNodeArgs, promisify } from "node:util";
 import {
   ANDROID_METADATA_NAME,
   ANDROID_RELEASE_TAG,
@@ -22,6 +22,14 @@ import {
 import { applyReleaseVersionParity } from "./lib/release-version-parity.mjs";
 
 const RELEASES_REPO = "alexburlis/omnyo";
+
+const execFileAsync = promisify(execFile);
+
+async function runDiscoveryCommand(command, args, options) {
+  const { stdout } = await execFileAsync(command, args, options);
+
+  return stdout;
+}
 
 const CONTAINER_PACKAGED_TESTS = new Set([
   "apps/demo-server/test.mjs",
@@ -438,12 +446,7 @@ function readPackageVersionAtCommit(repository, commit) {
   }
 }
 
-function downloadReleaseAsset(
-  repository,
-  tag,
-  assetName,
-  execCommand = execFileSync,
-) {
+function downloadReleaseAsset(repository, tag, assetName, execCommand) {
   return execCommand(
     "gh",
     [
@@ -461,17 +464,16 @@ function downloadReleaseAsset(
   );
 }
 
-function discoverYamlFeedsBaseline(
-  repository,
+async function discoverYamlFeedsBaseline(
   tag,
   feedNames,
-  execCommand = execFileSync,
+  { downloadAsset, resolveReleaseCommit },
 ) {
   try {
     const versions = [];
 
     for (const feedName of feedNames) {
-      const yaml = downloadReleaseAsset(repository, tag, feedName, execCommand);
+      const yaml = await downloadAsset(tag, feedName);
       const versionMatch = /^version:\s*([^\s#]+)\s*$/mu.exec(yaml);
       const version = versionMatch?.[1]?.trim() ?? null;
 
@@ -488,7 +490,7 @@ function discoverYamlFeedsBaseline(
     const [version] = unique;
 
     return {
-      commit: resolveCommitForReleaseVersion(repository, version),
+      commit: resolveReleaseCommit(version),
       version,
     };
   } catch {
@@ -496,41 +498,12 @@ function discoverYamlFeedsBaseline(
   }
 }
 
-function discoverPublicMacBaseline(repository, execCommand = execFileSync) {
-  return discoverYamlFeedsBaseline(
-    repository,
-    RELEASE_TAG,
-    [FEED_NAME],
-    execCommand,
-  );
-}
-
-function discoverPublicWindowsBaseline(repository, execCommand = execFileSync) {
-  return discoverYamlFeedsBaseline(
-    repository,
-    WINDOWS_RELEASE_TAG,
-    [WINDOWS_FEED_NAMES.x64, WINDOWS_FEED_NAMES.arm64],
-    execCommand,
-  );
-}
-
-function discoverPublicLinuxBaseline(repository, execCommand = execFileSync) {
-  return discoverYamlFeedsBaseline(
-    repository,
-    LINUX_RELEASE_TAG,
-    [LINUX_FEED_NAMES.x64, LINUX_FEED_NAMES.arm64],
-    execCommand,
-  );
-}
-
-function discoverPublicAndroidBaseline(repository, execCommand = execFileSync) {
+async function discoverPublicAndroidBaseline({
+  downloadAsset,
+  resolveReleaseCommit,
+}) {
   try {
-    const raw = downloadReleaseAsset(
-      repository,
-      ANDROID_RELEASE_TAG,
-      ANDROID_METADATA_NAME,
-      execCommand,
-    );
+    const raw = await downloadAsset(ANDROID_RELEASE_TAG, ANDROID_METADATA_NAME);
 
     const meta = JSON.parse(raw);
 
@@ -542,7 +515,7 @@ function discoverPublicAndroidBaseline(repository, execCommand = execFileSync) {
     if (!version) return { commit: null, version: null };
 
     return {
-      commit: resolveCommitForReleaseVersion(repository, version),
+      commit: resolveReleaseCommit(version),
       version,
     };
   } catch {
@@ -550,11 +523,11 @@ function discoverPublicAndroidBaseline(repository, execCommand = execFileSync) {
   }
 }
 
-function discoverRelayBaseline(repository, execCommand = execFileSync) {
+async function discoverRelayBaseline(repository, execCommand) {
   if (!existsSync(DEFAULT_COOLIFY_API)) return null;
 
   try {
-    const raw = execCommand(DEFAULT_COOLIFY_API, ["apps"], {
+    const raw = await execCommand(DEFAULT_COOLIFY_API, ["apps"], {
       cwd: repository,
       encoding: "utf8",
       timeout: 30_000,
@@ -572,7 +545,12 @@ function discoverRelayBaseline(repository, execCommand = execFileSync) {
   }
 }
 
-function readPrivateIosComparison(repository, headCommit, privatePlan) {
+function readPrivateIosComparison(
+  repository,
+  headCommit,
+  privatePlan,
+  changesSince,
+) {
   if (
     privatePlan?.schema !== 1 ||
     privatePlan.status !== "ready" ||
@@ -616,21 +594,14 @@ function readPrivateIosComparison(repository, headCommit, privatePlan) {
     return null;
   }
 
-  const changedPaths = new Set(
-    changedFilesBetween(repository, baseline, headCommit),
-  );
+  const changedPaths = new Set(changesSince(baseline));
 
   if (impact.paths.some((path) => !changedPaths.has(path))) return null;
 
   return { baseline, paths: impact.paths };
 }
 
-function loadPrivatePlan(
-  repository,
-  explicitPath,
-  offline,
-  execCommand = execFileSync,
-) {
+async function loadPrivatePlan(repository, explicitPath, offline, execCommand) {
   if (explicitPath) {
     try {
       return JSON.parse(readFileSync(resolve(explicitPath), "utf8"));
@@ -642,7 +613,7 @@ function loadPrivatePlan(
   if (offline || !existsSync(DEFAULT_PRIVATE_PLAN_SCRIPT)) return null;
 
   try {
-    const out = execCommand(
+    const out = await execCommand(
       process.execPath,
       [DEFAULT_PRIVATE_PLAN_SCRIPT, "--source-directory", repository],
       { cwd: repository, encoding: "utf8", timeout: 60_000 },
@@ -674,6 +645,7 @@ export function parseArgs(argv) {
       "allow-public-app-store": { type: "boolean", default: false },
       offline: { type: "boolean", default: false },
       summary: { type: "boolean", default: false },
+      json: { type: "boolean", default: false },
       help: { type: "boolean", default: false },
     },
     strict: true,
@@ -695,6 +667,7 @@ export function parseArgs(argv) {
     allowPublicAppStore: Boolean(values["allow-public-app-store"]),
     offline: Boolean(values.offline),
     summary: Boolean(values.summary),
+    json: Boolean(values.json),
     help: Boolean(values.help),
   };
 }
@@ -718,6 +691,30 @@ export function classifyPublicChannels({
   }
 
   const graph = loadWorkspaceGraph(repository, headCommit);
+  const changedPathsByBaseline = new Map();
+  const versionsByBaseline = new Map();
+
+  const changesSince = (baseline) => {
+    if (!changedPathsByBaseline.has(baseline)) {
+      changedPathsByBaseline.set(
+        baseline,
+        changedFilesBetween(repository, baseline, headCommit),
+      );
+    }
+
+    return changedPathsByBaseline.get(baseline);
+  };
+
+  const versionAt = (baseline) => {
+    if (!versionsByBaseline.has(baseline)) {
+      versionsByBaseline.set(
+        baseline,
+        readPackageVersionAtCommit(repository, baseline),
+      );
+    }
+
+    return versionsByBaseline.get(baseline);
+  };
 
   const headVersion =
     graph.manifests.get("packages/omnyo-app")?.version ?? null;
@@ -742,8 +739,7 @@ export function classifyPublicChannels({
     baselineHint,
     changedPaths,
   }) => {
-    const resolvedLiveVersion =
-      liveVersion ?? readPackageVersionAtCommit(repository, baseline);
+    const resolvedLiveVersion = liveVersion ?? versionAt(baseline);
 
     if (!baseline) {
       return {
@@ -761,9 +757,7 @@ export function classifyPublicChannels({
       };
     }
 
-    const changed =
-      changedPaths ??
-      changedFilesBetween(repository, baseline, headCommit).filter(matcher);
+    const changed = changedPaths ?? changesSince(baseline).filter(matcher);
 
     return {
       id,
@@ -794,7 +788,12 @@ export function classifyPublicChannels({
 
   const privateIosComparison = hasExplicitIosBase
     ? null
-    : readPrivateIosComparison(repository, headCommit, privatePlan);
+    : readPrivateIosComparison(
+        repository,
+        headCommit,
+        privatePlan,
+        changesSince,
+      );
 
   const iosBase = hasExplicitIosBase
     ? tryCommit(repository, baselines.ios)
@@ -804,7 +803,7 @@ export function classifyPublicChannels({
 
   const androidCommand = `OMNYO_MOBILE_VARIANT=public OMNYO_PUBLIC_MOBILE_VERSION=${versionToken} OMNYO_PUBLIC_ANDROID_VERSION_CODE=${androidVersionCodeToken} OMNYO_ANDROID_REQUIRE_RELEASE_SIGNING=1 (build & publish tag android)`;
 
-  const macCommand = `pnpm release:prepare --commit ${headCommit} --version "${versionToken}" --output-dir "$OUTPUT" --credential-overlay "$NOTARY_OVERLAY"`;
+  const macCommand = `pnpm release:prepare --commit ${headCommit} --version "${versionToken}" --output-dir "$OUTPUT" --credential-overlay "$NOTARY_OVERLAY" --host-signing-overlay "$HOST_OVERLAY" --require-desktop-lockstep --windows-receipt "$WINDOWS_RECEIPT" --linux-receipt "$LINUX_RECEIPT"`;
 
   const windowsCommand = `Build Windows x64+arm64 ${versionToken} in RunShelf Windows & publish tag windows`;
 
@@ -910,7 +909,7 @@ export function classifyPublicChannels({
         "Relay baseline unavailable (Coolify CLI offline; pass --relay-base).",
     };
   } else {
-    const relayDiff = changedFilesBetween(repository, relayBase, headCommit);
+    const relayDiff = changesSince(relayBase);
 
     const codeChanges = relayDiff.filter((path) =>
       matchesRelayCode(path, relayDepDirs),
@@ -1024,6 +1023,23 @@ export function classifyPublicChannels({
     },
   });
 
+  const mac = channels.find(({ id }) => id === "public-mac");
+
+  if (mac.command) {
+    if (parity.mobile.required)
+      mac.command +=
+        ' --require-mobile-lockstep --android-receipt "$ANDROID_RECEIPT" --ios-job "$IOS_JOB"';
+
+    const relay = channels.find(({ id }) => id === "omnyo-relay");
+
+    if (relay.route === "upload-public-assets") {
+      mac.command += " --relay-assets";
+      relay.command = null;
+      relay.reason +=
+        " The Mac publisher syncs the verified assets before replacing the feed.";
+    }
+  }
+
   return {
     schema: 1,
     candidate: headCommit,
@@ -1036,28 +1052,64 @@ export function classifyPublicChannels({
 /**
  * Resolve baselines (live unless `--offline`) and classify all release channels.
  */
-export function planReleaseChannels(options, execCommand = execFileSync) {
+export async function planReleaseChannels(
+  options,
+  execCommand = runDiscoveryCommand,
+) {
   const repository = resolve(options.sourceDirectory ?? process.cwd());
+  const commitsByVersion = new Map();
 
-  const macLive =
-    options.publicMacBase || options.offline
-      ? { commit: null, version: null }
-      : discoverPublicMacBaseline(repository, execCommand);
+  const discovery = {
+    downloadAsset: (tag, name) =>
+      downloadReleaseAsset(repository, tag, name, execCommand),
+    resolveReleaseCommit(version) {
+      if (!commitsByVersion.has(version)) {
+        commitsByVersion.set(
+          version,
+          resolveCommitForReleaseVersion(repository, version),
+        );
+      }
 
-  const windowsLive =
-    options.publicWindowsBase || options.offline
-      ? { commit: null, version: null }
-      : discoverPublicWindowsBaseline(repository, execCommand);
+      return commitsByVersion.get(version);
+    },
+  };
 
-  const linuxLive =
-    options.publicLinuxBase || options.offline
-      ? { commit: null, version: null }
-      : discoverPublicLinuxBaseline(repository, execCommand);
+  const unknown = { commit: null, version: null };
 
-  const androidLive =
-    options.publicAndroidBase || options.offline
-      ? { commit: null, version: null }
-      : discoverPublicAndroidBaseline(repository, execCommand);
+  const [macLive, windowsLive, linuxLive, androidLive, relayLive, privatePlan] =
+    await Promise.all([
+      options.publicMacBase || options.offline
+        ? unknown
+        : discoverYamlFeedsBaseline(RELEASE_TAG, [FEED_NAME], discovery),
+      options.publicWindowsBase || options.offline
+        ? unknown
+        : discoverYamlFeedsBaseline(
+            WINDOWS_RELEASE_TAG,
+            [WINDOWS_FEED_NAMES.x64, WINDOWS_FEED_NAMES.arm64],
+            discovery,
+          ),
+      options.publicLinuxBase || options.offline
+        ? unknown
+        : discoverYamlFeedsBaseline(
+            LINUX_RELEASE_TAG,
+            [LINUX_FEED_NAMES.x64, LINUX_FEED_NAMES.arm64],
+            discovery,
+          ),
+      options.publicAndroidBase || options.offline
+        ? unknown
+        : discoverPublicAndroidBaseline(discovery),
+      options.relayBase || options.offline
+        ? null
+        : discoverRelayBaseline(repository, execCommand),
+      options.iosBase == null
+        ? loadPrivatePlan(
+            repository,
+            options.privatePlanPath,
+            options.offline,
+            execCommand,
+          )
+        : null,
+    ]);
 
   const baselines = {
     publicMac: options.publicMacBase
@@ -1079,9 +1131,7 @@ export function planReleaseChannels(options, execCommand = execFileSync) {
     demo: tryCommit(repository, options.demoBase ?? "origin/demo-release"),
     relay: options.relayBase
       ? tryCommit(repository, options.relayBase)
-      : options.offline
-        ? null
-        : discoverRelayBaseline(repository, execCommand),
+      : relayLive,
     ios: options.iosBase,
   };
 
@@ -1091,16 +1141,6 @@ export function planReleaseChannels(options, execCommand = execFileSync) {
     publicLinux: linuxLive.version,
     publicAndroid: androidLive.version,
   };
-
-  const privatePlan =
-    options.iosBase == null
-      ? loadPrivatePlan(
-          repository,
-          options.privatePlanPath,
-          options.offline,
-          execCommand,
-        )
-      : null;
 
   return classifyPublicChannels({
     repository,
@@ -1170,6 +1210,7 @@ function usage() {
     "  --allow-public-app-store         Include opt-in Public App Store submission checks",
     "  --offline                        Skip live gh/coolify/private-delivery-plan lookups",
     "  --summary                        Render Markdown summary table instead of JSON",
+    "  --json                           Write JSON to stdout and any summary to stderr",
     "  --help                           Show this help text",
   ].join("\n");
 }
@@ -1187,12 +1228,16 @@ if (isDirectRun) {
     if (options.help) {
       process.stdout.write(`${usage()}\n`);
     } else {
-      const plan = planReleaseChannels(options);
-      process.stdout.write(
-        options.summary
-          ? `${formatSummaryTable(plan)}\n`
-          : `${JSON.stringify(plan, null, 2)}\n`,
-      );
+      const plan = await planReleaseChannels(options);
+
+      if (options.summary) {
+        const output = options.json ? process.stderr : process.stdout;
+        output.write(`${formatSummaryTable(plan)}\n`);
+      }
+
+      if (!options.summary || options.json) {
+        process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+      }
     }
   } catch (error) {
     process.stderr.write(

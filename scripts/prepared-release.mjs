@@ -58,6 +58,28 @@ const checks = [
   ["--filter", "omnyo-app", "test", "test/app-update-npm-revision.test.ts"],
 ];
 
+export function releaseTiming(requestedAt, finishedAt, wait) {
+  if (requestedAt === null || finishedAt < requestedAt)
+    return { appleWaitMs: null, nonAppleMs: null, met: null };
+
+  const valid =
+    wait &&
+    Number.isSafeInteger(wait.startedAtMs) &&
+    Number.isSafeInteger(wait.endedAtMs) &&
+    wait.startedAtMs > 0 &&
+    wait.endedAtMs <= finishedAt &&
+    wait.endedAtMs >= wait.startedAtMs &&
+    wait.endedAtMs - wait.startedAtMs <= 31 * 60_000;
+
+  const appleWaitMs = valid
+    ? Math.max(0, wait.endedAtMs - Math.max(wait.startedAtMs, requestedAt))
+    : 0;
+
+  const nonAppleMs = finishedAt - requestedAt - appleWaitMs;
+
+  return { appleWaitMs, nonAppleMs, met: nonAppleMs < targetMs };
+}
+
 export function parsePipeline([mode, ...args]) {
   const string = { type: "string" };
 
@@ -74,6 +96,7 @@ export function parsePipeline([mode, ...args]) {
       "require-desktop-lockstep": { type: "boolean" },
       "require-mobile-lockstep": { type: "boolean" },
       "after-pr": string,
+      "requested-at-ms": string,
       "credential-overlay": string,
       "host-signing-overlay": string,
       "relay-assets": { type: "boolean" },
@@ -288,6 +311,21 @@ export async function runPipeline({
   const start = effects.now();
   const options = parsePipeline(argv);
   const { mode, version } = options;
+  const rawTime = options["requested-at-ms"];
+  const requestedAt = rawTime === undefined ? null : Number(rawTime);
+
+  if (
+    requestedAt !== null &&
+    (mode !== "publish" ||
+      !/^[1-9]\d*$/u.test(rawTime) ||
+      !Number.isSafeInteger(requestedAt) ||
+      requestedAt > start)
+  ) {
+    throw new Error(
+      "--requested-at-ms requires the original request time in Unix milliseconds at or before publication",
+    );
+  }
+
   const directory = resolve(options["output-dir"]);
   const jobPath = options["ios-job"];
   const windowsReceiptPath = options["windows-receipt"];
@@ -472,13 +510,29 @@ export async function runPipeline({
     };
 
     if (publish) {
-      const elapsedMs = effects.now() - start;
+      const finishedAt = effects.now();
+      const elapsedMs = finishedAt - start;
+
+      const requestElapsedMs =
+        requestedAt === null ? null : finishedAt - requestedAt;
+
+      const timing = releaseTiming(requestedAt, finishedAt, prepared.appleWait);
+      const macMet = finishedAt < start ? null : timing.met;
+
+      const needsOtherReadbacks =
+        verifiedParity !== null || verifiedIos !== null;
 
       const result = {
         ...candidate,
         elapsedMs,
         targetMs,
-        met: elapsedMs <= targetMs,
+        requestedAtMs: requestedAt,
+        verifiedAtMs: finishedAt,
+        requestElapsedMs,
+        appleWaitMs: timing.appleWaitMs,
+        nonAppleMs: timing.nonAppleMs,
+        macMet,
+        met: needsOtherReadbacks && macMet === true ? null : macMet,
       };
 
       effects.log(JSON.stringify(result));

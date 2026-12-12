@@ -263,9 +263,8 @@ push code to Linux clients. Treat the release token accordingly.
 depends on `omnyo-app: workspace:*`, and the displayed release version string must
 match `packages/omnyo-app/package.json`.
 
-Public macOS releases use `pnpm public:mac-release`, which builds the
-`public-beta` channel (see
-[docs/public-release-turnaround.md](../../docs/public-release-turnaround.md)).
+For the `public-beta` channel, follow [Preparing a public Mac release](#preparing-a-public-mac-release).
+Prepare the candidate before the request to publish.
 The `latest` and `nightly` channels build Omnyo Private; its release tooling
 (`pnpm private:ship`) is not part of this repository. The bump script, `sawyer-next` flow and
 `build-desktop.yml` steps below are upstream get-bb/bb's public release
@@ -570,13 +569,19 @@ no edit or deployment per release.
 
 ### Preparing a public Mac release
 
-Use one designated publishing Mac and one clean linked worktree. The
-publication target is **120 seconds** from starting `release:publish` to
-verifying the public feed, including queue time. Record preparation, approval
-and any other channel delivery separately. Missing the target never cancels a
-write or relaxes verification.
+Use one designated publishing Mac and one clean linked worktree. The goal is
+**under 120 seconds** from the request to ship through the last required live
+verification, excluding only time waiting for Apple notarization. Record the
+original request time in Unix milliseconds and keep it across retries. Count
+PR intake, checks, queueing, preparation, approval, submission, stapling,
+publishing and readbacks. Missing the target never cancels a write or relaxes
+verification.
 
-1. Run `pnpm release:plan --summary` and review what changed. Keep the two
+1. Run `pnpm -s release:plan --summary --json` once. The Markdown table goes
+   to stderr and JSON goes to stdout. Confirm the channel decisions and
+   resolve unknown baselines. If the exact candidate has already been
+   prepared, reuse its output directory and channel inputs at step 3.
+   Otherwise, prepare ahead of the ship request when authorized. Keep the two
    package versions equal in the reviewed release PR. Its merge subject must
    be `Release Omnyo <version>`. Install locked dependencies through the
    build queue. Choose a new absolute, owner-only output directory outside
@@ -590,27 +595,34 @@ write or relaxes verification.
    signed archive, channels and any additional release-specific evidence.
    Obtain approval for this version and its destinations before publication.
 
-```sh
-pnpm release:prepare --commit "$SHA" --version "$VERSION" --output-dir "$OUTPUT" --credential-overlay "$NOTARY_OVERLAY"
-pnpm release:ready --commit "$SHA" --version "$VERSION" --output-dir "$OUTPUT"
-# Only after approval
-pnpm release:publish --commit "$SHA" --version "$VERSION" --output-dir "$OUTPUT"
+```bash
+CHANNELS=(--require-desktop-lockstep --windows-receipt "$WINDOWS_RECEIPT" --linux-receipt "$LINUX_RECEIPT")
+# Add the following options only when required by the plan.
+# CHANNELS+=(--require-mobile-lockstep --android-receipt "$ANDROID_RECEIPT" --ios-job "$IOS_JOB")
+# CHANNELS+=(--relay-assets)
+COMMON=(--commit "$SHA" --version "$VERSION" --output-dir "$OUTPUT" "${CHANNELS[@]}")
+pnpm release:prepare "${COMMON[@]}" --credential-overlay "$NOTARY_OVERLAY" --host-signing-overlay "$HOST_OVERLAY"
+pnpm release:ready "${COMMON[@]}"
+# Only after approval. Use the timestamp from the original release request.
+pnpm release:publish "${COMMON[@]}" --requested-at-ms "$REQUESTED_AT_MS"
 ```
 
-Use the same channel options throughout. Add `--relay-assets` only for a
-planned production asset sync. Supply the upload credential through the
-protected environment at publication. Add `--ios-job PATH` for a pre-issued
-internal iOS job. Preparation can build that job and checks the IPA, symbols
-and launch smoke evidence. TestFlight upload, Apple processing and hosted
-deployments remain separate operations under their existing approvals.
+Use the same channel options throughout. For `--after-pr`, rebuild `COMMON`
+with the merged SHA before readiness and publication. Supply the relay upload
+credential through the protected environment at publication. Use a pre-issued
+internal iOS job for mobile delivery. Preparation can build that job and checks
+the IPA, symbols and launch smoke evidence. TestFlight upload, Apple processing
+and hosted deployments remain separate operations under their existing approvals.
 
 The queue serializes builds and publication across linked worktrees on this
 Mac. The signed ZIP and Apple submission ID survive interruptions. During
 Apple's online review, the queue can run local lint, typechecks, CLI build,
 script tests and optional iOS work. The runtime build already builds the web
-app, server and host daemon. Preparation checks Apple's acceptance, signing
-team, staple and Gatekeeper, then checks the repacked download and bundled
-host signature before generating the feed. Keep the output directory private.
+app, server and host daemon. After Apple's acceptance, the publisher verifies
+the signing team and staples the app. It extracts the final ZIP, then runs
+Gatekeeper, ticket validation, host signature verification and feed generation
+together. All must pass before it saves the feed and prepared receipt. Keep the
+output directory private.
 
 Readiness and publication check the exact main commit, GitHub statuses and
 CodeQL results, local checks, notarization, file hashes, release assets and
@@ -618,16 +630,28 @@ the existing feed. Resolve pending or failed checks before promotion. The
 publisher verifies each actual download in order, first the immutable ZIP,
 then `Omnyo-macOS.zip`, then `public-beta-mac.yml`. It refuses to overwrite a
 conflicting versioned ZIP. It allows up to three minutes per asset for stale
-or missing public bytes to converge and reports a missed timing target.
+or missing public bytes to converge. The result reports `elapsedMs` for the
+publish command and `requestElapsedMs` from the supplied request time.
+The publisher records `requestedAtMs` and `verifiedAtMs`. It subtracts only
+the part of the accepted `notarytool wait` interval inside that window. A
+prepared candidate whose Apple wait ended earlier gets zero credit. No
+recorded wait also means zero credit. Missing request time leaves the
+verdict unknown. `nonAppleMs` is the duration after subtracting `appleWaitMs`.
+`macMet` covers the Mac feed and any selected relay assets. A late Mac proves
+a miss. A fast Mac with companion builds leaves `met` null until the operator
+checks the other destinations. Use the last verified time across every
+required destination minus `requestedAtMs` and `appleWaitMs` for the overall
+result. Exactly 120,000 ms misses the target.
 
 After an interruption, repeat the same command with the merged SHA and
 directory. Preparation resumes a known Apple submission. If only submission
 intent survives, reconcile with Apple before any resubmission. Publication
 rechecks existing assets and skips matching uploads. Never reuse this
 directory for a different source or set of channels. The low-level
-`pnpm public:mac-release --plan`, `--prepare`, `--resume`, `--ready` and
-`--promote` modes remain available for the legacy workflow. A pipeline
-candidate requires `release:publish`.
+`pnpm public:mac-release` command still supports `--plan`, `--resume` and
+`--ready` for inspection and recovery of older jobs. For new releases use
+`release:prepare` and `release:publish`. Calling the low-level command without
+a mode, with `--prepare` or with `--promote` stops before signing or uploading.
 
 The public app uses the exact same internal desktop and bundled runtime version. Runtime inventory/signature checks
 are preserved. Public compilation uses `dist-public-beta`; packaging maps that output to `dist` and

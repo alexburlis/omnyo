@@ -58,13 +58,11 @@ export const REDACTED_NAMES = [
   "PUBLIC_ASSET_UPLOAD_TOKEN",
 ];
 
-const USAGE = `Usage: pnpm public:mac-release [--plan | --prepare | --resume | --ready | --promote] [--credential-overlay PATH] [--host-signing-overlay PATH] [--output-dir PATH]
+const USAGE = `Usage: pnpm public:mac-release (--plan | --resume | --ready) [--credential-overlay PATH] [--host-signing-overlay PATH] [--output-dir PATH]
 
-  (no mode)    build, sign, notarize, verify, create the feed and publish
-  --prepare    build, notarize and save the verified archive, feed and receipt
+  New releases use pnpm release:prepare, release:ready and release:publish.
   --resume     continue from an existing notarization submission
   --ready      check main, public feed and prepared bytes without publishing
-  --promote    publish an existing prepared archive and feed
   --plan       print the steps without running any of them
   --credential-overlay PATH
                notary credential references outside the checkout
@@ -202,14 +200,23 @@ export async function requireBridgePublicFeed({
   if (parseReleaseVersion(version)?.revision !== null) return;
 
   const url = `https://github.com/${repository}/releases/download/${RELEASE_TAG}/${FEED_NAME}`;
-  const feed = await effects.downloadText(url);
+
+  const feed = await effects.downloadText(url + "?preflight=" + randomUUID());
 
   if (
     feed === null &&
     repository === RELEASES_REPOSITORY &&
     compareReleaseNumbers(version, "1.0.0") >= 0
-  )
+  ) {
+    const assets = await effects.releaseAssets(repository);
+
+    if (assets?.some((asset) => asset.name === FEED_NAME))
+      throw new Error(
+        "Public feed is listed on GitHub but unavailable for verification",
+      );
+
     return;
+  }
 
   const published = feed === null ? null : feedRuntimeVersion(feed);
 
@@ -423,7 +430,7 @@ async function readNotaryResult(effects, path, identity) {
   )
     throw new Error("Notarization result is not complete and accepted");
 
-  return outcome.archive;
+  return outcome;
 }
 
 async function verifyPrepared(effects, outputDirectory, identity, repository) {
@@ -463,12 +470,15 @@ async function verifyPrepared(effects, outputDirectory, identity, repository) {
 
   if (
     !sameBytes(prepared.archive, archive) ||
-    !sameBytes(notarized, archive) ||
+    !sameBytes(notarized.archive, archive) ||
     !sameBytes(prepared.feed, manifest)
   )
     throw new Error(
       "Prepared release artifact differs from its recorded bytes",
     );
+
+  if (!isDeepStrictEqual(prepared.appleWait, notarized.notarization.wait))
+    throw new Error("Recorded Apple wait differs from the accepted result");
 
   return prepared;
 }
@@ -699,7 +709,7 @@ export function buildSteps({
     },
     {
       id: "finish",
-      title: "Staple and validate the accepted app",
+      title: "Staple the accepted app and repack the signed archive",
       phase: "prepare",
       actions: [
         check("recheck the frozen job after the wait", async (effects) => {
@@ -722,14 +732,22 @@ export function buildSteps({
     },
     {
       id: "verify",
-      title:
-        "Verify Gatekeeper, staple and host signature in the final archive",
+      title: "Extract the stapled archive",
       phase: "prepare",
       actions: [
         exec(["ditto", "-x", "-k", preparedZip, extracted], {
           cwd: root,
           timeoutMs: 15 * MINUTE,
         }),
+      ],
+    },
+    {
+      id: "verify-final",
+      title:
+        "Verify Gatekeeper, ticket, host signature and generate the feed from the final ZIP",
+      phase: "prepare",
+      parallel: true,
+      actions: [
         exec(
           [
             "spctl",
@@ -750,13 +768,6 @@ export function buildSteps({
               identity,
             }),
         ),
-      ],
-    },
-    {
-      id: "feed",
-      title: "Create the update feed",
-      phase: "prepare",
-      actions: [
         exec(
           [
             "corepack",
@@ -775,6 +786,13 @@ export function buildSteps({
           ],
           { cwd: root, timeoutMs: 10 * MINUTE },
         ),
+      ],
+    },
+    {
+      id: "feed",
+      title: "Seal the verified feed and release receipt",
+      phase: "prepare",
+      actions: [
         check("install newly generated feed", (effects) =>
           effects.rename(generatedFeed, feed),
         ),
@@ -791,7 +809,7 @@ export function buildSteps({
                   .then((raw) => JSON.parse(raw).runtimeManifestSha256),
               ]);
 
-            if (!sameBytes(notarized, archive))
+            if (!sameBytes(notarized.archive, archive))
               throw new Error(
                 "Prepared archive differs from the notarized bytes",
               );
@@ -801,6 +819,7 @@ export function buildSteps({
               JSON.stringify({
                 ...preparedIdentity(identity, repository),
                 archive,
+                appleWait: notarized.notarization.wait,
                 feed: manifest,
                 runtimeManifestSha256,
                 ...(pipeline
@@ -837,7 +856,7 @@ export function buildSteps({
 
             if (Boolean(prepared.pipeline) !== pipeline)
               throw new Error(
-                "Use the matching release:publish or legacy promotion command for this receipt",
+                "Prepared receipt does not match this workflow. Use release:publish for pipeline receipts",
               );
 
             if (
@@ -1130,17 +1149,14 @@ export async function runRelease({
     effects.log("[" + number + "/" + steps.length + "] " + step.title);
     let count = 0;
 
-    for (const action of actions) {
-      if (action.kind === "check") {
-        await action.run(effects, state);
-        continue;
-      }
+    const executeAction = async (action) => {
+      if (action.kind === "check") return action.run(effects, state);
 
       if (action.asset) {
         const { name, key, file } = action.asset;
         const expected = state.prepared[key];
 
-        if (state.assets.get(name) === expected.sha256) continue;
+        if (state.assets.get(name) === expected.sha256) return;
 
         if (!sameBytes(expected, await artifactBytes(effects, file)))
           throw new Error("Local asset changed before upload: " + name);
@@ -1158,6 +1174,15 @@ export async function runRelease({
             ".log",
         ),
       });
+    };
+
+    if (step.parallel) {
+      const results = await Promise.allSettled(actions.map(executeAction));
+
+      for (const result of results)
+        if (result.status === "rejected") throw result.reason;
+    } else {
+      for (const action of actions) await executeAction(action);
     }
 
     timings[step.id] = effects.now() - start;
@@ -1493,9 +1518,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
   try {
+    const argv = process.argv.slice(2);
+
+    if (["publish", "prepare", "promote"].includes(parseArguments(argv).mode)) {
+      throw new Error(
+        "Use pnpm release:prepare, release:ready and release:publish with the planned channels. See apps/desktop/README.md#preparing-a-public-mac-release.",
+      );
+    }
+
     await runRelease({
       root,
-      argv: process.argv.slice(2),
+      argv,
       effects: createRealEffects({ root }),
     });
   } catch (error) {

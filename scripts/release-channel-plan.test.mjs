@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  ANDROID_METADATA_NAME,
+  ANDROID_RELEASE_TAG,
+  FEED_NAME,
+  LINUX_FEED_NAMES,
+  LINUX_RELEASE_TAG,
+  RELEASE_TAG,
+  WINDOWS_FEED_NAMES,
+  WINDOWS_RELEASE_TAG,
+} from "../packages/config/src/public-mac-release.mjs";
 import {
   classifyPublicChannels,
   formatSummaryTable,
@@ -148,6 +159,7 @@ test("parseArgs parses summary, offline, and opt-in flags cleanly", () => {
   const parsed = parseArgs([
     "--offline",
     "--summary",
+    "--json",
     "--allow-external-testflight",
     "--allow-public-app-store",
     "--source-directory",
@@ -156,9 +168,103 @@ test("parseArgs parses summary, offline, and opt-in flags cleanly", () => {
 
   assert.equal(parsed.offline, true);
   assert.equal(parsed.summary, true);
+  assert.equal(parsed.json, true);
   assert.equal(parsed.allowExternalTestflight, true);
   assert.equal(parsed.allowPublicAppStore, true);
   assert.equal(parsed.sourceDirectory, "/tmp/omnyo");
+});
+
+test("live discovery overlaps GitHub tags and stops a pair on a failed first feed", async (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const release = repo.save(
+    { "README.md": "Release notes\n" },
+    "Release Omnyo 1.0.344",
+  );
+
+  execFileSync("git", ["update-ref", "refs/remotes/origin/main", release], {
+    cwd: repo.root,
+  });
+
+  const gates = new Map(
+    [
+      [RELEASE_TAG, FEED_NAME],
+      [WINDOWS_RELEASE_TAG, WINDOWS_FEED_NAMES.x64],
+      [LINUX_RELEASE_TAG, LINUX_FEED_NAMES.x64],
+      [ANDROID_RELEASE_TAG, ANDROID_METADATA_NAME],
+    ].map(([tag, asset]) => [tag, { asset, ...Promise.withResolvers() }]),
+  );
+
+  const calls = [];
+
+  const planPromise = planReleaseChannels(
+    { sourceDirectory: repo.root, relayBase: release, iosBase: release },
+    (command, args) => {
+      const tag = args[2];
+      const asset = args[6];
+      calls.push([command, tag, asset]);
+
+      if (tag === LINUX_RELEASE_TAG && asset === LINUX_FEED_NAMES.arm64) {
+        return "version: 1.0.345\n";
+      }
+
+      const gate = gates.get(tag);
+      assert.equal(asset, gate?.asset);
+
+      return gate.promise;
+    },
+  );
+
+  assert.deepEqual(
+    calls,
+    [...gates].map(([tag, gate]) => ["gh", tag, gate.asset]),
+  );
+
+  gates.get(RELEASE_TAG).resolve("version: 1.0.344\n");
+  gates.get(WINDOWS_RELEASE_TAG).reject(new Error("feed unavailable"));
+  gates.get(LINUX_RELEASE_TAG).resolve("version: 1.0.344\n");
+  gates
+    .get(ANDROID_RELEASE_TAG)
+    .resolve(JSON.stringify({ version: "1.0.344" }));
+
+  const channels = repo.channelMap(await planPromise);
+  assert.deepEqual(calls.slice(gates.size), [
+    ["gh", LINUX_RELEASE_TAG, LINUX_FEED_NAMES.arm64],
+  ]);
+  assert.equal(channels["public-mac"].baseline, release);
+  assert.equal(channels["public-windows"].baseline, null);
+  assert.equal(channels["public-windows"].liveVersion, null);
+  assert.equal(channels["public-linux"].baseline, null);
+  assert.equal(channels["public-linux"].liveVersion, "1.0.344/1.0.345");
+  assert.equal(channels["public-android"].baseline, release);
+});
+
+test("CLI can emit JSON and its Markdown summary from the same plan", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const script = fileURLToPath(
+    new URL("./release-channel-plan.mjs", import.meta.url),
+  );
+
+  const result = spawnSync(
+    process.execPath,
+    [
+      script,
+      "--source-directory",
+      repo.root,
+      "--offline",
+      "--summary",
+      "--json",
+    ],
+    { encoding: "utf8", timeout: 10_000 },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  const plan = JSON.parse(result.stdout);
+  assert.equal(plan.candidate, repo.base);
+  assert.equal(result.stderr, `${formatSummaryTable(plan)}\n`);
 });
 
 test("docs and tests-only diffs skip required public channels and exclude external TestFlight + App Store", () => {
@@ -253,11 +359,33 @@ test("apps/app edits require public-mac, omnyo-demo, and relay asset sync withou
     assert.equal(byId["omnyo-demo"].status, "required");
     assert.equal(byId["omnyo-relay"].status, "required");
     assert.equal(byId["omnyo-relay"].route, "upload-public-assets");
+    const mac = byId["public-mac"].command;
+    assert.match(mac, /--require-desktop-lockstep/u);
+    assert.match(mac, /--windows-receipt .*--linux-receipt/u);
+    assert.match(mac, /--host-signing-overlay/u);
+    assert.match(mac, /--relay-assets/u);
+    assert.doesNotMatch(mac, /--require-mobile-lockstep/u);
+    assert.equal(byId["omnyo-relay"].command, null);
     assert.equal(byId["omnyo-landing"].status, "skip");
     assert.equal(byId["internal-testflight-ios"].status, "skip");
   } finally {
     repo.cleanup();
   }
+});
+
+test("a joint release plan includes mobile proof and omits unrelated relay writes", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const head = repo.save({
+    "apps/desktop/src/main.ts": "export const app = 2;",
+    "apps/mobile/src/App.tsx": "export const mobile = 2;",
+  });
+
+  const mac = repo.channelMap(repo.plan(head))["public-mac"].command;
+  assert.match(mac, /--require-mobile-lockstep/u);
+  assert.match(mac, /--android-receipt .*--ios-job/u);
+  assert.doesNotMatch(mac, /--relay-assets/u);
 });
 
 test("apps/relay edits require relay coolify-deploy without demo, landing, or public-mac", () => {
@@ -567,7 +695,7 @@ test("stale or invalid protected iOS evidence cannot produce a skip or release",
   }
 });
 
-test("an invalid explicit iOS baseline prevents reuse of a valid saved private plan", (t) => {
+test("an invalid explicit iOS baseline prevents reuse of a valid saved private plan", async (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
 
@@ -579,7 +707,7 @@ test("an invalid explicit iOS baseline prevents reuse of a valid saved private p
     JSON.stringify(privateIosPlan(head, repo.base, [path])),
   );
 
-  const plan = planReleaseChannels(
+  const plan = await planReleaseChannels(
     parseArgs([
       "--offline",
       "--source-directory",
