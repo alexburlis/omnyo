@@ -167,44 +167,6 @@ export async function enrollMachine(
     throw new Error(
       "Machine enrollment cannot use the default Omnyo data directory",
     );
-  const existingAuth = await readOptional(join(dataDir, "auth.json"));
-
-  if (existingAuth !== null) {
-    let auth: z.infer<typeof authSchema>;
-    let config: z.infer<typeof configSchema>;
-
-    try {
-      auth = authSchema.parse(JSON.parse(existingAuth));
-      config = configSchema.parse(
-        JSON.parse((await readOptional(join(dataDir, "config.json"))) ?? "{}"),
-      );
-    } catch {
-      throw new Error("Invalid persisted machine identity");
-    }
-
-    const persistedId = (await readOptional(join(dataDir, "host-id")))?.trim();
-
-    if (
-      auth.hostId !== bootstrap.hostId ||
-      (persistedId && persistedId !== bootstrap.hostId) ||
-      (config.serverUrl && normalizeUrl(config.serverUrl) !== serverUrl)
-    )
-      throw new Error("Refusing to overwrite a different machine identity");
-
-    if (!config.serverUrl)
-      throw new Error("Persisted machine server identity is missing");
-
-    if (!bootstrap.reconnect) return { hostId: auth.hostId };
-  } else if (
-    bootstrap.reconnect &&
-    (await readOptional(join(dataDir, "host-id")))?.trim() !== bootstrap.hostId
-  ) {
-    throw new Error(
-      `Machine ${bootstrap.hostId} is not installed in ${dataDir} on this computer; run the command on the computer where it runs`,
-    );
-  }
-
-  await mkdir(dataDir, { recursive: true, mode: 0o700 });
   let config: z.infer<typeof configSchema>;
   let auth: z.infer<typeof authSchema> | null;
 
@@ -247,41 +209,56 @@ export async function enrollMachine(
     }
   }
 
-  if (auth && !bootstrap.reconnect) {
-    if (!config.serverUrl)
-      throw new Error("Persisted machine server identity is missing");
-    await prepareRuntime();
+  if (auth && !config.serverUrl)
+    throw new Error("Persisted machine server identity is missing");
 
-    return { hostId: auth.hostId };
+  if (!auth && bootstrap.reconnect && persistedId !== bootstrap.hostId)
+    throw new Error(
+      `Machine ${bootstrap.hostId} is not installed in ${dataDir} on this computer; run the command on the computer where it runs`,
+    );
+
+  if (bootstrap.expiresAt <= Date.now()) {
+    if (auth && !bootstrap.reconnect) return { hostId: auth.hostId };
+    throw new Error("Machine enrollment bootstrap has expired");
   }
 
-  if (bootstrap.expiresAt <= Date.now())
-    throw new Error("Machine enrollment bootstrap has expired");
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const fetchFn = runtime.fetchFn ?? fetch;
   const signal = AbortSignal.timeout(60_000);
   const configPath = join(dataDir, "config.json");
-  config = await mutateManagedJsonFile({
-    path: configPath,
-    read: async () =>
-      configSchema.parse(JSON.parse((await readOptional(configPath)) ?? "{}")),
-    mutate: (current) => {
-      if (current.serverUrl && normalizeUrl(current.serverUrl) !== serverUrl) {
-        throw new Error("Refusing to overwrite a different machine identity");
-      }
 
-      const next: z.infer<typeof configSchema> = {
-        ...current,
-        serverUrl,
-        serverHeaders: bootstrap.headers,
-      };
+  const saveConfig = () =>
+    mutateManagedJsonFile({
+      path: configPath,
+      read: async () =>
+        configSchema.parse(
+          JSON.parse((await readOptional(configPath)) ?? "{}"),
+        ),
+      mutate: (current) => {
+        if (
+          current.serverUrl &&
+          normalizeUrl(current.serverUrl) !== serverUrl
+        ) {
+          throw new Error("Refusing to overwrite a different machine identity");
+        }
 
-      delete next.machineCredential;
-      delete next.connectMachineId;
+        const next: z.infer<typeof configSchema> = {
+          ...current,
+          serverUrl,
+          serverHeaders: bootstrap.headers,
+        };
 
-      return next;
-    },
-  });
-  await atomicWrite(join(dataDir, "host-id"), `${bootstrap.hostId}\n`);
+        delete next.machineCredential;
+        delete next.connectMachineId;
+
+        return next;
+      },
+    });
+
+  if (!auth) await saveConfig();
+
+  if (!persistedId)
+    await atomicWrite(join(dataDir, "host-id"), `${bootstrap.hostId}\n`);
   await prepareRuntime();
   let enrolled: z.infer<typeof authSchema>;
 
@@ -293,7 +270,7 @@ export async function enrollMachine(
         headers: {
           "content-type": "application/json",
           authorization: `Bearer ${bootstrap.credential}`,
-          ...config.serverHeaders,
+          ...bootstrap.headers,
         },
         body: JSON.stringify({
           hostId: bootstrap.hostId,
@@ -311,6 +288,8 @@ export async function enrollMachine(
 
   if (enrolled.hostId !== bootstrap.hostId)
     throw new Error("Enrollment returned a different machine identity");
+
+  if (auth) await saveConfig();
   await atomicWrite(
     join(dataDir, "auth.json"),
     `${JSON.stringify(enrolled)}\n`,

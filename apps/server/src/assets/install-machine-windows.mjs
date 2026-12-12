@@ -1016,14 +1016,7 @@ async function installPendingRuntime(dataDir, service) {
   }
 }
 
-function spawnDaemon({
-  args,
-  dataDir,
-  logFile,
-  npmPrefix,
-  root,
-  detached = true,
-}) {
+function spawnDaemon({ args, dataDir, logFile, npmPrefix, root }) {
   const log = openSync(logFile, "a");
 
   try {
@@ -1032,14 +1025,11 @@ function spawnDaemon({
       [join(root, "dist", "omnyo-app.js"), "host-daemon", ...args],
       {
         cwd: dataDir,
-        detached,
         env: daemonEnvironment({ dataDir, npmPrefix }),
         stdio: ["ignore", log, log],
         windowsHide: true,
       },
     );
-
-    if (detached) child.unref();
 
     return child;
   } finally {
@@ -1109,130 +1099,25 @@ async function waitForConnection({ hostId, port, serverUrl, subject }) {
   return false;
 }
 
-function authMatchesHost(dataDir, hostId) {
+export function verifyEnrollment(dataDir, bootstrap) {
   try {
-    return JSON.parse(readText(join(dataDir, "auth.json"))).hostId === hostId;
-  } catch {
-    return false;
-  }
-}
+    const auth = readJsonFile(join(dataDir, "auth.json"));
+    const config = readJsonFile(join(dataDir, "config.json"));
 
-function alreadyJoined({ dataDir, hostId, serverUrl }) {
-  if (!existsSync(join(dataDir, "auth.json"))) return false;
-
-  if (!authMatchesHost(dataDir, hostId)) {
-    throw new InstallError(
-      `${dataDir} already holds credentials for a different host, not ${hostId}.`,
-      [
-        `If this machine was removed from the server, delete ${dataDir} and run this command again.`,
-      ],
-    );
-  }
-
-  try {
-    const config = JSON.parse(readText(join(dataDir, "config.json")));
-    const normalize = (value) => String(value).replace(/\/+$/u, "");
-
-    return normalize(config.serverUrl) === normalize(serverUrl);
-  } catch {
-    return false;
-  }
-}
-
-async function joinServer({ bootstrap, dataDir, npmPrefix, port, root }) {
-  if (
-    alreadyJoined({
-      dataDir,
-      hostId: bootstrap.hostId,
-      serverUrl: bootstrap.serverUrl,
-    })
-  ) {
-    done(
-      `This machine is already joined to ${bootstrap.serverUrl} as ${bootstrap.hostId}`,
-    );
-
-    return;
-  }
-
-  const joinLog = join(dataDir, "install-join.log");
-  step(`Joining ${bootstrap.serverUrl} as ${bootstrap.hostId}`);
-  detail(`Join progress is logged to ${joinLog}`);
-
-  const child = spawnDaemon({
-    args: [
-      "join",
-      "--auto-update",
-      "--host-daemon-port",
-      String(port),
-      "--host-id",
-      bootstrap.hostId,
-      "--server-url",
-      bootstrap.serverUrl,
-    ],
-    dataDir,
-    logFile: joinLog,
-    npmPrefix,
-    root,
-  });
-
-  let exited = false;
-  child.once("exit", () => {
-    exited = true;
-  });
-  step(
-    "Waiting for the temporary host daemon to connect (up to about 2 minutes)",
-  );
-  let joined = false;
-
-  for (let attempt = 1; attempt <= DAEMON_WAIT_ATTEMPTS; attempt += 1) {
     if (
-      authMatchesHost(dataDir, bootstrap.hostId) &&
-      (await daemonStatusMatches({
-        hostId: bootstrap.hostId,
-        port,
-        requireConnected: true,
-        serverUrl: bootstrap.serverUrl,
-      }))
-    ) {
-      joined = true;
-      break;
-    }
-
-    if (exited) {
-      throw new InstallError(
-        `Omnyo host daemon exited before it connected to ${bootstrap.serverUrl}.`,
-        [`See ${joinLog}`],
-      );
-    }
-
-    await delay(1_000);
+      readText(join(dataDir, "host-id")).trim() !== bootstrap.hostId ||
+      auth.hostId !== bootstrap.hostId ||
+      typeof auth.hostKey !== "string" ||
+      !auth.hostKey ||
+      normalizeServerUrl(config.serverUrl) !==
+        normalizeServerUrl(bootstrap.serverUrl)
+    )
+      throw new Error("Identity mismatch");
+  } catch {
+    throw new InstallError("Could not verify the enrolled machine and server.");
   }
 
-  if (child.pid !== undefined) await stopProcessTree(child.pid);
-
-  if (!joined) {
-    throw new InstallError(
-      `Timed out waiting for host daemon ${bootstrap.hostId} to connect to ${bootstrap.serverUrl}.`,
-      [`See ${joinLog}`],
-    );
-  }
-
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    if (
-      !(await daemonStatusMatches({
-        hostId: bootstrap.hostId,
-        port,
-        requireConnected: false,
-        serverUrl: bootstrap.serverUrl,
-      }))
-    ) {
-      break;
-    }
-
-    await delay(500);
-  }
-
-  done("Joined successfully");
+  done(`Verified membership on ${bootstrap.serverUrl} as ${bootstrap.hostId}`);
 }
 
 function readService(dataDir) {
@@ -1336,7 +1221,6 @@ async function runLauncherOnce(dataDir, service) {
     logFile: join(dataDir, "logs", "machine-service.log"),
     npmPrefix: service.npmPrefix,
     root: packageRoot(service.npmPrefix),
-    detached: false,
   });
 
   const exit = waitForChildExit(child);
@@ -1967,30 +1851,41 @@ async function repairRuntime(dataDir, service) {
   }
 }
 
-export function detachedRunCommandLine({
-  dataDir,
-  hostId,
-  installerPath,
-  nodePath,
-}) {
+function serviceArguments(dataDir, hostId) {
   return [
-    nodePath,
-    installerPath,
+    join(dataDir, INSTALLER_FILE_NAME),
     "--run",
     "--host-id",
     hostId,
     "--data-dir",
     dataDir,
-  ]
-    .map((part) => `"${part}"`)
-    .join(" ");
+  ];
 }
 
-const START_DETACHED_PROCESS_SCRIPT = [
-  "$startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }",
-  "$result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:MACHINE_SERVICE_COMMAND; CurrentDirectory = $env:MACHINE_SERVICE_DIRECTORY; ProcessStartupInformation = $startup }",
-  "if ($result.ReturnValue -ne 0) { exit 1 }",
-].join("; ");
+export async function launchSupervisor(dataDir, hostId) {
+  const log = openSync(join(dataDir, "logs", "machine-service.log"), "a");
+
+  try {
+    const child = spawn(process.execPath, serviceArguments(dataDir, hostId), {
+      cwd: dataDir,
+      detached: true,
+      stdio: ["ignore", log, log],
+      windowsHide: true,
+    });
+
+    await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("spawn", resolve);
+    });
+    child.unref();
+  } catch (error) {
+    throw new InstallError("Could not start the Omnyo host daemon.", [
+      `Could not launch the Node.js supervisor (${error.code ?? "unknown error"}).`,
+    ]);
+  } finally {
+    closeSync(log);
+  }
+}
 
 async function controlScheduledService(dataDir, service, action) {
   const startupOwner = service.startupOwner;
@@ -2009,14 +1904,7 @@ async function controlScheduledService(dataDir, service, action) {
       "Use the verified existing Windows startup owner and Node runtime.",
     );
 
-  const argumentsLine = [
-    join(dataDir, INSTALLER_FILE_NAME),
-    "--run",
-    "--host-id",
-    service.hostId,
-    "--data-dir",
-    dataDir,
-  ]
+  const argumentsLine = serviceArguments(dataDir, service.hostId)
     .map((part) => `"${part}"`)
     .join(" ");
 
@@ -2089,34 +1977,7 @@ async function startService(dataDir, service) {
 
   rmSync(join(dataDir, PID_FILE_NAME), { force: true });
 
-  try {
-    await execFileAsync(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        START_DETACHED_PROCESS_SCRIPT,
-      ],
-      {
-        env: {
-          ...process.env,
-          MACHINE_SERVICE_COMMAND: detachedRunCommandLine({
-            dataDir,
-            hostId: service.hostId,
-            installerPath: join(dataDir, INSTALLER_FILE_NAME),
-            nodePath: process.execPath,
-          }),
-          MACHINE_SERVICE_DIRECTORY: dataDir,
-        },
-        windowsHide: true,
-      },
-    );
-  } catch {
-    throw new InstallError("Could not start the Omnyo host daemon.", [
-      "Windows refused to create the daemon process through WMI.",
-    ]);
-  }
+  await launchSupervisor(dataDir, service.hostId);
 
   if (!(await waitForConnection({ ...status, subject: "the host daemon" }))) {
     throw new InstallError(
@@ -2501,15 +2362,12 @@ async function runInstall(options) {
       throw new InstallError("Could not enroll this machine with the server.");
     }
 
-    await joinServer({
-      bootstrap,
-      dataDir: canonicalDataDir,
-      npmPrefix,
-      port,
-      root,
-    });
+    verifyEnrollment(canonicalDataDir, bootstrap);
 
     const service = {
+      ...(previousService?.startupOwner
+        ? { startupOwner: previousService.startupOwner }
+        : {}),
       hostDaemonPort: port,
       hostId: bootstrap.hostId,
       npmPrefix,
