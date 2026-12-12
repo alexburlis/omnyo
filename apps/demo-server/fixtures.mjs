@@ -758,6 +758,11 @@ export function api({ method, path, query, serverUrl }) {
         return ok(systemConfig(serverUrl));
       case "/api/v1/plugins":
         return ok(PLUGINS);
+      case "/api/v1/team/me":
+        return {
+          status: 404,
+          body: apiError("not_found", "This demo has no team."),
+        };
       case "/api/v1/sidebar-bootstrap":
         return ok(sidebarBootstrap(now));
       case "/api/v1/thread-attention":
@@ -804,6 +809,13 @@ export function api({ method, path, query, serverUrl }) {
 
   if (method === "POST") {
     switch (path) {
+      case "/api/v1/threads/plugin-metadata":
+        return ok({ threads: [] });
+      case "/api/v1/plugins/glance/rpc/cards.index":
+        return {
+          status: 404,
+          body: { ok: false, error: 'unknown plugin "glance"' },
+        };
       case "/api/v1/plugins/chat-topics/rpc/tags.list":
         return ok({ ok: true, result: { tags: [] } });
       case "/api/v1/plugins/chat-topics/rpc/inbox.preferences.get":

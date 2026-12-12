@@ -220,6 +220,38 @@ async function run() {
     assert.ok(check(response.body), path);
   }
 
+  const tags = await json(origin, "/api/v1/threads/plugin-metadata", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pluginId: "chat-topics", threadIds: [THREAD] }),
+  });
+
+  assert.deepEqual(tags, { status: 200, body: { threads: [] } });
+  assert.equal((await json(origin, "/api/v1/team/me")).status, 404);
+  assert.equal(
+    (
+      await json(origin, "/api/v1/plugins/glance/rpc/cards.index", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "null",
+      })
+    ).status,
+    404,
+  );
+
+  const update = await json(
+    origin,
+    `/api/v1/threads/${THREAD}/plugin-metadata`,
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pluginId: "chat-topics", metadata: {} }),
+    },
+  );
+
+  assert.equal(update.status, 501);
+  assert.equal(update.body.error.message, READ_ONLY_MESSAGE);
+
   const timeline = await json(origin, `/api/v1/threads/${THREAD}/timeline`);
 
   assert.ok(timeline.body.rows.length > 0);
