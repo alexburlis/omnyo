@@ -7,3 +7,31 @@ export const ALIAS_ASSET_NAME = "Omnyo-macOS.zip";
 export const FEED_NAME = "public-beta-mac.yml";
 
 export const PUBLIC_MAC_RELEASE_URL = `https://github.com/${RELEASES_REPOSITORY}/releases/download/${RELEASE_TAG}/`;
+
+export const WINDOWS_RELEASE_TAG = "windows";
+
+export const WINDOWS_ALIAS_ASSET_NAMES = Object.freeze({
+  x64: "Omnyo-Windows-x64.exe",
+  arm64: "Omnyo-Windows-arm64.exe",
+});
+
+export const WINDOWS_FEED_NAMES = Object.freeze({
+  x64: "public-beta.yml",
+  arm64: "public-beta-arm64.yml",
+});
+
+export const PUBLIC_WINDOWS_RELEASE_URL = `https://github.com/${RELEASES_REPOSITORY}/releases/download/${WINDOWS_RELEASE_TAG}/`;
+
+export const LINUX_RELEASE_TAG = "linux";
+
+export const LINUX_ALIAS_ASSET_NAMES = Object.freeze({
+  x64: "Omnyo-Linux-x64.AppImage",
+  arm64: "Omnyo-Linux-arm64.AppImage",
+});
+
+export const LINUX_FEED_NAMES = Object.freeze({
+  x64: "public-beta-linux.yml",
+  arm64: "public-beta-linux-arm64.yml",
+});
+
+export const PUBLIC_LINUX_RELEASE_URL = `https://github.com/${RELEASES_REPOSITORY}/releases/download/${LINUX_RELEASE_TAG}/`;

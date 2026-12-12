@@ -2,7 +2,15 @@ const { execFile, spawn } = require("node:child_process");
 
 const { createHash } = require("node:crypto");
 
-const { chmod, cp, readFile, readdir, writeFile } = require("node:fs/promises");
+const {
+  chmod,
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} = require("node:fs/promises");
 
 const { createRequire } = require("node:module");
 
@@ -296,6 +304,20 @@ async function prepareBetterSqlite3PackageDirectory(packageDirectory, options) {
     } catch (error) {
       if (!supportsLegacyPrebuild) throw error;
     }
+  } else if (!supportsLegacyPrebuild) {
+    const prebuildPath = path.join(
+      packageDirectory,
+      "prebuilds",
+      `${options.platform}-${options.arch}.node`,
+    );
+
+    if (!require("node:fs").existsSync(prebuildPath)) {
+      throw new Error(
+        `Missing ${BETTER_SQLITE3_PACKAGE_NAME} prebuild for ${options.platform}-${options.arch}: ${prebuildPath}`,
+      );
+    }
+
+    return;
   }
 
   await runPrebuildInstall(
@@ -308,16 +330,95 @@ async function prepareBetterSqlite3PackageDirectory(packageDirectory, options) {
 
 function parcelWatcherPlatformPackageName({ arch, platform }) {
   return platform === "linux"
-    ? undefined
+    ? `${PARCEL_WATCHER_PACKAGE_NAME}-linux-${arch}-glibc`
     : `${PARCEL_WATCHER_PACKAGE_NAME}-${platform}-${arch}`;
 }
 
-function resolveWorkspaceParcelWatcherDirectory(packageName, fromDirectory) {
+function resolveTargetNativePackageDirectory(
+  packageName,
+  fallbackFromDirectory,
+) {
+  const overrideRoot = process.env.OMNYO_TARGET_NATIVE_MODULES_DIR?.trim();
+
+  if (overrideRoot) {
+    const candidate = path.join(overrideRoot, ...packageName.split("/"));
+
+    if (require("node:fs").existsSync(path.join(candidate, "package.json"))) {
+      return candidate;
+    }
+  }
+
   return path.dirname(
-    createRequire(path.join(fromDirectory, "package.json")).resolve(
+    createRequire(path.join(fallbackFromDirectory, "package.json")).resolve(
       packageName,
     ),
   );
+}
+
+async function stageSharpPlatformPackages(runtimeRoot, { arch, platform }) {
+  const overrideRoot = process.env.OMNYO_TARGET_NATIVE_MODULES_DIR?.trim();
+
+  if (!overrideRoot) return false;
+
+  const mediaCodecDir = path.join(
+    runtimeRoot,
+    "server",
+    "dist",
+    "builtin-plugins",
+    "canvas",
+    "dist",
+    "media-codec",
+  );
+
+  const sharpDir = path.join(mediaCodecDir, NODE_MODULES_DIRECTORY, "sharp");
+
+  if (!(await isDirectory(sharpDir))) return false;
+
+  const requiredPackages =
+    platform === "linux"
+      ? [`@img/sharp-linux-${arch}`, `@img/sharp-libvips-linux-${arch}`]
+      : platform === "win32"
+        ? [`@img/sharp-win32-${arch}`]
+        : [`@img/sharp-darwin-${arch}`, `@img/sharp-libvips-darwin-${arch}`];
+
+  const expectedBaseNames = new Set([
+    "colour",
+    ...requiredPackages.map((name) => path.basename(name)),
+  ]);
+
+  const imgScopeDir = path.join(mediaCodecDir, NODE_MODULES_DIRECTORY, "@img");
+  await mkdir(imgScopeDir, { recursive: true });
+
+  const existing = await readdir(imgScopeDir).catch(() => []);
+
+  for (const entry of existing) {
+    if (entry.startsWith("sharp-") && !expectedBaseNames.has(entry)) {
+      await rm(path.join(imgScopeDir, entry), {
+        force: true,
+        recursive: true,
+      });
+    }
+  }
+
+  for (const pkgName of requiredPackages) {
+    const targetDir = path.join(imgScopeDir, path.basename(pkgName));
+
+    if (!(await isDirectory(targetDir))) {
+      const sourceDir = resolveTargetNativePackageDirectory(
+        pkgName,
+        path.join(desktopPackageRoot, NODE_MODULES_DIRECTORY, "omnyo-app"),
+      );
+
+      await cp(sourceDir, targetDir, { dereference: true, recursive: true });
+    }
+  }
+
+  await writeFile(
+    path.join(mediaCodecDir, "platform.json"),
+    JSON.stringify({ platform, arch }) + "\n",
+  );
+
+  return true;
 }
 
 async function prepareParcelWatcherPackageDirectory(packageDirectory, options) {
@@ -327,19 +428,31 @@ async function prepareParcelWatcherPackageDirectory(packageDirectory, options) {
     return;
   }
 
-  const packagedPlatformDirectory = path.join(
-    path.dirname(packageDirectory),
-    path.basename(platformPackageName),
-  );
+  const parcelScopeDir = path.dirname(packageDirectory);
+  const expectedBaseName = path.basename(platformPackageName);
+  const packagedPlatformDirectory = path.join(parcelScopeDir, expectedBaseName);
+
+  if (process.env.OMNYO_TARGET_NATIVE_MODULES_DIR?.trim()) {
+    const existing = await readdir(parcelScopeDir).catch(() => []);
+
+    for (const entry of existing) {
+      if (entry.startsWith("watcher-") && entry !== expectedBaseName) {
+        await rm(path.join(parcelScopeDir, entry), {
+          force: true,
+          recursive: true,
+        });
+      }
+    }
+  }
 
   if (!(await isDirectory(packagedPlatformDirectory))) {
-    const workspaceWatcherDirectory = resolveWorkspaceParcelWatcherDirectory(
+    const workspaceWatcherDirectory = resolveTargetNativePackageDirectory(
       PARCEL_WATCHER_PACKAGE_NAME,
       path.join(desktopPackageRoot, NODE_MODULES_DIRECTORY, "omnyo-app"),
     );
 
     await cp(
-      resolveWorkspaceParcelWatcherDirectory(
+      resolveTargetNativePackageDirectory(
         platformPackageName,
         workspaceWatcherDirectory,
       ),
@@ -460,11 +573,16 @@ async function restorePackagedRuntimeDependencyManifests(
   runtimeRoot,
   sourceRoot,
   runtimeIdentity,
+  options = {},
 ) {
+  const skipForeignSharp = options.skipForeignSharp === true;
+
   const manifestFiles = runtimeIdentity.files.filter(
     (file) =>
       file.path.endsWith("/package.json") &&
-      file.path.includes(`/${NODE_MODULES_DIRECTORY}/`),
+      file.path.includes(`/${NODE_MODULES_DIRECTORY}/`) &&
+      (!skipForeignSharp ||
+        !file.path.includes("/media-codec/node_modules/@img/sharp-")),
   );
 
   await mapLimit(manifestFiles, 32, async (file) => {
@@ -485,7 +603,9 @@ async function afterPack(context) {
   const arch = resolveArchName(context);
   const platform = context.electronPlatformName ?? process.platform;
 
-  if (platform !== process.platform || arch !== process.arch) {
+  const isCrossHost = platform !== process.platform || arch !== process.arch;
+
+  if (isCrossHost && process.env.OMNYO_ALLOW_CROSS_PACKAGE !== "1") {
     throw new Error("Packaged npm verification requires a native target host");
   }
 
@@ -513,7 +633,9 @@ async function afterPack(context) {
             : context.packager.executableName,
         );
 
-  await smokePackagedNpm(appBinary);
+  if (!isCrossHost) {
+    await smokePackagedNpm(appBinary);
+  }
 
   const binaryStat = await require("node:fs/promises").stat(appBinary, {
     bigint: true,
@@ -536,18 +658,38 @@ async function afterPack(context) {
     "omnyo-app",
   );
 
-  const { readRuntimeIdentity, verifyRuntimeIdentity } = await import(
-    pathToFileURL(
-      path.join(runtimeRoot, "dist", "runtime-identity-verifier.js"),
-    ).href
-  );
+  const stagedMediaCodec = await stageSharpPlatformPackages(runtimeRoot, {
+    arch,
+    platform,
+  });
 
-  const runtimeIdentity = await readRuntimeIdentity(runtimeRoot);
+  const { createRuntimeIdentity, readRuntimeIdentity, verifyRuntimeIdentity } =
+    await import(
+      pathToFileURL(
+        path.join(runtimeRoot, "dist", "runtime-identity-verifier.js"),
+      ).href
+    );
+
+  let runtimeIdentity = await readRuntimeIdentity(runtimeRoot);
   await restorePackagedRuntimeDependencyManifests(
     runtimeRoot,
     path.join(desktopPackageRoot, NODE_MODULES_DIRECTORY, "omnyo-app"),
     runtimeIdentity,
+    { skipForeignSharp: stagedMediaCodec },
   );
+
+  if (stagedMediaCodec) {
+    runtimeIdentity = await createRuntimeIdentity(runtimeRoot, {
+      runtimeVersion: runtimeIdentity.runtimeVersion,
+      hostDaemonProtocolVersion: runtimeIdentity.hostDaemonProtocolVersion,
+    });
+
+    await writeFile(
+      path.join(runtimeRoot, "dist", "runtime-identity.json"),
+      JSON.stringify(runtimeIdentity) + "\n",
+    );
+  }
+
   await verifyRuntimeIdentity(runtimeRoot, runtimeIdentity);
 
   await writeFile(

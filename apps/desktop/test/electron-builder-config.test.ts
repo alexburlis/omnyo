@@ -170,7 +170,7 @@ const macConfigSchema = z
 const linuxConfigSchema = z
   .object({
     category: z.literal("Development"),
-    executableName: z.enum(["omnyo-private", "omnyo-private-nightly"]),
+    executableName: z.enum(["omnyo", "omnyo-private", "omnyo-private-nightly"]),
     icon: z.string().min(1),
     target: z.tuple([
       z

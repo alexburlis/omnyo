@@ -144,6 +144,7 @@ function extractSafeErrorParts(error: unknown): string[] {
     if (
       value instanceof Error &&
       (SAFE_RELEASE_GATE_PATTERN.test(value.message) ||
+        value.message.startsWith("Public desktop update policy differs") ||
         value.message.startsWith("Public macOS update policy differs"))
     ) {
       parts.push(value.message);

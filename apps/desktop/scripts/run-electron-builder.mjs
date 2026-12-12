@@ -208,7 +208,7 @@ async function prepareElectronDistCache(targetArch) {
   }
 }
 
-function resolveMacTargetArch(electronBuilderArgs) {
+function resolveTargetArch(electronBuilderArgs, defaultArch = process.arch) {
   const wantsArm64 = electronBuilderArgs.includes("--arm64");
   const wantsX64 = electronBuilderArgs.includes("--x64");
   const wantsUniversal = electronBuilderArgs.includes("--universal");
@@ -219,7 +219,7 @@ function resolveMacTargetArch(electronBuilderArgs) {
 
   if (wantsX64) return "x64";
 
-  return process.arch === "x64" ? "x64" : "arm64";
+  return defaultArch === "x64" ? "x64" : "arm64";
 }
 
 function macFileExclusions(targetArch) {
@@ -244,6 +244,51 @@ function macFileExclusions(targetArch) {
             "!**/node_modules/@img/sharp-libvips-darwin-arm64/**",
           ]
         : []),
+  ];
+}
+
+function winFileExclusions(targetArch) {
+  const opposite = targetArch === "arm64" ? "x64" : "arm64";
+
+  return [
+    "!**/node_modules/better-sqlite3/deps/**",
+    "!**/node_modules/better-sqlite3/prebuilds/darwin-*",
+    "!**/node_modules/better-sqlite3/prebuilds/linux-*",
+    "!**/node_modules/better-sqlite3/prebuilds/linuxmusl-*",
+    "!**/node_modules/better-sqlite3/prebuilds/android-*",
+    `!**/node_modules/better-sqlite3/prebuilds/win32-${opposite}*`,
+    `!**/node_modules/better-sqlite3/prebuilds/win32-${opposite}/**`,
+    "!**/node_modules/@img/sharp-darwin-*/**",
+    "!**/node_modules/@img/sharp-libvips-darwin-*/**",
+    "!**/node_modules/@img/sharp-linux*/**",
+    "!**/node_modules/@img/sharp-libvips-linux*/**",
+    `!**/node_modules/@img/sharp-win32-${opposite}/**`,
+    "!**/node_modules/@parcel/watcher-darwin-*/**",
+    "!**/node_modules/@parcel/watcher-linux-*/**",
+    `!**/node_modules/@parcel/watcher-win32-${opposite}/**`,
+  ];
+}
+
+function linuxFileExclusions(targetArch) {
+  const opposite = targetArch === "arm64" ? "x64" : "arm64";
+
+  return [
+    "!**/node_modules/better-sqlite3/deps/**",
+    "!**/node_modules/better-sqlite3/prebuilds/darwin-*",
+    "!**/node_modules/better-sqlite3/prebuilds/win32-*",
+    "!**/node_modules/better-sqlite3/prebuilds/android-*",
+    "!**/node_modules/better-sqlite3/prebuilds/linuxmusl-*",
+    `!**/node_modules/better-sqlite3/prebuilds/linux-${opposite}*`,
+    `!**/node_modules/better-sqlite3/prebuilds/linux-${opposite}/**`,
+    "!**/node_modules/@img/sharp-darwin-*/**",
+    "!**/node_modules/@img/sharp-libvips-darwin-*/**",
+    "!**/node_modules/@img/sharp-win32-*/**",
+    "!**/node_modules/@img/sharp-linuxmusl-*/**",
+    `!**/node_modules/@img/sharp-linux-${opposite}/**`,
+    `!**/node_modules/@img/sharp-libvips-linux-${opposite}/**`,
+    "!**/node_modules/@parcel/watcher-darwin-*/**",
+    "!**/node_modules/@parcel/watcher-win32-*/**",
+    `!**/node_modules/@parcel/watcher-linux-${opposite}-*/**`,
   ];
 }
 
@@ -418,6 +463,22 @@ function resolveElectronBuilderConfig(
   };
 
   if (electronBuilderArgs.includes("--win")) {
+    const winArch = resolveTargetArch(electronBuilderArgs, "x64");
+
+    if (winArch !== null) {
+      config.win = {
+        ...config.win,
+        target: [{ target: "nsis", arch: [winArch] }],
+      };
+    }
+
+    if (releaseChannel === "public-beta" && !envValueIsSet(env.WIN_CSC_LINK)) {
+      config.win = {
+        ...config.win,
+        signExecutable: false,
+      };
+    }
+
     config.extraMetadata = {
       ...config.extraMetadata,
       name: releaseConfig.windowsInstallName,
@@ -425,6 +486,17 @@ function resolveElectronBuilderConfig(
 
     if (releaseConfig.windowsInstallGuid !== null)
       config.nsis = { ...config.nsis, guid: releaseConfig.windowsInstallGuid };
+  }
+
+  if (electronBuilderArgs.includes("--linux")) {
+    const linuxArch = resolveTargetArch(electronBuilderArgs, "x64");
+
+    if (linuxArch !== null) {
+      config.linux = {
+        ...config.linux,
+        target: [{ target: "AppImage", arch: [linuxArch] }],
+      };
+    }
   }
 
   if (buildPlatform === "macos") {
@@ -567,13 +639,43 @@ async function main() {
       !electronBuilderArgs.includes("--win") &&
       process.platform === "darwin");
 
+  const buildsWin =
+    electronBuilderArgs.includes("--win") ||
+    (!electronBuilderArgs.includes("--mac") &&
+      !electronBuilderArgs.includes("--linux") &&
+      process.platform === "win32");
+
+  const buildsLinux =
+    electronBuilderArgs.includes("--linux") ||
+    (!electronBuilderArgs.includes("--mac") &&
+      !electronBuilderArgs.includes("--win") &&
+      process.platform === "linux");
+
   if (buildsMac) {
-    const targetArch = resolveMacTargetArch(electronBuilderArgs);
+    const targetArch = resolveTargetArch(electronBuilderArgs);
     config.files = [...(config.files ?? []), ...macFileExclusions(targetArch)];
     const cachedElectronDist = await prepareElectronDistCache(targetArch);
 
     if (cachedElectronDist) {
       config.electronDist = cachedElectronDist;
+    }
+  } else if (buildsWin) {
+    const targetArch = resolveTargetArch(electronBuilderArgs, "x64");
+
+    if (targetArch !== null) {
+      config.files = [
+        ...(config.files ?? []),
+        ...winFileExclusions(targetArch),
+      ];
+    }
+  } else if (buildsLinux) {
+    const targetArch = resolveTargetArch(electronBuilderArgs, "x64");
+
+    if (targetArch !== null) {
+      config.files = [
+        ...(config.files ?? []),
+        ...linuxFileExclusions(targetArch),
+      ];
     }
   }
 

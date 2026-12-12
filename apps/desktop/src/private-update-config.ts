@@ -65,7 +65,7 @@ const releaseSchema = z
       .object({
         appId: z.string(),
         teamId: z.string(),
-        platform: z.enum(["macos", "windows"]).optional(),
+        platform: z.enum(["macos", "windows", "linux"]).optional(),
         runtimeSha256: z
           .string()
           .regex(/^[a-f0-9]{64}$/)
@@ -216,6 +216,15 @@ export function parsePrivateReleaseInfo(
         gate = "windows-metadata";
         throw new Error();
       }
+    } else if (platform === "linux") {
+      if (
+        release.omnyoPrivate.platform !== "linux" ||
+        release.omnyoPrivate.teamId !== "" ||
+        release.omnyoPrivate.runtimeSha256 === undefined
+      ) {
+        gate = "linux-metadata";
+        throw new Error();
+      }
     } else {
       gate = "platform";
       throw new Error();
@@ -238,7 +247,9 @@ export function parsePrivateReleaseInfo(
       !(
         platform === "windows"
           ? /^[A-Za-z0-9][A-Za-z0-9._-]*\.exe$/
-          : /^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$/
+          : platform === "linux"
+            ? /^[A-Za-z0-9][A-Za-z0-9._-]*\.AppImage$/
+            : /^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$/
       ).test(file.url)
     )
       throw new Error();

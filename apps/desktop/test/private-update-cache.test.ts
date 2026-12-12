@@ -11,9 +11,12 @@ describe("private updater packaged cache metadata", () => {
   it.each([
     { appId: "dev.omnyo.private", platform: "darwin" },
     { appId: "dev.omnyo.private.nightly", platform: "darwin" },
+    { appId: "dev.omnyo.beta", platform: "darwin" },
     { appId: "dev.omnyo.private", platform: "win32" },
     { appId: "dev.omnyo.private.nightly", platform: "win32" },
-  ] satisfies { appId: string; platform: "darwin" | "win32" }[])(
+    { appId: "dev.omnyo.beta", platform: "win32" },
+    { appId: "dev.omnyo.beta", platform: "linux" },
+  ] satisfies { appId: string; platform: "darwin" | "win32" | "linux" }[])(
     "writes exact $appId cache ownership and replaces identical metadata idempotently",
     async ({ appId, platform }) => {
       const root = await mkdtemp(join(tmpdir(), "omnyo-update-cache-test-"));

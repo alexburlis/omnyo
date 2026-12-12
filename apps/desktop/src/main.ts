@@ -4257,8 +4257,11 @@ async function runDesktopApp(): Promise<void> {
     }
   }
 
-  if (DESKTOP_RELEASE_CHANNEL === "public-beta" && desktopPlatform === "macos")
-    privateFeed = publicBetaUpdateFeed();
+  if (
+    DESKTOP_RELEASE_CHANNEL === "public-beta" &&
+    (desktopPlatform === "macos" || desktopPlatform === "windows")
+  )
+    privateFeed = publicBetaUpdateFeed(desktopPlatform, process.arch);
 
   const desktopUpdateSupport = resolveDesktopUpdateSupport({
     feedConfig: privateFeed,

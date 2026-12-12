@@ -40,7 +40,7 @@ export const DESKTOP_RELEASE_INFO = createDesktopReleaseInfo(
 );
 
 export interface DesktopAutoUpdateFeedConfig {
-  channel: DesktopReleaseChannel;
+  channel: DesktopReleaseChannel | "public-beta-arm64";
   provider: "generic";
   url: string;
 }

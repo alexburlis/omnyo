@@ -75,4 +75,29 @@ describe("electron-builder Windows config", () => {
     expect(config.artifactName).toMatch(/^omnyo-private-/);
     expect(config.extraMetadata).toBeUndefined();
   });
+
+  it("supports public-beta Windows x64, Windows arm64, Linux x64, and Linux arm64 configs", async () => {
+    const winX64 = await printConfig(["--win", "--x64"], "public-beta");
+    expect(winX64.appId).toBe("dev.omnyo.beta");
+    expect(winX64.win.target).toEqual([{ arch: ["x64"], target: "nsis" }]);
+    expect(winX64.extraMetadata).toEqual({ name: "omnyo" });
+    expect(winX64.nsis.guid).toBe("d8d4a6e2-6d3c-4f2b-9c8a-4e1a8f5e3b10");
+    expect(winX64.artifactName).toMatch(
+      /^omnyo-\d+\.\d+\.\d+-\$\{arch\}\.\$\{ext\}$/,
+    );
+
+    const winArm64 = await printConfig(["--win", "--arm64"], "public-beta");
+    expect(winArm64.win.target).toEqual([{ arch: ["arm64"], target: "nsis" }]);
+    expect(winArm64.appId).toBe("dev.omnyo.beta");
+
+    const linuxArm64 = await printConfig(["--linux", "--arm64"], "public-beta");
+    expect(linuxArm64.appId).toBe("dev.omnyo.beta");
+    expect(
+      (linuxArm64 as { linux?: { executableName?: string; target?: unknown } })
+        .linux,
+    ).toMatchObject({
+      executableName: "omnyo",
+      target: [{ arch: ["arm64"], target: "AppImage" }],
+    });
+  });
 });
