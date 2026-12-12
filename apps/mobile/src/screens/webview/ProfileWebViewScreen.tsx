@@ -601,7 +601,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         key={`${loadScope}#${reloadKey}`}
         ref={webViewRef}
         initialUrl={sourceUrl}
-        decelerationRate="normal"
+        decelerationRate={Platform.OS === "ios" ? "normal" : undefined}
         style={{ backgroundColor: "transparent" }}
         containerStyle={{ backgroundColor: tokens.background }}
         originWhitelist={SHELL_ORIGIN_WHITELIST}

@@ -51,11 +51,13 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
+const mockPlatform = vi.hoisted(() => ({ OS: "ios" as "ios" | "android" }));
+
 vi.mock("react-native", () => ({
   AppState: { addEventListener: () => ({ remove: vi.fn() }) },
   BackHandler: { addEventListener: () => ({ remove: vi.fn() }) },
   Linking: { openURL: vi.fn() },
-  Platform: { OS: "ios" },
+  Platform: mockPlatform,
   View: "View",
   useWindowDimensions: () => ({ fontScale: 1.941 }),
 }));
@@ -178,7 +180,8 @@ function collectElements(
 }
 
 describe("ProfileWebViewScreen ShellWebView native props (ENG-06)", () => {
-  it("sets decelerationRate='normal', transparent WebView style, and opaque containerStyle", () => {
+  it("sets decelerationRate='normal' on iOS, transparent WebView style, and opaque containerStyle", () => {
+    mockPlatform.OS = "ios";
     const tree = ProfileWebViewScreen({ tab: null });
     const elements = collectElements(tree);
     const webView = elements.find((el) => el.type === "MockWebView");
@@ -195,5 +198,16 @@ describe("ProfileWebViewScreen ShellWebView native props (ENG-06)", () => {
     expect(capturedProps.lastWebViewProps.containerStyle).toEqual({
       backgroundColor: "#0f1116",
     });
+  });
+
+  it("omits string decelerationRate on Android so Fabric RNCWebViewManagerDelegate does not throw ClassCastException", () => {
+    mockPlatform.OS = "android";
+    const tree = ProfileWebViewScreen({ tab: null });
+    const elements = collectElements(tree);
+    const webView = elements.find((el) => el.type === "MockWebView");
+    expect(webView).toBeDefined();
+    expect(
+      (webView!.props as Record<string, unknown>).decelerationRate,
+    ).toBeUndefined();
   });
 });
