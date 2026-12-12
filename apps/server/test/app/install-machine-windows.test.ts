@@ -50,6 +50,10 @@ interface SignedServerArtifact {
 }
 
 interface WindowsInstallerModule {
+  enrollmentService(
+    dataDir: string,
+    bootstrap: { hostId: string; serverUrl: string; reconnect?: boolean },
+  ): { hostId: string } | null;
   verifyEnrollment(
     dataDir: string,
     bootstrap: { hostId: string; serverUrl: string },
@@ -113,6 +117,44 @@ it("starts the supervisor directly and preserves argument boundaries", async () 
     );
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
+  }
+});
+
+it("accepts the previous Windows service only for a fresh enrollment on the same server", async () => {
+  const { enrollmentService } = await loadInstaller();
+  const dir = mkdtempSync(join(tmpdir(), "omnyo-replace-"));
+
+  const old = {
+    hostId: "host_old",
+    serverUrl: "https://server.example",
+    hostDaemonPort: 38888,
+    npmPrefix: join(dir, "npm"),
+  };
+
+  const next = { ...old, hostId: "host_new" };
+
+  try {
+    writeFileSync(join(dir, "host-id"), old.hostId);
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ serverUrl: old.serverUrl }),
+    );
+    writeFileSync(
+      join(dir, "auth.json"),
+      JSON.stringify({ hostId: old.hostId, hostKey: "test" }),
+    );
+    writeFileSync(join(dir, "machine-service.json"), JSON.stringify(old));
+    expect(enrollmentService(dir, next)).toEqual(old);
+    expect(() => enrollmentService(dir, { ...next, reconnect: true })).toThrow(
+      "not installed",
+    );
+    expect(() =>
+      enrollmentService(dir, { ...next, serverUrl: "https://other.example" }),
+    ).toThrow("server");
+    writeFileSync(join(dir, "machine-service.json"), JSON.stringify(next));
+    expect(() => enrollmentService(dir, next)).toThrow("another host");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

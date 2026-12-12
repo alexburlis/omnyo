@@ -95,6 +95,19 @@ function getRuntimeArtifactFixture(): {
   }
 }
 
+function stopFixtureDaemon(pidPath: string): void {
+  if (existsSync(pidPath)) {
+    try {
+      process.kill(Number(readFileSync(pidPath, "utf8")), "SIGTERM");
+    } catch (error) {
+      if (
+        !(error instanceof Error && "code" in error && error.code === "ESRCH")
+      )
+        throw error;
+    }
+  }
+}
+
 function createFixture(): { binDir: string; dataDir: string; homeDir: string } {
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "omnyo-install-script-test-")),
@@ -196,14 +209,7 @@ if (cliArgs[0] === "machine" && cliArgs[1] === "enroll") {
   const bundle = JSON.parse(process.env[option("--bootstrap-env")]);
   const enrolledUrl = new URL(bundle.serverUrl);
   if (enrolledUrl.hostname === "localhost") enrolledUrl.hostname = "127.0.0.1";
-  const authPath = path.join(dataDir, "auth.json");
-  if (fs.existsSync(authPath)) {
-    if (JSON.parse(fs.readFileSync(authPath, "utf8")).hostId !== bundle.hostId) {
-      process.stderr.write("Refusing to overwrite a different machine identity\\n");
-      process.exit(1);
-    }
-    process.exit(0);
-  }
+  fs.writeFileSync(path.join(dataDir, "host-id"), bundle.hostId);
   fs.writeFileSync(
     path.join(dataDir, "enrollment-argv"),
     JSON.stringify(cliArgs) + "\\n",
@@ -896,20 +902,7 @@ fs.writeFileSync(path.join(process.env.OMNYO_DATA_DIR, "config.json"), JSON.stri
             .status,
         ).toBe(0);
       } finally {
-        if (existsSync(pidPath)) {
-          try {
-            process.kill(Number(readFileSync(pidPath, "utf8")), "SIGTERM");
-          } catch (error) {
-            if (
-              !(
-                error instanceof Error &&
-                "code" in error &&
-                error.code === "ESRCH"
-              )
-            )
-              throw error;
-          }
-        }
+        stopFixtureDaemon(pidPath);
       }
     },
   );
@@ -1385,7 +1378,30 @@ fs.writeFileSync(path.join(process.env.OMNYO_DATA_DIR, "config.json"), JSON.stri
     process.kill(daemonPid, "SIGTERM");
   });
 
-  it("refuses a data dir enrolled for a different host instead of faking success", () => {
+  it("replaces an inactive machine on the same server with a fresh host ID", () => {
+    const fixture = createFixture();
+    writeServerInstallTools(fixture, 200);
+    writeJoinedState(fixture, "https://coordinator.example", "host-old");
+    writeFileSync(join(fixture.dataDir, "host-id"), "host-old");
+
+    const result = runScript(BOOTSTRAP_ARGS, fixture, {
+      OMNYO_INSTALL_SKIP_SERVICE: "1",
+    });
+
+    const pidFile = join(fixture.dataDir, "install-daemon.pid");
+
+    try {
+      expect(result.status, result.stderr).toBe(0);
+      expect(
+        JSON.parse(readFileSync(join(fixture.dataDir, "auth.json"), "utf8"))
+          .hostId,
+      ).toBe("host-test");
+    } finally {
+      stopFixtureDaemon(pidFile);
+    }
+  });
+
+  it("refuses to reconnect a different host", () => {
     const fixture = createFixture();
     writeCurlArtifactMock(fixture, 404);
     writeExecutable(join(fixture.binDir, "omnyo-app"), "#!/bin/sh\nexit 99\n");
@@ -1394,12 +1410,14 @@ fs.writeFileSync(path.join(process.env.OMNYO_DATA_DIR, "config.json"), JSON.stri
 
     const result = runScript(BOOTSTRAP_ARGS, fixture, {
       OMNYO_INSTALL_SKIP_SERVICE: "1",
+      OMNYO_ENROLLMENT: JSON.stringify({
+        ...JSON.parse(bootstrapBundle()),
+        reconnect: true,
+      }),
     });
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      "belongs to machine host-other, not host-test",
-    );
+    expect(result.stderr).toContain("Machine host-test is not installed");
     expect(result.stdout).not.toContain("Downloading");
     expect(existsSync(join(fixture.dataDir, "install-daemon.pid"))).toBe(false);
   });

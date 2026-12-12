@@ -1887,7 +1887,12 @@ export async function launchSupervisor(dataDir, hostId) {
   }
 }
 
-async function controlScheduledService(dataDir, service, action) {
+async function controlScheduledService(
+  dataDir,
+  service,
+  action,
+  nextHostId = service.hostId,
+) {
   const startupOwner = service.startupOwner;
 
   if (
@@ -1904,9 +1909,10 @@ async function controlScheduledService(dataDir, service, action) {
       "Use the verified existing Windows startup owner and Node runtime.",
     );
 
-  const argumentsLine = serviceArguments(dataDir, service.hostId)
-    .map((part) => `"${part}"`)
-    .join(" ");
+  const argumentsLine = (id) =>
+    serviceArguments(dataDir, id)
+      .map((part) => `"${part}"`)
+      .join(" ");
 
   const script = [
     "$ErrorActionPreference='Stop'",
@@ -1916,6 +1922,7 @@ async function controlScheduledService(dataDir, service, action) {
     "if($tasks.Count -gt 1){throw 'Conflicting machine service startup tasks'}",
     "if($tasks.Count -eq 0){[Console]::Write('false');exit 0}",
     "$task=$tasks[0]",
+    "if($env:MACHINE_SERVICE_ACTION -eq 'rebind'){$task.Actions[0].Arguments=$env:MACHINE_SERVICE_NEXT_ARGUMENTS; Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $task.Actions | Out-Null}",
     "if($env:MACHINE_SERVICE_ACTION -eq 'start'){Enable-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath | Out-Null; Start-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath}",
     "if($env:MACHINE_SERVICE_ACTION -eq 'stop'){Disable-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath | Out-Null; Stop-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath}",
     "if($env:MACHINE_SERVICE_ACTION -eq 'remove'){Unregister-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Confirm:$false}",
@@ -1930,7 +1937,8 @@ async function controlScheduledService(dataDir, service, action) {
       env: {
         ...process.env,
         MACHINE_SERVICE_NODE: process.execPath,
-        MACHINE_SERVICE_ARGUMENTS: argumentsLine,
+        MACHINE_SERVICE_ARGUMENTS: argumentsLine(service.hostId),
+        MACHINE_SERVICE_NEXT_ARGUMENTS: argumentsLine(nextHostId),
         MACHINE_SERVICE_ACTION: action,
         MACHINE_SERVICE_TASK_NAME: startupOwner?.taskName ?? "",
         MACHINE_SERVICE_TASK_PATH: startupOwner?.taskPath ?? "",
@@ -2066,6 +2074,10 @@ async function registerStartup(dataDir, service) {
 
 async function unregisterStartup(dataDir, service) {
   await controlScheduledService(dataDir, service, "remove");
+  await removeSignInEntry(service);
+}
+
+async function removeSignInEntry(service) {
   await execFileAsync(
     "reg.exe",
     [
@@ -2188,6 +2200,48 @@ async function runLifecycle(options) {
   }
 }
 
+export function enrollmentService(dataDir, bootstrap) {
+  const existingHostId = installedHostId(dataDir);
+
+  if (bootstrap.reconnect && existingHostId !== bootstrap.hostId) {
+    throw new InstallError(
+      `Machine ${bootstrap.hostId} is not installed in ${dataDir} on this computer.`,
+      [
+        `Run this command on the computer where machine ${bootstrap.hostId} runs.`,
+      ],
+    );
+  }
+
+  const previousService = readService(dataDir);
+
+  if (
+    previousService !== null &&
+    (previousService.hostId !== (existingHostId || bootstrap.hostId) ||
+      normalizeServerUrl(previousService.serverUrl) !==
+        normalizeServerUrl(bootstrap.serverUrl))
+  )
+    throw new InstallError(
+      "The existing machine service belongs to another host or server route.",
+    );
+
+  if (existingHostId && existingHostId !== bootstrap.hostId) {
+    let previousUrl;
+
+    try {
+      previousUrl = normalizeServerUrl(
+        readJsonFile(join(dataDir, "config.json")).serverUrl,
+      );
+    } catch {
+      throw new InstallError("Cannot verify the existing machine server.");
+    }
+
+    if (previousUrl !== normalizeServerUrl(bootstrap.serverUrl))
+      throw new InstallError("The existing machine belongs to another server.");
+  }
+
+  return previousService;
+}
+
 async function runInstall(options) {
   const rawBootstrap = process.env[options.bootstrapEnv];
   delete process.env[options.bootstrapEnv];
@@ -2249,39 +2303,7 @@ async function runInstall(options) {
     );
   }
 
-  const existingHostId = installedHostId(dataDir);
-
-  if (existingHostId !== "" && existingHostId !== bootstrap.hostId) {
-    throw new InstallError(
-      `${dataDir} on this computer belongs to machine ${existingHostId}, not ${bootstrap.hostId}.`,
-      [
-        bootstrap.reconnect
-          ? `Run this command on the computer where machine ${bootstrap.hostId} runs.`
-          : "To add another machine on this computer, set OMNYO_DATA_DIR to a new directory and run the command again.",
-      ],
-    );
-  }
-
-  if (bootstrap.reconnect && existingHostId !== bootstrap.hostId) {
-    throw new InstallError(
-      `Machine ${bootstrap.hostId} is not installed in ${dataDir} on this computer.`,
-      [
-        `Run this command on the computer where machine ${bootstrap.hostId} runs.`,
-      ],
-    );
-  }
-
-  const previousService = readService(dataDir);
-
-  if (
-    previousService !== null &&
-    (previousService.hostId !== bootstrap.hostId ||
-      normalizeServerUrl(previousService.serverUrl) !==
-        normalizeServerUrl(bootstrap.serverUrl))
-  )
-    throw new InstallError(
-      "The existing machine service belongs to another host or server route.",
-    );
+  const previousService = enrollmentService(dataDir, bootstrap);
 
   const preparedPackage = await preparePackage({
     bootstrap,
@@ -2363,6 +2385,16 @@ async function runInstall(options) {
     }
 
     verifyEnrollment(canonicalDataDir, bootstrap);
+
+    if (previousService && previousService.hostId !== bootstrap.hostId) {
+      await controlScheduledService(
+        canonicalDataDir,
+        previousService,
+        "rebind",
+        bootstrap.hostId,
+      );
+      await removeSignInEntry(previousService);
+    }
 
     const service = {
       ...(previousService?.startupOwner

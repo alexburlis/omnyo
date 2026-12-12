@@ -564,6 +564,20 @@ server_host=$(node -e '
 host_slug=$(printf '%s' "$host_id" | tr -c 'a-zA-Z0-9_.-' '-')
 service_slug=$(printf '%s-%s' "$server_host" "$host_slug" | tr '.' '-')
 
+server_matches_profile() {
+  [ -f "$data_dir/config.json" ] && node -e '
+    const fs = require("node:fs");
+    const [dataDir, expectedServer] = process.argv.slice(1);
+    const config = JSON.parse(fs.readFileSync(`${dataDir}/config.json`, "utf8"));
+    const normalize = (value) => {
+      const url = new URL(String(value));
+      if (url.hostname === "localhost") url.hostname = "127.0.0.1";
+      return url.href.replace(/\/+$/, "");
+    };
+    process.exit(normalize(config.serverUrl) === normalize(expectedServer) ? 0 : 1);
+  ' "$data_dir" "$server_url" 2>/dev/null
+}
+
 if [ "$adopt" = yes ]; then
   data_dir=$adopted_data_dir
 else
@@ -582,19 +596,16 @@ else
     }
     process.stdout.write(typeof hostId === "string" ? hostId : "");
   ' "$data_dir")
-  if [ -n "$installed_host_id" ] && [ "$installed_host_id" != "$host_id" ]; then
-    fail_step "$data_dir on this computer belongs to machine $installed_host_id, not $host_id."
-    if [ "$reconnect" = yes ]; then
-      detail "Run this command on the computer where machine $host_id runs." >&2
-    else
-      detail "To add another machine on this computer, rerun the command with OMNYO_DATA_DIR set to a new directory." >&2
-    fi
-    exit 1
-  fi
   if [ "$reconnect" = yes ] && [ "$installed_host_id" != "$host_id" ]; then
     fail_step "Machine $host_id is not installed in $data_dir on this computer."
     detail "Run this command on the computer where machine $host_id runs." >&2
     exit 1
+  fi
+  if [ -n "$installed_host_id" ] && [ "$installed_host_id" != "$host_id" ]; then
+    if ! server_matches_profile; then
+      fail_step "Cannot replace a machine without a matching server."
+      exit 1
+    fi
   fi
 fi
 data_dir=$(node -e '
@@ -1156,17 +1167,7 @@ if [ -f "$data_dir/auth.json" ]; then
     detail "If this machine was removed from the server, delete $data_dir and rerun this command." >&2
     exit 1
   fi
-  if [ -f "$data_dir/config.json" ] && node -e '
-    const fs = require("node:fs");
-    const [dataDir, expectedServer] = process.argv.slice(1);
-    const config = JSON.parse(fs.readFileSync(`${dataDir}/config.json`, "utf8"));
-    const normalize = (value) => {
-      const url = new URL(String(value));
-      if (url.hostname === "localhost") url.hostname = "127.0.0.1";
-      return url.href.replace(/\/+$/, "");
-    };
-    process.exit(normalize(config.serverUrl) === normalize(expectedServer) ? 0 : 1);
-  ' "$data_dir" "$server_url" 2>/dev/null; then
+  if server_matches_profile; then
     already_joined=yes
     complete_step "This machine is already joined to $server_url as $host_id"
   fi
