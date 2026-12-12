@@ -1,29 +1,91 @@
-import { MACOS_DOWNLOAD_URL } from "./site";
+import {
+  ANDROID_DOWNLOAD_URL,
+  IOS_TESTFLIGHT_URL,
+  LINUX_ARM64_DOWNLOAD_URL,
+  LINUX_X64_DOWNLOAD_URL,
+  MACOS_DOWNLOAD_URL,
+  WINDOWS_ARM64_DOWNLOAD_URL,
+  WINDOWS_X64_DOWNLOAD_URL,
+} from "./site";
 
-export type PlatformId = "mac" | "windows" | "ios" | "web" | "android";
+export type PlatformId = "mac" | "windows" | "linux" | "ios" | "android";
+
+export interface PlatformSecondaryDownload {
+  label: string;
+  href: string;
+  title: string;
+}
 
 export interface Platform {
   id: PlatformId;
   name: string;
   action: string;
-  href?: string;
+  href: string;
+  title?: string;
+  external?: boolean;
+  secondary?: PlatformSecondaryDownload;
   soon?: boolean;
 }
 
 export const PLATFORMS: readonly Platform[] = [
-  { id: "mac", name: "Mac", action: "Download", href: MACOS_DOWNLOAD_URL },
-  { id: "windows", name: "Windows", action: "Soon", soon: true },
-  { id: "ios", name: "iOS", action: "Soon", soon: true },
-  { id: "web", name: "Web", action: "Open" },
-  { id: "android", name: "Android", action: "Soon", soon: true },
+  {
+    id: "mac",
+    name: "Mac",
+    action: "Apple Silicon .zip",
+    href: MACOS_DOWNLOAD_URL,
+    title: "Download Omnyo for Mac (Apple Silicon)",
+  },
+  {
+    id: "windows",
+    name: "Windows",
+    action: "Unsigned x64 .exe",
+    href: WINDOWS_X64_DOWNLOAD_URL,
+    title: "Download unsigned Omnyo Windows x64 installer",
+    secondary: {
+      label: "ARM64 (unsigned)",
+      href: WINDOWS_ARM64_DOWNLOAD_URL,
+      title: "Download unsigned Omnyo Windows ARM64 installer",
+    },
+  },
+  {
+    id: "linux",
+    name: "Linux",
+    action: "x64 AppImage",
+    href: LINUX_X64_DOWNLOAD_URL,
+    title: "Download Omnyo Linux x64 AppImage",
+    secondary: {
+      label: "ARM64 AppImage",
+      href: LINUX_ARM64_DOWNLOAD_URL,
+      title: "Download Omnyo Linux ARM64 AppImage",
+    },
+  },
+  {
+    id: "ios",
+    name: "iOS",
+    action: "TestFlight",
+    href: IOS_TESTFLIGHT_URL,
+    title: "Join Omnyo on iOS via TestFlight",
+    external: true,
+  },
+  {
+    id: "android",
+    name: "Android",
+    action: "Direct APK (arm64)",
+    href: ANDROID_DOWNLOAD_URL,
+    title: "Download Omnyo Android APK (arm64-v8a)",
+  },
 ];
 
-export const PLATFORM_LINE = "Mac · Web · Windows, iOS and Android soon";
+export const PLATFORM_LINE =
+  "Mac · Windows (unsigned) · Linux · iOS (TestFlight) · Android (APK)";
+
+export const DOWNLOAD_DISCLOSURE =
+  "Windows installers are unsigned (SmartScreen may warn). iOS installs via TestFlight; Android installs as a direct arm64-v8a APK.";
 
 export const PLATFORMS_ANCHOR = "/#download";
 
 export interface DirectDownload {
-  id: "mac" | "windows" | "ios";
+  id: PlatformId;
   label: string;
   tabletLabel?: string;
   note: string;
@@ -37,14 +99,24 @@ export const DIRECT_DOWNLOADS: readonly DirectDownload[] = [
   },
   {
     id: "windows",
-    label: "Windows app coming soon",
-    note: "Mac app available today",
+    label: "Download for Windows (unsigned)",
+    note: "Unsigned x64 installer (SmartScreen may warn) · ARM64 below",
+  },
+  {
+    id: "linux",
+    label: "Download Linux AppImage",
+    note: "x64 AppImage · ARM64 below",
   },
   {
     id: "ios",
-    label: "iPhone app coming soon",
-    tabletLabel: "iPad app coming soon",
-    note: "Works in your browser today",
+    label: "Join iOS TestFlight",
+    tabletLabel: "Join iPad TestFlight",
+    note: "TestFlight · iPhone and iPad",
+  },
+  {
+    id: "android",
+    label: "Download Android APK",
+    note: "Direct APK (arm64-v8a)",
   },
 ];
 

@@ -360,6 +360,47 @@ try {
   );
   assert.match(
     html,
+    /href="https:\/\/github\.com\/alexburlis\/omnyo\/releases\/download\/windows\/Omnyo-Windows-x64\.exe"/,
+    "home must link the Windows x64 download",
+  );
+  assert.match(
+    html,
+    /href="https:\/\/github\.com\/alexburlis\/omnyo\/releases\/download\/windows\/Omnyo-Windows-arm64\.exe"/,
+    "home must link the Windows ARM64 download",
+  );
+  assert.match(
+    html,
+    /href="https:\/\/github\.com\/alexburlis\/omnyo\/releases\/download\/linux\/Omnyo-Linux-x64\.AppImage"/,
+    "home must link the Linux x64 download",
+  );
+  assert.match(
+    html,
+    /href="https:\/\/github\.com\/alexburlis\/omnyo\/releases\/download\/linux\/Omnyo-Linux-arm64\.AppImage"/,
+    "home must link the Linux ARM64 download",
+  );
+  assert.match(
+    html,
+    /href="https:\/\/testflight\.apple\.com\/join\/5FJT3CyH"/,
+    "home must link iOS TestFlight",
+  );
+  assert.match(
+    html,
+    /href="https:\/\/github\.com\/alexburlis\/omnyo\/releases\/download\/android\/Omnyo-Android\.apk"/,
+    "home must link the Android APK download",
+  );
+  assert.match(
+    html,
+    /Windows installers are unsigned/i,
+    "home must label Windows installers as unsigned",
+  );
+  assert.match(html, /TestFlight/, "home must label iOS TestFlight");
+  assert.match(
+    html,
+    /Android APK|Direct APK/i,
+    "home must label the Android APK",
+  );
+  assert.match(
+    html,
     /href="https:\/\/github\.com\/alexburlis\/omnyo\/releases"/,
     "home must link GitHub Releases",
   );

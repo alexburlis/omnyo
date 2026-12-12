@@ -19,11 +19,15 @@ import { DownloadButton } from "./download";
 import { GitHubButton, GitHubGlyph } from "./github";
 import { usePublicMacDownload } from "./mac-download-context";
 import {
+  ANDROID_DOWNLOAD_URL,
   BB_URL,
   GITHUB_URL,
+  IOS_TESTFLIGHT_URL,
+  LINUX_X64_DOWNLOAD_URL,
   MACOS_DOWNLOAD_URL,
   REPO_URL,
   TERMS_URL,
+  WINDOWS_X64_DOWNLOAD_URL,
   type PublicMacDownload,
 } from "./site";
 import { SWITCH_GUIDES, TOPIC_GUIDES } from "./site-links";
@@ -779,6 +783,39 @@ export function SiteFooter({
                 {resolved
                   ? `Download for Mac (v${resolved.version})`
                   : "Download for Mac"}
+              </a>
+            </li>
+            <li>
+              <a
+                href={WINDOWS_X64_DOWNLOAD_URL}
+                onClick={() =>
+                  sendSiteUsage({ name: "download_click", os: "windows" })
+                }
+              >
+                Windows (unsigned x64)
+              </a>
+            </li>
+            <li>
+              <a href={LINUX_X64_DOWNLOAD_URL}>Linux (x64 AppImage)</a>
+            </li>
+            <li>
+              <a
+                href={IOS_TESTFLIGHT_URL}
+                onClick={() =>
+                  sendSiteUsage({ name: "download_click", os: "ios" })
+                }
+              >
+                iOS (TestFlight)
+              </a>
+            </li>
+            <li>
+              <a
+                href={ANDROID_DOWNLOAD_URL}
+                onClick={() =>
+                  sendSiteUsage({ name: "download_click", os: "android" })
+                }
+              >
+                Android (APK)
               </a>
             </li>
             <li>

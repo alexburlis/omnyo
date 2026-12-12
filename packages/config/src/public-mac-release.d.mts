@@ -45,3 +45,5 @@ export const ANDROID_ALIAS_ASSET_NAME: string;
 export const ANDROID_METADATA_NAME: string;
 
 export const PUBLIC_ANDROID_RELEASE_URL: string;
+
+export const PUBLIC_IOS_TESTFLIGHT_URL: string;

@@ -5,6 +5,7 @@ import { sendSiteUsage } from "../analytics/usage";
 import { usePublicMacDownload } from "./mac-download-context";
 import {
   DIRECT_DOWNLOADS,
+  DOWNLOAD_DISCLOSURE,
   FALLBACK_DOWNLOAD,
   PLATFORMS_ANCHOR,
   PLATFORMS,
@@ -16,11 +17,11 @@ import type { PublicMacDownload } from "./site";
 const GLYPHS: Record<PlatformId, readonly string[]> = {
   mac: ["M5 6.5h14v9H5z", "M2.5 18.5h19"],
   windows: ["M3.5 5h17v11h-17z", "M9 20h6", "M12 16v4"],
+  linux: ["M4 5.5h16v13H4z", "M7.5 10l2.5 2-2.5 2", "M12 14h4"],
   ios: [
     "M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3Z",
     "M10.5 18.2h3",
   ],
-  web: ["M3.5 5.5h17v13h-17z", "M3.5 9.5h17", "M6.2 7.5h.01", "M8.6 7.5h.01"],
   android: [
     "M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3Z",
     "M12 5.8h.01",
@@ -116,14 +117,10 @@ export function DownloadButton({
             title={
               isMac && resolved
                 ? `Download Omnyo ${resolved.version} for Mac`
-                : undefined
+                : PLATFORMS.find((platform) => platform.id === entry.id)?.title
             }
             data-version={isMac && resolved ? resolved.version : undefined}
-            onClick={
-              href
-                ? () => sendSiteUsage({ name: "download_click", os: entry.id })
-                : undefined
-            }
+            onClick={href ? () => recordDownload(entry.id) : undefined}
           >
             {body}
           </a>
@@ -157,7 +154,7 @@ export function DownloadNote({ macDownload }: DownloadProps) {
 }
 
 function recordDownload(id: PlatformId): void {
-  if (id !== "web") sendSiteUsage({ name: "download_click", os: id });
+  if (id !== "linux") sendSiteUsage({ name: "download_click", os: id });
 }
 
 export function PlatformRail({ macDownload }: DownloadProps) {
@@ -180,7 +177,7 @@ export function PlatformRail({ macDownload }: DownloadProps) {
               )}
               <span className="get-rail-here">This device</span>
             </span>
-            {href ? <GetArrow kind="down" /> : null}
+            <GetArrow kind={platform.external ? "next" : "down"} />
           </>
         );
 
@@ -189,23 +186,28 @@ export function PlatformRail({ macDownload }: DownloadProps) {
             key={platform.id}
             className={`get-rail-item get-is--${platform.id}`}
           >
-            {href ? (
+            <a
+              className="get-rail-cell"
+              href={href}
+              title={
+                download
+                  ? `Download Omnyo ${download.version} for Mac`
+                  : platform.title
+              }
+              onClick={() => recordDownload(platform.id)}
+            >
+              {body}
+            </a>
+            {platform.secondary ? (
               <a
-                className="get-rail-cell"
-                href={href}
+                className="get-rail-alt"
+                href={platform.secondary.href}
+                title={platform.secondary.title}
                 onClick={() => recordDownload(platform.id)}
               >
-                {body}
+                {platform.secondary.label}
               </a>
-            ) : (
-              <span
-                className={
-                  platform.soon ? "get-rail-cell is-soon" : "get-rail-cell"
-                }
-              >
-                {body}
-              </span>
-            )}
+            ) : null}
           </li>
         );
       })}
@@ -224,10 +226,11 @@ export function DownloadPanel({ macDownload }: DownloadProps) {
       </div>
       <div className="get-all">
         <p className="get-all-label">
-          <span className="get-pick get-pick--mac">Or get it for</span>
+          <span className="get-pick get-pick--known">All platforms</span>
           <span className="get-pick get-pick--other">Choose your platform</span>
         </p>
         <PlatformRail macDownload={resolved} />
+        <p className="get-disclosure">{DOWNLOAD_DISCLOSURE}</p>
       </div>
     </div>
   );

@@ -26,7 +26,7 @@ const structuredData = (macDownload?: PublicMacDownload | null) =>
       url: `${SITE_URL}/`,
       description: PAGE_DESCRIPTION,
       applicationCategory: "DeveloperApplication",
-      operatingSystem: "macOS",
+      operatingSystem: "macOS, Windows, Linux, iOS, Android",
       downloadUrl: macDownload?.url ?? MACOS_DOWNLOAD_URL,
       ...(macDownload ? { softwareVersion: macDownload.version } : {}),
       license: "https://opensource.org/licenses/MIT",

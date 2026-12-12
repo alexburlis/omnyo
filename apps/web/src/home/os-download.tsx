@@ -12,10 +12,26 @@ type Os = "mac" | "windows" | "linux" | "ios" | "android";
 
 const NAMES: Record<Os, string> = {
   mac: "macOS",
-  windows: "Windows",
+  windows: "Windows (unsigned)",
   linux: "Linux",
-  ios: "iOS",
-  android: "Android",
+  ios: "iOS (TestFlight)",
+  android: "Android (APK)",
+};
+
+const BUTTON_LABELS: Record<Os, string> = {
+  mac: "Download",
+  windows: "Download (unsigned)",
+  linux: "Download AppImage",
+  ios: "Join TestFlight",
+  android: "Download APK",
+};
+
+const ARIA_LABELS: Record<Os, string> = {
+  mac: "Download Omnyo for macOS",
+  windows: "Download unsigned Omnyo Windows x64 installer",
+  linux: "Download Omnyo Linux x64 AppImage",
+  ios: "Join Omnyo on iOS via TestFlight",
+  android: "Download Omnyo Android APK",
 };
 
 const ALSO: Record<Os, readonly Os[]> = {
@@ -103,23 +119,26 @@ function Arrow() {
   );
 }
 
-function list(items: readonly Os[]) {
+function recordOsDownload(os: Os): void {
+  if (os !== "linux") sendSiteUsage({ name: "download_click", os });
+}
+
+function list(items: readonly Os[], macHref: string) {
   const last = items.length - 1;
 
-  return items.map((os, index) => (
-    <Fragment key={os}>
-      {index === 0 ? "" : index === last ? " and " : ", "}
-      <a
-        href={
-          os === "mac"
-            ? (platformHref("mac") ?? PLATFORMS_ANCHOR)
-            : PLATFORMS_ANCHOR
-        }
-      >
-        {NAMES[os]}
-      </a>
-    </Fragment>
-  ));
+  return items.map((os, index) => {
+    const href =
+      os === "mac" ? macHref : (platformHref(os) ?? PLATFORMS_ANCHOR);
+
+    return (
+      <Fragment key={os}>
+        {index === 0 ? "" : index === last ? " and " : ", "}
+        <a href={href} onClick={() => recordOsDownload(os)}>
+          {NAMES[os]}
+        </a>
+      </Fragment>
+    );
+  });
 }
 
 export function OsDownload({
@@ -135,35 +154,33 @@ export function OsDownload({
       {ORDER.map((os) => {
         const Mark = MARKS[os];
         const isMac = os === "mac";
+        const href = isMac ? macHref : (platformHref(os) ?? PLATFORMS_ANCHOR);
 
         return (
           <a
             key={os}
             className={`osd-btn osd-for--${os}`}
-            href={isMac ? macHref : PLATFORMS_ANCHOR}
+            href={href}
             aria-label={
               isMac && resolved
                 ? `Download Omnyo ${resolved.version} for macOS`
-                : `Download Omnyo for ${NAMES[os]}`
+                : ARIA_LABELS[os]
             }
             data-version={isMac && resolved ? resolved.version : undefined}
-            onClick={
-              isMac
-                ? () => sendSiteUsage({ name: "download_click", os: "mac" })
-                : undefined
-            }
+            onClick={() => recordOsDownload(os)}
           >
             <span className="osd-icon" aria-hidden="true">
               <Mark />
               <Arrow />
             </span>
-            <span className="osd-label">Download</span>
+            <span className="osd-label">{BUTTON_LABELS[os]}</span>
           </a>
         );
       })}
       {ORDER.map((os) => (
         <p key={os} className={`osd-also osd-for--${os}`}>
-          Also available on {list(ALSO[os])}
+          Also available on {list(ALSO[os], macHref)} ·{" "}
+          <a href={PLATFORMS_ANCHOR}>ARM64 &amp; all builds</a>
         </p>
       ))}
     </div>
