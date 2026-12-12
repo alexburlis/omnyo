@@ -1505,6 +1505,184 @@ describe("acp bridge: work the agent starts on its own", () => {
     expect(turnStatuses()).toEqual(["completed", "completed"]);
   });
 
+  const server = {
+    sessionUpdate: "tool_call",
+    toolCallId: "server",
+    kind: "execute",
+    status: "in_progress",
+    title: "Run command",
+    rawInput: {
+      command:
+        "cd mobile && env -u CI MODE=local pnpm exec expo start --dev-client --port 8081 > dev.log 2>&1",
+    },
+  };
+
+  const reply = (text: string) => ({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text },
+  });
+
+  const updates = (...events: unknown[]) =>
+    "turn-updates:" + JSON.stringify(events);
+
+  it("ends an Antigravity reply with a persistent server and isolates its late updates from the next turn", async () => {
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+    });
+
+    const answer = "Preview ready. ".repeat(200);
+    await env.completeTurnWith(
+      providerThreadId,
+      updates(server, reply(answer)),
+    );
+    expect(turnStatuses()).toEqual(["completed"]);
+    expect(env.agentMessageTexts()).toEqual([answer]);
+
+    const late = {
+      sessionUpdate: "tool_call_update",
+      toolCallId: server.toolCallId,
+    };
+
+    await env.completeTurnWith(
+      providerThreadId,
+      updates(
+        { ...late, status: "in_progress" },
+        { ...late, status: "completed" },
+        reply("Next reply"),
+      ),
+    );
+    expect(turnStatuses()).toEqual(["completed", "completed"]);
+    expect(env.agentMessageTexts()).toEqual([answer, "Next reply"]);
+
+    const commands = env
+      .threadEventsOfType("item/completed")
+      .filter(
+        (event) =>
+          (event.item as { type?: string }).type === "commandExecution",
+      );
+
+    expect(commands).toHaveLength(1);
+    expect(commands[0]?.item).not.toHaveProperty("exitCode", 0);
+  });
+
+  it("releases a pending server after a later command finished and the agent replied", async () => {
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+    });
+
+    await env.completeTurnWith(
+      providerThreadId,
+      updates(
+        { ...server, status: "pending" },
+        {
+          ...server,
+          toolCallId: "check",
+          status: "completed",
+          rawInput: { command: "pnpm test" },
+        },
+        reply("Checked the preview"),
+      ),
+    );
+    expect(turnStatuses()).toEqual(["completed"]);
+  });
+
+  it("keeps a server open when the prompt ends without a reply", async () => {
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+    });
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [{ type: "text", text: updates(server), mentions: [] }],
+    });
+    await env.waitFor(
+      () => env.threadEventsOfType("item/started").at(-1),
+      "server started",
+    );
+    await env.completeTurnWith(providerThreadId, "follow up");
+    await env.waitForTurnCompleted(1);
+    expect(turnStatuses()).toEqual(["interrupted", "completed"]);
+  });
+
+  it("reports a detached server failure without failing the next turn", async () => {
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+    });
+
+    await env.completeTurnWith(
+      providerThreadId,
+      updates(server, reply("Started")),
+    );
+    await env.completeTurnWith(
+      providerThreadId,
+      updates(
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: server.toolCallId,
+          status: "failed",
+        },
+        reply("Next reply"),
+      ),
+    );
+    expect(turnStatuses()).toEqual(["completed", "completed"]);
+    expect(env.threadEventsOfType("provider/warning")).toMatchObject([
+      { summary: "A background server failed after launch" },
+    ]);
+  });
+
+  it("keeps a genuine Antigravity build open alongside a persistent server until the build settles", async () => {
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+    });
+
+    vi.useFakeTimers({ toFake: [...FAKED_TIMERS] });
+
+    try {
+      const build = {
+        ...server,
+        toolCallId: "build",
+        rawInput: { command: "pnpm build" },
+      };
+
+      await env.sendTurn("turn/start", providerThreadId, {
+        input: [
+          {
+            type: "text",
+            text: updates(server, build, reply("Building")),
+            mentions: [],
+          },
+        ],
+      });
+      await env.waitFor(
+        () => env.agentMessageTexts().includes("Building") || undefined,
+        "build started",
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(turnStatuses()).toEqual([]);
+
+      await env.sendTurn("turn/steer", providerThreadId, {
+        expectedTurnId: "turn-1",
+        input: [
+          {
+            type: "text",
+            text: updates(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "build",
+                status: "completed",
+              },
+              reply("Built"),
+            ),
+            mentions: [],
+          },
+        ],
+      });
+      await env.waitForTurnCompleted();
+      expect(turnStatuses()).toEqual(["completed"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("opens a turn for unprompted output and closes it after a quiet window", async () => {
     const { providerThreadId } = await env.startThread();
     vi.useFakeTimers({ toFake: [...FAKED_TIMERS] });
