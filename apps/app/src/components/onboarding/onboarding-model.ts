@@ -60,6 +60,8 @@ export function onboardingSteps({
   );
 }
 
+export const STORAGE_RETENTION_PLUGIN_ID = "omnyo--storage-retention";
+
 export const ONBOARDING_PLUGIN_GROUPS: readonly {
   id: string;
   label: string;
@@ -109,7 +111,7 @@ export const ONBOARDING_PLUGIN_GROUPS: readonly {
       "workspace-github",
       "tidy",
       "leftover-processes",
-      "omnyo--storage-retention",
+      STORAGE_RETENTION_PLUGIN_ID,
       "stats",
       "omnyo--account-usage",
       "skill-discovery",

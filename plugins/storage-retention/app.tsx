@@ -1,4 +1,5 @@
 import { ProjectGitStatus, WorktreesSection } from "./src/worktrees/app.js";
+import { useGitCleanupNeedsYou } from "./src/worktrees/needs-you.js";
 import { toast } from "sonner";
 import { ManagedCleanupPanel } from "./managed-panel.js";
 import { HousekeepingPanel } from "./housekeeping-panel.js";
@@ -1653,6 +1654,7 @@ function StoragePage({
         )}
         <WorktreesSection
           key={hostId ?? "coordinator"}
+          autoOpenReview={jumpToWorktrees}
           hostId={hostId ?? primaryHostId ?? undefined}
           isCoordinator={!hostId || hostId === primaryHostId}
           machineName={
@@ -3105,6 +3107,10 @@ function StorageBreakdown({
 }
 
 export default definePluginApp((app) => {
+  app.slots.experimental_needsYouSource({
+    id: "git-cleanup",
+    useItems: () => useGitCleanupNeedsYou(PANEL),
+  });
   app.slots.experimental_appOverlay({
     id: "project-git-status",
     component: ProjectGitStatus,

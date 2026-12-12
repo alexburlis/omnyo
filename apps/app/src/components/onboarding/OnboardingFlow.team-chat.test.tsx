@@ -5,13 +5,17 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { appToast } from "@/components/ui/app-toast";
+import { sdk } from "@/lib/sdk";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { OnboardingFlow } from "./OnboardingFlow";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  role: "owner",
   setPluginEnabled: vi.fn(),
   createInviteMutateAsync: vi.fn(),
   updateWorkspaceMutateAsync: vi.fn(),
@@ -129,7 +133,12 @@ vi.mock("@/lib/team", () => ({
   TEAM_CHAT_PLUGIN_ID: "team-chat",
   TEAM_CHAT_PANEL_PATH: "chat",
   useTeamMe: () => ({
-    data: { hasTeam: false, workspaceName: "Team" },
+    data: {
+      role: mocks.role,
+      userId: "user-1",
+      hasTeam: false,
+      workspaceName: "Team",
+    },
   }),
   useUpdateWorkspaceName: () => ({
     mutateAsync: mocks.updateWorkspaceMutateAsync,
@@ -199,6 +208,109 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+
+describe("OnboardingFlow Git cleanup", () => {
+  const pluginId = "omnyo--storage-retention";
+  const off = { revision: 3, defaults: { branches: false, folders: false } };
+  const optIn = { name: "Enable cleanup" };
+
+  function show({ role = "owner", enabled = true, policy = off } = {}) {
+    mocks.role = role;
+    mocks.plugins.push({
+      id: pluginId,
+      name: "Storage & retention",
+      description: "Storage settings",
+      icon: "Folder",
+      enabled,
+    });
+    const request = vi.spyOn(sdk.plugins, "callRpc").mockResolvedValue(policy);
+    const { wrapper } = createQueryClientTestHarness();
+    const onClose = vi.fn();
+
+    render(
+      <OnboardingFlow initialStep="plugins" entry="replay" onClose={onClose} />,
+      { wrapper },
+    );
+
+    return { request, onClose };
+  }
+
+  afterEach(() => {
+    mocks.role = "owner";
+    mocks.plugins = mocks.plugins.filter((plugin) => plugin.id !== pluginId);
+    vi.restoreAllMocks();
+  });
+
+  it("only sends the explicit opt-in and reviewed revision, leaving overrides on the server", async () => {
+    const success = vi.spyOn(appToast, "success").mockReturnValue("saved");
+    const { request } = show();
+    const button = await screen.findByRole("button", optIn);
+
+    expect(
+      screen.getByText(/merged local branches and their clean/),
+    ).toBeTruthy();
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        pluginId,
+        method: "getGitRetention",
+        input: null,
+      }),
+    );
+    request.mockResolvedValueOnce({
+      revision: 4,
+      defaults: { branches: true, folders: true },
+    });
+    fireEvent.click(button);
+    await waitFor(() => expect(success).toHaveBeenCalledOnce());
+    expect(request).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        pluginId,
+        method: "setGitRetention",
+        input: { revision: 3, change: { kind: "onboarding" } },
+      }),
+    );
+    expect(screen.queryByRole("button", optIn)).toBeNull();
+    expect(mocks.setPluginEnabled).not.toHaveBeenCalled();
+  });
+
+  it("leaves cleanup off when declined or skipped", async () => {
+    const { request, onClose } = show();
+    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("button", optIn)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it.each([{ role: "member" }, { role: "admin" }, { enabled: false }])(
+    "does not read or offer cleanup when unavailable %o",
+    (options) => {
+      const { request } = show(options);
+      expect(screen.queryByRole("button", optIn)).toBeNull();
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports a rejected opt-in and respects a concurrent partial choice", async () => {
+    const error = vi.spyOn(appToast, "error").mockReturnValue("failed");
+    const { request } = show();
+    const button = await screen.findByRole("button", optIn);
+    request
+      .mockRejectedValueOnce(new Error("Policy changed"))
+      .mockResolvedValue({
+        revision: 4,
+        defaults: { branches: false, folders: true },
+      });
+    fireEvent.click(button);
+    await waitFor(() => expect(error).toHaveBeenCalledOnce());
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({ method: "getGitRetention" }),
+    );
+    expect(screen.queryByRole("button", optIn)).toBeNull();
+  });
 });
 
 describe("OnboardingFlow Team Chat & Analytics steps", () => {

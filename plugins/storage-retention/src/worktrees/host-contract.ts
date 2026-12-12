@@ -1,6 +1,7 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { ownerRpcContract as rpcContract } from "./contract.js";
+import { verifiedCandidate } from "./retention-policy.js";
 
 export const ownerMetadata = z.object({
   hostId: z.string().min(1),
@@ -38,6 +39,10 @@ function owned<I extends z.ZodType, O extends z.ZodType>(method: {
 }
 
 export const hostContract = defineRpcContract({
+  cleanIntegrated: owned({
+    input: verifiedCandidate,
+    output: rpcContract.cleanSaved.output,
+  }),
   inventory: owned(rpcContract.inventory),
   cleanSaved: owned(rpcContract.cleanSaved),
   catalog: owned(rpcContract.catalog),

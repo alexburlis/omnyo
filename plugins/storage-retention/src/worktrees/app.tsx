@@ -18,6 +18,7 @@ import type { Repo } from "./git";
 import type { CleanupItem } from "./cleanup-plan";
 import type { CleanupOutcome } from "./contract";
 import { SidebarStatus } from "./sidebar";
+import { GitRetentionPanel } from "./git-retention-panel";
 import "./style.css";
 
 type Selection = {
@@ -398,11 +399,13 @@ export function WorktreesSection({
   machineName,
   hostId,
   isCoordinator = true,
+  autoOpenReview = false,
   onSummaryChange,
 }: {
   machineName?: string;
   hostId?: string;
   isCoordinator?: boolean;
+  autoOpenReview?: boolean;
   onSummaryChange: (summary: string) => void;
 }) {
   const rpc = useRpc<typeof rpcContract>();
@@ -1022,6 +1025,9 @@ export function WorktreesSection({
           </Button>
         </div>
       </header>
+      {isCoordinator && (
+        <GitRetentionPanel refresh={refresh} autoOpenReview={autoOpenReview} />
+      )}
       <div className="wt-toolbar">
         <div className="wt-filters" aria-label="Inventory status">
           {(
@@ -1578,7 +1584,8 @@ export function WorktreesSection({
                           {
                             label: "Inspect changes",
                             disabled: !repo?.base || w.missing || w.bare,
-                            onSelect: () => open(entry, w.path, "working", null),
+                            onSelect: () =>
+                              open(entry, w.path, "working", null),
                           },
                           {
                             label: "Copy folder path",

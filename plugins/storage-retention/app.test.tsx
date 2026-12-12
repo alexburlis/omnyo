@@ -14,7 +14,12 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { z } from "zod";
 import { policySchema, storageRpc } from "./src/contract.js";
 import { rpcContract as worktreesRpc } from "./src/worktrees/contract.js";
-import type { SavedScan } from "./src/worktrees/contract.js";
+import type {
+  GitRetention,
+  GitRetentionUpdate,
+  GitReview,
+  SavedScan,
+} from "./src/worktrees/contract.js";
 import { makeSystemConfig } from "../../apps/app/src/test/fixtures/system-config.js";
 import type { State } from "./src/contract.js";
 import type { HostStorageListResponse } from "./src/storage-types.js";
@@ -27,10 +32,27 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const cleanupOff: GitRetention = {
+  revision: 0,
+  defaults: { branches: false, folders: false, protectedBranches: [] },
+  projects: [],
+};
+
 function fixture(
   subPath = "host_test",
-  options: { primaryHostId?: string; snapshot?: SavedScan } = {},
+  options: {
+    primaryHostId?: string;
+    snapshot?: SavedScan;
+    gitRetention?: GitRetention;
+    gitReview?: GitReview;
+  } = {},
 ) {
+  const getGitRetention = vi.fn(async () => options.gitRetention ?? cleanupOff);
+  const getGitReview = vi.fn(async () => options.gitReview ?? null);
+
+  const setGitRetention =
+    vi.fn<(input: GitRetentionUpdate) => Promise<GitRetention>>();
+
   const worktreeState: z.infer<typeof worktreesRpc.savedScan.output> = {
     snapshot: options.snapshot ?? null,
     lastError: null,
@@ -163,6 +185,11 @@ function fixture(
     { subPath },
     {
       rpc: {
+        getGitRetention,
+        getGitReview,
+        setGitRetention: (input) =>
+          setGitRetention(worktreesRpc.setGitRetention.input.parse(input)),
+        projects: () => [{ id: "proj_fixture", name: "Fixture project" }],
         savedScan: () => worktreeState,
         files: () => [],
         cleanSaved: (input) =>
@@ -224,6 +251,9 @@ function fixture(
 
   return {
     slot,
+    setGitRetention,
+    getGitRetention,
+    getGitReview,
     configure,
     remove,
     start,
@@ -906,6 +936,192 @@ it("keeps the selected machine report inside the dashboard", async () => {
   expect(slot.navigateCalls).toEqual([]);
 });
 
+it("opts into automatic worktree and branch cleanup separately without running manual cleanup", async () => {
+  const { slot, setGitRetention, cleanSaved } = fixture("");
+  const page = within(slot.container);
+  fireEvent.click(await page.findByText("Automatic cleanup"));
+
+  const folders = await page.findByRole("switch", {
+    name: "Remove clean, unused worktrees",
+  });
+
+  const branches = page.getByRole("switch", {
+    name: "Delete merged local branches",
+  });
+
+  expect(folders.getAttribute("aria-checked")).toBe("false");
+  expect(branches.getAttribute("aria-checked")).toBe("false");
+  expect(setGitRetention).not.toHaveBeenCalled();
+
+  const defaults = { ...cleanupOff.defaults, folders: true };
+  setGitRetention.mockResolvedValueOnce({
+    revision: 1,
+    defaults,
+    projects: [],
+  });
+  fireEvent.click(folders);
+  await waitFor(() =>
+    expect(page.getByText("Auto-remove worktrees")).toBeTruthy(),
+  );
+  expect(setGitRetention).toHaveBeenCalledExactlyOnceWith({
+    revision: 0,
+    change: { kind: "defaults", ...defaults },
+  });
+
+  setGitRetention.mockRejectedValueOnce(new Error("Settings changed"));
+  fireEvent.click(branches);
+  await waitFor(() =>
+    expect(
+      document.querySelector("[data-sonner-toast]")?.textContent,
+    ).toContain("Settings changed"),
+  );
+  expect(setGitRetention).toHaveBeenLastCalledWith({
+    revision: 1,
+    change: { kind: "defaults", ...defaults, branches: true },
+  });
+  expect(branches.getAttribute("aria-checked")).toBe("false");
+  expect(folders.getAttribute("aria-checked")).toBe("true");
+  expect(cleanSaved).not.toHaveBeenCalled();
+});
+
+it("keeps project exceptions separate from inherited cleanup and global branch protection", async () => {
+  const defaults = {
+    folders: false,
+    branches: true,
+    protectedBranches: ["release"],
+  };
+
+  const gitRetention = { revision: 2, defaults, projects: [] };
+  const { slot, setGitRetention } = fixture("worktrees", { gitRetention });
+  const page = within(slot.container);
+
+  await page.findByRole("option", { name: "Fixture project" });
+  fireEvent.change(page.getByRole("combobox", { name: "Cleanup scope" }), {
+    target: { value: "proj_fixture" },
+  });
+
+  const folders = page.getByRole("combobox", {
+    name: "Remove clean, unused worktrees",
+  });
+
+  const branches = page.getByRole("combobox", {
+    name: "Delete merged local branches",
+  });
+
+  expect(
+    within(folders).getByRole("option", { name: "Default (off)" }),
+  ).toBeTruthy();
+  expect(
+    within(branches).getByRole("option", { name: "Default (on)" }),
+  ).toBeTruthy();
+  expect(page.getByText(/Protected for all projects · release/)).toBeTruthy();
+  expect(
+    page.queryByRole("button", { name: "Remove protection for release" }),
+  ).toBeNull();
+
+  const project = {
+    projectId: "proj_fixture",
+    branches: false,
+    folders: null,
+    protectedBranches: [],
+  };
+
+  setGitRetention.mockResolvedValueOnce({
+    revision: 3,
+    defaults,
+    projects: [project],
+  });
+  fireEvent.change(branches, { target: { value: "off" } });
+  await page.findByText(/1 project override/);
+  expect(setGitRetention).toHaveBeenCalledExactlyOnceWith({
+    revision: 2,
+    change: { kind: "project", ...project },
+  });
+
+  const protectedProject = {
+    ...project,
+    protectedBranches: ["shipping/stable"],
+  };
+
+  setGitRetention.mockResolvedValueOnce({
+    revision: 4,
+    defaults,
+    projects: [protectedProject],
+  });
+  fireEvent.change(
+    page.getByRole("textbox", { name: "Branch name to protect" }),
+    {
+      target: { value: "shipping/stable" },
+    },
+  );
+  fireEvent.click(page.getByRole("button", { name: "Protect" }));
+  await waitFor(() =>
+    expect(
+      page
+        .getByRole("button", { name: "Remove protection for shipping/stable" })
+        .hasAttribute("disabled"),
+    ).toBe(false),
+  );
+  expect(setGitRetention).toHaveBeenLastCalledWith({
+    revision: 3,
+    change: { kind: "project", ...protectedProject },
+  });
+
+  const restored = { ...protectedProject, branches: null };
+  setGitRetention.mockResolvedValueOnce({
+    revision: 5,
+    defaults,
+    projects: [restored],
+  });
+  fireEvent.change(branches, { target: { value: "inherit" } });
+  await waitFor(() => expect(branches.hasAttribute("disabled")).toBe(false));
+  expect(setGitRetention).toHaveBeenLastCalledWith({
+    revision: 4,
+    change: { kind: "project", ...restored },
+  });
+});
+
+it("opens the worktree review and refreshes settings and review items together after a scan", async () => {
+  const { slot, getGitReview, getGitRetention, setGitRetention } = fixture(
+    "worktrees",
+    {
+      gitReview: {
+        checkedAt: "2026-12-11T00:00:00Z",
+        items: [
+          {
+            projectId: "proj_fixture",
+            repo: "/fixture/repo",
+            branch: "old-topic",
+            reason: "No pull request after 7 days",
+          },
+        ],
+        issues: ["GitHub is unavailable for another repository"],
+      },
+    },
+  );
+
+  const page = within(slot.container);
+  const review = await page.findByRole("region", { name: "Cleanup review" });
+  expect(review.textContent).toContain("old-topic");
+  expect(review.textContent).toContain("No pull request after 7 days");
+  expect(review.textContent).toContain(
+    "GitHub is unavailable for another repository",
+  );
+  getGitReview.mockResolvedValue(null);
+  getGitRetention.mockResolvedValue({
+    revision: 1,
+    defaults: { ...cleanupOff.defaults, branches: true },
+    projects: [],
+  });
+
+  await act(async () => {
+    await slot.emitRealtime("scan-changed", null);
+  });
+  await page.findByText("Auto-remove branches");
+  expect(page.queryByText("old-topic")).toBeNull();
+  expect(setGitRetention).not.toHaveBeenCalled();
+});
+
 function cleanupSnapshot(): SavedScan {
   const shared = {
     projectId: "proj_fixture",
@@ -1137,6 +1353,7 @@ it("keeps protected external worktrees without offering forced removal", async (
   fireEvent.click(
     await page.findByRole("button", { name: "Remove worktree: protected" }),
   );
+  expect(page.queryByText("Automatic cleanup")).toBeNull();
   expect(removeWorktree).not.toHaveBeenCalled();
   fireEvent.click(
     within(page.getByRole("region", { name: "Confirm cleanup" })).getByRole(

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { promisify } from "node:util";
+import type { Candidate } from "./retention-policy.js";
 import { readdir, realpath, access, open, stat } from "node:fs/promises";
 import { resolve, join, relative, isAbsolute, dirname, sep } from "node:path";
 import {
@@ -51,6 +52,7 @@ export async function git(
   args: string[],
   maxBuffer = 4 * 1024 * 1024,
   gitEnvironment: NodeJS.ProcessEnv = {},
+  stdin?: string,
 ) {
   hostSignal.getStore()?.throwIfAborted();
 
@@ -65,7 +67,7 @@ export async function git(
   try {
     hostSignal.getStore()?.throwIfAborted();
 
-    const result = await execute(
+    const processResult = execute(
       "git",
       ["--no-optional-locks", "-C", cwd, ...args],
       {
@@ -82,7 +84,15 @@ export async function git(
       },
     );
 
-    return result.stdout;
+    if (stdin !== undefined) {
+      const input = processResult.child.stdin;
+
+      if (!input) throw new Error("Cannot write Git transaction");
+      input.on("error", () => processResult.child.kill());
+      input.end(stdin);
+    }
+
+    return (await processResult).stdout;
   } finally {
     const next = cleanupGitWaiters.shift() ?? gitWaiters.shift();
 
@@ -929,12 +939,62 @@ function originBaseline(repo: string) {
   );
 }
 
+export async function githubOrigin(repo: string) {
+  const raw = await git(repo, ["remote", "get-url", "--all", "origin"]).catch(
+    () => null,
+  );
+
+  if (!raw) return null;
+
+  const match =
+    /^(?:git@github\.com:|(?:ssh:\/\/git@|https:\/\/)github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?$/iu.exec(
+      raw.trim(),
+    );
+
+  return match?.[1].toLowerCase() ?? null;
+}
+
 function localBaseline(branches: string[]) {
   return branches.includes("main")
     ? "main"
     : branches.includes("master")
       ? "master"
       : null;
+}
+
+async function hasOperation(directory: string) {
+  if (!isAbsolute(directory))
+    throw new Error("Cannot resolve worktree Git metadata");
+
+  const present = await Promise.all(
+    WORKTREE_OPERATION_MARKERS.map((marker) =>
+      access(join(directory, marker)).then(
+        () => true,
+        (cause) => {
+          if (!missingFile.safeParse(cause).success) throw cause;
+
+          return false;
+        },
+      ),
+    ),
+  );
+
+  return present.some(Boolean);
+}
+
+export async function assertBranchUnused(repo: string, branch: string) {
+  for (const w of await worktreeRecords(repo)) {
+    if (w.branch === branch) throw new Error("Branch is in use.");
+
+    if (!w.branch && !w.bare) {
+      const directory = (
+        await git(w.path, ["rev-parse", "--absolute-git-dir"])
+      ).trim();
+
+      if (await hasOperation(directory))
+        throw new Error("Active Git operation.");
+    }
+  }
 }
 
 function gitCommonDirectory(repo: string) {
@@ -1091,11 +1151,29 @@ function chatWorktrees(
     );
 }
 
+export function inspectIntegration(
+  candidate: Candidate,
+  protectedPaths: string[],
+  chatTargets: ReadonlySet<string>,
+) {
+  return inspectTargets(
+    candidate.repo,
+    protectedPaths,
+    false,
+    { kind: "integration", candidate },
+    chatTargets,
+  );
+}
+
 async function inspectTargets(
   repo: string,
   protectedPaths: string[],
   includeStorage: boolean,
-  target?: CleanupTarget | { kind: "cleanup" } | BranchBatch,
+  target?:
+    | CleanupTarget
+    | { kind: "cleanup" }
+    | BranchBatch
+    | { kind: "integration"; candidate: Candidate },
   chatTargets?: ReadonlySet<string>,
 ) {
   const measurement =
@@ -1115,7 +1193,7 @@ async function inspectTargets(
         }),
       ),
       originBaseline(repo),
-      includeStorage || measurement
+      includeStorage || measurement || target?.kind === "integration"
         ? gitCommonDirectory(repo)
         : Promise.resolve(null),
     ]);
@@ -1293,9 +1371,31 @@ async function inspectTargets(
   const retainedHeads = retained.map((ref) => ref.head);
   const preservedHeads = new Set(preservation.keys());
 
+  const integration = target?.kind === "integration" ? target.candidate : null;
+
+  if (integration) {
+    const { pull, retainedHead } = integration;
+    const source = refs.find((ref) => ref.name === pull.branch);
+
+    if (
+      !source ||
+      source.head !== pull.head ||
+      refsByName.get(pull.base) !== retainedHead ||
+      (source.upstream &&
+        source.upstream !== `refs/remotes/origin/${pull.branch}`)
+    )
+      throw new Error("Branch or upstream changed since verification.");
+    retainedHeads.push(pull.head);
+    preservedHeads.add(pull.head);
+    preservation.set(pull.head, pull.base);
+    retainedNames.delete(pull.branch);
+  }
+
   const selectedWorktrees = records.flatMap((w, index) =>
     !target ||
     target.kind === "cleanup" ||
+    (target.kind === "integration" &&
+      w.branch === target.candidate.pull.branch) ||
     (target.kind === "folder" && target.name === w.path)
       ? [{ w, index }]
       : [],
@@ -1408,23 +1508,7 @@ async function inspectTargets(
           const metadataDirectory = requireGitOutput(directory).trim();
           gitDirectory = metadataDirectory;
 
-          if (!isAbsolute(metadataDirectory))
-            throw new Error("Cannot resolve worktree Git metadata");
-
-          const present = await Promise.all(
-            WORKTREE_OPERATION_MARKERS.map((marker) =>
-              access(join(metadataDirectory, marker)).then(
-                () => true,
-                (cause) => {
-                  if (!missingFile.safeParse(cause).success) throw cause;
-
-                  return false;
-                },
-              ),
-            ),
-          );
-
-          operation = present.some(Boolean);
+          operation = await hasOperation(metadataDirectory);
 
           ({ ahead: count, behind } = await comparison(w.head));
 
@@ -1588,6 +1672,8 @@ async function inspectTargets(
     (ref) =>
       !target ||
       target.kind === "cleanup" ||
+      (target.kind === "integration" &&
+        target.candidate.pull.branch === ref.name) ||
       (target.kind === "branch" && target.name === ref.name) ||
       (target.kind === "branchBatch" && target.bases.has(ref.name)),
   );
@@ -1686,7 +1772,11 @@ async function inspectTargets(
               ? "Recovery changes match retained commits · Original commit IDs kept"
               : "Unique commits in branch history",
           );
-        } else if (upstream && !(await mergedIntoUpstream(head, upstream)))
+        } else if (
+          !integration &&
+          upstream &&
+          !(await mergedIntoUpstream(head, upstream))
+        )
           reasons.push("Not merged into its upstream");
       } catch {
         reasons.push("Cannot verify Git deletion check");
@@ -1696,6 +1786,16 @@ async function inspectTargets(
     return {
       name,
       head,
+      ...((includeStorage || integration) && commonDirectory
+        ? {
+            lastActivityAt: await stat(
+              join(commonDirectory, "logs", "refs", "heads", name),
+            ).then(
+              (entry) => Math.floor(entry.mtimeMs),
+              () => null,
+            ),
+          }
+        : {}),
       ...(await comparison(head)),
       worktrees: paths,
       deleteReady: reasons.length === 0,
@@ -1720,7 +1820,14 @@ async function inspectTargets(
     ),
   );
 
-  return { path: repo, base, baseRef, branches, worktrees };
+  return {
+    path: repo,
+    base,
+    baseRef,
+    branches,
+    worktrees,
+    ...(includeStorage ? { githubRepo: await githubOrigin(repo) } : {}),
+  };
 }
 
 export async function inspectSidebarRepo(repo: string) {

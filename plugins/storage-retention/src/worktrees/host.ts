@@ -111,6 +111,8 @@ export default experimental_defineHostEntry({
   contract: hostContract,
   experimental_signals: hostSignals,
   handlers: {
+    cleanIntegrated: ({ request, metadata }, context) =>
+      invoke(metadata, context, () => service.cleanIntegrated(request), false),
     cleanSaved: ({ request, metadata }, context) =>
       invoke(metadata, context, () => service.cleanSaved(request), false),
     inventory: ({ request, metadata }, context) =>

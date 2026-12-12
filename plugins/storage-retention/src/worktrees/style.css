@@ -118,7 +118,7 @@
   position: relative;
   display: flex;
 }
-.wt-sort select,
+.wt-select select,
 .wt-toolbar input {
   height: 36px;
   width: 100%;
@@ -130,7 +130,7 @@
   font-size: var(--text-sm);
   padding: 0 10px;
 }
-.wt-sort select {
+.wt-select select {
   appearance: none;
   padding-inline-end: 30px;
   cursor: pointer;
@@ -665,7 +665,7 @@ details[open]
     grid-column: 1;
     grid-row: 3;
   }
-  .wt-sort select,
+  .wt-select select,
   .wt-toolbar input {
     font-size: var(--text-base);
   }
