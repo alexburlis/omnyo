@@ -2,7 +2,7 @@ import { createDesktopReleaseConfig } from "./desktop-release-channel.mjs";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { stringify } from "yaml";
 import {
   FEED_NAME,
@@ -11,16 +11,15 @@ import {
 } from "@omnyo/config/public-mac-release";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import {
-  readRuntimeIdentity,
-  verifyRuntimeIdentity,
-} from "@omnyo/server-archive/runtime-identity";
+  inspectDownloadedPrivateLinuxUpdate,
+  inspectInstalledPrivateLinuxUpdate,
+} from "../src/private-linux-update-artifact.js";
 import {
   inspectDownloadedPrivateUpdate,
   inspectInstalledPrivateUpdate,
   verifyPrivateUpdateArchiveMatchesApp,
 } from "../src/private-update-artifact.js";
 import {
-  nativeNumericVersion,
   PRIVATE_UPDATE_TEAM_ID,
   type PrivateReleaseInfo,
 } from "../src/private-update-config.js";
@@ -212,26 +211,22 @@ try {
   } else {
     gate = "installed identity";
 
-    const runtimeRoot = join(
-      appRoot,
-      "resources",
-      "app.asar.unpacked",
-      "node_modules",
-      "omnyo-app",
-    );
+    const installed = await inspectInstalledPrivateLinuxUpdate(appRoot);
 
-    const identity = await readRuntimeIdentity(runtimeRoot);
-    await verifyRuntimeIdentity(runtimeRoot, identity);
-
-    if (identity.hostDaemonProtocolVersion !== HOST_DAEMON_PROTOCOL_VERSION)
-      throw new Error("Linux runtime protocol version differs");
+    if (
+      installed.appId !== expectedAppId ||
+      installed.protocolVersion !== HOST_DAEMON_PROTOCOL_VERSION ||
+      !installed.runtimeSha256 ||
+      !installed.desktopSha256 ||
+      !installed.executableSha256
+    )
+      throw new Error("Linux installed identity does not match release policy");
 
     gate = "archive binding";
     const { sha512, size } = await computeSha512(file);
-    const version = nativeNumericVersion(identity.runtimeVersion);
 
     release = {
-      version,
+      version: installed.version,
       releaseDate: new Date().toISOString(),
       files: [
         {
@@ -241,14 +236,24 @@ try {
         },
       ],
       omnyoPrivate: {
-        appId: expectedAppId,
+        appId: installed.appId,
         teamId: "",
         platform: "linux",
-        runtimeSha256: identity.runtimeSha256,
-        runtimeVersion: identity.runtimeVersion,
-        protocolVersion: identity.hostDaemonProtocolVersion,
+        runtimeSha256: installed.runtimeSha256,
+        desktopSha256: installed.desktopSha256,
+        executableSha256: installed.executableSha256,
+        runtimeVersion: installed.runtimeVersion,
+        protocolVersion: installed.protocolVersion,
       },
     };
+
+    await inspectDownloadedPrivateLinuxUpdate({
+      file,
+      release,
+      currentVersion: "0.0.0",
+      expectedAppId,
+      expectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+    });
   }
 
   gate = "output creation";

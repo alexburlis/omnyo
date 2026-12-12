@@ -65,6 +65,10 @@ import {
   readPrivateUpdateConfig,
 } from "./private-update-config.js";
 import {
+  inspectDownloadedPrivateLinuxUpdate,
+  inspectInstalledPrivateLinuxUpdate,
+} from "./private-linux-update-artifact.js";
+import {
   inspectDownloadedPrivateUpdate,
   inspectInstalledPrivateUpdate,
 } from "./private-update-artifact.js";
@@ -4211,9 +4215,13 @@ async function runDesktopApp(): Promise<void> {
           ? await inspectInstalledPrivateWindowsUpdate(
               dirname(process.execPath),
             )
-          : await inspectInstalledPrivateUpdate(
-              resolve(process.execPath, "../../.."),
-            );
+          : desktopPlatform === "linux"
+            ? await inspectInstalledPrivateLinuxUpdate(
+                dirname(process.execPath),
+              )
+            : await inspectInstalledPrivateUpdate(
+                resolve(process.execPath, "../../.."),
+              );
 
       if (
         installed.appId !== expectedAppId ||
@@ -4259,7 +4267,9 @@ async function runDesktopApp(): Promise<void> {
 
   if (
     DESKTOP_RELEASE_CHANNEL === "public-beta" &&
-    (desktopPlatform === "macos" || desktopPlatform === "windows")
+    (desktopPlatform === "macos" ||
+      desktopPlatform === "windows" ||
+      desktopPlatform === "linux")
   )
     privateFeed = publicBetaUpdateFeed(desktopPlatform, process.arch);
 
@@ -4277,6 +4287,7 @@ async function runDesktopApp(): Promise<void> {
       shouldEnableDesktopAutoUpdate({
         env: process.env,
         isPackaged: app.isPackaged,
+        platform: desktopPlatform,
       }),
     forceDevUpdateConfig:
       !app.isPackaged && process.env.OMNYO_DESKTOP_AUTO_UPDATE === "1",
@@ -4286,7 +4297,11 @@ async function runDesktopApp(): Promise<void> {
     updater: createElectronAutoUpdaterAdapter(autoUpdater),
   });
 
-  if (desktopPlatform === "macos" || desktopPlatform === "windows") {
+  if (
+    desktopPlatform === "macos" ||
+    desktopPlatform === "windows" ||
+    desktopPlatform === "linux"
+  ) {
     let installCandidate: ReturnType<
       DesktopAutoUpdateService["getDownloadedCandidate"]
     > | null = null;
@@ -4330,7 +4345,9 @@ async function runDesktopApp(): Promise<void> {
         const inspect =
           desktopPlatform === "windows"
             ? inspectDownloadedPrivateWindowsUpdate
-            : inspectDownloadedPrivateUpdate;
+            : desktopPlatform === "linux"
+              ? inspectDownloadedPrivateLinuxUpdate
+              : inspectDownloadedPrivateUpdate;
 
         const artifact = await inspect({
           ...installCandidate,
@@ -4350,6 +4367,7 @@ async function runDesktopApp(): Promise<void> {
 
           if (
             desktopPlatform === "windows" ||
+            desktopPlatform === "linux" ||
             stagedNativeCandidate === installCandidate
           ) {
             resolveStage();
@@ -4401,7 +4419,16 @@ async function runDesktopApp(): Promise<void> {
         stoppingForQuit = true;
         await finishQuit();
       },
-      quitAndInstall: () => autoUpdater.quitAndInstall(),
+      quitAndInstall: () => {
+        if (desktopPlatform === "linux") {
+          app.releaseSingleInstanceLock();
+          autoUpdater.quitAndInstall(false, true);
+
+          return;
+        }
+
+        autoUpdater.quitAndInstall();
+      },
     });
   }
 

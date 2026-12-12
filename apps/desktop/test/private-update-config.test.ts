@@ -209,6 +209,59 @@ describe("private numeric release and artifact contract", () => {
       ),
     ).toThrow();
   });
+
+  it("accepts only Linux AppImage metadata with complete digests on the Linux feed", () => {
+    const linuxRelease = {
+      ...release,
+      files: [{ ...release.files[0], url: "omnyo-0.46.2-arm64.AppImage" }],
+      omnyoPrivate: {
+        ...release.omnyoPrivate,
+        appId: "dev.omnyo.beta",
+        platform: "linux",
+        teamId: "",
+        runtimeSha256: "a".repeat(64),
+        desktopSha256: "b".repeat(64),
+        executableSha256: "c".repeat(64),
+      },
+    };
+
+    expect(
+      parsePrivateReleaseInfo(
+        linuxRelease,
+        baseUrl,
+        "0.46.1",
+        "dev.omnyo.beta",
+        "linux",
+      )?.files[0]?.url,
+    ).toMatch(/\.AppImage$/);
+    expect(() =>
+      parsePrivateReleaseInfo(
+        {
+          ...linuxRelease,
+          omnyoPrivate: {
+            ...linuxRelease.omnyoPrivate,
+            desktopSha256: undefined,
+          },
+        },
+        baseUrl,
+        "0.46.1",
+        "dev.omnyo.beta",
+        "linux",
+      ),
+    ).toThrow("Private update release is invalid (linux-metadata)");
+    expect(() =>
+      parsePrivateReleaseInfo(
+        {
+          ...linuxRelease,
+          files: [{ ...linuxRelease.files[0], url: "omnyo-0.46.2.exe" }],
+        },
+        baseUrl,
+        "0.46.1",
+        "dev.omnyo.beta",
+        "linux",
+      ),
+    ).toThrow("Private update release is invalid (file-name)");
+  });
   it("accepts a newer numeric private release with a bounded same-feed ZIP digest", () => {
     const result = parsePrivateReleaseInfo(
       release,

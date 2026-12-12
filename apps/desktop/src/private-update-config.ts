@@ -220,7 +220,9 @@ export function parsePrivateReleaseInfo(
       if (
         release.omnyoPrivate.platform !== "linux" ||
         release.omnyoPrivate.teamId !== "" ||
-        release.omnyoPrivate.runtimeSha256 === undefined
+        release.omnyoPrivate.runtimeSha256 === undefined ||
+        release.omnyoPrivate.desktopSha256 === undefined ||
+        release.omnyoPrivate.executableSha256 === undefined
       ) {
         gate = "linux-metadata";
         throw new Error();

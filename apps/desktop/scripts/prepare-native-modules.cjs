@@ -724,7 +724,7 @@ async function afterPack(context) {
     platform,
   );
 
-  if (platform === "win32") {
+  if (platform === "win32" || platform === "linux") {
     const { createHash } = require("node:crypto");
     const executable = path.basename(appBinary);
     await writeFile(
