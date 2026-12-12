@@ -603,6 +603,22 @@ function existingSelectionMatches(
   );
 }
 
+export async function claudeSessionRoot(
+  dataDir: string,
+  profileId: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const root = profileRoot(dataDir);
+  const profile = await loadProfile(root, profileId);
+
+  if (!existingSelectionMatches(profile, env))
+    unavailable("The existing Claude configuration changed.");
+
+  return profile.location.kind === "separate"
+    ? path.join(profilePath(root, profile.id), "claude")
+    : profile.location.configuration;
+}
+
 async function launchConfig(
   root: string,
   profile: StoredProfile,

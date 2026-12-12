@@ -680,11 +680,16 @@ export function buildThreadStopCommand(
 }
 
 export function buildThreadStorageDeleteCommand(args: {
+  nativeSessions?: Extract<
+    HostDaemonCommand,
+    { type: "thread.storage.delete" }
+  >["nativeSessions"];
   environmentId: string;
   threadId: string;
 }): Extract<HostDaemonCommand, { type: "thread.storage.delete" }> {
   return {
     type: "thread.storage.delete",
+    ...(args.nativeSessions ? { nativeSessions: args.nativeSessions } : {}),
     environmentId: args.environmentId,
     threadId: args.threadId,
   };

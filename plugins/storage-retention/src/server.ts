@@ -169,6 +169,7 @@ export default function plugin(api: PluginApi) {
       Date.now() - ranAt < ARCHIVE_CLEANUP_INTERVAL_MS
     )
       return;
+    await service.readPolicy();
     await api.storage.kv.set(ARCHIVE_CLEANUP_RAN_AT_KEY, Date.now());
     await storage.clearPendingArchives(cleanupEnabled);
   });

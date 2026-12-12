@@ -56,6 +56,10 @@ const localStages = [
   ...independentLocalStages,
 ];
 
+const scheduledLocalStages = localStages.filter(
+  (name) => name !== "cold-cache",
+);
+
 const engineResultSchema = z.object({
   schema: z.literal(1),
   runId: z.uuid(),
@@ -445,6 +449,9 @@ export function createHousekeepingHost(options: {
       path.join(directory, `${run.id}.json`),
       "--expected-bindings",
       registration.bindingsDigest,
+      ...(operation === "run"
+        ? scheduledLocalStages.flatMap((name) => ["--stage", name])
+        : []),
       ...(registration.bindings.namedPolicies["docker-kasten"] === undefined
         ? []
         : [
@@ -914,7 +921,7 @@ export function createHousekeepingHost(options: {
           revision,
           bindings: current,
           bindingsDigest: housekeepingDigest(current),
-          stages: localStages,
+          stages: scheduledLocalStages,
           previewDigest: housekeepingDigest({ revision, bindings: current }),
         };
 

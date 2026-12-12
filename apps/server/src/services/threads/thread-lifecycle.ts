@@ -25,6 +25,7 @@ import {
   getLatestThreadSequence,
   createQueuedThreadMessageInTransaction,
   deleteThread,
+  deletedThreadNativeSessions,
   purgeThreadHistoryChunk,
   environments,
   events,
@@ -1592,6 +1593,30 @@ export function settleThreadStorageDeleteCommandResult(
   settleDanglingBackgroundTasksForStoppedThreadInTransaction(args.deps, {
     threadId: args.command.threadId,
   });
+
+  const expected = deletedThreadNativeSessions(
+    args.deps.db,
+    args.command.threadId,
+    args.execution.hostId,
+  );
+
+  const requested = args.command.nativeSessions;
+
+  if (
+    (requested && !args.report.result.nativeSessionsCleaned) ||
+    (expected &&
+      (expected.providerId !== requested?.providerId ||
+        expected.claudeProfileId !== requested.claudeProfileId ||
+        expected.sessionIds.some((id) => !requested.sessionIds.includes(id))))
+  ) {
+    args.deps.logger.warn(
+      { threadId: args.command.threadId },
+      "Host did not acknowledge native session cleanup",
+    );
+
+    return emptyCommandResultSideEffects();
+  }
+
   markThreadStorageDeleted(args.deps.db, {
     threadId: args.command.threadId,
   });
@@ -1692,6 +1717,11 @@ export function requestThreadStorageDeletion(
   void withThreadStorageDeleteSlot(environment.hostId, () =>
     runLiveHostCommand(deps, {
       command: buildThreadStorageDeleteCommand({
+        nativeSessions: deletedThreadNativeSessions(
+          deps.db,
+          thread.id,
+          environment.hostId,
+        ),
         environmentId: environment.id,
         threadId: thread.id,
       }),

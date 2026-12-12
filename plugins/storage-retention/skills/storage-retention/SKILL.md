@@ -7,8 +7,12 @@ description: Inspect machine storage, manage owner-released temporary scratch, a
 
 The bundled plugin is enabled by default. If disabled, enable it with
 `omnyo plugin enable omnyo--storage-retention`. Open its sidebar panel for machine
-reports, Managed cleanup, and thread retention. Thread archive and deletion
-thresholds default to Never, and their settings save immediately in the panel.
+reports, Managed cleanup, and thread retention. New installations leave automatic
+archiving off and delete chats 30 days after archive. Saved policies still apply.
+Settings save immediately in the panel. Restoring a chat cancels expiry.
+Core requests storage and native session cleanup on deletion. Preserve imported
+sources, shared sessions and unclaimed CLI history. Never use a missing Omnyo
+row as proof that a native session should be removed.
 Managed policy changes require a preview and confirmation.
 All commands return JSON. Use the owning server's normal SDK/plugin RPC transport.
 

@@ -130,6 +130,7 @@ export function selectCandidates(
           (thread) =>
             thread.archivedAt !== null &&
             thread.archivedAt < cutoff &&
+            (thread.status === "idle" || thread.status === "error") &&
             thread.pinnedAt === null &&
             !thread.pluginHome &&
             thread.shelvedAt === null,

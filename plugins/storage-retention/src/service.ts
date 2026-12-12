@@ -6,7 +6,7 @@ import { hostStorageContract } from "./host-contract.js";
 
 const DEFAULT_POLICY: Policy = {
   archiveAfterDays: null,
-  deleteAfterDays: null,
+  deleteAfterDays: 30,
   deleteStorageOnArchive: false,
   deleteDevDataOnCheckoutRemoval: false,
 };
@@ -88,6 +88,8 @@ function isCooldownInspectError(error: unknown): boolean {
 }
 
 export function createService(api: PluginApi) {
+  const activatedAt = Date.now();
+
   const worker = api.hosts.experimental_client({
     contract: hostStorageContract,
   });
@@ -110,9 +112,30 @@ export function createService(api: PluginApi) {
   async function readPolicy() {
     const stored = await api.storage.kv.get("policy");
 
-    return stored === null || stored === undefined
+    if (stored != null) return policySchema.parse(stored);
+
+    let enabled = await api.storage.kv.get("defaultArchiveExpiry");
+
+    if (enabled == null) {
+      enabled =
+        (await api.storage.kv.get("archiveStorageCleanupRanAt")) == null &&
+        (await api.storage.kv.get("lastRun")) == null &&
+        !(
+          await api.sdk.threads.list({
+            archived: true,
+            includeHidden: true,
+            limit: 1,
+          })
+        ).some(
+          (thread) =>
+            thread.archivedAt !== null && thread.archivedAt < activatedAt,
+        );
+      await api.storage.kv.set("defaultArchiveExpiry", enabled);
+    }
+
+    return enabled === true
       ? DEFAULT_POLICY
-      : policySchema.parse(stored);
+      : { ...DEFAULT_POLICY, deleteAfterDays: null };
   }
 
   async function state() {
@@ -427,7 +450,16 @@ export function createService(api: PluginApi) {
 
               run.archivedCount += result.archivedThreadIds.length;
             } else {
+              if (isDisposed() || current.deleteAfterDays === null) break;
+              const latest = await readPolicy();
+
+              if (
+                isDisposed() ||
+                latest.deleteAfterDays !== current.deleteAfterDays
+              )
+                break;
               await api.sdk.threads.delete({
+                archivedBefore: Date.now() - current.deleteAfterDays * 86400000,
                 threadId: candidate.rootId,
                 childThreadsConfirmed: true,
               });
@@ -453,7 +485,7 @@ export function createService(api: PluginApi) {
     }
   }
 
-  return { state, preview, configure, sweep };
+  return { state, preview, configure, sweep, readPolicy };
 }
 
 export type Service = ReturnType<typeof createService>;
