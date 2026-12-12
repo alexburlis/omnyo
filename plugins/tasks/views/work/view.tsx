@@ -30,7 +30,12 @@ import {
 } from "./data";
 import { WorkDetail } from "./detail";
 import { DeploySourceDialog } from "./deploy-source-dialog";
-import { moveDecision, movedItem, summaryMilestones } from "./model";
+import {
+  moveDecision,
+  movedItem,
+  NO_MILESTONE,
+  summaryMilestones,
+} from "./model";
 import { WorkPage, isWorkViewSnapshot } from "./page";
 import { useWorkViewPreference } from "./preferences";
 import { ProviderNamesContext, useHostProviderNames } from "./people";
@@ -126,23 +131,48 @@ export function WorkView({ route }: { route: WorkRoute }) {
   const itemDetail = detail.data;
   const previousScope = useRef(appProjectId);
   useEffect(() => {
-    if (appProjectId === previousScope.current) return;
-
     if (appProjectId === null) {
       previousScope.current = null;
 
       return;
     }
 
-    if (route.projectId !== null && !summary.data) return;
-
-    const projectChanged =
-      route.projectId !== null &&
-      !summary.data?.projects.some(
-        (project) => project.projectId === route.projectId,
-      );
+    const scopeChanged = previousScope.current !== appProjectId;
 
     if (
+      summary.data === undefined &&
+      (route.projectId !== null || route.filters.milestones.length > 0)
+    )
+      return;
+
+    const project = summary.data?.projects.find(
+      (entry) => entry.projectId === route.projectId,
+    );
+
+    const projectChanged = route.projectId !== null && project === undefined;
+
+    const milestoneChanged =
+      route.milestoneId !== null &&
+      !project?.milestones.some(
+        (milestone) => milestone.id === route.milestoneId,
+      );
+
+    const milestoneFilters = route.filters.milestones.filter(
+      (id) =>
+        id === NO_MILESTONE ||
+        milestones.some(
+          (milestone) =>
+            milestone.id === id &&
+            (project === undefined ||
+              milestone.projectId === project.projectId),
+        ),
+    );
+
+    const filtersChanged =
+      milestoneFilters.length !== route.filters.milestones.length;
+
+    if (
+      scopeChanged &&
       !projectChanged &&
       route.itemKey !== null &&
       itemDetail === undefined &&
@@ -152,19 +182,34 @@ export function WorkView({ route }: { route: WorkRoute }) {
     previousScope.current = appProjectId;
 
     const itemChanged =
-      route.itemKey !== null && itemDetail?.appProjectId !== appProjectId;
+      route.itemKey !== null &&
+      (projectChanged ||
+        (scopeChanged && itemDetail?.appProjectId !== appProjectId));
 
-    if (!projectChanged && !itemChanged) return;
+    if (!projectChanged && !milestoneChanged && !filtersChanged && !itemChanged)
+      return;
     openedRef.current = null;
     navigation.go(
       {
         ...route,
-        ...(projectChanged ? { projectId: null, milestoneId: null } : {}),
-        itemKey: null,
+        projectId: projectChanged ? null : route.projectId,
+        milestoneId: milestoneChanged ? null : route.milestoneId,
+        filters: filtersChanged
+          ? { ...route.filters, milestones: milestoneFilters }
+          : route.filters,
+        itemKey: itemChanged ? null : route.itemKey,
       },
       { replace: true },
     );
-  }, [appProjectId, detail.error, itemDetail, navigation, route, summary.data]);
+  }, [
+    appProjectId,
+    detail.error,
+    itemDetail,
+    milestones,
+    navigation,
+    route,
+    summary.data,
+  ]);
   const actions = useWorkActions();
   const data = ledger.data;
   const canConnect = session?.capabilities.configureDeploySources === true;

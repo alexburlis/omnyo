@@ -512,7 +512,7 @@ describe("the Work app route", () => {
     const beta = STORY_MILESTONES[0];
 
     if (!beta) throw new Error("Missing Beta milestone");
-    const subPath = `work/everything?project=${ATLAS}&milestone=${beta.id}&item=ATL-311`;
+    const subPath = `work/everything?project=${ATLAS}&milestone=${beta.id}&priority=medium&ms=${beta.id}&item=ATL-311`;
     const projectScope = { projectId: "proj_atl" };
     const { slot } = setup({ subPath, projectScope });
     await slot.findByRole("button", { name: "Close" });
@@ -524,7 +524,7 @@ describe("the Work app route", () => {
     await waitFor(() =>
       expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({
         method: "toPluginPanel",
-        options: { subPath: "work/everything", replace: true },
+        options: { subPath: "work/everything?priority=medium", replace: true },
       }),
     );
     await followNavigation(slot);
@@ -540,6 +540,68 @@ describe("the Work app route", () => {
         milestoneId: null,
       }),
     );
+  });
+
+  it.each([true, false])(
+    "repairs a saved route for the current app project with an explicit Work project set to %s",
+    async (explicitProject) => {
+      const beta = STORY_MILESTONES[0];
+
+      if (!beta) throw new Error("Missing Beta milestone");
+
+      const scope = explicitProject
+        ? `project=${ATLAS}&milestone=${beta.id}&`
+        : "";
+
+      const { slot } = setup({
+        subPath: `work/all?${scope}ms=${beta.id}`,
+        projectScope: { projectId: "proj_bcn" },
+      });
+
+      await waitFor(() =>
+        expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({
+          method: "toPluginPanel",
+          options: { subPath: "work/all", replace: true },
+        }),
+      );
+      await followNavigation(slot);
+
+      const beacon = WORK_ITEMS.find(
+        (item) => item.appProjectId === "proj_bcn",
+      );
+
+      if (!beacon) throw new Error("Missing Beacon item");
+      expect(await slot.findByText(beacon.title)).toBeTruthy();
+    },
+  );
+
+  it("removes a foreign route milestone and preserves applicable filters and the item link", async () => {
+    const [beta, , spring] = STORY_MILESTONES;
+
+    if (!beta || !spring) throw new Error("Missing milestone fixtures");
+
+    const { slot } = setup({
+      subPath: `work/everything?project=${ATLAS}&milestone=${spring.id}&ms=${spring.id},${beta.id},none&item=ATL-311`,
+      projectScope: { projectId: "proj_atl" },
+    });
+
+    await waitFor(() =>
+      expect(lastSubPath(slot)).toBe(
+        `work/everything?project=${ATLAS}&ms=${beta.id}%2Cnone&item=ATL-311`,
+      ),
+    );
+    await followNavigation(slot);
+    expect(await slot.findByRole("button", { name: "Close" })).toBeTruthy();
+  });
+
+  it("keeps a global item-only Work link open in a different app project", async () => {
+    const { slot } = setup({
+      subPath: `work/needs_review?item=${WORK_DETAIL.key}`,
+      projectScope: { projectId: "proj_bcn" },
+    });
+
+    expect(await slot.findByText(WORK_DETAIL.title)).toBeTruthy();
+    expect(slot.inspection.navigateCalls).toHaveLength(0);
   });
 
   it("still opens a single-stage view from its URL", async () => {

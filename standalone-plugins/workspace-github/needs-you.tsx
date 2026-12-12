@@ -20,7 +20,9 @@ function readDismissed(viewer: string): string[] {
   return raw === null ? [] : dismissedSchema.parse(JSON.parse(raw));
 }
 
-export function useGithubNeedsYouItems(): readonly ExperimentalNeedsYouItem[] {
+export function useGithubNeedsYouItems({
+  includeArchivedReviewClaims = false,
+}: { includeArchivedReviewClaims?: boolean } = {}): readonly ExperimentalNeedsYouItem[] {
   const navigate = experimental_useAppNavigate();
   const { items, error } = useItems();
   const { login: viewer, failed: viewerUnavailable } = useViewer();
@@ -50,7 +52,8 @@ export function useGithubNeedsYouItems(): readonly ExperimentalNeedsYouItem[] {
     return items
       .filter(
         (item) =>
-          triage(item, viewer).group === "needs-review" && !dismissed.includes(dismissalKey(item)),
+          triage(item, viewer).group === "needs-review" &&
+          (includeArchivedReviewClaims || !dismissed.includes(dismissalKey(item))),
       )
       .map((item) => ({
         id: itemKey(item),
@@ -61,6 +64,7 @@ export function useGithubNeedsYouItems(): readonly ExperimentalNeedsYouItem[] {
           number: item.number,
           reviewer: viewer.toLowerCase(),
           source: "github",
+          archived: dismissed.includes(dismissalKey(item)),
         },
         title: item.title,
         description: `${item.repo} #${item.number} · Your review is requested`,
@@ -86,5 +90,5 @@ export function useGithubNeedsYouItems(): readonly ExperimentalNeedsYouItem[] {
           };
         },
       }));
-  }, [dismissed, items, navigate, status, viewer]);
+  }, [dismissed, includeArchivedReviewClaims, items, navigate, status, viewer]);
 }

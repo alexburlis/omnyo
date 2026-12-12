@@ -73,6 +73,42 @@ describe("Needs you review ownership", () => {
     },
   );
 
+  it.each([true, false])(
+    "honors a GitHub archive for the matching occurrence in either source order (%s)",
+    (workFirst) => {
+      const archived = { ...review("github", { archived: true }), since: 20 };
+      const matching = { ...review("work"), since: 10 };
+      const renewed = { ...matching, since: 30 };
+
+      const otherReviewer = {
+        ...review("work", { reviewer: "someone-else" }),
+        since: 10,
+      };
+
+      expect(reconcileNeedsYouReviews([archived])).toEqual([]);
+      expect(
+        reconcileNeedsYouReviews(
+          workFirst ? [matching, archived] : [archived, matching],
+        ),
+      ).toEqual([]);
+      expect(
+        reconcileNeedsYouReviews([archived, renewed, otherReviewer]),
+      ).toEqual([renewed, otherReviewer]);
+      expect(
+        reconcileNeedsYouReviews([
+          { ...archived, since: Number.NaN },
+          matching,
+        ]),
+      ).toEqual([matching]);
+      expect(
+        reconcileNeedsYouReviews([
+          { ...review("github"), since: 20 },
+          matching,
+        ]),
+      ).toEqual([matching]);
+    },
+  );
+
   it("keeps an archived Work claim authoritative over another live Work claim", () => {
     const work = review("work");
     const archived = review("work", { archived: true });

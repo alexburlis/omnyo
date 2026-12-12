@@ -64,11 +64,27 @@ export function reconcileNeedsYouReviews(
   rows: readonly NeedsYouRow[],
 ): NeedsYouRow[] {
   const claims = new Map<string, { index: number; priority: number }>();
+  const archivedGithubVersions = new Map<string, number>();
 
   for (const [index, row] of rows.entries()) {
     const identity = reviewIdentity(row);
 
     if (identity === null) continue;
+
+    const review = row.experimental_review;
+
+    if (review?.source === "github" && review.archived) {
+      if (row.since !== undefined && Number.isFinite(row.since))
+        archivedGithubVersions.set(
+          identity,
+          Math.max(
+            archivedGithubVersions.get(identity) ?? -Infinity,
+            row.since,
+          ),
+        );
+      continue;
+    }
+
     const priority = reviewPriority(row);
     const current = claims.get(identity);
 
@@ -81,7 +97,20 @@ export function reconcileNeedsYouReviews(
 
     if (identity === null) return true;
 
-    return claims.get(identity)?.index === index && reviewPriority(row) !== 2;
+    if (
+      claims.get(identity)?.index !== index ||
+      row.experimental_review?.archived
+    )
+      return false;
+
+    const archivedVersion = archivedGithubVersions.get(identity);
+
+    return (
+      archivedVersion === undefined ||
+      row.since === undefined ||
+      !Number.isFinite(row.since) ||
+      row.since > archivedVersion
+    );
   });
 }
 

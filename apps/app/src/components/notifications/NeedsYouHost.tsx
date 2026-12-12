@@ -96,7 +96,7 @@ const SourceObserver = memo(function SourceObserver({
   source: ExperimentalNeedsYouSourceSlot;
   onChange: (key: string, items: readonly ExperimentalNeedsYouItem[]) => void;
 }) {
-  const items = source.useItems();
+  const items = source.useItems({ includeArchivedReviewClaims: true });
   const key = `${source.pluginId}/${source.id}`;
 
   useEffect(() => {
@@ -491,7 +491,7 @@ export function NeedsYouHost({
       .dismiss()
       .then(
         (undo) => {
-          if (row.experimental_review?.source !== "work")
+          if (row.kind !== "review" || row.experimental_review === undefined)
             setHidden((current) => new Set(current).add(row.key));
           appToast.message("Archived", {
             undo: () => {

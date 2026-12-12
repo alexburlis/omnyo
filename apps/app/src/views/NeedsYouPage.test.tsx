@@ -535,6 +535,93 @@ describe("Needs you", () => {
     },
   );
 
+  it("keeps a GitHub review archived when Work arrives and restores Work on Undo", async () => {
+    const message = vi
+      .spyOn(appToast, "message")
+      .mockReturnValue("toast-review");
+
+    const shared = {
+      repository: "example/work",
+      number: 418,
+      reviewer: "octocat",
+    };
+
+    function useGithubReviews({
+      includeArchivedReviewClaims = false,
+    }: {
+      includeArchivedReviewClaims?: boolean;
+    } = {}): readonly ExperimentalNeedsYouItem[] {
+      const [archived, setArchived] = useState(false);
+
+      return archived && !includeArchivedReviewClaims
+        ? []
+        : [
+            {
+              id: "github-review",
+              space: "tools",
+              kind: "review",
+              title: "GitHub review",
+              since: 20,
+              experimental_review: { ...shared, source: "github", archived },
+              open: vi.fn(),
+              dismiss: async () => {
+                setArchived(true);
+
+                return () => setArchived(false);
+              },
+            },
+          ];
+    }
+
+    setPluginSlotRegistrations(
+      "workspace-github",
+      makePluginRegistrationSet({
+        needsYouSources: [{ id: "reviews", useItems: useGithubReviews }],
+      }),
+    );
+    renderPage();
+
+    const row = (await screen.findByText("GitHub review")).closest("li");
+
+    if (row === null) throw new Error("Missing GitHub review row");
+    fireEvent.click(within(row).getByRole("button", { name: "Archive" }));
+    await waitFor(() => {
+      expect(screen.queryByText("GitHub review")).toBeNull();
+      expect(message).toHaveBeenCalledOnce();
+    });
+
+    await act(async () => {
+      setPluginSlotRegistrations(
+        "tasks",
+        makePluginRegistrationSet({
+          needsYouSources: [
+            {
+              id: "reviews",
+              useItems: () => [
+                {
+                  id: "work-review",
+                  space: "work",
+                  kind: "review",
+                  title: "Work review",
+                  since: 10,
+                  experimental_review: { ...shared, source: "work" },
+                  open: vi.fn(),
+                  dismiss: async () => () => {},
+                },
+              ],
+            },
+          ],
+        }),
+      );
+    });
+    expect(screen.queryByText("Work review")).toBeNull();
+    expect(screen.getByRole("button", { name: "All, 2" })).toBeTruthy();
+
+    await act(async () => message.mock.calls[0]?.[1]?.undo?.());
+    await screen.findByText("Work review");
+    expect(screen.queryByText("GitHub review")).toBeNull();
+  });
+
   it("combines inbox and plugin items and filters by space", async () => {
     const team: readonly ExperimentalNeedsYouItem[] = [
       {
