@@ -88,8 +88,13 @@ function changedFilesBetween(repository, baseCommit, headCommit) {
   return raw ? raw.split("\0").filter(Boolean) : [];
 }
 
+function isPackagedTemplate(path) {
+  return path.startsWith("packages/templates/src/templates/");
+}
+
 function isIgnoredDocOrTest(path) {
-  if (CONTAINER_PACKAGED_TESTS.has(path)) return false;
+  if (CONTAINER_PACKAGED_TESTS.has(path) || isPackagedTemplate(path))
+    return false;
 
   return (
     /\.md$/u.test(path) ||
@@ -186,6 +191,8 @@ function isBuildInfra(path) {
 }
 
 function matchesInternalIos(path) {
+  if (isPackagedTemplate(path)) return true;
+
   if (path === "apps/mobile/scripts/testflight-distribute.mjs") return false;
 
   if (isIgnoredDocOrTest(path)) return false;
@@ -204,6 +211,8 @@ function matchesInternalIos(path) {
 }
 
 function matchesPublicMac(path, macDepDirs) {
+  if (isPackagedTemplate(path)) return true;
+
   if (isIgnoredDocOrTest(path)) return false;
 
   if (path === "scripts/release-channel-plan.mjs") return false;
@@ -550,9 +559,7 @@ export function classifyPublicChannels({
         "No internal TestFlight iOS baseline resolved (pass --ios-base or --private-plan).",
     };
   } else if (iosPlanImpact && !baselines.ios) {
-    const filteredPaths = (iosPlanImpact.paths ?? []).filter(
-      matchesInternalIos,
-    );
+    const filteredPaths = iosPlanImpact.paths ?? [];
 
     internalIosChannel = {
       id: "internal-testflight-ios",
