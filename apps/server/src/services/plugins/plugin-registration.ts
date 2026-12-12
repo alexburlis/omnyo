@@ -259,17 +259,36 @@ export function createPluginRegistration(context: PluginSubsystemContext) {
     if (
       existing === undefined ||
       existing.provenance !== "direct" ||
-      existing.sourceKind !== "path" ||
-      identity.provenance.kind !== "direct" ||
-      identity.sourceIntent.kind !== "path" ||
-      (existing.sourcePath === identity.sourceIntent.canonicalPath &&
-        (existing.activeArtifactId === null ||
-          existing.rootDir === identity.sourceIntent.canonicalPath))
+      existing.sourceKind !== "path"
     ) {
       return undefined;
     }
 
-    return existing;
+    if (
+      identity.provenance.kind === "direct" &&
+      identity.sourceIntent.kind === "path"
+    ) {
+      if (
+        existing.sourcePath === identity.sourceIntent.canonicalPath &&
+        (existing.activeArtifactId === null ||
+          existing.rootDir === identity.sourceIntent.canonicalPath)
+      ) {
+        return undefined;
+      }
+
+      return existing;
+    }
+
+    if (
+      identity.sourceIntent.kind === "builtin" &&
+      (identity.provenance.kind === "builtin" ||
+        (identity.provenance.kind === "catalog" &&
+          identity.provenance.marketplace === BUNDLED_MARKETPLACE_NAME))
+    ) {
+      return existing;
+    }
+
+    return undefined;
   }
 
   function moveStartFailure(pluginId: string): string | null {
@@ -303,13 +322,15 @@ export function createPluginRegistration(context: PluginSubsystemContext) {
   ): void {
     if (existing === undefined) return;
 
+    const movingFromPath = pathSourceMoveFrom(existing, identity) !== undefined;
+
     if (
       !rowMatchesInstallSource(
         existing,
         identity.provenance,
         identity.sourceIntent,
       ) &&
-      pathSourceMoveFrom(existing, identity) === undefined
+      !movingFromPath
     ) {
       throw new Error(
         `plugin id "${pluginId}" is already installed from ${existing.source}; remove it first`,
@@ -317,9 +338,10 @@ export function createPluginRegistration(context: PluginSubsystemContext) {
     }
 
     if (
-      identity.provenance.kind === "catalog" ||
-      identity.sourceIntent.kind === "npm" ||
-      identity.sourceIntent.kind === "git"
+      !movingFromPath &&
+      (identity.provenance.kind === "catalog" ||
+        identity.sourceIntent.kind === "npm" ||
+        identity.sourceIntent.kind === "git")
     ) {
       throw new Error(
         `plugin "${pluginId}" is already installed; use \`omnyo plugin update ${pluginId}\` or remove it before reinstalling`,

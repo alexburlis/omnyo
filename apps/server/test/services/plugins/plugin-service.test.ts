@@ -1618,6 +1618,464 @@ describe("plugin service", () => {
     });
   });
 
+  it("rebinds a direct path plugin to builtin:<name> while keeping settings, secrets, and schedules", async () => {
+    const serverSource = (marker: string) => `
+      export default async function plugin(api) {
+        const settings = api.settings.define({
+          floor: { type: "string", label: "Floor", default: "60" },
+          token: { type: "string", label: "Token", secret: true },
+        });
+        api.background.schedule("sweep", "0 * * * *", async () => {});
+        globalThis.__reboundBuiltin = "${marker}";
+        globalThis.__reboundSecret = (await settings.get()).token;
+      }`;
+
+    const pathRoot = await writePlugin(join(workDir, "override"), {
+      name: "omnyo-plugin-rebind-fixture",
+      version: "0.1.0",
+      serverSource: serverSource("path"),
+    });
+
+    const bundledRoot = await writePlugin(join(workDir, "bundled"), {
+      name: "omnyo-plugin-rebind-fixture",
+      version: "0.2.0",
+      serverSource: serverSource("builtin"),
+    });
+
+    const bundledService = createPluginService({
+      aiServices: createAiServiceRegistry(),
+      telemetry: createNoopTelemetryService(),
+      db,
+      hub: {
+        getDaemonSessionIdForHost: () => null,
+        notifyPluginSignal: () => 0,
+        notifySystem: () => {},
+      },
+      logger,
+      dataDir: join(workDir, "data"),
+      vault: await openSecretVault(join(workDir, "data")),
+      appVersion: "0.9.0",
+      bundledPlugins: [
+        {
+          name: "rebind-fixture",
+          pluginId: "rebind-fixture",
+          autoInstall: true,
+          defaultEnabled: true,
+          rootDir: bundledRoot,
+        },
+      ],
+      loadTimeoutMs: 2000,
+    });
+
+    try {
+      await bundledService.installPath(pathRoot);
+      await bundledService.updateSettings("rebind-fixture", {
+        floor: "1",
+        token: "s3cret",
+      });
+      await bundledService
+        .getApi("rebind-fixture")!
+        .experimental_secrets.set("oauth", "tok-99");
+      expect(
+        db.$client
+          .prepare("SELECT name FROM plugin_schedules WHERE plugin_id = ?")
+          .all("rebind-fixture"),
+      ).toEqual([{ name: "sweep" }]);
+
+      const rebound = await bundledService.install("builtin:rebind-fixture", {
+        kind: "root",
+      });
+
+      expect(rebound).toMatchObject({
+        id: "rebind-fixture",
+        status: "running",
+        source: "builtin:rebind-fixture",
+        rootDir: bundledRoot,
+        version: "0.2.0",
+        enabled: true,
+      });
+      expect(getInstalledPlugin(db, "rebind-fixture")).toMatchObject({
+        source: "builtin:rebind-fixture",
+        provenance: "builtin",
+        sourceKind: "builtin",
+        sourceBuiltinName: "rebind-fixture",
+        sourcePath: null,
+        activeArtifactId: null,
+        rootDir: bundledRoot,
+        version: "0.2.0",
+        enabled: true,
+        enabledFollowsDefault: false,
+      });
+      expect((globalThis as Record<string, unknown>).__reboundBuiltin).toBe(
+        "builtin",
+      );
+      expect((globalThis as Record<string, unknown>).__reboundSecret).toBe(
+        "s3cret",
+      );
+      expect(
+        await bundledService
+          .getApi("rebind-fixture")!
+          .experimental_secrets.get("oauth"),
+      ).toBe("tok-99");
+      expect(
+        (await bundledService.getSettings("rebind-fixture"))?.values,
+      ).toEqual({
+        floor: "1",
+        token: { set: true },
+      });
+      expect(
+        db.$client
+          .prepare("SELECT name FROM plugin_schedules WHERE plugin_id = ?")
+          .all("rebind-fixture"),
+      ).toEqual([{ name: "sweep" }]);
+    } finally {
+      delete (globalThis as Record<string, unknown>).__reboundBuiltin;
+      delete (globalThis as Record<string, unknown>).__reboundSecret;
+      await bundledService.stop();
+    }
+  });
+
+  it("rebinds a direct path plugin to an opt-in official builtin:<name> and refuses duplicate reinstall once bound", async () => {
+    const serverSource = (marker: string) => `
+      export default function plugin(api) {
+        api.settings.define({
+          token: { type: "string", label: "Token", secret: true },
+        });
+        globalThis.__reboundOfficial = "${marker}";
+      }`;
+
+    const pathRoot = await writePlugin(join(workDir, "override"), {
+      name: "omnyo-plugin-official-rebind",
+      version: "0.1.0",
+      serverSource: serverSource("path"),
+    });
+
+    const bundledRoot = await writePlugin(join(workDir, "bundled"), {
+      name: "omnyo-plugin-official-rebind",
+      version: "0.2.0",
+      serverSource: serverSource("builtin"),
+    });
+
+    const bundledService = createPluginService({
+      aiServices: createAiServiceRegistry(),
+      telemetry: createNoopTelemetryService(),
+      db,
+      hub: {
+        getDaemonSessionIdForHost: () => null,
+        notifyPluginSignal: () => 0,
+        notifySystem: () => {},
+      },
+      logger,
+      dataDir: join(workDir, "data"),
+      vault: await openSecretVault(join(workDir, "data")),
+      appVersion: "0.9.0",
+      bundledPlugins: [
+        {
+          name: "official-rebind",
+          pluginId: "official-rebind",
+          autoInstall: false,
+          defaultEnabled: true,
+          rootDir: bundledRoot,
+        },
+      ],
+      loadTimeoutMs: 2000,
+    });
+
+    try {
+      await bundledService.installPath(pathRoot);
+      await bundledService.updateSettings("official-rebind", {
+        token: "s3cret",
+      });
+
+      const rebound = await bundledService.install("builtin:official-rebind", {
+        kind: "root",
+      });
+
+      expect(rebound).toMatchObject({
+        id: "official-rebind",
+        status: "running",
+        source: "builtin:official-rebind",
+        rootDir: bundledRoot,
+      });
+      expect(getInstalledPlugin(db, "official-rebind")).toMatchObject({
+        provenance: "catalog",
+        catalogMarketplaceName: "omnyo-official",
+        catalogEntryId: "official-rebind",
+        sourceKind: "builtin",
+        sourceBuiltinName: "official-rebind",
+        sourcePath: null,
+      });
+      expect((globalThis as Record<string, unknown>).__reboundOfficial).toBe(
+        "builtin",
+      );
+      expect(
+        (await bundledService.getSettings("official-rebind"))?.values,
+      ).toEqual({
+        token: { set: true },
+      });
+
+      await expect(
+        bundledService.install("builtin:official-rebind", { kind: "root" }),
+      ).rejects.toThrowError(/already installed; use `omnyo plugin update/);
+    } finally {
+      delete (globalThis as Record<string, unknown>).__reboundOfficial;
+      await bundledService.stop();
+    }
+  });
+
+  it("keeps a disabled direct path plugin disabled when rebinding to builtin:<name>", async () => {
+    const serverSource = (marker: string) => `
+      export default function plugin() {
+        globalThis.__disabledBuiltinRebind = "${marker}";
+      }`;
+
+    const pathRoot = await writePlugin(join(workDir, "override"), {
+      name: "omnyo-plugin-dormant-rebind",
+      serverSource: serverSource("path"),
+    });
+
+    const bundledRoot = await writePlugin(join(workDir, "bundled"), {
+      name: "omnyo-plugin-dormant-rebind",
+      serverSource: serverSource("builtin"),
+    });
+
+    const bundledService = createPluginService({
+      aiServices: createAiServiceRegistry(),
+      telemetry: createNoopTelemetryService(),
+      db,
+      hub: {
+        getDaemonSessionIdForHost: () => null,
+        notifyPluginSignal: () => 0,
+        notifySystem: () => {},
+      },
+      logger,
+      dataDir: join(workDir, "data"),
+      vault: await openSecretVault(join(workDir, "data")),
+      appVersion: "0.9.0",
+      bundledPlugins: [
+        {
+          name: "dormant-rebind",
+          pluginId: "dormant-rebind",
+          autoInstall: true,
+          defaultEnabled: true,
+          rootDir: bundledRoot,
+        },
+      ],
+      loadTimeoutMs: 2000,
+    });
+
+    try {
+      await bundledService.installPath(pathRoot);
+      expect(
+        await bundledService.setEnabled("dormant-rebind", false),
+      ).toMatchObject({
+        enabled: false,
+        status: "disabled",
+      });
+      delete (globalThis as Record<string, unknown>).__disabledBuiltinRebind;
+
+      const rebound = await bundledService.install("builtin:dormant-rebind", {
+        kind: "root",
+      });
+
+      expect(rebound).toMatchObject({
+        id: "dormant-rebind",
+        enabled: false,
+        status: "disabled",
+        source: "builtin:dormant-rebind",
+        rootDir: bundledRoot,
+      });
+      expect(getInstalledPlugin(db, "dormant-rebind")).toMatchObject({
+        sourceKind: "builtin",
+        sourceBuiltinName: "dormant-rebind",
+        sourcePath: null,
+        enabled: false,
+        enabledFollowsDefault: false,
+      });
+      expect(
+        (globalThis as Record<string, unknown>).__disabledBuiltinRebind,
+      ).toBeUndefined();
+
+      expect(
+        await bundledService.setEnabled("dormant-rebind", true),
+      ).toMatchObject({
+        status: "running",
+      });
+      expect(
+        (globalThis as Record<string, unknown>).__disabledBuiltinRebind,
+      ).toBe("builtin");
+    } finally {
+      delete (globalThis as Record<string, unknown>).__disabledBuiltinRebind;
+      await bundledService.stop();
+    }
+  });
+
+  it("rolls back to the original path plugin when rebinding to builtin:<name> fails to start", async () => {
+    const pathRoot = await writePlugin(join(workDir, "override"), {
+      name: "omnyo-plugin-brittle-rebind",
+      version: "0.1.0",
+      serverSource: `
+        export default function plugin(api) {
+          api.settings.define({
+            token: { type: "string", label: "Token", secret: true },
+          });
+          globalThis.__brittleBuiltinRebind = "path";
+        }`,
+    });
+
+    const bundledRoot = await writePlugin(join(workDir, "bundled"), {
+      name: "omnyo-plugin-brittle-rebind",
+      version: "0.2.0",
+      serverSource: `
+        export default function plugin() {
+          globalThis.__brittleBuiltinRebind = "builtin";
+          throw new Error("bundled startup broke");
+        }`,
+    });
+
+    const bundledService = createPluginService({
+      aiServices: createAiServiceRegistry(),
+      telemetry: createNoopTelemetryService(),
+      db,
+      hub: {
+        getDaemonSessionIdForHost: () => null,
+        notifyPluginSignal: () => 0,
+        notifySystem: () => {},
+      },
+      logger,
+      dataDir: join(workDir, "data"),
+      vault: await openSecretVault(join(workDir, "data")),
+      appVersion: "0.9.0",
+      bundledPlugins: [
+        {
+          name: "brittle-rebind",
+          pluginId: "brittle-rebind",
+          autoInstall: true,
+          defaultEnabled: true,
+          rootDir: bundledRoot,
+        },
+      ],
+      loadTimeoutMs: 2000,
+    });
+
+    try {
+      await bundledService.installPath(pathRoot);
+      await bundledService.updateSettings("brittle-rebind", {
+        token: "s3cret",
+      });
+
+      await expect(
+        bundledService.install("builtin:brittle-rebind", { kind: "root" }),
+      ).rejects.toThrowError(
+        /failed to start from builtin:brittle-rebind.*bundled startup broke.*was kept/,
+      );
+
+      expect(getInstalledPlugin(db, "brittle-rebind")).toMatchObject({
+        source: `path:${pathRoot}`,
+        provenance: "direct",
+        sourceKind: "path",
+        sourcePath: pathRoot,
+        sourceBuiltinName: null,
+        rootDir: pathRoot,
+        version: "0.1.0",
+        enabled: true,
+      });
+      expect(
+        bundledService.list().find((p) => p.id === "brittle-rebind"),
+      ).toMatchObject({
+        source: `path:${pathRoot}`,
+        status: "running",
+      });
+      expect(
+        (globalThis as Record<string, unknown>).__brittleBuiltinRebind,
+      ).toBe("path");
+      expect(
+        (await bundledService.getSettings("brittle-rebind"))?.values,
+      ).toEqual({
+        token: { set: true },
+      });
+    } finally {
+      delete (globalThis as Record<string, unknown>).__brittleBuiltinRebind;
+      await bundledService.stop();
+    }
+  });
+
+  it("refuses installing builtin:<name> over a non-path npm install", async () => {
+    const npmRoot = await writePlugin(join(workDir, "npm"), {
+      name: "omnyo-plugin-npm-conflict",
+      serverSource: `export default function plugin() {}`,
+    });
+
+    const bundledRoot = await writePlugin(join(workDir, "bundled"), {
+      name: "omnyo-plugin-npm-conflict",
+      serverSource: `export default function plugin() {}`,
+    });
+
+    upsertInstalledPlugin(db, {
+      id: "npm-conflict",
+      source: "npm:omnyo-plugin-npm-conflict@1.0.0",
+      provenance: { kind: "direct" },
+      sourceIntent: {
+        kind: "npm",
+        packageName: "omnyo-plugin-npm-conflict",
+        registry: "https://registry.npmjs.org",
+        requestedSpec: "1.0.0",
+        specKind: "exact",
+      },
+      exactResolution: {
+        kind: "npm",
+        version: "1.0.0",
+        integrity: "sha512-test",
+      },
+      updateState: {
+        lastCheckAt: null,
+        availableCompatibleVersion: null,
+        newestIncompatibleVersion: null,
+        statusDetail: null,
+      },
+      activeArtifactId: null,
+      rootDir: npmRoot,
+      version: "1.0.0",
+      enabled: true,
+      enabledFollowsDefault: false,
+    });
+
+    const bundledService = createPluginService({
+      aiServices: createAiServiceRegistry(),
+      telemetry: createNoopTelemetryService(),
+      db,
+      hub: {
+        getDaemonSessionIdForHost: () => null,
+        notifyPluginSignal: () => 0,
+        notifySystem: () => {},
+      },
+      logger,
+      dataDir: join(workDir, "data"),
+      vault: await openSecretVault(join(workDir, "data")),
+      appVersion: "0.9.0",
+      bundledPlugins: [
+        {
+          name: "npm-conflict",
+          pluginId: "npm-conflict",
+          autoInstall: true,
+          defaultEnabled: true,
+          rootDir: bundledRoot,
+        },
+      ],
+      loadTimeoutMs: 2000,
+    });
+
+    try {
+      await expect(
+        bundledService.install("builtin:npm-conflict", { kind: "root" }),
+      ).rejects.toThrowError(
+        /already installed from npm:omnyo-plugin-npm-conflict@1\.0\.0; remove it first/,
+      );
+    } finally {
+      await bundledService.stop();
+    }
+  });
+
   it("warns when a path plugin is installed from inside a managed workspace", async () => {
     const warnSpy = vi.spyOn(logger, "warn");
 
