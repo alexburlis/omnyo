@@ -130,6 +130,11 @@ import {
 } from "../session/session-model.js";
 import { isJsonObject } from "../session/decode.js";
 import {
+  consumeDetachedUpdate,
+  type DetachedExecutions,
+  shouldDetachExecution,
+} from "./background-execution.js";
+import {
   isUserSelectableSessionOption,
   toThreadProviderCommandsState,
   toThreadSessionOptionsState,
@@ -214,6 +219,7 @@ interface AcpThreadSession {
   translator: AcpDeltaTranslator;
   connection: AcpAgentConnection;
   model: AcpSessionModel;
+  detachedExecutions: DetachedExecutions;
   promptWorkOpen: boolean;
   agentTurnQuietTimer: ReturnType<typeof setTimeout> | undefined;
   agentUpdateCount: number;
@@ -1193,6 +1199,7 @@ async function startAgentSessionWhilePending(
     translator,
     connection,
     model: createAcpSessionModel({ generation: 1 }),
+    detachedExecutions: new Map(),
     promptWorkOpen: false,
     agentTurnQuietTimer: undefined,
     agentUpdateCount: 0,
@@ -1885,6 +1892,19 @@ function emitSessionUpdate(
     return;
   }
 
+  const detached = consumeDetachedUpdate(session.detachedExecutions, rawUpdate);
+
+  if (detached === "failed") {
+    sendThreadDeltas(session.appThreadId, [
+      {
+        kind: "provider.warning",
+        summary: "A background command failed after launch",
+      },
+    ]);
+  }
+
+  if (detached !== "foreground") return;
+
   const events = session.model.applySessionUpdate(rawUpdate);
   publishSessionStateEvents(session, events);
   session.agentUpdateCount += 1;
@@ -2255,6 +2275,23 @@ function runTurn(
             }) !== undefined);
 
         if (!isAntigravityTerminalError) {
+          if (
+            session.pendingPermissions.size === 0 &&
+            session.pendingElicitations.size === 0
+          ) {
+            for (const id of session.model.detachUnfinishedToolCalls(
+              shouldDetachExecution,
+            )) {
+              session.detachedExecutions.set(id, "running");
+            }
+          }
+
+          if (!agentTurnHasOpenWork(session)) {
+            finishTurn(session, stopReason);
+
+            return;
+          }
+
           session.promptWorkOpen = false;
           session.model.promptSettled({ stopReason });
           setActivePromptKind(session, "agent");
