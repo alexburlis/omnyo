@@ -57,7 +57,7 @@ function browserSetupPage(input: {
   ];
 
   const windows = [
-    "On Windows, paste this into PowerShell:",
+    "On Windows, use regular PowerShell. Omnyo installs Node.js for your account if needed.",
     "",
     shortEnrollmentPowerShellCommand(input.serverUrl, input.code),
   ];

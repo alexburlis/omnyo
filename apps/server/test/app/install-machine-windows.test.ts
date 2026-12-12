@@ -1,7 +1,7 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   HOST_ARTIFACT_SIGNING_PUBLIC_KEYS,
   hostArtifactSignatureMessage,
@@ -474,22 +474,29 @@ describe("Windows machine installer", () => {
   });
 
   it("starts the daemon at sign-in through a hidden PowerShell with quoted paths", async () => {
-    const { startupCommand } = await loadInstaller();
+    const { startupCommand, parseArguments } = await loadInstaller();
 
     const command = startupCommand({
-      dataDir: "C:\\Users\\O'Brien\\.omnyo-machines\\fixture",
-      hostId: "host_1",
-      nodePath: "C:\\Program Files\\nodejs\\node.exe",
+      dataDir: "C:\\Users\\O'Brien\\.omnyo-machines\\server.example.com",
+      hostId: "host_1234567890",
+      nodePath:
+        "C:\\Users\\O'Brien\\AppData\\Local\\Omnyo\\node-v24.24.0-win-arm64\\node.exe",
     });
 
     expect(
       command.startsWith(
-        'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "& ',
+        'powershell.exe -NoProfile -NonInteractive -W Hidden -C "& ',
       ),
     ).toBe(true);
-    expect(command).toContain("'C:\\Program Files\\nodejs\\node.exe'");
+    expect(command.length).toBeLessThanOrEqual(260);
+    expect(command).toContain("node-v24.24.0-win-arm64\\node.exe'");
     expect(command).toContain("O''Brien");
-    expect(command).toContain("--start --host-id 'host_1' --data-dir");
+    expect(command).toContain("--startup 'host_1234567890'");
+    expect(parseArguments(["--startup", "host_1234567890"])).toMatchObject({
+      action: "start",
+      hostId: "host_1234567890",
+      dataDir: dirname(INSTALL_MACHINE_WINDOWS_SCRIPT_PATH),
+    });
   });
 
   it("serves a PowerShell error when the request carries no usable enrollment", async () => {

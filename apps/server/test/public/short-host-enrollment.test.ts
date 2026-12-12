@@ -204,6 +204,7 @@ describe("short machine setup codes", () => {
       });
 
       const windowsPage = await windows.text();
+      expect(windowsPage).toContain("regular PowerShell");
       expect(windowsPage.indexOf(short.windowsCommand)).toBeLessThan(
         windowsPage.indexOf(short.command),
       );

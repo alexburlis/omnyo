@@ -197,11 +197,15 @@ them when it starts, when it becomes active, and every five minutes.
 ## Add an execution machine
 
 Open Settings → Machines and choose Add a machine. Run the generated one-line
-installer on the computer that should
-execute work. Choose Windows in the dialog for a PowerShell command; a Windows
-machine needs Node.js 22.19 or newer and Git for Windows, and its daemon starts
-when you sign in to Windows. It installs and enrolls a host daemon; when Omnyo connect is paired,
-the installer also configures the machine credential used to reach the server
+installer on the computer that should execute work. On Windows, install Git for
+Windows and paste the Windows command into regular PowerShell 5.1 or later.
+Use the account that will run Omnyo. You don't need administrator rights.
+Setup reuses Node.js 22.19 or newer with npm. If needed, it downloads and
+verifies a private copy under `%LOCALAPPDATA%\Omnyo` on x64 and ARM64.
+Your system Node.js and PATH stay unchanged.
+
+The installer enrolls a host daemon that starts at sign-in on Windows.
+When Omnyo connect is paired, setup also configures the machine credential used to reach the server
 through the account gate. Without Omnyo connect, open the server through a
 Tailscale Serve URL before generating the installer; the loopback listener is
 not directly reachable from another machine. When Omnyo connect is not paired and

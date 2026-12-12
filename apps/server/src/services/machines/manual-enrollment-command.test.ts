@@ -1,7 +1,16 @@
 import { spawn, spawnSync } from "node:child_process";
 import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  chmodSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expect, it } from "vitest";
@@ -156,10 +165,157 @@ it("wraps the Windows installer and its bootstrap in literal PowerShell strings"
     `$env:OMNYO_ENROLLMENT = '${JSON.stringify(bootstrap).replaceAll("'", "''")}'`,
   );
   expect(script).toContain(
-    "& $omnyoNode.Source $omnyoInstaller --bootstrap-env OMNYO_ENROLLMENT",
+    "& $omnyoNode $omnyoInstaller --bootstrap-env OMNYO_ENROLLMENT",
   );
   expect(script).toContain("Remove-Item Env:OMNYO_ENROLLMENT");
 });
+
+it("checks the Node archive before extraction and before setting enrollment credentials", () => {
+  const script = enrolledWindowsInstallerScript("", bootstrap);
+
+  const steps = [
+    "Invoke-WebRequest -UseBasicParsing",
+    "Get-FileHash -LiteralPath $archive -Algorithm SHA256",
+    "[IO.Compression.ZipFile]::ExtractToDirectory",
+    "[IO.Directory]::Move($source, $target)",
+    "$env:OMNYO_ENROLLMENT = ",
+  ].map((step) => script.indexOf(step));
+
+  expect(steps.every((index) => index >= 0)).toBe(true);
+  expect(steps).toEqual([...steps].sort((a, b) => a - b));
+});
+
+it.runIf(process.platform === "win32")(
+  "runs in Windows PowerShell with the current Node and npm",
+  () => {
+    const script = enrolledWindowsInstallerScript(
+      "console.log(JSON.parse(process.env.OMNYO_ENROLLMENT).hostId);",
+      bootstrap,
+    );
+
+    const result = spawnSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `function Invoke-WebRequest { throw 'Unexpected download' }
+${script}`,
+      ],
+      { encoding: "utf8" },
+    );
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(bootstrap.hostId);
+  },
+);
+
+it("runs the PowerShell bootstrap with missing, old, cached and compatible Node", ({
+  skip,
+}) => {
+  skip(process.platform === "win32", "fixture executables use POSIX sh");
+  const shell = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]);
+  skip(
+    shell.error?.message.includes("ENOENT") === true,
+    "PowerShell Core is not installed",
+  );
+  skip(
+    spawnSync("zip", ["-v"]).error?.message.includes("ENOENT") === true,
+    "zip is not installed",
+  );
+  const root = mkdtempSync(join(tmpdir(), "omnyo node-"));
+  const release = "node-v24.24.0-win-x64";
+  const bin = join(root, "bin");
+
+  function runtime(folder: string, version: string) {
+    mkdirSync(join(folder, "node_modules/npm/bin"), { recursive: true });
+    writeFileSync(join(folder, "node_modules/npm/bin/npm-cli.js"), "");
+    writeFileSync(
+      join(folder, "node.exe"),
+      `#!/bin/sh
+if [ "$1" = --version ]; then echo v${version}; exit; fi
+echo "selected ${version}"
+exec "$TEST_NODE" "$@"
+`,
+      { mode: 0o755 },
+    );
+  }
+
+  try {
+    runtime(join(root, release), "24.24.0");
+    const archive = join(root, "fixture.zip");
+    expect(
+      spawnSync("zip", ["-qr", archive, release], { cwd: root }).status,
+    ).toBe(0);
+
+    const digest = createHash("sha256")
+      .update(readFileSync(archive))
+      .digest("hex");
+
+    const script = enrolledWindowsInstallerScript(
+      "console.log(JSON.parse(process.env.OMNYO_ENROLLMENT).hostId);",
+      bootstrap,
+    );
+
+    function run(profile: string, valid = true) {
+      const fixture = valid
+        ? script.replace(/\$sha256 = '[a-f0-9]{64}'/u, `$sha256 = '${digest}'`)
+        : script;
+
+      return spawnSync(
+        "pwsh",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `
+        function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec) {
+          if ($env:OMNYO_ENROLLMENT) { throw 'early enrollment' }
+          Write-Host "download $Uri"
+          [IO.File]::Copy($env:ARCHIVE, $OutFile)
+        }
+        ${fixture}
+        if ($env:OMNYO_ENROLLMENT) { throw 'stale enrollment' }
+      `,
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            PATH: bin + delimiter + process.env.PATH,
+            TEST_NODE: process.execPath,
+            LOCALAPPDATA: join(root, profile),
+            PROCESSOR_ARCHITECTURE: "AMD64",
+            ARCHIVE: archive,
+            HOME: root,
+          },
+        },
+      );
+    }
+
+    const invalid = run("missing", false);
+    expect(invalid.status).not.toBe(0);
+    expect(invalid.stderr).toContain("SHA-256 verification");
+    expect(readdirSync(join(root, "missing", "Omnyo"))).toEqual([]);
+    const missing = run("missing");
+    expect(missing.status, missing.stderr).toBe(0);
+    expect(missing.stdout).toContain(
+      `download https://nodejs.org/dist/v24.24.0/${release}.zip`,
+    );
+    expect(missing.stdout).toContain("host_test");
+    runtime(bin, "22.18.9");
+    const old = run("old");
+    expect(old.stdout, old.stderr).toContain("selected 24.24.0");
+    const cached = run("old");
+    expect(cached.stdout, cached.stderr).toContain("host_test");
+    expect(cached.stdout).not.toContain("download");
+    runtime(bin, "22.19.0");
+    const compatible = run("old");
+    expect(compatible.stdout, compatible.stderr).toContain("selected 22.19.0");
+    expect(compatible.stdout).not.toContain("download");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
 
 it("refuses a Windows installer that would end the PowerShell here-string early", () => {
   expect(() =>

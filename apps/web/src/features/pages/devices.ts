@@ -56,7 +56,7 @@ export const page: FeaturePageBody = {
     {
       label: "Windows",
       value:
-        "A Windows machine needs Node.js 22.19 or later and Git for Windows. Hosting the server natively on Windows is in alpha.",
+        "Install Git for Windows and run the command in regular PowerShell. Omnyo installs Node.js for your account if needed. Hosting the server natively on Windows is in alpha.",
     },
     {
       label: "Linux",
