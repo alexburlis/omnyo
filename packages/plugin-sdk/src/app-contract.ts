@@ -3907,8 +3907,7 @@ export interface ExperimentalProviderModelPickerProps {
    * group and favorites of `value.providerId`.
    */
   allowProviderChange?: boolean;
-  /** Exclude providers marked `capabilities.interactiveOnly` (such as
-   * `acp-antigravity`) from selection in automated/scheduled pickers. */
+  /** Exclude providers marked `capabilities.interactiveOnly` from selection in automated/scheduled pickers. */
   excludeInteractiveOnly?: boolean;
   /** Horizontal popover alignment. Defaults to `"start"`. */
   align?: "start" | "center" | "end";

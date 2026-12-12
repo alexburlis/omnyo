@@ -118,7 +118,7 @@ describe("workflows plugin", () => {
     ).toMatchObject({ ok: true });
   });
 
-  it("omits workflow tools, skills, and instructions on acp-antigravity threads", async () => {
+  it("exposes workflow tools, skills, and instructions on acp-antigravity threads", async () => {
     const { api, harness } = createFakePluginHost({
       pluginId: "workflows",
       agentSkillIds: ["workflows"],
@@ -137,8 +137,6 @@ describe("workflows plugin", () => {
       }),
     );
 
-    expect(antigravity).toEqual({ tools: [], skills: [], instructions: null });
-
     const codex = await harness.resolveAgentConfiguration(
       makePluginAgentConfigurationContext({
         provider: {
@@ -149,6 +147,7 @@ describe("workflows plugin", () => {
       }),
     );
 
+    expect(antigravity).toEqual(codex);
     expect(codex.tools.map((tool) => tool.name)).toEqual([
       "omnyo_workflow_run",
     ]);

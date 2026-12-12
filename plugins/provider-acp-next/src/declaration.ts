@@ -96,7 +96,6 @@ export function acpProviderDeclaration(
       ...(agent.supportsNativeUserQuestion === true
         ? { supportsNativeUserQuestion: true }
         : {}),
-      ...(agent.interactiveOnly === true ? { interactiveOnly: true } : {}),
       reasoningLevels:
         agent.reasoningLevels === undefined
           ? [...ACP_BASE_CAPABILITIES.reasoningLevels]
