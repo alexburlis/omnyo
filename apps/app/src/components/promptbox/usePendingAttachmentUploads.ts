@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { nanoid } from "nanoid";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
 import { appToast } from "@/components/ui/app-toast";
+import { registerWebInterfaceRefreshBlocker } from "@/lib/web-interface-refresh-blockers";
 import {
   EMPTY_ATTACHMENT_MESSAGE,
   isEmptyAttachmentRejection,
@@ -103,6 +104,13 @@ const aliases = new Map<string, string>();
 const uploadQueue: (() => void)[] = [];
 
 let activeUploads = 0;
+
+registerWebInterfaceRefreshBlocker(
+  () =>
+    activeUploads > 0 ||
+    uploadQueue.length > 0 ||
+    [...stores.values()].some((store) => store.jobs.length > 0),
+);
 
 export function attachmentUploadTargetKey(
   projectId: string,

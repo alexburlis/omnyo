@@ -33,6 +33,7 @@ import {
   OMNYO_SERVER_STARTUP_HOLD_ENV,
   type ServerStartupHold,
   OMNYO_APP_UPDATE_MODE_ENV,
+  OMNYO_PUBLIC_HOT_UPDATES_ENV,
   OMNYO_TELEMETRY_ENV,
   OMNYO_PERF_DIAGNOSTICS_ENV,
   DEFAULT_OMNYO_APP_URL,
@@ -75,6 +76,7 @@ export interface ServerConfig
   OMNYO_SERVER_STARTUP_HOLD?: ServerStartupHold;
   OMNYO_LOCAL_AUTH_TOKEN?: string;
   OMNYO_APP_UPDATE_MODE?: AppUpdateMode;
+  OMNYO_PUBLIC_HOT_UPDATES?: boolean;
   OMNYO_TELEMETRY: boolean;
   OMNYO_PERF_DIAGNOSTICS: boolean;
   featureFlags: FeatureFlags;
@@ -228,6 +230,15 @@ export function loadServerConfig(
     key: "OMNYO_DEV_APP_PORT",
     target: config,
     value: devAppConfig.OMNYO_DEV_APP_PORT,
+  });
+  assignIfDefined({
+    key: "OMNYO_PUBLIC_HOT_UPDATES",
+    target: config,
+    value: readOptionalEnvVar({
+      context: loader.context,
+      definition: OMNYO_PUBLIC_HOT_UPDATES_ENV,
+      env: loader.env,
+    }),
   });
   assignIfDefined({
     key: "OMNYO_APP_UPDATE_MODE",

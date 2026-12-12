@@ -105,7 +105,7 @@ function subscribeToUserActivity(listener: () => void): () => void {
   };
 }
 
-function isUserActive(): boolean {
+export function isUserActive(): boolean {
   return activityState.kind === "active";
 }
 

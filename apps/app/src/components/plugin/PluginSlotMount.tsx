@@ -349,6 +349,13 @@ export function PluginSlotMount({
           data-omnyo-plugin-root=""
           data-omnyo-plugin={pluginId}
           data-omnyo-plugin-slot-id={slotId}
+          data-web-interface-refresh-blocked={
+            slotKind === "navPanel" ||
+            slotKind === "navPanelFixedTab" ||
+            slotKind === "settingsSection"
+              ? ""
+              : undefined
+          }
           className="contents"
           onClick={onRouteAnchorClick}
         >

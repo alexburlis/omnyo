@@ -1,4 +1,5 @@
 import { createDesktopReleaseConfig } from "./desktop-release-channel.mjs";
+import { readPublicFeedSourceCommit } from "./public-update-feed-source.mjs";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat, writeFile } from "node:fs/promises";
@@ -118,6 +119,7 @@ try {
   ).appId;
 
   let release: PrivateReleaseInfo;
+  let runtimeSha256: string;
 
   if (platform === "macos") {
     gate = "installed identity";
@@ -127,9 +129,11 @@ try {
     if (
       installed.appId !== expectedAppId ||
       installed.teamId !== PRIVATE_UPDATE_TEAM_ID ||
-      installed.protocolVersion !== HOST_DAEMON_PROTOCOL_VERSION
+      installed.protocolVersion !== HOST_DAEMON_PROTOCOL_VERSION ||
+      !installed.runtimeSha256
     )
       throw new Error();
+    runtimeSha256 = installed.runtimeSha256;
     gate = "archive binding";
 
     await verifyPrivateUpdateArchiveMatchesApp(file, appRoot);
@@ -175,6 +179,7 @@ try {
     )
       throw new Error();
 
+    runtimeSha256 = installed.runtimeSha256;
     gate = "archive binding";
     const { sha512, size } = await computeSha512(file);
 
@@ -222,6 +227,7 @@ try {
     )
       throw new Error("Linux installed identity does not match release policy");
 
+    runtimeSha256 = installed.runtimeSha256;
     gate = "archive binding";
     const { sha512, size } = await computeSha512(file);
 
@@ -256,11 +262,20 @@ try {
     });
   }
 
-  gate = "output creation";
-  await writeFile(output, stringify(release, { schema: "yaml-1.1" }), {
-    flag: "wx",
-    mode: 0o644,
+  gate = "packaged web source";
+
+  const omnyoSourceCommit = await readPublicFeedSourceCommit({
+    appRoot,
+    platform,
+    runtimeSha256,
   });
+
+  gate = "output creation";
+  await writeFile(
+    output,
+    stringify({ ...release, omnyoSourceCommit }, { schema: "yaml-1.1" }),
+    { flag: "wx", mode: 0o644 },
+  );
   process.stdout.write(
     "Verified public feed metadata written locally; publication remains disabled.\n",
   );

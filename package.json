@@ -29,6 +29,7 @@
     "release:prepare": "node scripts/prepared-release.mjs prepare",
     "release:ready": "node scripts/prepared-release.mjs ready",
     "release:publish": "node scripts/prepared-release.mjs publish",
+    "release:hot": "node scripts/public-hot.mjs",
     "release:plan": "node scripts/release-channel-plan.mjs",
     "relay:upload-public-assets": "node scripts/upload-relay-public-assets.mjs",
     "omnyo-app:prepare": "node scripts/build-queue.mjs --label omnyo-app:prepare --supersede auto -- turbo run build --filter=omnyo-app --output-logs=none --log-prefix=none --summarize=false",

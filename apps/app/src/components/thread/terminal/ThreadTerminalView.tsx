@@ -1856,7 +1856,10 @@ export function ThreadTerminalView({
   }, []);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div
+      className="flex h-full min-h-0 flex-col"
+      data-web-interface-refresh-blocked=""
+    >
       <ContextMenu
         onOpenChange={(open) => {
           if (!open) {

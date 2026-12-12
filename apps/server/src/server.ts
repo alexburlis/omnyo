@@ -618,6 +618,15 @@ export function registerStaticAppRoutes(
   };
 
   if (webUpdate)
+    app.get("/_omnyo/web-generation.json", async (context) => {
+      context.header("Cache-Control", "no-store");
+
+      return context.json({
+        sourceCommit: await webUpdate.activeSourceCommit(),
+      });
+    });
+
+  if (webUpdate)
     app.post("/_omnyo/web-client/:id/release", async (context) => {
       await webUpdate.releaseClient(context.req.param("id"));
 
@@ -2049,6 +2058,7 @@ export function createApp(
     dataDir: deps.config.dataDir,
     vault: deps.vault,
     appVersion: deps.config.appVersion,
+    appCommit: deps.config.appCommit ?? null,
     getAppUrl: () => deps.config.appUrl ?? null,
     localAuthToken,
     sharedPorts: deps.sharedPorts,

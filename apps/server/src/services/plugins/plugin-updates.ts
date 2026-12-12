@@ -1,11 +1,20 @@
+import { rm } from "node:fs/promises";
 import {
+  publicBuiltinInventoryHash,
   stageBuiltinPluginArtifact,
   verifyBuiltinPluginArtifact,
+  type PublicBuiltinRuntime,
 } from "./builtin-plugin-artifacts.js";
+import {
+  builtinPluginSource,
+  type BundledPluginRegistration,
+} from "./builtin-registry.js";
 import type { PluginApplyUpdateRequest } from "@omnyo/server-contract";
 import semver from "semver";
 import {
+  deletePluginArtifact,
   getInstalledPlugin,
+  getPluginArtifact,
   listInstalledPlugins,
   listRecentPluginArtifacts,
   setInstalledPluginSourceClassification,
@@ -59,6 +68,10 @@ const PLUGIN_UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1_000;
 
 const UPDATE_CHECK_CONCURRENCY = 4;
 
+type BuiltinCandidate = NonNullable<
+  PluginApplyUpdateRequest["bundledCandidate"]
+>;
+
 function npmRunForRow(row: InstalledPluginRow): NpmResolverRun {
   const registry = row.provenance === "catalog" ? row.sourceNpmRegistry : null;
 
@@ -83,10 +96,15 @@ export interface PluginUpdates {
     id: string,
     request?: PluginApplyUpdateRequest,
   ): Promise<PluginApplyUpdateOutcome>;
+  applyPublicBuiltinUpdate(
+    id: string,
+    candidate: Pick<BuiltinCandidate, "files">,
+  ): Promise<"updated" | "current" | "skipped" | "deferred">;
 }
 
 export function createPluginUpdates(
   context: PluginSubsystemContext,
+  canReplaceBuiltinWhenIdle: (row: InstalledPluginRow) => boolean,
 ): PluginUpdates {
   const {
     deps,
@@ -103,6 +121,67 @@ export function createPluginUpdates(
 
   const now = deps.now ?? Date.now;
   const gitCandidateProbeCache = new Map<string, GitCandidateProbeResult>();
+
+  function bundledRegistration(row: InstalledPluginRow) {
+    if (row.sourceKind !== "builtin") return undefined;
+
+    return context.bundledPlugins.find(
+      (plugin) =>
+        plugin.pluginId === row.id && plugin.name === row.sourceBuiltinName,
+    );
+  }
+
+  async function applyBundledCandidate(
+    row: InstalledPluginRow,
+    bundled: BundledPluginRegistration,
+    candidate: BuiltinCandidate,
+    canActivate?: () => boolean,
+    publicRuntime?: PublicBuiltinRuntime,
+  ) {
+    try {
+      const staged = await stageBuiltinPluginArtifact({
+        db: deps.db,
+        dataDir: deps.dataDir,
+        row,
+        bundledRootDir: bundled.rootDir,
+        candidate,
+        checkCompatibility: context.checkCompatibility,
+        ...(publicRuntime === undefined ? {} : { publicRuntime }),
+      });
+
+      const activated = await activateManagedUpdate({
+        row,
+        ...staged,
+        source: row.source,
+        sourceIntent: { kind: "builtin", name: bundled.name },
+        exactResolution: { kind: "builtin" },
+        ...(canActivate === undefined ? {} : { canActivate }),
+        beforePersist: () =>
+          verifyBuiltinPluginArtifact({
+            db: deps.db,
+            dataDir: deps.dataDir,
+            runtime: deps,
+            row: {
+              ...row,
+              rootDir: staged.rootDir,
+              version: staged.manifest.version,
+              activeArtifactId: staged.artifactId,
+            },
+          }),
+      });
+
+      if (!activated) {
+        await rm(staged.rootDir, { recursive: true, force: true });
+        deletePluginArtifact(deps.db, staged.artifactId);
+
+        return null;
+      }
+
+      return staged.manifest;
+    } finally {
+      await runArtifactGc();
+    }
+  }
 
   function problemMessages(problems: CompatibilityProblem[]): string[] {
     return problems.map((problem) => problem.message);
@@ -625,6 +704,78 @@ export function createPluginUpdates(
       };
     },
 
+    async applyPublicBuiltinUpdate(id, { files }) {
+      return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
+        const row = getInstalledPlugin(deps.db, id);
+
+        const bundled =
+          row === undefined ? undefined : bundledRegistration(row);
+
+        if (
+          row === undefined ||
+          !row.enabled ||
+          bundled === undefined ||
+          row.source !== builtinPluginSource(bundled.name) ||
+          safeModeActivationRefusal({
+            pluginId: id,
+            provenance: row.provenance,
+            builtinName: bundled.name,
+            action: "update",
+          }) !== null
+        ) {
+          return "skipped";
+        }
+
+        const appCommit = deps.appCommit;
+
+        if (typeof appCommit !== "string" || !/^[a-f0-9]{40}$/u.test(appCommit))
+          throw new Error(
+            "Cannot apply a public bundled plugin without a compiled runtime identity",
+          );
+        const publicRuntime = { appVersion: deps.appVersion, appCommit };
+
+        if (row.activeArtifactId !== null) {
+          const artifact = getPluginArtifact(deps.db, row.activeArtifactId);
+
+          if (
+            artifact?.bundledRootDir === null &&
+            artifact.contentHash ===
+              publicBuiltinInventoryHash(files, publicRuntime)
+          ) {
+            await verifyBuiltinPluginArtifact({
+              db: deps.db,
+              dataDir: deps.dataDir,
+              row,
+              runtime: deps,
+            });
+
+            return "current";
+          }
+        }
+
+        const canActivate = () =>
+          pluginRestartConflict(deps.db) === null &&
+          !isServerMoveFrozen(deps.db) &&
+          canReplaceBuiltinWhenIdle(row);
+
+        if (!canActivate()) return "deferred";
+
+        const manifest = await applyBundledCandidate(
+          row,
+          bundled,
+          {
+            expectedVersion: row.version,
+            expectedArtifactId: row.activeArtifactId,
+            files,
+          },
+          canActivate,
+          publicRuntime,
+        );
+
+        return manifest === null ? "deferred" : "updated";
+      });
+    },
+
     async applyUpdate(id, request = {}) {
       return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
         const conflict = pluginRestartConflict(deps.db);
@@ -652,12 +803,9 @@ export function createPluginUpdates(
         if (request.bundledCandidate !== undefined) {
           const candidate = request.bundledCandidate;
 
-          const bundled = context.bundledPlugins.find(
-            (plugin) =>
-              plugin.pluginId === id && plugin.name === row.sourceBuiltinName,
-          );
+          const bundled = bundledRegistration(row);
 
-          if (row.sourceKind !== "builtin" || bundled === undefined)
+          if (bundled === undefined)
             return {
               ok: false,
               error:
@@ -674,33 +822,14 @@ export function createPluginUpdates(
             };
 
           try {
-            const staged = await stageBuiltinPluginArtifact({
-              db: deps.db,
-              dataDir: deps.dataDir,
+            const manifest = await applyBundledCandidate(
               row,
-              bundledRootDir: bundled.rootDir,
+              bundled,
               candidate,
-              checkCompatibility: context.checkCompatibility,
-            });
+            );
 
-            await activateManagedUpdate({
-              row,
-              ...staged,
-              source: row.source,
-              sourceIntent: { kind: "builtin", name: bundled.name },
-              exactResolution: { kind: "builtin" },
-              beforePersist: () =>
-                verifyBuiltinPluginArtifact({
-                  db: deps.db,
-                  dataDir: deps.dataDir,
-                  row: {
-                    ...row,
-                    rootDir: staged.rootDir,
-                    version: staged.manifest.version,
-                    activeArtifactId: staged.artifactId,
-                  },
-                }),
-            });
+            if (manifest === null)
+              throw new Error("Bundled plugin activation was deferred");
 
             return {
               ok: true,
@@ -708,8 +837,8 @@ export function createPluginUpdates(
                 applied: true,
                 from,
                 to: {
-                  version: staged.manifest.version,
-                  display: staged.manifest.version,
+                  version: manifest.version,
+                  display: manifest.version,
                 },
                 outcome: "updated",
               },
@@ -719,8 +848,6 @@ export function createPluginUpdates(
               ok: false,
               error: error instanceof Error ? error.message : String(error),
             };
-          } finally {
-            await runArtifactGc();
           }
         }
 

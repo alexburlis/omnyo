@@ -20,6 +20,7 @@ import {
   setPluginSettingsValues,
   setInstalledPluginEnabled,
   getPluginSettingsValues,
+  upsertInstalledPlugin,
 } from "@omnyo/db";
 import {
   PLUGIN_SDK_MAJOR,
@@ -28,6 +29,7 @@ import {
   PLUGIN_RUNTIME_ABI,
 } from "@omnyo/domain";
 import type { PluginApplyUpdateRequest } from "@omnyo/server-contract";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import {
   createPluginService,
   type PluginService,
@@ -125,7 +127,9 @@ async function fixture(
   });
   let service: PluginService | undefined;
 
-  const restart = async () => {
+  const restart = async (
+    runtime = { appVersion: "1.0.0", appCommit: "a".repeat(40) },
+  ) => {
     await service?.stop();
 
     const current = createPluginService({
@@ -145,7 +149,7 @@ async function fixture(
       },
       dataDir: join(root, "data"),
       vault: await openSecretVault(join(root, "data")),
-      appVersion: "1.0.0",
+      ...runtime,
       bundledPlugins: [bundled],
       stabilizationWindowMs: options.stabilizationWindowMs ?? 0,
       ...(options.scheduleStabilizationWindow === undefined
@@ -169,7 +173,9 @@ async function fixture(
     await service?.stop();
   });
 
-  function candidate(contents = files("1.0.1")): PluginApplyUpdateRequest {
+  function candidate(
+    contents = files("1.0.1"),
+  ): Required<PluginApplyUpdateRequest> {
     const row = getInstalledPlugin(db, "omnyo--fixture");
 
     if (row === undefined) throw new Error("Fixture not registered");
@@ -214,15 +220,22 @@ async function version(service: PluginService) {
 
 it("retains delivered builtin fixes while a runtime restart fences activation", async () => {
   const f = await fixture();
+  const request = f.candidate();
   setServerUpdateDraining(f.db, true);
 
   try {
     expect(
-      await f.service.applyUpdate("omnyo--fixture", f.candidate()),
+      await f.service.applyUpdate("omnyo--fixture", request),
     ).toMatchObject({
       ok: false,
       error: expect.stringContaining("runtime is restarting"),
     });
+    expect(
+      await f.service.applyPublicBuiltinUpdate(
+        "omnyo--fixture",
+        request.bundledCandidate,
+      ),
+    ).toBe("deferred");
     await f.service.flushRegistrationOperations();
     expect(getInstalledPlugin(f.db, "omnyo--fixture")).toMatchObject({
       version: "1.0.0",
@@ -378,6 +391,231 @@ it("activates a built builtin artifact and retains state and served bytes across
     enabledFollowsDefault: false,
     activeArtifactId: row.activeArtifactId,
   });
+});
+
+it("applies same-version public fixes and recognizes the active bytes after restart", async () => {
+  const f = await fixture();
+  const id = "omnyo--fixture";
+  const contents = files("1.0.0");
+  contents["dist/app.js"] += "\n// public patch";
+  const { bundledCandidate } = f.candidate(contents);
+  setPluginSettingsValues(f.db, id, { retained: "value" });
+
+  expect(await f.service.applyPublicBuiltinUpdate(id, bundledCandidate)).toBe(
+    "updated",
+  );
+  const row = getInstalledPlugin(f.db, id);
+
+  if (row === undefined || row.activeArtifactId === null)
+    throw new Error("Missing public builtin artifact");
+  expect(row).toMatchObject({
+    source: "builtin:fixture",
+    enabled: true,
+    version: "1.0.0",
+  });
+  expect(
+    getPluginArtifact(f.db, row.activeArtifactId)?.bundledRootDir,
+  ).toBeNull();
+  expect(await readFile(join(row.rootDir, "dist/app.js"), "utf8")).toContain(
+    "// public patch",
+  );
+  expect(getPluginSettingsValues(f.db, id)).toEqual({ retained: "value" });
+
+  const service = await f.restart();
+  expect(
+    await service.applyPublicBuiltinUpdate(id, {
+      files: [...bundledCandidate.files].reverse(),
+    }),
+  ).toBe("current");
+  expect(getInstalledPlugin(f.db, id)?.activeArtifactId).toBe(
+    row.activeArtifactId,
+  );
+});
+
+it("replaces a public overlay with packaged bytes when the compiled runtime changes at the same path", async () => {
+  const f = await fixture();
+  const id = "omnyo--fixture";
+  const { bundledCandidate } = f.candidate();
+
+  async function expectLoadedPackage(service: PluginService, version: string) {
+    const handler = service.getRpcHandler(id, "version");
+
+    if (handler.outcome !== "found") throw new Error("Version RPC missing");
+    const expected = files(version);
+    const serverEntry = join(f.bundled.rootDir, "dist/server.js");
+    const appEntry = join(f.bundled.rootDir, "dist/app.js");
+    expect(handler.owner.manifest).toMatchObject({ version, serverEntry });
+    expect(service.getAppAsset(id, "js")?.path).toBe(appEntry);
+
+    const [server, app] = await Promise.all([
+      readFile(serverEntry, "utf8"),
+      readFile(appEntry, "utf8"),
+    ]);
+
+    expect(server).toBe(expected["dist/server.js"]);
+    expect(app).toBe(expected["dist/app.js"]);
+  }
+
+  setPluginSettingsValues(f.db, id, { retained: "value" });
+  expect(await f.service.applyPublicBuiltinUpdate(id, bundledCandidate)).toBe(
+    "updated",
+  );
+  expect(await version(f.service)).toEqual({ ok: true, result: "1.0.1" });
+
+  await Promise.all(
+    Object.entries(files("1.0.2")).map(([path, bytes]) =>
+      writeFile(join(f.bundled.rootDir, path), bytes),
+    ),
+  );
+  await f.service.setEnabled(id, false);
+
+  const next = await f.restart({
+    appVersion: "1.0.0",
+    appCommit: "b".repeat(40),
+  });
+
+  expect(getInstalledPlugin(f.db, id)).toMatchObject({
+    source: "builtin:fixture",
+    activeArtifactId: null,
+    version: "1.0.2",
+    rootDir: f.bundled.rootDir,
+    enabled: false,
+    enabledFollowsDefault: false,
+  });
+  expect(getPluginSettingsValues(f.db, id)).toEqual({ retained: "value" });
+  await next.setEnabled(id, true);
+  await expectLoadedPackage(next, "1.0.2");
+
+  await Promise.all(
+    Object.entries(files("1.0.0")).map(([path, bytes]) =>
+      writeFile(join(f.bundled.rootDir, path), bytes),
+    ),
+  );
+  const rollback = await f.restart();
+  await expectLoadedPackage(rollback, "1.0.0");
+  expect(getInstalledPlugin(f.db, id)?.activeArtifactId).toBeNull();
+});
+
+it("refuses a stale public overlay when the new packaged plugin cannot load", async () => {
+  const f = await fixture();
+  const id = "omnyo--fixture";
+  const { bundledCandidate } = f.candidate();
+  expect(await f.service.applyPublicBuiltinUpdate(id, bundledCandidate)).toBe(
+    "updated",
+  );
+  await rename(
+    join(f.bundled.rootDir, "package.json"),
+    join(f.bundled.rootDir, "missing-package.json"),
+  );
+
+  const next = await f.restart({
+    appVersion: "1.1.0",
+    appCommit: "b".repeat(40),
+  });
+
+  expect(next.list().find((plugin) => plugin.id === id)).toMatchObject({
+    status: "error",
+    statusDetail: expect.stringContaining("different compiled runtime"),
+  });
+  expect(next.getRpcHandler(id, "version").outcome).not.toBe("found");
+});
+
+it("preserves disabled builtins and user-installed plugin sources during public updates", async () => {
+  const f = await fixture();
+  const id = "omnyo--fixture";
+  const { bundledCandidate } = f.candidate();
+  await f.service.setEnabled(id, false);
+  const disabled = getInstalledPlugin(f.db, id);
+
+  expect(await f.service.applyPublicBuiltinUpdate(id, bundledCandidate)).toBe(
+    "skipped",
+  );
+  expect(getInstalledPlugin(f.db, id)).toEqual(disabled);
+
+  upsertInstalledPlugin(f.db, {
+    id,
+    source: `path:${f.bundled.rootDir}`,
+    sourceIntent: { kind: "path", canonicalPath: f.bundled.rootDir },
+    exactResolution: { kind: "path" },
+    provenance: { kind: "direct" },
+    updateState: {
+      lastCheckAt: null,
+      availableCompatibleVersion: null,
+      newestIncompatibleVersion: null,
+      statusDetail: null,
+    },
+    activeArtifactId: null,
+    rootDir: f.bundled.rootDir,
+    version: "1.0.0",
+    enabled: true,
+    enabledFollowsDefault: false,
+  });
+  const userInstalled = getInstalledPlugin(f.db, id);
+  expect(userInstalled?.sourceKind).toBe("path");
+
+  expect(await f.service.applyPublicBuiltinUpdate(id, bundledCandidate)).toBe(
+    "skipped",
+  );
+  expect(getInstalledPlugin(f.db, id)).toEqual(userInstalled);
+
+  await f.restart({ appVersion: "1.1.0", appCommit: "b".repeat(40) });
+  expect(getInstalledPlugin(f.db, id)).toEqual(userInstalled);
+});
+
+it("defers a public builtin update while a plugin caller is active", async () => {
+  const f = await fixture();
+  const id = "omnyo--fixture";
+  const { bundledCandidate } = f.candidate();
+  const handler = f.service.getRpcHandler(id, "version");
+
+  if (handler.outcome !== "found") throw new Error("Version RPC missing");
+  const response = createDeferredPromise<string>();
+
+  const running = f.service.invokeRpcHandler(
+    handler.owner,
+    "version",
+    { ...handler.value, handler: () => response.promise },
+    null,
+    { kind: "client" },
+    null,
+  );
+
+  try {
+    expect(await f.service.applyPublicBuiltinUpdate(id, bundledCandidate)).toBe(
+      "deferred",
+    );
+    expect(getInstalledPlugin(f.db, id)?.activeArtifactId).toBeNull();
+  } finally {
+    response.resolve("1.0.0");
+  }
+
+  expect(await running).toEqual({ ok: true, result: "1.0.0" });
+  expect(await f.service.applyPublicBuiltinUpdate(id, bundledCandidate)).toBe(
+    "updated",
+  );
+  expect(await version(f.service)).toEqual({ ok: true, result: "1.0.1" });
+});
+
+it("rolls back a public builtin candidate whose activation fails", async () => {
+  const f = await fixture();
+  const id = "omnyo--fixture";
+
+  const { bundledCandidate } = f.candidate(
+    files(
+      "1.0.1",
+      "export default function plugin() { throw new Error('candidate failure'); }",
+    ),
+  );
+
+  await expect(
+    f.service.applyPublicBuiltinUpdate(id, bundledCandidate),
+  ).rejects.toThrow("was rolled back");
+  expect(getInstalledPlugin(f.db, id)).toMatchObject({
+    source: "builtin:fixture",
+    version: "1.0.0",
+    activeArtifactId: null,
+  });
+  expect(await version(f.service)).toEqual({ ok: true, result: "1.0.0" });
 });
 
 it("retires an override once a different runtime bundles its own copy", async () => {
@@ -585,6 +823,7 @@ it("rejects supplied inventory metadata before staging candidate files", async (
   for (const names of [
     [".omnyo-builtin-files.json"],
     [".bb-builtin-files.json"],
+    [".omnyo-public-builtin-runtime.json"],
     [".omnyo-builtin-files.json", ".bb-builtin-files.json"],
   ]) {
     const request = f.candidate({

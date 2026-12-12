@@ -60,6 +60,7 @@ import {
   getPluginHostGeneration,
   getPluginSafeMode,
   getTeamMember,
+  listActivePluginPendingInteractions,
   listInstalledPlugins,
   listPluginHostGenerationIds,
   listPluginSchedules,
@@ -759,6 +760,25 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
           0,
         ) + disposalFailures.size,
     };
+  }
+
+  function canReplaceWhenIdle(row: InstalledPluginRow): boolean {
+    const instance = loaded.get(row.id);
+
+    return (
+      !shuttingDown &&
+      !frameworkHeld(row) &&
+      baseStatuses.get(row.id)?.status !== "disabled" &&
+      !hungServices.has(row.id) &&
+      !disposalFailures.has(row.id) &&
+      ![...executingInstances].some((active) => active.pluginId === row.id) &&
+      !instance?.handle.websocketRoutes.some(
+        (route) => route.sockets.size > 0,
+      ) &&
+      !listActivePluginPendingInteractions(deps.db).some(
+        (interaction) => interaction.pluginId === row.id,
+      )
+    );
   }
 
   function publishStatus(
@@ -2861,6 +2881,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
           db: deps.db,
           dataDir: deps.dataDir,
           row,
+          runtime: deps,
         });
         const readManifest = await readPluginManifest(row.rootDir);
 
@@ -3593,6 +3614,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     buildThreadDto,
     builtinSourceWatchers,
     checkCompatibility,
+    canReplaceWhenIdle,
     disposeAll,
     disposeOne,
     disposeForReplacement,

@@ -28,11 +28,13 @@ const WORKSPACE_CONTAINERS = [
 
 const WEB_APP_DIRECTORY = "apps/app";
 
+const BUNDLED_PLUGIN_ASSEMBLY = "packages/bundled-plugins";
+
 const RUNTIME_ROOT_DIRECTORIES = [
   "apps/server",
   "apps/host-daemon",
   "apps/cli",
-  "packages/bundled-plugins",
+  BUNDLED_PLUGIN_ASSEMBLY,
   "packages/omnyo-app",
 ];
 
@@ -206,14 +208,19 @@ async function readWorkspacePackages(repoRoot, commit) {
   return { byName, byDirectory };
 }
 
-function dependencyClosure(workspace, rootDirectories) {
+function dependencyClosure(workspace, rootDirectories, excludedDirectory) {
   const closure = new Map();
   const pending = [...rootDirectories];
 
   while (pending.length > 0) {
     const directory = pending.pop();
 
-    if (directory === WEB_APP_DIRECTORY || closure.has(directory)) continue;
+    if (
+      directory === WEB_APP_DIRECTORY ||
+      directory === excludedDirectory ||
+      closure.has(directory)
+    )
+      continue;
     const workspacePackage = workspace.byDirectory.get(directory);
 
     if (workspacePackage === undefined)
@@ -239,7 +246,11 @@ async function readRootInputs(repoRoot, commit) {
 }
 
 /** Repository paths whose committed content decides the runtime compatibility hash. */
-export async function runtimeInputPaths({ repoRoot, commit }) {
+export async function runtimeInputPaths({
+  repoRoot,
+  commit,
+  includeNativePackages = false,
+}) {
   const [workspace, rootInputs] = await Promise.all([
     readWorkspacePackages(repoRoot, commit),
     readRootInputs(repoRoot, commit),
@@ -255,11 +266,27 @@ export async function runtimeInputPaths({ repoRoot, commit }) {
     .map((name) => workspace.byName.get(name)?.directory)
     .filter((directory) => directory !== undefined);
 
-  return {
+  const inputs = {
     packages: [...closure.values()],
     rootInputs,
     webPackages: [...dependencyClosure(workspace, webRoots).values()],
   };
+
+  if (includeNativePackages) {
+    const nativeRoots = ["apps/desktop", ...RUNTIME_ROOT_DIRECTORIES].filter(
+      (directory) => workspace.byDirectory.has(directory),
+    );
+
+    inputs.nativePackages = [
+      ...dependencyClosure(
+        workspace,
+        nativeRoots,
+        BUNDLED_PLUGIN_ASSEMBLY,
+      ).values(),
+    ];
+  }
+
+  return inputs;
 }
 
 async function computeWebBuildInputSignature({ repoRoot, commit }) {

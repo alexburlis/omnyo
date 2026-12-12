@@ -338,7 +338,67 @@ chat cannot be paused, the update is cancelled and eligible chats resume.
 `dist/runtime-identity.json` digest; a mismatch keeps the current version
 running and records the failure.
 
-### Web-only updates
+### Signed public UI and plugin updates
+
+A public coordinator can deliver compatible UI and bundled plugin fixes between
+compiled releases. Desktop clients, browsers and mobile WebViews get their
+interface from the coordinator they connect to. A remote profile follows its
+remote coordinator. Older coordinators need a compiled release with the updater
+before they can receive a hot update.
+
+Public coordinators check at startup and roughly every five minutes. Set
+`OMNYO_PUBLIC_HOT_UPDATES=0` in the coordinator process environment before
+startup to pause checks. This leaves already installed updates in place.
+Development and private runtimes do not subscribe. The updater checks an
+Ed25519 signature, the exact packaged Git commit and runtime compatibility
+hash, the generation sequence and the digest and size of each downloaded asset.
+
+The web interface reloads when a window is active and idle and it is safe to
+refresh. Active work can delay this. Busy plugins wait until a later check.
+Disabled plugins and custom install sources keep their settings. A new
+compiled runtime selects its own bundled code. If a download fails, the
+affected component keeps its current version. If a plugin fails to activate,
+the coordinator retries after five minutes and again after fifteen more
+minutes. After three failures it waits for a new plugin digest.
+
+#### Publishing a compatible fix
+
+Run `pnpm release:plan --summary` against the reviewed main commit before
+changing any version. The planner checks the source stamps in all five desktop
+feeds and compares the new code with both the compiled runtime and its latest
+signed generation. Runtime, native, SDK, dependency and host changes use the
+compiled release procedure. Mobile builds and hosted services have their own
+decisions. An unknown baseline needs verification before publishing.
+
+For a required `public-hot` row, use the compiled SHA for `BASE`, the full
+candidate SHA for `COMMIT` and an existing empty directory outside the
+checkout for `OUTPUT`. Both commands use the build queue.
+
+```sh
+pnpm release:hot --prepare --base "$BASE" --commit "$COMMIT" --out "$OUTPUT"
+```
+
+Review `manifest.json` and the printed approval digest. Each release lists all
+active payloads for the compiled base so a coordinator can skip intermediate
+updates. Only changed payloads need a build. Get explicit permission for the
+exact base, candidate, digest and public channel. Use the existing protected
+host signing overlay outside the checkout for the isolated signer.
+
+```sh
+pnpm release:hot --publish --base "$BASE" --commit "$COMMIT" --out "$OUTPUT" \
+  --approve "$DIGEST" --host-signing-overlay "$HOST_SIGNING_OVERLAY"
+```
+
+The publisher verifies the content-addressed artifacts on GitHub before
+writing the next signed pointer on the `public-hot` prerelease. Two pointer files
+alternate so an interrupted upload leaves the last signed generation available.
+Coordinators check both signatures and select the higher sequence. The publisher
+reads back the new generation and checks its digest. Confirm the plan now skips
+this update.
+This proves publication only. For a rollback, ship a reviewed revert as a
+higher signed generation. Coordinators reject older generations.
+
+### Private web-only updates
 
 A runtime built from a clean Git checkout packages `app/dist/web-build.json`.
 It records the web source commit, every packaged web file and a
