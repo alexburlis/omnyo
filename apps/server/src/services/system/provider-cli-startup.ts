@@ -1,5 +1,6 @@
 import { getAppSettings } from "@omnyo/db";
 import { providerCliInstallEventSchema } from "@omnyo/host-daemon-contract";
+import { ApiError } from "../../errors.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { audienceForHost } from "../../ws/audience.js";
 import { listActiveThreadsForHost } from "../server-move/stop-work.js";
@@ -11,7 +12,10 @@ import {
 } from "./provider-cli-update.js";
 import { reserveHostStartupDrain } from "./server-update-drain.js";
 import { requestQueuedMessageDispatch } from "../threads/queued-message-dispatch.js";
-import { setProviderCliStartupFailure } from "./provider-cli-startup-state.js";
+import {
+  setProviderCliStartupFailure,
+  startupFailureMessage,
+} from "./provider-cli-startup-state.js";
 
 const starts = new WeakMap<object, Map<string, Promise<void>>>();
 
@@ -50,7 +54,11 @@ export function beginProviderCliStartup(
   const pending = Promise.resolve()
     .then(async () => {
       if (!(await deps.providerRegistry.whenRegistrationsSettled()))
-        throw new Error("Provider registrations did not settle");
+        throw new ApiError(
+          502,
+          "provider_registration_timeout",
+          "Providers did not finish loading.",
+        );
 
       if (existing !== null) {
         selectedProviderId = existing.providerId;
@@ -78,7 +86,11 @@ export function beginProviderCliStartup(
         const bridgeLaunch = resolveBridgeLaunchForProviderId(deps, providerId);
 
         if (bridgeLaunch === null)
-          throw new Error(`Provider bridge unavailable for ${providerId}`);
+          throw new ApiError(
+            502,
+            "provider_bridge_unavailable",
+            `Provider bridge unavailable for ${providerId}.`,
+          );
 
         const response = providerCliUpdateResponse(deps, {
           hostId,
@@ -98,7 +110,7 @@ export function beginProviderCliStartup(
         deps.db,
         hostId,
         selectedProviderId,
-        "Automatic CLI update failed. Check the installed version, then use Update now to retry.",
+        startupFailureMessage(error),
       );
       deps.logger.warn(
         {
@@ -139,6 +151,13 @@ async function consumeUpdate(response: Response): Promise<void> {
     .reverse()
     .find((event) => event.type === "error" || event.type === "completed");
 
-  if (result?.type !== "completed" || !result.success)
+  if (result?.type === "error")
+    throw new ApiError(
+      502,
+      result.code ?? "provider_cli_install_failed",
+      result.message,
+    );
+
+  if (!result?.success)
     throw new Error("Provider CLI update did not complete successfully");
 }

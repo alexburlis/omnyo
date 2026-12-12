@@ -519,11 +519,14 @@ describe("UpdatesSettingsSection", () => {
       throw new Error("Missing fixture provider");
     statuses.codex = {
       ...statuses.codex,
-      startupUpdateError: "Automatic CLI update failed.",
+      startupUpdateError:
+        "Automatic CLI update failed. The installed version did not change.",
     };
     setMachines([machine]);
     renderSection();
-    expect(screen.getByText("Automatic CLI update failed")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe(
+      statuses.codex.startupUpdateError,
+    );
     expect(screen.queryByText(/Nothing to update/)).toBeNull();
   });
 
@@ -1073,11 +1076,17 @@ describe("UpdatesSettingsSection", () => {
   });
 
   it("keeps error red on the reason and off the recovery", () => {
-    setMachines([machineRow("host_1", "workstation", { statusError: true })]);
+    const machine = machineRow("host_1", "workstation", { statusError: true });
+    machine.startupCheckError =
+      "Automatic CLI update failed. The version query failed.";
+    setMachines([machine]);
     renderSection();
 
     expect(screen.getByText("Couldn't check for updates").className).toContain(
       "text-destructive",
+    );
+    expect(screen.getByRole("alert").textContent).toBe(
+      machine.startupCheckError,
     );
     const retry = btn(/Check workstation's CLIs again/);
     expect(retry.className).not.toContain("text-destructive");

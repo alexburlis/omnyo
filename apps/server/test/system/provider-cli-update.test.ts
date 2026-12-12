@@ -130,6 +130,30 @@ function operationFor(
   };
 }
 
+function startupStatus(providerId: string): HostRpcHandlerResult {
+  return {
+    ok: true,
+    result: {
+      executableName: "codex",
+      executablePath: "/bin/codex",
+      installed: providerId === "codex",
+      installSource: "external",
+      currentVersion: "1.0.0",
+      latestVersion: "2.0.0",
+      minimumSupportedVersion: null,
+      npmPackageName: null,
+      npmGlobalPackageVersion: null,
+      installAction: {
+        kind: "update",
+        label: "Update",
+        command: "codex update",
+      },
+      needsUpdate: true,
+      versionUnsupported: false,
+    },
+  };
+}
+
 function contextResponse(
   request: HostDaemonOnlineRpcRequestMessage,
 ): HostRpcHandlerResult {
@@ -164,6 +188,107 @@ describe("provider CLI Update now", () => {
     });
   });
 
+  it.each(["ready", "timeout", "verification"] as const)(
+    "handles startup admission without interrupting chats (%s)",
+    async (scenario) => {
+      await withTestHarness(async (harness) => {
+        const { host, session } = seedRunningThread(
+          harness,
+          "startup-" + scenario,
+          "idle",
+        );
+
+        const operationIds: string[] = [];
+        let operation: ProviderInstallationOperation | null = null;
+        const now = Date.now();
+        let elapsed = 0;
+
+        const clock = vi
+          .spyOn(Date, "now")
+          .mockImplementation(() => now + elapsed);
+
+        const reason = "Worker activity prevents a provider update: commands 3";
+
+        const responder = registerHostRpcResponder(harness, {
+          hostId: host.id,
+          sessionId: session.id,
+          handle({ command }) {
+            if (command.type === "provider.health")
+              return { ok: true, result: { supported: false } };
+
+            if (command.type === "provider.installation.status")
+              return startupStatus(command.providerId);
+
+            if (command.type === "provider.installation.start") {
+              operationIds.push(command.operationId);
+
+              if (
+                scenario === "timeout" ||
+                (scenario === "ready" && operationIds.length === 1)
+              ) {
+                if (operationIds.length === 2) elapsed = 30_000;
+
+                return {
+                  ok: false,
+                  errorCode: "runtime_update_busy",
+                  errorMessage:
+                    operationIds.length === 1
+                      ? "Worker is busy"
+                      : reason + "\nignored diagnostic detail",
+                };
+              }
+
+              operation = operationFor(
+                command,
+                scenario === "verification" ? "failed" : "completed",
+              );
+
+              return { ok: true, result: operation };
+            }
+
+            if (command.type === "provider.installation.get")
+              return {
+                ok: true,
+                result: { operation, held: false, holdOwner: null },
+              };
+            throw new Error("Unexpected RPC " + command.type);
+          },
+        });
+
+        try {
+          await beginProviderCliStartup(harness.deps, host.id, session.id);
+        } finally {
+          clock.mockRestore();
+        }
+
+        expect(operationIds).toHaveLength(scenario === "verification" ? 1 : 2);
+        expect(new Set(operationIds).size).toBe(1);
+        expect(isHostUpdateDraining(harness.deps, host.id)).toBe(false);
+        expect(
+          responder.requests.some(
+            ({ command }) => command.type === "thread.stop",
+          ),
+        ).toBe(false);
+
+        const response = await harness.app.request(
+          `/api/v1/hosts/${host.id}/provider-clis/status`,
+        );
+
+        expect(response.status).toBe(200);
+        const failure = (await response.json()).codex.startupUpdateError;
+
+        if (scenario === "ready") expect(failure).toBeUndefined();
+        else
+          expect(failure).toBe(
+            "Automatic CLI update failed. " +
+              (scenario === "timeout"
+                ? reason
+                : "The installed version did not change."),
+          );
+      });
+    },
+  );
+
   it.each(["completed", "failed"] as const)(
     "holds startup dispatch through a %s provider update",
     async (outcome) => {
@@ -186,27 +311,7 @@ describe("provider CLI Update now", () => {
               return { ok: true, result: { supported: false } };
 
             if (request.command.type === "provider.installation.status")
-              return {
-                ok: true,
-                result: {
-                  executableName: "codex",
-                  executablePath: "/bin/codex",
-                  installed: request.command.providerId === "codex",
-                  installSource: "external",
-                  currentVersion: "1.0.0",
-                  latestVersion: "2.0.0",
-                  minimumSupportedVersion: null,
-                  npmPackageName: null,
-                  npmGlobalPackageVersion: null,
-                  installAction: {
-                    kind: "update",
-                    label: "Update",
-                    command: "codex update",
-                  },
-                  needsUpdate: true,
-                  versionUnsupported: false,
-                },
-              };
+              return startupStatus(request.command.providerId);
 
             if (request.command.type === "provider.installation.start") {
               operation = operationFor(request.command, "installing");
@@ -287,7 +392,7 @@ describe("provider CLI Update now", () => {
 
         if (outcome === "failed")
           expect(statuses.codex.startupUpdateError).toContain(
-            "Automatic CLI update failed",
+            "exited with code 1",
           );
         else expect(statuses.codex.startupUpdateError).toBeUndefined();
       });
@@ -479,6 +584,7 @@ describe("provider CLI Update now", () => {
       expect(response.status).toBe(502);
       expect(await response.json()).toMatchObject({
         code: "provider_cli_startup_failed",
+        message: "Automatic CLI update failed. The version query failed",
       });
       statusUnavailable = false;
 

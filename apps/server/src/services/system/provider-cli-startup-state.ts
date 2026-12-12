@@ -1,9 +1,22 @@
+import { redactCredentialText } from "@omnyo/domain";
 import type { DbConnection } from "@omnyo/db";
 import type { ProviderCliStatusResponse } from "@omnyo/host-daemon-contract";
 import type { HostProviderCliStatusResponse } from "@omnyo/server-contract";
 import { ApiError } from "../../errors.js";
 
 const failures = new WeakMap<DbConnection, Map<string, string>>();
+
+export function startupFailureMessage(error: unknown): string {
+  const reason =
+    error instanceof ApiError
+      ? redactCredentialText(error.body.message)
+          .split(/\r?\n/u, 1)[0]
+          ?.trim()
+          .slice(0, 300)
+      : null;
+
+  return `Automatic CLI update failed. ${reason || "Could not read the update result."}`;
+}
 
 export function hasProviderCliStartupFailure(
   db: DbConnection,
