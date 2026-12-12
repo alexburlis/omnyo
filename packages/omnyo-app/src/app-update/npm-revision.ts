@@ -4,6 +4,7 @@ import {
   lstat,
   readFile,
   readdir,
+  realpath,
   readlink,
   rename,
   rm,
@@ -22,6 +23,12 @@ import {
   readPrivateServerUpdateManifest,
   type NpmAppRevision,
 } from "@omnyo/config/app-update";
+import {
+  publicationReceiptPath,
+  readPublicationReceipt,
+  withPublicationLock,
+  withPublicationReceiptLock,
+} from "../../../process-utils/src/publication-retention.mjs";
 import { isPathWithin, isSamePath } from "./shim-support.js";
 
 const packageJsonSchema = z
@@ -134,6 +141,89 @@ async function resolvePublisherReceipt(path: string): Promise<string> {
     "omnyo-private-releases",
     normalized.slice(legacyPrefix.length),
   );
+}
+
+const publisherReceiptSchema = z.object({
+  id: z.string(),
+  sourceCommit: z.string(),
+  status: z.string(),
+  owner: z.object({ pid: z.number().int().positive() }).passthrough().nullish(),
+});
+
+function missingFile(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
+async function readRuntimePublisherReceipts(
+  versionsDir: string,
+  publication: z.infer<typeof publicationSchema>,
+) {
+  const receiptPath = await resolvePublisherReceipt(publication.receiptPath);
+  const receiptsDirectory = join(versionsDir, ".publisher-receipts");
+  const path = normalize(receiptPath);
+
+  const durable =
+    path === receiptsDirectory || path.startsWith(receiptsDirectory + sep);
+
+  const durablePath = publicationReceiptPath(versionsDir, {
+    id: publication.jobId,
+    sourceCommit: publication.sourceCommit,
+    version: publication.version,
+  });
+
+  if (durable && receiptPath !== durablePath)
+    throw new Error("Runtime publisher receipt binding is invalid.");
+
+  async function read(path: string, receiptKind?: "durable-v1") {
+    try {
+      const info = await lstat(path);
+
+      if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1)
+        throw new Error(
+          "Runtime publication requires a physical receipt file.",
+        );
+
+      return await readPublicationReceipt(
+        versionsDir,
+        { ...publication, receiptPath: path, receiptKind },
+        publication.sourceCommit,
+      );
+    } catch (error) {
+      if (missingFile(error)) return null;
+      throw error;
+    }
+  }
+
+  if (durable) {
+    const receipt = await read(durablePath, "durable-v1");
+
+    return receipt === null ? null : [receipt];
+  }
+
+  const [legacy, mirror] = await Promise.all([
+    read(receiptPath),
+    read(durablePath, "durable-v1"),
+  ]);
+
+  if (legacy === null) return null;
+
+  return mirror === null ? [legacy] : [legacy, mirror];
+}
+
+function activePublisherOwner(receipt: z.infer<typeof publisherReceiptSchema>) {
+  if (receipt.owner == null) return false;
+
+  try {
+    process.kill(receipt.owner.pid, 0);
+
+    return true;
+  } catch (error) {
+    return !(
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ESRCH"
+    );
+  }
 }
 
 export async function markNpmRevisionActivated(
@@ -289,24 +379,38 @@ async function saveNpmRetentionJournal(
   }
 }
 
-export async function pruneNpmRevisions(args: {
+type PruneNpmRevisionsArgs = {
   bootstrapEntryPath: string;
   dataDir: string;
   keepPackageRoots: readonly string[];
-}): Promise<{
+};
+
+export async function pruneNpmRevisions(args: PruneNpmRevisionsArgs): Promise<{
   removed: string[];
   held: Array<{ entry: string; reason: string }>;
 }> {
-  const versionsDir = formatAppUpdateVersionsDir(args.dataDir);
-  let entries: string[];
+  let versionsDir: string;
 
   try {
-    entries = await readdir(versionsDir);
+    versionsDir = formatAppUpdateVersionsDir(await realpath(args.dataDir));
+    await lstat(versionsDir);
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      return { removed: [], held: [] };
+    if (missingFile(error)) return { removed: [], held: [] };
     throw error;
   }
+
+  return withPublicationLock(versionsDir, () =>
+    pruneLockedRevisions(args, versionsDir),
+  );
+}
+
+async function pruneLockedRevisions(
+  args: PruneNpmRevisionsArgs,
+  versionsDir: string,
+) {
+  const entries = (await readdir(versionsDir)).filter(
+    (entry) => entry !== ".publication-lock",
+  );
 
   const priorJournal = await readFile(
     join(args.dataDir, "app-version-retention.json"),
@@ -429,120 +533,115 @@ export async function pruneNpmRevisions(args: {
       continue;
     }
 
-    const receiptPath = await resolvePublisherReceipt(publication.receiptPath);
+    await withPublicationReceiptLock(versionsDir, async () => {
+      const evidence = await readRuntimePublisherReceipts(
+        versionsDir,
+        publication,
+      );
 
-    const receiptRaw = await readFile(receiptPath, "utf8").catch(
-      (error: unknown) => {
-        if (
-          error instanceof Error &&
-          "code" in error &&
-          error.code === "ENOENT"
+      if (evidence === null) {
+        hold("publisher receipt is unavailable");
+
+        return;
+      }
+
+      const receipts = evidence.map(({ value }) =>
+        publisherReceiptSchema.parse(value),
+      );
+
+      if (
+        receipts.some(
+          (receipt) =>
+            receipt.id !== publication.jobId ||
+            receipt.sourceCommit !== publication.sourceCommit ||
+            receipt.status !== "complete",
         )
-          return null;
-        throw error;
-      },
-    );
+      ) {
+        hold("publisher job has active or unresolved recovery inputs");
 
-    if (receiptRaw === null) {
-      hold("publisher receipt is unavailable");
-      continue;
-    }
-
-    const receipt = z
-      .object({
-        id: z.string(),
-        sourceCommit: z.string(),
-        status: z.string(),
-        owner: z
-          .object({ pid: z.number().int().positive() })
-          .passthrough()
-          .nullish(),
-      })
-      .parse(JSON.parse(receiptRaw));
-
-    if (
-      receipt.id !== publication.jobId ||
-      receipt.sourceCommit !== publication.sourceCommit ||
-      receipt.status !== "complete"
-    ) {
-      hold("publisher job has active or unresolved recovery inputs");
-      continue;
-    }
-
-    if (receipt.owner != null) {
-      let active = true;
-
-      try {
-        process.kill(receipt.owner.pid, 0);
-      } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ESRCH")
-          active = false;
+        return;
       }
 
-      if (active) {
+      if (receipts.some(activePublisherOwner)) {
         hold("publisher process still owns its recovery inputs");
-        continue;
+
+        return;
       }
-    }
 
-    const fresh = JSON.stringify({
-      state: await readAppUpdateState(args.dataDir),
-      offer: await readPrivateServerUpdateManifest(args.dataDir),
-    });
+      const receiptDigests = evidence.map(({ sha256 }) => sha256);
 
-    if (fresh !== bindings)
-      throw new Error(
-        "Runtime retention bindings changed; retry after the update settles.",
-      );
-
-    if (
-      (await readFile(join(installDir, ".publication.json"), "utf8")) !== marker
-    )
-      throw new Error("Runtime publication ownership changed before removal.");
-
-    if ((await runtimeTreeDigest(installDir)) !== publication.treeSha256)
-      throw new Error(
-        "Runtime publication contents changed; unique or unknown data was preserved.",
-      );
-
-    if (
-      JSON.stringify({
+      const fresh = JSON.stringify({
         state: await readAppUpdateState(args.dataDir),
         offer: await readPrivateServerUpdateManifest(args.dataDir),
-      }) !== bindings ||
-      (await readFile(receiptPath, "utf8")) !== receiptRaw
-    )
-      throw new Error("Runtime retention ownership changed during inspection.");
-
-    const journal = {
-      schema: 1,
-      owner: "omnyo-runtime-retention",
-      status: "removing",
-      entry,
-      packageRoot,
-      treeSha256: publication.treeSha256,
-      markerSha256: createHash("sha256").update(marker).digest("hex"),
-      bindingsSha256: createHash("sha256").update(bindings).digest("hex"),
-      receiptSha256: createHash("sha256").update(receiptRaw).digest("hex"),
-    };
-
-    await saveNpmRetentionJournal(args.dataDir, journal);
-
-    try {
-      await rm(installDir, { recursive: true });
-      await saveNpmRetentionJournal(args.dataDir, {
-        ...journal,
-        status: "complete",
       });
-    } catch (error) {
-      await saveNpmRetentionJournal(args.dataDir, {
-        ...journal,
-        status: "ambiguous",
-      });
-      throw error;
-    }
 
-    removed.push(entry);
+      if (fresh !== bindings)
+        throw new Error(
+          "Runtime retention bindings changed; retry after the update settles.",
+        );
+
+      if (
+        (await readFile(join(installDir, ".publication.json"), "utf8")) !==
+        marker
+      )
+        throw new Error(
+          "Runtime publication ownership changed before removal.",
+        );
+
+      if ((await runtimeTreeDigest(installDir)) !== publication.treeSha256)
+        throw new Error(
+          "Runtime publication contents changed; unique or unknown data was preserved.",
+        );
+
+      const latestReceipts = await readRuntimePublisherReceipts(
+        versionsDir,
+        publication,
+      );
+
+      if (
+        JSON.stringify({
+          state: await readAppUpdateState(args.dataDir),
+          offer: await readPrivateServerUpdateManifest(args.dataDir),
+        }) !== bindings ||
+        (await readFile(join(installDir, ".publication.json"), "utf8")) !==
+          marker ||
+        JSON.stringify(latestReceipts?.map(({ sha256 }) => sha256)) !==
+          JSON.stringify(receiptDigests)
+      )
+        throw new Error(
+          "Runtime retention ownership changed during inspection.",
+        );
+
+      const journal = {
+        schema: 1,
+        owner: "omnyo-runtime-retention",
+        status: "removing",
+        entry,
+        packageRoot,
+        treeSha256: publication.treeSha256,
+        markerSha256: createHash("sha256").update(marker).digest("hex"),
+        bindingsSha256: createHash("sha256").update(bindings).digest("hex"),
+        receiptSha256: receiptDigests[0],
+      };
+
+      await saveNpmRetentionJournal(args.dataDir, journal);
+
+      try {
+        await rm(installDir, { recursive: true });
+        await saveNpmRetentionJournal(args.dataDir, {
+          ...journal,
+          status: "complete",
+        });
+      } catch (error) {
+        await saveNpmRetentionJournal(args.dataDir, {
+          ...journal,
+          status: "ambiguous",
+        });
+        throw error;
+      }
+
+      removed.push(entry);
+    });
   }
 
   return { removed, held };

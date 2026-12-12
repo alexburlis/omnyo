@@ -8,6 +8,7 @@ import {
   classifyPublicChannels,
   formatSummaryTable,
   parseArgs,
+  planReleaseChannels,
 } from "./release-channel-plan.mjs";
 
 function createRepoFixture() {
@@ -50,8 +51,18 @@ function createRepoFixture() {
       "apps/app/src/index.ts": "export const app = 1;\n",
       "apps/desktop/package.json": {
         name: "@omnyo/desktop",
-        dependencies: { "@omnyo/desktop-contract": "workspace:*" },
+        devDependencies: { "@omnyo/desktop-contract": "workspace:*" },
       },
+      "apps/server/package.json": {
+        name: "@omnyo/server",
+        dependencies: { "@omnyo/db": "workspace:*" },
+      },
+      "apps/cli/package.json": { name: "@omnyo/cli" },
+      "apps/host-daemon/package.json": { name: "@omnyo/host-daemon" },
+      "packages/bundled-plugins/package.json": {
+        name: "@omnyo/bundled-plugins",
+      },
+      "packages/db/package.json": { name: "@omnyo/db" },
       "packages/desktop-contract/package.json": {
         name: "@omnyo/desktop-contract",
       },
@@ -65,14 +76,23 @@ function createRepoFixture() {
       "apps/demo-server/server.mjs": "export const demo = 1;\n",
       "apps/relay/package.json": {
         name: "@omnyo/relay",
-        dependencies: { "@omnyo/domain": "workspace:*" },
+        dependencies: {
+          "@omnyo/domain": "workspace:*",
+          "@omnyo/tunnel-client": "workspace:*",
+        },
       },
       "apps/relay/src/main.ts": "export const relay = 1;\n",
       "apps/mobile/package.json": { name: "@omnyo/mobile" },
       "apps/mobile/src/App.tsx": "export const mobile = 1;\n",
       "apps/mobile/scripts/testflight-distribute.mjs": "export const tf = 1;\n",
-      "packages/shared-ui/package.json": { name: "@omnyo/shared-ui" },
+      "packages/shared-ui/package.json": {
+        name: "@omnyo/shared-ui",
+        optionalDependencies: { "@omnyo/thread-view": "workspace:*" },
+      },
       "packages/shared-ui/src/button.tsx": "export const btn = 1;\n",
+      "packages/thread-view/package.json": { name: "@omnyo/thread-view" },
+      "packages/thread-view/nested/package.json": { name: "@omnyo/shared-ui" },
+      "packages/tunnel-client/package.json": { name: "@omnyo/tunnel-client" },
       "packages/domain/package.json": { name: "@omnyo/domain" },
       "packages/domain/src/site-usage.ts": "export const siteUsage = 1;\n",
       "packages/domain/src/other.ts": "export const other = 1;\n",
@@ -108,6 +128,18 @@ function createRepoFixture() {
     cleanup() {
       rmSync(root, { recursive: true, force: true });
     },
+  };
+}
+
+function privateIosPlan(sourceCommit, baseline, paths) {
+  return {
+    schema: 1,
+    status: "ready",
+    sourceCommit,
+    unresolved: [],
+    nativeBaselines: { ios: { status: "current", sourceCommit: baseline } },
+    nativeImpact:
+      paths.length > 0 ? [{ platform: "ios", baseline, paths }] : [],
   };
 }
 
@@ -247,6 +279,94 @@ test("apps/relay edits require relay coolify-deploy without demo, landing, or pu
   }
 });
 
+test("committed app dependency paths require Mac, Demo, and relay assets", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const path = "packages/thread-view/src/view.ts";
+
+  const head = repo.save({
+    [path]: "export const view = 1;\n",
+    "packages/thread-view/src/view.test.ts": "export const fixture = 1;\n",
+    "packages/thread-view-preview/src/view.ts": "export const preview = 1;\n",
+  });
+
+  const byId = repo.channelMap(repo.plan(head));
+
+  for (const id of ["public-mac", "omnyo-demo", "omnyo-relay"]) {
+    assert.equal(byId[id].status, "required", id);
+    assert.deepEqual(byId[id].changedPaths, [path], id);
+  }
+
+  assert.equal(byId["omnyo-relay"].route, "upload-public-assets");
+  assert.equal(byId["omnyo-landing"].status, "skip");
+  assert.equal(byId["internal-testflight-ios"].status, "skip");
+});
+
+test("Mac follows desktop build dependencies and packaged server dependencies", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const serverPath = "packages/db/src/store.ts";
+  const desktopPath = "packages/desktop-contract/src/desktop.ts";
+
+  const head = repo.save({
+    [serverPath]: "export const store = 1;\n",
+    [desktopPath]: "export const desktop = 1;\n",
+  });
+
+  const byId = repo.channelMap(repo.plan(head));
+
+  assert.equal(byId["public-mac"].status, "required");
+  assert.deepEqual(byId["public-mac"].changedPaths, [serverPath, desktopPath]);
+
+  for (const id of [
+    "internal-testflight-ios",
+    "omnyo-landing",
+    "omnyo-demo",
+    "omnyo-relay",
+  ]) {
+    assert.equal(byId[id].status, "skip", id);
+  }
+});
+
+test("committed relay dependency paths choose a container deploy over an asset upload", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const relayPath = "packages/tunnel-client/src/client.ts";
+
+  const head = repo.save({
+    [relayPath]: "export const client = 1;\n",
+    "packages/thread-view/src/view.ts": "export const view = 1;\n",
+  });
+
+  const relay = repo.channelMap(repo.plan(head))["omnyo-relay"];
+
+  assert.equal(relay.status, "required");
+  assert.equal(relay.route, "coolify-deploy");
+  assert.deepEqual(relay.changedPaths, [relayPath]);
+});
+
+test("missing and invalid workspace manifests prevent a plan", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const path = "packages/tunnel-client/package.json";
+  rmSync(join(repo.root, path));
+  const missingHead = repo.save({});
+  assert.throws(
+    () => repo.plan(missingHead),
+    /Missing workspace dependency @omnyo\/tunnel-client in apps\/relay\/package\.json/u,
+  );
+
+  const invalidHead = repo.save({ [path]: "{" });
+  assert.throws(
+    () => repo.plan(invalidHead),
+    /Cannot read workspace manifest packages\/tunnel-client\/package\.json/u,
+  );
+});
+
 test("mobile source triggers internal TestFlight only, unless external/app-store are explicitly unlocked", () => {
   const repo = createRepoFixture();
 
@@ -364,6 +484,119 @@ test("missing baselines report baseline-unknown instead of silent skip", () => {
   }
 });
 
+test("protected iOS comparisons can select committed inputs and report no impact", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const path = "packages/thread-view/src/view.ts";
+  const head = repo.save({ [path]: "export const view = 1;\n" });
+
+  const required = repo.channelMap(
+    repo.plan(head, {
+      baselines: {},
+      privatePlan: privateIosPlan(head, repo.base, [path]),
+    }),
+  )["internal-testflight-ios"];
+
+  assert.equal(required.status, "required");
+  assert.deepEqual(required.changedPaths, [path]);
+
+  const docsHead = repo.save({ "README.md": "Documentation\n" });
+
+  const skipped = repo.channelMap(
+    repo.plan(docsHead, {
+      baselines: {},
+      privatePlan: privateIosPlan(docsHead, head, []),
+    }),
+  )["internal-testflight-ios"];
+
+  assert.equal(skipped.status, "skip");
+  assert.equal(skipped.baseline, head);
+});
+
+test("stale or invalid protected iOS evidence cannot produce a skip or release", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const path = "apps/mobile/src/App.tsx";
+  const head = repo.save({ [path]: "export const mobile = 2;\n" });
+  const valid = privateIosPlan(head, repo.base, [path]);
+
+  for (const [label, invalid] of [
+    ["different candidate", { sourceCommit: repo.base }],
+    ["blocked plan", { status: "blocked" }],
+    ["invalid impact list", { nativeImpact: {} }],
+    [
+      "comparison baseline",
+      {
+        nativeBaselines: {
+          ios: { status: "comparison-only", sourceCommit: repo.base },
+        },
+      },
+    ],
+    [
+      "different impact baseline",
+      { nativeImpact: [{ platform: "ios", baseline: head, paths: [path] }] },
+    ],
+    [
+      "invalid impact paths",
+      { nativeImpact: [{ platform: "ios", baseline: repo.base, paths: path }] },
+    ],
+    [
+      "uncommitted impact path",
+      {
+        nativeImpact: [
+          {
+            platform: "ios",
+            baseline: repo.base,
+            paths: ["apps/mobile/src/missing.tsx"],
+          },
+        ],
+      },
+    ],
+  ]) {
+    const plan = repo.plan(head, {
+      baselines: {},
+      privatePlan: { ...valid, ...invalid },
+    });
+
+    const ios = repo.channelMap(plan)["internal-testflight-ios"];
+    assert.equal(ios.status, "baseline-unknown", label);
+    assert.equal(ios.command, null, label);
+  }
+});
+
+test("an invalid explicit iOS baseline prevents reuse of a valid saved private plan", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const path = "apps/mobile/src/App.tsx";
+  const head = repo.save({ [path]: "export const mobile = 2;\n" });
+  const planPath = join(repo.root, "private-plan.json");
+  writeFileSync(
+    planPath,
+    JSON.stringify(privateIosPlan(head, repo.base, [path])),
+  );
+
+  const plan = planReleaseChannels(
+    parseArgs([
+      "--offline",
+      "--source-directory",
+      repo.root,
+      "--ios-base",
+      "missing-baseline",
+      "--private-plan",
+      planPath,
+    ]),
+  );
+
+  const ios = repo.channelMap(plan)["internal-testflight-ios"];
+
+  assert.equal(ios.status, "baseline-unknown");
+  assert.match(ios.reason, /explicit internal TestFlight iOS baseline/u);
+  assert.equal(ios.command, null);
+});
+
 test("SDK guide templates are packaged inputs even when written in Markdown", () => {
   const repo = createRepoFixture();
 
@@ -371,10 +604,7 @@ test("SDK guide templates are packaged inputs even when written in Markdown", ()
     const path = "packages/templates/src/templates/omnyo-guide-machines.md";
     const head = repo.save({ [path]: "Updated machine setup" });
 
-    const privatePlan = {
-      nativeBaselines: { ios: { sourceCommit: repo.base } },
-      nativeImpact: [{ platform: "ios", paths: [path] }],
-    };
+    const privatePlan = privateIosPlan(head, repo.base, [path]);
 
     const live = repo.plan(head, { baselines: {}, privatePlan });
     const offline = repo.plan(head);

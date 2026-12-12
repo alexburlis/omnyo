@@ -202,8 +202,7 @@ function retryCountdownLabel(at: number, now: number): string {
  */
 const RECOVERY_CARD_CONTAINER_CLASS = "@container/thread-recovery";
 
-// The countdown restacks through Notice's own meta wrapper: a block span nested
-// inside that inline wrapper would leave an empty 20px line box above it.
+/** Stack the meta wrapper itself to avoid an empty line above the countdown. */
 const RECOVERY_NOTICE_NARROW_CLASS =
   "@max-[32rem]/thread-recovery:[&_[data-notice-actions]]:float-none @max-[32rem]/thread-recovery:[&_[data-notice-actions]]:ml-0 @max-[32rem]/thread-recovery:[&_[data-notice-actions]]:mt-1.5 @max-[32rem]/thread-recovery:[&_[data-notice-meta]]:block @max-[32rem]/thread-recovery:[&_[data-notice-meta]]:ml-0";
 

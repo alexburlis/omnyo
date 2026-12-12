@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import {
   copyFile,
@@ -7,9 +7,9 @@ import {
   open,
   readdir,
   readFile,
+  rename,
   realpath,
   stat,
-  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
@@ -20,6 +20,10 @@ import {
   relative,
   resolve,
 } from "node:path";
+import { promisify, isDeepStrictEqual } from "node:util";
+import { withBuildQueue } from "./build-queue.mjs";
+import { writeAtomicRecord } from "./lib/release-record.mjs";
+import { verifyPublicDownload } from "./public-mac-download.mjs";
 import { fileURLToPath } from "node:url";
 import {
   ALIAS_ASSET_NAME,
@@ -35,6 +39,7 @@ import {
   preparePublicRuntime,
   refreshPublicRuntimeIdentity,
   verifyBundledHostArtifactSignature,
+  verifyRelaySnapshot,
 } from "./public-runtime-checkpoint.mjs";
 
 const PUBLIC_SOURCE_ORIGIN = `https://github.com/${RELEASES_REPOSITORY}.git`;
@@ -53,10 +58,12 @@ export const REDACTED_NAMES = [
   "PUBLIC_ASSET_UPLOAD_TOKEN",
 ];
 
-const USAGE = `Usage: pnpm public:mac-release [--plan | --prepare | --promote] [--credential-overlay PATH] [--host-signing-overlay PATH] [--output-dir PATH]
+const USAGE = `Usage: pnpm public:mac-release [--plan | --prepare | --resume | --ready | --promote] [--credential-overlay PATH] [--host-signing-overlay PATH] [--output-dir PATH]
 
   (no mode)    build, sign, notarize, verify, create the feed and publish
   --prepare    build, notarize and save the verified archive, feed and receipt
+  --resume     continue from an existing notarization submission
+  --ready      check main, public feed and prepared bytes without publishing
   --promote    publish an existing prepared archive and feed
   --plan       print the steps without running any of them
   --credential-overlay PATH
@@ -83,7 +90,11 @@ export function parseArguments(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
 
-    if (["--plan", "--prepare", "--promote"].includes(argument)) {
+    if (
+      ["--plan", "--prepare", "--resume", "--ready", "--promote"].includes(
+        argument,
+      )
+    ) {
       if (modeFlag !== null && modeFlag !== argument)
         throw new Error(`${modeFlag} and ${argument} cannot be combined`);
       modeFlag = argument;
@@ -214,7 +225,7 @@ export async function requireBridgePublicFeed({
     throw new Error(`Public feed already serves newer version ${published}`);
 }
 
-async function requirePublicMain(effects, sourceCommit) {
+export async function requirePublicMain(effects, sourceCommit) {
   const ref = "refs/heads/main";
 
   const remote = (
@@ -293,18 +304,16 @@ export async function preflight({ root, effects, options, env = process.env }) {
       `HEAD is not the release commit for ${identity.version}; expected "${releaseCommitSubject(identity.version)}" but found "${subject}"`,
     );
 
-  if (options.mode === "publish" || options.mode === "promote")
+  if (options.mode === "publish")
     await requirePublicMain(effects, sourceCommit);
 
-  const tools = await resolveReleaseTools({ env, exists: effects.exists });
-
-  if (options.mode === "promote")
+  if (options.mode === "promote" || options.mode === "ready")
     return {
       ...identity,
       sourceCommit,
       overlay: "",
       hostSigningOverlay: "",
-      tools,
+      tools: { op: "op", redact: null },
     };
 
   if (options.credentialOverlay === null)
@@ -335,6 +344,8 @@ export async function preflight({ root, effects, options, env = process.env }) {
       "host signing credential overlay",
     );
   }
+
+  const tools = await resolveReleaseTools({ env, exists: effects.exists });
 
   if (tools.op === null)
     throw new Error(
@@ -402,6 +413,7 @@ async function readNotaryResult(effects, path, identity) {
 
   if (
     outcome.status !== "complete" ||
+    !outcome.notarization?.id ||
     outcome.stapled !== true ||
     outcome.notarization?.status !== "Accepted" ||
     outcome.sourceCommit !== identity.sourceCommit ||
@@ -457,6 +469,8 @@ async function verifyPrepared(effects, outputDirectory, identity, repository) {
     throw new Error(
       "Prepared release artifact differs from its recorded bytes",
     );
+
+  return prepared;
 }
 
 export function buildSteps({
@@ -465,6 +479,8 @@ export function buildSteps({
   identity,
   repository,
   env = process.env,
+  relay = Boolean(env.PUBLIC_ASSET_UPLOAD_TOKEN?.trim()),
+  pipeline = false,
 }) {
   const desktop = join(root, "apps/desktop");
   const app = join(desktop, "release/mac-arm64/Omnyo.app");
@@ -472,9 +488,17 @@ export function buildSteps({
   const zip = join(desktop, "release", zipName);
   const preparedZip = join(outputDirectory, zipName);
   const alias = join(outputDirectory, ALIAS_ASSET_NAME);
+
+  const runtimeManifest = join(
+    outputDirectory,
+    "runtime/dist/runtime-identity.json",
+  );
+
   const feed = join(outputDirectory, FEED_NAME);
-  const extracted = join(outputDirectory, "extracted");
+  const submittedZip = join(outputDirectory, "submitted.zip");
+  const extracted = join(outputDirectory, "extracted-" + randomUUID());
   const extractedApp = join(extracted, "Omnyo.app");
+  const generatedFeed = join(extracted, FEED_NAME);
   const job = join(outputDirectory, "notary-job.json");
   const result = join(outputDirectory, NOTARY_RESULT);
   const releaseArguments = ["-R", repository];
@@ -482,34 +506,81 @@ export function buildSteps({
   const downloadUrl = (name) =>
     `https://github.com/${repository}/releases/download/${RELEASE_TAG}/${name}`;
 
-  const verifyDownload = (name, file) =>
-    check(
-      `download ${downloadUrl(name)} and compare its sha256 with ${file}`,
-      async (effects) => {
-        const expected = await effects.sha256(file);
+  const notaryArgs = (phase) => [
+    "node",
+    "scripts/public-mac-notary.mjs",
+    "--phase",
+    phase,
+    "--job",
+    job,
+    "--app",
+    app,
+    "--zip",
+    submittedZip,
+    "--result",
+    result,
+  ];
 
-        const actual = effects.releaseAssetSha256
-          ? ((await effects.releaseAssetSha256(
-              repository,
-              RELEASE_TAG,
-              name,
-              await effects.fileSize(file),
-            )) ?? (await effects.downloadSha256(downloadUrl(name))))
-          : await effects.downloadSha256(downloadUrl(name));
+  const protectedNotary = (phase) =>
+    exec(
+      [
+        identity.tools.op,
+        "run",
+        "--env-file",
+        identity.overlay,
+        "--",
+        ...notaryArgs(phase),
+      ],
+      { cwd: root, timeoutMs: 35 * MINUTE, redact: true },
+    );
 
-        if (expected !== actual)
-          throw new Error(`Published ${name} differs from the local file`);
-      },
+  const checksPath = join(outputDirectory, "checks.json");
+
+  const notaryJob = async (effects) => ({
+    ...(pipeline ? { pipeline: { relay } } : {}),
+    runtimeManifestSha256: await effects.sha256(runtimeManifest),
+    sourceCommit: identity.sourceCommit,
+    version: identity.version,
+    protocolVersion: identity.protocolVersion,
+    nativeRelease: { tools: {} },
+  });
+
+  const upload = (name, file, key, clobber) => ({
+    ...exec(
+      [
+        "gh",
+        "release",
+        "upload",
+        RELEASE_TAG,
+        file,
+        ...(clobber ? ["--clobber"] : []),
+        ...releaseArguments,
+      ],
+      { cwd: root, timeoutMs: 20 * MINUTE },
+    ),
+    asset: { name, file, key },
+  });
+
+  const verifyDownload = (name, key) =>
+    check("verify public bytes at " + downloadUrl(name), (effects, state) =>
+      verifyPublicDownload({
+        effects,
+        url: downloadUrl(name),
+        name,
+        sha256: state.prepared[key].sha256,
+      }),
     );
 
   const recheckSourceAndFeed = (label) =>
     check(label, async (effects) => {
-      await requirePublicMain(effects, identity.sourceCommit);
-      await requireBridgePublicFeed({
-        effects,
-        repository,
-        version: identity.version,
-      });
+      await Promise.all([
+        requirePublicMain(effects, identity.sourceCommit),
+        requireBridgePublicFeed({
+          effects,
+          repository,
+          version: identity.version,
+        }),
+      ]);
     });
 
   return [
@@ -582,56 +653,80 @@ export function buildSteps({
       ],
     },
     {
-      id: "notarize",
-      title: "Notarize and staple",
+      id: "submit",
+      title: "Snapshot the signed archive and submit it to Apple",
       phase: "prepare",
       actions: [
-        check(`write ${job}`, (effects) =>
-          effects.writeText(
+        check("freeze signed input and job", async (effects) => {
+          await effects.writeText(
             job,
-            JSON.stringify({
-              sourceCommit: identity.sourceCommit,
-              version: identity.version,
-              protocolVersion: identity.protocolVersion,
-              nativeRelease: { tools: {} },
-            }) + "\n",
-          ),
-        ),
-        exec(
-          [
-            identity.tools.op,
-            "run",
-            "--env-file",
-            identity.overlay,
-            "--",
-            "node",
-            "scripts/public-mac-notary.mjs",
-            "--job",
-            job,
-            "--app",
-            app,
-            "--zip",
-            zip,
-            "--result",
-            result,
-          ],
-          { cwd: root, timeoutMs: 45 * MINUTE, redact: true },
-        ),
-        check(`require a complete accepted stapled ${result}`, (effects) =>
+            JSON.stringify(await notaryJob(effects)) + "\n",
+          );
+          await effects.copyFile(zip, submittedZip);
+        }),
+        protectedNotary("submit"),
+      ],
+    },
+    {
+      id: "wait",
+      title: "Wait for Apple without holding the build queue",
+      phase: "prepare",
+      actions: [
+        check("require the original submission inputs", async (effects) => {
+          const directory = await effects.realpath(outputDirectory);
+
+          for (const name of [
+            "notary-job.json",
+            "submitted.zip",
+            "notary-submission.json",
+          ]) {
+            const path = join(directory, name);
+
+            if ((await effects.realpath(path)) !== path)
+              throw new Error("Indirect notarization input");
+          }
+
+          if (
+            !isDeepStrictEqual(
+              JSON.parse(await effects.readText(job)),
+              await notaryJob(effects),
+            )
+          )
+            throw new Error("Notary job differs from the release");
+        }),
+        protectedNotary("wait"),
+      ],
+    },
+    {
+      id: "finish",
+      title: "Staple and validate the accepted app",
+      phase: "prepare",
+      actions: [
+        check("recheck the frozen job after the wait", async (effects) => {
+          if (
+            !isDeepStrictEqual(
+              JSON.parse(await effects.readText(job)),
+              await notaryJob(effects),
+            )
+          )
+            throw new Error("Notary job differs from the release");
+        }),
+        exec([...notaryArgs("finish"), "--output-zip", preparedZip], {
+          cwd: root,
+          timeoutMs: 40 * MINUTE,
+        }),
+        check("require accepted and stapled output", (effects) =>
           readNotaryResult(effects, result, identity),
         ),
       ],
     },
     {
       id: "verify",
-      title: "Verify Gatekeeper and the staple on the app and the final zip",
+      title:
+        "Verify Gatekeeper, staple and host signature in the final archive",
       phase: "prepare",
       actions: [
-        exec(["spctl", "--assess", "--type", "execute", "--verbose=2", app], {
-          cwd: root,
-        }),
-        exec(["xcrun", "stapler", "validate", app], { cwd: root }),
-        exec(["ditto", "-x", "-k", zip, extracted], {
+        exec(["ditto", "-x", "-k", preparedZip, extracted], {
           cwd: root,
           timeoutMs: 15 * MINUTE,
         }),
@@ -670,30 +765,31 @@ export function buildSteps({
             "apps/desktop",
             "desktop:public-update-feed",
             "--app",
-            app,
+            extractedApp,
             "--zip",
-            zip,
+            preparedZip,
             "--output",
-            feed,
+            generatedFeed,
             "--channel",
             "public-beta",
           ],
           { cwd: root, timeoutMs: 10 * MINUTE },
         ),
-        check(`require ${feed}`, async (effects) => {
-          if (!(await effects.exists(feed)))
-            throw new Error("The update feed was not written");
-        }),
+        check("install newly generated feed", (effects) =>
+          effects.rename(generatedFeed, feed),
+        ),
         check(
           "save the prepared archive and record its feed and notarization",
           async (effects) => {
-            await effects.copyFile(zip, preparedZip);
-
-            const [archive, manifest, notarized] = await Promise.all([
-              artifactBytes(effects, preparedZip),
-              artifactBytes(effects, feed),
-              readNotaryResult(effects, result, identity),
-            ]);
+            const [archive, manifest, notarized, runtimeManifestSha256] =
+              await Promise.all([
+                artifactBytes(effects, preparedZip),
+                artifactBytes(effects, feed),
+                readNotaryResult(effects, result, identity),
+                effects
+                  .readText(job)
+                  .then((raw) => JSON.parse(raw).runtimeManifestSha256),
+              ]);
 
             if (!sameBytes(notarized, archive))
               throw new Error(
@@ -706,6 +802,15 @@ export function buildSteps({
                 ...preparedIdentity(identity, repository),
                 archive,
                 feed: manifest,
+                runtimeManifestSha256,
+                ...(pipeline
+                  ? {
+                      pipeline: {
+                        relay,
+                        checksSha256: await effects.sha256(checksPath),
+                      },
+                    }
+                  : {}),
               }) + "\n",
             );
           },
@@ -713,42 +818,90 @@ export function buildSteps({
       ],
     },
     {
+      id: "ready",
+      title: "Check publication readiness",
+      phase: "ready",
+      actions: [
+        check(
+          "verify the approved source and prepared artifacts before publication",
+          async (effects, state) => {
+            const [prepared] = await Promise.all([
+              verifyPrepared(effects, outputDirectory, identity, repository),
+              requirePublicMain(effects, identity.sourceCommit),
+              requireBridgePublicFeed({
+                effects,
+                repository,
+                version: identity.version,
+              }),
+            ]);
+
+            if (Boolean(prepared.pipeline) !== pipeline)
+              throw new Error(
+                "Use the matching release:publish or legacy promotion command for this receipt",
+              );
+
+            if (
+              pipeline &&
+              (prepared.pipeline.relay !== relay ||
+                prepared.pipeline.checksSha256 !==
+                  (await effects.sha256(checksPath)))
+            )
+              throw new Error("Prepared release checks or relay scope changed");
+
+            if (relay)
+              await effects.verifyRelaySnapshot({
+                outputDirectory,
+                identity,
+                manifestSha256: prepared.runtimeManifestSha256,
+              });
+            state.prepared = prepared;
+          },
+        ),
+        check(
+          "reconcile the current GitHub release before any upload",
+          async (effects, state) => {
+            const assets = await effects.releaseAssets(repository);
+            state.assets = new Map();
+
+            state.missingRelease = assets === null;
+
+            if (state.missingRelease) return;
+
+            for (const asset of assets) {
+              const name = asset.name;
+
+              if (![zipName, ALIAS_ASSET_NAME, FEED_NAME].includes(name))
+                continue;
+
+              if (asset.state !== "uploaded" || state.assets.has(name))
+                throw new Error("Ambiguous release asset " + name);
+
+              const hash = /^sha256:[a-f0-9]{64}$/u.test(asset.digest ?? "")
+                ? asset.digest.slice(7)
+                : await effects.downloadSha256(downloadUrl(name));
+
+              state.assets.set(name, hash);
+            }
+          },
+        ),
+        check("reject a conflicting immutable archive", (_effects, state) => {
+          if (
+            state.assets.has(zipName) &&
+            state.assets.get(zipName) !== state.prepared.archive.sha256
+          )
+            throw new Error(
+              "Published " + zipName + " differs from the local file",
+            );
+        }),
+      ],
+    },
+    {
       id: "publish",
       title: `Publish to ${repository} release ${RELEASE_TAG}: versioned zip, then ${ALIAS_ASSET_NAME}, then feed`,
       phase: "publish",
       actions: [
-        check(
-          "verify the approved source and prepared artifacts before publication",
-          async (effects) => {
-            await requirePublicMain(effects, identity.sourceCommit);
-            await verifyPrepared(
-              effects,
-              outputDirectory,
-              identity,
-              repository,
-            );
-            await requireBridgePublicFeed({
-              effects,
-              repository,
-              version: identity.version,
-            });
-          },
-        ),
-        check(
-          `create release ${RELEASE_TAG} if it does not exist`,
-          async (effects) => {
-            const view = await effects.exec(
-              exec(
-                ["gh", "release", "view", RELEASE_TAG, ...releaseArguments],
-                {
-                  cwd: root,
-                },
-              ),
-              { allowFailure: true },
-            );
-
-            if (view.code === 0) return;
-
+        check("create a missing release", async (effects, state) => {
+          if (state.missingRelease) {
             await effects.exec(
               exec(
                 [
@@ -767,76 +920,39 @@ export function buildSteps({
                 { cwd: root },
               ),
             );
-          },
-        ),
-        check(
-          `upload or reconcile the immutable archive ${zipName}`,
-          async (effects) => {
-            const expectedSize = await effects.fileSize(preparedZip);
-
-            const assetStatus = effects.releaseAssetStatus
-              ? await effects.releaseAssetStatus(
-                  repository,
-                  RELEASE_TAG,
-                  zipName,
-                  expectedSize,
-                )
-              : null;
-
-            const existing =
-              assetStatus?.status === "missing"
-                ? null
-                : assetStatus?.status === "present" &&
-                    assetStatus.sha256 !== null
-                  ? assetStatus.sha256
-                  : await effects.downloadSha256(downloadUrl(zipName), {
-                      allowMissing: true,
-                    });
-
-            if (existing === null) {
-              await effects.exec(
-                exec(
-                  [
-                    "gh",
-                    "release",
-                    "upload",
-                    RELEASE_TAG,
-                    preparedZip,
-                    ...releaseArguments,
-                  ],
-                  { cwd: root, timeoutMs: 20 * MINUTE },
-                ),
-              );
-            } else if (existing !== (await effects.sha256(preparedZip))) {
-              throw new Error(
-                `Published ${zipName} differs from the local file`,
-              );
-            }
-          },
-        ),
-        verifyDownload(zipName, preparedZip),
+          }
+        }),
+        upload(zipName, preparedZip, "archive", false),
+        verifyDownload(zipName, "archive"),
         recheckSourceAndFeed(
           "recheck the release source and feed before updating the stable download",
         ),
-        check(`copy ${preparedZip} to ${alias}`, (effects) =>
-          effects.copyFile(preparedZip, alias),
+        check(
+          "copy the verified archive for the stable download",
+          async (effects, state) => {
+            if (
+              state.assets.get(ALIAS_ASSET_NAME) !==
+              state.prepared.archive.sha256
+            )
+              await effects.copyFile(preparedZip, alias);
+          },
         ),
-        exec(
-          [
-            "gh",
-            "release",
-            "upload",
-            RELEASE_TAG,
-            alias,
-            "--clobber",
-            ...releaseArguments,
-          ],
-          { cwd: root, timeoutMs: 20 * MINUTE },
-        ),
-        verifyDownload(ALIAS_ASSET_NAME, preparedZip),
-        ...(typeof env.PUBLIC_ASSET_UPLOAD_TOKEN === "string" &&
-        env.PUBLIC_ASSET_UPLOAD_TOKEN.trim().length > 0
+        upload(ALIAS_ASSET_NAME, alias, "archive", true),
+        verifyDownload(ALIAS_ASSET_NAME, "archive"),
+        ...(relay
           ? [
+              recheckSourceAndFeed(
+                "confirm public main and feed before updating relay assets",
+              ),
+              check(
+                "verify the relay inventory before upload",
+                (effects, state) =>
+                  effects.verifyRelaySnapshot({
+                    outputDirectory,
+                    identity,
+                    manifestSha256: state.prepared.runtimeManifestSha256,
+                  }),
+              ),
               exec(
                 [
                   process.execPath,
@@ -855,19 +971,8 @@ export function buildSteps({
         recheckSourceAndFeed(
           "recheck the release source and feed before updating the feed",
         ),
-        exec(
-          [
-            "gh",
-            "release",
-            "upload",
-            RELEASE_TAG,
-            feed,
-            "--clobber",
-            ...releaseArguments,
-          ],
-          { cwd: root },
-        ),
-        verifyDownload(FEED_NAME, feed),
+        upload(FEED_NAME, feed, "feed", true),
+        verifyDownload(FEED_NAME, "feed"),
       ],
     },
   ];
@@ -877,8 +982,19 @@ export function selectSteps(steps, mode) {
   if (mode === "prepare")
     return steps.filter((step) => step.phase === "prepare");
 
+  if (mode === "resume")
+    return steps
+      .slice(steps.findIndex((step) => step.id === "wait"))
+      .filter((step) => step.phase === "prepare");
+
+  if (mode === "ready") {
+    return steps.filter((step) => step.phase === "ready");
+  }
+
   if (mode === "promote")
-    return steps.filter((step) => step.phase === "publish");
+    return steps.filter(
+      (step) => step.phase === "ready" || step.phase === "publish",
+    );
 
   return steps;
 }
@@ -927,13 +1043,31 @@ export function defaultOutputDirectory(
   return join(tempDir, "omnyo-public-mac-release", version);
 }
 
+export function withReleaseQueue(root, label, work) {
+  return withBuildQueue(
+    {
+      cwd: root,
+      label,
+      priority: "release",
+      preemptible: false,
+      supersedeScope: null,
+    },
+    work,
+  );
+}
+
 export async function runRelease({
   root,
   argv,
   effects,
   repository,
   env = process.env,
+  expectedCommit,
+  relay,
+  duringWait,
+  beforePromotion,
 }) {
+  const started = effects.now();
   const options = parseArguments(argv);
 
   if (options.mode === "help") {
@@ -943,9 +1077,12 @@ export async function runRelease({
   }
 
   const identity = await preflight({ root, effects, options, env });
+
+  if (expectedCommit && identity.sourceCommit !== expectedCommit)
+    throw new Error("Checkout differs from selected release commit");
   const destination = repository ?? RELEASES_REPOSITORY;
 
-  if (options.mode === "publish" || options.mode === "promote")
+  if (options.mode === "publish")
     await requireBridgePublicFeed({
       effects,
       repository: destination,
@@ -964,6 +1101,8 @@ export async function runRelease({
       identity,
       repository: destination,
       env,
+      relay,
+      pipeline: Boolean(expectedCommit),
     }),
     options.mode,
   );
@@ -976,48 +1115,124 @@ export async function runRelease({
     return { steps };
   }
 
-  if (options.mode !== "promote") {
-    if ((await effects.listDirectory(outputDirectory)).length > 0)
-      throw new Error(
-        `Output directory ${outputDirectory} is not empty; choose another with --output-dir`,
-      );
-    await effects.makeDirectory(outputDirectory);
-  }
-
+  const { mode } = options;
   const state = {};
 
-  const logPrefix =
-    options.mode === "promote" ? `promote-${effects.now()}-` : "";
+  const logPrefix = ["resume", "promote"].includes(mode)
+    ? mode + "-" + randomUUID() + "-"
+    : "";
 
-  for (const [index, step] of steps.entries()) {
-    effects.log(`[${index + 1}/${steps.length}] ${step.title}`);
+  const timings = {};
 
-    let execCount = 0;
+  const executeStep = async (step, actions = step.actions) => {
+    const start = effects.now();
+    const number = steps.indexOf(step) + 1;
+    effects.log("[" + number + "/" + steps.length + "] " + step.title);
+    let count = 0;
 
-    for (const action of step.actions) {
+    for (const action of actions) {
       if (action.kind === "check") {
         await action.run(effects, state);
         continue;
       }
 
-      execCount += 1;
+      if (action.asset) {
+        const { name, key, file } = action.asset;
+        const expected = state.prepared[key];
+
+        if (state.assets.get(name) === expected.sha256) continue;
+
+        if (!sameBytes(expected, await artifactBytes(effects, file)))
+          throw new Error("Local asset changed before upload: " + name);
+      }
 
       await effects.exec(action, {
         logFile: join(
           outputDirectory,
-          `${logPrefix}${String(index + 1).padStart(2, "0")}-${step.id}-${execCount}.log`,
+          logPrefix +
+            String(number).padStart(2, "0") +
+            "-" +
+            step.id +
+            "-" +
+            ++count +
+            ".log",
         ),
       });
     }
+
+    timings[step.id] = effects.now() - start;
+    effects.log(step.id + " completed in " + timings[step.id] + " ms");
+  };
+
+  const queued = (batch) =>
+    effects.withQueue(async () => {
+      const [head, status] = await Promise.all([
+        effects.git(["rev-parse", "HEAD"]),
+        effects.git(["status", "--porcelain"]),
+      ]);
+
+      if (head.trim() !== identity.sourceCommit || status.trim())
+        throw new Error("Release checkout changed during preparation");
+
+      if (batch[0].id === "build-runtime") {
+        if (expectedCommit) await requirePublicMain(effects, expectedCommit);
+
+        if ((await effects.listDirectory(outputDirectory)).length > 0)
+          throw new Error(
+            "Output directory " +
+              outputDirectory +
+              " is not empty; choose another with --output-dir",
+          );
+        await effects.makeDirectory(outputDirectory);
+      }
+
+      for (const step of batch) {
+        if (step.phase === "ready")
+          await Promise.all([beforePromotion?.(identity), executeStep(step)]);
+        else await executeStep(step);
+      }
+    });
+
+  const waitIndex = steps.findIndex((step) => step.id === "wait");
+
+  if (mode === "ready") {
+    await Promise.all([beforePromotion?.(identity), executeStep(steps[0])]);
+  } else if (waitIndex < 0) {
+    await queued(steps);
+  } else {
+    if (waitIndex > 0) await queued(steps.slice(0, waitIndex));
+
+    const wait = steps[waitIndex];
+    const [verifyInput, waitForApple] = wait.actions;
+    await verifyInput.run(effects, state);
+
+    const results = await Promise.allSettled([
+      executeStep(wait, [waitForApple]),
+      duringWait?.(identity),
+    ]);
+
+    for (const result of results)
+      if (result.status === "rejected") throw result.reason;
+    await queued(steps.slice(waitIndex + 1));
   }
 
+  const elapsedMs = effects.now() - started;
   effects.log(
-    options.mode === "prepare"
-      ? `Prepared ${identity.version}; nothing was uploaded. Results are in ${outputDirectory}`
-      : `Published ${identity.version} to ${destination}`,
+    JSON.stringify({ mode, version: identity.version, elapsedMs, timings }),
   );
 
-  return { steps };
+  if (mode === "ready")
+    effects.log("Verified prepared release " + identity.version);
+  else if (mode === "prepare" || mode === "resume")
+    effects.log(
+      "Prepared " +
+        identity.version +
+        "; nothing was uploaded to GitHub. Results are in " +
+        outputDirectory,
+    );
+  else effects.log("Published " + identity.version + " to " + destination);
+
+  return { steps, elapsedMs, timings, prepared: state.prepared };
 }
 
 function runProcess(
@@ -1067,77 +1282,30 @@ async function hashFile(path) {
   return hash.digest("hex");
 }
 
-async function lookupReleaseAssetStatus({
-  repo,
-  tag,
-  assetName,
-  expectedSize,
-  root,
-  env,
-}) {
+async function readReleaseAssets(root, repository) {
+  const endpoint = "repos/" + repository + "/releases/tags/" + RELEASE_TAG;
+  let response;
+
   try {
-    const output = await new Promise((resolvePromise, reject) => {
-      const child = spawn("gh", ["api", `repos/${repo}/releases/tags/${tag}`], {
-        cwd: root,
-        env,
-        stdio: ["ignore", "pipe", "ignore"],
-      });
-
-      const chunks = [];
-      let settled = false;
-
-      const finish = (error, value) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-
-        if (error) reject(error);
-        else resolvePromise(value);
-      };
-
-      const timer = setTimeout(() => {
-        child.kill("SIGTERM");
-        finish(new Error("gh api timed out"));
-      }, 30_000);
-
-      child.stdout.on("data", (chunk) => chunks.push(chunk));
-      child.once("error", (error) => finish(error));
-      child.once("close", (code) =>
-        code === 0
-          ? finish(null, Buffer.concat(chunks).toString("utf8"))
-          : finish(new Error("gh api failed")),
-      );
+    response = await promisify(execFile)("gh", ["api", endpoint], {
+      cwd: root,
+      timeout: 30_000,
     });
-
-    const release = JSON.parse(output);
-
-    if (!Array.isArray(release?.assets)) return null;
-
-    const asset = release.assets.find((entry) => entry?.name === assetName);
-
-    if (!asset) return { status: "missing" };
-
-    const validDigest =
-      asset.state === "uploaded" &&
-      asset.size === expectedSize &&
-      /^sha256:[a-f0-9]{64}$/iu.test(asset.digest ?? "");
-
-    const reachabilityUrl =
-      typeof asset.browser_download_url === "string" &&
-      asset.browser_download_url.length > 0
-        ? asset.browser_download_url
-        : `https://github.com/${repo}/releases/download/${tag}/${assetName}`;
-
-    return {
-      status: "present",
-      sha256: validDigest
-        ? asset.digest.slice("sha256:".length).toLowerCase()
-        : null,
-      reachabilityUrl,
-    };
-  } catch {
-    return null;
+  } catch (error) {
+    if (/\(HTTP 404\)/u.test(error.stderr ?? "")) return null;
+    throw new Error("Unable to read the GitHub release");
   }
+
+  const release = JSON.parse(response.stdout);
+
+  if (
+    release.tag_name !== RELEASE_TAG ||
+    !Array.isArray(release.assets) ||
+    release.draft
+  )
+    throw new Error("Unexpected GitHub release metadata");
+
+  return release.assets;
 }
 
 export function createRealEffects({ root, env = process.env }) {
@@ -1151,9 +1319,12 @@ export function createRealEffects({ root, env = process.env }) {
     log: (line) => process.stdout.write(`${line}\n`),
     git: (args) => runGit(root, args),
     realpath,
+    rename,
+    withQueue: (work) => withReleaseQueue(root, "public:mac-release", work),
+    releaseAssets: (repo) => readReleaseAssets(root, repo),
     readText: (path) => readFile(path, "utf8"),
     writeText: (path, text) =>
-      writeFile(path, text, { flag: "wx", mode: 0o600 }),
+      writeAtomicRecord(path, text, { exclusive: true }),
     exists,
     modifiedAt: (path) =>
       stat(path).then(
@@ -1161,66 +1332,56 @@ export function createRealEffects({ root, env = process.env }) {
         () => null,
       ),
     now: () => Date.now(),
-    listDirectory: (path) => readdir(path).catch(() => []),
+    listDirectory: (path) =>
+      readdir(path).catch((error) => {
+        if (error.code === "ENOENT") return [];
+        throw error;
+      }),
     makeDirectory: (path) => mkdir(path, { recursive: true, mode: 0o700 }),
-    copyFile: (from, to) => copyFile(from, to, constants.COPYFILE_FICLONE),
+    copyFile: async (from, to) => {
+      const temporary = to + "." + randomUUID();
+      await copyFile(
+        from,
+        temporary,
+        constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL,
+      );
+      await rename(temporary, to);
+    },
     prepareRuntime: preparePublicRuntime,
     refreshRuntimeIdentity: refreshPublicRuntimeIdentity,
     verifyBundledHostArtifactSignature,
+    verifyRelaySnapshot,
     fileSize: async (path) => (await stat(path)).size,
     sha256: hashFile,
-    releaseAssetStatus: (repo, tag, assetName, expectedSize) =>
-      lookupReleaseAssetStatus({
-        repo,
-        tag,
-        assetName,
-        expectedSize,
-        root,
-        env,
-      }),
-    releaseAssetSha256: async (repo, tag, assetName, expectedSize) => {
-      try {
-        const lookup = await lookupReleaseAssetStatus({
-          repo,
-          tag,
-          assetName,
-          expectedSize,
-          root,
-          env,
-        });
-
-        if (lookup?.status === "present" && lookup.sha256 !== null) {
-          const probe = await fetch(lookup.reachabilityUrl, {
-            method: "HEAD",
-            redirect: "follow",
-            signal: AbortSignal.timeout(15_000),
-          });
-
-          if (probe.ok) {
-            return lookup.sha256;
-          }
-        }
-      } catch {}
-
-      return null;
-    },
     downloadText: async (url) => {
-      const response = await fetch(url, { redirect: "follow" });
+      const response = await fetch(url, {
+        redirect: "follow",
+        signal: AbortSignal.timeout(30_000),
+      });
 
       if (response.status === 404) return null;
 
       if (!response.ok)
-        throw new Error(`Download of ${url} failed with ${response.status}`);
+        throw Object.assign(
+          new Error("Download failed with " + response.status),
+          { status: response.status },
+        );
 
       return response.text();
     },
-    downloadSha256: async (url, { allowMissing = false } = {}) => {
-      const response = await fetch(url, { redirect: "follow" });
+    downloadSha256: async (
+      url,
+      { allowMissing = false, signal = AbortSignal.timeout(90_000) } = {},
+    ) => {
+      const response = await fetch(url, { redirect: "follow", signal });
 
       if (allowMissing && response.status === 404) return null;
 
       if (!response.ok || response.body === null)
-        throw new Error(`Download of ${url} failed with ${response.status}`);
+        throw Object.assign(
+          new Error("Download failed with " + response.status),
+          { status: response.status },
+        );
 
       const hash = createHash("sha256");
 

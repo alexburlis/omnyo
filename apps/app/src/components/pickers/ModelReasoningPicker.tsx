@@ -1607,8 +1607,7 @@ export function ModelReasoningPicker({
           ? `Provider, model and reasoning: ${triggerTitle} (${toggleShortcut.label})`
           : `Provider, model and reasoning: ${triggerTitle}`
       }
-      // A narrow host may collapse the trigger to its provider icon only when
-      // that icon exists; without it the button would render empty.
+      // INVARIANT: Icon-only triggers require a provider icon.
       data-model-trigger-collapsible={
         TriggerIcon === undefined ? undefined : ""
       }

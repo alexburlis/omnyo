@@ -2,6 +2,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
   existsSync,
@@ -9,7 +10,10 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { runtimePublicationTreeDigest } from "../../process-utils/src/publication-retention.mjs";
+import {
+  publicationReceiptPath,
+  runtimePublicationTreeDigest,
+} from "../../process-utils/src/publication-retention.mjs";
 import { formatAppUpdateVersionsDir } from "@omnyo/config/app-update";
 import {
   formatNpmRevisionPackageRoot,
@@ -199,6 +203,26 @@ describe("pruneNpmRevisions", () => {
     );
     expect((await pruneNpmRevisions(args)).removed).toEqual([]);
     writeFileSync(receiptPath, JSON.stringify(receipt));
+
+    const durablePath = publicationReceiptPath(
+      realpathSync(formatAppUpdateVersionsDir(dataDir)),
+      { ...receipt, version },
+    );
+
+    writeFileSync(
+      durablePath,
+      JSON.stringify({
+        ...receipt,
+        schema: 1,
+        kind: "omnyo-publisher-receipt",
+        version,
+        status: "running",
+        owner: { pid: process.pid },
+      }),
+    );
+    expect((await pruneNpmRevisions(args)).removed).toEqual([]);
+    rmSync(durablePath);
+
     writeFileSync(join(installDir, "user-data.txt"), "unique");
     await expect(pruneNpmRevisions(args)).rejects.toThrow(
       "unique or unknown data",
