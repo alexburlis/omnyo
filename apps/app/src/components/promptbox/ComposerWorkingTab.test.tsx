@@ -15,9 +15,10 @@ import {
 } from "@/test/fixtures/thread-timeline-rows";
 import {
   ComposerWorkingDock,
-  ComposerWorkingProvider,
+  useComposerWorking,
   ComposerWorkingQueueHost,
   activeTurnStartedAt,
+  resolveComposerWorkingState,
   type ComposerWorkingState,
 } from "./ComposerWorkingTab";
 
@@ -59,19 +60,20 @@ function Composer({
   queued: boolean;
   compact?: boolean;
 }) {
+  const working = useComposerWorking(
+    state,
+    compact ? "compact" : queued ? "queue" : "composer",
+  );
+
   return (
-    <ComposerWorkingProvider state={state} allowQueueHost={!compact}>
-      <ComposerWorkingQueueHost active={queued}>
-        {(attached) =>
-          queued ? (
-            <div data-testid="queue" data-attached={String(attached)} />
-          ) : null
-        }
+    <>
+      <ComposerWorkingQueueHost working={working}>
+        {queued ? <div data-testid="queue" /> : null}
       </ComposerWorkingQueueHost>
-      <ComposerWorkingDock>
+      <ComposerWorkingDock working={working}>
         <div data-testid="composer" />
       </ComposerWorkingDock>
-    </ComposerWorkingProvider>
+    </>
   );
 }
 
@@ -86,6 +88,73 @@ describe("ComposerWorkingDock", () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+  });
+
+  it.each([
+    { queued: false, compact: false },
+    { queued: true, compact: false },
+    { queued: true, compact: true },
+  ])(
+    "leaves only the glow when the timeline shows completed steps ($queued, $compact)",
+    ({ queued, compact }) => {
+      const { container, rerender } = render(
+        <Composer state={THINKING} queued={queued} compact={compact} />,
+      );
+
+      const state = resolveComposerWorkingState({
+        activeThinking: null,
+        rows: [],
+        pendingTodos: {
+          sourceSeq: 1,
+          updatedAt: 1000,
+          items: [{ id: "s1", text: "Verify", status: "completed" }],
+        },
+      });
+
+      rerender(<Composer state={state} queued={queued} compact={compact} />);
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(
+        container.querySelector("[data-composer-working-queue]"),
+      ).toBeNull();
+      expect(
+        container.querySelector(
+          '[data-composer-working="open"][data-timeline-activity]',
+        )?.className,
+      ).toContain("pt-0");
+      expect(
+        container.querySelector(".omnyo-composer-working-sweep"),
+      ).toBeNull();
+
+      if (queued) expect(screen.getByTestId("queue")).toBeTruthy();
+
+      rerender(<Composer state={THINKING} queued={queued} compact={compact} />);
+      expect(screen.queryAllByRole("status")).toHaveLength(compact ? 0 : 1);
+      expect(container.querySelector("[data-timeline-activity]")).toBeNull();
+    },
+  );
+
+  it("yields to visible thinking details but keeps the tab for empty reasoning and running commands", () => {
+    const activeThinking = {
+      id: "r1",
+      text: "Checking",
+      startedAt: 1000,
+      updatedAt: 1000,
+    };
+
+    const activity = { activeThinking, rows: [], pendingTodos: null };
+    expect(resolveComposerWorkingState(activity)).toBe("timeline");
+    expect(
+      resolveComposerWorkingState({
+        ...activity,
+        activeThinking: { ...activeThinking, text: "  " },
+      }),
+    ).toMatchObject({ label: "Thinking" });
+    expect(
+      resolveComposerWorkingState({
+        ...activity,
+        rows: [commandRow({ command: "pnpm test", status: "pending" })],
+      }),
+    ).toMatchObject({ label: "Running pnpm test" });
   });
 
   it("slides the tab away before unmounting it when work ends", () => {
@@ -169,23 +238,20 @@ describe("ComposerWorkingDock", () => {
     ).toContain("pt-6");
   });
 
-  it("detaches compact queued messages while the tab holds the composer edge", () => {
-    const queueAttached = () =>
-      screen.getByTestId("queue").getAttribute("data-attached");
-
-    const { rerender } = render(
-      <Composer state={THINKING} queued={true} compact />,
+  it("lets the compact status line own the activity without another tab on the queue", () => {
+    const { container, rerender } = render(
+      <Composer state={THINKING} queued compact />,
     );
 
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByTestId("queue")).toBeTruthy();
     expect(
-      screen.getByRole("status").closest("[data-composer-working]"),
-    ).not.toBeNull();
-    expect(queueAttached()).toBe("false");
+      container.querySelector("[data-composer-working]")?.className,
+    ).toContain("pt-0");
 
-    rerender(<Composer state={null} queued={true} compact />);
-    expect(queueAttached()).toBe("true");
-
-    rerender(<Composer state={THINKING} queued={true} />);
-    expect(queueAttached()).toBe("true");
+    rerender(<Composer state={THINKING} queued />);
+    expect(
+      screen.getByRole("status").closest("[data-composer-working-queue]"),
+    ).toBeTruthy();
   });
 });

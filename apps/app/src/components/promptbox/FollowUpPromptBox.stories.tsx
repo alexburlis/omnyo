@@ -549,7 +549,7 @@ function Row({
   const queueElement =
     initialQueuedMessages === undefined ? null : (
       <QueuedMessagesList
-        attachedToComposer={true}
+        attachedToComposer={!hideComposer}
         queuedMessages={storyQueuedMessages}
         inlineEditor={inlineEditor}
         sendAction="send-now"
@@ -575,22 +575,14 @@ function Row({
       />
     );
 
-  const resolvedStack = queueElement ? (
-    <>
-      {stack}
-      {queueElement}
-    </>
-  ) : (
-    stack
-  );
-
   return (
     <PromptStage>
       <FollowUpPromptBox
         attachments={attachmentsBase}
         attention={null}
-        stack={resolvedStack}
-        queuedMessageCount={0}
+        stack={stack}
+        queue={queueElement}
+        queuedMessageCount={storyQueuedMessages.length}
         composer={
           hideComposer
             ? null

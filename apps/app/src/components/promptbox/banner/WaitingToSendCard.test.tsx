@@ -63,6 +63,26 @@ describe("WaitingToSendCard", () => {
     expect(container.firstChild).toBeNull();
   });
 
+  it("attaches only when the waiting card owns the composer edge", () => {
+    const entries = [
+      entry("sub_00000000000000000000000000000001", "Follow up", {
+        kind: "waiting",
+      }),
+    ];
+
+    const { rerender } = render(
+      <WaitingToSendCard entries={entries} attachedToComposer />,
+    );
+
+    const card = screen.getByRole("region", {
+      name: "Messages waiting to send",
+    });
+
+    expect(card.hasAttribute("data-queue-attached")).toBe(true);
+    rerender(<WaitingToSendCard entries={entries} />);
+    expect(card.hasAttribute("data-queue-attached")).toBe(false);
+  });
+
   it("shows a waiting message with its files and offers no action that could duplicate it", () => {
     render(
       <WaitingToSendCard

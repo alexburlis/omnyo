@@ -2135,9 +2135,7 @@ function QueuedMessagesSurface({
       }
       className={cn(
         "relative z-10 flex min-h-0 flex-col overflow-hidden bg-surface-raised-solid shadow-lift",
-        inlineEditor || !attachedToComposer
-          ? "mb-0 rounded-2xl pb-4"
-          : "rounded-2xl rounded-b-none border-b-0 pb-3",
+        (inlineEditor || !attachedToComposer) && "mb-0 pb-4",
         "transition-[height,margin,border-radius,padding,opacity] ease-smooth motion-reduce:transition-none",
         showSummary && "pb-0",
         presence === "entered" && "omnyo-queue-card-enter",

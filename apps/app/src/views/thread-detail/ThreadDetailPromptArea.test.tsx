@@ -1529,6 +1529,60 @@ describe("ThreadDetailPromptArea", () => {
     );
   });
 
+  it("joins a paused send to the editor only while it is the last queue card", async () => {
+    const outbox =
+      await import("@/components/promptbox/banner/WaitingToSendCard");
+
+    const waiting = vi
+      .spyOn(outbox, "useWaitingToSendEntries")
+      .mockReturnValue([
+        {
+          schema: 1,
+          storeId: "store-test",
+          submissionId: "sub_00000000000000000000000000000001",
+          sequence: 1,
+          createdAt: 1,
+          action: {
+            kind: "thread-message",
+            projectId: "proj_1",
+            target: { threadId: "thr_1" },
+            message: {
+              input: [{ type: "text", text: "Follow up", mentions: [] }],
+            },
+          },
+          attachments: [],
+          state: {
+            kind: "paused",
+            code: "thread_not_found",
+            message: "Thread unavailable",
+          },
+        },
+      ]);
+
+    try {
+      const { rerender } = renderPromptArea();
+
+      const card = screen.getByRole("region", {
+        name: "Messages waiting to send",
+      });
+
+      expect(card.hasAttribute("data-queue-attached")).toBe(true);
+      mocks.queuedMessages = [makeQueuedMessage()];
+      rerender(buildPromptAreaElement({ queuedMessageCount: 1 }));
+      expect(card.hasAttribute("data-queue-attached")).toBe(false);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Edit queued message 1" }),
+      );
+      expect(screen.getByTestId("inline-queued-message-editor")).toBeTruthy();
+      expect(
+        screen.getByRole("region", { name: "Messages waiting to send" }),
+      ).toBe(card);
+      expect(card.hasAttribute("data-queue-attached")).toBe(false);
+    } finally {
+      waiting.mockRestore();
+    }
+  });
+
   it("shows queued work while its message details are loading", () => {
     mocks.queuedMessages = undefined;
 

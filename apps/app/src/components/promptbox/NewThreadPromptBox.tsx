@@ -16,7 +16,7 @@ import type {
 import type { ComposerView } from "@omnyo/plugin-sdk";
 import type { ComposerTextEffectSource } from "@/lib/composer-text-effects";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
-import { COMPOSER_BANNER_GRID_CLASS } from "./ComposerBannerStack";
+import { ComposerBannerStack } from "./ComposerBannerStack";
 import {
   NewChatDock,
   NewChatStageDock,
@@ -383,13 +383,11 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       data-promptbox-shell=""
       className={cn("w-full", staged && STAGE_INPUT_CLASS)}
     >
-      <div
-        className={`mb-2 hidden has-[>:not(:empty)]:grid ${COMPOSER_BANNER_GRID_CLASS}`}
-      >
+      <ComposerBannerStack className="max-h-none overflow-visible after:content-['']">
         <ComposerBannersSlot ownerPlacement="before">
           {modeConfig.banner}
         </ComposerBannersSlot>
-      </div>
+      </ComposerBannerStack>
       <PromptBoxInternal
         id={id}
         promptBoxRef={promptBoxRef}

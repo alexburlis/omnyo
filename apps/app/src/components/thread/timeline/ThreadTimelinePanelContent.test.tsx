@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
 import type { TimelineRow } from "@omnyo/server-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ThreadRuntimeDisplayStatus } from "@omnyo/domain";
 import type { TimelineWorkflowWorkRow } from "@omnyo/server-contract";
+import { OmnyoHttpError } from "@/lib/sdk";
+import type { ThreadTimelineSurfaceProps } from "./ThreadTimelineSurface.js";
 import { ThreadTimelinePanelContent } from "./ThreadTimelinePanelContent.js";
 import type { UseThreadTimelineControllerResult } from "./useThreadTimelineController.js";
 
@@ -14,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   activeBackgroundAgentCount: 0,
   displayStatus: "idle" as ThreadRuntimeDisplayStatus,
   threadStatus: "idle",
+  threadError: null as Error | null,
 }));
 
 vi.mock("@/hooks/queries/thread-queries", () => ({
@@ -23,7 +26,7 @@ vi.mock("@/hooks/queries/thread-queries", () => ({
       runtime: { displayStatus: mocks.displayStatus },
       status: mocks.threadStatus,
     },
-    error: null,
+    error: mocks.threadError,
   }),
 }));
 
@@ -32,23 +35,35 @@ vi.mock("./ThreadTimelineSurface.js", () => ({
     ongoingIndicatorLabel,
     showOngoingIndicator,
     leadingContent,
+    onWorkingVisibilityChange,
     timelineRows,
-  }: {
+  }: Pick<ThreadTimelineSurfaceProps, "onWorkingVisibilityChange"> & {
     ongoingIndicatorLabel?: string;
     showOngoingIndicator: boolean;
     leadingContent?: ReactNode;
     timelineRows: TimelineRow[];
-  }) => (
-    <div>
-      {leadingContent}
-      {timelineRows.map((row) =>
-        row.kind === "conversation" ? <div key={row.id}>{row.text}</div> : null,
-      )}
-      {showOngoingIndicator ? (
-        <div>{ongoingIndicatorLabel ?? "Working..."}</div>
-      ) : null}
-    </div>
-  ),
+  }) => {
+    useLayoutEffect(() => {
+      if (!showOngoingIndicator || !onWorkingVisibilityChange) return;
+      onWorkingVisibilityChange(true);
+
+      return () => onWorkingVisibilityChange(false);
+    }, [onWorkingVisibilityChange, showOngoingIndicator]);
+
+    return (
+      <div>
+        {leadingContent}
+        {timelineRows.map((row) =>
+          row.kind === "conversation" ? (
+            <div key={row.id}>{row.text}</div>
+          ) : null,
+        )}
+        {showOngoingIndicator ? (
+          <div>{ongoingIndicatorLabel ?? "Working..."}</div>
+        ) : null}
+      </div>
+    );
+  },
 }));
 
 vi.mock("./useThreadTimelineController.js", () => ({
@@ -144,6 +159,7 @@ afterEach(() => {
   mocks.activeBackgroundAgentCount = 0;
   mocks.displayStatus = "idle";
   mocks.threadStatus = "idle";
+  mocks.threadError = null;
 });
 
 describe("ThreadTimelinePanelContent", () => {
@@ -249,6 +265,38 @@ describe("ThreadTimelinePanelContent", () => {
     expect(screen.getByText("unavailable")).not.toBeNull();
     expect(load).toHaveBeenCalledTimes(1);
   });
+
+  it("clears the composer pulse when a thread becomes unavailable", () => {
+    const onWorkingVisibilityChange = vi.fn();
+
+    const panel = () => (
+      <ThreadTimelinePanelContent
+        threadId="thr-test"
+        timeline={baseTimeline()}
+        onWorkingVisibilityChange={onWorkingVisibilityChange}
+      />
+    );
+
+    mocks.displayStatus = "active";
+    const { rerender } = render(panel());
+    expect(onWorkingVisibilityChange).toHaveBeenLastCalledWith(true);
+    expect(screen.getByText("Working...")).not.toBeNull();
+
+    mocks.threadError = new OmnyoHttpError({
+      body: null,
+      code: null,
+      message: "Thread not found",
+      status: 404,
+    });
+    rerender(panel());
+
+    expect(onWorkingVisibilityChange).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByText("Working...")).toBeNull();
+    expect(
+      screen.getByText("This thread is no longer available."),
+    ).not.toBeNull();
+  });
+
   it("shows a background-only working indicator while runtime is idle", () => {
     render(
       <ThreadTimelinePanelContent

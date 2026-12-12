@@ -1221,10 +1221,16 @@ function RootComposeSurface({
     projectShelf,
   });
 
-  const promptBox = isCompactViewport ? (
+  const notices = (
     <>
       <RootComposeStartingChats projectId={projectId} />
       {incomingPromptCard}
+    </>
+  );
+
+  const promptBox = isCompactViewport ? (
+    <>
+      {notices}
       {renderedPromptBox}
     </>
   ) : (
@@ -1234,8 +1240,7 @@ function RootComposeSurface({
         className={`mx-auto flex w-full shrink-0 flex-col ${HOME_STAGE_WIDTH_CLASS}`}
       >
         <HomeGreeting layout="stage" />
-        <RootComposeStartingChats projectId={projectId} />
-        {incomingPromptCard}
+        {notices}
         <div ref={sendSourceRef} className={HOME_COMPOSER_PANEL_CLASS}>
           {renderedPromptBox}
         </div>

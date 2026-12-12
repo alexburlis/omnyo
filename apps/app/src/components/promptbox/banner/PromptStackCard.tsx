@@ -21,8 +21,6 @@ export const PROMPT_STACK_INLAY_SEGMENT_CLASS = CONTEXT_CARD_SEGMENT_CLASS;
 
 export const PROMPT_STACK_EDGE_CARET_BUTTON_WIDTH_CLASS = "w-6 px-0";
 
-const BASE_CHROME = CONTEXT_CARD_CLASS;
-
 export interface PromptStackCardProps {
   children: ReactNode;
   ariaLabel?: string;
@@ -40,26 +38,18 @@ export function PromptStackCard({
   style,
   attachedToComposer = false,
 }: PromptStackCardProps) {
-  if (ariaLabel) {
-    return (
-      <section
-        data-queue-attached={attachedToComposer ? "" : undefined}
-        ref={rootRef}
-        aria-label={ariaLabel}
-        className={cn(BASE_CHROME, className)}
-        style={style}
-      >
-        {children}
-      </section>
-    );
-  }
+  const card = {
+    "data-queue-attached": attachedToComposer ? "" : undefined,
+    className: cn(CONTEXT_CARD_CLASS, attachedToComposer && "pb-3", className),
+    style,
+  };
 
-  return (
-    <div
-      ref={rootRef as Ref<HTMLDivElement>}
-      className={cn(BASE_CHROME, className)}
-      style={style}
-    >
+  return ariaLabel ? (
+    <section {...card} ref={rootRef} aria-label={ariaLabel}>
+      {children}
+    </section>
+  ) : (
+    <div {...card} ref={rootRef as Ref<HTMLDivElement>}>
       {children}
     </div>
   );

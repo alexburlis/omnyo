@@ -2,6 +2,7 @@ import { PreviewAnnouncementsProvider } from "@/components/ui/preview-announceme
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -103,6 +104,7 @@ export interface ThreadTimelineSurfaceProps {
   threadId: string;
   threadRuntimeDisplayStatus?: ThreadRuntimeDisplayStatus;
   readOnly?: boolean;
+  onWorkingVisibilityChange?: (visible: boolean) => void;
   unreadDividerAutoScroll?: boolean;
   unreadDividerPlacement?: ThreadTimelineUnreadDividerPlacement | null;
   workspaceRootPath: string | undefined;
@@ -194,6 +196,7 @@ export function ThreadTimelineSurface({
   timelineErrorClassName = "mt-6 text-destructive-text",
   timelineRows,
   readOnly = false,
+  onWorkingVisibilityChange,
   threadId,
   threadRuntimeDisplayStatus,
   unreadDividerAutoScroll,
@@ -261,15 +264,20 @@ export function ThreadTimelineSurface({
     SHORT_LIVED_STATUS_DELAY_MS,
   );
 
-  const statusInComposer = ongoingIndicatorPlacement === "composer";
   const hasPendingTodoSteps = (pendingTodos?.items.length ?? 0) > 0;
 
   const isOngoingIndicatorVisible =
     showWorkingIndicator &&
-    (!statusInComposer ||
-      activeThinkingDetails !== undefined ||
-      hasPendingTodoSteps) &&
+    ongoingIndicatorPlacement === "timeline" &&
     (timelineRowsWithPendingStop.length > 0 || isOngoingIndicatorSustained);
+
+  useLayoutEffect(() => {
+    if (!isOngoingIndicatorVisible || !onWorkingVisibilityChange) return;
+
+    onWorkingVisibilityChange(true);
+
+    return () => onWorkingVisibilityChange(false);
+  }, [isOngoingIndicatorVisible, onWorkingVisibilityChange]);
 
   const showLoadOlderRows =
     hasOlderTimelineRows &&
@@ -379,24 +387,23 @@ export function ThreadTimelineSurface({
           ) : null}
           {showCatchUpIndicator ? <DelayedCatchUpIndicator /> : null}
           <HeightTransition visible={isOngoingIndicatorVisible}>
-            <TimelineWorkingIndicator
-              key={ongoingIndicatorKey}
-              details={activeThinkingDetails}
-              reasoningId={activeThinking?.id}
-              isThinking={showActiveThinking}
-              label={liveActivity.label}
-              pendingTodos={pendingTodos}
-              startedAt={
-                hasPendingTodoSteps
-                  ? (liveActivity.startedAt ??
-                    activeTurnStartedAt(visibleTimelineRows) ??
-                    undefined)
-                  : statusInComposer
-                    ? undefined
+            {ongoingIndicatorPlacement === "timeline" ? (
+              <TimelineWorkingIndicator
+                key={ongoingIndicatorKey}
+                details={activeThinkingDetails}
+                reasoningId={activeThinking?.id}
+                isThinking={showActiveThinking}
+                label={liveActivity.label}
+                pendingTodos={pendingTodos}
+                startedAt={
+                  hasPendingTodoSteps
+                    ? (liveActivity.startedAt ??
+                      activeTurnStartedAt(visibleTimelineRows) ??
+                      undefined)
                     : liveActivity.startedAt
-              }
-              statusInComposer={statusInComposer}
-            />
+                }
+              />
+            ) : null}
           </HeightTransition>
         </ConversationTimeline>
       </PreviewAnnouncementsProvider>

@@ -8,6 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { ThreadQueuedMessage } from "@omnyo/domain";
 import { makeThreadQueuedMessage } from "@omnyo/test-helpers/domain-fixtures";
 import { useState } from "react";
@@ -59,7 +60,10 @@ function Queue({
 }
 
 it("downloads the queue only for queued work, warming it from the pending summary without mounting it", async () => {
-  const view = render(<Queue queuedMessages={[]} />);
+  const view = render(<Queue queuedMessages={[]} />, {
+    wrapper: TooltipProvider,
+  });
+
   await act(async () => {});
   expect(view.container.innerHTML).toBe("");
   expect(mocks.imported).not.toHaveBeenCalled();

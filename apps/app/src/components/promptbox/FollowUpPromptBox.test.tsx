@@ -704,6 +704,12 @@ describe("FollowUpPromptBox", () => {
       <FollowUpPromptBox
         {...createFollowUpPromptBoxProps({ kind: "ready" })}
         stack={null}
+        working={{
+          label: "Inspecting",
+          detail: "Inspecting files",
+          thinking: false,
+          startedAt: null,
+        }}
         inlineCompanion={
           <button data-testid="glance-inline-bar">
             Implementing header controls
@@ -716,6 +722,27 @@ describe("FollowUpPromptBox", () => {
     expect(bar.closest("[data-composer-status-tray]")).toBeNull();
     expect(bar.closest("[data-composer-status-line]")).toBeTruthy();
     expect(container.querySelector(".omnyo-working-tab")).toBeNull();
+
+    const companion = bar.closest("[data-composer-companion]");
+
+    if (!companion) throw new Error("Missing companion slot");
+
+    for (const height of [0, 28, 0]) {
+      act(() =>
+        resizeObserverCallback?.(
+          [
+            {
+              target: companion,
+              borderBoxSize: [{ blockSize: height }],
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        ),
+      );
+
+      expect(screen.queryByText("Inspecting") !== null).toBe(height === 0);
+      expect(screen.getByTestId("glance-inline-bar")).toBe(bar);
+    }
   });
 
   it.each([true, false])(
@@ -1187,6 +1214,28 @@ describe("FollowUpPromptBox", () => {
     ).toBe(false);
   });
 
+  it("keeps the compact composer glow without repeating timeline activity", () => {
+    mocks.isCompactViewport = true;
+
+    const { container } = render(
+      <FollowUpPromptBox
+        {...createFollowUpPromptBoxProps({ kind: "ready" })}
+        working="timeline"
+      />,
+    );
+
+    expect(
+      container.querySelector(
+        "[data-timeline-activity] [data-composer-prompt-visible]",
+      ),
+    ).toBeTruthy();
+    expect(
+      container.querySelector(
+        '[data-composer-status-line] [role="status"], [data-composer-status-tray] [role="status"]',
+      ),
+    ).toBeNull();
+  });
+
   it("shows live work directly on the compact status disclosure", () => {
     mocks.isCompactViewport = true;
 
@@ -1231,6 +1280,14 @@ describe("FollowUpPromptBox", () => {
     fireEvent.click(toggle);
     expect(content.parentElement?.hasAttribute("inert")).toBe(false);
     expect(screen.getByText("Plugin action")).toBeTruthy();
+    expect(screen.queryByText("Inspecting source")).toBeNull();
+    expect(
+      screen
+        .getByText("Inspecting source and preserving the draft")
+        .closest("[data-composer-status-tray]"),
+    ).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.getByText("Inspecting source")).toBeTruthy();
   });
 
   it("keeps Stop wired in submitMode when blocked by an active pending interaction", () => {
@@ -1308,6 +1365,25 @@ describe("FollowUpPromptBox", () => {
 
     expect(screen.getByTestId("queue")).toBeTruthy();
     expect(screen.getByTestId("pending-ask")).toBeTruthy();
+    expect(screen.queryByTestId("changes-tray")).toBeNull();
+    expect(screen.queryByTestId("stack-banner")).toBeNull();
+  });
+
+  it("keeps both plugin placements clear of a compact blocking action", () => {
+    mocks.isCompactViewport = true;
+    registerGitBanners();
+    render(
+      <FollowUpPromptBox
+        {...createFollowUpPromptBoxProps({
+          kind: "blocked",
+          reason: "pending-interaction",
+        })}
+        pluginComposerScope={{ kind: "thread", threadId: "thr_test" }}
+        mobileActionRow={<button>Needs you</button>}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Needs you" })).toBeTruthy();
     expect(screen.queryByTestId("changes-tray")).toBeNull();
     expect(screen.queryByTestId("stack-banner")).toBeNull();
   });

@@ -6,7 +6,7 @@ import {
 import { useInboxStates } from "./inbox-views";
 import { ArchiveRow } from "./companion";
 import { useReadiness } from "./readiness";
-import { hasActionableWorkBanner, StatusBanner } from "./status-banner";
+import { StatusBanner } from "./status-banner";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 
 function ReadinessBadge({ threadId, compact }: { threadId: string; compact: boolean }) {
@@ -16,22 +16,6 @@ function ReadinessBadge({ threadId, compact }: { threadId: string; compact: bool
   const { threads } = experimental_useSidebarThreads();
   const thread = threads.find((entry) => entry.id === threadId);
 
-  const isSelfFailure =
-    work !== null &&
-    work.primary.label === "failed" &&
-    work.failures.every((failure) => (failure.sourceId ?? threadId) === threadId);
-
-  const composerWork =
-    work !== null && isSelfFailure && (work.notices?.length ?? 0) > 0
-      ? { ...work, primary: { ...work.primary, label: "open" as const } }
-      : work;
-
-  const showBanner =
-    composerWork !== null && !isSelfFailure && hasActionableWorkBanner(composerWork);
-
-  const showNoticeOnlyBanner =
-    composerWork !== null && isSelfFailure && (composerWork.notices?.length ?? 0) > 0;
-
   const showArchive =
     !compact &&
     readiness === "ready" &&
@@ -39,13 +23,9 @@ function ReadinessBadge({ threadId, compact }: { threadId: string; compact: bool
     !thread.isArchived &&
     serverView?.archiveReady !== false;
 
-  if (!showBanner && !showNoticeOnlyBanner && !showArchive) return null;
-
   return (
     <>
-      {(showBanner || showNoticeOnlyBanner) && composerWork !== null ? (
-        <StatusBanner threadId={threadId} work={composerWork} className="mb-2 w-full" />
-      ) : null}
+      <StatusBanner threadId={threadId} work={work} surface="composer" className="mb-2 w-full" />
       {showArchive ? (
         <ArchiveRow
           thread={thread}

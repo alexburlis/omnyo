@@ -80,6 +80,8 @@ describe("ThreadTimelineSurface load-older control", () => {
 it("switches from running a command to writing as the latest reply streams", () => {
   const client = new QueryClient();
 
+  const onWorkingVisibilityChange = vi.fn();
+
   const command = commandRow({
     command: "pnpm test",
     id: "active-command",
@@ -95,6 +97,7 @@ it("switches from running a command to writing as the latest reply streams", () 
           contextBoundarySeq={null}
           isThreadTimelinePending={false}
           showOngoingIndicator
+          onWorkingVisibilityChange={onWorkingVisibilityChange}
           threadId="thread-1"
           threadRuntimeDisplayStatus="active"
           timelineError={false}
@@ -129,6 +132,10 @@ it("switches from running a command to writing as the latest reply streams", () 
   );
   expect(screen.getByText(/^Writing reply… ·/u)).toBeTruthy();
   expect(screen.queryByText(/^Running pnpm test ·/u)).toBeNull();
+
+  expect(onWorkingVisibilityChange.mock.calls).toEqual([[true]]);
+  view.unmount();
+  expect(onWorkingVisibilityChange.mock.calls).toEqual([[true], [false]]);
 });
 
 describe("ThreadTimelineSurface load failure", () => {
