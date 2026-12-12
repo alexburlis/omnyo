@@ -156,44 +156,68 @@ describe("machine enroll", () => {
     ).toMatchObject({ serverHeaders: headers });
   });
 
-  it("re-exchanges an existing identity for a reconnect bundle, replacing its key and access headers", async () => {
+  it.each([false, true])(
+    "replaces a matching membership and access headers (reconnect %s)",
+    async (reconnect) => {
+      const h = await harness();
+      await h.run();
+      await writeFile(
+        join(h.dir, "config.json"),
+        JSON.stringify({
+          serverUrl: "https://server.example",
+          serverHeaders: { "x-access-token": "old-access" },
+          machineCredential: "legacy-credential",
+          connectMachineId: "legacy-machine",
+          keep: true,
+        }),
+      );
+      const headers = { "x-access-token": "new-access" };
+      h.env.OMNYO_ENROLLMENT = JSON.stringify({
+        ...bundle(),
+        headers,
+        ...(reconnect ? { reconnect: true } : {}),
+      });
+      h.fetchFn.mockImplementationOnce(async () =>
+        Response.json(
+          { hostId: "host_test", hostKey: "replacement-durable" },
+          { status: 201 },
+        ),
+      );
+      await expect(h.run()).resolves.toEqual({ hostId: "host_test" });
+      expect(h.fetchFn).toHaveBeenCalledTimes(2);
+      expect(h.fetchFn.mock.calls[1]?.[1]?.headers).toMatchObject(headers);
+      expect(
+        JSON.parse(await readFile(join(h.dir, "auth.json"), "utf8")),
+      ).toEqual({ hostId: "host_test", hostKey: "replacement-durable" });
+      expect(
+        JSON.parse(await readFile(join(h.dir, "config.json"), "utf8")),
+      ).toEqual({
+        serverUrl: "https://server.example",
+        serverHeaders: headers,
+        keep: true,
+      });
+    },
+  );
+
+  it("keeps the previous membership and route when replacement fails", async () => {
     const h = await harness();
     await h.run();
-    await writeFile(
-      join(h.dir, "config.json"),
-      JSON.stringify({
-        serverUrl: "https://server.example",
-        serverHeaders: { "x-access-token": "old-access" },
-        machineCredential: "legacy-credential",
-        connectMachineId: "legacy-machine",
-        keep: true,
-      }),
-    );
-    const headers = { "x-access-token": "new-access" };
+
+    const snapshot = () =>
+      Promise.all(
+        ["auth.json", "config.json", "host-id", "host-daemon-port"].map(
+          (name) => readFile(join(h.dir, name), "utf8"),
+        ),
+      );
+
+    const before = await snapshot();
     h.env.OMNYO_ENROLLMENT = JSON.stringify({
       ...bundle(),
-      headers,
-      reconnect: true,
+      headers: { "x-access-token": "rejected" },
     });
-    h.fetchFn.mockImplementationOnce(async () =>
-      Response.json(
-        { hostId: "host_test", hostKey: "replacement-durable" },
-        { status: 201 },
-      ),
-    );
-    await expect(h.run()).resolves.toEqual({ hostId: "host_test" });
-    expect(h.fetchFn).toHaveBeenCalledTimes(2);
-    expect(h.fetchFn.mock.calls[1]?.[1]?.headers).toMatchObject(headers);
-    expect(
-      JSON.parse(await readFile(join(h.dir, "auth.json"), "utf8")),
-    ).toEqual({ hostId: "host_test", hostKey: "replacement-durable" });
-    expect(
-      JSON.parse(await readFile(join(h.dir, "config.json"), "utf8")),
-    ).toEqual({
-      serverUrl: "https://server.example",
-      serverHeaders: headers,
-      keep: true,
-    });
+    h.fetchFn.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await expect(h.run()).rejects.toThrow("Could not exchange");
+    expect(await snapshot()).toEqual(before);
   });
 
   it("uses the default Omnyo data directory only when it already holds this machine", async () => {

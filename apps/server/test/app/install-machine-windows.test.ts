@@ -1,5 +1,11 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -44,6 +50,11 @@ interface SignedServerArtifact {
 }
 
 interface WindowsInstallerModule {
+  verifyEnrollment(
+    dataDir: string,
+    bootstrap: { hostId: string; serverUrl: string },
+  ): void;
+  launchSupervisor(dataDir: string, hostId: string): Promise<void>;
   HOST_ARTIFACT_SIGNING_PUBLIC_KEYS: readonly string[];
   verifyServerArtifactSignature(
     target: SignedServerArtifact,
@@ -80,6 +91,66 @@ async function loadInstaller(): Promise<WindowsInstallerModule> {
 
   return module;
 }
+
+it("starts the supervisor directly and preserves argument boundaries", async () => {
+  const { launchSupervisor } = await loadInstaller();
+  const dir = mkdtempSync(join(tmpdir(), "Omnyo user's machine "));
+
+  try {
+    mkdirSync(join(dir, "logs"));
+    writeFileSync(
+      join(dir, "install-machine-windows.mjs"),
+      'import {writeFileSync} from "node:fs"; writeFileSync("started.json", JSON.stringify(process.argv.slice(2)))',
+    );
+    await launchSupervisor(dir, "host_test");
+    await vi.waitFor(
+      () => {
+        expect(
+          JSON.parse(readFileSync(join(dir, "started.json"), "utf8")),
+        ).toEqual(["--run", "--host-id", "host_test", "--data-dir", dir]);
+      },
+      { timeout: 5000 },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
+  }
+});
+
+it("verifies the enrolled profile before startup", async () => {
+  const { verifyEnrollment } = await loadInstaller();
+  const dir = mkdtempSync(join(tmpdir(), "omnyo-enrollment-"));
+
+  const bootstrap = {
+    hostId: "host_test",
+    serverUrl: "https://server.example",
+  };
+
+  try {
+    writeFileSync(join(dir, "host-id"), bootstrap.hostId);
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ serverUrl: bootstrap.serverUrl + "/" }),
+    );
+    writeFileSync(
+      join(dir, "auth.json"),
+      JSON.stringify({ hostId: bootstrap.hostId, hostKey: "fixture" }),
+    );
+    verifyEnrollment(dir, bootstrap);
+    expect(() =>
+      verifyEnrollment(dir, {
+        ...bootstrap,
+        serverUrl: "https://other.example",
+      }),
+    ).toThrow("Could not verify");
+    writeFileSync(
+      join(dir, "auth.json"),
+      JSON.stringify({ hostId: "other", hostKey: "fixture" }),
+    );
+    expect(() => verifyEnrollment(dir, bootstrap)).toThrow("Could not verify");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 function releaseKey() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
