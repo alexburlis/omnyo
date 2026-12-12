@@ -577,8 +577,18 @@ export async function stagePublicMacRevision(args: {
 
           if (!fileStream.write(chunk.value)) {
             await new Promise<void>((resolveDrain, rejectDrain) => {
-              fileStream.once("drain", resolveDrain);
-              fileStream.once("error", rejectDrain);
+              const onDrain = (): void => {
+                fileStream.off("error", onError);
+                resolveDrain();
+              };
+
+              const onError = (streamError: Error): void => {
+                fileStream.off("drain", onDrain);
+                rejectDrain(streamError);
+              };
+
+              fileStream.once("drain", onDrain);
+              fileStream.once("error", onError);
             });
           }
         }
