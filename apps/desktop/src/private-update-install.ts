@@ -333,6 +333,37 @@ async function request<T>(
   }
 }
 
+export async function verifyOwnedRuntimeProcessAncestry(args: {
+  desktopPid: number;
+  childPid: number;
+  serverPid: number;
+  serverParentPid: number;
+  allowSupervisedBridgeChild: boolean;
+  lookupParent?: (pid: number) => Promise<number>;
+}): Promise<boolean> {
+  const lookupParent = args.lookupParent ?? processParent;
+
+  if ((await lookupParent(args.childPid)) !== args.desktopPid) {
+    return false;
+  }
+
+  const actualServerParent = await lookupParent(args.serverPid);
+
+  if (actualServerParent !== args.serverParentPid) {
+    return false;
+  }
+
+  if (actualServerParent === args.childPid) {
+    return true;
+  }
+
+  if (!args.allowSupervisedBridgeChild) {
+    return false;
+  }
+
+  return (await lookupParent(actualServerParent)) === args.childPid;
+}
+
 async function ownedStatus(
   runtime: Extract<PrivateDesktopUpdateRuntime, { kind: "owned" }>,
 ) {
@@ -343,9 +374,14 @@ async function ownedStatus(
     pid === undefined ||
     runtime.child.exitCode !== null ||
     runtime.child.signalCode !== null ||
-    (await processParent(pid)) !== process.pid ||
-    status.runtime.parentProcessId !== pid ||
-    (await processParent(status.runtime.processId)) !== pid ||
+    !(await verifyOwnedRuntimeProcessAncestry({
+      desktopPid: process.pid,
+      childPid: pid,
+      serverPid: status.runtime.processId,
+      serverParentPid: status.runtime.parentProcessId,
+      allowSupervisedBridgeChild:
+        process.platform === "linux" && Boolean(process.env.APPIMAGE?.trim()),
+    })) ||
     resolve(status.runtime.dataDir) !== resolve(runtime.dataDir) ||
     status.runtime.serverHostId === null ||
     status.runtime.launchId === null

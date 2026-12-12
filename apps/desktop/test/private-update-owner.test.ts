@@ -9,6 +9,7 @@ import {
   PrivateUpdateInstallError,
   createPrivateDesktopUpdateInstaller,
   resolvePrivateDesktopUpdateRuntime,
+  verifyOwnedRuntimeProcessAncestry,
 } from "../src/private-update-install.js";
 
 const owned: { child: ChildProcess; root: string }[] = [];
@@ -628,5 +629,81 @@ describe("private desktop install owner and restart boundary", () => {
     const requests = await j.requests();
     const acquire = requests.filter((r) => r.path.endsWith("/acquire")).at(-1);
     expect(acquire?.body).toMatchObject({ force: true });
+  });
+
+  it("verifies direct runtime ownership and bounded 1-hop Linux AppImage bridge supervision", async () => {
+    const parents = new Map<number, number>([
+      [4690, 4591],
+      [4705, 4690],
+      [4719, 4705],
+      [4800, 4719],
+      [9999, 1],
+    ]);
+
+    const lookupParent = async (pid: number) => parents.get(pid) ?? -1;
+
+    await expect(
+      verifyOwnedRuntimeProcessAncestry({
+        desktopPid: 4591,
+        childPid: 4690,
+        serverPid: 4705,
+        serverParentPid: 4690,
+        allowSupervisedBridgeChild: false,
+        lookupParent,
+      }),
+    ).resolves.toBe(true);
+
+    await expect(
+      verifyOwnedRuntimeProcessAncestry({
+        desktopPid: 4591,
+        childPid: 4690,
+        serverPid: 4719,
+        serverParentPid: 4705,
+        allowSupervisedBridgeChild: true,
+        lookupParent,
+      }),
+    ).resolves.toBe(true);
+
+    await expect(
+      verifyOwnedRuntimeProcessAncestry({
+        desktopPid: 4591,
+        childPid: 4690,
+        serverPid: 4719,
+        serverParentPid: 4705,
+        allowSupervisedBridgeChild: false,
+        lookupParent,
+      }),
+    ).resolves.toBe(false);
+
+    await expect(
+      verifyOwnedRuntimeProcessAncestry({
+        desktopPid: 4591,
+        childPid: 4690,
+        serverPid: 4800,
+        serverParentPid: 4719,
+        allowSupervisedBridgeChild: true,
+        lookupParent,
+      }),
+    ).resolves.toBe(false);
+    await expect(
+      verifyOwnedRuntimeProcessAncestry({
+        desktopPid: 4591,
+        childPid: 4690,
+        serverPid: 4719,
+        serverParentPid: 4690,
+        allowSupervisedBridgeChild: true,
+        lookupParent,
+      }),
+    ).resolves.toBe(false);
+    await expect(
+      verifyOwnedRuntimeProcessAncestry({
+        desktopPid: 4591,
+        childPid: 9999,
+        serverPid: 4719,
+        serverParentPid: 4705,
+        allowSupervisedBridgeChild: true,
+        lookupParent,
+      }),
+    ).resolves.toBe(false);
   });
 });
