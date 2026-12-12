@@ -203,10 +203,7 @@ import {
   type FollowUpComposerProps,
   type FollowUpSubmitMode,
 } from "@/components/promptbox/FollowUpPromptBox";
-import {
-  ComposerWorkingQueueHost,
-  type ComposerWorkingState,
-} from "@/components/promptbox/ComposerWorkingTab";
+import type { ComposerWorkingState } from "@/components/promptbox/ComposerWorkingTab";
 import type { SendMessageMutationLike } from "./threadDetailMutationTypes";
 import {
   expectedPluginWait,
@@ -261,7 +258,6 @@ export interface ThreadDetailPromptAreaProps {
   projectId: string;
   resolveMentionLink: PromptMentionLinkResolver;
   pendingTodos: ThreadTimelinePendingTodos | null;
-  hideTodoCard?: boolean;
   activePromptMode: ThreadTimelineActivePromptMode | null;
   providerCommands: readonly ProviderCommand[] | null;
   sessionOptions: readonly ThreadTimelineSessionOption[] | null;
@@ -334,7 +330,6 @@ export function ThreadDetailPromptArea({
   projectId,
   resolveMentionLink,
   pendingTodos,
-  hideTodoCard = false,
   activePromptMode,
   providerCommands,
   sessionOptions,
@@ -2212,6 +2207,14 @@ export function ThreadDetailPromptArea({
     [childPendingInteractions],
   );
 
+  const queuedMessagesAwaitingCompaction =
+    useQueuedMessagesAwaitingCompaction();
+
+  const composerWorking =
+    queuedMessagesAwaitingCompaction.length === 0 ? working : null;
+
+  const timelineOwnsTodos = composerWorking === "timeline";
+
   const promptStack = useMemo(
     () => (
       <>
@@ -2234,7 +2237,7 @@ export function ThreadDetailPromptArea({
         {shouldHideComposer ? null : activePromptModeCard}
         <ThreadTodoCard
           pendingTodos={
-            !hideTodoCard &&
+            !timelineOwnsTodos &&
             thread.archivedAt === null &&
             environmentGoneStatus === null
               ? pendingTodos
@@ -2310,18 +2313,12 @@ export function ThreadDetailPromptArea({
       parentThreadSection,
       childThreadsSection,
       pendingTodos,
-      hideTodoCard,
+      timelineOwnsTodos,
       shouldHideComposer,
       thread.archivedAt,
       thread.id,
     ],
   );
-
-  const queuedMessagesAwaitingCompaction =
-    useQueuedMessagesAwaitingCompaction();
-
-  const composerWorking =
-    queuedMessagesAwaitingCompaction.length === 0 ? working : null;
 
   const turnStartSubmissionIds = useSyncExternalStore(
     subscribeTurnStartSubmissions,
@@ -2382,59 +2379,62 @@ export function ThreadDetailPromptArea({
     ],
   );
 
-  const waitingToSendEntries = useWaitingToSendEntries(thread.id);
+  const waitingToSendEntries = useWaitingToSendEntries(thread.id).filter(
+    (entry) =>
+      outboxEntryPlacement(
+        entry,
+        thread.id,
+        runtimeDisplayStatus,
+        turnStartSubmissionIds,
+      ) === "card",
+  );
+
+  const visibleQueueCount = shouldHideComposer
+    ? 0
+    : queuedMessagesPending
+      ? queuedMessageCount
+      : listedQueuedMessages.length;
+
+  const hasMessageList =
+    visibleQueueCount > 0 || queuedMessageEditor !== undefined;
 
   const promptQueue = useMemo(
-    () => (
-      <ComposerWorkingQueueHost
-        active={
-          !shouldHideComposer &&
-          (queuedMessagesPending || listedQueuedMessages.length > 0)
-        }
-      >
-        {(attachedToComposer) =>
-          shouldHideComposer ? null : queuedMessagesPending ? (
-            <QueuedMessagesPendingCard
-              attachedToComposer={attachedToComposer}
-              expanded={queueExpanded}
-              queuedMessageCount={queuedMessageCount}
-            />
-          ) : (
-            <LazyQueuedMessagesList
-              key={thread.id}
-              attachedToComposer={attachedToComposer}
-              queuedMessages={listedQueuedMessages}
-              resolveMentionLink={resolveMentionLink}
-              inlineEditor={queuedMessageEditor ?? undefined}
-              sendAction={
-                shouldSteerWhenReady ? "steer-when-ready" : "send-now"
-              }
-              sendDisabled={
-                submitMode.kind === "blocked" ||
-                runtimeDisplayStatus === "waiting-for-host" ||
-                isFollowUpSubmitting ||
-                isQueueMutationPending
-              }
-              actionDisabled={isQueueMutationPending}
-              processingMessageId={displayedProcessingQueuedMessage?.id ?? null}
-              processingAction={
-                displayedProcessingQueuedMessage?.action ?? null
-              }
-              onSend={handleSendQueuedMessage}
-              onReorder={handleReorderQueuedMessage}
-              onSetGroupBoundary={handleSetQueuedMessageGroupBoundary}
-              onEdit={beginEditQueuedMessage}
-              onDelete={handleDeleteQueuedMessage}
-              expanded={queueExpanded}
-              onExpandedChange={setQueueExpanded}
-              waitingStartThreadId={
-                thread.status === "pending" ? thread.id : undefined
-              }
-            />
-          )
-        }
-      </ComposerWorkingQueueHost>
-    ),
+    () =>
+      shouldHideComposer ? null : queuedMessagesPending ? (
+        <QueuedMessagesPendingCard
+          attachedToComposer
+          expanded={queueExpanded}
+          queuedMessageCount={queuedMessageCount}
+        />
+      ) : (
+        <LazyQueuedMessagesList
+          key={thread.id}
+          attachedToComposer
+          queuedMessages={listedQueuedMessages}
+          resolveMentionLink={resolveMentionLink}
+          inlineEditor={queuedMessageEditor}
+          sendAction={shouldSteerWhenReady ? "steer-when-ready" : "send-now"}
+          sendDisabled={
+            submitMode.kind === "blocked" ||
+            runtimeDisplayStatus === "waiting-for-host" ||
+            isFollowUpSubmitting ||
+            isQueueMutationPending
+          }
+          actionDisabled={isQueueMutationPending}
+          processingMessageId={displayedProcessingQueuedMessage?.id ?? null}
+          processingAction={displayedProcessingQueuedMessage?.action ?? null}
+          onSend={handleSendQueuedMessage}
+          onReorder={handleReorderQueuedMessage}
+          onSetGroupBoundary={handleSetQueuedMessageGroupBoundary}
+          onEdit={beginEditQueuedMessage}
+          onDelete={handleDeleteQueuedMessage}
+          expanded={queueExpanded}
+          onExpandedChange={setQueueExpanded}
+          waitingStartThreadId={
+            thread.status === "pending" ? thread.id : undefined
+          }
+        />
+      ),
     [
       queueExpanded,
       setQueueExpanded,
@@ -2918,27 +2918,18 @@ export function ThreadDetailPromptArea({
           pendingInteractionNode ? null : (
             <>
               <WaitingToSendCard
-                entries={waitingToSendEntries.filter(
-                  (entry) =>
-                    outboxEntryPlacement(
-                      entry,
-                      thread.id,
-                      runtimeDisplayStatus,
-                      turnStartSubmissionIds,
-                    ) === "card",
-                )}
+                entries={waitingToSendEntries}
+                attachedToComposer={!shouldHideComposer && !hasMessageList}
               />
               {promptQueue}
             </>
           )
         }
-        queuedMessageCount={
-          pendingInteractionNode !== null || shouldHideComposer
-            ? 0
-            : queuedMessagesPending
-              ? queuedMessageCount
-              : actionableQueuedMessages.length + pendingQueueFollowUps.length
+        queueActive={
+          !pendingInteractionNode &&
+          (hasMessageList || waitingToSendEntries.length > 0)
         }
+        queuedMessageCount={pendingInteractionNode ? 0 : visibleQueueCount}
         pendingInteraction={hasMobileNeedsYou ? null : pendingInteractionNode}
         working={composerWorking}
         activePromptMode={isHandoffSelection ? null : activePromptMode}

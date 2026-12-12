@@ -12,8 +12,9 @@ import type { WorkSummary } from "./chat-card";
 
 export interface StatusBannerProps {
   threadId: string;
-  work: WorkSummary;
+  work: WorkSummary | null;
   className?: string;
+  surface?: "composer" | "card";
 }
 
 type WorkFailure = WorkSummary["failures"][number];
@@ -60,15 +61,6 @@ const failureTitles: Record<FailureOrigin["kind"], string> = {
   run: "Run failed",
   job: "Background job failed",
 };
-
-/** Returns true when work state contains an actionable failure, blocker, or notice. */
-export function hasActionableWorkBanner(work: WorkSummary | null): boolean {
-  if (work === null) return false;
-
-  if (work.primary.label === "failed" || work.primary.label === "blocked") return true;
-
-  return (work.notices?.length ?? 0) > 0;
-}
 
 function failureOrigin(failure: WorkFailure | undefined, threadId: string): FailureOrigin {
   if (failure === undefined || failure.sourceId === null || failure.sourceId === threadId)
@@ -141,7 +133,7 @@ function actionThreadId(entry: BannerEntry, threadId: string): string | null {
 }
 
 /** Renders compact status banners that say what failed and offer only actions that work for its source. */
-export function StatusBanner({ threadId, work, className }: StatusBannerProps) {
+export function StatusBanner({ threadId, work, className, surface = "card" }: StatusBannerProps) {
   const rpc = useRpc<GlanceRpcContract>();
   const navigate = experimental_useAppNavigate();
   const [actionState, setActionState] = useState<BannerActionState>({ kind: "idle" });
@@ -157,9 +149,15 @@ export function StatusBanner({ threadId, work, className }: StatusBannerProps) {
     };
   }, []);
 
-  const entries = buildBannerEntries(threadId, work);
+  const isSelfFailure =
+    work?.primary.label === "failed" &&
+    work.failures.every((failure) => (failure.sourceId ?? threadId) === threadId);
 
-  if (entries.length === 0) return null;
+  const belongsInComposer = (entry: BannerEntry) => entry.kind !== "failed" || !isSelfFailure;
+  const entries = work === null ? [] : buildBannerEntries(threadId, work);
+  const visibleEntries = surface === "composer" ? entries.filter(belongsInComposer) : entries;
+
+  if (visibleEntries.length === 0) return null;
 
   const runAction = (
     nextPending: BannerActionState,
@@ -189,8 +187,11 @@ export function StatusBanner({ threadId, work, className }: StatusBannerProps) {
   };
 
   return (
-    <div className={className ? `space-y-1.5 ${className}` : "space-y-1.5"}>
-      {entries.map((entry) => {
+    <div
+      data-glance-status-surface={surface}
+      className={className ? `flex flex-col gap-1.5 ${className}` : "flex flex-col gap-1.5"}
+    >
+      {visibleEntries.map((entry) => {
         const isRetrying = actionState.kind === "retrying" && actionState.key === entry.key;
         const isDismissing = actionState.kind === "dismissing" && actionState.key === entry.key;
         const busy = isRetrying || isDismissing;
@@ -248,6 +249,9 @@ export function StatusBanner({ threadId, work, className }: StatusBannerProps) {
             role={entry.kind === "notice" ? "status" : "alert"}
             aria-label={entry.title}
             data-glance-status-banner={entry.kind}
+            data-glance-status-shared={
+              surface === "card" && belongsInComposer(entry) ? "" : undefined
+            }
             heading={entry.title}
             meta={
               more.length > 0 ? (

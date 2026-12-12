@@ -1013,12 +1013,6 @@
   }
 }
 
-@media (width < 48rem) {
-  [data-git-changes-tray] {
-    display: none !important;
-  }
-}
-
 @keyframes glance-text-in {
   from {
     opacity: 0;
@@ -1301,14 +1295,29 @@ html[data-window-vibrancy]
   }
 }
 
+/* Empty plugin mounts must not reserve a grid row or replace the work label. */
 [data-composer-banner-row] {
+  display: contents;
+}
+
+[data-composer-banner-attached] {
+  display: grid;
+}
+
+[data-thread-companion-inline]:not(
+  :has([data-omnyo-plugin-root] > :not([hidden]))
+),
+[data-thread-companion-inline]
+  > [data-thread-companion]:not(
+    :has(> [data-omnyo-plugin-root] > :not([hidden]))
+  ) {
   display: none;
 }
 
-[data-composer-banner-row]:has(
-  > [data-omnyo-plugin-root] > :not(:empty, [hidden])
-) {
-  display: grid;
+[data-composer-status-tray]:not([data-open])
+  > [data-composer-status-content]
+  > [role="status"] {
+  visibility: hidden;
 }
 
 [data-composer-banner-band] {
@@ -1378,43 +1387,44 @@ html[data-window-vibrancy]
     0;
 }
 
-[data-follow-up-composer-anchor]:has(> [data-follow-up-composer][hidden])
-  [data-git-changes-tray] {
+[data-queue-attached]:not([data-has-prompt="false"] *) {
   border-bottom-width: 0;
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
 }
 
-/* Only a queue in the visible stack or tray reaches the editor edge. */
-[data-promptbox-shell]:has([data-composer-prompt-visible])
+/* A nested draft or a closed tray cannot join the outer editor. */
+[data-promptbox-shell][data-has-prompt="true"] {
   > :is([data-composer-banner-stack], [data-composer-status-tray][data-shown]) {
-  margin-bottom: 0;
-  transition: margin-bottom var(--motion-duration-base)
-    var(--motion-ease-smooth);
-}
+    margin-bottom: 0;
 
-@media (prefers-reduced-motion: reduce) {
-  [data-promptbox-shell]:has([data-composer-prompt-visible])
+    @media (prefers-reduced-motion: no-preference) {
+      transition: margin-bottom var(--motion-duration-base)
+        var(--motion-ease-smooth);
+    }
+  }
+
+  &:has(
+    > [data-composer-banner-stack]
+      > [data-composer-queue]
+      > [data-queue-attached]:last-child,
+    > [data-composer-status-tray][data-shown]
+      > [data-composer-status-content]
+      > [data-composer-queue]
+      > [data-queue-attached]:last-child
+  ) {
     > :is(
-      [data-composer-banner-stack],
+      [data-composer-banner-stack]:has(> [data-composer-queue]),
       [data-composer-status-tray][data-shown]
     ) {
-    transition: none;
+      /* Only overlap the card's pb-3, after consuming the stack gap. */
+      margin-bottom: calc(-0.75rem - var(--composer-gap));
+    }
+
+    > * > .omnyo-composer-working-frame > [data-composer-prompt-visible] {
+      --composer-leading-radius: 0px;
+    }
   }
-}
-
-[data-promptbox-shell]:has([data-composer-prompt-visible])
-  > :is(
-    [data-composer-banner-stack],
-    [data-composer-status-tray][data-shown]
-  ):has([data-queue-attached]) {
-  margin-bottom: -1.25rem;
-}
-
-[data-promptbox-shell]:has(
-    > :is([data-composer-banner-stack], [data-composer-status-tray][data-shown])
-      [data-queue-attached]
-  )
-  [data-composer-prompt-visible] {
-  --composer-leading-radius: 0px;
 }
 
 @media (prefers-reduced-motion: no-preference) {

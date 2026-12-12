@@ -380,6 +380,7 @@ describe("ProjectlessMachineSlot", () => {
           onSelectProvider,
         })}
       />,
+      { wrapper: TooltipProvider },
     );
 
     const trigger = screen.getByRole("button", { name: "Machine" });
@@ -601,6 +602,7 @@ describe("EnvironmentSlot", () => {
           worktree={makeWorktree("env_personal")}
         />
       </QueryClientProvider>,
+      { wrapper: TooltipProvider },
     );
 
     const trigger = screen.getAllByRole("button", { name: "Environment" })[0];
@@ -639,6 +641,7 @@ describe("EnvironmentSlot", () => {
           worktree={makeWorktree()}
         />
       </QueryClientProvider>,
+      { wrapper: TooltipProvider },
     );
 
     const trigger = screen.getByRole("button", { name: "Environment" });

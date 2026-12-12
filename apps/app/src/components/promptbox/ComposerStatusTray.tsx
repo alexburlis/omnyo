@@ -21,6 +21,72 @@ import {
 } from "@/lib/shared-resize-observer";
 import { COMPOSER_BANNER_GRID_CLASS } from "./ComposerBannerStack";
 
+function useComposerContentRef(onContentChange: (hasContent: boolean) => void) {
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+
+    if (content === null || typeof ResizeObserver === "undefined") return;
+    let reported: boolean | null = null;
+
+    const unobserve = observeSharedResize(content, {
+      read: (entry) =>
+        entry !== undefined && (observedBorderBoxBlockSize(entry) ?? 0) > 0,
+      write: (hasContent) => {
+        if (hasContent === reported) return;
+        reported = hasContent;
+        onContentChange(hasContent);
+      },
+    });
+
+    return () => {
+      unobserve();
+      onContentChange(false);
+    };
+  }, [onContentChange]);
+
+  return contentRef;
+}
+
+export function ComposerStatusLine({
+  companion,
+  summary,
+  toggle,
+}: {
+  companion: ReactNode;
+  summary: ReactNode;
+  toggle: ReactNode;
+}) {
+  const [hasCompanion, setHasCompanion] = useState(false);
+  const companionRef = useComposerContentRef(setHasCompanion);
+
+  return (
+    <div
+      data-composer-status-line=""
+      className={
+        hasCompanion || summary || toggle
+          ? "flex min-w-0 items-center gap-1"
+          : "contents"
+      }
+    >
+      <div
+        ref={companionRef}
+        data-composer-companion=""
+        className={
+          hasCompanion
+            ? "min-w-0 flex-1"
+            : "invisible absolute inset-x-0 bottom-full"
+        }
+      >
+        {companion}
+      </div>
+      {hasCompanion ? null : summary}
+      {toggle}
+    </div>
+  );
+}
+
 export function ComposerStatusTray({
   id,
   open,
@@ -34,8 +100,7 @@ export function ComposerStatusTray({
   onContentChange: (hasContent: boolean) => void;
   children: ReactNode;
 }) {
-  const contentRef = useRef<HTMLDivElement>(null);
-  const onContentChangeRef = useRef(onContentChange);
+  const contentRef = useComposerContentRef(onContentChange);
   const [wasOpen, setWasOpen] = useState(open);
   const [seenResetKey, setSeenResetKey] = useState(resetKey);
 
@@ -71,32 +136,6 @@ export function ComposerStatusTray({
     setTransition(null);
   };
 
-  useLayoutEffect(() => {
-    onContentChangeRef.current = onContentChange;
-  }, [onContentChange]);
-
-  useLayoutEffect(() => {
-    const content = contentRef.current;
-
-    if (content === null || typeof ResizeObserver === "undefined") return;
-    let reported: boolean | null = null;
-
-    const unobserve = observeSharedResize(content, {
-      read: (entry) =>
-        entry !== undefined && (observedBorderBoxBlockSize(entry) ?? 0) > 0,
-      write: (hasContent) => {
-        if (hasContent === reported) return;
-        reported = hasContent;
-        onContentChangeRef.current(hasContent);
-      },
-    });
-
-    return () => {
-      unobserve();
-      onContentChangeRef.current(false);
-    };
-  }, []);
-
   return (
     <div
       id={id}
@@ -117,6 +156,7 @@ export function ComposerStatusTray({
     >
       <div
         ref={contentRef}
+        data-composer-status-content=""
         className={cn(
           "grid",
           COMPOSER_BANNER_GRID_CLASS,
@@ -135,23 +175,16 @@ export function ComposerStatusTrayToggle({
   open,
   queuedMessageCount,
   onToggle,
-  summary = "Status",
-  compact = false,
 }: {
   controlsId: string;
   open: boolean;
   queuedMessageCount: number;
   onToggle: () => void;
-  summary?: ReactNode;
-  compact?: boolean;
 }) {
   const action = open ? "Hide chat status" : "Show chat status";
 
   return (
-    <div
-      data-composer-status-tray-handle=""
-      className={cn("flex min-w-0", !compact && "flex-1")}
-    >
+    <div data-composer-status-tray-handle="" className="flex min-w-0">
       <button
         type="button"
         data-composer-status-tray-toggle=""
@@ -166,12 +199,13 @@ export function ComposerStatusTrayToggle({
         onClick={onToggle}
         className={cn(
           "flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
-          !compact && "flex-1",
           CONTROL_PRESS_TRANSITION,
           CONTROL_PRESS_FEEDBACK,
         )}
       >
-        <span className="min-w-0 flex-1 truncate text-left">{summary}</span>
+        <span className="min-w-0 flex-1 truncate text-left">
+          <Icon name="List" className="size-3.5" aria-hidden />
+        </span>
         {queuedMessageCount === 0 ? null : (
           <span className="shrink-0">
             <span

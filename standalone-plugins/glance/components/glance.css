@@ -19,3 +19,11 @@
     background-color: color-mix(in oklab, var(--warning) 16%, transparent);
   }
 }
+
+[data-app-composer]:has([data-glance-status-surface="composer"])
+  [data-glance-status-surface="card"]:not(:has(> :not([data-glance-status-shared]))),
+[data-app-composer]:has([data-glance-status-surface="composer"])
+  [data-glance-status-surface="card"]
+  > [data-glance-status-shared] {
+  display: none;
+}

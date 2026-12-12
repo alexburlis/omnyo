@@ -10,88 +10,75 @@ import {
   useOptionalPluginComposerStaticView,
 } from "./plugin-composer-host";
 
-export function ComposerBannersSlot({
-  view,
-  children,
-  ownerPlacement = "after",
-  attachedToComposer = null,
-  placement = "all",
-}: {
-  view?: ComposerView;
+interface BannerProps {
+  enabled?: boolean;
   children?: ReactNode;
   ownerPlacement?: "before" | "after";
   placement?: "all" | "stack" | "adjacent";
   attachedToComposer?: ReactNode;
-}) {
+}
+
+export function ComposerBannersSlot({
+  view,
+  ...props
+}: BannerProps & { view?: ComposerView }) {
+  const rows = <ComposerBannerRows {...props} />;
+
   return view === undefined ? (
-    <ComposerBannerRows
-      ownerPlacement={ownerPlacement}
-      placement={placement}
-      attachedToComposer={attachedToComposer}
-    >
-      {children}
-    </ComposerBannerRows>
+    rows
   ) : (
-    <PluginComposerViewProvider value={view}>
-      <ComposerBannerRows
-        ownerPlacement={ownerPlacement}
-        placement={placement}
-        attachedToComposer={attachedToComposer}
-      >
-        {children}
-      </ComposerBannerRows>
-    </PluginComposerViewProvider>
+    <PluginComposerViewProvider value={view}>{rows}</PluginComposerViewProvider>
   );
 }
 
 function ComposerBannerRows({
+  enabled = true,
   children,
-  ownerPlacement,
+  ownerPlacement = "after",
   attachedToComposer,
-  placement,
-}: {
-  children?: ReactNode;
-  ownerPlacement: "before" | "after";
-  placement: "all" | "stack" | "adjacent";
-  attachedToComposer: ReactNode;
-}) {
+  placement = "all",
+}: BannerProps) {
   const view = useOptionalPluginComposerStaticView();
-  const banners = useResolvedComposerBanners(view?.scope.kind ?? null);
+
+  const banners = useResolvedComposerBanners(
+    enabled ? (view?.scope.kind ?? null) : null,
+  );
 
   const scopeKey =
-    view === undefined ? null : composerScopeIdentity(view.scope);
+    view === undefined ? "unbound" : composerScopeIdentity(view.scope);
 
   const { adjacentRows, defaultRows } = useMemo(() => {
-    const rows = banners.map(({ key, pluginId, customizationId, banner }) => {
-      const slotId = `${customizationId}/${banner.id}`;
+    const adjacentRows: ReactNode[] = [];
+    const defaultRows: ReactNode[] = [];
 
-      return {
-        adjacent: banner.experimental_placement === "adjacent-to-composer",
-        node: (
-          <PluginSlotMount
-            key={`${key}/${scopeKey ?? "unbound"}`}
-            pluginId={pluginId}
-            slotKind="composerBanner"
-            slotId={slotId}
-            crashFallback={<></>}
-          >
-            {banner.chrome === "bare" ? (
+    for (const { key, pluginId, customizationId, banner } of banners) {
+      const adjacent = banner.experimental_placement === "adjacent-to-composer";
+
+      if (placement !== "all" && adjacent !== (placement === "adjacent"))
+        continue;
+
+      const rows = adjacent ? adjacentRows : defaultRows;
+      rows.push(
+        <PluginSlotMount
+          key={`${key}/${scopeKey}`}
+          pluginId={pluginId}
+          slotKind="composerBanner"
+          slotId={`${customizationId}/${banner.id}`}
+          crashFallback={<></>}
+        >
+          {banner.chrome === "bare" ? (
+            <banner.component />
+          ) : (
+            <PromptStackCard ariaLabel={pluginId} className="empty:hidden">
               <banner.component />
-            ) : (
-              <PromptStackCard ariaLabel={pluginId} className="empty:hidden">
-                <banner.component />
-              </PromptStackCard>
-            )}
-          </PluginSlotMount>
-        ),
-      };
-    });
+            </PromptStackCard>
+          )}
+        </PluginSlotMount>,
+      );
+    }
 
-    return {
-      adjacentRows: rows.filter((row) => row.adjacent).map((row) => row.node),
-      defaultRows: rows.filter((row) => !row.adjacent).map((row) => row.node),
-    };
-  }, [banners, scopeKey]);
+    return { adjacentRows, defaultRows };
+  }, [banners, placement, scopeKey]);
 
   return (
     <>
@@ -103,7 +90,7 @@ function ComposerBannerRows({
           {attachedToComposer}
         </>
       )}
-      {placement === "stack" || adjacentRows.length === 0 ? null : (
+      {adjacentRows.length === 0 ? null : (
         <div
           data-composer-banner-row=""
           data-composer-banner-attached={

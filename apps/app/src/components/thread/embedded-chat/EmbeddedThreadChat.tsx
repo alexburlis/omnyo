@@ -1127,6 +1127,8 @@ function EmbeddedThreadChatWithComposer({
     />
   ) : null;
 
+  const [timelineWorkingVisible, setTimelineWorkingVisible] = useState(false);
+
   const footer = (
     <div className={cn("relative", surfaceClassName)}>
       <OverflowFade placement="above" tone={surfaceTone} />
@@ -1135,6 +1137,7 @@ function EmbeddedThreadChatWithComposer({
           attachments={bottomAttachmentsConfig}
           attention={null}
           stack={null}
+          working={timelineWorkingVisible ? "timeline" : null}
           queue={queuedMessagesStack}
           queuedMessageCount={
             hasComposerBlockingPendingInteraction ? 0 : queuedMessages.length
@@ -1179,6 +1182,7 @@ function EmbeddedThreadChatWithComposer({
       onSelectionAddToChat={handleAddToChat}
       projectId={projectId}
       resolveMentionLink={resolveMentionLink}
+      onWorkingVisibilityChange={setTimelineWorkingVisible}
       threadId={threadId}
       conversation={conversation}
       workspaceRootPath={workspaceRootPath}

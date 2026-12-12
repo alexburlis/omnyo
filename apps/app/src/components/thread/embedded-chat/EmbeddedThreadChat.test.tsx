@@ -12,8 +12,13 @@ import {
   it,
   vi,
 } from "vitest";
+import { LazyFollowUpPromptBox } from "@/components/promptbox/LazyFollowUpPromptBox";
 import { LazyQueuedMessagesList } from "@/components/promptbox/banner/LazyQueuedMessagesList";
-import type { FollowUpComposerProps } from "@/components/promptbox/FollowUpPromptBox";
+import type {
+  FollowUpComposerProps,
+  FollowUpPromptBoxProps,
+} from "@/components/promptbox/FollowUpPromptBox";
+import type { ThreadTimelineSurfaceProps } from "@/components/thread/timeline";
 import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
 import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { makeProviderInfo } from "@omnyo/test-helpers/domain-fixtures";
@@ -44,6 +49,7 @@ const mocks = vi.hoisted(() => ({
   sendThreadMessageMutateAsync: vi.fn(),
   threadRuntimeDisplayStatus: "idle" as string,
   timelineRows: [] as Array<{ text: string }>,
+  timelineWorkingVisible: false,
   injectedTimelineProps: [] as Array<unknown>,
   timelinePanelProps: [] as Array<Record<string, unknown>>,
   timelineProjectIds: [] as Array<string | undefined>,
@@ -85,6 +91,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
       stack,
       queue = null,
       pluginComposerHost,
+      working,
     }: {
       composer: Pick<
         FollowUpComposerProps,
@@ -98,6 +105,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
       stack: ReactNode;
       queue?: ReactNode;
       pluginComposerHost?: PluginComposerHost | null;
+      working?: FollowUpPromptBoxProps["working"];
     }) => (
       <div>
         {stack}
@@ -105,6 +113,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
         {pendingInteraction}
         <input
           data-testid="embedded-chat-composer"
+          data-timeline-working={working === "timeline" ? "" : undefined}
           data-submit-mode={composer.submitMode.kind}
           data-submit-reason={
             composer.submitMode.kind === "blocked"
@@ -194,10 +203,17 @@ vi.mock("@/components/ui/overflow-fade", () => ({
 
 vi.mock("@/components/thread/timeline", () => ({
   isRunningThreadRuntimeDisplayStatus: (status: string) => status === "active",
-  ThreadTimelinePanelContent: (props: Record<string, unknown>) => {
+  ThreadTimelinePanelContent: (
+    props: Record<string, unknown> &
+      Pick<ThreadTimelineSurfaceProps, "onWorkingVisibilityChange">,
+  ) => {
     mocks.timelinePanelProps.push(props);
     mocks.injectedTimelineProps.push(props.timeline);
     mocks.timelineProjectIds.push(props.projectId as string | undefined);
+
+    useLayoutEffect(() => {
+      props.onWorkingVisibilityChange?.(mocks.timelineWorkingVisible);
+    });
 
     return (
       <div>
@@ -453,7 +469,12 @@ function renderEmbeddedChat(
 }
 
 describe("EmbeddedThreadChat", () => {
-  beforeAll(() => LazyQueuedMessagesList.preload());
+  beforeAll(async () => {
+    await Promise.all([
+      LazyQueuedMessagesList.preload(),
+      LazyFollowUpPromptBox.preload(),
+    ]);
+  });
 
   beforeEach(() => {
     window.localStorage.clear();
@@ -470,6 +491,7 @@ describe("EmbeddedThreadChat", () => {
     mocks.sendQueuedMessageMutateAsync.mockReset().mockResolvedValue({});
     mocks.threadRuntimeDisplayStatus = "idle";
     mocks.timelineRows = [];
+    mocks.timelineWorkingVisible = false;
     mocks.injectedTimelineProps = [];
     mocks.timelinePanelProps = [];
     mocks.timelineProjectIds = [];
@@ -496,6 +518,22 @@ describe("EmbeddedThreadChat", () => {
   });
   afterEach(() => {
     cleanup();
+  });
+
+  it("pulses the existing composer only while the timeline indicator is visible", () => {
+    const { rerender } = renderEmbeddedChat();
+    const composer = screen.getByTestId("embedded-chat-composer");
+    expect(composer.hasAttribute("data-timeline-working")).toBe(false);
+
+    mocks.timelineWorkingVisible = true;
+    rerender(buildEmbeddedChat());
+    expect(screen.getByTestId("embedded-chat-composer")).toBe(composer);
+    expect(composer.hasAttribute("data-timeline-working")).toBe(true);
+
+    mocks.timelineWorkingVisible = false;
+    rerender(buildEmbeddedChat());
+    expect(screen.getByTestId("embedded-chat-composer")).toBe(composer);
+    expect(composer.hasAttribute("data-timeline-working")).toBe(false);
   });
 
   it("forwards the project to the timeline so attachment images resolve to API URLs", () => {

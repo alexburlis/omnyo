@@ -2,6 +2,7 @@ import { PreviewAnnouncementsProvider } from "@/components/ui/preview-announceme
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -103,6 +104,7 @@ export interface ThreadTimelineSurfaceProps {
   threadId: string;
   threadRuntimeDisplayStatus?: ThreadRuntimeDisplayStatus;
   readOnly?: boolean;
+  onWorkingVisibilityChange?: (visible: boolean) => void;
   unreadDividerAutoScroll?: boolean;
   unreadDividerPlacement?: ThreadTimelineUnreadDividerPlacement | null;
   workspaceRootPath: string | undefined;
@@ -194,6 +196,7 @@ export function ThreadTimelineSurface({
   timelineErrorClassName = "mt-6 text-destructive-text",
   timelineRows,
   readOnly = false,
+  onWorkingVisibilityChange,
   threadId,
   threadRuntimeDisplayStatus,
   unreadDividerAutoScroll,
@@ -267,6 +270,14 @@ export function ThreadTimelineSurface({
     showWorkingIndicator &&
     ongoingIndicatorPlacement === "timeline" &&
     (timelineRowsWithPendingStop.length > 0 || isOngoingIndicatorSustained);
+
+  useLayoutEffect(() => {
+    if (!isOngoingIndicatorVisible || !onWorkingVisibilityChange) return;
+
+    onWorkingVisibilityChange(true);
+
+    return () => onWorkingVisibilityChange(false);
+  }, [isOngoingIndicatorVisible, onWorkingVisibilityChange]);
 
   const showLoadOlderRows =
     hasOlderTimelineRows &&

@@ -34,6 +34,7 @@ interface ThreadTimelinePanelContentProps {
   onOpenLink?: ThreadTimelineSurfaceProps["onOpenLink"];
   onOpenLocalFileLink?: ThreadTimelineSurfaceProps["onOpenLocalFileLink"];
   projectId?: string;
+  onWorkingVisibilityChange?: ThreadTimelineSurfaceProps["onWorkingVisibilityChange"];
   resolveMentionLink?: PromptMentionLinkResolver;
   surfaceKey?: string;
   threadId: string;
@@ -53,6 +54,7 @@ export function ThreadTimelinePanelContent({
   onOpenLink,
   onOpenLocalFileLink,
   projectId,
+  onWorkingVisibilityChange,
   resolveMentionLink,
   surfaceKey,
   threadId,
@@ -247,6 +249,7 @@ export function ThreadTimelinePanelContent({
       onOpenLocalFileLink={onOpenLocalFileLink}
       projectId={projectId}
       resolveMentionLink={resolveMentionLink}
+      onWorkingVisibilityChange={onWorkingVisibilityChange}
       showOngoingIndicator={showOngoingIndicator && conversationActive}
       ongoingIndicatorLabel={ongoingIndicatorLabel}
       timelineErrorClassName="mx-2 mt-4 text-destructive-text"

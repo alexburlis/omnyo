@@ -88,7 +88,13 @@ export function useOutboxCreatedChatId(pendingChatId: string): string | null {
   return threadId;
 }
 
-export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
+export function WaitingToSendCard({
+  entries,
+  attachedToComposer = false,
+}: {
+  entries: OutboxEntry[];
+  attachedToComposer?: boolean;
+}) {
   const [confirmingDiscardId, setConfirmingDiscardId] = useState<string | null>(
     null,
   );
@@ -100,8 +106,7 @@ export function WaitingToSendCard({ entries }: { entries: OutboxEntry[] }) {
   return (
     <PromptStackCard
       ariaLabel="Messages waiting to send"
-      attachedToComposer
-      className="rounded-b-none border-b-0 pb-3"
+      attachedToComposer={attachedToComposer}
     >
       <div className="@container divide-y divide-border-hairline">
         {entries.map((entry) => {

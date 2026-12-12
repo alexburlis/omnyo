@@ -3353,7 +3353,6 @@ function ThreadDetailViewContent(
         pendingInteractions={pendingInteractions}
         queuedMessageCount={thread.queuedMessageCount}
         pendingTodos={pendingTodos}
-        hideTodoCard={composerWorking === "timeline"}
         activePromptMode={activePromptMode}
         providerCommands={providerCommands}
         sessionOptions={sessionOptions}

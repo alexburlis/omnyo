@@ -230,6 +230,18 @@ function inlineCard() {
   return { component: InlineCompanion };
 }
 
+function GlanceStatusSurfaces({ showComposer = true }: { showComposer?: boolean }) {
+  const ComposerBanner = composerReadiness().component;
+
+  return (
+    <div data-app-composer="">
+      <style>{readFileSync(resolve(process.cwd(), "components/glance.css"), "utf8")}</style>
+      <InlineCompanion />
+      {showComposer ? <ComposerBanner /> : null}
+    </div>
+  );
+}
+
 function cardToggle() {
   return screen.getByRole("button", { name: "Chat card" });
 }
@@ -2966,6 +2978,100 @@ describe("finished subtitles", () => {
         refId: "ins_1:inv_1",
       },
     });
+  });
+
+  it("keeps one compact child failure with actions when the companion has no stored card", async () => {
+    phoneViewport = true;
+    const { data, rpc } = fixtures();
+    data.view = null;
+    const retry = vi.fn<GlanceRpc["work.retryFailure"]>(() => ({ ok: true as const }));
+
+    const testRpc: PluginRpcTestHandlers<GlanceRpcContract> = {
+      ...rpc,
+      "work.retryFailure": retry,
+    };
+
+    const work: ServerWork = {
+      ...serverWork("failed", "Child chat failed"),
+      failures: [
+        {
+          code: "child-failed",
+          sourceId: "thr_child",
+          text: "Review the failed child run.",
+        },
+      ],
+    };
+
+    const slot = renderSlot(
+      { component: GlanceStatusSurfaces },
+      {},
+      {
+        rpc: testRpc,
+        composer: { scope: { kind: "thread", threadId: "thr_one" } },
+        sidebarThreads: { threads: [thread("thr_one")] },
+        experimental_threadWork: { thr_one: work },
+      },
+    );
+
+    const inline = '[data-glance-status-surface="card"]';
+    const composer = '[data-glance-status-surface="composer"]';
+    await waitFor(() => expect(slot.container.querySelector(inline)).toBeTruthy());
+
+    const failure = screen.getByRole("alert", { name: "Child chat failed" });
+    expect(failure.closest(composer)).toBeTruthy();
+    fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(retry).toHaveBeenCalledExactlyOnceWith({ threadId: "thr_child" }));
+
+    slot.rerender(<GlanceStatusSurfaces showComposer={false} />);
+    expect(screen.getByRole("alert", { name: "Child chat failed" }).closest(inline)).toBeTruthy();
+  });
+
+  it("keeps a self failure in the expanded compact card and shows its shared notices once", async () => {
+    phoneViewport = true;
+    const { rpc } = fixtures();
+
+    const work: ServerWork = {
+      ...serverWork("failed", "This run stopped."),
+      notices: ["First notice", "Second notice"].map((title) => ({
+        id: title,
+        code: "step-skipped",
+        severity: "warning" as const,
+        title,
+        text: "A background step was skipped.",
+        sourceId: "thr_child",
+      })),
+    };
+
+    const slot = renderSlot(
+      { component: GlanceStatusSurfaces },
+      {},
+      {
+        rpc,
+        composer: { scope: { kind: "thread", threadId: "thr_one" } },
+        sidebarThreads: { threads: [thread("thr_one")] },
+        experimental_threadWork: { thr_one: work },
+      },
+    );
+
+    const toggle = await screen.findByRole("button", { name: "Chat card" });
+
+    if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
+
+    const selfFailure = screen.getByRole("alert", { name: "Run failed" });
+    expect(selfFailure.closest('[data-glance-status-surface="card"]')).toBeTruthy();
+    expect(within(selfFailure).getByRole("button", { name: "Retry" })).toBeTruthy();
+
+    for (const { title } of work.notices ?? []) {
+      const notice = screen.getByRole("status", { name: title });
+      expect(notice.closest('[data-glance-status-surface="composer"]')).toBeTruthy();
+    }
+
+    slot.rerender(<GlanceStatusSurfaces showComposer={false} />);
+
+    for (const { title } of work.notices ?? []) {
+      const notice = screen.getByRole("status", { name: title });
+      expect(notice.closest('[data-glance-status-surface="card"]')).toBeTruthy();
+    }
   });
 
   it("suppresses duplicate self-failure composer banners while keeping inline companion cards", async () => {

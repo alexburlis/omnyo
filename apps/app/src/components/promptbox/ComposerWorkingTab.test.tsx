@@ -15,7 +15,7 @@ import {
 } from "@/test/fixtures/thread-timeline-rows";
 import {
   ComposerWorkingDock,
-  ComposerWorkingProvider,
+  useComposerWorking,
   ComposerWorkingQueueHost,
   activeTurnStartedAt,
   resolveComposerWorkingState,
@@ -60,19 +60,20 @@ function Composer({
   queued: boolean;
   compact?: boolean;
 }) {
+  const working = useComposerWorking(
+    state,
+    compact ? "compact" : queued ? "queue" : "composer",
+  );
+
   return (
-    <ComposerWorkingProvider state={state} allowQueueHost={!compact}>
-      <ComposerWorkingQueueHost active={queued}>
-        {(attached) =>
-          queued ? (
-            <div data-testid="queue" data-attached={String(attached)} />
-          ) : null
-        }
+    <>
+      <ComposerWorkingQueueHost working={working}>
+        {queued ? <div data-testid="queue" /> : null}
       </ComposerWorkingQueueHost>
-      <ComposerWorkingDock>
+      <ComposerWorkingDock working={working}>
         <div data-testid="composer" />
       </ComposerWorkingDock>
-    </ComposerWorkingProvider>
+    </>
   );
 }
 
@@ -124,13 +125,10 @@ describe("ComposerWorkingDock", () => {
         container.querySelector(".omnyo-composer-working-sweep"),
       ).toBeNull();
 
-      if (queued)
-        expect(screen.getByTestId("queue").getAttribute("data-attached")).toBe(
-          "true",
-        );
+      if (queued) expect(screen.getByTestId("queue")).toBeTruthy();
 
       rerender(<Composer state={THINKING} queued={queued} compact={compact} />);
-      expect(screen.getAllByRole("status")).toHaveLength(1);
+      expect(screen.queryAllByRole("status")).toHaveLength(compact ? 0 : 1);
       expect(container.querySelector("[data-timeline-activity]")).toBeNull();
     },
   );
@@ -240,23 +238,20 @@ describe("ComposerWorkingDock", () => {
     ).toContain("pt-6");
   });
 
-  it("detaches compact queued messages while the tab holds the composer edge", () => {
-    const queueAttached = () =>
-      screen.getByTestId("queue").getAttribute("data-attached");
-
-    const { rerender } = render(
-      <Composer state={THINKING} queued={true} compact />,
+  it("lets the compact status line own the activity without another tab on the queue", () => {
+    const { container, rerender } = render(
+      <Composer state={THINKING} queued compact />,
     );
 
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByTestId("queue")).toBeTruthy();
     expect(
-      screen.getByRole("status").closest("[data-composer-working]"),
-    ).not.toBeNull();
-    expect(queueAttached()).toBe("false");
+      container.querySelector("[data-composer-working]")?.className,
+    ).toContain("pt-0");
 
-    rerender(<Composer state={null} queued={true} compact />);
-    expect(queueAttached()).toBe("true");
-
-    rerender(<Composer state={THINKING} queued={true} />);
-    expect(queueAttached()).toBe("true");
+    rerender(<Composer state={THINKING} queued />);
+    expect(
+      screen.getByRole("status").closest("[data-composer-working-queue]"),
+    ).toBeTruthy();
   });
 });

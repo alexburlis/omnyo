@@ -1,19 +1,10 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ActiveThinking, ThreadTimelinePendingTodos } from "@omnyo/domain";
 import { summarizeLiveActivity } from "@/components/thread/timeline/live-activity";
 import type { TimelineRow } from "@omnyo/server-contract";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
+import { COMPOSER_BANNER_GRID_CLASS } from "./ComposerBannerStack";
 import { LiveDurationText } from "@/components/thread/timeline/LiveDurationText";
 import { useIsOverflowing } from "@/components/thread/timeline/conversation-message-overflow";
 
@@ -80,47 +71,28 @@ export function resolveComposerWorkingState({
   };
 }
 
-interface ComposerWorkingContextValue {
-  tab: ComposerWorkingTabState | null;
-  timelineActivity: boolean;
-  visible: boolean;
-  allowQueueHost: boolean;
-  queueHostClaimed: boolean;
-  claimQueueHost: () => () => void;
-}
-
-const ComposerWorkingContext =
-  createContext<ComposerWorkingContextValue | null>(null);
-
-export function ComposerWorkingProvider({
-  state,
-  allowQueueHost,
-  children,
-}: {
-  state: ComposerWorkingState | null;
-  allowQueueHost: boolean;
-  children: ReactNode;
-}) {
+export function useComposerWorking(
+  state: ComposerWorkingState | null,
+  placement: "queue" | "composer" | "compact",
+) {
   const visible = state !== null;
   const [shown, setShown] = useState(state);
-  const [queueHostClaims, setQueueHostClaims] = useState(0);
 
   if (
     state !== null &&
     state !== shown &&
     (shown === null ||
-      shown === "timeline" ||
       state === "timeline" ||
-      shown.label !== state.label ||
-      shown.detail !== state.detail ||
-      shown.thinking !== state.thinking ||
-      shown.startedAt !== state.startedAt)
-  ) {
+      shown === "timeline" ||
+      state.label !== shown.label ||
+      state.detail !== shown.detail ||
+      state.startedAt !== shown.startedAt ||
+      state.thinking !== shown.thinking)
+  )
     setShown(state);
-  }
 
   useEffect(() => {
-    if (visible) return;
+    if (visible || shown === null) return;
 
     const timeout = window.setTimeout(
       () => setShown(null),
@@ -128,69 +100,44 @@ export function ComposerWorkingProvider({
     );
 
     return () => window.clearTimeout(timeout);
-  }, [visible]);
+  }, [visible, shown]);
 
-  const claimQueueHost = useCallback(() => {
-    setQueueHostClaims((count) => count + 1);
+  const tab = shown === "timeline" ? null : shown;
 
-    return () => setQueueHostClaims((count) => count - 1);
-  }, []);
-
-  const value = useMemo(
-    () => ({
-      tab: shown === "timeline" ? null : shown,
-      timelineActivity: shown === "timeline",
-      visible,
-      allowQueueHost,
-      queueHostClaimed: allowQueueHost && queueHostClaims > 0,
-      claimQueueHost,
-    }),
-    [allowQueueHost, claimQueueHost, queueHostClaims, shown, visible],
-  );
-
-  return (
-    <ComposerWorkingContext.Provider value={value}>
-      {children}
-    </ComposerWorkingContext.Provider>
-  );
+  return {
+    visible,
+    shown,
+    queueTab: placement === "queue" ? tab : null,
+    composerTab: placement === "composer" ? tab : null,
+  };
 }
+
+type WorkingLayout = ReturnType<typeof useComposerWorking>;
+
+const TAB_HOST_CLASS =
+  "relative min-w-0 transition-[padding-top] duration-(--motion-duration-base) ease-smooth motion-reduce:transition-none";
 
 export function ComposerWorkingDock({
   children,
-  showActivity = true,
+  working: { shown, visible, composerTab },
 }: {
   children: ReactNode;
-  showActivity?: boolean;
+  working: WorkingLayout;
 }) {
-  const working = useContext(ComposerWorkingContext);
-  const tab = working?.tab ?? null;
-  const timelineActivity = working?.timelineActivity ?? false;
-  const visible = working?.visible ?? false;
-
-  const tabOnComposer =
-    showActivity && tab !== null && !working?.queueHostClaimed;
-
   return (
     <div
-      data-timeline-activity={timelineActivity ? "" : undefined}
+      data-timeline-activity={shown === "timeline" ? "" : undefined}
       data-composer-working={
-        tab === null && !timelineActivity
-          ? undefined
-          : visible
-            ? "open"
-            : "closed"
+        shown === null ? undefined : visible ? "open" : "closed"
       }
-      className={cn(
-        "relative transition-[padding-top] duration-(--motion-duration-base) ease-smooth motion-reduce:transition-none",
-        visible && tabOnComposer ? "pt-6" : "pt-0",
-      )}
+      className={cn(TAB_HOST_CLASS, visible && composerTab ? "pt-6" : "pt-0")}
     >
-      {tabOnComposer ? (
-        <ComposerWorkingTab state={tab} visible={visible} />
+      {composerTab ? (
+        <ComposerWorkingTab state={composerTab} visible={visible} />
       ) : null}
       <div className="omnyo-composer-working-frame relative">
         {children}
-        {tab === null ? null : (
+        {shown === null || shown === "timeline" ? null : (
           <span aria-hidden="true" className="omnyo-composer-working-sweep" />
         )}
       </div>
@@ -199,43 +146,31 @@ export function ComposerWorkingDock({
 }
 
 export function ComposerWorkingQueueHost({
-  active,
+  working: { queueTab, visible },
   children,
 }: {
-  active: boolean;
-  children: (attachedToComposer: boolean) => ReactNode;
+  working: WorkingLayout;
+  children: ReactNode;
 }) {
-  const working = useContext(ComposerWorkingContext);
-  const claimQueueHost = working?.claimQueueHost;
-  const tab = working?.tab ?? null;
-  const hosting = active && working?.allowQueueHost === true;
-  const tabOnComposer = !hosting && tab !== null && working?.visible === true;
-
-  useLayoutEffect(() => {
-    if (!hosting || claimQueueHost === undefined) return;
-
-    return claimQueueHost();
-  }, [claimQueueHost, hosting]);
-
-  const shown = hosting ? tab : null;
-  const visible = working?.visible ?? false;
-
   return (
     <div
-      data-composer-working-queue={shown === null ? undefined : ""}
+      data-composer-queue=""
+      data-composer-working-queue={queueTab ? "" : undefined}
       className={
-        hosting
+        queueTab
           ? cn(
-              "relative min-w-0 transition-[padding-top] duration-(--motion-duration-base) ease-smooth motion-reduce:transition-none",
-              shown !== null && visible ? "pt-6" : "pt-0",
+              TAB_HOST_CLASS,
+              "grid",
+              COMPOSER_BANNER_GRID_CLASS,
+              visible ? "pt-6" : "pt-0",
             )
           : "contents"
       }
     >
-      {shown === null ? null : (
-        <ComposerWorkingTab state={shown} visible={visible} />
-      )}
-      {children(!tabOnComposer)}
+      {queueTab ? (
+        <ComposerWorkingTab state={queueTab} visible={visible} />
+      ) : null}
+      {children}
     </div>
   );
 }

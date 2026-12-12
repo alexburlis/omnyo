@@ -59,7 +59,7 @@ const notSent = entry(
 function Stack({ entries }: { entries: OutboxEntry[] }) {
   return (
     <div className="flex flex-col">
-      <WaitingToSendCard entries={entries} />
+      <WaitingToSendCard entries={entries} attachedToComposer />
       <FauxComposer />
     </div>
   );
