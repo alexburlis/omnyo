@@ -1,0 +1,858 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs as parseNodeArgs } from "node:util";
+
+const RELEASES_REPO = "alexburlis/omnyo";
+
+const CONTAINER_PACKAGED_TESTS = new Set([
+  "apps/demo-server/test.mjs",
+  "apps/demo-server/reviewer.test.mjs",
+  "apps/landing/scripts/chibistack-test.mjs",
+]);
+
+const LANDING_DOMAIN_FILES = new Set([
+  "packages/domain/package.json",
+  "packages/domain/src/site-usage.ts",
+  "packages/domain/src/site-usage-client.ts",
+  "packages/domain/src/usage-telemetry.ts",
+  "packages/domain/src/explore-catalog.ts",
+  "packages/domain/src/workflow-catalog-release.ts",
+]);
+
+const DEFAULT_PRIVATE_PLAN_SCRIPT = join(
+  homedir(),
+  "Library/Application Support/omnyo-private-releases/publisher/scripts/private-delivery-plan.mjs",
+);
+
+const DEFAULT_COOLIFY_API = join(homedir(), "bin/coolify-api");
+
+const PACKAGE_MANIFEST_GLOBS = [
+  "apps/*/package.json",
+  "packages/*/package.json",
+  "plugins/*/package.json",
+  "standalone-plugins/*/package.json",
+];
+
+function git(repository, args) {
+  return execFileSync("git", args, {
+    cwd: repository,
+    encoding: "utf8",
+    timeout: 60_000,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+}
+
+function tryCommit(repository, revision) {
+  if (typeof revision !== "string" || !revision || revision.startsWith("-")) {
+    return null;
+  }
+
+  try {
+    const resolved = git(repository, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `${revision}^{commit}`,
+    ]).trim();
+
+    return /^[a-f0-9]{40}$/u.test(resolved) ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
+function tryReadGitFile(repository, revision, path) {
+  try {
+    return git(repository, ["show", `${revision}:${path}`]);
+  } catch {
+    return null;
+  }
+}
+
+function changedFilesBetween(repository, baseCommit, headCommit) {
+  if (!baseCommit || !headCommit || baseCommit === headCommit) return [];
+
+  const raw = git(repository, [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    baseCommit,
+    headCommit,
+  ]);
+
+  return raw ? raw.split("\0").filter(Boolean) : [];
+}
+
+function isIgnoredDocOrTest(path) {
+  if (CONTAINER_PACKAGED_TESTS.has(path)) return false;
+
+  return (
+    /\.md$/u.test(path) ||
+    /^(?:docs|tests|examples)\//u.test(path) ||
+    /(?:^|\/)(?:README(?:\.(?:txt|rst))?|AGENTS\.md|DESIGN\.md|LICENSE|NOTICE)$/u.test(
+      path,
+    ) ||
+    /(?:\.(?:test|spec|stories|e2e)\.[cm]?[jt]sx?$|(?:^|\/)(?:test|tests|testing|e2e|__tests__|__snapshots__|\.ladle)\/|(?:^|\/)(?:vitest|playwright)\.[^/]+$)/u.test(
+      path,
+    )
+  );
+}
+
+function loadWorkspaceGraph(repository, revision) {
+  const packagesByName = new Map();
+  const manifests = new Map();
+
+  let listed = "";
+
+  try {
+    listed = git(repository, [
+      "ls-tree",
+      "-r",
+      "--name-only",
+      revision,
+      "--",
+      ...PACKAGE_MANIFEST_GLOBS,
+    ]);
+  } catch {
+    return { packagesByName, manifests };
+  }
+
+  for (const manifestPath of listed.split("\n").filter(Boolean)) {
+    const raw = tryReadGitFile(repository, revision, manifestPath);
+
+    if (!raw) continue;
+
+    try {
+      const manifest = JSON.parse(raw);
+      const dir = manifestPath.slice(0, -"/package.json".length);
+
+      if (typeof manifest?.name === "string" && manifest.name) {
+        packagesByName.set(manifest.name, dir);
+        manifests.set(dir, manifest);
+      }
+    } catch {}
+  }
+
+  return { packagesByName, manifests };
+}
+
+function resolveWorkspaceClosure(graph, rootDirs) {
+  const visited = new Set();
+  const queue = [];
+
+  for (const dir of rootDirs) {
+    if (graph.manifests.has(dir)) {
+      visited.add(dir);
+      queue.push(dir);
+    }
+  }
+
+  while (queue.length > 0) {
+    const dir = queue.shift();
+    const manifest = graph.manifests.get(dir);
+
+    const deps = {
+      ...manifest?.dependencies,
+      ...manifest?.optionalDependencies,
+    };
+
+    for (const [depName, spec] of Object.entries(deps)) {
+      if (typeof spec !== "string" || !spec.startsWith("workspace:")) continue;
+      const depDir = graph.packagesByName.get(depName);
+
+      if (depDir && !visited.has(depDir)) {
+        visited.add(depDir);
+        queue.push(depDir);
+      }
+    }
+  }
+
+  return visited;
+}
+
+function startsWithAny(path, roots) {
+  return [...roots].some(
+    (root) => path === root || path.startsWith(`${root}/`),
+  );
+}
+
+function isBuildInfra(path) {
+  return /^(?:patches\/|pnpm-lock\.yaml$)/u.test(path);
+}
+
+function matchesInternalIos(path) {
+  if (path === "apps/mobile/scripts/testflight-distribute.mjs") return false;
+
+  if (isIgnoredDocOrTest(path)) return false;
+
+  return (
+    path.startsWith("apps/mobile/") ||
+    path.startsWith("packages/client-core/") ||
+    path.startsWith("packages/connect-client/") ||
+    path.startsWith("packages/domain/") ||
+    path.startsWith("packages/sdk/") ||
+    path.startsWith("packages/server-contract/") ||
+    path === "apps/app/src/components/ui/theme.css" ||
+    path.startsWith("apps/app/src/lib/themes/") ||
+    isBuildInfra(path)
+  );
+}
+
+function matchesPublicMac(path, macDepDirs) {
+  if (isIgnoredDocOrTest(path)) return false;
+
+  if (path === "scripts/release-channel-plan.mjs") return false;
+
+  if (path === "apps/mobile/scripts/testflight-distribute.mjs") return false;
+
+  if (
+    path.startsWith("apps/desktop/") ||
+    path.startsWith("packages/omnyo-app/") ||
+    path.startsWith("apps/server/") ||
+    path.startsWith("apps/app/") ||
+    path.startsWith("apps/cli/") ||
+    path.startsWith("apps/host-daemon/") ||
+    path.startsWith("plugins/") ||
+    (path.startsWith("standalone-plugins/") &&
+      !path.startsWith("standalone-plugins/test-harness/")) ||
+    path === "plugins/omnyo-official.json" ||
+    /^scripts\/public-mac-[^/]+\.mjs$/u.test(path) ||
+    path === "scripts/web-build-manifest.mjs" ||
+    path === "pnpm-workspace.yaml" ||
+    path === "turbo.json" ||
+    path === "package.json" ||
+    isBuildInfra(path)
+  ) {
+    return true;
+  }
+
+  return startsWithAny(path, macDepDirs);
+}
+
+function matchesLanding(path) {
+  if (isIgnoredDocOrTest(path)) return false;
+
+  return (
+    path.startsWith("apps/web/") ||
+    path.startsWith("apps/landing/") ||
+    path.startsWith("packages/shared-ui/src/") ||
+    path === "packages/shared-ui/package.json" ||
+    path.startsWith("packages/config/src/") ||
+    path === "packages/config/package.json" ||
+    path.startsWith("packages/process-utils/src/") ||
+    path === "packages/process-utils/package.json" ||
+    path.startsWith("packages/tsconfig/") ||
+    path.startsWith("plugins/plugin-api-docs/") ||
+    /^plugins\/[^/]+\/package\.json$/u.test(path) ||
+    path === "assets/omnyo-logo.svg" ||
+    LANDING_DOMAIN_FILES.has(path) ||
+    isBuildInfra(path)
+  );
+}
+
+function matchesDemo(path, appDepDirs) {
+  if (isIgnoredDocOrTest(path)) return false;
+
+  if (
+    path.startsWith("apps/demo-server/") ||
+    path.startsWith("apps/app/") ||
+    path.startsWith("standalone-plugins/chat-topics/") ||
+    path.startsWith("packages/plugin-sdk/") ||
+    path.startsWith("packages/plugin-build/") ||
+    isBuildInfra(path)
+  ) {
+    return true;
+  }
+
+  return startsWithAny(path, appDepDirs);
+}
+
+function matchesRelayCode(path, relayDepDirs) {
+  if (isIgnoredDocOrTest(path)) return false;
+
+  if (
+    path.startsWith("apps/relay/") ||
+    path === "scripts/build-node-entry.mjs" ||
+    path === "scripts/write-public-asset-manifest.mjs" ||
+    isBuildInfra(path)
+  ) {
+    return true;
+  }
+
+  return startsWithAny(path, relayDepDirs);
+}
+
+function matchesRelayPublicAssets(path, appDepDirs) {
+  if (isIgnoredDocOrTest(path)) return false;
+
+  if (
+    path.startsWith("apps/app/") ||
+    path.startsWith("packages/plugin-registry/") ||
+    path === "assets/omnyo-logo.svg"
+  ) {
+    return true;
+  }
+
+  return startsWithAny(path, appDepDirs);
+}
+
+function discoverPublicMacBaseline(repository, execCommand = execFileSync) {
+  try {
+    const yaml = execCommand(
+      "gh",
+      [
+        "release",
+        "download",
+        "macos",
+        "-R",
+        RELEASES_REPO,
+        "-p",
+        "public-beta-mac.yml",
+        "-O",
+        "-",
+      ],
+      { cwd: repository, encoding: "utf8", timeout: 30_000 },
+    );
+
+    const versionMatch = /^version:\s*([^\s#]+)\s*$/mu.exec(yaml);
+    const version = versionMatch?.[1]?.trim() ?? null;
+
+    if (!version) return null;
+
+    const sha = git(repository, [
+      "log",
+      `--grep=^Release Omnyo ${version}$`,
+      "--format=%H",
+      "-n",
+      "1",
+      "origin/main",
+    ]).trim();
+
+    if (!/^[a-f0-9]{40}$/u.test(sha)) return null;
+
+    const pkgRaw = tryReadGitFile(
+      repository,
+      sha,
+      "packages/omnyo-app/package.json",
+    );
+
+    if (!pkgRaw) return null;
+
+    const pkg = JSON.parse(pkgRaw);
+
+    return pkg?.version === version ? sha : null;
+  } catch {
+    return null;
+  }
+}
+
+function discoverRelayBaseline(repository, execCommand = execFileSync) {
+  if (!existsSync(DEFAULT_COOLIFY_API)) return null;
+
+  try {
+    const raw = execCommand(DEFAULT_COOLIFY_API, ["apps"], {
+      cwd: repository,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+
+    const apps = JSON.parse(raw);
+
+    const relay = Array.isArray(apps)
+      ? apps.find((entry) => entry?.name === "omnyo-relay")
+      : null;
+
+    return tryCommit(repository, relay?.git_commit_sha);
+  } catch {
+    return null;
+  }
+}
+
+function loadPrivatePlan(
+  repository,
+  explicitPath,
+  offline,
+  execCommand = execFileSync,
+) {
+  if (explicitPath) {
+    try {
+      return JSON.parse(readFileSync(resolve(explicitPath), "utf8"));
+    } catch {
+      return null;
+    }
+  }
+
+  if (offline || !existsSync(DEFAULT_PRIVATE_PLAN_SCRIPT)) return null;
+
+  try {
+    const out = execCommand(
+      process.execPath,
+      [DEFAULT_PRIVATE_PLAN_SCRIPT, "--source-directory", repository],
+      { cwd: repository, encoding: "utf8", timeout: 60_000 },
+    );
+
+    return JSON.parse(out);
+  } catch {
+    return null;
+  }
+}
+
+/** Parse CLI arguments for release channel planning. */
+export function parseArgs(argv) {
+  const { values } = parseNodeArgs({
+    args: argv,
+    options: {
+      "source-directory": { type: "string" },
+      head: { type: "string" },
+      "public-mac-base": { type: "string" },
+      "landing-base": { type: "string" },
+      "demo-base": { type: "string" },
+      "relay-base": { type: "string" },
+      "ios-base": { type: "string" },
+      "private-plan": { type: "string" },
+      "allow-external-testflight": { type: "boolean", default: false },
+      "allow-public-app-store": { type: "boolean", default: false },
+      offline: { type: "boolean", default: false },
+      summary: { type: "boolean", default: false },
+      help: { type: "boolean", default: false },
+    },
+    strict: true,
+  });
+
+  return {
+    sourceDirectory: values["source-directory"] ?? process.cwd(),
+    head: values.head ?? "HEAD",
+    publicMacBase: values["public-mac-base"],
+    landingBase: values["landing-base"],
+    demoBase: values["demo-base"],
+    relayBase: values["relay-base"],
+    iosBase: values["ios-base"],
+    privatePlanPath: values["private-plan"],
+    allowExternalTestflight: Boolean(values["allow-external-testflight"]),
+    allowPublicAppStore: Boolean(values["allow-public-app-store"]),
+    offline: Boolean(values.offline),
+    summary: Boolean(values.summary),
+    help: Boolean(values.help),
+  };
+}
+
+/**
+ * Compute required and opt-in channel decisions between explicit baselines and `head`.
+ */
+export function classifyPublicChannels({
+  repository,
+  head = "HEAD",
+  baselines = {},
+  privatePlan = null,
+  allowExternalTestflight = false,
+  allowPublicAppStore = false,
+}) {
+  const headCommit = tryCommit(repository, head);
+
+  if (!headCommit) {
+    throw new Error(`Unable to resolve candidate commit '${head}'.`);
+  }
+
+  const headPkgRaw = tryReadGitFile(
+    repository,
+    headCommit,
+    "packages/omnyo-app/package.json",
+  );
+
+  const headVersion = headPkgRaw ? JSON.parse(headPkgRaw)?.version : null;
+
+  const graph = loadWorkspaceGraph(repository, headCommit);
+  const appDepDirs = resolveWorkspaceClosure(graph, ["apps/app"]);
+
+  const macDepDirs = resolveWorkspaceClosure(graph, [
+    "apps/desktop",
+    "packages/omnyo-app",
+  ]);
+
+  const relayDepDirs = resolveWorkspaceClosure(graph, ["apps/relay"]);
+
+  const buildStandardChannel = ({
+    id,
+    name,
+    baseline,
+    command,
+    matcher,
+    baselineHint,
+  }) => {
+    if (!baseline) {
+      return {
+        id,
+        name,
+        defaultScope: "required",
+        optInOnly: false,
+        status: "baseline-unknown",
+        baseline: null,
+        candidate: headCommit,
+        changedPaths: [],
+        command: null,
+        reason: baselineHint,
+      };
+    }
+
+    const changed = changedFilesBetween(
+      repository,
+      baseline,
+      headCommit,
+    ).filter(matcher);
+
+    return {
+      id,
+      name,
+      defaultScope: "required",
+      optInOnly: false,
+      status: changed.length > 0 ? "required" : "skip",
+      baseline,
+      candidate: headCommit,
+      changedPaths: changed,
+      command: changed.length > 0 ? command : null,
+      reason:
+        changed.length > 0
+          ? `${changed.length} relevant input(s) changed since ${baseline.slice(0, 10)}.`
+          : `No relevant inputs changed since ${baseline.slice(0, 10)}.`,
+    };
+  };
+
+  const iosPlanImpact = privatePlan?.nativeImpact?.find(
+    (entry) => entry?.platform === "ios",
+  );
+
+  const iosPlanBaseline = tryCommit(
+    repository,
+    privatePlan?.nativeBaselines?.ios?.sourceCommit,
+  );
+
+  const iosBase = baselines.ios ?? iosPlanBaseline;
+
+  let internalIosChannel;
+
+  if (!iosBase) {
+    internalIosChannel = {
+      id: "internal-testflight-ios",
+      name: "Internal TestFlight iOS (owner-only)",
+      defaultScope: "required",
+      optInOnly: false,
+      status: "baseline-unknown",
+      baseline: null,
+      candidate: headCommit,
+      changedPaths: [],
+      command: null,
+      reason:
+        "No internal TestFlight iOS baseline resolved (pass --ios-base or --private-plan).",
+    };
+  } else if (iosPlanImpact && !baselines.ios) {
+    const filteredPaths = (iosPlanImpact.paths ?? []).filter(
+      matchesInternalIos,
+    );
+
+    internalIosChannel = {
+      id: "internal-testflight-ios",
+      name: "Internal TestFlight iOS (owner-only)",
+      defaultScope: "required",
+      optInOnly: false,
+      status: filteredPaths.length > 0 ? "required" : "skip",
+      baseline: iosBase,
+      candidate: headCommit,
+      changedPaths: filteredPaths,
+      command:
+        filteredPaths.length > 0
+          ? `node "${DEFAULT_PRIVATE_PLAN_SCRIPT.replace("private-delivery-plan.mjs", "private-ship.mjs")}" --release`
+          : null,
+      reason:
+        filteredPaths.length > 0
+          ? `${filteredPaths.length} iOS input(s) changed since ${iosBase.slice(0, 10)}.`
+          : `Only non-runtime mobile helper/test files changed since ${iosBase.slice(0, 10)}.`,
+    };
+  } else {
+    internalIosChannel = buildStandardChannel({
+      id: "internal-testflight-ios",
+      name: "Internal TestFlight iOS (owner-only)",
+      baseline: iosBase,
+      command: `node "${DEFAULT_PRIVATE_PLAN_SCRIPT.replace("private-delivery-plan.mjs", "private-ship.mjs")}" --release`,
+      matcher: matchesInternalIos,
+      baselineHint: "No internal TestFlight iOS baseline resolved.",
+    });
+  }
+
+  const publicMacChannel = buildStandardChannel({
+    id: "public-mac",
+    name: "Public Mac (macos / public-beta)",
+    baseline: baselines.publicMac ?? null,
+    command:
+      'pnpm public:mac-release --prepare --credential-overlay "$HOME/projects/asc-local/.env.asc-skills.1p"',
+    matcher: (path) => matchesPublicMac(path, macDepDirs),
+    baselineHint:
+      "Public Mac baseline unavailable (pass --public-mac-base or run online).",
+  });
+
+  const landingChannel = buildStandardChannel({
+    id: "omnyo-landing",
+    name: "Website omnyohq.com (omnyo-landing)",
+    baseline: baselines.landing ?? null,
+    command: `git push origin ${headCommit}:refs/heads/landing-release`,
+    matcher: matchesLanding,
+    baselineHint:
+      "Landing baseline unavailable (fetch origin/landing-release or pass --landing-base).",
+  });
+
+  const demoChannel = buildStandardChannel({
+    id: "omnyo-demo",
+    name: "Public Demo demo.omnyohq.com (omnyo-demo)",
+    baseline: baselines.demo ?? null,
+    command: `git push origin ${headCommit}:refs/heads/demo-release`,
+    matcher: (path) => matchesDemo(path, appDepDirs),
+    baselineHint:
+      "Demo baseline unavailable (fetch origin/demo-release or pass --demo-base).",
+  });
+
+  let relayChannel;
+  const relayBase = baselines.relay ?? null;
+
+  if (!relayBase) {
+    relayChannel = {
+      id: "omnyo-relay",
+      name: "Relay *.omnyo.link (omnyo-relay)",
+      defaultScope: "required",
+      optInOnly: false,
+      route: "unknown",
+      status: "baseline-unknown",
+      baseline: null,
+      candidate: headCommit,
+      changedPaths: [],
+      command: null,
+      reason:
+        "Relay baseline unavailable (Coolify CLI offline; pass --relay-base).",
+    };
+  } else {
+    const relayDiff = changedFilesBetween(repository, relayBase, headCommit);
+
+    const codeChanges = relayDiff.filter((path) =>
+      matchesRelayCode(path, relayDepDirs),
+    );
+
+    const assetChanges = relayDiff.filter((path) =>
+      matchesRelayPublicAssets(path, appDepDirs),
+    );
+
+    if (codeChanges.length > 0) {
+      relayChannel = {
+        id: "omnyo-relay",
+        name: "Relay *.omnyo.link (omnyo-relay)",
+        defaultScope: "required",
+        optInOnly: false,
+        route: "coolify-deploy",
+        status: "required",
+        baseline: relayBase,
+        candidate: headCommit,
+        changedPaths: codeChanges,
+        command: null,
+        reason: `${codeChanges.length} relay server/dep input(s) changed since ${relayBase.slice(0, 10)}.`,
+      };
+    } else if (assetChanges.length > 0) {
+      relayChannel = {
+        id: "omnyo-relay",
+        name: "Relay *.omnyo.link (omnyo-relay)",
+        defaultScope: "required",
+        optInOnly: false,
+        route: "upload-public-assets",
+        status: "required",
+        baseline: relayBase,
+        candidate: headCommit,
+        changedPaths: assetChanges,
+        command: "pnpm relay:upload-public-assets --dist apps/app/dist",
+        reason: `${assetChanges.length} shared web asset input(s) changed since ${relayBase.slice(0, 10)}; container deploy unnecessary.`,
+      };
+    } else {
+      relayChannel = {
+        id: "omnyo-relay",
+        name: "Relay *.omnyo.link (omnyo-relay)",
+        defaultScope: "required",
+        optInOnly: false,
+        route: "none",
+        status: "skip",
+        baseline: relayBase,
+        candidate: headCommit,
+        changedPaths: [],
+        command: null,
+        reason: `No relay or public-asset inputs changed since ${relayBase.slice(0, 10)}.`,
+      };
+    }
+  }
+
+  const versionToken = headVersion ?? "<X.Y.Z>";
+
+  const externalTestflightChannel = {
+    id: "external-testflight-ios",
+    name: "External TestFlight iOS",
+    defaultScope: "excluded",
+    optInOnly: true,
+    status: allowExternalTestflight ? "opt-in-requested" : "opt-in-excluded",
+    baseline: iosBase ?? null,
+    candidate: headCommit,
+    skipAscComplianceValidation: !allowExternalTestflight,
+    command: allowExternalTestflight
+      ? `node apps/mobile/scripts/testflight-distribute.mjs --version ${versionToken} --build <build-number> --group "<group-name>" --allow-external`
+      : null,
+    reason: allowExternalTestflight
+      ? "Explicitly opted in via --allow-external-testflight (reuse internal APP_STORE_ELIGIBLE build)."
+      : "Excluded by default; requires explicit --allow-external-testflight in the same request.",
+  };
+
+  const publicAppStoreChannel = {
+    id: "public-app-store-ios",
+    name: "Public iOS App Store",
+    defaultScope: "excluded",
+    optInOnly: true,
+    status: allowPublicAppStore ? "opt-in-requested" : "opt-in-excluded",
+    baseline: null,
+    candidate: headCommit,
+    skipAscComplianceValidation: !allowPublicAppStore,
+    command: allowPublicAppStore
+      ? "asc-rork --read-only validate --app 6831971255 (reuse APP_STORE_ELIGIBLE TestFlight IPA)"
+      : null,
+    reason: allowPublicAppStore
+      ? "Explicitly opted in via --allow-public-app-store (reuse internal APP_STORE_ELIGIBLE IPA; complete App Store compliance first)."
+      : "Excluded by default; requires explicit --allow-public-app-store in the same request (do not run asc validate or App Store metadata checks).",
+  };
+
+  return {
+    schema: 1,
+    candidate: headCommit,
+    version: headVersion,
+    channels: [
+      internalIosChannel,
+      publicMacChannel,
+      landingChannel,
+      demoChannel,
+      relayChannel,
+      externalTestflightChannel,
+      publicAppStoreChannel,
+    ],
+  };
+}
+
+/**
+ * Resolve baselines (live unless `--offline`) and classify all release channels.
+ */
+export function planReleaseChannels(options, execCommand = execFileSync) {
+  const repository = resolve(options.sourceDirectory ?? process.cwd());
+
+  const baselines = {
+    publicMac: options.publicMacBase
+      ? tryCommit(repository, options.publicMacBase)
+      : options.offline
+        ? null
+        : discoverPublicMacBaseline(repository, execCommand),
+    landing: tryCommit(
+      repository,
+      options.landingBase ?? "origin/landing-release",
+    ),
+    demo: tryCommit(repository, options.demoBase ?? "origin/demo-release"),
+    relay: options.relayBase
+      ? tryCommit(repository, options.relayBase)
+      : options.offline
+        ? null
+        : discoverRelayBaseline(repository, execCommand),
+    ios: options.iosBase ? tryCommit(repository, options.iosBase) : null,
+  };
+
+  const privatePlan = loadPrivatePlan(
+    repository,
+    options.privatePlanPath,
+    options.offline,
+    execCommand,
+  );
+
+  return classifyPublicChannels({
+    repository,
+    head: options.head ?? "HEAD",
+    baselines,
+    privatePlan,
+    allowExternalTestflight: Boolean(options.allowExternalTestflight),
+    allowPublicAppStore: Boolean(options.allowPublicAppStore),
+  });
+}
+
+/** Format a release channel plan as a compact Markdown summary table. */
+export function formatSummaryTable(plan) {
+  const header = [
+    `Candidate: \`${plan.candidate}\`${plan.version ? ` (version \`${plan.version}\`)` : ""}`,
+    "",
+    "| Channel | Default | Status | Baseline | Route / Action | Reason |",
+    "|---|---|---|---|---|---|",
+  ];
+
+  const rows = plan.channels.map((channel) => {
+    const baseline = channel.baseline
+      ? `\`${channel.baseline.slice(0, 10)}\``
+      : "`none`";
+
+    const action = channel.route
+      ? `\`${channel.route}\`${channel.command ? ` — \`${channel.command}\`` : ""}`
+      : channel.command
+        ? `\`${channel.command}\``
+        : "`—`";
+
+    return `| ${channel.name} (\`${channel.id}\`) | ${channel.defaultScope} | **${channel.status}** | ${baseline} | ${action} | ${channel.reason} |`;
+  });
+
+  return [...header, ...rows].join("\n");
+}
+
+function usage() {
+  return [
+    "Usage: pnpm release:plan [options]",
+    "",
+    "Options:",
+    "  --source-directory <path>        Repository root (default: cwd)",
+    "  --head <rev>                     Candidate commit (default: HEAD)",
+    "  --public-mac-base <rev>          Override Public Mac baseline commit",
+    "  --landing-base <rev>             Override landing-release baseline commit",
+    "  --demo-base <rev>                Override demo-release baseline commit",
+    "  --relay-base <rev>               Override omnyo-relay baseline commit",
+    "  --ios-base <rev>                 Override internal TestFlight iOS baseline commit",
+    "  --private-plan <path>            Read JSON output saved from private-delivery-plan.mjs",
+    "  --allow-external-testflight      Include opt-in external TestFlight distribution",
+    "  --allow-public-app-store         Include opt-in Public App Store submission checks",
+    "  --offline                        Skip live gh/coolify/private-delivery-plan lookups",
+    "  --summary                        Render Markdown summary table instead of JSON",
+    "  --help                           Show this help text",
+  ].join("\n");
+}
+
+const isDirectRun =
+  process.argv[1] &&
+  process.argv[1] !== "-" &&
+  realpathSync(resolve(process.argv[1])) ===
+    realpathSync(fileURLToPath(import.meta.url));
+
+if (isDirectRun) {
+  try {
+    const options = parseArgs(process.argv.slice(2));
+
+    if (options.help) {
+      process.stdout.write(`${usage()}\n`);
+    } else {
+      const plan = planReleaseChannels(options);
+      process.stdout.write(
+        options.summary
+          ? `${formatSummaryTable(plan)}\n`
+          : `${JSON.stringify(plan, null, 2)}\n`,
+      );
+    }
+  } catch (error) {
+    process.stderr.write(
+      `${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    process.exitCode = 1;
+  }
+}

@@ -26,6 +26,7 @@
     "build": "node scripts/build-queue.mjs --label build --supersede auto -- turbo run build --filter=@omnyo/scripts --filter=@omnyo/app --filter=@omnyo/server --filter=@omnyo/host-daemon --filter=@omnyo/cli --filter=omnyo-app",
     "private:web": "node scripts/build-queue.mjs --label private:web --priority release --no-preempt -- node scripts/private-web.mjs",
     "public:mac-release": "node scripts/build-queue.mjs --label public:mac-release --priority release --no-preempt -- node scripts/public-mac-release.mjs",
+    "release:plan": "node scripts/release-channel-plan.mjs",
     "relay:upload-public-assets": "node scripts/upload-relay-public-assets.mjs",
     "omnyo-app:prepare": "node scripts/build-queue.mjs --label omnyo-app:prepare --supersede auto -- turbo run build --filter=omnyo-app --output-logs=none --log-prefix=none --summarize=false",
     "start:host-daemon": "cross-env NODE_ENV=production dotenv --no-expand -c production -- pnpm run --silent omnyo-app:prepare && cross-env NODE_ENV=production dotenv --no-expand -c production -- node packages/omnyo-app/dist/omnyo-app.js host-daemon",
