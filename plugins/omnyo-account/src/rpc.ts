@@ -86,8 +86,11 @@ export function registerAccountRpc(args: {
     accountRpcContract,
     {
       [STATUS_METHOD]: () => account.status(),
-      [WAIT_FOR_STATUS_CHANGE_METHOD]: (input) =>
-        account.waitForStatusChange(input.afterRevision),
+      [WAIT_FOR_STATUS_CHANGE_METHOD]: (input, context) =>
+        account.waitForStatusChange(
+          input.afterRevision,
+          context.experimental_signal,
+        ),
       [FETCH_METHOD]: (input, context) =>
         account.fetch(input, context.experimental_caller),
     },
