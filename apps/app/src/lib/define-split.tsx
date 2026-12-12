@@ -22,7 +22,10 @@ import {
 type FailureProps = { retry: () => void; error?: Error };
 
 export function SplitLoadFailure({ retry, error }: FailureProps) {
-  const needsReload = isSplitModuleFetchFailure(error);
+  const needsReload =
+    isSplitModuleFetchFailure(error) ||
+    (error instanceof SplitDownloadError &&
+      isSplitModuleFetchFailure(error.cause));
 
   return (
     <div role="alert">
@@ -74,8 +77,15 @@ class SplitErrorBoundary extends Component<
 
 const DOWNLOAD_RETRY_DELAYS = [500, 1500];
 
+const RECOVERY_IMPORT_TIMEOUT_MS = 10_000;
+
 class SplitDownloadError extends Error {
-  constructor(id: string, failure: SplitDownloadFailure, attempts: number) {
+  constructor(
+    id: string,
+    failure: SplitDownloadFailure,
+    attempts: number,
+    options?: ErrorOptions,
+  ) {
     const reason =
       failure.kind === "http"
         ? `HTTP ${failure.status}`
@@ -85,20 +95,23 @@ class SplitDownloadError extends Error {
 
     super(
       `Could not download the ${id} feature (${reason} after ${attempts} attempts)`,
+      options,
     );
     this.name = "SplitDownloadError";
     recordSplitDownloadFailure(this, failure, attempts);
   }
 }
 
+class SplitRecoveryImportError extends SplitDownloadError {}
+
 async function downloadBeforeImport(
   id: string,
   priority: RequestPriority,
   allowImportAfterBodyTimeout: boolean,
-): Promise<{
-  assetName: string | undefined;
-  preflight?: "downloaded" | "unlisted";
-}> {
+): Promise<
+  | { assetName: string | undefined; preflight: "downloaded" | "unlisted" }
+  | { failure: SplitDownloadFailure; attempts: number }
+> {
   const assetName = splitImportAssetName(id);
   let traceRequestFailure = false;
 
@@ -124,7 +137,7 @@ async function downloadBeforeImport(
         result.downloadPhase === "body" &&
         result.online !== false
       ) {
-        return { assetName };
+        return { failure: result, attempts: attempt + 1 };
       }
 
       throw new SplitDownloadError(id, result, attempt + 1);
@@ -135,6 +148,30 @@ async function downloadBeforeImport(
       result.kind !== "http" &&
       result.downloadPhase === "request";
     await new Promise<void>((resolve) => setTimeout(resolve, delay));
+  }
+}
+
+async function importAfterBodyTimeout<T>(
+  load: () => Promise<T>,
+  id: string,
+  failure: SplitDownloadFailure,
+  attempts: number,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Recovery module import timed out")),
+      RECOVERY_IMPORT_TIMEOUT_MS,
+    );
+  });
+
+  try {
+    return await Promise.race([load(), deadline]);
+  } catch (cause) {
+    throw new SplitRecoveryImportError(id, failure, attempts, { cause });
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -157,7 +194,11 @@ export function defineSplit<P extends object>({
   keepMounted?: boolean;
   unmounted?: ComponentType<P>;
 }) {
-  let pending: Promise<{ default: ComponentType<P> }> | null = null;
+  let moduleLoad: {
+    promise: Promise<{ default: ComponentType<P> }>;
+    recoveryError?: SplitRecoveryImportError;
+  } | null = null;
+
   let loaded: ComponentType<P> | null = null;
   let importAttempts = 0;
   const listeners = new Set<() => void>();
@@ -173,9 +214,26 @@ export function defineSplit<P extends object>({
   const getLoaded = () => loaded;
 
   const loadModule = (priority: RequestPriority) => {
-    pending ??= downloadBeforeImport(id, priority, allowImportAfterBodyTimeout)
-      .then(async ({ assetName, preflight }) => {
+    if (moduleLoad !== null) return moduleLoad.promise;
+
+    const promise = downloadBeforeImport(
+      id,
+      priority,
+      allowImportAfterBodyTimeout,
+    )
+      .then(async (download) => {
         importAttempts += 1;
+
+        if ("failure" in download) {
+          return importAfterBodyTimeout(
+            load,
+            id,
+            download.failure,
+            download.attempts,
+          );
+        }
+
+        const { assetName, preflight } = download;
 
         try {
           return await load();
@@ -192,14 +250,24 @@ export function defineSplit<P extends object>({
         return { default: component };
       })
       .catch((cause: unknown) => {
-        pending = null;
+        moduleLoad =
+          cause instanceof SplitRecoveryImportError
+            ? { promise, recoveryError: cause }
+            : null;
         throw cause;
       });
 
-    return pending;
+    moduleLoad = { promise };
+
+    return promise;
   };
 
-  const renderModule = () => trackCriticalLoad(loadModule("high"));
+  const renderModule = () => {
+    // INVARIANT: Remounts surface the failure without starting another critical load.
+    if (moduleLoad?.recoveryError !== undefined) throw moduleLoad.recoveryError;
+
+    return trackCriticalLoad(loadModule("high"));
+  };
 
   const preload = () =>
     loadModule("auto").then(
@@ -224,7 +292,9 @@ export function defineSplit<P extends object>({
       View: loaded ?? lazy(renderModule),
     }));
 
-    const retry = () => {
+    const retry = (error: Error) => {
+      if (moduleLoad?.recoveryError === error) moduleLoad = null;
+
       setAttempt((previous) => ({
         number: previous.number + 1,
         View: loaded ?? lazy(renderModule),
@@ -238,7 +308,7 @@ export function defineSplit<P extends object>({
       <SplitErrorBoundary
         key={attempt.number}
         fallback={(error) => (
-          <ErrorView {...props} retry={retry} error={error} />
+          <ErrorView {...props} retry={() => retry(error)} error={error} />
         )}
       >
         <Suspense fallback={<Loading {...props} />}>

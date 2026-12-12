@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { downloadSplit, readSplitFailureDiagnostic } from "./split-load";
-import { defineSplit } from "./define-split";
+import { defineSplit, SplitLoadFailure } from "./define-split";
 
 afterEach(() => {
   cleanup();
@@ -485,6 +485,22 @@ it.each(["headers", "body"])(
   },
 );
 
+function stubStalledSplitBody() {
+  const fetch = vi.fn(async (_url: string, { signal }: RequestInit) => ({
+    ok: true,
+    arrayBuffer: () =>
+      new Promise<ArrayBuffer>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+          once: true,
+        });
+      }),
+  }));
+
+  vi.stubGlobal("fetch", fetch);
+
+  return fetch;
+}
+
 it("imports terminal output after its preliminary fetches time out reading the body", async () => {
   vi.useFakeTimers();
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -493,17 +509,7 @@ it("imports terminal output after its preliminary fetches time out reading the b
     "terminal-body-timeout": ["/assets/terminal-body-timeout.js"],
   });
 
-  const fetch = vi.fn(async (_url: string, { signal }: RequestInit) => ({
-    ok: true,
-    arrayBuffer: () =>
-      new Promise<never>((_resolve, reject) => {
-        signal?.addEventListener("abort", () => reject(new Error("aborted")), {
-          once: true,
-        });
-      }),
-  }));
-
-  vi.stubGlobal("fetch", fetch);
+  const fetch = stubStalledSplitBody();
   const load = vi.fn(async () => () => <p>Terminal output rendered</p>);
 
   const Split = defineSplit({
@@ -524,6 +530,103 @@ it("imports terminal output after its preliminary fetches time out reading the b
     manifest.remove();
   }
 });
+
+it.each(["stalls", "rejects"] as const)(
+  "preserves the body timeout and a recovery action when the import %s",
+  async (mode) => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const id = `terminal-import-${mode}`;
+    const assetName = `${id}-AbCd1234.js`;
+    const manifest = installSplitManifest({ [id]: [`/assets/${assetName}`] });
+    const fetch = stubStalledSplitBody();
+    const View = () => <p>Terminal output after retry</p>;
+    const importError = new TypeError("Importing a module script failed.");
+    let finishImport!: (view: typeof View) => void;
+
+    const stalledImport = new Promise<typeof View>((resolve) => {
+      finishImport = resolve;
+    });
+
+    const load = vi
+      .fn(async () => View)
+      .mockImplementationOnce(async () => {
+        if (mode === "rejects") throw importError;
+
+        return stalledImport;
+      });
+
+    let capturedError: Error | undefined;
+
+    const Split = defineSplit({
+      id,
+      load,
+      loading: () => <p>Loading terminal output</p>,
+      allowImportAfterBodyTimeout: true,
+      error: ({ error, retry }) => {
+        capturedError = error;
+
+        return <SplitLoadFailure error={error} retry={retry} />;
+      },
+    });
+
+    try {
+      render(<Split />);
+      await act(async () => vi.advanceTimersByTimeAsync(32_000));
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(load).toHaveBeenCalledOnce();
+
+      if (mode === "stalls") {
+        expect(screen.getByText("Loading terminal output")).toBeTruthy();
+        await act(async () => vi.advanceTimersByTimeAsync(10_000));
+      }
+
+      expect(screen.getByRole("alert")).toBeTruthy();
+      expect(capturedError?.name).toBe("SplitDownloadError");
+      expect(capturedError?.cause).toEqual(
+        mode === "stalls" ? expect.any(Error) : importError,
+      );
+      expect(readSplitFailureDiagnostic(capturedError)).toMatchObject({
+        stage: "download",
+        kind: "timeout",
+        downloadPhase: "body",
+        attempt: 3,
+        assetName,
+        online: true,
+      });
+
+      if (mode === "rejects") {
+        expect(
+          screen.getByRole("button", { name: "Reload Omnyo" }),
+        ).toBeTruthy();
+
+        return;
+      }
+
+      cleanup();
+      render(<Split />);
+      await act(async () => {});
+      expect(screen.getByRole("alert")).toBeTruthy();
+      expect(fetch).toHaveBeenCalledTimes(3);
+
+      await act(async () => finishImport(View));
+      expect(screen.getByRole("alert")).toBeTruthy();
+      expect(Split.isLoaded()).toBe(false);
+
+      fetch.mockResolvedValueOnce({
+        ok: true,
+        arrayBuffer: async () => new ArrayBuffer(0),
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await act(async () => vi.runAllTimersAsync());
+      expect(screen.getByText("Terminal output after retry")).toBeTruthy();
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally {
+      manifest.remove();
+    }
+  },
+);
 
 it("offers a full reload without retrying when the browser refuses a downloaded module", async () => {
   vi.useFakeTimers();
