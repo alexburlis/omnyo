@@ -790,8 +790,9 @@ function InAppUpdateRow({
 
   const activity = status.activity;
 
-  const isPrivate =
-    status.support.kind === "supported" && status.support.mode === "private";
+  const isManagedRelease =
+    status.support.kind === "supported" &&
+    (status.support.mode === "private" || status.support.mode === "public");
 
   const hasRunningChats = status.runningThreadCount > 0;
 
@@ -815,7 +816,7 @@ function InAppUpdateRow({
     );
 
   if (
-    isPrivate &&
+    isManagedRelease &&
     status.blocked !== null &&
     status.newTurnsPausedForUpdate &&
     (status.blocked.code === "app_update_recovery_required" || waitingForIdle)
@@ -904,7 +905,7 @@ function InAppUpdateRow({
         : `${rawIdleWaitReason.replace(/\.+$/u, "")}. Use Force update to restart immediately.`;
 
     const drainButton =
-      isPrivate &&
+      isManagedRelease &&
       status.installsWhenIdle &&
       !status.newTurnsPausedForUpdate &&
       count > 0 &&
@@ -946,7 +947,7 @@ function InAppUpdateRow({
         state={failure === null ? "update-available" : "failed"}
         buttonLabel={
           failure === null
-            ? isPrivate && hasRunningChats
+            ? isManagedRelease && hasRunningChats
               ? "Update when idle"
               : "Update"
             : undefined
@@ -956,7 +957,7 @@ function InAppUpdateRow({
         }
         actionTooltip={failure === null ? undefined : "Retry"}
         actionLabel={
-          isPrivate
+          isManagedRelease
             ? hasRunningChats
               ? "Schedule the update for idle chats"
               : "Update Server and restart"
@@ -970,7 +971,7 @@ function InAppUpdateRow({
   const availableActions = (
     <>
       {updateButton}
-      {isPrivate && hasRunningChats ? updateNowButton : null}
+      {isManagedRelease && hasRunningChats ? updateNowButton : null}
     </>
   );
 
@@ -2077,7 +2078,8 @@ export function UpdatesSettingsSection() {
         runningThreadCount > 0 &&
         !(
           appUpdate?.support.kind === "supported" &&
-          appUpdate.support.mode === "private"
+          (appUpdate.support.mode === "private" ||
+            appUpdate.support.mode === "public")
         ))
     ) {
       setConfirmingAppUpdateThreads(runningThreadCount);

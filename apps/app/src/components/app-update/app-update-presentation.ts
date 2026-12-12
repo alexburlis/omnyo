@@ -24,7 +24,11 @@ export function formatAppUpdateRevision(
 export function formatAppUpdateTarget(
   available: SystemAppUpdateAvailable,
 ): string {
-  if (available.commit === null || available.channel === "private") {
+  if (
+    available.commit === null ||
+    available.channel === "private" ||
+    available.channel === "public"
+  ) {
     return available.version;
   }
 
@@ -161,7 +165,10 @@ export function omnyoUpdateNowState(
 export function updateNowDescription(status: SystemAppUpdateStatus): string {
   const count = status.runningThreadCount;
 
-  if (status.support.kind === "supported" && status.support.mode === "private")
+  if (
+    status.support.kind === "supported" &&
+    (status.support.mode === "private" || status.support.mode === "public")
+  )
     return count === 0
       ? "Omnyo pauses any background chat work, updates, then resumes it automatically."
       : `${String(count)} running chat${count === 1 ? " pauses" : "s pause"} now and ${count === 1 ? "resumes" : "resume"} automatically after Omnyo updates.`;

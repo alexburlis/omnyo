@@ -8,6 +8,8 @@ import {
 
 const SOURCE_CHECK_TIMEOUT_MS = 3 * 60 * 1000;
 
+const PUBLIC_CHECK_TIMEOUT_MS = 30 * 1000;
+
 const LAUNCHER_REQUEST_TIMEOUT_MS = 15 * 1000;
 
 export interface LauncherChannel {
@@ -20,9 +22,11 @@ export interface LauncherChannel {
 export class LauncherRequestRejectedError extends Error {}
 
 function requestTimeoutMs(request: AppUpdateLauncherRequest): number {
-  return request.type === "check-source"
-    ? SOURCE_CHECK_TIMEOUT_MS
-    : LAUNCHER_REQUEST_TIMEOUT_MS;
+  if (request.type === "check-source") return SOURCE_CHECK_TIMEOUT_MS;
+
+  if (request.type === "check-public") return PUBLIC_CHECK_TIMEOUT_MS;
+
+  return LAUNCHER_REQUEST_TIMEOUT_MS;
 }
 
 interface PendingRequest {

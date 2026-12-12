@@ -294,6 +294,62 @@ describe("readServerBrokerDescriptor", () => {
       }),
     ).resolves.toMatchObject({ hostId: "host_alias" });
   });
+
+  it("discovers the default ~/.omnyo coordinator broker from a public desktop profile", async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), "omnyo-broker-home-"));
+    homes.push(homeDir);
+
+    const standaloneDataDir = join(homeDir, ".omnyo");
+    await mkdir(standaloneDataDir, { recursive: true });
+    await writeFile(
+      join(standaloneDataDir, DESKTOP_BROWSER_BROKER_DESCRIPTOR_FILE),
+      JSON.stringify({
+        version: 1,
+        hostId: "host_standalone",
+        serverUrl: "http://127.0.0.1:38886",
+        url: "ws://127.0.0.1:4003/desktop-browser",
+        token: brokerValue,
+      }),
+      { mode: 0o600 },
+    );
+
+    await expect(
+      readServerBrokerDescriptor({
+        dataDir: join(
+          homeDir,
+          "Library",
+          "Application Support",
+          "Omnyo",
+          "local-instance",
+        ),
+        homeDir,
+        serverOrigin: "http://127.0.0.1:38886",
+        readLaunchId: unexpectedLaunchIdRead,
+        differentServers: new Map(),
+      }),
+    ).resolves.toMatchObject({ hostId: "host_standalone" });
+
+    const mismatch = launchIds({
+      "http://127.0.0.1:47431": "builtin-launch",
+      "http://127.0.0.1:38886": "standalone-launch",
+    });
+
+    await expect(
+      readServerBrokerDescriptor({
+        dataDir: join(
+          homeDir,
+          "Library",
+          "Application Support",
+          "Omnyo",
+          "local-instance",
+        ),
+        homeDir,
+        serverOrigin: "http://127.0.0.1:47431",
+        readLaunchId: mismatch.read,
+        differentServers: new Map(),
+      }),
+    ).rejects.toThrow("No desktop broker found");
+  });
 });
 
 describe("readServerLaunchId", () => {

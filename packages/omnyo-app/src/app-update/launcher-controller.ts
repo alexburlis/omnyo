@@ -20,6 +20,10 @@ import {
   pruneNpmRevisions,
 } from "./npm-revision.js";
 import { adoptPrivateRevision } from "./private-revision.js";
+import {
+  checkPublicMacRelease,
+  stagePublicMacRevision,
+} from "./public-revision.js";
 import type { RunCommand } from "./run-command.js";
 import { inspectSourceCheckout } from "./source-checkout.js";
 import {
@@ -43,6 +47,7 @@ type RestartDecision =
   | { kind: "restart" };
 
 export interface LauncherAppUpdateControllerArgs {
+  checkPublicRelease?: typeof checkPublicMacRelease;
   current: AppRevision;
   dataDir: string;
   log: (message: string) => void;
@@ -52,6 +57,7 @@ export interface LauncherAppUpdateControllerArgs {
   requestShutdown: (message: string) => void;
   restartNoticeMs?: number;
   runner: RunCommand;
+  stagePublicRevision?: typeof stagePublicMacRevision;
 }
 
 export interface LauncherServerPort {
@@ -102,7 +108,7 @@ export function createLauncherAppUpdateController(
         return;
       }
 
-      const waitsForDrain = args.mode === "private";
+      const waitsForDrain = args.mode === "private" || args.mode === "public";
 
       if (waitsForDrain && (server === null || !server.connected)) {
         resolvePromise({ kind: "failed", message: SERVER_STOPPED_MESSAGE });
@@ -209,6 +215,15 @@ export function createLauncherAppUpdateController(
         dataDir: args.dataDir,
         runtimeSha256: target.runtimeSha256,
         version: target.version,
+      });
+    }
+
+    if (target.kind === "public") {
+      return (args.stagePublicRevision ?? stagePublicMacRevision)({
+        dataDir: args.dataDir,
+        setStep,
+        signal: abortController.signal,
+        target,
       });
     }
 
@@ -359,6 +374,19 @@ export function createLauncherAppUpdateController(
           fetch: true,
           repoRoot: args.repoRoot,
           runner: args.runner,
+          signal: abortController.signal,
+        });
+      }
+
+      case "check-public": {
+        if (args.mode !== "public") {
+          throw new Error(
+            "This Omnyo is not configured for public release updates.",
+          );
+        }
+
+        return (args.checkPublicRelease ?? checkPublicMacRelease)({
+          currentVersion: args.current.version,
           signal: abortController.signal,
         });
       }

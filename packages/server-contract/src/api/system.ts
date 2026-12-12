@@ -628,7 +628,7 @@ export type SystemAppUpdateRevision = z.infer<
 export const systemAppUpdateSupportSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("supported"),
-    mode: z.enum(["npm", "source", "private"]),
+    mode: z.enum(["npm", "source", "private", "public"]),
   }),
   z.object({
     kind: z.literal("unsupported"),
@@ -642,7 +642,7 @@ export type SystemAppUpdateSupport = z.infer<
 
 export const systemAppUpdateAvailableSchema = z.object({
   activation: z.literal("idle-only").optional(),
-  channel: z.enum(["latest", "nightly", "main", "private"]),
+  channel: z.enum(["latest", "nightly", "main", "private", "public"]),
   commit: z.string().nullable(),
   commitCount: z.number().int().nonnegative().nullable(),
   subjects: z.array(z.string()),
