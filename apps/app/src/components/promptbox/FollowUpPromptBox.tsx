@@ -372,6 +372,7 @@ function FollowUpPromptBoxWithComposer({
     isPrimaryComposer && composerScope?.kind === "thread"
       ? composerScope.threadId
       : null,
+    machineId,
   );
 
   const isShellMode =

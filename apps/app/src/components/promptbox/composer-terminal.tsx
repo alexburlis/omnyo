@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { atom, useAtom } from "jotai";
+import { useCallback, useMemo } from "react";
+import { atom, useAtom, useStore } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import type {
   TerminalCreateTarget,
@@ -15,25 +15,26 @@ import {
 } from "@omnyo/shared-ui/tooltip";
 import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
-import { appCommandTarget } from "@/lib/app-command-targets";
-import { LazyThreadTerminalPanel } from "@/components/secondary-panel/lazySecondaryPanelComponents";
 import {
-  readTerminalForeground,
-  useGuardedTerminalClose,
-} from "@/components/thread/terminal/terminal-close-guard";
-import type { TerminalInputInterceptor } from "@/components/thread/terminal/ThreadTerminalView";
+  TerminalFrame,
+  helpDismissedAtom,
+} from "@/components/thread/terminal/TerminalFrame";
+import { appCommandTarget } from "@/lib/app-command-targets";
+import {
+  LazyThreadTerminalPanel,
+  preloadThreadTerminal,
+} from "@/components/secondary-panel/lazySecondaryPanelComponents";
+import { useGuardedTerminalClose } from "@/components/thread/terminal/terminal-close-guard";
 import {
   DEFAULT_TERMINAL_COLS,
   DEFAULT_TERMINAL_ROWS,
 } from "@/components/thread/terminal/useThreadTerminalController";
 import {
-  useCloseTerminal,
   useCreateTerminal,
   useSendTerminalInput,
   useThreadTerminals,
 } from "@/hooks/queries/thread-terminal-queries";
-import { browserPlatform, formatAppShortcut } from "@/lib/app-keybindings";
-import { sdk } from "@/lib/sdk";
+import { appToast } from "@/components/ui/app-toast";
 import { isVisibleTerminalSession } from "@/lib/terminal-session-visibility";
 import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 import { modifierSubmitShortcutLabel } from "./modifier-submit-shortcut";
@@ -47,47 +48,15 @@ export function shellCommandInput(command: string): string {
   return `${command.replace(/\r?\n/gu, "\r")}\r`;
 }
 
-const CTRL_C = "\u0003";
-
-export const CTRL_C_CLOSE_WINDOW_MS = 2_000;
-
-export function lineIsDirtyAfter(data: string): boolean {
-  return data !== CTRL_C && !data.endsWith("\r");
-}
-
-export function ctrlCCloseHintLabel(): string {
-  return formatAppShortcut(
-    {
-      alt: false,
-      control: true,
-      key: "c",
-      meta: false,
-      mod: false,
-      shift: false,
-    },
-    browserPlatform(),
-  );
-}
-
-const SHELL_READY_POLL_MS = 100;
-
-const SHELL_READY_TIMEOUT_MS = 3_000;
-
-async function waitForShellPrompt(terminalId: string): Promise<void> {
-  const deadline = Date.now() + SHELL_READY_TIMEOUT_MS;
-
-  while (Date.now() < deadline) {
-    const output = await sdk.terminals.output({ limitChunks: 1, terminalId });
-
-    if (output.chunks.length > 0 || output.status !== "running") return;
-
-    await new Promise((resolve) => setTimeout(resolve, SHELL_READY_POLL_MS));
-  }
-}
+const startingTerminalsAtom = atom(
+  new Map<string, { hostId: string | undefined; operation: Promise<string> }>(),
+);
 
 const composerTerminalIdsAtom = atomWithStorage<Record<string, string>>(
   "omnyo.composerTerminals",
   {},
+  undefined,
+  { getOnInit: true },
 );
 
 const composerTerminalShownAtom = atom<Record<string, boolean>>({});
@@ -95,8 +64,6 @@ const composerTerminalShownAtom = atom<Record<string, boolean>>({});
 const composerShellModeAtom = atom<Record<string, boolean>>({});
 
 export interface ComposerTerminal {
-  closeHintShown: boolean;
-  interceptInput: TerminalInputInterceptor;
   isShown: boolean;
   isStarting: boolean;
   session: TerminalSession | null;
@@ -111,7 +78,10 @@ export interface ComposerTerminal {
 
 export function useComposerTerminal(
   threadId: string | null,
+  hostId?: string,
 ): ComposerTerminal | null {
+  const store = useStore();
+  const [starting, setStarting] = useAtom(startingTerminalsAtom);
   const [terminalIds, setTerminalIds] = useAtom(composerTerminalIdsAtom);
   const [shown, setShown] = useAtom(composerTerminalShownAtom);
   const [shellModes, setShellModes] = useAtom(composerShellModeAtom);
@@ -121,7 +91,8 @@ export function useComposerTerminal(
   const shellMode = threadId !== null && shellModes[threadId] === true;
 
   const setShellMode = useCallback(
-    (active: boolean) =>
+    (active: boolean) => {
+      if (active) preloadThreadTerminal();
       setShellModes((current) => {
         if (threadId === null || (current[threadId] === true) === active) {
           return current;
@@ -131,7 +102,8 @@ export function useComposerTerminal(
         const { [threadId]: _removed, ...rest } = current;
 
         return rest;
-      }),
+      });
+    },
     [setShellModes, threadId],
   );
 
@@ -141,36 +113,42 @@ export function useComposerTerminal(
   );
 
   const terminals = useThreadTerminals(threadId ?? "", {
-    enabled: terminalId !== null || wantsShown,
+    enabled: terminalId !== null,
   });
 
   const createTerminal = useCreateTerminal();
   const sendInput = useSendTerminalInput();
-  const { mutateAsync: closeTerminal } = useCloseTerminal();
   const guardedClose = useGuardedTerminalClose();
-  const startingRef = useRef<Promise<string> | null>(null);
-  const lineDirtyRef = useRef(false);
-  const closeArmedAtRef = useRef<number | null>(null);
-  const [closeHintShown, setCloseHintShown] = useState(false);
 
-  const session =
-    terminalId === null
-      ? null
-      : (terminals.data?.sessions.find(
-          (candidate) =>
-            candidate.id === terminalId && isVisibleTerminalSession(candidate),
-        ) ?? null);
+  const matchingSession = useCallback(
+    (sessions: TerminalSession[] | undefined, id: string | null) =>
+      id === null
+        ? null
+        : (sessions?.find(
+            (candidate) =>
+              candidate.id === id &&
+              candidate.threadId === threadId &&
+              (!hostId || candidate.hostId === hostId) &&
+              isVisibleTerminalSession(candidate),
+          ) ?? null),
+    [threadId, hostId],
+  );
 
-  const isStarting = createTerminal.isPending;
+  const session = matchingSession(terminals.data?.sessions, terminalId);
+  const isStarting = threadId !== null && starting.has(threadId);
   const isShown = wantsShown && (session !== null || isStarting);
 
   const setThreadShown = useCallback(
     (value: boolean) =>
-      setShown((current) =>
-        threadId === null || current[threadId] === value
-          ? current
-          : { ...current, [threadId]: value },
-      ),
+      setShown((current) => {
+        if (threadId === null || (current[threadId] === true) === value)
+          return current;
+
+        if (value) return { ...current, [threadId]: true };
+        const { [threadId]: _removed, ...rest } = current;
+
+        return rest;
+      }),
     [setShown, threadId],
   );
 
@@ -192,38 +170,94 @@ export function useComposerTerminal(
   );
 
   const ensureSession = useCallback((): Promise<string> => {
-    if (session !== null && session.status === "running") {
-      return Promise.resolve(session.id);
-    }
-
-    if (startingRef.current !== null) return startingRef.current;
-
-    if (target === null) {
+    if (target?.kind !== "thread")
       return Promise.reject(new Error("Composer terminal needs a chat"));
+    const key = target.threadId;
+    const pending = store.get(startingTerminalsAtom).get(key);
+
+    if (pending) {
+      if (pending.hostId !== hostId)
+        return Promise.reject(
+          new Error(
+            "The chat’s machine changed while the terminal was starting.",
+          ),
+        );
+
+      return pending.operation;
     }
 
-    const starting = createTerminal
-      .mutateAsync({
+    if (session?.status === "running") return Promise.resolve(session.id);
+
+    preloadThreadTerminal();
+
+    const open = async () => {
+      const savedId = store.get(composerTerminalIdsAtom)[key];
+
+      if (savedId) {
+        const inventory = await terminals.refetch({
+          cancelRefetch: false,
+          throwOnError: true,
+        });
+
+        const restored = matchingSession(inventory.data?.sessions, savedId);
+
+        if (restored) {
+          if (restored.status !== "running")
+            throw new Error("The terminal is reconnecting.");
+
+          return restored.id;
+        }
+      }
+
+      const created = await createTerminal.mutateAsync({
         cols: DEFAULT_TERMINAL_COLS,
         rows: DEFAULT_TERMINAL_ROWS,
         start: { mode: "shell" },
         target,
         title: "Chat terminal",
-      })
-      .then(async (created) => {
-        setThreadTerminalId(created.id);
-        await waitForShellPrompt(created.id);
-
-        return created.id;
-      })
-      .finally(() => {
-        startingRef.current = null;
       });
 
-    startingRef.current = starting;
+      if (created.threadId !== key || (hostId && created.hostId !== hostId))
+        throw new Error("The terminal belongs to a different chat or machine.");
 
-    return starting;
-  }, [createTerminal, session, setThreadTerminalId, target]);
+      if (created.status !== "running")
+        throw new Error("The shell exited during startup.");
+      setThreadTerminalId(created.id);
+
+      return created.id;
+    };
+
+    const operation = open()
+      .catch((error: unknown) => {
+        setThreadShown(false);
+
+        if (error instanceof Error) appToast.error(error.message);
+        throw error;
+      })
+      .finally(() => {
+        setStarting((current) => {
+          const next = new Map(current);
+          next.delete(key);
+
+          return next;
+        });
+      });
+
+    setStarting((current) => new Map(current).set(key, { hostId, operation }));
+
+    return operation;
+  }, [
+    store,
+    createTerminal,
+    session,
+    setThreadTerminalId,
+    setThreadShown,
+    setStarting,
+    target,
+    hostId,
+    matchingSession,
+    terminals,
+  ]);
 
   const run = useCallback(
     async (command: string) => {
@@ -237,110 +271,58 @@ export function useComposerTerminal(
     [ensureSession, sendInput, setThreadShown],
   );
 
-  const hide = useCallback(() => setThreadShown(false), [setThreadShown]);
+  const hide = useCallback(() => {
+    if (session) store.set(helpDismissedAtom, true);
+    setThreadShown(false);
+  }, [setThreadShown, store, session]);
 
   const toggle = useCallback(() => {
     if (isShown) {
-      setThreadShown(false);
+      hide();
 
       return;
     }
 
     setThreadShown(true);
     void ensureSession().catch(() => setThreadShown(false));
-  }, [ensureSession, isShown, setThreadShown]);
+  }, [ensureSession, isShown, setThreadShown, hide]);
 
   const close = useCallback(() => {
-    if (session === null) {
-      setThreadShown(false);
-      setThreadTerminalId(null);
-
-      return;
-    }
+    if (session === null) return;
 
     const closingId = session.id;
 
     void guardedClose(closingId, {
       onBeforeClose: () => {
+        if (store.get(composerTerminalIdsAtom)[threadId ?? ""] !== closingId)
+          return;
         setThreadShown(false);
         setThreadTerminalId(null);
       },
       onRollback: () => {
+        if (
+          store.get(composerTerminalIdsAtom)[threadId ?? ""] ||
+          store.get(startingTerminalsAtom).has(threadId ?? "")
+        )
+          return;
         setThreadShown(true);
         setThreadTerminalId(closingId);
       },
     }).catch(() => undefined);
-  }, [guardedClose, session, setThreadShown, setThreadTerminalId]);
-
-  const disarmClose = useCallback(() => {
-    closeArmedAtRef.current = null;
-    setCloseHintShown(false);
-  }, []);
-
-  useEffect(() => {
-    if (!closeHintShown) return;
-    const timeout = setTimeout(disarmClose, CTRL_C_CLOSE_WINDOW_MS);
-
-    return () => clearTimeout(timeout);
-  }, [closeHintShown, disarmClose]);
-
-  const sessionId = session?.id ?? null;
-
-  const interceptInput = useCallback<TerminalInputInterceptor>(
-    (data, forward) => {
-      if (data !== CTRL_C || lineDirtyRef.current || sessionId === null) {
-        lineDirtyRef.current = lineIsDirtyAfter(data);
-        disarmClose();
-
-        return false;
-      }
-
-      void readTerminalForeground(sessionId).then((foreground) => {
-        if (foreground.state !== "idle") {
-          disarmClose();
-          forward();
-
-          return;
-        }
-
-        const armedAt = closeArmedAtRef.current;
-
-        if (
-          armedAt !== null &&
-          Date.now() - armedAt <= CTRL_C_CLOSE_WINDOW_MS
-        ) {
-          disarmClose();
-          setThreadShown(false);
-          void closeTerminal({ mode: "force", terminalId: sessionId })
-            .then(() => setThreadTerminalId(null))
-            .catch(() => undefined);
-
-          return;
-        }
-
-        forward();
-        closeArmedAtRef.current = Date.now();
-        setCloseHintShown(true);
-      });
-
-      return true;
-    },
-    [
-      closeTerminal,
-      disarmClose,
-      sessionId,
-      setThreadShown,
-      setThreadTerminalId,
-    ],
-  );
+  }, [
+    guardedClose,
+    session,
+    setThreadShown,
+    setThreadTerminalId,
+    store,
+    threadId,
+  ]);
 
   if (target === null) return null;
 
   return {
     close,
-    closeHintShown,
     hide,
-    interceptInput,
     isShown,
     isStarting,
     run,
@@ -420,72 +402,19 @@ export function ComposerTerminalCard({
   onSelectionAddToChat: (text: string) => void;
   onShowChat: () => void;
 }) {
-  const shortcut = useAppCommandShortcut("composer.terminal.toggle");
   const session = terminal.session;
 
   return (
-    <div
-      data-composer-terminal=""
-      className="group/composer-terminal relative w-full overflow-hidden rounded-2xl bg-(--material-raised) shadow-(--material-shadow-raised) animate-in fade-in-0 duration-(--motion-duration-base)"
+    <TerminalFrame
+      session={session}
+      onEnd={terminal.close}
+      onShowChat={onShowChat}
     >
-      <div className="flex h-9 items-center gap-1.5 pr-1.5 pl-3.5 text-xs text-subtle-foreground">
-        <Icon name="Terminal" className="size-3.5 shrink-0" aria-hidden />
-        <span className="min-w-0 truncate font-mono">
-          {session?.title ?? "Starting terminal…"}
-        </span>
-        {session ? (
-          <span
-            aria-hidden
-            className="size-1.5 shrink-0 rounded-full bg-success"
-            title="Running"
-          />
-        ) : null}
-        {terminal.closeHintShown ? (
-          <span
-            role="status"
-            data-composer-terminal-close-hint=""
-            className="ml-2 shrink-0 text-muted-foreground"
-          >
-            Press {ctrlCCloseHintLabel()} again to close
-          </span>
-        ) : null}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={onShowChat}
-            aria-label="Back to chat"
-            {...appCommandTarget("composer.terminal.toggle")}
-            className="h-7 gap-1.5 rounded-full px-2.5 text-xs text-subtle-foreground hover:text-foreground"
-          >
-            <Icon name="MessageSquare" className="size-3.5" aria-hidden />
-            Chat
-            {shortcut ? (
-              <AppCommandShortcutPill
-                shortcut={shortcut}
-                className={SHORTCUT_PILL_CLASS}
-              />
-            ) : null}
-          </Button>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            onClick={terminal.close}
-            aria-label="End terminal session"
-            className="size-7 rounded-full text-subtle-foreground hover:text-foreground"
-          >
-            <Icon name="X" className="size-3.5" aria-hidden />
-          </Button>
-        </div>
-      </div>
       <div className="px-1.5 pb-1.5">
         <div className="h-[min(42vh,360px)] overflow-hidden rounded-[10px] bg-sidebar">
           {session ? (
             <LazyThreadTerminalPanel
               autoFocus
-              interceptInput={terminal.interceptInput}
               isPanelOpen
               isPanelPersistedOpen
               onSelectionAddToChat={onSelectionAddToChat}
@@ -499,6 +428,6 @@ export function ComposerTerminalCard({
           )}
         </div>
       </div>
-    </div>
+    </TerminalFrame>
   );
 }

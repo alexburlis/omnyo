@@ -78,10 +78,6 @@ export function registerNativeClaudeRouting(
 
       if (context.experimental_caller.kind !== "client")
         throw new Error("Native Claude routing caller is not authorized");
-      const primaryHostId = (await api.sdk.system.config()).primaryHostId;
-
-      if (hostId !== primaryHostId)
-        throw new Error("Native Claude profiles require the primary machine.");
       const listing = await api.sdk.providers.claudeProfiles.list({ hostId });
 
       if (
@@ -89,7 +85,10 @@ export function registerNativeClaudeRouting(
         profileIds.some(
           (id) =>
             !listing.profiles.some(
-              (profile) => profile.id === id && profile.status === "ready",
+              (profile) =>
+                profile.id === id &&
+                profile.status === "ready" &&
+                profile.disabledAt === undefined,
             ),
         )
       )

@@ -2,10 +2,7 @@ import { Button } from "@omnyo/shared-ui/button";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
 import { ErrorDetail } from "@/components/ui/error-detail";
 import type { MarkdownPreviewLinkHandler } from "@/components/ui/markdown-link";
-import {
-  ThreadTerminalView,
-  type TerminalInputInterceptor,
-} from "./ThreadTerminalView";
+import { ThreadTerminalView } from "./ThreadTerminalView";
 import type { ThreadTerminalController } from "./useThreadTerminalController";
 
 interface ThreadTerminalContentProps {
@@ -14,7 +11,6 @@ interface ThreadTerminalContentProps {
   onAutoFocusHandled?: () => void;
   onOpenLink?: MarkdownPreviewLinkHandler;
   onSelectionAddToChat?: (text: string) => void;
-  interceptInput?: TerminalInputInterceptor;
 }
 
 export function ThreadTerminalContent({
@@ -23,7 +19,6 @@ export function ThreadTerminalContent({
   onAutoFocusHandled,
   onOpenLink,
   onSelectionAddToChat,
-  interceptInput,
 }: ThreadTerminalContentProps) {
   if (!controller.shouldMountTerminalView) {
     return null;
@@ -105,7 +100,6 @@ export function ThreadTerminalContent({
       onAutoFocusHandled={onAutoFocusHandled}
       onOpenLink={onOpenLink}
       onSelectionAddToChat={onSelectionAddToChat}
-      interceptInput={interceptInput}
       onSessionChange={controller.handleActiveTerminalSessionChange}
       onTitleChange={controller.handleActiveTerminalTitleChange}
       session={controller.activeSession}

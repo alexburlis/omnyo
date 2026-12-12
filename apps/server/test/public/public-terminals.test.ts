@@ -719,6 +719,8 @@ describe("public terminal routes", () => {
     expect(response.status).toBe(201);
     const body = terminalSessionSchema.parse(await readJson(response));
     expect(body).toMatchObject({
+      hostId: fixture.environment.hostId,
+      threadId: fixture.thread.id,
       initialCwd: "/tmp/terminal-workspace",
       status: "running",
       title: "zsh",

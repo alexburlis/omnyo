@@ -1,3 +1,4 @@
+import os from "node:os";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { claudeProfileManagementRequestSchema } from "@omnyo/host-daemon-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,9 +24,49 @@ import {
 
 afterEach(cleanupTempDirs);
 
-describe.skipIf(process.platform !== "darwin")(
+describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
   "native Claude account identity",
   () => {
+    it("offers a worker-local Claude CLI sign-in and verifies the selected profile", async () => {
+      const { add, options, profileConfig, signIn } = await fixture();
+      const platform = vi.spyOn(os, "platform").mockReturnValue("linux");
+
+      try {
+        const first = await add("Work");
+        const other = await add("Personal");
+        const target = { profileId: first.id };
+
+        const started = await manageClaudeProfiles(
+          { action: "loginStart", ...target },
+          options,
+        );
+
+        expect(started).toMatchObject({
+          loginState: "idle",
+          localSignInCommand: expect.stringContaining("auth login --claudeai"),
+        });
+
+        if (started.action !== "loginStart") throw new Error("Missing login");
+        expect(started.localSignInCommand).toContain(profileConfig(first.id));
+        expect(started.localSignInCommand).not.toContain(other.id);
+        await signIn(
+          profileConfig(first.id),
+          "test@example.com",
+          "example-org",
+        );
+        await expect(
+          manageClaudeProfiles({ action: "status", ...target }, options),
+        ).resolves.toMatchObject({ profile: { status: "ready" } });
+        await expect(
+          manageClaudeProfiles(
+            { action: "status", profileId: other.id },
+            options,
+          ),
+        ).resolves.toMatchObject({ profile: { status: "sign-in-required" } });
+      } finally {
+        platform.mockRestore();
+      }
+    });
     it("accepts only one of two concurrent sign-ins for the same account", async () => {
       const { add, options, profileConfig, signIn } = await fixture();
       const first = await add("First");

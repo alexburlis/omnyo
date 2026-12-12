@@ -2,7 +2,9 @@
 
 Bundled into the private Omnyo distribution as `omnyo--account-usage`. Live Claude and
 Codex usage stays visible in the bottom rail as one small ring per provider.
-Claude usage comes from the native Claude profiles on the server machine.
+Claude usage comes from native profiles on the coordinator Mac and enrolled
+Linux workers. Each row names the machine. Disconnected machines show their
+last known reading until they reconnect.
 Account Usage reads limits through each profile's Claude Code session, shares
 readings for five minutes, and reads them again when you select **Refresh**.
 A profile that needs attention stays visible with its status.

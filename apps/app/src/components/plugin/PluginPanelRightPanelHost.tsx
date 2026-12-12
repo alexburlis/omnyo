@@ -585,6 +585,7 @@ export function PluginPanelRightPanelHost({
   const acceptsSession = () => panel !== null;
 
   const terminals = usePanelTerminals({
+    sessions: terminalSessions,
     panelStateId,
     syncThreadId: null,
     createTarget:
@@ -889,6 +890,7 @@ export function PluginPanelRightPanelHost({
     function renderTabContent(tab: SecondaryFileFixedPanelTab): ReactNode {
       return (
         <SecondaryPanelTabContentSwitch
+          panelTerminals={terminals}
           activeTabId={activeTab?.id ?? null}
           autoFocusTerminalId={terminals.autoFocusTerminalId}
           getTerminalTarget={(terminalTab) => terminalTab.target ?? null}

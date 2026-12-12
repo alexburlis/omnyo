@@ -1,4 +1,7 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAtom } from "jotai";
+import { preloadThreadTerminal } from "./lazySecondaryPanelComponents";
+import { backgroundTerminalsAtom } from "./background-terminals";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   closeSecondaryPanelTabInState,
@@ -17,6 +20,7 @@ import { applyTerminalSessionUpsert } from "@/hooks/cache-owners/terminal-cache-
 import { useGuardedTerminalClose } from "@/components/thread/terminal/terminal-close-guard";
 import { useCreateTerminal } from "@/hooks/queries/thread-terminal-queries";
 import {
+  useFixedPanelTabsState,
   useRemoveFixedRightTerminalTab,
   useSetFixedRightTerminalActiveTerminal,
   useUpdateFixedPanelTabsState,
@@ -24,6 +28,7 @@ import {
 import { isVisibleTerminalSession } from "@/lib/terminal-session-visibility";
 
 interface UsePanelTerminalsArgs {
+  sessions?: readonly TerminalSession[];
   panelStateId: string | null | undefined;
   syncThreadId: string | null | undefined;
   createTarget: TerminalCreateTarget | null;
@@ -38,6 +43,8 @@ export interface PanelTerminals {
   autoFocusTerminalId: string | null;
   canStart: boolean;
   close: (terminalId: string) => void;
+  end: (terminalId: string) => void;
+  background: { id: string; title: string; resume: () => void }[];
   handleAutoFocusHandled: () => void;
   isStarting: boolean;
   open: (session: TerminalSession) => boolean;
@@ -60,6 +67,7 @@ export function terminalTargetForSession(
 }
 
 export function usePanelTerminals({
+  sessions,
   panelStateId,
   syncThreadId,
   createTarget,
@@ -73,6 +81,8 @@ export function usePanelTerminals({
     null,
   );
 
+  const [hidden, setHidden] = useAtom(backgroundTerminalsAtom);
+  const panel = useFixedPanelTabsState(panelStateId, syncThreadId);
   const queryClient = useQueryClient();
   const createTerminal = useCreateTerminal();
   const closeTerminal = useGuardedTerminalClose();
@@ -95,11 +105,18 @@ export function usePanelTerminals({
 
   const select = useCallback(
     (terminalId: string, target?: TerminalCreateTarget) => {
+      setHidden((current) => {
+        if (!current.has(terminalId)) return current;
+        const next = new Map(current);
+        next.delete(terminalId);
+
+        return next;
+      });
       setAutoFocusTerminalId(terminalId);
       setActiveTerminal(terminalId, target);
       reveal();
     },
-    [reveal, setActiveTerminal],
+    [reveal, setActiveTerminal, setHidden],
   );
 
   const open = useCallback(
@@ -119,11 +136,14 @@ export function usePanelTerminals({
     [acceptsSession, queryClient, select, tabsCarryTarget],
   );
 
+  const opening = useRef(false);
   const isStarting = createTerminal.isPending;
   const canStart = createTarget !== null;
 
   const start = useCallback(() => {
-    if (createTarget === null) return;
+    if (createTarget === null || opening.current) return;
+    opening.current = true;
+    preloadThreadTerminal();
     void createTerminal
       .mutateAsync({
         cols: DEFAULT_TERMINAL_COLS,
@@ -136,7 +156,10 @@ export function usePanelTerminals({
         );
         select(session.id, tabsCarryTarget ? createTarget : undefined);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        opening.current = false;
+      });
   }, [createTarget, createTerminal, select, tabsCarryTarget, updatePanelState]);
 
   useAppCommandHandler("terminal.open", () => {
@@ -147,6 +170,106 @@ export function usePanelTerminals({
   });
 
   const close = useCallback(
+    (terminalId: string) => {
+      const session = sessions?.find(
+        (candidate) => candidate.id === terminalId,
+      );
+
+      const tab = panel.secondary.tabs.find(
+        (candidate) =>
+          candidate.kind === "terminal" && candidate.terminalId === terminalId,
+      );
+
+      const target =
+        tab?.kind === "terminal" && tab.target
+          ? tab.target
+          : session
+            ? terminalTargetForSession(session)
+            : createTarget;
+
+      if (
+        panelStateId &&
+        target &&
+        (!session || isVisibleTerminalSession(session))
+      ) {
+        setHidden((current) =>
+          new Map(current).set(terminalId, {
+            panelId: panelStateId,
+            target,
+            title: session?.title ?? "Terminal",
+          }),
+        );
+      }
+
+      removeTerminalTab(terminalId);
+    },
+    [sessions, panel, panelStateId, createTarget, setHidden, removeTerminalTab],
+  );
+
+  useEffect(() => {
+    if (!panelStateId || !sessions || hidden.size === 0) return;
+
+    const stale = Array.from(hidden).filter(([id, entry]) => {
+      if (entry.panelId !== panelStateId) return false;
+      const session = sessions.find((candidate) => candidate.id === id);
+
+      return session ? !isVisibleTerminalSession(session) : !tabsCarryTarget;
+    });
+
+    if (stale.length === 0) return;
+    setHidden((current) => {
+      const next = new Map(current);
+
+      for (const [id, entry] of stale) {
+        if (next.get(id) === entry) next.delete(id);
+      }
+
+      return next;
+    });
+  }, [hidden, panelStateId, sessions, setHidden, tabsCarryTarget]);
+
+  const background = useMemo(
+    () =>
+      Array.from(hidden).flatMap(([id, entry]) => {
+        if (entry.panelId !== panelStateId) return [];
+        const session = sessions?.find((candidate) => candidate.id === id);
+
+        if (
+          !tabsCarryTarget &&
+          (!session ||
+            !acceptsSession(session) ||
+            !isVisibleTerminalSession(session))
+        )
+          return [];
+
+        return [
+          {
+            id,
+            title: session?.title ?? entry.title,
+            resume: () => {
+              updatePanelState((state) =>
+                closeSecondaryPanelTabInState(
+                  state,
+                  createNewTabFixedPanelTab().id,
+                ),
+              );
+              select(id, tabsCarryTarget ? entry.target : undefined);
+            },
+          },
+        ];
+      }),
+    [
+      hidden,
+      panelStateId,
+      sessions,
+      tabsCarryTarget,
+      acceptsSession,
+      select,
+      updatePanelState,
+    ],
+  );
+
+  const end = useCallback(
     (terminalId: string) => {
       let restoreTarget: TerminalCreateTarget | undefined;
 
@@ -181,6 +304,8 @@ export function usePanelTerminals({
     autoFocusTerminalId,
     canStart,
     close,
+    end,
+    background,
     handleAutoFocusHandled,
     isStarting,
     open,

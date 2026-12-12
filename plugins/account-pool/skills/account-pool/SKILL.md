@@ -9,6 +9,11 @@ Use `omnyo pool` for this plugin's accounts and routes. Inspect current state wi
 `omnyo pool status --json` and `omnyo pool account list --json` before changing routing.
 Use `omnyo pool --help` for available commands.
 
+The pool account list excludes native Claude profiles and Antigravity.
+Check Claude profiles with `omnyo provider claude-profile list --machine <machine>`.
+For Antigravity, choose a machine under Account Pooler and check quota.
+The official CLI handles sign-in and requests on that machine.
+
 Codex reset credits are available through `omnyo pool account reset-credits <id> --json`
 and the Account Usage sidebar. Listing is read-only. `omnyo pool account reset <id>
 --confirm --request-id <uuid> [--credit-id <provider-id>]` consumes one existing

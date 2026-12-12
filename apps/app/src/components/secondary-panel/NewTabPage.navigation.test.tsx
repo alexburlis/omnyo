@@ -80,6 +80,7 @@ function mountPage({
   selected = true,
   disabled = false,
   onStartTerminal = () => {},
+  onResume = undefined as (() => void) | undefined,
   onStartSideChat = () => {},
 } = {}) {
   const { wrapper: Wrapper } = createQueryClientTestHarness();
@@ -113,6 +114,11 @@ function mountPage({
                     projectId="proj_1"
                     onAutoFocusHandled={() => {}}
                     onSelect={onSelect}
+                    backgroundTerminals={
+                      onResume
+                        ? [{ id: "shell", title: "Worker", resume: onResume }]
+                        : []
+                    }
                     onStartTerminal={onStartTerminal}
                     startTerminalDisabled={disabled}
                     pluginActions={[
@@ -146,6 +152,15 @@ function move(key: "ArrowUp" | "ArrowDown") {
 
   return fireEvent.keyDown(target, { key, ctrlKey: true, shiftKey: true });
 }
+
+it("reopens a background terminal without starting a replacement", () => {
+  const onResume = vi.fn();
+  const onStartTerminal = vi.fn();
+  mountPage({ onResume, onStartTerminal });
+  fireEvent.click(screen.getByRole("button", { name: "Resume Worker" }));
+  expect(onResume).toHaveBeenCalledOnce();
+  expect(onStartTerminal).not.toHaveBeenCalled();
+});
 
 it("moves focus through search, actions and recents, skipping reorder handles", () => {
   const onSelect = mountPage();

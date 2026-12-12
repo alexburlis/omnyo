@@ -1076,10 +1076,13 @@ send button reads Run; its menu and `Mod+Enter` send the text to the chat as a
 message instead. A message that starts with `!` any other way, such as a paste,
 stays a chat message. `composer.terminal.toggle`
 (`Mod+J`) switches the composer between the message box and that terminal,
-starting a shell when none is running. Each chat has one composer terminal:
-hiding it keeps the shell running, and the next command reuses it. Press
-Ctrl+C twice at an empty prompt with nothing running to close it. Closing a
-terminal that still runs a command, here or in the terminal panel, asks first.
+starting a shell when needed. The chat button and × hide the terminal and
+leave the shell running. Reopen it to resume in the same directory. Ctrl+C
+interrupts a command. To end the session, use the trash button or press
+Ctrl+Shift+Backspace in the terminal. Omnyo asks before ending a busy shell
+or one whose status it cannot check. The keyboard button shows the shortcuts
+again. Closing a side-panel tab also keeps its shell running. Choose **Resume**
+in a new tab to return to it, or use the trash button to end it.
 The terminal is an ordinary chat terminal, so `omnyo terminal` lists and drives
 it too; `omnyo terminal foreground` shows what it is running.
 
@@ -1303,13 +1306,15 @@ await sdk.system.uiPreferences.set({
 
 ## Custom ACP Agents
 
-Known ACP agents appear automatically when their CLI is installed on the host.
-Omnyo exposes `acp-antigravity` when Google Antigravity's `agy` CLI (`>= 1.5.1`)
-is installed (on `PATH` or at `~/.local/bin/agy`, launched as `agy acp`),
-`acp-opencode` when `opencode` is on PATH and can be launched as `opencode acp`,
+Antigravity and Cursor appear before installation. Select Antigravity in a
+new chat to install Google's CLI on the selected machine. Run `agy acp --login`
+there to sign in. Omnyo launches `agy acp` (1.5.1 or later) from `PATH` or
+`~/.local/bin/agy`. Account Pooler can read that machine's quota on 1.5.22 or later.
+
+Omnyo discovers `acp-opencode` when `opencode` is on PATH and can be launched as `opencode acp`,
 `acp-omp` when `omp` (oh-my-pi) is on PATH, `acp-grok` when Grok Build's `grok` CLI is on PATH
 and can be launched as `grok agent stdio`, and `acp-hermes-agent` when Hermes'
-`hermes` CLI is on PATH. `acp-cursor` is always listed. No `customAgents` entry
+`hermes` CLI is on PATH. No `customAgents` entry
 is needed for built-in agents.
 
 ACP Providers is a built-in ACP plugin and is enabled by default for new
@@ -1336,10 +1341,8 @@ omnyo plugin config omnyo--provider-acp-next set customAgents '[
 
 Each entry needs `id` (lowercase letters, digits and dashes), `displayName`,
 and `command`. Omnyo derives the provider id `acp-<id>`; it never changes once a
-thread has used it. An id Omnyo always lists (`cursor`) is reserved; an id Omnyo
-lists only where the agent is installed (`antigravity`, `opencode`, `omp`,
-`grok`, `hermes-agent`) is not, so an entry with that id REPLACES the shipped
-agent. A replacing entry keeps the shipped agent's `nativeSkillRoots` unless it
+thread has used it. The `cursor` id is reserved. A custom entry with the id
+`antigravity`, `opencode`, `omp`, `grok` or `hermes-agent` replaces the shipped agent. A replacing entry keeps the shipped agent's `nativeSkillRoots` unless it
 sets its own, and Omnyo still lists the roots that agent's host config names
 (its config directory, compat trees, configured paths, plugins) either way.
 Optional fields: `args`, `env`, `cwd`, `modelCli` (CLI model listing and

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import {
   cleanup,
   fireEvent,
@@ -79,6 +80,12 @@ function renderProfiles(setup: ClaudeSetup | null = null) {
   return onCloseSetup;
 }
 
+async function submitSetup(name: string) {
+  const button = () => screen.getByRole("button", { name });
+  await waitFor(() => expect(button().hasAttribute("disabled")).toBe(false));
+  fireEvent.click(button());
+}
+
 describe("Native Claude accounts", () => {
   it("lists saved accounts from the server machine without a machine picker", async () => {
     client.hosts.list.mockResolvedValue([
@@ -104,6 +111,93 @@ describe("Native Claude accounts", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
+  it("targets a Linux worker for local sign-in and keeps the Mac inventory separate", async () => {
+    client.hosts.list.mockResolvedValue([
+      { id: "host-linux", name: "Fedora", status: "connected" },
+      { id: "host-mac", name: "Mac", status: "connected" },
+    ]);
+
+    const worker = {
+      ...profile,
+      label: "Worker account",
+      status: "sign-in-required",
+    };
+
+    let ready = false;
+    client.providers.claudeProfiles.list.mockImplementation(
+      async ({ hostId }) => ({
+        action: "list",
+        supported: true,
+        defaultSelection: { kind: "unprofiled" },
+        profiles:
+          hostId === "host-mac"
+            ? [profile]
+            : [{ ...worker, status: ready ? "ready" : worker.status }],
+      }),
+    );
+    client.providers.claudeProfiles.add.mockResolvedValue({
+      action: "add",
+      profile: worker,
+    });
+    client.providers.claudeProfiles.loginStart.mockResolvedValue({
+      action: "loginStart",
+      profile: worker,
+      loginState: "idle",
+      localSignInCommand:
+        "CLAUDE_CONFIG_DIR=/private/profile claude auth login --claudeai",
+    });
+    client.providers.claudeProfiles.status.mockImplementation(async () => {
+      ready = true;
+
+      return { action: "status", profile: { ...worker, status: "ready" } };
+    });
+
+    function TestSetup() {
+      const [setup, setSetup] = useState<ClaudeSetup | null>("sign-in");
+
+      return (
+        <NativeClaudeProfiles
+          setup={setup}
+          onCloseSetup={() => setSetup(null)}
+          showEmpty
+          threshold={0.98}
+        />
+      );
+    }
+
+    render(<TestSetup />);
+
+    const select = await screen.findByRole("combobox", {
+      name: "Claude machine",
+    });
+
+    fireEvent.change(select, { target: { value: "host-linux" } });
+    await submitSetup("Sign in");
+    await screen.findByText("Sign in on Fedora");
+    expect(
+      client.providers.claudeProfiles.loginStart,
+    ).toHaveBeenCalledExactlyOnceWith({
+      hostId: "host-linux",
+      profileId: profile.id,
+    });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByText(/claude auth login/u)).toBeTruthy();
+    const check = screen.getByRole("button", { name: "Check sign-in" });
+    await waitFor(() => expect(check.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(check);
+    await waitFor(() =>
+      expect(client.providers.claudeProfiles.usage).toHaveBeenCalledWith({
+        hostId: "host-linux",
+        profileId: profile.id,
+      }),
+    );
+    expect(client.providers.claudeProfiles.usage).toHaveBeenCalledWith({
+      hostId: "host-mac",
+      profileId: profile.id,
+    });
+    expect(screen.getByText("Worker account")).toBeTruthy();
+    expect(screen.getByText("Personal Claude")).toBeTruthy();
+  });
   it("shows the verified email, plan and only the usage windows Claude reports", async () => {
     client.providers.claudeProfiles.usage.mockResolvedValue({
       action: "usage",
@@ -224,9 +318,7 @@ describe("Native Claude accounts", () => {
     });
 
     renderProfiles("sign-in");
-    const submit = screen.getByRole("button", { name: "Sign in" });
-    await waitFor(() => expect(submit.hasAttribute("disabled")).toBe(false));
-    fireEvent.click(submit);
+    await submitSetup("Sign in");
 
     await screen.findByText("Finish sign-in in the browser on Mac.");
     expect(client.providers.claudeProfiles.usage).not.toHaveBeenCalled();
@@ -289,10 +381,7 @@ describe("Native Claude accounts", () => {
       profile,
     });
     const close = renderProfiles("adopt");
-    const submit = screen.getByRole("button", { name: "Use existing sign-in" });
-
-    await waitFor(() => expect(submit.hasAttribute("disabled")).toBe(false));
-    fireEvent.click(submit);
+    await submitSetup("Use existing sign-in");
 
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
     expect(client.providers.claudeProfiles.add).toHaveBeenCalledExactlyOnceWith(

@@ -1,3 +1,4 @@
+import { loadTerminalCore } from "@/components/thread/terminal/terminal-core";
 import { defineSplit, SplitLoadFailure } from "@/lib/define-split";
 import { type ComponentProps, type ReactNode } from "react";
 import { useAtomValue } from "jotai";
@@ -158,6 +159,12 @@ export const LazyThreadTerminalPanel = defineSplit({
     </div>
   ),
 });
+
+export function preloadThreadTerminal(): void {
+  void LazyThreadTerminalPanel.preload();
+
+  void loadTerminalCore().catch(() => undefined);
+}
 
 export const LazyBrowserTabDeck = defineSplit({
   id: "browser-tab-deck",

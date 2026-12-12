@@ -16,6 +16,7 @@ function createHost(options: Parameters<typeof createFakePluginHost>[0]) {
     primaryHostId: null,
     primaryHostPlatform: null,
   }));
+  host.harness.sdk.stub("hosts.list", () => []);
   hosts.push(host);
 
   return host;
@@ -63,6 +64,93 @@ const status = {
 };
 
 describe("native Claude profile usage", () => {
+  it("keeps identically named profiles separate when one worker goes offline", async () => {
+    const { api, harness } = createHost({
+      pluginId: "omnyo--account-usage",
+      sdk: {
+        plugins: {
+          callRpc: ({ method }) =>
+            method === "status.get" ? status : { switchThreshold: 0.98 },
+        },
+      },
+    });
+
+    harness.sdk.stub("system.config", () => ({
+      primaryHostId: "mac",
+      primaryHostPlatform: "darwin",
+    }));
+    harness.sdk.stub("hosts.list", () => [
+      { id: "mac", name: "Mac" },
+      { id: "linux", name: "Fedora" },
+    ]);
+    let offline = false;
+    harness.sdk.stub("providers.claudeProfiles.list", ({ hostId }) =>
+      offline && hostId === "linux"
+        ? {
+            action: "list",
+            supported: false,
+            profiles: [],
+            unavailableReason: "host-disconnected",
+          }
+        : {
+            action: "list",
+            supported: true,
+            profiles: [{ id: account.id, label: "Shared", status: "ready" }],
+          },
+    );
+
+    const usage = vi.fn(({ hostId }: { hostId: string }) => ({
+      action: "usage",
+      usage: {
+        status: "ok",
+        accountEmail: "work@example.test",
+        planLabel: "Max",
+        windows: [
+          {
+            label: "7D",
+            usedPercent: hostId === "linux" ? 45 : offline ? 35 : 20,
+            resetsAt: null,
+          },
+        ],
+      },
+    }));
+
+    harness.sdk.stub("providers.claudeProfiles.usage", usage);
+    plugin(api);
+
+    const read = async () =>
+      snapshotSchema.parse(await harness.callRpc("refresh", null)).groups[0];
+
+    const first = await read();
+    expect(first?.weeklyBars).toMatchObject([
+      { name: "work@example.test · Fedora", remainingPercent: 55 },
+      { name: "work@example.test · Mac", remainingPercent: 80 },
+    ]);
+    expect(new Set(first?.accounts.map((row) => row.id)).size).toBe(2);
+    offline = true;
+    const updated = await read();
+    expect(updated?.accounts).toMatchObject([
+      { stale: true, statusLabel: "Last known" },
+      { stale: false },
+    ]);
+    expect(updated?.weeklyBars.map((bar) => bar.remainingPercent)).toEqual([
+      55, 65,
+    ]);
+    expect(updated?.readyCount).toBe(1);
+    expect(usage).toHaveBeenCalledTimes(3);
+
+    harness.sdk.stub("hosts.list", () => {
+      throw new Error("Machine list unavailable");
+    });
+    const unavailable = await read();
+    expect(unavailable?.readyCount).toBe(0);
+    expect(unavailable?.accounts).toMatchObject([
+      { stale: true, statusLabel: "Last known" },
+      { stale: true, statusLabel: "Last known" },
+    ]);
+    expect(usage).toHaveBeenCalledTimes(3);
+  });
+
   it("includes profile-scoped Claude limits alongside pooled Codex and refreshes them on request", async () => {
     const profileId = "2c678519-c7a7-4272-8126-3c992678940a";
     const hostId = "host_primary";
@@ -482,6 +570,7 @@ describe("native Claude profile usage", () => {
       groups: [
         {
           providerId: "claude-code",
+          readyCount: 0,
           weeklyBars: [
             {
               name: "persisted@example.test",

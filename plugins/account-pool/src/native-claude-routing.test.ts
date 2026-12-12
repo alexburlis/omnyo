@@ -87,6 +87,19 @@ it("routes around an exhausted profile and shares usage readings across launches
     await expect(select()).resolves.toEqual(expected);
     await expect(select()).resolves.toEqual(expected);
     expect(usage).toHaveBeenCalledTimes(2);
+    await expect(
+      harness.callRpc("experimental_nativeClaudeRouting.v1.select", {
+        hostId: "host_linux",
+        profileIds,
+      }),
+    ).resolves.toEqual(expected);
+    expect(usage).toHaveBeenCalledWith({
+      hostId: "host_linux",
+      profileId: profileIds[1],
+    });
+    usage.mockClear();
+    await expect(select()).resolves.toEqual(expected);
+    expect(usage).not.toHaveBeenCalled();
 
     usedPercent.set(profileIds[1], 100);
     now = 60_000;

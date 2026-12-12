@@ -120,8 +120,8 @@ const FIRST_PARTY_PROVIDER_DECLARATIONS = [
     supportsThreadRename: false,
     fork: "none",
     supportsManualCompaction: true,
-    supportsUsage: false,
-    visibility: "installed",
+    supportsUsage: true,
+    visibility: "always",
     hasLogo: true,
   },
 ] as const;
