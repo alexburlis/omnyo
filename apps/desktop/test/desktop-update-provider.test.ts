@@ -120,7 +120,7 @@ describe("private desktop update support", () => {
       autoUpdate: false,
     });
   });
-  it("enables configured macOS and Windows native updates", () => {
+  it("enables configured macOS, Windows, and Linux native updates", () => {
     const feedConfig = {
       provider: "generic" as const,
       channel: "latest" as const,
@@ -135,9 +135,12 @@ describe("private desktop update support", () => {
     ).toEqual({ autoUpdate: true });
     expect(
       resolveDesktopUpdateSupport({ feedConfig, platform: "linux" }),
-    ).toEqual({ autoUpdate: false });
+    ).toEqual({ autoUpdate: true });
     expect(
       resolveDesktopUpdateSupport({ feedConfig: null, platform: "windows" }),
+    ).toEqual({ autoUpdate: false });
+    expect(
+      resolveDesktopUpdateSupport({ feedConfig: null, platform: "linux" }),
     ).toEqual({ autoUpdate: false });
   });
   it("shows Omnyo while keeping the existing Omnyo Private profile identity", () => {

@@ -63,6 +63,7 @@ interface CreateDesktopAutoUpdateServiceArgs {
 interface ShouldEnableDesktopAutoUpdateArgs {
   env: NodeJS.ProcessEnv;
   isPackaged: boolean;
+  platform?: OmnyoDesktopInfo["platform"];
 }
 
 export interface DesktopAutoUpdateService extends DesktopUpdateService {
@@ -88,7 +89,17 @@ function createBaseInfo(
 export function shouldEnableDesktopAutoUpdate(
   args: ShouldEnableDesktopAutoUpdateArgs,
 ): boolean {
-  return args.isPackaged || args.env.OMNYO_DESKTOP_AUTO_UPDATE === "1";
+  if (args.env.OMNYO_DESKTOP_AUTO_UPDATE === "1") return true;
+
+  if (!args.isPackaged) return false;
+
+  if (args.platform === "linux") {
+    return (
+      typeof args.env.APPIMAGE === "string" && args.env.APPIMAGE.length > 0
+    );
+  }
+
+  return true;
 }
 
 export function createElectronAutoUpdaterAdapter(
@@ -223,7 +234,9 @@ export function createDesktopAutoUpdateService(
   const enabled =
     args.enabled &&
     feed !== null &&
-    (args.platform === "macos" || args.platform === "windows");
+    (args.platform === "macos" ||
+      args.platform === "windows" ||
+      args.platform === "linux");
 
   type AutoUpdateCandidateState =
     | { kind: "idle"; generation: number }

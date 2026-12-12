@@ -280,6 +280,63 @@ describe("desktop auto-update scheduler integration", () => {
     expect(updater.autoInstallOnAppQuit).toBe(false);
   });
 
+  it("downloads a validated Linux AppImage candidate without installing on quit", async () => {
+    const updater = new DesktopAutoUpdaterAdapterStub();
+    const result = createUpdateCheckResult("1.0.351");
+
+    const updateInfo = {
+      ...result.updateInfo,
+      files: [
+        {
+          url: "omnyo-1.0.351-arm64.AppImage",
+          size: 128,
+          sha512: "A".repeat(86) + "==",
+        },
+      ],
+      omnyoPrivate: {
+        appId: "dev.omnyo.beta",
+        teamId: "",
+        platform: "linux",
+        runtimeVersion: "1.0.351",
+        protocolVersion: 270,
+        runtimeSha256: "a".repeat(64),
+        desktopSha256: "b".repeat(64),
+        executableSha256: "c".repeat(64),
+      },
+    };
+
+    updater.updateCheckResult = { ...result, updateInfo };
+
+    const owner = createDesktopAutoUpdateService({
+      appId: "dev.omnyo.beta",
+      currentVersion: "1.0.350",
+      enabled: true,
+      feedConfig: publicBetaUpdateFeed("linux", "arm64"),
+      forceDevUpdateConfig: false,
+      logger: createLogger(createLoggerMessages()),
+      platform: "linux",
+      updater,
+    });
+
+    await owner.checkForUpdates();
+    expect(updater.downloadUpdateCalls).toBe(1);
+    expect(updater.autoInstallOnAppQuit).toBe(false);
+    updater.emitUpdateDownloaded({
+      ...updateInfo,
+      downloadedFile: "/tmp/omnyo-1.0.351-arm64.AppImage",
+    });
+    expect(owner.getInfo()).toMatchObject({
+      latestVersion: "1.0.351",
+      pendingVersion: "1.0.351",
+      downloadState: "downloaded",
+      updateAvailable: true,
+      updateDownloaded: true,
+    });
+    expect(owner.getDownloadedCandidate().file).toBe(
+      "/tmp/omnyo-1.0.351-arm64.AppImage",
+    );
+  });
+
   it("rechecks the feed for newer releases without re-downloading the already downloaded candidate", async () => {
     const updater = new DesktopAutoUpdaterAdapterStub();
     updater.updateCheckResult = createUpdateCheckResult("0.0.2");
@@ -406,6 +463,20 @@ describe("desktop auto-update scheduler integration", () => {
       shouldEnableDesktopAutoUpdate({
         env: { OMNYO_DESKTOP_AUTO_UPDATE: "1" },
         isPackaged: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldEnableDesktopAutoUpdate({
+        env: {},
+        isPackaged: true,
+        platform: "linux",
+      }),
+    ).toBe(false);
+    expect(
+      shouldEnableDesktopAutoUpdate({
+        env: { APPIMAGE: "/home/user/Omnyo-Linux-arm64.AppImage" },
+        isPackaged: true,
+        platform: "linux",
       }),
     ).toBe(true);
   });

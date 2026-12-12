@@ -58,6 +58,8 @@ export function resolveDesktopUpdateSupport(
   return {
     autoUpdate:
       args.feedConfig != null &&
-      (args.platform === "macos" || args.platform === "windows"),
+      (args.platform === "macos" ||
+        args.platform === "windows" ||
+        args.platform === "linux"),
   };
 }
