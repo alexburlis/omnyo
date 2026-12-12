@@ -123,11 +123,43 @@ it("rechecks ownership on the host even when inventory selected only one of two 
     /multiple projects/,
   );
   expect(git("rev-parse", "feat/topic")).toEqual(head);
+  git("worktree", "add", "--detach", folder, "main");
+  await expect(
+    clean([
+      project,
+      { ...project, id: "sibling", sources: [{ hostId, path: folder }] },
+    ]),
+  ).rejects.toThrow(/multiple projects/);
+  expect(git("rev-parse", "feat/topic")).toEqual(head);
   await expect(clean([project])).resolves.toMatchObject({
     removed: [{ kind: "branch", target: "feat/topic" }],
     skipped: [],
   });
   expect(git("rev-parse", "refs/omnyo/merged/" + head)).toEqual(head);
+});
+
+it("keeps a clean checkout recreated after the merge even at the same tip", async () => {
+  const { candidate, folder, git, head } = await setup();
+  git("worktree", "remove", "--", folder);
+  git("worktree", "add", folder, "feat/topic");
+  const result = await cleanIntegrated(candidate, [], new Set(), idle);
+  expect(result.removed).toEqual([]);
+  expect(git("rev-parse", "feat/topic")).toEqual(head);
+  await access(folder);
+});
+
+it("keeps files created while checking the worktree for processes", async () => {
+  const { candidate, folder } = await setup();
+  let probes = 0;
+
+  const result = await cleanIntegrated(candidate, [], new Set(), async () => {
+    if (++probes === 2) await writeFile(join(folder, "coverage"), "preserve");
+
+    return idle();
+  });
+
+  expect(result.removed).toEqual([]);
+  await access(join(folder, "coverage"));
 });
 
 it("rechecks live consumers, file state, active chats, and branch tips at cleanup", async () => {

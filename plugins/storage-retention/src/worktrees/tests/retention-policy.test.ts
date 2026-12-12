@@ -207,13 +207,45 @@ it("rejects incomplete opt-ins, wildcard protections and malformed merge evidenc
 });
 
 it("keeps local removal categories independent, including checked out branches", () => {
-  const { local, policy, select, pull } = fixture();
+  const { local, policy, select, pull, repo } = fixture();
   policy.branches = false;
   policy.folders = false;
   expect(select()).toEqual([]);
   policy.folders = true;
   expect(select()).toEqual([]);
   local.worktrees.push("/work/topic");
+  expect(select()).toEqual([]);
+
+  const checkout: Repository["worktrees"][number] = {
+    path: "/work/topic",
+    branch: local.name,
+    head: local.head,
+    locked: false,
+    missing: false,
+    bare: false,
+    error: null,
+    dirty: false,
+    dirtyFiles: [],
+    ignored: false,
+    lastActivityAt: now,
+    unsavedCommitCount: 0,
+    ahead: 1,
+    behind: 1,
+    storage: {
+      status: "unavailable",
+      allocatedBytes: null,
+      reclaimableBytes: null,
+      measuredAt: new Date(now).toISOString(),
+      error: null,
+    },
+    purgeReady: false,
+    preserveIn: null,
+    reasons: [],
+  };
+
+  repo.worktrees.push(checkout);
+  expect(select()).toEqual([]);
+  checkout.lastActivityAt = now - 7 * day;
   expect(select()).toEqual([
     {
       projectId,

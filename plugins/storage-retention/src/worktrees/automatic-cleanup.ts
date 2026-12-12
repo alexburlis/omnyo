@@ -160,6 +160,11 @@ export async function cleanIntegrated(
           throw new Error(hold);
         }
 
+        if (!w.lastActivityAt || w.lastActivityAt > Date.parse(pull.mergedAt)) {
+          hold = "Worktree activity is newer than the merge or unavailable.";
+          throw new Error(hold);
+        }
+
         if (
           (await realpath(w.path)) !== w.path ||
           !(await stat(w.path)).isDirectory()
@@ -176,6 +181,20 @@ export async function cleanIntegrated(
           current.trim() !== pull.head ||
           liveBase.trim() !== candidate.retainedHead ||
           liveName.trim() !== "refs/heads/" + pull.branch
+        )
+          throw new Error(hold);
+        hold = "Worktree activity changed during cleanup.";
+
+        if ((await inspect(w.path)).kind !== "idle") throw new Error(hold);
+
+        if (
+          await git(w.path, [
+            "status",
+            "--porcelain=v1",
+            "--ignored",
+            "--untracked-files=all",
+            "-z",
+          ])
         )
           throw new Error(hold);
         hold = "Git refused to remove the worktree.";

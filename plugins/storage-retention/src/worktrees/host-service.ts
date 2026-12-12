@@ -6,6 +6,7 @@ import {
   chatOwns,
   discover,
   isPathWithin,
+  worktreeRecords,
   withCleanupPriority,
   inspectRepo,
   inspectCleanupRepo,
@@ -365,8 +366,28 @@ export function createWorktreeService(
           )
           .sort((a, b) => b.specificity - a.specificity);
 
-        if (exclusive && owners.some((owner) => owner.id !== projectId))
-          throw new Error("Repository belongs to multiple projects.");
+        if (exclusive) {
+          const records = await worktreeRecords(path);
+
+          const paths = await Promise.all(
+            records.map((record) => realpath(record.path)),
+          );
+
+          if (
+            projects.some(
+              (project) =>
+                project.id !== projectId &&
+                project.roots.some((root) =>
+                  paths.some(
+                    (checkout) =>
+                      isPathWithin(root, checkout) ||
+                      isPathWithin(checkout, root),
+                  ),
+                ),
+            )
+          )
+            throw new Error("Repository belongs to multiple projects.");
+        }
 
         if (owners[0]?.id === projectId)
           allowed.add(JSON.stringify([projectId, repo]));

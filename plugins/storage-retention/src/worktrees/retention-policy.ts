@@ -209,6 +209,23 @@ export function selectCandidates(
       (!policy.branches && !b.worktrees.length)
     )
       continue;
+    const folder = b.worktrees[0] ?? null;
+
+    if (folder) {
+      const worktree = repo.worktrees.find((item) => item.path === folder);
+
+      if (
+        !worktree?.lastActivityAt ||
+        worktree.lastActivityAt > Date.parse(pull.mergedAt)
+      ) {
+        report(
+          name,
+          "Worktree activity is newer than the merge or unavailable.",
+        );
+        continue;
+      }
+    }
+
     selected.push({
       projectId,
       projectName,
@@ -216,7 +233,7 @@ export function selectCandidates(
       githubRepo: repo.githubRepo,
       pull,
       retainedHead: base.head,
-      folder: b.worktrees[0] ?? null,
+      folder,
       removeBranch: policy.branches,
     });
   }

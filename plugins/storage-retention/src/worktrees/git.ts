@@ -833,7 +833,7 @@ export async function discover(
   };
 }
 
-async function worktreeRecords(repo: string) {
+export async function worktreeRecords(repo: string) {
   const tokens = (
     await git(repo, ["worktree", "list", "--porcelain", "-z"])
   ).split("\0");
@@ -1368,10 +1368,15 @@ async function inspectTargets(
     offset += coverage.length;
   }
 
-  const retainedHeads = retained.map((ref) => ref.head);
-  const preservedHeads = new Set(preservation.keys());
-
   const integration = target?.kind === "integration" ? target.candidate : null;
+
+  const retainedHeads = integration
+    ? [integration.retainedHead, integration.pull.head]
+    : retained.map((ref) => ref.head);
+
+  const preservedHeads = new Set(
+    integration ? retainedHeads : preservation.keys(),
+  );
 
   if (integration) {
     const { pull, retainedHead } = integration;
@@ -1385,8 +1390,6 @@ async function inspectTargets(
         source.upstream !== `refs/remotes/origin/${pull.branch}`)
     )
       throw new Error("Branch or upstream changed since verification.");
-    retainedHeads.push(pull.head);
-    preservedHeads.add(pull.head);
     preservation.set(pull.head, pull.base);
     retainedNames.delete(pull.branch);
   }
@@ -1512,7 +1515,7 @@ async function inspectTargets(
 
           ({ ahead: count, behind } = await comparison(w.head));
 
-          if (includeStorage && index !== 0) {
+          if ((includeStorage || integration) && index !== 0) {
             const [times, unsaved] = await Promise.all([
               Promise.all(
                 ["HEAD", "index", join("logs", "HEAD")].map((name) =>
@@ -1539,7 +1542,10 @@ async function inspectTargets(
             ]);
 
             const latest = Math.max(...times);
-            lastActivityAt = latest > 0 ? Math.round(latest) : null;
+            lastActivityAt =
+              latest > 0 && (!integration || times.every((time) => time > 0))
+                ? Math.floor(latest)
+                : null;
             unsavedCommitCount = unsaved;
           }
         } catch (cause) {
