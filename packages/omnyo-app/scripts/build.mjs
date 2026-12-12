@@ -23,8 +23,10 @@ import {
   buildNodeEsmEntry,
   copyDirectory,
 } from "../../../scripts/build-utils.mjs";
+import { readGitHeadRevisionSync } from "../../../scripts/lib/build-cache.mjs";
 import {
   readWebSourceCommit,
+  restampPackagedWebSourceCommit,
   uncommittedBuildInputs,
   writeWebBuildManifest,
 } from "../../../scripts/web-build-manifest.mjs";
@@ -297,6 +299,16 @@ if (runtimeMacSigningTeam) {
 const packagedWebDist = resolve(packageRoot, "app", "dist");
 
 await rm(resolve(packagedWebDist, "web-build.json"), { force: true });
+
+const headCommit = readGitHeadRevisionSync(workspaceRoot);
+
+if (headCommit !== null) {
+  await restampPackagedWebSourceCommit({
+    repoRoot: workspaceRoot,
+    distDirectory: packagedWebDist,
+    targetCommit: headCommit,
+  });
+}
 
 const webSourceCommit = await readWebSourceCommit(packagedWebDist);
 

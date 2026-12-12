@@ -178,4 +178,31 @@ describe("app shell serving", () => {
     expect(body).toContain(shellHtml);
     expect(body).toContain("/_omnyo/web-client/lease-123/release");
   });
+
+  it("serves a self-unregistering kill-switch for /enrolled-shell-worker.js on GET and HEAD", async () => {
+    const getRes = await app.request("/enrolled-shell-worker.js");
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get("content-type")).toBe(
+      "application/javascript; charset=utf-8",
+    );
+    expect(getRes.headers.get("cache-control")).toBe("no-store");
+    expect(getRes.headers.get("service-worker-allowed")).toBe("/");
+    expect(getRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const script = await getRes.text();
+    expect(script).toContain("self.skipWaiting()");
+    expect(script).toContain("omnyo-enrolled-shell-");
+    expect(script).toContain("self.registration.unregister()");
+    expect(script).not.toContain('addEventListener("fetch"');
+
+    const headRes = await app.request("/enrolled-shell-worker.js", {
+      method: "HEAD",
+    });
+
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get("content-type")).toBe(
+      "application/javascript; charset=utf-8",
+    );
+    expect(headRes.headers.get("cache-control")).toBe("no-store");
+  });
 });

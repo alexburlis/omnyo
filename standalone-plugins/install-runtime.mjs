@@ -624,6 +624,7 @@ if (isSentry) {
       ...route,
       watch: route.watch ?? true,
       levels: route.levels ?? ["error", "fatal"],
+      publisher: route.publisher ?? "personal",
     }));
   const configuredPolicies = (policies) =>
     policies.map(({ projectId, autoSolve, dailyLimit }) => ({ projectId, autoSolve, dailyLimit }));

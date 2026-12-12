@@ -7,9 +7,17 @@ import test from "node:test";
 import { promisify } from "node:util";
 import {
   computeWebCompatibilityHash,
+  readWebSourceCommit,
+  restampPackagedWebSourceCommit,
   uncommittedBuildInputs,
   writeWebBuildManifest,
 } from "./web-build-manifest.mjs";
+import {
+  brotliCompressSync,
+  brotliDecompressSync,
+  gunzipSync,
+  gzipSync,
+} from "node:zlib";
 
 const execFileAsync = promisify(execFile);
 
@@ -168,5 +176,71 @@ test("the manifest lists packaged files and names the stamped commit", async (t)
   assert.deepEqual(
     JSON.parse(await readFile(join(dist, "web-build.json"), "utf8")),
     build,
+  );
+});
+
+test("restampPackagedWebSourceCommit updates index.html and compressed sidecars when web inputs are unchanged and rejects when they differ", async (t) => {
+  const { root, commit: initialCommit } = await fixture(t);
+  await put(
+    root,
+    "packages/omnyo-app/package.json",
+    JSON.stringify({ name: "omnyo-app", version: "1.0.1" }),
+  );
+  const bumpCommit = await commitAll(root, "bump version only");
+
+  const htmlFor = (sha) =>
+    `<!doctype html><html><head>${"<!-- padding for compression -->".repeat(4)}<meta name="omnyo-web-source" content="${sha}"></head><body>ok</body></html>`;
+
+  const dist = join(root, "dist");
+  const initialHtml = htmlFor(initialCommit);
+  await put(root, "dist/index.html", initialHtml);
+  await put(
+    root,
+    "dist/index.html.br",
+    brotliCompressSync(Buffer.from(initialHtml)),
+  );
+  await put(root, "dist/index.html.gz", gzipSync(Buffer.from(initialHtml)));
+  await put(root, "dist/assets/app.js", "console.log(1);\n");
+
+  const result = await restampPackagedWebSourceCommit({
+    repoRoot: root,
+    distDirectory: dist,
+    targetCommit: bumpCommit,
+  });
+
+  assert.deepEqual(result, {
+    restamped: true,
+    previousCommit: initialCommit,
+    sourceCommit: bumpCommit,
+  });
+  assert.equal(await readWebSourceCommit(dist), bumpCommit);
+  assert.match(
+    brotliDecompressSync(await readFile(join(dist, "index.html.br"))).toString(
+      "utf8",
+    ),
+    new RegExp(bumpCommit, "u"),
+  );
+  assert.match(
+    gunzipSync(await readFile(join(dist, "index.html.gz"))).toString("utf8"),
+    new RegExp(bumpCommit, "u"),
+  );
+
+  const build = await writeWebBuildManifest({
+    repoRoot: root,
+    distDirectory: dist,
+  });
+
+  assert.equal(build.sourceCommit, bumpCommit);
+
+  await put(root, "apps/app/src/index.ts", "export const changed = true;\n");
+  const webEditCommit = await commitAll(root, "edit apps/app");
+
+  await assert.rejects(
+    restampPackagedWebSourceCommit({
+      repoRoot: root,
+      distDirectory: dist,
+      targetCommit: webEditCommit,
+    }),
+    /web inputs differ/u,
   );
 });

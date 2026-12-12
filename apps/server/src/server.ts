@@ -470,6 +470,42 @@ const STATIC_MIME_TYPES: Record<string, string> = {
 
 const STATIC_FILE_CACHE_MAX_ENTRIES = 64;
 
+const RETIRED_ENROLLED_SHELL_WORKER_SCRIPT = [
+  'self.addEventListener("install", () => {',
+  "  self.skipWaiting();",
+  "});",
+  "",
+  'self.addEventListener("activate", (event) => {',
+  "  event.waitUntil(",
+  "    (async () => {",
+  "      try {",
+  "        const names = await caches.keys();",
+  "        await Promise.all(",
+  "          names",
+  '            .filter((name) => name.startsWith("omnyo-enrolled-shell-"))',
+  "            .map((name) => caches.delete(name)),",
+  "        );",
+  "      } catch {}",
+  "      const clients = await self.clients.matchAll({",
+  '        type: "window",',
+  "        includeUncontrolled: true,",
+  "      });",
+  "      try {",
+  "        await self.registration.unregister();",
+  "      } catch {}",
+  "      await Promise.allSettled(",
+  "        clients.map((client) =>",
+  '          typeof client.navigate === "function"',
+  "            ? client.navigate(client.url)",
+  "            : Promise.resolve(),",
+  "        ),",
+  "      );",
+  "    })(),",
+  "  );",
+  "});",
+  "",
+].join("\n");
+
 const STATIC_FILE_CACHE_MAX_BYTES = 2 * 1024 * 1024;
 
 const staticFileBodyCache = new Map<
@@ -657,6 +693,20 @@ export function registerStaticAppRoutes(
       headers,
     });
   };
+
+  app.get(
+    "/enrolled-shell-worker.js",
+    () =>
+      new Response(RETIRED_ENROLLED_SHELL_WORKER_SCRIPT, {
+        status: 200,
+        headers: {
+          "content-type": "application/javascript; charset=utf-8",
+          "cache-control": "no-store",
+          "service-worker-allowed": "/",
+          "x-content-type-options": "nosniff",
+        },
+      }),
+  );
 
   app.get("*", async (context) => {
     const urlPath = context.req.path === "/" ? "/index.html" : context.req.path;
