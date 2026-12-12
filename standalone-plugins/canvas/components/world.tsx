@@ -1096,6 +1096,7 @@ export function WorldSurface({
           shiftKey: event.shiftKey,
           wheelDeltaX,
           wheelDeltaY,
+          devicePixelRatio: window.devicePixelRatio,
           timeStamp: event.timeStamp,
         },
         wheelGestureRef.current,

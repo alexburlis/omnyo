@@ -3,6 +3,7 @@ import {
   classifyWheelDevice,
   createWheelGestureState,
   isCoreGraphicsMouseFraction,
+  isZoomedWheelTickMultiple,
   readLegacyWheelDeltas,
   resolveWheelAction,
   type WheelInputSample,
@@ -238,15 +239,149 @@ describe("wheel device classification and gesture state", () => {
 
   it("keeps trackpad events at non-100% browser zoom classified as trackpad", () => {
     expect(isCoreGraphicsMouseFraction(3.636363)).toBe(false);
+    expect(isCoreGraphicsMouseFraction(2.9850746268656714)).toBe(false);
     expect(isCoreGraphicsMouseFraction(4.000244140625)).toBe(true);
 
     const { action, nextState } = resolveWheelAction(
-      sample({ deltaX: 0, deltaY: 3.636363, wheelDeltaY: -12 }),
+      sample({ deltaX: 0, deltaY: 3.636363, wheelDeltaY: -12, devicePixelRatio: 2.2 }),
       createWheelGestureState(),
     );
 
     expect(action.kind).toBe("pan");
     expect(nextState.device).toBe("trackpad");
+
+    const trackpad67 = resolveWheelAction(
+      sample({ deltaX: 0, deltaY: 2.9850746268656714, wheelDeltaY: -8, devicePixelRatio: 1.34 }),
+      createWheelGestureState(),
+    );
+
+    expect(trackpad67.action.kind).toBe("pan");
+    expect(trackpad67.nextState.device).toBe("trackpad");
+
+    const trackpad150 = resolveWheelAction(
+      sample({ deltaX: 0, deltaY: 26.6666667, wheelDeltaY: -80, devicePixelRatio: 3 }),
+      createWheelGestureState(),
+    );
+
+    expect(trackpad150.action.kind).toBe("pan");
+    expect(trackpad150.nextState.device).toBe("trackpad");
+  });
+
+  it("zooms on macOS mouse wheel ticks at non-100% browser and Electron zoom", () => {
+    const dpr = 2.200000047683716;
+
+    expect(isZoomedWheelTickMultiple(109, dpr)).toBe(true);
+    expect(isZoomedWheelTickMultiple(545, dpr)).toBe(true);
+    expect(isZoomedWheelTickMultiple(654, dpr)).toBe(true);
+
+    const slowDown = resolveWheelAction(
+      sample({
+        deltaX: 0,
+        deltaY: 3.6365855035654957,
+        wheelDeltaY: -109,
+        devicePixelRatio: dpr,
+        timeStamp: 100,
+      }),
+      createWheelGestureState(),
+    );
+
+    expect(slowDown.action).toEqual({
+      kind: "zoom",
+      deltaY: 32,
+      deltaMode: 0,
+      pinch: false,
+    });
+    expect(slowDown.nextState.device).toBe("mouse");
+
+    const slowUp = resolveWheelAction(
+      sample({
+        deltaX: 0,
+        deltaY: -3.6365855035654957,
+        wheelDeltaY: 109,
+        devicePixelRatio: dpr,
+        timeStamp: 400,
+      }),
+      slowDown.nextState,
+    );
+
+    expect(slowUp.action).toEqual({
+      kind: "zoom",
+      deltaY: -32,
+      deltaMode: 0,
+      pinch: false,
+    });
+
+    const accelStandalone = resolveWheelAction(
+      sample({
+        deltaX: 0,
+        deltaY: 54.20920514606985,
+        wheelDeltaY: -109,
+        devicePixelRatio: dpr,
+        timeStamp: 800,
+      }),
+      createWheelGestureState(),
+    );
+
+    expect(accelStandalone.action).toEqual({
+      kind: "zoom",
+      deltaY: 54.20920514606985,
+      deltaMode: 0,
+      pinch: false,
+    });
+
+    const fastStandalone = resolveWheelAction(
+      sample({
+        deltaX: 0,
+        deltaY: -252.61895759281336,
+        wheelDeltaY: 654,
+        devicePixelRatio: dpr,
+        timeStamp: 1200,
+      }),
+      createWheelGestureState(),
+    );
+
+    expect(fastStandalone.action).toEqual({
+      kind: "zoom",
+      deltaY: -252.61895759281336,
+      deltaMode: 0,
+      pinch: false,
+    });
+
+    const zoom90 = resolveWheelAction(
+      sample({
+        deltaX: 0,
+        deltaY: 4.444715711805556,
+        wheelDeltaY: -133,
+        devicePixelRatio: 1.8,
+        timeStamp: 1600,
+      }),
+      createWheelGestureState(),
+    );
+
+    expect(zoom90.action).toEqual({
+      kind: "zoom",
+      deltaY: 32,
+      deltaMode: 0,
+      pinch: false,
+    });
+
+    const zoom150 = resolveWheelAction(
+      sample({
+        deltaX: 0,
+        deltaY: 37.5,
+        wheelDeltaY: -80,
+        devicePixelRatio: 3,
+        timeStamp: 2000,
+      }),
+      createWheelGestureState(),
+    );
+
+    expect(zoom150.action).toEqual({
+      kind: "zoom",
+      deltaY: 37.5,
+      deltaMode: 0,
+      pinch: false,
+    });
   });
 
   it("reads legacy wheelDeltaX/Y safely and applies pixel fallback without legacy fields", () => {
