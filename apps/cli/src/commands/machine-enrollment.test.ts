@@ -103,7 +103,59 @@ describe("machine enroll", () => {
     expect(h.fetchFn).toHaveBeenCalledOnce();
   });
 
-  it("refuses a different host or server before exchanging credentials", async () => {
+  it("replaces a different host on fresh enrollment without changing its local port", async () => {
+    const h = await harness();
+    await h.run();
+
+    const port = await readFile(join(h.dir, "host-daemon-port"), "utf8");
+
+    h.env.OMNYO_ENROLLMENT = JSON.stringify({
+      ...bundle(),
+      hostId: "host_new",
+    });
+    h.fetchFn.mockResolvedValueOnce(
+      Response.json(
+        { hostId: "host_new", hostKey: "new-key" },
+        { status: 201 },
+      ),
+    );
+    expect(await h.run()).toEqual({ hostId: "host_new" });
+    expect(await readFile(join(h.dir, "host-id"), "utf8")).toBe("host_new\n");
+    expect(
+      JSON.parse(await readFile(join(h.dir, "auth.json"), "utf8")),
+    ).toEqual({ hostId: "host_new", hostKey: "new-key" });
+    expect(await readFile(join(h.dir, "host-daemon-port"), "utf8")).toBe(port);
+  });
+
+  it.each([
+    [{ reconnect: true }, "different machine identity"],
+    [{ serverUrl: "https://another.example" }, "different machine identity"],
+    [{ expiresAt: 1 }, "expired"],
+    [{}, "Enrollment returned a different machine identity"],
+  ] as const)(
+    "preserves the prior membership for an invalid replacement %j",
+    async (options, message) => {
+      const h = await harness();
+      await h.run();
+      h.env.OMNYO_ENROLLMENT = JSON.stringify({
+        ...bundle(),
+        hostId: "host_new",
+        ...options,
+      });
+      await expect(h.run()).rejects.toThrow(message);
+      expect(h.fetchFn).toHaveBeenCalledTimes(
+        Object.keys(options).length ? 1 : 2,
+      );
+      expect(await readFile(join(h.dir, "host-id"), "utf8")).toBe(
+        "host_test\n",
+      );
+      expect(
+        JSON.parse(await readFile(join(h.dir, "auth.json"), "utf8")),
+      ).toEqual({ hostId: "host_test", hostKey: "private-durable" });
+    },
+  );
+
+  it("refuses to replace a different host with no known server", async () => {
     const h = await harness();
     await writeFile(
       join(h.dir, "auth.json"),
@@ -213,6 +265,7 @@ describe("machine enroll", () => {
     const before = await snapshot();
     h.env.OMNYO_ENROLLMENT = JSON.stringify({
       ...bundle(),
+      hostId: "host_new",
       headers: { "x-access-token": "rejected" },
     });
     h.fetchFn.mockResolvedValueOnce(new Response(null, { status: 403 }));

@@ -14,6 +14,7 @@ import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { resolveProdDataDir } from "@omnyo/config/runtime";
+import { withFileLock } from "@omnyo/config/file-lock";
 import { mutateManagedJsonFile } from "@omnyo/config/managed-json-file";
 import { z } from "zod";
 
@@ -148,7 +149,6 @@ export async function enrollMachine(
   }
 
   const home = runtime.homeDir ?? homedir();
-  const serverUrl = normalizeUrl(bootstrap.serverUrl);
 
   const dataDir = resolve(
     env.OMNYO_DATA_DIR ??
@@ -167,6 +167,23 @@ export async function enrollMachine(
     throw new Error(
       "Machine enrollment cannot use the default Omnyo data directory",
     );
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
+
+  return withFileLock({
+    path: join(dataDir, ".machine-enrollment.lock"),
+    timeoutMs: 5000,
+    work: () =>
+      exchangeEnrollment(dataDir, bootstrap, env, runtime.fetchFn ?? fetch),
+  });
+}
+
+async function exchangeEnrollment(
+  dataDir: string,
+  bootstrap: z.infer<typeof bootstrapSchema>,
+  env: NodeJS.ProcessEnv,
+  fetchFn: typeof fetch,
+): Promise<{ hostId: string }> {
+  const serverUrl = normalizeUrl(bootstrap.serverUrl);
   let config: z.infer<typeof configSchema>;
   let auth: z.infer<typeof authSchema> | null;
 
@@ -182,9 +199,12 @@ export async function enrollMachine(
 
   const persistedId = (await readOptional(join(dataDir, "host-id")))?.trim();
 
+  const previousId = auth?.hostId ?? persistedId;
+  const replacing = Boolean(previousId && previousId !== bootstrap.hostId);
+
   if (
-    (auth && auth.hostId !== bootstrap.hostId) ||
-    (persistedId && persistedId !== bootstrap.hostId) ||
+    (auth && persistedId && auth.hostId !== persistedId) ||
+    (replacing && (bootstrap.reconnect || !config.serverUrl)) ||
     (config.serverUrl && normalizeUrl(config.serverUrl) !== serverUrl)
   )
     throw new Error("Refusing to overwrite a different machine identity");
@@ -218,12 +238,11 @@ export async function enrollMachine(
     );
 
   if (bootstrap.expiresAt <= Date.now()) {
-    if (auth && !bootstrap.reconnect) return { hostId: auth.hostId };
+    if (auth && !replacing && !bootstrap.reconnect)
+      return { hostId: auth.hostId };
     throw new Error("Machine enrollment bootstrap has expired");
   }
 
-  await mkdir(dataDir, { recursive: true, mode: 0o700 });
-  const fetchFn = runtime.fetchFn ?? fetch;
   const signal = AbortSignal.timeout(60_000);
   const configPath = join(dataDir, "config.json");
 
@@ -255,9 +274,9 @@ export async function enrollMachine(
       },
     });
 
-  if (!auth) await saveConfig();
+  if (!auth && !replacing) await saveConfig();
 
-  if (!persistedId)
+  if (!persistedId && !replacing)
     await atomicWrite(join(dataDir, "host-id"), `${bootstrap.hostId}\n`);
   await prepareRuntime();
   let enrolled: z.infer<typeof authSchema>;
@@ -289,11 +308,24 @@ export async function enrollMachine(
   if (enrolled.hostId !== bootstrap.hostId)
     throw new Error("Enrollment returned a different machine identity");
 
-  if (auth) await saveConfig();
-  await atomicWrite(
-    join(dataDir, "auth.json"),
-    `${JSON.stringify(enrolled)}\n`,
-  );
+  if (auth || replacing) await saveConfig();
+  const idPath = join(dataDir, "host-id");
+
+  if (replacing) await atomicWrite(idPath, enrolled.hostId + "\n");
+
+  try {
+    await atomicWrite(
+      join(dataDir, "auth.json"),
+      `${JSON.stringify(enrolled)}\n`,
+    );
+  } catch (error) {
+    if (replacing) {
+      if (persistedId) await atomicWrite(idPath, persistedId + "\n");
+      else await rm(idPath);
+    }
+
+    throw error;
+  }
 
   return { hostId: enrolled.hostId };
 }
