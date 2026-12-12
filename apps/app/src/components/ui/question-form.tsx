@@ -149,13 +149,20 @@ export function QuestionPreview({
   preview: string;
   threadId?: string;
 }) {
+  const rich = isRichPreview(preview);
+
   const detectedLanguage = useMemo(
-    () => (isRichPreview(preview) ? null : detectCodeOrDiffLanguage(preview)),
-    [preview],
+    () => (rich ? null : detectCodeOrDiffLanguage(preview)),
+    [preview, rich],
   );
 
   const highlightedHtml = useMemo(() => {
-    if (detectedLanguage === null || preview.length > 128_000) return null;
+    if (
+      detectedLanguage === null ||
+      detectedLanguage === "diff" ||
+      preview.length > 128_000
+    )
+      return null;
 
     if (detectedLanguage === "shell") {
       return highlightCommand(preview.replace(/^\$\s+/u, ""));
@@ -164,8 +171,7 @@ export function QuestionPreview({
     return highlightMarkdownCode({ code: preview, language: detectedLanguage });
   }, [detectedLanguage, preview]);
 
-  if (isRichPreview(preview))
-    return <QuestionMarkdown content={preview} threadId={threadId} />;
+  if (rich) return <QuestionMarkdown content={preview} threadId={threadId} />;
 
   if (detectedLanguage === "diff") {
     return (

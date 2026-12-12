@@ -95,6 +95,54 @@ describe("PromptDecorationExtension", () => {
     editor.destroy();
   });
 
+  it("intersects unsorted, overlapping matches across hard breaks and ignores gaps", () => {
+    const editor = createEditor(
+      {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "abc" },
+              { type: "hardBreak" },
+              { type: "text", text: "def" },
+            ],
+          },
+        ],
+      },
+      {
+        getDecorationSources: () => [
+          {
+            id: "spans",
+            generation: 1,
+            effects: [
+              {
+                id: "match",
+                className: "highlight",
+                match: () => [
+                  { from: 5, to: 100 },
+                  { from: 3, to: 4 },
+                  { from: 1, to: 6 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    );
+
+    expect(
+      getPromptDecorationSet(editor.state)
+        ?.find()
+        .map(({ from, to }) => [from, to]),
+    ).toEqual([
+      [2, 4],
+      [5, 7],
+      [6, 8],
+    ]);
+    editor.destroy();
+  });
+
   it("maps serialized offsets across an atomic mention", () => {
     const editor = createEditor(
       {

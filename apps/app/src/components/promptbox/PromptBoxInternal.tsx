@@ -112,6 +112,7 @@ import {
   usePluginComposerHost,
   usePluginComposerViewModel,
 } from "@/components/plugin/plugin-composer-host";
+import { isPromptDraftInputEmpty } from "@/hooks/usePromptDraftStorage";
 import { useComposerInputLock } from "@/lib/plugin-sdk-hooks";
 import { flushSync } from "react-dom";
 import { COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
@@ -129,7 +130,6 @@ import type { ComposerEditorState } from "@omnyo/plugin-sdk/internal/composer-ha
 import {
   arePromptDraftStatesEqual,
   emptyPromptDraftState,
-  hasAmbiguousPromptImageAnchors,
   isPromptDraftEmpty,
   isPromptImageAnchorMention,
   resolvePromptImageAnchor,
@@ -1595,12 +1595,11 @@ export function PromptBoxInternal({
     playVoiceCompletionTransition,
   } = useVoiceActionTransition(voice);
 
+  const inputEmpty = isPromptDraftInputEmpty({ text: value, attachments });
+
   const showCompactLayout =
     compact?.isCompact === true &&
-    (!showVoiceActionGroup ||
-      (value.trim().length === 0 &&
-        attachments.length === 0 &&
-        !pendingUploads?.length));
+    (!showVoiceActionGroup || (inputEmpty && !pendingUploads?.length));
 
   const effectivePlaceholder = showCompactLayout
     ? (compact.placeholder ?? placeholder)
@@ -2753,21 +2752,14 @@ export function PromptBoxInternal({
     });
   }, [heightAnimationKey, showCompactLayout]);
 
-  const trimmedValue = value.trim();
-  const hasAttachments = attachments.length > 0;
-
   const hasSubmittableInput =
-    trimmedValue.length > 0 ||
-    hasAttachments ||
-    (acceptWhileUploading && (pendingUploads?.length ?? 0) > 0);
+    !inputEmpty || (acceptWhileUploading && (pendingUploads?.length ?? 0) > 0);
 
-  const hasUnclearImages = hasAmbiguousPromptImageAnchors({
-    text: value,
-    mentions: [...mentionRanges],
-    attachments,
-  });
+  const { orderedAttachments, hasUnclearImages } = useMemo(() => {
+    if (attachments.length === 0 || mentionRanges.length === 0)
+      return { orderedAttachments: attachments, hasUnclearImages: false };
 
-  const orderedAttachments = useMemo(() => {
+    let hasUnclearImages = false;
     const firstAnchor = new Map<PromptDraftAttachment, number>();
 
     for (const mention of mentionRanges) {
@@ -2778,6 +2770,8 @@ export function PromptBoxInternal({
         continue;
       const binding = resolvePromptImageAnchor(attachments, mention.resource);
 
+      if (binding.status === "ambiguous") hasUnclearImages = true;
+
       if (binding.status !== "bound") continue;
       const known = firstAnchor.get(binding.attachment);
 
@@ -2785,13 +2779,16 @@ export function PromptBoxInternal({
         firstAnchor.set(binding.attachment, mention.start);
     }
 
-    return firstAnchor.size === 0
-      ? attachments
-      : [...attachments].sort(
-          (left, right) =>
-            (firstAnchor.get(left) ?? Number.POSITIVE_INFINITY) -
-            (firstAnchor.get(right) ?? Number.POSITIVE_INFINITY),
-        );
+    const orderedAttachments =
+      firstAnchor.size === 0
+        ? attachments
+        : [...attachments].sort(
+            (left, right) =>
+              (firstAnchor.get(left) ?? Number.POSITIVE_INFINITY) -
+              (firstAnchor.get(right) ?? Number.POSITIVE_INFINITY),
+          );
+
+    return { orderedAttachments, hasUnclearImages };
   }, [attachments, mentionRanges, value]);
 
   const imageAnchorContext = useMemo<PromptImageAnchorState>(

@@ -132,13 +132,13 @@ function normalizerFor(key: string): Normalize | null {
   return null;
 }
 
-function storedKeys(storage: Storage): string[] {
+function legacyKeys(storage: Storage): string[] {
   const keys: string[] = [];
 
   for (let index = 0; index < storage.length; index++) {
     const key = storage.key(index);
 
-    if (key !== null) keys.push(key);
+    if (key?.startsWith("bb")) keys.push(key);
   }
 
   return keys;
@@ -165,34 +165,27 @@ function importPreference(
   storage.removeItem(legacyKey);
 }
 
-function sweepRetiredKeys(storage: Storage): void {
-  for (const key of storedKeys(storage)) {
-    if (retiredKeys.has(key) || key.startsWith(RETIRED_PROJECT_ICON_PREFIX))
-      storage.removeItem(key);
-  }
-}
-
-function importStore(storage: Storage): void {
-  for (const key of storedKeys(storage)) {
-    const normalize = normalizerFor(key);
-
-    if (!normalize) continue;
-
-    try {
-      importPreference(storage, key, normalize);
-    } catch {}
-  }
-}
-
 function importBrowserPreferences(resolveStorage: () => Storage): void {
   try {
     const storage = resolveStorage();
+    const keys = legacyKeys(storage);
 
-    try {
-      sweepRetiredKeys(storage);
-    } catch {}
+    for (const key of keys) {
+      if (retiredKeys.has(key) || key.startsWith(RETIRED_PROJECT_ICON_PREFIX))
+        try {
+          storage.removeItem(key);
+        } catch {}
+    }
 
-    importStore(storage);
+    for (const key of keys) {
+      const normalize = normalizerFor(key);
+
+      if (!normalize) continue;
+
+      try {
+        importPreference(storage, key, normalize);
+      } catch {}
+    }
   } catch {}
 }
 

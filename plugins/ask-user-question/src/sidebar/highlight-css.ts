@@ -48,7 +48,7 @@ ${ATTENTION_ROW} [data-sidebar-thread-unread] {
   visibility: hidden;
 }
 
-html[data-needs-you-intensity="bold"] ${ATTENTION_ROW}${NOT_EMPHASIZED} ${IND} > * {
+html[data-needs-you-intensity="bold"] ${ATTENTION_ROW}${NOT_EMPHASIZED} ${IND} > :where([data-icon-root], span[aria-label]) {
   color: var(--needs-you-dot);
 }
 html[data-needs-you-intensity="bold"] ${ROW}:has(${A}[data-needs-you="unread-success"])${NOT_EMPHASIZED} ${IND} > span[aria-label]:not([data-icon]) {

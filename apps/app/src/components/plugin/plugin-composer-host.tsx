@@ -19,7 +19,10 @@ import type {
 } from "@omnyo/plugin-sdk";
 import { isComposerDraftEmpty } from "@omnyo/plugin-sdk/internal/composer-view";
 import type { PromptDraftState } from "@omnyo/client-core";
-import type { PromptDraftScope } from "@/hooks/usePromptDraftStorage";
+import type {
+  PromptDraftController,
+  PromptDraftScope,
+} from "@/hooks/usePromptDraftStorage";
 import type { ComposerSendSlot } from "@/lib/composer-send-queue";
 import type { CapturedAttachmentUploads } from "@/components/promptbox/usePendingAttachmentUploads";
 
@@ -81,7 +84,7 @@ export function usePluginComposerHostDraft(
 }
 
 export function useComposerHostDraftNotifier(
-  draft: PromptDraftState | null,
+  draft: PromptDraftState | Pick<PromptDraftController, "subscribe"> | null,
 ): (listener: () => void) => () => void {
   const [store] = useState(() => {
     const listeners = new Set<() => void>();
@@ -102,9 +105,15 @@ export function useComposerHostDraftNotifier(
 
   const previousDraftRef = useRef(draft);
   useLayoutEffect(() => {
-    if (previousDraftRef.current === draft) return;
-    previousDraftRef.current = draft;
-    store.notify();
+    const unsubscribe =
+      draft && "subscribe" in draft ? draft.subscribe(store.notify) : undefined;
+
+    if (previousDraftRef.current !== draft) {
+      previousDraftRef.current = draft;
+      store.notify();
+    }
+
+    return unsubscribe;
   }, [draft, store]);
 
   return store.subscribe;

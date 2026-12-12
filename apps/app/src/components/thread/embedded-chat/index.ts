@@ -9,8 +9,6 @@ export {
 
 export { inlineQueuedExecutionControls } from "./inline-queued-execution";
 
-export { useActiveComposerDraft } from "./useActiveComposerDraft";
-
 export {
   useComposerAttachmentUploads,
   useDraftAttachmentUploads,

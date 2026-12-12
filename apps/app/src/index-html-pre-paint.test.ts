@@ -167,7 +167,7 @@ describe("index.html pre-paint script", async () => {
     ).toBe("#ffffff");
   });
 
-  it("injects the palette CSS cached by applyAppThemeCss as the last head style", async () => {
+  it("applies the cached palette after the parser-loaded app stylesheet", async () => {
     const css = ":root { --canvas: oklch(0.3 0.02 250); }";
     applyAppThemeCss(css);
     document.getElementById("omnyo-app-theme")?.remove();
@@ -175,6 +175,11 @@ describe("index.html pre-paint script", async () => {
 
     await runInlineScripts();
 
+    expect(
+      document.head
+        .querySelector('link[rel="stylesheet"]')
+        ?.getAttribute("href"),
+    ).toBe("/src/app.css");
     const style = document.getElementById("omnyo-app-theme");
     expect(style).toBeInstanceOf(HTMLStyleElement);
     expect(style?.textContent).toBe(css);

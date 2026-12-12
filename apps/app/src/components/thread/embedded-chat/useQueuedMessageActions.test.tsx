@@ -86,7 +86,6 @@ function renderActions(queuedMessages: readonly ThreadQueuedMessage[]) {
         sendProcessingPersistence: "clear-on-settle",
         inlineEditingQueuedMessage: null,
         dismissInlineQueuedMessageEditor: () => {},
-        activeComposerDraftInput: [],
       }),
       history: useActionHistory(),
     }),
@@ -131,7 +130,6 @@ describe("useQueuedMessageActions history", () => {
           sendProcessingPersistence: "clear-on-settle",
           inlineEditingQueuedMessage: edit,
           dismissInlineQueuedMessageEditor: dismiss,
-          activeComposerDraftInput: message.content,
         }),
       { wrapper, initialProps: { edit: makeEdit(1) } },
     );
@@ -381,7 +379,6 @@ describe("useQueuedMessageActions history", () => {
           inlineEditingQueuedMessage: edit,
           beginQueuedMessageEditSave,
           dismissInlineQueuedMessageEditor: dismiss,
-          activeComposerDraftInput: message.content,
         }),
       { wrapper },
     );

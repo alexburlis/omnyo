@@ -2009,7 +2009,11 @@ describe("plugin panel shared title bar and full-bleed body", () => {
       }),
     );
     renderPanelBody();
-    expect(screen.getByText("plugin demo crashed")).toBeDefined();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Couldn't display this panel");
+    expect(alert.textContent).toContain("panel crashed");
+    expect(alert.textContent).toContain("demo · render");
+    expect(screen.getByRole("button", { name: "Retry panel" })).toBeDefined();
   });
 });
 

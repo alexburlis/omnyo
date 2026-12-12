@@ -5,10 +5,12 @@ import type {
   ThreadAttentionSnapshot,
   ThreadQuestion,
 } from "@omnyo/domain";
-import type {
-  TimelineConversationRow,
-  TimelineRow,
-} from "@omnyo/server-contract";
+import type { TimelineRow } from "@omnyo/server-contract";
+import {
+  flattenThreadRows,
+  isBackgroundMessage,
+  type DecisionBackgroundMessage,
+} from "./decision-background";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
 import { threadAttentionQueryKey } from "@/hooks/cache-owners/thread-attention-cache-owner";
 
@@ -228,47 +230,20 @@ export function findCurrentTurnPreDecisionAssistantId(
 ): string | null {
   if (rows === undefined || rows.length === 0) return null;
 
-  const flat = flattenRows(rows);
-  let candidate: AssistantRow | null = null;
+  const flat = flattenThreadRows(rows);
+  let candidate: DecisionBackgroundMessage | null = null;
 
   for (const row of flat) {
     if (row.kind !== "conversation") continue;
 
     if (row.role === "user") {
       candidate = null;
-    } else if (isCollapsibleAssistantRow(row) && row.createdAt <= askedAt) {
+    } else if (isBackgroundMessage(row) && row.createdAt <= askedAt) {
       candidate = row;
     }
   }
 
   return candidate?.id ?? null;
-}
-
-type AssistantRow = Extract<TimelineConversationRow, { role: "assistant" }>;
-
-function isCollapsibleAssistantRow(row: TimelineRow): row is AssistantRow {
-  return (
-    row.kind === "conversation" &&
-    row.role === "assistant" &&
-    row.status !== "streaming" &&
-    row.text.trim() !== ""
-  );
-}
-
-function flattenRows(rows: readonly TimelineRow[]): TimelineRow[] {
-  const flat: TimelineRow[] = [];
-
-  const visit = (source: readonly TimelineRow[]) => {
-    for (const row of source) {
-      flat.push(row);
-
-      if (row.kind === "turn" && row.children !== null) visit(row.children);
-    }
-  };
-
-  visit(rows);
-
-  return flat;
 }
 
 function decisionReasonForWorkRow(
@@ -349,14 +324,14 @@ export function selectCollapsedDecisionProseIds({
     | ReadonlySet<string>;
 }): ReadonlyMap<string, CollapsedDecisionProseReason> {
   const collapsed = new Map<string, CollapsedDecisionProseReason>();
-  const flat = flattenRows(rows);
-  let pendingAssistant: AssistantRow | null = null;
+  const flat = flattenThreadRows(rows);
+  let pendingAssistant: DecisionBackgroundMessage | null = null;
 
   for (const row of flat) {
     if (row.kind === "conversation") {
       if (row.role === "user") {
         pendingAssistant = null;
-      } else if (isCollapsibleAssistantRow(row)) {
+      } else if (isBackgroundMessage(row)) {
         pendingAssistant = row;
       }
 
@@ -383,7 +358,7 @@ export function selectCollapsedDecisionProseIds({
 
   if (absorbedProseIds && absorbedProseIds.size > 0) {
     for (const row of flat) {
-      if (!isCollapsibleAssistantRow(row) || collapsed.has(row.id)) continue;
+      if (!isBackgroundMessage(row) || collapsed.has(row.id)) continue;
 
       if (absorbedProseIds instanceof Map) {
         const reason = absorbedProseIds.get(row.id);

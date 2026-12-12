@@ -11,7 +11,7 @@ import { getMutationErrorMessage } from "@/lib/mutation-errors";
 import { OmnyoHttpError } from "@/lib/sdk";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
 import { PROMPT_ATTACHMENT_MAX_BYTES } from "@omnyo/domain";
-import type { InlineComposerDraftSession } from "./useActiveComposerDraft";
+import type { InlineComposerDraftSession } from "./useInlineQueuedMessageEditing";
 
 interface UseComposerAttachmentUploadsArgs {
   projectId: string;

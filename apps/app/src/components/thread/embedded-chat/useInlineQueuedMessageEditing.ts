@@ -3,11 +3,15 @@ import type { ThreadQueuedMessage } from "@omnyo/domain";
 import type { QueuedMessageEditRequest } from "@/components/promptbox/banner/LazyQueuedMessagesList";
 import type { PromptDraftState } from "@omnyo/client-core";
 import { queuedInputToDraft } from "@omnyo/client-core";
-import type { InlineComposerDraftSession } from "./useActiveComposerDraft";
 import {
   useQueuedMessageEditHold,
   type BeginQueuedMessageEditSave,
 } from "./useQueuedMessageEditHold";
+
+export interface InlineComposerDraftSession {
+  editSessionId: number;
+  setDraft: (update: (current: PromptDraftState) => PromptDraftState) => void;
+}
 
 export interface InlineQueuedMessageEditState {
   draft: PromptDraftState;

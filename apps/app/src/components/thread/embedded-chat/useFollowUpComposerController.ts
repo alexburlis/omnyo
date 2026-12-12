@@ -9,11 +9,18 @@ import type {
   ExecutionPermissionConfig,
 } from "@/components/promptbox/ExecutionControls";
 import type { QueuedMessageInlineEditor } from "@/components/promptbox/banner/LazyQueuedMessagesList";
-import type { FollowUpPromptBoxProps } from "@/components/promptbox/FollowUpPromptBox";
-import type { PromptDraftScope } from "@/hooks/usePromptDraftStorage";
+import type {
+  FollowUpComposerProps,
+  FollowUpPromptBoxProps,
+} from "@/components/promptbox/FollowUpPromptBox";
+import {
+  isPromptDraftInputEmpty,
+  usePromptDraftController,
+  usePromptDraftInputEmpty,
+  type PromptDraftScope,
+} from "@/hooks/usePromptDraftStorage";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { useInlineQueuedMessageEditing } from "./useInlineQueuedMessageEditing";
-import { useActiveComposerDraft } from "./useActiveComposerDraft";
 import { useComposerAttachmentUploads } from "./useComposerAttachmentUploads";
 import { inlineQueuedExecutionControls } from "./inline-queued-execution";
 import { useQueuedMessageComposerHost } from "./useQueuedMessageComposerHost";
@@ -57,19 +64,36 @@ export function useFollowUpComposerController({
 
   const inlineDraftSessionRef = useLatestRef(queuedMessageDraftSession);
 
-  const {
-    promptDraft,
-    currentPromptDraft,
-    currentPromptDraftInput,
-    activeComposerDraft,
-    activeComposerDraftInput,
-    handleChangeMessage,
-    updateActiveComposerAttachments,
-  } = useActiveComposerDraft({
-    draftScope,
-    inlineDraft: inlineEditingQueuedMessage?.draft ?? null,
-    inlineSessionRef: inlineDraftSessionRef,
-  });
+  const promptDraft = usePromptDraftController(draftScope);
+  const promptDraftInputEmpty = usePromptDraftInputEmpty(promptDraft);
+
+  const handleChangeMessage = useCallback<
+    FollowUpComposerProps["onChangeMessage"]
+  >(
+    (text, mentions) => {
+      const session = inlineDraftSessionRef.current;
+
+      if (session) session.setDraft((draft) => ({ ...draft, mentions, text }));
+      else promptDraft.setTextAndMentions(text, mentions);
+    },
+    [inlineDraftSessionRef, promptDraft],
+  );
+
+  const updateActiveComposerAttachments = useCallback<
+    NonNullable<AttachmentsConfig["onUpdate"]>
+  >(
+    (update) => {
+      const session = inlineDraftSessionRef.current;
+
+      if (session)
+        session.setDraft((draft) => ({
+          ...draft,
+          attachments: update(draft.attachments),
+        }));
+      else promptDraft.updateAttachments(update);
+    },
+    [inlineDraftSessionRef, promptDraft],
+  );
 
   const {
     bottomAttachmentError,
@@ -99,7 +123,6 @@ export function useFollowUpComposerController({
   const bottomAttachmentsConfig = useMemo<AttachmentsConfig>(
     () => ({
       acceptWhileUploading: true,
-      items: currentPromptDraft.attachments,
       targetHostId,
       projectId,
       isAttaching: isAttachingBottomFiles,
@@ -111,7 +134,6 @@ export function useFollowUpComposerController({
     [
       bottomAttachmentError,
       bottomPendingUploads,
-      currentPromptDraft.attachments,
       handleAttachBottomFiles,
       isAttachingBottomFiles,
       projectId,
@@ -122,7 +144,7 @@ export function useFollowUpComposerController({
 
   const inlineAttachmentsConfig = useMemo<AttachmentsConfig>(
     () => ({
-      items: activeComposerDraft.attachments,
+      items: inlineEditingQueuedMessage?.draft.attachments,
       targetHostId,
       projectId,
       isAttaching: isAttachingInlineFiles,
@@ -132,9 +154,9 @@ export function useFollowUpComposerController({
       onUpdate: updateActiveComposerAttachments,
     }),
     [
-      activeComposerDraft.attachments,
       handleAttachInlineFiles,
       inlineAttachmentError,
+      inlineEditingQueuedMessage?.draft.attachments,
       inlinePendingUploads,
       isAttachingInlineFiles,
       projectId,
@@ -158,23 +180,12 @@ export function useFollowUpComposerController({
     beginEditQueuedMessage,
     beginQueuedMessageEditSave,
     promptDraft,
-    currentPromptDraft,
-    currentPromptDraftInput,
-    activeComposerDraft,
-    activeComposerDraftInput,
+    promptDraftInputEmpty,
     handleChangeMessage,
-    updateActiveComposerAttachments,
-    bottomAttachmentError,
     setBottomAttachmentError,
-    handleAttachBottomFiles,
-    isAttachingBottomFiles,
     bottomPendingUploads,
     captureBottomUploads,
-    inlineAttachmentError,
     setInlineAttachmentError,
-    handleAttachInlineFiles,
-    isAttachingInlineFiles,
-    inlinePendingUploads,
     bottomAttachmentsConfig,
     inlineAttachmentsConfig,
   };
@@ -233,8 +244,6 @@ export function useFollowUpInlineQueuedEditor({
     commitInlineQueuedMessage,
     updateInlineQueuedMessage,
     dismissInlineQueuedMessageEditor,
-    activeComposerDraft,
-    activeComposerDraftInput,
     handleChangeMessage,
     inlineAttachmentsConfig,
   } = controller;
@@ -327,13 +336,14 @@ export function useFollowUpInlineQueuedEditor({
       content: buildInlineDraftComposer({
         attachments: inlineAttachmentsConfig,
         canModifierSubmit:
-          activeComposerDraftInput.length > 0 && !isUpdateQueuedMessagePending,
+          !isUpdateQueuedMessagePending &&
+          !isPromptDraftInputEmpty(inlineEditingQueuedMessage.draft),
         compactPromptPlaceholder,
         composerId:
           inlineComposerId !== undefined
             ? `${inlineComposerId}-${queuedMessageId}`
             : undefined,
-        draft: activeComposerDraft,
+        draft: inlineEditingQueuedMessage.draft,
         editFocusNonce,
         execution: inlineExecutionConfig,
         focusSessionKey: editSessionId,
@@ -356,8 +366,6 @@ export function useFollowUpInlineQueuedEditor({
       }),
     };
   }, [
-    activeComposerDraft,
-    activeComposerDraftInput.length,
     collapseResetKeyPrefix,
     compactPromptPlaceholder,
     dismissInlineQueuedMessageEditor,

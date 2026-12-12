@@ -13,6 +13,7 @@ export function ConversationTimeline({
 }: ConversationTimelineProps) {
   return (
     <div
+      data-conversation-timeline=""
       {...props}
       className={cn(
         "flex min-w-0 flex-col gap-1 [&_button:not(:disabled)]:cursor-pointer",

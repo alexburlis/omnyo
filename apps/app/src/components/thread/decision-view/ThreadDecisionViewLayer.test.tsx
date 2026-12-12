@@ -18,6 +18,7 @@ import {
   type ThreadQuestion,
 } from "@omnyo/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LazyTimelineFileDiffBlock } from "@/components/thread/timeline/LazyTimelineFileDiffBlock";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
@@ -558,7 +559,7 @@ describe("ThreadDecisionViewLayer", () => {
     );
   });
 
-  it("renders file-change approval diffs in the Decision Screen", () => {
+  it("renders file-change approval diffs in the Decision Screen", async () => {
     const fileApproval: PendingInteraction = {
       ...approval,
       id: "pi_file",
@@ -592,6 +593,7 @@ describe("ThreadDecisionViewLayer", () => {
     const view = decisionView();
 
     expect(view?.dataset.decisionKind).toBe("approval");
+    await act(() => LazyTimelineFileDiffBlock.preload());
     expect(view?.textContent).toContain("src/header.tsx");
   });
 

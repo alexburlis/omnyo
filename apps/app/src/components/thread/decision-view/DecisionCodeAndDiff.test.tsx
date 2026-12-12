@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { QuestionPreview } from "@/components/ui/question-form";
 import { fileChangeRow } from "@/test/fixtures/thread-timeline-rows";
@@ -10,8 +10,8 @@ import {
   detectCodeOrDiffLanguage,
   looksLikeUnifiedDiff,
   selectFileChangeTimelineItems,
-  tryParseUnifiedDiffFiles,
 } from "./DecisionCodeAndDiff";
+import { parseDecisionPatch } from "./DecisionPatch";
 
 afterEach(() => {
   cleanup();
@@ -40,13 +40,13 @@ describe("DecisionCodeAndDiff language and patch detection", () => {
   });
 
   it("parses valid unified diffs into Pierre diff file metadata without fake a/ -> b/ renames", () => {
-    const files = tryParseUnifiedDiffFiles(SAMPLE_UNIFIED_DIFF);
+    const files = parseDecisionPatch(SAMPLE_UNIFIED_DIFF);
 
     expect(files).not.toBeNull();
-    expect(files?.length).toBe(1);
-    expect(files?.[0]?.name).toBe("apps/app/src/header.tsx");
-    expect(files?.[0]?.prevName).toBeUndefined();
-    expect(files?.[0]?.type).toBe("change");
+    expect(files.length).toBe(1);
+    expect(files[0]?.name).toBe("apps/app/src/header.tsx");
+    expect(files[0]?.prevName).toBeUndefined();
+    expect(files[0]?.type).toBe("change");
   });
 
   it("matches exact itemId file-change rows before falling back to waiting rows", () => {
@@ -91,14 +91,16 @@ describe("DecisionHighlightedCode and DecisionDiffViewer rendering", () => {
     expect(code?.textContent).toContain("git commit");
   });
 
-  it("renders raw diff previews in QuestionPreview with diff highlighting instead of plain monochrome pre", () => {
+  it("renders raw diff previews in QuestionPreview with diff highlighting instead of plain monochrome pre", async () => {
     const { container } = render(
       <QuestionPreview preview={SAMPLE_UNIFIED_DIFF} />,
     );
 
-    expect(
-      container.querySelector('[data-decision-diff-viewer="rich"]'),
-    ).not.toBeNull();
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-decision-diff-viewer="rich"]'),
+      ).not.toBeNull(),
+    );
   });
 
   it("renders hunk-only unified diffs with semantic added/removed highlight lines", () => {

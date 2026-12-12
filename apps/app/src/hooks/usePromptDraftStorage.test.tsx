@@ -7,7 +7,6 @@ import {
 // @vitest-environment jsdom
 
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
-import { useActiveComposerDraft } from "@/components/thread/embedded-chat/useActiveComposerDraft";
 import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -428,27 +427,14 @@ describe("usePromptDraftStorage", () => {
 
     expect(reloaded.imageAliasHighWater).toBe(1);
 
-    const composer = renderHook(() =>
-      useActiveComposerDraft({
-        draftScope: {
-          kind: "thread",
-          projectId: "proj_labels",
-          threadId: "thr_only_image",
-        },
-        inlineDraft: null,
-        inlineSessionRef: { current: null },
-      }),
-    );
+    const composer = renderHook(() => usePromptDraftSnapshot(draft));
 
-    expect(composer.result.current.currentPromptDraft.imageAliasHighWater).toBe(
-      1,
-    );
+    expect(composer.result.current.imageAliasHighWater).toBe(1);
     expect(
       nextPromptImageAlias({
-        text: composer.result.current.currentPromptDraft.text,
-        attachments: composer.result.current.currentPromptDraft.attachments,
-        highWater:
-          composer.result.current.currentPromptDraft.imageAliasHighWater,
+        text: composer.result.current.text,
+        attachments: composer.result.current.attachments,
+        highWater: composer.result.current.imageAliasHighWater,
       }),
     ).toBe("Img2");
 
@@ -647,6 +633,10 @@ describe("usePromptDraftController", () => {
     const initialController = result.current.controller;
     const rendersBefore = renders;
 
+    act(() => initialController.setTextAndMentions(" \n\t", []));
+    expect(renders).toBe(rendersBefore);
+    expect(result.current.inputEmpty).toBe(true);
+
     act(() => initialController.setTextAndMentions("h", []));
     const rendersAfterFirstKey = renders;
 
@@ -659,6 +649,17 @@ describe("usePromptDraftController", () => {
     expect(result.current.inputEmpty).toBe(false);
     expect(result.current.controller).toBe(initialController);
     expect(initialController.getCurrent().text).toBe("hello");
+
+    act(() => initialController.setTextAndMentions("", []));
+    expect(result.current.inputEmpty).toBe(true);
+    act(() =>
+      initialController.addAttachment({
+        type: "localImage",
+        path: "uploads/shot.png",
+        name: "shot.png",
+      }),
+    );
+    expect(result.current.inputEmpty).toBe(false);
   });
 
   it("follows the live draft through the snapshot hook", () => {

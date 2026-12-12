@@ -123,6 +123,23 @@ function parseRanges(value: unknown): PromptDecorationRange[] | null {
   return ranges;
 }
 
+function firstIntersectingSegment(
+  segments: readonly PromptEditorOffsetSegment[],
+  from: number,
+): number {
+  let low = 0;
+  let high = segments.length;
+
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+
+    if (segments[middle]!.textTo <= from) low = middle + 1;
+    else high = middle;
+  }
+
+  return low;
+}
+
 function decorationForIntersection(
   doc: ProseMirrorNode,
   segment: PromptEditorOffsetSegment,
@@ -225,7 +242,17 @@ function buildDecorations(
           to: Math.min(range.to, serialization.text.length),
         };
 
-        for (const segment of serialization.offsetMapping) {
+        const segments = serialization.offsetMapping;
+
+        for (
+          let index = firstIntersectingSegment(segments, range.from);
+          index < segments.length;
+          index++
+        ) {
+          const segment = segments[index]!;
+
+          if (segment.textFrom >= boundedRange.to) break;
+
           const decoration = decorationForIntersection(
             doc,
             segment,

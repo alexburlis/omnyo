@@ -28,6 +28,39 @@ interface NormalizedFilePatch {
   file: ParsedGitDiffFile;
 }
 
+export function normalizeParsedDiffFile(
+  file: ParsedGitDiffFile,
+): ParsedGitDiffFile {
+  const oldPath = file.prevName;
+  const newPath = file.name;
+
+  if (
+    typeof oldPath === "string" &&
+    oldPath.startsWith("a/") &&
+    newPath.startsWith("b/")
+  ) {
+    const strippedOld = oldPath.slice(2);
+    const strippedNew = newPath.slice(2);
+
+    if (strippedOld === strippedNew) {
+      return {
+        ...file,
+        name: strippedNew,
+        prevName: undefined,
+        type: "change",
+      };
+    }
+
+    return {
+      ...file,
+      name: strippedNew,
+      prevName: strippedOld,
+    };
+  }
+
+  return file;
+}
+
 export function normalizeFilePatch({
   patch,
   path,
