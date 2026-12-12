@@ -1,4 +1,14 @@
-import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  ne,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+} from "drizzle-orm";
 import { THREAD_CONTEXT_CLEAR_OPERATION } from "@omnyo/domain";
 import type { DbQueryConnection, DbTransaction } from "../connection.js";
 import {
@@ -62,6 +72,10 @@ export function insertNativeThreadImportInTransaction(
     )
     .run();
 
+  if (listIdentityClaims(tx, args.source, true).length > 0) {
+    throw new NativeThreadImportConflictError();
+  }
+
   const inserted = tx
     .insert(nativeThreadImports)
     .values({ ...args.source, threadId: args.threadId })
@@ -103,6 +117,7 @@ function listIdentityClaims(
     providerId: string;
     sourceProviderThreadId?: string;
   },
+  includePendingDeletion = false,
 ): NativeSessionClaim[] {
   const rows = db
     .select({
@@ -120,7 +135,7 @@ function listIdentityClaims(
           ? undefined
           : eq(events.providerThreadId, args.sourceProviderThreadId),
         eq(threads.providerId, args.providerId),
-        isNull(threads.deletedAt),
+        includePendingDeletion ? undefined : isNull(threads.deletedAt),
         or(isNull(environments.hostId), eq(environments.hostId, args.hostId)),
       ),
     )
@@ -195,7 +210,9 @@ export function findNativeSessionClaim(
   db: DbQueryConnection,
   key: NativeThreadImportSourceKey,
 ): NativeSessionClaim | null {
-  return listImportClaims(db, key)[0] ?? listIdentityClaims(db, key)[0] ?? null;
+  return (
+    listImportClaims(db, key)[0] ?? listIdentityClaims(db, key, true)[0] ?? null
+  );
 }
 
 export function hasThreadNativeSessionHistory(
@@ -222,4 +239,88 @@ export function hasThreadNativeSessionHistory(
     .get();
 
   return row !== undefined;
+}
+
+export function deletedThreadNativeSessions(
+  db: DbQueryConnection,
+  threadId: string,
+  hostId: string,
+) {
+  const thread = db
+    .select({
+      providerId: threads.providerId,
+      profile: threads.claudeProfileBinding,
+    })
+    .from(threads)
+    .innerJoin(environments, eq(threads.environmentId, environments.id))
+    .where(
+      and(
+        eq(threads.id, threadId),
+        isNotNull(threads.deletedAt),
+        isNull(threads.storageDeletedAt),
+        eq(environments.hostId, hostId),
+      ),
+    )
+    .get();
+
+  if (!thread) return;
+  const { providerId, profile } = thread;
+
+  if (providerId !== "codex" && providerId !== "claude-code") return;
+
+  if (profile && profile.hostId !== hostId) return;
+
+  const identities = db
+    .selectDistinct({ id: events.providerThreadId })
+    .from(events)
+    .innerJoin(environments, eq(events.environmentId, environments.id))
+    .where(
+      and(
+        eq(events.threadId, threadId),
+        eq(events.type, "thread/identity"),
+        eq(environments.hostId, hostId),
+        isNotNull(events.providerThreadId),
+      ),
+    )
+    .all();
+
+  const sessionIds: string[] = [];
+
+  for (const { id } of identities) {
+    if (
+      !id ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+        id,
+      )
+    )
+      continue;
+
+    const shared = db
+      .select({ id: events.threadId })
+      .from(events)
+      .where(
+        and(
+          sql`${events.type} = 'thread/identity'`,
+          eq(events.providerThreadId, id),
+          ne(events.threadId, threadId),
+        ),
+      )
+      .get();
+
+    const imported = db
+      .select({ id: nativeThreadImports.threadId })
+      .from(nativeThreadImports)
+      .where(sourceKeyWhere({ hostId, providerId, sourceProviderThreadId: id }))
+      .get();
+
+    if (!shared && !imported) sessionIds.push(id);
+  }
+
+  if (sessionIds.length === 0) return;
+
+  return {
+    providerId,
+    sessionIds,
+    ...(profile ? { claudeProfileId: profile.profileId } : {}),
+  } as const;
 }

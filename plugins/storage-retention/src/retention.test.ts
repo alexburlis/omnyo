@@ -134,6 +134,8 @@ describe("retention eligibility", () => {
           archivedAt: DAY,
         }),
         thread("pinned", { archivedAt: DAY, pinnedAt: DAY }),
+        thread("still-running", { archivedAt: DAY, status: "active" }),
+        thread("at-cutoff", { archivedAt: NOW - 30 * DAY }),
       ],
       { archiveAfterDays: null, deleteAfterDays: 30 },
       NOW,
@@ -186,7 +188,7 @@ describe("retention eligibility", () => {
 });
 
 describe("retention plugin", () => {
-  it("defaults to Never, previews without mutation, and requires CLI confirmation", async () => {
+  it("defaults to no automatic archive or deletion, previews without mutation, and requires CLI confirmation", async () => {
     const host = retentionHost({
       pluginId: "storage-retention",
       sdk: {
@@ -202,7 +204,10 @@ describe("retention plugin", () => {
     try {
       plugin(host.api);
       await host.harness.runSchedule("retention");
-      expect(host.harness.sdk.callsTo("threads.list")).toHaveLength(0);
+      expect(await host.harness.callRpc("state", null)).toMatchObject({
+        policy: { archiveAfterDays: null, deleteAfterDays: null },
+      });
+      expect(host.harness.sdk.callsTo("threads.delete")).toHaveLength(0);
 
       const preview = await host.harness.callRpc("preview", {
         archiveAfterDays: 30,
@@ -290,6 +295,76 @@ describe("retention plugin", () => {
       await host.harness.dispose();
     }
   });
+  it("does not expire existing archives on first enable", async () => {
+    const host = retentionHost({
+      pluginId: "storage-retention",
+      sdk: {
+        threads: {
+          list: async () => [makeThreadResponse({ archivedAt: 1 })],
+        },
+      },
+    });
+
+    try {
+      plugin(host.api);
+      await host.harness.runSchedule("retention");
+      expect(await host.harness.callRpc("state", null)).toMatchObject({
+        policy: { deleteAfterDays: null },
+      });
+      expect(host.harness.sdk.callsTo("threads.delete")).toHaveLength(0);
+    } finally {
+      await host.harness.dispose();
+    }
+  });
+  it("preserves existing installs and explicitly disabled deletion", async () => {
+    const host = retentionHost({ pluginId: "storage-retention" });
+
+    try {
+      await host.api.storage.kv.set("archiveStorageCleanupRanAt", 1);
+      await host.api.storage.kv.set("defaultArchiveExpiry", true);
+      plugin(host.api);
+      expect(await host.harness.callRpc("state", null)).toMatchObject({
+        policy: { deleteAfterDays: null },
+      });
+      await host.harness.callRpc("configure", {
+        archiveAfterDays: null,
+        deleteAfterDays: null,
+      });
+      await host.harness.runSchedule("retention");
+      expect(host.harness.sdk.callsTo("threads.list")).toHaveLength(0);
+    } finally {
+      await host.harness.dispose();
+    }
+  });
+
+  it("retains a saved custom expiry and stops it when the owner selects Never", async () => {
+    const host = retentionHost({ pluginId: "storage-retention" });
+
+    try {
+      await host.api.storage.kv.set("policy", {
+        archiveAfterDays: null,
+        deleteAfterDays: 2,
+        deleteStorageOnArchive: false,
+        deleteDevDataOnCheckoutRemoval: false,
+      });
+      plugin(host.api);
+      expect(await host.harness.callRpc("state", null)).toMatchObject({
+        policy: { deleteAfterDays: 2 },
+      });
+      await host.harness.callRpc("configure", {
+        archiveAfterDays: null,
+        deleteAfterDays: null,
+      });
+      await host.harness.runSchedule("retention");
+      expect(await host.harness.callRpc("state", null)).toMatchObject({
+        policy: { deleteAfterDays: null },
+      });
+      expect(host.harness.sdk.callsTo("threads.delete")).toHaveLength(0);
+    } finally {
+      await host.harness.dispose();
+    }
+  });
+
   it("runs deletion through the SDK and persists its run summary", async () => {
     const host = retentionHost({
       pluginId: "storage-retention",
@@ -317,7 +392,13 @@ describe("retention plugin", () => {
       });
       await host.harness.runSchedule("retention");
       expect(host.harness.sdk.callsTo("threads.delete")).toEqual([
-        [{ threadId: "thr_old", childThreadsConfirmed: true }],
+        [
+          {
+            threadId: "thr_old",
+            childThreadsConfirmed: true,
+            archivedBefore: expect.any(Number),
+          },
+        ],
       ]);
       expect(await host.harness.callRpc("state", null)).toMatchObject({
         lastRun: { deletedCount: 2, archivedCount: 0, failedCount: 0 },
@@ -358,7 +439,13 @@ describe("retention plugin", () => {
       });
       await host.harness.runSchedule("retention");
       expect(host.harness.sdk.callsTo("threads.delete")).toEqual([
-        [{ threadId: "thr_old", childThreadsConfirmed: true }],
+        [
+          {
+            threadId: "thr_old",
+            childThreadsConfirmed: true,
+            archivedBefore: expect.any(Number),
+          },
+        ],
       ]);
       expect(await host.harness.callRpc("state", null)).toMatchObject({
         lastRun: { deletedCount: 1, archivedCount: 0, failedCount: 0 },
@@ -404,7 +491,13 @@ describe("retention plugin", () => {
       });
       await host.harness.runSchedule("retention");
       expect(host.harness.sdk.callsTo("threads.delete")).toEqual([
-        [{ threadId: "thr_old", childThreadsConfirmed: true }],
+        [
+          {
+            threadId: "thr_old",
+            childThreadsConfirmed: true,
+            archivedBefore: expect.any(Number),
+          },
+        ],
       ]);
       expect(await host.harness.callRpc("state", null)).toMatchObject({
         lastRun: { deletedCount: 1, failedCount: 0 },
@@ -636,7 +729,13 @@ describe("retention plugin", () => {
       await host.harness.runSchedule("retention");
       expect(locationCalls).toEqual(["thr_409", "thr_409"]);
       expect(host.harness.sdk.callsTo("threads.delete")).toEqual([
-        [{ threadId: "thr_409", childThreadsConfirmed: true }],
+        [
+          {
+            threadId: "thr_409",
+            childThreadsConfirmed: true,
+            archivedBefore: expect.any(Number),
+          },
+        ],
       ]);
       expect(inspectWarns()).toHaveLength(2);
 

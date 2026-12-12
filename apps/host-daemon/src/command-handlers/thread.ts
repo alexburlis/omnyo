@@ -1,3 +1,4 @@
+import { removeNativeSessions } from "../native-session-removal.js";
 import { removeThreadStorage } from "../thread-storage-removal.js";
 import fs from "node:fs/promises";
 import type { AgentRuntimeBridgeLaunch } from "@omnyo/agent-runtime";
@@ -62,12 +63,21 @@ interface StagedThreadCommandInput {
 export async function deleteThreadStorage(
   command: CommandOf<"thread.storage.delete">,
   options: CommandDispatchOptions,
-): Promise<void> {
+) {
   await removeThreadStorage({
     rootPath: options.threadStorageRootPath,
     threadId: command.threadId,
     missingDirectory: "ignore",
   });
+
+  if (command.nativeSessions) {
+    return removeNativeSessions(
+      command.nativeSessions,
+      options.dataDir,
+      undefined,
+      { ...process.env, ...options.runtimeManager.getShellEnv() },
+    );
+  }
 }
 
 type ThreadStartRuntimeCommand =

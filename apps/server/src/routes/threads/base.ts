@@ -953,8 +953,36 @@ export function registerThreadBaseRoutes(
       deps,
       thread,
     });
-    const dependents = listLifecycleThreadTree(deps.db, thread.id);
-    markThreadDeleted(deps.db, deps.hub, { threadId: thread.id });
+
+    const dependents = deps.db.transaction((tx) => {
+      const tree = listLifecycleThreadTree(tx, thread.id);
+      const cutoff = payload.archivedBefore;
+
+      if (
+        cutoff !== undefined &&
+        (tree.length === 0 ||
+          tree.some(
+            (member) =>
+              member.deletedAt === null &&
+              (member.archivedAt === null ||
+                member.archivedAt >= cutoff ||
+                member.pinnedAt !== null ||
+                member.shelvedAt !== null ||
+                member.pluginHome ||
+                (member.status !== "idle" && member.status !== "error")),
+          ))
+      ) {
+        throw new ApiError(
+          409,
+          "retention_changed",
+          "A chat is no longer eligible for archive expiry",
+        );
+      }
+
+      markThreadDeleted(tx, deps.hub, { threadId: thread.id });
+
+      return tree;
+    });
 
     for (const [index, dependent] of dependents.entries()) {
       if (index > 0)

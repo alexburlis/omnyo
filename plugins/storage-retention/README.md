@@ -1,7 +1,10 @@
 # Storage & retention
 
 A bundled, default-enabled plugin. If disabled, enable `omnyo--storage-retention`. Open Storage & retention in the sidebar.
-Both retention policies default to Never. Pinned and shelved chats are excluded
+Automatic archiving and deletion are off by default. Existing policies still apply.
+If you enable deletion, the countdown starts when you archive a chat. Restoring
+the chat cancels the countdown. Archiving it again starts a new one.
+Pinned and shelved chats are excluded
 from automatic archiving and deletion. Run the saved policy immediately with
 `omnyo storage retention --run --yes`. The plugin owns policy, previews,
 hourly scheduling, run summaries, UI, and CLI commands. It uses public SDK thread
@@ -10,7 +13,20 @@ The plugin also owns disk measurement in its host worker, scan caching in its ow
 SQLite database, report assembly, orphan classification, and file deletion.
 Core supplies ordinary thread lifecycle actions, machine storage paths, and
 environment cleanup retry. The existing core idle orphan sweep is unchanged.
-Disabling the plugin stops retention; it does not stop core orphan maintenance.
+Disabling the plugin stops scheduled expiry. Manual deletion still works.
+
+Both manual deletion and expiry request cleanup immediately. The host stops the
+runtime and checks retention receipts before removing chat storage. It can remove
+a Codex session through the CLI or a Claude SDK transcript and its companion files
+from the bound profile. That requires an exclusive identity on this host and
+matching native history. Omnyo keeps imported originals, shared sessions, mixed
+CLI histories and Antigravity conversations. A conversation ID alone cannot
+establish exclusive use. If the host is offline or cleanup fails,
+Omnyo retains the deletion record and retries before purging history.
+
+The v1 Mac adapter now skips its mixed cold-cache stage. It also targeted
+archived chats and provider history without a deletion record. Other stages
+still run within their budgets. Existing receipts remain readable.
 
 Managed scratch records the volume UUID and directory inode on macOS, so a device
 number change after remount does not change its identity. Existing records without
