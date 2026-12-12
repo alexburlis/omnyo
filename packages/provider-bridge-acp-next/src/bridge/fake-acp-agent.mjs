@@ -651,9 +651,11 @@ async function handlePrompt(message) {
     await runPermissionFixture(fixtures.permissionRequests.externalDir);
   } else if (text.includes("request-tool-permission:")) {
     const encoded = /request-tool-permission:(\S+)/.exec(text)?.[1] ?? "";
+
     const toolCall = JSON.parse(
       Buffer.from(encoded, "base64url").toString("utf8"),
     );
+
     const toolCallId = `perm-tool-custom-${Date.now()}`;
 
     await runPermissionFixture({
@@ -880,9 +882,11 @@ async function handlePrompt(message) {
     notifyUpdate(messageChunk(`selected-model:${selectedModel}`));
   } else if (text.includes("echo-env:")) {
     const names = text.split("echo-env:")[1].trim().split(",").filter(Boolean);
+
     const values = Object.fromEntries(
       names.map((name) => [name, env[name] ?? null]),
     );
+
     notifyUpdate(messageChunk(`env:${JSON.stringify(values)}`));
   } else if (matchedEcho) {
     notifyUpdate(messageChunk(matchedEcho[1]()));
@@ -953,6 +957,52 @@ async function handlePrompt(message) {
         "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 96h51m50s.\n",
       ),
     );
+  } else if (text.startsWith("antigravity-dev-server")) {
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "metro",
+      title: "Start Metro",
+      kind: "execute",
+      status: "in_progress",
+      rawInput: {
+        command:
+          "cd mobile && env -u CI MODE=test OMNYO_KEEP_RUNNING=1 pnpm exec expo start --port 8081",
+      },
+    });
+
+    if (text.endsWith("and-build")) {
+      notifyUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "vite",
+        title: "pnpm dev",
+        rawInput: { run_in_background: true },
+        kind: "execute",
+        status: "in_progress",
+      });
+      notifyUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "build",
+        title: "pnpm build",
+        kind: "execute",
+        status: "in_progress",
+      });
+      setTimeout(() => {
+        notifyUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "metro",
+          status: "in_progress",
+          rawOutput: "Bundling...",
+        });
+        notifyUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "build",
+          status: "completed",
+        });
+        notifyUpdate(messageChunk("Build finished"));
+      }, UNPROMPTED_DELAY_MS);
+    } else {
+      notifyUpdate(messageChunk("Metro is ready"));
+    }
   } else if (text.includes("pending-execute-then-antigravity-503")) {
     notifyUpdate({
       sessionUpdate: "tool_call",

@@ -126,6 +126,7 @@ import {
 } from "../client/capabilities.js";
 import {
   createAcpSessionModel,
+  isTerminalToolCallStatus,
   type AcpSessionModel,
 } from "../session/session-model.js";
 import { isJsonObject } from "../session/decode.js";
@@ -134,7 +135,11 @@ import {
   toThreadProviderCommandsState,
   toThreadSessionOptionsState,
 } from "../session/thread-state.js";
-import type { AcpSessionEvent } from "../session/session-types.js";
+import { extractAcpCommand } from "../acp/tool-call-operation.js";
+import type {
+  AcpSessionEvent,
+  AcpToolCallEntity,
+} from "../session/session-types.js";
 import {
   approveCursorSessionMcpServer,
   revokeCursorSessionMcpServer,
@@ -226,6 +231,7 @@ interface AcpThreadSession {
   activePromptKind: "starting" | "turn" | "compaction" | "agent" | null;
   compactionAgentMessage: string;
   compactionUpdateOutcome: AcpCompactionUpdateOutcome | undefined;
+  detachedCommands: Set<string>;
   openAgentCompactionIds: Set<string>;
   finishedAgentCompactionIds: Set<string>;
   openExtensionCompactionIds: Map<string, string>;
@@ -1212,6 +1218,7 @@ async function startAgentSessionWhilePending(
     activePromptKind: null,
     compactionAgentMessage: "",
     compactionUpdateOutcome: undefined,
+    detachedCommands: new Set(),
     openAgentCompactionIds: new Set(),
     finishedAgentCompactionIds: new Set(),
     openExtensionCompactionIds: new Map(),
@@ -1630,6 +1637,26 @@ function clearAgentTurnQuietTimer(session: AcpThreadSession): void {
   }
 }
 
+function isBackgroundCommand(call: AcpToolCallEntity): boolean {
+  if (call.kind !== "execute") return false;
+
+  if (
+    isJsonObject(call.rawInput) &&
+    (call.rawInput["background"] === true ||
+      call.rawInput["run_in_background"] === true)
+  ) {
+    return true;
+  }
+
+  const command = extractAcpCommand(call);
+
+  if (!command?.includes("OMNYO_KEEP_RUNNING")) return false;
+
+  return /(?:^|&&|;)\s*(?:env\s+(?:-u\s+\w+\s+)*|export\s+)?(?:\w+=\S+\s+)*OMNYO_KEEP_RUNNING=(?:1|"1"|'1')(?=\s|;|$)/.test(
+    command,
+  );
+}
+
 function agentTurnHasOpenWork(session: AcpThreadSession): boolean {
   return (
     session.pendingPermissions.size > 0 ||
@@ -1883,6 +1910,31 @@ function emitSessionUpdate(
     session.activePromptKind === null
   ) {
     return;
+  }
+
+  if (
+    session.detachedCommands.size > 0 &&
+    isJsonObject(update) &&
+    typeof update["toolCallId"] === "string"
+  ) {
+    const id = update["toolCallId"];
+
+    if (updateKind === "tool_call") {
+      session.detachedCommands.delete(id);
+    } else if (
+      (updateKind === "tool_call_update" ||
+        updateKind === "tool_call_content_chunk") &&
+      session.detachedCommands.has(id)
+    ) {
+      if (
+        typeof update["status"] === "string" &&
+        isTerminalToolCallStatus(update["status"])
+      ) {
+        session.detachedCommands.delete(id);
+      }
+
+      return;
+    }
   }
 
   const events = session.model.applySessionUpdate(rawUpdate);
@@ -2254,7 +2306,13 @@ function runTurn(
               requireWarningPrefix: true,
             }) !== undefined);
 
-        if (!isAntigravityTerminalError) {
+        for (const id of session.model.detachUnfinishedToolCalls(
+          isBackgroundCommand,
+        )) {
+          session.detachedCommands.add(id);
+        }
+
+        if (!isAntigravityTerminalError && agentTurnHasOpenWork(session)) {
           session.promptWorkOpen = false;
           session.model.promptSettled({ stopReason });
           setActivePromptKind(session, "agent");

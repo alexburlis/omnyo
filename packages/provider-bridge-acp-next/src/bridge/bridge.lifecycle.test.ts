@@ -1505,6 +1505,58 @@ describe("acp bridge: work the agent starts on its own", () => {
     expect(turnStatuses()).toEqual(["completed", "completed"]);
   });
 
+  it("finishes an Antigravity reply with Metro left running and accepts the next prompt", async () => {
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+    });
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "antigravity-dev-server", mentions: [] }],
+    });
+    await env.waitFor(
+      () => turnStatuses().at(0),
+      "end_turn with Metro still open",
+      2_000,
+    );
+    expect(env.agentMessageTexts()).toEqual(["Metro is ready"]);
+    expect(await env.completeTurnWith(providerThreadId, "follow-up")).toBe(
+      "echo:follow-up",
+    );
+    expect(turnStatuses()).toEqual(["completed", "completed"]);
+    expect(env.threadEventsOfType("turn/started")).toHaveLength(2);
+  });
+
+  it("waits for a foreground build alongside Metro, then settles the same Antigravity turn", async () => {
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+    });
+
+    vi.useFakeTimers({ toFake: [...FAKED_TIMERS] });
+
+    try {
+      await env.sendTurn("turn/start", providerThreadId, {
+        input: [
+          {
+            type: "text",
+            text: "antigravity-dev-server-and-build",
+            mentions: [],
+          },
+        ],
+      });
+      await env.waitFor(
+        () => env.agentMessageTexts().at(0),
+        "foreground build result",
+      );
+      expect(turnStatuses()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(turnStatuses()).toEqual(["completed"]);
+      expect(env.threadEventsOfType("turn/started")).toHaveLength(1);
+      expect(env.agentMessageTexts()).toEqual(["Build finished"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("opens a turn for unprompted output and closes it after a quiet window", async () => {
     const { providerThreadId } = await env.startThread();
     vi.useFakeTimers({ toFake: [...FAKED_TIMERS] });
