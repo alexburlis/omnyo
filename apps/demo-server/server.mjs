@@ -106,6 +106,42 @@ const REVIEW_HEADERS = {
   "x-robots-tag": "noindex, nofollow",
 };
 
+const RETIRED_ENROLLED_SHELL_WORKER_SCRIPT = [
+  'self.addEventListener("install", () => {',
+  "  self.skipWaiting();",
+  "});",
+  "",
+  'self.addEventListener("activate", (event) => {',
+  "  event.waitUntil(",
+  "    (async () => {",
+  "      try {",
+  "        const names = await caches.keys();",
+  "        await Promise.all(",
+  "          names",
+  '            .filter((name) => name.startsWith("omnyo-enrolled-shell-"))',
+  "            .map((name) => caches.delete(name)),",
+  "        );",
+  "      } catch {}",
+  "      const clients = await self.clients.matchAll({",
+  '        type: "window",',
+  "        includeUncontrolled: true,",
+  "      });",
+  "      try {",
+  "        await self.registration.unregister();",
+  "      } catch {}",
+  "      await Promise.allSettled(",
+  "        clients.map((client) =>",
+  '          typeof client.navigate === "function"',
+  "            ? client.navigate(client.url)",
+  "            : Promise.resolve(),",
+  "        ),",
+  "      );",
+  "    })(),",
+  "  );",
+  "});",
+  "",
+].join("\n");
+
 function sendJson(res, status, body, extraHeaders = {}) {
   res.writeHead(status, {
     "content-type": "application/json",
@@ -237,6 +273,22 @@ async function handle(req, res) {
 
   if (isApi || !read) {
     sendJson(res, 501, READ_ONLY_ERROR, extraHeaders);
+
+    return;
+  }
+
+  if (path === "/enrolled-shell-worker.js") {
+    res.writeHead(200, {
+      "content-type": "application/javascript; charset=utf-8",
+      "content-length": Buffer.byteLength(RETIRED_ENROLLED_SHELL_WORKER_SCRIPT),
+      "cache-control": "no-store",
+      "service-worker-allowed": "/",
+      ...SECURITY_HEADERS,
+      ...extraHeaders,
+    });
+    res.end(
+      req.method === "HEAD" ? undefined : RETIRED_ENROLLED_SHELL_WORKER_SCRIPT,
+    );
 
     return;
   }

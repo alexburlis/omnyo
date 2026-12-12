@@ -1,9 +1,17 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { mapLimit } from "./lib/build-cache.mjs";
+import { compressAssetBuffers } from "./lib/precompress-worker.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -29,6 +37,33 @@ const RUNTIME_ROOT_DIRECTORIES = [
 ];
 
 const ROOT_INPUT_DIRECTORIES = new Set(["scripts", "patches", "tools"]);
+
+const WEB_APP_BUILD_ROOT_INPUTS = [
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "patches",
+  "turbo.json",
+  "packages/tsconfig",
+  "assets/omnyo-logo.svg",
+  ".env",
+  ".env.production",
+  ".env.production.local",
+  "scripts/build-node-entry.mjs",
+  "scripts/build-package.mjs",
+  "scripts/build-utils.mjs",
+  "scripts/public-beta-collection.mjs",
+  "scripts/prepare-web-sourcemaps.mjs",
+  "scripts/precompress-app-dist.mjs",
+  "scripts/lib/build-cache.mjs",
+  "scripts/lib/precompress-worker.mjs",
+  "packages/plugin-build/src/zod-locale-stub.mjs",
+];
+
+const WEB_INPUT_HASH_VERSION = "omnyo-web-build-inputs:1";
+
+const DEFAULT_RESTAMP_BROTLI_QUALITY = 9;
+
+const DEFAULT_RESTAMP_GZIP_LEVEL = 6;
 
 const MAX_FILE_BYTES = 32 * 1024 ** 2;
 
@@ -224,6 +259,129 @@ export async function runtimeInputPaths({ repoRoot, commit }) {
     packages: [...closure.values()],
     rootInputs,
     webPackages: [...dependencyClosure(workspace, webRoots).values()],
+  };
+}
+
+async function computeWebBuildInputSignature({ repoRoot, commit }) {
+  const [workspace, rootEntriesOutput] = await Promise.all([
+    readWorkspacePackages(repoRoot, commit),
+    git(repoRoot, [
+      "ls-tree",
+      "-r",
+      commit,
+      "--",
+      ...WEB_APP_BUILD_ROOT_INPUTS,
+    ]),
+  ]);
+
+  const webApp = workspace.byDirectory.get(WEB_APP_DIRECTORY);
+
+  if (webApp === undefined)
+    throw new Error(`Workspace package ${WEB_APP_DIRECTORY} is missing`);
+
+  const webRoots = [...webApp.dependencies]
+    .map((name) => workspace.byName.get(name)?.directory)
+    .filter((directory) => directory !== undefined);
+
+  const webClosure = [
+    webApp,
+    ...dependencyClosure(workspace, webRoots).values(),
+  ];
+
+  const lines = [
+    ...webClosure.map(
+      (workspacePackage) =>
+        `tree ${workspacePackage.tree} ${workspacePackage.directory}`,
+    ),
+    ...parseTreeLines(rootEntriesOutput).map(
+      (entry) => `${entry.type} ${entry.id} ${entry.path}`,
+    ),
+  ].sort();
+
+  return createHash("sha256")
+    .update(`${WEB_INPUT_HASH_VERSION}\n${lines.join("\n")}\n`)
+    .digest("hex");
+}
+
+async function fileExistsRegular(filePath) {
+  try {
+    return (await stat(filePath)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Updates `omnyo-web-source` (and precompressed `index.html.{br,gz}` sidecars)
+ * when Turbo reused a `@omnyo/app#build` artifact from another commit whose
+ * committed web build inputs are identical to `targetCommit`.
+ */
+export async function restampPackagedWebSourceCommit({
+  repoRoot,
+  distDirectory,
+  targetCommit,
+}) {
+  if (!/^[a-f0-9]{40}$/u.test(targetCommit))
+    throw new Error(`Invalid target commit: ${targetCommit}`);
+
+  const currentCommit = await readWebSourceCommit(distDirectory);
+
+  if (currentCommit === targetCommit) {
+    return { restamped: false, sourceCommit: currentCommit };
+  }
+
+  const [sourceSignature, targetSignature] = await Promise.all([
+    computeWebBuildInputSignature({ repoRoot, commit: currentCommit }),
+    computeWebBuildInputSignature({ repoRoot, commit: targetCommit }),
+  ]);
+
+  if (sourceSignature !== targetSignature) {
+    throw new Error(
+      `Packaged web dist was built from ${currentCommit}, whose web inputs differ from ${targetCommit}; rebuild @omnyo/app with --force`,
+    );
+  }
+
+  const htmlPath = join(distDirectory, "index.html");
+  const html = await readFile(htmlPath, "utf8");
+
+  const nextHtml = html.replace(SOURCE_MARKER, (full, commitValue) =>
+    full.replace(commitValue, targetCommit),
+  );
+
+  const nextHtmlBytes = Buffer.from(nextHtml, "utf8");
+  await writeFile(htmlPath, nextHtmlBytes);
+
+  const [hasBrotli, hasGzip] = await Promise.all([
+    fileExistsRegular(`${htmlPath}.br`),
+    fileExistsRegular(`${htmlPath}.gz`),
+  ]);
+
+  if (hasBrotli || hasGzip) {
+    const { brotli, gzip } = await compressAssetBuffers({
+      body: nextHtmlBytes,
+      filePath: htmlPath,
+      brotliQuality: DEFAULT_RESTAMP_BROTLI_QUALITY,
+      gzipLevel: DEFAULT_RESTAMP_GZIP_LEVEL,
+    });
+
+    await Promise.all([
+      hasBrotli
+        ? brotli !== null
+          ? writeFile(`${htmlPath}.br`, brotli)
+          : rm(`${htmlPath}.br`, { force: true })
+        : Promise.resolve(),
+      hasGzip
+        ? gzip !== null
+          ? writeFile(`${htmlPath}.gz`, gzip)
+          : rm(`${htmlPath}.gz`, { force: true })
+        : Promise.resolve(),
+    ]);
+  }
+
+  return {
+    restamped: true,
+    previousCommit: currentCommit,
+    sourceCommit: targetCommit,
   };
 }
 

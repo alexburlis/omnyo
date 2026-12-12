@@ -106,6 +106,31 @@ async function run() {
 
   assert.equal((await fetch(`${origin}/assets/missing.js`)).status, 404);
 
+  {
+    const worker = await fetch(`${origin}/enrolled-shell-worker.js`);
+    assert.equal(worker.status, 200);
+    assert.equal(
+      worker.headers.get("content-type"),
+      "application/javascript; charset=utf-8",
+    );
+    assert.equal(worker.headers.get("cache-control"), "no-store");
+    assert.equal(worker.headers.get("service-worker-allowed"), "/");
+    const script = await worker.text();
+    assert.match(script, /skipWaiting/u);
+    assert.match(script, /registration\.unregister/u);
+    assert.doesNotMatch(script, /addEventListener\("fetch"/u);
+
+    const workerHead = await fetch(`${origin}/enrolled-shell-worker.js`, {
+      method: "HEAD",
+    });
+
+    assert.equal(workerHead.status, 200);
+    assert.equal(
+      workerHead.headers.get("content-type"),
+      "application/javascript; charset=utf-8",
+    );
+  }
+
   const config = await json(origin, "/api/v1/system/config");
 
   assert.equal(config.body.serverUrl, origin);

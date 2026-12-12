@@ -712,12 +712,26 @@ export function buildSteps({
         check(
           `upload or reconcile the immutable archive ${zipName}`,
           async (effects) => {
-            const existing = await effects.downloadSha256(
-              downloadUrl(zipName),
-              {
-                allowMissing: true,
-              },
-            );
+            const expectedSize = await effects.fileSize(preparedZip);
+
+            const assetStatus = effects.releaseAssetStatus
+              ? await effects.releaseAssetStatus(
+                  repository,
+                  RELEASE_TAG,
+                  zipName,
+                  expectedSize,
+                )
+              : null;
+
+            const existing =
+              assetStatus?.status === "missing"
+                ? null
+                : assetStatus?.status === "present" &&
+                    assetStatus.sha256 !== null
+                  ? assetStatus.sha256
+                  : await effects.downloadSha256(downloadUrl(zipName), {
+                      allowMissing: true,
+                    });
 
             if (existing === null) {
               await effects.exec(
@@ -993,6 +1007,79 @@ async function hashFile(path) {
   return hash.digest("hex");
 }
 
+async function lookupReleaseAssetStatus({
+  repo,
+  tag,
+  assetName,
+  expectedSize,
+  root,
+  env,
+}) {
+  try {
+    const output = await new Promise((resolvePromise, reject) => {
+      const child = spawn("gh", ["api", `repos/${repo}/releases/tags/${tag}`], {
+        cwd: root,
+        env,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+
+      const chunks = [];
+      let settled = false;
+
+      const finish = (error, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+
+        if (error) reject(error);
+        else resolvePromise(value);
+      };
+
+      const timer = setTimeout(() => {
+        child.kill("SIGTERM");
+        finish(new Error("gh api timed out"));
+      }, 30_000);
+
+      child.stdout.on("data", (chunk) => chunks.push(chunk));
+      child.once("error", (error) => finish(error));
+      child.once("close", (code) =>
+        code === 0
+          ? finish(null, Buffer.concat(chunks).toString("utf8"))
+          : finish(new Error("gh api failed")),
+      );
+    });
+
+    const release = JSON.parse(output);
+
+    if (!Array.isArray(release?.assets)) return null;
+
+    const asset = release.assets.find((entry) => entry?.name === assetName);
+
+    if (!asset) return { status: "missing" };
+
+    const validDigest =
+      asset.state === "uploaded" &&
+      asset.size === expectedSize &&
+      /^sha256:[a-f0-9]{64}$/iu.test(asset.digest ?? "");
+
+    const reachabilityUrl =
+      typeof asset.browser_download_url === "string" &&
+      asset.browser_download_url.length > 0
+        ? asset.browser_download_url
+        : `https://github.com/${repo}/releases/download/${tag}/${assetName}`;
+
+    return {
+      status: "present",
+      sha256: validDigest
+        ? asset.digest.slice("sha256:".length).toLowerCase()
+        : null,
+      reachabilityUrl,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function createRealEffects({ root, env = process.env }) {
   const exists = (path) =>
     stat(path).then(
@@ -1020,67 +1107,35 @@ export function createRealEffects({ root, env = process.env }) {
     prepareRuntime: preparePublicRuntime,
     fileSize: async (path) => (await stat(path)).size,
     sha256: hashFile,
+    releaseAssetStatus: (repo, tag, assetName, expectedSize) =>
+      lookupReleaseAssetStatus({
+        repo,
+        tag,
+        assetName,
+        expectedSize,
+        root,
+        env,
+      }),
     releaseAssetSha256: async (repo, tag, assetName, expectedSize) => {
       try {
-        const output = await new Promise((resolvePromise, reject) => {
-          const child = spawn(
-            "gh",
-            ["api", `repos/${repo}/releases/tags/${tag}`],
-            { cwd: root, env, stdio: ["ignore", "pipe", "ignore"] },
-          );
-
-          const chunks = [];
-          let settled = false;
-
-          const finish = (error, value) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-
-            if (error) reject(error);
-            else resolvePromise(value);
-          };
-
-          const timer = setTimeout(() => {
-            child.kill("SIGTERM");
-            finish(new Error("gh api timed out"));
-          }, 30_000);
-
-          child.stdout.on("data", (chunk) => chunks.push(chunk));
-          child.once("error", (error) => finish(error));
-          child.once("close", (code) =>
-            code === 0
-              ? finish(null, Buffer.concat(chunks).toString("utf8"))
-              : finish(new Error("gh api failed")),
-          );
+        const lookup = await lookupReleaseAssetStatus({
+          repo,
+          tag,
+          assetName,
+          expectedSize,
+          root,
+          env,
         });
 
-        const release = JSON.parse(output);
-
-        const asset = Array.isArray(release?.assets)
-          ? release.assets.find((entry) => entry?.name === assetName)
-          : null;
-
-        if (
-          asset &&
-          asset.state === "uploaded" &&
-          asset.size === expectedSize &&
-          /^sha256:[a-f0-9]{64}$/iu.test(asset.digest ?? "")
-        ) {
-          const reachabilityUrl =
-            typeof asset.browser_download_url === "string" &&
-            asset.browser_download_url.length > 0
-              ? asset.browser_download_url
-              : `https://github.com/${repo}/releases/download/${tag}/${assetName}`;
-
-          const probe = await fetch(reachabilityUrl, {
+        if (lookup?.status === "present" && lookup.sha256 !== null) {
+          const probe = await fetch(lookup.reachabilityUrl, {
             method: "HEAD",
             redirect: "follow",
             signal: AbortSignal.timeout(15_000),
           });
 
           if (probe.ok) {
-            return asset.digest.slice("sha256:".length).toLowerCase();
+            return lookup.sha256;
           }
         }
       } catch {}

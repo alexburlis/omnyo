@@ -836,3 +836,38 @@ test("buildSteps includes redacted relay public asset sync before uploading feed
     "https://stg.omnyo.link",
   ]);
 });
+
+test("promote skips pre-upload HTTP probe when releaseAssetStatus reports missing asset", async () => {
+  const base = createEffects();
+
+  const effects = {
+    ...base,
+    releaseAssetStatus: async (_repo, _tag, assetName) => {
+      base.calls.push(["asset-status", assetName]);
+
+      return { status: "missing" };
+    },
+  };
+
+  await run(["--prepare"], effects);
+  effects.calls.length = 0;
+
+  await runRelease({
+    root,
+    argv: ["--promote", "--output-dir", "/out"],
+    effects,
+    env: testEnv,
+    repository: "owner/releases",
+  });
+
+  const probeCall = effects.calls.find(
+    ([kind, target]) => kind === "probe" && target.endsWith(`/${zip}`),
+  );
+
+  assert.equal(probeCall, undefined);
+  assert.ok(
+    effects.calls.some(
+      ([kind, asset]) => kind === "asset-status" && asset === zip,
+    ),
+  );
+});

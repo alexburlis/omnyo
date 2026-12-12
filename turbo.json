@@ -71,6 +71,7 @@
         "OMNYO_DISABLE_PUBLIC_COLLECTION",
         "OMNYO_PRECOMPRESS_BROTLI_QUALITY",
         "OMNYO_PRECOMPRESS_GZIP_LEVEL",
+        "OMNYO_WEB_SOURCE_REVISION",
         "VITE_*"
       ],
       "dependsOn": ["topo"],
