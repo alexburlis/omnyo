@@ -90,6 +90,7 @@ import {
   buildDesktopLocalFetch,
   installLocalServerSessionCookie,
   readDesktopLocalAuthHeaders,
+  resolveLocalAuthDataDirForServer,
 } from "./local-server-auth.js";
 import { findMachineServiceFile } from "@omnyo/config/machine-service";
 import {
@@ -1558,27 +1559,37 @@ async function fetchSystemConfig(args: SystemConfigRequestArgs) {
   return parseDesktopSystemConfig(payload);
 }
 
+function localAuthDataDirForServer(serverUrl: string): string | null {
+  return resolveLocalAuthDataDirForServer({
+    builtinDataDir,
+    builtinServerUrl,
+    serverUrl,
+  });
+}
+
 function createSystemConfigSync(serverUrl: string): SystemConfigSync {
+  const authDataDir = localAuthDataDirForServer(serverUrl);
+
   const socketController = createDesktopRealtimeSocketFactory({
     getHeaders: () =>
       readDesktopLocalAuthHeaders({
-        dataDir: builtinDataDir,
+        dataDir: authDataDir,
         serverUrl,
       }),
   });
 
   const localFetch = buildDesktopLocalFetch({
-    dataDir: builtinDataDir,
+    dataDir: authDataDir,
     serverUrl,
   });
 
   const sdk = createNodeOmnyoSdk({
     baseUrl: serverUrl,
-    ...(builtinDataDir === null
+    ...(authDataDir === null
       ? {}
       : {
           headers: readDesktopLocalAuthHeaders({
-            dataDir: builtinDataDir,
+            dataDir: authDataDir,
             serverUrl,
           }),
         }),
@@ -1689,6 +1700,7 @@ function watchDesktopPresence(): void {
 
 function startSystemNotifications(serverUrl: string): void {
   desktopNotifications?.stop();
+  const authDataDir = localAuthDataDirForServer(serverUrl);
 
   const baseFetch = (input: RequestInfo | URL, init?: RequestInit) =>
     net.fetch(input as string | Request, { ...init, credentials: "include" });
@@ -1698,7 +1710,7 @@ function startSystemNotifications(serverUrl: string): void {
     clientId: desktopNotificationClientId,
     fetchImpl: isLoopbackServerUrl(serverUrl)
       ? buildDesktopLocalFetch({
-          dataDir: builtinDataDir,
+          dataDir: authDataDir,
           fetchImpl: baseFetch,
           serverUrl,
         })
@@ -1712,7 +1724,7 @@ function startSystemNotifications(serverUrl: string): void {
     },
     getHeaders: () =>
       readDesktopLocalAuthHeaders({
-        dataDir: builtinDataDir,
+        dataDir: authDataDir,
         serverUrl,
       }),
     readPresence: () => readDesktopPresence(),
@@ -1777,7 +1789,7 @@ function startSystemConfigSync(serverUrl: string): void {
   systemConfigSync = createSystemConfigSync(serverUrl);
   void refreshSystemConfig({
     fetchImpl: buildDesktopLocalFetch({
-      dataDir: builtinDataDir,
+      dataDir: localAuthDataDirForServer(serverUrl),
       serverUrl,
     }),
     serverUrl,
@@ -3018,10 +3030,15 @@ async function loadActionView(args: LoadStartupErrorArgs): Promise<void> {
 async function loadOmnyoApp(serverUrl: string): Promise<void> {
   omnyoAppLoaded = true;
   workflowImportServerUrl = serverUrl;
+
+  const localServerUrl = isLoopbackServerUrl(serverUrl)
+    ? serverUrl
+    : (currentRuntime?.serverUrl ?? builtinServerUrl);
+
   await installLocalServerSessionCookie({
     cookies: session.defaultSession.cookies,
-    dataDir: builtinDataDir,
-    serverUrl: currentRuntime?.serverUrl ?? builtinServerUrl,
+    dataDir: localAuthDataDirForServer(localServerUrl),
+    serverUrl: localServerUrl,
     windowUrl: serverUrl,
   });
   desktopBrowserBrokerClient?.retryIfDisconnected();

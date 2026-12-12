@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import {
   deriveLocalSessionCookieValue,
   isLoopbackServerUrl,
@@ -5,6 +6,30 @@ import {
   readLocalAuthHeadersSync,
   readLocalAuthTokenSync,
 } from "@omnyo/config/local-auth";
+import { resolveProdDataDir } from "@omnyo/config/runtime";
+
+export function resolveLocalAuthDataDirForServer(args: {
+  builtinDataDir: string | null;
+  builtinServerUrl: string;
+  homeDir?: string;
+  serverUrl: string;
+}): string | null {
+  if (!isLoopbackServerUrl(args.serverUrl)) {
+    return args.builtinDataDir;
+  }
+
+  try {
+    if (
+      new URL(args.serverUrl).origin === new URL(args.builtinServerUrl).origin
+    ) {
+      return args.builtinDataDir;
+    }
+  } catch {
+    return args.builtinDataDir;
+  }
+
+  return resolveProdDataDir({ homeDir: args.homeDir ?? homedir() });
+}
 
 export interface DesktopCookieStore {
   set(details: {
