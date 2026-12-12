@@ -3,9 +3,9 @@ export type DesktopReleaseChannel = "latest" | "nightly" | "public-beta";
 export type DesktopBuildPlatform = "macos" | "linux" | "windows";
 
 export interface DesktopUpdateMetadataFileNames {
-  linux: "latest-linux.yml" | "nightly-linux.yml";
-  macos: "latest-mac.yml" | "nightly-mac.yml";
-  windows: "latest.yml" | "nightly.yml";
+  linux: "latest-linux.yml" | "nightly-linux.yml" | "public-beta-linux.yml";
+  macos: "latest-mac.yml" | "nightly-mac.yml" | "public-beta-mac.yml";
+  windows: "latest.yml" | "nightly.yml" | "public-beta.yml";
 }
 
 export interface DesktopReleaseIdentity {
@@ -22,11 +22,14 @@ export interface DesktopReleaseConfig extends Omit<
 > {
   appId: "dev.omnyo.beta" | "dev.omnyo.private" | "dev.omnyo.private.nightly";
   artifactName: string;
-  linuxExecutableName: "omnyo-private" | "omnyo-private-nightly";
+  linuxExecutableName: "omnyo" | "omnyo-private" | "omnyo-private-nightly";
   macIconPath: "build/Omnyo.icon" | "assets/icon-nightly.icns";
   updateMetadataFileNames: DesktopUpdateMetadataFileNames;
-  windowsInstallGuid: "11c43a4e-5f09-59c3-a447-6f25f5982512" | null;
-  windowsInstallName: "omnyo-private" | "omnyo-private-nightly";
+  windowsInstallGuid:
+    | "11c43a4e-5f09-59c3-a447-6f25f5982512"
+    | "d8d4a6e2-6d3c-4f2b-9c8a-4e1a8f5e3b10"
+    | null;
+  windowsInstallName: "omnyo" | "omnyo-private" | "omnyo-private-nightly";
 }
 
 export interface DesktopNativeVersion {

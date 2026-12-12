@@ -92,14 +92,19 @@ export function createDesktopReleaseConfig(channel, buildPlatform) {
   const { channel: _channel, ...identity } = desktopReleaseIdentity(channel);
 
   if (channel === "public-beta") {
-    if (buildPlatform !== "macos")
-      throw new Error("Public beta preparation is macOS only");
-
     return {
-      ...createDesktopReleaseConfig("latest", "macos"),
       ...identity,
       appId: "dev.omnyo.beta",
       artifactName: "omnyo-${version}-${arch}.${ext}",
+      linuxExecutableName: "omnyo",
+      macIconPath: "build/Omnyo.icon",
+      windowsInstallGuid: "d8d4a6e2-6d3c-4f2b-9c8a-4e1a8f5e3b10",
+      windowsInstallName: "omnyo",
+      updateMetadataFileNames: {
+        linux: "public-beta-linux.yml",
+        macos: "public-beta-mac.yml",
+        windows: "public-beta.yml",
+      },
     };
   }
 

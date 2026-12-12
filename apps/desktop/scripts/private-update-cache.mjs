@@ -12,11 +12,9 @@ export async function writePrivateUpdateCacheMetadata(
 ) {
   const buildPlatform = resolveDesktopBuildPlatform(platform);
 
-  const allowed = ["latest", "nightly"].map(
+  const allowed = ["latest", "nightly", "public-beta"].map(
     (channel) => createDesktopReleaseConfig(channel, buildPlatform).appId,
   );
-
-  if (buildPlatform === "macos") allowed.push("dev.omnyo.beta");
 
   if (!allowed.includes(appId))
     throw new Error("Private updater cache identity is invalid");

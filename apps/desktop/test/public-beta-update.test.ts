@@ -27,20 +27,56 @@ const release = () => ({
   },
 });
 
-describe("pinned public macOS update boundary", () => {
-  it("pins the public macOS release location", () => {
+describe("pinned public desktop update boundary", () => {
+  it("pins the public macOS, Windows, and Linux release locations", () => {
     expect(publicBetaUpdateFeed()).toEqual({
       provider: "generic",
       channel: "public-beta",
       url: "https://github.com/alexburlis/omnyo/releases/download/macos/",
     });
+    expect(publicBetaUpdateFeed("windows", "x64")).toEqual({
+      provider: "generic",
+      channel: "public-beta",
+      url: "https://github.com/alexburlis/omnyo/releases/download/windows/",
+    });
+    expect(publicBetaUpdateFeed("windows", "arm64")).toEqual({
+      provider: "generic",
+      channel: "public-beta-arm64",
+      url: "https://github.com/alexburlis/omnyo/releases/download/windows/",
+    });
+    expect(publicBetaUpdateFeed("linux", "x64")).toEqual({
+      provider: "generic",
+      channel: "public-beta",
+      url: "https://github.com/alexburlis/omnyo/releases/download/linux/",
+    });
   });
-  it("accepts only the exact public request distribution", () => {
+  it("accepts only the exact public request distribution per platform", () => {
     expect(() =>
       assertPublicBetaUpdatePolicy(
-        publicBetaUpdateFeed(),
+        publicBetaUpdateFeed("macos"),
         "dev.omnyo.beta",
         "macos",
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertPublicBetaUpdatePolicy(
+        publicBetaUpdateFeed("windows", "x64"),
+        "dev.omnyo.beta",
+        "windows",
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertPublicBetaUpdatePolicy(
+        publicBetaUpdateFeed("windows", "arm64"),
+        "dev.omnyo.beta",
+        "windows",
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertPublicBetaUpdatePolicy(
+        publicBetaUpdateFeed("linux"),
+        "dev.omnyo.beta",
+        "linux",
       ),
     ).not.toThrow();
 
@@ -53,7 +89,7 @@ describe("pinned public macOS update boundary", () => {
     ])
       expect(() =>
         assertPublicBetaUpdatePolicy(
-          { ...publicBetaUpdateFeed(), url },
+          { ...publicBetaUpdateFeed("macos"), url },
           "dev.omnyo.beta",
           "macos",
         ),
@@ -62,21 +98,28 @@ describe("pinned public macOS update boundary", () => {
     for (const platform of ["windows", "linux"])
       expect(() =>
         assertPublicBetaUpdatePolicy(
-          publicBetaUpdateFeed(),
+          publicBetaUpdateFeed("macos"),
           "dev.omnyo.beta",
           platform,
         ),
       ).toThrow();
     expect(() =>
       assertPublicBetaUpdatePolicy(
-        publicBetaUpdateFeed(),
+        publicBetaUpdateFeed("windows", "arm64"),
+        "dev.omnyo.beta",
+        "macos",
+      ),
+    ).toThrow();
+    expect(() =>
+      assertPublicBetaUpdatePolicy(
+        publicBetaUpdateFeed("macos"),
         "dev.omnyo.private",
         "macos",
       ),
     ).toThrow();
     expect(() =>
       assertPublicBetaUpdatePolicy(
-        { ...publicBetaUpdateFeed(), channel: "latest" },
+        { ...publicBetaUpdateFeed("macos"), channel: "latest" },
         "dev.omnyo.beta",
         "macos",
       ),

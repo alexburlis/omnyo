@@ -108,7 +108,11 @@ export async function verifyWindowsAuthenticodeSignature(
 const identitySchema = z
   .object({
     schema: z.literal(1),
-    appId: z.enum(["dev.omnyo.private", "dev.omnyo.private.nightly"]),
+    appId: z.enum([
+      "dev.omnyo.private",
+      "dev.omnyo.private.nightly",
+      "dev.omnyo.beta",
+    ]),
     version: z.string().regex(/^\d+\.\d+\.\d+$/),
     runtimeVersion: z.string().regex(RELEASE_VERSION_PATTERN),
     protocolVersion: z.number().int().positive(),
@@ -236,7 +240,10 @@ export async function inspectDownloadedPrivateWindowsUpdate(args: {
 
     if (args.verifyAuthenticodeSignature !== undefined) {
       await args.verifyAuthenticodeSignature(args.file);
-    } else if (process.platform === "win32") {
+    } else if (
+      process.platform === "win32" &&
+      args.expectedAppId !== "dev.omnyo.beta"
+    ) {
       await verifyWindowsAuthenticodeSignature(args.file);
     }
 
@@ -291,16 +298,20 @@ export async function inspectDownloadedPrivateWindowsUpdate(args: {
     const desktop = z
       .object({
         version: z.string(),
-        name: z.enum(["omnyo-private", "omnyo-private-nightly"]),
+        name: z.enum(["omnyo", "omnyo-private", "omnyo-private-nightly"]),
       })
       .parse(JSON.parse(desktopPackageFromAsar(asar).toString("utf8")));
 
+    const expectedDesktopName =
+      metadata.appId === "dev.omnyo.beta"
+        ? "omnyo"
+        : metadata.appId.endsWith(".nightly")
+          ? "omnyo-private-nightly"
+          : "omnyo-private";
+
     if (
       desktop.version !== metadata.runtimeVersion ||
-      desktop.name !==
-        (metadata.appId.endsWith(".nightly")
-          ? "omnyo-private-nightly"
-          : "omnyo-private")
+      desktop.name !== expectedDesktopName
     )
       throw new Error();
     const executable = entries.get(metadata.executable);

@@ -167,9 +167,21 @@ describe("local public beta isolation", () => {
       applicationName: "Omnyo",
       profileName: "Omnyo",
     });
-    expect(() =>
-      createDesktopReleaseConfig("public-beta", "windows"),
-    ).toThrow();
+    expect(createDesktopReleaseConfig("public-beta", "windows")).toMatchObject({
+      appId: "dev.omnyo.beta",
+      applicationName: "Omnyo",
+      profileName: "Omnyo",
+      artifactName: "omnyo-${version}-${arch}.${ext}",
+      windowsInstallName: "omnyo",
+      windowsInstallGuid: "d8d4a6e2-6d3c-4f2b-9c8a-4e1a8f5e3b10",
+    });
+    expect(createDesktopReleaseConfig("public-beta", "linux")).toMatchObject({
+      appId: "dev.omnyo.beta",
+      applicationName: "Omnyo",
+      profileName: "Omnyo",
+      artifactName: "omnyo-${version}-${arch}.${ext}",
+      linuxExecutableName: "omnyo",
+    });
     expect(resolveDesktopUpdateSupport()).toEqual({
       autoUpdate: false,
     });
