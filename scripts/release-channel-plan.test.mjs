@@ -363,3 +363,30 @@ test("missing baselines report baseline-unknown instead of silent skip", () => {
     repo.cleanup();
   }
 });
+
+test("SDK guide templates are packaged inputs even when written in Markdown", () => {
+  const repo = createRepoFixture();
+
+  try {
+    const path = "packages/templates/src/templates/omnyo-guide-machines.md";
+    const head = repo.save({ [path]: "Updated machine setup" });
+
+    const privatePlan = {
+      nativeBaselines: { ios: { sourceCommit: repo.base } },
+      nativeImpact: [{ platform: "ios", paths: [path] }],
+    };
+
+    const live = repo.plan(head, { baselines: {}, privatePlan });
+    const offline = repo.plan(head);
+
+    for (const plan of [live, offline]) {
+      const ios = repo.channelMap(plan)["internal-testflight-ios"];
+      assert.equal(ios.status, "required");
+      assert.deepEqual(ios.changedPaths, [path]);
+    }
+
+    assert.equal(repo.channelMap(offline)["public-mac"].status, "required");
+  } finally {
+    repo.cleanup();
+  }
+});
