@@ -100,6 +100,14 @@ it("publishes the packaged web version's files with an ETag that answers 304", a
   });
 
   try {
+    const generationResponse = await app.request("/_omnyo/web-generation.json");
+    expect(generationResponse.headers.get("cache-control")).toContain(
+      "no-store",
+    );
+    expect(await generationResponse.json()).toEqual({
+      sourceCommit: "a".repeat(40),
+    });
+
     const response = await app.request("/api/v1/system/web-assets", {
       headers: { [LOCAL_AUTH_TOKEN_HEADER]: localAuthToken },
     });

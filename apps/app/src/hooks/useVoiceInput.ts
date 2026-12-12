@@ -14,6 +14,10 @@ import {
 } from "@/lib/voice-recovery-store";
 import { createMicrophoneRecordingStream } from "@/lib/microphone-recording-stream";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  holdWebInterfaceRefresh,
+  registerWebInterfaceRefreshBlocker,
+} from "@/lib/web-interface-refresh-blockers";
 import { useMicrophoneSignal } from "./useMicrophoneSignal";
 import { useAudioInputDevices } from "./useAudioInputDevices";
 import { appToast } from "@/components/ui/app-toast";
@@ -287,6 +291,17 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
   const wakeLockSentinelRef = useRef<WakeLockSentinel | null>(null);
   const wakeLockRequestRef = useRef<Promise<void> | null>(null);
   const shouldHoldWakeLockRef = useRef(false);
+
+  useEffect(
+    () =>
+      registerWebInterfaceRefreshBlocker(
+        () =>
+          startingRef.current ||
+          recordingRef.current !== null ||
+          stoppedRecordingRef.current !== null,
+      ),
+    [],
+  );
 
   const [state, setState] = useState<VoiceInputState>("idle");
   const [isSupported, setIsSupported] = useState(false);
@@ -831,6 +846,7 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         const transcribeRecording = async () => {
           if (pending) return;
           pending = true;
+          const releaseRefresh = holdWebInterfaceRefresh();
           trace.report.attempt = Math.min(100, ++attempt);
           let emptyTranscript = false;
           let authRefreshed = false;
@@ -1031,6 +1047,7 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
             }
           } finally {
             pending = false;
+            releaseRefresh();
 
             if (toastId !== undefined) appToast.dismiss(toastId);
             recording.releaseDelivery?.();

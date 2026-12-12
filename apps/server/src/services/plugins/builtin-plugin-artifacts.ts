@@ -28,6 +28,22 @@ const inventoryName = ".omnyo-builtin-files.json";
 
 const legacyInventoryNameV1 = ".bb-builtin-files.json";
 
+const publicRuntimeFile = ".omnyo-public-builtin-runtime.json";
+
+const publicRuntimeSchema = z
+  .object({
+    appVersion: z.string().min(1),
+    appCommit: z.string().regex(/^[a-f0-9]{40}$/u),
+  })
+  .strict();
+
+export type PublicBuiltinRuntime = z.infer<typeof publicRuntimeSchema>;
+
+type RunningBuiltinRuntime = {
+  appVersion: string;
+  appCommit?: string | null;
+};
+
 const inventorySchema = z
   .array(
     z
@@ -38,6 +54,32 @@ const inventorySchema = z
 
 const digest = (bytes: Uint8Array | string) =>
   createHash("sha256").update(bytes).digest("hex");
+
+function serializeBuiltinPluginInventory(
+  files: ReadonlyArray<{ path: string; sha256: string }>,
+): string {
+  return JSON.stringify(
+    files
+      .map(({ path, sha256 }) => ({ path, sha256 }))
+      .sort((a, b) => a.path.localeCompare(b.path)),
+  );
+}
+
+function publicRuntimeMarker(runtime: PublicBuiltinRuntime) {
+  const { appVersion, appCommit } = runtime;
+  const bytes = Buffer.from(JSON.stringify({ appVersion, appCommit }));
+
+  return { path: publicRuntimeFile, sha256: digest(bytes), bytes };
+}
+
+export function publicBuiltinInventoryHash(
+  files: ReadonlyArray<{ path: string; sha256: string }>,
+  runtime: PublicBuiltinRuntime,
+): string {
+  return digest(
+    serializeBuiltinPluginInventory([...files, publicRuntimeMarker(runtime)]),
+  );
+}
 
 function validPath(path: string): boolean {
   return (
@@ -185,13 +227,15 @@ async function validateBuiltEntries(
   }
 }
 
-export async function verifyBuiltinPluginArtifact(args: {
+interface ActiveBuiltinArtifactArgs {
   db: DbConnection;
   dataDir: string;
   row: InstalledPluginRow;
-}): Promise<void> {
+}
+
+function getActiveBuiltinArtifact(args: ActiveBuiltinArtifactArgs) {
   if (args.row.sourceKind !== "builtin" || args.row.activeArtifactId === null)
-    return;
+    return null;
   const artifact = getPluginArtifact(args.db, args.row.activeArtifactId);
 
   const expectedRoot = resolve(
@@ -212,8 +256,61 @@ export async function verifyBuiltinPluginArtifact(args: {
   )
     throw new Error("Invalid managed bundled plugin registration");
 
+  return artifact;
+}
+
+export async function publicBuiltinArtifactMatchesRuntime(
+  args: ActiveBuiltinArtifactArgs & { runtime: RunningBuiltinRuntime },
+): Promise<boolean> {
+  const artifact = getActiveBuiltinArtifact(args);
+
+  if (artifact === null || artifact.bundledRootDir !== null) return false;
+  const inventory = await readBuiltinPluginInventory(artifact.path);
+
+  if (digest(inventory.raw) !== artifact.contentHash)
+    throw new Error("Bundled plugin inventory digest differs");
+  const entry = inventory.files.find((file) => file.path === publicRuntimeFile);
+
+  if (entry === undefined) return false;
+  const path = join(artifact.path, publicRuntimeFile);
+  const info = await lstat(path);
+
+  if (!info.isFile() || info.size > 1024)
+    throw new Error("Invalid public bundled plugin runtime identity");
+  const raw = await readFile(path);
+
+  if (digest(raw) !== entry.sha256)
+    throw new Error("Public bundled plugin runtime identity digest differs");
+  const identity = publicRuntimeSchema.parse(JSON.parse(raw.toString("utf8")));
+
+  return (
+    identity.appVersion === args.runtime.appVersion &&
+    identity.appCommit === args.runtime.appCommit
+  );
+}
+
+export async function verifyBuiltinPluginArtifact(
+  args: ActiveBuiltinArtifactArgs & { runtime?: RunningBuiltinRuntime },
+): Promise<void> {
+  const artifact = getActiveBuiltinArtifact(args);
+
+  if (artifact === null) return;
+
+  if (
+    artifact.bundledRootDir === null &&
+    args.runtime !== undefined &&
+    !(await publicBuiltinArtifactMatchesRuntime({
+      ...args,
+      runtime: args.runtime,
+    }))
+  ) {
+    throw new Error(
+      "Public bundled plugin targets a different compiled runtime",
+    );
+  }
+
   await verifyBuiltinPluginDirectory(
-    expectedRoot,
+    artifact.path,
     artifact.contentHash,
     args.row.id,
     args.row.version,
@@ -282,6 +379,7 @@ export async function stageBuiltinPluginArtifact(args: {
   dataDir: string;
   row: InstalledPluginRow;
   bundledRootDir: string;
+  publicRuntime?: PublicBuiltinRuntime;
   candidate: NonNullable<PluginApplyUpdateRequest["bundledCandidate"]>;
   checkCompatibility: (manifest: PluginManifest) => string | undefined;
 }) {
@@ -298,7 +396,11 @@ export async function stageBuiltinPluginArtifact(args: {
   let total = 0;
 
   const files = candidate.files.map((file) => {
-    if (!validPath(file.path) || paths.has(file.path))
+    if (
+      !validPath(file.path) ||
+      file.path.toLowerCase() === publicRuntimeFile ||
+      paths.has(file.path)
+    )
       throw new Error("Invalid or duplicate bundled plugin path");
     paths.add(file.path);
     const bytes = Buffer.from(file.base64, "base64");
@@ -311,14 +413,14 @@ export async function stageBuiltinPluginArtifact(args: {
     )
       throw new Error("Bundled plugin bytes or digest differ");
 
-    return { ...file, bytes };
+    return { path: file.path, sha256: file.sha256, bytes };
   });
 
-  const inventory = JSON.stringify(
-    files
-      .map(({ path, sha256 }) => ({ path, sha256 }))
-      .sort((a, b) => a.path.localeCompare(b.path)),
-  );
+  if (args.publicRuntime !== undefined)
+    files.push(publicRuntimeMarker(args.publicRuntime));
+
+  const inventory = serializeBuiltinPluginInventory(files);
+  const contentHash = digest(inventory);
 
   const existingInventory = await readOptionalBuiltinPluginInventory(rootDir);
 
@@ -356,7 +458,7 @@ export async function stageBuiltinPluginArtifact(args: {
       await writeFile(join(rootDir, inventoryName), inventory, { flag: "wx" });
     await verifyBuiltinPluginDirectory(
       rootDir,
-      digest(inventory),
+      contentHash,
       args.row.id,
       manifest.version,
     );
@@ -367,10 +469,11 @@ export async function stageBuiltinPluginArtifact(args: {
       npmResolvedVersion: null,
       gitResolvedCommit: null,
       gitCheckoutRoot: null,
-      bundledRootDir: args.bundledRootDir,
+      bundledRootDir:
+        args.publicRuntime === undefined ? args.bundledRootDir : null,
       path: rootDir,
-      integrity: digest(inventory),
-      contentHash: digest(inventory),
+      integrity: contentHash,
+      contentHash,
       validationResult: "valid",
       validatedAt: Date.now(),
     });

@@ -70,6 +70,20 @@ export function parseHostArtifactPublicKey(publicKey: string): Buffer {
   return Buffer.from(blobKey.value);
 }
 
+function verificationKey(raw: Buffer) {
+  return createPublicKey({
+    key: Buffer.concat([ED25519_SPKI_PREFIX, raw]),
+    format: "der",
+    type: "spki",
+  });
+}
+
+export function hostArtifactVerificationKeys() {
+  return HOST_ARTIFACT_SIGNING_PUBLIC_KEYS.map((key) =>
+    verificationKey(parseHostArtifactPublicKey(key)),
+  );
+}
+
 export function hostArtifactKeyIdFromRawPublicKey(
   rawPublicKey: Uint8Array,
 ): string {
@@ -132,16 +146,7 @@ export function verifyHostArtifactSignature(
 
       if (hostArtifactKeyIdFromRawPublicKey(raw) !== claim.keyId) return false;
 
-      return verify(
-        null,
-        message,
-        createPublicKey({
-          key: Buffer.concat([ED25519_SPKI_PREFIX, raw]),
-          format: "der",
-          type: "spki",
-        }),
-        signature,
-      );
+      return verify(null, message, verificationKey(raw), signature);
     });
   } catch {
     return false;

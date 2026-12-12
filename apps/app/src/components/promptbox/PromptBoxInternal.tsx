@@ -4390,6 +4390,15 @@ export function PromptBoxInternal({
       <form
         ref={formRef}
         data-promptbox=""
+        data-web-interface-refresh-blocked={
+          value.length > 0 ||
+          mentionRanges.length > 0 ||
+          attachments.length > 0 ||
+          isAttaching ||
+          isSubmitting
+            ? ""
+            : undefined
+        }
         data-promptbox-compact={showCompactLayout ? "" : undefined}
         data-promptbox-voice-active={showVoiceActionGroup ? "" : undefined}
         onSubmit={handleSubmit}

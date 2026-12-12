@@ -438,6 +438,7 @@ export function MachineEnvironmentSettingsContent({
           <div className="ml-auto flex w-full items-center justify-end gap-2 @min-[36rem]/settings:w-auto">
             {isDirty && (
               <Button
+                data-web-interface-refresh-blocked=""
                 size="sm"
                 variant="ghost"
                 disabled={mutation.isPending}

@@ -97,10 +97,10 @@ describe("api.providers.register (server)", () => {
 
       const entry = await harness.pluginService.installPath(rootDir);
       expect(entry.status).toBe("running");
-      expect(notifySystem).toHaveBeenCalledWith([
-        "plugins-changed",
-        "provider-registrations-changed",
-      ]);
+      expect(notifySystem).toHaveBeenCalledWith(
+        ["plugins-changed", "provider-registrations-changed"],
+        { kind: "all" },
+      );
 
       const registration = harness.deps.providerRegistry.get("my-remote-agent");
       expect(registration).toMatchObject({
@@ -143,10 +143,10 @@ describe("api.providers.register (server)", () => {
 
       notifySystem.mockClear();
       await harness.pluginService.setEnabled(entry.id, false);
-      expect(notifySystem).toHaveBeenCalledWith([
-        "plugins-changed",
-        "provider-registrations-changed",
-      ]);
+      expect(notifySystem).toHaveBeenCalledWith(
+        ["plugins-changed", "provider-registrations-changed"],
+        { kind: "all" },
+      );
       expect(harness.deps.providerRegistry.get("my-remote-agent")).toBeNull();
       const afterDisable = await listSystemProviderInfos(harness.deps, {});
       expect(afterDisable.map((provider) => provider.id)).not.toContain(

@@ -3521,6 +3521,10 @@ async function spawnOwnedRuntime(
     env: {
       ...process.env,
       [APP_SURFACE_ENV_NAME]: APP_SURFACE_DESKTOP,
+      OMNYO_PUBLIC_HOT_UPDATES:
+        app.isPackaged && DESKTOP_RELEASE_CHANNEL === "public-beta"
+          ? (process.env.OMNYO_PUBLIC_HOT_UPDATES ?? "1")
+          : "0",
     },
     logLineLimit: PROCESS_LOG_LINE_LIMIT,
     runtime: resolveOmnyoAppProcessRuntime({

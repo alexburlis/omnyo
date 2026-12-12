@@ -247,6 +247,13 @@ export const OMNYO_SERVER_STARTUP_HOLD_ENV = defineEnvVar<ServerStartupHold>({
   },
 });
 
+export const OMNYO_PUBLIC_HOT_UPDATES_ENV = defineEnvVar<boolean>({
+  name: "OMNYO_PUBLIC_HOT_UPDATES",
+  description:
+    "Check for signed UI and bundled plugin updates on public coordinators. Set false before startup to pause checks.",
+  parse: parseBooleanEnvValue,
+});
+
 export const OMNYO_APP_UPDATE_MODE_ENV = defineEnvVar<AppUpdateMode>({
   description:
     "Internal marker the omnyo-app launcher hands its server child when it runs under the in-app update shim: npm for package installs, source for pnpm start checkouts, private for a private coordinator that restarts into staged runtimes. The server offers in-app updates only when it is set.",

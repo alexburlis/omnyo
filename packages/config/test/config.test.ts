@@ -532,6 +532,22 @@ describe("consumer-specific config", () => {
     expect(serverConfig.OMNYO_APP_VERSION).toBe("0.1.2");
   });
 
+  it("preserves explicit public hot update opt-outs and distinguishes an unset launcher flag", () => {
+    const read = (value?: string) =>
+      loadServerConfig({
+        env: createServerRuntimeEnv({
+          NODE_ENV: "production",
+          ...(value === undefined ? {} : { OMNYO_PUBLIC_HOT_UPDATES: value }),
+        }),
+      }).OMNYO_PUBLIC_HOT_UPDATES;
+
+    expect(read()).toBeUndefined();
+    expect(read("0")).toBe(false);
+    expect(read("false")).toBe(false);
+    expect(read("1")).toBe(true);
+    expect(() => read("sometimes")).toThrow(/OMNYO_PUBLIC_HOT_UPDATES/u);
+  });
+
   it("parses the internal app surface marker for server telemetry", () => {
     const serverConfig = loadServerConfig({
       env: createServerRuntimeEnv({

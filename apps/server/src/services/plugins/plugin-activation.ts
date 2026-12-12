@@ -110,6 +110,7 @@ export function createPluginActivation(context: PluginSubsystemContext) {
 
   async function recoverRollbackWithinLifecycle(
     snapshotId: string,
+    phase: "startup" | "activation",
   ): Promise<void> {
     const snapshot = getPluginStateSnapshot(deps.db, snapshotId);
 
@@ -157,13 +158,22 @@ export function createPluginActivation(context: PluginSubsystemContext) {
 
     const previous = getInstalledPlugin(deps.db, snapshot.pluginId);
 
-    if (previous) await loadOne(previous);
-    const runtime = statuses.get(snapshot.pluginId);
+    const reconcilePublicBuiltinBeforeLoad =
+      phase === "startup" &&
+      previous?.sourceKind === "builtin" &&
+      previous.activeArtifactId !== null &&
+      getPluginArtifact(deps.db, previous.activeArtifactId)?.bundledRootDir ===
+        null;
 
-    if (runtime?.status === "error") {
-      throw new Error(
-        `plugin "${snapshot.pluginId}" failed to reload during rollback: ${runtime.detail ?? "unknown error"}`,
-      );
+    if (previous !== undefined && !reconcilePublicBuiltinBeforeLoad) {
+      await loadOne(previous);
+      const runtime = statuses.get(snapshot.pluginId);
+
+      if (runtime?.status === "error") {
+        throw new Error(
+          `plugin "${snapshot.pluginId}" failed to reload during rollback: ${runtime.detail ?? "unknown error"}`,
+        );
+      }
     }
 
     await restorePluginHostStateSnapshot({ db: deps.db, snapshotId });
@@ -183,7 +193,7 @@ export function createPluginActivation(context: PluginSubsystemContext) {
 
       await withArtifactLock(artifactLockKey, () =>
         withLifecycleLock(snapshot.pluginId, () =>
-          recoverRollbackWithinLifecycle(snapshot.id),
+          recoverRollbackWithinLifecycle(snapshot.id, "startup"),
         ),
       );
     }
@@ -197,8 +207,9 @@ export function createPluginActivation(context: PluginSubsystemContext) {
     sourceIntent: PluginSourceIntent;
     exactResolution: PluginExactResolution;
     artifactId: string;
+    canActivate?: () => boolean;
     beforePersist?: () => Promise<void>;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const provenance = provenanceForRow(args.row);
 
     const candidateVersion =
@@ -208,7 +219,9 @@ export function createPluginActivation(context: PluginSubsystemContext) {
           ? args.exactResolution.commit
           : args.manifest.version;
 
-    await withLifecycleLock(args.row.id, async () => {
+    const activated = await withLifecycleLock(args.row.id, async () => {
+      if (args.canActivate?.() === false) return false;
+
       if (isServerRestartDraining(deps.db))
         throw new Error(
           "The runtime is restarting. Update the plugin after it finishes.",
@@ -365,16 +378,22 @@ export function createPluginActivation(context: PluginSubsystemContext) {
         }
 
         reportPluginUpdatePhase("rolling-back");
-        await recoverRollbackWithinLifecycle(snapshot.id);
+        await recoverRollbackWithinLifecycle(snapshot.id, "activation");
         throw new PluginActivationRolledBackError(
           `activation of ${args.manifest.version} failed and was rolled back: ${detail}; run apply update again to retry explicitly`,
         );
       } finally {
         stabilizingPluginIds.delete(args.row.id);
       }
+
+      return true;
     });
+
+    if (!activated) return false;
     await syncCliSkill();
     notifyPluginsChanged();
+
+    return true;
   }
 
   async function runArtifactGc(): Promise<void> {

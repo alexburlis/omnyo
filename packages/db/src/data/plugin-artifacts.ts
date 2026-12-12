@@ -51,7 +51,7 @@ export type CreatePluginArtifactInput = PluginArtifactInputBase &
         gitResolvedCommit: null;
         gitCheckoutRoot: null;
         integrity: string;
-        bundledRootDir: string;
+        bundledRootDir: string | null;
       }
     | {
         sourceKind: "git";

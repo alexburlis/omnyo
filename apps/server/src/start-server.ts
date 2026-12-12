@@ -44,6 +44,7 @@ import {
 import {
   getAppSettings,
   getDisabledProviderIds,
+  getInstalledPlugin,
   listHosts,
   primeThreadUpdateActivity,
   getSessionById,
@@ -66,7 +67,11 @@ import {
 } from "./services/system/private-delivery-guard.js";
 import { createAppVersionService } from "./services/system/app-version.js";
 import { createLauncherChannel } from "./services/system/launcher-channel.js";
-import { setServerUpdateDraining } from "./services/system/server-update-drain.js";
+import { startPublicHotUpdates } from "./services/system/public-hot-update.js";
+import {
+  isServerRestartDraining,
+  setServerUpdateDraining,
+} from "./services/system/server-update-drain.js";
 import { createOmnyoAppManagedConfigReloader } from "./services/system/managed-app-config.js";
 import { startGatedPerformanceDiagnostics } from "./services/system/performance-diagnostics.js";
 import { startEventLoopStallMonitor } from "./services/system/event-loop-stall-monitor.js";
@@ -748,6 +753,44 @@ async function runServerWithDataDirLock(
 
   let sweepInterval: ReturnType<typeof setInterval> | null = null;
 
+  let stopHotUpdates: (() => Promise<void>) | undefined;
+  let backgroundStopped = false;
+
+  function startHotUpdates() {
+    const publicRuntime =
+      appUpdateMode === "public" ||
+      (appUpdateMode === null &&
+        serverConfig.OMNYO_APP_SURFACE === "desktop" &&
+        serverConfig.OMNYO_PUBLIC_HOT_UPDATES === true);
+
+    if (
+      backgroundStopped ||
+      stopHotUpdates ||
+      !isProduction ||
+      !publicRuntime ||
+      serverConfig.OMNYO_PUBLIC_HOT_UPDATES === false ||
+      serverMoveRun?.kind === "completed"
+    )
+      return;
+    stopHotUpdates = startPublicHotUpdates({
+      dataDir: serverConfig.OMNYO_DATA_DIR,
+      webUpdate,
+      pluginService,
+      blocked: () =>
+        backgroundStopped ||
+        isServerMoveFrozen(db) ||
+        isServerRestartDraining(db),
+      pluginArtifact: (id) => {
+        const plugin = getInstalledPlugin(db, id);
+
+        return plugin?.enabled && plugin.sourceKind === "builtin"
+          ? (plugin.activeArtifactId ?? "packaged")
+          : null;
+      },
+      warn: (error) => logger.warn({ err: error }, "Public hot update failed"),
+    });
+  }
+
   const backgroundWork = {
     startPrewarms(): void {
       providerModelCatalogPrewarm ??=
@@ -758,7 +801,10 @@ async function runServerWithDataDirLock(
     startPeriodicWorkers(options: {
       includePluginUpdateChecks: boolean;
     }): void {
+      backgroundStopped = false;
+
       if (options.includePluginUpdateChecks) {
+        startHotUpdates();
         pluginService.startPeriodicUpdateChecks();
       }
 
@@ -777,6 +823,9 @@ async function runServerWithDataDirLock(
       }
     },
     async stopAll(): Promise<void> {
+      backgroundStopped = true;
+      await stopHotUpdates?.();
+      stopHotUpdates = undefined;
       providerModelCatalogPrewarm?.stop();
       providerModelCatalogPrewarm = null;
       voiceInputPrewarm?.stop();
@@ -856,7 +905,11 @@ async function runServerWithDataDirLock(
         pluginService,
         providerRegistry,
       })
-        .then(() => recoverServerStartupThreads(sweepDeps))
+        .then(() => {
+          startHotUpdates();
+
+          return recoverServerStartupThreads(sweepDeps);
+        })
         .catch((error: unknown) => {
           logger.error({ err: error }, "Post-plugin startup recovery failed");
         })

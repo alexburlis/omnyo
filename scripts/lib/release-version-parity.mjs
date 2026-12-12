@@ -92,7 +92,10 @@ function evaluateGroup({
         channel.reason = reason;
       }
     }
-  } else if (allKnown) {
+  } else if (
+    allKnown &&
+    members.every((channel) => channel.status !== "baseline-unknown")
+  ) {
     status = "aligned";
     reason = `All ${groupName.toLowerCase()} channels aligned at ${knownVersions[0]} with no input changes.`;
 
@@ -102,7 +105,7 @@ function evaluateGroup({
     }
   } else {
     status = "baseline-unknown";
-    reason = `Some ${groupName.toLowerCase()} live version baselines are unavailable (${formatVersionMap(liveVersions)}).`;
+    reason = `Some ${groupName.toLowerCase()} release comparisons are unavailable (${formatVersionMap(liveVersions)}).`;
 
     for (const channel of members) {
       channel.lockstepGroup = groupName.toLowerCase();

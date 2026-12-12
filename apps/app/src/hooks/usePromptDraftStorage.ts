@@ -14,6 +14,7 @@ import {
 } from "@omnyo/client-core";
 
 import { assertBrowserStorageMigrationV1 } from "@/lib/legacy-browser-storage-v1";
+import { registerWebInterfaceRefreshBlocker } from "@/lib/web-interface-refresh-blockers";
 
 import {
   mergeRecoveredPromptDraftV1,
@@ -45,6 +46,14 @@ const promptDraftCache = new Map<string, PromptDraftCacheEntry>();
 const promptDraftSubscribers = new Map<string, Set<PromptDraftListener>>();
 
 const pendingPromptDraftStorageKeys = new Set<string>();
+
+const failedPromptDraftStorageKeys = new Set<string>();
+
+registerWebInterfaceRefreshBlocker(
+  () =>
+    pendingPromptDraftStorageKeys.size > 0 ||
+    failedPromptDraftStorageKeys.size > 0,
+);
 
 const promptDraftPersistTimers = new Map<string, number>();
 
@@ -99,6 +108,7 @@ function persistPromptDraftCache(storageKey: string): void {
 
   clearPromptDraftPersistTimer(storageKey);
   pendingPromptDraftStorageKeys.delete(storageKey);
+  failedPromptDraftStorageKeys.delete(storageKey);
 
   const cachedEntry = promptDraftCache.get(storageKey);
 
@@ -123,6 +133,7 @@ function persistPromptDraftCache(storageKey: string): void {
   try {
     window.localStorage.setItem(storageKey, serialized);
   } catch (error) {
+    failedPromptDraftStorageKeys.add(storageKey);
     cachedEntry.rawValue = readStoredPromptDraftValue(storageKey);
     console.warn(
       `[prompt-draft] could not persist draft for ${storageKey}; keeping it in memory only`,
@@ -168,6 +179,7 @@ function ensurePromptDraftStorageObserver(): void {
     if (!event.key) return;
 
     if (pendingPromptDraftStorageKeys.has(event.key)) return;
+    failedPromptDraftStorageKeys.delete(event.key);
     promptDraftCache.delete(event.key);
     emitPromptDraftChange(event.key);
   });
@@ -284,6 +296,7 @@ export function restoreFailedPromptDraft(
 
   if (options.requirePersistence) readPromptDraft(storageKey);
   const previous = promptDraftCache.get(storageKey);
+  const previousPersistFailed = failedPromptDraftStorageKeys.has(storageKey);
   restoreFailedDraft(storageKey, draft);
 
   if (!options.requirePersistence) return;
@@ -303,6 +316,9 @@ export function restoreFailedPromptDraft(
   } catch {
     if (previous) promptDraftCache.set(storageKey, previous);
     else promptDraftCache.delete(storageKey);
+
+    if (previousPersistFailed) failedPromptDraftStorageKeys.add(storageKey);
+    else failedPromptDraftStorageKeys.delete(storageKey);
     emitPromptDraftChange(storageKey);
     throw new Error(
       "Could not persist the recovered draft. Its recovery journal was retained.",
