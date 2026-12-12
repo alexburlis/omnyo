@@ -316,6 +316,27 @@ it("shows cleanup failures as toasts, keeps other actions available, and permits
   expect(start).toHaveBeenCalledTimes(2);
 });
 
+it("saves custom expiry days without enabling automatic archiving", async () => {
+  const { slot, configure } = fixture("");
+  const page = within(slot.container);
+  fireEvent.click(await page.findByRole("button", { name: "Custom days" }));
+  const field = page.getByRole("spinbutton", { name: "Days after archive" });
+  const form = field.closest("form")!;
+  fireEvent.change(field, { target: { value: "0" } });
+  fireEvent.submit(form);
+  expect(configure).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: "13" } });
+  fireEvent.submit(form);
+  await waitFor(() =>
+    expect(configure).toHaveBeenCalledWith(
+      expect.objectContaining({ archiveAfterDays: null, deleteAfterDays: 13 }),
+    ),
+  );
+  expect(
+    page.getByRole("combobox", { name: "Delete archived threads" }).textContent,
+  ).toContain("13 days");
+});
+
 it("saves switches immediately and rolls failed saves back without a storage scan", async () => {
   const { slot, configure } = fixture("");
   const page = within(slot.container);

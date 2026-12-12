@@ -427,7 +427,16 @@ export function createService(api: PluginApi) {
 
               run.archivedCount += result.archivedThreadIds.length;
             } else {
+              if (isDisposed() || current.deleteAfterDays === null) break;
+              const latest = await readPolicy();
+
+              if (
+                isDisposed() ||
+                latest.deleteAfterDays !== current.deleteAfterDays
+              )
+                break;
               await api.sdk.threads.delete({
+                archivedBefore: Date.now() - current.deleteAfterDays * 86400000,
                 threadId: candidate.rootId,
                 childThreadsConfirmed: true,
               });

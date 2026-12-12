@@ -457,6 +457,15 @@ export const threadStopCommandSchema = hostDaemonThreadTargetSchema
 
 const threadStorageDeleteCommandSchema = hostDaemonThreadTargetSchema.extend({
   type: z.literal("thread.storage.delete"),
+
+  nativeSessions: z
+    .object({
+      providerId: z.enum(["codex", "claude-code"]),
+      sessionIds: z.array(z.uuid()).min(1),
+      claudeProfileId: z.uuid().optional(),
+    })
+    .strict()
+    .optional(),
 });
 
 const threadSpeedSetCommandSchema = hostDaemonThreadTargetSchema
@@ -1917,7 +1926,11 @@ export const hostDaemonCommandRegistry = {
   "thread.storage.delete": settled(
     "thread.storage.delete",
     threadStorageDeleteCommandSchema,
-    threadStopResultSchema,
+    threadStopResultSchema.extend({
+      nativeSessionCleanup: z
+        .object({ preserved: z.number().int().nonnegative() })
+        .optional(),
+    }),
     true,
   ),
   "thread.speed.set": settled(

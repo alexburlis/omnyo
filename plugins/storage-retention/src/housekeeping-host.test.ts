@@ -469,6 +469,7 @@ it.runIf(process.platform === "darwin")(
     );
     expect(preview.stages).toContain("docker-kasten");
     expect(preview.stages).toContain("runtime-discovery");
+    expect(preview.stages).not.toContain("cold-cache");
     await fs.appendFile(policyPath, "changed = true\n");
     await expect(
       native.adapterAdopt({
@@ -1054,7 +1055,8 @@ it.runIf(process.platform === "darwin")(
       [
         "import json, sys",
         "args = dict(zip(sys.argv[2::2], sys.argv[3::2]))",
-        "stage = {'name': 'cold-cache', 'state': 'complete', 'reason': args['--budget-seconds'], 'items': int(args['--max-items']), 'bytes': int(args['--max-bytes'])}",
+        "assert '--stage' in sys.argv and 'devtools' in sys.argv and 'cold-cache' not in sys.argv",
+        "stage = {'name': 'periodic', 'state': 'complete', 'reason': args['--budget-seconds'], 'items': int(args['--max-items']), 'bytes': int(args['--max-bytes'])}",
         "print(json.dumps({'schema': 1, 'runId': args['--run-id'], 'state': 'completed', 'bindingsDigest': args['--expected-bindings'], 'stages': [stage], 'reserved': {'items': 0, 'bytes': 0}}))",
       ].join("\n"),
     );
@@ -1109,7 +1111,7 @@ it.runIf(process.platform === "darwin")(
         bytes: 4,
       }),
       expect.objectContaining({
-        name: "cold-cache",
+        name: "periodic",
         reason: "3",
         items: 3,
         bytes: 3,

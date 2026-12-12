@@ -1,9 +1,15 @@
 import {
+  archiveThread,
+  unarchiveThread,
+  threads,
+  deletedThreadNativeSessions,
+  nativeThreadImports,
   getProject,
   getThread,
   markThreadDeleted,
   markThreadStorageDeleted,
 } from "@omnyo/db";
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
   advanceProjectDeletion,
@@ -22,6 +28,7 @@ import {
   seedHostSession,
   seedProjectWithSource,
   seedThread,
+  seedThreadIdentity,
 } from "../helpers/seed.js";
 import { type TestAppHarness, withTestHarness } from "../helpers/test-app.js";
 
@@ -58,6 +65,173 @@ function waitForStorageDelete(harness: TestAppHarness, threadId: string) {
 }
 
 describe("repeated thread storage deletion", () => {
+  it("keeps Antigravity histories because an identity alone cannot prove exclusive use", async () => {
+    await withTestHarness(async (harness) => {
+      const { project, environment, host } = seedHostProject(harness);
+
+      const thread = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+      });
+
+      harness.db
+        .update(threads)
+        .set({ providerId: "acp-antigravity" })
+        .where(eq(threads.id, thread.id))
+        .run();
+      seedThreadIdentity(harness.deps, {
+        threadId: thread.id,
+        environmentId: environment.id,
+        providerThreadId: "550e8400-e29b-41d4-a716-446655440000",
+      });
+      markThreadDeleted(harness.db, harness.hub, { threadId: thread.id });
+      expect(
+        deletedThreadNativeSessions(harness.db, thread.id, host.id),
+      ).toBeUndefined();
+    });
+  });
+  it("only sends exclusive, positively owned identities after deletion and waits for acknowledgment", async () => {
+    await withTestHarness(async (harness) => {
+      const { project, environment, host } = seedHostProject(harness);
+      const args = { projectId: project.id, environmentId: environment.id };
+      const thread = seedThread(harness.deps, args);
+      const sibling = seedThread(harness.deps, args);
+      const id = "550e8400-e29b-41d4-a716-446655440000";
+      const other = "550e8400-e29b-41d4-a716-446655440001";
+      const imported = "550e8400-e29b-41d4-a716-446655440002";
+      const shared = "550e8400-e29b-41d4-a716-446655440003";
+
+      for (const providerThreadId of [
+        id,
+        id,
+        other,
+        imported,
+        shared,
+        "../invalid",
+      ]) {
+        seedThreadIdentity(harness.deps, {
+          threadId: thread.id,
+          environmentId: environment.id,
+          providerThreadId,
+        });
+      }
+
+      seedThreadIdentity(harness.deps, {
+        threadId: sibling.id,
+        environmentId: environment.id,
+        providerThreadId: shared,
+      });
+      harness.db
+        .insert(nativeThreadImports)
+        .values({
+          threadId: thread.id,
+          hostId: host.id,
+          sourceProviderThreadId: imported,
+          providerId: "codex",
+          sourcePath: "import.jsonl",
+          importedAt: Date.now(),
+        })
+        .run();
+      expect(
+        deletedThreadNativeSessions(harness.db, thread.id, host.id),
+      ).toBeUndefined();
+      markThreadDeleted(harness.db, harness.hub, { threadId: thread.id });
+      expect(
+        deletedThreadNativeSessions(harness.db, thread.id, "other-host"),
+      ).toBeUndefined();
+      await runThreadLifecycleSweep(harness.deps);
+      const first = await waitForStorageDelete(harness, thread.id);
+      expect(first.command).toMatchObject({
+        nativeSessions: {
+          providerId: "codex",
+          sessionIds: expect.arrayContaining([id, other]),
+        },
+      });
+      expect(
+        deletedThreadNativeSessions(harness.db, thread.id, host.id)?.sessionIds,
+      ).toHaveLength(2);
+      await reportQueuedCommandSuccess(harness, first, {
+        providerCheckpointId: null,
+      });
+      expect(getThread(harness.db, thread.id)?.storageDeletedAt).toBeNull();
+      await runThreadLifecycleSweep(harness.deps);
+      const retry = await waitForStorageDelete(harness, thread.id);
+      await reportQueuedCommandSuccess(harness, retry, {
+        providerCheckpointId: null,
+        nativeSessionCleanup: { preserved: 1 },
+      });
+      expect(getThread(harness.db, thread.id)).toBeNull();
+      expect(getThread(harness.db, sibling.id)?.deletedAt).toBeNull();
+    });
+  });
+  it("starts cleanup immediately for a fully expired chat", async () => {
+    await withTestHarness(async (harness) => {
+      const { project, environment } = seedHostProject(harness);
+
+      const thread = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+      });
+
+      archiveThread(harness.db, harness.hub, thread.id);
+
+      const result = await harness.app.request("/api/v1/threads/" + thread.id, {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          childThreadsConfirmed: true,
+          archivedBefore: Date.now() + 1,
+        }),
+      });
+
+      expect(result.status).toBe(200);
+      const queued = await waitForStorageDelete(harness, thread.id);
+      await reportQueuedCommandSuccess(harness, queued, {
+        providerCheckpointId: null,
+      });
+      expect(getThread(harness.db, thread.id)).toBeNull();
+    });
+  });
+  it("checks the live archive timestamp of every dependent when deleting", async () => {
+    await withTestHarness(async (harness) => {
+      const { project, environment } = seedHostProject(harness);
+      const args = { projectId: project.id, environmentId: environment.id };
+      const root = seedThread(harness.deps, args);
+
+      const remove = (archivedBefore?: number) =>
+        harness.app.request(`/api/v1/threads/${root.id}`, {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ childThreadsConfirmed: true, archivedBefore }),
+        });
+
+      const child = seedThread(harness.deps, {
+        ...args,
+        lifecycleOwnerThreadId: root.id,
+      });
+
+      expect((await remove(Date.now())).status).toBe(409);
+      archiveThread(harness.db, harness.hub, root.id);
+      expect((await remove(1)).status).toBe(409);
+      unarchiveThread(harness.db, harness.hub, root.id);
+      expect((await remove(Date.now() + 1)).status).toBe(409);
+      archiveThread(harness.db, harness.hub, root.id);
+      harness.db
+        .update(threads)
+        .set({ archivedAt: null })
+        .where(eq(threads.id, child.id))
+        .run();
+      expect((await remove(Date.now() + 1)).status).toBe(409);
+      expect(getThread(harness.db, root.id)?.deletedAt).toBeNull();
+      expect(getThread(harness.db, child.id)?.deletedAt).toBeNull();
+      expect(storageDeleteThreadIds(harness)).toEqual([]);
+      expect((await remove()).status).toBe(200);
+      expect(getThread(harness.db, root.id)?.deletedAt).toEqual(
+        expect.any(Number),
+      );
+    });
+  });
+
   it.each(["idle", "error", "active", "starting", "stopping"] as const)(
     "does not repeat a finished storage deletion on reconnect for %s threads",
     async (status) => {

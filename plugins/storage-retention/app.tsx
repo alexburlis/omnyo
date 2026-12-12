@@ -32,6 +32,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Icon } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
 import { LIST_HOVER_TRANSITION } from "@/components/ui/motion";
 import { Notice } from "@/components/ui/notice";
 import {
@@ -75,7 +76,7 @@ const PANEL = "storage";
 
 const ARCHIVE_PRESETS = [7, 14, 30, 60, 90, 180, 365];
 
-const DELETE_PRESETS = [7, 30, 90, 180, 365];
+const DELETE_PRESETS = [1, 2, 7, 30, 90, 180, 365];
 
 function bytes(value: number) {
   if (value < 1024) return `${value} B`;
@@ -1691,6 +1692,7 @@ function StoragePage({
                     label="Delete archived threads"
                     description="Permanently, after this long in the archive."
                     presets={DELETE_PRESETS}
+                    customDays
                     value={policy.deleteAfterDays}
                     disabled={savingSetting}
                     onChange={(value) =>
@@ -2066,7 +2068,7 @@ function MachineRow({
         isContainerContextMenuTarget(event.target, "[data-row-action]") ||
         Boolean(
           event.target instanceof Element &&
-            event.target.closest("button[data-machine-row-open]") !== null,
+          event.target.closest("button[data-machine-row-open]") !== null,
         )
       }
     >
@@ -2094,7 +2096,9 @@ function MachineRow({
                 name="Laptop"
                 className="size-3.5 shrink-0 text-subtle-foreground"
               />
-              <span className="min-w-0 truncate text-sm font-medium">{name}</span>
+              <span className="min-w-0 truncate text-sm font-medium">
+                {name}
+              </span>
               {server && <Pill>server</Pill>}
             </span>
             <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-subtle-foreground">
@@ -2142,6 +2146,7 @@ function MachineRow({
 }
 
 function RetentionField({
+  customDays = false,
   label,
   description,
   presets,
@@ -2152,10 +2157,13 @@ function RetentionField({
   label: string;
   description: string;
   presets: number[];
+  customDays?: boolean;
   value: number | null;
   disabled: boolean;
   onChange: (value: number | null) => void;
 }) {
+  const [editing, setEditing] = useState(false);
+
   const options =
     value === null || presets.includes(value)
       ? presets
@@ -2169,25 +2177,77 @@ function RetentionField({
           {description}
         </p>
       </div>
-      <Select
-        disabled={disabled}
-        value={value === null ? "never" : String(value)}
-        onValueChange={(next) =>
-          onChange(next === "never" ? null : Number(next))
-        }
-      >
-        <SelectTrigger aria-label={label} className="h-8 w-40 shrink-0">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent align="end">
-          <SelectItem value="never">Never</SelectItem>
-          {options.map((days) => (
-            <SelectItem key={days} value={String(days)}>
-              After {duration(days)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      {editing ? (
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const days = Number(new FormData(event.currentTarget).get("days"));
+
+            if (disabled || !Number.isInteger(days) || days < 1 || days > 3650)
+              return;
+            setEditing(false);
+            onChange(days);
+          }}
+        >
+          <Input
+            name="days"
+            aria-label="Days after archive"
+            type="number"
+            required
+            min={1}
+            max={3650}
+            step={1}
+            defaultValue={value ?? 30}
+            className="h-8 w-20"
+          />
+          <span className="text-xs">days</span>
+          <Button size="sm" type="submit" disabled={disabled}>
+            Save
+          </Button>
+          <Button
+            size="sm"
+            type="button"
+            variant="ghost"
+            onClick={() => setEditing(false)}
+          >
+            Cancel
+          </Button>
+        </form>
+      ) : (
+        <div className="flex items-center gap-2">
+          {customDays && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => setEditing(true)}
+            >
+              Custom days
+            </Button>
+          )}
+          <Select
+            disabled={disabled}
+            value={value === null ? "never" : String(value)}
+            onValueChange={(next) =>
+              onChange(next === "never" ? null : Number(next))
+            }
+          >
+            <SelectTrigger aria-label={label} className="h-8 w-40 shrink-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              <SelectItem value="never">Never</SelectItem>
+              {options.map((days) => (
+                <SelectItem key={days} value={String(days)}>
+                  After {duration(days)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
     </div>
   );
 }

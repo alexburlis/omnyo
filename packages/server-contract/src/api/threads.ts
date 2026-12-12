@@ -1225,6 +1225,8 @@ export type ThreadChildSummaryResponse = z.infer<
 >;
 
 export const deleteThreadRequestSchema = z.object({
+  /** Retention sweeps require the entire live tree to still predate this archive cutoff. */
+  archivedBefore: z.number().int().positive().optional(),
   childThreadsConfirmed: z.boolean(),
 });
 

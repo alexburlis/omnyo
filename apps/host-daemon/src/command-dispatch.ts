@@ -455,10 +455,10 @@ const commandHandlers: CommandHandlerMap = {
   "thread.stop": stopThreadRuntime,
   "thread.storage.delete": async (command, options) => {
     const result = await stopThreadRuntime(command, options);
-    await deleteThreadStorage(command, options);
+    const nativeSessionCleanup = await deleteThreadStorage(command, options);
     forgetClaudeProfileThread({ options, threadId: command.threadId });
 
-    return result;
+    return nativeSessionCleanup ? { ...result, nativeSessionCleanup } : result;
   },
   "thread.speed.set": async (command, options) => {
     const owners = options.runtimeManager.listThreadOwnerEntries(
