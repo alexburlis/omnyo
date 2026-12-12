@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -225,6 +226,26 @@ const run = (argv, effects, env = testEnv) =>
     repository: "owner/releases",
   });
 
+test("the public Mac CLI directs new builds and uploads to the guarded pipeline before any external work", () => {
+  for (const flags of [[], ["--prepare"], ["--promote"]]) {
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/public-mac-release.mjs", ...flags, "--output-dir", "/unused"],
+      {
+        cwd: join(import.meta.dirname, ".."),
+        encoding: "utf8",
+        env: { PATH: "" },
+      },
+    );
+
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /release:prepare.*release:ready.*release:publish/u,
+    );
+  }
+});
+
 test("parses modes and the output directory", () => {
   assert.deepEqual(parseArguments([]), {
     mode: "publish",
@@ -316,6 +337,19 @@ test("an absent feed allows the first 1.x release at the new public destination"
   );
 });
 
+test("a transient 404 cannot hide an existing feed", async () => {
+  const effects = createEffects({ feed: null });
+  effects.releaseAssets = async () => [{ name: FEED_NAME }];
+  await assert.rejects(
+    requireBridgePublicFeed({
+      effects,
+      repository: "alexburlis/omnyo",
+      version: "1.0.185",
+    }),
+    /listed on GitHub but unavailable/u,
+  );
+});
+
 test("an untagged publish is refused before any build while the public feed is older than the bridge", async () => {
   const untagged = {
     versions: ["1.0.1", "1.0.1"],
@@ -332,14 +366,13 @@ test("an untagged publish is refused before any build while the public feed is o
       run([], effects),
       /Untagged public release 1\.0\.1 refused before any effect: .*\(public_feed_not_bridge_capable\)/u,
     );
-    assert.deepEqual(
-      effects.calls.filter(([kind]) => kind !== "git"),
-      [
-        [
-          "download-text",
-          `https://github.com/owner/releases/releases/download/macos/${FEED_NAME}`,
-        ],
-      ],
+    const reads = effects.calls.filter(([kind]) => kind !== "git");
+    assert.equal(reads.length, 1);
+    const [[kind, url]] = reads;
+    assert.equal(kind, "download-text");
+    assert.equal(
+      url.split("?")[0],
+      `https://github.com/owner/releases/releases/download/macos/${FEED_NAME}`,
     );
   }
 
@@ -393,17 +426,30 @@ test("plan prints every step and runs nothing", async () => {
   );
 });
 
-test("refuses to replace a newer public update feed", async () => {
-  const effects = createEffects({ feed: publishedFeed("1.0.184") });
+test("a cached redirect cannot hide a newer feed between release checks", async () => {
+  const canonical = `https://github.com/owner/releases/releases/download/macos/${FEED_NAME}`;
+  const cache = new Map();
+  let current = publishedFeed("1.0.182");
+  const effects = createEffects();
+  effects.downloadText = async (url) => {
+    assert.equal(url.split("?")[0], canonical);
 
-  await assert.rejects(
+    if (!cache.has(url)) cache.set(url, current);
+
+    return cache.get(url);
+  };
+
+  const check = () =>
     requireBridgePublicFeed({
       effects,
       repository: "owner/releases",
       version: "1.0.183",
-    }),
-    /already serves newer version 1\.0\.184/u,
-  );
+    });
+
+  await check();
+  current = publishedFeed("1.0.184");
+  await assert.rejects(check(), /already serves newer version 1\.0\.184/u);
+  assert.equal(cache.has(canonical), false);
 });
 
 test("prepare omits every publish action", async () => {
@@ -1111,14 +1157,19 @@ test("a prepared release overlaps checks with the Apple wait and measures the en
   assert.ok(!effects.calls.some(([kind]) => kind === "exec"));
   const queued = effects.withQueue;
   effects.withQueue = async (work) => {
-    effects.advance(120001);
+    effects.advance(120000);
 
     return queued(work);
   };
 
-  const timing = await runMode("publish", ios);
+  const timing = await runMode("publish", [
+    ...ios,
+    "--requested-at-ms",
+    String(effects.now()),
+  ]);
+
   assert.equal(timing.met, false);
-  assert.equal(timing.elapsedMs, 120001);
+  assert.equal(timing.elapsedMs, 120000);
   assert.ok(
     effects.calls
       .filter(([kind]) => kind === "exec")
@@ -1130,6 +1181,52 @@ test("a prepared release overlaps checks with the Apple wait and measures the en
       .filter(([kind]) => kind === "ios")
       .every(([, verifyOnly]) => verifyOnly),
   );
+});
+
+test("a fast Mac cannot establish live delivery of a companion build", async () => {
+  const { effects, runMode } = pipelineFixture();
+  const ios = ["--ios-job", "/protected/job.json"];
+  await runMode("prepare", ios);
+  const started = effects.now();
+  effects.advance(119999);
+
+  const timing = await runMode("publish", [
+    ...ios,
+    "--requested-at-ms",
+    String(started),
+  ]);
+
+  assert.equal(timing.verifiedAtMs - timing.requestedAtMs, 119999);
+  assert.equal(timing.macMet, true);
+  assert.equal(timing.met, null);
+});
+
+test("a fast upload cannot hide a wait since the original release request", async () => {
+  const { effects, runMode } = pipelineFixture();
+  const requested = ["--requested-at-ms", String(effects.now())];
+  await runMode("prepare");
+  effects.advance(121000);
+  const timing = await runMode("publish", requested);
+  assert.equal(timing.elapsedMs, 0);
+  assert.equal(timing.requestElapsedMs, 121000);
+  assert.equal(timing.met, false);
+});
+
+test("missing request time stays unknown and invalid timestamps fail before writes", async () => {
+  const { effects, runMode } = pipelineFixture();
+  await runMode("prepare");
+
+  for (const value of ["", "NaN", "-1", String(effects.now() + 1)]) {
+    await assert.rejects(
+      runMode("publish", ["--requested-at-ms", value]),
+      /requested-at-ms/u,
+    );
+  }
+
+  assert.ok(!effects.calls.some((call) => call.includes("upload")));
+  const timing = await runMode("publish");
+  assert.equal(timing.met, null);
+  assert.equal(timing.requestElapsedMs, null);
 });
 
 test("incomplete checks, channel drift, stale proof and implicit relay writes stop publication", async () => {
@@ -1182,7 +1279,11 @@ test("a failed check leaves no ready receipt and retries without rebuilding or r
     effects.calls.filter((call) => call.includes("desktop:build")).length,
     1,
   );
-  assert.equal((await runMode("publish")).met, true);
+  assert.equal(
+    (await runMode("publish", ["--requested-at-ms", String(effects.now())]))
+      .met,
+    true,
+  );
 });
 
 test("only exact-commit green analysis coverage qualifies; additional failures still block", () => {

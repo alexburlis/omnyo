@@ -58,13 +58,11 @@ export const REDACTED_NAMES = [
   "PUBLIC_ASSET_UPLOAD_TOKEN",
 ];
 
-const USAGE = `Usage: pnpm public:mac-release [--plan | --prepare | --resume | --ready | --promote] [--credential-overlay PATH] [--host-signing-overlay PATH] [--output-dir PATH]
+const USAGE = `Usage: pnpm public:mac-release (--plan | --resume | --ready) [--credential-overlay PATH] [--host-signing-overlay PATH] [--output-dir PATH]
 
-  (no mode)    build, sign, notarize, verify, create the feed and publish
-  --prepare    build, notarize and save the verified archive, feed and receipt
+  New releases use pnpm release:prepare, release:ready and release:publish.
   --resume     continue from an existing notarization submission
   --ready      check main, public feed and prepared bytes without publishing
-  --promote    publish an existing prepared archive and feed
   --plan       print the steps without running any of them
   --credential-overlay PATH
                notary credential references outside the checkout
@@ -202,14 +200,23 @@ export async function requireBridgePublicFeed({
   if (parseReleaseVersion(version)?.revision !== null) return;
 
   const url = `https://github.com/${repository}/releases/download/${RELEASE_TAG}/${FEED_NAME}`;
-  const feed = await effects.downloadText(url);
+
+  const feed = await effects.downloadText(url + "?preflight=" + randomUUID());
 
   if (
     feed === null &&
     repository === RELEASES_REPOSITORY &&
     compareReleaseNumbers(version, "1.0.0") >= 0
-  )
+  ) {
+    const assets = await effects.releaseAssets(repository);
+
+    if (assets?.some((asset) => asset.name === FEED_NAME))
+      throw new Error(
+        "Public feed is listed on GitHub but unavailable for verification",
+      );
+
     return;
+  }
 
   const published = feed === null ? null : feedRuntimeVersion(feed);
 
@@ -837,7 +844,7 @@ export function buildSteps({
 
             if (Boolean(prepared.pipeline) !== pipeline)
               throw new Error(
-                "Use the matching release:publish or legacy promotion command for this receipt",
+                "Prepared receipt does not match this workflow. Use release:publish for pipeline receipts",
               );
 
             if (
@@ -1493,9 +1500,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
   try {
+    const argv = process.argv.slice(2);
+
+    if (["publish", "prepare", "promote"].includes(parseArguments(argv).mode)) {
+      throw new Error(
+        "Use pnpm release:prepare, release:ready and release:publish with the planned channels. See apps/desktop/README.md#preparing-a-public-mac-release.",
+      );
+    }
+
     await runRelease({
       root,
-      argv: process.argv.slice(2),
+      argv,
       effects: createRealEffects({ root }),
     });
   } catch (error) {

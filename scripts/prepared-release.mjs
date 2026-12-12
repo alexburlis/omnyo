@@ -74,6 +74,7 @@ export function parsePipeline([mode, ...args]) {
       "require-desktop-lockstep": { type: "boolean" },
       "require-mobile-lockstep": { type: "boolean" },
       "after-pr": string,
+      "requested-at-ms": string,
       "credential-overlay": string,
       "host-signing-overlay": string,
       "relay-assets": { type: "boolean" },
@@ -288,6 +289,21 @@ export async function runPipeline({
   const start = effects.now();
   const options = parsePipeline(argv);
   const { mode, version } = options;
+  const rawTime = options["requested-at-ms"];
+  const requestedAt = rawTime === undefined ? null : Number(rawTime);
+
+  if (
+    requestedAt !== null &&
+    (mode !== "publish" ||
+      !/^[1-9]\d*$/u.test(rawTime) ||
+      !Number.isSafeInteger(requestedAt) ||
+      requestedAt > start)
+  ) {
+    throw new Error(
+      "--requested-at-ms requires the original request time in Unix milliseconds at or before publication",
+    );
+  }
+
   const directory = resolve(options["output-dir"]);
   const jobPath = options["ios-job"];
   const windowsReceiptPath = options["windows-receipt"];
@@ -472,13 +488,29 @@ export async function runPipeline({
     };
 
     if (publish) {
-      const elapsedMs = effects.now() - start;
+      const finishedAt = effects.now();
+      const elapsedMs = finishedAt - start;
+
+      const requestElapsedMs =
+        requestedAt === null ? null : finishedAt - requestedAt;
+
+      const macMet =
+        requestElapsedMs === null || finishedAt < start
+          ? null
+          : requestElapsedMs < targetMs;
+
+      const needsOtherReadbacks =
+        verifiedParity !== null || verifiedIos !== null;
 
       const result = {
         ...candidate,
         elapsedMs,
         targetMs,
-        met: elapsedMs <= targetMs,
+        requestedAtMs: requestedAt,
+        verifiedAtMs: finishedAt,
+        requestElapsedMs,
+        macMet,
+        met: needsOtherReadbacks && macMet === true ? null : macMet,
       };
 
       effects.log(JSON.stringify(result));

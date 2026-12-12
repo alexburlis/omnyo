@@ -253,11 +253,33 @@ test("apps/app edits require public-mac, omnyo-demo, and relay asset sync withou
     assert.equal(byId["omnyo-demo"].status, "required");
     assert.equal(byId["omnyo-relay"].status, "required");
     assert.equal(byId["omnyo-relay"].route, "upload-public-assets");
+    const mac = byId["public-mac"].command;
+    assert.match(mac, /--require-desktop-lockstep/u);
+    assert.match(mac, /--windows-receipt .*--linux-receipt/u);
+    assert.match(mac, /--host-signing-overlay/u);
+    assert.match(mac, /--relay-assets/u);
+    assert.doesNotMatch(mac, /--require-mobile-lockstep/u);
+    assert.equal(byId["omnyo-relay"].command, null);
     assert.equal(byId["omnyo-landing"].status, "skip");
     assert.equal(byId["internal-testflight-ios"].status, "skip");
   } finally {
     repo.cleanup();
   }
+});
+
+test("a joint release plan includes mobile proof and omits unrelated relay writes", (t) => {
+  const repo = createRepoFixture();
+  t.after(repo.cleanup);
+
+  const head = repo.save({
+    "apps/desktop/src/main.ts": "export const app = 2;",
+    "apps/mobile/src/App.tsx": "export const mobile = 2;",
+  });
+
+  const mac = repo.channelMap(repo.plan(head))["public-mac"].command;
+  assert.match(mac, /--require-mobile-lockstep/u);
+  assert.match(mac, /--android-receipt .*--ios-job/u);
+  assert.doesNotMatch(mac, /--relay-assets/u);
 });
 
 test("apps/relay edits require relay coolify-deploy without demo, landing, or public-mac", () => {

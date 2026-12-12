@@ -804,7 +804,7 @@ export function classifyPublicChannels({
 
   const androidCommand = `OMNYO_MOBILE_VARIANT=public OMNYO_PUBLIC_MOBILE_VERSION=${versionToken} OMNYO_PUBLIC_ANDROID_VERSION_CODE=${androidVersionCodeToken} OMNYO_ANDROID_REQUIRE_RELEASE_SIGNING=1 (build & publish tag android)`;
 
-  const macCommand = `pnpm release:prepare --commit ${headCommit} --version "${versionToken}" --output-dir "$OUTPUT" --credential-overlay "$NOTARY_OVERLAY"`;
+  const macCommand = `pnpm release:prepare --commit ${headCommit} --version "${versionToken}" --output-dir "$OUTPUT" --credential-overlay "$NOTARY_OVERLAY" --host-signing-overlay "$HOST_OVERLAY" --require-desktop-lockstep --windows-receipt "$WINDOWS_RECEIPT" --linux-receipt "$LINUX_RECEIPT"`;
 
   const windowsCommand = `Build Windows x64+arm64 ${versionToken} in RunShelf Windows & publish tag windows`;
 
@@ -1023,6 +1023,23 @@ export function classifyPublicChannels({
       "public-android": androidCommand,
     },
   });
+
+  const mac = channels.find(({ id }) => id === "public-mac");
+
+  if (mac.command) {
+    if (parity.mobile.required)
+      mac.command +=
+        ' --require-mobile-lockstep --android-receipt "$ANDROID_RECEIPT" --ios-job "$IOS_JOB"';
+
+    const relay = channels.find(({ id }) => id === "omnyo-relay");
+
+    if (relay.route === "upload-public-assets") {
+      mac.command += " --relay-assets";
+      relay.command = null;
+      relay.reason +=
+        " The Mac publisher syncs the verified assets before replacing the feed.";
+    }
+  }
 
   return {
     schema: 1,
