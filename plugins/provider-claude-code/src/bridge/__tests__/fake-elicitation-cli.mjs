@@ -2,8 +2,11 @@ import { existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const [, , resultPath, elicitationJson, cancelTriggerPath] = process.argv;
+
 const parsedConfig = JSON.parse(elicitationJson);
+
 const isSequence = Array.isArray(parsedConfig);
+
 const pendingResponses = new Map();
 
 const cancelWatch = setInterval(() => {
@@ -33,11 +36,13 @@ async function runElicitationSequence(steps) {
   for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
     const step = steps[stepIndex];
     const requests = Array.isArray(step?.parallel) ? step.parallel : [step];
+
     const stepResults = await Promise.all(
       requests.map((request, itemIndex) =>
         requestElicitation(`elicitation-${stepIndex}-${itemIndex}`, request),
       ),
     );
+
     results.push(...stepResults);
   }
 
@@ -76,6 +81,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (resolvePending) {
       pendingResponses.delete(message.response.request_id);
       resolvePending(message.response);
+
       return;
     }
 

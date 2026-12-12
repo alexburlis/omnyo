@@ -568,57 +568,66 @@ in `apps/web/src/landing/site.ts`. Each publication replaces that asset with the
 bytes of the current versioned ZIP, so the link never changes and the website needs
 no edit or deployment per release.
 
-Prepare a public build from a clean public Omnyo checkout at the release commit
-(`Release Omnyo <version>`, with `apps/desktop` and `packages/omnyo-app` versions
-equal). Publication requires that exact commit on public main. Use a notary
-credential overlay stored outside the checkout.
+### Preparing a public Mac release
 
-    pnpm public:mac-release --plan --credential-overlay PATH
-    pnpm public:mac-release --prepare --credential-overlay PATH [--output-dir PATH]
-    pnpm public:mac-release --promote [--output-dir PATH]
-    pnpm public:mac-release --credential-overlay PATH [--output-dir PATH]
+Use one designated publishing Mac and one clean linked worktree. The
+publication target is **120 seconds** from starting `release:publish` to
+verifying the public feed, including queue time. Record preparation, approval
+and any other channel delivery separately. Missing the target never cancels a
+write or relaxes verification.
 
-`--plan` runs the checks and prints every step without running any. `--prepare`
-runs steps 1 to 5 and saves a verified archive, feed and `prepared-release.json`.
-Once the exact build and download channel are approved, `--promote` publishes
-that output directory from the same clean release checkout. It verifies public
-main, the notarization receipt and both file hashes before the first upload.
-With no mode the command prepares and publishes in one run. The first `1.x`
-release can initialize the feed in `alexburlis/omnyo`. An existing feed must
-carry a `1.x` runtime before the publisher serves an untagged update. Apps older
-than 1.0.0 reject untagged updates (`public_feed_not_bridge_capable`). The steps
-stop at the first failure:
+1. Run `pnpm release:plan --summary` and review what changed. Keep the two
+   package versions equal in the reviewed release PR. Its merge subject must
+   be `Release Omnyo <version>`. Install locked dependencies through the
+   build queue. Choose a new absolute, owner-only output directory outside
+   the worktree and an external credential overlay.
+2. With authorization to prepare and submit to Apple, start the first command
+   below on the merged commit. To arm it in advance, add `--after-pr NUMBER`
+   and pass the reviewed PR head as `--commit`. It waits at most 30 minutes,
+   checks the merged tree matches and detaches the linked checkout at the
+   exact public main commit. Use that **merged SHA** for subsequent commands.
+3. Run the read-only readiness check. Review the exact version, commit,
+   signed archive, channels and any additional release-specific evidence.
+   Obtain approval for this version and its destinations before publication.
 
-1. Build and sign the runtime. The publisher verifies its source, protocol and
-   file inventory, copies it to `runtime/` and writes `runtime-prepared.json`.
-   The coordinator operator can start the protected staging procedure from
-   that copy while the Mac package is being prepared. Keep a single compiler
-   lane for the public build.
-2. Build the app with `OMNYO_DESKTOP_RELEASE_CHANNEL=public-beta pnpm run desktop:build`
-   and require its app and `omnyo-<numeric version>-arm64.zip` to be new.
-3. Notarize and staple with `scripts/public-mac-notary.mjs` using the supplied
-   credential overlay. The child process logs pass through `redact-stream`. The result
-   must be `complete`, stapled and `Accepted` for this commit and version.
-4. Check `spctl` and `stapler validate` on the app and on an app extracted from the
-   final ZIP.
-5. Write `public-beta-mac.yml` with `desktop:public-update-feed`. Save the checked
-   versioned ZIP and the release receipt in the output directory.
-6. Create the `macos` release if it is missing and upload the versioned ZIP.
-   Reconcile an existing ZIP by digest. Compare the published ZIP before
-   replacing `Omnyo-macOS.zip`. Confirm the stable download matches, then
-   upload the feed last and compare its published bytes.
+```sh
+pnpm release:prepare --commit "$SHA" --version "$VERSION" --output-dir "$OUTPUT" --credential-overlay "$NOTARY_OVERLAY"
+pnpm release:ready --commit "$SHA" --version "$VERSION" --output-dir "$OUTPUT"
+# Only after approval
+pnpm release:publish --commit "$SHA" --version "$VERSION" --output-dir "$OUTPUT"
+```
 
-The output directory defaults to `~/scratch/omnyo/public-mac-release/<version>`.
-Use an empty directory for preparation and the same directory for promotion.
-If an upload is interrupted, retry promotion with that directory. The publisher
-compares the immutable ZIP before replacing the stable download or feed. Keep
-the output until publication is verified and the coordinator owner finishes
-using the runtime snapshot.
+Use the same channel options throughout. Add `--relay-assets` only for a
+planned production asset sync. Supply the upload credential through the
+protected environment at publication. Add `--ios-job PATH` for a pre-issued
+internal iOS job. Preparation can build that job and checks the IPA, symbols
+and launch smoke evidence. TestFlight upload, Apple processing and hosted
+deployments remain separate operations under their existing approvals.
 
-Schedule report-only audits separately from release preparation. Keep any
-audit the operator requires for a specific release in its acceptance criteria.
-See the [release turnaround plan](../../docs/public-release-turnaround.md) for
-phase timing and verification.
+The queue serializes builds and publication across linked worktrees on this
+Mac. The signed ZIP and Apple submission ID survive interruptions. During
+Apple's online review, the queue can run local lint, typechecks, CLI build,
+script tests and optional iOS work. The runtime build already builds the web
+app, server and host daemon. Preparation checks Apple's acceptance, signing
+team, staple and Gatekeeper, then checks the repacked download and bundled
+host signature before generating the feed. Keep the output directory private.
+
+Readiness and publication check the exact main commit, GitHub statuses and
+CodeQL results, local checks, notarization, file hashes, release assets and
+the existing feed. Resolve pending or failed checks before promotion. The
+publisher verifies each actual download in order, first the immutable ZIP,
+then `Omnyo-macOS.zip`, then `public-beta-mac.yml`. It refuses to overwrite a
+conflicting versioned ZIP. It allows up to three minutes per asset for stale
+or missing public bytes to converge and reports a missed timing target.
+
+After an interruption, repeat the same command with the merged SHA and
+directory. Preparation resumes a known Apple submission. If only submission
+intent survives, reconcile with Apple before any resubmission. Publication
+rechecks existing assets and skips matching uploads. Never reuse this
+directory for a different source or set of channels. The low-level
+`pnpm public:mac-release --plan`, `--prepare`, `--resume`, `--ready` and
+`--promote` modes remain available for the legacy workflow. A pipeline
+candidate requires `release:publish`.
 
 The public app uses the exact same internal desktop and bundled runtime version. Runtime inventory/signature checks
 are preserved. Public compilation uses `dist-public-beta`; packaging maps that output to `dist` and

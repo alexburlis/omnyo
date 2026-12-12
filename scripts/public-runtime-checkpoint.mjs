@@ -4,7 +4,9 @@ import {
   copyFile,
   lstat,
   mkdir,
+  open,
   readFile,
+  readdir,
   realpath,
   rm,
   writeFile,
@@ -105,6 +107,124 @@ export async function verifyBundledHostArtifactSignature({
     );
 
   return record;
+}
+
+async function readRelayFile(path, read) {
+  const file = await open(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+
+  try {
+    const info = await file.stat();
+
+    if (!info.isFile() || info.nlink !== 1)
+      throw new Error(`Relay snapshot requires a direct regular file: ${path}`);
+
+    return await read(file, info);
+  } finally {
+    await file.close();
+  }
+}
+
+export async function verifyRelaySnapshot({
+  outputDirectory,
+  identity,
+  manifestSha256,
+}) {
+  const output = resolve(outputDirectory);
+  const snapshot = join(await realpath(output), "runtime");
+  const index = "app/dist/index.html";
+  const assets = "app/dist/assets";
+
+  for (const directory of [
+    output,
+    snapshot,
+    join(snapshot, "dist"),
+    join(snapshot, "app"),
+    join(snapshot, "app/dist"),
+    join(snapshot, assets),
+  ]) {
+    if (!(await lstat(directory)).isDirectory())
+      throw new Error(
+        `Relay snapshot requires a direct directory: ${directory}`,
+      );
+  }
+
+  const bytes = await readRelayFile(
+    join(snapshot, "dist/runtime-identity.json"),
+    (file) => file.readFile(),
+  );
+
+  if (createHash("sha256").update(bytes).digest("hex") !== manifestSha256)
+    throw new Error("Relay snapshot manifest differs from the prepared digest");
+
+  const manifest = JSON.parse(bytes.toString("utf8"));
+
+  if (
+    manifest?.schemaVersion !== 1 ||
+    manifest.runtimeVersion !== identity.version ||
+    manifest.hostDaemonProtocolVersion !== identity.protocolVersion ||
+    !Array.isArray(manifest.files)
+  )
+    throw new Error(
+      "Relay snapshot manifest differs from the selected release",
+    );
+
+  const expected = new Map(
+    manifest.files
+      .filter(({ path }) => path === index || path.startsWith(assets + "/"))
+      .map(({ path, sha256 }) => [path, sha256]),
+  );
+
+  const paths = [index];
+  const directories = [assets];
+
+  if (!expected.has(index) || expected.size < 2)
+    throw new Error("Relay snapshot manifest is missing its index or assets");
+
+  for (const directory of directories) {
+    const entries = await readdir(join(snapshot, directory), {
+      withFileTypes: true,
+    });
+
+    for (const entry of entries) {
+      const path = `${directory}/${entry.name}`;
+
+      if (entry.isDirectory()) directories.push(path);
+      else if (entry.isFile() && expected.has(path)) paths.push(path);
+      else throw new Error(`Unexpected relay snapshot entry: ${path}`);
+    }
+  }
+
+  if (paths.length !== expected.size)
+    throw new Error("Relay snapshot is missing recorded files");
+
+  for (let offset = 0; offset < paths.length; offset += 16) {
+    await Promise.all(
+      paths.slice(offset, offset + 16).map(async (path) => {
+        const actual = await readRelayFile(
+          join(snapshot, path),
+          async (file, info) => {
+            const hash = createHash("sha256");
+
+            if (info.size <= 1024 ** 2) hash.update(await file.readFile());
+            else {
+              for await (const chunk of file.createReadStream({
+                autoClose: false,
+              }))
+                hash.update(chunk);
+            }
+
+            return hash.digest("hex");
+          },
+        );
+
+        if (actual !== expected.get(path))
+          throw new Error(`Relay snapshot digest mismatch: ${path}`);
+      }),
+    );
+  }
 }
 
 export async function preparePublicRuntime({

@@ -327,12 +327,17 @@ test(
       pathToFileURL(join(publisher, "scripts/private-ship-common.mjs"))
     );
 
+    const { tsImport } = await import("tsx/esm/api");
+
     const {
       NPM_REVISION_REQUIRED_FILES,
       formatNpmRevisionPackageRoot,
       pruneNpmRevisions,
       markNpmRevisionActivated,
-    } = await import("../packages/omnyo-app/src/app-update/npm-revision.ts");
+    } = await tsImport(
+      "../packages/omnyo-app/src/app-update/npm-revision.ts",
+      import.meta.url,
+    );
 
     const root = await realpath(
       await mkdtemp(join(tmpdir(), "publisher-runtime-receipts-")),

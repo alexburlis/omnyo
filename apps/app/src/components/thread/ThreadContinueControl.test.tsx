@@ -140,16 +140,17 @@ describe("Thread recovery banner", () => {
         .getByText("Next attempt scheduled.")
         .classList.contains("@max-[32rem]/thread-recovery:block"),
     ).toBe(true);
-    // The countdown restacks through Notice's inline meta wrapper itself; a
-    // block element nested inside that inline span leaves an empty line box.
+
     const countdown = screen.getByText(/Retrying in 15m · attempt 6/);
     expect(
       countdown.classList.contains("@max-[32rem]/thread-recovery:block"),
     ).toBe(false);
+
     const metaBlockSelector = [...notice.classList]
       .filter((token) => token.endsWith("]:block"))
       .map((token) => /:\[&_(.+)\]:block$/u.exec(token)?.[1])
       .find((selector) => selector !== undefined);
+
     expect(metaBlockSelector).toBe("[data-notice-meta]");
     const metaWrapper = notice.querySelector(metaBlockSelector ?? "");
     expect(metaWrapper?.contains(countdown)).toBe(true);

@@ -499,6 +499,7 @@ function AutomationProblemRow({
   const problemLabel = automationProblemLabel(automation);
   const route = routeOf(automation);
   const openOptions = repairTarget === null ? undefined : { editing: true };
+
   const runDisabledReason =
     repairTarget !== null
       ? "Add a prompt before running this automation."

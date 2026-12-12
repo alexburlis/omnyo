@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs as parseNodeArgs } from "node:util";
 
@@ -30,11 +30,24 @@ const DEFAULT_PRIVATE_PLAN_SCRIPT = join(
 
 const DEFAULT_COOLIFY_API = join(homedir(), "bin/coolify-api");
 
-const PACKAGE_MANIFEST_GLOBS = [
-  "apps/*/package.json",
-  "packages/*/package.json",
-  "plugins/*/package.json",
-  "standalone-plugins/*/package.json",
+const WORKSPACE_CONTAINERS = new Set([
+  "apps",
+  "packages",
+  "plugins",
+  "standalone-plugins",
+  "tests",
+  "examples/plugins",
+]);
+
+const PUBLIC_MAC_BUILD_ROOTS = new Set(["apps/desktop", "packages/omnyo-app"]);
+
+const PUBLIC_MAC_PACKAGED_ROOTS = [
+  ...PUBLIC_MAC_BUILD_ROOTS,
+  "apps/app",
+  "apps/server",
+  "apps/cli",
+  "apps/host-daemon",
+  "packages/bundled-plugins",
 ];
 
 function git(repository, args) {
@@ -112,68 +125,121 @@ function loadWorkspaceGraph(repository, revision) {
   const packagesByName = new Map();
   const manifests = new Map();
 
-  let listed = "";
+  const listed = git(repository, [
+    "ls-tree",
+    "-r",
+    "-z",
+    revision,
+    "--",
+    ...WORKSPACE_CONTAINERS,
+  ]);
 
-  try {
-    listed = git(repository, [
-      "ls-tree",
-      "-r",
-      "--name-only",
-      revision,
-      "--",
-      ...PACKAGE_MANIFEST_GLOBS,
-    ]);
-  } catch {
-    return { packagesByName, manifests };
+  const inputs = [];
+
+  for (const entry of listed.split("\0")) {
+    const tab = entry.indexOf("\t");
+    const path = entry.slice(tab + 1);
+
+    if (
+      basename(path) !== "package.json" ||
+      !WORKSPACE_CONTAINERS.has(dirname(dirname(path)))
+    )
+      continue;
+
+    if (basename(dirname(path)).startsWith(".bundled-stage-")) continue;
+    const [mode, type, oid] = entry.slice(0, tab).split(" ");
+
+    if (type !== "blob" || !mode.startsWith("100"))
+      throw new Error("Indirect workspace manifest " + path);
+    inputs.push({ path, oid });
   }
 
-  for (const manifestPath of listed.split("\n").filter(Boolean)) {
-    const raw = tryReadGitFile(repository, revision, manifestPath);
+  const batch = execFileSync("git", ["cat-file", "--batch"], {
+    cwd: repository,
+    timeout: 60_000,
+    maxBuffer: 32 * 1024 * 1024,
+    input: inputs.map(({ oid }) => oid + "\n").join(""),
+  });
 
-    if (!raw) continue;
+  let offset = 0;
+
+  for (const { path: manifestPath, oid } of inputs) {
+    const dir = dirname(manifestPath);
+    const headerEnd = batch.indexOf(10, offset);
+
+    const [hash, type, size] = batch
+      .toString("ascii", offset, headerEnd)
+      .split(" ");
+
+    const end = headerEnd + 1 + Number(size);
+
+    if (
+      hash !== oid ||
+      type !== "blob" ||
+      !Number.isSafeInteger(end) ||
+      batch[end] !== 10
+    )
+      throw new Error("Incomplete workspace manifest " + manifestPath);
+    let manifest;
 
     try {
-      const manifest = JSON.parse(raw);
-      const dir = manifestPath.slice(0, -"/package.json".length);
+      manifest = JSON.parse(batch.toString("utf8", headerEnd + 1, end));
+      offset = end + 1;
+    } catch (error) {
+      throw new Error(
+        `Cannot read workspace manifest ${manifestPath} at ${revision}.`,
+        {
+          cause: error,
+        },
+      );
+    }
 
-      if (typeof manifest?.name === "string" && manifest.name) {
-        packagesByName.set(manifest.name, dir);
-        manifests.set(dir, manifest);
-      }
-    } catch {}
+    if (typeof manifest?.name !== "string" || !manifest.name) {
+      throw new Error(`Missing workspace package name in ${manifestPath}.`);
+    }
+
+    const existing = packagesByName.get(manifest.name);
+
+    if (existing) {
+      throw new Error(
+        `Duplicate workspace package ${manifest.name} in ${existing} and ${dir}.`,
+      );
+    }
+
+    packagesByName.set(manifest.name, dir);
+    manifests.set(dir, manifest);
   }
 
   return { packagesByName, manifests };
 }
 
-function resolveWorkspaceClosure(graph, rootDirs) {
-  const visited = new Set();
-  const queue = [];
+function resolveWorkspaceClosure(graph, rootDirs, buildRoots = new Set()) {
+  const visited = new Set(rootDirs);
 
-  for (const dir of rootDirs) {
-    if (graph.manifests.has(dir)) {
-      visited.add(dir);
-      queue.push(dir);
-    }
-  }
-
-  while (queue.length > 0) {
-    const dir = queue.shift();
+  for (const dir of visited) {
     const manifest = graph.manifests.get(dir);
 
+    if (!manifest) {
+      throw new Error(`Missing workspace manifest ${dir}/package.json.`);
+    }
+
     const deps = {
-      ...manifest?.dependencies,
-      ...manifest?.optionalDependencies,
+      ...(buildRoots.has(dir) ? manifest.devDependencies : {}),
+      ...manifest.dependencies,
+      ...manifest.optionalDependencies,
     };
 
     for (const [depName, spec] of Object.entries(deps)) {
       if (typeof spec !== "string" || !spec.startsWith("workspace:")) continue;
       const depDir = graph.packagesByName.get(depName);
 
-      if (depDir && !visited.has(depDir)) {
-        visited.add(depDir);
-        queue.push(depDir);
+      if (!depDir) {
+        throw new Error(
+          `Missing workspace dependency ${depName} in ${dir}/package.json.`,
+        );
       }
+
+      visited.add(depDir);
     }
   }
 
@@ -220,12 +286,6 @@ function matchesPublicMac(path, macDepDirs) {
   if (path === "apps/mobile/scripts/testflight-distribute.mjs") return false;
 
   if (
-    path.startsWith("apps/desktop/") ||
-    path.startsWith("packages/omnyo-app/") ||
-    path.startsWith("apps/server/") ||
-    path.startsWith("apps/app/") ||
-    path.startsWith("apps/cli/") ||
-    path.startsWith("apps/host-daemon/") ||
     path.startsWith("plugins/") ||
     (path.startsWith("standalone-plugins/") &&
       !path.startsWith("standalone-plugins/test-harness/")) ||
@@ -382,6 +442,59 @@ function discoverRelayBaseline(repository, execCommand = execFileSync) {
   }
 }
 
+function readPrivateIosComparison(repository, headCommit, privatePlan) {
+  if (
+    privatePlan?.schema !== 1 ||
+    privatePlan.status !== "ready" ||
+    privatePlan.sourceCommit !== headCommit ||
+    !Array.isArray(privatePlan.unresolved) ||
+    privatePlan.unresolved.length !== 0 ||
+    !Array.isArray(privatePlan.nativeImpact) ||
+    privatePlan.nativeImpact.some(
+      (entry) => !["macos", "windows", "ios"].includes(entry?.platform),
+    )
+  ) {
+    return null;
+  }
+
+  const evidence = privatePlan.nativeBaselines?.ios;
+  const baseline = tryCommit(repository, evidence?.sourceCommit);
+
+  if (
+    evidence?.status !== "current" ||
+    !baseline ||
+    baseline !== evidence.sourceCommit
+  ) {
+    return null;
+  }
+
+  const impacts = privatePlan.nativeImpact.filter(
+    (entry) => entry.platform === "ios",
+  );
+
+  if (impacts.length === 0) return { baseline, paths: [] };
+
+  if (impacts.length !== 1) return null;
+
+  const [impact] = impacts;
+
+  if (
+    impact.baseline !== baseline ||
+    !Array.isArray(impact.paths) ||
+    !impact.paths.length
+  ) {
+    return null;
+  }
+
+  const changedPaths = new Set(
+    changedFilesBetween(repository, baseline, headCommit),
+  );
+
+  if (impact.paths.some((path) => !changedPaths.has(path))) return null;
+
+  return { baseline, paths: impact.paths };
+}
+
 function loadPrivatePlan(
   repository,
   explicitPath,
@@ -467,21 +580,18 @@ export function classifyPublicChannels({
     throw new Error(`Unable to resolve candidate commit '${head}'.`);
   }
 
-  const headPkgRaw = tryReadGitFile(
-    repository,
-    headCommit,
-    "packages/omnyo-app/package.json",
-  );
-
-  const headVersion = headPkgRaw ? JSON.parse(headPkgRaw)?.version : null;
-
   const graph = loadWorkspaceGraph(repository, headCommit);
+
+  const headVersion =
+    graph.manifests.get("packages/omnyo-app")?.version ?? null;
+
   const appDepDirs = resolveWorkspaceClosure(graph, ["apps/app"]);
 
-  const macDepDirs = resolveWorkspaceClosure(graph, [
-    "apps/desktop",
-    "packages/omnyo-app",
-  ]);
+  const macDepDirs = resolveWorkspaceClosure(
+    graph,
+    PUBLIC_MAC_PACKAGED_ROOTS,
+    PUBLIC_MAC_BUILD_ROOTS,
+  );
 
   const relayDepDirs = resolveWorkspaceClosure(graph, ["apps/relay"]);
 
@@ -492,6 +602,7 @@ export function classifyPublicChannels({
     command,
     matcher,
     baselineHint,
+    changedPaths,
   }) => {
     if (!baseline) {
       return {
@@ -508,11 +619,9 @@ export function classifyPublicChannels({
       };
     }
 
-    const changed = changedFilesBetween(
-      repository,
-      baseline,
-      headCommit,
-    ).filter(matcher);
+    const changed =
+      changedPaths ??
+      changedFilesBetween(repository, baseline, headCommit).filter(matcher);
 
     return {
       id,
@@ -531,71 +640,33 @@ export function classifyPublicChannels({
     };
   };
 
-  const iosPlanImpact = privatePlan?.nativeImpact?.find(
-    (entry) => entry?.platform === "ios",
-  );
+  const hasExplicitIosBase = baselines.ios != null;
 
-  const iosPlanBaseline = tryCommit(
-    repository,
-    privatePlan?.nativeBaselines?.ios?.sourceCommit,
-  );
+  const privateIosComparison = hasExplicitIosBase
+    ? null
+    : readPrivateIosComparison(repository, headCommit, privatePlan);
 
-  const iosBase = baselines.ios ?? iosPlanBaseline;
+  const iosBase = hasExplicitIosBase
+    ? tryCommit(repository, baselines.ios)
+    : (privateIosComparison?.baseline ?? null);
 
-  let internalIosChannel;
-
-  if (!iosBase) {
-    internalIosChannel = {
-      id: "internal-testflight-ios",
-      name: "Internal TestFlight iOS (owner-only)",
-      defaultScope: "required",
-      optInOnly: false,
-      status: "baseline-unknown",
-      baseline: null,
-      candidate: headCommit,
-      changedPaths: [],
-      command: null,
-      reason:
-        "No internal TestFlight iOS baseline resolved (pass --ios-base or --private-plan).",
-    };
-  } else if (iosPlanImpact && !baselines.ios) {
-    const filteredPaths = iosPlanImpact.paths ?? [];
-
-    internalIosChannel = {
-      id: "internal-testflight-ios",
-      name: "Internal TestFlight iOS (owner-only)",
-      defaultScope: "required",
-      optInOnly: false,
-      status: filteredPaths.length > 0 ? "required" : "skip",
-      baseline: iosBase,
-      candidate: headCommit,
-      changedPaths: filteredPaths,
-      command:
-        filteredPaths.length > 0
-          ? `node "${DEFAULT_PRIVATE_PLAN_SCRIPT.replace("private-delivery-plan.mjs", "private-ship.mjs")}" --release`
-          : null,
-      reason:
-        filteredPaths.length > 0
-          ? `${filteredPaths.length} iOS input(s) changed since ${iosBase.slice(0, 10)}.`
-          : `Only non-runtime mobile helper/test files changed since ${iosBase.slice(0, 10)}.`,
-    };
-  } else {
-    internalIosChannel = buildStandardChannel({
-      id: "internal-testflight-ios",
-      name: "Internal TestFlight iOS (owner-only)",
-      baseline: iosBase,
-      command: `node "${DEFAULT_PRIVATE_PLAN_SCRIPT.replace("private-delivery-plan.mjs", "private-ship.mjs")}" --release`,
-      matcher: matchesInternalIos,
-      baselineHint: "No internal TestFlight iOS baseline resolved.",
-    });
-  }
+  const internalIosChannel = buildStandardChannel({
+    id: "internal-testflight-ios",
+    name: "Internal TestFlight iOS (owner-only)",
+    baseline: iosBase,
+    command: `node "${DEFAULT_PRIVATE_PLAN_SCRIPT.replace("private-delivery-plan.mjs", "private-ship.mjs")}" --release`,
+    matcher: matchesInternalIos,
+    changedPaths: privateIosComparison?.paths,
+    baselineHint: hasExplicitIosBase
+      ? "The explicit internal TestFlight iOS baseline did not resolve to a commit."
+      : "No verified internal TestFlight iOS comparison for this candidate (pass --ios-base or a matching --private-plan).",
+  });
 
   const publicMacChannel = buildStandardChannel({
     id: "public-mac",
     name: "Public Mac (macos / public-beta)",
     baseline: baselines.publicMac ?? null,
-    command:
-      'pnpm public:mac-release --prepare --credential-overlay "$HOME/projects/asc-local/.env.asc-skills.1p"',
+    command: `pnpm release:prepare --commit ${headCommit} --version "$VERSION" --output-dir "$OUTPUT" --credential-overlay "$NOTARY_OVERLAY"`,
     matcher: (path) => matchesPublicMac(path, macDepDirs),
     baselineHint:
       "Public Mac baseline unavailable (pass --public-mac-base or run online).",
@@ -769,15 +840,18 @@ export function planReleaseChannels(options, execCommand = execFileSync) {
       : options.offline
         ? null
         : discoverRelayBaseline(repository, execCommand),
-    ios: options.iosBase ? tryCommit(repository, options.iosBase) : null,
+    ios: options.iosBase,
   };
 
-  const privatePlan = loadPrivatePlan(
-    repository,
-    options.privatePlanPath,
-    options.offline,
-    execCommand,
-  );
+  const privatePlan =
+    options.iosBase == null
+      ? loadPrivatePlan(
+          repository,
+          options.privatePlanPath,
+          options.offline,
+          execCommand,
+        )
+      : null;
 
   return classifyPublicChannels({
     repository,

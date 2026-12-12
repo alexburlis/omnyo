@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import {
+  afterMerge,
+  parsePipeline,
+  runPipeline,
+  verifyCheckRuns,
+} from "./prepared-release.mjs";
 import { basename, join } from "node:path";
 import test from "node:test";
 import {
@@ -68,8 +74,32 @@ function createEffects({
   const uploads = new Map();
 
   const effects = {
+    actions: [],
     calls,
     logs,
+    sleep: async () => {},
+    withQueue: async (run) => {
+      calls.push(["queue-in"]);
+
+      try {
+        return await run();
+      } finally {
+        calls.push(["queue-out"]);
+      }
+    },
+    releaseAssets: async () =>
+      effects.releaseMissing
+        ? null
+        : [...uploads].map(([url, hash]) => ({
+            name: basename(url),
+            state: "uploaded",
+            digest: "sha256:" + hash,
+          })),
+    rename: async (from, to) => {
+      assert.ok(files.has(from));
+      files.set(to, files.get(from));
+      files.delete(from);
+    },
     files,
     log: (line) => logs.push(line),
     git: async (args) => {
@@ -97,14 +127,19 @@ function createEffects({
     exists: async (path) => files.has(path),
     modifiedAt: async () => clock + 1,
     now: () => clock,
+    advance: (ms) => {
+      clock += ms;
+    },
     listDirectory: async () => [],
     makeDirectory: async (path) => calls.push(["mkdir", path]),
     copyFile: async (from, to) => {
       calls.push(["copy", from, to]);
       files.set(to, files.get(from) ?? "");
     },
-    prepareRuntime: async ({ outputDirectory }) =>
-      files.set(`${outputDirectory}/runtime-prepared.json`, "{}"),
+    prepareRuntime: async ({ outputDirectory }) => {
+      files.set(outputDirectory + "/runtime-prepared.json", "{}");
+      files.set(outputDirectory + "/runtime/dist/runtime-identity.json", "{}");
+    },
     refreshRuntimeIdentity: async () => {
       calls.push(["refresh-runtime-identity"]);
     },
@@ -119,7 +154,7 @@ function createEffects({
       return feed;
     },
     downloadSha256: async (url, { allowMissing = false } = {}) => {
-      calls.push([allowMissing ? "probe" : "download", url]);
+      calls.push(["download", url]);
 
       if (hashes.has(url)) return hashes.get(url);
 
@@ -130,9 +165,14 @@ function createEffects({
     },
     corrupt: (url) => hashes.set(url, "different"),
     exec: async (action, { allowFailure = false } = {}) => {
+      effects.actions.push(action);
       calls.push(["exec", ...action.argv]);
 
-      if (action.argv.includes("scripts/public-mac-notary.mjs"))
+      if (action.argv.includes("submit"))
+        files.set("/out/notary-submission.json", "{}");
+
+      if (action.argv.includes("finish")) {
+        files.set("/out/" + zip, files.get("/out/submitted.zip"));
         files.set(
           "/out/notary-result.json",
           JSON.stringify({
@@ -149,9 +189,10 @@ function createEffects({
             },
           }),
         );
+      }
 
       if (action.argv.includes("desktop:public-update-feed"))
-        files.set(`/out/${FEED_NAME}`, "feed");
+        files.set(action.argv[action.argv.indexOf("--output") + 1], "feed");
 
       if (action.argv[0] === "gh" && action.argv[2] === "upload") {
         const file = action.argv[4];
@@ -345,17 +386,7 @@ test("plan prints every step and runs nothing", async () => {
 
   assert.match(plan, /Mode: plan/u);
   assert.match(plan, /0\.46\.365\+private\.1 \(a{40}\)/u);
-  assert.match(
-    plan,
-    /OMNYO_RUNTIME_MAC_SIGNING_TEAM=Z7T4C33A35 OMNYO_DESKTOP_RELEASE_CHANNEL=public-beta pnpm exec turbo/u,
-  );
-  assert.match(
-    plan,
-    /OMNYO_DESKTOP_RELEASE_CHANNEL=public-beta pnpm run desktop:build/u,
-  );
-  assert.match(plan, /\/overlay\.env -- node scripts\/public-mac-notary\.mjs/u);
   assert.match(plan, /omnyo-0\.46\.365-arm64\.zip/u);
-  assert.match(plan, /gh release upload macos .*Omnyo-macOS\.zip --clobber/u);
   assert.deepEqual(
     effects.calls.filter(([kind]) => kind !== "git"),
     [],
@@ -382,7 +413,32 @@ test("prepare omits every publish action", async () => {
 
   const executed = effects.calls.filter(([kind]) => kind === "exec");
 
-  assert.ok(executed.length > 0);
+  const runtime = effects.actions.find((action) =>
+    action.argv.includes("turbo"),
+  );
+
+  assert.deepEqual(runtime.env, {
+    OMNYO_RUNTIME_MAC_SIGNING_TEAM: "Z7T4C33A35",
+    OMNYO_DESKTOP_RELEASE_CHANNEL: "public-beta",
+  });
+
+  const desktop = effects.actions.find((action) =>
+    action.argv.includes("desktop:build"),
+  );
+
+  assert.equal(desktop.env.OMNYO_DESKTOP_RELEASE_CHANNEL, "public-beta");
+
+  const protectedActions = effects.actions.filter((action) =>
+    action.argv.includes("/overlay.env"),
+  );
+
+  assert.equal(protectedActions.length, 3);
+  assert.ok(
+    protectedActions.every(
+      (action) =>
+        action.redact === true && action.argv[0] === "/usr/local/bin/op",
+    ),
+  );
   assert.equal(
     executed.some((call) => call.includes("gh")),
     false,
@@ -476,6 +532,7 @@ test("promotion reconciles matching immutable uploads and refuses different byte
     );
 
   assert.equal(uploadedZip(), false);
+  assert.ok(!effects.calls.some((call) => call.includes("upload")));
 
   effects.calls.length = 0;
   effects.corrupt(
@@ -855,37 +912,76 @@ test("buildSteps includes redacted relay public asset sync before uploading feed
   ]);
 });
 
-test("promote skips pre-upload HTTP probe when releaseAssetStatus reports missing asset", async () => {
-  const base = createEffects();
-
-  const effects = {
-    ...base,
-    releaseAssetStatus: async (_repo, _tag, assetName) => {
-      base.calls.push(["asset-status", assetName]);
-
-      return { status: "missing" };
-    },
+test("rejects ambiguous GitHub state before any upload", async () => {
+  const effects = createEffects();
+  await run(["--prepare"], effects);
+  effects.releaseAssets = async () => [{ name: zip, state: "starter" }];
+  await assert.rejects(run(["--promote"], effects), /Ambiguous release asset/u);
+  effects.releaseAssets = async () => {
+    throw new Error("metadata unavailable");
   };
 
-  await run(["--prepare"], effects);
+  await assert.rejects(run(["--promote"], effects), /metadata unavailable/u);
+  assert.ok(!effects.calls.some((call) => call.includes("gh")));
+});
+
+test("wait releases the queue and resumes without another build or submission", async () => {
+  const effects = createEffects();
+  const original = effects.exec;
+  effects.exec = (action, opts) => {
+    if (action.argv.includes("wait")) {
+      assert.deepEqual(
+        effects.calls.filter(([kind]) => kind.startsWith("queue")),
+        [["queue-in"], ["queue-out"]],
+      );
+      throw new Error("wait timed out");
+    }
+
+    return original(action, opts);
+  };
+
+  await assert.rejects(run(["--prepare"], effects), /wait timed out/u);
   effects.calls.length = 0;
-
-  await runRelease({
-    root,
-    argv: ["--promote", "--output-dir", "/out"],
-    effects,
-    env: testEnv,
-    repository: "owner/releases",
-  });
-
-  const probeCall = effects.calls.find(
-    ([kind, target]) => kind === "probe" && target.endsWith(`/${zip}`),
-  );
-
-  assert.equal(probeCall, undefined);
+  effects.exec = original;
+  effects.files.delete("/repo/apps/desktop/release/" + zip);
+  await run(["--resume"], effects);
   assert.ok(
-    effects.calls.some(
-      ([kind, asset]) => kind === "asset-status" && asset === zip,
+    !effects.calls.some(
+      (call) => call.includes("submit") || call.includes("desktop:build"),
+    ),
+  );
+  assert.ok(effects.calls.some((call) => call.includes("finish")));
+  assert.equal(effects.files.get("/out/" + zip), archive);
+  effects.calls.length = 0;
+  await run(["--ready"], effects);
+  assert.ok(!effects.calls.some(([kind]) => kind !== "git"));
+  effects.files.set(
+    "/out/notary-job.json",
+    JSON.stringify({
+      sourceCommit: commit,
+      nativeRelease: { tools: { xcrun: "unexpected" } },
+    }),
+  );
+  await assert.rejects(run(["--resume"], effects), /Notary job differs/u);
+});
+
+test("promotion stops before clobbering a modified alias or feed", async () => {
+  const effects = createEffects();
+  await run(["--prepare"], effects);
+  const original = effects.exec;
+  effects.exec = async (action, opts) => {
+    const result = await original(action, opts);
+
+    if (action.argv.includes("/out/" + zip))
+      effects.files.set("/out/" + FEED_NAME, "swapped");
+
+    return result;
+  };
+
+  await assert.rejects(run(["--promote"], effects), /asset changed/u);
+  assert.ok(
+    !effects.calls.some(
+      (call) => call.includes("upload") && call.includes("/out/" + FEED_NAME),
     ),
   );
 });
@@ -931,4 +1027,307 @@ test("rejects --host-signing-overlay inside the checkout", async () => {
     run(["--plan", "--host-signing-overlay", "/repo/signing.1p"], effects),
     /host signing credential overlay must be outside the checkout/u,
   );
+});
+
+const pipelineFixture = () => {
+  const effects = createEffects();
+
+  const args = [
+    "--commit",
+    commit,
+    "--version",
+    version,
+    "--output-dir",
+    "/out",
+  ];
+
+  const runMode = (mode, extra = [], env = testEnv) =>
+    runPipeline({
+      root,
+      argv: [
+        mode,
+        ...args,
+        ...(mode === "prepare" ? ["--credential-overlay", "/overlay.env"] : []),
+        ...extra,
+      ],
+      effects,
+      env,
+    });
+
+  Object.assign(effects, {
+    protect: async () => {},
+    queue: effects.withQueue,
+    verifyLocally: async () => {
+      effects.calls.push(["verify-locally"]);
+    },
+    checkGithub: async (sha) => {
+      assert.equal(sha, commit);
+      effects.calls.push(["check-github"]);
+    },
+    ios: async ({ verifyOnly }) => {
+      effects.calls.push(["ios", verifyOnly]);
+
+      return { iosBuild: 123 };
+    },
+  });
+
+  return { effects, runMode };
+};
+
+test("a prepared release overlaps checks with the Apple wait and measures the entire promotion", async () => {
+  const { effects, runMode } = pipelineFixture();
+  const apple = Promise.withResolvers();
+  const checked = Promise.withResolvers();
+  const original = effects.exec;
+  effects.exec = async (action, options) => {
+    if (action.argv.includes("wait")) {
+      apple.resolve();
+      await checked.promise;
+    }
+
+    if (action.argv.includes("finish"))
+      assert.ok(effects.files.has("/out/checks.json"));
+
+    return original(action, options);
+  };
+
+  effects.verifyLocally = async () => {
+    await apple.promise;
+    checked.resolve();
+  };
+
+  const ios = ["--ios-job", "/protected/job.json"];
+  await runMode("prepare", ios);
+  assert.ok(
+    effects.calls.some(([kind, verifyOnly]) => kind === "ios" && !verifyOnly),
+  );
+  assert.ok(!effects.calls.some((call) => call.includes("upload")));
+  effects.calls.length = 0;
+  effects.verifyLocally = () => assert.fail("should reuse the local checks");
+  await runMode("prepare", ios);
+  const ready = await runMode("ready", ios);
+  assert.equal(ready.archive.sha256, digest(archive));
+  assert.equal(ready.iosBuild, 123);
+  assert.ok(!effects.calls.some(([kind]) => kind === "exec"));
+  const queued = effects.withQueue;
+  effects.withQueue = async (work) => {
+    effects.advance(120001);
+
+    return queued(work);
+  };
+
+  const timing = await runMode("publish", ios);
+  assert.equal(timing.met, false);
+  assert.equal(timing.elapsedMs, 120001);
+  assert.ok(
+    effects.calls
+      .filter(([kind]) => kind === "exec")
+      .every(([, cmd]) => cmd === "gh"),
+  );
+  assert.equal(effects.calls.filter(([kind]) => kind === "download").length, 3);
+  assert.ok(
+    effects.calls
+      .filter(([kind]) => kind === "ios")
+      .every(([, verifyOnly]) => verifyOnly),
+  );
+});
+
+test("incomplete checks, channel drift, stale proof and implicit relay writes stop publication", async () => {
+  const { effects, runMode } = pipelineFixture();
+  await runMode("prepare");
+  await assert.rejects(
+    runMode("publish", ["--ios-job", "/job"]),
+    /Local verification differs/u,
+  );
+  await assert.rejects(
+    runMode("publish", [], {
+      ...testEnv,
+      PUBLIC_ASSET_UPLOAD_TOKEN: "fixture",
+    }),
+    /Relay upload permission/u,
+  );
+  const check = effects.checkGithub;
+  effects.checkGithub = () => {
+    throw new Error("checks pending");
+  };
+
+  await assert.rejects(runMode("publish"), /checks pending/u);
+  effects.checkGithub = check;
+  const receipt = JSON.parse(effects.files.get("/out/checks.json"));
+  effects.files.set(
+    "/out/checks.json",
+    JSON.stringify({ ...receipt, sourceCommit: "e".repeat(40) }),
+  );
+  await assert.rejects(runMode("publish"), /Local verification differs/u);
+  assert.ok(!effects.calls.some((call) => call.includes("upload")));
+});
+
+test("a failed check leaves no ready receipt and retries without rebuilding or resubmitting", async () => {
+  const { effects, runMode } = pipelineFixture();
+  const original = effects.verifyLocally;
+  effects.verifyLocally = () => {
+    throw new Error("tests failed");
+  };
+
+  await assert.rejects(runMode("prepare"), /tests failed/u);
+  assert.ok(!effects.files.has("/out/checks.json"));
+  assert.ok(!effects.files.has("/out/prepared-release.json"));
+  effects.verifyLocally = original;
+  await runMode("prepare");
+  assert.equal(
+    effects.calls.filter((call) => call.includes("submit")).length,
+    1,
+  );
+  assert.equal(
+    effects.calls.filter((call) => call.includes("desktop:build")).length,
+    1,
+  );
+  assert.equal((await runMode("publish")).met, true);
+});
+
+test("only exact-commit green analysis coverage qualifies; additional failures still block", () => {
+  const runs = ["actions", "c-cpp", "javascript-typescript", "python"].map(
+    (lang) => ({
+      name: "Analyze (" + lang + ")",
+      head_sha: commit,
+      app: { slug: "github-actions" },
+      status: "completed",
+      conclusion: "success",
+    }),
+  );
+
+  verifyCheckRuns(runs, commit);
+
+  for (const actual of [
+    runs.slice(1),
+    runs.map((run) => ({ ...run, head_sha: "e".repeat(40) })),
+    [...runs, { ...runs[0], name: "CI", conclusion: "failure" }],
+    [...runs, { ...runs[0], name: "test", status: "queued", conclusion: null }],
+  ])
+    assert.throws(() => verifyCheckRuns(actual, commit), /check/u);
+});
+
+test("after-merge preparation follows one reviewed tree only in a clean linked checkout", async () => {
+  const merged = "e".repeat(40);
+  const effects = createEffects({ remoteCommit: merged });
+  const git = effects.git;
+  let changed = false;
+  effects.git = async (args) => {
+    if (args[1] === "--absolute-git-dir") return "/repo/.git/worktrees/release";
+
+    if (args[1] === "--path-format=absolute") return "/repo/.git";
+
+    if (changed && args[1] === merged + "^{tree}") return "other tree";
+
+    return git(args);
+  };
+
+  const info = {
+    state: "OPEN",
+    headRefOid: commit,
+    baseRefName: "main",
+    mergeCommit: { oid: merged },
+    isCrossRepository: false,
+  };
+
+  effects.pr = async () => info;
+  effects.sleep = async () => {
+    info.state = "MERGED";
+  };
+
+  assert.equal(await afterMerge(effects, 42, commit), merged);
+  assert.ok(
+    effects.calls.some(
+      ([kind, cmd, flag, sha]) =>
+        kind === "git" &&
+        cmd === "switch" &&
+        flag === "--detach" &&
+        sha === merged,
+    ),
+  );
+  effects.calls.length = 0;
+  changed = true;
+  await assert.rejects(
+    afterMerge(effects, 42, commit),
+    /differs from the reviewed tree/u,
+  );
+  info.headRefOid = merged;
+  await assert.rejects(afterMerge(effects, 42, commit), /closed or changed/u);
+  assert.ok(!effects.calls.some((call) => call.includes("switch")));
+});
+
+test("a prepared candidate cannot bypass the pipeline by dropping its checks file", async () => {
+  const { effects, runMode } = pipelineFixture();
+  await runMode("prepare");
+  effects.files.delete("/out/checks.json");
+  await assert.rejects(
+    runRelease({
+      root,
+      argv: ["--promote", "--output-dir", "/out"],
+      effects,
+      env: testEnv,
+    }),
+    /release:publish/u,
+  );
+  await assert.rejects(runMode("publish"));
+  assert.ok(!effects.calls.some((call) => call.includes("upload")));
+});
+
+test("rechecks pinned assets at readiness and before the relay write", async () => {
+  const { effects, runMode } = pipelineFixture();
+  const relay = ["--relay-assets"];
+  let checked = 0;
+  effects.verifyRelaySnapshot = async ({ manifestSha256 }) => {
+    assert.equal(manifestSha256, digest("{}"));
+
+    if (++checked === 3) throw new Error("relay changed");
+  };
+
+  await runMode("prepare", relay);
+  await runMode("ready", relay);
+  assert.equal(checked, 1);
+  await assert.rejects(
+    runMode("publish", relay, {
+      ...testEnv,
+      PUBLIC_ASSET_UPLOAD_TOKEN: "fixture",
+    }),
+    /relay changed/u,
+  );
+  assert.equal(checked, 3);
+  assert.ok(
+    !effects.calls.some(
+      (call) => call.includes("upload") && call.includes("/out/" + FEED_NAME),
+    ),
+  );
+});
+
+test("publish requires exact source and version, and cannot arm a merge or sign", () => {
+  const args = [
+    "--commit",
+    commit,
+    "--version",
+    version,
+    "--output-dir",
+    "/out",
+  ];
+
+  for (const flags of [
+    args.slice(2),
+    [...args.slice(0, 2), ...args.slice(4)],
+    [...args, "--after-pr", "42"],
+    [...args, "--credential-overlay", "/external"],
+    [...args, "--skip-checks"],
+  ])
+    assert.throws(() => parsePipeline(["publish", ...flags]));
+});
+
+test("readiness refuses an immutable asset collision without mutation", async () => {
+  const { effects, runMode } = pipelineFixture();
+  await runMode("prepare");
+  effects.calls.length = 0;
+  effects.releaseAssets = async () => [
+    { name: zip, state: "uploaded", digest: "sha256:" + digest("other bytes") },
+  ];
+  await assert.rejects(runMode("ready"), /differs from the local file/u);
+  assert.ok(!effects.calls.some(([kind]) => kind === "exec"));
 });

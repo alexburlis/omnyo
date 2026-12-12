@@ -22,6 +22,7 @@ import {
   preparePublicRuntime,
   refreshPublicRuntimeIdentity,
   verifyBundledHostArtifactSignature,
+  verifyRelaySnapshot,
 } from "./public-runtime-checkpoint.mjs";
 
 const sourceCommit = "a".repeat(40);
@@ -93,6 +94,79 @@ async function fixture(
     outputDirectory: join(root, "out"),
   };
 }
+
+async function relayFixture(t) {
+  const f = await fixture(t);
+  const assets = join(f.packageRoot, "app/dist/assets");
+  await mkdir(assets);
+  await writeFile(join(assets, "main.js"), "export default 1;\n");
+  await writeFile(join(assets, "main.js.br"), "compressed fixture");
+  await refreshPublicRuntimeIdentity({ ...f, identity });
+  await preparePublicRuntime({ ...f, identity });
+
+  const runtime = join(f.outputDirectory, "runtime");
+  const manifest = join(runtime, "dist/runtime-identity.json");
+
+  const manifestSha256 = createHash("sha256")
+    .update(await readFile(manifest))
+    .digest("hex");
+
+  return {
+    assets: join(runtime, "app/dist/assets"),
+    manifest,
+    options: { outputDirectory: f.outputDirectory, identity, manifestSha256 },
+  };
+}
+
+test("verifies the relay snapshot and rejects modified compressed bytes", async (t) => {
+  const { assets, options } = await relayFixture(t);
+  await verifyRelaySnapshot(options);
+  await writeFile(join(assets, "main.js.br"), "modified fixture");
+
+  await assert.rejects(
+    verifyRelaySnapshot(options),
+    /digest mismatch: .*main\.js\.br/u,
+  );
+});
+
+test("rejects extra relay assets and indirect files", async (t) => {
+  const { assets, options } = await relayFixture(t);
+  const extra = join(assets, "extra.js.br");
+  await writeFile(extra, "unexpected compressed fixture");
+  await assert.rejects(
+    verifyRelaySnapshot(options),
+    /Unexpected relay snapshot entry: .*extra\.js\.br/u,
+  );
+  await rm(extra);
+
+  const main = join(assets, "main.js");
+  await rm(main);
+  await symlink("main.js.br", main);
+  await assert.rejects(
+    verifyRelaySnapshot(options),
+    /Unexpected relay snapshot entry: .*main\.js/u,
+  );
+});
+
+test("compares the relay manifest to the selected release and pinned bytes", async (t) => {
+  const { manifest, options } = await relayFixture(t);
+
+  for (const changed of [{ version: "1.0.184" }, { protocolVersion: 269 }]) {
+    await assert.rejects(
+      verifyRelaySnapshot({
+        ...options,
+        identity: { ...identity, ...changed },
+      }),
+      /manifest differs from the selected release/u,
+    );
+  }
+
+  await writeFile(manifest, (await readFile(manifest, "utf8")) + "\n");
+  await assert.rejects(
+    verifyRelaySnapshot(options),
+    /manifest differs from the prepared digest/u,
+  );
+});
 
 test("freezes the verified inventory without dependencies and survives later workspace changes", async (t) => {
   const f = await fixture(t);

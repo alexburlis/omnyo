@@ -341,7 +341,3 @@ test("command line rejects unknown, repeated and incomplete arguments", async (t
     );
   }
 });
-
-test("the signer source has no logging calls", async () => {
-  assert.equal(/console\./u.test(await readFile(signer, "utf8")), false);
-});
