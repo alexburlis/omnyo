@@ -184,3 +184,42 @@ it("retains a local archive across mounts and resurfaces a changed review reques
     next.lifecycle.unmount();
   }
 });
+
+it("keeps the review source mounted when the viewer lookup fails", async () => {
+  const app = await loadPluginApp(() => import("../app"));
+  const source = app.needsYouSources.find((entry) => entry.id === "review-requests");
+
+  if (!source) throw new Error("Missing real review source");
+  const useSourceItems = source.useItems;
+  let rejectViewer: (reason: Error) => void = () => {};
+
+  const viewer = new Promise<never>((_resolve, reject) => {
+    rejectViewer = reject;
+  });
+
+  function Source() {
+    return <output aria-label="Review count">{useSourceItems().length}</output>;
+  }
+
+  const slot = renderSlot(
+    { component: Source },
+    {},
+    {
+      rpc: {
+        status: () => status,
+        viewer: () => viewer,
+        listItems: () => ({ items: [pull(1, "acme/alpha")] }),
+      },
+    },
+  );
+
+  try {
+    await waitFor(() =>
+      expect(slot.inspection.rpcCalls.some((call) => call.method === "viewer")).toBe(true),
+    );
+    await act(async () => rejectViewer(new Error("Service unavailable")));
+    expect(slot.getByLabelText("Review count").textContent).toBe("0");
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
