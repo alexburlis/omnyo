@@ -118,4 +118,36 @@ describe("loadRemoteServerPage", () => {
     expect(harness.shownErrors).toHaveLength(0);
     expect(harness.warnings).toHaveLength(0);
   });
+
+  it("runs beforeLoad before navigating and skips loadUrl if superseded", async () => {
+    const order: string[] = [];
+
+    const harness = createHarness({
+      beforeLoad: async () => {
+        order.push("cookie");
+      },
+      loadUrl: vi.fn(async () => {
+        order.push("loadUrl");
+      }),
+      serverUrl: "http://127.0.0.1:38886",
+    });
+
+    await expect(loadRemoteServerPage(harness)).resolves.toBe(true);
+    expect(order).toEqual(["cookie", "loadUrl"]);
+
+    let current = true;
+    const supersededLoadUrl = vi.fn(async () => {});
+
+    const superseded = createHarness({
+      beforeLoad: async () => {
+        current = false;
+      },
+      isCurrent: () => current,
+      loadUrl: supersededLoadUrl,
+      serverUrl: "http://127.0.0.1:38886",
+    });
+
+    await expect(loadRemoteServerPage(superseded)).resolves.toBe(false);
+    expect(supersededLoadUrl).not.toHaveBeenCalled();
+  });
 });

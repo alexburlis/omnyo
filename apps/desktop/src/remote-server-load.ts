@@ -10,6 +10,7 @@ interface RemoteServerStartupError {
 }
 
 export interface LoadRemoteServerPageArgs {
+  beforeLoad?: () => Promise<void>;
   isCurrent(): boolean;
   loadStartupError(args: RemoteServerStartupError): Promise<void>;
   loadUrl(args: { url: string }): Promise<void>;
@@ -39,6 +40,14 @@ export async function loadRemoteServerPage(
   args: LoadRemoteServerPageArgs,
 ): Promise<boolean> {
   try {
+    if (args.beforeLoad !== undefined) {
+      await args.beforeLoad();
+
+      if (!args.isCurrent()) {
+        return false;
+      }
+    }
+
     await args.loadUrl({ url: args.serverUrl });
 
     return true;

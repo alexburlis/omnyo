@@ -1648,13 +1648,23 @@ async function refreshSystemConfig(
 }
 
 function createRemoteSystemConfigSync(serverUrl: string): SystemConfigSync {
+  const baseFetch = (input: RequestInfo | URL, init?: RequestInit) =>
+    net.fetch(input as string | Request, {
+      ...init,
+      credentials: "include",
+    });
+
+  const fetchImpl = isLoopbackServerUrl(serverUrl)
+    ? buildDesktopLocalFetch({
+        dataDir: localAuthDataDirForServer(serverUrl),
+        fetchImpl: baseFetch,
+        serverUrl,
+      })
+    : baseFetch;
+
   function refresh(): void {
     void refreshSystemConfig({
-      fetchImpl: (input, init) =>
-        net.fetch(input as string | Request, {
-          ...init,
-          credentials: "include",
-        }),
+      fetchImpl,
       serverUrl,
     });
   }
@@ -2667,6 +2677,18 @@ async function loadRemoteServerTarget(
   isCurrent: () => boolean,
 ): Promise<boolean> {
   const loaded = await loadRemoteServerPage({
+    ...(isLoopbackServerUrl(serverUrl)
+      ? {
+          beforeLoad: async () => {
+            await installLocalServerSessionCookie({
+              cookies: session.defaultSession.cookies,
+              dataDir: localAuthDataDirForServer(serverUrl),
+              serverUrl,
+              windowUrl: serverUrl,
+            });
+          },
+        }
+      : {}),
     isCurrent,
     loadStartupError,
     loadUrl: loadWindowUrl,
