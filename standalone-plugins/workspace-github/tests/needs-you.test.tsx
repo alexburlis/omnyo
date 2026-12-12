@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, waitFor } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import type { ExperimentalNeedsYouItem } from "@omnyo/plugin-sdk";
 import type { Item } from "../app-logic";
-import { resetGithubReadModelsForTest } from "../data";
+import { resetGithubReadModelsForTest, viewerModels } from "../data";
 
 function pull(number: number, repo: string, reviewer = "octocat"): Item {
   return {
@@ -106,6 +106,51 @@ it("contributes only the owner's requested reviews globally, with local Archive 
     ).toBe(true);
   } finally {
     slot.lifecycle.unmount();
+  }
+});
+
+it("reports an unavailable GitHub viewer while keeping the review source mounted", async () => {
+  const app = await loadPluginApp(() => import("../app"));
+  const source = app.needsYouSources.find((entry) => entry.id === "review-requests");
+
+  if (!source) throw new Error("Missing real review source");
+  const useSourceItems = source.useItems;
+
+  function Source() {
+    const items = useSourceItems();
+
+    return <output aria-label="Review source">{items.length}</output>;
+  }
+
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+  const slot = renderSlot(
+    { component: Source },
+    {},
+    {
+      rpc: {
+        status: () => status,
+        viewer: async () => {
+          throw new Error("No connected host daemon");
+        },
+        listItems: () => ({ items: [pull(1, "acme/alpha")] }),
+      },
+    },
+  );
+
+  try {
+    await waitFor(() =>
+      expect(viewerModels.getSnapshot("viewer").error).toBe("No connected host daemon"),
+    );
+    expect(slot.getByLabelText("Review source").textContent).toBe("0");
+    expect(warn.mock.calls).toEqual([
+      [
+        "[plugin:workspace-github] needsYou:review-requests unavailable: GitHub owner identity lookup failed",
+      ],
+    ]);
+  } finally {
+    slot.lifecycle.unmount();
+    warn.mockRestore();
   }
 });
 

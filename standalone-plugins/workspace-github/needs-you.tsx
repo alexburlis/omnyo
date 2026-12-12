@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ExperimentalNeedsYouItem } from "@omnyo/plugin-sdk";
 import { experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
 import { useItems, useStatus, useViewer } from "./data.js";
@@ -23,11 +23,19 @@ function readDismissed(viewer: string): string[] {
 export function useGithubNeedsYouItems(): readonly ExperimentalNeedsYouItem[] {
   const navigate = experimental_useAppNavigate();
   const { items, error } = useItems();
-  const { login: viewer, failed } = useViewer();
+  const { login: viewer, failed: viewerUnavailable } = useViewer();
   const { status, error: statusError } = useStatus();
   const [revision, setRevision] = useState(0);
 
-  const available = !error && !failed && !statusError;
+  useEffect(() => {
+    if (viewerUnavailable) {
+      console.warn(
+        "[plugin:workspace-github] needsYou:review-requests unavailable: GitHub owner identity lookup failed",
+      );
+    }
+  }, [viewerUnavailable]);
+
+  const available = !error && !viewerUnavailable && !statusError;
 
   const dismissed = useMemo(() => {
     void revision;
