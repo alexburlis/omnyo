@@ -1457,9 +1457,6 @@ function MachineRowNote({
   if (items.some((item) => item.status.startupUpdateError !== undefined)) {
     return (
       <>
-        <RowStateCaption state="failed">
-          Automatic CLI update failed
-        </RowStateCaption>
         <RowStateControl
           state="failed"
           actionIcon={RETRY_ACTION_ICON as IconName}
@@ -1557,6 +1554,11 @@ export function MachineUpdateRow({
   const expandable = items.length > 0;
   const detailId = `updates-machine-detail-${host.id}`;
 
+  const startupError = machine.statusError
+    ? machine.startupCheckError
+    : items.find((item) => item.status.startupUpdateError)?.status
+        .startupUpdateError;
+
   const providerInfoFor = (provider: string) =>
     providerRoster?.find((candidate) => candidate.id === provider);
 
@@ -1642,6 +1644,16 @@ export function MachineUpdateRow({
             </span>
           )}
         </span>
+        {daemon === null &&
+        startupError &&
+        (!expanded || machine.statusError) ? (
+          <span
+            role="alert"
+            className="col-span-2 min-w-0 pl-9 text-xs text-destructive-text [overflow-wrap:anywhere]"
+          >
+            {startupError}
+          </span>
+        ) : null}
       </div>
       <CollapsibleContent id={detailId} data-updates-machine-detail>
         <div className="border-t border-border-seam bg-muted/25 py-2 pr-4 pl-[3.25rem]">

@@ -23,6 +23,7 @@ import { hostProviderCliStatusQueryKey } from "@/hooks/queries/query-keys";
 import { SESSION_STATIC_QUERY_POLICY } from "@/hooks/queries/query-policies";
 import { useSystemVersion } from "@/hooks/queries/system-queries";
 import { hostCanRetryUpdate } from "@/lib/host-update-status";
+import { asHttpError, getHttpErrorMessage } from "@/lib/http-error";
 import { sdk } from "@/lib/sdk";
 
 export interface UpdateInventoryMachine {
@@ -30,6 +31,7 @@ export interface UpdateInventoryMachine {
   providerStatus: ProviderCliStatusResponse | null;
   statusPending: boolean;
   statusError: boolean;
+  startupCheckError?: string | null;
   statusFetching: boolean;
   issues: ProviderCliIssue[];
   canRetryDaemonUpdate: boolean;
@@ -110,6 +112,7 @@ export function useUpdateInventory(): UpdateInventory {
 
   const machines: UpdateInventoryMachine[] = updateHosts.map((host) => {
     const statusQuery = providerStatusByHostId.get(host.id);
+    const error = asHttpError(statusQuery?.error);
     const providerStatus = statusQuery?.data ?? null;
 
     const issues =
@@ -122,6 +125,10 @@ export function useUpdateInventory(): UpdateInventory {
       providerStatus,
       statusPending: statusQuery?.isPending ?? false,
       statusError: statusQuery?.isError ?? false,
+      startupCheckError:
+        error?.code === "provider_cli_startup_failed"
+          ? getHttpErrorMessage(error)
+          : null,
       statusFetching: statusQuery?.isFetching ?? false,
       issues,
       canRetryDaemonUpdate: hostCanRetryUpdate(host),

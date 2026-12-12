@@ -24,7 +24,7 @@ import {
   reserveHostUpdateDrain,
 } from "./server-update-drain.js";
 
-const PROVIDER_CLI_PAUSE_TIMEOUT_MS = 30_000;
+const PROVIDER_CLI_START_TIMEOUT_MS = 30_000;
 
 const PROVIDER_CLI_OPERATION_TIMEOUT_MS = 15 * 60_000;
 
@@ -170,12 +170,19 @@ function finishInstallation(
     );
 
   if (!success && !operation.events.some((event) => event.type === "error")) {
+    const result = operation.events.find((event) => event.type === "completed");
+
+    const reason = result?.signal
+      ? `The installer stopped with signal ${result.signal}.`
+      : result && result.exitCode !== null
+        ? `The installer exited with code ${result.exitCode}.`
+        : "The installer returned no result.";
+
     emit(job, {
       type: "error",
       provider: job.request.providerId,
       code: "provider_cli_install_failed",
-      message:
-        "The CLI update failed. Chats have resumed. Review the update log, then try again.",
+      message: reason,
     });
   }
 }
@@ -303,6 +310,29 @@ async function observeInstallation(
   }
 }
 
+function assertNoRunningChats(deps: AppDeps, hostId: string): void {
+  const runningThreads = listActiveThreadsForHost(deps, hostId);
+
+  if (runningThreads.length > 0) {
+    throw new ApiError(
+      409,
+      "threads_running",
+      `${String(runningThreads.length)} chat${runningThreads.length === 1 ? " is" : "s are"} running on this machine. Use Force update to pause chats and update now.`,
+      { details: { runningThreadCount: runningThreads.length } },
+    );
+  }
+}
+
+function assertServerNotRestarting(deps: AppDeps): void {
+  if (isServerRestartDraining(deps.db)) {
+    throw new ApiError(
+      409,
+      "runtime_update_busy",
+      "An Omnyo update is already in progress. Wait for it to finish, then retry the CLI update.",
+    );
+  }
+}
+
 async function runInstallation(deps: AppDeps, job: UpdateJob): Promise<void> {
   await serializeProviderInstallation(deps, job.request.hostId, async () => {
     if (job.state.kind === "reconciling") {
@@ -314,32 +344,13 @@ async function runInstallation(deps: AppDeps, job: UpdateJob): Promise<void> {
 
     assertCurrentWorker(deps, job.request.hostId);
 
-    if (isServerRestartDraining(deps.db)) {
-      throw new ApiError(
-        409,
-        "runtime_update_busy",
-        "An Omnyo update is already in progress. Wait for it to finish, then retry the CLI update.",
-      );
-    }
-
     const force = job.request.confirmInterruptingThreads === true;
 
-    if (!force) {
-      const runningThreads = listActiveThreadsForHost(deps, job.request.hostId);
-
-      if (runningThreads.length > 0) {
-        throw new ApiError(
-          409,
-          "threads_running",
-          `${String(runningThreads.length)} chat${runningThreads.length === 1 ? " is" : "s are"} running on this machine. Use Force update to pause chats and update now.`,
-          { details: { runningThreadCount: runningThreads.length } },
-        );
-      }
-    }
+    if (force) assertServerNotRestarting(deps);
 
     const releaseDrain = reserveHostUpdateDrain(deps.db, job.request.hostId);
     job.state = { kind: "running", releaseDrain };
-    const deadline = Date.now() + PROVIDER_CLI_PAUSE_TIMEOUT_MS;
+    const deadline = Date.now() + PROVIDER_CLI_START_TIMEOUT_MS;
 
     if (force) {
       try {
@@ -384,6 +395,9 @@ async function runInstallation(deps: AppDeps, job: UpdateJob): Promise<void> {
           );
 
         try {
+          assertServerNotRestarting(deps);
+
+          if (!force) assertNoRunningChats(deps, job.request.hostId);
           operation = await callHostOnlineRpcForWork(deps, {
             hostId: job.request.hostId,
             timeoutMs: Math.min(
@@ -406,10 +420,6 @@ async function runInstallation(deps: AppDeps, job: UpdateJob): Promise<void> {
             error.body.code !== "runtime_update_busy"
           )
             throw error;
-
-          if (!force) {
-            throw error;
-          }
 
           if (refusal === null)
             deps.logger.debug(
@@ -510,18 +520,8 @@ export function providerCliUpdateResponse(
 ): Response {
   assertCurrentWorker(deps, request.hostId);
 
-  if (request.confirmInterruptingThreads !== true) {
-    const runningThreads = listActiveThreadsForHost(deps, request.hostId);
-
-    if (runningThreads.length > 0) {
-      throw new ApiError(
-        409,
-        "threads_running",
-        `${String(runningThreads.length)} chat${runningThreads.length === 1 ? " is" : "s are"} running on this machine. Use Force update to pause chats and update now.`,
-        { details: { runningThreadCount: runningThreads.length } },
-      );
-    }
-  }
+  if (request.confirmInterruptingThreads !== true)
+    assertNoRunningChats(deps, request.hostId);
 
   const hosts = hostJobs(deps);
   let job = hosts.get(request.hostId);

@@ -33,6 +33,7 @@ import { listActiveThreadsForHost } from "../services/server-move/stop-work.js";
 import {
   withProviderCliStartupFailures,
   hasProviderCliStartupFailure,
+  startupFailureMessage,
   reconcileProviderCliStartupFailures,
 } from "../services/system/provider-cli-startup-state.js";
 import type { PluginService } from "../services/plugins/plugin-service.js";
@@ -941,7 +942,7 @@ export function registerHostRoutes(
         throw new ApiError(
           502,
           "provider_cli_startup_failed",
-          "Automatic CLI update failed and installed versions could not be checked. Retry the version check.",
+          startupFailureMessage(error),
         );
       throw error;
     });
