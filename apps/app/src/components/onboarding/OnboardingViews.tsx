@@ -996,6 +996,59 @@ export function ProjectsStep({
   );
 }
 
+export function GitCleanupOffer(
+  props:
+    | { state: "ready" | "saving"; onEnable: () => void; onDecline: () => void }
+    | { state: "unavailable"; onRetry: () => void },
+) {
+  if (props.state === "unavailable")
+    return (
+      <div
+        role="alert"
+        className="flex items-center justify-between gap-3 text-xs text-muted-foreground"
+      >
+        Couldn't check automatic Git cleanup settings.
+        <Button size="sm" variant="outline" onClick={props.onRetry}>
+          Try again
+        </Button>
+      </div>
+    );
+
+  const busy = props.state === "saving";
+
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-xs">
+      <div className="flex flex-col gap-1">
+        <h2 className="text-sm font-medium">Clean up after GitHub merges?</h2>
+        <p className="text-pretty text-xs text-muted-foreground">
+          Omnyo can automatically delete merged local branches and their clean,
+          unused worktrees after verifying a merge into the default branch. This
+          applies to all projects unless you set exceptions in Storage &amp;
+          retention.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={props.onEnable}
+        >
+          {busy ? "Enabling…" : "Enable cleanup"}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={props.onDecline}
+        >
+          Not now
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 export interface OnboardingPluginRow {
   id: string;
   name: string;

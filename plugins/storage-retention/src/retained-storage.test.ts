@@ -163,7 +163,13 @@ it("automatic deletion preserves an entire group with any retained member and st
     });
     await host.harness.behavior.runSchedule("retention");
     expect(host.harness.inspection.sdk.callsTo("threads.delete")).toEqual([
-      [{ threadId: "thr_plain", childThreadsConfirmed: true }],
+      [
+        {
+          threadId: "thr_plain",
+          childThreadsConfirmed: true,
+          archivedBefore: expect.any(Number),
+        },
+      ],
     ]);
     await expect(
       fs.readFile(

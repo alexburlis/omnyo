@@ -6,6 +6,7 @@ import {
   chatOwns,
   discover,
   isPathWithin,
+  worktreeRecords,
   withCleanupPriority,
   inspectRepo,
   inspectCleanupRepo,
@@ -21,7 +22,13 @@ import {
   type SidebarRepo,
 } from "./git.js";
 import { runCleanup } from "./cleanup.js";
-import { planCleanup, type CleanupItem } from "./cleanup-plan.js";
+import {
+  planCleanup,
+  type CleanupItem,
+  type CleanupResult,
+} from "./cleanup-plan.js";
+import { cleanIntegrated } from "./automatic-cleanup.js";
+import type { Candidate } from "./retention-policy.js";
 import {
   ownerRpcContract as rpcContract,
   sidebarRepository,
@@ -33,6 +40,7 @@ export function createWorktreeService(
   publish: WorktreePublish,
 ): PluginRpcHandlers<typeof rpcContract> & {
   invalidateReads(): void;
+  cleanIntegrated(candidate: Candidate): Promise<CleanupResult>;
 } {
   const confirmations = new Map<
     string,
@@ -339,12 +347,13 @@ export function createWorktreeService(
     scopes: {
       projectId: string;
       repo: string;
+      exclusive?: boolean;
     }[],
   ) {
     const { projects, protection, chatTargets } = await metadata();
     const allowed = new Set<string>();
     await Promise.all(
-      scopes.map(async ({ projectId, repo }) => {
+      scopes.map(async ({ projectId, repo, exclusive }) => {
         const path = await realpath(repo).catch(() => resolve(repo));
 
         const owners = projects
@@ -357,6 +366,29 @@ export function createWorktreeService(
           )
           .sort((a, b) => b.specificity - a.specificity);
 
+        if (exclusive) {
+          const records = await worktreeRecords(path);
+
+          const paths = await Promise.all(
+            records.map((record) => realpath(record.path)),
+          );
+
+          if (
+            projects.some(
+              (project) =>
+                project.id !== projectId &&
+                project.roots.some((root) =>
+                  paths.some(
+                    (checkout) =>
+                      isPathWithin(root, checkout) ||
+                      isPathWithin(checkout, root),
+                  ),
+                ),
+            )
+          )
+            throw new Error("Repository belongs to multiple projects.");
+        }
+
         if (owners[0]?.id === projectId)
           allowed.add(JSON.stringify([projectId, repo]));
       }),
@@ -368,7 +400,7 @@ export function createWorktreeService(
   async function authorizedRepo(
     projectId: string,
     repo: string,
-    fresh = false,
+    operation: "read" | "manual" | "automatic" = "read",
   ) {
     const known = knownRepos.get(projectId)?.has(repo);
 
@@ -381,9 +413,9 @@ export function createWorktreeService(
         throw new Error("Refresh the repository inventory before continuing");
     }
 
-    if (fresh || !known) {
+    if (operation !== "read" || !known) {
       const { allowed, protection, chatTargets } = await ownedRepositories([
-        { projectId, repo },
+        { projectId, repo, exclusive: operation === "automatic" },
       ]);
 
       if (!allowed.has(JSON.stringify([projectId, repo])))
@@ -658,6 +690,18 @@ export function createWorktreeService(
 
   return {
     invalidateReads,
+    cleanIntegrated: (candidate) =>
+      withCleanupPriority(() =>
+        mutation(async () => {
+          const { protectedPaths, chatTargets } = await authorizedRepo(
+            candidate.projectId,
+            candidate.repo,
+            "automatic",
+          );
+
+          return cleanIntegrated(candidate, protectedPaths, chatTargets);
+        }),
+      ),
     inventory: () => inventory(),
     cleanSaved: ({ token, items }) =>
       withCleanupPriority(() => mutation(() => executeCleanup(items, token))),
@@ -705,7 +749,7 @@ export function createWorktreeService(
     },
     prepare: (q) =>
       withCleanupPriority(async () => {
-        const ctx = await authorizedRepo(q.projectId, q.repo, true);
+        const ctx = await authorizedRepo(q.projectId, q.repo, "manual");
 
         const state = await inspectCleanupTarget(
           q.repo,
@@ -739,7 +783,7 @@ export function createWorktreeService(
       }),
     prepareBranch: (q) =>
       withCleanupPriority(async () => {
-        const ctx = await authorizedRepo(q.projectId, q.repo, true);
+        const ctx = await authorizedRepo(q.projectId, q.repo, "manual");
 
         const state = await inspectCleanupTarget(
           q.repo,
@@ -772,7 +816,7 @@ export function createWorktreeService(
 
         if (!item || item.expires < Date.now())
           throw new Error("Confirmation expired. Review the branch again.");
-        await authorizedRepo(item.projectId, item.repo, true);
+        await authorizedRepo(item.projectId, item.repo, "manual");
         const chatTargets = new Set((await readMetadata()).chatTargets);
 
         return mutation(() =>
@@ -819,7 +863,7 @@ export function createWorktreeService(
 
         if (!item || item.expires < Date.now())
           throw new Error("Confirmation expired. Review the worktree again.");
-        const ctx = await authorizedRepo(item.projectId, item.repo, true);
+        const ctx = await authorizedRepo(item.projectId, item.repo, "manual");
         const chatTargets = new Set((await readMetadata()).chatTargets);
 
         return mutation(() =>

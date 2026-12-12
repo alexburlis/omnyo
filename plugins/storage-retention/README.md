@@ -118,6 +118,40 @@ three hours.
 Use `omnyo storage worktrees status` to read it and
 `omnyo storage worktrees rescan` to refresh it.
 
+### Automatic cleanup after GitHub merges
+
+Both automatic actions start off. During onboarding, the workspace owner can
+choose **Enable cleanup** in the Plugins step to turn on both for all projects.
+Skipping the offer leaves settings unchanged. In **Worktrees & Branches →
+Automatic cleanup**, the owner can set separate defaults for local branches
+and clean linked worktrees. Select a project to inherit, enable or disable
+each action. Protected branch names are exact and add to global protections.
+The default branch, `main`, `master`, `release/*`, `private-release/*` and
+`storage-keepers/*` always stay.
+
+Only scheduled scans run automatic cleanup, every three hours on the primary
+host. A manual rescan refreshes inventory only. Cleanup uses Workspace GitHub
+and a direct GitHub `origin`. It checks both ends of all open PRs and considers
+the 100 most recently updated merged PRs. If more than 100 PRs are open,
+the repository stays untouched. The local default branch must match GitHub.
+The PR must come from the same repository and match the local branch tip.
+Omnyo leaves ambiguous histories, new local activity, active chats, locked or
+busy folders, unsaved files and ignored files for review. It never merges a
+PR or deletes a remote branch or tag.
+
+For a squash merge, Omnyo compares every changed path, file mode and Git
+object ID with the squash commit and checks that the changes remain on the
+default branch. When removing a squashed local branch, it keeps the original
+commits under `refs/omnyo/merged/<original-head>`. To recover a branch, run
+`git branch recovered/topic refs/omnyo/merged/<original-head>` with the full
+original commit ID.
+
+**Needs You** groups review items weekly, including branches with no open
+PR and no local updates for seven days, and PRs inactive for fourteen days.
+Age alone never triggers removal. Review details appear in Automatic cleanup.
+
+### Manual cleanup
+
 Storage machine reports use the same Git scanner for external working folders.
 Folder removal requires a reviewed tip and a retained local branch. It
 rechecks Omnyo ownership, open chats, Git operations, dirty and ignored
@@ -128,7 +162,7 @@ a fresh scan. Run
 for folder-only cleanup.
 
 The Worktrees & Branches safe cleanup list can include local branch names.
-Branch deletion requires confirmation and proof that a retained branch
+Manual branch deletion requires confirmation and proof that a retained branch
 preserves the commits. The batch checks each reviewed item again and removes
 folders before branches. The matching command is
 `omnyo storage worktrees clean SCAN_ID --yes`.

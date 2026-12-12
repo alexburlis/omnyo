@@ -322,6 +322,7 @@ export function createStorage(
     "ALTER TABLE archive_cleanup ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE archive_cleanup ADD COLUMN next_attempt_at INTEGER NOT NULL DEFAULT 0",
     "CREATE TABLE saved_scan (id INTEGER PRIMARY KEY CHECK (id = 1), payload TEXT NOT NULL, imported INTEGER NOT NULL DEFAULT 0)",
+    "CREATE TABLE git_retention (id INTEGER PRIMARY KEY CHECK (id = 1), payload TEXT NOT NULL)",
   ]);
 
   const worker = api.hosts.experimental_client({

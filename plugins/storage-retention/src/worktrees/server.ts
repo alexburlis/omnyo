@@ -13,7 +13,16 @@ import {
   savedRecord,
   sidebarRepository,
   type CleanupOutcome,
+  gitRetention,
+  type GitReview,
 } from "./contract";
+import {
+  initialRetention,
+  projectPolicy,
+  updateRetention,
+  selectCandidates,
+  mergeEvidence,
+} from "./retention-policy.js";
 import {
   planCleanup,
   type CleanupItem,
@@ -47,6 +56,18 @@ export function registerWorktrees(
   const lifetime = new AbortController();
   const db = api.storage.database();
 
+  function readRetention() {
+    const stored = db
+      .prepare<{ id: number }, { payload: string }>(
+        "SELECT payload FROM git_retention WHERE id = @id",
+      )
+      .get({ id: 1 });
+
+    return stored
+      ? gitRetention.parse(JSON.parse(stored.payload))
+      : initialRetention;
+  }
+
   const row = db
     .prepare<{ id: number }, { payload: string; imported: number }>(
       "SELECT payload, imported FROM saved_scan WHERE id = @id",
@@ -64,6 +85,8 @@ export function registerWorktrees(
   let cleaning = false;
   const confirmations = new Map<string, CleanupTarget>();
   let ownerHostId: string | null = null;
+  let scannedHostId: string | null = null;
+  let scheduledFlight: Promise<void> | null = null;
 
   const host = api.hosts.experimental_client({
     contract: hostContract,
@@ -85,7 +108,11 @@ export function registerWorktrees(
     lifetime.abort();
 
     for (const dispose of subscriptions) dispose();
-    await Promise.allSettled([scanFlight, ...inventoryFlights.values()]);
+    await Promise.allSettled([
+      scanFlight,
+      scheduledFlight,
+      ...inventoryFlights.values(),
+    ]);
   });
 
   async function primaryHost() {
@@ -272,6 +299,7 @@ export function registerWorktrees(
         ownerHostId = hostId;
         const result = await readInventory(hostId);
         lifetime.signal.throwIfAborted();
+        scannedHostId = hostId;
         record = {
           ...record,
           snapshot: {
@@ -327,7 +355,144 @@ export function registerWorktrees(
     return state();
   }
 
-  api.background.schedule("scan", "0 */3 * * *", () => refresh());
+  async function scheduledScan() {
+    const policy = readRetention();
+    await refresh();
+
+    if (
+      lifetime.signal.aborted ||
+      cleaning ||
+      scanFlight ||
+      record.lastError ||
+      !record.snapshot
+    )
+      return;
+
+    const review: GitReview = {
+      checkedAt: new Date().toISOString(),
+      items: [],
+      issues: [],
+    };
+
+    const result: CleanupResult = { removed: [], skipped: [] };
+    const started = Date.now();
+    const scanHost = scannedHostId;
+    let activeSnapshot = record.snapshot;
+    const entries = activeSnapshot.entries;
+    let enabled = false;
+
+    const current = () =>
+      !lifetime.signal.aborted &&
+      record.snapshot === activeSnapshot &&
+      readRetention().revision === policy.revision;
+
+    for (const entry of entries) {
+      const { projectId, repo } = entry;
+      const rules = projectPolicy(policy, projectId);
+
+      if (!rules.folders && !rules.branches) continue;
+      enabled = true;
+
+      if (!repo?.githubRepo || entry.error) continue;
+
+      if (!current() || scanFlight || cleaning) return;
+      const githubRepo = repo.githubRepo;
+
+      if (
+        entries.some((other) => other !== entry && other.path === entry.path)
+      ) {
+        review.issues.push(
+          githubRepo + " belongs to multiple projects. Cleanup skipped.",
+        );
+        continue;
+      }
+
+      let issue =
+        "Couldn’t verify pull requests. Check the Workspace GitHub connection and repository settings.";
+
+      try {
+        const evidence = await api.sdk.plugins.callRpc({
+          pluginId: "workspace-github",
+          method: "gitRetentionEvidence",
+          input: { repo: githubRepo, projectId },
+          outputSchema: mergeEvidence,
+        });
+
+        if (evidence.repo.toLowerCase() !== githubRepo)
+          throw new Error("Repository changed.");
+        const checkedAt = Date.now();
+
+        const candidates = selectCandidates(
+          entry,
+          rules,
+          evidence,
+          review,
+          started,
+        );
+
+        for (const candidate of candidates) {
+          if (!current() || scanFlight || cleaning) return;
+          issue =
+            "Couldn’t confirm the current machine or active chats. The next scheduled scan will check again.";
+          const input = await envelope(candidate);
+
+          if (!current() || scanFlight || cleaning) return;
+
+          if (
+            Date.now() - checkedAt > 60_000 ||
+            input.metadata.hostId !== scanHost
+          )
+            throw new Error("Stale evidence");
+          cleaning = true;
+
+          try {
+            issue =
+              "Couldn’t confirm cleanup for " +
+              candidate.pull.branch +
+              ". Check project ownership and rescan to see the current local state.";
+
+            const outcome = await host.call(
+              "cleanIntegrated",
+              input,
+              options(input),
+            );
+
+            result.removed.push(...outcome.removed);
+            result.skipped.push(...outcome.skipped);
+            const skipped = outcome.skipped[0];
+
+            if (skipped)
+              review.items.push({
+                projectId,
+                repo: githubRepo,
+                branch: candidate.pull.branch,
+                reason: skipped.reason,
+              });
+            updateCleanup(outcome, {
+              ...result,
+              finishedAt: new Date().toISOString(),
+            });
+            activeSnapshot = snapshot();
+          } finally {
+            cleaning = false;
+          }
+        }
+      } catch {
+        review.issues.push(githubRepo + " · " + issue);
+      }
+    }
+
+    if (current() && (enabled || record.review))
+      save({ ...record, review: enabled ? review : null });
+  }
+
+  api.background.schedule("scan", "0 */3 * * *", () => {
+    scheduledFlight ??= scheduledScan().finally(() => {
+      scheduledFlight = null;
+    });
+
+    return scheduledFlight;
+  });
   api.background.service("initial-scan", {
     async start(signal) {
       const abort = () => lifetime.abort();
@@ -533,6 +698,38 @@ export function registerWorktrees(
   const reclaims = new Map<string, { admitted: boolean; cancelled: boolean }>();
 
   api.rpc.register(rpcContract, {
+    getGitRetention: () => readRetention(),
+    getGitReview: () => record.review ?? null,
+    setGitRetention: async (input, context) => {
+      if (
+        context.experimental_caller.kind !== "client" ||
+        context.callerSurface !== "app" ||
+        context.experimental_callerUser?.role !== "owner"
+      )
+        throw new Error(
+          "Only the workspace owner can change Git cleanup settings in the app.",
+        );
+      const change = input.change;
+
+      if (
+        change.kind === "project" &&
+        !(await api.sdk.projects.list({ includePersonal: true })).some(
+          (p) => p.id === change.projectId,
+        )
+      )
+        throw new Error("Project is unavailable.");
+      lifetime.signal.throwIfAborted();
+
+      if (cleaning)
+        throw new Error("Cleanup is running. Try again when it finishes.");
+      const next = updateRetention(readRetention(), input);
+      db.prepare(
+        "INSERT INTO git_retention (id, payload) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
+      ).run(JSON.stringify(next));
+      save({ ...record, review: null });
+
+      return next;
+    },
     hostInventory: async ({ hostId }) => readInventory(hostId),
     cancelReclaim: async ({ hostId }) => {
       const operation = reclaims.get(hostId);

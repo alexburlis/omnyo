@@ -1,4 +1,9 @@
 import { GitHubAppAccess, githubAppProvider } from "./github-app.js";
+import {
+  gitRetentionEvidence,
+  gitRetentionEvidenceSchema,
+  gitRetentionQuery,
+} from "./git-retention.js";
 import { triage } from "./launchpad.js";
 import { assertNever } from "./assert-never.js";
 import {
@@ -240,6 +245,13 @@ const pullSchema = z
     ),
   })
   .strict();
+
+const retentionContract = defineRpcContract({
+  gitRetentionEvidence: {
+    input: z.object({ repo: repoNameSchema, projectId: nonBlankStringSchema }).strict(),
+    output: gitRetentionEvidenceSchema,
+  },
+});
 
 export const githubRpcContract = defineRpcContract({
   status: {
@@ -2946,6 +2958,92 @@ export default async function plugin(api: PluginApi) {
 
     return true;
   }
+
+  api.rpc.register(
+    retentionContract,
+    {
+      async gitRetentionEvidence({ repo, projectId }, context) {
+        const caller = context.experimental_caller;
+
+        if (caller.kind !== "plugin" || caller.pluginId !== "omnyo--storage-retention")
+          throw new Error("Only Storage & retention may request Git cleanup evidence.");
+
+        const signal = context.experimental_signal;
+        const key = repo.toLowerCase();
+
+        async function requireOrigin() {
+          const [{ primaryHostId: hostId }, projects] = await Promise.all([
+            api.sdk.system.config(),
+            api.sdk.projects.list({ includePersonal: true }),
+          ]);
+
+          const project = projects.find((entry) => entry.id === projectId);
+          const unavailable = new Error("Repository is not an enabled origin for this project.");
+
+          if (
+            !project ||
+            !hostId ||
+            canonicalRepo(repo).toLowerCase() !== key ||
+            isExcludedRepo(repo)
+          )
+            throw unavailable;
+
+          // Retention must not rely on an offline catalog or a renamed origin.
+          async function matches(roots: string[]) {
+            if (!roots.length || !hostId) return false;
+            const { repos } = await discovery.call("discover", { roots }, { hostId, signal });
+
+            return repos.some((entry) => entry.repo.toLowerCase() === key);
+          }
+
+          const sources = project.sources.flatMap((source) =>
+            source.type === "local_path" && source.hostId === hostId ? [source.path] : [],
+          );
+
+          if (await matches(sources)) return;
+
+          for (let offset = 0; ; offset += 100) {
+            const page = await api.sdk.environments.list({ hostId, limit: 100, offset });
+
+            const roots = page.flatMap((env) =>
+              env.projectId === projectId && env.isGitRepo && env.path && env.status !== "destroyed"
+                ? [env.path]
+                : [],
+            );
+
+            if (await matches(roots)) return;
+
+            if (page.length < 100) throw unavailable;
+          }
+        }
+
+        await requireOrigin();
+        const [owner, name] = repo.split("/");
+
+        const raw = await gh(
+          [
+            "api",
+            "graphql",
+            "--hostname",
+            GH_HOST,
+            "-f",
+            `query=${gitRetentionQuery}`,
+            "-f",
+            `owner=${owner}`,
+            "-f",
+            `name=${name}`,
+          ],
+          30_000,
+          signal,
+        );
+
+        await requireOrigin();
+
+        return gitRetentionEvidence(repo, raw);
+      },
+    },
+    { experimental_discoverable: true },
+  );
 
   api.rpc.register(githubRpcContract, {
     async itemActions({ kind, repo, number }) {

@@ -1,6 +1,66 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 
+const protectedBranches = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1)
+      .max(255)
+      .regex(/^[^\s~^:?*[\\]+$/u),
+  )
+  .max(256);
+
+const defaults = z
+  .object({ branches: z.boolean(), folders: z.boolean(), protectedBranches })
+  .strict();
+
+const projectOverride = z
+  .object({
+    projectId: z.string().min(1),
+    branches: z.boolean().nullable(),
+    folders: z.boolean().nullable(),
+    protectedBranches,
+  })
+  .strict();
+
+const revision = z.number().int().nonnegative();
+
+export const gitRetention = z
+  .object({ revision, defaults, projects: z.array(projectOverride) })
+  .strict();
+
+export type GitRetention = z.infer<typeof gitRetention>;
+
+export const gitRetentionUpdate = z
+  .object({
+    revision,
+    change: z.discriminatedUnion("kind", [
+      defaults.extend({ kind: z.literal("defaults") }),
+      projectOverride.extend({ kind: z.literal("project") }),
+      z.object({ kind: z.literal("onboarding") }).strict(),
+    ]),
+  })
+  .strict();
+
+export type GitRetentionUpdate = z.infer<typeof gitRetentionUpdate>;
+
+export const gitReview = z.object({
+  checkedAt: z.string(),
+  items: z.array(
+    z.object({
+      projectId: z.string(),
+      repo: z.string(),
+      branch: z.string(),
+      reason: z.string(),
+    }),
+  ),
+  issues: z.array(z.string()),
+});
+
+export type GitReview = z.infer<typeof gitReview>;
+
 export const cleanupItem = z.object({
   projectId: z.string(),
   projectName: z.string(),
@@ -57,12 +117,14 @@ const worktree = z.object({
 
 const repository = z.object({
   path: z.string(),
+  githubRepo: z.string().nullable().optional(),
   base: z.string().nullable(),
   baseRef: z.string().nullable().default(null),
   branches: z.array(
     z.object({
       name: z.string(),
       head: z.string(),
+      lastActivityAt: z.number().nullable().optional(),
       ahead: z.number().nullable(),
       behind: z.number().nullable(),
       worktrees: z.array(z.string()),
@@ -128,6 +190,7 @@ export const cleanupOutcome = cleanupResult.extend({ finishedAt: z.string() });
 export type CleanupOutcome = z.infer<typeof cleanupOutcome>;
 
 export const savedRecord = z.object({
+  review: gitReview.nullable().optional(),
   snapshot: savedScan.nullable(),
   lastError: z.string().nullable(),
   lastCleanup: cleanupOutcome.nullable().default(null),
@@ -269,6 +332,9 @@ export const reclaimResult = z.object({
 
 export const rpcContract = defineRpcContract({
   ...ownerRpcContract,
+  getGitRetention: { input: z.null(), output: gitRetention },
+  getGitReview: { input: z.null(), output: gitReview.nullable() },
+  setGitRetention: { input: gitRetentionUpdate, output: gitRetention },
   hostInventory: {
     input: z.object({ hostId: z.string().min(1) }).strict(),
     output: scanInventory,

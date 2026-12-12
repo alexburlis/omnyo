@@ -11,6 +11,7 @@ import {
   AutomationsStep,
   BrowserStep,
   DevicesStep,
+  GitCleanupOffer,
   OnboardingLayout,
   OnboardingPluginSections,
   ProjectsStep,
@@ -23,6 +24,7 @@ import {
 import {
   ONBOARDING_STARTERS,
   ONBOARDING_STEPS,
+  STORAGE_RETENTION_PLUGIN_ID,
   onboardingPluginGroups,
   type OnboardingInstalledPlugin,
   type AgentSetupState,
@@ -439,7 +441,7 @@ const PLUGINS: readonly OnboardingInstalledPlugin[] = [
     enabled: true,
   },
   {
-    id: "omnyo--storage-retention",
+    id: STORAGE_RETENTION_PLUGIN_ID,
     name: "Storage & Retention [Experimental]",
     description:
       "Inspect machine storage and automatically archive or delete old threads.",
@@ -776,6 +778,8 @@ function PluginsFrame({
   loading?: boolean;
   onToggle?: (id: string, enabled: boolean) => void;
 }) {
+  const [cleanupDismissed, setCleanupDismissed] = useState(false);
+
   const sections = onboardingPluginGroups(PLUGINS).map((group) => ({
     id: group.id,
     label: group.label,
@@ -810,6 +814,16 @@ function PluginsFrame({
       onSkipAll={chrome.onSkipAll ?? noop}
       previousStep={chrome.previousStep ?? null}
     >
+      {!loading &&
+      !cleanupDismissed &&
+      !disabledIds.has(STORAGE_RETENTION_PLUGIN_ID) &&
+      !pendingIds.has(STORAGE_RETENTION_PLUGIN_ID) ? (
+        <GitCleanupOffer
+          state="ready"
+          onEnable={() => setCleanupDismissed(true)}
+          onDecline={() => setCleanupDismissed(true)}
+        />
+      ) : null}
       <OnboardingPluginSections
         sections={loading ? null : sections}
         compact={chrome.compact}

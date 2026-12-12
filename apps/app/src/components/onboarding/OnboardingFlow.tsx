@@ -77,6 +77,7 @@ import {
   AnalyticsStep,
   AutomationsStep,
   DevicesStep,
+  GitCleanupOffer,
   OnboardingLayout,
   OnboardingPluginSections,
   ProjectsStep,
@@ -106,6 +107,7 @@ import {
   ONBOARDING_STARTERS,
   SENTRY_MANIFEST_FILES,
   SENTRY_PLUGIN_ID,
+  STORAGE_RETENTION_PLUGIN_ID,
   starterAutomationInput,
   usesSentrySdk,
   type OnboardingStarterId,
@@ -1036,12 +1038,19 @@ function ProjectsStepContainer({
   );
 }
 
+const gitRetentionSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  defaults: z.object({ branches: z.boolean(), folders: z.boolean() }),
+});
+
 function PluginsStepContainer({
   chrome,
+  onDismissGitCleanup,
   onBack,
   onContinue,
 }: {
   chrome: StepChrome;
+  onDismissGitCleanup: (() => void) | null;
   onBack: () => void;
   onContinue: () => void;
 }) {
@@ -1054,6 +1063,67 @@ function PluginsStepContainer({
   );
 
   const installed = listQuery.data?.plugins;
+
+  const [savingCleanup, setSavingCleanup] = useState(false);
+  const owner = useTeamMe().data;
+
+  const canOfferCleanup =
+    onDismissGitCleanup !== null &&
+    owner?.role === "owner" &&
+    !targets.has(STORAGE_RETENTION_PLUGIN_ID) &&
+    installed?.some(
+      (plugin) => plugin.id === STORAGE_RETENTION_PLUGIN_ID && plugin.enabled,
+    ) === true;
+
+  const cleanup = useQuery({
+    queryKey: ["onboarding", "git-retention", owner?.userId],
+    enabled: canOfferCleanup,
+    gcTime: 0,
+    retry: false,
+    queryFn: ({ signal }) =>
+      sdk.plugins.callRpc({
+        pluginId: STORAGE_RETENTION_PLUGIN_ID,
+        method: "getGitRetention",
+        input: null,
+        outputSchema: gitRetentionSchema,
+        signal,
+      }),
+  });
+
+  const enableCleanup = async () => {
+    if (
+      !canOfferCleanup ||
+      !cleanup.isSuccess ||
+      cleanup.isFetching ||
+      savingCleanup
+    )
+      return;
+    setSavingCleanup(true);
+
+    try {
+      const saved = await sdk.plugins.callRpc({
+        pluginId: STORAGE_RETENTION_PLUGIN_ID,
+        method: "setGitRetention",
+        input: {
+          revision: cleanup.data.revision,
+          change: { kind: "onboarding" },
+        },
+        outputSchema: gitRetentionSchema,
+      });
+
+      if (!saved.defaults.branches || !saved.defaults.folders)
+        throw new Error("Cleanup is not fully enabled.");
+      onDismissGitCleanup();
+      appToast.success("Automatic Git cleanup is on.");
+    } catch {
+      appToast.error(
+        "Couldn't confirm Git cleanup. Check Storage & retention.",
+      );
+      void cleanup.refetch();
+    } finally {
+      setSavingCleanup(false);
+    }
+  };
 
   const groups =
     installed === undefined ? null : onboardingPluginGroups(installed);
@@ -1090,7 +1160,9 @@ function PluginsStepContainer({
             description: plugin.description,
             icon: plugin.icon,
             enabled: targets.get(plugin.id) ?? plugin.enabled,
-            pending: targets.has(plugin.id),
+            pending:
+              targets.has(plugin.id) ||
+              (plugin.id === STORAGE_RETENTION_PLUGIN_ID && savingCleanup),
           })),
         }));
 
@@ -1110,9 +1182,26 @@ function PluginsStepContainer({
           : `${onCount} of ${rows.length} on`
       }
       primaryLabel={allOn ? "Continue with recommended" : "Continue"}
+      primaryBusy={savingCleanup}
       onPrimary={onContinue}
       onBack={onBack}
     >
+      {canOfferCleanup && cleanup.isError ? (
+        <GitCleanupOffer
+          state="unavailable"
+          onRetry={() => void cleanup.refetch()}
+        />
+      ) : canOfferCleanup &&
+        cleanup.isSuccess &&
+        !cleanup.isFetching &&
+        !cleanup.data.defaults.branches &&
+        !cleanup.data.defaults.folders ? (
+        <GitCleanupOffer
+          state={savingCleanup ? "saving" : "ready"}
+          onEnable={() => void enableCleanup()}
+          onDecline={onDismissGitCleanup}
+        />
+      ) : null}
       <OnboardingPluginSections
         sections={sections}
         compact={chrome.compact}
@@ -1771,6 +1860,7 @@ export function OnboardingFlow({
   );
 
   const [contentFeedQueued, setContentFeedQueued] = useState(false);
+  const [gitCleanupDismissed, setGitCleanupDismissed] = useState(false);
   const [slackImportQueued, setSlackImportQueued] = useState(false);
   const teamChatProvisionallyEnabledRef = useRef(false);
   const setPluginEnabled = useSetPluginEnabled();
@@ -2116,6 +2206,9 @@ export function OnboardingFlow({
         return (
           <PluginsStepContainer
             chrome={chrome}
+            onDismissGitCleanup={
+              gitCleanupDismissed ? null : () => setGitCleanupDismissed(true)
+            }
             onBack={goTo(-1)}
             onContinue={advance("completed")}
           />
