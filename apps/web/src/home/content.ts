@@ -4,7 +4,7 @@ export const PAGE_TITLE =
   "Omnyo: open-source Claude Code GUI for agents and teams";
 
 export const PAGE_DESCRIPTION =
-  "Omnyo is a free, open-source Claude Code GUI for Mac. It runs Claude Code and Codex, shows which agent needs you, and holds your team's chat and task board.";
+  "Omnyo is a free, open-source Claude Code GUI for Mac, Windows, Linux, iOS and Android. It runs Claude Code and Codex, shows which agent needs you, and holds your team's chat and task board.";
 
 export const SHARE_IMAGE = {
   path: "/og-home.jpg",
@@ -22,7 +22,7 @@ export const HERO = {
     "Directly drives your CLIs, just as you would",
     "Connect all your machines together",
   ],
-  note: "Used alone, it needs no account. Apple Silicon, macOS 13 or later.",
+  note: "Used alone, it needs no account. Mac, Windows (unsigned), Linux, iOS (TestFlight) and Android (APK).",
 } as const;
 
 export const STORY_LINES = [
@@ -520,7 +520,7 @@ export const QUESTIONS = [
   {
     question: "Is there a GUI for Claude Code?",
     answer:
-      "Yes. Omnyo is one: a Mac app, also open in any browser, that runs the real Claude Code command-line tool and shows its chats, edits and commands in a window. It runs Codex the same way. Some people call this a Claude Code session manager, because it lists every session and what each one needs.",
+      "Yes. Omnyo is one: a desktop app for Mac, Windows (unsigned installers) and Linux, with iOS via TestFlight, a direct Android APK and browser access, that runs the real Claude Code command-line tool and shows its chats, edits and commands in a window. It runs Codex the same way. Some people call this a Claude Code session manager, because it lists every session and what each one needs.",
   },
   {
     question: "How do I run several Claude Code sessions at once?",
@@ -556,7 +556,7 @@ export const QUESTIONS = [
   {
     question: "Can I answer an agent from my phone?",
     answer:
-      "Yes, in the phone's browser, through Omnyo connect or Tailscale. An iPhone app is coming soon.",
+      "Yes — with the iOS TestFlight app, the direct Android APK, or your phone's browser through Omnyo connect or Tailscale.",
   },
   {
     question: "Can I continue a session on another computer?",

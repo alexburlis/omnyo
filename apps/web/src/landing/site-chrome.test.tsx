@@ -6,7 +6,15 @@ import { WorkflowNavigation } from "../workflow-catalog/navigation";
 import { guideMenu } from "./content-links";
 import { PublicMacDownloadProvider } from "./mac-download-context";
 import { parsePublicMacDownload } from "./mac-download.server";
-import { GITHUB_URL, MACOS_DOWNLOAD_URL, REPO_URL } from "./site";
+import {
+  ANDROID_DOWNLOAD_URL,
+  GITHUB_URL,
+  IOS_TESTFLIGHT_URL,
+  LINUX_X64_DOWNLOAD_URL,
+  MACOS_DOWNLOAD_URL,
+  REPO_URL,
+  WINDOWS_X64_DOWNLOAD_URL,
+} from "./site";
 import { SiteFooter, SiteNav } from "./site-chrome";
 
 const DROPPED_LINKS = [
@@ -122,6 +130,14 @@ describe("site footer", () => {
     expect(footer).toContain('href="/cookies"');
     expect(footer).toContain(`href="${GITHUB_URL}"`);
     expect(footer).toContain(`href="${MACOS_DOWNLOAD_URL}">Download for Mac`);
+    expect(footer).toContain(
+      `href="${WINDOWS_X64_DOWNLOAD_URL}">Windows (unsigned x64)`,
+    );
+    expect(footer).toContain(
+      `href="${LINUX_X64_DOWNLOAD_URL}">Linux (x64 AppImage)`,
+    );
+    expect(footer).toContain(`href="${IOS_TESTFLIGHT_URL}">iOS (TestFlight)`);
+    expect(footer).toContain(`href="${ANDROID_DOWNLOAD_URL}">Android (APK)`);
     expect(footer).toMatch(
       /<button type="button" class="site-footer-button" data-cookie-settings="true">Cookie settings<\/button>/u,
     );

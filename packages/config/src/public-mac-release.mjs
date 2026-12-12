@@ -45,3 +45,6 @@ export const ANDROID_ALIAS_ASSET_NAME = "Omnyo-Android.apk";
 export const ANDROID_METADATA_NAME = "latest.json";
 
 export const PUBLIC_ANDROID_RELEASE_URL = `https://github.com/${RELEASES_REPOSITORY}/releases/download/${ANDROID_RELEASE_TAG}/`;
+
+export const PUBLIC_IOS_TESTFLIGHT_URL =
+  "https://testflight.apple.com/join/5FJT3CyH";

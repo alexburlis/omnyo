@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { OsDownload } from "../home/os-download";
 import { DownloadButton, DownloadPanel, PlatformRail } from "./download";
 import {
   PublicMacDownloadProvider,
@@ -8,51 +9,100 @@ import {
 } from "./mac-download-context";
 import { parsePublicMacDownload } from "./mac-download.server";
 import { PLATFORMS, PLATFORMS_ANCHOR, PLATFORM_LINE } from "./platforms";
-import { MACOS_DOWNLOAD_URL, PUBLIC_MAC_DOWNLOAD_PATH } from "./site";
+import {
+  ANDROID_DOWNLOAD_URL,
+  IOS_TESTFLIGHT_URL,
+  LINUX_ARM64_DOWNLOAD_URL,
+  LINUX_X64_DOWNLOAD_URL,
+  MACOS_DOWNLOAD_URL,
+  PUBLIC_MAC_DOWNLOAD_PATH,
+  WINDOWS_ARM64_DOWNLOAD_URL,
+  WINDOWS_X64_DOWNLOAD_URL,
+} from "./site";
 
 const anchors = (html: string) =>
   [...html.matchAll(/<a\b[^>]*>/gu)].map((match) => match[0]);
 
 describe("download controls", () => {
-  it("links Mac to its build and every other device to the platforms panel", () => {
+  it("links every supported device to its real build and labels TestFlight, Android APK, and unsigned Windows", () => {
     for (const size of ["md", "lg"] as const) {
       const html = renderToStaticMarkup(<DownloadButton size={size} />);
       const links = anchors(html);
 
-      expect(links).toHaveLength(4);
+      expect(links).toHaveLength(6);
       expect(html).not.toMatch(/<a (?![^>]*href=)/u);
 
       for (const link of links) {
         expect(link).toContain(`get-btn--${size}`);
-        expect(
-          link.includes(`href="${MACOS_DOWNLOAD_URL}"`) ||
-            link.includes(`href="${PLATFORMS_ANCHOR}"`),
-        ).toBe(true);
       }
 
-      expect(html).toContain("Windows app coming soon");
-      expect(html).toContain("iPhone app coming soon");
-      expect(html).toContain("iPad app coming soon");
-      expect(html).not.toContain("Download for Windows");
+      expect(html).toContain(`href="${MACOS_DOWNLOAD_URL}"`);
+      expect(html).toContain(`href="${WINDOWS_X64_DOWNLOAD_URL}"`);
+      expect(html).toContain(`href="${LINUX_X64_DOWNLOAD_URL}"`);
+      expect(html).toContain(`href="${IOS_TESTFLIGHT_URL}"`);
+      expect(html).toContain(`href="${ANDROID_DOWNLOAD_URL}"`);
+      expect(html).toContain(`href="${PLATFORMS_ANCHOR}"`);
+      expect(html).toContain("Download for Windows (unsigned)");
+      expect(html).toContain("Download Linux AppImage");
+      expect(html).toContain("Join iOS TestFlight");
+      expect(html).toContain("Join iPad TestFlight");
+      expect(html).toContain("Download Android APK");
+      expect(html).not.toContain("coming soon");
+      expect(html).not.toMatch(/beta/iu);
     }
   });
 
-  it("lists every platform and renders the ones without a link as plain cells", () => {
+  it("lists all five platforms including ARM64 variants and clear distribution labels", () => {
     const html = renderToStaticMarkup(<PlatformRail />);
 
-    expect(anchors(html)).toHaveLength(1);
-    expect(anchors(html)[0]).toContain(`href="${MACOS_DOWNLOAD_URL}"`);
-    expect(html.match(/get-rail-cell is-soon/gu)).toHaveLength(3);
+    expect(anchors(html)).toHaveLength(7);
+    expect(html).toContain(`href="${MACOS_DOWNLOAD_URL}"`);
+    expect(html).toContain(`href="${WINDOWS_X64_DOWNLOAD_URL}"`);
+    expect(html).toContain(`href="${WINDOWS_ARM64_DOWNLOAD_URL}"`);
+    expect(html).toContain(`href="${LINUX_X64_DOWNLOAD_URL}"`);
+    expect(html).toContain(`href="${LINUX_ARM64_DOWNLOAD_URL}"`);
+    expect(html).toContain(`href="${IOS_TESTFLIGHT_URL}"`);
+    expect(html).toContain(`href="${ANDROID_DOWNLOAD_URL}"`);
+    expect(html).toContain("Unsigned x64 .exe");
+    expect(html).toContain("ARM64 (unsigned)");
+    expect(html).toContain("x64 AppImage");
+    expect(html).toContain("ARM64 AppImage");
+    expect(html).toContain("TestFlight");
+    expect(html).toContain("Direct APK (arm64)");
+    expect(html).not.toContain("is-soon");
     expect(html).not.toContain("App Store");
     expect(html).not.toMatch(/<a (?![^>]*href=)/u);
   });
 
-  it("keeps the panel free of links without a destination", () => {
+  it("keeps the panel free of links without a destination and includes distribution disclosures", () => {
     const html = renderToStaticMarkup(<DownloadPanel />);
 
     expect(html).not.toMatch(/<a (?![^>]*href=)/u);
-    expect(PLATFORM_LINE).toBe("Mac · Web · Windows, iOS and Android soon");
-    expect(PLATFORMS.filter((platform) => platform.href)).toHaveLength(1);
+    expect(PLATFORM_LINE).toBe(
+      "Mac · Windows (unsigned) · Linux · iOS (TestFlight) · Android (APK)",
+    );
+    expect(PLATFORMS.filter((platform) => platform.href)).toHaveLength(5);
+    expect(html).toContain("Windows installers are unsigned");
+    expect(html).toContain("iOS installs via TestFlight");
+    expect(html).toContain("direct arm64-v8a APK");
+  });
+
+  it("wires hero OsDownload directly to all five builds with explicit labels", () => {
+    const html = renderToStaticMarkup(<OsDownload />);
+
+    expect(html).toContain(`href="${MACOS_DOWNLOAD_URL}"`);
+    expect(html).toContain(`href="${WINDOWS_X64_DOWNLOAD_URL}"`);
+    expect(html).toContain(`href="${LINUX_X64_DOWNLOAD_URL}"`);
+    expect(html).toContain(`href="${IOS_TESTFLIGHT_URL}"`);
+    expect(html).toContain(`href="${ANDROID_DOWNLOAD_URL}"`);
+    expect(html).toContain(`href="${PLATFORMS_ANCHOR}"`);
+    expect(html).toContain("Download (unsigned)");
+    expect(html).toContain("Windows (unsigned)");
+    expect(html).toContain("Join TestFlight");
+    expect(html).toContain("iOS (TestFlight)");
+    expect(html).toContain("Download APK");
+    expect(html).toContain("Android (APK)");
+    expect(html).toContain("Download AppImage");
   });
 
   it("pairs the Mac version with its versioned installer on both download controls", () => {
