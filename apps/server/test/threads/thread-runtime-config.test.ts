@@ -1474,18 +1474,10 @@ describe("thread runtime config", () => {
         );
         expect(start.instructions).not.toContain("This chat reports to");
 
-        if (providerId === "acp-antigravity") {
-          expect(start.instructions).toContain(
-            "requires a direct user message",
-          );
-          expect(start.instructions).not.toContain(
-            "omnyo callback wait --self",
-          );
-        } else {
-          expect(start.instructions).toContain(
-            "A wait does not start work or schedule a reply",
-          );
-        }
+        expect(start.instructions).toContain(
+          "A wait does not start work or schedule a reply",
+        );
+        expect(start.instructions).toContain("omnyo callback wait --self");
 
         expect(start.instructions).not.toContain(
           "The following user instructions come from",

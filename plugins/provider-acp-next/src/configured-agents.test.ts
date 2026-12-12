@@ -71,6 +71,24 @@ describe("resolveConfiguredAcpAgents", () => {
     expect(resolved.warnings[0]).toContain('built-in provider "acp-cursor"');
   });
 
+  it("preserves existing custom Antigravity launchers", () => {
+    const resolved = resolveConfiguredAcpAgents({
+      settingValue: JSON.stringify([
+        {
+          id: "antigravity",
+          displayName: "Custom",
+          command: "/opt/agy",
+          args: ["acp"],
+        },
+      ]),
+      reservedProviderIds: reserved,
+      shippedAgents: KNOWN_ACP_AGENTS,
+    });
+
+    expect(resolved.warnings).toEqual([]);
+    expect(resolved.agents[0]?.launch.command).toBe("/opt/agy");
+  });
+
   it("accepts an entry that overrides an installed-only known agent", () => {
     const resolved = resolveConfiguredAcpAgents({
       settingValue: JSON.stringify([

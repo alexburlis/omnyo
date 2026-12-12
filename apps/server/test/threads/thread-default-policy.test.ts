@@ -10,7 +10,7 @@ import {
   type Thread,
 } from "@omnyo/domain";
 import { createEnvironment, getAppSettings, setAppSettings } from "@omnyo/db";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   resolveCreateThreadEnvironment,
   resolveCreateThreadExecutionDefaults,
@@ -29,6 +29,7 @@ import {
   seedHost,
   seedHostSession,
   seedPrimaryHost,
+  seedThread,
   seedProjectWithSource,
 } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
@@ -352,6 +353,9 @@ describe("resolveCreateThreadExecutionDefaults", () => {
     });
 
     await registerFirstPartyProviders(userRegistry);
+    vi.spyOn(userRegistry, "isInteractiveOnly").mockImplementation(
+      (id) => id === "acp-antigravity",
+    );
 
     const resolved = resolveCreateThreadExecutionDefaults(userRegistry, {
       excludeInteractiveOnly: true,
@@ -384,7 +388,29 @@ describe("resolveCreateThreadEnvironment", () => {
     return withTestHarness((harness) => {
       installFakeGitWorktreeProvider();
 
-      return resolveCreateThreadEnvironment(harness.deps, args);
+      if (!args.parentThread)
+        return resolveCreateThreadEnvironment(harness.deps, args);
+
+      const host = seedHost(harness.deps, { id: "host-1" });
+
+      const { project } = seedProjectWithSource(harness.deps, {
+        hostId: host.id,
+      });
+
+      const parent = seedThread(harness.deps, { projectId: project.id });
+
+      return resolveCreateThreadEnvironment(harness.deps, {
+        ...args,
+        projectId:
+          args.projectId === args.parentThread.projectId
+            ? project.id
+            : args.projectId,
+        parentThread: {
+          ...args.parentThread,
+          id: parent.id,
+          projectId: project.id,
+        },
+      });
     });
   }
 
@@ -466,7 +492,7 @@ describe("resolveCreateThreadEnvironment", () => {
 
       await expect(
         resolveCreateThreadEnvironment(harness.deps, {
-          parentThread: makeParentThread({
+          parentThread: seedThread(harness.deps, {
             projectId: project.id,
             environmentId: parentEnvironment.id,
           }),
@@ -520,7 +546,7 @@ describe("resolveCreateThreadEnvironment", () => {
 
       await expect(
         resolveCreateThreadEnvironment(harness.deps, {
-          parentThread: makeParentThread({
+          parentThread: seedThread(harness.deps, {
             projectId: project.id,
             environmentId: null,
           }),
@@ -531,7 +557,7 @@ describe("resolveCreateThreadEnvironment", () => {
         type: "provider",
         environmentProviderId: "git-worktree",
         machine: { type: "existing", hostId: host.id },
-        inputs: { branch: { kind: "default" } },
+        inputs: { branch: { kind: "named", name: "origin/main" } },
       });
     });
   });
@@ -569,7 +595,7 @@ describe("resolveCreateThreadEnvironment", () => {
 
         await expect(
           resolveCreateThreadEnvironment(harness.deps, {
-            parentThread: makeParentThread({
+            parentThread: seedThread(harness.deps, {
               environmentId: null,
               projectId: PERSONAL_PROJECT_ID,
             }),
@@ -692,7 +718,7 @@ describe("resolveCreateThreadEnvironment", () => {
 
         await expect(
           resolveCreateThreadEnvironment(harness.deps, {
-            parentThread: makeParentThread({
+            parentThread: seedThread(harness.deps, {
               environmentId: parentEnvironment.id,
               projectId: PERSONAL_PROJECT_ID,
             }),
@@ -796,7 +822,7 @@ describe("resolveCreateThreadEnvironment", () => {
 
       await expect(
         resolveCreateThreadEnvironment(harness.deps, {
-          parentThread: makeParentThread({
+          parentThread: seedThread(harness.deps, {
             projectId: project.id,
             environmentId: parentEnvironment.id,
           }),

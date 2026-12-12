@@ -2,7 +2,7 @@ Use one Omnyo workspace with the coding agents you already run on your machine. 
 
 ## What you get
 
-- Ready-made providers for Cursor, opencode, omp, Grok Build, and Hermes Agent.
+- Ready-made providers for Antigravity, Cursor, opencode, omp, Grok Build, and Hermes Agent.
 - The official ACP registry. Add any agent it lists that ships through `npx` or `uvx` with one click in the plugin's settings, or with `omnyo acp add <agent-id>`.
 - A `Custom agents` setting. Add any other ACP agent as a JSON array with an `id`, a `displayName`, and a `command`.
 - Permission modes `accept-edits` and `full` for every ACP provider.
@@ -11,11 +11,11 @@ Use one Omnyo workspace with the coding agents you already run on your machine. 
 
 ## How it works
 
-The plugin launches the agent command on the host machine and talks to it over ACP. Cursor is always visible. The other agents appear after Omnyo finds their command on a connected host. A background probe checks what each installed agent supports and updates the provider.
+The plugin launches the agent command on the host machine and talks to it over ACP. Antigravity and Cursor are available before installation. The other agents appear after Omnyo finds their command on a connected host. A background probe checks what each installed agent supports and updates the provider.
 
 ## Requirements
 
-- Install the agent CLI on the host: `cursor-agent`, `opencode`, `omp`, `grok`, or `hermes`.
+- Install the agent CLI on the host: `agy`, `cursor-agent`, `opencode`, `omp`, `grok`, or `hermes`.
 - Sign in with the agent's own command, for example `cursor-agent login` or `opencode auth login`.
 - A custom agent needs a command that starts an ACP server on stdio.
 - An agent added from the registry needs Node.js (`npx`) or uv (`uvx`) on the host.

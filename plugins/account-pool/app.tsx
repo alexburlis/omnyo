@@ -30,6 +30,7 @@ import {
   usePluginResource,
   useRealtime,
   useRpc,
+  useSdk,
 } from "@omnyo/plugin-sdk/app";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
@@ -683,9 +684,7 @@ function AccountRow({
             onSelect: () => void experimental_copyToClipboard({ text: name }),
           },
         ]),
-    ...(actionItems
-      ? [{ kind: "separator" as const }, ...actionItems]
-      : []),
+    ...(actionItems ? [{ kind: "separator" as const }, ...actionItems] : []),
   ];
 
   return (
@@ -1224,6 +1223,151 @@ function ConfigFieldRow({
         )}
       </div>
     </div>
+  );
+}
+
+type NativeQuota = Awaited<
+  ReturnType<ReturnType<typeof useSdk>["system"]["usageLimits"]>
+>[string];
+
+function AntigravityQuota({ usage }: { usage: NativeQuota | undefined }) {
+  switch (usage?.status) {
+    case "not_installed":
+      return (
+        <>Select Antigravity in a new chat on this machine to install it.</>
+      );
+    case "unauthenticated":
+    case "expired":
+      return (
+        <>
+          Run <code>agy acp --login</code> on this machine to sign in.
+        </>
+      );
+    case "error":
+      return <>{usage.message}</>;
+    case "ok":
+      return (
+        <ul className="space-y-1">
+          {usage.windows.map((window) => (
+            <li
+              key={window.label}
+              className="flex flex-wrap justify-between gap-2"
+            >
+              <span>{window.label}</span>
+              <span className="tabular-nums">
+                {Math.round(100 - window.usedPercent)}% left
+                {window.resetsAt
+                  ? " · Resets " + new Date(window.resetsAt).toLocaleString()
+                  : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      );
+    default:
+      return (
+        <>
+          Quota unavailable. Check that Antigravity CLI 1.5.22 or later is
+          installed.
+        </>
+      );
+  }
+}
+
+function NativeAntigravity() {
+  const sdk = useSdk();
+  const [hosts, setHosts] = useState<{ id: string; name: string }[]>([]);
+  const [selected, setSelected] = useState("");
+
+  const [result, setResult] = useState<
+    | { kind: "idle" | "loading" | "failed" }
+    | { kind: "loaded"; usage: NativeQuota | undefined }
+  >({ kind: "idle" });
+
+  const loading = result.kind === "loading";
+
+  async function check() {
+    setResult({ kind: "loading" });
+
+    try {
+      if (!selected) {
+        const connected = (await sdk.hosts.list({ type: "persistent" })).filter(
+          (host) => host.status === "connected",
+        );
+
+        setHosts(connected);
+        setSelected(connected[0]?.id ?? "");
+        setResult({ kind: connected.length ? "idle" : "failed" });
+
+        return;
+      }
+
+      const providerId = "acp-antigravity";
+
+      const usage = await sdk.system.usageLimits({
+        providerId,
+        hostId: selected,
+        refresh: true,
+      });
+
+      setResult({ kind: "loaded", usage: usage[providerId] });
+    } catch {
+      setResult({ kind: "failed" });
+      setHosts([]);
+      setSelected("");
+    }
+  }
+
+  return (
+    <SettingsSection
+      title="Antigravity"
+      description="Each machine uses its own Google sign-in. Account Pooler only reads quota."
+      action={
+        <div className="flex flex-wrap items-center gap-2">
+          {hosts.length ? (
+            <select
+              aria-label="Antigravity machine"
+              className="max-w-44 rounded border border-border bg-background px-2 py-1 text-sm"
+              disabled={loading}
+              value={selected}
+              onChange={(event) => {
+                setSelected(event.target.value);
+                setResult({ kind: "idle" });
+              }}
+            >
+              {hosts.map((host) => (
+                <option key={host.id} value={host.id}>
+                  {host.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={loading}
+            onClick={() => void check()}
+          >
+            {loading
+              ? "Checking…"
+              : selected
+                ? "Check quota"
+                : "Choose machine"}
+          </Button>
+        </div>
+      }
+    >
+      <div
+        role="status"
+        className="text-xs text-subtle-foreground not-empty:pt-3"
+      >
+        {result.kind === "loaded" ? (
+          <AntigravityQuota usage={result.usage} />
+        ) : result.kind === "failed" ? (
+          "Couldn’t load Antigravity. Check the machine connection and try again."
+        ) : null}
+      </div>
+    </SettingsSection>
   );
 }
 
@@ -1924,6 +2068,7 @@ function AccountPoolSettings() {
             </SettingsSection>
           );
         })}
+        {poolOwner ? <NativeAntigravity /> : null}
         {poolOwner ? (
           <Collapsible
             inert={proxying}

@@ -25,9 +25,10 @@ import { OWNER_ACTOR } from "../../src/services/inbox/actor.js";
 import { queueParentSystemMessage } from "../../src/services/threads/parent-system-messages.js";
 
 async function seedWorkspace(harness: TestAppHarness) {
-  expect(
-    harness.deps.providerRegistry.isInteractiveOnly("acp-antigravity"),
-  ).toBe(true);
+  vi.spyOn(
+    harness.deps.providerRegistry,
+    "isInteractiveOnly",
+  ).mockImplementation((id) => id === "acp-antigravity");
   const { host, session } = seedHostSession(harness.deps);
   const { project } = seedProjectWithSource(harness.deps, { hostId: host.id });
 
@@ -55,6 +56,52 @@ async function seedWorkspace(harness: TestAppHarness) {
 }
 
 describe("public interactive-only provider enforcement", () => {
+  it("allows delegated work with the shipped Antigravity registration", async () => {
+    await withTestHarness(async (harness) => {
+      const { host } = seedHostSession(harness.deps);
+
+      const { project } = seedProjectWithSource(harness.deps, {
+        hostId: host.id,
+      });
+
+      const environment = seedEnvironment(harness.deps, {
+        projectId: project.id,
+        hostId: host.id,
+        status: "ready",
+      });
+
+      const parent = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        providerId: "codex",
+        status: "idle",
+      });
+
+      expect(
+        harness.deps.providerRegistry.isInteractiveOnly("acp-antigravity"),
+      ).toBe(false);
+
+      const response = await harness.app.request("/api/v1/threads", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [INBOX_CALLER_THREAD_HEADER]: parent.id,
+        },
+        body: JSON.stringify({
+          origin: "app",
+          projectId: project.id,
+          environment: { type: "reuse", environmentId: environment.id },
+          providerId: "acp-antigravity",
+          model: "gemini-3.1-pro-high",
+          parentThreadId: parent.id,
+          input: [{ type: "text", text: "hello" }],
+        }),
+      });
+
+      expect(response.status).toBe(201);
+    });
+  });
+
   it("blocks work on a legacy wait that cannot wake an interactive-only chat", async () => {
     await withTestHarness(async (harness) => {
       const { agyThread, parentThread } = await seedWorkspace(harness);

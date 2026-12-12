@@ -205,12 +205,11 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
     iconTint: { light: "#111827", dark: "#F5F5F5" },
     signInCommand: "agy acp --login",
     installUrl: "https://antigravity.google/docs/getting-started",
-    visibility: "installed",
     dialect: "antigravity",
     providerInstallation: true,
     supportsManualCompaction: true,
     supportsNativeUserQuestion: true,
-    interactiveOnly: true,
+    providerUsage: true,
     fork: "none",
     permissionModes: ["accept-edits", "auto", "full"],
     composerActions: ["plan"],
@@ -249,8 +248,6 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
   },
 ];
 
-export const RESERVED_ACP_PROVIDER_IDS: ReadonlySet<string> = new Set(
-  KNOWN_ACP_AGENTS.filter(
-    (agent) => (agent.visibility ?? "always") === "always",
-  ).map((agent) => agent.id),
-);
+export const RESERVED_ACP_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  "acp-cursor",
+]);

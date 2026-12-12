@@ -148,7 +148,7 @@ export function useComposerTerminal(
   const sendInput = useSendTerminalInput();
   const { mutateAsync: closeTerminal } = useCloseTerminal();
   const guardedClose = useGuardedTerminalClose();
-  const startingRef = useRef<Promise<string> | null>(null);
+  const startingByThread = useRef(new Map<string, Promise<string>>());
   const lineDirtyRef = useRef(false);
   const closeArmedAtRef = useRef<number | null>(null);
   const [closeHintShown, setCloseHintShown] = useState(false);
@@ -158,7 +158,9 @@ export function useComposerTerminal(
       ? null
       : (terminals.data?.sessions.find(
           (candidate) =>
-            candidate.id === terminalId && isVisibleTerminalSession(candidate),
+            candidate.id === terminalId &&
+            candidate.threadId === threadId &&
+            isVisibleTerminalSession(candidate),
         ) ?? null);
 
   const isStarting = createTerminal.isPending;
@@ -196,11 +198,13 @@ export function useComposerTerminal(
       return Promise.resolve(session.id);
     }
 
-    if (startingRef.current !== null) return startingRef.current;
-
-    if (target === null) {
+    if (target?.kind !== "thread") {
       return Promise.reject(new Error("Composer terminal needs a chat"));
     }
+
+    const pending = startingByThread.current.get(target.threadId);
+
+    if (pending) return pending;
 
     const starting = createTerminal
       .mutateAsync({
@@ -211,16 +215,18 @@ export function useComposerTerminal(
         title: "Chat terminal",
       })
       .then(async (created) => {
+        if (created.threadId !== target.threadId)
+          throw new Error("Terminal belongs to a different chat.");
         setThreadTerminalId(created.id);
         await waitForShellPrompt(created.id);
 
         return created.id;
       })
       .finally(() => {
-        startingRef.current = null;
+        startingByThread.current.delete(target.threadId);
       });
 
-    startingRef.current = starting;
+    startingByThread.current.set(target.threadId, starting);
 
     return starting;
   }, [createTerminal, session, setThreadTerminalId, target]);

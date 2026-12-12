@@ -5,17 +5,19 @@ description: "Configure or troubleshoot ACP agent discovery, custom models, skil
 
 # ACP providers
 
-Known agents are discovered automatically when their CLI is installed on the
-host: `agy` (Google Antigravity), `opencode`, `omp`, `grok`, and `hermes` appear
-automatically as `acp-antigravity`, `acp-opencode`, `acp-omp`, `acp-grok`, and
-`acp-hermes-agent` without adding a `Custom agents` entry. Inspect the target
-host's catalog with `omnyo provider list` and `omnyo provider models <provider-id>`
-using its environment or machine selector.
+Select Antigravity in a new chat to install it, or use
+`omnyo machine provider-cli install <machine> acp-antigravity --action install`.
+Agents including opencode, omp, grok and hermes appear automatically when
+installed. Inspect the target machine with `omnyo provider list --machine <machine>`.
 
 Google Antigravity (`acp-antigravity`) runs exclusively over `agy acp` (with
 `--dangerously-skip-permissions` in full mode), requires Antigravity `>= 1.5.1`,
 and discovers `agy` on `PATH` or at `~/.local/bin/agy`. Sign in with
 `agy acp --login`.
+
+Antigravity supports workflows, subagents and automation over ACP.
+Use Account Pooler to check native quota on the selected machine (CLI 1.5.22+).
+Keep the current machine sign-in. Do not copy credentials or rotate accounts.
 
 Listing models reads the agent's current configuration. When you select a
 model whose reasoning levels are unknown, Omnyo queries that model and then
