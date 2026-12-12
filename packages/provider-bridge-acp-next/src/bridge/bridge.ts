@@ -130,9 +130,10 @@ import {
 } from "../session/session-model.js";
 import { isJsonObject } from "../session/decode.js";
 import {
-  consumeServerUpdate,
-  isPersistentServer,
-} from "./persistent-server.js";
+  consumeDetachedUpdate,
+  type DetachedExecutions,
+  shouldDetachExecution,
+} from "./background-execution.js";
 import {
   isUserSelectableSessionOption,
   toThreadProviderCommandsState,
@@ -218,7 +219,7 @@ interface AcpThreadSession {
   translator: AcpDeltaTranslator;
   connection: AcpAgentConnection;
   model: AcpSessionModel;
-  detachedServers: Set<string>;
+  detachedExecutions: DetachedExecutions;
   promptWorkOpen: boolean;
   agentTurnQuietTimer: ReturnType<typeof setTimeout> | undefined;
   agentUpdateCount: number;
@@ -1198,7 +1199,7 @@ async function startAgentSessionWhilePending(
     translator,
     connection,
     model: createAcpSessionModel({ generation: 1 }),
-    detachedServers: new Set(),
+    detachedExecutions: new Map(),
     promptWorkOpen: false,
     agentTurnQuietTimer: undefined,
     agentUpdateCount: 0,
@@ -1891,13 +1892,13 @@ function emitSessionUpdate(
     return;
   }
 
-  const detached = consumeServerUpdate(session.detachedServers, rawUpdate);
+  const detached = consumeDetachedUpdate(session.detachedExecutions, rawUpdate);
 
   if (detached === "failed") {
     sendThreadDeltas(session.appThreadId, [
       {
         kind: "provider.warning",
-        summary: "A background server failed after launch",
+        summary: "A background command failed after launch",
       },
     ]);
   }
@@ -2278,10 +2279,10 @@ function runTurn(
             session.pendingPermissions.size === 0 &&
             session.pendingElicitations.size === 0
           ) {
-            for (const id of session.model.detachAfterReply(
-              isPersistentServer,
+            for (const id of session.model.detachUnfinishedToolCalls(
+              shouldDetachExecution,
             )) {
-              session.detachedServers.add(id);
+              session.detachedExecutions.set(id, "running");
             }
           }
 

@@ -1548,6 +1548,19 @@ describe("acp bridge: work the agent starts on its own", () => {
       updates(
         { ...late, status: "in_progress" },
         { ...late, status: "completed" },
+        {
+          sessionUpdate: "tool_call_content_chunk",
+          toolCallId: server.toolCallId,
+          content: {
+            type: "content",
+            content: { type: "text", text: "late output" },
+          },
+        },
+        {
+          ...server,
+          toolCallId: "next-server",
+          rawInput: { command: "vite --port 8890" },
+        },
         reply("Next reply"),
       ),
     );
@@ -1561,7 +1574,7 @@ describe("acp bridge: work the agent starts on its own", () => {
           (event.item as { type?: string }).type === "commandExecution",
       );
 
-    expect(commands).toHaveLength(1);
+    expect(commands).toHaveLength(2);
     expect(commands[0]?.item).not.toHaveProperty("exitCode", 0);
   });
 
@@ -1625,7 +1638,7 @@ describe("acp bridge: work the agent starts on its own", () => {
     );
     expect(turnStatuses()).toEqual(["completed", "completed"]);
     expect(env.threadEventsOfType("provider/warning")).toMatchObject([
-      { summary: "A background server failed after launch" },
+      { summary: "A background command failed after launch" },
     ]);
   });
 
@@ -1678,6 +1691,58 @@ describe("acp bridge: work the agent starts on its own", () => {
       });
       await env.waitForTurnCompleted();
       expect(turnStatuses()).toEqual(["completed"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("finishes an Antigravity reply with Metro left running and accepts the next prompt", async () => {
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+    });
+
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "antigravity-dev-server", mentions: [] }],
+    });
+    await env.waitFor(
+      () => turnStatuses().at(0),
+      "end_turn with Metro still open",
+      2_000,
+    );
+    expect(env.agentMessageTexts()).toEqual(["Metro is ready"]);
+    expect(await env.completeTurnWith(providerThreadId, "follow-up")).toBe(
+      "echo:follow-up",
+    );
+    expect(turnStatuses()).toEqual(["completed", "completed"]);
+    expect(env.threadEventsOfType("turn/started")).toHaveLength(2);
+  });
+
+  it("waits for a foreground build alongside Metro, then settles the same Antigravity turn", async () => {
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+    });
+
+    vi.useFakeTimers({ toFake: [...FAKED_TIMERS] });
+
+    try {
+      await env.sendTurn("turn/start", providerThreadId, {
+        input: [
+          {
+            type: "text",
+            text: "antigravity-dev-server-and-build",
+            mentions: [],
+          },
+        ],
+      });
+      await env.waitFor(
+        () => env.agentMessageTexts().at(0),
+        "foreground build result",
+      );
+      expect(turnStatuses()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(turnStatuses()).toEqual(["completed"]);
+      expect(env.threadEventsOfType("turn/started")).toHaveLength(1);
+      expect(env.agentMessageTexts()).toEqual(["Build finished"]);
     } finally {
       vi.useRealTimers();
     }
@@ -1889,7 +1954,10 @@ describe("acp bridge: work the agent starts on its own", () => {
     vi.useFakeTimers({ toFake: [...FAKED_TIMERS] });
 
     try {
-      await env.completeTurnWith(providerThreadId, "then-external-user-message");
+      await env.completeTurnWith(
+        providerThreadId,
+        "then-external-user-message",
+      );
       await waitForTurnStartedCount(3);
       await env.waitFor(
         () =>
