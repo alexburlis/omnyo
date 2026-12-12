@@ -20,7 +20,6 @@ interface TimelineWorkingIndicatorProps {
   details?: string;
   reasoningId?: string;
   startedAt?: number;
-  statusInComposer?: boolean;
   pendingTodos?: ThreadTimelinePendingTodos | null;
 }
 
@@ -77,7 +76,6 @@ export function TimelineWorkingIndicator({
   details,
   reasoningId,
   startedAt,
-  statusInComposer = false,
   pendingTodos = null,
 }: TimelineWorkingIndicatorProps) {
   const now = useSecondTick();
@@ -96,8 +94,6 @@ export function TimelineWorkingIndicator({
   const hasDetails = (details?.trim().length ?? 0) > 0;
   const todoItems = pendingTodos?.items ?? [];
   const hasTodoSteps = todoItems.length > 0;
-
-  if (statusInComposer && !hasDetails && !hasTodoSteps) return null;
 
   if (hasTodoSteps) {
     const completedCount = todoItems.filter(
@@ -140,11 +136,9 @@ export function TimelineWorkingIndicator({
 
     return (
       <div className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2">
-        {statusInComposer ? null : (
-          <span role="status" aria-live="polite" className="sr-only">
-            {`${completedCount} of ${todoItems.length} steps completed: ${activeStepText ?? resolvedLabel}`}
-          </span>
-        )}
+        <span role="status" aria-live="polite" className="sr-only">
+          {`${completedCount} of ${todoItems.length} steps completed: ${activeStepText ?? resolvedLabel}`}
+        </span>
         {hasDetails ? (
           <ExpandableTimelineRow
             expansionKey={reasoningId}
@@ -210,11 +204,9 @@ export function TimelineWorkingIndicator({
 
     return (
       <div className="mt-2 rounded-2xl border border-border-hairline bg-timeline-accent/10 px-4 py-2">
-        {statusInComposer ? null : (
-          <span role="status" aria-live="polite" className="sr-only">
-            {`Status: ${resolvedLabel}`}
-          </span>
-        )}
+        <span role="status" aria-live="polite" className="sr-only">
+          {`Status: ${resolvedLabel}`}
+        </span>
         <ExpandableTimelineRow
           expansionKey={reasoningId}
           expandable={hasDetails}
@@ -223,14 +215,10 @@ export function TimelineWorkingIndicator({
           headerClassName={TIMELINE_INDICATOR_ROW_CLASS}
           title={title}
           titleContent={
-            statusInComposer ? (
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+              <TimelineWorkingDot />
               <TimelineTitleView title={title} />
-            ) : (
-              <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
-                <TimelineWorkingDot />
-                <TimelineTitleView title={title} />
-              </span>
-            )
+            </span>
           }
           renderBody={() => <TimelineReasoningDetail text={details ?? ""} />}
         />

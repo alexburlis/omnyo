@@ -1187,6 +1187,28 @@ describe("FollowUpPromptBox", () => {
     ).toBe(false);
   });
 
+  it("keeps the compact composer glow without repeating timeline activity", () => {
+    mocks.isCompactViewport = true;
+
+    const { container } = render(
+      <FollowUpPromptBox
+        {...createFollowUpPromptBoxProps({ kind: "ready" })}
+        working="timeline"
+      />,
+    );
+
+    expect(
+      container.querySelector(
+        "[data-timeline-activity] [data-composer-prompt-visible]",
+      ),
+    ).toBeTruthy();
+    expect(
+      container.querySelector(
+        '[data-composer-status-line] [role="status"], [data-composer-status-tray] [role="status"]',
+      ),
+    ).toBeNull();
+  });
+
   it("shows live work directly on the compact status disclosure", () => {
     mocks.isCompactViewport = true;
 

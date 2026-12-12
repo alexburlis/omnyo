@@ -1208,7 +1208,7 @@ function DefaultFollowUpComposer({
   sectionRef,
   pendingInteraction = null,
   mobileActionRow,
-  working,
+  working: activity,
   showScrollToBottomButton,
   attention,
   stack,
@@ -1216,6 +1216,8 @@ function DefaultFollowUpComposer({
   queue,
   statusTray,
 }: DefaultFollowUpComposerProps) {
+  const working = activity === "timeline" ? null : activity;
+
   const showsPluginBanners =
     hasPluginComposerScope && pendingInteraction === null;
 
@@ -1233,7 +1235,7 @@ function DefaultFollowUpComposer({
   return (
     <MobilePendingInteractionProvider>
       <ComposerWorkingProvider
-        state={working}
+        state={activity}
         allowQueueHost={statusTray === null}
       >
         <div ref={sectionRef} onPointerDownCapture={onSectionPointerDown}>

@@ -18,6 +18,7 @@ import {
   ComposerWorkingProvider,
   ComposerWorkingQueueHost,
   activeTurnStartedAt,
+  resolveComposerWorkingState,
   type ComposerWorkingState,
 } from "./ComposerWorkingTab";
 
@@ -86,6 +87,76 @@ describe("ComposerWorkingDock", () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+  });
+
+  it.each([
+    { queued: false, compact: false },
+    { queued: true, compact: false },
+    { queued: true, compact: true },
+  ])(
+    "leaves only the glow when the timeline shows completed steps ($queued, $compact)",
+    ({ queued, compact }) => {
+      const { container, rerender } = render(
+        <Composer state={THINKING} queued={queued} compact={compact} />,
+      );
+
+      const state = resolveComposerWorkingState({
+        activeThinking: null,
+        rows: [],
+        pendingTodos: {
+          sourceSeq: 1,
+          updatedAt: 1000,
+          items: [{ id: "s1", text: "Verify", status: "completed" }],
+        },
+      });
+
+      rerender(<Composer state={state} queued={queued} compact={compact} />);
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(
+        container.querySelector("[data-composer-working-queue]"),
+      ).toBeNull();
+      expect(
+        container.querySelector(
+          '[data-composer-working="open"][data-timeline-activity]',
+        )?.className,
+      ).toContain("pt-0");
+      expect(
+        container.querySelector(".omnyo-composer-working-sweep"),
+      ).toBeNull();
+
+      if (queued)
+        expect(screen.getByTestId("queue").getAttribute("data-attached")).toBe(
+          "true",
+        );
+
+      rerender(<Composer state={THINKING} queued={queued} compact={compact} />);
+      expect(screen.getAllByRole("status")).toHaveLength(1);
+      expect(container.querySelector("[data-timeline-activity]")).toBeNull();
+    },
+  );
+
+  it("yields to visible thinking details but keeps the tab for empty reasoning and running commands", () => {
+    const activeThinking = {
+      id: "r1",
+      text: "Checking",
+      startedAt: 1000,
+      updatedAt: 1000,
+    };
+
+    const activity = { activeThinking, rows: [], pendingTodos: null };
+    expect(resolveComposerWorkingState(activity)).toBe("timeline");
+    expect(
+      resolveComposerWorkingState({
+        ...activity,
+        activeThinking: { ...activeThinking, text: "  " },
+      }),
+    ).toMatchObject({ label: "Thinking" });
+    expect(
+      resolveComposerWorkingState({
+        ...activity,
+        rows: [commandRow({ command: "pnpm test", status: "pending" })],
+      }),
+    ).toMatchObject({ label: "Running pnpm test" });
   });
 
   it("slides the tab away before unmounting it when work ends", () => {

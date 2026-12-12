@@ -247,7 +247,6 @@ it("renders AGY working progress row with indented step checklist when pendingTo
         details={"Inspecting Spotlight exclusions and indexers\nMore detail"}
         reasoningId="r-agy"
         startedAt={57_000}
-        statusInComposer
         pendingTodos={{
           sourceSeq: 10,
           updatedAt: 57_000,
@@ -272,6 +271,9 @@ it("renders AGY working progress row with indented step checklist when pendingTo
   ).toBeTruthy();
   expect(screen.getByText("1m 3s")).toBeTruthy();
 
+  expect(screen.getByRole("status").textContent).toContain(
+    "1 of 3 steps completed",
+  );
   const list = screen.getByTestId("timeline-working-steps");
   const rows = [...list.querySelectorAll("li")];
 
