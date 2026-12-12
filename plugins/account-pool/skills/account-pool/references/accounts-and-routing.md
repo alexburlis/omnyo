@@ -51,8 +51,10 @@ purchase, arbitrary authenticated fetch, credential export or account failover
 is available through this interface.
 
 To set up a Claude subscription, select **Claude → Add account** and choose
-**Sign in to Claude** or **Use existing Claude sign-in**. The dialog names the
-server machine where Claude Code signs in. The Claude menu has **Add API key** for
+**Sign in to Claude** or **Use existing Claude sign-in**. Choose the machine that runs
+your chats. On Linux, run the displayed command in a private shell as the worker
+user, finish Claude Code sign-in, then select **Check sign-in**. Account Usage
+shows limits by machine. The Claude menu has **Add API key** for
 pooled Anthropic API use. Old Claude subscription pool entries remain visible
 so you can remove them. Use
 `omnyo pool bypass <thread-id>` to resume a thread through its machine's Claude

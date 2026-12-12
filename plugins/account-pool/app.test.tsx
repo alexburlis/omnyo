@@ -133,6 +133,11 @@ function config(overrides: Partial<AccountPoolConfig> = {}): AccountPoolConfig {
   };
 }
 
+const emptyMachines = {
+  system: { config: vi.fn().mockResolvedValue({ primaryHostId: null }) },
+  hosts: { list: async () => [] },
+};
+
 function render(
   accounts = [account()],
   extraRpc: Record<string, () => object | null | Promise<object | null>> = {},
@@ -148,7 +153,7 @@ function render(
         ...extraRpc,
       },
       openUrl: () => true,
-      sdk: { hosts: { list: async () => [] } },
+      sdk: emptyMachines,
       experimental_copyToClipboard: copyToClipboard,
     },
   );
@@ -177,7 +182,17 @@ it("reads native Antigravity quota only on the chosen connected machine", async 
             { id: "offline", name: "Offline", status: "disconnected" },
           ]),
         },
-        system: { usageLimits },
+        system: { ...emptyMachines.system, usageLimits },
+        providers: {
+          claudeProfiles: {
+            list: async () => ({
+              action: "list",
+              supported: false,
+              defaultSelection: { kind: "unprofiled" },
+              profiles: [],
+            }),
+          },
+        },
       },
     },
   );
@@ -230,6 +245,7 @@ describe("Account Pool parent banner", () => {
           "config.get": () => config(),
         },
         openUrl: () => true,
+        sdk: emptyMachines,
       },
     );
   }

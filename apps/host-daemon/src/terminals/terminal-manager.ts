@@ -161,7 +161,21 @@ interface TerminalOutputStream {
   unacknowledgedChunks: UnacknowledgedOutputChunk[];
 }
 
+const SHELL_STARTUP_LIMIT_MS = 3_000;
+
+const SHELL_STARTUP_MAX_BYTES = 256 * 1024;
+
+type ShellStartup =
+  | { kind: "waiting"; deadline: number }
+  | {
+      kind: "buffering";
+      timer: ReturnType<typeof setTimeout>;
+      chunks: Buffer[];
+      bytes: number;
+    };
+
 interface TerminalSession {
+  startup: ShellStartup | null;
   closeReason: TerminalSessionCloseReason | null;
   closeTimeout: ReturnType<typeof setTimeout> | null;
   cols: number;
@@ -796,6 +810,13 @@ export class TerminalManager {
       });
 
       const session: TerminalSession = {
+        startup:
+          message.start.mode === "shell"
+            ? {
+                kind: "waiting",
+                deadline: performance.now() + SHELL_STARTUP_LIMIT_MS,
+              }
+            : null,
         closeReason: null,
         closeTimeout: null,
         cols: message.cols,
@@ -967,6 +988,8 @@ export class TerminalManager {
 
     if (!session || session.closeReason !== null) return { state: "idle" };
 
+    if (session.startup?.kind === "buffering") return { state: "unknown" };
+
     return session.pty.foreground();
   }
 
@@ -977,7 +1000,71 @@ export class TerminalManager {
       return;
     }
 
-    session.pty.write(Buffer.from(dataBase64, "base64"));
+    if (session.closeReason !== null) return;
+    const input = Buffer.from(dataBase64, "base64");
+
+    if (input.length === 0) return;
+
+    if (session.startup !== null) {
+      if (input.length === 1 && input[0] === 3) {
+        this.finishShellStartup(session, "discard");
+      } else {
+        if (session.startup.kind === "waiting") {
+          const remaining = session.startup.deadline - performance.now();
+
+          if (remaining > 0) {
+            const timer = setTimeout(
+              () => this.finishShellStartup(session, "flush"),
+              remaining,
+            );
+
+            timer.unref();
+            session.startup = {
+              kind: "buffering",
+              timer,
+              chunks: [],
+              bytes: 0,
+            };
+          }
+        }
+
+        const startup = session.startup;
+
+        if (
+          startup.kind === "buffering" &&
+          startup.bytes + input.length <= SHELL_STARTUP_MAX_BYTES
+        ) {
+          startup.chunks.push(input);
+          startup.bytes += input.length;
+
+          return;
+        }
+
+        this.finishShellStartup(session, "flush");
+      }
+    }
+
+    session.pty.write(input);
+  }
+
+  private finishShellStartup(
+    session: TerminalSession,
+    action: "discard" | "flush",
+  ): void {
+    const startup = session.startup;
+    session.startup = null;
+
+    if (startup?.kind !== "buffering") return;
+    clearTimeout(startup.timer);
+
+    if (
+      action === "flush" &&
+      this.sessions.get(session.terminalId) === session &&
+      session.closeReason === null &&
+      !session.pty.hasExited()
+    ) {
+      session.pty.write(Buffer.concat(startup.chunks, startup.bytes));
+    }
   }
 
   private resizeTerminal(args: ResizeTerminalArgs): void {
@@ -1014,6 +1101,7 @@ export class TerminalManager {
       return;
     }
 
+    this.finishShellStartup(session, "discard");
     session.closeReason = args.reason;
     session.closeTimeout = setTimeout(() => {
       session.closeTimeout = null;
@@ -1120,6 +1208,9 @@ export class TerminalManager {
     }
 
     this.bufferTerminalOutput(session, result.output);
+
+    if (session.startup !== null && result.output.length > 0)
+      this.finishShellStartup(session, "flush");
   }
 
   private bufferTerminalOutput(session: TerminalSession, data: string): void {
@@ -1355,6 +1446,7 @@ export class TerminalManager {
       args.session.pendingPrimaryDeviceAttributesQuery = "";
     }
 
+    this.finishShellStartup(args.session, "discard");
     this.flushTerminalOutput(args.session);
     this.stopOutputStream(args.session);
 

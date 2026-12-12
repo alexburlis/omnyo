@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
-import { homedir, userInfo } from "node:os";
+import os from "node:os";
 import path from "node:path";
 import { withFileLock } from "@omnyo/config/file-lock";
 import {
@@ -18,6 +18,7 @@ import type {
 import { claudeProfileSchema } from "@omnyo/host-daemon-contract";
 import { z } from "zod";
 import { writeAtomicJson } from "./lib/atomic-json.js";
+import { terminalStartCommandText } from "./terminals/terminal-shell.js";
 import { runInSerialLane } from "./serial-lane.js";
 import {
   ExpectedCommandDispatchError,
@@ -260,10 +261,15 @@ function execute(
 async function nativeExecutable(
   env: NodeJS.ProcessEnv,
 ): Promise<string | null> {
-  if (process.platform !== "darwin" || userInfo().uid !== process.getuid?.())
+  const platform = os.platform();
+
+  if (
+    (platform !== "darwin" && platform !== "linux") ||
+    os.userInfo().uid !== process.getuid?.()
+  )
     return null;
 
-  const userHome = env.HOME ?? homedir();
+  const userHome = env.HOME ?? os.homedir();
 
   const requested =
     env[executableVariable]?.trim() ||
@@ -804,7 +810,7 @@ async function checkedProfile(args: {
       path.join(
         stored.location.kind === "existing" &&
           stored.location.configuration === null
-          ? (config.env.HOME ?? homedir())
+          ? (config.env.HOME ?? os.homedir())
           : configDir,
         ".claude.json",
       ),
@@ -1009,13 +1015,15 @@ export async function manageClaudeProfiles(
   if (request.action === "status")
     return {
       action: "status",
-      profile: await checkedProfile({ root, stored, config }),
+      profile: await checkedProfile({ root, stored, config, force: true }),
     };
 
   if (request.action === "loginCancel" && active?.state === "running") {
     active.state = "idle";
     active.child.kill("SIGTERM");
   }
+
+  let localSignInCommand: string | undefined;
 
   if (request.action === "loginStart")
     await withProfileIdentityLock(root, async () => {
@@ -1045,9 +1053,34 @@ export async function manageClaudeProfiles(
           "Wait for the device's chats to finish before signing in again.",
         );
 
+      const args = ["auth", "login", "--claudeai"];
+
+      if (os.platform() === "linux") {
+        const configDir = config.env.CLAUDE_CONFIG_DIR;
+
+        const posix = (argv: string[]) =>
+          terminalStartCommandText("posix", { mode: "argv", argv });
+
+        const login = posix([
+          "env",
+          "-u",
+          "CLAUDE_CONFIG_DIR",
+          ...(configDir ? ["CLAUDE_CONFIG_DIR=" + configDir] : []),
+          "ANTHROPIC_CONFIG_DIR=" + config.platformDirectory,
+          config.executable,
+          ...args,
+        ]);
+
+        localSignInCommand =
+          "(" + posix(["cd", "--", config.profilePath]) + " && " + login + ")";
+        retained.checks.delete(stored.id);
+
+        return;
+      }
+
       const launch = resolveWorkloadQosLaunch({
         command: config.executable,
-        args: ["auth", "login", "--claudeai"],
+        args,
         cwd: config.profilePath,
         env: config.env,
       });
@@ -1086,6 +1119,7 @@ export async function manageClaudeProfiles(
             force: loginState === "finished",
           }),
     loginState,
+    ...(localSignInCommand === undefined ? {} : { localSignInCommand }),
   };
 }
 

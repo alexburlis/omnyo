@@ -23,7 +23,6 @@ import {
 } from "@/components/promptbox/FollowUpPromptBox";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import { createDeferredPromise } from "@omnyo/test-helpers";
 import { sdk } from "@/lib/sdk";
 import type { PromptBoxChatMenu } from "@/components/promptbox/PromptBoxActionsMenu";
 import { MOTION_DURATION_MS, MOTION_EASE } from "@omnyo/shared-ui/motion";
@@ -344,6 +343,7 @@ vi.mock("@/components/pickers/PermissionModePicker", () => ({
 }));
 
 vi.mock("@/components/secondary-panel/lazySecondaryPanelComponents", () => ({
+  preloadThreadTerminal: vi.fn(),
   LazyThreadTerminalPanel: ({ terminalId }: { terminalId: string }) => (
     <div data-testid="composer-terminal-view" data-terminal-id={terminalId} />
   ),
@@ -2111,29 +2111,64 @@ describe("FollowUpPromptBox", () => {
       expect(screen.queryByText("Runs in terminal")).toBeNull();
     });
 
-    it("types the first command only after a new shell shows its prompt", async () => {
+    it("sends a command without polling remote scrollback", async () => {
       const { input, output } = renderShellComposer("ls");
-
       enterTerminalMode();
-      const promptReady = createDeferredPromise<typeof promptOutput>();
-      output.mockResolvedValueOnce({ ...promptOutput, chunks: [] });
-      output.mockReturnValueOnce(promptReady.promise);
       fireEvent.click(screen.getByRole("button", { name: "Submit" }));
-
-      await waitFor(() => expect(output).toHaveBeenCalledTimes(2));
-      expect(input).not.toHaveBeenCalled();
-      promptReady.resolve(promptOutput);
-
       await waitFor(() =>
         expect(input).toHaveBeenCalledWith({
           terminalId: "term_composer",
           dataBase64: btoa("ls\r"),
         }),
       );
-      expect(output).toHaveBeenCalledTimes(2);
-      await waitFor(() =>
-        expect(screen.queryByText("Runs in terminal")).toBeNull(),
+      expect(output).not.toHaveBeenCalled();
+    });
+
+    it("hides immediately, resumes the same shell and lets the user recall first-use tips", async () => {
+      const { create } = renderShellComposer("");
+
+      const close = vi
+        .spyOn(sdk.terminals, "close")
+        .mockResolvedValue({ ...session, status: "exited" });
+
+      const foreground = vi
+        .spyOn(sdk.terminals, "foreground")
+        .mockResolvedValue({ state: "idle" });
+
+      fireEvent.keyDown(window, { key: "j", metaKey: true });
+      const view = await screen.findByTestId("composer-terminal-view");
+      expect(
+        screen
+          .getByRole("group", { name: "Terminal tips" })
+          .querySelectorAll("kbd"),
+      ).toHaveLength(3);
+      fireEvent.keyDown(view, { key: "c", ctrlKey: true });
+      fireEvent.keyDown(view, { key: "c", ctrlKey: true });
+      fireEvent.click(screen.getByRole("button", { name: "Hide terminal" }));
+      expect(screen.queryByTestId("composer-terminal-view")).toBeNull();
+      expect(foreground).not.toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+      fireEvent.keyDown(window, { key: "j", metaKey: true });
+      const resumed = await screen.findByTestId("composer-terminal-view");
+      expect(create).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("group", { name: "Terminal tips" })).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Terminal shortcuts" }),
       );
+      expect(screen.getByText("Hide and resume")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+      fireEvent.keyDown(resumed, {
+        key: "Backspace",
+        ctrlKey: true,
+        shiftKey: true,
+      });
+      await waitFor(() =>
+        expect(close).toHaveBeenCalledExactlyOnceWith({
+          mode: "force",
+          terminalId: session.id,
+        }),
+      );
+      expect(foreground).toHaveBeenCalledOnce();
     });
 
     it("shows a command prompt without chat commands in terminal mode", () => {

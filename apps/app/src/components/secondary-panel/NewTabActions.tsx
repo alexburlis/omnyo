@@ -31,6 +31,7 @@ export type OpenBrowserHandler = () => void;
 export type StartTerminalHandler = () => void;
 
 export interface UseNewTabActionsArgs {
+  backgroundTerminals?: import("./usePanelTerminals").PanelTerminals["background"];
   onOpenBrowser?: OpenBrowserHandler;
   onStartTerminal?: StartTerminalHandler;
   startTerminalDisabled?: boolean;
@@ -92,6 +93,7 @@ function actionIcon(iconName: IconName): ReactNode {
 }
 
 export function useNewTabActions({
+  backgroundTerminals,
   onOpenBrowser,
   onStartTerminal,
   pluginActions,
@@ -128,6 +130,18 @@ export function useNewTabActions({
       command: "terminal.open",
       trailing: startTerminalTrailing ?? null,
       onSelect: () => onStartTerminal(),
+    });
+  }
+
+  for (const session of backgroundTerminals ?? []) {
+    actions.push({
+      id: "resume-terminal-" + session.id,
+      icon: actionIcon("Terminal"),
+      label: "Resume " + session.title,
+      disabled: false,
+      shortcut: null,
+      trailing: null,
+      onSelect: session.resume,
     });
   }
 

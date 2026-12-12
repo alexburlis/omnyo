@@ -36,6 +36,10 @@ export type RootComposeTerminalTarget =
   | { kind: "host_path"; cwd: string | null; hostId: string };
 
 interface RootComposePanelTabContentProps {
+  panelTerminals?: Pick<
+    import("@/components/secondary-panel/usePanelTerminals").PanelTerminals,
+    "end" | "background"
+  >;
   activeTabId: string | null;
   canCreateTerminal: boolean;
   currentProjectId: string;
@@ -122,6 +126,7 @@ export function resolveRootComposeProjectFileRouting({
 }
 
 export function RootComposePanelTabContent({
+  panelTerminals,
   activeTabId,
   canCreateTerminal,
   currentProjectId,
@@ -151,6 +156,7 @@ export function RootComposePanelTabContent({
 }: RootComposePanelTabContentProps) {
   return (
     <SecondaryPanelTabContentSwitch
+      panelTerminals={panelTerminals}
       activeTabId={activeTabId}
       autoFocusTerminalId={autoFocusTerminalId}
       getTerminalTarget={() => terminalTarget}

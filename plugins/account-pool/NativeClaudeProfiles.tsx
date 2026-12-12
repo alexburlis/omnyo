@@ -39,7 +39,7 @@ type Machine = Awaited<
 const NATIVE_CLAUDE_CACHE_TTL_MS = 60_000;
 
 interface NativeClaudeSdkCache {
-  machine?: { value: Machine | null; fetchedAt: number };
+  machines?: { value: Machine[]; fetchedAt: number };
   profilesByHost: Map<string, { value: ProfileList; fetchedAt: number }>;
 }
 
@@ -60,8 +60,8 @@ function sdkCacheFor(sdk: object): NativeClaudeSdkCache {
   return created;
 }
 
-function cachedMachineFor(sdk: object): Machine | null | undefined {
-  const entry = nativeClaudeCaches.get(sdk)?.machine;
+function cachedMachinesFor(sdk: object): Machine[] | undefined {
+  const entry = nativeClaudeCaches.get(sdk)?.machines;
 
   if (!entry) return undefined;
 
@@ -343,26 +343,100 @@ function NativeClaudeAccountRow({
 
 export type ClaudeSetup = "sign-in" | "adopt";
 
-export function NativeClaudeProfiles({
-  setup,
-  onCloseSetup,
-  showEmpty,
-  threshold,
-}: {
+interface ClaudeSetupProps {
   setup: ClaudeSetup | null;
   onCloseSetup: () => void;
   showEmpty: boolean;
   threshold: number;
+}
+
+export function NativeClaudeProfiles(props: ClaudeSetupProps) {
+  const sdk = useSdk();
+  const [machines, setMachines] = useState(() => cachedMachinesFor(sdk));
+  const [selected, select] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+
+    if (sdk.providers.claudeProfiles === undefined) return;
+    void Promise.all([
+      sdk.system.config(),
+      sdk.hosts.list({ type: "persistent" }),
+    ]).then(
+      ([config, hosts]) => {
+        if (!current) return;
+
+        const connected = hosts
+          .filter((host) => host.status === "connected")
+          .sort(
+            (a, b) =>
+              Number(b.id === config.primaryHostId) -
+              Number(a.id === config.primaryHostId),
+          );
+
+        sdkCacheFor(sdk).machines = { value: connected, fetchedAt: Date.now() };
+        setMachines(connected);
+        setFailed(false);
+      },
+      () => {
+        if (current) setFailed(true);
+      },
+    );
+
+    return () => {
+      current = false;
+    };
+  }, [sdk]);
+
+  const target =
+    machines?.find((host) => host.id === selected) ?? machines?.[0];
+
+  const rows = machines?.length ? machines : [null];
+
+  return (
+    <>
+      {failed ? (
+        <p role="alert" className="text-sm text-destructive-text">
+          Couldn’t load Claude machines.
+        </p>
+      ) : null}
+      {rows.map((machine) => (
+        <MachineProfiles
+          {...props}
+          key={machine?.id ?? "loading"}
+          machine={machine}
+          machines={machines ?? []}
+          select={select}
+          setup={machine === (target ?? null) ? props.setup : null}
+          showEmpty={props.showEmpty}
+        />
+      ))}
+    </>
+  );
+}
+
+type Login =
+  | { kind: "idle" }
+  | { kind: "browser"; profileId: string }
+  | { kind: "local"; profileId: string; command: string };
+
+function MachineProfiles({
+  setup,
+  onCloseSetup,
+  showEmpty,
+  threshold,
+  machine,
+  machines,
+  select,
+}: ClaudeSetupProps & {
+  machine: Machine | null;
+  machines: Machine[];
+  select: (id: string) => void;
 }) {
   const sdk = useSdk();
   const profiles = useMemo(() => sdk.providers.claudeProfiles, [sdk]);
-
-  const [machine, setMachine] = useState<Machine | null | undefined>(() =>
-    cachedMachineFor(sdk),
-  );
-
-  const hostId = machine?.status === "connected" ? machine.id : "";
-  const machineName = machine?.name ?? "the server machine";
+  const hostId = machine?.id ?? "";
+  const machineName = machine?.name ?? "the worker";
 
   const [data, setData] = useState<ProfileList | null>(() =>
     cachedProfilesFor(sdk, hostId),
@@ -370,7 +444,8 @@ export function NativeClaudeProfiles({
 
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const [loginProfileId, setLoginProfileId] = useState<string | null>(null);
+  const [login, setLogin] = useState<Login>({ kind: "idle" });
+  const loginProfileId = login.kind === "browser" ? login.profileId : null;
 
   const [accountToRevoke, setAccountToRevoke] =
     useState<AccountToRevoke | null>(null);
@@ -389,47 +464,6 @@ export function NativeClaudeProfiles({
 
   const [label, setLabel] = useState("");
 
-  useEffect(() => {
-    if (profiles === undefined) return;
-    const cached = cachedMachineFor(sdk);
-
-    if (cached !== undefined) {
-      setMachine(cached);
-
-      return;
-    }
-
-    let current = true;
-    void Promise.resolve()
-      .then(() =>
-        Promise.all([
-          sdk.system.config(),
-          sdk.hosts.list({ type: "persistent" }),
-        ]),
-      )
-      .then(
-        ([config, machines]) => {
-          const resolved =
-            machines.find((host) => host.id === config.primaryHostId) ?? null;
-
-          sdkCacheFor(sdk).machine = {
-            value: resolved,
-            fetchedAt: Date.now(),
-          };
-
-          if (current) setMachine(resolved);
-        },
-        () => {
-          if (current)
-            setError("Claude accounts are unavailable on this server.");
-        },
-      );
-
-    return () => {
-      current = false;
-    };
-  }, [profiles, sdk]);
-
   const refresh = useCallback(async () => {
     if (!hostId || profiles === undefined) return;
     const next = await profiles.list({ hostId });
@@ -441,7 +475,7 @@ export function NativeClaudeProfiles({
   }, [hostId, profiles, sdk]);
 
   useEffect(() => {
-    setLoginProfileId(null);
+    setLogin({ kind: "idle" });
     setAccountToRevoke(null);
     setRevoking(new Map());
     setChecking(new Set());
@@ -525,13 +559,13 @@ export function NativeClaudeProfiles({
 
           return updated;
         });
-        setLoginProfileId(null);
+        setLogin({ kind: "idle" });
 
         if (result.loginState === "failed")
           setError("Claude sign-in did not finish. Try signing in again.");
       } catch {
         if (cancelled) return;
-        setLoginProfileId(null);
+        setLogin({ kind: "idle" });
         setError(
           "Couldn’t check Claude sign-in. Reopen Account Pooler to check again.",
         );
@@ -570,7 +604,22 @@ export function NativeClaudeProfiles({
 
   const signIn = async (profileId: string) => {
     const result = await profiles.loginStart({ hostId, profileId });
-    setLoginProfileId(result.loginState === "running" ? profileId : null);
+
+    if (result.localSignInCommand) {
+      setLogin({
+        kind: "local",
+        profileId,
+        command: result.localSignInCommand,
+      });
+
+      return;
+    }
+
+    setLogin(
+      result.loginState === "running"
+        ? { kind: "browser", profileId }
+        : { kind: "idle" },
+    );
 
     if (result.loginState === "failed")
       throw new Error("Claude sign-in did not finish. Try signing in again.");
@@ -653,7 +702,11 @@ export function NativeClaudeProfiles({
         }));
       }
 
-      setLoginProfileId((current) => (current === id ? null : current));
+      setLogin((current) =>
+        current.kind !== "idle" && current.profileId === id
+          ? { kind: "idle" }
+          : current,
+      );
     } catch (cause) {
       setChecking((current) => new Set(current).add(id));
 
@@ -721,14 +774,16 @@ export function NativeClaudeProfiles({
 
   return (
     <>
-      {setup === null && error !== null ? (
+      {setup === null && login.kind !== "local" && error !== null ? (
         <p role="alert" className="text-sm text-destructive-text">
           {error}
         </p>
       ) : null}
-      {showEmpty && !hasProfiles ? (
+      {showEmpty &&
+      !hasProfiles &&
+      (supported || (machines.length === 1 && unavailable)) ? (
         <p className="py-2.5 text-sm text-subtle-foreground">
-          No accounts yet.
+          {machines.length > 1 ? machineName + " · " : ""}No accounts yet.
         </p>
       ) : null}
       <div className="divide-y divide-border">
@@ -767,6 +822,65 @@ export function NativeClaudeProfiles({
           />
         ))}
       </div>
+      {login.kind === "local" ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !pending) setLogin({ kind: "idle" });
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Sign in on {machineName}</DialogTitle>
+              <DialogDescription>
+                Run this as the worker user in a private shell on {machineName}.
+                Complete the prompts in Claude Code, then check the sign-in
+                here.
+              </DialogDescription>
+            </DialogHeader>
+            <code className="block select-all whitespace-pre-wrap break-all rounded-lg bg-muted p-3 text-xs">
+              {login.command}
+            </code>
+            {error ? (
+              <p role="alert" className="text-sm text-destructive-text">
+                {error}
+              </p>
+            ) : null}
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  if (
+                    !(await experimental_copyToClipboard({
+                      text: login.command,
+                    }))
+                  )
+                    setError("Select the command above to copy it.");
+                }}
+              >
+                Copy command
+              </Button>
+              <Button
+                disabled={pending}
+                onClick={() =>
+                  void run(async () => {
+                    const { profile } = await profiles.status({
+                      hostId,
+                      profileId: login.profileId,
+                    });
+
+                    if (profile.status !== "ready")
+                      throw new Error(STATUS_LABELS[profile.status].label);
+                    setLogin({ kind: "idle" });
+                  })
+                }
+              >
+                Check sign-in
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
       {loginProfileId === null ? null : (
         <p className="text-xs text-muted-foreground" role="status">
           Finish sign-in in the browser on {machineName}.
@@ -836,9 +950,24 @@ export function NativeClaudeProfiles({
               <DialogDescription>
                 {setup === "adopt"
                   ? `Use the Claude Code account already signed in on ${machineName}.`
-                  : `Sign-in opens in the browser on ${machineName}.`}
+                  : "Sign in with Claude Code on " + machineName + "."}
               </DialogDescription>
             </DialogHeader>
+            {machines.length > 1 ? (
+              <select
+                aria-label="Claude machine"
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                disabled={pending}
+                value={hostId}
+                onChange={(event) => select(event.target.value)}
+              >
+                {machines.map((host) => (
+                  <option key={host.id} value={host.id}>
+                    {host.name}
+                  </option>
+                ))}
+              </select>
+            ) : null}
             {setup === "sign-in" ? (
               <Input
                 value={label}
@@ -851,9 +980,13 @@ export function NativeClaudeProfiles({
             ) : null}
             {unavailable ? (
               <p className="text-sm text-muted-foreground">
-                Claude account setup is unavailable on this machine.
+                <span>
+                  Claude account setup is unavailable on this machine.
+                </span>{" "}
+                Check that Claude Code 2.1.331 or later is installed and native
+                profiles are enabled.
               </p>
-            ) : hostId === "" && machine !== undefined && error === null ? (
+            ) : hostId === "" && error === null ? (
               <p className="text-sm text-muted-foreground">
                 Connect {machineName} to set up a Claude account.
               </p>

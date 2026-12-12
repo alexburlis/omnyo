@@ -928,6 +928,7 @@ function RootComposeSurface({
   );
 
   const terminals = usePanelTerminals({
+    sessions: loadedTerminalSessions,
     panelStateId: ROOT_COMPOSE_FIXED_PANEL_STATE_ID,
     syncThreadId: null,
     createTarget: canCreateRootTerminal ? rootPanelTerminalTarget : null,
@@ -1059,6 +1060,7 @@ function RootComposeSurface({
       pane: SecondaryPanelPaneRenderContext,
     ) => (
       <RootComposePanelTabContent
+        panelTerminals={terminals}
         activeTabId={activeFixedSecondaryTabId}
         canCreateTerminal={canCreateRootTerminal}
         currentProjectId={projectId}
@@ -1109,9 +1111,7 @@ function RootComposeSurface({
       rootPluginPanelActions,
       rootProjectHostId,
       shouldAutoFocusNewTab,
-      terminals.autoFocusTerminalId,
-      terminals.handleAutoFocusHandled,
-      terminals.start,
+      terminals,
     ],
   );
 

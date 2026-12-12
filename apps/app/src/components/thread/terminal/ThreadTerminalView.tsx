@@ -53,6 +53,7 @@ import { buildTerminalWebSocketUrl } from "./terminal-websocket-url";
 import { encodeTerminalInputChunks } from "@/lib/terminal-input-encoding";
 import { TerminalWebSocketTransport } from "@omnyo/client-core";
 import { useAppCommandKeyDispatch } from "@/components/commands/AppCommandProvider";
+import { loadTerminalCore } from "./terminal-core";
 import { createTerminalAppCommandKeyHandler } from "./terminal-app-command-keys";
 import { TerminalLinkOpenDialog } from "./TerminalLinkOpenDialog";
 import { TerminalMobileControls } from "./TerminalMobileControls";
@@ -447,14 +448,8 @@ export function observeTerminalFontLoading(
   };
 }
 
-export type TerminalInputInterceptor = (
-  data: string,
-  forward: () => void,
-) => boolean;
-
 interface ThreadTerminalViewProps {
   autoFocus: boolean;
-  interceptInput?: TerminalInputInterceptor;
   isPanelOpen: boolean;
   keepAlive?: boolean;
   onAutoFocusHandled?: () => void;
@@ -495,7 +490,6 @@ interface TerminalOutputWriteArgs {
 
 interface ForwardTerminalDataArgs {
   data: string;
-  interceptInput?: TerminalInputInterceptor;
   onInput: (dataBase64: string) => void;
   replayWriteState: TerminalReplayWriteState;
   sessionStatus: TerminalSession["status"];
@@ -545,7 +539,6 @@ interface HandleTerminalServerMessageArgs {
 
 function forwardTerminalData({
   data,
-  interceptInput,
   onInput,
   replayWriteState,
   sessionStatus,
@@ -554,15 +547,7 @@ function forwardTerminalData({
     return;
   }
 
-  const forward = () => {
-    for (const dataBase64 of encodeTerminalInputChunks(data)) {
-      onInput(dataBase64);
-    }
-  };
-
-  if (interceptInput?.(data, forward) === true) return;
-
-  forward();
+  for (const dataBase64 of encodeTerminalInputChunks(data)) onInput(dataBase64);
 }
 
 function hasVisibleTerminalSize({
@@ -857,7 +842,6 @@ interface TerminalRuntimeLive {
   autoFocusRef: RefObject<boolean>;
   controlActiveRef: RefObject<boolean>;
   dispatchAppCommandKeyRef: RefObject<(event: KeyboardEvent) => boolean>;
-  interceptInputRef: RefObject<TerminalInputInterceptor | undefined>;
   isPanelOpenRef: RefObject<boolean>;
   lastPointerReleaseAnchorRef: RefObject<SelectionAnchor | null>;
   onAutoFocusHandledRef: RefObject<(() => void) | undefined>;
@@ -1068,12 +1052,7 @@ function mountThreadTerminal({
   async function mountTerminal(
     containerElement: HTMLDivElement,
   ): Promise<void> {
-    const requiredModulesPromise = Promise.all([
-      import("@xterm/xterm"),
-      import("@xterm/addon-fit"),
-      import("@xterm/addon-web-links"),
-      import("@xterm/addon-unicode11"),
-    ]);
+    const requiredModulesPromise = loadTerminalCore();
 
     const webglAddonModulePromise = loadOptionalTerminalWebglAddon(
       () => import("@xterm/addon-webgl"),
@@ -1341,7 +1320,6 @@ function mountThreadTerminal({
 
       forwardTerminalData({
         data,
-        interceptInput: current.interceptInputRef.current,
         onInput: (dataBase64) => transport.sendInput(dataBase64),
         replayWriteState,
         sessionStatus: current.sessionStatusRef.current,
@@ -1463,7 +1441,6 @@ function mountThreadTerminal({
 
 export function ThreadTerminalView({
   autoFocus,
-  interceptInput,
   isPanelOpen,
   keepAlive = false,
   onAutoFocusHandled,
@@ -1476,8 +1453,6 @@ export function ThreadTerminalView({
   const isTouchDevice = useMediaQuery("(pointer: coarse)");
   const [controlActive, setControlActive] = useState(false);
   const controlActiveRef = useRef(false);
-  const interceptInputRef = useRef(interceptInput);
-  interceptInputRef.current = interceptInput;
 
   const changeControlActive = (active: boolean) => {
     controlActiveRef.current = active;
@@ -1756,7 +1731,6 @@ export function ThreadTerminalView({
     autoFocusRef,
     controlActiveRef,
     dispatchAppCommandKeyRef,
-    interceptInputRef,
     isPanelOpenRef,
     lastPointerReleaseAnchorRef,
     onAutoFocusHandledRef,

@@ -1076,10 +1076,13 @@ send button reads Run; its menu and `Mod+Enter` send the text to the chat as a
 message instead. A message that starts with `!` any other way, such as a paste,
 stays a chat message. `composer.terminal.toggle`
 (`Mod+J`) switches the composer between the message box and that terminal,
-starting a shell when none is running. Each chat has one composer terminal:
-hiding it keeps the shell running, and the next command reuses it. Press
-Ctrl+C twice at an empty prompt with nothing running to close it. Closing a
-terminal that still runs a command, here or in the terminal panel, asks first.
+starting a shell when needed. The chat button and × hide the terminal and
+leave the shell running. Reopen it to resume in the same directory. Ctrl+C
+interrupts a command. To end the session, use the trash button or press
+Ctrl+Shift+Backspace in the terminal. Omnyo asks before ending a busy shell
+or one whose status it cannot check. The keyboard button shows the shortcuts
+again. Closing a side-panel tab also keeps its shell running. Choose **Resume**
+in a new tab to return to it, or use the trash button to end it.
 The terminal is an ordinary chat terminal, so `omnyo terminal` lists and drives
 it too; `omnyo terminal foreground` shows what it is running.
 

@@ -138,6 +138,7 @@ function renderSurface(surface: SurfaceCase, isFocused = true) {
   return renderHook(
     () => ({
       terminals: usePanelTerminals({
+        sessions: [surface.own, surface.sibling],
         panelStateId: PANEL_STATE_ID,
         syncThreadId: null,
         createTarget: surface.createTarget,
@@ -184,6 +185,26 @@ afterEach(() => {
 });
 
 describe.each(SURFACES)("panel terminals on the $name", (surface) => {
+  it("parks a closed tab and resumes the same shell without a foreground or create call", () => {
+    const { result } = renderSurface(surface);
+    act(() => {
+      result.current.terminals.open(surface.own);
+    });
+    act(() => {
+      result.current.terminals.close(surface.own.id);
+    });
+    expect(terminalTabIds(result.current.state)).toEqual([]);
+    expect(result.current.terminals.background.map((row) => row.id)).toEqual([
+      surface.own.id,
+    ]);
+    act(() => result.current.terminals.background[0]!.resume());
+    expect(activeTerminalId(result.current.state)).toBe(surface.own.id);
+    expect(result.current.terminals.background).toEqual([]);
+    expect(sdk.terminals.close).not.toHaveBeenCalled();
+    expect(sdk.terminals.foreground).not.toHaveBeenCalled();
+    expect(sdk.terminals.create).not.toHaveBeenCalled();
+  });
+
   it("opens one tab per terminal and keeps the latest one selected", async () => {
     const { result } = renderSurface(surface);
 
@@ -233,12 +254,15 @@ describe.each(SURFACES)("panel terminals on the $name", (surface) => {
       })),
     );
 
-    act(() => result.current.terminals.start());
+    act(() => {
+      result.current.terminals.start();
+      result.current.terminals.start();
+    });
 
     await waitFor(() => {
       expect(activeTerminalId(result.current.state)).toBe(surface.own.id);
     });
-    expect(sdk.terminals.create).toHaveBeenCalledWith(
+    expect(sdk.terminals.create).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ scope: surface.createTarget }),
     );
     expect(result.current.state.secondary.tabs).toEqual([
@@ -288,8 +312,8 @@ describe.each(SURFACES)("panel terminals on the $name", (surface) => {
     });
 
     act(() => {
-      result.current.terminals.close(surface.own.id);
-      result.current.terminals.close(surface.sibling.id);
+      result.current.terminals.end(surface.own.id);
+      result.current.terminals.end(surface.sibling.id);
     });
 
     await waitFor(() => expect(sdk.terminals.close).toHaveBeenCalledTimes(2));
@@ -311,6 +335,23 @@ describe.each(SURFACES)("panel terminals on the $name", (surface) => {
     });
   });
 
+  it("coalesces repeated requests to end a session", async () => {
+    vi.mocked(sdk.terminals.close).mockResolvedValue({
+      ...surface.own,
+      status: "exited",
+    });
+    const { result } = renderSurface(surface);
+    act(() => {
+      result.current.terminals.open(surface.own);
+    });
+    act(() => {
+      result.current.terminals.end(surface.own.id);
+      result.current.terminals.end(surface.own.id);
+    });
+    await waitFor(() => expect(sdk.terminals.close).toHaveBeenCalledOnce());
+    expect(sdk.terminals.foreground).toHaveBeenCalledOnce();
+  });
+
   it("asks before closing a terminal that is still running a command", async () => {
     vi.mocked(sdk.terminals.foreground).mockResolvedValue({
       state: "busy",
@@ -325,21 +366,19 @@ describe.each(SURFACES)("panel terminals on the $name", (surface) => {
       result.current.terminals.open(surface.own);
     });
 
-    act(() => result.current.terminals.close(surface.own.id));
+    act(() => result.current.terminals.end(surface.own.id));
     await screen.findByText(
-      "npm run dev is still running. Closing the terminal stops it.",
+      "npm run dev is still running. Ending the session stops it.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
-      expect(screen.queryByText("Close terminal?")).toBeNull(),
+      expect(screen.queryByText("End terminal session?")).toBeNull(),
     );
     expect(sdk.terminals.close).not.toHaveBeenCalled();
     expect(terminalTabIds(result.current.state)).toEqual([surface.own.id]);
 
-    act(() => result.current.terminals.close(surface.own.id));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Close terminal" }),
-    );
+    act(() => result.current.terminals.end(surface.own.id));
+    fireEvent.click(await screen.findByRole("button", { name: "End session" }));
     await waitFor(() => {
       expect(terminalTabIds(result.current.state)).toEqual([]);
     });
@@ -347,6 +386,28 @@ describe.each(SURFACES)("panel terminals on the $name", (surface) => {
       mode: "force",
       terminalId: surface.own.id,
     });
+  });
+
+  it("deduplicates end requests and keeps an unresponsive session until confirmed", async () => {
+    vi.mocked(sdk.terminals.foreground).mockRejectedValue(
+      new Error("Disconnected"),
+    );
+    const { result } = renderSurface(surface);
+    act(() => {
+      result.current.terminals.open(surface.own);
+    });
+    act(() => {
+      result.current.terminals.end(surface.own.id);
+      result.current.terminals.end(surface.own.id);
+    });
+    await screen.findByText("Anything still running in it will stop.");
+    expect(sdk.terminals.foreground).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByText("End terminal session?")).toBeNull(),
+    );
+    expect(sdk.terminals.close).not.toHaveBeenCalled();
+    expect(activeTerminalId(result.current.state)).toBe(surface.own.id);
   });
 
   it("removes the tab of a terminal that no longer exists and keeps it when closing fails", async () => {
@@ -380,7 +441,7 @@ describe.each(SURFACES)("panel terminals on the $name", (surface) => {
     });
 
     act(() => {
-      result.current.terminals.close(surface.own.id);
+      result.current.terminals.end(surface.own.id);
     });
     await waitFor(() => {
       expect(terminalTabIds(result.current.state)).toEqual([
@@ -389,7 +450,7 @@ describe.each(SURFACES)("panel terminals on the $name", (surface) => {
     });
 
     await act(async () => {
-      result.current.terminals.close(surface.sibling.id);
+      result.current.terminals.end(surface.sibling.id);
     });
     await waitFor(() => expect(sdk.terminals.close).toHaveBeenCalledTimes(2));
     await act(async () => undefined);

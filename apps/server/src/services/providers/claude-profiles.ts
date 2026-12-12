@@ -1,5 +1,7 @@
 import {
   clearNativeClaudeProfileDefaults,
+  getHost,
+  listHosts,
   getNativeClaudeProfileDefault,
   getNativeClaudeProfilesOwnerPilot,
   getProject,
@@ -143,9 +145,17 @@ function hostSupportStatus(
   deps: WorkSessionDeps,
   hostId: string,
 ): HostSupportStatus {
+  if (!deps.config.nativeClaudeProfilesOwnerPilotAvailable)
+    return "unsupported";
+  const host = getHost(deps.db, hostId);
+
   if (
-    !deps.config.nativeClaudeProfilesOwnerPilotAvailable ||
-    hostId !== resolvePrimaryHostId(deps)
+    host === null ||
+    host.ownerUserId !== LOCAL_OWNER_USER_ID ||
+    host.type !== "persistent" ||
+    host.phase !== "active" ||
+    host.destroyedAt !== null ||
+    !host.executionEnabled
   )
     return "unsupported";
   const sessionId = deps.hub.getDaemonSessionIdForHost(hostId);
@@ -153,10 +163,17 @@ function hostSupportStatus(
   const session =
     sessionId === null ? null : getSessionById(deps.db, { sessionId });
 
-  if (session === null || session.status !== "active")
+  if (
+    session === null ||
+    session.hostId !== hostId ||
+    session.status !== "active"
+  )
     return "host-disconnected";
 
-  return deps.hub.getDaemonPlatformForHost(hostId) === "darwin"
+  const platform = deps.hub.getDaemonPlatformForHost(hostId);
+
+  return platform === "linux" ||
+    (platform === "darwin" && hostId === resolvePrimaryHostId(deps))
     ? "supported"
     : "unsupported";
 }
@@ -272,9 +289,11 @@ export async function manageClaudeProfiles(
 ): Promise<SystemClaudeProfilesResult> {
   if (request.action === "pilotSet") {
     if (!deps.config.nativeClaudeProfilesOwnerPilotAvailable) unavailable();
-    const hostId = resolvePrimaryHostId(deps);
 
-    if (request.enabled && (hostId === null || !supportedHost(deps, hostId)))
+    if (
+      request.enabled &&
+      !listHosts(deps.db).some(({ id }) => supportedHost(deps, id))
+    )
       unavailable();
     setNativeClaudeProfilesOwnerPilot(deps.db, request.enabled);
     claudeProfileListCaches.get(deps.db)?.clear();

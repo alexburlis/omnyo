@@ -294,6 +294,8 @@ it("collects the real terminal Copy action from an xterm selection", async () =>
   await waitFor(() => expect(show).toHaveBeenCalledTimes(1));
   expect(show.mock.calls[0]?.[0].items).toMatchObject([
     { label: "Copy", enabled: true },
+    { label: "Paste", enabled: true },
+    { label: "Select all", enabled: true },
   ]);
   expect(reportError).not.toHaveBeenCalled();
 });

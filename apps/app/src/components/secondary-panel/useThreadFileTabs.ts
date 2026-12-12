@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
+import { useAtomValue } from "jotai";
+import { backgroundTerminalsAtom } from "./background-terminals";
 import type {
   TerminalSession,
   ThreadStorageFileListResponse,
@@ -294,8 +296,20 @@ export function useThreadFileTabs({
   projectHostId = null,
   projectId = null,
   storageFiles,
-  terminalSessions,
+  terminalSessions: inventory,
 }: UseThreadFileTabsParams) {
+  const hidden = useAtomValue(backgroundTerminalsAtom);
+
+  const terminalSessions = useMemo(
+    () =>
+      hidden.size === 0
+        ? inventory
+        : inventory?.filter(
+            (session) => hidden.get(session.id)?.panelId !== panelStateId,
+          ),
+    [hidden, inventory, panelStateId],
+  );
+
   const fixedPanelTabsState = useFixedPanelTabsState(
     panelStateId,
     syncThreadId,

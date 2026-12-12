@@ -9,6 +9,7 @@ type NewTabPageFileSearchProps = Omit<NewTabFileSearchProps, "actions">;
 type NewTabPageProps = NewTabPageFileSearchProps & UseNewTabActionsArgs;
 
 export function NewTabPage({
+  backgroundTerminals,
   autoFocus,
   currentThreadId,
   environmentId,
@@ -26,6 +27,7 @@ export function NewTabPage({
   startTerminalTrailing,
 }: NewTabPageProps) {
   const actions = useNewTabActions({
+    backgroundTerminals,
     onOpenBrowser,
     onStartTerminal,
     pluginActions,

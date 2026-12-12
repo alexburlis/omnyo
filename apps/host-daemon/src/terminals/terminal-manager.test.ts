@@ -1609,9 +1609,76 @@ describe("TerminalManager", () => {
     });
   });
 
+  it("delivers an early command once, in order, at the first shell output", async () => {
+    const harness = createHarness();
+    const pty = await openTerminal(harness);
+
+    const send = (text: string) =>
+      harness.manager.handleMessage({
+        type: "terminal.input",
+        terminalId: "term-1",
+        dataBase64: Buffer.from(text).toString("base64"),
+      });
+
+    await send("echo one\r");
+    await send("echo two\r");
+    expect(pty.writeCalls).toEqual([]);
+    pty.emitData("$ ");
+    pty.emitData("one");
+    await send("a");
+    expect(pty.writeCalls.map(String).join("")).toBe("echo one\recho two\ra");
+  });
+
+  it("drops queued commands when a starting shell closes or is interrupted", async () => {
+    for (const interrupt of [true, false]) {
+      const harness = createHarness();
+      const pty = await openTerminal(harness);
+
+      const send = (text: string) =>
+        harness.manager.handleMessage({
+          type: "terminal.input",
+          terminalId: "term-1",
+          dataBase64: Buffer.from(text).toString("base64"),
+        });
+
+      await send("pwd\r");
+
+      if (interrupt) await send("\u0003");
+      else
+        await harness.manager.handleMessage({
+          type: "terminal.close",
+          terminalId: "term-1",
+          reason: "user",
+        });
+      pty.emitData("$ ");
+      expect(pty.writeCalls.map(String)).toEqual(interrupt ? ["\u0003"] : []);
+      pty.emitExit(0);
+    }
+  });
+
+  it("bounds the first write wait for silent interactive shells", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const harness = createHarness();
+      const pty = await openTerminal(harness);
+      await harness.manager.handleMessage({
+        type: "terminal.input",
+        terminalId: "term-1",
+        dataBase64: Buffer.from("pwd\r").toString("base64"),
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+      pty.emitData("$ ");
+      expect(pty.writeCalls.map(String)).toEqual(["pwd\r"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("writes input and resizes the active PTY", async () => {
     const harness = createHarness();
     const pty = await openTerminal(harness);
+    pty.emitData("$ ");
 
     await harness.manager.handleMessage({
       type: "terminal.input",

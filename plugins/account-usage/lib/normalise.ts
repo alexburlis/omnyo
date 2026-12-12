@@ -200,6 +200,8 @@ function blockingResetAt(windows: NormalisedWindow[]) {
 }
 
 function statusLabel(account: AccountSummary): string {
+  if (account.nativeOffline) return "Last known";
+
   switch (account.status) {
     case "disabled":
       return "Disabled";
@@ -258,11 +260,9 @@ function servingState(
 }
 
 function displayName(account: AccountSummary): string {
-  if (account.email !== null && account.email.length > 0) return account.email;
+  const name = account.email || account.label || account.id.slice(0, 8);
 
-  if (account.label !== null && account.label.length > 0) return account.label;
-
-  return account.id.slice(0, 8);
+  return account.nativeHostName ? name + " · " + account.nativeHostName : name;
 }
 
 function planLabel(account: AccountSummary): string | null {
@@ -339,6 +339,8 @@ export function weeklyRemaining(
   const windowMinutes = window.windowMinutes;
 
   if (window.resetAt !== null && window.resetAt <= now) {
+    if (account.nativeOffline) return null;
+
     return { remaining: 1, resetAt: null, windowMinutes };
   }
 
@@ -486,7 +488,9 @@ export function buildAccountRow(
     lastUsedAt: account.lastUsedAt,
     observedAt: account.observedAt,
     stale:
-      account.observedAt !== null && now - account.observedAt > STALE_AFTER_MS,
+      account.nativeOffline === true ||
+      (account.observedAt !== null &&
+        now - account.observedAt > STALE_AFTER_MS),
     error: account.error,
     cells,
   };
@@ -520,7 +524,9 @@ export function buildGroups(
       buildAccountRow(a, accounts, columns, threshold, now),
     );
 
-    const readyCount = rows.filter((r) => r.status === "ready").length;
+    const readyCount = accounts.filter(
+      (a) => !a.nativeOffline && a.status === "ready",
+    ).length;
 
     const comingBack = rows.flatMap((r) =>
       r.status !== "ready" && r.resetAt !== null && r.resetAt > now

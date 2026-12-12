@@ -1823,6 +1823,7 @@ function ThreadDetailViewContent(
   );
 
   const terminals = usePanelTerminals({
+    sessions: loadedTerminalSessions,
     panelStateId: threadId,
     syncThreadId: threadId,
     createTarget:
@@ -3373,6 +3374,7 @@ function ThreadDetailViewContent(
     tab: SecondaryFileFixedPanelTab,
   ): ReactNode => (
     <SecondaryPanelTabContentSwitch
+      panelTerminals={terminals}
       activeTabId={activeFixedSecondaryTabId}
       autoFocusTerminalId={terminals.autoFocusTerminalId}
       getTerminalTarget={() => ({ kind: "thread", threadId: thread.id })}

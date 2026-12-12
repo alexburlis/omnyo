@@ -76,6 +76,7 @@ const loginResult = z
     action: z.enum(["loginStart", "loginGet", "loginCancel"]),
     profile: claudeProfileSchema,
     loginState: claudeProfileLoginStateSchema,
+    localSignInCommand: z.string().min(1).max(16_384).optional(),
   })
   .strict();
 

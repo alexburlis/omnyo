@@ -18,6 +18,10 @@ import {
 } from "./lazySecondaryPanelComponents";
 
 interface SecondaryPanelTabContentSwitchProps {
+  panelTerminals?: Pick<
+    import("./usePanelTerminals").PanelTerminals,
+    "end" | "background"
+  >;
   activeTabId: string | null;
   autoFocusTerminalId: string | null;
   getTerminalTarget: (
@@ -40,6 +44,7 @@ interface SecondaryPanelTabContentSwitchProps {
 }
 
 export function SecondaryPanelTabContentSwitch({
+  panelTerminals,
   activeTabId,
   autoFocusTerminalId,
   getTerminalTarget,
@@ -65,6 +70,7 @@ export function SecondaryPanelTabContentSwitch({
 
       return (
         <LazyThreadTerminalPanel
+          onEndTerminal={panelTerminals?.end}
           autoFocus={
             (!terminalAutoFocusRequiresActiveTab || tab.id === activeTabId) &&
             tab.terminalId === autoFocusTerminalId
@@ -81,7 +87,12 @@ export function SecondaryPanelTabContentSwitch({
     }
 
     case "new-tab":
-      return <LazyNewTabPage {...newTabProps} />;
+      return (
+        <LazyNewTabPage
+          {...newTabProps}
+          backgroundTerminals={panelTerminals?.background}
+        />
+      );
     case "attachment-file-preview":
       return (
         <LazyFilePreviewTabContent

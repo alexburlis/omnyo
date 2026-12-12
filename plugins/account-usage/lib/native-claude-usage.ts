@@ -197,7 +197,10 @@ export function createNativeClaudeUsageReader(
     hydrationPending ??= readPersistedAccounts()
       .then((stored) => {
         if (stored !== null && stored.length > 0 && lastAccounts === null) {
-          lastAccounts = stored;
+          lastAccounts = stored.map((account) => ({
+            ...account,
+            nativeOffline: true,
+          }));
         }
 
         hydrated = true;
@@ -237,46 +240,78 @@ export function createNativeClaudeUsageReader(
     return { reading: { accounts: [] }, notify: hadState };
   }
 
-  function transientDisconnect(): FetchOutcome {
-    lastError = undefined;
-    freshUntil = 0;
-
-    return { reading: { accounts: lastAccounts ?? [] }, notify: false };
-  }
-
   async function fetchReading(): Promise<FetchOutcome> {
     try {
       const profiles = api.sdk.providers.claudeProfiles;
 
       if (profiles === undefined) return await authoritativeUnsupported();
 
-      const { primaryHostId, primaryHostPlatform } =
-        await api.sdk.system.config();
-
-      if (primaryHostId !== null && primaryHostPlatform === null)
-        return transientDisconnect();
-
-      if (primaryHostId === null || primaryHostPlatform !== "darwin")
-        return await authoritativeUnsupported();
-
-      const inventory = await profiles.list({ hostId: primaryHostId });
-
-      if (!inventory.supported) {
-        if (
-          "unavailableReason" in inventory &&
-          inventory.unavailableReason === "host-disconnected"
-        ) {
-          return transientDisconnect();
-        }
-
-        return await authoritativeUnsupported();
-      }
-
-      const active = inventory.profiles.filter(
-        ({ status }) => status !== "removed",
+      const [{ primaryHostId, primaryHostPlatform }, hosts] = await Promise.all(
+        [api.sdk.system.config(), api.sdk.hosts.list({ type: "persistent" })],
       );
 
+      const targets = new Map(hosts.map((host) => [host.id, host.name]));
+
+      if (primaryHostId && !targets.has(primaryHostId))
+        targets.set(primaryHostId, "");
+
+      if (targets.size === 0) return await authoritativeUnsupported();
+
+      let disconnected = false;
+      let failed = false;
       const accounts: AccountSummary[] = [];
+      const active: { hostId: string; profile: Profile }[] = [];
+
+      const inventories = await Promise.all(
+        Array.from(targets.keys(), async (hostId) => {
+          if (hostId === primaryHostId && primaryHostPlatform === null)
+            return { hostId, kind: "disconnected" } as const;
+
+          try {
+            const inventory = await profiles.list({ hostId });
+
+            if (
+              !inventory.supported &&
+              "unavailableReason" in inventory &&
+              inventory.unavailableReason === "host-disconnected"
+            )
+              return { hostId, kind: "disconnected" } as const;
+
+            return {
+              hostId,
+              kind: "listed",
+              profiles: inventory.supported ? inventory.profiles : [],
+            } as const;
+          } catch {
+            return { hostId, kind: "failed" } as const;
+          }
+        }),
+      );
+
+      for (const inventory of inventories) {
+        const { hostId } = inventory;
+
+        if (inventory.kind !== "listed") {
+          failed ||= inventory.kind === "failed";
+          disconnected ||= inventory.kind === "disconnected";
+
+          for (const account of lastAccounts ?? []) {
+            if ((account.nativeHostId ?? primaryHostId) === hostId)
+              accounts.push({
+                ...account,
+                nativeHostId: hostId,
+                nativeOffline: true,
+              });
+          }
+
+          continue;
+        }
+
+        for (const profile of inventory.profiles) {
+          if (profile.status !== "removed" && profile.disabledAt === undefined)
+            active.push({ hostId, profile });
+        }
+      }
 
       for (
         let offset = 0;
@@ -287,27 +322,57 @@ export function createNativeClaudeUsageReader(
           ...(await Promise.all(
             active
               .slice(offset, offset + PROFILE_USAGE_CONCURRENCY)
-              .map((profile) => readProfile(profiles, primaryHostId, profile)),
+              .map(async ({ hostId, profile }) => {
+                const account = await readProfile(profiles, hostId, profile);
+                const hostName = targets.get(hostId);
+
+                return {
+                  ...account,
+                  id: hostId + ":" + profile.id,
+                  nativeHostId: hostId,
+                  ...(hostName ? { nativeHostName: hostName } : {}),
+                };
+              }),
           )),
         );
       }
 
       const checkTimedOut = active.some(
-        ({ status }) => status === "check-timed-out",
+        ({ profile }) => profile.status === "check-timed-out",
       );
 
       const hadCheckTimedOut = previousCheckTimedOut;
+
+      const nextError = failed
+        ? "Claude accounts could not be loaded."
+        : undefined;
+
+      const changed =
+        lastError !== nextError ||
+        lastAccounts?.length !== accounts.length ||
+        accounts.some(
+          (account, index) =>
+            account.id !== lastAccounts?.[index]?.id ||
+            account.nativeOffline !== lastAccounts?.[index]?.nativeOffline,
+        );
+
       lastAccounts = accounts;
-      lastError = undefined;
+      lastError = nextError;
       previousCheckTimedOut = checkTimedOut;
-      freshUntil = checkTimedOut ? 0 : Date.now() + PROFILE_USAGE_MAX_AGE_MS;
+      freshUntil =
+        checkTimedOut || ((failed || disconnected) && targets.size === 1)
+          ? 0
+          : Date.now() +
+            (failed || disconnected ? 30_000 : PROFILE_USAGE_MAX_AGE_MS);
       await writePersistedAccounts(accounts);
 
       return {
         reading: checkTimedOut
-          ? { accounts, checkTimedOut: true }
-          : { accounts },
-        notify: !checkTimedOut || !hadCheckTimedOut,
+          ? { ...currentReading(), checkTimedOut: true }
+          : currentReading(),
+        notify: checkTimedOut
+          ? !hadCheckTimedOut
+          : changed || active.length > 0,
       };
     } catch {
       const nextError = "Claude accounts could not be loaded.";
@@ -316,9 +381,19 @@ export function createNativeClaudeUsageReader(
       previousCheckTimedOut = false;
       freshUntil = 0;
 
+      const lostLiveReading = lastAccounts?.some(
+        (account) => !account.nativeOffline,
+      );
+
+      if (lastAccounts && lostLiveReading)
+        lastAccounts = lastAccounts.map((account) => ({
+          ...account,
+          nativeOffline: true,
+        }));
+
       return {
-        reading: { accounts: lastAccounts ?? [], error: nextError },
-        notify: errorChanged,
+        reading: currentReading(),
+        notify: errorChanged || lostLiveReading === true,
       };
     }
   }

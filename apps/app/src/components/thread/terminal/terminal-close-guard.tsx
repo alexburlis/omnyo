@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { atom, useAtom, useSetAtom } from "jotai";
 import type { TerminalForegroundResponse } from "@omnyo/server-contract";
 import {
@@ -47,31 +47,47 @@ export function useGuardedTerminalClose(): (
   terminalId: string,
   options?: TerminalCloseGuardOptions,
 ) => Promise<boolean> {
+  const closing = useRef(new Set<string>());
   const setPending = useSetAtom(pendingTerminalCloseConfirmAtom);
   const { mutateAsync: closeTerminal } = useCloseTerminal();
 
   return useCallback(
     async (terminalId: string, options?: TerminalCloseGuardOptions) => {
-      const foreground = await readTerminalForeground(terminalId);
-
-      if (foreground.state !== "idle") {
-        const confirmed = await new Promise<boolean>((resolve) =>
-          setPending({ foreground, resolve }),
-        );
-
-        if (!confirmed) return false;
-      }
-
-      options?.onBeforeClose?.();
+      if (closing.current.has(terminalId)) return false;
+      closing.current.add(terminalId);
 
       try {
-        await closeTerminal({ mode: "force", terminalId });
-      } catch (error) {
-        options?.onRollback?.();
-        throw error;
-      }
+        const foreground = await readTerminalForeground(terminalId);
 
-      return true;
+        if (foreground.state !== "idle") {
+          const confirmed = await new Promise<boolean>((resolve) =>
+            setPending((current) => {
+              if (current !== null) {
+                resolve(false);
+
+                return current;
+              }
+
+              return { foreground, resolve };
+            }),
+          );
+
+          if (!confirmed) return false;
+        }
+
+        options?.onBeforeClose?.();
+
+        try {
+          await closeTerminal({ mode: "force", terminalId });
+        } catch (error) {
+          options?.onRollback?.();
+          throw error;
+        }
+
+        return true;
+      } finally {
+        closing.current.delete(terminalId);
+      }
     },
     [closeTerminal, setPending],
   );
@@ -85,8 +101,8 @@ export function terminalCloseConfirmDescription(
   }
 
   return foreground.command === null
-    ? "A command is still running. Closing the terminal stops it."
-    : `${foreground.command} is still running. Closing the terminal stops it.`;
+    ? "A command is still running. Ending the session stops it."
+    : `${foreground.command} is still running. Ending the session stops it.`;
 }
 
 export function TerminalCloseConfirmHost() {
@@ -107,9 +123,9 @@ export function TerminalCloseConfirmHost() {
       {pending ? (
         <ConfirmDeleteDialogContent
           intent="consequence"
-          title="Close terminal?"
+          title="End terminal session?"
           description={terminalCloseConfirmDescription(pending.foreground)}
-          confirmLabel="Close terminal"
+          confirmLabel="End session"
           pending={false}
           onConfirm={() => settle(true)}
           onCancel={() => settle(false)}

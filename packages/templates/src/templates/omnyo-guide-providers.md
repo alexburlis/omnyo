@@ -7,11 +7,10 @@ editingNotes: Keep flags accurate against the CLI implementation.
 ---
 Provider commands
 
-Native Claude profiles are an opt-in pilot on the coordinator's local Mac.
-Enable the pilot with `omnyo provider claude-profile pilot enable`. The pilot
-currently requires Claude Code 2.1.331; other hosts or CLI versions report
-unavailable. Account Pooler presents the same profile management and sign-in
-controls.
+Native Claude profiles are an owner-only pilot on the coordinator Mac and
+persistent Linux workers. Enable it with `omnyo provider claude-profile pilot enable`.
+Install Claude Code 2.1.331 or a newer 2.x release on each machine. Select the
+machine in Account Pooler when adding an account, or pass its ID below.
 
   omnyo provider claude-profile list [--machine ID] [--project ID] --json
   omnyo provider claude-profile add LABEL [--adopt-existing] [--machine ID]
@@ -19,12 +18,14 @@ controls.
   omnyo provider claude-profile login-status PROFILE_ID [--machine ID]
   omnyo provider claude-profile login-cancel PROFILE_ID [--machine ID]
   omnyo provider claude-profile status PROFILE_ID [--machine ID]
-  omnyo provider claude-profile default PROFILE_ID|unprofiled [--project ID]
+  omnyo provider claude-profile default PROFILE_ID|unprofiled [--machine ID] [--project ID]
 
-Sign-in stays in the installed Claude Code binary and opens Anthropic's browser
-page on the local Mac. Omnyo stores profile identity and readiness, not Claude
-credentials. A successful adoption becomes the machine default only when no
-machine default was saved. A project default overrides the machine default for
+On macOS, sign in through Claude Code's browser window. On Linux, run the
+returned `localSignInCommand` in a private shell as that worker's user. Finish
+Claude Code's prompts there, then use **Check sign-in** or the status command.
+Only the Mac's browser flow supports login-cancel. Each machine keeps its own
+Claude credentials. Account Usage shows each machine's limits separately.
+A project default overrides the machine default for
 new chats. Existing chats keep their profile and machine. Use
 `omnyo provider claude-profile pilot disable` to hide the controls without
 deleting profiles or chat bindings.
@@ -33,7 +34,7 @@ A provider limit stops the chat on its pinned account. Omnyo never switches
 accounts or resends the prompt automatically.
 
 SDK: `providers.claudeProfiles.list`, `add`, `status`, `remove`, `disable`,
-`loginStart`, `loginGet`, `loginCancel`, `defaultsSet`, and `pilotSet`. Pass
+`usage`, `loginStart`, `loginGet`, `loginCancel`, `defaultsSet`, and `pilotSet`. Pass
 `hostId` to profile operations and `projectId` to list or defaultsSet when
 selecting a project default. `remove` retires an account from new chats and
 keeps existing chats signed in; `disable` revokes it at once for every chat.

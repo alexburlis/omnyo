@@ -174,6 +174,48 @@ describe("native Claude profile owner pilot", () => {
     },
   );
 
+  it("admits a connected Linux worker without making it the coordinator", async () => {
+    await withTestHarness(
+      { nativeClaudeProfilesOwnerPilotAvailable: true },
+      async (harness) => {
+        const host = await registerProfileHost(harness);
+        await writeFile(
+          join(harness.deps.config.dataDir, HOST_ID_FILE_NAME),
+          "different-host",
+        );
+        const platform = vi.mocked(harness.deps.hub.getDaemonPlatformForHost);
+
+        const rpc = vi
+          .spyOn(harness.deps.hub, "requestHostOnlineRpc")
+          .mockImplementation(async ({ message }) => {
+            if (message.command.type !== "claude-profile/manage")
+              throw new Error("Unexpected request");
+
+            return {
+              type: "host-rpc.response",
+              requestId: message.requestId,
+              commandType: message.command.type,
+              ok: true,
+              result: { action: "list", supported: true, profiles: [] },
+            };
+          });
+
+        const list = () =>
+          manageClaudeProfiles(harness.deps, {
+            action: "list",
+            hostId: host.id,
+          });
+
+        await expect(list()).resolves.toMatchObject({ supported: false });
+        platform.mockReturnValue("linux");
+        await expect(list()).resolves.toMatchObject({ supported: true });
+        expect(rpc).toHaveBeenCalledTimes(1);
+        platform.mockReturnValue("win32");
+        await expect(list()).resolves.toMatchObject({ supported: false });
+        expect(rpc).toHaveBeenCalledTimes(1);
+      },
+    );
+  });
   it("invalidates primed profile caches when the disable reply is lost", async () => {
     await withTestHarness(
       { nativeClaudeProfilesOwnerPilotAvailable: true },
@@ -233,7 +275,7 @@ describe("native Claude profile owner pilot", () => {
     );
   });
 
-  it.skipIf(process.platform !== "darwin")(
+  it.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
     "disables through the owner HTTP route, parsed host RPC and daemon lifecycle",
     async () => {
       await withTestHarness(
