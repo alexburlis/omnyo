@@ -594,14 +594,36 @@ describe("the Work app route", () => {
     expect(await slot.findByRole("button", { name: "Close" })).toBeTruthy();
   });
 
-  it("keeps a global item-only Work link open in a different app project", async () => {
-    const { slot } = setup({
+  it("keeps the item and its milestone choices when a global link opens in another app project", async () => {
+    const { slot, state } = setup({
       subPath: `work/needs_review?item=${WORK_DETAIL.key}`,
       projectScope: { projectId: "proj_bcn" },
     });
 
     expect(await slot.findByText(WORK_DETAIL.title)).toBeTruthy();
+    fireEvent.click(await slot.findByRole("combobox", { name: "Milestone" }));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Public launch" }),
+    );
+    await waitFor(() =>
+      expect(state.updates).toEqual([
+        { taskId: WORK_DETAIL.id, milestoneId: STORY_MILESTONES[1]?.id },
+      ]),
+    );
     expect(slot.inspection.navigateCalls).toHaveLength(0);
+  });
+
+  it("keeps a compatible item while dropping a stale project from a saved link", async () => {
+    const { slot } = setup({
+      subPath: `work/everything?project=stale&item=${WORK_DETAIL.key}`,
+      projectScope: { projectId: WORK_DETAIL.appProjectId },
+    });
+
+    await waitFor(() =>
+      expect(lastSubPath(slot)).toBe(`work/everything?item=${WORK_DETAIL.key}`),
+    );
+    await followNavigation(slot);
+    expect(await slot.findByRole("button", { name: "Close" })).toBeTruthy();
   });
 
   it("still opens a single-stage view from its URL", async () => {

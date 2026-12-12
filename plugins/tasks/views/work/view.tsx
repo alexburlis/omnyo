@@ -9,7 +9,7 @@ import { LoadError } from "@/components/ui/load-error";
 import { WorkInspectorSkeleton } from "./loading";
 import { useNowTick } from "../activity/time";
 import { NewTaskDialog } from "../manage/new-task-dialog";
-import { useWorkSession } from "../../shell/data";
+import { useProjectMilestones, useWorkSession } from "../../shell/data";
 import {
   tasksRouteToSubPath,
   useTasksNavigation,
@@ -129,6 +129,15 @@ export function WorkView({ route }: { route: WorkRoute }) {
 
   const detail = useWorkItem(route.itemKey);
   const itemDetail = detail.data;
+
+  const linkedProjectId =
+    itemDetail &&
+    appProjectId !== null &&
+    itemDetail.appProjectId !== appProjectId
+      ? itemDetail.projectId
+      : null;
+
+  const linkedMilestones = useProjectMilestones(linkedProjectId);
   const previousScope = useRef(appProjectId);
   useEffect(() => {
     if (appProjectId === null) {
@@ -172,8 +181,7 @@ export function WorkView({ route }: { route: WorkRoute }) {
       milestoneFilters.length !== route.filters.milestones.length;
 
     if (
-      scopeChanged &&
-      !projectChanged &&
+      (scopeChanged || projectChanged) &&
       route.itemKey !== null &&
       itemDetail === undefined &&
       !detail.error
@@ -183,8 +191,8 @@ export function WorkView({ route }: { route: WorkRoute }) {
 
     const itemChanged =
       route.itemKey !== null &&
-      (projectChanged ||
-        (scopeChanged && itemDetail?.appProjectId !== appProjectId));
+      (scopeChanged || projectChanged) &&
+      itemDetail?.appProjectId !== appProjectId;
 
     if (!projectChanged && !milestoneChanged && !filtersChanged && !itemChanged)
       return;
@@ -401,6 +409,7 @@ export function WorkView({ route }: { route: WorkRoute }) {
   const inspector = (close: () => void) => (
     <>
       {sectionState("Item", detail)}
+      {linkedProjectId !== null && sectionState("Milestones", linkedMilestones)}
       {itemDetail && session ? (
         <WorkDetail
           key={itemDetail.key}
@@ -419,9 +428,13 @@ export function WorkView({ route }: { route: WorkRoute }) {
               );
             })
           }
-          milestones={milestones.filter(
-            (milestone) => milestone.projectId === itemDetail.projectId,
-          )}
+          milestones={
+            linkedProjectId !== null
+              ? (linkedMilestones.data ?? [])
+              : milestones.filter(
+                  (milestone) => milestone.projectId === itemDetail.projectId,
+                )
+          }
           onMilestoneChange={(milestoneId) =>
             changeItem(async () => {
               successfulTaskMutation(
