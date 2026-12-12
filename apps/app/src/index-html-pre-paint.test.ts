@@ -179,7 +179,7 @@ describe("index.html pre-paint script", async () => {
       document.head
         .querySelector('link[rel="stylesheet"]')
         ?.getAttribute("href"),
-    ).toBe("/src/app.css");
+    ).toBe("/src/app-entry.css");
     const style = document.getElementById("omnyo-app-theme");
     expect(style).toBeInstanceOf(HTMLStyleElement);
     expect(style?.textContent).toBe(css);
@@ -197,7 +197,7 @@ describe("index.html pre-paint script", async () => {
     localStorage.setItem(APP_THEME_CSS_STORAGE_KEY, css);
     await runInlineScripts();
     const devStyle = document.createElement("style");
-    devStyle.setAttribute("data-vite-dev-id", "app.css");
+    devStyle.setAttribute("data-vite-dev-id", "app-entry.css");
     document.head.appendChild(devStyle);
 
     applyCachedAppThemeCss();

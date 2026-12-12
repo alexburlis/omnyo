@@ -753,6 +753,40 @@ function renderSplitArea(options: {
   return store;
 }
 
+function appendTimelineViewport(parent: HTMLElement) {
+  const viewport = document.createElement("div");
+  viewport.className = "thread-scrollbar";
+  viewport.dataset.pageScrollViewport = "";
+  viewport.scrollTop = 400;
+  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 400, 300),
+  );
+  const list = document.createElement("div");
+  list.dataset.timelineRowList = "top-level";
+  viewport.appendChild(list);
+  parent.appendChild(viewport);
+
+  const appendRow = (
+    id: string,
+    top: number,
+    content: string | Node = "History",
+  ) => {
+    const row = document.createElement("div");
+    row.dataset.timelineRowId = id;
+    row.append(content);
+
+    const measure = vi
+      .spyOn(row, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, top, 400, 50));
+
+    list.appendChild(row);
+
+    return { row, measure };
+  };
+
+  return { appendRow, viewport };
+}
+
 beforeEach(() => {
   viewportState.compact = false;
   sidebarState.showing = true;
@@ -1475,38 +1509,9 @@ describe("SplitThreadArea", () => {
       toJSON: () => ({}),
     });
 
-    const scrollViewport = document.createElement("div");
-    scrollViewport.style.overflowY = "auto";
-    Object.defineProperties(scrollViewport, {
-      clientHeight: { configurable: true, value: 300 },
-      scrollHeight: { configurable: true, value: 1_000 },
-    });
-    vi.spyOn(scrollViewport, "getBoundingClientRect").mockReturnValue({
-      bottom: 300,
-      height: 300,
-      left: 0,
-      right: 400,
-      top: 0,
-      width: 400,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-    const offscreenRow = document.createElement("div");
-    offscreenRow.dataset.timelineRowId = "offscreen-row";
-    vi.spyOn(offscreenRow, "getBoundingClientRect").mockReturnValue({
-      bottom: -450,
-      height: 50,
-      left: 0,
-      right: 400,
-      top: -500,
-      width: 400,
-      x: 0,
-      y: -500,
-      toJSON: () => ({}),
-    });
-    scrollViewport.appendChild(offscreenRow);
-    previous.appendChild(scrollViewport);
+    const { row: offscreenRow, measure } = appendTimelineViewport(
+      previous,
+    ).appendRow("offscreen-row", -500);
 
     const splitSizes = () => {
       const root = store.get(splitLayoutAtom)?.root;
@@ -1520,7 +1525,7 @@ describe("SplitThreadArea", () => {
 
     fireEvent.pointerDown(hitTarget, { clientX: 403, pointerId: 1 });
     fireEvent.pointerMove(hitTarget, { clientX: 564.2, pointerId: 1 });
-
+    expect(measure).toHaveBeenCalledTimes(1);
     expect(splitSizes()).toEqual([0.5, 0.5]);
     expect(offscreenRow.style.contentVisibility).toBe("hidden");
     expect(offscreenRow.style.containIntrinsicBlockSize).toBe("50px");

@@ -1,5 +1,6 @@
 import { usePluginDetailPanelProps } from "@/components/plugin/plugin-detail-navigation";
 import {
+  type ComponentPropsWithRef,
   type CSSProperties,
   type FocusEvent,
   type PointerEvent as ReactPointerEvent,
@@ -42,7 +43,6 @@ import {
 } from "./panelChromeClasses";
 import {
   clampSecondaryPanelWidthPercent,
-  CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT,
   useSecondaryPanelMinimum,
 } from "./secondaryPanelSizing";
 import { SecondaryPanelSizedPanel } from "./SecondaryPanelSizedPanel";
@@ -453,6 +453,31 @@ export function ThreadSecondaryPanel(props: ThreadSecondaryPanelProps) {
   return <ThreadSecondaryPanelContent {...panelProps} />;
 }
 
+function SecondaryPanelAside({
+  swipeWidthPercent,
+  ...props
+}: Omit<ComponentPropsWithRef<"aside">, "style"> & {
+  swipeWidthPercent: number | "full" | undefined;
+}) {
+  const minimumSize = useSecondaryPanelMinimum();
+  let width: string | undefined;
+
+  if (swipeWidthPercent === "full") {
+    width = "100%";
+  } else if (swipeWidthPercent !== undefined) {
+    const clampedPercent = clampSecondaryPanelWidthPercent(
+      swipeWidthPercent,
+      minimumSize,
+    );
+
+    width = `var(--secondary-swipe-width, ${clampedPercent}cqw)`;
+  }
+
+  return (
+    <aside {...props} style={width === undefined ? undefined : { width }} />
+  );
+}
+
 function ThreadSecondaryPanelContent({
   appearance = "sidebar",
   activeTab,
@@ -552,6 +577,7 @@ function ThreadSecondaryPanelContent({
 
   const {
     handleSecondaryPanelResize,
+    minimumSizeRef,
     resizeHitTargetRef,
     persistedWidthPercent,
     secondaryPanelRef: panelRef,
@@ -578,13 +604,6 @@ function ThreadSecondaryPanelContent({
       handleSecondaryPanelResize(size);
     },
     [handleSecondaryPanelResize],
-  );
-
-  const minimumSize = useSecondaryPanelMinimum();
-
-  const clampedPersistedWidthPercent = clampSecondaryPanelWidthPercent(
-    persistedWidthPercent,
-    minimumSize,
   );
 
   const handlePanelCollapse = useCallback(() => {
@@ -1610,7 +1629,7 @@ function ThreadSecondaryPanelContent({
   );
 
   const asideMarkup = (
-    <aside
+    <SecondaryPanelAside
       ref={panelRef}
       data-right-panel=""
       data-thread-inspector={isInspector ? "" : undefined}
@@ -1626,14 +1645,12 @@ function ThreadSecondaryPanelContent({
           ? ""
           : undefined
       }
-      style={
-        !renderAsDrawer && !isSecondaryPanelResizing
-          ? {
-              width: isConversationCollapsed
-                ? "100%"
-                : `var(--secondary-swipe-width, ${clampedPersistedWidthPercent}cqw)`,
-            }
-          : undefined
+      swipeWidthPercent={
+        renderAsDrawer || isSecondaryPanelResizing
+          ? undefined
+          : isConversationCollapsed
+            ? "full"
+            : persistedWidthPercent
       }
       className={cn(
         "flex h-full min-h-0 flex-col overflow-hidden outline-none",
@@ -1658,7 +1675,7 @@ function ThreadSecondaryPanelContent({
         active={isSecondaryPanelResizing}
         cursor="col-resize"
       />
-    </aside>
+    </SecondaryPanelAside>
   );
 
   if (renderAsDrawer) {
@@ -1677,17 +1694,13 @@ function ThreadSecondaryPanelContent({
       />
       <SecondaryPanelSizedPanel
         ref={resizablePanelRef}
+        minimumSizeRef={minimumSizeRef}
         id={resizablePanelId}
         collapsible
         collapsedSize={0}
-        defaultSize={
-          isOpen
-            ? isConversationCollapsed
-              ? CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT
-              : clampedPersistedWidthPercent
-            : 0
-        }
         isConversationCollapsed={isConversationCollapsed}
+        isOpen={isOpen}
+        openSize={persistedWidthPercent}
         onCollapse={handlePanelCollapse}
         onResize={handlePanelResize}
         order={2}

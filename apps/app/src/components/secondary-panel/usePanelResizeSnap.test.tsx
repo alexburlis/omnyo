@@ -16,7 +16,8 @@ import {
   type ImperativePanelHandle,
 } from "react-resizable-panels";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { splitWidthLimits } from "@/lib/split-layout/sizing";
+import { secondaryPanelWidthLimits } from "@/lib/split-layout/sizing";
+import { CHAT_WITH_PANEL_MIN_WIDTH_PX } from "./secondaryPanelSizing";
 import { usePanelResizeSnap } from "./usePanelResizeSnap";
 
 vi.mock("react-resizable-panels", async () => {
@@ -62,8 +63,8 @@ function rect(left: number, width: number): DOMRect {
   return new DOMRect(left, 0, width, 600);
 }
 
-function setup(secondarySize = 50, width = 800) {
-  const limits = splitWidthLimits(width);
+function setup(secondarySize = 50, width = 960) {
+  const limits = secondaryPanelWidthLimits(width, CHAT_WITH_PANEL_MIN_WIDTH_PX);
   const group = createRef<ImperativePanelGroupHandle>();
   const onResize = vi.fn();
   const onDragging = vi.fn();
@@ -104,7 +105,7 @@ function setup(secondarySize = 50, width = 800) {
           ref={panel}
           id="trailing"
           minSize={(1 - limits.max) * 100}
-          maxSize={limits.max * 100}
+          maxSize={(1 - limits.min) * 100}
           defaultSize={secondarySize}
           data-testid="next"
         />
@@ -177,17 +178,17 @@ describe("usePanelResizeSnap", () => {
   it("updates the panel library once per frame without a separate DOM preview", () => {
     const h = setup();
     h.down();
-    h.move(450);
-    h.move(440);
+    h.move(520);
+    h.move(508);
     h.expectLayout(50, 50);
     expect(h.onResize).not.toHaveBeenCalled();
     advanceFrame();
     h.expectLayout(42.5, 57.5);
     expect(h.onResize).toHaveBeenCalledExactlyOnceWith(0.425);
 
-    h.move(430);
-    h.move(420);
-    h.move(410);
+    h.move(490);
+    h.move(480);
+    h.move(472);
     expect(h.onResize).toHaveBeenCalledOnce();
     advanceFrame();
     h.expectLayout(38.75, 61.25);
@@ -198,9 +199,9 @@ describe("usePanelResizeSnap", () => {
   });
 
   it.each([
-    { width: 800, secondary: 70, outside: 100, inside: 420, leading: 40 },
+    { width: 800, secondary: 55, outside: 100, inside: 476, leading: 47 },
     { width: 800, secondary: 30, outside: 1000, inside: 628, leading: 66 },
-    { width: 2400, secondary: 90, outside: 100, inside: 388, leading: 12 },
+    { width: 2400, secondary: 85, outside: 100, inside: 532, leading: 18 },
     { width: 400, secondary: 50, outside: 100, inside: 200, leading: 50 },
   ])(
     "keeps the $secondary% limit and follows the pointer back inside",
@@ -225,8 +226,8 @@ describe("usePanelResizeSnap", () => {
       h.down();
 
       if (moveFirst) {
-        h.move(450);
-        h.move(440);
+        h.move(520);
+        h.move(508);
         advanceFrame();
       }
 
@@ -247,13 +248,13 @@ describe("usePanelResizeSnap", () => {
   ])("flushes the last position before %s cleanup", (end) => {
     const h = setup();
     h.down();
-    h.move(450);
-    h.move(440);
+    h.move(520);
+    h.move(508);
     h.onResize.mockImplementation(() => {
       expect(h.grid.hasAttribute("data-panel-collapse-instant")).toBe(true);
     });
 
-    if (end === "buttons") h.move(440, 0);
+    if (end === "buttons") h.move(508, 0);
     else if (end === "lostpointercapture")
       fireEvent(
         h.divider,
@@ -279,7 +280,7 @@ describe("usePanelResizeSnap", () => {
     const h = setup();
     h.grid.setAttribute("data-panel-collapse-instant", "");
     h.down();
-    h.move(450);
+    h.move(520);
     h.release();
     expect(h.grid.hasAttribute("data-panel-collapse-instant")).toBe(true);
   });
@@ -293,8 +294,8 @@ describe("usePanelResizeSnap", () => {
 
     try {
       h.down();
-      h.move(450);
-      h.move(440);
+      h.move(520);
+      h.move(508);
       expect(rawMove).not.toHaveBeenCalled();
       expect(rawDown).not.toHaveBeenCalled();
       expect(h.divider.getAttribute("data-resize-handle-state")).not.toBe(
@@ -303,7 +304,7 @@ describe("usePanelResizeSnap", () => {
       advanceFrame();
       h.expectLayout(42.5, 57.5);
       h.release();
-      h.move(440, 0);
+      h.move(508, 0);
       expect(rawMove).toHaveBeenCalledOnce();
     } finally {
       document.body.removeEventListener("pointermove", rawMove, true);
@@ -322,15 +323,15 @@ describe("usePanelResizeSnap", () => {
   it("drops queued updates when the owner unmounts", () => {
     const h = setup();
     h.down();
-    h.move(450);
-    h.move(440);
+    h.move(520);
+    h.move(508);
     h.unmount();
     advanceFrame();
     expect(h.onResize).not.toHaveBeenCalled();
   });
 
   it("keeps the shared snap guide until the gesture ends", () => {
-    const h = setup(60);
+    const h = setup(55, 800);
     h.down();
     h.move(560);
     advanceFrame();

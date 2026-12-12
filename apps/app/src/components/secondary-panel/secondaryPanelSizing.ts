@@ -5,7 +5,18 @@ import {
   secondaryPanelWidthLimits,
 } from "@/lib/split-layout/sizing";
 
-export const SecondaryPanelMinimumContext = createContext({ min: 0, max: 1 });
+export type SecondaryPanelWidthLimits = ReturnType<
+  typeof secondaryPanelWidthLimits
+>;
+
+export const DEFAULT_SECONDARY_PANEL_WIDTH_LIMITS: SecondaryPanelWidthLimits = {
+  min: 0,
+  max: 1,
+};
+
+export const SecondaryPanelMinimumContext = createContext(
+  DEFAULT_SECONDARY_PANEL_WIDTH_LIMITS,
+);
 
 export function useSecondaryPanelMinimum() {
   return useContext(SecondaryPanelMinimumContext);
@@ -21,7 +32,7 @@ export function useSecondaryPanelSizing(
     () =>
       width > 0
         ? secondaryPanelWidthLimits(width - dividerWidth, leadingMinimum)
-        : { min: 0, max: 1 },
+        : DEFAULT_SECONDARY_PANEL_WIDTH_LIMITS,
     [width, dividerWidth, leadingMinimum],
   );
 
@@ -43,7 +54,7 @@ export const CHAT_WITH_PANEL_MIN_WIDTH_PX = 360;
  */
 export function clampSecondaryPanelWidthPercent(
   percent: number,
-  minimum: { min: number; max: number },
+  minimum: SecondaryPanelWidthLimits,
 ): number {
   const minSecondary = Math.max(1, (1 - minimum.max) * 100);
   const maxSecondary = Math.min(99, (1 - minimum.min) * 100);

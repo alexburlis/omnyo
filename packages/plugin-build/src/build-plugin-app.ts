@@ -387,11 +387,6 @@ async function readPluginAppConfig(rootDir: string): Promise<PluginAppConfig> {
 
 const PLUGIN_TAILWIND_CACHE_NAMESPACE = "plugin-tailwind-v1";
 
-const compiledThemeCache = new Map<
-  string,
-  Promise<Awaited<ReturnType<(typeof import("@tailwindcss/node"))["compile"]>>>
->();
-
 function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -465,49 +460,37 @@ async function getPluginTailwindCompiler(
   rootDir: string,
   toolchain: PluginBuildToolchain,
 ) {
-  const cacheKey = `${toolchain.tailwindNode}\0${toolchain.tailwindCssDir}`;
-  let pending = compiledThemeCache.get(cacheKey);
+  const { compile } = (await import(
+    toolchain.tailwindNode
+  )) as typeof import("@tailwindcss/node");
 
-  if (pending === undefined) {
-    pending = (async () => {
-      const { compile } = (await import(
-        toolchain.tailwindNode
-      )) as typeof import("@tailwindcss/node");
+  const input = [
+    `@layer theme, utilities;`,
+    `@import "tailwindcss/theme.css" layer(theme);`,
+    TW_ANIMATE_CSS,
+    PLUGIN_THEME_CSS,
+    `@layer utilities {`,
+    `  @tailwind utilities;`,
+    `}`,
+    ``,
+  ].join("\n");
 
-      const input = [
-        `@layer theme, utilities;`,
-        `@import "tailwindcss/theme.css" layer(theme);`,
-        TW_ANIMATE_CSS,
-        PLUGIN_THEME_CSS,
-        `@layer utilities {`,
-        `  @tailwind utilities;`,
-        `}`,
-        ``,
-      ].join("\n");
+  return compile(input, {
+    base: rootDir,
+    onDependency: () => {},
+    customCssResolver: async (id) => {
+      if (id !== "tailwindcss" && !id.startsWith("tailwindcss/")) {
+        return undefined;
+      }
 
-      return compile(input, {
-        base: rootDir,
-        onDependency: () => {},
-        customCssResolver: async (id) => {
-          if (id !== "tailwindcss" && !id.startsWith("tailwindcss/")) {
-            return undefined;
-          }
+      const subpath =
+        id === "tailwindcss" ? "index.css" : id.slice("tailwindcss/".length);
 
-          const subpath =
-            id === "tailwindcss"
-              ? "index.css"
-              : id.slice("tailwindcss/".length);
+      const candidate = join(toolchain.tailwindCssDir, subpath);
 
-          const candidate = join(toolchain.tailwindCssDir, subpath);
-
-          return existsSync(candidate) ? candidate : undefined;
-        },
-      });
-    })();
-    compiledThemeCache.set(cacheKey, pending);
-  }
-
-  return pending;
+      return existsSync(candidate) ? candidate : undefined;
+    },
+  });
 }
 
 async function scanTailwindCandidates(
@@ -515,6 +498,7 @@ async function scanTailwindCandidates(
   toolchain: PluginBuildToolchain,
   dependencySources: ScannerSource[],
   bundledInputs: ReadonlySet<string>,
+  isBuiltin: boolean,
 ): Promise<string[]> {
   const { Scanner } = (await import(
     toolchain.tailwindOxide
@@ -555,6 +539,8 @@ async function scanTailwindCandidates(
     }
   }
 
+  if (isBuiltin) candidates.delete("container");
+
   return [...candidates].sort();
 }
 
@@ -564,6 +550,7 @@ async function buildOptimizedPluginCss(args: {
   toolchain: PluginBuildToolchain;
   dependencySources: ScannerSource[];
   bundledInputs: ReadonlySet<string>;
+  isBuiltin: boolean;
   authoredCss: string;
   minify: boolean;
   cacheDir?: string | null;
@@ -573,6 +560,7 @@ async function buildOptimizedPluginCss(args: {
     args.toolchain,
     args.dependencySources,
     args.bundledInputs,
+    args.isBuiltin,
   );
 
   const cacheDir =
@@ -587,7 +575,7 @@ async function buildOptimizedPluginCss(args: {
       ? null
       : sha256Hex(
           JSON.stringify({
-            schema: 1,
+            schema: 2,
             tailwindVersion,
             pluginThemeCss: PLUGIN_THEME_CSS,
             twAnimateCss: TW_ANIMATE_CSS,
@@ -748,6 +736,7 @@ export async function buildPluginApp(
       toolchain,
       dependencySources,
       bundledInputs,
+      isBuiltin: coreVersion === "bundled",
       authoredCss,
       minify: options.minify,
       cacheDir: options.cacheDir,

@@ -75,6 +75,7 @@ import {
   splitWorkspaceWidthAtom,
   windowRightPanelOpenAtom,
 } from "@/lib/split-layout/atoms";
+import { freezeSplitTimelines } from "@/components/ui/timeline-resize";
 import { SplitResizeDivider as SplitDivider } from "@/components/ui/SplitResizeDivider";
 import { PageRefreshActivityProvider } from "@/lib/page-refresh-activity";
 import type {
@@ -1700,7 +1701,7 @@ function SplitTree(props: SplitTreeProps) {
               dir={node.dir}
               hidden={props.maximizedPaneId !== null}
               hitTargetDataAttr
-              onBeforeDrag={freezeOffscreenTimelineRows}
+              onBeforeDrag={freezeSplitTimelines}
               onResize={(fraction) => props.onResize(path, index - 1, fraction)}
             />
           ) : null}
@@ -2306,88 +2307,6 @@ function NonThreadPaneContent({
   ) : (
     contentMarkup
   );
-}
-
-interface FrozenTimelineRow {
-  containIntrinsicBlockSize: string;
-  contentVisibility: string;
-  element: HTMLElement;
-  height: string;
-}
-
-function findVerticalScrollViewport(element: HTMLElement): HTMLElement | null {
-  let candidate = element.parentElement;
-
-  while (candidate !== null) {
-    const overflowY = window.getComputedStyle(candidate).overflowY;
-
-    if (
-      (overflowY === "auto" || overflowY === "scroll") &&
-      candidate.scrollHeight > candidate.clientHeight
-    ) {
-      return candidate;
-    }
-
-    candidate = candidate.parentElement;
-  }
-
-  return null;
-}
-
-function freezeOffscreenTimelineRows(
-  previous: HTMLElement,
-  next: HTMLElement,
-): () => void {
-  const rows = [
-    ...previous.querySelectorAll<HTMLElement>("[data-timeline-row-id]"),
-    ...next.querySelectorAll<HTMLElement>("[data-timeline-row-id]"),
-  ];
-
-  const frozenRows: FrozenTimelineRow[] = [];
-  const viewportRects = new Map<HTMLElement, DOMRect>();
-
-  for (const row of rows) {
-    const viewport = findVerticalScrollViewport(row);
-
-    if (viewport === null) continue;
-    const rowRect = row.getBoundingClientRect();
-    let viewportRect = viewportRects.get(viewport);
-
-    if (viewportRect === undefined) {
-      viewportRect = viewport.getBoundingClientRect();
-      viewportRects.set(viewport, viewportRect);
-    }
-
-    const overscan = viewportRect.height;
-
-    const isOffscreen =
-      rowRect.bottom < viewportRect.top - overscan ||
-      rowRect.top > viewportRect.bottom + overscan;
-
-    if (!isOffscreen || rowRect.height <= 0) continue;
-    frozenRows.push({
-      containIntrinsicBlockSize: row.style.containIntrinsicBlockSize,
-      contentVisibility: row.style.contentVisibility,
-      element: row,
-      height: `${rowRect.height}px`,
-    });
-  }
-
-  for (const { element, height } of frozenRows) {
-    element.style.containIntrinsicBlockSize = height;
-    element.style.contentVisibility = "hidden";
-  }
-
-  return () => {
-    for (const {
-      containIntrinsicBlockSize,
-      contentVisibility,
-      element,
-    } of frozenRows) {
-      element.style.containIntrinsicBlockSize = containIntrinsicBlockSize;
-      element.style.contentVisibility = contentVisibility;
-    }
-  };
 }
 
 interface PaneStaleWatcherProps {

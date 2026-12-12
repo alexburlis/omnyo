@@ -89,7 +89,7 @@ afterEach(() => {
 });
 
 describe("SplitThreadArea single-pane parity", () => {
-  it("renders the single pane with no wrapper element around the thread view", () => {
+  it("renders the thread directly inside the single workspace without split chrome", () => {
     const { container, getAllByTestId } = renderArea({
       version: 2,
       root: pane("pane-1", "t1"),
@@ -98,8 +98,9 @@ describe("SplitThreadArea single-pane parity", () => {
 
     expect(container.querySelectorAll("[data-split-pane-id]")).toHaveLength(0);
     expect(getAllByTestId("thread-view")).toHaveLength(1);
-    expect(container.firstElementChild?.getAttribute("data-testid")).toBe(
-      "thread-view",
-    );
+    const workspace = container.firstElementChild;
+    expect(workspace?.children).toHaveLength(1);
+    expect(workspace?.firstElementChild).toBe(getAllByTestId("thread-view")[0]);
+    expect(container.querySelector('[role="separator"]')).toBeNull();
   });
 });

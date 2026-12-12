@@ -8,7 +8,6 @@ import {
   PANEL_SLIDE_OPEN_CLASS,
   useVisibleInlinePanelPlaceholder,
 } from "./panelTransitionTokens";
-import { CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT } from "./secondaryPanelSizing";
 import { SecondaryPanelSizedPanel } from "./SecondaryPanelSizedPanel";
 import { secondaryPanelWidthPercentAtom } from "./threadSecondaryPanelAtoms";
 
@@ -49,14 +48,9 @@ function ThreadSecondaryPanelInlinePlaceholder({
       id={resizablePanelId}
       collapsible
       collapsedSize={0}
-      defaultSize={
-        isOpen
-          ? isConversationCollapsed
-            ? CONVERSATION_COLLAPSED_PANEL_SIZE_PERCENT
-            : persistedWidthPercent
-          : 0
-      }
       isConversationCollapsed={isConversationCollapsed}
+      isOpen={isOpen}
+      openSize={persistedWidthPercent}
       order={2}
       className={cn(
         "relative min-w-0 overflow-clip",
