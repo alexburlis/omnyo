@@ -340,6 +340,7 @@ export const BUILTIN_PLUGINS: readonly BundledPluginDefinition[] = (
 
 export const OFFICIAL_PLUGINS: readonly BundledPluginDefinition[] = (
   [
+    { name: "voice-mode", pluginId: "voice-mode", defaultEnabled: true },
     {
       name: "environment-modal-sandbox",
       pluginId: "environment-modal-sandbox",

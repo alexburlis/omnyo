@@ -1,0 +1,55 @@
+{
+  "name": "omnyo-plugin-voice-mode",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Talk with Codex using your ChatGPT subscription.",
+  "author": {
+    "name": "Omnyo",
+    "url": "https://omnyohq.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alexburlis/omnyo.git",
+    "directory": "plugins/voice-mode"
+  },
+  "engines": {
+    "omnyo": ">=1.0.357",
+    "omnyoPluginSdk": ">=0.6.64"
+  },
+  "omnyo": {
+    "name": "Voice Mode",
+    "description": "Talk with Codex using your ChatGPT subscription.",
+    "branding": {
+      "icon": "Mic"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx",
+    "host": "./host.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --ignore-pattern node_modules --ignore-pattern dist .",
+    "test": "vitest run --config vitest.config.ts",
+    "prepare:bundled": "omnyo-plugin-build prepare-bundled",
+    "test:live": "node scripts/verify-live.mjs"
+  },
+  "dependencies": {
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@omnyo/plugin-build": "workspace:*",
+    "@omnyo/plugin-sdk": "workspace:*",
+    "@testing-library/react": "^16.3.2",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "jsdom": "^29.0.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "4.1.11",
+    "@playwright/test": "1.64.0",
+    "esbuild": "^0.28.0"
+  }
+}
