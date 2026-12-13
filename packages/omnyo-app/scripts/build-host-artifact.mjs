@@ -94,6 +94,7 @@ export async function buildHostArtifact({ packageRoot, protocolVersion }) {
         "omnyo-host-daemon.js",
         "omnyo.js",
         "machine-state.mjs",
+        "launchd-supervisor.mjs",
         "state-admission.mjs",
         "runtime-identity-verifier.js",
       ].map(async (name) => {

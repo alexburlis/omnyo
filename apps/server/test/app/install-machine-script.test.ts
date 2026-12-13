@@ -426,7 +426,7 @@ afterEach(() => {
 
 const describeOnPosix = process.platform === "win32" ? describe.skip : describe;
 
-describeOnPosix("machine install script", { timeout: 15_000 }, () => {
+describeOnPosix("machine install script", () => {
   it.each([
     { uid: 0, unset: true },
     { uid: 501, unset: true },
@@ -1481,7 +1481,10 @@ fi
       "Setting up this machine as host-test for https://coordinator.example",
     );
     expect(result.stdout).toContain("already joined");
-    expect(result.stdout).toContain("  ●  Omnyo machine is ready");
+    expect(result.stdout).toContain("  ●  Omnyo machine connected");
+    expect(existsSync(join(fixture.dataDir, "macos-setup-request.json"))).toBe(
+      false,
+    );
     expect(existsSync(join(fixture.dataDir, "enrollment-argv"))).toBe(false);
     expect(
       readFileSync(join(fixture.binDir, "curl-config.log"), "utf8"),
@@ -1709,9 +1712,13 @@ fi
     expect(firstResult.stdout).toContain(
       "Waiting for the launch agent to connect",
     );
-    expect(firstResult.stdout).toContain("  ●  Omnyo machine is ready");
+    expect(firstResult.stdout).toContain("  ●  Omnyo machine connected");
+    expect(firstResult.stdout).toContain("Limited setup");
+    expect(firstResult.stdout).toContain("Finish setup");
     expect(secondResult.status, secondResult.stderr).toBe(1);
     expect(secondResult.stderr).toContain("already has an owner");
+    expect(secondResult.stderr).toContain("Finish setup");
+    expect(secondResult.stderr).not.toContain("--uninstall");
     expect(firstResult.stdout).toContain("server  https://coordinator.example");
     expect(firstResult.stdout).toContain(
       "service " +

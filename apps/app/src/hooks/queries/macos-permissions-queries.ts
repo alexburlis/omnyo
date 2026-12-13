@@ -110,6 +110,83 @@ function combineMacosPermissionsResults(
     : results.map((result) => result.data);
 }
 
+export type WorkerSetupPhase = NonNullable<
+  HostMacosPermissionsResponse["workerSetup"]
+>;
+
+export function workerSetupProgress(phase: WorkerSetupPhase, name: string) {
+  switch (phase) {
+    case "available":
+      return {
+        label: "Connected",
+        detail: `Finish setup on ${name} to check the background service and choose access.`,
+        busy: false,
+      };
+    case "confirm":
+      return {
+        label: "Waiting for you",
+        detail: `Continue in the setup window on ${name}.`,
+        busy: true,
+      };
+    case "installing":
+      return {
+        label: "Installing",
+        detail: `Downloading and verifying the signed Mac app on ${name}.`,
+        busy: true,
+      };
+    case "waitingForIdle":
+      return {
+        label: "Waiting for idle",
+        detail:
+          "The service will switch automatically when chats, terminals and previews are idle.",
+        busy: true,
+      };
+    case "switching":
+      return {
+        label: "Reconnecting",
+        detail: `Checking that ${name} reconnects with its existing pairing.`,
+        busy: true,
+      };
+    case "permissions":
+      return {
+        label: "Folder access",
+        detail: `Choose whether to allow access to protected folders on ${name}.`,
+        busy: true,
+      };
+    case "spotlight":
+      return {
+        label: "Spotlight",
+        detail: `Choose which folders to hide from search on ${name}, or skip this step.`,
+        busy: true,
+      };
+    case "complete":
+      return {
+        label: "Finished",
+        detail:
+          "Setup finished. Review current permissions and Spotlight exclusions below.",
+        busy: false,
+      };
+    case "unverified":
+      return {
+        label: "Check settings",
+        detail: `The service is running. Check optional folder access and Spotlight on ${name}.`,
+        busy: false,
+      };
+    case "limited":
+      return {
+        label: "Command line only",
+        detail: `${name} is paired. Finish setup when you need protected folders.`,
+        busy: false,
+      };
+    case "repairNeeded":
+      return {
+        label: "Needs attention",
+        detail: `Setup stopped on ${name}. Check the app and background items on that Mac, then retry with the same pairing.`,
+        busy: false,
+      };
+  }
+}
+
 export function hostMacosPermissionsQueryOptions(
   hostId: string | null,
   enabled = true,
@@ -122,7 +199,15 @@ export function hostMacosPermissionsQueryOptions(
       ? ({ signal }) => sdk.hosts.macosPermissions({ hostId, signal })
       : skipToken,
     staleTime: MACOS_PERMISSIONS_STALE_TIME_MS,
-    refetchInterval: canQuery ? MACOS_PERMISSIONS_REFETCH_INTERVAL_MS : false,
+    refetchInterval: canQuery
+      ? (query) => {
+          const phase = query.state.data?.workerSetup;
+
+          return phase && workerSetupProgress(phase, "").busy
+            ? 3000
+            : MACOS_PERMISSIONS_REFETCH_INTERVAL_MS;
+        }
+      : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: canQuery,
     retry: false,
@@ -383,6 +468,30 @@ export function useMacosPermissionsActions({
     ],
   );
 
+  const finishWorkerSetup = useCallback(async () => {
+    if (!hostId || !api?.openMacosPrivacySettings) return;
+    setActionError(null);
+
+    try {
+      const result = await api.openMacosPrivacySettings({
+        hostId,
+        permission: "workerSetup",
+      });
+
+      if (!result.opened)
+        throw new Error(
+          "Sign in on the paired Mac and check that its worker is up to date.",
+        );
+      refreshHostPermissions();
+    } catch (error) {
+      setActionError(
+        error instanceof Error
+          ? error.message
+          : "Couldn’t open setup on this Mac.",
+      );
+    }
+  }, [api, hostId, refreshHostPermissions]);
+
   const canRepairLaunchAgent =
     attribution?.canRepairInApp === true &&
     !missingApp &&
@@ -516,6 +625,7 @@ export function useMacosPermissionsActions({
     canDragMacosAppBundle,
     canOpenSettingsForPermission,
     canRepairLaunchAgent,
+    finishWorkerSetup,
     canRevealMacosAppBundle,
     dismissCaughtIssue,
     dismissMacosPermissionHelper,

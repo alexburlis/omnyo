@@ -2098,7 +2098,10 @@ export const hostDaemonCommandRegistry = {
     z
       .object({
         type: z.literal("host.macos_permissions.open_settings"),
-        permission: macosPermissionKindSchema,
+        permission: z.union([
+          macosPermissionKindSchema,
+          z.literal("workerSetup"),
+        ]),
       })
       .strict(),
     macosOpenPrivacySettingsResultSchema,

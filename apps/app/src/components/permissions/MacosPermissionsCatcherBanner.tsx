@@ -124,7 +124,12 @@ export function MacosPermissionsCatcherBannerView({
     hostsApi,
   });
 
-  const showOpenSettings = canOpenSettingsForPermission(issue.permission);
+  const needsSetup =
+    permissions.workerSetup &&
+    (attribution.status === "standaloneNode" || replacedApp);
+
+  const showOpenSettings =
+    !needsSetup && canOpenSettingsForPermission(issue.permission);
 
   const isRepairBusy =
     repairPhase === "submitting" || repairPhase === "restarting";
@@ -153,9 +158,11 @@ export function MacosPermissionsCatcherBannerView({
           <span className="text-muted-foreground">
             {issue.detail}
             {issue.occurrenceCount > 1 ? ` (${issue.occurrenceCount}×)` : null}
-            {missingApp
-              ? ` Install Omnyo in Applications on ${host.name} to use its permissions.`
-              : null}
+            {needsSetup
+              ? ` Review setup on ${host.name} to check the background service.`
+              : missingApp
+                ? ` Install Omnyo in Applications on ${host.name} to use its permissions.`
+                : null}
             {repairPhase === "scheduled_when_idle"
               ? " The background service will restart when chats finish."
               : replacedApp
@@ -185,7 +192,7 @@ export function MacosPermissionsCatcherBannerView({
           </Button>
         )}
 
-        {canRepairLaunchAgent ? (
+        {!permissions.workerSetup && canRepairLaunchAgent ? (
           <Button
             type="button"
             size="xs"

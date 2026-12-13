@@ -238,7 +238,7 @@ export type HostMacosLaunchAgentRepairResponse = {
 
 export const hostMacosOpenPrivacySettingsRequestSchema = z
   .object({
-    permission: macosPermissionKindSchema,
+    permission: z.union([macosPermissionKindSchema, z.literal("workerSetup")]),
   })
   .strict();
 
