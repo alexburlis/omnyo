@@ -2,6 +2,7 @@ import { readWorkflowMetadata } from "./parser.js";
 import type { WorkflowRunInspection } from "./service.js";
 import { displayWidth, truncateToWidth } from "./text-measure.js";
 import type {
+  WorkerView,
   WorkflowCallView,
   WorkflowPhaseView,
   WorkflowRunView,
@@ -103,5 +104,32 @@ export function buildWorkflowRunView(
     createdAt: run.createdAt,
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,
+  };
+}
+
+export function workerSummary(worker: WorkerView): WorkflowRunView {
+  const running =
+    worker.status === "running" ||
+    worker.status === "stop" ||
+    worker.status === "takeover";
+
+  return {
+    id: worker.id,
+    name: worker.title,
+    description: worker.destination,
+    status: running
+      ? "running"
+      : worker.status === "succeeded"
+        ? "succeeded"
+        : "cancelled",
+    currentPhase: null,
+    phases: [],
+    unphasedCalls: [],
+    createdAt: worker.createdAt,
+    startedAt: worker.createdAt,
+    finishedAt: null,
+    error: null,
+    resultAvailable: worker.status === "succeeded",
+    worker,
   };
 }

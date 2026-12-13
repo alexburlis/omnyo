@@ -141,9 +141,12 @@ export interface HomePorts {
 
 type Home = { id: string; thread_id: string | null };
 
+const owner = privateOwner;
+
 type Row = SubmissionKey & {
   phase: Exclude<HomeInspection["requests"][number]["phase"], "restricted">;
   operation_key: string;
+  replySequence: number;
   snapshot: string;
   dependencies: string;
   reason: string | null;
@@ -154,7 +157,7 @@ type Row = SubmissionKey & {
 };
 
 const columns =
-  "id AS submissionId,home_id AS homeId,owner AS ownerId,digest,phase,operation_key,snapshot,dependencies,reason,placement,answer,checkpoint,receipt_revision";
+  "position AS replySequence,id AS submissionId,home_id AS homeId,owner AS ownerId,digest,phase,operation_key,snapshot,dependencies,reason,placement,answer,checkpoint,receipt_revision";
 
 const terminal = new Set<Row["phase"]>([
   "completed",
@@ -187,7 +190,7 @@ const unavailable =
 const revoked =
   "Context changed. Start a fresh question without the unavailable source.";
 
-function owner(caller: Caller) {
+export function privateOwner(caller: Caller) {
   const user = caller.experimental_callerUser;
   const action = caller.experimental_humanActionContext;
 
@@ -329,6 +332,9 @@ export function createBotHomes(db: Db, ports: HomePorts | null) {
 
         return {
           id: r.submissionId,
+          ...(allowed &&
+            r.phase === "completed" &&
+            r.answer && { replySequence: r.replySequence }),
           requestKey: r.operation_key,
           position: r.phase === "queued" ? ++queued : 0,
           phase: allowed ? r.phase : "restricted",

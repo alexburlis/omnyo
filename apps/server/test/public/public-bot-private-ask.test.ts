@@ -1,3 +1,4 @@
+import { privateKnowledgeRequest } from "../../src/services/threads/private-knowledge.js";
 import { createKnowledgeCore } from "../../src/services/threads/knowledge-selection.js";
 import { invokingToolScope } from "../../src/services/plugins/plugin-tool-calls.js";
 import { z } from "zod";
@@ -6,14 +7,24 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { executeAttentionCommand } from "../../src/services/interactions/thread-attention.js";
-import { threadQuestionInputSchema, turnScope } from "@omnyo/domain";
+import {
+  turnScope,
+  threadQuestionInputSchema,
+  threadQuestionAnswerSchema,
+} from "@omnyo/domain";
+import { privateWorkerQuestions } from "../../src/services/interactions/bot-worker-questions.js";
+import {
+  executeAttentionCommand,
+  threadAttentionSnapshot,
+} from "../../src/services/interactions/thread-attention.js";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { experimental_workflowModelV1 as workflow } from "@omnyo/plugin-sdk/workflow-model";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import {
+  listQueuedThreadMessages,
+  wasQueuedThreadMessageDispatched,
   archiveThread,
   ensureLocalOwnerTeamMember,
   heartbeatSession,
@@ -21,6 +32,7 @@ import {
   nativeSessionExclusions,
   threads,
   botReservations,
+  workAttemptThreads,
   ensureCoordinatorStoreId,
   environments,
   getThread,
@@ -70,6 +82,7 @@ type View = {
     answer: { outcome: string } | null;
     threadId: string;
     placement: string;
+    replySequence?: number;
   }>;
 };
 
@@ -86,6 +99,7 @@ it
   .runIf(process.platform === "darwin")
   .each([
     "private",
+    "selection",
     "upkeep",
     "recall",
     "withdrawn",
@@ -182,6 +196,7 @@ it
         "withdrawn",
         "verified",
         "upkeep",
+        "selection",
       ].includes(scenario)
         ? createFakePluginHost({ pluginId: "memory" })
         : null;
@@ -207,6 +222,8 @@ it
 
         const ids = [
           "automations",
+          "workflows",
+          "side-chat",
           "sentry",
           "workspace-github",
           "tasks",
@@ -290,6 +307,13 @@ it
             return { userId, actor: "automations/scheduled" };
           },
         );
+
+        let lostSelectionReply = false;
+        let lostRepairReply = false;
+
+        let openSelectionQuestion:
+          | ((threadId: string) => Promise<void>)
+          | undefined;
 
         const turns: string[] = [];
         let beforeScheduledReply: (() => Promise<unknown>) | undefined;
@@ -409,6 +433,24 @@ it
                 expect(runtime.route(route.sessionId)).toEqual(route);
                 expect(instructions).toBe("Review selected evidence");
                 turns.push(input);
+
+                if (scenario === "selection" && turns.length === 2)
+                  await openSelectionQuestion?.(route.sessionId);
+
+                if (scenario === "selection" && turns.length === 3) {
+                  expect(JSON.parse(input).ownerAnswer).toContain("First");
+                  expect(
+                    threadAttentionSnapshot(h.deps, undefined, true).questions,
+                  ).toMatchObject([
+                    { threadId: route.sessionId, state: "open" },
+                  ]);
+                }
+
+                if (scenario === "selection" && turns.length === 4)
+                  return new Response(
+                    'data: {"type":"response.completed","response":{"status":"completed"}}\n\n',
+                    { headers: { "content-type": "text/event-stream" } },
+                  );
                 await beforeScheduledReply?.();
 
                 if (investigating) {
@@ -484,7 +526,34 @@ it
             await automation.default({
               ...api,
               experimental_botSources: registration.directory,
-              experimental_botSubmissions: core,
+              experimental_botSubmissions:
+                scenario !== "selection"
+                  ? core
+                  : {
+                      ...core,
+                      async submit(input) {
+                        const result = await core.submit(input);
+
+                        if (
+                          !lostSelectionReply &&
+                          input.intent.destination.startsWith("side-chat/")
+                        ) {
+                          lostSelectionReply = true;
+                          throw new Error("Lost selection acknowledgement");
+                        }
+
+                        if (
+                          !lostRepairReply &&
+                          input.intent.destination.startsWith("side-chat/") &&
+                          input.threadId
+                        ) {
+                          lostRepairReply = true;
+                          throw new Error("Lost repair acknowledgement");
+                        }
+
+                        return result;
+                      },
+                    },
               experimental_investigations: port(row.id, {
                 ...api,
                 experimental_botSources: registration.directory,
@@ -1047,6 +1116,7 @@ it
         if (
           ![
             "private",
+            "selection",
             "recall",
             "withdrawn",
             "verified",
@@ -1997,6 +2067,306 @@ it
           answer: { outcome: "Verified reply" },
           placement: expect.stringMatching(/removed/),
         });
+
+        if (scenario === "selection") {
+          const flows = createFakePluginHost({ pluginId: "workflows" });
+          const side = createFakePluginHost({ pluginId: "side-chat" });
+
+          try {
+            for (const [client, id, server] of [
+              [flows, "workflows", "workflows/src/server"],
+              [side, "side-chat", "side-chat/server"],
+            ] as const) {
+              const row = rows.find((r) => r.id === id)!;
+              const reg = registry.candidate(row, row);
+
+              const plugin = await vi.importActual<{
+                default(api: PluginApi): Promise<void>;
+              }>(path(server));
+
+              const team = client.api.experimental_team!;
+              await plugin.default({
+                ...client.api,
+                experimental_botSources: reg.directory,
+                experimental_team: {
+                  ...team,
+                  threadKind: (thread) =>
+                    isPrivateBotThread(h.db, thread) ? "protected" : "ordinary",
+                },
+              });
+              reg.bind(row, row.id + "-build");
+            }
+
+            expect(registry.privateRecall()).toBeTypeOf("function");
+            const recallLookup = vi.spyOn(registry, "privateRecall");
+            const reply = first.requests[0]!;
+            const threadId = reply.threadId;
+
+            const preview = (await side.harness.callRpc(
+              "createSideChat",
+              {
+                sourceThreadId: threadId,
+                sourceSeqEnd: reply.replySequence,
+                anchorText: "reply",
+                protectedReply: true,
+              },
+              ctx,
+            )) as { selectionKey: string };
+
+            const selection = { operationKey: preview.selectionKey };
+
+            const view = () =>
+              side.harness.callRpc("privateSelection", selection, ctx);
+
+            const history = () =>
+              flows.harness.callRpc(
+                "workflowWorkers",
+                { threadId, runId: null },
+                ctx,
+              );
+
+            expect(await view()).toMatchObject({
+              status: "preview",
+              excerpt: "reply",
+            });
+            expect(turns).toHaveLength(1);
+            expect(await history()).toEqual([]);
+
+            const send = () =>
+              side.harness.callRpc(
+                "privateSelection",
+                { ...selection, question: "Recall the Web build" },
+                ctx,
+              );
+
+            h.deps.workerQuestions = privateWorkerQuestions(
+              h.db,
+              registry,
+              runtime.workerAnswers,
+            );
+
+            const command = async (id: string) =>
+              executeAttentionCommand(
+                h.deps,
+                id,
+                {
+                  action: "open",
+                  questions: [
+                    threadQuestionInputSchema.parse({
+                      mode: "required",
+                      prompt: "Which part?",
+                      options: [
+                        { label: "First", value: "first" },
+                        { label: "Last", value: "last" },
+                      ],
+                    }),
+                  ],
+                },
+                { kind: "thread", threadId: id },
+                { kind: "native", invokingThreadId: id },
+              );
+
+            let opened: Awaited<ReturnType<typeof command>> | undefined;
+            openSelectionQuestion = async (id) => {
+              opened = await command(id);
+            };
+
+            const sending = send();
+            await vi.waitFor(() => expect(opened?.questions).toHaveLength(1));
+            const question = opened!.questions[0]!;
+            const id = question.threadId;
+            expect(h.deps.workerQuestions.binding(id)?.current).toBe(true);
+
+            const answer = (q = question) =>
+              executeAttentionCommand(
+                h.deps,
+                id,
+                {
+                  action: "answer",
+                  id: q.id,
+                  revision: q.revision,
+                  answer: threadQuestionAnswerSchema.parse({
+                    selected: ["first"],
+                  }),
+                },
+                { kind: "owner" },
+                { kind: "interactive", verified: () => true },
+              );
+
+            const answered = await answer();
+            expect(answered.questions).toMatchObject([
+              { id: question.id, state: "answered" },
+            ]);
+            expect(
+              wasQueuedThreadMessageDispatched(h.db, {
+                threadId: id,
+                queuedMessageId: answered.questions[0]!.queuedMessageId!,
+              }),
+            ).toBe(true);
+            await answer();
+
+            const result = await sending;
+            expect(result).toMatchObject({
+              status: "complete",
+              result: "Verified reply",
+            });
+            expect(lostSelectionReply).toBe(true);
+            expect(await send()).toEqual(result);
+            expect(await view()).toEqual(result);
+            expect(turns).toHaveLength(3);
+            expect(turns[1]).toContain("Recall the Web build");
+            expect(recallLookup).not.toHaveBeenCalled();
+            expect(turns[1]).toContain("reply");
+            expect(turns[1]).not.toContain("Verified");
+            expect(turns[1]).not.toContain("First");
+            expect(await history()).toMatchObject([{ status: "succeeded" }]);
+
+            const attempts = h.db
+              .select()
+              .from(botReservations)
+              .all()
+              .filter((r) => r.intent.destination.startsWith("side-chat/"));
+
+            expect(attempts).toHaveLength(1);
+            expect(privateKnowledgeRequest(h.db, attempts[0]!.id)).toBeNull();
+            expect(id).not.toBe(threadId);
+            expect(isPrivateBotThread(h.db, id)).toBe(true);
+
+            const settledQuestion = (await command(id)).questions[0]!;
+
+            const count = listQueuedThreadMessages(h.db, id, {
+              includeClaimed: true,
+            }).length;
+
+            await expect(answer(settledQuestion)).rejects.toThrow(
+              "Answer delivery could not be verified",
+            );
+            expect(
+              listQueuedThreadMessages(h.db, id, { includeClaimed: true }),
+            ).toHaveLength(count);
+            expect(
+              threadAttentionSnapshot(h.deps, undefined, true).questions,
+            ).toMatchObject([{ id: settledQuestion.id, state: "open" }]);
+
+            await executeAttentionCommand(
+              h.deps,
+              id,
+              {
+                action: "skip",
+                id: settledQuestion.id,
+                revision: settledQuestion.revision,
+              },
+              { kind: "owner" },
+              { kind: "interactive", verified: () => true },
+            );
+            expect(
+              threadAttentionSnapshot(h.deps, undefined, true).questions,
+            ).toHaveLength(0);
+
+            const again = (await side.harness.callRpc(
+              "createSideChat",
+              {
+                sourceThreadId: threadId,
+                sourceSeqEnd: reply.replySequence,
+                anchorText: "Verified",
+                protectedReply: true,
+              },
+              ctx,
+            )) as { selectionKey: string };
+
+            const another = {
+              operationKey: again.selectionKey,
+              question: "Which item?",
+            };
+
+            const askAgain = () =>
+              side.harness.callRpc("privateSelection", another, ctx);
+
+            expect(await askAgain()).toMatchObject({
+              status: "pending",
+              result: null,
+            });
+
+            const bad = (
+              (await history()) as {
+                id: string;
+                revision: number;
+                calls: {
+                  status: string;
+                  canRepair: boolean;
+                  threadId: string;
+                }[];
+              }[]
+            ).find((r) => r.calls[0]?.status === "invalid")!;
+
+            expect(bad.calls[0]).toMatchObject({ canRepair: true });
+
+            const fix = {
+              id: bad.id,
+              revision: bad.revision,
+              position: 0,
+              action: "repair",
+            };
+
+            expect(await askAgain()).toMatchObject({ status: "pending" });
+            expect(turns).toHaveLength(4);
+            await expect(
+              flows.harness.callRpc("workflowWorkerAction", fix, {
+                ...ctx,
+                experimental_callerUser: null,
+              }),
+            ).rejects.toThrow();
+            expect(
+              await flows.harness.callRpc("workflowWorkerAction", fix, ctx),
+            ).toBe(true);
+            expect(await askAgain()).toMatchObject({
+              status: "complete",
+              result: "Verified reply",
+            });
+            expect(lostRepairReply).toBe(true);
+            await expect(
+              flows.harness.callRpc("workflowWorkerAction", fix, ctx),
+            ).rejects.toThrow();
+            expect(turns).toHaveLength(5);
+            expect(turns[4]).toBe(turns[3]);
+            expect(turns[4]).not.toContain("First");
+
+            const repaired = h.db
+              .select()
+              .from(botReservations)
+              .all()
+              .filter((r) => r.threadId === bad.calls[0]!.threadId);
+
+            expect(repaired).toHaveLength(2);
+            expect(new Set(repaired.map((r) => r.operationKey)).size).toBe(2);
+            expect(
+              h.deps.workerQuestions.binding(bad.calls[0]!.threadId)?.current,
+            ).toBe(true);
+
+            await command(id);
+            expect(
+              threadAttentionSnapshot(h.deps, undefined, true).questions,
+            ).toHaveLength(1);
+            await rpc("bot_access_revoke", {
+              ...key,
+              grantId: approved.grant.id,
+              grantRevision: approved.grant.revision,
+            });
+            expect(
+              threadAttentionSnapshot(h.deps, undefined, true).questions,
+            ).toHaveLength(0);
+            await expect(command(id)).rejects.toThrow();
+            await expect(view()).rejects.toThrow();
+            expect(await history()).toEqual([]);
+            expect(turns).toHaveLength(5);
+          } finally {
+            await flows.harness.dispose();
+            await side.harness.dispose();
+          }
+
+          return;
+        }
+
         expect(await ask(draft)).toEqual(first);
         expect(first.requests[0]).toMatchObject({
           checkpoint: {
@@ -3317,6 +3687,108 @@ it
           });
           await run(taskId);
           expect(turns).toHaveLength(5);
+          const workerHost = createFakePluginHost({ pluginId: "workflows" });
+
+          try {
+            const row = rows.find((r) => r.id === "workflows")!;
+            const registered = registry.candidate(row, row);
+
+            const workflows = await vi.importActual<{
+              default(api: PluginApi): Promise<void>;
+            }>(path("workflows/src/server"));
+
+            await workflows.default({
+              ...workerHost.api,
+              experimental_botSources: registered.directory,
+            });
+            registered.bind(row, row.id + "-build");
+
+            const [binding] = h.db
+              .select()
+              .from(workAttemptThreads)
+              .where(eq(workAttemptThreads.taskId, taskId))
+              .all();
+
+            expect(binding).toBeDefined();
+
+            const filter = {
+              threadId: binding!.threadId,
+              runId: null,
+            };
+
+            const workers = () =>
+              workerHost.harness.callRpc(
+                "workflowWorkers",
+                filter,
+                ctx,
+              ) as Promise<
+                {
+                  id: string;
+                  revision: number;
+                  calls: { threadId: string }[];
+                }[]
+              >;
+
+            const visible = await workers();
+            expect(visible).toMatchObject([
+              {
+                taskKey: "WEB-1",
+                canControl: false,
+                status: "succeeded",
+                calls: [
+                  {
+                    source: "attached",
+                    status: "complete",
+                    result: "lint failed",
+                  },
+                ],
+              },
+            ]);
+            const observed = visible[0]!;
+            const attached = observed.calls[0]!.threadId;
+            expect(attached).toBe(filter.threadId);
+            expect(isPrivateBotThread(h.db, attached)).toBe(true);
+            expect(
+              await workerHost.harness.callRpc("workflowWorkers", filter, {
+                ...ctx,
+                experimental_callerUser: null,
+              }),
+            ).toEqual([]);
+            await expect(
+              workerHost.harness.callRpc(
+                "workflowWorkerAction",
+                {
+                  id: observed.id,
+                  revision: observed.revision,
+                  action: "stop",
+                },
+                ctx,
+              ),
+            ).rejects.toThrow();
+            expect(await workers()).toEqual(visible);
+            const taskDb = tasks.api.storage.database();
+            taskDb
+              .prepare(
+                "UPDATE task_bot_assignments SET generation=generation+1 WHERE task_id=?",
+              )
+              .run(taskId);
+
+            try {
+              expect(await workers()).toEqual([]);
+            } finally {
+              taskDb
+                .prepare(
+                  "UPDATE task_bot_assignments SET generation=generation-1 WHERE task_id=?",
+                )
+                .run(taskId);
+            }
+
+            expect(await workers()).toEqual(visible);
+            expect(turns).toHaveLength(5);
+          } finally {
+            await workerHost.harness.dispose();
+          }
+
           expect(
             db
               .prepare("SELECT count(*) FROM bot_investigation_callbacks")

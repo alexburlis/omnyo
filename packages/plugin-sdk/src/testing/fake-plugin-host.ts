@@ -1809,6 +1809,11 @@ function createFakePluginHostInternal(
 
         return persistentState.teamMembers.map((member) => ({ ...member }));
       },
+      threadKind(threadId) {
+        assertLive();
+
+        return this.getThreadOwnerUserId(threadId) === null ? null : "ordinary";
+      },
       getThreadOwnerUserId(threadId) {
         assertLive();
 

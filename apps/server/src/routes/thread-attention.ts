@@ -2,6 +2,7 @@ import {
   PLUGIN_RPC_CALLER_HEADER,
   type PluginRpcCallerResolution,
 } from "../services/plugins/plugin-rpc-caller.js";
+import { visibleQuestion } from "../services/interactions/bot-worker-questions.js";
 import { eq } from "drizzle-orm";
 import {
   threads,
@@ -54,16 +55,30 @@ export function registerThreadAttentionRoutes(
   get(publicApiRoutes.attention.thread, (context) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
 
+    const worker = deps.workerQuestions?.binding(thread.id);
+
+    const actor =
+      worker && resolve?.(context.req.header(PLUGIN_RPC_CALLER_HEADER));
+
+    const native = actor?.ok && actor.invokingThreadId === thread.id;
+
     if (
+      (worker &&
+        (!worker.current ||
+          (!native &&
+            humanActionContext(context)?.ownerInteractive !== true))) ||
       thread.ownerUserId !== getRequestPrincipal(context).userId ||
-      (isPrivateBotThread(deps.db, thread.id) &&
+      (!native &&
+        isPrivateBotThread(deps.db, thread.id) &&
         humanActionContext(context)?.ownerInteractive !== true)
     )
       throw new ApiError(404, "thread_not_found", "Thread not found");
 
     return context.json({
-      questions: listThreadQuestions(deps.db, thread.id, true),
-      callbacks: listThreadCallbacks(deps.db, thread.id),
+      questions: listThreadQuestions(deps.db, thread.id, true).filter((q) =>
+        visibleQuestion(deps.workerQuestions, thread.id, q.id),
+      ),
+      callbacks: native ? [] : listThreadCallbacks(deps.db, thread.id),
     });
   });
   post(publicApiRoutes.attention.command, async (context, command) => {
@@ -78,7 +93,7 @@ export function registerThreadAttentionRoutes(
     const native =
       invocation?.ok &&
       invocation.invokingThreadId === thread.id &&
-      isPrivateBotThread(deps.db, id);
+      (isPrivateBotThread(deps.db, id) || !!deps.workerQuestions?.binding(id));
 
     return context.json(
       await executeAttentionCommand(

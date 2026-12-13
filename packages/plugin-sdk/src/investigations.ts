@@ -199,6 +199,7 @@ export type InvestigationOwner =
     }
   | {
       kind: "tasks";
+      taskKey?(taskId: string): string | null;
       assignment(
         taskId: string,
         scope: BotSourceScope,
@@ -247,6 +248,7 @@ export type InvestigationUpdate = {
 };
 
 export interface InvestigationApi {
+  workerHistory?: import("./private-workers.js").WorkerCore["observed"];
   watches?(owner: string): RuleWatch[];
   eventAccess?(
     watch: RuleWatch,

@@ -45,6 +45,7 @@ import {
   nativeSessionExclusions,
   getPluginKvValue,
   getHost,
+  isPrivateBotThread,
   getThread,
   getTeamMember,
   listPluginKvKeys,
@@ -2128,6 +2129,7 @@ export function createPluginApi(options: {
         ...(botSources.maintenanceMemory && {
           maintenanceMemory: botSources.maintenanceMemory,
         }),
+        ...(botSources.workers && { workers: botSources.workers }),
         ...(botSources.suggestions && { suggestions: botSources.suggestions }),
         ...(botSources.evidence && { evidence: botSources.evidence }),
         ...(botSources.registerWorkProfiles && {
@@ -2463,6 +2465,16 @@ export function createPluginApi(options: {
             ),
           }
         : {}),
+      threadKind(threadId) {
+        assertLive();
+        const thread = getThread(options.db, threadId);
+
+        if (!thread || thread.deletedAt !== null) return null;
+
+        return isPrivateBotThread(options.db, threadId)
+          ? "protected"
+          : "ordinary";
+      },
       listMembers() {
         assertLive();
 

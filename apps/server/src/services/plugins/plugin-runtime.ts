@@ -94,6 +94,7 @@ import { BUNDLED_PLUGINS } from "./builtin-registry.js";
 import { resourceAccessAllowed } from "../authz/index.js";
 import { activeBotGrantSession } from "../system/bot-access.js";
 import { createInvestigationService } from "../threads/pr-investigation-service.js";
+import { privateWorkerQuestions } from "../interactions/bot-worker-questions.js";
 import { createPrivateAskRuntime } from "../threads/private-ask.js";
 import {
   createBotSourceRegistry,
@@ -595,6 +596,13 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   const privateAsk = deps.privateAskDeps
     ? createPrivateAskRuntime(deps.privateAskDeps, botSources)
     : undefined;
+
+  if (privateAsk && deps.privateAskDeps)
+    deps.privateAskDeps.workerQuestions ??= privateWorkerQuestions(
+      deps.db,
+      botSources,
+      privateAsk.workerAnswers,
+    );
 
   const investigations:
     | ReturnType<typeof createInvestigationService>

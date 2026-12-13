@@ -1,4 +1,9 @@
 import {
+  privateWorkerMigration,
+  privateWorkerRepairMigration,
+  registerPrivateWorkers,
+} from "./private-workers.js";
+import {
   registerDiscovery,
   type OnDiscoveryObservation,
 } from "./discovery/owner.js";
@@ -143,6 +148,8 @@ export async function installAutomations(
     lunaMigration,
     discoveryMigration,
     activationMigration,
+    privateWorkerMigration,
+    privateWorkerRepairMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -242,10 +249,14 @@ export async function installAutomations(
     botSchedules.runCondition,
   );
 
+  const ports = privateHomePorts(db, api, access, (id) =>
+    eventRequest(events.currentAttempt(id)),
+  );
+
+  registerPrivateWorkers(api, db, ports, access);
+
   const homes = createBotHomes(db, {
-    ...privateHomePorts(db, api, access, (id) =>
-      eventRequest(events.currentAttempt(id)),
-    ),
+    ...ports,
     scheduledReplies: botSchedules.scheduledReplies,
   });
 

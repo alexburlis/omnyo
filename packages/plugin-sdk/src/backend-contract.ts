@@ -1375,6 +1375,12 @@ export interface BotSubmissionApi {
     policy: 3;
     project(projectId: string): string | null;
     source(projectId: string, id: string, revision: string): boolean;
+    /** Receipt-only inspection for the registered private worker history owner. */
+    workerReceipt?(
+      ownerId: string,
+      intent: BotIntent,
+      sources: readonly { id: string; revision: string }[],
+    ): BotReceipt | null;
     questions?(
       projectId: string,
       home: string | null,
@@ -2525,6 +2531,8 @@ export interface WorkAssignmentCore {
 }
 
 export interface ExperimentalPluginTeamApi {
+  /** Classification only. A protected thread always needs a separate scope check. */
+  threadKind?(threadId: string): "ordinary" | "protected" | null;
   readonly workAssignments?: WorkAssignmentCore;
   listMembers(): readonly ExperimentalPluginTeamMember[];
   getThreadOwnerUserId(threadId: string): string | null;
@@ -2857,7 +2865,23 @@ interface RecallSession {
   close(): void;
 }
 
+export type {
+  Reader as WorkerReader,
+  Assignment as WorkerAssignment,
+  WorkerScope,
+  ReviewedStep as ReviewedWorkerStep,
+  WorkerReview,
+  WorkerWait,
+  WorkerRequest,
+  WorkerReceipt,
+  WorkerLookup,
+  WorkerCore,
+  SelectionCore as PrivateSelectionCore,
+  PrivateWorkers,
+} from "./private-workers.js";
+
 export interface BotSourceDirectory {
+  readonly workers?: import("./private-workers.js").WorkerDirectory;
   /** Live private assignments and evidence for the bundled Memory issuer only. */
   readonly knowledge?: {
     ready(): boolean;

@@ -24,6 +24,7 @@ export function privateKnowledgeRequest(db: DbConnection, requestId: string) {
     i.audience !== "private" ||
     i.purpose !== "private-ask" ||
     i.mode !== "interactive" ||
+    i.destination.startsWith("side-chat/") ||
     i.executionConfinement ||
     i.rule ||
     i.parentId ||

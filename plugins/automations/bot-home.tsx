@@ -11,6 +11,7 @@ import type {
 } from "./src/bot-home-contract.js";
 
 import { CREATE_AUTOMATION_PROMPT } from "./composer.js";
+import { AskAboutReply } from "./src/private-selection.js";
 import { BotEventRules } from "./src/bot-event-rule.js";
 import { BotSchedulePanel } from "./src/bot-schedule-panel.js";
 
@@ -559,6 +560,14 @@ function PrivateHome({ target, selection, sourceThreadId }: Props) {
                   {r.answer && (
                     <div className={text}>
                       <p>{r.answer.outcome}</p>
+                      {r.threadId && r.replySequence && (
+                        <AskAboutReply
+                          key={r.id}
+                          sourceThreadId={r.threadId}
+                          sourceSeqEnd={r.replySequence}
+                          text={r.answer.outcome}
+                        />
+                      )}
                       <p>Uncertainty · {r.answer.uncertainty}</p>
                       {r.answer.evidence.map((link, index) => (
                         <p key={index}>

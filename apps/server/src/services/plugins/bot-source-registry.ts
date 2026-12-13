@@ -90,6 +90,15 @@ export function createBotSourceRegistry({
     NonNullable<BotSourceDirectory["registerPrivatePool"]>
   >[0];
 
+  type WorkerApi = NonNullable<BotSourceDirectory["workers"]>;
+
+  type Open = Extract<WorkerApi, { issuer: "automations" }>["open"];
+
+  type WorkerOwner = import("@omnyo/plugin-sdk").PrivateWorkers;
+
+  const workerOwners = new WeakMap<object, WorkerOwner>();
+  const historyOwners = new WeakMap<object, Open>();
+
   type Reflection = NonNullable<BotSourceDirectory["maintenanceMemory"]>;
 
   const reflections = new WeakMap<object, Reflection>();
@@ -239,6 +248,24 @@ export function createBotSourceRegistry({
 
     let reflection: Reflection | undefined;
     let recall: Recall | undefined;
+    let worker: WorkerOwner | undefined;
+    let open: Open | undefined;
+
+    async function selected<T>(
+      read: (s: WorkerOwner["selection"]) => Promise<T>,
+    ) {
+      const owner = peer("automations", workerOwners);
+
+      if (!owner)
+        throw new Error("Open Automations to review the private worker.");
+      const result = await read(owner.selection);
+
+      if (owner !== peer("automations", workerOwners))
+        throw new Error("The worker changed. Refresh the selection.");
+
+      return result;
+    }
+
     let reader: Reader | undefined;
     let pool: Pool | undefined;
     let verifier: GrantVerifier | undefined;
@@ -275,6 +302,31 @@ export function createBotSourceRegistry({
     let lunaReader: Projection | undefined;
 
     const directory: BotSourceDirectory = {
+      ...(trusted &&
+        row.id === "workflows" && {
+          workers: {
+            issuer: "workflows",
+            register(callback) {
+              if (open) throw new Error("Duplicate worker history.");
+              open = callback;
+            },
+            core() {
+              return peer("automations", workerOwners)?.workers;
+            },
+          },
+        }),
+      ...(trusted &&
+        row.id === "side-chat" && {
+          workers: {
+            issuer: "side-chat",
+            selection: {
+              source: (ctx, id, seq) => selected((s) => s.source(ctx, id, seq)),
+              lookup: (ctx, key) => selected((s) => s.lookup(ctx, key)),
+              submit: (ctx, request) => selected((s) => s.submit(ctx, request)),
+            },
+          },
+        }),
+
       ...(trusted &&
         luna &&
         ["team-chat", "tasks", "canvas"].includes(row.id) && {
@@ -383,6 +435,25 @@ export function createBotSourceRegistry({
             return memory.kind === "active" && memory.adapter
               ? memory.registrationId
               : null;
+          },
+          workers: {
+            issuer: "automations",
+            register(next) {
+              if (worker) throw new Error("Duplicate worker owner.");
+              worker = next;
+            },
+            async open(reference, reader) {
+              const launch = peer("workflows", historyOwners);
+
+              if (!launch)
+                throw new Error("Enable Workflows to review private workers.");
+              await launch(reference, reader);
+
+              if (launch !== peer("workflows", historyOwners))
+                throw new Error(
+                  "Reopen the original worker to inspect its receipt.",
+                );
+            },
           },
           suggestions: {
             register(next: BotEvidenceOwner) {
@@ -602,6 +673,10 @@ export function createBotSourceRegistry({
 
         if (lunaReader) lunaReaders.set(handle, lunaReader);
 
+        if (worker) workerOwners.set(handle, worker);
+
+        if (open) historyOwners.set(handle, open);
+
         if (pool) pools.set(handle, pool);
 
         if (botOwner) suggestions.set(handle, botOwner);
@@ -660,7 +735,22 @@ export function createBotSourceRegistry({
       : undefined;
   }
 
+  function currentWorker(
+    reference: string,
+    threadId: string,
+    requestId: string,
+  ) {
+    const handle = active("automations").handle;
+
+    return (
+      !!handle &&
+      inspect("automations", "0.1.0").kind === "active" &&
+      workerOwners.get(handle)?.current(reference, threadId, requestId) === true
+    );
+  }
+
   return {
+    currentWorker,
     candidate,
     prepareGrant,
     privatePool,

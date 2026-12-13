@@ -1,3 +1,7 @@
+import {
+  visibleQuestion,
+  type PrivateWorkerAnswerTransport,
+} from "../interactions/bot-worker-questions.js";
 import { deliverPrivateQuestion } from "./private-knowledge.js";
 import { createHash } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
@@ -17,7 +21,10 @@ import type { BotIntent, BotHostCommand } from "@omnyo/domain";
 import type { BotSubmissionApi, ProtectedPoolRoute } from "@omnyo/plugin-sdk";
 import { withWorkGate } from "./work-assignments.js";
 import { experimental_privateAskHostContract as contract } from "@omnyo/plugin-sdk/host";
-import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
+import type {
+  AppDeps,
+  LoggedPendingInteractionWorkSessionDeps,
+} from "../../types.js";
 import { createRegisteredPrivatePlacement } from "../environments/bot-placement-host.js";
 import type { PlacementIntent } from "../environments/bot-placement.js";
 import { callPluginHostRpc } from "../plugins/plugin-host-rpc.js";
@@ -28,7 +35,7 @@ import {
 } from "./bot-submissions.js";
 import { assertModelAllowedForProvider } from "./thread-execution-override.js";
 import { readScheduledInput } from "./scheduled-input.js";
-import { botDigest, type ResolveBotPolicy } from "./bot-ledger.js";
+import { botDigest, threadScope, type ResolveBotPolicy } from "./bot-ledger.js";
 import { shapeThreadMessageResponse } from "./timeline-response-shaping.js";
 
 type Registry = ReturnType<typeof createBotSourceRegistry>;
@@ -73,7 +80,23 @@ function changed(): never {
   throw new Error(denied);
 }
 
-async function answer(response: Response, current: () => boolean) {
+function pendingResult<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+
+  const promise = new Promise<T>((success, failure) => {
+    resolve = success;
+    reject = failure;
+  });
+
+  return { promise, resolve, reject };
+}
+
+async function answer(
+  response: Response,
+  current: () => boolean,
+  selection = false,
+) {
   if (
     !response.ok ||
     !response.body ||
@@ -111,11 +134,14 @@ async function answer(response: Response, current: () => boolean) {
 
         if (
           event.type === "response.completed" &&
-          event.response?.status === "completed" &&
-          text.trim() &&
-          text.length <= 32768
-        )
-          return text;
+          event.response?.status === "completed"
+        ) {
+          if (text.trim() && text.length <= 32768) return text;
+
+          if (selection) return "";
+
+          return changed();
+        }
 
         if (
           ["response.failed", "response.incomplete", "error"].includes(
@@ -149,7 +175,8 @@ function validInvestigationGrants(
 }
 
 export function createPrivateAskRuntime(
-  deps: LoggedPendingInteractionWorkSessionDeps,
+  deps: LoggedPendingInteractionWorkSessionDeps &
+    Pick<AppDeps, "workerQuestions">,
   registry: Registry,
 ) {
   const { db, hub } = deps;
@@ -158,6 +185,128 @@ export function createPrivateAskRuntime(
     string,
     { id: string; route: () => ProtectedPoolRoute | null; stop: () => void }
   >();
+
+  type Continuation = {
+    text: string;
+    delivery: ReturnType<typeof pendingResult<(committed: boolean) => void>>;
+  };
+
+  const continuations = new Map<
+    string,
+    {
+      requestId: string;
+      accept(text: string): Promise<(committed: boolean) => void>;
+      ready(): boolean;
+      changed(): void;
+    }
+  >();
+
+  const workerAnswers: PrivateWorkerAnswerTransport = {
+    accepts(threadId, requestId) {
+      const current = continuations.get(threadId);
+
+      return current?.requestId === requestId && current.ready();
+    },
+
+    async deliver(threadId, requestId, text) {
+      const current = continuations.get(threadId);
+
+      if (current?.requestId !== requestId || !current.ready())
+        return changed();
+
+      return current.accept(text);
+    },
+
+    changed(threadId) {
+      continuations.get(threadId)?.changed();
+    },
+  };
+
+  async function answerSelection(
+    threadId: string,
+    requestId: string,
+    instructions: string,
+    input: string,
+    send: (instructions: string, input: string) => Promise<Response>,
+    current: () => boolean,
+    signal: AbortSignal,
+  ) {
+    const received = pendingResult<Continuation | null>();
+
+    const hasQuestions = () =>
+      listThreadQuestions(db, threadId).some((q) =>
+        visibleQuestion(deps.workerQuestions, threadId, q.id),
+      );
+
+    let waiting = false;
+    let pending: Continuation | null = null;
+    const stop = () => received.resolve(null);
+
+    signal.addEventListener("abort", stop, { once: true });
+    continuations.set(threadId, {
+      requestId,
+      ready: () => !signal.aborted && !pending,
+      accept(text) {
+        const delivery = pendingResult<(committed: boolean) => void>();
+        pending = { text, delivery };
+        received.resolve(pending);
+
+        return delivery.promise;
+      },
+      changed() {
+        if (waiting && !pending && !hasQuestions()) stop();
+      },
+    });
+
+    try {
+      const reply = await answer(
+        await send(instructions, input),
+        current,
+        true,
+      );
+
+      if (!pending && !hasQuestions()) return reply;
+      waiting = true;
+
+      if (signal.aborted) return changed();
+
+      const continuation = await received.promise;
+
+      if (!current()) return changed();
+
+      if (!continuation) return reply;
+
+      const confirmed = pendingResult<boolean>();
+
+      const result = await answer(
+        await send(
+          instructions,
+          JSON.stringify({
+            ...JSON.parse(input),
+            priorReply: reply,
+            ownerAnswer: continuation.text,
+          }),
+        ),
+        current,
+      );
+
+      if (!current()) return changed();
+      continuation.delivery.resolve(confirmed.resolve);
+
+      if (!(await confirmed.promise) || !current()) return changed();
+
+      return result;
+    } catch (error) {
+      received.promise.then((continuation) =>
+        continuation?.delivery.reject(error),
+      );
+      stop();
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", stop);
+      continuations.delete(threadId);
+    }
+  }
 
   function session(hostId: string) {
     const id = hub.getDaemonSessionIdForHost(hostId);
@@ -354,6 +503,64 @@ export function createPrivateAskRuntime(
           value !== null &&
           createHash("sha256").update(value).digest("hex") === revision
         );
+      },
+      workerReceipt(ownerId, intent, sources) {
+        if (
+          investigation ||
+          scheduled ||
+          intent.mode !== "interactive" ||
+          intent.executionConfinement ||
+          intent.purpose !== "private-ask" ||
+          intent.audience !== "private" ||
+          intent.kind !== "turn" ||
+          intent.grants.length !== 1 ||
+          intent.storeId !== readCoordinatorStoreId(db)
+        )
+          return null;
+
+        const row = db
+          .select()
+          .from(botReservations)
+          .where(eq(botReservations.operationKey, intent.operationKey))
+          .get();
+
+        if (!row?.threadId || row.digest !== botDigest(intent)) return null;
+        const thread = getThread(db, row.threadId);
+        const project = getProject(db, intent.projectId);
+
+        if (
+          !project ||
+          project.ownerUserId !== ownerId ||
+          project.deletedAt !== null ||
+          !thread ||
+          thread.projectId !== project.id ||
+          thread.ownerUserId !== ownerId ||
+          thread.deletedAt !== null ||
+          thread.archivedAt !== null ||
+          thread.protectionDigest !== botDigest(threadScope(intent)) ||
+          thread.protectionScopeJson !== JSON.stringify(threadScope(intent))
+        )
+          return null;
+
+        for (const source of sources) {
+          const message = messageForOwner(ownerId, project.id, source.id);
+
+          if (
+            message === null ||
+            createHash("sha256").update(message).digest("hex") !==
+              source.revision
+          )
+            return null;
+        }
+
+        return {
+          requestId: row.id,
+          digest: row.digest,
+          threadId: thread.id,
+          queuedMessageId: row.queuedMessageId,
+          state: row.state,
+          lastContact: row.lastContact,
+        };
       },
       questions(projectId, home) {
         if (!project(projectId)) return changed();
@@ -1127,12 +1334,21 @@ export function createPrivateAskRuntime(
                 );
               });
 
-            const textResult =
-              investigation ||
-              i.executionConfinement ||
-              i.rule ||
-              i.parentId ||
-              i.mode !== "interactive"
+            const textResult = i.destination.startsWith("side-chat/")
+              ? await answerSelection(
+                  thread,
+                  id,
+                  result.instructions,
+                  result.input,
+                  send,
+                  current,
+                  signal,
+                )
+              : investigation ||
+                  i.executionConfinement ||
+                  i.rule ||
+                  i.parentId ||
+                  i.mode !== "interactive"
                 ? await answer(
                     await send(result.instructions, result.input),
                     current,
@@ -1178,6 +1394,7 @@ export function createPrivateAskRuntime(
 
   return {
     bind,
+    workerAnswers,
     hostIdentity(hostId: string) {
       return launcher(hostId) ? session(hostId)?.instanceId : null;
     },

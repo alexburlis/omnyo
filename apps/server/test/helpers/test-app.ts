@@ -111,6 +111,7 @@ export async function installTestBuiltinPlugin(
 
 export type TestAppHarnessConfigOverrides = Partial<ServerRuntimeConfig> & {
   databaseSource?: string;
+  workerQuestions?: ServerAppDeps["workerQuestions"];
   staticDir?: string;
   botOwnerDialog?: import("@omnyo/config/bot-owner-dialog").BotOwnerDialog;
   appUpdateService?: AppUpdateService;
@@ -319,6 +320,7 @@ async function createInternalTestAppHarness(
 ): Promise<InternalTestAppHarnessResult> {
   const {
     databaseSource,
+    workerQuestions,
     botOwnerDialog,
     staticDir,
     appUpdateService,
@@ -523,7 +525,7 @@ async function createInternalTestAppHarness(
   };
 
   const commandCatalogs = new ProjectCommandCatalogs(baseDeps);
-  const deps: ServerAppDeps = { ...baseDeps, commandCatalogs };
+  const deps: ServerAppDeps = { ...baseDeps, commandCatalogs, workerQuestions };
 
   const {
     app: rawApp,

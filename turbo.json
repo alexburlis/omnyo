@@ -762,6 +762,8 @@
         "$TURBO_ROOT$/standalone-plugins/sentry/**",
         "$TURBO_ROOT$/plugins/tasks/**",
         "$TURBO_ROOT$/plugins/team-chat/**",
+        "$TURBO_ROOT$/plugins/workflows/**",
+        "$TURBO_ROOT$/plugins/side-chat/**",
         "$TURBO_ROOT$/standalone-plugins/canvas/**",
         "$TURBO_ROOT$/plugins/provider-retry/*.ts",
         "$TURBO_ROOT$/plugins/provider-retry/src/**",

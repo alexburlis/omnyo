@@ -136,6 +136,14 @@ Read the installed declarations for exact current signatures.
   before binding a thread and again before an action. A `WorkTransfer` identifies
   the task, generation and transfer being reserved, fenced or activated.
 - `ExperimentalPluginTeamMember` — `{ userId, githubLogin, displayName, handle, avatarUrl, role }` row returned by `api.experimental_team.listMembers`
+- `PrivateWorkers` connects the active Automations worker registry to Workflows
+  and Side Chat through `api.experimental_botSources.workers`. Side Chat uses
+  `PrivateSelectionCore` to submit the exact reviewed span or look up its receipt.
+- `WorkerReader` identifies the authenticated caller. A `WorkerScope` pins the
+  project, origin and `WorkerAssignment`. `WorkerCore` checks the
+  `ReviewedWorkerStep` and `WorkerReview` before accepting a `WorkerRequest`.
+- `WorkerLookup` distinguishes an absent request from an uncertain outcome.
+  Reuse the original `WorkerReceipt` and its pending `WorkerWait` on retries.
 - `BotSourceDirectory` — `api.experimental_botSources` lets an eligible source
   plugin register one `BotSourceAdapter` for scoped reads. The current Automations
   owner can inspect a `BotSourceRegistration`, check the grant session and

@@ -51,6 +51,7 @@ const workflowRunViewSchema = z
     phases: z.array(workflowPhaseViewSchema),
     unphasedCalls: z.array(workflowCallViewSchema),
     resultAvailable: z.boolean(),
+    worker: z.lazy(() => workerSchema).optional(),
     error: z.string().nullable(),
     createdAt: z.number(),
     startedAt: z.number().nullable(),
@@ -69,7 +70,88 @@ const threadLookupInputSchema = z
   .object({ threadId: z.string().trim().min(1) })
   .strict();
 
+const workerSchema = z.strictObject({
+  id: z.string(),
+  title: z.string(),
+  createdAt: z.number(),
+  revision: z.number(),
+  machineId: z.string(),
+  projectId: z.string(),
+  originThreadId: z.string(),
+  host: z.string(),
+  destination: z.string(),
+  status: z.enum([
+    "running",
+    "succeeded",
+    "cancelled",
+    "superseded",
+    "stop",
+    "takeover",
+  ]),
+  resumedFromRunId: z.string().nullable(),
+  canControl: z.boolean(),
+  taskKey: z.string().min(1).optional(),
+  calls: z.array(
+    z.strictObject({
+      position: z.number(),
+      title: z.string(),
+      owner: z.string(),
+      provider: z.string(),
+      model: z.string(),
+      attempt: z.number(),
+      operation: z.string(),
+      effect: z.string(),
+      dependencies: z.array(z.string()),
+      threadId: z.string().nullable(),
+      source: z.enum(["live", "attached", "cached", "held", "superseded"]),
+      status: z.enum([
+        "waiting",
+        "complete",
+        "running",
+        "invalid",
+        "failed",
+        "held",
+      ]),
+      reason: z.string().nullable(),
+      result: z.string().nullable(),
+      evidence: z.array(z.string()),
+      wait: z.enum(["question", "callback", "deadline", "note"]).nullable(),
+      snoozed: z.boolean(),
+      reminder: z.number().nullable(),
+      canRepair: z.boolean(),
+      canRemind: z.boolean(),
+    }),
+  ),
+});
+
+const workerActionSchema = z.strictObject({
+  id: z.string(),
+  revision: z.number().int().positive(),
+  action: z.enum(["repair", "snooze", "show", "remind", "stop", "takeover"]),
+  position: z.number().int().nonnegative().optional(),
+});
+
+export type WorkerView = z.infer<typeof workerSchema>;
+
+export type WorkerAction = z.infer<typeof workerActionSchema>;
+
 export const workflowUiRpcContract = defineRpcContract({
+  workflowWorkers: {
+    input: z.strictObject({
+      threadId: z.string().min(1),
+      machineId: z.string().optional(),
+      runId: z.string().nullable(),
+    }),
+    output: z.array(workerSchema),
+  },
+  workflowWorkerAction: { input: workerActionSchema, output: z.boolean() },
+  workflowReviewedRun: {
+    input: z.strictObject({
+      reference: z.string().min(1),
+      resumedFromRunId: z.string().nullable(),
+    }),
+    output: z.string(),
+  },
   workflowActiveThreadCounts: {
     input: z.null(),
     output: z

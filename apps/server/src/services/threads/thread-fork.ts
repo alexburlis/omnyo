@@ -11,10 +11,11 @@ import { resolveExistingThreadPermissionMode } from "./thread-execution-plan.js"
 import { getLastExecutionOptions } from "./thread-events.js";
 import { createThreadFromRequest } from "./thread-create.js";
 
-type ThreadForkDeps = LoggedPendingInteractionWorkSessionDeps;
+type ThreadForkDeps = LoggedPendingInteractionWorkSessionDeps &
+  Pick<import("../../types.js").AppDeps, "workerQuestions">;
 
 function requireForkSourceThread(
-  deps: Pick<ThreadForkDeps, "db">,
+  deps: Pick<ThreadForkDeps, "db" | "workerQuestions">,
   sourceThreadId: string,
 ): NonNullable<ReturnType<typeof getThread>> {
   const sourceThread = getThread(deps.db, sourceThreadId);
@@ -22,6 +23,7 @@ function requireForkSourceThread(
   if (
     !sourceThread ||
     sourceThread.deletedAt !== null ||
+    deps.workerQuestions?.binding(sourceThreadId) ||
     isPrivateBotThread(deps.db, sourceThreadId)
   ) {
     throw new ApiError(404, "thread_not_found", "Source thread not found");

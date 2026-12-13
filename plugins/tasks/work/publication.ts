@@ -826,6 +826,9 @@ export function registerPublication(
   if (core)
     api.experimental_investigations?.registerOwner(store.database, {
       kind: "tasks",
+      taskKey(taskId) {
+        return store.tasks.getTask(taskId)?.key ?? null;
+      },
       assignment(taskId, s, checkUrl) {
         const a = assignment(store, taskId);
 

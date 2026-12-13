@@ -16,7 +16,16 @@ import type {
   InvestigationAction,
   PluginApi,
 } from "@omnyo/plugin-sdk";
-import { getProject, getThread, isPrivateBotThread } from "@omnyo/db";
+import { and, eq } from "drizzle-orm";
+import { botDigest, defaults, threadScope } from "./bot-ledger.js";
+import {
+  botReservations,
+  listThreadQuestions,
+  workAttemptThreads,
+  getProject,
+  getThread,
+  isPrivateBotThread,
+} from "@omnyo/db";
 import type { LoggedPendingInteractionWorkSessionDeps as Deps } from "../../types.js";
 import {
   hash,
@@ -29,7 +38,6 @@ import {
   type Source,
   type LiveEvidence,
 } from "./pr-investigation-contract.js";
-import { defaults } from "./bot-ledger.js";
 import { tables, ownerSession } from "./pr-investigation.js";
 import { createInvestigationReceipts } from "./pr-investigation-receipts.js";
 import {
@@ -1118,6 +1126,215 @@ export function createInvestigationService(
     ): InvestigationApi {
       return {
         ...(id === "automations" && {
+          workerHistory(reader, projectId, active) {
+            if (
+              !("experimental_caller" in reader) ||
+              !ownerSession(reader) ||
+              !source
+            )
+              return [];
+            live();
+            const user = caller().userId;
+
+            if (user !== reader.experimental_callerUser?.userId) return [];
+
+            const observed: ReturnType<
+              NonNullable<InvestigationApi["workerHistory"]>
+            > = [];
+
+            for (const [key, registration] of owners) {
+              const { owner, db: store } = registration;
+
+              const records = store
+                .prepare<[string, string | null, number], { ref: string }>(
+                  "SELECT json_extract(intent,'$.reference') AS ref FROM " +
+                    tables[key] +
+                    " WHERE json_extract(intent,'$.ownerId')=? AND json_extract(intent,'$.projectId')=coalesce(?,json_extract(intent,'$.projectId')) AND (?=0 OR json_extract(state,'$.phase') NOT IN ('delivered','declined','nonstart')) ORDER BY rowid DESC",
+                )
+                .all(user, projectId ?? null, Number(!!active));
+
+              for (const record of records) {
+                try {
+                  registration.live();
+
+                  const {
+                    intent: i,
+                    operationId,
+                    intentDigest,
+                    state,
+                    revision,
+                  } = owner.read(reference.parse(JSON.parse(record.ref)));
+
+                  if (
+                    !("token" in state) ||
+                    !ownerSession(reader, i) ||
+                    i.audience !== "private"
+                  )
+                    continue;
+                  const evidence = registration.inspect(i);
+
+                  if (
+                    !readable(i, evidence) ||
+                    !currentEvidence(i, evidence) ||
+                    evidence.grantRevision !== i.grantRevision ||
+                    evidence.assignmentRevision !== i.assignmentRevision ||
+                    evidence.hostIdentity !== i.hostIdentity
+                  )
+                    continue;
+
+                  const found = receipts.lookup({
+                    intent: i,
+                    operationId,
+                    intentDigest,
+                    token: state.token,
+                  });
+
+                  if (
+                    !found ||
+                    found.kind === "verified-nonstart" ||
+                    ("worker" in state && state.worker !== found.worker) ||
+                    ("receipt" in state && hash(state.receipt) !== hash(found))
+                  )
+                    continue;
+                  const thread = getThread(db, found.worker);
+
+                  const reservation = db
+                    .select()
+                    .from(botReservations)
+                    .where(
+                      and(
+                        eq(botReservations.operationKey, operation(i)),
+                        eq(botReservations.threadId, found.worker),
+                      ),
+                    )
+                    .get();
+
+                  if (
+                    !thread ||
+                    thread.archivedAt !== null ||
+                    thread.deletedAt !== null ||
+                    thread.ownerUserId !== user ||
+                    thread.projectId !== i.projectId ||
+                    !reservation ||
+                    reservation.digest !== botDigest(reservation.intent)
+                  )
+                    continue;
+                  const request = reservation.intent;
+
+                  if (
+                    request.contextDigest !== intentDigest ||
+                    request.assignmentId !== i.assignmentId ||
+                    request.generation !== i.generation ||
+                    request.workspaceId !== i.workspaceId ||
+                    request.assignmentRevision !== i.assignmentRevision ||
+                    thread.protectionDigest !==
+                      botDigest(threadScope(request)) ||
+                    thread.protectionScopeJson !==
+                      JSON.stringify(threadScope(request))
+                  )
+                    continue;
+                  let taskKey: string | null = null;
+
+                  if (i.reference.kind === "work") {
+                    const binding = db
+                      .select()
+                      .from(workAttemptThreads)
+                      .where(eq(workAttemptThreads.threadId, thread.id))
+                      .get();
+
+                    if (
+                      !binding ||
+                      binding.taskId !== i.reference.taskId ||
+                      binding.generation !== i.reference.generation ||
+                      binding.attemptId !== i.reference.attemptId
+                    )
+                      continue;
+                    taskKey = access("tasks").taskKey?.(binding.taskId) ?? null;
+
+                    if (!taskKey) continue;
+                  }
+
+                  const review = store
+                    .prepare<[string], { intent: string }>(
+                      "SELECT intent FROM " +
+                        tables[key] +
+                        "_reviews WHERE approved=1 AND decision_id=?",
+                    )
+                    .get(i.decisionId);
+
+                  if (!review) continue;
+                  const saved: Decision = JSON.parse(review.intent);
+
+                  if (hash(saved.intent) !== intentDigest) continue;
+
+                  const delivered =
+                    found.kind === "terminal" && state.phase === "delivered";
+
+                  const terminal = delivered ? found.terminal : null;
+                  const outcome = terminal?.result;
+                  const question = listThreadQuestions(db, thread.id)[0];
+
+                  const mode =
+                    i.confinement.kind === "approved-edit" ? "fix" : "diagnose";
+
+                  observed.push({
+                    id: "wfr_" + operationId,
+                    revision,
+                    threadId: thread.id,
+                    owner: saved.name,
+                    machineId: request.botId,
+                    projectId: i.projectId,
+                    originThreadId:
+                      i.destination.kind === "home"
+                        ? i.destination.id
+                        : thread.id,
+                    createdAt: reservation.reservedAt,
+                    provider: i.provider,
+                    model: i.model,
+                    host: i.hostId,
+                    taskKey,
+                    title:
+                      i.repo + " #" + i.prNumber + " · " + i.checks[0]!.name,
+                    operation: mode,
+                    effect:
+                      mode === "fix"
+                        ? "Retain a tested patch"
+                        : "Investigate a failed check",
+                    status: terminal
+                      ? terminal.outcome === "completed"
+                        ? "complete"
+                        : "failed"
+                      : found.kind === "running"
+                        ? "running"
+                        : "held",
+                    evidence: [
+                      i.head,
+                      ...i.checks.map((c) => c.url),
+                      ...(delivered ? [found.receiptId] : []),
+                    ],
+                    attempt: i.checks[0]!.attempt,
+                    result:
+                      outcome?.kind === "report"
+                        ? outcome.observed
+                        : outcome?.kind === "patch"
+                          ? outcome.diffDigest
+                          : null,
+                    wait: question
+                      ? {
+                          episode: question.id,
+                          kind: "question",
+                          reason: question.question.prompt,
+                        }
+                      : null,
+                  });
+                } catch {
+                  continue;
+                }
+              }
+            }
+
+            return observed;
+          },
           watches(owner: string) {
             live();
 

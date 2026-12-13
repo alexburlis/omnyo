@@ -1,5 +1,6 @@
 import type { PluginApi, PluginAgentToolResult } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import type { WorkerCore } from "./bot-contract.js";
 import { registerWorkflowCli } from "./cli.js";
 import { migrations } from "./data.js";
 import { toJsonValue } from "./json-value.js";
@@ -11,7 +12,7 @@ import {
 import type { JsonValue } from "./types.js";
 import { prepareWorkflowSource } from "./workflow-input.js";
 import { workflowUiRpcContract } from "./ui-contract.js";
-import { buildWorkflowRunView } from "./ui-view.js";
+import { buildWorkflowRunView, workerSummary } from "./ui-view.js";
 
 const sourceInputFields = {
   script: z
@@ -101,7 +102,10 @@ function errorResult(error: string): PluginAgentToolResult {
   return { content: [{ type: "text", text: error }], isError: true };
 }
 
-export default async function plugin(api: PluginApi) {
+export default async function plugin(
+  api: PluginApi,
+  services: { workers?: WorkerCore } = {},
+) {
   const settings = registerWorkflowSettings(api);
   const db = api.storage.database();
   api.storage.migrate(db, migrations);
@@ -115,7 +119,20 @@ export default async function plugin(api: PluginApi) {
     );
   }
 
-  const service = createWorkflowService(api, db, initialSettings);
+  const directory = api.experimental_botSources?.workers;
+
+  const service = createWorkflowService(api, db, initialSettings, {
+    core:
+      services.workers ??
+      (directory?.issuer === "workflows" ? directory.core : undefined),
+  });
+
+  if (directory?.issuer === "workflows")
+    directory.register(async (reference, reader) => {
+      const id = service.workers.open(reference, reader);
+      await service.workers.reconcile(id, reader);
+    });
+
   settings.onChange(
     (next) => service.updateSettings(next),
     (error) =>
@@ -141,22 +158,63 @@ export default async function plugin(api: PluginApi) {
   }
 
   api.rpc.register(workflowUiRpcContract, {
-    workflowActiveThreadCounts() {
-      return { counts: service.activeThreadCounts() };
+    workflowWorkers(input, ctx) {
+      return service.workers.views(ctx, input);
     },
-    workflowActiveRuns({ threadId }) {
+    workflowWorkerAction(input, ctx) {
+      return service.workers.control(ctx, input);
+    },
+    workflowReviewedRun(input, ctx) {
+      return service.workers.open(input.reference, ctx, input.resumedFromRunId);
+    },
+    workflowActiveThreadCounts(_input, ctx) {
+      const counts = service.activeThreadCounts();
+
+      for (const run of service.workers.views(ctx, { active: true })) {
+        const current = counts.find((x) => x.threadId === run.originThreadId);
+
+        if (current) current.count++;
+        else counts.push({ threadId: run.originThreadId, count: 1 });
+      }
+
+      return { counts };
+    },
+    workflowActiveRuns({ threadId }, ctx) {
       return {
-        runs: service
-          .inspectActiveForThread(threadId)
-          .map(buildWorkflowRunView),
+        runs: [
+          ...service.inspectActiveForThread(threadId).map(buildWorkflowRunView),
+          ...service.workers
+            .views(ctx, { threadId, active: true })
+            .map(workerSummary),
+        ],
       };
     },
-    workflowRunView({ threadId, runId }) {
+    workflowRunView({ threadId, runId }, ctx) {
+      const worker = service.workers.views(ctx, { threadId, runId })[0];
+
+      if (worker) return { run: workerSummary(worker) };
       const run = workflowForThread(threadId, runId);
 
       return { run: run === null ? null : buildWorkflowRunView(run) };
     },
-    async workflowStopRun({ threadId, runId }) {
+    async workflowStopRun({ threadId, runId }, ctx) {
+      const lookup = { threadId, runId };
+      const worker = service.workers.views(ctx, lookup)[0];
+
+      if (worker) {
+        const stopped = await service.workers.control(ctx, {
+          id: runId,
+          revision: worker.revision,
+          action: "stop",
+        });
+
+        const latest = service.workers.views(ctx, lookup)[0];
+
+        if (!latest) throw new Error("Worker is unavailable.");
+
+        return { stopped, run: workerSummary(latest) };
+      }
+
       const run = workflowForThread(threadId, runId);
 
       if (run === null) throw new Error(`Unknown workflow run ${runId}`);
@@ -180,6 +238,11 @@ export default async function plugin(api: PluginApi) {
     parameters: runInputSchema,
     async execute(input, ctx) {
       try {
+        if (
+          !service.ordinary(ctx.threadId) ||
+          service.agentConfiguration(ctx.threadId)
+        )
+          return errorResult("Open this action in Bots.");
         const prepared = await prepareWorkflowSource(api, ctx, input);
 
         const run = await service.start({
@@ -257,6 +320,28 @@ export default async function plugin(api: PluginApi) {
   });
 
   api.agents.configure((context) => {
+    if (!service.ordinary(context.thread.id)) {
+      const schema = service.workers.parameters(context.thread.id);
+
+      return {
+        tools:
+          schema === undefined
+            ? []
+            : [
+                {
+                  name: "omnyo_workflow_result",
+                  parameters: {
+                    type: "object",
+                    properties: { value: schema },
+                    required: ["value"],
+                    additionalProperties: false,
+                  },
+                },
+              ],
+        skills: [],
+      };
+    }
+
     const worker = service.agentConfiguration(context.thread.id);
 
     if (worker !== null) {

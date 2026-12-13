@@ -100,6 +100,7 @@ const request = z.strictObject({
   id,
   requestKey: z.uuid(),
   position: z.int().nonnegative(),
+  replySequence: z.int().positive().optional(),
   phase: z.enum([
     "queued",
     "submitting",
