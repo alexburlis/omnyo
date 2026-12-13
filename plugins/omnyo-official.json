@@ -262,5 +262,9 @@
   "local-voice": {
     "category": "thread-content",
     "screenshots": []
+  },
+  "voice-mode": {
+    "category": "thread-content",
+    "screenshots": []
   }
 }

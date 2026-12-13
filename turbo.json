@@ -2292,6 +2292,29 @@
         ".vitest-report/**"
       ]
     },
+    "omnyo-plugin-voice-mode#typecheck": {
+      "dependsOn": [
+        "@omnyo/plugin-sdk#build:types",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ]
+    },
+    "omnyo-plugin-voice-mode#test": {
+      "dependsOn": [
+        "@omnyo/plugin-sdk#build",
+        "topo"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ],
+      "outputs": [
+        ".vitest-report/**"
+      ]
+    },
     "omnyo-plugin-workdesk#typecheck": {
       "dependsOn": [
         "@omnyo/plugin-sdk#build:types",

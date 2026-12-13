@@ -72,6 +72,7 @@
     "omnyo-plugin-stats": "workspace:*",
     "omnyo-plugin-tidy": "workspace:*",
     "omnyo-plugin-workdesk": "workspace:*",
-    "omnyo-plugin-workspace-github": "workspace:*"
+    "omnyo-plugin-workspace-github": "workspace:*",
+    "omnyo-plugin-voice-mode": "workspace:*"
   }
 }
