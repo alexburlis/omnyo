@@ -8,6 +8,11 @@ import {
 export type Permissions = Record<string, "read" | "write">;
 
 export const OPERATION_PERMISSIONS: Record<GitHubAppOperation, Permissions> = {
+  "git-retention-read": {
+    metadata: "read",
+    contents: "read",
+    pull_requests: "read",
+  },
   "pr-read": {
     metadata: "read",
     pull_requests: "read",

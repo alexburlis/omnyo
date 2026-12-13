@@ -1,8 +1,10 @@
-import { GitHubAppAccess, githubAppProvider } from "./github-app.js";
+import { GitHubAppAccess, githubAppProvider, RepositoryNotAuthorized } from "./github-app.js";
 import {
   gitRetentionEvidence,
-  gitRetentionEvidenceSchema,
-  gitRetentionQuery,
+  gitRetentionResult,
+  gitRetentionArgs,
+  branchListArgs,
+  verifyBranchList,
 } from "./git-retention.js";
 import { triage } from "./launchpad.js";
 import { assertNever } from "./assert-never.js";
@@ -249,7 +251,7 @@ const pullSchema = z
 const retentionContract = defineRpcContract({
   gitRetentionEvidence: {
     input: z.object({ repo: repoNameSchema, projectId: nonBlankStringSchema }).strict(),
-    output: gitRetentionEvidenceSchema,
+    output: gitRetentionResult,
   },
 });
 
@@ -3017,29 +3019,25 @@ export default async function plugin(api: PluginApi) {
           }
         }
 
-        await requireOrigin();
-        const [owner, name] = repo.split("/");
-
-        const raw = await gh(
-          [
-            "api",
-            "graphql",
-            "--hostname",
-            GH_HOST,
-            "-f",
-            `query=${gitRetentionQuery}`,
-            "-f",
-            `owner=${owner}`,
-            "-f",
-            `name=${name}`,
-          ],
-          30_000,
-          signal,
-        );
-
+        if (isExcludedRepo(repo)) return { repo, blocked: "excluded" as const };
         await requireOrigin();
 
-        return gitRetentionEvidence(repo, raw);
+        try {
+          const raw = await gh(gitRetentionArgs(repo), 30_000, signal);
+          const evidence = gitRetentionEvidence(repo, raw);
+
+          const verified = evidence.merged.length
+            ? verifyBranchList(evidence, await gh(branchListArgs(repo), 30_000, signal))
+            : evidence;
+
+          await requireOrigin();
+
+          return verified;
+        } catch (error) {
+          if (error instanceof RepositoryNotAuthorized)
+            return { repo, blocked: "app-access" as const };
+          throw error;
+        }
       },
     },
     { experimental_discoverable: true },

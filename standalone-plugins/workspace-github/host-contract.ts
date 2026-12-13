@@ -1,7 +1,19 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { branchListArgs } from "./git-retention.js";
 
 function allowedGhArgs(args: string[]): boolean {
+  const branches =
+    /^repos\/([a-z\d][a-z\d-]{0,38}\/(?!\.{1,2}\/)[\w.][\w.-]{0,99})\/branches\?per_page=100$/iu.exec(
+      args[1] ?? "",
+    );
+
+  if (branches) {
+    const expected = branchListArgs(branches[1]);
+
+    return args.length === expected.length && expected.every((value, i) => args[i] === value);
+  }
+
   if (args[0] === "api" && args[1] === "--method") {
     if (args[2] === "PATCH") {
       return args.length === 4 && /^notifications\/threads\/\d+$/.test(args[3] ?? "");

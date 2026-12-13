@@ -21,7 +21,7 @@ import {
   projectPolicy,
   updateRetention,
   selectCandidates,
-  mergeEvidence,
+  verificationResult,
 } from "./retention-policy.js";
 import {
   planCleanup,
@@ -368,8 +368,11 @@ export function registerWorktrees(
     )
       return;
 
+    const skippedRepos: NonNullable<GitReview["skipped"]> = [];
+
     const review: GitReview = {
       checkedAt: new Date().toISOString(),
+      skipped: skippedRepos,
       items: [],
       issues: [],
     };
@@ -398,7 +401,13 @@ export function registerWorktrees(
       if (!current() || scanFlight || cleaning) return;
       const githubRepo = repo.githubRepo;
 
+      if (repo.submodule) {
+        skippedRepos.push({ projectId, repo: githubRepo, reason: "submodule" });
+        continue;
+      }
+
       if (
+        entry.shared ||
         entries.some((other) => other !== entry && other.path === entry.path)
       ) {
         review.issues.push(
@@ -411,16 +420,32 @@ export function registerWorktrees(
         "Couldn’t verify pull requests. Check the Workspace GitHub connection and repository settings.";
 
       try {
+        const checkedAt = Date.now();
+
         const evidence = await api.sdk.plugins.callRpc({
           pluginId: "workspace-github",
           method: "gitRetentionEvidence",
           input: { repo: githubRepo, projectId },
-          outputSchema: mergeEvidence,
+          outputSchema: verificationResult,
         });
 
         if (evidence.repo.toLowerCase() !== githubRepo)
           throw new Error("Repository changed.");
-        const checkedAt = Date.now();
+
+        if ("blocked" in evidence) {
+          if (evidence.blocked === "excluded")
+            skippedRepos.push({
+              projectId,
+              repo: githubRepo,
+              reason: "excluded",
+            });
+          else
+            review.issues.push(
+              githubRepo +
+                " · The workspace GitHub App has no access to this repository. Cleanup skipped.",
+            );
+          continue;
+        }
 
         const candidates = selectCandidates(
           entry,
@@ -438,11 +463,14 @@ export function registerWorktrees(
 
           if (!current() || scanFlight || cleaning) return;
 
-          if (
-            Date.now() - checkedAt > 60_000 ||
-            input.metadata.hostId !== scanHost
-          )
+          if (input.metadata.hostId !== scanHost)
+            throw new Error("Host changed");
+
+          if (Date.now() - checkedAt > 60_000) {
+            issue = "GitHub verification took too long. Cleanup skipped.";
             throw new Error("Stale evidence");
+          }
+
           cleaning = true;
 
           try {

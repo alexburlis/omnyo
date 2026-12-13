@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { z } from "zod";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { discoveryContract } from "./host-contract.js";
+import { branchListArgs, gitRetentionArgs } from "./git-retention.js";
 import {
   applyLargeDiffGuard,
   assertSafeDiffContent,
@@ -17,6 +19,7 @@ import {
 } from "./git-auto-solve.js";
 
 export type GitHubAppOperation =
+  | "git-retention-read"
   | "pr-read"
   | "deployments-read"
   | "discovery"
@@ -182,8 +185,15 @@ export abstract class GitHubPublisher {
 
     if (!repository) throw new Error("Company reads cannot use personal GitHub endpoints");
 
+    // Only the fixed, repository-bound evidence query needs private ref access.
+    // A GraphQL operation name alone is not sufficient to choose a permission.
     const operation =
-      args[0] === "pr" || /\/pulls(?:[/?]|$)/u.test(args[1] ?? "") ? "pr-read" : "discovery";
+      isDeepStrictEqual(args, gitRetentionArgs(repository)) ||
+      isDeepStrictEqual(args, branchListArgs(repository))
+        ? "git-retention-read"
+        : args[0] === "pr" || /\/pulls(?:[/?]|$)/u.test(args[1] ?? "")
+          ? "pr-read"
+          : "discovery";
 
     const credential = await this.issue(repository, operation, runId);
     const directory = await mkdtemp(join(tmpdir(), "omnyo-github-read-"));
@@ -605,6 +615,12 @@ export abstract class GitHubPublisher {
   }
 }
 
+export class RepositoryNotAuthorized extends Error {
+  constructor() {
+    super("GitHub App repository is not authorized");
+  }
+}
+
 export class GitHubAppAccess extends GitHubPublisher {
   constructor(
     private readonly provider: GitHubAppTokenProvider,
@@ -624,7 +640,7 @@ export class GitHubAppAccess extends GitHubPublisher {
       !status.connected ||
       !status.repositories.some((repo) => repo.toLowerCase() === repository.toLowerCase())
     )
-      throw new Error("GitHub App repository is not authorized");
+      throw new RepositoryNotAuthorized();
 
     const credential = tokenSchema.parse(
       await this.provider.issue({ repository, operation, runId }),

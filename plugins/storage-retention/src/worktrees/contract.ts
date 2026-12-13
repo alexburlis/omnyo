@@ -48,6 +48,15 @@ export type GitRetentionUpdate = z.infer<typeof gitRetentionUpdate>;
 
 export const gitReview = z.object({
   checkedAt: z.string(),
+  skipped: z
+    .array(
+      z.object({
+        projectId: z.string(),
+        repo: z.string(),
+        reason: z.enum(["excluded", "submodule"]),
+      }),
+    )
+    .optional(),
   items: z.array(
     z.object({
       projectId: z.string(),
@@ -118,6 +127,7 @@ const worktree = z.object({
 const repository = z.object({
   path: z.string(),
   githubRepo: z.string().nullable().optional(),
+  submodule: z.boolean().optional(),
   base: z.string().nullable(),
   baseRef: z.string().nullable().default(null),
   branches: z.array(
@@ -167,6 +177,7 @@ export const scanInventory = z.object({
       projectName: z.string(),
       path: z.string(),
       repo: repository.nullable(),
+      shared: z.boolean().optional(),
       error: z.string().nullable(),
     }),
   ),

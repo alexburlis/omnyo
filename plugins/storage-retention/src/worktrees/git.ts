@@ -939,6 +939,14 @@ function originBaseline(repo: string) {
   );
 }
 
+async function isSubmodule(repo: string) {
+  return (
+    (
+      await git(repo, ["rev-parse", "--show-superproject-working-tree"])
+    ).trim() !== ""
+  );
+}
+
 export async function githubOrigin(repo: string) {
   const raw = await git(repo, ["remote", "get-url", "--all", "origin"]).catch(
     () => null,
@@ -1381,6 +1389,13 @@ async function inspectTargets(
   if (integration) {
     const { pull, retainedHead } = integration;
     const source = refs.find((ref) => ref.name === pull.branch);
+
+    if (
+      !records[0] ||
+      records[0].missing ||
+      (await isSubmodule(records[0].path))
+    )
+      throw new Error("Cannot verify a standalone repository.");
 
     if (
       !source ||
@@ -1826,13 +1841,21 @@ async function inspectTargets(
     ),
   );
 
+  const [githubRepo, submodule] = includeStorage
+    ? await Promise.all([
+        githubOrigin(repo),
+        isSubmodule(records[0]?.path ?? repo),
+      ])
+    : [];
+
   return {
     path: repo,
     base,
     baseRef,
     branches,
     worktrees,
-    ...(includeStorage ? { githubRepo: await githubOrigin(repo) } : {}),
+    ...(includeStorage ? { githubRepo } : {}),
+    ...(submodule ? { submodule: true } : {}),
   };
 }
 

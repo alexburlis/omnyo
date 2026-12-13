@@ -35,6 +35,39 @@ import {
 } from "./contract.js";
 import type { OwnerMetadata, WorktreePublish } from "./host-contract.js";
 
+type ProjectRoots = { id: string; name: string; roots: string[] };
+
+function displayOwner(projects: ProjectRoots[], path: string) {
+  let owner: ProjectRoots | undefined;
+  let specificity = -1;
+
+  for (const project of projects)
+    for (const root of project.roots)
+      if (root.length > specificity && isPathWithin(root, path)) {
+        owner = project;
+        specificity = root.length;
+      }
+
+  return owner;
+}
+
+function hasOtherOwner(
+  projects: ProjectRoots[],
+  projectId: string,
+  paths: string[],
+) {
+  return projects.some(
+    (project) =>
+      project.id !== projectId &&
+      project.roots.some((root) =>
+        paths.some(
+          (checkout) =>
+            isPathWithin(root, checkout) || isPathWithin(checkout, root),
+        ),
+      ),
+  );
+}
+
 export function createWorktreeService(
   readMetadata: () => Promise<OwnerMetadata>,
   publish: WorktreePublish,
@@ -254,16 +287,7 @@ export function createWorktreeService(
     const found = await discover(
       roots,
       (repo) => {
-        const candidates = projects.flatMap((project) =>
-          project.roots.flatMap((root) =>
-            isPathWithin(root, repo)
-              ? [{ project, specificity: root.length }]
-              : [],
-          ),
-        );
-
-        candidates.sort((a, b) => b.specificity - a.specificity);
-        const owner = candidates[0]?.project;
+        const owner = displayOwner(projects, repo);
 
         if (!owner || (projectIds && !projectIds.has(owner.id))) return;
         let allowed = knownRepos.get(owner.id);
@@ -290,16 +314,8 @@ export function createWorktreeService(
     }));
 
     for (const repo of found.repos) {
-      const owners = projects.flatMap((project) =>
-        project.roots.flatMap((root) =>
-          isPathWithin(root, repo)
-            ? [{ id: project.id, specificity: root.length }]
-            : [],
-        ),
-      );
-
-      owners.sort((a, b) => b.specificity - a.specificity);
-      const owner = result.find((project) => project.id === owners[0]?.id);
+      const ownerId = displayOwner(projects, repo)?.id;
+      const owner = result.find((project) => project.id === ownerId);
 
       if (owner) owner.repos.push(repo);
     }
@@ -320,6 +336,7 @@ export function createWorktreeService(
     );
 
     return {
+      ownership: projects,
       projects: result.filter((project) => project.repos.length > 0),
       errors: found.errors,
       projectErrors,
@@ -356,15 +373,7 @@ export function createWorktreeService(
       scopes.map(async ({ projectId, repo, exclusive }) => {
         const path = await realpath(repo).catch(() => resolve(repo));
 
-        const owners = projects
-          .flatMap((project) =>
-            project.roots.flatMap((root) =>
-              isPathWithin(root, path)
-                ? [{ id: project.id, specificity: root.length }]
-                : [],
-            ),
-          )
-          .sort((a, b) => b.specificity - a.specificity);
+        const owner = displayOwner(projects, path);
 
         if (exclusive) {
           const records = await worktreeRecords(path);
@@ -373,23 +382,11 @@ export function createWorktreeService(
             records.map((record) => realpath(record.path)),
           );
 
-          if (
-            projects.some(
-              (project) =>
-                project.id !== projectId &&
-                project.roots.some((root) =>
-                  paths.some(
-                    (checkout) =>
-                      isPathWithin(root, checkout) ||
-                      isPathWithin(checkout, root),
-                  ),
-                ),
-            )
-          )
+          if (hasOtherOwner(projects, projectId, paths))
             throw new Error("Repository belongs to multiple projects.");
         }
 
-        if (owners[0]?.id === projectId)
+        if (owner?.id === projectId)
           allowed.add(JSON.stringify([projectId, repo]));
       }),
     );
@@ -446,6 +443,7 @@ export function createWorktreeService(
       projectName: string;
       path: string;
       repo: Repo | null;
+      shared?: boolean;
       error: string | null;
     }[] = [];
 
@@ -458,9 +456,22 @@ export function createWorktreeService(
         const scope = scopes[index];
 
         try {
+          const repo = await inspectRepo(
+            scope.path,
+            protection,
+            true,
+            chatTargets,
+          );
+
+          const shared = hasOtherOwner(catalogue.ownership, scope.projectId, [
+            scope.path,
+            ...repo.worktrees.map((w) => w.path),
+          ]);
+
           entries[index] = {
             ...scope,
-            repo: await inspectRepo(scope.path, protection, true, chatTargets),
+            repo,
+            ...(shared ? { shared } : {}),
             error: null,
           };
         } catch (error) {
@@ -705,7 +716,12 @@ export function createWorktreeService(
     inventory: () => inventory(),
     cleanSaved: ({ token, items }) =>
       withCleanupPriority(() => mutation(() => executeCleanup(items, token))),
-    catalog: () => activeReadScope?.inventory ?? catalog(),
+    catalog: async () => {
+      const { projects, errors } = await (activeReadScope?.inventory ??
+        catalog());
+
+      return { projects, errors };
+    },
     cleanupSummary: () => cleanupSummary(),
     inspect: async ({ projectId, repo }) => {
       await authorizedRepo(projectId, repo);

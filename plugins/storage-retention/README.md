@@ -139,6 +139,15 @@ Omnyo leaves ambiguous histories, new local activity, active chats, locked or
 busy folders, unsaved files and ignored files for review. It never merges a
 PR or deletes a remote branch or tag.
 
+With the GitHub App, cleanup can only check repositories connected to this
+workspace, even when the installation covers every repository on GitHub.
+For each repository, Omnyo requests read access to metadata, contents and
+pull requests. It checks live branch tips and protections against GitHub's
+branch list. If access or verification fails, the checkout stays in place.
+The review lists submodules and repositories excluded from Workspace GitHub
+separately from failed checks. Cleanup also skips repositories shared by
+multiple projects.
+
 For a squash merge, Omnyo compares every changed path, file mode and Git
 object ID with the squash commit and checks that the changes remain on the
 default branch. When removing a squashed local branch, it keeps the original

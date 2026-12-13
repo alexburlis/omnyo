@@ -12,6 +12,7 @@ export const gitHubAppRepositoriesSchema = z
 
 export const gitHubAppOperationSchema = z.enum([
   "pr-read",
+  "git-retention-read",
   "deployments-read",
   "discovery",
   "publish",

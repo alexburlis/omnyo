@@ -21,7 +21,7 @@ export const gitRetentionEvidenceSchema = z
   })
   .strict();
 
-export const gitRetentionQuery = `query GitRetentionEvidence($owner: String!, $name: String!) {
+const gitRetentionQuery = `query GitRetentionEvidence($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     defaultBranchRef { name target { oid } }
@@ -40,6 +40,82 @@ export const gitRetentionQuery = `query GitRetentionEvidence($owner: String!, $n
     }
   }
 }`;
+
+export function gitRetentionArgs(repo: string) {
+  const [owner, name] = repo.split("/");
+
+  return [
+    "api",
+    "graphql",
+    "--hostname",
+    "github.com",
+    "-f",
+    `query=${gitRetentionQuery}`,
+    "-f",
+    `owner=${owner}`,
+    "-f",
+    `name=${name}`,
+  ];
+}
+
+export function branchListArgs(repo: string) {
+  return [
+    "api",
+    `repos/${repo}/branches?per_page=100`,
+    "--hostname",
+    "github.com",
+    "--paginate",
+    "--slurp",
+  ];
+}
+
+const branchPages = z
+  .array(
+    z
+      .array(
+        z.object({
+          name: branch,
+          commit: z.object({ sha: oid }),
+          protected: z.boolean(),
+        }),
+      )
+      .max(100),
+  )
+  .min(1);
+
+export function verifyBranchList(
+  evidence: z.infer<typeof gitRetentionEvidenceSchema>,
+  raw: string,
+) {
+  const pages = branchPages.parse(JSON.parse(raw));
+
+  if (pages.slice(0, -1).some((page) => page.length !== 100))
+    throw new Error("Incomplete GitHub branch list.");
+  const branches = pages.flat();
+  const byName = new Map(branches.map((ref) => [ref.name, ref]));
+
+  if (
+    byName.size !== branches.length ||
+    byName.get(evidence.defaultBranch)?.commit.sha !== evidence.defaultHead
+  )
+    throw new Error("Branch list changed during Git cleanup verification.");
+
+  const blocked = new Set<string>();
+
+  for (const pr of evidence.merged) {
+    const current = byName.get(pr.branch);
+
+    if (pr.live ? current?.commit.sha !== pr.head || current.protected : current !== undefined)
+      blocked.add(pr.branch);
+  }
+
+  return { ...evidence, merged: evidence.merged.filter((pr) => !blocked.has(pr.branch)) };
+}
+
+export const gitRetentionResult = z.union([
+  gitRetentionEvidenceSchema,
+  z.object({ repo: z.string().min(1), blocked: z.enum(["excluded", "app-access"]) }).strict(),
+]);
 
 const pageInfo = z.object({ hasNextPage: z.boolean() });
 
