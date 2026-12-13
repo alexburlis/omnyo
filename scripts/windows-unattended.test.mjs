@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import * as installer from "../apps/server/src/assets/install-machine-windows.mjs";
@@ -237,12 +239,14 @@ function powershell(script, variables = {}) {
 }
 
 test(
-  "PowerShell passes the selected startup mode to Node without inheriting a stale choice",
-  {
-    skip: process.platform !== "win32",
-  },
-  async () => {
-    const { enrolledWindowsInstallerScript } =
+  "both Add Machine PowerShell commands select boot by default and honor the explicit sign-in option",
+  { skip: process.platform !== "win32", timeout: 90_000 },
+  async (context) => {
+    const {
+      enrolledWindowsInstallerScript,
+      manualEnrollmentPowerShellCommand,
+      shortEnrollmentPowerShellCommand,
+    } =
       await import("../apps/server/src/services/machines/manual-enrollment-command.ts");
 
     const entry = new URL(
@@ -255,30 +259,98 @@ const options = parseArguments(process.argv.slice(2));
 const bootstrap = parseBootstrap(process.env[options.bootstrapEnv]);
 console.log(startupMode({hostId: "old"}, options.startupMode, bootstrap.reconnect));`;
 
-    for (const [mode, expected] of [
-      [undefined, "boot"],
-      ["sign-in", "sign-in"],
-      ["reconnect", "preserve"],
-    ]) {
-      const reconnect = mode === "reconnect";
+    const code = "AB12-CD34";
+    const requests = [];
 
-      const wrapper = enrolledWindowsInstallerScript(
-        probe,
-        { ...service, reconnect },
-        reconnect ? undefined : mode,
+    const server = createServer((request, response) => {
+      const url = new URL(request.url, serverUrl);
+      const header = request.headers["x-omnyo-enrollment"];
+      requests.push([request.url, header]);
+
+      const bootstrap = {
+        ...service,
+        serverUrl,
+        reconnect: header === "fixture-reconnect",
+      };
+
+      response.setHeader("Content-Type", "text/plain; charset=utf-8");
+      response.end(
+        enrolledWindowsInstallerScript(
+          probe,
+          bootstrap,
+          url.searchParams.get("startup") ?? undefined,
+        ),
+      );
+    });
+
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    context.after(() => new Promise((resolve) => server.close(resolve)));
+    const serverUrl = `http://127.0.0.1:${server.address().port}`;
+    const run = promisify(execFile);
+
+    async function check(command, path, header, expected) {
+      const { stdout } = await run(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `$ErrorActionPreference='Stop'
+function Invoke-WebRequest { throw 'Unexpected download' }
+$env:Path = (Split-Path -Parent $env:TEST_NODE) + ';' + $env:Path
+${command}
+if (Test-Path Env:OMNYO_ENROLLMENT) { throw 'Enrollment was not cleared' }`,
+        ],
+        {
+          windowsHide: true,
+          timeout: 15_000,
+          env: {
+            ...process.env,
+            TEST_NODE: process.execPath,
+            OMNYO_WINDOWS_STARTUP: "sign-in",
+          },
+        },
       );
 
-      const result = powershell(
-        `
-      function Invoke-WebRequest { throw 'Unexpected download' }
-      $env:Path = (Split-Path -Parent $env:TEST_NODE) + ';' + $env:Path
-      ${wrapper}
-    `,
-        { TEST_NODE: process.execPath, OMNYO_WINDOWS_STARTUP: "sign-in" },
-      );
-
-      assert.equal(result, expected);
+      assert.deepEqual(requests.splice(0), [[path, header]]);
+      assert.equal(stdout.trim(), expected);
     }
+
+    for (const mode of [undefined, "sign-in"]) {
+      const suffix = mode ? "?startup=sign-in" : "";
+      const expected = mode ?? "boot";
+
+      await check(
+        shortEnrollmentPowerShellCommand(serverUrl, code, mode),
+        `/m/${code}.ps1${suffix}`,
+        undefined,
+        expected,
+      );
+      await check(
+        manualEnrollmentPowerShellCommand(
+          { ...service, serverUrl, credential: "fixture" },
+          mode,
+        ),
+        `/install.ps1${suffix}`,
+        "fixture",
+        expected,
+      );
+    }
+
+    await check(
+      manualEnrollmentPowerShellCommand({
+        ...service,
+        serverUrl,
+        credential: "fixture-reconnect",
+        reconnect: true,
+      }),
+      "/install.ps1",
+      "fixture-reconnect",
+      "preserve",
+    );
   },
 );
 
