@@ -307,7 +307,9 @@ export function findMatchingLaunchAgent({
   readdir,
   readFile,
   canonicalPath,
+  requireUnique = false,
 }: {
+  requireUnique?: boolean;
   homeDir: string;
   dataDir: string;
   readdir: (dirPath: string) => string[];
@@ -328,6 +330,8 @@ export function findMatchingLaunchAgent({
 
     return left.localeCompare(right);
   });
+
+  let match: MatchedLaunchAgent | null = null;
 
   for (const entry of entries) {
     const plistPath = join(launchAgentsDir, entry);
@@ -353,14 +357,17 @@ export function findMatchingLaunchAgent({
       continue;
     }
 
-    return {
+    if (match) throw new Error("More than one login item owns this profile");
+    match = {
       plistPath,
       label: parsed.unitName,
       programArguments: parsed.programArguments,
     };
+
+    if (!requireUnique) return match;
   }
 
-  return null;
+  return match;
 }
 
 export function resolveCandidateAppExecutable(env: NodeJS.ProcessEnv): string {

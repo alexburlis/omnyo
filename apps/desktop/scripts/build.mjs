@@ -168,6 +168,13 @@ await Promise.all([
   }),
   build({
     ...commonOptions,
+    entryPoints: [resolve(packageRoot, "src", "macos-worker-panel.ts")],
+    external: ["electron"],
+    format: "cjs",
+    outfile: resolve(distDir, "macos-worker-panel.cjs"),
+  }),
+  build({
+    ...commonOptions,
     entryPoints: [
       resolve(packageRoot, "src", "macos-permission-guidance-preload.ts"),
     ],

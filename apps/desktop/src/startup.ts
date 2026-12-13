@@ -49,6 +49,10 @@ if (args.some((argument) => argument.startsWith(flag))) {
   }
 
   require("./private-electron-trust-probe.cjs");
+} else if (args.includes("--omnyo-worker-full-disk-access")) {
+  if (process.platform !== "darwin")
+    throw new Error("Mac setup requires macOS");
+  require("./macos-worker-panel.cjs");
 } else {
   require("./desktop-main.cjs");
 }

@@ -48,6 +48,7 @@
     "semver": "^7.7.4",
     "smol-toml": "^1.9.1",
     "ws": "^8.19.0",
+    "yaml": "2.8.3",
     "zod": "^4.3.6"
   },
   "devDependencies": {

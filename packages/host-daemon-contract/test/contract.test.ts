@@ -1159,9 +1159,9 @@ function terminalDataBase64(byteLength: number): string {
 
 const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
   "hostDaemonCommandSchema.nativeSessions":
-    "Thread storage deletion also removes native sessions only when the server identifies the sessions owned by the deleted thread.",
+    "Thread storage cleanup includes native provider sessions only when explicitly selected.",
   "hostDaemonCommandSchema.nativeSessions.claudeProfileId":
-    "A named Claude profile locates its own session directory. The default profile and other providers omit this field.",
+    "Only a native Claude session associated with a specific profile needs a profile identifier.",
   "hostDaemonCommandSchema.executionContext":
     "Shared starts require a verified actor and daemon session. Personal starts omit the run context.",
   "hostDaemonCommandSchema.resumeContext.executionContext":

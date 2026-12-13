@@ -202,17 +202,24 @@ export function renderMacosPermissionGuidanceHtml({
   iconDataUrl = "",
   accent = null,
   hasAppBundle = true,
+  worker = false,
 }: {
   pane: OmnyoDesktopMacosPrivacyPane;
   displayName?: string;
   iconDataUrl?: string;
   accent?: OmnyoDesktopWindowState["systemAccent"];
   hasAppBundle?: boolean;
+  worker?: boolean;
 }): string {
   const meta = MACOS_PRIVACY_PANE_META[pane];
   const safeName = escapeHtmlText(displayName);
   const safePaneLabel = escapeHtmlText(meta.label);
-  const safeSubtitle = escapeHtmlText(meta.subtitle);
+
+  const safeSubtitle = escapeHtmlText(
+    worker
+      ? "Drag Omnyo into the list, then turn it on. If it’s already listed, just turn it on."
+      : meta.subtitle,
+  );
 
   const iconMarkup = iconDataUrl.startsWith("data:image/")
     ? `<img class="app-icon" src="${escapeHtmlText(iconDataUrl)}" alt="" width="28" height="28">`
@@ -328,6 +335,35 @@ export function renderMacosPermissionGuidanceHtml({
       color: var(--dialog-accent);
       font-size: 11px;
       font-weight: 500;
+      cursor: pointer;
+    }
+
+    .card:has(.panel-actions) {
+      padding: 10px 12px;
+      gap: 10px;
+    }
+
+    .panel-actions {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      margin-top: 5px;
+    }
+
+    .panel-actions .finder-btn {
+      color: inherit;
+      text-decoration: underline;
+    }
+
+    .check-btn {
+      -webkit-app-region: no-drag;
+      appearance: none;
+      border: 0;
+      border-radius: 6px;
+      background: var(--dialog-accent);
+      color: var(--dialog-accent-text);
+      padding: 5px 9px;
+      font: 500 12px -apple-system, sans-serif;
       cursor: pointer;
     }
 
@@ -449,16 +485,19 @@ export function renderMacosPermissionGuidanceHtml({
       </svg>
     </div>
     <div class="copy">
-      <div class="title">Drag ${safeName} into ${safePaneLabel}</div>
+      <div class="title">${worker ? safePaneLabel : `Drag ${safeName} into ${safePaneLabel}`}</div>
       <div class="subtitle">${safeSubtitle}</div>
       ${
         hasAppBundle
-          ? `<div class="finder-row"><button type="button" class="finder-btn" data-action="reveal">Show in Finder</button></div>`
+          ? `<div class="${worker ? "panel-actions" : "finder-row"}">
+            ${worker ? '<button type="button" class="check-btn" data-action="check">Check access</button>' : ""}
+            <button type="button" class="finder-btn" data-action="reveal">Show in Finder</button>
+          </div>`
           : ""
       }
     </div>
     ${dragTileMarkup}
-    <button type="button" class="close-btn" data-action="dismiss" aria-label="Hide helper" title="Hide helper">✕</button>
+    <button type="button" class="close-btn" data-action="dismiss" aria-label="${worker ? "Skip for now" : "Hide helper"}" title="${worker ? "Skip for now" : "Hide helper"}">✕</button>
   </div>
 </body>
 </html>`;
@@ -477,13 +516,17 @@ export interface MacosPermissionGuidanceController {
   isGuidanceWindow(browserWindow: BrowserWindow): boolean;
 }
 
+export type WorkerPanelResult = "check" | "skip" | "unavailable";
+
 export function createMacosPermissionGuidanceController({
   preloadPath,
   iconPath,
+  onWorkerPanelClosed,
   logWarning,
 }: {
   preloadPath: string;
   iconPath: string;
+  onWorkerPanelClosed?: (result: WorkerPanelResult) => void;
   logWarning?: (message: string) => void;
 }): MacosPermissionGuidanceController {
   let guidanceWindow: BrowserWindow | null = null;
@@ -622,7 +665,6 @@ export function createMacosPermissionGuidanceController({
     }
 
     const meta = MACOS_PRIVACY_PANE_META[pane];
-    void shell.openExternal(meta.url);
 
     const bundle = resolveMacosAppBundleForDrag();
     const { dataUrl } = loadDragIcon();
@@ -633,12 +675,21 @@ export function createMacosPermissionGuidanceController({
       iconDataUrl: dataUrl,
       accent: readSystemAccent(),
       hasAppBundle: bundle !== null,
+      worker: !!onWorkerPanelClosed,
     });
+
+    const showPanel = (target: BrowserWindow) =>
+      Promise.all([
+        shell.openExternal(meta.url),
+        target.loadURL(
+          `data:text/html;charset=utf-8,${encodeURIComponent(html)}`,
+        ),
+      ]);
 
     if (guidanceWindow !== null && !guidanceWindow.isDestroyed()) {
       positionOnActiveDisplay(guidanceWindow);
-      void guidanceWindow.loadURL(
-        `data:text/html;charset=utf-8,${encodeURIComponent(html)}`,
+      void showPanel(guidanceWindow).catch(() =>
+        logWarning?.("Could not display macOS permission guidance."),
       );
       guidanceWindow.showInactive();
 
@@ -685,12 +736,24 @@ export function createMacosPermissionGuidanceController({
 
     const webContentsId = win.webContents.id;
 
+    let result: WorkerPanelResult = "skip";
+
+    const failed = () => {
+      if (win.isDestroyed()) return;
+      logWarning?.("Could not display macOS permission guidance.");
+
+      if (onWorkerPanelClosed) {
+        result = "unavailable";
+        dismiss();
+      }
+    };
+
     const handleStartDrag = (event: IpcMainEvent) => {
       if (event.sender.id !== webContentsId) {
         return;
       }
 
-      startAppBundleDrag(event.sender);
+      if (!startAppBundleDrag(event.sender) && onWorkerPanelClosed) failed();
     };
 
     const handleReveal = (event: IpcMainEvent) => {
@@ -701,11 +764,12 @@ export function createMacosPermissionGuidanceController({
       revealAppBundle();
     };
 
-    const handleDismiss = (event: IpcMainEvent) => {
+    const handleDismiss = (event: IpcMainEvent, action?: unknown) => {
       if (event.sender.id !== webContentsId) {
         return;
       }
 
+      if (onWorkerPanelClosed && action === "check") result = "check";
       dismiss();
     };
 
@@ -760,11 +824,16 @@ export function createMacosPermissionGuidanceController({
       if (guidanceWindow === win) {
         guidanceWindow = null;
       }
+
+      onWorkerPanelClosed?.(result);
     });
 
-    void win.loadURL(
-      `data:text/html;charset=utf-8,${encodeURIComponent(html)}`,
-    );
+    if (onWorkerPanelClosed) {
+      win.webContents.once("preload-error", failed);
+      win.webContents.once("render-process-gone", failed);
+    }
+
+    void showPanel(win).catch(failed);
   }
 
   function isGuidanceWindow(browserWindow: BrowserWindow): boolean {
