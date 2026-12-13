@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
+  MAX_STORED_SNAPSHOTS,
   configSchema,
   rpcContract,
   snapshotPayloadSchema,
@@ -14,8 +15,6 @@ import {
   type StoredSnapshot,
 } from "./contract";
 import { selectionName } from "./selection";
-
-const MAX_STORED_SNAPSHOTS = 50;
 
 const MAX_SNAPSHOT_JSON_BYTES = 256 * 1024;
 

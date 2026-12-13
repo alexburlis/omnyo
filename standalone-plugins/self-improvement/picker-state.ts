@@ -1,64 +1,120 @@
 import type { SnapshotPayload } from "./contract";
-import type { Selection } from "./selection";
+import { assertNever } from "./defaults-state";
 
-export type Idle = { kind: "idle"; instantClose: boolean };
+export type Screenshot =
+  | { kind: "capturing" }
+  | { kind: "ready"; url: string }
+  | { kind: "failed" }
+  | { kind: "excluded" };
 
-export type Picking = { kind: "picking"; hint: HTMLElement; trigger: Element | null };
-
-/** `element` is the picked node, kept so the dialog can keep it outlined; `snapshot` freezes click-time DOM/style/layout state. */
-export type Draft = {
-  kind: "draft";
-  selection: Selection;
-  snapshot: SnapshotPayload;
+export type Note = {
+  id: number;
   element: Element;
-  pick: number;
-  session: string;
+  snapshot: SnapshotPayload;
+  comment: string;
+  screenshot: Screenshot;
 };
 
-export type PickerState = Idle | Picking | Draft;
+export type PickerState =
+  | { kind: "idle"; notes: Note[] }
+  | { kind: "picking"; notes: Note[] }
+  | { kind: "editing"; notes: Note[]; active: number }
+  | { kind: "sending"; notes: Note[]; active: number };
 
-export function idlePickerState(instantClose = false): Idle {
-  return { kind: "idle", instantClose };
+type Event =
+  | { type: "toggle" }
+  | { type: "pick"; note: Note }
+  | { type: "next" }
+  | { type: "edit"; id: number }
+  | { type: "remove"; id: number }
+  | { type: "comment"; id: number; text: string }
+  | { type: "exclude"; id: number }
+  | { type: "capture"; id: number; result: Extract<Screenshot, { kind: "ready" | "failed" }> }
+  | { type: "send" }
+  | { type: "sent" }
+  | { type: "failed" };
+
+export function canSend(notes: Note[]) {
+  return (
+    notes.length > 0 &&
+    notes.every(
+      ({ comment, screenshot }) =>
+        comment.trim() && (screenshot.kind === "ready" || screenshot.kind === "excluded"),
+    )
+  );
 }
 
-export function initialPickerState(): Idle {
-  return idlePickerState(false);
+function resume(notes: Note[]): PickerState {
+  const last = notes.at(-1);
+
+  return last ? { kind: "editing", notes, active: last.id } : { kind: "picking", notes };
 }
 
-/**
- * The draft session names the composer's draft key. Dismissing the dialog keeps it, so the
- * typed request and attachments are still there on the next pick; sending starts a new one,
- * because the sent chat already took that draft.
- */
-export function draftSessionAfterClose<Session extends string>(
-  session: Session,
-  reason: "dismiss" | "send",
-  createSession: () => Session,
-): Session {
-  return reason === "send" ? createSession() : session;
-}
+export function transition(state: PickerState, event: Event): PickerState {
+  const { notes } = state;
 
-export function isInstantDialogClose(state: PickerState): boolean {
-  return state.kind === "idle" && state.instantClose;
-}
+  if (state.kind === "sending") {
+    if (event.type === "sent") return { kind: "idle", notes: [] };
 
-export function shouldPreventCloseAutoFocus(state: PickerState): boolean {
-  return isInstantDialogClose(state);
-}
+    if (event.type === "failed") return { ...state, kind: "editing" };
 
-export function shouldUnmountDialog(draft: Draft | null, instantClose: boolean): boolean {
-  return draft === null && instantClose;
-}
+    return state;
+  }
 
-export function blurDialogFocus(doc: Document): void {
-  const focused = doc.activeElement;
-  const ElementCtor = doc.defaultView?.HTMLElement ?? globalThis.HTMLElement;
+  if (event.type === "toggle")
+    return state.kind === "idle" ? resume(notes) : { kind: "idle", notes };
 
-  if (
-    ElementCtor !== undefined &&
-    focused instanceof ElementCtor &&
-    focused.closest("[data-self-improvement-dialog]") !== null
-  ) {
-    focused.blur();
+  if (event.type === "capture") {
+    // Capture can finish while paused, after removal or after the user opted out.
+    return {
+      ...state,
+      notes: notes.map((note) =>
+        note.id === event.id && note.screenshot.kind === "capturing"
+          ? { ...note, screenshot: event.result }
+          : note,
+      ),
+    };
+  }
+
+  if (state.kind === "idle") return state;
+
+  switch (event.type) {
+    case "pick":
+      return { kind: "editing", active: event.note.id, notes: [...notes, event.note] };
+    case "edit":
+      return notes.some((note) => note.id === event.id)
+        ? { kind: "editing", active: event.id, notes }
+        : state;
+    case "next":
+      return { kind: "picking", notes };
+    case "remove": {
+      const remaining = notes.filter((note) => note.id !== event.id);
+
+      return state.kind === "editing" && state.active === event.id
+        ? resume(remaining)
+        : { ...state, notes: remaining };
+    }
+
+    case "comment":
+      return {
+        ...state,
+        notes: notes.map((note) =>
+          note.id === event.id ? { ...note, comment: event.text } : note,
+        ),
+      };
+    case "exclude":
+      return {
+        ...state,
+        notes: notes.map((note) =>
+          note.id === event.id ? { ...note, screenshot: { kind: "excluded" } } : note,
+        ),
+      };
+    case "send":
+      return state.kind === "editing" && canSend(notes) ? { ...state, kind: "sending" } : state;
+    case "failed":
+    case "sent":
+      return state;
+    default:
+      return assertNever(event);
   }
 }

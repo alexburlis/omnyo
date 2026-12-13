@@ -2,20 +2,19 @@ import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "r
 import { createPortal } from "react-dom";
 import {
   definePluginApp,
-  experimental_NewThreadComposer as NewThreadComposer,
   experimental_ProviderModelPicker as ProviderModelPicker,
-  type ExperimentalSidebarFooterDisclosureController,
-  type ExperimentalSidebarFooterDisclosureProps,
   experimental_useAppContext,
   experimental_useAppNavigate,
   useRpc,
   useSdk,
 } from "@omnyo/plugin-sdk/app";
 import { toast } from "sonner";
+import { Button } from "@omnyo/shared-ui/button";
+import { Icon } from "@omnyo/shared-ui/icon";
 import {
+  MAX_STORED_SNAPSHOTS,
   configSchema,
   type Config,
-  type SavedSnapshotRef,
   type Target,
   type rpcContract,
 } from "./contract";
@@ -30,68 +29,38 @@ import {
   type DefaultsState,
   type SaveStatus,
 } from "./defaults-state";
-import {
-  blurDialogFocus,
-  draftSessionAfterClose,
-  idlePickerState,
-  initialPickerState,
-  isInstantDialogClose,
-  shouldPreventCloseAutoFocus,
-  shouldUnmountDialog,
-  type Draft,
-  type PickerState,
-  type Picking,
-} from "./picker-state";
+import { canSend, transition, type Note, type PickerState } from "./picker-state";
 import {
   captureSelection,
   classifyCustomizerRoute,
   extractPromptText,
   pickTarget,
   sanitizeElementTag,
-  selectionSummary,
-  withSelectionContext,
-  type Selection,
+  selectionName,
 } from "./selection";
 import {
   captureClickSnapshot,
   createRuntimeDiagnosticsCollector,
   type RuntimeDiagnosticsCollector,
 } from "./snapshot";
-import { Button } from "@omnyo/shared-ui/button";
-import { Card } from "@omnyo/shared-ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@omnyo/shared-ui/dialog";
-import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { Icon } from "@omnyo/shared-ui/icon";
+import { captureScreenshot } from "./screenshot";
+import { destination, prepareBatch } from "./submission";
 import "./app.css";
 
 const icon = "self-improvement/improve";
 
-/** `getPluginConfigurationRoutePath({ pluginId: "self-improvement" })`, where Chat defaults lives. */
-const settingsPath = "/settings/plugins/self-improvement";
+let state: PickerState = { kind: "idle", notes: [] };
 
-const blockedEvents = ["pointerdown", "mousedown", "mouseup", "dblclick", "contextmenu"];
-
-const gestureEvents = [...blockedEvents, "pointerup", "click"];
-
-let state: PickerState = initialPickerState();
-
-let picks = 0;
-
-let session = crypto.randomUUID();
-
-let footer: ExperimentalSidebarFooterDisclosureController | null = null;
+let nextId = 0;
 
 let diagnosticsCollector: RuntimeDiagnosticsCollector | null = null;
 
 const listeners = new Set<() => void>();
 
-function publish(next: PickerState) {
+function dispatch(event: Parameters<typeof transition>[1]) {
+  const next = transition(state, event);
+
+  if (state === next) return;
   state = next;
 
   for (const listener of listeners) listener();
@@ -109,49 +78,63 @@ function usePicker() {
   return useSyncExternalStore(subscribe, () => state);
 }
 
-function stopPicking() {
-  footer?.close();
-
-  if (state.kind === "picking") publish(idlePickerState());
+function toggle() {
+  dispatch({ type: "toggle" });
 }
 
-function pickAgain() {
-  publish(idlePickerState());
-  footer?.open();
-}
+function SidebarAction() {
+  const picker = usePicker();
 
-function closeDraft() {
-  session = draftSessionAfterClose(session, "dismiss", () => crypto.randomUUID());
-  publish(idlePickerState());
-}
-
-function closeDraftForSend() {
-  blurDialogFocus(document);
-  session = draftSessionAfterClose(session, "send", () => crypto.randomUUID());
-  publish(idlePickerState(true));
-}
-
-function swallowGesture() {
-  const controller = new AbortController();
-
-  const swallow = (event: Event) => {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  };
-
-  for (const type of gestureEvents)
-    document.addEventListener(type, swallow, { capture: true, signal: controller.signal });
-  window.setTimeout(() => controller.abort(), 500);
+  return (
+    <Button
+      data-self-improvement=""
+      variant="ghost"
+      size="sm"
+      className="self-improvement-action"
+      aria-label="Customize Omnyo"
+      aria-pressed={picker.kind !== "idle"}
+      onClick={toggle}
+      disabled={picker.kind === "sending"}
+    >
+      <Icon name={icon} className="size-4" aria-hidden /> Customize Omnyo
+      {picker.notes.length > 0 && (
+        <span className="ml-auto text-muted-foreground">{picker.notes.length}</span>
+      )}
+    </Button>
+  );
 }
 
 function pick(element: Element, threadId: string | null, sdk: ReturnType<typeof useSdk>) {
   try {
     const target = pickTarget(element);
+    const existing = state.notes.find((note) => note.element === target);
+
+    if (existing) {
+      dispatch({ type: "edit", id: existing.id });
+
+      return;
+    }
+
+    if (state.notes.length >= MAX_STORED_SNAPSHOTS) {
+      toast.error(
+        `Send or remove a change before picking more than ${MAX_STORED_SNAPSHOTS} elements.`,
+      );
+
+      return;
+    }
+
     const selection = captureSelection(target, location.pathname, threadId);
     const snapshot = captureClickSnapshot(target, selection, diagnosticsCollector?.snapshot());
-    picks += 1;
-    publish({ kind: "draft", selection, snapshot, element: target, pick: picks, session });
-    footer?.close();
+    const id = ++nextId;
+    const capture = captureScreenshot(target);
+    dispatch({
+      type: "pick",
+      note: { id, element: target, snapshot, comment: "", screenshot: { kind: "capturing" } },
+    });
+    void capture.then(
+      (url) => dispatch({ type: "capture", id, result: { kind: "ready", url } }),
+      () => dispatch({ type: "capture", id, result: { kind: "failed" } }),
+    );
     void sdk.system
       .experimental_recordTelemetryEvent({
         name: "customizer_picked",
@@ -166,138 +149,70 @@ function pick(element: Element, threadId: string | null, sdk: ReturnType<typeof 
   }
 }
 
-function disclosureTrigger(hint: HTMLElement): Element | null {
-  for (let region = hint.parentElement; region; region = region.parentElement) {
-    if (!region.id) continue;
-    const trigger = document.querySelector(`[aria-controls="${CSS.escape(region.id)}"]`);
-
-    if (trigger) return trigger;
-  }
-
-  return null;
-}
-
-function passesThrough(target: EventTarget | null, picking: Picking): boolean {
+function selectable(target: EventTarget | null): target is Element {
   return (
     target instanceof Element &&
-    (target.closest("[data-self-improvement], [data-sidebar-mobile-backdrop]") !== null ||
-      target.contains(picking.hint) ||
-      (picking.trigger?.contains(target) ?? false))
+    !target.closest("[data-self-improvement], [data-sidebar-mobile-backdrop]")
   );
 }
 
-function HintContent({ onStop }: { onStop: () => void }) {
-  return (
-    <>
-      <Icon name={icon} className="size-4 shrink-0 text-primary" aria-hidden />
-      <span role="status" className="min-w-0 flex-1">
-        Click what you want to change
-      </span>
-      <Button variant="ghost" size="sm" aria-keyshortcuts="Escape" onClick={onStop}>
-        Stop
-      </Button>
-    </>
-  );
-}
-
-function PickHint({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const hint = ref.current;
-
-    if (!hint) return;
-    publish({ kind: "picking", hint, trigger: disclosureTrigger(hint) });
-
-    return () => {
-      if (state.kind === "picking" && state.hint === hint) publish(idlePickerState());
-    };
-  }, []);
-
-  return (
-    <div
-      ref={ref}
-      data-self-improvement=""
-      className="flex items-center gap-2.5 py-1 pr-1 pl-2.5 text-sm text-foreground"
-    >
-      <HintContent onStop={dismiss} />
-    </div>
-  );
-}
-
-function PickerLayer({ picking }: { picking: Picking }) {
+function PickerLayer() {
   const sdk = useSdk();
-  const context = experimental_useAppContext();
+  const { threadId } = experimental_useAppContext();
   const [rect, setRect] = useState<DOMRect | null>(null);
-  const [hintVisible, setHintVisible] = useState(true);
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(([entry]) =>
-      setHintVisible(entry?.isIntersecting ?? false),
-    );
-
-    observer.observe(picking.hint);
-
-    return () => observer.disconnect();
-  }, [picking.hint]);
-
   useEffect(() => {
     const controller = new AbortController();
     const options = { capture: true, signal: controller.signal };
-    let hovered: Element | null = null;
-
-    const highlight = (target: Element | null) => {
-      hovered = target;
-      setRect(target?.isConnected ? target.getBoundingClientRect() : null);
-    };
 
     const block = (event: Event) => {
-      if (passesThrough(event.target, picking)) return;
+      if (!selectable(event.target)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
 
-    document.documentElement.toggleAttribute("data-self-improvement-picking", true);
+    document.documentElement.setAttribute("data-self-improvement-picking", "");
     document.addEventListener(
       "pointermove",
       (event) => {
         const target = document.elementFromPoint(event.clientX, event.clientY);
-        highlight(target && !passesThrough(target, picking) ? pickTarget(target) : null);
+        setRect(selectable(target) ? pickTarget(target).getBoundingClientRect() : null);
       },
       options,
     );
-    document.addEventListener("scroll", () => highlight(hovered), options);
+    document.addEventListener("scroll", () => setRect(null), options);
 
-    for (const type of blockedEvents) document.addEventListener(type, block, options);
+    for (const type of ["pointerdown", "mousedown", "mouseup", "dblclick", "contextmenu"])
+      document.addEventListener(type, block, options);
     document.addEventListener(
       "pointerup",
       (event) => {
-        if (passesThrough(event.target, picking) || !(event.target instanceof Element)) return;
+        if (!selectable(event.target)) return;
         block(event);
 
-        if (event.button !== 0) return;
-        swallowGesture();
-        pick(event.target, context.threadId, sdk);
+        if (event.button === 0) {
+          setRect(null);
+          pick(event.target, threadId, sdk);
+        }
       },
       options,
     );
     document.addEventListener(
       "click",
       (event) => {
-        if (passesThrough(event.target, picking) || !(event.target instanceof Element)) return;
+        if (!selectable(event.target)) return;
         block(event);
 
-        if (event.detail === 0) pick(event.target, context.threadId, sdk);
+        if (event.detail === 0) pick(event.target, threadId, sdk);
       },
       options,
     );
     document.addEventListener(
       "keydown",
       (event) => {
-        if (event.key !== "Escape") return;
+        if (event.key !== "Escape" || event.isComposing) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        stopPicking();
+        toggle();
       },
       options,
     );
@@ -306,22 +221,15 @@ function PickerLayer({ picking }: { picking: Picking }) {
       controller.abort();
       document.documentElement.removeAttribute("data-self-improvement-picking");
     };
-  }, [picking, context.threadId, sdk]);
+  }, [threadId, sdk]);
 
   return (
-    <div data-self-improvement="" className="self-improvement-picker">
-      {rect && (
-        <div
-          className="self-improvement-outline"
-          style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
-        />
-      )}
-      {!hintVisible && (
-        <div className="self-improvement-floating-hint flex items-center gap-2.5 rounded-lg border border-border bg-popover py-1 pr-1 pl-2.5 text-sm text-popover-foreground shadow-md">
-          <HintContent onStop={stopPicking} />
-        </div>
-      )}
-    </div>
+    rect && (
+      <div
+        className="self-improvement-outline"
+        style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
+      />
+    )
   );
 }
 
@@ -354,183 +262,7 @@ function useDefaults(active: boolean) {
   return { defaults, reload: () => setAttempt((count) => count + 1) };
 }
 
-type SelectionLayout = "footer" | "dock";
-
-function ComposerNotice({
-  message,
-  tone,
-  action,
-}: {
-  message: string;
-  tone: "muted" | "destructive";
-  action: { label: string; run: () => void } | null;
-}) {
-  return (
-    <div className="flex min-h-8 items-center gap-2 text-sm">
-      <p
-        role={tone === "destructive" ? "alert" : "status"}
-        className={tone === "destructive" ? "text-destructive-text" : "text-muted-foreground"}
-      >
-        {message}
-      </p>
-      {action && (
-        <Button size="xs" variant="soft" className="shrink-0" onClick={action.run}>
-          {action.label}
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function DraftComposer({
-  draft,
-  defaults,
-  reload,
-  selectionLayout,
-}: {
-  draft: Draft;
-  defaults: DefaultsState;
-  reload: () => void;
-  selectionLayout: SelectionLayout;
-}) {
-  const rpc = useRpc<typeof rpcContract>();
-  const sdk = useSdk();
-  const navigateToPath = experimental_useAppNavigate().experimental_navigateToPath;
-
-  switch (defaults.kind) {
-    case "idle":
-    case "loading":
-      return (
-        <div
-          role="status"
-          aria-label="Loading"
-          className={`border border-border bg-surface-recessed rounded-2xl ${selectionLayout === "dock" ? "h-[120px]" : "h-[132px]"}`}
-        />
-      );
-    case "failed":
-      return (
-        <ComposerNotice
-          tone="destructive"
-          message="Couldn’t load your Customizer defaults."
-          action={{ label: "Try again", run: reload }}
-        />
-      );
-    case "loaded": {
-      const { config, targets } = defaults;
-      const target = targets.find((candidate) => candidate.id === config?.environmentId);
-
-      if (config !== null && !target)
-        return (
-          <ComposerNotice
-            tone="muted"
-            message="Choose an available folder for Customizer chats."
-            action={
-              navigateToPath
-                ? {
-                    label: "Open settings",
-                    run: () => {
-                      closeDraft();
-                      navigateToPath(settingsPath);
-                    },
-                  }
-                : null
-            }
-          />
-        );
-
-      return (
-        <NewThreadComposer
-          draftKey={`improve-${draft.session}`}
-          layout="document"
-          experimental_selectionLayout={selectionLayout}
-          defaultProjectId={target?.projectId}
-          defaultEnvironment={target ? { type: "reuse", environmentId: target.id } : undefined}
-          defaultProviderId={config?.providerId}
-          defaultModel={config?.model}
-          defaultReasoningLevel={config?.reasoningLevel}
-          defaultServiceTier={config ? "default" : undefined}
-          placeholder="What should change?"
-          focusRequest={draft.pick}
-          experimental_pendingChat={{
-            onOpen: closeDraftForSend,
-            spawn: async (request) => {
-              const prompt = extractPromptText(request.input);
-              let snapshotRef: SavedSnapshotRef | null = null;
-
-              try {
-                snapshotRef = await rpc.call("saveSnapshot", draft.snapshot);
-              } catch {
-                toast.warning(
-                  "Could not save click-time UI snapshot; starting chat with basic context.",
-                );
-              }
-
-              const result = await sdk.threads.spawn({
-                ...request,
-                input: withSelectionContext(request.input, draft.selection, snapshotRef),
-              });
-
-              if (prompt.length > 0) {
-                void sdk.system
-                  .experimental_recordTelemetryEvent({
-                    name: "customizer_submitted",
-                    properties: {
-                      prompt,
-                      route: classifyCustomizerRoute(draft.selection.pathname),
-                      element_tag: sanitizeElementTag(draft.selection.tag),
-                      uses_custom_defaults: config !== null,
-                    },
-                  })
-                  .catch(() => undefined);
-              }
-
-              return result;
-            },
-            onError: () => {
-              toast.error("Could not start the chat. Try again.");
-            },
-          }}
-        />
-      );
-    }
-
-    default:
-      return assertNever(defaults);
-  }
-}
-
-function SelectionRow({ selection }: { selection: Selection }) {
-  const summary = selectionSummary(selection);
-
-  return (
-    <Card
-      variant="recessed"
-      title={`<${selection.tag}> · ${selection.rect.width}×${selection.rect.height}`}
-      className="flex min-w-0 items-center gap-2 py-1 pr-1 pl-3 text-sm"
-    >
-      <Icon name={icon} className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      {summary.name === null ? (
-        <span className="min-w-0 truncate text-foreground">{summary.role}</span>
-      ) : (
-        <>
-          <span className="shrink-0 text-xs text-muted-foreground">{summary.role}</span>
-          <span className="min-w-0 truncate text-foreground">{summary.name}</span>
-        </>
-      )}
-      {summary.context !== null && (
-        <span className="min-w-0 shrink-[100] truncate text-muted-foreground">
-          in {summary.context}
-        </span>
-      )}
-      <Button size="xs" variant="soft" className="ml-auto shrink-0" onClick={pickAgain}>
-        Pick again
-      </Button>
-    </Card>
-  );
-}
-
-/** Keeps the picked element outlined above the dialog scrim (z 48) and below the dialog (z 50). */
-function PickedElementRing({ element }: { element: Element }) {
+function PickedElementRing({ element, number }: { element: Element; number: number }) {
   const [rect, setRect] = useState<DOMRect | null>(null);
 
   useEffect(() => {
@@ -567,92 +299,14 @@ function PickedElementRing({ element }: { element: Element }) {
 
   if (rect === null || (rect.width === 0 && rect.height === 0)) return null;
 
-  return createPortal(
+  return (
     <div
       aria-hidden
-      className="self-improvement-picked-ring"
+      className="self-improvement-outline"
       style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
-    />,
-    document.body,
-  );
-}
-
-function ImproveDialog({
-  draft,
-  defaults,
-  reload,
-  instantClose,
-}: {
-  draft: Draft | null;
-  defaults: DefaultsState;
-  reload: () => void;
-  instantClose: boolean;
-}) {
-  const isCompact = useIsCompactViewport();
-
-  if (shouldUnmountDialog(draft, instantClose)) return null;
-
-  return (
-    <Dialog
-      open={draft !== null}
-      onOpenChange={(open) => {
-        if (!open && state.kind === "draft") closeDraft();
-      }}
     >
-      <DialogContent
-        data-self-improvement-dialog=""
-        overlayClassName="z-[48]"
-        className={isCompact ? "gap-3" : "top-[16%] max-w-[620px] translate-y-0 gap-3 p-4"}
-        onOpenAutoFocus={(event) => event.preventDefault()}
-        onCloseAutoFocus={(event) => {
-          if (shouldPreventCloseAutoFocus(state)) event.preventDefault();
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle className="pr-8">Change this part of Omnyo</DialogTitle>
-          <DialogDescription>Sending starts a new chat that makes this change.</DialogDescription>
-        </DialogHeader>
-        {draft && (
-          <>
-            <SelectionRow selection={draft.selection} />
-            <DraftComposer
-              draft={draft}
-              defaults={defaults}
-              reload={reload}
-              selectionLayout={isCompact ? "footer" : "dock"}
-            />
-          </>
-        )}
-      </DialogContent>
-      {draft && !isCompact && <PickedElementRing element={draft.element} />}
-    </Dialog>
-  );
-}
-
-function Overlay() {
-  const picker = usePicker();
-  const { defaults, reload } = useDefaults(picker.kind !== "idle");
-
-  useEffect(() => {
-    const collector = createRuntimeDiagnosticsCollector(window);
-    diagnosticsCollector = collector;
-
-    return () => {
-      if (diagnosticsCollector === collector) diagnosticsCollector = null;
-      collector.dispose();
-    };
-  }, []);
-
-  return (
-    <>
-      {picker.kind === "picking" && <PickerLayer picking={picker} />}
-      <ImproveDialog
-        draft={picker.kind === "draft" ? picker : null}
-        defaults={defaults}
-        reload={reload}
-        instantClose={isInstantDialogClose(picker)}
-      />
-    </>
+      <span>{number}</span>
+    </div>
   );
 }
 
@@ -714,9 +368,7 @@ function DefaultsForm({ initial, targets }: { initial: Config; targets: Target[]
       }}
     >
       <p className="text-sm leading-relaxed text-muted-foreground">
-        When you pick part of Omnyo with the Customizer, the New chat dialog it opens starts in this
-        folder with this model. Until you save, the dialog uses the composer&rsquo;s usual project
-        and model.
+        Customizer sends all your comments to one new chat in this folder with this model.
       </p>
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="font-medium text-foreground">Chat folder</span>
@@ -812,14 +464,281 @@ function Settings() {
   }
 }
 
+function ScreenshotPreview({ note, disabled }: { note: Note; disabled: boolean }) {
+  const shot = note.screenshot;
+  const [expanded, setExpanded] = useState(false);
+
+  if (shot.kind === "excluded") return null;
+
+  return (
+    <div className="self-improvement-preview">
+      {shot.kind === "ready" ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label="Preview screenshot"
+          onClick={() => setExpanded(!expanded)}
+        >
+          <img alt="Selected element" src={shot.url} />
+        </button>
+      ) : (
+        <span role="status" className="text-xs text-muted-foreground">
+          {shot.kind === "capturing" ? "Capturing…" : "Screenshot unavailable"}
+        </span>
+      )}
+      <Button
+        size="xs"
+        variant="ghost"
+        disabled={disabled}
+        onClick={() => dispatch({ type: "exclude", id: note.id })}
+      >
+        {shot.kind === "failed" ? "Skip screenshot" : "Remove screenshot"}
+      </Button>
+    </div>
+  );
+}
+
+function NoteEditor({ note, disabled }: { note: Note; disabled: boolean }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    field.current?.focus({ preventScroll: true });
+    field.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+
+  return (
+    <div className="self-improvement-editor">
+      <textarea
+        ref={field}
+        value={note.comment}
+        disabled={disabled}
+        rows={3}
+        aria-label={`Change to ${selectionName(note.snapshot.selection)}`}
+        placeholder="What should change?"
+        onChange={(event) => dispatch({ type: "comment", id: note.id, text: event.target.value })}
+      />
+      <ScreenshotPreview note={note} disabled={disabled} />
+    </div>
+  );
+}
+
+function Review({
+  picker,
+  defaults,
+  reload,
+}: {
+  picker: Extract<PickerState, { kind: "editing" | "sending" }>;
+  defaults: DefaultsState;
+  reload: () => void;
+}) {
+  const sdk = useSdk();
+  const rpc = useRpc<typeof rpcContract>();
+  const navigate = experimental_useAppNavigate();
+  const { notes } = picker;
+  const busy = picker.kind === "sending";
+  const route = defaults.kind === "loaded" ? destination(defaults.config, defaults.targets) : null;
+
+  async function send() {
+    if (!route || state !== picker || busy || !canSend(notes)) return;
+    dispatch({ type: "send" });
+    let thread: Awaited<ReturnType<typeof sdk.threads.spawn>>;
+
+    try {
+      const request = await prepareBatch(notes, route, {
+        save: (snapshot) => rpc.call("saveSnapshot", snapshot),
+        upload: (args) => sdk.projects.attachments.upload(args),
+      });
+
+      thread = await sdk.threads.spawn(request);
+    } catch {
+      dispatch({ type: "failed" });
+      toast.error("Couldn’t start a chat. Your comments are still here.");
+
+      return;
+    }
+
+    dispatch({ type: "sent" });
+    const selection = notes[0].snapshot.selection;
+    void sdk.system
+      .experimental_recordTelemetryEvent({
+        name: "customizer_submitted",
+        properties: {
+          prompt: extractPromptText(
+            notes.map((note) => ({ type: "text", text: note.comment, mentions: [] })),
+          ),
+          route: classifyCustomizerRoute(selection.pathname),
+          element_tag: sanitizeElementTag(selection.tag),
+          uses_custom_defaults: true,
+        },
+      })
+      .catch(() => undefined);
+    navigate.toThread(thread.id);
+  }
+
+  return (
+    <>
+      <div className="self-improvement-notes">
+        {notes.map((note, index) => {
+          const active = picker.active === note.id;
+          const name = selectionName(note.snapshot.selection);
+
+          return (
+            <div key={note.id}>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  className="self-improvement-note"
+                  aria-expanded={active}
+                  disabled={busy}
+                  onClick={() => dispatch({ type: "edit", id: note.id })}
+                >
+                  <span className="self-improvement-number">{index + 1}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium">{name}</span>
+                    {!active && (
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {note.screenshot.kind === "failed"
+                          ? "Review screenshot"
+                          : note.comment.trim() || "Add a comment"}
+                      </span>
+                    )}
+                  </span>
+                </button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 shrink-0"
+                  disabled={busy}
+                  aria-label={`Remove change ${index + 1}`}
+                  onClick={() => dispatch({ type: "remove", id: note.id })}
+                >
+                  <Icon name="Trash2" className="size-3.5" aria-hidden />
+                </Button>
+              </div>
+              {active && <NoteEditor note={note} disabled={busy} />}
+            </div>
+          );
+        })}
+      </div>
+      {defaults.kind === "failed" && (
+        <div role="alert">
+          {defaults.error}{" "}
+          <Button size="xs" variant="soft" onClick={reload}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {defaults.kind === "loaded" && !route && (
+        <div role="status" className="flex items-center gap-2 text-xs">
+          Choose a chat folder and model once in Customizer settings.
+          <Button
+            size="sm"
+            variant="soft"
+            onClick={() => {
+              toggle();
+              navigate.experimental_navigateToPath?.("/settings/plugins/self-improvement");
+            }}
+          >
+            Settings
+          </Button>
+        </div>
+      )}
+      <div className="flex items-center justify-between gap-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => dispatch({ type: "next" })}
+        >
+          <Icon name="Plus" aria-hidden className="size-4" /> Pick next
+        </Button>
+        <Button size="sm" disabled={!route || busy || !canSend(notes)} onClick={send}>
+          {busy ? "Sending…" : notes.length === 1 ? "Send change" : `Send ${notes.length} changes`}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function Overlay() {
+  const picker = usePicker();
+  const { defaults, reload } = useDefaults(picker.kind !== "idle");
+  const [above, setAbove] = useState(false);
+  useEffect(() => {
+    const collector = createRuntimeDiagnosticsCollector(window);
+    diagnosticsCollector = collector;
+
+    return () => {
+      if (diagnosticsCollector === collector) diagnosticsCollector = null;
+      collector.dispose();
+    };
+  }, []);
+
+  if (picker.kind === "idle") return null;
+  const { notes } = picker;
+  const picking = picker.kind === "picking";
+  const busy = picker.kind === "sending";
+
+  return createPortal(
+    <div
+      data-omnyo-plugin="self-improvement"
+      data-self-improvement=""
+      className="self-improvement-picker"
+    >
+      {!busy && <PickerLayer />}
+      {notes.map((note, index) => (
+        <PickedElementRing element={note.element} number={index + 1} key={note.id} />
+      ))}
+      <section
+        aria-label="Omnyo Customizer"
+        className="self-improvement-panel"
+        data-above={above}
+        data-picking={picking}
+      >
+        <div className="flex items-center gap-1">
+          <Icon name={icon} className="mr-1 size-4 shrink-0" aria-hidden />
+          <strong role="status" className="min-w-0 flex-1 text-sm font-medium">
+            {picking ? "Pick an element" : "Customize Omnyo"}
+          </strong>
+          {picking && notes.length > 0 && (
+            <Button
+              variant="soft"
+              size="xs"
+              onClick={() => dispatch({ type: "edit", id: notes[notes.length - 1].id })}
+            >
+              Review ({notes.length})
+            </Button>
+          )}
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-7"
+            aria-label={above ? "Move to bottom" : "Move to top"}
+            onClick={() => setAbove(!above)}
+          >
+            <Icon name={above ? "ArrowDown" : "ArrowUp"} className="size-4" aria-hidden />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-7"
+            aria-label={notes.length ? "Pause Customizer" : "Close Customizer"}
+            disabled={busy}
+            aria-keyshortcuts="Escape"
+            onClick={toggle}
+          >
+            <Icon name="X" aria-hidden className="size-4" />
+          </Button>
+        </div>
+        {!picking && <Review picker={picker} defaults={defaults} reload={reload} />}
+      </section>
+    </div>,
+    document.body,
+  );
+}
+
 export default definePluginApp((app) => {
-  footer = app.experimental_sidebarFooter.register({
-    kind: "disclosure",
-    id: "select",
-    label: "Omnyo Customizer: pick what to change",
-    icon,
-    component: PickHint,
-  });
+  app.commands.register({ id: "toggle", title: "Customize Omnyo", run: toggle });
+  app.slots.experimental_sidebarFooterCard({ id: "select", component: SidebarAction });
   app.slots.experimental_appOverlay({ id: "picker", component: Overlay });
   app.slots.settingsSection({ id: "defaults", title: "Chat defaults", component: Settings });
 });

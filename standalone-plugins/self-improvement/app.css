@@ -1,34 +1,127 @@
-html[data-self-improvement-picking],
-html[data-self-improvement-picking] * {
+html[data-self-improvement-picking] :not([data-self-improvement], [data-self-improvement] *) {
   cursor: crosshair !important;
+}
+.self-improvement-action {
+  flex-shrink: 0;
+  justify-content: flex-start;
+  margin: 4px 8px 8px;
+  color: var(--sidebar-foreground);
+}
+.self-improvement-action[aria-pressed="true"] {
+  background: var(--sidebar-accent);
 }
 .self-improvement-picker {
   position: fixed;
   inset: 0;
   z-index: 2147483646;
   pointer-events: none;
+  color: var(--popover-foreground);
+  font-size: 13px;
 }
-.self-improvement-floating-hint {
-  position: fixed;
+.self-improvement-panel {
+  position: absolute;
   bottom: calc(16px + env(safe-area-inset-bottom));
-  left: 50%;
-  max-width: calc(100vw - 32px);
-  transform: translateX(-50%);
+  right: 16px;
+  width: min(360px, calc(100vw - 32px));
+  max-height: min(75dvh, 640px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 6px 32px rgb(0 0 0 / 18%);
   pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+.self-improvement-panel[data-picking="true"] {
+  width: min(310px, calc(100vw - 32px));
+  padding: 6px 8px 6px 14px;
+}
+.self-improvement-panel[data-above="true"] {
+  bottom: auto;
+  top: calc(44px + env(safe-area-inset-top));
+}
+.self-improvement-notes {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--border);
+  padding-block: 6px;
+}
+.self-improvement-note {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  padding: 6px 2px;
+  text-align: left;
+  border-radius: 6px;
+}
+.self-improvement-note:hover {
+  background: var(--muted);
+}
+.self-improvement-editor textarea {
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  display: block;
+  width: 100%;
+  resize: vertical;
+  min-height: 60px;
+  max-height: 35dvh;
+  padding: 8px 10px;
+  margin-block: 6px;
+  border-radius: 9px;
+  background: var(--surface-recessed);
+  border: 1px solid var(--border);
+}
+.self-improvement-editor textarea:focus {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.self-improvement-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-block: 4px;
+}
+.self-improvement-preview img {
+  max-width: 100%;
+  max-height: 42px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.self-improvement-preview [aria-expanded="true"] img {
+  max-height: 32dvh;
 }
 .self-improvement-outline {
   position: fixed;
-  border-radius: 3px;
+  border-radius: 4px;
   outline: 2px solid var(--primary);
   outline-offset: 1px;
   background: color-mix(in oklab, var(--primary) 10%, transparent);
   pointer-events: none;
 }
-.self-improvement-picked-ring {
-  position: fixed;
-  z-index: 49;
-  border-radius: 3px;
-  outline: 2px solid var(--primary);
-  outline-offset: 1px;
-  pointer-events: none;
+.self-improvement-outline span,
+.self-improvement-number {
+  display: grid;
+  place-items: center;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+.self-improvement-outline span {
+  position: absolute;
+  top: -7px;
+  left: -7px;
+  box-shadow: 0 0 0 2px var(--popover);
 }
