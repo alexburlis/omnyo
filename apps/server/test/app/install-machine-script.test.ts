@@ -426,7 +426,7 @@ afterEach(() => {
 
 const describeOnPosix = process.platform === "win32" ? describe.skip : describe;
 
-describeOnPosix("machine install script", { timeout: 15_000 }, () => {
+describeOnPosix("machine install script", () => {
   it.each([
     { uid: 0, unset: true },
     { uid: 501, unset: true },
@@ -1481,7 +1481,10 @@ fi
       "Setting up this machine as host-test for https://coordinator.example",
     );
     expect(result.stdout).toContain("already joined");
-    expect(result.stdout).toContain("  ●  Omnyo machine is ready");
+    expect(result.stdout).toContain("  ●  Omnyo machine connected");
+    expect(existsSync(join(fixture.dataDir, "macos-setup-request.json"))).toBe(
+      false,
+    );
     expect(existsSync(join(fixture.dataDir, "enrollment-argv"))).toBe(false);
     expect(
       readFileSync(join(fixture.binDir, "curl-config.log"), "utf8"),
@@ -1709,9 +1712,13 @@ fi
     expect(firstResult.stdout).toContain(
       "Waiting for the launch agent to connect",
     );
-    expect(firstResult.stdout).toContain("  ●  Omnyo machine is ready");
+    expect(firstResult.stdout).toContain("  ●  Omnyo machine connected");
+    expect(firstResult.stdout).toContain("Limited setup");
+    expect(firstResult.stdout).toContain("Finish setup");
     expect(secondResult.status, secondResult.stderr).toBe(1);
     expect(secondResult.stderr).toContain("already has an owner");
+    expect(secondResult.stderr).toContain("Finish setup");
+    expect(secondResult.stderr).not.toContain("--uninstall");
     expect(firstResult.stdout).toContain("server  https://coordinator.example");
     expect(firstResult.stdout).toContain(
       "service " +
@@ -1852,58 +1859,70 @@ fi
     }
   });
 
-  it("falls back to direct node in the macOS launch agent when Omnyo.app bundle is unset", () => {
-    const directFixture = createFixture();
-    writeJoinedState(directFixture);
-    writeServerInstallTools(directFixture, 200);
-    writeExecutable(
-      join(directFixture.binDir, "uname"),
-      "#!/bin/sh\necho Darwin\n",
-    );
+  it.each(["unset", "cli"])(
+    "uses direct Node without app permissions for macOS setup mode %s",
+    (mode) => {
+      const directFixture = createFixture();
+      writeJoinedState(directFixture);
+      writeServerInstallTools(directFixture, 200);
+      writeExecutable(
+        join(directFixture.binDir, "uname"),
+        "#!/bin/sh\necho Darwin\n",
+      );
 
-    const directSupervisorDir = join(
-      directFixture.dataDir,
-      "npm/lib/node_modules/omnyo-app/dist",
-    );
+      const directSupervisorDir = join(
+        directFixture.dataDir,
+        "npm/lib/node_modules/omnyo-app/dist",
+      );
 
-    mkdirSync(directSupervisorDir, { recursive: true });
-    writeFileSync(join(directSupervisorDir, "launchd-supervisor.mjs"), "");
-    writeExecutable(
-      join(directFixture.binDir, "launchctl"),
-      `#!/bin/sh
+      mkdirSync(directSupervisorDir, { recursive: true });
+      writeFileSync(join(directSupervisorDir, "launchd-supervisor.mjs"), "");
+      writeExecutable(
+        join(directFixture.binDir, "launchctl"),
+        `#!/bin/sh
 if [ "$1" = bootstrap ]; then
   port=$(sed -n '1p' "${join(directFixture.dataDir, "host-daemon-port")}")
   OMNYO_DATA_DIR="${directFixture.dataDir}" "${join(directFixture.dataDir, "npm/bin/omnyo-app")}" host-daemon --host-daemon-port "$port" --server-url https://coordinator.example >/dev/null 2>&1 &
   echo $! >"${join(directFixture.dataDir, "service-daemon.pid")}"
 fi
 `,
-    );
-
-    const directResult = runScript([...BOOTSTRAP_ARGS], directFixture, {
-      OMNYO_MACOS_APP_BUNDLE: "",
-    });
-
-    const directPidFile = join(directFixture.dataDir, "service-daemon.pid");
-
-    try {
-      expect(directResult.status, directResult.stderr).toBe(0);
-
-      const directPlist = readFileSync(
-        join(
-          directFixture.homeDir,
-          "Library/LaunchAgents/app.omnyo.host-daemon.coordinator-example-host-test.plist",
-        ),
-        "utf8",
       );
 
-      expect(directPlist).not.toContain("ELECTRON_RUN_AS_NODE");
-      expect(directPlist).not.toContain("launchd-supervisor.mjs");
-    } finally {
-      if (existsSync(directPidFile)) {
-        spawnSync("kill", [readFileSync(directPidFile, "utf8").trim()]);
+      const appBundle = join(directFixture.dataDir, "Omnyo.app");
+      const appExec = join(appBundle, "Contents/MacOS/Omnyo");
+      mkdirSync(dirname(appExec), { recursive: true });
+      writeExecutable(appExec, "#!/bin/sh\nexit 0\n");
+
+      const directResult = runScript(
+        [...BOOTSTRAP_ARGS],
+        directFixture,
+        mode === "cli"
+          ? { OMNYO_MACOS_SETUP: "cli", OMNYO_MACOS_APP_BUNDLE: appBundle }
+          : { OMNYO_MACOS_APP_BUNDLE: "" },
+      );
+
+      const directPidFile = join(directFixture.dataDir, "service-daemon.pid");
+
+      try {
+        expect(directResult.status, directResult.stderr).toBe(0);
+
+        const directPlist = readFileSync(
+          join(
+            directFixture.homeDir,
+            "Library/LaunchAgents/app.omnyo.host-daemon.coordinator-example-host-test.plist",
+          ),
+          "utf8",
+        );
+
+        expect(directPlist).not.toContain("ELECTRON_RUN_AS_NODE");
+        expect(directPlist).not.toContain("launchd-supervisor.mjs");
+      } finally {
+        if (existsSync(directPidFile)) {
+          spawnSync("kill", [readFileSync(directPidFile, "utf8").trim()]);
+        }
       }
-    }
-  });
+    },
+  );
 
   it("refuses replacing a V1 macOS agent when its recorded port differs", () => {
     const fixture = createFixture();

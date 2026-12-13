@@ -78,6 +78,7 @@ it("packs the canonical worker role with its state helper and verifiable private
       "omnyo-host-daemon.js",
       "omnyo.js",
       "machine-state.mjs",
+      "launchd-supervisor.mjs",
       "state-admission.mjs",
     ])
       await writeFile(
@@ -153,7 +154,7 @@ it("packs the canonical worker role with its state helper and verifiable private
       "omnyo-app": "dist/omnyo-app.js",
       "omnyo-host-daemon": "dist/omnyo-host-daemon.js",
     });
-    await writeFile(join(packaged, "dist/machine-state.mjs"), "tampered");
+    await writeFile(join(packaged, "dist/launchd-supervisor.mjs"), "tampered");
     await expect(
       verifyWorkerRuntimeIdentity(packaged, identity),
     ).rejects.toThrow("digest mismatch");

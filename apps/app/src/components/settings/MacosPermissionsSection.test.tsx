@@ -60,6 +60,51 @@ afterEach(() => {
 });
 
 describe("MacosPermissionsSection", () => {
+  it("finishes setup on the selected remote Mac without opening local settings or forcing a restart", async () => {
+    const openMacosPrivacySettings = vi.fn(async () => ({ opened: true }));
+    const repairMacosLaunchAgent = vi.fn();
+    const onRecheck = vi.fn();
+
+    const worker = makePermissions({
+      workerSetup: "available",
+      fullDiskAccess: { status: "denied" },
+      launchAgentAttribution: {
+        ...makePermissions().launchAgentAttribution,
+        status: "standaloneNode",
+        appBundleInstalled: false,
+      },
+    });
+
+    const props = {
+      hostId: "host_air",
+      hostName: "MacBook Air",
+      isThisMachine: false,
+      hostsApi: { openMacosPrivacySettings, repairMacosLaunchAgent },
+      onRecheck,
+    };
+
+    const view = render(
+      <MacosPermissionsSection {...props} permissions={worker} />,
+    );
+
+    expect(screen.getByText("Optional")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+    await waitFor(() => expect(onRecheck).toHaveBeenCalled());
+    expect(openMacosPrivacySettings).toHaveBeenCalledWith({
+      hostId: "host_air",
+      permission: "workerSetup",
+    });
+    view.rerender(
+      <MacosPermissionsSection
+        {...props}
+        permissions={{ ...worker, workerSetup: "waitingForIdle" }}
+      />,
+    );
+    expect(screen.getByText("Waiting for idle")).toBeTruthy();
+    expect(screen.queryByText("Restart now")).toBeNull();
+    expect(repairMacosLaunchAgent).not.toHaveBeenCalled();
+  });
+
   it("renders granted status and signed app attribution without warnings", () => {
     render(
       <MacosPermissionsSection

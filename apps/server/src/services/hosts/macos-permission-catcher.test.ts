@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { threads } from "@omnyo/db";
+import { hosts, threads } from "@omnyo/db";
 import type { HostDaemonEventEnvelope } from "@omnyo/host-daemon-contract";
 import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
 import { afterEach, describe, expect, it } from "vitest";
@@ -484,6 +484,49 @@ describe("macos permission catcher runtime & routes", () => {
     expect(grantedBody.overall).toBe("ready");
     expect(grantedBody.screenRecording).toEqual({ status: "granted" });
     expect(grantedBody.caughtIssues).toEqual([]);
+  });
+
+  it("opens setup on the paired worker only and refuses the primary Mac", async () => {
+    harness = await createTestAppHarness();
+    const primary = seedHostSession(harness.deps, { name: "Mac Pro" });
+    seedPrimaryHost(harness.deps, primary.host.id);
+
+    const { host, session } = seedHostSession(harness.deps, {
+      name: "MacBook Air",
+    });
+
+    harness.deps.db
+      .update(hosts)
+      .set({ machineProviderId: "manual" })
+      .where(eq(hosts.id, host.id))
+      .run();
+    const commands: unknown[] = [];
+    registerHostRpcResponder(harness, {
+      hostId: host.id,
+      sessionId: session.id,
+      handle: (request) => {
+        commands.push(request.command);
+
+        return { ok: true, result: { opened: true } };
+      },
+    });
+    const app = harness.app;
+
+    const setup = (id: string) =>
+      app.request(`/api/v1/hosts/${id}/macos-permissions/open-settings`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ permission: "workerSetup" }),
+      });
+
+    expect((await setup(primary.host.id)).status).toBe(400);
+    expect((await setup(host.id)).status).toBe(200);
+    expect(commands).toEqual([
+      {
+        type: "host.macos_permissions.open_settings",
+        permission: "workerSetup",
+      },
+    ]);
   });
 
   it("catches host RPC EPERM errors through callHostOnlineRpcForWork and exposes them in GET /hosts/:id/macos-permissions", async () => {

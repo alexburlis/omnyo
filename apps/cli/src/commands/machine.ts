@@ -230,6 +230,31 @@ export function registerMachineCommands(
 
   registerMachineEnvironmentCommands(machine, getUrl);
   machine
+    .command("setup <id-or-name>")
+    .description("Continue setup on an already paired Mac")
+    .action(
+      action(async (target: string) => {
+        const serverUrl = getUrl();
+
+        const hostId = await resolveMachineHostId({
+          serverUrl,
+          target,
+          requireConnected: true,
+        });
+
+        const { opened } = await createCliOmnyoSdk(
+          serverUrl,
+        ).hosts.openMacosPrivacySettings({ hostId, permission: "workerSetup" });
+
+        if (!opened)
+          throw new Error(
+            "Sign in on the paired Mac and check that its worker is up to date.",
+          );
+        console.log(`Continue setup on ${hostId}.`);
+      }),
+    );
+
+  machine
     .command("housekeeping <id-or-name>")
     .description(
       "Show the last idle-session cleanup check and why sessions remain",

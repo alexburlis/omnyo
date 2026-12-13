@@ -133,6 +133,9 @@ export interface CommandDispatchOptions {
   ) => Promise<void>;
   ensureConnectTunnelIdentity?: () => Promise<HostDaemonConnectTunnelIdentity>;
   serverMove?: ServerMoveService;
+  macosWorkerSetup?:
+    | import("./macos-worker-setup.js").MacosWorkerSetup
+    | undefined;
   runtimeUpdateOwnCommands?: number;
   runtimeUpdatePluginBlockers?: () => string[];
   closeRuntimeUpdatePluginLeases?: (

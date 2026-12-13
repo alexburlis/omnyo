@@ -281,6 +281,50 @@ describe("MacosPermissionsCatcherBannerView", () => {
     expect(repairMacosLaunchAgent).toHaveBeenCalledTimes(1);
   });
 
+  const protectedFolderIssue = {
+    permission: "fullDiskAccess" as const,
+    source: "tool" as const,
+    summary: "Access denied",
+    detail: "Protected folder unavailable.",
+    threadId: "thr_here",
+    targetPath: null,
+    detectedAt: makePermissions().checkedAt,
+    occurrenceCount: 1,
+  };
+
+  it("routes a guided worker to its own setup instead of requesting a direct restart", () => {
+    const permissions = makePermissions({
+      workerSetup: "waitingForIdle",
+      launchAgentAttribution: {
+        ...makePermissions().launchAgentAttribution,
+        status: "standaloneNode",
+        canRepairInApp: true,
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <MacosPermissionsCatcherBannerView
+          alert={{ host: macHost, permissions, issue: protectedFolderIssue }}
+          isThisMachine={false}
+          hostsApi={{
+            openMacosPrivacySettings: vi.fn(),
+            repairMacosLaunchAgent: vi.fn(),
+          }}
+          onRecheck={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(
+      screen
+        .getByRole("link", { name: "Review permissions" })
+        .getAttribute("href"),
+    ).toBe("/settings/machines/host_mac#macos-permissions");
+    expect(
+      screen.queryByRole("button", { name: "Fix background service" }),
+    ).toBeNull();
+  });
+
   it("links a worker missing Omnyo.app to its own permission section without opening this Mac", () => {
     const openMacosPrivacySettings = vi.fn();
 
@@ -294,21 +338,10 @@ describe("MacosPermissionsCatcherBannerView", () => {
       },
     });
 
-    const issue = {
-      permission: "fullDiskAccess" as const,
-      source: "tool" as const,
-      summary: "Access denied",
-      detail: "Protected folder unavailable.",
-      threadId: "thr_here",
-      targetPath: null,
-      detectedAt: permissions.checkedAt,
-      occurrenceCount: 1,
-    };
-
     render(
       <MemoryRouter>
         <MacosPermissionsCatcherBannerView
-          alert={{ host: macHost, permissions, issue }}
+          alert={{ host: macHost, permissions, issue: protectedFolderIssue }}
           isThisMachine={false}
           hostsApi={{ openMacosPrivacySettings }}
           onRecheck={vi.fn()}

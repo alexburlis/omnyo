@@ -12,6 +12,7 @@ import {
   macosPermissionDisplayLabel,
   type MacosPermissionsActionClient,
   useMacosPermissionsActions,
+  workerSetupProgress,
 } from "@/hooks/queries/macos-permissions-queries";
 
 export interface MacosPermissionsSectionProps {
@@ -143,13 +144,26 @@ export function MacosPermissionsSection({
     ? "Open System Settings"
     : `Open settings on ${hostName}`;
 
-  const fda = fullDiskAccessPresentation(fdaStatus, attribution.status);
+  const guide = permissions.workerSetup
+    ? workerSetupProgress(permissions.workerSetup, hostName)
+    : null;
+
+  const fda =
+    guide && fdaStatus === "denied"
+      ? {
+          tone: "neutral" as const,
+          statusLabel: "Optional",
+          detail:
+            "Full Disk Access lets agents read and change protected folders. Ordinary projects can work without it.",
+        }
+      : fullDiskAccessPresentation(fdaStatus, attribution.status);
 
   const {
     actionError,
     canDismissCaughtIssue,
     canOpenSettingsForPermission,
     canRepairLaunchAgent,
+    finishWorkerSetup,
     dismissCaughtIssue,
     dismissing,
     openPrivacySettings,
@@ -218,6 +232,37 @@ export function MacosPermissionsSection({
       }
     >
       <StatusList label={`macOS permissions for ${hostName}`}>
+        {guide && (
+          <StatusRow
+            title="Mac setup"
+            tone={
+              guide.busy
+                ? "pending"
+                : permissions.workerSetup === "repairNeeded"
+                  ? "warning"
+                  : "neutral"
+            }
+            status={guide.label}
+            detail={guide.detail}
+            actions={
+              <Button
+                type="button"
+                size="xs"
+                variant={
+                  permissions.workerSetup === "complete" ? "outline" : "default"
+                }
+                disabled={guide.busy}
+                onClick={() => void finishWorkerSetup()}
+              >
+                {guide.busy
+                  ? "In progress…"
+                  : permissions.workerSetup === "complete"
+                    ? "Review setup"
+                    : "Finish setup"}
+              </Button>
+            }
+          />
+        )}
         <StatusRow
           tone={fda.tone}
           title="Full Disk Access"
@@ -228,6 +273,7 @@ export function MacosPermissionsSection({
               : fda.detail
           }
           actions={
+            !(guide && attribution.status === "standaloneNode") &&
             canOpenSettingsForPermission("fullDiskAccess") ? (
               <Button
                 type="button"
@@ -244,9 +290,13 @@ export function MacosPermissionsSection({
           tone={attributionView.tone}
           title="Background service identity"
           status={attributionView.statusLabel}
-          detail={attributionView.detail}
+          detail={
+            guide && (attribution.status === "standaloneNode" || replacedApp)
+              ? "Use Mac setup to switch this service to the signed Omnyo app when the Mac is idle."
+              : attributionView.detail
+          }
           actions={
-            canRepairLaunchAgent ? (
+            !guide && canRepairLaunchAgent ? (
               <Button
                 type="button"
                 size="xs"
