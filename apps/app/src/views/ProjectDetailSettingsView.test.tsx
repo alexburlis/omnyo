@@ -12,6 +12,7 @@ import {
   makeHost,
   makeThreadListEntry,
 } from "@omnyo/test-helpers/domain-fixtures";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sdk } from "@/lib/sdk";
@@ -135,15 +136,17 @@ function renderView(projectId = "proj_omnyo") {
   const { wrapper } = createQueryClientTestHarness();
 
   return render(
-    <MemoryRouter initialEntries={[`/settings/projects/${projectId}`]}>
-      <Routes>
-        <Route
-          path={SETTINGS_PROJECT_ROUTE_PATH}
-          element={<ProjectDetailSettingsView />}
-        />
-        <Route path="/settings/projects" element={<p>Projects list</p>} />
-      </Routes>
-    </MemoryRouter>,
+    <TooltipProvider>
+      <MemoryRouter initialEntries={[`/settings/projects/${projectId}`]}>
+        <Routes>
+          <Route
+            path={SETTINGS_PROJECT_ROUTE_PATH}
+            element={<ProjectDetailSettingsView />}
+          />
+          <Route path="/settings/projects" element={<p>Projects list</p>} />
+        </Routes>
+      </MemoryRouter>
+    </TooltipProvider>,
     { wrapper },
   );
 }
@@ -194,6 +197,7 @@ describe("ProjectDetailSettingsView", () => {
     );
     renderView();
     await screen.findByRole("heading", { name: "Omnyo" });
+    expect(screen.getByText("Machine capabilities")).toBeDefined();
     expect(screen.getByText(/2 of 2 machines/)).toBeDefined();
     expect(screen.queryByRole("link", { name: sandbox.name })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show all machines" }));

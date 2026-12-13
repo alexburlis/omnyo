@@ -1,3 +1,4 @@
+import { CapabilityInventory } from "@/components/settings/CapabilityInventory";
 import { ProjectIconSettings } from "@/components/project/ProjectIconSettings";
 import { ScopedMachineEnvironmentSettings } from "@/components/settings/MachineEnvironmentSettings";
 import { ShowMoreToggle } from "@/components/settings/ShowMoreToggle";
@@ -484,6 +485,11 @@ export function ProjectDetailSettingsView() {
             />
           ) : null}
         </SettingsSection>
+
+        <CapabilityInventory
+          projectId={project.id}
+          hosts={everyHost.filter((h) => configuredHostIds.has(h.id))}
+        />
 
         <SettingsSection
           title="Thread defaults"

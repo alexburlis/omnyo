@@ -31,7 +31,12 @@ import {
 } from "../constants.js";
 import { workspaceContentSearch } from "../services/environments/content-search.js";
 import { ApiError } from "../errors.js";
-import { getRequestPrincipal } from "../request-context.js";
+import {
+  getRequestPrincipal,
+  requireOwnerRole,
+  assertNotMachineOrAnonymousGate,
+} from "../request-context.js";
+import { readEnvironmentCapabilities } from "../services/providers/capability-inventory.js";
 import { requestEnvironmentRemoval } from "../services/environments/environment-engine.js";
 import {
   toEnvironmentResponse,
@@ -304,6 +309,23 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
   });
 
   const routes = publicApiRoutes.environments;
+  get(routes.capabilities, async (context) => {
+    const owner = requireOwnerRole(context, "inspect provider capabilities");
+    assertNotMachineOrAnonymousGate(
+      context,
+      "Open capabilities in an owner session.",
+    );
+    context.header("Cache-Control", "private, no-store");
+
+    return context.json(
+      await readEnvironmentCapabilities(
+        deps,
+        context.req.param("id"),
+        owner.userId,
+        context.req.raw.signal,
+      ),
+    );
+  });
   post(routes.cleanup, (context, query) => {
     const environment = requireEnvironment(
       deps.db,

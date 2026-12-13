@@ -38,6 +38,7 @@ import {
   terminalResizeRequestSchema,
   updateEnvironmentRequestSchema,
   updateTerminalRequestSchema,
+  type EnvironmentCapabilities,
   type EnvironmentActionApiError,
   type EnvironmentActionResponse,
   type EnvironmentArchiveThreadsResponse,
@@ -131,6 +132,10 @@ export const terminalsRoutes = {
 };
 
 export const environmentsRoutes = {
+  capabilities: getRoute(
+    "/environments/:id/capabilities",
+    jsonResponse<EnvironmentCapabilities>(),
+  ),
   cleanup: postRoute(
     "/environments/:id/cleanup",
     optionalQueryRequest(cleanupEnvironmentQuerySchema),

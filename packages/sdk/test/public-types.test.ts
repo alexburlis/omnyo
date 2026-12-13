@@ -258,6 +258,7 @@ type ExpectedRealtimeKey = "subscribe";
 type ExpectedEnvironmentsKey =
   | "experimental_cleanup"
   | "archiveThreads"
+  | "capabilities"
   | "commit"
   | "contentSearch"
   | "delete"

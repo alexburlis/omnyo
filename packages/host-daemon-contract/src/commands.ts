@@ -1,3 +1,7 @@
+import {
+  inventoryProvider,
+  inventoryResultSchema,
+} from "./capability-inventory.js";
 import { hostDaemonExecutionContextSchema } from "./execution-isolation.js";
 import {
   claudeProfileIdSchema,
@@ -2156,6 +2160,38 @@ export const hostDaemonCommandRegistry = {
       .object({ type: z.literal("host.macos_spotlight.open_settings") })
       .strict(),
     macosOpenSpotlightSettingsResultSchema,
+    false,
+  ),
+  "host.capabilities_v1": onlineRpc(
+    "host.capabilities_v1",
+    z
+      .object({
+        type: z.literal("host.capabilities_v1"),
+        workspaceContext: workspaceContextSchema,
+        providers: z
+          .array(
+            z
+              .object({
+                provider: inventoryProvider,
+                bridgeLaunch: hostDaemonBridgeLaunchSchema,
+              })
+              .strict(),
+          )
+          .max(2),
+        acp: z
+          .array(
+            z
+              .object({
+                command: z.string().min(1),
+                cwd: z.string().optional(),
+              })
+              .strict(),
+          )
+          .max(128),
+        profiles: z.boolean(),
+      })
+      .strict(),
+    inventoryResultSchema,
     false,
   ),
   "host.detect_provider_clis": onlineRpc(

@@ -141,7 +141,7 @@ function unavailable(): never {
 
 type HostSupportStatus = "supported" | "host-disconnected" | "unsupported";
 
-function hostSupportStatus(
+export function hostSupportStatus(
   deps: WorkSessionDeps,
   hostId: string,
 ): HostSupportStatus {
