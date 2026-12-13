@@ -188,7 +188,10 @@ import {
   resolveMacosAppBundleForDrag,
   resolveMacosSpotlightDragPaths,
 } from "../src/macos-permission-guidance.js";
-import { OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL } from "../src/macos-permission-guidance-ipc.js";
+import {
+  OMNYO_DESKTOP_MACOS_GUIDANCE_DISMISS_CHANNEL,
+  OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL,
+} from "../src/macos-permission-guidance-ipc.js";
 
 describe("macos permission guidance", () => {
   it("resolves enclosing Omnyo app bundle from execPath and strips .app suffix", () => {
@@ -312,6 +315,7 @@ describe("macos permission guidance", () => {
     expect(html).toContain('data-drag-app-tile="true"');
     expect(html).toContain('draggable="true"');
     expect(html).toContain('data-action="reveal"');
+    expect(html).not.toContain('data-action="check"');
     expect(html).toContain('data-action="dismiss"');
     expect(html).toContain("Drag Omnyo &lt;Dev&gt; into Full Disk Access");
   });
@@ -392,6 +396,75 @@ describe("createMacosPermissionGuidanceController", () => {
       )?.size ?? 0,
     ).toBe(0);
   });
+
+  it.each(["check", "skip", "preload-error", "drag-error"] as const)(
+    "returns %s from the worker panel only, independently of dragging",
+    (action) => {
+      const onWorkerPanelClosed = vi.fn();
+
+      const controller = createMacosPermissionGuidanceController({
+        preloadPath: "/tmp/preload.js",
+        iconPath: "/tmp/icon.png",
+        onWorkerPanelClosed,
+      });
+
+      controller.openSettingsWithGuidance("fullDiskAccess");
+      const win = electronTestState.instances[0]!;
+      const html = decodeURIComponent(String(win.loadURL.mock.calls[0]?.[0]));
+      expect(html).toContain('data-action="check"');
+      expect(html).toContain('data-drag-app-tile="true"');
+      expect(electronTestState.openExternal).toHaveBeenCalledWith(
+        MACOS_PRIVACY_PANE_META.fullDiskAccess.url,
+      );
+      expect(electronTestState.showItemInFolder).not.toHaveBeenCalled();
+      const sender = { id: win.webContents.id, startDrag: vi.fn() };
+
+      const send = (channel: string, id: number, value?: string) => {
+        for (const listener of electronTestState.ipcHandlers.get(channel) ?? [])
+          listener({ sender: { ...sender, id } }, value);
+      };
+
+      send(
+        OMNYO_DESKTOP_MACOS_GUIDANCE_DISMISS_CHANNEL,
+        sender.id + 1,
+        "check",
+      );
+
+      if (action === "drag-error") {
+        sender.startDrag.mockImplementationOnce(() => {
+          throw new Error("Cannot drag");
+        });
+        send(OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL, sender.id);
+        expect(onWorkerPanelClosed).toHaveBeenCalledExactlyOnceWith(
+          "unavailable",
+        );
+
+        return;
+      }
+
+      send(OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL, sender.id);
+      expect(sender.startDrag).toHaveBeenCalledWith(
+        expect.objectContaining({ file: "/Applications/Omnyo.app" }),
+      );
+      expect(onWorkerPanelClosed).not.toHaveBeenCalled();
+
+      if (action === "preload-error") win.webContents.emit("preload-error");
+      else
+        send(
+          OMNYO_DESKTOP_MACOS_GUIDANCE_DISMISS_CHANNEL,
+          sender.id,
+          action === "skip" ? undefined : "check",
+        );
+      expect(onWorkerPanelClosed).toHaveBeenCalledExactlyOnceWith(
+        action === "preload-error" ? "unavailable" : action,
+      );
+      expect(
+        electronTestState.ipcHandlers.get(
+          OMNYO_DESKTOP_MACOS_GUIDANCE_DISMISS_CHANNEL,
+        )?.size,
+      ).toBe(0);
+    },
+  );
 
   it("filters and deduplicates Spotlight drag folder paths and opens Spotlight settings", () => {
     expect(

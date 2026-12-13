@@ -29,6 +29,12 @@ window.addEventListener("DOMContentLoaded", () => {
     ipcRenderer.send(OMNYO_DESKTOP_MACOS_GUIDANCE_REVEAL_IN_FINDER_CHANNEL);
   });
 
+  document
+    .querySelector('button[data-action="check"]')
+    ?.addEventListener("click", () => {
+      ipcRenderer.send(OMNYO_DESKTOP_MACOS_GUIDANCE_DISMISS_CHANNEL, "check");
+    });
+
   const dismissButton = document.querySelector<HTMLButtonElement>(
     'button[data-action="dismiss"]',
   );

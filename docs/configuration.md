@@ -2602,7 +2602,12 @@ worker reconnects. If the switch times out, it attempts to restore its own
 unchanged configuration. Check Login Items & Extensions if macOS blocks it.
 
 Full Disk Access is optional. Grant it locally only if agents need protected
-folders. Review any Spotlight exclusions on that Mac. Excluded folders
+folders. Choose **Open Settings**, then drag the Omnyo tile from the floating
+setup panel into Full Disk Access. Turn on Omnyo and choose **Check access**.
+If Omnyo is listed already, just turn it on. **Show in Finder** is available
+if you need it or the installed app predates the drag panel.
+
+Review any Spotlight exclusions on that Mac. Excluded folders
 disappear from Spotlight search. Setup never changes indexing or requests an
 administrator password.
 

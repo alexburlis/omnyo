@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
-import { hostname } from "node:os";
+import { mkdtemp, rm } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
-import { bundle } from "./macos-worker-app.js";
+import { bundle, executable, verifyWorkerApp } from "./macos-worker-app.js";
 import { openMacosPrivacySettings } from "./macos-launch-agent-repair.js";
 import {
   inspectMacosSpotlight,
@@ -90,6 +92,84 @@ export async function verifyWorkerChild(dataDir: string) {
   );
 }
 
+async function requestWorkerDragPanel() {
+  await verifyWorkerApp();
+
+  if (!consoleActive()) return "skip";
+  let profile: string | undefined;
+
+  try {
+    const marker = await run(
+      "/usr/bin/plutil",
+      [
+        "-extract",
+        "OmnyoWorkerDragPanel",
+        "raw",
+        "-o",
+        "-",
+        join(bundle, "Contents/Info.plist"),
+      ],
+      { timeout: 5000 },
+    );
+
+    if (marker.stdout.trim() !== "1") return "unavailable";
+
+    profile = await mkdtemp(join(tmpdir(), "omnyo-worker-panel-"));
+    const { HOME, USER, LOGNAME, TMPDIR, LANG } = process.env;
+
+    const { stdout } = await run(
+      executable,
+      ["--omnyo-worker-full-disk-access", `--user-data-dir=${profile}`],
+      {
+        timeout: 620_000,
+        env: {
+          HOME,
+          USER,
+          LOGNAME,
+          TMPDIR,
+          LANG,
+          PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+        },
+      },
+    );
+
+    const replies = stdout
+      .split(/\r?\n/u)
+      .filter((line) => line.startsWith("omnyo-worker-panel:"));
+
+    if (replies.length !== 1) return "unavailable";
+
+    if (replies[0] === "omnyo-worker-panel:check") return "check";
+
+    if (replies[0] === "omnyo-worker-panel:skip") return "skip";
+
+    return "unavailable";
+  } catch {
+    return "unavailable";
+  } finally {
+    if (profile) await rm(profile, { recursive: true, force: true });
+  }
+}
+
+async function guideWithFinder() {
+  if (
+    !(await ask(
+      "The drag panel is unavailable in this copy of Omnyo. You can drag the app from Finder instead.",
+      "Skip",
+      "Show in Finder",
+    ))
+  )
+    return false;
+  await run("/usr/bin/open", ["-R", bundle]);
+  await openMacosPrivacySettings({ permission: "fullDiskAccess" });
+
+  return ask(
+    "Drag Omnyo from Finder into Full Disk Access and turn it on.",
+    "Later",
+    "Check access",
+  );
+}
+
 export async function guideProtectedFolders() {
   if (
     !(await ask(
@@ -99,15 +179,12 @@ export async function guideProtectedFolders() {
     ))
   )
     return "skipped";
-  await run("/usr/bin/open", ["-R", bundle]);
-  await openMacosPrivacySettings({ permission: "fullDiskAccess" });
+
+  const choice = await requestWorkerDragPanel();
 
   if (
-    !(await ask(
-      "Drag Omnyo from Finder into Full Disk Access and turn it on. Approve the change in macOS, then check access here. You can finish later if macOS asks you to reopen the app.",
-      "Later",
-      "Check access",
-    ))
+    choice === "skip" ||
+    (choice === "unavailable" && !(await guideWithFinder()))
   )
     return "skipped";
 
