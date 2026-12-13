@@ -22,7 +22,10 @@ import { createRegisteredPrivatePlacement } from "../environments/bot-placement-
 import type { PlacementIntent } from "../environments/bot-placement.js";
 import { callPluginHostRpc } from "../plugins/plugin-host-rpc.js";
 import type { createBotSourceRegistry } from "../plugins/bot-source-registry.js";
-import { createBotSubmissions } from "./bot-submissions.js";
+import {
+  createBotSubmissions,
+  createValidatedBotLedger,
+} from "./bot-submissions.js";
 import { assertModelAllowedForProvider } from "./thread-execution-override.js";
 import { readScheduledInput } from "./scheduled-input.js";
 import { botDigest, type ResolveBotPolicy } from "./bot-ledger.js";
@@ -691,7 +694,10 @@ export function createPrivateAskRuntime(
       ...(grantCaller &&
         !investigation && {
           scheduled(ownerId: string, sessionId: string) {
-            const owner = () => grantCaller(ownerId, sessionId);
+            const boundOwner = ownerId,
+              boundGrantSession = sessionId;
+
+            const owner = () => grantCaller(boundOwner, boundGrantSession);
             const api = bind(owner, undefined, undefined, true);
 
             const host = (hostId: string, model?: string) => {
@@ -722,6 +728,7 @@ export function createPrivateAskRuntime(
                 });
 
               return {
+                storeId: readCoordinatorStoreId(db) ?? changed(),
                 hostIdentity: current.instanceId,
                 launcherRevision: launcher(hostId)?.digest ?? null,
               };
@@ -730,6 +737,203 @@ export function createPrivateAskRuntime(
             return {
               ...api,
               host,
+              async upkeep({
+                ownerId,
+                sessionId,
+                attemptId,
+                intent,
+                zone,
+                cap,
+                current,
+              }) {
+                if (ownerId !== boundOwner || sessionId !== boundGrantSession)
+                  return changed();
+                const { actor } = owner();
+                const pool = registry.privatePool();
+                const { route, grants } = intent;
+                const grant = grants[0];
+                const host = session(route.hostId);
+
+                if (
+                  owner().userId !== ownerId ||
+                  !pool ||
+                  !host ||
+                  host.instanceId !== route.hostIdentity ||
+                  intent.storeId !== readCoordinatorStoreId(db) ||
+                  !!intent.executionConfinement ||
+                  intent.policyRevision !== 3 ||
+                  !grant ||
+                  grants.length !== 1 ||
+                  grant.issuer !== "automations" ||
+                  grant.operation !== "private.ask" ||
+                  grant.resourceId !== intent.projectId ||
+                  grant.accountId !== route.accountId ||
+                  route.providerId !== "codex" ||
+                  route.tools.length ||
+                  route.roots.length ||
+                  route.credentialRefs.length ||
+                  route.destinations.length ||
+                  route.environment !== "text" ||
+                  route.profileId !== null ||
+                  !intent.rule ||
+                  !intent.rule.id ||
+                  intent.parentId ||
+                  intent.rootId ||
+                  intent.mode !== "unattended" ||
+                  intent.audience !== "private" ||
+                  intent.purpose !== "upkeep" ||
+                  intent.kind !== "text" ||
+                  !attemptId ||
+                  intent.attemptId !== attemptId ||
+                  intent.operationKey !== "upkeep/" + attemptId ||
+                  ![1, 2].includes(cap) ||
+                  !current()
+                )
+                  return changed();
+
+                const original = botDigest(intent);
+
+                const account = await pool.review(
+                  grant.accountId,
+                  ownerId,
+                  AbortSignal.timeout(15000),
+                );
+
+                const active = () =>
+                  current() &&
+                  registry.privatePool() === pool &&
+                  owner().actor === actor &&
+                  host.id === session(route.hostId)?.id &&
+                  launcher(route.hostId)?.digest === route.launcherRevision &&
+                  grant.connectionRevision === revision(account) &&
+                  route.allowanceId === revision(account) &&
+                  route.accountRevision === account.revision &&
+                  account.validUntil > Date.now() &&
+                  botDigest(intent) === original;
+
+                if (!active()) return changed();
+
+                const { ledger } = createValidatedBotLedger(
+                  deps,
+                  ownerId,
+                  actor,
+                  (candidate, principal) => {
+                    if (
+                      principal !== actor ||
+                      botDigest(candidate) !== original ||
+                      !active()
+                    )
+                      return { kind: "held", reason: denied };
+
+                    const manual = db
+                      .select({ id: botReservations.id })
+                      .from(botReservations)
+                      .where(
+                        and(
+                          eq(botReservations.workspaceId, intent.workspaceId),
+                          isNull(botReservations.settledAt),
+                        ),
+                      )
+                      .all();
+
+                    return {
+                      kind: "verified",
+                      intentDigest: original,
+                      zone,
+                      unattended: true,
+                      includedOnly: true,
+                      allowance: {
+                        accountId: grant.accountId,
+                        accountRevision: account.revision,
+                        accountIdentity: account.accountIdentity,
+                        routeId: route.routeId,
+                        allowanceId: revision(account),
+                        model: route.model,
+                        upstream: account.upstream,
+                        remaining: 1,
+                        validUntil: account.validUntil,
+                      },
+                      confinement: true,
+                      transcriptFence: true,
+                      manualQueued: manual.some(
+                        (entry) => entry.id !== requestId,
+                      ),
+                      limits: { assignment: cap, wallMs: 60_000 },
+                    };
+                  },
+                  (id, revision, scope, key, role, route) => {
+                    if (
+                      scope.purpose !== "upkeep" ||
+                      scope.operation !== "private.ask" ||
+                      !scope.unattended ||
+                      !scope.rule
+                    )
+                      return changed();
+
+                    const prepared = registry.prepareGrant(
+                      id,
+                      revision,
+                      { ...scope, purpose: "private-ask", rule: null },
+                      key,
+                      role,
+                      route,
+                    );
+
+                    if (prepared.duration !== "project") return changed();
+
+                    return prepared;
+                  },
+                );
+
+                let requestId: string | undefined;
+
+                if (ledger.lookup(actor, intent)) return changed();
+                const receipt = await ledger.reserve(actor, intent);
+                requestId = receipt.requestId;
+
+                if (receipt.state.phase !== "queued") return changed();
+                const id = requestId;
+                let phase: "reserved" | "admitted" | "settled" = "reserved";
+
+                return {
+                  current: () => phase !== "settled" && active(),
+                  admit() {
+                    if (phase !== "reserved" || !active()) return false;
+                    let accepted = false;
+                    ledger.handoff(
+                      id,
+                      ({ intent: issued, deadline }) => {
+                        if (
+                          !active() ||
+                          botDigest(issued) !== original ||
+                          deadline <= Date.now()
+                        )
+                          return changed();
+                        accepted = true;
+                      },
+                      actor,
+                    );
+
+                    if (!accepted) return false;
+                    ledger.record(id, "started");
+                    phase = "admitted";
+
+                    return true;
+                  },
+                  settle(outcome) {
+                    if (phase === "settled") return;
+                    ledger.record(
+                      id,
+                      phase === "reserved"
+                        ? "unstarted"
+                        : outcome === "consumed"
+                          ? "completed"
+                          : "failed",
+                    );
+                    phase = "settled";
+                  },
+                };
+              },
               async reviewModel(
                 hostId: string,
                 accountId: string,

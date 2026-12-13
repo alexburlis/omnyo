@@ -16,6 +16,7 @@ import {
   useRealtimeConnectionState,
 } from "@omnyo/plugin-sdk/app";
 import { SuggestionReview, control } from "./bot-suggestion-review.js";
+import { Upkeep } from "./bot-upkeep-view.js";
 import { Button } from "@/components/ui/button";
 import type {
   Card,
@@ -460,6 +461,10 @@ function PickBot({
           </select>
         </label>
       )}
+      <Upkeep
+        key={choice.assignmentId + ":" + choice.generation}
+        choice={choice}
+      />
       <SuggestionInbox
         key={choice.assignmentId}
         epoch={epoch}

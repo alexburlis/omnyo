@@ -103,6 +103,12 @@ function content(f: Fact | null) {
       {f.conditions && <p>Applies when {f.conditions}</p>}
       {f.exception && <p>Except {f.exception}</p>}
       {f.details && <p>{f.details}</p>}
+      {f.tags.length > 0 && <p>Tags · {f.tags.join(", ")}</p>}
+      {f.links.map((link, index) => (
+        <p key={index}>
+          {link.relation} · {link.id} v{link.version}
+        </p>
+      ))}
     </div>
   ) : (
     <span>No active value</span>
@@ -169,6 +175,131 @@ function label(intent: Intent) {
     case "decide":
       return intent.accept ? "Accept proposal" : "Reject proposal";
   }
+}
+
+function Proposal({
+  proposal: p,
+  canEdit,
+  busy,
+  preview,
+}: {
+  proposal: MemoryPage["pending"][number];
+  canEdit: boolean;
+  busy: boolean;
+  preview: (intent: Intent) => void;
+}) {
+  const { outputs } = p.learning;
+  const [values, setValues] = useState(() => outputs.map((o) => o.fact.value));
+  const [editing, setEditing] = useState(false);
+  const fields = useRef<(HTMLTextAreaElement | null)[]>([]);
+  const opener = useRef<HTMLElement | null>(null);
+  const [error, setError] = useState("");
+  const name = outputs[0]!.fact.subject;
+  const intent = { kind: "decide", candidateId: p.id } as const;
+  const edit = canEdit && p.mode === "reflection";
+  useEffect(() => {
+    if (editing) fields.current[0]?.focus();
+    else opener.current?.focus();
+  }, [editing]);
+
+  function review() {
+    const bad = values.findIndex((v) => !v.trim() || v.trim().length > 400);
+
+    if (bad >= 0) {
+      setError("Enter 1 to 400 characters.");
+      fields.current[bad]?.focus();
+
+      return;
+    }
+
+    preview({ ...intent, accept: true, edited: values.map((v) => v.trim()) });
+  }
+
+  return (
+    <article
+      className="space-y-2"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && editing && !busy) {
+          event.stopPropagation();
+          setEditing(false);
+        }
+      }}
+    >
+      <p>
+        {p.mode} · {p.learning.operation} · {p.learning.reason}
+      </p>
+      {outputs.map(({ fact }, i) => (
+        <div key={i}>
+          {content(fact)}
+          {fact.evidence.map((s, j) => (
+            <p key={j}>
+              Source · {s.issuer} · {s.object} · {s.revision}
+            </p>
+          ))}
+          {editing && edit && (
+            <label>
+              Proposed value {i + 1}
+              <Textarea
+                ref={(el) => {
+                  fields.current[i] = el;
+                }}
+                value={values[i]}
+                disabled={busy}
+                onChange={(event) => {
+                  setValues(
+                    values.map((old, j) =>
+                      j === i ? event.target.value : old,
+                    ),
+                  );
+                  setError("");
+                }}
+              />
+            </label>
+          )}
+        </div>
+      ))}
+      {editing && edit ? (
+        <>
+          {error && <p role="alert">{error}</p>}
+          <Action disabled={busy} onClick={review}>
+            Review edits
+          </Action>
+          <Action disabled={busy} onClick={() => setEditing(false)}>
+            Cancel edit
+          </Action>
+        </>
+      ) : (
+        <>
+          <Action
+            disabled={busy}
+            label={"Review " + name}
+            onClick={() => preview({ ...intent, accept: true })}
+          >
+            Review
+          </Action>
+          {edit && (
+            <Action
+              disabled={busy}
+              label={"Edit proposal for " + name}
+              onClick={() => {
+                opener.current = document.activeElement as HTMLElement;
+                setEditing(true);
+              }}
+            >
+              Edit
+            </Action>
+          )}
+          <Action
+            disabled={busy}
+            label={"Reject " + name}
+            onClick={() => preview({ ...intent, accept: false })}
+          >
+            Reject
+          </Action>
+        </>
+      )}
+    </article>
+  );
 }
 
 function Assignment({
@@ -642,32 +773,13 @@ function Assignment({
                   ))}
                 {!detail &&
                   page?.pending.map((p) => (
-                    <article key={p.id} className="space-y-2">
-                      <p>
-                        {p.mode} · {p.learning.reason}
-                      </p>
-                      {p.learning.outputs.map((o) => (
-                        <div key={o.fact.subject}>{content(o.fact)}</div>
-                      ))}
-                      {[true, false].map((accept) => (
-                        <Action
-                          key={String(accept)}
-                          label={
-                            (accept ? "Review " : "Reject ") +
-                            p.learning.outputs[0]?.fact.subject
-                          }
-                          onClick={() =>
-                            preview({
-                              kind: "decide",
-                              candidateId: p.id,
-                              accept,
-                            })
-                          }
-                        >
-                          {accept ? "Review" : "Reject"}
-                        </Action>
-                      ))}
-                    </article>
+                    <Proposal
+                      key={p.id}
+                      proposal={p}
+                      preview={preview}
+                      canEdit={canRemember}
+                      busy={busy}
+                    />
                   ))}
                 {page && page.total === 0 && (
                   <p>

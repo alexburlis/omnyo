@@ -18,17 +18,21 @@ type Directory = NonNullable<BotSourceDirectory["knowledge"]>;
 export type CheckKey = Parameters<NonNullable<Directory["privateCheck"]>>[0];
 
 export function currentCheck(directory: Directory, key: CheckKey, e: Evidence) {
+  return checkedValue(directory, key, e) !== null;
+}
+
+export function checkedValue(directory: Directory, key: CheckKey, e: Evidence) {
   const proof = directory.privateCheck?.(key);
 
-  return (
-    !!proof &&
+  return !!proof &&
     e.issuer === "local-check" &&
     e.proof === "verified-test" &&
     e.object === key.requestId &&
     e.revision === proof.receipt &&
     e.digest === proof.digest &&
     e.authorization === proof.inputDigest
-  );
+    ? "Run " + proof.step
+    : null;
 }
 
 export function prepareCheck(

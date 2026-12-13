@@ -4,6 +4,8 @@ import {
   type ExperimentalPluginRpcHandlersWithContext,
 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { experimental_workflowModelV1 as workflow } from "@omnyo/plugin-sdk/workflow-model";
+import { runBotTextMaintenance } from "./provider.js";
 import {
   admitInputSchema,
   bindingSchema,
@@ -18,6 +20,10 @@ import {
 import type { ImportedWorkflowService } from "./service.js";
 
 export const importedWorkflowRpc = defineRpcContract({
+  bot_text_maintenance: {
+    input: workflow.maintenanceInput,
+    output: workflow.resultSchema,
+  },
   sm_workflow_preflight: {
     input: bindingSchema,
     output: z.strictObject({
@@ -41,6 +47,7 @@ export const importedWorkflowRpc = defineRpcContract({
 
 export function importedWorkflowHandlers(
   service: ImportedWorkflowService,
+  api?: PluginApi,
 ): ExperimentalPluginRpcHandlersWithContext<typeof importedWorkflowRpc> {
   function authorize(
     context: Parameters<
@@ -58,6 +65,13 @@ export function importedWorkflowHandlers(
   }
 
   return {
+    bot_text_maintenance(input, context) {
+      authorize(context);
+
+      if (!api) throw new Error("Maintenance provider unavailable");
+
+      return runBotTextMaintenance(api, input, context.experimental_signal);
+    },
     sm_workflow_preflight(input, context) {
       authorize(context);
 
@@ -115,5 +129,5 @@ export function importedWorkflowHandlers(
 }
 
 export function registerImportedWorkflows(api: PluginApi, service: ImportedWorkflowService): void {
-  api.rpc.register(importedWorkflowRpc, importedWorkflowHandlers(service));
+  api.rpc.register(importedWorkflowRpc, importedWorkflowHandlers(service, api));
 }

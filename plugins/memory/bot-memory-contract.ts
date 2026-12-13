@@ -105,6 +105,11 @@ export const intentSchema = z.discriminatedUnion("kind", [
     kind: z.literal("decide"),
     candidateId: id,
     accept: z.boolean(),
+    edited: z
+      .array(z.string().trim().min(1).max(400))
+      .min(1)
+      .max(20)
+      .optional(),
   }),
 ]);
 

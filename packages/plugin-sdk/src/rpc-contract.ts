@@ -160,6 +160,11 @@ export function experimental_getHttpHumanActionContext(context: {
 /** Second argument of every rpc handler. */
 export interface ExperimentalPluginRpcHandlerContext {
   readonly experimental_caller: ExperimentalPluginRpcCaller;
+  /** Live only for an unattended, owner-authenticated call over the verified maintenance route to Account Pool. */
+  readonly experimental_maintenanceCaller?:
+    | "automations"
+    | "provider-codex"
+    | null;
   /** Live for this direct invocation only. Re-read after awaiting other work. */
   readonly experimental_humanActionContext?: ExperimentalHumanActionContext | null;
   readonly callerSurface: ExperimentalPluginCallerSurface;

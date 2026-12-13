@@ -171,6 +171,72 @@ describe("Bot learning history", () => {
       call.mock.calls.every(([method]) => method === "botMemoryList"),
     ).toBe(true);
   });
+  it("edits one reflection and verifies the receipt after a lost response", async () => {
+    const { props, store, access, save, call } = fixture();
+    const [expected] = save("Web").heads;
+    const fact = store.list(access).items[0]!.fact;
+
+    const candidateId = store.propose(
+      { ...access, authority: "proposer" },
+      {
+        kind: "learn",
+        operation: "save",
+        inputs: [],
+        outputs: [
+          { expected: expected!, fact: { ...fact, tags: ["needs-review"] } },
+        ],
+        reason: "Check observed build",
+      },
+      "reflection",
+      "apply-web",
+    );
+
+    expect(candidateId).toBe("apply-web");
+    const ui = render(<BotLearningHistory {...props} />);
+
+    const edit = await ui.findByRole("button", {
+      name: "Edit proposal for Web",
+    });
+
+    expect(ui.getByText("Source · checks · Web · 1")).toBeTruthy();
+    edit.focus();
+    fireEvent.click(edit);
+    const field = ui.getByLabelText("Proposed value 1");
+    fireEvent.change(field, { target: { value: "  " } });
+    fireEvent.click(ui.getByText("Review edits"));
+    expect(document.activeElement).toBe(field);
+    expect(ui.getByRole("alert").textContent).toContain("400");
+    fireEvent.change(field, { target: { value: "Run the web tests" } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(document.activeElement).toBe(edit);
+    fireEvent.click(edit);
+    expect(ui.getByDisplayValue("Run the web tests")).toBeTruthy();
+    fireEvent.click(ui.getByText("Review edits"));
+    const apply = await ui.findByRole("button", { name: "Accept proposal" });
+    expect(ui.getByText("Owner edited proposal")).toBeTruthy();
+    const deliver = call.getMockImplementation()!;
+    call.mockImplementationOnce(async (method, input) => {
+      await deliver(method, input);
+      throw new Error("Missing acknowledgement");
+    });
+    fireEvent.click(apply);
+    fireEvent.click(await ui.findByRole("button", { name: "Check receipt" }));
+    await ui.findByText(/Knowledge updated/);
+    expect(
+      call.mock.calls.filter(([m]) => m === "botMemoryConfirm"),
+    ).toHaveLength(1);
+    expect(store.list(access).items[0]!.fact).toMatchObject({
+      value: "Run the web tests",
+      summary: "Run the web tests",
+      evidence: fact.evidence,
+      tags: ["needs-review"],
+    });
+    fireEvent.click(await ui.findByRole("button", { name: "Undo" }));
+    fireEvent.click(await ui.findByRole("button", { name: "Revert change" }));
+    await waitFor(() =>
+      expect(store.list(access).items[0]!.fact.value).toBe("Run Web"),
+    );
+  });
   it("uses arrows and Escape to review a merge, returns focus and commits once", async () => {
     const { props, save, store, access } = fixture();
     const A = save("c1");

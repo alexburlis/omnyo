@@ -440,6 +440,7 @@ export interface FakePluginBehaviorDrivers {
       callerSurface?: ExperimentalPluginCallerSurface;
       experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
       experimental_humanActionContext?: ExperimentalPluginRpcHandlerContext["experimental_humanActionContext"];
+      experimental_maintenanceCaller?: ExperimentalPluginRpcHandlerContext["experimental_maintenanceCaller"];
       signal?: AbortSignal;
     },
   ): Promise<unknown>;
@@ -451,6 +452,7 @@ export interface FakePluginBehaviorDrivers {
       callerSurface?: ExperimentalPluginCallerSurface;
       experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
       experimental_humanActionContext?: ExperimentalPluginRpcHandlerContext["experimental_humanActionContext"];
+      experimental_maintenanceCaller?: ExperimentalPluginRpcHandlerContext["experimental_maintenanceCaller"];
       signal?: AbortSignal;
       schema?: { parse(value: unknown): T };
     },
@@ -2161,6 +2163,9 @@ function createFakePluginHostInternal(
         result = await record.handler(validatedInput as never, {
           experimental_caller: options.experimental_caller ?? {
             kind: "client",
+          },
+          get experimental_maintenanceCaller() {
+            return options.experimental_maintenanceCaller ?? null;
           },
           get experimental_humanActionContext() {
             return options.experimental_caller?.kind === "plugin"

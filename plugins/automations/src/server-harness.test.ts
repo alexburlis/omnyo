@@ -95,6 +95,8 @@ const THREAD_ID = "thr_target";
 const SECTION_ID = "sec_reviews";
 
 const rpcMethods = [
+  "bot_maintenance_check",
+  "botUpkeep",
   ...Object.keys(suggestionContract),
   "bot_schedule_list",
   "bot_schedule_preview",

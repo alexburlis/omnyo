@@ -11,9 +11,11 @@ import { threadQuestionInputSchema, turnScope } from "@omnyo/domain";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
+import { experimental_workflowModelV1 as workflow } from "@omnyo/plugin-sdk/workflow-model";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import {
   archiveThread,
+  ensureLocalOwnerTeamMember,
   heartbeatSession,
   replaceStoredProviderModelCatalog,
   nativeSessionExclusions,
@@ -84,6 +86,7 @@ it
   .runIf(process.platform === "darwin")
   .each([
     "private",
+    "upkeep",
     "recall",
     "withdrawn",
     "verified",
@@ -173,9 +176,13 @@ it
       const { api, harness } = fake;
       const clock = vi.spyOn(Date, "now");
 
-      const memory = ["private", "recall", "withdrawn", "verified"].includes(
-        scenario,
-      )
+      const memory = [
+        "private",
+        "recall",
+        "withdrawn",
+        "verified",
+        "upkeep",
+      ].includes(scenario)
         ? createFakePluginHost({ pluginId: "memory" })
         : null;
 
@@ -287,6 +294,102 @@ it
         const turns: string[] = [];
         let beforeScheduledReply: (() => Promise<unknown>) | undefined;
         const dataDir = h.deps.config.dataDir;
+
+        const accountId = scenario === "upkeep" ? randomUUID() : "account";
+        const callsToModel: string[] = [];
+
+        if (scenario === "upkeep") {
+          const principal = ensureLocalOwnerTeamMember(h.db);
+          harness.experimental_setTeamMembers([principal]);
+          memory!.harness.experimental_setTeamMembers([principal]);
+          harness.sdk.stub(
+            "plugins.callRpc",
+            async ({
+              pluginId,
+              method,
+              input,
+            }: {
+              pluginId: string;
+              method: string;
+              input: unknown;
+            }) => {
+              if (
+                pluginId === "account-pool" &&
+                method === "workflowMaintenanceAccount"
+              )
+                return {
+                  route: "pool",
+                  accountId,
+                  accountRevision: "a".repeat(64),
+                };
+              expect([pluginId, method]).toEqual([
+                "state-machines",
+                "bot_text_maintenance",
+              ]);
+
+              const { hostId, model, maintenance, attemptId, prompt } =
+                workflow.maintenanceInput.parse(input);
+
+              for (const phase of ["prepare", "handoff", "result"]) {
+                const permission = await harness.callRpc(
+                  "bot_maintenance_check",
+                  { maintenance, hostId, model, phase },
+                  {
+                    experimental_caller: {
+                      kind: "plugin",
+                      pluginId: "account-pool",
+                    },
+                  },
+                );
+
+                if (!workflow.maintenanceDecision.parse(permission).allowed)
+                  throw new Error("Denied request");
+
+                if (phase === "handoff") callsToModel.push(attemptId);
+              }
+
+              const {
+                facts: [fact],
+              } = z
+                .object({
+                  facts: z.tuple([
+                    z.object({
+                      id: z.string(),
+                      version: z.number(),
+                      deletionGeneration: z.number(),
+                      value: z.literal("one\ntwo"),
+                      sources: z
+                        .array(
+                          z.object({
+                            issuer: z.string(),
+                            object: z.string(),
+                            revision: z.string(),
+                          }),
+                        )
+                        .min(1),
+                    }),
+                  ]),
+                })
+                .parse(JSON.parse(prompt.slice(prompt.indexOf("\n") + 1)));
+
+              const { id, version, deletionGeneration, value, sources } = fact;
+
+              const change = {
+                operation: "split",
+                members: [{ id, version, deletionGeneration, before: value }],
+                citations: sources,
+                after: ["one", "two"],
+                reason: "Separate steps",
+              };
+
+              return {
+                ok: true,
+                attemptId,
+                text: JSON.stringify({ changes: [change] }),
+              };
+            },
+          );
+        }
 
         for (const row of rows) {
           const registration = registry.candidate(row, row);
@@ -423,6 +526,8 @@ it
               },
             );
 
+            heartbeatSession(h.db, session.id, Date.now() + 30_000);
+
             if (command.method === "protectedEmpty")
               await beforePlacementAck?.();
 
@@ -483,8 +588,8 @@ it
               providerId: "codex",
               model: "gpt-5-mini",
               reasoning: "medium",
-              ceiling: "interactive",
-              backgroundLimit: 0,
+              ceiling: scenario === "upkeep" ? "schedule" : "interactive",
+              backgroundLimit: scenario === "upkeep" ? 2 : 0,
             }),
           );
           expect(
@@ -509,10 +614,10 @@ it
             hostId: host.id,
             operation: "private.ask",
             resourceId: project.id,
-            accountId: "account",
+            accountId,
             organizationId: "account-pool",
             purpose: "private-ask",
-            unattended: false,
+            unattended: scenario === "upkeep",
             rule: null,
           },
         });
@@ -527,6 +632,181 @@ it
           duration: "project",
           expiresAt: Date.now() + 3600000,
         })) as { grant: { id: string; revision: number } };
+
+        async function rememberBuild(value: string) {
+          const invoke = (method: string, input: unknown) =>
+            memory!.harness.callRpc(method, input, ctx);
+
+          const intent = await invoke("botMemoryDraft", {
+            target,
+            draft: {
+              subject: "Review",
+              property: "Build",
+              kind: "fact",
+              value,
+              summary: "Private build preference",
+              conditions: "",
+              exception: "",
+              expected: null,
+              reason: "Owner reviewed",
+            },
+          });
+
+          const { digest } = z
+            .object({ digest: z.string() })
+            .parse(await invoke("botMemoryPreview", { target, intent }));
+
+          return invoke("botMemoryConfirm", {
+            target,
+            intent,
+            digest,
+            resolve: [],
+            operationKey: randomUUID(),
+          });
+        }
+
+        if (scenario === "upkeep") {
+          await rememberBuild("one\ntwo");
+          await memory!.harness.callRpc(
+            "botLearningChange",
+            {
+              target,
+              expected: 0,
+              values: {
+                remember: true,
+                automatic: false,
+                recall: true,
+                reflection: true,
+              },
+            },
+            ctx,
+          );
+          const next = new Date(Date.now() + 90000);
+
+          const setup = {
+            target: { ...target, profileId: "bot-0" },
+            action: "cleanup",
+            weekday: next.getUTCDay(),
+            time: next.toISOString().slice(11, 16),
+            timezone: "UTC",
+          };
+
+          const { proposed } = (await rpc("botUpkeep", {
+            ...setup,
+            command: "preview",
+          })) as {
+            proposed: { review: { revision: string }; next: number[] };
+          };
+
+          expect(callsToModel).toHaveLength(0);
+          await rpc("botUpkeep", {
+            ...setup,
+            command: "enable",
+            revision: proposed.review.revision,
+          });
+          clock.mockReturnValue(proposed.next[0]! + 10);
+          heartbeatSession(h.db, session.id, Date.now() + 30000);
+          const step = harness.runService("automation-sweep");
+
+          try {
+            await vi.waitFor(
+              () => {
+                const slot = db
+                  .prepare("SELECT consumed,status FROM bot_maintenance_slots")
+                  .all();
+
+                expect(
+                  slot,
+                  JSON.stringify({
+                    slot,
+                    phases: h.db
+                      .select()
+                      .from(botReservations)
+                      .all()
+                      .map((row) => row.state.phase),
+                    calls: callsToModel.length,
+                  }),
+                ).toEqual([{ consumed: 1, status: "staged" }]);
+              },
+              { timeout: 2500 },
+            );
+          } finally {
+            step.controller.abort();
+            await step.done;
+          }
+
+          expect(
+            db.prepare("SELECT status FROM automation_runs").all(),
+          ).toEqual([{ status: "succeeded" }]);
+          const reservations = h.db.select().from(botReservations).all();
+          expect(reservations).toHaveLength(1);
+          expect(reservations[0]).toMatchObject({
+            intent: {
+              kind: "text",
+              purpose: "upkeep",
+              attemptId: callsToModel[0],
+              route: { accountId },
+            },
+            state: { phase: "terminal", outcome: "completed" },
+          });
+          expect(callsToModel).toHaveLength(1);
+          expect(
+            memory!.api.storage
+              .database()
+              .prepare(
+                "SELECT mode,status FROM bot_candidates WHERE status='pending'",
+              )
+              .all(),
+          ).toEqual([{ mode: "reflection", status: "pending" }]);
+
+          const knowledge = (method: string, input: Record<string, unknown>) =>
+            memory!.harness.callRpc(method, { target, ...input }, ctx);
+
+          const pending = z
+            .object({ pending: z.array(z.object({ id: z.string() })) })
+            .parse(await knowledge("botMemoryList", { query: {} })).pending;
+
+          expect(pending).toHaveLength(1);
+
+          const decide = async (intent: Record<string, unknown>) => {
+            const { digest } = z
+              .object({ digest: z.string() })
+              .parse(await knowledge("botMemoryPreview", { intent }));
+
+            const request = {
+              intent,
+              digest,
+              resolve: [],
+              operationKey: randomUUID(),
+            };
+
+            const receipt = await knowledge("botMemoryConfirm", request);
+            expect(await knowledge("botMemoryConfirm", request)).toEqual(
+              receipt,
+            );
+
+            return z.object({ changeId: z.string() }).parse(receipt);
+          };
+
+          const { changeId } = await decide({
+            kind: "decide",
+            candidateId: pending[0]!.id,
+            accept: true,
+            edited: ["first", "second"],
+          });
+
+          await decide({ kind: "revert", changeId });
+          expect(await knowledge("botMemoryList", { query: {} })).toMatchObject(
+            {
+              items: [{ fact: { value: "one\ntwo" } }],
+              pending: [],
+            },
+          );
+          expect(callsToModel).toHaveLength(1);
+          expect(turns).toEqual([]);
+
+          return;
+        }
 
         expect((await inspect()).hold).toBeNull();
 
@@ -1507,33 +1787,7 @@ it
           const invoke = (method: string, input: unknown) =>
             memory.harness.callRpc(method, input, ctx);
 
-          const intent = await invoke("botMemoryDraft", {
-            target,
-            draft: {
-              subject: "Review",
-              property: "Build",
-              kind: "fact",
-              value: "Only for manual lookup",
-              summary: "Private build preference",
-              conditions: "",
-              exception: "",
-              expected: null,
-              reason: "Owner reviewed",
-            },
-          });
-
-          const { digest } = z
-            .object({ digest: z.string() })
-            .parse(await invoke("botMemoryPreview", { target, intent }));
-
-          const saved = await invoke("botMemoryConfirm", {
-            target,
-            intent,
-            digest,
-            resolve: [],
-            operationKey: randomUUID(),
-          });
-
+          const saved = await rememberBuild("Only for manual lookup");
           expect(await readKnowledge()).toMatchObject({ total: 1 });
 
           const settings = {

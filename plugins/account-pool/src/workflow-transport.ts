@@ -108,6 +108,39 @@ export async function workflowRequest(
   )
     throw new Error("Workflow prompt changed.");
 
+  if (input.maintenance) {
+    if (
+      body.tool_choice != null &&
+      body.tool_choice !== "none" &&
+      body.tool_choice !== "auto"
+    )
+      throw new Error("Unexpected maintenance tool request.");
+
+    return new TextEncoder().encode(
+      JSON.stringify({
+        model: input.model,
+        stream: true,
+        store: false,
+        tools: [],
+        tool_choice: "none",
+        instructions: WORKFLOW_SYSTEM_PROMPT,
+        reasoning: { effort: "low" },
+        input: [
+          {
+            type: "message",
+            role: "developer",
+            content: [{ type: "input_text", text: WORKFLOW_SYSTEM_PROMPT }],
+          },
+          {
+            type: "message",
+            role: "user",
+            content: [{ type: "input_text", text: input.prompt }],
+          },
+        ],
+      }),
+    );
+  }
+
   return new TextEncoder().encode(
     JSON.stringify({
       ...body,
@@ -143,19 +176,34 @@ const events = new Set([
 
 const eventSchema = z.object({ type: z.string() }).catchall(z.json());
 
-function rejectsTool(value: z.output<z.ZodJSONSchema>): boolean {
-  if (Array.isArray(value)) return value.some(rejectsTool);
+function rejectsTool(
+  value: z.output<z.ZodJSONSchema>,
+  maintenance: boolean,
+): boolean {
+  if (Array.isArray(value))
+    return value.some((item) => rejectsTool(item, maintenance));
 
-  if (value !== null && typeof value === "object")
-    return Object.entries(value).some(
-      ([key, item]) =>
-        (key === "type" &&
-          typeof item === "string" &&
-          /tool|function|computer|shell/u.test(item)) ||
-        rejectsTool(item),
-    );
+  if (value === null || typeof value !== "object") return false;
 
-  return false;
+  return Object.entries(value).some(([key, item]) => {
+    if (
+      key === "type" &&
+      typeof item === "string" &&
+      (/tool|function|computer|shell/u.test(item) ||
+        (maintenance && /_call|mcp_|web_search|apply_patch/u.test(item)))
+    )
+      return true;
+
+    if (
+      maintenance &&
+      (key === "function_call" ||
+        ((key === "tool_calls" || key === "tools") &&
+          (!Array.isArray(item) || item.length > 0)))
+    )
+      return true;
+
+    return rejectsTool(item, maintenance);
+  });
 }
 
 export class WorkflowResponseFailure extends Error {
@@ -378,7 +426,7 @@ export async function inspectWorkflowResponse(
       if (!parsed.success) throw fail("event_shape");
       const event = parsed.data;
 
-      if (rejectsTool(event)) throw fail("tool_call");
+      if (rejectsTool(event, !!input.maintenance)) throw fail("tool_call");
 
       if (!events.has(event.type))
         throw fail(

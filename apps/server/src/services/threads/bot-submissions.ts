@@ -50,24 +50,13 @@ export type PrepareBotGrant = Parameters<
   NonNullable<BotSourceDirectory["registerGrantVerifier"]>
 >[0];
 
-export function createBotSubmissions(
+export function createValidatedBotLedger(
   deps: LoggedPendingInteractionWorkSessionDeps,
   ownerUserId: string,
   actor: string,
   resolve: ResolveBotPolicy,
   prepare: PrepareBotGrant,
-  onAccept?: (threadId: string) => void,
-): BotSubmissionApi & {
-  handoff(
-    id: string,
-    send: Parameters<BotLedger["handoff"]>[1],
-  ): Promise<BotReceipt>;
-  resume(id: string): BotReceipt;
-  pause(id: string, stop: (id: string) => void): void;
-  cancel(id: string): BotReceipt;
-  poolRoute: BotLedger["poolRoute"];
-  receive(sessionId: string, id: string, event: BotHostEvent): BotReceipt;
-} {
+) {
   const verify: ResolveBotPolicy = (i, principal) => {
     if (principal !== actor)
       return { kind: "held", reason: "Verify the original caller." };
@@ -183,7 +172,34 @@ export function createBotSubmissions(
     return { ...evidence, singleUse };
   };
 
-  const ledger = new BotLedger(deps.db, verify);
+  return { ledger: new BotLedger(deps.db, verify), verify };
+}
+
+export function createBotSubmissions(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  ownerUserId: string,
+  actor: string,
+  resolve: ResolveBotPolicy,
+  prepare: PrepareBotGrant,
+  onAccept?: (threadId: string) => void,
+): BotSubmissionApi & {
+  handoff(
+    id: string,
+    send: Parameters<BotLedger["handoff"]>[1],
+  ): Promise<BotReceipt>;
+  resume(id: string): BotReceipt;
+  pause(id: string, stop: (id: string) => void): void;
+  cancel(id: string): BotReceipt;
+  poolRoute: BotLedger["poolRoute"];
+  receive(sessionId: string, id: string, event: BotHostEvent): BotReceipt;
+} {
+  const { ledger, verify } = createValidatedBotLedger(
+    deps,
+    ownerUserId,
+    actor,
+    resolve,
+    prepare,
+  );
 
   return {
     async handoff(id, send) {

@@ -14,11 +14,20 @@ import { hash, changed } from "./bot-suggestion-store.js";
 import type { Slice, SuggestionReader } from "./bot-suggestions.js";
 import type { Signal } from "./bot-suggestion-sources.js";
 
+export function privateAudienceEpoch(api: PluginApi, ownerId: string) {
+  return (
+    api.experimental_team?.listMembers().find((m) => m.userId === ownerId)
+      ?.membershipGeneration ?? 0
+  );
+}
+
 export function productionSuggestions(
   api: PluginApi,
   db: Db,
   access: ReturnType<typeof createBotAccess>,
-): SuggestionReader {
+): SuggestionReader & {
+  checks(scope: EvidenceScope, grantId?: string): Signal[] | null;
+} {
   const home = api.experimental_botSubmissions?.privateAsk;
   const grants = createAccessStore(db);
   const directory = api.experimental_botSources;
@@ -70,10 +79,6 @@ export function productionSuggestions(
     if (!found) return null;
     const ownerId = ctx.experimental_callerUser!.userId;
 
-    const member = api.experimental_team
-      ?.listMembers()
-      .find((m) => m.userId === ownerId);
-
     return {
       state: "active" as const,
       expiresAt: session.expiresAt,
@@ -82,7 +87,7 @@ export function productionSuggestions(
         ownerId,
         workspaceId: session.ownerKey,
         audienceId: "private",
-        audienceEpoch: member?.membershipGeneration ?? 0,
+        audienceEpoch: privateAudienceEpoch(api, ownerId),
         assignmentRevision: found.assignmentRevision,
         roleRevision: found.roleRevision,
       },
@@ -197,6 +202,45 @@ export function productionSuggestions(
 
   return {
     assignment,
+    rankingEpoch: (scope) => scope.assignmentRevision,
+    checks(scope, grantId) {
+      const issuer = directory?.inspect("workspace-github", "0.2.3");
+
+      if (
+        issuer?.kind !== "active" ||
+        !issuer.adapter ||
+        !api.experimental_investigations?.watches
+      )
+        return null;
+
+      const allowed = permitted(scope).filter(
+        ({ grant: g }) =>
+          g.duration === "project" && (!grantId || grantId === g.grantId),
+      );
+
+      if (!allowed.length) return null;
+      const live = watches(scope);
+      const signals: Signal[] = [];
+
+      for (const { grant } of allowed) {
+        const matches = live.filter((w) => w.grantId === grant.grantId);
+        const w = matches[0];
+
+        if (
+          !w ||
+          matches.length !== 1 ||
+          deadline(w) <= Date.now() ||
+          !access.githubWatch.current(grant)
+        )
+          return null;
+        const checks = reviewedChecks(w);
+
+        if (!checks) return null;
+        signals.push(...checks);
+      }
+
+      return signals;
+    },
     github,
     list: (project, ctx) =>
       choices(project, ctx).map(({ target, name, project }) => ({

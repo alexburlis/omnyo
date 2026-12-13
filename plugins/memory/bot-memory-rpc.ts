@@ -39,6 +39,7 @@ export interface DirectPorts extends ReceiptPorts {
 }
 
 export interface MemoryPorts extends MemoryAssignmentPorts {
+  reflection?: import("./bot-reflection.js").ReflectionAccess;
   turns?: DirectPorts;
   tools?: MemoryToolPorts;
   sources?: SourceOwner;
@@ -62,7 +63,12 @@ function ownerAccess(
 ) {
   let { access } = resolveMemoryOwner(c, target, ports);
 
-  if (ports.turns && (writing || intent?.kind === "learn")) {
+  if (
+    ports.turns &&
+    (writing ||
+      intent?.kind === "learn" ||
+      (intent?.kind === "decide" && intent.edited))
+  ) {
     requireMemory(store);
     const { allowed } = resolveMemoryOwner(c, target, ports.turns);
     access = explicitAccess({ db: store.db, store }, access, allowed);

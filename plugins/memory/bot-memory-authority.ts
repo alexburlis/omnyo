@@ -1,5 +1,5 @@
 import { directRecall } from "./bot-memory-direct.js";
-import { currentCheck } from "./bot-memory-check.js";
+import { checkedValue } from "./bot-memory-check.js";
 import { usageForHead } from "./bot-memory-context.js";
 import { Knowledge } from "./bot-memory-data.js";
 import type { Library } from "./bot-memory-turn.js";
@@ -83,22 +83,27 @@ export function assignmentMemory(
           revision(live) === version
         );
       },
+      verifiedValue(e) {
+        return e.issuer === "local-check"
+          ? checkedValue(
+              directory,
+              {
+                workspaceId: ownerKey,
+                ownerUserId,
+                projectId: a.projectId,
+                assignmentId: a.assignmentId,
+                generation: a.generation,
+                botId: a.profileId,
+                assignmentRevision: a.assignmentRevision,
+                requestId: e.object,
+              },
+              e,
+            )
+          : null;
+      },
       authorized(e) {
         if (e.issuer === "local-check")
-          return currentCheck(
-            directory,
-            {
-              workspaceId: ownerKey,
-              ownerUserId,
-              projectId: a.projectId,
-              assignmentId: a.assignmentId,
-              generation: a.generation,
-              botId: a.profileId,
-              assignmentRevision: a.assignmentRevision,
-              requestId: e.object,
-            },
-            e,
-          );
+          return typeof access.verifiedValue?.(e) === "string";
 
         if (e.issuer === "chat" && e.proof === "selection") {
           const [threadId, messageId, extra] = e.object.split("#msg=");
@@ -148,12 +153,45 @@ export function assignmentMemory(
         remember: true,
         automatic: true,
         recall: true,
-        reflection: false,
+        reflection: !!directory.registerReflection,
       },
     };
   }
 
   return {
+    reflection: {
+      owner(owner, target) {
+        const membership = () =>
+          api.experimental_team
+            ?.listMembers()
+            .find(
+              (member) =>
+                member.userId === owner.ownerUserId && member.role === "owner",
+            )?.membershipGeneration;
+
+        const membershipGeneration = membership();
+
+        if (
+          membershipGeneration === undefined ||
+          !Number.isSafeInteger(membershipGeneration) ||
+          membershipGeneration < 0
+        )
+          return null;
+        const live = resolve(owner, target, true);
+
+        return (
+          live && {
+            ...live,
+            membershipGeneration,
+            access: {
+              ...live.access,
+              current: () =>
+                live.access.current() && membership() === membershipGeneration,
+            },
+          }
+        );
+      },
+    },
     turns: {
       ...ports,
       ready: directory.ready,

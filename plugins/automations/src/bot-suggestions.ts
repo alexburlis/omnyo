@@ -133,7 +133,7 @@ function owner(ctx: Context) {
   };
 }
 
-function scopeKey(s: EvidenceScope) {
+export function scopeKey(s: EvidenceScope) {
   return hash(
     s.workspaceId,
     s.ownerId,
@@ -150,7 +150,7 @@ function version(s: EvidenceScope) {
   return hash(scopeKey(s), s.roleRevision, s.assignmentRevision);
 }
 
-function compare(a: Candidate, b: Candidate) {
+export function compare(a: Candidate, b: Candidate) {
   const left = a.issuer + ":" + a.objectId;
   const right = b.issuer + ":" + b.objectId;
 

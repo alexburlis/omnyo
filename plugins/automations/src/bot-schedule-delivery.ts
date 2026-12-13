@@ -103,7 +103,7 @@ function changed(): never {
   );
 }
 
-function grantRef(g: StoredGrant) {
+export function grantRef(g: StoredGrant) {
   const { operation, resourceId, accountId, organizationId } = g.request.scope;
 
   return {

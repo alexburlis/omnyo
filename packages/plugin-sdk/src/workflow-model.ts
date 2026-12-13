@@ -10,9 +10,26 @@ const boundedText = (max: number) =>
     .max(max)
     .refine((value) => Buffer.byteLength(value, "utf8") <= max);
 
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+
+const maintenanceAccount = z.strictObject({
+  route: z.literal("pool"),
+  accountId: z.uuid(),
+  accountRevision: digest,
+});
+
+const maintenance = maintenanceAccount.extend({
+  purpose: z.enum(["cleanup", "ranking", "exploration", "luna"]),
+  slotId: id,
+  attemptId: id,
+  manifestDigest: digest,
+  promptDigest: digest,
+});
+
 const workflowModelInputSchema = z
   .object({
     hostId: id,
+    maintenance: maintenance.optional(),
     attemptId: id,
     model: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/),
     prompt: boundedText(128 * 1024),
@@ -88,7 +105,11 @@ export type ExperimentalWorkflowModelV1FailureCode = z.infer<
 
 const workflowModelContract = defineRpcContract({
   workflowModelCapabilities: {
-    input: workflowModelInputSchema.pick({ hostId: true, model: true }),
+    input: workflowModelInputSchema.pick({
+      hostId: true,
+      model: true,
+      maintenance: true,
+    }),
     output: workflowModelCapabilitiesSchema,
   },
   workflowModelComplete: {
@@ -98,6 +119,18 @@ const workflowModelContract = defineRpcContract({
 });
 
 export const experimental_workflowModelV1 = {
+  maintenanceAccount,
+  maintenanceInput: workflowModelInputSchema.extend({
+    maintenance,
+    prompt: z.string().min(1).max(8000),
+  }),
+  maintenanceCheck: z.strictObject({
+    hostId: id,
+    model: workflowModelInputSchema.shape.model,
+    maintenance,
+    phase: z.enum(["prepare", "handoff", "result"]),
+  }),
+  maintenanceDecision: z.strictObject({ allowed: z.boolean() }),
   inputSchema: workflowModelInputSchema,
   resultSchema: workflowModelResultSchema,
   capabilitiesSchema: workflowModelCapabilitiesSchema,

@@ -24,6 +24,7 @@ export interface MemoryAccess {
   installationLimit?: number;
   current(): boolean;
   authorized(source: Evidence): boolean;
+  verifiedValue?(source: Evidence): string | null;
   uses?(head: Head): Usage[];
   invalidate(scope: MemoryScope, heads: Head[]): void;
 }

@@ -1334,10 +1334,24 @@ export interface BotSubmissionApi {
     ownerId: string,
     sessionId: string,
   ): BotSubmissionApi & {
+    upkeep?(input: {
+      ownerId: string;
+      sessionId: string;
+      attemptId: string;
+      intent: BotIntent;
+      zone: string;
+      cap: number;
+      current(): boolean;
+    }): Promise<{
+      current(): boolean;
+      admit(): boolean;
+      settle(outcome: "unused" | "consumed" | "unresolved"): void;
+    }>;
     host(
       hostId: string,
       model?: string,
     ): {
+      storeId: string;
       hostIdentity: string;
       launcherRevision: string | null;
     };
@@ -2667,6 +2681,57 @@ export interface WorkPublicationSources {
 type EvidenceContext =
   import("./rpc-contract.js").ExperimentalPluginRpcHandlerContext;
 
+interface ReflectionFact {
+  id: string;
+  version: number;
+  deletionGeneration: number;
+  key: string;
+  value: string;
+  conditions: string;
+  fix: string;
+  sources: { issuer: string; object: string; revision: string }[];
+  dependencies: string[];
+  pinned: boolean;
+  superseded: boolean;
+  expiresAt: number | null;
+}
+
+interface ReflectionEdit {
+  applyId: string;
+  operation:
+    | "consolidate"
+    | "split"
+    | "correct"
+    | "link"
+    | "contradiction"
+    | "stale";
+  members: {
+    id: string;
+    version: number;
+    deletionGeneration: number;
+    before: string;
+  }[];
+  after: string[];
+  reason: string;
+  citations: { issuer: string; object: string; revision: string }[];
+}
+
+interface PrivateReflection {
+  read(
+    scope: EvidenceScope,
+    cursor: string | null,
+  ): {
+    policy: number;
+    groups: { sequence: number; changed: string[]; facts: ReflectionFact[] }[];
+  } | null;
+  stage(
+    scope: EvidenceScope,
+    policy: number,
+    items: ReflectionEdit[],
+    current: () => boolean,
+  ): "staged" | "suppressed" | "conflict";
+}
+
 type EvidenceTarget = Pick<
   BotSourceScope,
   "projectId" | "profileId" | "assignmentId" | "generation"
@@ -2799,6 +2864,7 @@ export interface BotSourceDirectory {
     })[];
     protectedThread(id: string): boolean;
     request(id: string): PrivateRequest | null;
+    registerReflection?(owner: PrivateReflection): void;
     registerPrivateRecall(
       open: (
         requestId: string,
@@ -2848,6 +2914,7 @@ export interface BotSourceDirectory {
     register(owner: WorkEvidenceOwner): void;
     suggestions(): BotEvidenceOwner | undefined;
   };
+  readonly maintenanceMemory?: PrivateReflection;
   readonly workPublication?: WorkPublicationSources;
   registerWorkProfiles?(profiles: WorkPublicationSources["profiles"]): void;
   registerWorkFindings?(

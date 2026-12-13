@@ -22,6 +22,8 @@ import {
   workflowRpcContract,
   type WorkflowHandlers,
 } from "./workflow-contract.js";
+import { maintenanceMigration } from "./bot-maintenance.js";
+import { activateMaintenance } from "./bot-upkeep.js";
 import { publishAutomationChange } from "./realtime.js";
 import type { PluginApi, PluginAgentToolResult } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -124,6 +126,7 @@ export async function installAutomations(
     botEventMigration,
     suggestionMigration,
     learningConsentMigration,
+    maintenanceMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -227,7 +230,13 @@ export async function installAutomations(
     experimental_discoverable: false,
   });
 
-  registerSuggestions(api, db, productionSuggestions(api, db, access));
+  const maintenance = activateMaintenance(api, db, access);
+  registerSuggestions(
+    api,
+    db,
+    productionSuggestions(api, db, access),
+    maintenance,
+  );
   const bots = createBotsReader({ api, service });
   api.rpc.register(
     automationRpcContract,
@@ -416,6 +425,7 @@ export async function installAutomations(
   api.background.service("automation-sweep", {
     async start(signal) {
       try {
+        maintenance.recoverInterrupted();
         workflows.reconcilePending();
         await botSchedules.recover(Date.now());
         await reconcileRunningAutomationRuns(api, db);
@@ -433,6 +443,7 @@ export async function installAutomations(
           serverHostId ??= (await api.sdk.system.config()).primaryHostId;
           workflows.reconcilePending();
           await sweepDueAutomations(api, db, {
+            maintenance: { service: maintenance, signal },
             pluginDataDir,
             env,
             serverHostId,

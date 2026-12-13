@@ -728,6 +728,7 @@ export class BotMemoryStore {
     access: MemoryAccess,
     input: Learning,
     mode: "automatic" | "reflection",
+    applyId?: string,
   ) {
     requireMemory(access.authority === "proposer");
 
@@ -762,7 +763,7 @@ export class BotMemoryStore {
       const proposal = JSON.stringify(learning);
       const bytes = Buffer.byteLength(proposal) + auditBytes;
       admit(k, bytes, 0, 0, "ordinary");
-      const id = randomUUID();
+      const id = applyId ?? randomUUID();
       this.db
         .prepare(
           "INSERT INTO bot_candidates VALUES (?,?,?,?,?,?,?,?,?,'pending',NULL)",

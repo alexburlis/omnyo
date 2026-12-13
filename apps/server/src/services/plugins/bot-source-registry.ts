@@ -87,6 +87,9 @@ export function createBotSourceRegistry({
     NonNullable<BotSourceDirectory["registerPrivatePool"]>
   >[0];
 
+  type Reflection = NonNullable<BotSourceDirectory["maintenanceMemory"]>;
+
+  const reflections = new WeakMap<object, Reflection>();
   const recalls = new WeakMap<object, Recall>();
   const pools = new WeakMap<object, Pool>();
 
@@ -181,6 +184,16 @@ export function createBotSourceRegistry({
       );
     }
 
+    function reflectionOwner() {
+      if (!currentOwner()) return;
+      const memory = inspect("memory", "0.2.0");
+
+      if (memory.kind !== "active" || !memory.adapter) return;
+      const handle = active("memory").handle;
+
+      return handle && reflections.get(handle);
+    }
+
     function activeReader() {
       const issuer = inspect(row.id, "0.0.0");
 
@@ -215,6 +228,7 @@ export function createBotSourceRegistry({
       return handle && entries.get(handle);
     }
 
+    let reflection: Reflection | undefined;
     let recall: Recall | undefined;
     let reader: Reader | undefined;
     let pool: Pool | undefined;
@@ -254,6 +268,11 @@ export function createBotSourceRegistry({
         row.id === "memory" &&
         knowledgeCore && {
           knowledge: {
+            registerReflection(owner) {
+              if (reflection)
+                throw new Error("Reflection owner already registered.");
+              reflection = owner;
+            },
             ready: () => !!activeReader()?.knowledge,
             protectedThread: knowledgeCore.protectedThread,
             request(id) {
@@ -333,6 +352,25 @@ export function createBotSourceRegistry({
         }),
       ...(trusted &&
         row.id === "automations" && {
+          maintenanceMemory: {
+            read(scope, cursor) {
+              return structuredClone(
+                reflectionOwner()?.read(structuredClone(scope), cursor) ?? null,
+              );
+            },
+            stage(scope, policy, edits, current) {
+              const live = reflectionOwner();
+
+              return (
+                live?.stage(
+                  structuredClone(scope),
+                  policy,
+                  structuredClone(edits),
+                  () => current() && live === reflectionOwner(),
+                ) ?? "conflict"
+              );
+            },
+          },
           registerWorkProfiles(next) {
             if (workProfiles) throw new Error("Duplicate Work profile owner.");
             workProfiles = next;
@@ -483,6 +521,8 @@ export function createBotSourceRegistry({
         if (workProfiles) profiles.set(handle, workProfiles);
 
         if (workFindings) findings.set(handle, workFindings);
+
+        if (reflection) reflections.set(handle, reflection);
 
         if (recall) recalls.set(handle, recall);
 

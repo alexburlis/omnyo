@@ -1,3 +1,11 @@
+import { createFakePluginHost as unattendedHost } from "@omnyo/plugin-sdk/testing";
+import {
+  registerMaintenanceAccount,
+  registerWorkflowService,
+} from "./workflow-service.js";
+import { experimental_workflowModelV1 as workflow } from "@omnyo/plugin-sdk/workflow-model";
+import { createHash } from "node:crypto";
+import { maintenanceAccountRevision } from "./workflow-allowance.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost } from "./fixtures/owner-host.js";
 import { createHub } from "./hub.js";
@@ -12,6 +20,7 @@ import {
 import {
   CLAUDE_WORKFLOW_UNAVAILABLE,
   WORKFLOW_SYSTEM_PROMPT,
+  workflowHostContract,
   type PoolWorkflowInput,
 } from "./workflow-contract.js";
 import { syntheticStream } from "./fixtures/workflow-stream.js";
@@ -79,12 +88,14 @@ async function setup(kind: "oauth" | "api-key" = "oauth") {
 
   const calls: { headers: Headers; body: unknown }[] = [];
 
+  const settings = { ...DEFAULT_ACCOUNT_POOL_CONFIG };
+
   const hub = createHub({
     accounts,
     quotas,
     affinity: new PoolAffinityStore(db),
     hubTokens: tokens,
-    getSettings: () => DEFAULT_ACCOUNT_POOL_CONFIG,
+    getSettings: () => settings,
     drainTimeoutMs: 100,
     fetch: async (url, init) => {
       if (String(url).endsWith("/responses")) {
@@ -160,6 +171,9 @@ async function setup(kind: "oauth" | "api-key" = "oauth") {
     send,
     calls,
     usage,
+    changeUpstream: () => {
+      settings.codexUpstreamBaseUrl = "https://other.invalid";
+    },
     setResponseText: (value: string) => {
       responseText = value;
     },
@@ -282,6 +296,288 @@ describe("workflow included-only lease", () => {
       lease.revoke();
     },
   );
+});
+
+async function maintenance() {
+  const fixture = await setup();
+  const { account, input } = fixture;
+
+  const pin = {
+    purpose: "cleanup",
+    route: "pool",
+    accountId: account.id,
+    accountRevision: maintenanceAccountRevision(account),
+    slotId: "slot",
+    attemptId: input.attemptId,
+    manifestDigest: "a".repeat(64),
+    promptDigest: createHash("sha256").update(input.prompt).digest("hex"),
+  } as const;
+
+  const signal = new AbortController().signal;
+
+  const prepare = (check: (phase: string) => Promise<void>) =>
+    fixture.hub.prepareWorkflow(
+      { ...input, maintenance: pin },
+      signal,
+      "local-owner",
+      check,
+    );
+
+  return { ...fixture, pin, signal, prepare };
+}
+
+describe("reviewed bot maintenance", () => {
+  it.each(["local", "remote", "revoked", "disabled", "unattended", "replaced"])(
+    "checks the live %s subscription lease at forwarding",
+    async (mode) => {
+      const f = await maintenance();
+      let enabled = true;
+      const phases: string[] = [];
+
+      const unattended = mode === "unattended" || mode === "replaced";
+      const host = unattended ? unattendedHost : createFakePluginHost;
+      let current = true;
+
+      const { api, harness } = host({
+        pluginId: "account-pool",
+        appUrl: mode === "local" ? null : "https://omnyo.invalid",
+        sdk: {
+          plugins: {
+            callRpc(request) {
+              expect(request.pluginId).toBe("automations");
+              expect(request.method).toBe("bot_maintenance_check");
+              const check = workflow.maintenanceCheck.parse(request.input);
+              expect(check.maintenance).toEqual(f.pin);
+              phases.push(check.phase);
+
+              return {
+                allowed: mode !== "revoked" || check.phase !== "handoff",
+              };
+            },
+          },
+        },
+        async experimental_callHostRpc(call) {
+          const input = workflowHostContract.workflowModelComplete.input.parse(
+            call.input,
+          );
+
+          if (input.route.kind !== "pool") throw new Error("Unreviewed route");
+
+          if (mode === "disabled") enabled = false;
+
+          if (mode === "replaced") current = false;
+          const response = await f.send(input.route.capability);
+          await response.text();
+
+          return {
+            ok: true,
+            attemptId: f.input.attemptId,
+            text: "Wire verified",
+          };
+        },
+      });
+
+      cleanups.push(() => harness.dispose());
+      harness.sdk.stub("hosts.get", async () => ({
+        status: "connected",
+        lifecycle: { phase: "active" },
+      }));
+      harness.sdk.stub("system.config", async () => ({
+        primaryHostId: "host",
+      }));
+      harness.sdk.stub("providers.models", async () => ({
+        models: [{ model: f.input.model }],
+      }));
+      registerWorkflowService(api, f.hub, {
+        isProviderEnabled: async () => enabled,
+      });
+
+      const request = { ...f.input, maintenance: f.pin };
+      const provider = { kind: "plugin", pluginId: "provider-codex" } as const;
+
+      const options = {
+        experimental_caller: provider,
+        get experimental_maintenanceCaller() {
+          return unattended && current ? ("provider-codex" as const) : null;
+        },
+      };
+
+      if (unattended) {
+        registerMaintenanceAccount(api, f.accounts, {
+          isProviderEnabled: async () => enabled,
+        });
+        const query = { accountId: f.pin.accountId };
+        const actor = { kind: "plugin", pluginId: "automations" } as const;
+        await expect(
+          harness.callRpc("workflowMaintenanceAccount", query, {
+            experimental_caller: actor,
+          }),
+        ).rejects.toThrow();
+        expect(
+          await harness.callRpc("workflowMaintenanceAccount", query, {
+            experimental_caller: actor,
+            experimental_maintenanceCaller: "automations",
+          }),
+        ).toEqual({
+          route: "pool",
+          accountId: f.pin.accountId,
+          accountRevision: f.pin.accountRevision,
+        });
+        await expect(
+          harness.callRpc("workflowModelComplete", request, {
+            experimental_caller: provider,
+          }),
+        ).rejects.toThrow();
+        await expect(
+          harness.callRpc("workflowModelComplete", request, {
+            ...options,
+            experimental_callerUser: { userId: "member", role: "member" },
+          }),
+        ).rejects.toThrow();
+        await expect(
+          harness.callRpc("workflowModelComplete", f.input, options),
+        ).rejects.toThrow();
+        expect(
+          await harness.callRpc(
+            "workflowModelCapabilities",
+            {
+              model: f.input.model,
+              hostId: f.input.hostId,
+              providerId: "codex",
+              maintenance: f.pin,
+            },
+            options,
+          ),
+        ).toEqual({ available: true });
+        expect(f.calls).toHaveLength(0);
+      }
+
+      const result = await harness.callRpc(
+        "workflowModelComplete",
+        request,
+        options,
+      );
+
+      const allowed =
+        mode === "local" || mode === "remote" || mode === "unattended";
+
+      expect(result).toMatchObject({ ok: allowed });
+      expect(f.calls).toHaveLength(allowed ? 1 : 0);
+      expect(phases).toEqual(
+        allowed
+          ? ["prepare", "handoff", "result"]
+          : mode === "revoked"
+            ? ["prepare", "handoff"]
+            : ["prepare"],
+      );
+    },
+  );
+
+  it("rejects a changed upstream even during the last source check", async () => {
+    const f = await maintenance();
+
+    const lease = await f.prepare(async (phase) => {
+      if (phase === "handoff") f.changeUpstream();
+    });
+
+    expect((await f.send(lease.capability)).status).toBe(429);
+    expect(f.calls).toHaveLength(0);
+    lease.revoke();
+    await expect(f.prepare(async () => {})).rejects.toThrow();
+  });
+
+  it("uses A when B moves ahead and binds the text to the upstream response", async () => {
+    const f = await maintenance();
+    expect(
+      (await f.hub.workflowAccount("codex", f.signal, "local-owner", f.pin)).id,
+    ).toBe(f.account.id);
+    await f.accounts.add(
+      {
+        provider: "codex",
+        kind: "oauth",
+        label: "Preferred",
+        email: null,
+        accountUuid: crypto.randomUUID(),
+        subscriptionType: "promax",
+        codexAccountId: "other",
+        rateLimitTier: null,
+        enabled: true,
+        priority: 0,
+      },
+      {
+        kind: "oauth",
+        accessToken: "fixture-other",
+        refreshToken: "fixture-refresh",
+        expiresAt: Date.now() + 3600000,
+      },
+    );
+    const phases: string[] = [];
+
+    const lease = await f.prepare(async (phase) => {
+      phases.push(phase);
+    });
+
+    expect(lease.verified("Wire verified")).toBe(false);
+    expect((await f.send(lease.capability)).status).toBe(200);
+    expect(phases).toEqual(["prepare", "handoff", "result"]);
+    expect(f.calls[0]?.headers.get("chatgpt-account-id")).toBe(
+      "fixture-account",
+    );
+    expect(f.calls[0]?.body).toMatchObject({
+      tools: [],
+      tool_choice: "none",
+      store: false,
+    });
+    expect(lease.verified("Wire verified")).toBe(true);
+    expect(lease.verified("forged")).toBe(false);
+    expect((await f.send(lease.capability)).status).toBe(409);
+    expect(f.calls).toHaveLength(1);
+    lease.revoke();
+  });
+
+  it.each(["handoff", "result"])(
+    "withdraws on revocation at %s without replay",
+    async (when) => {
+      const f = await maintenance();
+
+      const lease = await f.prepare(async (phase) => {
+        if (phase === when) throw new Error("Forgotten");
+      });
+
+      const result = await f.send(lease.capability);
+      expect(result.ok).toBe(false);
+      expect(await result.text()).not.toContain("Wire verified");
+      expect(lease.verified("Wire verified")).toBe(false);
+      expect((await f.send(lease.capability)).status).toBe(409);
+      expect(f.calls).toHaveLength(when === "handoff" ? 0 : 1);
+      lease.revoke();
+    },
+  );
+
+  it("blocks missing checks, changed attempts, account revisions and unknown upstream identity", async () => {
+    const f = await maintenance();
+    const input = { ...f.input, maintenance: f.pin };
+    await expect(f.hub.prepareWorkflow(input, f.signal)).rejects.toThrow();
+    await expect(
+      f.hub.prepareWorkflow(
+        { ...input, attemptId: "other" },
+        f.signal,
+        "local-owner",
+        async () => {},
+      ),
+    ).rejects.toThrow();
+    await expect(
+      f.hub.workflowAccount("codex", f.signal, "local-owner", {
+        ...f.pin,
+        accountRevision: "0".repeat(64),
+      }),
+    ).rejects.toThrow();
+    const lease = await f.prepare(async () => {});
+    f.setRawUsage({ ...f.usage, account_id: undefined });
+    expect((await f.send(lease.capability)).ok).toBe(false);
+    expect(f.calls).toHaveLength(0);
+    lease.revoke();
+  });
 });
 
 describe("pooled composer prediction", () => {

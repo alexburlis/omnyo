@@ -1,5 +1,8 @@
 import { requirePoolOwner } from "./access.js";
-import { registerWorkflowService } from "./workflow-service.js";
+import {
+  registerWorkflowService,
+  registerMaintenanceAccount,
+} from "./workflow-service.js";
 import {
   PoolTelemetry,
   TELEMETRY_MIGRATION,
@@ -411,6 +414,7 @@ export function createAccountPoolPlugin(
     registerNativeClaudeRouting(api, () => config.get().switchThreshold, now);
     registerComposerPredictions(api, hub, routing);
     registerWorkflowService(api, hub, routing);
+    registerMaintenanceAccount(api, accounts, routing);
     registerCodexResetRpc(api, hub);
     api.rpc.register(
       accountPoolRpcContract,

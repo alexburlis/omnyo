@@ -413,12 +413,44 @@ export function plan(k: Knowledge, intent: Intent) {
       const candidate = pending(k, intent.candidateId)[0];
       requireMemory(candidate, stale);
 
-      if (intent.accept) learn(k, candidate.learning, current, effects);
-      else
+      const { edited } = intent;
+      let learning = candidate.learning;
+
+      if (edited) {
+        requireMemory(
+          intent.accept &&
+            candidate.mode === "reflection" &&
+            edited.length === learning.outputs.length,
+          stale,
+        );
+
+        learning = learningSchema.parse({
+          ...learning,
+          outputs: learning.outputs.map(({ fact, expected }, i) => {
+            const value = edited[i]!;
+            requireMemory(value.trim() && value.length <= 400);
+
+            return {
+              expected,
+              fact:
+                value === fact.value
+                  ? fact
+                  : { ...fact, value, summary: value },
+            };
+          }),
+        });
+      }
+
+      if (intent.accept) learn(k, learning, current, effects);
+      else if (candidate.mode !== "reflection")
         for (const o of candidate.learning.outputs)
           blocks.push(...k.markers(o.fact, false));
       action = intent.accept ? "accept" : "decline";
-      reason = intent.accept ? candidate.learning.reason : "Rejected proposal";
+      reason = intent.accept
+        ? edited
+          ? "Owner edited proposal"
+          : candidate.learning.reason
+        : "Rejected proposal";
       mode = "review";
       break;
     }

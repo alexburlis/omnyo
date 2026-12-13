@@ -1,6 +1,24 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Account } from "./contracts.js";
 import { CLAUDE_WORKFLOW_UNAVAILABLE } from "./workflow-contract.js";
+
+export function maintenanceAccountRevision(account: Account): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        account.id,
+        account.ownerUserId,
+        account.accountUuid,
+        account.codexAccountId,
+        account.provider,
+        account.kind,
+        account.subscriptionType,
+        account.createdAt,
+      ]),
+    )
+    .digest("hex");
+}
 
 const zeroBalance = z.union([z.literal(0), z.string().regex(/^0(?:\.0+)?$/u)]);
 
@@ -32,6 +50,7 @@ export function validatePooledWorkflowAllowance(
   raw: unknown,
   account: Pick<Account, "provider" | "subscriptionType" | "codexAccountId">,
   now = Date.now(),
+  requireIdentity = false,
 ): void {
   if (account.provider === "claude")
     throw new Error(CLAUDE_WORKFLOW_UNAVAILABLE);
@@ -40,7 +59,7 @@ export function validatePooledWorkflowAllowance(
 
   if (
     data.plan_type !== account.subscriptionType ||
-    (data.account_id !== undefined &&
+    ((requireIdentity || data.account_id !== undefined) &&
       data.account_id !== account.codexAccountId)
   )
     throw new Error("Workflow subscription identity changed.");

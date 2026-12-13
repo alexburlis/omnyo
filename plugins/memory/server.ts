@@ -1,4 +1,5 @@
 import { registerMemorySource, memoryReadMigration } from "./bot-source.js";
+import { reflectionOwner } from "./bot-reflection.js";
 import { assignmentMemory } from "./bot-memory-authority.js";
 import { validateText } from "./memory-text.js";
 import { botMemoryContract } from "./bot-memory-contract.js";
@@ -854,6 +855,11 @@ export async function installMemory(api: PluginApi, ports: MemoryPorts | null) {
     registerTurnMemory(api, { db, store: knowledge }, ports.turns);
   else if (ports?.tools && knowledge)
     registerTurnTools(api, { db, store: knowledge }, ports.tools);
+
+  if (ports?.reflection && knowledge)
+    api.experimental_botSources?.knowledge?.registerReflection?.(
+      reflectionOwner(knowledge, ports.reflection),
+    );
   registerMemorySource(api, db, knowledge ? ports : null);
   const store = new MemoryStore(db);
 

@@ -160,6 +160,7 @@ import {
   type PluginRpcHandler,
   type PluginWebSocketRouteRecord,
 } from "./plugin-api.js";
+import { maintenanceCaller } from "./maintenance-caller.js";
 import type { PluginRpcCallerResolution } from "./plugin-rpc-caller.js";
 import {
   syncPluginCommandsSkill,
@@ -2706,6 +2707,16 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         owner,
         `rpc ${method}`,
         async (invocationSignal) => {
+          const maintenance =
+            unattendedOwnerPlugin && owner.pluginId === "account-pool"
+              ? maintenanceCaller(
+                  owner.pluginId,
+                  method,
+                  caller,
+                  owner.handle.api.experimental_botSources,
+                )
+              : null;
+
           const runHandler = async () => {
             const parsedInput = await validateRpcValue(
               handler.inputSchema,
@@ -2716,6 +2727,15 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
             const result = await handler.handler(parsedInput, {
               experimental_caller: caller,
+              get experimental_maintenanceCaller() {
+                return maintenance &&
+                  !invocationSignal.aborted &&
+                  loaded.get(owner.pluginId) === owner &&
+                  !owner.stopping.signal.aborted &&
+                  !stabilizingPluginIds.has(owner.pluginId)
+                  ? maintenance()
+                  : null;
+              },
               get experimental_humanActionContext() {
                 return caller.kind === "client" &&
                   !invocationSignal.aborted &&

@@ -197,7 +197,81 @@ it("activates private knowledge only for this workspace and current project on b
     const saved = await invoke("botMemoryConfirm", commit);
     expect(await invoke("botMemoryConfirm", commit)).toEqual(saved);
     expect(await list()).toMatchObject({ total: 1 });
+
+    const setMembership = (
+      membershipGeneration: number,
+      role: "owner" | "member" = "owner",
+    ) =>
+      knowledge.harness.experimental_setTeamMembers([
+        {
+          userId: "local-owner",
+          membershipGeneration,
+          role,
+          displayName: "Owner",
+          handle: "owner",
+          avatarUrl: null,
+          githubLogin: null,
+        },
+      ]);
+
+    setMembership(0);
+
+    const scope = {
+      ...target,
+      profileId: "reviewer",
+      workspaceId: "workspace",
+      ownerId: "local-owner",
+      assignmentRevision: 1,
+      roleRevision: 1,
+      audienceId: "private",
+      audienceEpoch: 0,
+    };
+
+    const reflection = reader.directory.maintenanceMemory!;
+    const read = () => reflection.read(scope, null);
+
+    expect(await invoke("botLearningSettings", { target })).toMatchObject({
+      effective: { automatic: false, reflection: false },
+      allowed: { reflection: true },
+      canChange: true,
+    });
+    expect(() => read()).toThrow();
+    await invoke("botLearningChange", {
+      target,
+      expected: 0,
+      values: {
+        remember: true,
+        automatic: false,
+        recall: true,
+        reflection: true,
+      },
+    });
+
+    expect(read()).toMatchObject({
+      policy: 1,
+      groups: [{ facts: [{ value: "Use pnpm" }] }],
+    });
+    expect(() => reflection.read({ ...scope, generation: 2 }, null)).toThrow();
+    expect(() =>
+      reflection.read({ ...scope, assignmentRevision: 2 }, null),
+    ).toThrow();
+    setMembership(0, "member");
+    expect(() => read()).toThrow();
+    setMembership(1);
+    expect(() => read()).toThrow();
+    expect(reflection.read({ ...scope, audienceEpoch: 1 }, null)?.policy).toBe(
+      1,
+    );
+
+    db.prepare("UPDATE bot_assignments SET state='paused' WHERE id='a'").run();
+    expect(() =>
+      reflection.read({ ...scope, audienceEpoch: 1 }, null),
+    ).toThrow();
+    db.prepare("UPDATE bot_assignments SET state='active' WHERE id='a'").run();
     visible = false;
+    expect(() =>
+      reflection.read({ ...scope, audienceEpoch: 1 }, null),
+    ).toThrow();
     expect(await destinations()).toEqual([]);
     await expect(list()).rejects.toThrow();
     visible = true;
@@ -216,6 +290,7 @@ it("activates private knowledge only for this workspace and current project on b
     await expect(destinations()).rejects.toThrow();
     live.set("automations", bots.api);
     live.delete("memory");
+    expect(read()).toBeNull();
     await expect(destinations()).rejects.toThrow();
   } finally {
     await knowledge.harness.lifecycle.dispose();

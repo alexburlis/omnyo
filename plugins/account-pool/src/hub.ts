@@ -1,4 +1,7 @@
-import { validatePooledWorkflowAllowance } from "./workflow-allowance.js";
+import {
+  maintenanceAccountRevision,
+  validatePooledWorkflowAllowance,
+} from "./workflow-allowance.js";
 import {
   workflowRequest,
   inspectWorkflowResponse,
@@ -19,7 +22,7 @@ import {
   HUB_TOKEN_HEADER,
   readHubHeaderV1,
 } from "./parent-pool.js";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { codexRejectionRequestDiagnostic } from "./request-body.js";
 import {
   isHostUnreachableTransportError,
@@ -42,6 +45,7 @@ import {
   fetchCodexUsageAfterReset,
 } from "./codex-resets.js";
 import {
+  DEFAULT_ACCOUNT_POOL_CONFIG,
   CLAUDE_POOL_LOGIN_RETIRED,
   CLAUDE_POOL_THREAD_RETIRED,
   isLegacyClaudeAccount,
@@ -236,7 +240,22 @@ interface SelectedAccount {
   accept: () => void;
 }
 
+type Maintenance = NonNullable<PoolWorkflowInput["maintenance"]>;
+
+type SourceCheck = (phase: "prepare" | "handoff" | "result") => Promise<void>;
+
+function selectedAccount(account: Account, pin?: Maintenance) {
+  return (
+    !pin ||
+    (pin.route === "pool" &&
+      account.id === pin.accountId &&
+      maintenanceAccountRevision(account) === pin.accountRevision)
+  );
+}
+
 interface WorkflowLease {
+  check?: SourceCheck;
+  verifiedText?: string;
   input: PoolWorkflowInput;
   actorUserId: string;
   account: Account;
@@ -1002,6 +1021,7 @@ export class AccountPoolHub {
     account: Account,
     signal: AbortSignal,
     secret?: AccountSecret,
+    requireIdentity = false,
   ): Promise<void> {
     const adapter = this.adapter(account.provider);
 
@@ -1034,6 +1054,7 @@ export class AccountPoolHub {
       await response.json(),
       account,
       this.options.now(),
+      requireIdentity,
     );
   }
 
@@ -1073,14 +1094,29 @@ export class AccountPoolHub {
     };
   }
 
+  private maintenanceRouteAvailable() {
+    return (
+      this.accepting &&
+      this.options.getParentRoute() === null &&
+      this.options.getSettings().codexUpstreamBaseUrl ===
+        DEFAULT_ACCOUNT_POOL_CONFIG.codexUpstreamBaseUrl &&
+      this.options.codexUsageUrl === DEFAULT_CODEX_USAGE_URL
+    );
+  }
+
   async workflowAccount(
     provider: PoolProvider,
     signal: AbortSignal,
     actorUserId = "local-owner",
+    pin?: Maintenance,
   ): Promise<Account> {
     if (provider === "claude") throw new Error(CLAUDE_WORKFLOW_UNAVAILABLE);
 
-    if (!this.accepting || this.options.getParentRoute() !== null)
+    if (
+      !this.accepting ||
+      this.options.getParentRoute() !== null ||
+      (pin && !this.maintenanceRouteAvailable())
+    )
       throw new Error(
         "Workflow inference requires the local Account Pooler owner.",
       );
@@ -1090,6 +1126,7 @@ export class AccountPoolHub {
         canUseAccount(account, actorUserId) &&
         account.provider === provider &&
         account.kind === "oauth" &&
+        selectedAccount(account, pin) &&
         account.enabled,
     );
 
@@ -1104,6 +1141,7 @@ export class AccountPoolHub {
         (account) =>
           canUseAccount(account, actorUserId) &&
           account.provider === provider &&
+          selectedAccount(account, pin) &&
           this.includedWorkflowQuota(account),
       )
       .sort((a, b) => a.priority - b.priority)[0];
@@ -1113,7 +1151,7 @@ export class AccountPoolHub {
         "Workflow inference needs fresh included subscription allowance with extra usage disabled.",
       );
 
-    await this.verifyWorkflowAllowance(account, signal);
+    await this.verifyWorkflowAllowance(account, signal, undefined, !!pin);
 
     return account;
   }
@@ -1122,9 +1160,36 @@ export class AccountPoolHub {
     input: PoolWorkflowInput,
     signal: AbortSignal,
     actorUserId = "local-owner",
-  ): Promise<{ capability: string; revoke: () => void }> {
+    check?: SourceCheck,
+  ) {
+    input = structuredClone(input);
+    const pin = input.maintenance;
+
+    if (
+      pin &&
+      (!check ||
+        input.attemptId !== pin.attemptId ||
+        input.prompt.length > 8000 ||
+        createHash("sha256").update(input.prompt).digest("hex") !==
+          pin.promptDigest)
+    )
+      throw new Error("Missing or mismatched maintenance authorization.");
     const provider = input.providerId === "codex" ? "codex" : "claude";
-    const account = await this.workflowAccount(provider, signal, actorUserId);
+
+    const account = await this.workflowAccount(
+      provider,
+      signal,
+      actorUserId,
+      pin,
+    );
+
+    if (pin) {
+      await check?.("prepare");
+
+      if (!this.maintenanceRouteAvailable())
+        throw new Error("The included route changed.");
+    }
+
     signal.throwIfAborted();
 
     if (this.workflowLeases.size >= 16)
@@ -1141,19 +1206,27 @@ export class AccountPoolHub {
 
     const timer = setTimeout(revoke, input.timeoutMs);
     timer.unref();
-    this.workflowLeases.set(capability, {
+
+    const lease: WorkflowLease = {
+      check,
       input,
       account,
       actorUserId,
       controller,
       used: false,
       revoke,
-    });
+    };
+
+    this.workflowLeases.set(capability, lease);
     signal.addEventListener("abort", revoke, { once: true });
 
     if (signal.aborted) revoke();
 
-    return { capability, revoke };
+    return {
+      capability,
+      revoke,
+      verified: (text: string) => lease.verifiedText === text,
+    };
   }
 
   async completePrediction(
@@ -1274,6 +1347,7 @@ export class AccountPoolHub {
 
       if (
         account === undefined ||
+        !selectedAccount(account, lease.input.maintenance) ||
         !canUseAccount(account, lease.actorUserId) ||
         !this.includedWorkflowQuota(account)
       )
@@ -1295,6 +1369,7 @@ export class AccountPoolHub {
 
       if (
         currentAccount === undefined ||
+        !selectedAccount(currentAccount, lease.input.maintenance) ||
         !canUseAccount(currentAccount, lease.actorUserId) ||
         secret.kind !== "oauth" ||
         !this.includedWorkflowQuota(currentAccount)
@@ -1305,7 +1380,12 @@ export class AccountPoolHub {
         );
 
       try {
-        await this.verifyWorkflowAllowance(currentAccount, signal, secret);
+        await this.verifyWorkflowAllowance(
+          currentAccount,
+          signal,
+          secret,
+          !!lease.input.maintenance,
+        );
       } catch (error) {
         if (validateSource === undefined || signal.aborted) throw error;
 
@@ -1317,6 +1397,30 @@ export class AccountPoolHub {
 
       const raw = await workflowRequest(request, lease.input);
       await validateSource?.();
+
+      if (lease.input.maintenance) {
+        const latest = (await this.options.accounts.listRoutable()).find(
+          (entry) => entry.id === account.id,
+        );
+
+        if (
+          !lease.check ||
+          !latest ||
+          !selectedAccount(latest, lease.input.maintenance) ||
+          !canUseAccount(latest, lease.actorUserId) ||
+          !this.includedWorkflowQuota(latest) ||
+          !this.maintenanceRouteAvailable()
+        )
+          return adapter.errorResponse(429, "Reviewed account unavailable.");
+        await lease.check("handoff");
+
+        if (
+          !this.maintenanceRouteAvailable() ||
+          !this.includedWorkflowQuota(latest)
+        )
+          return adapter.errorResponse(429, "Included route changed.");
+      }
+
       signal.throwIfAborted();
       const headers = new Headers(request.headers);
       headers.delete("content-encoding");
@@ -1364,6 +1468,14 @@ export class AccountPoolHub {
         );
 
         upstream.response = result.response;
+
+        if (lease.input.maintenance) {
+          if (!lease.check)
+            throw new Error("Missing maintenance authorization.");
+          await lease.check("result");
+          signal.throwIfAborted();
+          lease.verifiedText = result.text;
+        }
 
         const changed = await this.options.accounts.recordUsed(
           account.id,

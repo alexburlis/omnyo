@@ -2097,6 +2097,9 @@ export function createPluginApi(options: {
       }),
     ...(botSources && {
       experimental_botSources: {
+        ...(botSources.maintenanceMemory && {
+          maintenanceMemory: botSources.maintenanceMemory,
+        }),
         ...(botSources.suggestions && { suggestions: botSources.suggestions }),
         ...(botSources.evidence && { evidence: botSources.evidence }),
         ...(botSources.registerWorkProfiles && {
@@ -2187,6 +2190,17 @@ export function createPluginApi(options: {
               verifiedRegistration("memory");
 
               return botSources.knowledge!.privateCheck?.(key) ?? null;
+            },
+            registerReflection(owner) {
+              assertLive();
+
+              if (
+                isActive() ||
+                pluginId !== "memory" ||
+                !botSources.knowledge!.registerReflection
+              )
+                throw new Error("Register Memory during initialization.");
+              botSources.knowledge!.registerReflection(owner);
             },
             registerPrivateRecall(...handlers) {
               assertLive();
