@@ -127,6 +127,8 @@ function addPullRequest(
     pr.id,
     {
       title: `Pull request ${number}`,
+      repositoryId: 34,
+      prNodeId: `PR${number}`,
       state: "open",
       headRef: `work-${number}`,
       baseRef: "main",
@@ -152,17 +154,30 @@ function addDeployment(
   liveAt = NOW.toISOString(),
   environment = "production",
 ): void {
-  seed.store.work.upsertPrDeploy({
-    prId: pr.id,
-    environment,
-    state: "live",
-    deploymentId: pr.number,
-    deploySha: `merge-${pr.number}`,
-    environmentUrl: "https://example.test",
-    liveAt,
-    checkedAt: NOW.toISOString(),
-    error: null,
-  });
+  const current = seed.store.work.getPullRequest(pr.repo, pr.number)!;
+  const source = seed.store.work.getDeploySource(seed.project.id)!;
+  seed.db
+    .prepare(`INSERT INTO work_bot_deploy_proofs(project_id,source_id,revision,repo,repository_id,number,pr_node_id,pr_id,
+     merge_sha,merged_at,environment,deployment_id,deploy_sha,environment_url,live_at,ancestry,checked_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'exact',?)`)
+    .run(
+      seed.project.id,
+      source.sourceId,
+      source.revision,
+      pr.repo,
+      current.repositoryId,
+      pr.number,
+      current.prNodeId,
+      pr.id,
+      current.mergeCommitSha,
+      current.mergedAt,
+      environment,
+      pr.number,
+      current.mergeCommitSha,
+      "https://example.test",
+      liveAt,
+      NOW.toISOString(),
+    );
 }
 
 function addThread(
@@ -261,7 +276,7 @@ describe("batched Work ledger reads from SQLite", () => {
     const seed = setup();
     seed.store.work.setDeploySource(
       seed.project.id,
-      { repo: REPO, environment: "production" },
+      { repo: REPO, environment: "production", repositoryId: 34 },
       OWNER.userId,
       NOW.toISOString(),
     );
@@ -378,7 +393,7 @@ describe("batched Work ledger reads from SQLite", () => {
     const seed = setup();
     seed.store.work.setDeploySource(
       seed.project.id,
-      { repo: REPO, environment: "production" },
+      { repo: REPO, environment: "production", repositoryId: 34 },
       OWNER.userId,
       NOW.toISOString(),
     );
@@ -644,7 +659,7 @@ describe("Work ledger stages and window", () => {
   function withDeploySource(seed: Seed) {
     seed.store.work.setDeploySource(
       seed.project.id,
-      { repo: REPO, environment: "production" },
+      { repo: REPO, environment: "production", repositoryId: 34 },
       OWNER.userId,
       NOW.toISOString(),
     );
@@ -845,7 +860,7 @@ describe("Work ledger milestones", () => {
     const seed = setup();
     seed.store.work.setDeploySource(
       seed.project.id,
-      { repo: REPO, environment: "production" },
+      { repo: REPO, environment: "production", repositoryId: 34 },
       OWNER.userId,
       NOW.toISOString(),
     );
@@ -912,7 +927,7 @@ describe("Work ledger milestones", () => {
       ledger(seed, { milestoneId: beta.id })
         .items.map((item) => item.stage)
         .sort(),
-    ).toEqual(["in_progress", "in_review", "merged"]);
+    ).toEqual(["done", "in_progress", "in_review"]);
 
     const milestones = (appProjectId: string | null = null) =>
       summary(seed, "everyone", appProjectId).projects.find(

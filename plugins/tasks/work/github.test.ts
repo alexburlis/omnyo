@@ -24,7 +24,7 @@ const at = "2026-12-05T12:00:00.000Z";
 function node(overrides: Record<string, unknown> = {}) {
   return {
     number: 9,
-    url: "https://github.com/o/r/pull/9",
+    url: "https://github.com/o/r/pull/" + String(overrides.number ?? 9),
     title: "Work",
     state: "OPEN",
     isDraft: false,
@@ -60,6 +60,48 @@ describe("GitHub pull request parsing", () => {
     ["CLOSED", false, "closed"],
   ])("maps %s draft=%s to %s", (state, isDraft, expected) => {
     expect(parsePullRequestNode(node({ state, isDraft })).state).toBe(expected);
+  });
+  it("keeps request completeness separate from submitted reviews and unresolved threads", () => {
+    const review = {
+      id: "review",
+      state: "APPROVED",
+      submittedAt: at,
+      url: "https://github.com/o/r/pull/9#pullrequestreview-1",
+    };
+
+    const parsed = parsePullRequestNode(
+      node({
+        id: "PR_9",
+        repository: { databaseId: 42 },
+        reviews: {
+          nodes: [
+            review,
+            { ...review, id: "pending", state: "PENDING", submittedAt: null },
+          ],
+        },
+        reviewRequests: { nodes: [], pageInfo: { hasNextPage: false } },
+        reviewThreads: {
+          nodes: [
+            { id: "resolved", isResolved: true },
+            { id: "open", isResolved: false },
+          ],
+          pageInfo: { hasNextPage: true },
+        },
+      }),
+    );
+
+    expect(parsed).toMatchObject({
+      repositoryId: 42,
+      prNodeId: "PR_9",
+      reviewRequests: [],
+      reviewRequestsComplete: true,
+    });
+    expect(JSON.parse(parsed.reviewSummary!)).toEqual({
+      submitted: [review],
+      unresolved: ["open"],
+      threadsComplete: false,
+      requestsComplete: true,
+    });
   });
   it("counts all failing checks and takes the latest matching user review request", () => {
     const parsed = parsePullRequestNode(

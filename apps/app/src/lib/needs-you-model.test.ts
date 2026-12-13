@@ -49,6 +49,35 @@ describe("Needs you review ownership", () => {
     },
   );
 
+  it.each([true, false])(
+    "does not compare first observation to an archived GitHub update (%s)",
+    (workFirst) => {
+      const archived = { ...review("github", { archived: true }), since: 20 };
+      const observed = review("work");
+
+      const decision = {
+        ...observed,
+        kind: "action" as const,
+        experimental_review: undefined,
+      };
+
+      const failure = {
+        ...observed,
+        kind: "failed" as const,
+        experimental_review: undefined,
+      };
+
+      expect(
+        reconcileNeedsYouReviews([
+          ...(workFirst ? [observed, archived] : [archived, observed]),
+          decision,
+          failure,
+        ]),
+      ).toEqual([observed, decision, failure]);
+      expect(observed.open).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps different repositories, PRs and reviewers separate", () => {
     const rows = [
       review("work"),

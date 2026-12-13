@@ -91,6 +91,28 @@ export function githubWatchConnection(deps: Dependencies): Connect {
       ...reader,
       organizationId: String(meta.owner.id),
       connectionRevision: `${reader.accountId}:${meta.owner.id}:${meta.id}:${primary}`,
+      ...(scope.operation === "github.reviews.read" && {
+        async review(args: string[], abort: AbortSignal) {
+          abort.throwIfAborted();
+
+          const response =
+            mode === "app"
+              ? await deps.app.readGh(args, "private-review", abort, reader.accountId)
+              : await deps.personal(scope.hostId, args, abort);
+
+          abort.throwIfAborted();
+
+          if (
+            mode !== (await deps.mode()) ||
+            (mode === "personal" &&
+              ((await deps.primary()) !== scope.hostId ||
+                (await personalReader()).accountId !== reader.accountId))
+          )
+            throw new WatchHold("Review the connected GitHub account.");
+
+          return response;
+        },
+      }),
       async get(path) {
         signal.throwIfAborted();
         const result = await reader.get(path);

@@ -2495,6 +2495,9 @@ export interface WorkAssignmentCore {
   ): () => void;
   assertAttempt(binding: WorkAttemptBinding): void;
   canShareThread(threadId: string): boolean;
+  reviewHolds?(
+    taskId: string,
+  ): { kind: "wait" | "approval" | "question"; threadId: string }[];
   bindAttempt(binding: WorkAttemptBinding): void;
   inspect(
     taskId: string,
@@ -2747,12 +2750,13 @@ export interface BotSourceDirectory {
   registerWorkFindings?(
     issuer: Pick<WorkPublicationSources, "findings" | "verifyAttempts">,
   ): void;
-  /** Only the active Workspace GitHub issuer can inspect its background read grants. */
+  /** Only the active Workspace GitHub issuer can inspect its scoped read grants. */
   readonly githubWatch?: {
     grants(
       principalId: string,
       repo: string,
       number: number,
+      operation?: "github.checks.read" | "github.reviews.read",
     ): readonly GitHubWatchGrant[];
     current(grant: GitHubWatchGrant): boolean;
   };

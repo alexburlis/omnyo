@@ -85,7 +85,7 @@ export interface TasksApiStore {
 
 export function createStore(
   api: PluginApi,
-  options: { now?: () => Date } = {},
+  options: Parameters<typeof createTasksStore>[1] = {},
 ): TasksApiStore {
   const database = api.storage.database();
 

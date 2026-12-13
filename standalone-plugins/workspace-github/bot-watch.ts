@@ -7,6 +7,7 @@ import type {
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { assertSafeChangedFiles, assertSafeDiffContent } from "./git-auto-solve.js";
+import { createReviewReads } from "./review-reads.js";
 import { isDeepStrictEqual } from "node:util";
 import { readChecks, WatchHold } from "./bot-checks.js";
 import {
@@ -62,6 +63,7 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
   function current(grant: WatchGrant) {
     return (
       !signal.aborted &&
+      grant.scope.operation === "github.checks.read" &&
       grant.scope.unattended &&
       (grant.duration === "project" || (grant.duration === "rule" && !!grant.scope.rule)) &&
       access?.current(grant) === true
@@ -104,11 +106,22 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
     return source;
   }
 
+  const reviews = createReviewReads({
+    db,
+    access,
+    connection,
+    list: store.list,
+    evidence: reviewEvidence,
+    signal,
+    now,
+  });
+
   const adapter = {
     contract: "scoped-read-v1" as const,
     async describe(scope: WatchScope) {
       if (
         scope.operation !== "github.checks.read" &&
+        scope.operation !== "github.reviews.read" &&
         scope.operation !== "github.diff.read" &&
         scope.operation !== "github.logs.read"
       )
@@ -146,7 +159,12 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
       try {
         const target = targetFor(scope);
 
-        if (scope.operation === "github.diff.read")
+        if (scope.operation === "github.reviews.read") {
+          if (!source.review) throw new WatchHold(accessHold);
+          z.object({ number: z.literal(target.number) }).parse(
+            await source.get("pulls/" + target.number),
+          );
+        } else if (scope.operation === "github.diff.read")
           z.array(z.object({ filename: z.string() })).parse(
             await source.get("pulls/" + target.number + "/files?per_page=1"),
           );
@@ -157,6 +175,7 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
       }
     },
     async read(call: WatchCall, authorize: () => void) {
+      if (call.scope.operation === "github.reviews.read") return reviews.read(call, authorize);
       const prior = issued(call);
 
       if (!prior || prior.row.cancelled || reading.has(call.operationKey))
@@ -208,6 +227,7 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
       }
     },
     async cancel(call: WatchCall) {
+      if (call.scope.operation === "github.reviews.read") return reviews.cancel(call);
       const prior = issued(call);
 
       if (!prior) return;
@@ -215,6 +235,7 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
       store.cancel(call.operationKey);
     },
     async reconcile(call: WatchCall) {
+      if (call.scope.operation === "github.reviews.read") return reviews.reconcile(call);
       const prior = issued(call);
 
       if (prior?.row.receiptId) return { receiptId: prior.row.receiptId };
@@ -676,6 +697,7 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
 
   return {
     adapter,
+    prepareReview: reviews.prepare,
     privateChecks,
     sync,
     reviewEvidence,
@@ -694,7 +716,7 @@ export function watchAccess(directory?: WatchDirectory): WatchAccess | undefined
   if (!directory || !index) return;
 
   return {
-    grants: (principalId, repo, number) => index.grants(principalId, repo, number),
+    grants: (...args) => index.grants(...args),
     current: (grant) => index.current(grant),
     read: ({ scope, operationKey, grantId, grantRevision }) =>
       directory.read({ scope, operationKey, grantId, grantRevision }),

@@ -2,6 +2,8 @@ import type { WorkEvidenceIssuer } from "../access/bot-evidence";
 import { createHash, randomUUID } from "node:crypto";
 import type {
   PluginApi,
+  BotSourceScope,
+  InvestigationOwner,
   WorkPublicationSources as PublicationSources,
   WorkPublicationTarget,
 } from "@omnyo/plugin-sdk";
@@ -31,6 +33,7 @@ import {
   currentAttempt,
   finishTransfer,
   inspectAssignment,
+  reviewBlockers,
   reserveTransfer,
 } from "./assignments";
 
@@ -550,6 +553,9 @@ export function publicationHandlers(
         "UPDATE work_reviews SET task_id=?,result=? WHERE request=?",
       ).run(taskId, JSON.stringify(result), request);
 
+      if ("source" in action && action.source.kind === "finding")
+        store.work.bindReview(taskId, request);
+
       return result;
     }
 
@@ -820,31 +826,82 @@ export function registerPublication(
   store: TasksApiStore,
   sources?: PublicationSources,
   evidence?: { verify: WorkEvidenceIssuer },
+  reviewDeployment?: Extract<
+    InvestigationOwner,
+    { kind: "tasks" }
+  >["reviewDeployment"],
 ) {
   const core = api.experimental_team?.workAssignments;
+
+  function currentAssignment(taskId: string, scope: BotSourceScope) {
+    const row = assignment(store, taskId);
+
+    if (
+      !row ||
+      row.pending ||
+      row.profile_workspace !== scope.workspaceId ||
+      row.profile_id !== scope.profileId ||
+      row.app_project !== scope.projectId ||
+      !sources
+        ?.profiles(scope.workspaceId, scope.projectId)
+        ?.some(
+          (p) =>
+            p.id === scope.profileId && p.revision === row.profile_revision,
+        )
+    )
+      return null;
+
+    return row;
+  }
 
   if (core)
     api.experimental_investigations?.registerOwner(store.database, {
       kind: "tasks",
+      ...(reviewDeployment && { reviewDeployment }),
+      reviewWork(scope, watchId, head) {
+        if (!tasksAudience(api).includes(scope.principalId)) return null;
+
+        const matches = store.database
+          .prepare<[string, string, string, string], { id: string }>(`
+          SELECT DISTINCT t.id FROM work_bot_review_links l JOIN work_reviews r ON r.request=l.review_id AND r.task_id=l.task_id
+          JOIN tasks t ON t.id=l.task_id JOIN projects p ON t.project_id=p.id
+          WHERE r.owner=? AND r.result IS NOT NULL AND p.linked_app_project_id=?
+            AND json_extract(r.intent,'$.intent.action.source.kind')='finding'
+            AND json_extract(r.intent,'$.intent.action.source.watchId')=?
+            AND json_extract(r.intent,'$.intent.action.source.head')=?
+            AND json_extract(r.intent,'$.intent.projectId')=p.id LIMIT 2`)
+          .all(
+            digest([scope.principalId, scope.workspaceId]),
+            scope.projectId,
+            watchId,
+            head,
+          );
+
+        if (matches.length !== 1) return null;
+        const task = store.tasks.getTask(matches[0]!.id);
+
+        if (!task || !currentAssignment(task.id, scope)) return null;
+
+        return {
+          key: task.key,
+          stage: task.status,
+          at: task.statusChangedAt ?? task.createdAt,
+          blockers: reviewBlockers(
+            store,
+            core,
+            task.id,
+            (threadId) =>
+              api.experimental_team?.getThreadOwnerUserId(threadId) ===
+              scope.principalId,
+          ),
+        };
+      },
       assignment(taskId, s, checkUrl) {
-        const a = assignment(store, taskId);
+        const row = currentAssignment(taskId, s);
 
-        if (
-          !a ||
-          a.pending ||
-          !a.reference.split("\n").includes(checkUrl) ||
-          a.profile_workspace !== s.workspaceId ||
-          a.profile_id !== s.profileId ||
-          a.app_project !== s.projectId ||
-          !sources
-            ?.profiles(s.workspaceId, s.projectId)
-            ?.some(
-              (p) => p.id === s.profileId && p.revision === a.profile_revision,
-            )
-        )
-          return null;
-
-        return a.generation;
+        return row?.reference.split("\n").includes(checkUrl)
+          ? row.generation
+          : null;
       },
       bindPrivateAttempt: (b, details) =>
         bindPrivateAttempt(store, core, b, details),

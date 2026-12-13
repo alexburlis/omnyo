@@ -11,13 +11,14 @@ export type WatchCall = BotSourceCall;
 export type WatchGrant = Parameters<NonNullable<BotSourceDirectory["githubWatch"]>["current"]>[0];
 
 export interface WatchAccess {
-  grants(principalId: string, repo: string, number: number): readonly WatchGrant[];
+  grants: NonNullable<BotSourceDirectory["githubWatch"]>["grants"];
   current(grant: WatchGrant): boolean;
   read(call: WatchCall): Promise<{ state: "completed"; receiptId: string } | { state: "held" }>;
 }
 
 export interface WatchConnection {
   get: GitHubGet;
+  review?: (args: string[], signal: AbortSignal) => Promise<string>;
   accountId: string;
   accountLabel: string;
   organizationId: string;
@@ -41,6 +42,12 @@ export function targetFor(scope: WatchScope): Target {
     repo.endsWith("/.") ||
     repo.endsWith("/..") ||
     (scope.operation !== "github.checks.read" &&
+      !(
+        scope.operation === "github.reviews.read" &&
+        scope.purpose === "private-review" &&
+        !scope.unattended &&
+        !scope.rule
+      ) &&
       !(
         (scope.operation === "github.diff.read" || scope.operation === "github.logs.read") &&
         scope.purpose === "private-ask" &&

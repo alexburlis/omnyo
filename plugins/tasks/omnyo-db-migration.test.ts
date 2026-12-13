@@ -247,6 +247,7 @@ test("v13 adds per-user review dismissals once and preserves existing milestones
       expect.objectContaining({ version: 14 }),
       expect.objectContaining({ version: 15 }),
       expect.objectContaining({ version: 16 }),
+      expect.objectContaining({ version: 17 }),
     ]);
     expect(db.prepare("SELECT id, name FROM milestones").all()).toEqual([
       { id: "prior-milestone", name: "Beta" },
@@ -256,13 +257,13 @@ test("v13 adds per-user review dismissals once and preserves existing milestones
   }
 });
 
-test("the previous build tolerates schema version 16", async () => {
+test("the previous build tolerates schema version 17", async () => {
   const { db, harness } = legacyFixture();
 
   try {
     initializeTasksSchema(db);
     expect(() =>
-      initializeTasksSchema(db, MIGRATIONS.slice(0, 15)),
+      initializeTasksSchema(db, MIGRATIONS.slice(0, 16)),
     ).not.toThrow();
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),

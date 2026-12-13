@@ -326,7 +326,15 @@ export interface UpdatePresetInput {
   builtin?: boolean;
 }
 
+export type ReviewClosure = (
+  taskId: string,
+  reviewId: string,
+) => "settled" | "unsettled" | "unavailable";
+
 export interface WorkPullRequestRecord {
+  repositoryId: number | null;
+  prNodeId: string | null;
+  reviewSummary: string | null;
   id: string;
   repo: string;
   number: number;
@@ -365,6 +373,9 @@ export interface WorkReviewRequestRecord {
 }
 
 export interface WorkDeploySourceRecord {
+  sourceId: string;
+  revision: number;
+  repositoryId: number | null;
   projectId: string;
   provider: "github-deployments";
   repo: string;

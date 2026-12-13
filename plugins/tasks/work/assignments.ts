@@ -150,6 +150,82 @@ export function inspectAssignment(
   return { ...status, uncertain };
 }
 
+export function reviewBlockers(
+  store: TasksApiStore,
+  core: WorkAssignmentCore,
+  taskId: string,
+  canOpen?: (threadId: string) => boolean,
+) {
+  const row = assignment(store, taskId);
+
+  const items: {
+    kind: "worker" | "wait" | "approval" | "draft" | "question";
+    label: string;
+    threadId: string | null;
+  }[] = [];
+
+  const holds = core.reviewHolds?.(taskId);
+
+  if (!holds)
+    items.push({
+      kind: "wait",
+      label: "Reconnect Work to verify outstanding decisions.",
+      threadId: null,
+    });
+
+  const labels = {
+    approval: "Review the pending approval.",
+    wait: "Resolve the outstanding wait.",
+    question: "Answer the worker’s outstanding questions.",
+  };
+
+  for (const { kind, threadId } of holds ?? [])
+    items.push({
+      kind,
+      label: labels[kind],
+      threadId: canOpen?.(threadId) ? threadId : null,
+    });
+
+  const draft = store.database
+    .prepare(`SELECT 1 FROM work_reviews WHERE result IS NULL AND expires>?
+    AND json_extract(intent,'$.intent.action.kind')='followup'
+    AND json_extract(intent,'$.intent.action.taskId')=? LIMIT 1`)
+    .get(Date.now(), taskId);
+
+  if (draft)
+    items.push({
+      kind: "draft",
+      label: "Review the private follow-up draft in Work.",
+      threadId: null,
+    });
+
+  if (!row || row.pending)
+    items.push({
+      kind: "wait",
+      label: "Review the pending assignment in Work.",
+      threadId: null,
+    });
+  else if (row.profile_id) {
+    const status = inspectAssignment(store, core, taskId, row.generation);
+
+    if (status.uncertain)
+      items.push({
+        kind: "wait",
+        label: "Verify the outstanding assignment receipts.",
+        threadId: null,
+      });
+
+    if (status.running)
+      items.push({
+        kind: "worker",
+        label: "Wait for the current worker to finish.",
+        threadId: null,
+      });
+  }
+
+  return items;
+}
+
 function requireWrite(result: { changes: number }) {
   if (result.changes !== 1)
     throw new Error("Assignment conflict. Review the pending transfer.");

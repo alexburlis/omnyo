@@ -30,6 +30,25 @@ export const workPullRequestSchema = z.object({
   headRef: z.string().nullable(),
   baseRef: z.string().nullable(),
   mergedAt: z.string().nullable(),
+  mergeCommitSha: z.string().nullable().optional(),
+  reviewSummary: z
+    .object({
+      submitted: z
+        .array(
+          z.object({
+            id: z.string(),
+            state: z.string(),
+            submittedAt: z.string().nullable(),
+            url: z.string(),
+          }),
+        )
+        .nullable(),
+      unresolved: z.array(z.string()).nullable(),
+      threadsComplete: z.boolean(),
+      requestsComplete: z.boolean(),
+    })
+    .nullable()
+    .optional(),
   reviewDecision: z.string().nullable(),
   fetchedAt: z.string().nullable(),
   fetchError: z.string().nullable(),
@@ -241,6 +260,30 @@ const workItemDetailSchema = workItemSchema.extend({
       history: workHistory,
     })
     .optional(),
+  statusChangedAt: z.string().nullable().optional(),
+  outstandingReviews: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        threadId: z.string().nullable(),
+      }),
+    )
+    .optional(),
+  deploySourceIssue: z.string().nullable().optional(),
+  deploymentHistory: z
+    .array(
+      workDeployCoordinatesSchema.extend({
+        number: z.int(),
+        deploymentId: z.int(),
+        mergeSha: z.string(),
+        deploySha: z.string(),
+        ancestry: z.enum(["exact", "descendant"]),
+        deployedAt: z.string(),
+        status: z.enum(["verified", "historical"]),
+      }),
+    )
+    .optional(),
   description: z.string(),
   chats: z.array(
     z.object({
@@ -355,6 +398,7 @@ export const workReviewAttentionItemSchema = z.object({
   appProjectId: z.string().nullable(),
   appProjectIds: z.array(z.string()),
   reviewerLogin: z.string(),
+  observedOnly: z.boolean().optional(),
   requestedAt: z.string(),
   dismissed: z.boolean(),
 });

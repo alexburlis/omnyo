@@ -12,6 +12,7 @@ import {
   listWorkReviewAttention,
   restoreWorkReviewAttention,
 } from "../work/attention";
+import { checkDeploys } from "../work/deploys";
 import { refreshPullRequests } from "../work/evidence";
 import { createWorkEvidence } from "./bot-evidence";
 import { botEvidenceContract } from "../shared/bot-evidence";
@@ -133,6 +134,8 @@ function setup() {
     } = {},
   ) {
     const node = {
+      id: "PR_1",
+      repository: { databaseId: 37 },
       number: options.wrong ? 2 : 1,
       url: pr.url,
       headRefOid: options.head ?? head,
@@ -177,7 +180,7 @@ function setup() {
     );
   }
 
-  return { ctx, issuer, read, store, harness, access, task, pr, refresh };
+  return { api, ctx, issuer, read, store, harness, access, task, pr, refresh };
 }
 
 it("authorizes links before selecting a title and preserves the independent human archive and Undo", async () => {
@@ -289,11 +292,11 @@ it("binds every reference to the current source, grant, audience, session and ex
 });
 
 it("reports unknown deployment coverage until the configured source confirms a pending merge", async () => {
-  const { store, task, pr, refresh, read } = setup();
+  const { api, store, task, pr, refresh, read } = setup();
   await refresh({ merged: true });
   store.work.setDeploySource(
     task.projectId,
-    { repo, environment: "production" },
+    { repo, environment: "production", repositoryId: 37 },
     OWNER.userId,
     at,
   );
@@ -315,8 +318,44 @@ it("reports unknown deployment coverage until the configured source confirms a p
   };
 
   store.work.upsertPrDeploy({ ...deploy, state: "pending" });
-  expect((await read()).facts.map((f) => f.kind)).toEqual(["deployment"]);
+  expect(await read()).toMatchObject({ facts: [], problems: ["deployments"] });
+
+  const check = async (nodes: object[]) =>
+    checkDeploys(
+      api,
+      store,
+      {
+        run: async () => ({
+          ok: true,
+          stdout: JSON.stringify({
+            data: { repository: { databaseId: 37, deployments: { nodes } } },
+          }),
+        }),
+      },
+      { now: () => new Date() },
+    );
+
+  await check([]);
   store.work.upsertPrDeploy({ ...deploy, state: "live" });
+  expect((await read()).facts.map((f) => f.kind)).toEqual(["deployment"]);
+  vi.setSystemTime(start + 1000);
+  await check([
+    {
+      databaseId: 5,
+      environment: "production",
+      commitOid: head,
+      createdAt: at,
+      statuses: {
+        nodes: [
+          {
+            state: "SUCCESS",
+            createdAt: new Date().toISOString(),
+            environmentUrl: null,
+          },
+        ],
+      },
+    },
+  ]);
   expect((await read()).facts).toEqual([]);
   store.database
     .prepare("UPDATE tasks SET updated_at=? WHERE id=?")

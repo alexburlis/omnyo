@@ -183,6 +183,73 @@ export type InvestigationAccess = {
   home: string | null;
 };
 
+type ReviewWatch = Pick<InvestigationWatch, "head" | "epoch"> & {
+  watchId: string;
+  grantId: string;
+  issuerRevision: number;
+  current(): boolean;
+};
+
+type PrivateMerge = ReviewWatch & {
+  prNodeId: string;
+  mergeCommitSha: string;
+  mergedAt: string;
+};
+
+type DeploymentProof = {
+  environment: string;
+  deploymentId: number;
+  deployedAt: string;
+  deploySha: string;
+  ancestry: "exact" | "descendant";
+  mergeSha: string;
+  mergedAt: string;
+};
+
+type WatchDeployment = {
+  deploymentSource: {
+    id: string;
+    revision: number;
+    projectId: string;
+    project: string;
+    environment: string;
+  };
+  deployment: DeploymentProof | null;
+  history: DeploymentProof[];
+  refreshDeployment(): Promise<void>;
+};
+
+type LinkedWork = {
+  key: string;
+  stage: string;
+  at: string;
+  blockers: {
+    kind: "worker" | "wait" | "approval" | "draft" | "question";
+    label: string;
+    threadId: string | null;
+  }[];
+};
+
+interface ReviewWorker {
+  id: string;
+  label: string;
+  run(
+    operationId: string,
+    events: readonly {
+      id: string;
+      revision: string;
+      kind: "comment" | "ci" | "conflict";
+      summary: string;
+      url: string;
+    }[],
+  ): Promise<ReviewReceipt>;
+  receipt(operationId: string): ReviewReceipt;
+}
+
+type ReviewReceipt =
+  | { state: "admitted" | "verified-nonstart"; id: string; answer?: string }
+  | { state: "unknown" };
+
 export type InvestigationOwner =
   | {
       kind: "automations";
@@ -199,6 +266,16 @@ export type InvestigationOwner =
     }
   | {
       kind: "tasks";
+      reviewDeployment?(
+        request: PrivateMerge,
+        watch: InvestigationWatch,
+        signal: AbortSignal,
+      ): WatchDeployment | null;
+      reviewWork?(
+        scope: BotSourceScope,
+        watchId: string,
+        head: string,
+      ): LinkedWork | null;
       assignment(
         taskId: string,
         scope: BotSourceScope,
@@ -247,6 +324,19 @@ export type InvestigationUpdate = {
 };
 
 export interface InvestigationApi {
+  reviewWorkers?(
+    request: ReviewWatch & { verify(): Promise<void> },
+    context: ExperimentalPluginRpcHandlerContext,
+  ): readonly ReviewWorker[];
+  reviewDeployment?(
+    request: PrivateMerge,
+    context: ExperimentalPluginRpcHandlerContext,
+  ): WatchDeployment | null;
+  reviewWork?(
+    watchId: string,
+    head: string,
+    context: ExperimentalPluginRpcHandlerContext,
+  ): LinkedWork | null;
   watches?(owner: string): RuleWatch[];
   eventAccess?(
     watch: RuleWatch,

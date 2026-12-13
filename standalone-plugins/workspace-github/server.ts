@@ -1,3 +1,11 @@
+import { withReviewWorkers } from "./review-workers.js";
+import { bindReviewWatch } from "./review-watch.js";
+import {
+  createReviewFollowUp,
+  followContract,
+  followMigration,
+  reviewPrincipal,
+} from "./review-follow-up.js";
 import { GitHubAppAccess, githubAppProvider, RepositoryNotAuthorized } from "./github-app.js";
 import {
   gitRetentionEvidence,
@@ -1872,6 +1880,7 @@ export default async function plugin(api: PluginApi) {
     `CREATE INDEX IF NOT EXISTS github_auto_attempts_event_key_state ON github_auto_attempts (event_key, state)`,
     watchMigration,
     ...launchMigrations,
+    followMigration,
   ]);
 
   const directory = api.experimental_botSources;
@@ -1951,6 +1960,83 @@ export default async function plugin(api: PluginApi) {
     });
 
   const autoSolve = createAutoSolve(api);
+  api.rpc.register(
+    followContract,
+    {
+      async reviewFollowUp(input, context) {
+        repoNameSchema.parse(input.repo);
+        const { user, workspaceId } = reviewPrincipal(context, Date.now());
+
+        const prepared = await watches.prepareReview(
+          user,
+          workspaceId,
+          input.repo,
+          input.number,
+          context.experimental_signal,
+        );
+
+        const investigation = api.experimental_investigations;
+
+        const owner = withReviewWorkers(
+          prepared,
+          watches,
+          investigation,
+          autoSolve.launches,
+          context,
+          [user, input.repo, input.number, workspaceId],
+        );
+
+        const follow = bindReviewWatch(
+          {
+            ...owner,
+            current(...args) {
+              return owner.current(...args).map((snapshot) => {
+                const { watchId, head, merge, grantId } = snapshot;
+                const linked = investigation?.reviewWork?.(watchId, head, context);
+
+                if (linked) {
+                  const { blockers, ...work } = linked;
+
+                  return {
+                    ...snapshot,
+                    work,
+                    obligations: blockers.map((blocker, i) => ({
+                      id: "work-" + i,
+                      revision: work.at,
+                      ...blocker,
+                    })),
+                  };
+                }
+
+                if (!merge || !grantId || snapshot.state !== "merged") return snapshot;
+
+                const deployment = investigation?.reviewDeployment?.(
+                  {
+                    watchId,
+                    epoch: snapshot.watchEpoch,
+                    head,
+                    prNodeId: snapshot.prNodeId,
+                    mergeCommitSha: merge.sha,
+                    mergedAt: merge.at,
+                    issuerRevision: snapshot.issuerRevision,
+                    grantId,
+                    current: () => prepared.current(...args).includes(snapshot),
+                  },
+                  context,
+                );
+
+                return deployment ? { ...snapshot, ...deployment } : snapshot;
+              });
+            },
+          },
+          watches,
+        );
+
+        return createReviewFollowUp(db, follow)(input, context);
+      },
+    },
+    { experimental_discoverable: false },
+  );
 
   function launchReader(context: ExperimentalPluginRpcHandlerContext) {
     const caller = context.experimental_callerUser;

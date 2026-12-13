@@ -124,7 +124,14 @@ export function taskEvidence(
     .filter((pr) => store.work.isRepositoryApproved(pr.repo));
 
   const source = task ? store.work.getDeploySource(task.projectId) : null;
-  const deploys = store.work.listPrDeploys(prs.map((pr) => pr.id));
+
+  const deploys = task
+    ? store.work.listCurrentDeploys(
+        task.projectId,
+        prs.map((pr) => pr.id),
+      )
+    : [];
+
   const loadedAt = options.loadedAt ?? LOADED_AT;
 
   return {
@@ -168,7 +175,11 @@ export function reconcileDerivedStatus(
     if (stage === null) return false;
     const status = statusForEvidenceStage(stage);
 
-    if (status === task.status) return false;
+    if (
+      status === task.status ||
+      (status === "done" && !store.tasks.canSettleReview(task.id))
+    )
+      return false;
     store.tasks.updateTask(task.id, { status });
     store.tasks.createComment({
       taskId,
@@ -294,6 +305,7 @@ export async function refreshPullRequests(
     now: () => Date;
     signal?: AbortSignal;
     onlyTaskId?: string | null;
+    watchedPrIds?: readonly string[];
   },
 ): Promise<Map<string, string | null>> {
   const at = options.now().toISOString();
@@ -303,6 +315,7 @@ export async function refreshPullRequests(
     freshForMs: 4 * 60 * 1_000,
     limit: 200,
     onlyTaskId: options.onlyTaskId ?? undefined,
+    watchedPrIds: options.watchedPrIds,
   });
 
   const groups = new Map<string, WorkPullRequestRecord[]>();
@@ -330,10 +343,23 @@ export async function refreshPullRequests(
     for (const pr of group) {
       const result = results.get(pr.number);
 
-      if (!result || "ok" in result) {
+      const current = store.work.getPullRequest(pr.repo, pr.number);
+
+      if (!current || (current.fetchedAt && current.fetchedAt > at)) continue;
+
+      if (
+        !result ||
+        "ok" in result ||
+        (current.repositoryId &&
+          result.repositoryId !== current.repositoryId) ||
+        (current.prNodeId && result.prNodeId !== current.prNodeId) ||
+        (current.ghUpdatedAt &&
+          (!result.ghUpdatedAt ||
+            Date.parse(result.ghUpdatedAt) < Date.parse(current.ghUpdatedAt)))
+      ) {
         store.work.recordPullRequestError(
           [pr.id],
-          ghFailureMessage(result ? result.kind : "http"),
+          ghFailureMessage(result && "ok" in result ? result.kind : "http"),
           at,
         );
 
@@ -416,7 +442,7 @@ export async function refreshPullRequests(
             `${result.checksFailed ?? 0} checks failed on PR #${pr.number}`,
           );
 
-        for (const review of result.reviewRequests) {
+        for (const review of terminal ? [] : result.reviewRequests) {
           if (
             !previousReviews.some(
               (old) =>

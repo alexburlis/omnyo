@@ -488,6 +488,17 @@ export function WorkView({ route }: { route: WorkRoute }) {
                 scope={appProjectId}
                 detail={linkedProjectId ? null : (itemDetail ?? null)}
                 onView={(itemKey) => changeRoute({ ...route, itemKey })}
+                onCloseAfterSettlement={async (taskId) => {
+                  try {
+                    successfulTaskMutation(
+                      await actions.setStatus(taskId, "done"),
+                    );
+                  } finally {
+                    ledger.refresh();
+                    detail.refresh();
+                    summary.refresh();
+                  }
+                }}
                 onSaved={() => {
                   ledger.refresh();
                   detail.refresh();

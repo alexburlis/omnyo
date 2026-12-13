@@ -1,3 +1,4 @@
+import { privateReviewWorker } from "./private-review-worker.js";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import type Database from "better-sqlite3";
@@ -955,7 +956,199 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
       caller: Caller,
       activate: (fn: () => void) => void,
     ): InvestigationApi {
+      function reviewWatch(watchId: string, head: string, ctx: Context) {
+        const issuer = github();
+
+        if (
+          id !== "workspace-github" ||
+          issuer.caller !== caller ||
+          !ownerSession(ctx)
+        )
+          hold();
+        const ownerId = caller().userId;
+        const watch = issuer.issuer.inspect(ownerId, watchId);
+
+        if (
+          !watch ||
+          watch.head !== head ||
+          watch.scope.principalId !== ownerId ||
+          watch.scope.operation !== "github.checks.read" ||
+          watch.scope.audience !== "private" ||
+          !ownerSession(ctx, { ownerId, workspaceId: watch.scope.workspaceId })
+        )
+          return null;
+
+        return watch;
+      }
+
       return {
+        reviewWork(watchId, head, ctx) {
+          const watch = reviewWatch(watchId, head, ctx);
+
+          if (!watch || !owners.has("tasks")) return null;
+
+          return (
+            access("tasks").reviewWork?.(watch.scope, watchId, head) ?? null
+          );
+        },
+        reviewDeployment(request, ctx) {
+          const { watchId, head, epoch } = request;
+          const watch = reviewWatch(watchId, head, ctx);
+          const tasks = owners.get("tasks");
+          const original = github();
+
+          if (!watch || !tasks || watch.epoch !== epoch) return null;
+
+          const current = () => {
+            if (
+              owners.get("tasks") !== tasks ||
+              github() !== original ||
+              !request.current()
+            )
+              return false;
+            tasks.live();
+            const latest = reviewWatch(watchId, head, ctx);
+
+            return (
+              !!latest &&
+              latest.epoch === epoch &&
+              latest.grantId === watch.grantId &&
+              latest.grantRevision === watch.grantRevision &&
+              latest.connectionRevision === watch.connectionRevision &&
+              hash(latest.scope) === hash(watch.scope)
+            );
+          };
+
+          return current()
+            ? (access("tasks").reviewDeployment?.(
+                { ...request, current },
+                watch,
+                ctx.experimental_signal,
+              ) ?? null)
+            : null;
+        },
+        reviewWorkers(request, ctx) {
+          const { watchId, head, epoch } = request;
+          const watch = reviewWatch(watchId, head, ctx);
+          const registration = owners.get("automations");
+
+          if (
+            !registration ||
+            !watch?.ready ||
+            watch.epoch !== epoch ||
+            !request.current()
+          )
+            return [];
+          const original = github();
+          const profile = access("automations");
+
+          const approved = profile.access(
+            watch.scope,
+            false,
+            false,
+            watch.connectionRevision,
+          );
+
+          if (!approved) return [];
+          const { workspaceId, principalId } = watch.scope;
+
+          const rows = registration.db
+            .prepare<[string, string, string, string], { ref: string }>(`
+            SELECT json_extract(t.intent,'$.reference') AS ref FROM bot_pr_investigations t
+            JOIN bot_pr_investigations_reviews d ON d.decision_id=t.decision_id
+            WHERE d.approved=1 AND json_extract(d.intent,'$.rule') IS NULL
+              AND json_extract(t.intent,'$.watchId')=? AND json_extract(t.intent,'$.head')=?
+              AND json_extract(t.intent,'$.workspaceId')=? AND json_extract(t.intent,'$.ownerId')=?
+              AND json_extract(t.intent,'$.reference.kind')='private'
+              AND json_extract(t.intent,'$.confinement.kind')='read-only'
+              AND json_extract(t.state,'$.phase') IN ('settled','delivered')
+            ORDER BY t.rowid DESC`)
+            .all(watchId, head, workspaceId, principalId);
+
+          return rows.flatMap(({ ref }) => {
+            const { intent, operationId, intentDigest, state } =
+              registration.owner.read(reference.parse(JSON.parse(ref)));
+
+            if (
+              (state.phase !== "settled" && state.phase !== "delivered") ||
+              intent.epoch !== epoch ||
+              intent.head !== head ||
+              intent.watchId !== watchId ||
+              intent.assignmentId !== watch.scope.assignmentId ||
+              intent.grantId !== watch.grantId ||
+              intent.reference.kind !== "private" ||
+              intent.confinement.kind !== "read-only"
+            )
+              return [];
+
+            const proof = receipts.lookup({
+              operationId,
+              intent,
+              intentDigest,
+              token: state.token,
+            });
+
+            if (
+              proof?.kind !== "terminal" ||
+              proof.receiptId !== state.receipt.receiptId ||
+              proof.worker !== state.receipt.worker ||
+              proof.terminal.outcome !== "completed" ||
+              proof.terminal.result?.kind !== "report"
+            )
+              return [];
+            const threadId = proof.worker;
+
+            const current = () => {
+              if (
+                !ownerSession(ctx, intent) ||
+                !request.current() ||
+                github() !== original ||
+                owners.get("automations") !== registration ||
+                caller().userId !== principalId ||
+                !homeThread(threadId, watch.scope)
+              )
+                return false;
+              const latest = registration.inspect(intent);
+
+              return (
+                readable(intent, latest) &&
+                latest.head === head &&
+                latest.repositoryId === intent.repositoryId &&
+                latest.repo === intent.repo &&
+                latest.prNumber === intent.prNumber &&
+                latest.grantRevision === intent.grantRevision &&
+                latest.authorityRevision === intent.authorityRevision &&
+                latest.hostIdentity === intent.hostIdentity &&
+                latest.assignmentRevision === intent.assignmentRevision &&
+                latest.confined &&
+                latest.withinLimits
+              );
+            };
+
+            if (!current()) return [];
+
+            return [
+              privateReviewWorker({
+                db,
+                runtime,
+                caller,
+                access: approved,
+                root: intent,
+                threadId,
+                current,
+                verify: request.verify,
+                consume: () => profile.consume(approved.grants),
+                id: hash([
+                  request.grantId,
+                  request.issuerRevision,
+                  threadId,
+                  proof.receiptId,
+                  intent.authorityRevision,
+                ]),
+              }),
+            ];
+          });
+        },
         ...(id === "automations" && {
           watches(owner: string) {
             live();

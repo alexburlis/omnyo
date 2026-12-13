@@ -79,6 +79,8 @@ type HostModule = {
 it
   .runIf(process.platform === "darwin")
   .each([
+    "intake",
+    "review",
     "private",
     "sentry",
     "stale",
@@ -722,8 +724,57 @@ it
         const ask = (input: unknown) =>
           rpc("bot_home_ask", input) as Promise<View>;
 
+        if (scenario === "intake") {
+          const second = {
+            target,
+            roleRevision: "1",
+            selection: null,
+            operationKey: randomUUID(),
+            question: "Second",
+          };
+
+          const first = {
+            ...second,
+            operationKey: randomUUID(),
+            question: "First",
+          };
+
+          const race = await Promise.all([ask(first), ask(second), ask(first)]);
+          expect(new Set(race.map((r) => r.homeId)).size).toBe(1);
+          await rpc("bot_home_refresh", target);
+          const completed = await inspect();
+          expect(completed.requests.map((r) => r.phase)).toEqual([
+            "completed",
+            "completed",
+          ]);
+          expect(new Set(completed.requests.map((r) => r.threadId)).size).toBe(
+            1,
+          );
+          expect(turns.map((t) => JSON.parse(t).question)).toEqual([
+            "First",
+            "Second",
+          ]);
+          expect(
+            h.db
+              .select()
+              .from(botReservations)
+              .all()
+              .map((row) => row.state.phase),
+          ).toEqual(["terminal", "terminal"]);
+          expect(await rpc("bot_home_pause", target)).toMatchObject({
+            paused: true,
+          });
+          await expect(
+            ask({ ...second, operationKey: randomUUID() }),
+          ).rejects.toThrow();
+          expect(turns).toHaveLength(2);
+
+          return;
+        }
+
         if (
           ![
+            "review",
             "private",
             "stale",
             "new-attempt",
@@ -1633,6 +1684,13 @@ it
           },
         };
 
+        let merged = false;
+        let resolved = false;
+        let overlap = false;
+        let comment = "Check the missing fixture";
+        const mergeSha = "1".repeat(40);
+        let onRead: (() => Promise<void>) | undefined;
+
         const github = createFakePluginHost({
           pluginId: "workspace-github",
           sdk,
@@ -1650,6 +1708,67 @@ it
             const endpoint = args[1]!;
             const json = (data: unknown) => ({ stdout: JSON.stringify(data) });
 
+            if (
+              endpoint === "graphql" &&
+              args.some((a) => a.startsWith("query=query PrivateReview"))
+            ) {
+              await onRead?.();
+              const pageInfo = { hasNextPage: false };
+
+              const feedback = {
+                id: "C1",
+                bodyText: comment,
+                author: { login: "reviewer-two" },
+                state: "SUBMITTED",
+                url: "https://github.com/acme/web/pull/84#discussion_r1",
+                updatedAt: "2026-10-14T01:00:00Z",
+              };
+
+              return json({
+                data: {
+                  repository: {
+                    databaseId: repo.id,
+                    nameWithOwner: repo.full_name,
+                    pullRequest: {
+                      id: "pr",
+                      number: 84,
+                      headRefOid: sha,
+                      isDraft: false,
+                      baseRefOid: "b".repeat(40),
+                      mergeable: merged ? "MERGEABLE" : "CONFLICTING",
+                      updatedAt: feedback.updatedAt,
+                      state: merged ? "MERGED" : "OPEN",
+                      reviewDecision: "CHANGES_REQUESTED",
+                      mergedAt: merged ? "2026-10-15T00:00:00Z" : null,
+                      mergeCommit: merged ? { oid: mergeSha } : null,
+                      reviewThreads: {
+                        pageInfo,
+                        nodes: [
+                          {
+                            id: "R1",
+                            isResolved: resolved,
+                            isOutdated: false,
+                            comments: {
+                              pageInfo,
+                              nodes: [
+                                feedback,
+                                feedback,
+                                {
+                                  ...feedback,
+                                  id: "C2",
+                                  author: { login: "dev" },
+                                },
+                              ],
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              });
+            }
+
             if (endpoint === "user") return json({ id: 9, login: "dev" });
 
             if (endpoint === "repos/acme/web") return json(repo);
@@ -1665,9 +1784,9 @@ it
                 node_id: "pr",
                 head: { repo, ref: "feature", sha },
                 base: { repo },
-                state: "open",
+                state: merged ? "closed" : "open",
                 draft: false,
-                merged: false,
+                merged,
                 updated_at: "2026-10-14T01:00:00Z",
               });
 
@@ -1756,7 +1875,7 @@ it
                 pluginId === "state-machines" &&
                 method === "sm_github_overlap"
               )
-                return { ok: true, value: false };
+                return { ok: true, value: overlap };
 
               if (method !== "resolveGithubLaunchIntent")
                 throw new Error(method);
@@ -1798,35 +1917,41 @@ it
             client: PluginApi,
             plugin: string,
             filename: string,
+            options?: unknown,
           ) => {
             const row = rows.find((r) => r.id === plugin)!;
             const registration = registry.candidate(row, row);
 
             const mod = await vi.importActual<{
-              default(api: PluginApi): Promise<void>;
+              default(api: PluginApi, options?: unknown): Promise<void>;
             }>(
               new URL("../../../../" + filename + ".ts", import.meta.url)
                 .pathname,
             );
 
-            await mod.default({
-              ...client,
-              experimental_botSources: registration.directory,
-              experimental_investigations: port(plugin, client),
-            });
+            await mod.default(
+              {
+                ...client,
+                experimental_botSources: registration.directory,
+                experimental_investigations: port(plugin, client),
+              },
+              options,
+            );
             registration.bind(row, row.id + "-build");
+          };
+
+          const personalProvider = {
+            status: async () => ({
+              connected: false,
+              personalFallbackAllowed: true,
+              appSlug: null,
+              repositories: [],
+            }),
           };
 
           Object.defineProperty(github.api.server, "experimental_githubApp", {
             configurable: true,
-            value: {
-              status: async () => ({
-                connected: false,
-                personalFallbackAllowed: true,
-                appSlug: null,
-                repositories: [],
-              }),
-            },
+            value: personalProvider,
           });
           await activate(
             github.api,
@@ -1892,7 +2017,7 @@ it
           const revision = evidence.checks[0]!.revision;
 
           async function allowEvidence(
-            kind: "diff" | "logs",
+            kind: "diff" | "logs" | "reviews",
             background = false,
           ) {
             const evidenceKey = {
@@ -1915,7 +2040,7 @@ it
                 resourceId: "github:37:acme/web#84",
                 organizationId: "42",
                 accountId: "personal:9",
-                purpose: "private-ask",
+                purpose: kind === "reviews" ? "private-review" : "private-ask",
                 unattended: background,
                 rule: null,
               },
@@ -1926,12 +2051,18 @@ it
               evidenceKey,
             )) as { connection: { reviewId: string } };
 
-            await rpc("bot_access_allow", {
+            const granted = (await rpc("bot_access_allow", {
               ...evidenceKey,
               reviewId: evidencePermission.connection.reviewId,
               duration: "project",
               expiresAt: Date.now() + 3600000,
-            });
+            })) as { grant: { id: string; revision: number } };
+
+            return {
+              ...evidenceKey,
+              grantId: granted.grant.id,
+              grantRevision: granted.grant.revision,
+            };
           }
 
           const selection = {
@@ -2062,7 +2193,7 @@ it
             expect(await invoke({ kind: "status" })).toEqual(report);
           };
 
-          if (scenario !== "private") {
+          if (scenario !== "private" && scenario !== "review") {
             db.prepare(
               "UPDATE bot_assignments SET local=json_set(local,'$.ceiling','schedule','$.backgroundLimit',2) WHERE id='a'",
             ).run();
@@ -2382,6 +2513,243 @@ it
           expect(turns[2]).not.toContain("Unrelated");
           expect(turns[2]).not.toContain(selected);
 
+          type Review = {
+            version: string;
+            workers: { id: string }[];
+            events: { kind: string }[];
+            remaining: { comment: number };
+            work: { key: string } | null;
+            merge: { sha: string } | null;
+            deployment: { ancestry: string } | null;
+            answer?: string;
+            delivery: string | null;
+          };
+
+          const follow = (
+            command: object = { kind: "status" },
+            ownerKey = "workspace",
+          ) =>
+            github.harness.callRpc(
+              "reviewFollowUp",
+              { repo: repo.full_name, number: 84, command },
+              {
+                ...ctx,
+                experimental_humanActionContext: {
+                  ...ctx.experimental_humanActionContext,
+                  ownerKey,
+                },
+              },
+            ) as Promise<{ rows: Review[] }>;
+
+          expect(await follow()).toEqual({ rows: [] });
+          const reviewGrant = await allowEvidence("reviews");
+          expect(await follow(undefined, "other")).toEqual({ rows: [] });
+          const status = async () => (await follow()).rows[0]!;
+          const initial = await status();
+          expect(initial.workers).toHaveLength(1);
+          expect(
+            initial.events.filter((e) => e.kind === "conflict"),
+          ).toHaveLength(1);
+          expect(
+            initial.events.filter((e) => e.kind === "comment"),
+          ).toHaveLength(1);
+          expect(initial).toMatchObject({
+            work: null,
+            deployment: null,
+            merge: null,
+          });
+          expect(turns).toHaveLength(3);
+
+          if (scenario === "review") {
+            const command = {
+              kind: "continue",
+              version: initial.version,
+              watchId,
+              batch: "comment",
+              workerId: initial.workers[0]!.id,
+            };
+
+            overlap = true;
+            expect((await follow(command)).rows[0]).toMatchObject({
+              delivery: "verified-nonstart",
+              remaining: { comment: 10 },
+            });
+            overlap = false;
+            expect(turns).toHaveLength(3);
+            const retry = { ...command, version: (await status()).version };
+            let reads = 0;
+            onRead = async () => {
+              if (++reads === 2) comment = "Changed while reviewing";
+            };
+
+            const changed = await follow(retry);
+            expect(changed.rows[0]?.remaining.comment).toBe(10);
+            expect(turns).toHaveLength(3);
+            onRead = undefined;
+            const selected = { ...command, version: (await status()).version };
+            const reply = await follow(selected);
+            expect(reply.rows[0]).toMatchObject({
+              remaining: { comment: 9 },
+              delivery: "admitted",
+              answer: expect.stringContaining("lint failed"),
+            });
+            await expect(follow(selected)).rejects.toThrow();
+            expect(turns).toHaveLength(4);
+            expect(turns[3]).toContain("Changed while reviewing");
+            expect(
+              (await status()).events.filter((e) => e.kind === "comment"),
+            ).toHaveLength(0);
+            resolved = true;
+            merged = true;
+            await github.harness.callRpc(
+              "privateChecks",
+              {
+                repo: repo.full_name,
+                number: 84,
+                projectId,
+                command: { kind: "refresh", watchId },
+              },
+              ctx,
+            );
+            expect(await status()).toMatchObject({
+              merge: { sha: mergeSha },
+              deployment: null,
+            });
+            const workDb = tasks.api.storage.database();
+            Object.assign(tasks.api.experimental_team!, {
+              workAssignments: workAssignmentCore(h.db, () => {}),
+            });
+            Object.defineProperty(tasks.api.server, "experimental_githubApp", {
+              configurable: true,
+              value: personalProvider,
+            });
+
+            const run = vi.fn(async (args: string[]) => {
+              if (args[1]?.includes("compare/"))
+                return { ok: true, stdout: "ahead" };
+
+              const environment = args
+                .find((a) => a.startsWith("env="))!
+                .slice(4);
+
+              const exact = environment === "production";
+
+              return {
+                ok: true,
+                stdout: JSON.stringify({
+                  data: {
+                    repository: {
+                      databaseId: repo.id,
+                      environments: { nodes: [{ name: environment }] },
+                      deployments: {
+                        nodes: [
+                          {
+                            databaseId: exact ? 1 : 2,
+                            environment,
+                            commitOid: exact ? mergeSha : "2".repeat(40),
+                            createdAt: "2026-10-16T00:00:00Z",
+                            statuses: {
+                              nodes: [
+                                {
+                                  state: "SUCCESS",
+                                  createdAt: "2026-10-16T00:01:00Z",
+                                  environmentUrl: null,
+                                },
+                              ],
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                }),
+              };
+            });
+
+            await activate(tasks.api, "tasks", "plugins/tasks/server", {
+              gh: { run },
+              now: () => new Date(),
+            });
+
+            const work = (method: string, input: unknown) =>
+              tasks.harness.callRpc(method, input, ctx);
+
+            const { project: destination } = (await work("createProject", {
+              name: "Web",
+              prefix: "WEB",
+              color: "blue",
+              linkedAppProjectId: projectId,
+            })) as { project: { id: string } };
+
+            const save = (environment: string | null) =>
+              work("setDeploySource", {
+                projectId: destination.id,
+                source: environment
+                  ? { repo: repo.full_name, environment }
+                  : null,
+              });
+
+            const check = async (row: Review) =>
+              (
+                await follow({
+                  kind: "check-deployment",
+                  version: row.version,
+                  watchId,
+                })
+              ).rows[0]!;
+
+            await save("production");
+            const exact = await check(await status());
+            expect(exact).toMatchObject({
+              deployment: { ancestry: "exact", mergeSha },
+              work: null,
+            });
+            await save("staging");
+            await expect(check(exact)).rejects.toThrow(/current evidence/);
+            const next = await status();
+            expect(next).toMatchObject({
+              deployment: null,
+              history: [{ ancestry: "exact" }],
+            });
+            expect(await check(next)).toMatchObject({
+              deployment: { ancestry: "descendant" },
+            });
+            await save(null);
+            expect(await status()).toMatchObject({
+              deployment: null,
+              merge: { sha: mergeSha },
+            });
+
+            for (const table of [
+              "tasks",
+              "task_pull_requests",
+              "work_bot_review_links",
+            ])
+              expect(
+                workDb
+                  .prepare("SELECT count(*) FROM " + table)
+                  .pluck()
+                  .get(),
+              ).toBe(0);
+            expect(
+              workDb
+                .prepare(
+                  "SELECT COUNT(*) FROM work_bot_deploy_proofs WHERE pr_id IS NULL",
+                )
+                .pluck()
+                .get(),
+            ).toBe(2);
+            onRead = async () => {
+              await rpc("bot_access_revoke", reviewGrant);
+            };
+
+            await expect(follow()).rejects.toThrow();
+            expect(await follow()).toEqual({ rows: [] });
+            expect(turns).toHaveLength(4);
+
+            return;
+          }
+
           const activateTasks = async (api: PluginApi) => {
             Object.assign(api.experimental_team!, {
               workAssignments: workAssignmentCore(h.db, () => {}),
@@ -2567,6 +2935,7 @@ it
               },
             ],
           });
+          expect((await status()).work).toMatchObject({ key: "WEB-1" });
           await run(taskId);
           expect(turns).toHaveLength(5);
           expect(
@@ -2587,6 +2956,48 @@ it
               .pluck()
               .all(),
           ).toEqual(["settled"]);
+
+          const setReceiptState = tasks.api.storage
+            .database()
+            .prepare("UPDATE task_bot_attempts SET state=? WHERE task_id=?");
+
+          expect(setReceiptState.run("held", taskId).changes).toBe(1);
+          expect(await status()).toMatchObject({
+            obligations: [{ label: expect.stringMatching(/receipts/) }],
+          });
+          await expect(
+            work("updateTask", { taskId, status: "done" }),
+          ).rejects.toThrow(/outstanding/);
+          setReceiptState.run("settled", taskId);
+          const reviews = tasks.api.storage.database();
+          const draftId = randomUUID();
+          reviews
+            .prepare(
+              "INSERT INTO work_reviews(request,owner,intent,digest,expires) VALUES (?,?,?,?,?)",
+            )
+            .run(
+              draftId,
+              "owner",
+              JSON.stringify({
+                intent: { action: { kind: "followup", taskId } },
+              }),
+              "digest",
+              Date.now() + 60000,
+            );
+          expect(await status()).toMatchObject({
+            obligations: [{ kind: "draft", threadId: null }],
+          });
+          await expect(
+            work("updateTask", { taskId, status: "done" }),
+          ).rejects.toThrow(/outstanding/);
+          reviews
+            .prepare("UPDATE work_reviews SET expires=? WHERE request=?")
+            .run(Date.now() - 1, draftId);
+          expect(await status()).toMatchObject({
+            obligations: [],
+            merge: null,
+            deployment: null,
+          });
           expect(
             JSON.stringify(
               tasks.api.storage.database().prepare("SELECT * FROM tasks").all(),

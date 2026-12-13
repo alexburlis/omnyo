@@ -28,8 +28,9 @@ const STAGE_LABELS: Record<WorkStage, string> = {
   todo: "To do",
   in_progress: "In progress",
   in_review: "In review",
+  done: "Done",
   merged: "Merged",
-  live: "Live",
+  live: "Deployed",
 };
 
 const PRESENTATION = {

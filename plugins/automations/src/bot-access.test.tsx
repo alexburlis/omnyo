@@ -777,7 +777,7 @@ it("requires a specific pull before saving a background check request and keeps 
   });
 });
 
-it.each(["github.diff.read", "github.logs.read"])(
+it.each(["github.diff.read", "github.logs.read", "github.reviews.read"])(
   "binds %s to a separate interactive investigation",
   async (operation) => {
     const input = request();
@@ -801,7 +801,8 @@ it.each(["github.diff.read", "github.logs.read"])(
     await waitFor(() => expect(select).toHaveBeenCalledOnce());
     expect(save.mock.calls[0]?.[0].scope).toMatchObject({
       operation,
-      purpose: "private-ask",
+      purpose:
+        operation === "github.reviews.read" ? "private-review" : "private-ask",
       unattended: false,
       rule: null,
     });

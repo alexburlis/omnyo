@@ -2140,11 +2140,16 @@ export function createPluginApi(options: {
         },
         ...(botSources.githubWatch && {
           githubWatch: {
-            grants(principal, repo, number) {
+            grants(principal, repo, number, operation) {
               assertLive();
 
               return isActive()
-                ? botSources.githubWatch!.grants(principal, repo, number)
+                ? botSources.githubWatch!.grants(
+                    principal,
+                    repo,
+                    number,
+                    operation,
+                  )
                 : [];
             },
             current(grant) {

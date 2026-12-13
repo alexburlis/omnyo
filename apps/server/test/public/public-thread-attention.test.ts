@@ -8,6 +8,8 @@ import {
   readThreadAttentionFacts,
   summarizeThreadAttention,
   threadQuestions,
+  threadWaits,
+  pendingInteractions,
   threads,
 } from "@omnyo/db";
 import {
@@ -115,6 +117,9 @@ describe("native thread attention", () => {
         };
 
         expect(core.inspect("item", 1).questions).toBe(1);
+        expect(core.reviewHolds?.("item")).toEqual([
+          { kind: "question", threadId: thread.id },
+        ]);
 
         if (first === "answer")
           expect((await command(h, thread.id, answer)).status).toBe(200);
@@ -137,6 +142,58 @@ describe("native thread attention", () => {
           state: first === "answer" ? "answered" : "withdrawn",
           workBinding: JSON.stringify(["item", 1, "attempt"]),
         });
+        expect(core.reviewHolds?.("item")).toEqual([]);
+
+        const timing = {
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          threadId: thread.id,
+        };
+
+        h.db
+          .insert(pendingInteractions)
+          .values({
+            ...timing,
+            id: "approval",
+            payload: "{}",
+            status: "pending",
+          })
+          .run();
+        h.db
+          .insert(threadWaits)
+          .values({
+            ...timing,
+            id: "wait",
+            key: "check",
+            generation: 1,
+            kind: "event",
+            status: "live",
+            readiness: "all",
+            createdBy: "owner",
+            ownerAccepted: true,
+            forText: "Report",
+            marker: "marker",
+            chainStartAt: timing.createdAt,
+            checkCount: 0,
+            coversReceiptIds: "[]",
+          })
+          .run();
+        expect(core.reviewHolds?.("unrelated")).toEqual([]);
+        expect(core.reviewHolds?.("item")).toEqual([
+          { kind: "wait", threadId: thread.id },
+          { kind: "approval", threadId: thread.id },
+        ]);
+        h.db
+          .update(pendingInteractions)
+          .set({ status: "resolved" })
+          .where(eq(pendingInteractions.id, "approval"))
+          .run();
+        h.db
+          .update(threadWaits)
+          .set({ status: "closed" })
+          .where(eq(threadWaits.id, "wait"))
+          .run();
+        expect(core.reviewHolds?.("item")).toEqual([]);
         expect(listQueuedThreadMessages(h.db, thread.id)).toHaveLength(
           first === "answer" ? 1 : 0,
         );

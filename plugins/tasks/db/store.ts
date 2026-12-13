@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { installWorkAccess } from "./work-access";
+import { reviewIds } from "./work-store";
 import { initializeTasksSchema } from "./schema";
 import {
   TASKS_PAGE_DEFAULT_LIMIT,
@@ -38,6 +39,7 @@ import type {
   Project,
   ReorderMilestoneInput,
   Task,
+  ReviewClosure,
   TaskLabel,
   TaskThread,
   TaskThreadLiveStatus,
@@ -562,7 +564,11 @@ export function escapeLike(value: string): string {
 
 export function createTasksStore(
   db: PluginDatabase,
-  options: { now?: () => Date; visible?: (id: string) => boolean } = {},
+  options: {
+    now?: () => Date;
+    visible?: (id: string) => boolean;
+    reviewClosure?: ReviewClosure;
+  } = {},
 ) {
   const nowIso = (): string => (options.now?.() ?? new Date()).toISOString();
   initializeTasksSchema(db);
@@ -1280,10 +1286,28 @@ export function createTasksStore(
       .map(taskFromRow);
   }
 
+  function canSettleReview(taskId: string) {
+    return reviewIds(db, taskId).every(
+      (reviewId) => options.reviewClosure?.(taskId, reviewId) === "settled",
+    );
+  }
+
+  function guardClosure(task: Task, status: Task["status"]) {
+    if (
+      task.status !== status &&
+      (status === "done" || status === "canceled") &&
+      !canSettleReview(task.id)
+    )
+      throw new Error(
+        "Review outstanding workers, approvals, waits and drafts in GitHub before closing.",
+      );
+  }
+
   const updateTaskTransaction = db.transaction(
     (id: string, input: UpdateTaskInput): Task => {
       const current = requireTask(id);
       const status = input.status ?? current.status;
+      guardClosure(current, status);
 
       const parentTaskId =
         input.parentTaskId === undefined
@@ -1518,6 +1542,8 @@ export function createTasksStore(
   const updatePositionTransaction = db.transaction(
     (id: string, input: UpdateTaskPositionInput): Task => {
       const task = requireTask(id);
+
+      guardClosure(task, input.status);
 
       if (input.beforeTaskId === id || input.afterTaskId === id) {
         throw new Error("A task cannot be its own reorder neighbor");
@@ -2559,6 +2585,7 @@ export function createTasksStore(
     listTasks,
     listSubtasks,
     updateTask,
+    canSettleReview,
     moveTaskToProject,
     updatePosition,
     deleteTask,

@@ -159,7 +159,7 @@ describe("Work page on a narrow pane", () => {
     });
 
     expect(
-      screen.getByRole("tab", { name: "Live · 7 days, 14 items" }),
+      screen.getByRole("tab", { name: "Deployed · 7 days, 14 items" }),
     ).toBeDefined();
     expect(merged.textContent).not.toContain("7 days");
 
@@ -234,7 +234,7 @@ describe("Work page lanes narrower than 240 px", () => {
       slip
         .querySelector("[data-work-slip-meta]")
         ?.textContent?.slice("ATL-305 · ".length),
-    ).toMatch(/^not released yet · /);
+    ).toMatch(/^deployment unknown · /);
   });
 
   it("hides the rail's window note in a narrow cell and keeps it in the cell's name", () => {

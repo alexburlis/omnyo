@@ -2,6 +2,7 @@ const github = { pluginId: "workspace-github", minimum: "0.2.3" };
 
 export const botOperations = {
   "github.checks.read": { ...github, label: "Read GitHub checks" },
+  "github.reviews.read": { ...github, label: "Read private review comments" },
   "github.diff.read": { ...github, label: "Read GitHub changes" },
   "github.logs.read": { ...github, label: "Read GitHub logs" },
   "sentry.issues.summary": {
@@ -41,9 +42,13 @@ export function watchTarget(scope: {
   )
     return;
 
+  return pullTarget(scope.resourceId);
+}
+
+export function pullTarget(resourceId: string) {
   const match =
     /^github:[1-9]\d*:([a-z0-9][a-z0-9-]{0,38}\/[\w.][\w.-]{0,99})#([1-9]\d*)$/iu.exec(
-      scope.resourceId,
+      resourceId,
     );
 
   if (!match) return;

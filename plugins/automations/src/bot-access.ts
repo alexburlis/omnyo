@@ -30,7 +30,7 @@ import {
 } from "./bot-access-store.js";
 import type { Db } from "./data.js";
 import { localSchema, proposalSchema } from "./bot-profile-contract.js";
-import { watchTarget } from "./bot-operation-catalog.js";
+import { pullTarget, watchTarget } from "./bot-operation-catalog.js";
 import { assignmentRules } from "./bot-access-policy.js";
 import { mapping } from "./bot-operations.js";
 
@@ -491,6 +491,8 @@ export function createBotAccess({
       const { scope, binding } = verified;
 
       if (
+        (scope.operation === "github.reviews.read" &&
+          input.duration !== "project") ||
         (input.duration === "rule" && !scope.rule) ||
         (input.duration === "project" &&
           (scope.rule || input.expiresAt === null)) ||
@@ -744,7 +746,8 @@ export function createBotAccess({
     scope: BotSourceScope,
     operationKey: string,
   ) {
-    if (watchTarget(scope)) changed();
+    if (watchTarget(scope) || scope.operation === "github.reviews.read")
+      changed();
 
     return prepareRead(grantId, grantRevision, scope, operationKey);
   }
@@ -840,7 +843,16 @@ export function createBotAccess({
 
   function watchGrant(grant: StoredGrant) {
     const scope = scopeFor(grant.principal, grant.request);
-    const target = watchTarget(scope);
+
+    const target =
+      scope.operation === "github.reviews.read" &&
+      scope.purpose === "private-review" &&
+      scope.audience === "private" &&
+      !scope.unattended &&
+      !scope.rule &&
+      grant.duration === "project"
+        ? pullTarget(scope.resourceId)
+        : watchTarget(scope);
 
     if (
       !target ||
@@ -888,15 +900,16 @@ export function createBotAccess({
     };
   }
 
-  function watchGrants(principal: string) {
+  function watchGrants(principal: string, operation = "github.checks.read") {
     return store
       .usage(principal, "workspace-github")
+      .filter((row) => row.request.scope.operation === operation)
       .flatMap((row) => watchGrant(row) ?? []);
   }
 
   const githubWatch: NonNullable<BotSourceDirectory["githubWatch"]> = {
-    grants(principal, repo, number) {
-      return watchGrants(principal).flatMap(({ target, grant }) =>
+    grants(principal, repo, number, operation) {
+      return watchGrants(principal, operation).flatMap(({ target, grant }) =>
         target.repo === repo.toLowerCase() && target.number === number
           ? [grant]
           : [],

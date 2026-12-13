@@ -48,6 +48,8 @@ function setup() {
 }
 
 const snapshot: PullRequestSnapshot = {
+  repositoryId: 34,
+  prNodeId: "PR9",
   title: "Work",
   state: "merged",
   headRef: "feature",
@@ -166,6 +168,11 @@ describe("Work evidence storage", () => {
 
     work.applyPullRequestSnapshot(pr.id, snapshot, at);
     expect(work.listPullRequestsToRefresh(later)).toEqual([]);
+    expect(
+      work
+        .listPullRequestsToRefresh({ ...later, watchedPrIds: [pr.id] })
+        .map((row) => row.id),
+    ).toEqual([pr.id]);
     work.applyPullRequestSnapshot(
       pr.id,
       { ...snapshot, mergeCommitSha: null },
@@ -276,6 +283,34 @@ describe("Work evidence storage", () => {
     ).toBeNull();
     expect(work.getDeploySource(project.id)).toBeNull();
     expect(work.listPrDeploys([pr.id])).toEqual([]);
+  });
+  it("holds manual Done and board moves across reopen until the original owner confirms settlement", () => {
+    const { work, task, store, db } = setup();
+    work.bindReview(task.id, "follow");
+    work.bindReview(task.id, "follow");
+    expect(work.reviewIds(task.id)).toEqual(["follow"]);
+    expect(() => store.updateTask(task.id, { status: "done" })).toThrow(
+      /outstanding/,
+    );
+    const held = createTasksStore(db, { reviewClosure: () => "unsettled" });
+    expect(() =>
+      held.updatePosition(task.id, {
+        status: "canceled",
+        beforeTaskId: null,
+        afterTaskId: null,
+      }),
+    ).toThrow(/outstanding/);
+    expect(held.getTask(task.id)?.status).toBe(task.status);
+
+    const released = createTasksStore(db, {
+      reviewClosure: (id, ref) =>
+        id === task.id && ref === "follow" ? "settled" : "unavailable",
+    });
+
+    expect(released.updateTask(task.id, { status: "done" }).status).toBe(
+      "done",
+    );
+    expect(work.reviewIds(task.id)).toEqual(["follow"]);
   });
   it("cascades task links without removing shared PR records", () => {
     const { store, work, task, pr, link } = setup();

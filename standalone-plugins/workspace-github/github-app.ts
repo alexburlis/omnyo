@@ -210,7 +210,12 @@ export abstract class GitHubPublisher {
 
     return JSON.stringify(await this.request(match[1], "discovery", runId, endpoint));
   }
-  async readGh(args: string[], runId: string, signal?: AbortSignal): Promise<string> {
+  async readGh(
+    args: string[],
+    runId: string,
+    signal?: AbortSignal,
+    expectedAccount?: string,
+  ): Promise<string> {
     discoveryContract.gh.input.parse({ args, timeoutMs: 30_000 });
 
     if ((args[0] !== "api" && args[1] !== "view") || args.includes("--method"))
@@ -240,11 +245,14 @@ export abstract class GitHubPublisher {
       isDeepStrictEqual(args, gitRetentionArgs(repository)) ||
       isDeepStrictEqual(args, branchListArgs(repository))
         ? "git-retention-read"
-        : args[0] === "pr" || /\/pulls(?:[/?]|$)/u.test(args[1] ?? "")
+        : expectedAccount || args[0] === "pr" || /\/pulls(?:[/?]|$)/u.test(args[1] ?? "")
           ? "pr-read"
           : "discovery";
 
     const credential = await this.issue(repository, operation, runId);
+
+    if (expectedAccount && "app:" + credential.appId !== expectedAccount)
+      throw new Error("Review the selected GitHub App.");
     const directory = await mkdtemp(join(tmpdir(), "omnyo-github-read-"));
 
     try {

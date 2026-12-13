@@ -447,6 +447,68 @@ export const MIGRATIONS = [
       observed TEXT NOT NULL, head TEXT, reviewed INTEGER, complete INTEGER NOT NULL
     );
   `,
+  `
+    ALTER TABLE work_pull_requests ADD COLUMN repository_id INTEGER;
+    ALTER TABLE work_pull_requests ADD COLUMN pr_node_id TEXT;
+    ALTER TABLE work_pull_requests ADD COLUMN review_summary TEXT;
+    ALTER TABLE work_deploy_sources ADD COLUMN source_id TEXT;
+    ALTER TABLE work_deploy_sources ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE work_deploy_sources ADD COLUMN repository_id INTEGER;
+    UPDATE work_deploy_sources SET source_id = lower(hex(randomblob(16)));
+    CREATE UNIQUE INDEX work_deploy_source_id ON work_deploy_sources(source_id);
+
+    CREATE TABLE work_bot_review_links (
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      review_id TEXT NOT NULL,
+      PRIMARY KEY(task_id, review_id)
+    );
+    INSERT INTO work_bot_review_links(task_id, review_id)
+      SELECT r.task_id,r.request FROM work_reviews r
+      JOIN work_publications p ON p.task_id=r.task_id AND p.request=r.request
+      WHERE r.result IS NOT NULL AND json_extract(r.intent,'$.intent.action.source.kind')='finding';
+    CREATE TABLE work_bot_deploy_proofs (
+      project_id TEXT NOT NULL, source_id TEXT NOT NULL, revision INTEGER NOT NULL,
+      repo TEXT NOT NULL COLLATE NOCASE, repository_id INTEGER NOT NULL,
+      number INTEGER NOT NULL, pr_node_id TEXT NOT NULL,
+      pr_id TEXT, watch_scope TEXT,
+      merge_sha TEXT NOT NULL, merged_at TEXT NOT NULL, environment TEXT NOT NULL,
+      deployment_id INTEGER, deploy_sha TEXT, environment_url TEXT, live_at TEXT,
+      ancestry TEXT CHECK (ancestry IN ('exact', 'descendant')),
+      checked_at TEXT NOT NULL, error TEXT,
+      CHECK ((pr_id IS NULL) <> (watch_scope IS NULL)),
+      CHECK ((deployment_id IS NULL AND live_at IS NULL AND ancestry IS NULL) OR
+        (deployment_id > 0 AND deploy_sha IS NOT NULL AND live_at IS NOT NULL AND
+         julianday(live_at) > julianday(merged_at) AND ancestry IS NOT NULL AND
+         (ancestry = 'exact') = (merge_sha = deploy_sha)))
+    );
+    CREATE UNIQUE INDEX work_proof_identity ON work_bot_deploy_proofs (
+      project_id, source_id, revision, repository_id, number, pr_node_id,
+      merge_sha, merged_at, environment, ifnull(pr_id,''), ifnull(watch_scope,''), ifnull(deployment_id,0)
+    );
+    CREATE INDEX work_proof_task ON work_bot_deploy_proofs(pr_id, project_id);
+    CREATE INDEX work_proof_watch ON work_bot_deploy_proofs(watch_scope);
+    CREATE VIEW work_current_deploys AS
+    SELECT d.rowid AS proof_id,d.*, CASE WHEN deployment_id IS NULL THEN 'pending' ELSE 'live' END AS state
+    FROM work_bot_deploy_proofs d
+    JOIN work_deploy_sources s ON s.project_id = d.project_id AND s.source_id = d.source_id
+      AND s.revision = d.revision AND s.environment = d.environment AND s.repo = d.repo
+      AND s.repository_id = d.repository_id
+    JOIN work_pull_requests p ON p.id = d.pr_id AND p.state = 'merged'
+      AND p.repository_id = d.repository_id AND p.pr_node_id = d.pr_node_id
+      AND p.repo = d.repo AND p.number = d.number AND p.merge_commit_sha = d.merge_sha
+      AND p.merged_at = d.merged_at AND p.fetch_error IS NULL
+    WHERE d.watch_scope IS NULL AND EXISTS (
+      SELECT 1 FROM task_pull_requests l JOIN tasks t ON t.id = l.task_id
+      WHERE l.pr_id = p.id AND t.project_id = d.project_id
+    ) AND d.rowid = (
+      SELECT x.rowid FROM work_bot_deploy_proofs x
+      WHERE x.pr_id = d.pr_id AND x.project_id = d.project_id AND x.source_id = d.source_id
+        AND x.revision = d.revision AND x.repository_id = d.repository_id
+        AND x.pr_node_id = d.pr_node_id AND x.number = d.number AND x.repo = d.repo
+        AND x.environment = d.environment AND x.merge_sha = d.merge_sha AND x.merged_at = d.merged_at
+      ORDER BY x.live_at IS NULL, x.live_at, x.rowid LIMIT 1
+    );
+  `,
 ] as const;
 
 export function initializeTasksSchema(

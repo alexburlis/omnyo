@@ -7,6 +7,7 @@ import {
   botOperations,
   mapping,
   watchTarget,
+  pullTarget,
 } from "./bot-operation-catalog.js";
 import type {
   AssignmentAccess,
@@ -327,6 +328,8 @@ export function AccessRequestEditor({
   const ask = operation === "private.ask";
   const input = operation === "schedule.input";
 
+  const reviewing = operation === "github.reviews.read";
+
   const investigation =
     operation === "github.diff.read" || operation === "github.logs.read";
 
@@ -370,14 +373,15 @@ export function AccessRequestEditor({
             values.has("backgroundChecks"));
 
         if (
-          operation === "github.checks.read" &&
-          unattended &&
-          !watchTarget({
-            operation,
-            unattended,
-            audience: request.scope.audience,
-            resourceId: String(values.get("resourceId")),
-          })
+          (reviewing && !pullTarget(String(values.get("resourceId")))) ||
+          (operation === "github.checks.read" &&
+            unattended &&
+            !watchTarget({
+              operation,
+              unattended,
+              audience: request.scope.audience,
+              resourceId: String(values.get("resourceId")),
+            }))
         ) {
           setMessage(
             "Enter one pull request in the format github:37:acme/web#84.",
@@ -418,12 +422,15 @@ export function AccessRequestEditor({
               unattended,
               purpose: input
                 ? "source-read"
-                : ask || investigation
-                  ? "private-ask"
-                  : String(values.get("purpose")),
+                : reviewing
+                  ? "private-review"
+                  : ask || investigation
+                    ? "private-ask"
+                    : String(values.get("purpose")),
               hostId: String(values.get("hostId") ?? request.scope.hostId),
               rule:
                 ask ||
+                reviewing ||
                 investigation ||
                 input ||
                 (operation === "sentry.issues.summary" && unattended)
@@ -500,6 +507,12 @@ export function AccessRequestEditor({
             investigations.
           </p>
         </>
+      ) : reviewing ? (
+        <p>
+          Read comments and merge status when you open private follow-up. Use
+          the same account, organization and pull request as your check watch.
+          This cannot start work or post replies.
+        </p>
       ) : investigation ? (
         <p>
           Private investigations only. Read{" "}
@@ -536,7 +549,7 @@ export function AccessRequestEditor({
           </select>
         </label>
       )}
-      {!ask && !input && !investigation && !!rules?.length && (
+      {!ask && !input && !investigation && !reviewing && !!rules?.length && (
         <label>
           Limit to a linked rule
           <select
@@ -978,15 +991,16 @@ export function BotAccessReview({
               ))}
             {status === "review" && connection && (
               <>
-                {!scope.unattended && (
-                  <Button
-                    className={control}
-                    disabled={busy}
-                    onClick={() => void act("once")}
-                  >
-                    Allow once
-                  </Button>
-                )}
+                {!scope.unattended &&
+                  scope.operation !== "github.reviews.read" && (
+                    <Button
+                      className={control}
+                      disabled={busy}
+                      onClick={() => void act("once")}
+                    >
+                      Allow once
+                    </Button>
+                  )}
                 {scope.rule ? (
                   <Button
                     className={control}
@@ -1001,7 +1015,9 @@ export function BotAccessReview({
                     <summary className="flex min-h-11 cursor-pointer items-center">
                       {scope.unattended
                         ? "Choose an expiry for background checks"
-                        : "More access options"}
+                        : scope.operation === "github.reviews.read"
+                          ? "Choose an expiry for review access"
+                          : "More access options"}
                     </summary>
                     <label>
                       Project access expires

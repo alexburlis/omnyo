@@ -123,7 +123,7 @@ function project(
     JOIN work_pull_requests pr ON pr.id=l.pr_id JOIN work_repositories r ON r.repo=pr.repo
     LEFT JOIN work_pr_review_proof proof ON proof.pr_id=pr.id AND proof.observed=pr.fetched_at
     LEFT JOIN work_deploy_sources s ON s.project_id=p.id AND s.repo=pr.repo
-    LEFT JOIN work_pr_deploys d ON d.pr_id=pr.id AND d.environment=s.environment
+    LEFT JOIN work_current_deploys d ON d.project_id=p.id AND d.pr_id=pr.id AND d.environment=s.environment
     WHERE p.id=? AND p.linked_app_project_id=? AND t.status<>'canceled' ORDER BY pr.id`);
 
   for (const { id, repositories, pulls: permitted } of approved) {

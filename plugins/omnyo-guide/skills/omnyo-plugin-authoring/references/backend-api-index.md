@@ -135,6 +135,13 @@ Read the installed declarations for exact current signatures.
   `api.experimental_team.workAssignments`. It validates each `WorkAttemptBinding`
   before binding a thread and again before an action. A `WorkTransfer` identifies
   the task, generation and transfer being reserved, fenced or activated.
+  Before closing a linked task, Tasks calls `reviewHolds` to check for open
+  questions, approvals and waits. Shared Work details omit private thread IDs.
+- Workspace GitHub needs a separate `github.reviews.read` grant for review
+  comments. `reviewWorkers` offers only eligible read-only workers for the
+  watched commit. `reviewWork` checks the current assignment. For a private
+  watch without a linked task, `reviewDeployment` checks the source revision
+  and verified merge before returning deployment evidence.
 - `ExperimentalPluginTeamMember` — `{ userId, githubLogin, displayName, handle, avatarUrl, role }` row returned by `api.experimental_team.listMembers`
 - `BotSourceDirectory` — `api.experimental_botSources` lets an eligible source
   plugin register one `BotSourceAdapter` for scoped reads. The current Automations

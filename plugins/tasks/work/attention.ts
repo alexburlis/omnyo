@@ -7,17 +7,20 @@ type Database = ReturnType<PluginApi["storage"]["database"]>;
 
 type AttentionRow = Omit<
   WorkReviewAttentionItem,
-  "key" | "appProjectIds" | "dismissed"
+  "key" | "appProjectIds" | "dismissed" | "observedOnly"
 > & {
   prId: string;
+  workProjectId: string;
+  observedOnly: number;
   dismissed: number;
 };
 
 export function listWorkReviewAttention(
   db: Database,
   actor: Pick<WorkActor, "userId" | "githubLogin">,
+  allowedWorkProjects?: ReadonlySet<string>,
 ) {
-  return reviewAttention(db, actor);
+  return reviewAttention(db, actor, undefined, allowedWorkProjects);
 }
 
 type ProjectAccess = {
@@ -39,6 +42,7 @@ function reviewAttention(
   db: Database,
   actor: Pick<WorkActor, "userId" | "githubLogin">,
   scope?: { projectId: string; projects: readonly ProjectAccess[] },
+  allowedWorkProjects?: ReadonlySet<string>,
 ): WorkReviewAttentionItem[] {
   if (actor.githubLogin === null) return [];
 
@@ -46,7 +50,7 @@ function reviewAttention(
     .prepare<
       [string, string, string | null, string | null, string],
       AttentionRow
-    >(`SELECT pr.id AS prId,
+    >(`SELECT pr.id AS prId, t.project_id AS workProjectId, r.requested_at IS NULL AS observedOnly,
     lower(pr.repo) AS repo, pr.number, pr.url, p.prefix || '-' || t.number AS taskKey,
     t.title, p.linked_app_project_id AS appProjectId, r.login AS reviewerLogin,
     COALESCE(r.requested_at, r.first_seen_at) AS requestedAt,
@@ -80,6 +84,8 @@ function reviewAttention(
   const items = new Map<string, WorkReviewAttentionItem>();
 
   for (const row of rows) {
+    if (allowedWorkProjects && !allowedWorkProjects.has(row.workProjectId))
+      continue;
     const key = `review:github:${row.repo}#${row.number}:${actor.userId}`;
     const existing = items.get(key);
 
@@ -103,6 +109,7 @@ function reviewAttention(
       appProjectIds: row.appProjectId === null ? [] : [row.appProjectId],
       reviewerLogin: row.reviewerLogin,
       requestedAt: row.requestedAt,
+      observedOnly: Boolean(row.observedOnly),
       dismissed: row.dismissed === 1,
     });
   }
@@ -116,9 +123,10 @@ export function dismissWorkReviewAttention(
   key: string,
   requestedAt: string,
   at: string,
+  allowedWorkProjects?: ReadonlySet<string>,
 ): string | null {
   return db.transaction(() => {
-    const item = listWorkReviewAttention(db, actor).find(
+    const item = listWorkReviewAttention(db, actor, allowedWorkProjects).find(
       (entry) => entry.key === key,
     );
 

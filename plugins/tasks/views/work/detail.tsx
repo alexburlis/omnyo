@@ -349,6 +349,113 @@ export function WorkDetail({
             </SelectContent>
           </Select>
         </div>
+        <section
+          aria-label="Delivery evidence"
+          className="mt-4 space-y-1 text-xs leading-5 [overflow-wrap:anywhere]"
+        >
+          <p>
+            Work · {detail.status.replaceAll("_", " ")} ·{" "}
+            {detail.statusChangedAt ?? detail.updatedAt}
+          </p>
+          {detail.pullRequests
+            .filter((pr) => pr.access === "approved")
+            .map((pr) => (
+              <div key={pr.url}>
+                <Button
+                  className="h-auto min-h-7 max-w-full whitespace-normal text-left pointer-coarse:min-h-11"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => onReviewPr(pr.url)}
+                >
+                  {pr.repo} #{pr.number} · Review ·{" "}
+                  {pr.reviewDecision ?? "Unknown"} ·{" "}
+                  {pr.fetchedAt ?? "Not checked"}
+                </Button>
+                {pr.reviewSummary && (
+                  <p>
+                    {pr.reviewSummary.submitted?.length ?? "Unknown"} recent
+                    reviews · {pr.reviewSummary.unresolved?.length ?? "Unknown"}{" "}
+                    unresolved threads
+                    {!pr.reviewSummary.threadsComplete ? " (partial)" : ""}
+                    {!pr.reviewSummary.requestsComplete
+                      ? " · Partial reviewer list"
+                      : ""}
+                  </p>
+                )}
+                {pr.state === "merged" && (
+                  <p>
+                    Merge · {pr.mergedAt ?? "Time unknown"}{" "}
+                    {pr.mergeCommitSha && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        className="min-h-7 pointer-coarse:min-h-11"
+                        aria-label={`Open merge commit ${pr.mergeCommitSha} for ${pr.repo} #${pr.number}`}
+                        onClick={() =>
+                          onReviewPr(
+                            `https://github.com/${pr.repo}/commit/${pr.mergeCommitSha}`,
+                          )
+                        }
+                      >
+                        {pr.mergeCommitSha.slice(0, 12)}
+                      </Button>
+                    )}
+                  </p>
+                )}
+                {pr.state === "merged" &&
+                  !detail.deploymentHistory?.some(
+                    (row) =>
+                      row.status === "verified" &&
+                      row.repo === pr.repo &&
+                      row.number === pr.number,
+                  ) && (
+                    <p>
+                      Deployment unknown ·{" "}
+                      {detail.deploySource?.repo.toLowerCase() ===
+                      pr.repo.toLowerCase()
+                        ? (detail.deploySourceIssue ??
+                          `No verified deployment to ${detail.deploySource.environment}. Refresh the source.`)
+                        : "No matching deployment source."}
+                    </p>
+                  )}
+              </div>
+            ))}
+          {detail.outstandingReviews?.map((item) => (
+            <p key={item.id}>
+              {item.label}{" "}
+              {item.threadId && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="min-h-7 pointer-coarse:min-h-11"
+                  onClick={() => onOpenChat(item.threadId!)}
+                >
+                  Open {item.label}
+                </Button>
+              )}
+            </p>
+          ))}
+          {detail.deploymentHistory?.map((row, index) => (
+            <p key={index}>
+              {row.status === "historical" ? "Previous deployment" : "Deployed"}{" "}
+              · {row.environment} · {row.deployedAt} · {row.ancestry} ·{" "}
+              {row.repo} #{row.number}
+              <Button
+                size="xs"
+                variant="ghost"
+                className="min-h-7 pointer-coarse:min-h-11"
+                aria-label={`Open deployed commit ${row.deploySha} for ${row.repo} #${row.number} deployment ${row.deploymentId}`}
+                onClick={() =>
+                  onReviewPr(
+                    `https://github.com/${row.repo}/commit/${row.deploySha}`,
+                  )
+                }
+              >
+                {row.deploySha.slice(0, 12)}
+              </Button>
+            </p>
+          ))}
+        </section>
         <WorkLifecycleTrack
           steps={WORK_LIFECYCLE_STEPS}
           currentIndex={detail.lifecycleIndex}

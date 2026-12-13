@@ -315,7 +315,7 @@ function setup(options: SetupOptions = {}) {
                     ...item,
                     status,
                     statusSource: "manual",
-                    stage: status === "done" ? "merged" : status,
+                    stage: status,
                   } satisfies WorkItem,
                 ],
         );
@@ -803,7 +803,7 @@ describe("the Work app route", () => {
       ["In progress", "In progress", 6],
       ["In review", "In review", 6],
       ["Merged · 7 days", "Merged", 9],
-      ["Live · 7 days", "Live", 14],
+      ["Deployed · 7 days", "Deployed", 14],
     ] as const) {
       const lane = slot.getByRole("region", { name: label });
       expect(slipsIn(lane, stage)).toHaveLength(count);
@@ -873,7 +873,7 @@ describe("the Work app route", () => {
     for (const name of ["In progress", "In review", "Merged"])
       fireEvent.click(within(display).getByRole("switch", { name }));
 
-    const live = within(display).getByRole("switch", { name: "Live" });
+    const live = within(display).getByRole("switch", { name: "Deployed" });
     expect(live.getAttribute("aria-checked")).toBe("true");
     expect(live.hasAttribute("disabled")).toBe(true);
     expect(live.getAttribute("title")).toBe("At least one stage stays on.");
@@ -885,7 +885,7 @@ describe("the Work app route", () => {
   it("shows a hidden stage from the menu at the end of the rail", async () => {
     const { slot } = setup();
     await ready(slot);
-    const menu = slot.getByRole("button", { name: "2 hidden stages" });
+    const menu = slot.getByRole("button", { name: "3 hidden stages" });
     fireEvent.pointerDown(menu, { button: 0, ctrlKey: false });
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Show Backlog" }),
@@ -893,7 +893,7 @@ describe("the Work app route", () => {
 
     expect(await slot.findByRole("region", { name: "Backlog" })).toBeDefined();
     expect(slot.queryByRole("region", { name: "To do" })).toBeNull();
-    expect(slot.getByRole("button", { name: "1 hidden stage" })).toBeDefined();
+    expect(slot.getByRole("button", { name: "2 hidden stages" })).toBeDefined();
   });
 
   it("widens Merged and Live to the chosen window and names it on the rail", async () => {
@@ -946,7 +946,7 @@ describe("the Work app route", () => {
   it("refuses a drop into Live without issuing a status write", async () => {
     const { slot, state } = setup();
     await ready(slot);
-    const { accepted } = drag(slot, "DLT-88", "Live · 7 days");
+    const { accepted } = drag(slot, "DLT-88", "Deployed · 7 days");
     expect(accepted).toBe(false);
     await settle();
     expect(state.updates).toEqual([]);
@@ -979,7 +979,7 @@ describe("the Work app route", () => {
     expect(current.getAttribute("aria-checked")).toBe("true");
     expect(current.hasAttribute("data-disabled")).toBe(true);
     expect(
-      within(menu).queryByRole("menuitemradio", { name: "Live" }),
+      within(menu).queryByRole("menuitemradio", { name: "Deployed" }),
     ).toBeNull();
 
     const target = within(menu).getByRole("menuitemradio", {
@@ -1013,7 +1013,7 @@ describe("the Work app route", () => {
         .getByRole("menuitemradio", { name })
         .hasAttribute("data-disabled");
 
-    expect(disabled("Merged")).toBe(true);
+    expect(disabled("Done")).toBe(true);
     expect(disabled("In review")).toBe(false);
     expect(disabled("Backlog")).toBe(false);
   });
@@ -1466,13 +1466,13 @@ describe("Work header and lanes", () => {
 
     const { slot } = setup({ items: many });
     await ready(slot);
-    const lane = slot.getByRole("region", { name: "Live · 7 days" });
-    expect(slipsIn(lane, "Live")).toHaveLength(40);
+    const lane = slot.getByRole("region", { name: "Deployed · 7 days" });
+    expect(slipsIn(lane, "Deployed")).toHaveLength(40);
     const more = within(lane).getByRole("button", { name: "Show 40 more" });
     act(() => more.focus());
     fireEvent.click(more);
-    expect(slipsIn(lane, "Live")).toHaveLength(45);
-    expect(document.activeElement).toBe(slipsIn(lane, "Live")[40]);
+    expect(slipsIn(lane, "Deployed")).toHaveLength(45);
+    expect(document.activeElement).toBe(slipsIn(lane, "Deployed")[40]);
     expect(
       within(lane).queryByRole("button", { name: "Show 40 more" }),
     ).toBeNull();
@@ -1510,9 +1510,9 @@ describe("Work header and lanes", () => {
     });
 
     await ready(slot);
-    const lane = slot.getByRole("region", { name: "Live · 7 days" });
+    const lane = slot.getByRole("region", { name: "Deployed · 7 days" });
 
-    await waitFor(() => expect(slipsIn(lane, "Live")).toHaveLength(45));
+    await waitFor(() => expect(slipsIn(lane, "Deployed")).toHaveLength(45));
     expect(
       within(lane).queryByRole("button", { name: "Show 40 more" }),
     ).toBeNull();
@@ -1527,7 +1527,7 @@ describe("Work header and lanes", () => {
   it("saves the expanded lanes with the position when the view is left", async () => {
     const { slot } = setup({ items: manyLive(45) });
     await ready(slot);
-    const lane = slot.getByRole("region", { name: "Live · 7 days" });
+    const lane = slot.getByRole("region", { name: "Deployed · 7 days" });
 
     fireEvent.click(within(lane).getByRole("button", { name: "Show 40 more" }));
     slot.unmount();
@@ -1936,7 +1936,7 @@ describe("Work board states", () => {
     expect(await slot.findByText("Nothing in flight")).toBeDefined();
     expect(slot.getAllByRole("button", { name: "New item" })).toHaveLength(2);
     expect(
-      slot.getAllByRole("button", { name: "2 hidden stages" }),
+      slot.getAllByRole("button", { name: "3 hidden stages" }),
     ).toHaveLength(1);
   });
 
@@ -2364,3 +2364,63 @@ it("recovers a minimized unknown Work result by receipt without sending twice", 
     recovered.slot.inspection.rpcCalls.some((c) => c.method === "workAccept"),
   ).toBe(false);
 });
+
+it.each([true, false])(
+  "keeps decisions explicit when closing a linked review (outstanding %s)",
+  async (blocked) => {
+    const item = {
+      ...WORK_DETAIL,
+      projectId: ATLAS,
+      appProjectId: "proj_atl",
+      responsibility: {
+        bot: "Reviewer",
+        pending: false,
+        proposal: null,
+        human: null,
+        resume: null,
+        history: [],
+      },
+      outstandingReviews: blocked
+        ? [{ id: "w1", label: "Wait for the current worker.", threadId: null }]
+        : [],
+    };
+
+    const { slot, state } = setup({
+      subPath: "work/all?item=" + item.key,
+      publication: true,
+      getWorkItem: () => ({ item }),
+    });
+
+    const trigger = await screen.findByRole("button", {
+      name: /Review closure/,
+    });
+
+    fireEvent.click(trigger);
+
+    const confirm = () =>
+      screen.getByRole("button", { name: "Close after settlement" });
+
+    expect(confirm().hasAttribute("disabled")).toBe(blocked);
+    fireEvent.click(screen.getByText("Keep open"));
+    expect(state.updates).toEqual([]);
+    fireEvent.click(trigger);
+
+    if (blocked) {
+      fireEvent.click(screen.getByRole("button", { name: "Take over" }));
+      await screen.findByText(/Running attempts · 1/);
+      expect(
+        slot.inspection.rpcCalls.filter((c) => c.method === "workReview"),
+      ).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(
+        slot.inspection.rpcCalls.some((c) => c.method === "workAccept"),
+      ).toBe(false);
+      expect(state.updates).toEqual([]);
+    } else {
+      fireEvent.click(confirm());
+      await waitFor(() =>
+        expect(state.updates).toEqual([{ taskId: item.id, status: "done" }]),
+      );
+    }
+  },
+);

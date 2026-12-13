@@ -36,6 +36,7 @@ type Props = {
   scope: string | null;
   detail: WorkItemDetail | null;
   onSaved: () => void;
+  onCloseAfterSettlement: (taskId: string) => Promise<void>;
   onView: (key: string) => void;
 };
 
@@ -61,6 +62,7 @@ export function WorkPublication({
   scope,
   detail,
   onSaved,
+  onCloseAfterSettlement,
   onView,
 }: Props) {
   const rpc = useRpc<typeof publicationContract>();
@@ -346,13 +348,21 @@ export function WorkPublication({
                 }
               : { kind: "link", taskId: choice.taskId, source };
 
+    await previewChange(app, project, action);
+  }
+
+  async function previewChange(
+    appProjectId: string,
+    projectId: string,
+    action: WorkIntent["action"],
+  ) {
     const serial = ++ticket.current;
     set({ phase: "loading" });
 
     try {
       const preview = await rpc.call("workReview", {
-        appProjectId: app,
-        projectId: project,
+        appProjectId,
+        projectId,
         action,
       });
 
@@ -487,6 +497,30 @@ export function WorkPublication({
                   : "Review a summary"}
           </Button>
         </DialogTrigger>
+        {detail?.outstandingReviews &&
+          detail.status !== "done" &&
+          detail.status !== "canceled" &&
+          decision.phase === "draft" &&
+          !open && (
+            <ClosureDecision
+              key={detail.id}
+              detail={detail}
+              close={onCloseAfterSettlement}
+              takeOver={() => {
+                if (!detail.appProjectId) return;
+                resetSelection();
+                setApp(detail.appProjectId);
+                setProject(detail.projectId);
+                setMode("takeover");
+                setChoice({ ...empty, taskId: detail.id });
+                setOpen(true);
+                void previewChange(detail.appProjectId, detail.projectId, {
+                  kind: "takeover",
+                  taskId: detail.id,
+                });
+              }}
+            />
+          )}
         {detail?.responsibility?.resume && !requestId && (
           <Button
             disabled={busy}
@@ -920,6 +954,91 @@ export function WorkPublication({
             Resume approved transfer
           </Button>
         )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ClosureDecision({
+  detail,
+  takeOver,
+  close,
+}: {
+  detail: WorkItemDetail;
+  takeOver: () => void;
+  close: Props["onCloseAfterSettlement"];
+}) {
+  const [state, set] = useState<
+    { phase: "ready" | "saving" } | { phase: "failed"; message: string }
+  >({ phase: "ready" });
+
+  const [open, setOpen] = useState(false);
+  const saving = state.phase === "saving";
+  const outstanding = detail.outstandingReviews ?? [];
+  const blocked = !!outstanding.length || !!detail.responsibility?.pending;
+
+  const closeTask = async () => {
+    if (saving || blocked) return;
+    set({ phase: "saving" });
+
+    try {
+      await close(detail.id);
+      setOpen(false);
+      set({ phase: "ready" });
+    } catch (error) {
+      set({ phase: "failed", message: errorMessage(error) });
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(value) => {
+        if (saving) return;
+        set({ phase: "ready" });
+        setOpen(value);
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="outline" size="sm" className="pointer-coarse:min-h-11">
+          Review closure for {detail.key}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[90dvh] max-w-lg overflow-auto text-sm [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-8 [&_button]:whitespace-normal pointer-coarse:[&_button]:min-h-11">
+        <DialogTitle>Close {detail.key}?</DialogTitle>
+        <DialogDescription>
+          Closing marks the Work item Done. Merge and deployment evidence stay
+          separate.
+        </DialogDescription>
+        {blocked ? (
+          <ul>
+            {outstanding.map((item) => (
+              <li key={item.id}>{item.label}</li>
+            ))}
+          </ul>
+        ) : (
+          <p>No outstanding decisions. Work will check again before closing.</p>
+        )}
+        {state.phase === "failed" && <p role="alert">{state.message}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            disabled={saving}
+            onClick={() => setOpen(false)}
+          >
+            Keep open
+          </Button>
+          {detail.appProjectId &&
+            detail.responsibility?.bot &&
+            !detail.responsibility.pending && (
+              <Button variant="outline" disabled={saving} onClick={takeOver}>
+                Take over
+              </Button>
+            )}
+          <Button disabled={saving || blocked} onClick={closeTask}>
+            {saving ? "Checking settlement…" : "Close after settlement"}
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   );

@@ -4,6 +4,8 @@ import {
   workAttemptThreads,
   workHandoffs,
   threadQuestions,
+  threadWaits,
+  pendingInteractions,
   getThread,
   isPrivateBotThread,
   type DbConnection,
@@ -432,6 +434,59 @@ export function workAssignmentCore(
       );
     },
     inspect,
+    reviewHolds(taskId) {
+      live();
+
+      const attempts = db
+        .select({ id: workAttemptThreads.threadId })
+        .from(workAttemptThreads)
+        .where(eq(workAttemptThreads.taskId, taskId));
+
+      const waits = db
+        .selectDistinct({ threadId: threadWaits.threadId })
+        .from(threadWaits)
+        .where(
+          and(
+            inArray(threadWaits.threadId, attempts),
+            ne(threadWaits.status, "closed"),
+          ),
+        )
+        .all();
+
+      const approvals = db
+        .selectDistinct({ threadId: pendingInteractions.threadId })
+        .from(pendingInteractions)
+        .where(
+          and(
+            inArray(pendingInteractions.threadId, attempts),
+            inArray(pendingInteractions.status, ["pending", "resolving"]),
+          ),
+        )
+        .all();
+
+      const questions = db
+        .selectDistinct({ threadId: threadQuestions.threadId })
+        .from(threadQuestions)
+        .where(
+          and(
+            inArray(threadQuestions.threadId, attempts),
+            eq(threadQuestions.state, "open"),
+          ),
+        )
+        .all();
+
+      return [
+        ...waits.map(({ threadId }) => ({ kind: "wait" as const, threadId })),
+        ...approvals.map(({ threadId }) => ({
+          kind: "approval" as const,
+          threadId,
+        })),
+        ...questions.map(({ threadId }) => ({
+          kind: "question" as const,
+          threadId,
+        })),
+      ];
+    },
     assertAttempt(binding) {
       live();
       const saved = bindingFor(db, binding.threadId);

@@ -215,6 +215,24 @@ export class LaunchCoordinator {
     })();
   }
 
+  async reserveReview(target: PullHead, projectId: string, operationId: string, workerId: string) {
+    await this.reconcile();
+    const overlap = await this.overlap(target, null);
+
+    return this.claims.reserve(
+      {
+        operation: "review:" + operationId,
+        source: "automations",
+        target,
+        repo: target.repo,
+        projectId,
+        purpose: "diagnose",
+        intent: workerId,
+      },
+      overlap,
+    );
+  }
+
   private async reserveAuto(
     context: Context,
     projectId: string,

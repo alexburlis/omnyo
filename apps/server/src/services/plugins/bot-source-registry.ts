@@ -312,11 +312,12 @@ export function createBotSourceRegistry({
       ...(trusted &&
         row.id === "workspace-github" && {
           githubWatch: {
-            grants(principal, repo, number) {
+            grants(principal, repo, number, operation) {
               const grants = activeReader()?.watch?.grants(
                 principal,
                 repo,
                 number,
+                operation,
               );
 
               return grants ? structuredClone(grants) : [];
