@@ -1,4 +1,4 @@
-import { excluded, fileSessionId } from "./exclusions.js";
+import { excluded } from "./exclusions.js";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { registerCli } from "./cli.js";
@@ -123,9 +123,7 @@ export function createChatImporter(api: PluginApi): ChatImporter {
 
     if (
       (prior !== undefined && prior !== chat.sourcePath) ||
-      excluded(denied, chat) ||
-      fileSessionId(chat.providerId, chat.sourcePath) !==
-        chat.sourceProviderThreadId
+      excluded(denied, chat)
     )
       throw new ChatImportError("This chat is unavailable. Scan again.");
 
@@ -322,6 +320,7 @@ export function createChatImporter(api: PluginApi): ChatImporter {
     );
 
     return buildPreview({
+      isVisible: (chat) => !excluded(denied, chat),
       hostId: selected.id,
       hosts,
       days: input.days,

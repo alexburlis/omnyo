@@ -193,8 +193,8 @@ async function scanCodex(
           summarizeCodexRollout(filePath, stats, {
             cutoffMs,
             titles,
-            signal,
             denied,
+            signal,
           }),
         drops,
         signal,
@@ -233,6 +233,7 @@ async function scanClaude(
         () =>
           summarizeClaudeSession(session, stats, {
             cutoffMs,
+            denied,
             platform: environment.platform,
             signal,
           }),
@@ -280,12 +281,7 @@ export async function scanNativeChats(
   ]);
 
   const chats = [...codexChats, ...claudeChats]
-    .filter(
-      (chat) =>
-        !excluded(denied, chat) &&
-        fileSessionId(chat.providerId, chat.sourcePath) ===
-          chat.sourceProviderThreadId,
-    )
+    .filter((chat) => !excluded(denied, chat))
     .sort(
       (left, right) =>
         right.lastMessageAt - left.lastMessageAt ||
@@ -408,9 +404,17 @@ export async function readNativeChat(
         sessionId: input.sourceProviderThreadId,
       },
       stats,
-      { cutoffMs: 0, platform: environment.platform, signal },
+      {
+        cutoffMs: 0,
+        denied: new Set(input.exclusions),
+        platform: environment.platform,
+        signal,
+      },
     );
   }
+
+  if (summaryResult.kind === "dropped" && summaryResult.reason === "unreadable")
+    throw identityRefusal();
 
   if (summaryResult.kind === "dropped")
     throw new Error(`This chat cannot be imported (${summaryResult.reason}).`);

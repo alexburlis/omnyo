@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHostDaemonWebSocketProtocols,
+  hostDaemonDaemonWsMessageSchema,
   hasHostDaemonWebSocketProtocol,
 } from "../src/index.js";
 
@@ -30,4 +31,21 @@ describe("host daemon websocket subprotocol negotiation", () => {
   ])("refuses %s", (header) => {
     expect(hasHostDaemonWebSocketProtocol(header)).toBe(false);
   });
+});
+
+it("accepts legacy display-only exits and rejects incomplete terminal receipts", () => {
+  const message = {
+    type: "terminal.exited",
+    terminalId: "term",
+    closeReason: "process-exit",
+    exitCode: 0,
+  };
+
+  expect(hostDaemonDaemonWsMessageSchema.parse(message)).toEqual(message);
+  expect(
+    hostDaemonDaemonWsMessageSchema.safeParse({
+      ...message,
+      observedExit: { generation: 1 },
+    }).success,
+  ).toBe(false);
 });

@@ -1,6 +1,8 @@
 import { assertOrdinaryThread } from "./bot-guard.js";
 import { checkWorkAttempt } from "./work-assignments.js";
+import { writerBusy } from "../terminals/native-writer.js";
 import {
+  nativeWriterHeld,
   getEnvironment,
   getThread,
   requireThreadLifecycleEventApplied,
@@ -471,6 +473,7 @@ function appendAndQueueSendThreadMessageInTransaction({
     (tx) => {
       assertOrdinaryThread(tx, thread.id);
 
+      if (nativeWriterHeld(tx, [thread.id], true)) writerBusy();
       assertThreadHostAcceptsWork(tx, thread, undefined, hub);
       beforeAppendInTransaction?.({
         kind: "turn",
@@ -558,6 +561,8 @@ export async function sendThreadMessage(
   args: SendThreadMessageArgs,
 ): Promise<void> {
   assertOrdinaryThread(deps.db, args.thread.id);
+
+  if (nativeWriterHeld(deps.db, [args.thread.id], true)) writerBusy();
 
   if (isStandaloneBuiltinClearCommand(args.payload.input)) {
     const beforeAppendInTransaction = args.beforeAppendInTransaction;

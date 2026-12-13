@@ -39,12 +39,11 @@ export function excluded(
   },
 ) {
   return (
-    chat.sourcePath.split(/[\\/]/u).includes("..") ||
     protectedRoot(chat.sourcePath) ||
-    [
-      chat.sourceProviderThreadId,
-      chat.forkedFromProviderThreadId,
-      fileSessionId(chat.providerId, chat.sourcePath),
-    ].some((id) => !!id && denied.has(sessionHash(chat.providerId, id)))
+    fileSessionId(chat.providerId, chat.sourcePath) !==
+      chat.sourceProviderThreadId ||
+    [chat.sourceProviderThreadId, chat.forkedFromProviderThreadId].some(
+      (id) => !!id && denied.has(sessionHash(chat.providerId, id)),
+    )
   );
 }

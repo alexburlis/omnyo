@@ -695,6 +695,8 @@ export * from "./submission-receipts.js";
 
 export * from "./native-thread-imports.js";
 
+export * from "./native-thread-writers.js";
+
 export * from "./thread-work.js";
 
 export { listRecentCompletedCommandHeaders } from "./command-proofs.js";

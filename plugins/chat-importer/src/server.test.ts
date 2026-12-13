@@ -214,7 +214,15 @@ it("filters denied sessions before projection or direct reads and rechecks chang
   ];
 
   const { host, projects } = await start({
-    chats: [secret, ordinary],
+    chats: [
+      secret,
+      ordinary,
+      {
+        ...ordinary,
+        sourceProviderThreadId: "renamed",
+        title: "Unresolved identity",
+      },
+    ],
     exclusions,
   });
 
@@ -308,7 +316,7 @@ describe("chat importer server", () => {
         summary({
           providerId: "codex",
           sourceProviderThreadId: "imported",
-          sourcePath: `${HOME}/.codex/sessions/a.jsonl`,
+          sourcePath: `${HOME}/.codex/sessions/rollout-imported.jsonl`,
         }),
       ],
       claims: {

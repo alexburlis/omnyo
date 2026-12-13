@@ -1,4 +1,4 @@
-import { protectedRoot, sessionHash, fileSessionId } from "../exclusions.js";
+import { excluded, protectedRoot } from "../exclusions.js";
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -295,7 +295,7 @@ async function scanCodexHead(
 }
 
 export interface CodexSummaryOptions {
-  readonly denied?: ReadonlySet<string>;
+  readonly denied: ReadonlySet<string>;
   readonly cutoffMs: number;
   readonly titles: ReadonlyMap<string, string>;
   readonly signal?: AbortSignal;
@@ -310,11 +310,12 @@ export async function summarizeCodexRollout(
 
   if (
     meta === null ||
-    (options.denied &&
-      (fileSessionId("codex", filePath) !== meta.id ||
-        options.denied.has(sessionHash("codex", meta.id)) ||
-        (meta.forkedFromId &&
-          options.denied.has(sessionHash("codex", meta.forkedFromId)))))
+    excluded(options.denied, {
+      providerId: "codex",
+      sourcePath: filePath,
+      sourceProviderThreadId: meta.id,
+      forkedFromProviderThreadId: meta.forkedFromId,
+    })
   )
     return { kind: "dropped", reason: "unreadable" };
   const classification = classifyCodexMeta(meta.payload);

@@ -140,7 +140,7 @@ describe("Claude Code scan", () => {
       ["vscode-chat", "ide"],
     ]);
     expect(result.dropped).toEqual([
-      { providerId: "claude-code", reason: "no-user-message", count: 2 },
+      { providerId: "claude-code", reason: "no-user-message", count: 1 },
       { providerId: "claude-code", reason: "scripted-session", count: 2 },
       { providerId: "claude-code", reason: "subagent-session", count: 1 },
     ]);
@@ -369,9 +369,8 @@ describe("Claude Code scan", () => {
     ]);
 
     const result = await scan();
-
-    expect(result.chats).toEqual([]);
     expect(result.dropped).toEqual([]);
+    expect(result.chats).toEqual([]);
   });
   it("matches a project folder that Claude Code truncated and hashed for a long cwd", async () => {
     const cwd = path.join(home.workDir, "a".repeat(120), "b".repeat(120));
@@ -876,7 +875,7 @@ describe("Claude Code readChat", () => {
         sourcePath,
         sourceProviderThreadId: "other-session",
       }),
-    ).rejects.toThrow(/not a chat transcript/);
+    ).rejects.toThrow(/does not belong to the requested chat/);
     await expect(
       readNativeChat(home.environment(), {
         exclusions: [],

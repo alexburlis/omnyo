@@ -1,3 +1,8 @@
+import {
+  canonicalNativeId,
+  isNativeUuid,
+  nativeWriter,
+} from "./native-thread-writers.js";
 import { createHash } from "node:crypto";
 import {
   and,
@@ -18,6 +23,7 @@ import {
   nativeThreadImports,
   protectedNativeSessions,
   threads,
+  workAttemptThreads,
 } from "../schema.js";
 
 const THREAD_EDIT_MESSAGE_OPERATION = "edit_message";
@@ -172,14 +178,6 @@ export function assertNativeSessionScope(
     throw new NativeSessionUnavailableError();
 }
 
-function isNativeUuid(id: string) {
-  return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(id);
-}
-
-function canonicalNativeId(id: string) {
-  return isNativeUuid(id) ? id.toLowerCase() : id;
-}
-
 function matchesNativeId(
   column:
     | typeof events.providerThreadId
@@ -226,6 +224,11 @@ export function insertNativeThreadImportInTransaction(
   tx: DbTransaction,
   args: { threadId: string; source: NewNativeThreadImport },
 ): void {
+  const writer = nativeWriter(tx, args.source);
+
+  if (writer && writer.phase !== "available")
+    throw new NativeSessionUnavailableError();
+
   const target = tx
     .select({ reader: threads.ownerUserId })
     .from(threads)
@@ -376,6 +379,34 @@ function listImportClaims(
     .orderBy(asc(nativeThreadImports.importedAt))
     .all()
     .map((row) => ({ ...row, via: "import" as const }));
+}
+
+export function assertNativeTerminalScope(
+  db: DbQueryConnection,
+  key: NativeThreadImportSourceKey,
+  reader: string,
+  cwd: string,
+) {
+  assertNativeSessionScope(db, key, reader, cwd);
+
+  const claims = [
+    ...listIdentityClaims(db, key, true),
+    ...listImportClaims(db, key),
+  ];
+
+  if (
+    db
+      .select({ id: workAttemptThreads.threadId })
+      .from(workAttemptThreads)
+      .where(
+        inArray(
+          workAttemptThreads.threadId,
+          claims.map((c) => c.threadId),
+        ),
+      )
+      .get()
+  )
+    throw new NativeSessionUnavailableError();
 }
 
 export function listNativeSessionClaims(

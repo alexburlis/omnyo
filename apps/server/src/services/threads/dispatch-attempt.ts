@@ -15,6 +15,7 @@ import {
 } from "../machines/lifecycle.js";
 import { and, eq, inArray } from "drizzle-orm";
 import {
+  nativeWriterHeld,
   areQueuedThreadMessageClaimsActive,
   deleteClaimedQueuedThreadMessageBatchInTransaction,
   getEnvironment,
@@ -392,6 +393,12 @@ async function runDispatchAttempt(
       ),
   );
   checkWorkAttempt(deps.db, thread.id);
+
+  if (
+    args.source.kind === "drain" &&
+    nativeWriterHeld(deps.db, [thread.id], true)
+  )
+    throw createQueuedMessageAutoSendPausedError();
   let { payload } = args;
 
   if (args.source.kind === "operation") {
@@ -1018,7 +1025,10 @@ function consumeClaimedRows({
 }): void {
   assertOrdinaryThread(tx, threadId);
 
-  if (respectManualStopPause && isThreadQueueAutoSendPaused(tx, threadId)) {
+  if (
+    nativeWriterHeld(tx, [threadId], true) ||
+    (respectManualStopPause && isThreadQueueAutoSendPaused(tx, threadId))
+  ) {
     throw createQueuedMessageAutoSendPausedError();
   }
 

@@ -44,7 +44,26 @@ function scan(days = 2) {
 }
 
 describe("Codex scan", () => {
-  it("keeps interactive CLI and IDE chats and omits unreadable files from counts", async () => {
+  it("omits a renamed transcript even when its metadata would identify a managed chat", async () => {
+    const original = await writeSimpleCodexChat(home.codexHome, {
+      id: "hidden",
+      cwd: home.workDir,
+      startAt: RECENT,
+      lastAt: RECENT,
+      prompt: "protected",
+      meta: { originator: "omnyo" },
+    });
+
+    await fs.rename(
+      original,
+      original.replace("hidden.jsonl", "renamed.jsonl"),
+    );
+    const result = await scan();
+    expect(result.chats).toEqual([]);
+    expect(result.dropped).toEqual([]);
+  });
+
+  it("keeps interactive CLI and IDE chats and counts only readable identities", async () => {
     const chat = (
       id: string,
       meta: Parameters<typeof writeSimpleCodexChat>[1]["meta"] = {},

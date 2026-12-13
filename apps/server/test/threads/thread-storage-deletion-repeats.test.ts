@@ -1,6 +1,10 @@
 import {
   archiveThread,
   protectedNativeSessions,
+  compareNativeWriter,
+  nextWriterOperation,
+  releaseNativeWriter,
+  type NativeWriterClaim,
   unarchiveThread,
   threads,
   deletedThreadNativeSessions,
@@ -169,6 +173,39 @@ describe("repeated thread storage deletion", () => {
       expect(
         deletedThreadNativeSessions(h.db, root.id, host.id)?.sessionIds,
       ).toEqual([owned]);
+    });
+  });
+  it("rejects a project deletion retry while another chat owns a native writer", async () => {
+    await withTestHarness(async (h) => {
+      const { project, environment, host } = seedHostProject(h);
+      const args = { projectId: project.id, environmentId: environment.id };
+      const first = seedThread(h.deps, args);
+      const second = seedThread(h.deps, args);
+      markProjectDeleted(h.db, h.hub, args);
+
+      const owner: NativeWriterClaim = {
+        ...nextWriterOperation(null),
+        hostId: host.id,
+        providerId: "codex",
+        sourceProviderThreadId: "claimed",
+        threadId: second.id,
+        ownerUserId: second.ownerUserId,
+        environmentId: environment.id,
+        profileId: null,
+        cwd: environment.path!,
+        phase: "chat",
+        requestId: "pending",
+        turnId: null,
+      };
+
+      expect(compareNativeWriter(h.db, null, owner)).toBe(true);
+      await expect(advanceProjectDeletion(h.deps, args)).rejects.toThrow(
+        "owns this session",
+      );
+
+      for (const thread of [first, second])
+        expect(getThread(h.db, thread.id)?.deletedAt).toBeNull();
+      expect(storageDeleteThreadIds(h)).toEqual([]);
     });
   });
   it("only sends exclusive, positively owned identities after deletion and waits for acknowledgment", async () => {
@@ -359,6 +396,109 @@ describe("repeated thread storage deletion", () => {
     },
   );
 
+  it("rechecks private markers and active writers before claiming delayed host storage slots", async () => {
+    await withTestHarness(async (harness) => {
+      const { environment, host, project } = seedHostProject(harness);
+
+      const deleted = Array.from({ length: 6 }, () =>
+        seedThread(harness.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+          status: "idle",
+        }),
+      );
+
+      for (const thread of deleted)
+        markThreadDeleted(harness.db, harness.hub, { threadId: thread.id });
+      await reconcileDaemonReportedThreads(harness.deps, {
+        hostId: host.id,
+        activeThreadIds: [],
+        undeliveredEventThreadIds: [],
+        sameDaemonInstance: false,
+      });
+      await expect.poll(() => storageDeleteThreadIds(harness).length).toBe(4);
+      const sent = storageDeleteThreadIds(harness);
+
+      const pending = deleted.filter((t) => !sent.includes(t.id));
+      expect(pending).toHaveLength(2);
+      const guarded = pending[0]!;
+      harness.db
+        .update(threads)
+        .set({ protectionScopeJson: '{"scope":"private"}' })
+        .where(eq(threads.id, guarded.id))
+        .run();
+
+      const held = pending.slice(1).map((thread): NativeWriterClaim => ({
+        hostId: host.id,
+        providerId: "codex",
+        sourceProviderThreadId: thread.id,
+        threadId: thread.id,
+        ownerUserId: thread.ownerUserId,
+        environmentId: environment.id,
+        profileId: null,
+        cwd: environment.path!,
+        ...nextWriterOperation(null),
+        phase: "chat",
+        requestId: "unacknowledged",
+        turnId: null,
+      }));
+
+      for (const w of held)
+        expect(compareNativeWriter(harness.db, null, w)).toBe(true);
+
+      for (const id of sent) {
+        const command = await waitForStorageDelete(harness, id);
+        await reportQueuedCommandSuccess(harness, command, {
+          providerCheckpointId: null,
+        });
+      }
+
+      await expect.poll(() => storageDeleteThreadIds(harness)).toEqual([]);
+
+      expect(getThread(harness.db, guarded.id)?.storageDeletedAt).toBeNull();
+
+      for (const w of held) {
+        expect(getThread(harness.db, w.threadId)?.storageDeletedAt).toBeNull();
+        expect(releaseNativeWriter(harness.db, w)).toBe(true);
+      }
+    });
+  });
+  it("holds the storage receipt when a writer appears before acknowledgment", async () => {
+    await withTestHarness(async (h) => {
+      const { project, environment, host } = seedHostProject(h);
+
+      const thread = seedThread(h.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+      });
+
+      markThreadDeleted(h.db, h.hub, { threadId: thread.id });
+      await runThreadLifecycleSweep(h.deps);
+      const command = await waitForStorageDelete(h, thread.id);
+
+      const owner: NativeWriterClaim = {
+        ...nextWriterOperation(null),
+        hostId: host.id,
+        providerId: "codex",
+        sourceProviderThreadId: "claimed",
+        threadId: thread.id,
+        ownerUserId: thread.ownerUserId,
+        environmentId: environment.id,
+        profileId: null,
+        cwd: environment.path!,
+        phase: "chat",
+        requestId: "pending",
+        turnId: null,
+      };
+
+      expect(compareNativeWriter(h.db, null, owner)).toBe(true);
+      await reportQueuedCommandSuccess(h, command, {
+        providerCheckpointId: null,
+      });
+      expect(getThread(h.db, thread.id)?.storageDeletedAt).toBeNull();
+      expect(releaseNativeWriter(h.db, owner)).toBe(true);
+    });
+  });
   it("sends at most four storage deletions to a host at once", async () => {
     await withTestHarness(async (harness) => {
       const { environment, host, project } = seedHostProject(harness);

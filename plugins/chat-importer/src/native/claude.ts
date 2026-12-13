@@ -1,4 +1,4 @@
-import { protectedRoot } from "../exclusions.js";
+import { excluded, protectedRoot } from "../exclusions.js";
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -295,7 +295,6 @@ function forkedFromSessionId(record: JsonRecord | null): string | null {
 }
 
 interface ClaudeHeadScan {
-  sawMessageLine: boolean;
   sawMainLine: boolean;
   forkedFrom: string | null;
   identityConfirmed: boolean;
@@ -321,7 +320,6 @@ async function scanClaudeHead(
   signal?: AbortSignal,
 ): Promise<ClaudeHeadScan> {
   const scan: ClaudeHeadScan = {
-    sawMessageLine: false,
     sawMainLine: false,
     forkedFrom: null,
     identityConfirmed: false,
@@ -357,7 +355,6 @@ async function scanClaudeHead(
       scan.aiTitle = readTitle(record, "aiTitle") ?? scan.aiTitle;
 
     if (type === null || !MESSAGE_LINE_TYPES.has(type)) continue;
-    scan.sawMessageLine = true;
     const timestamp = parseTimestamp(record?.timestamp);
 
     scan.createdAt ??= timestamp;
@@ -446,6 +443,7 @@ function scanClaudeTail(filePath: string): Promise<ClaudeTailScan> {
 }
 
 export interface ClaudeSummaryOptions {
+  readonly denied: ReadonlySet<string>;
   readonly cutoffMs: number;
   readonly platform: NodeJS.Platform;
   readonly signal?: AbortSignal;
@@ -458,8 +456,17 @@ export async function summarizeClaudeSession(
 ): Promise<NativeSummaryResult> {
   const head = await scanClaudeHead(session, options.platform, options.signal);
 
-  if (!head.sawMessageLine)
-    return { kind: "dropped", reason: "no-user-message" };
+  if (
+    !head.identityConfirmed ||
+    session.sessionId.length > 256 ||
+    excluded(options.denied, {
+      providerId: "claude-code",
+      sourcePath: session.filePath,
+      sourceProviderThreadId: session.sessionId,
+      forkedFromProviderThreadId: head.forkedFrom,
+    })
+  )
+    return { kind: "dropped", reason: "unreadable" };
 
   if (!head.sawMainLine) return { kind: "dropped", reason: "subagent-session" };
 
@@ -471,8 +478,6 @@ export async function summarizeClaudeSession(
   if (client === undefined)
     return { kind: "dropped", reason: "scripted-session" };
 
-  if (!head.identityConfirmed || session.sessionId.length > 256)
-    return { kind: "dropped", reason: "unreadable" };
   const cwd = head.matchedCwd ?? head.firstCwd;
 
   if (cwd === null || cwd.length > 4096)
