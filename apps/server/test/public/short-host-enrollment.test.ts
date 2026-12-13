@@ -229,6 +229,9 @@ describe("short machine setup codes", () => {
 
       const windowsPage = await windows.text();
       expect(windowsPage).toContain("regular PowerShell");
+      expect(windowsPage).toContain(
+        "Approve the Windows prompt to start before sign-in.",
+      );
       expect(windowsPage.indexOf(short.windowsCommand)).toBeLessThan(
         windowsPage.indexOf(short.command),
       );

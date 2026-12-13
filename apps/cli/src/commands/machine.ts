@@ -372,7 +372,9 @@ export function registerMachineCommands(
                 console.error(`Setup code: ${shortCommand.code}`);
                 console.error("On macOS or Linux, run:");
                 console.error(shortCommand.command);
-                console.error("On Windows, run in PowerShell:");
+                console.error(
+                  "Run in regular PowerShell. Approve the Windows prompt to start before sign-in.",
+                );
                 console.error(shortCommand.windowsCommand);
 
                 if (shortCommand.pageUrl !== undefined)
@@ -385,7 +387,9 @@ export function registerMachineCommands(
 
               console.error("On macOS or Linux, run:");
               console.error(enrollmentCommand.command);
-              console.error("On Windows, run in PowerShell:");
+              console.error(
+                "Run in regular PowerShell. Approve the Windows prompt to start before sign-in.",
+              );
               console.error(enrollmentCommand.windowsCommand);
               console.error(
                 enrollmentExpiryNotice(enrollmentCommand.expiresAt),
