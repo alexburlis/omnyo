@@ -14,7 +14,7 @@ const PLUGINS = [
   {
     name: "Omnyo Customizer",
     icon: PICKER,
-    text: "Toggle Omnyo Customizer in the footer, click any part of Omnyo, and describe the change in a new chat.",
+    text: "Open Customize Omnyo in the sidebar to mark changes and send comments and screenshots in one chat.",
     toggle: false,
   },
   {

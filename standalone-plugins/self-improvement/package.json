@@ -52,7 +52,7 @@
   },
   "omnyo": {
     "name": "Omnyo Customizer",
-    "description": "Toggle Omnyo Customizer in the footer, click any part of Omnyo, and describe the change in a new chat.",
+    "description": "Open Customize Omnyo in the sidebar to mark changes and send comments and screenshots in one chat.",
     "branding": {
       "icon": "./assets/improve.svg",
       "experimental_icons": {
