@@ -39,6 +39,7 @@ import { BotHome } from "./bot-home";
 import { BotSchedulePanel } from "./src/bot-schedule-panel.js";
 import { SuggestionsPanel } from "./src/bot-suggestion-inbox.js";
 import { BotsSidebar } from "./bots-sidebar";
+import { WebhookPanel } from "./src/bot-webhook-panel.js";
 import { ConnectorReply } from "./src/bot-connector-reply.js";
 import { AutomationDetailView } from "./detail-view";
 import {
@@ -1321,9 +1322,15 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
       </AutomationsPageFrame>
     );
 
+  const hookId = route === "webhooks" && first && !second ? first : null;
   const replyId = route === "replies" && first && !second ? first : null;
 
-  if (replyId || route === "import" || (route === "copies" && second)) {
+  if (
+    hookId ||
+    replyId ||
+    route === "import" ||
+    (route === "copies" && second)
+  ) {
     return (
       <AutomationsPageFrame fill={false}>
         <Button
@@ -1335,7 +1342,9 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
           <Icon name="ChevronLeft" aria-hidden />
           Bots
         </Button>
-        {replyId ? (
+        {hookId ? (
+          <WebhookPanel key={hookId} hookId={hookId} />
+        ) : replyId ? (
           <ConnectorReply key={replyId} replyId={replyId} />
         ) : route === "import" ? (
           <WorkflowIntake shareId={first} />

@@ -23,7 +23,11 @@ export const scheduleDigest = (payload: object) =>
 
 type CheckSlot = Pick<Slot, "id" | "automationId" | "review">;
 
-export type ScheduleEffect = { slot: Slot; verify: () => void };
+export type ScheduleEffect = {
+  slot: Slot;
+  verify: () => void;
+  webhookInput?: string | undefined;
+};
 
 export type ScheduleReceipt = {
   requestId: string;
@@ -503,7 +507,13 @@ export function protectedScheduleOwners(
     const { access: a, draft } = slot.review;
     const { core, home, local, g, instructions } = live(effect);
     const model = a.model ?? changed();
-    const digest = scheduleDigest({ question, revision: slot.review.revision });
+
+    const digest = scheduleDigest({
+      question,
+      revision: slot.review.revision,
+      webhookInput: effect.webhookInput,
+    });
+
     const old = call.get(key, slot.id);
 
     if (old) {
@@ -514,7 +524,7 @@ export function protectedScheduleOwners(
 
     if (!question.trim() || question.length > 16384)
       throw new Error("Review the prompt length.");
-    const parts: string[] = [];
+    const parts: string[] = effect.webhookInput ? [effect.webhookInput] : [];
 
     if (draft.source.kind === "ask") {
       for (const [index, item] of draft.source.attachments.entries()) {

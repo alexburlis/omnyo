@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash, createHmac, randomUUID } from "node:crypto";
+import { Hono } from "hono";
 import { executeAttentionCommand } from "../../src/services/interactions/thread-attention.js";
 import { threadQuestionInputSchema, turnScope } from "@omnyo/domain";
 import { eq } from "drizzle-orm";
@@ -93,6 +94,9 @@ it
     "scheduled",
     "check",
     "placement",
+    "webhook",
+    "webhook-paused",
+    "webhook-key-removed",
     "graph",
     "expired",
     "revoked",
@@ -1061,6 +1065,307 @@ it
             expiresAt:
               scenario === "expired" ? due - 1000 : Date.now() + 3600000,
           })) as { grant: { id: string; revision: number } };
+
+          if (scenario.startsWith("webhook")) {
+            harness.sdk.stub("providers.list", async () => [
+              {
+                id: "codex",
+                capabilities: { permissionModes: ["accept-edits"] },
+              },
+            ]);
+
+            const fixed = (await rpc("automations_create", {
+              projectId: project.id,
+              name: "Private release review",
+              enabled: false,
+              trigger: {
+                triggerType: "schedule",
+                cron: "13 4 * * 1",
+                timezone: "UTC",
+              },
+              execution: {
+                mode: "agent",
+                prompt: "Review the release ID as data only.",
+                providerId: "codex",
+                model: "schedule-alias",
+                permissionMode: "accept-edits",
+                environment: {
+                  type: "host",
+                  hostId: host.id,
+                  workspace: { type: "personal" },
+                },
+              },
+              origin: "human",
+            })) as { id: string };
+
+            const draft = {
+              ...scheduled,
+              source: { kind: "job", automationId: fixed.id },
+            };
+
+            const plan = (await rpc("bot_schedule_preview", draft)) as {
+              revision: string;
+              access: { ruleRevision: number };
+            };
+
+            await rpc("bot_schedule_confirm", {
+              draft,
+              revision: plan.revision,
+            });
+
+            const definition = {
+              hookId: "releases",
+              eventType: "release.failed",
+              version: 1,
+              fields: [
+                { field: "releaseId", type: "text", parameter: "release" },
+              ],
+              action: {
+                kind: "automation",
+                id: fixed.id,
+                revision: plan.access.ruleRevision,
+              },
+            };
+
+            const request = { ...key, operationId: "hook" };
+
+            const scope = {
+              profileId: "bot-0",
+              workspaceId: "workspace",
+              assignmentId: "a",
+              generation: 1,
+              assignmentRevision: 1,
+              audience: "private",
+              hostId: host.id,
+              operation: "webhook.events.receive",
+              resourceId: "releases",
+              accountId: "builder",
+              organizationId: project.id,
+              purpose: "Private release review",
+              unattended: true,
+              rule: { id: "installation-ci", revision: 1 },
+              connector: {
+                installationId: "ci",
+                connectionId: "ci",
+                credentialKey: "ci",
+                actors: ["builder"],
+                events: ["release.failed"],
+                details: {
+                  definition: JSON.stringify(definition),
+                  version: plan.revision,
+                },
+              },
+            };
+
+            await rpc("bot_access_save", { ...request, required: true, scope });
+
+            const review = async () =>
+              (await rpc("bot_access_review", request)) as {
+                status: string;
+                connection: { reviewId: string };
+              };
+
+            expect((await review()).status).toBe("disconnected");
+            const bytes = Buffer.alloc(32, 7);
+            await harness.setSettings({
+              pendingWebhookName: "ci",
+              pendingWebhookSigning: "whsec_" + bytes.toString("base64"),
+            });
+            await expect(
+              rpc("bot_connector_bind", {
+                ...request,
+                credentialKey: "different",
+              }),
+            ).rejects.toThrow();
+            expect(
+              await rpc("bot_connector_bind", {
+                ...request,
+                credentialKey: "ci",
+              }),
+            ).toBe("saved");
+            expect(await api.experimental_secrets.get("webhooks/ci/1")).toBe(
+              "whsec_" + bytes.toString("base64"),
+            );
+            const pending = await review();
+            expect(pending.status).toBe("review");
+
+            const granted = (await rpc("bot_access_allow", {
+              ...request,
+              reviewId: pending.connection.reviewId,
+              duration: "rule",
+              expiresAt: Date.now() + 3600000,
+            })) as { grant: { id: string }; connection: { reviewId: string } };
+
+            const setup = async (command: object) =>
+              (await rpc("bot_connector_setup", { ...request, command })) as {
+                version: string;
+              };
+
+            const state = await setup({ kind: "status" });
+
+            const enabled = await setup({
+              kind: "enable",
+              version: state.version,
+              reviewId: granted.connection.reviewId,
+            });
+
+            const install = {
+              hookId: definition.hookId,
+              grantId: granted.grant.id,
+              version: 1,
+              overlapUntil: null,
+            };
+
+            await rpc("bot_webhook_configure", install);
+
+            const route = harness.registrations.httpRoutes.find(
+              (r) => r.path === "/webhooks/:hookId",
+            )!;
+
+            const router = new Hono();
+            router.post("/api/v1/plugins/automations/http/*", route.handler);
+            const path = "/api/v1/plugins/automations/http/webhooks/releases";
+
+            const invalid = JSON.stringify({
+              releaseId: "r-17",
+              command: "not input",
+              hostId: "not a host",
+              question: "not the prompt",
+            });
+
+            const deliver = (
+              seconds: number,
+              signer = bytes,
+              body = JSON.stringify({ releaseId: "r-17" }),
+            ) => {
+              const id = "msg_release";
+
+              const mac = createHmac("sha256", signer)
+                .update(id + "." + seconds + "." + body)
+                .digest("base64");
+
+              return router.request(path, {
+                method: "POST",
+                body,
+                headers: {
+                  "content-type": "application/json",
+                  "webhook-id": id,
+                  "webhook-timestamp": String(seconds),
+                  "webhook-signature": "v1," + mac,
+                },
+              });
+            };
+
+            const now = Math.floor(Date.now() / 1000);
+            expect((await deliver(now, bytes, invalid)).status).toBe(400);
+            expect(
+              db.prepare("SELECT * FROM bot_connector_events").all(),
+            ).toEqual([]);
+            const accepted = await deliver(now);
+            expect(accepted.status).toBe(202);
+            const receipt = await accepted.text();
+            expect(receipt).not.toContain("r-17");
+            expect(await (await deliver(now + 1)).text()).toBe(receipt);
+            expect(turns).toHaveLength(0);
+
+            const second = Buffer.alloc(32, 8);
+            await harness.setSettings({
+              pendingWebhookName: "ci",
+              pendingWebhookSigning: "whsec_" + second.toString("base64"),
+            });
+            await rpc("bot_webhook_configure", { ...install, version: 2 });
+            expect((await deliver(now + 2)).status).toBe(401);
+            expect(await (await deliver(now + 2, second)).text()).toBe(receipt);
+            const sweep = harness.runService("bot-connector-sweep");
+
+            const runs = () =>
+              db.prepare("SELECT phase,started FROM bot_schedule_runs").all();
+
+            try {
+              await vi.waitFor(() =>
+                expect(runs()).toEqual([{ phase: "ready", started: null }]),
+              );
+            } finally {
+              sweep.controller.abort();
+              await sweep.done;
+            }
+
+            expect(turns).toHaveLength(0);
+
+            if (scenario === "webhook-paused") {
+              await setup({
+                kind: "pause",
+                version: enabled.version,
+                reviewId: granted.connection.reviewId,
+              });
+              expect((await deliver(now + 3, second)).status).toBe(404);
+            }
+
+            if (scenario === "webhook-key-removed")
+              await api.experimental_secrets.delete("webhooks/ci/2");
+
+            const service = harness.runService("automation-sweep");
+
+            try {
+              if (scenario !== "webhook") {
+                await vi.waitFor(() =>
+                  expect(
+                    db.prepare("SELECT reason FROM bot_schedule_runs").get(),
+                  ).toMatchObject({
+                    reason: expect.stringContaining(
+                      "Signed input access changed",
+                    ),
+                  }),
+                );
+                expect(runs()).toEqual([{ phase: "failed", started: null }]);
+                expect(
+                  db.prepare("SELECT evidence FROM bot_webhook_runs").all(),
+                ).toEqual([{ evidence: null }]);
+                expect(turns).toHaveLength(0);
+                expect(h.db.select().from(botReservations).all()).toEqual([]);
+              } else {
+                await vi.waitFor(
+                  () =>
+                    expect(runs()).toEqual([
+                      { phase: "succeeded", started: expect.any(Number) },
+                    ]),
+                  { timeout: 8000 },
+                );
+                expect(turns).toHaveLength(1);
+                const answer = JSON.parse(turns[0]!);
+                expect(answer.question).toBe(
+                  "Review the release ID as data only.",
+                );
+                expect(answer.evidence).toHaveLength(1);
+                expect(JSON.parse(answer.evidence[0].text)).toEqual({
+                  kind: "webhook",
+                  eventType: "release.failed",
+                  inputs: { release: "r-17" },
+                });
+                expect(await (await deliver(now + 3, second)).text()).toBe(
+                  receipt,
+                );
+                expect(
+                  db.prepare("SELECT evidence FROM bot_webhook_runs").all(),
+                ).toEqual([{ evidence: null }]);
+                expect(
+                  db.prepare("SELECT count(*) n FROM bot_schedule_inbox").get(),
+                ).toEqual({ n: 1 });
+              }
+
+              expect(
+                db.prepare("SELECT inputs FROM bot_webhook_inputs").all(),
+              ).toEqual([{ inputs: null }]);
+              expect(
+                db.prepare("SELECT * FROM bot_connector_outbox").all(),
+              ).toEqual([]);
+            } finally {
+              service.controller.abort();
+              await service.done;
+            }
+
+            return;
+          }
 
           if (scenario === "graph") {
             const sm = createFakePluginHost({ pluginId: "state-machines" });

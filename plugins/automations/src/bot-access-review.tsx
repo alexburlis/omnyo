@@ -3,6 +3,7 @@ import {
   connectorSpecsFor,
   readInstallation,
 } from "./connector-fields.js";
+import { WebhookFields, readWebhook } from "./webhook-fields.js";
 import { ConnectorPanel } from "./connector-panel.js";
 import { connectorOperation } from "./bot-connector-catalog.js";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -337,6 +338,7 @@ export function AccessRequestEditor({
   const ask = operation === "private.ask";
   const input = operation === "schedule.input";
 
+  const webhook = operation === "webhook.events.receive";
   const reviewing = operation === "github.reviews.read";
 
   const investigation =
@@ -373,10 +375,22 @@ export function AccessRequestEditor({
         if (!mapping(operation) || busy) return;
         const values = new FormData(event.currentTarget);
 
-        const installation =
-          spec && readInstallation(spec, values, request.revision);
+        const installation = webhook
+          ? readWebhook(values, request.revision)
+          : spec && readInstallation(spec, values, request.revision);
 
         if (spec && !installation) {
+          if (webhook) {
+            setMessage(
+              "Choose an active private automation. Check the hook ID, event type and unique field mappings.",
+            );
+            event.currentTarget
+              .querySelector<HTMLInputElement>('input[name="eventType"]')
+              ?.focus();
+
+            return;
+          }
+
           setMessage("Enter an allowed sender and select at least one event.");
           event.currentTarget
             .querySelector<HTMLInputElement>(
@@ -669,26 +683,35 @@ export function AccessRequestEditor({
       {local && Array.isArray(resources) && !resources.length && (
         <p>No project memories available.</p>
       )}
-      {spec && (
-        <ConnectorFields
-          key={operation}
-          spec={spec}
-          current={
-            request.scope.operation === operation
-              ? request.scope.connector
-              : undefined
-          }
+      {webhook ? (
+        <WebhookFields
+          projectId={request.projectId}
+          assignmentId={request.scope.assignmentId}
         />
+      ) : (
+        spec && (
+          <ConnectorFields
+            key={operation}
+            spec={spec}
+            current={
+              request.scope.operation === operation
+                ? request.scope.connector
+                : undefined
+            }
+          />
+        )
       )}
       {(["accountId", "organizationId", "resourceId"] as const)
         .filter((field) =>
-          ask
-            ? field === "accountId"
-            : input
-              ? field === "resourceId"
-              : !local ||
-                (field === "resourceId" &&
-                  !(Array.isArray(resources) && resources.length)),
+          webhook
+            ? field !== "organizationId"
+            : ask
+              ? field === "accountId"
+              : input
+                ? field === "resourceId"
+                : !local ||
+                  (field === "resourceId" &&
+                    !(Array.isArray(resources) && resources.length)),
         )
         .map((field) => (
           <label key={field} className="block">

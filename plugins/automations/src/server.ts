@@ -76,6 +76,12 @@ import {
 import { productionEvents, eventRequest } from "./bot-event-investigation.js";
 import { registerSuggestions, suggestionMigration } from "./bot-suggestions.js";
 import { productionSuggestions } from "./bot-suggestion-platform.js";
+import {
+  webhookOwners,
+  webhookActionMigration,
+  webhookInput,
+} from "./webhook-owners.js";
+import { webhookMigration } from "./bot-webhooks.js";
 import { createBotsReader } from "./bots.js";
 import {
   closeAutomationRunForSettledThread,
@@ -139,6 +145,8 @@ export async function installAutomations(
     connectorMigration,
     connectorEventMigration,
     connectorSetupMigration,
+    webhookMigration,
+    webhookActionMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -191,7 +199,10 @@ export async function installAutomations(
     experimental_discoverable: false,
   });
 
+  let activeConnectors: ReturnType<typeof registeredConnectors> | undefined;
+
   const botSchedules = createBotSchedules({
+    webhookInput: (slot) => webhookInput(api, db, activeConnectors, slot),
     db,
     env,
     owners: protectedScheduleOwners(db, api, access),
@@ -230,14 +241,20 @@ export async function installAutomations(
     ? createConnectorRegistry(api, db, access)
     : undefined;
 
-  if (registry) {
+  if (registry && api.experimental_botSources) {
     const live = registeredConnectors(api, db, access, registry.access);
+
+    activeConnectors = live;
+    const signed = connectorOwners ? undefined : webhookOwners(api, db, live);
 
     const owners: ConnectorOwners = connectorOwners?.(live.access, live) ?? {
       access: live.access,
+      ...(signed ? { webhooks: signed.owners } : {}),
     };
 
     connectors = registerConnectorRuntime(api, db, owners);
+
+    if (connectors.hooks) signed?.configure(connectors.hooks);
 
     if (owners.attach) api.onDispose(owners.attach(connectors));
   }

@@ -7,6 +7,7 @@ import { assignmentRef } from "./bot-profile-values.js";
 import { prepareBotRequest } from "./bot-request.js";
 import type { HomePorts } from "./bot-home.js";
 import type { HomeTarget } from "./bot-home-contract.js";
+import { webhookEvidence } from "./webhook-owners.js";
 import { createHomeSource } from "./bot-home-source.js";
 import { createHomeDelivery } from "./bot-home-delivery.js";
 import type { Db } from "./data.js";
@@ -37,7 +38,10 @@ export function privateHomePorts(
   if (home)
     api.experimental_botSources?.register({
       contract: "scoped-read-v1",
-      describe: home.account,
+      describe: (scope) =>
+        scope.operation === "webhook.events.receive"
+          ? webhookEvidence(api, db, scope)
+          : home.account(scope),
       async test(scope, revision, authorize) {
         const current = await home.account(scope);
 

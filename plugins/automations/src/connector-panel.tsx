@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useEffectEvent } from "react";
 import { useRpc, experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
+import { WebhookControl, WebhookReview } from "./webhook-fields.js";
 import { Button } from "@/components/ui/button";
 import { ConnectorSetupReview } from "./bot-connector-reply.js";
 import type { AccessView } from "./bot-access-contract.js";
@@ -28,6 +29,25 @@ export function ConnectorPanel({
   const reviewId = view.connection?.reviewId;
   const { projectId, operationId, revision } = view.request;
   const actions = view.status === "ready" && reviewId;
+  const [binding, setBinding] = useState<"idle" | "moving" | "failed">("idle");
+
+  async function bind() {
+    if (!config || binding === "moving") return;
+    setBinding("moving");
+
+    try {
+      await rpc.call("bot_connector_bind", {
+        projectId,
+        operationId,
+        revision,
+        credentialKey: config.credentialKey,
+      });
+      await refresh();
+      setBinding("idle");
+    } catch {
+      setBinding("failed");
+    }
+  }
 
   async function check(kind: "status" | "enable" | "pause" | "disconnect") {
     if (!reviewId || (kind !== "status" && state.kind !== "ready")) return;
@@ -70,6 +90,7 @@ export function ConnectorPanel({
   }, [actions, projectId, operationId, revision]);
 
   if (!config) return null;
+  const hook = view.request.scope.operation === "webhook.events.receive";
   const send = view.request.scope.operation === "slack.replies.send";
 
   return (
@@ -77,18 +98,51 @@ export function ConnectorPanel({
       <p>
         {config.actors.join(", ")} · {config.events.join(", ")}
       </p>
-      {Object.entries(config.details)
-        .filter(([, v]) => v)
-        .map(([field, v]) => (
-          <p key={field}>
-            {field} · {v}
+      {hook ? (
+        <WebhookReview
+          definition={config.details.definition ?? ""}
+          credentialKey={config.credentialKey}
+        />
+      ) : (
+        <>
+          {Object.entries(config.details)
+            .filter(([, v]) => v)
+            .map(([field, v]) => (
+              <p key={field}>
+                {field} · {v}
+              </p>
+            ))}
+          <p>
+            {send
+              ? "Every reply needs your approval for its exact text and audience."
+              : "Matching events appear privately. Nothing posts automatically."}
           </p>
-        ))}
-      <p>
-        {send
-          ? "Every reply needs your approval for its exact text and audience."
-          : "Matching events appear privately. Nothing posts automatically."}
-      </p>
+        </>
+      )}
+      {view.status === "disconnected" &&
+        view.request.scope.operation !== "github.events.receive" && (
+          <div className="space-y-2">
+            <p>
+              In plugin settings, use the name {config.credentialKey} and fill
+              the protected fields. Then move them here. Access stays paused.
+            </p>
+            <Button
+              type="button"
+              className="h-auto min-h-11 max-w-full whitespace-normal"
+              disabled={binding === "moving"}
+              variant="outline"
+              onClick={() => void bind()}
+            >
+              Move protected settings to {config.credentialKey}
+            </Button>
+            {binding === "failed" && (
+              <p role="status">
+                Check the name and required fields in plugin settings. Use a new
+                name to replace an existing credential.
+              </p>
+            )}
+          </div>
+        )}
       {actions &&
         (state.kind === "loading" ? (
           <p>Checking connection…</p>
@@ -140,6 +194,12 @@ export function ConnectorPanel({
             >
               Refresh
             </Button>
+            {hook && view.grant && state.setup.state === "enabled" && (
+              <WebhookControl
+                hookId={view.request.scope.resourceId}
+                grantId={view.grant.id}
+              />
+            )}
             {state.setup.messages.map((m) => (
               <article key={m.requestId} className="rounded-md border p-3">
                 <p>

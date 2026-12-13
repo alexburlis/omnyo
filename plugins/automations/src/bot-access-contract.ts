@@ -28,22 +28,31 @@ export const connectorOptions = z.strictObject({
   connectionId: routeId,
   credentialKey: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u),
   actors: z.array(routeId).min(1).max(64),
-  events: z.array(routeId).min(1).max(32),
-  details: z.partialRecord(
-    z.enum([
-      "appId",
-      "enterpriseId",
-      "transport",
-      "audience",
-      "clientId",
-      "assigneeId",
-      "webhookId",
-      "statusIds",
-      "definition",
-      "version",
-    ]),
-    z.string().max(512),
-  ),
+  events: z
+    .array(z.string().regex(/^[A-Za-z0-9_:@.-]{1,256}$/u))
+    .min(1)
+    .max(32),
+  details: z
+    .partialRecord(
+      z.enum([
+        "appId",
+        "enterpriseId",
+        "transport",
+        "audience",
+        "clientId",
+        "assigneeId",
+        "webhookId",
+        "statusIds",
+        "definition",
+        "version",
+      ]),
+      z.string().max(8192),
+    )
+    .refine((details) =>
+      Object.entries(details).every(
+        ([key, value]) => key === "definition" || value.length <= 512,
+      ),
+    ),
 });
 
 export const requestedScope = z.strictObject({

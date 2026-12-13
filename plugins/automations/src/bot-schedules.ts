@@ -54,11 +54,17 @@ import {
 import type { ReviewedScriptHost } from "./script-host.js";
 import type { createWorkflowDispatch } from "./workflow-dispatch.js";
 
+class WebhookHold extends Error {}
+
 type Options = {
   db: Db;
   env: AutomationEnvValues;
   owners: ScheduleOwners | null;
   host: ReviewedScriptHost;
+  webhookInput?: (slot: Slot) => {
+    evidence: string;
+    available(): Promise<boolean>;
+  };
   workflows?: ReturnType<typeof createWorkflowDispatch>;
   interval: number;
   clock?: () => number;
@@ -565,6 +571,18 @@ export function createBotSchedules(options: Options) {
     ).run(clock(), id);
   }
 
+  function signedInput(slot: Slot) {
+    if (!slot.occurrence?.startsWith("again:webhook:")) return;
+
+    if (!options.webhookInput) throw new WebhookHold();
+
+    try {
+      return options.webhookInput(slot);
+    } catch {
+      throw new WebhookHold();
+    }
+  }
+
   function verify(slot: Slot) {
     const current = readRule(db, slot.automationId);
 
@@ -575,10 +593,15 @@ export function createBotSchedules(options: Options) {
     )
       throw new Error("Paused or superseded.");
     live(slot.review, slot.automationId);
+    signedInput(slot);
   }
 
   function effect(slot: Slot) {
-    return { slot, verify: () => verify(slot) };
+    return {
+      slot,
+      verify: () => verify(slot),
+      webhookInput: signedInput(slot)?.evidence,
+    };
   }
 
   function recordReceipt(slot: Slot, receipt: ScheduleReceipt) {
@@ -603,6 +626,9 @@ export function createBotSchedules(options: Options) {
   async function verifyIncluded(slot: Slot) {
     const { access, draft } = slot.review;
     const preview = owners().preview;
+    const hook = signedInput(slot);
+
+    if (hook && !(await hook.available())) throw new WebhookHold();
 
     if (access.model && preview) {
       const current = await preview(
@@ -809,7 +835,22 @@ export function createBotSchedules(options: Options) {
     } catch (error) {
       const current = readSlot(db, id);
 
-      if (error instanceof UnstartedSchedule && review.mode === "agent") {
+      if (
+        error instanceof WebhookHold &&
+        current.started === null &&
+        (current.phase === "ready" || current.phase === "checked")
+      ) {
+        settleSlot(
+          db,
+          current,
+          "failed",
+          "Signed input access changed. No agent started.",
+          clock(),
+        );
+      } else if (
+        error instanceof UnstartedSchedule &&
+        review.mode === "agent"
+      ) {
         db.prepare(
           "UPDATE bot_schedule_runs SET started=NULL WHERE run_id=?",
         ).run(id);

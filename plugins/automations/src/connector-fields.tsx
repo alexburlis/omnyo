@@ -17,10 +17,24 @@ type Spec = {
   >;
 };
 
+export const connectorSpecs: Readonly<Record<string, Spec>> = {
+  "webhook.events.receive": {
+    help: "Receive signed events",
+    accounts: {
+      accountId: "Sender ID",
+      organizationId: "Project",
+      resourceId: "Hook ID",
+    },
+    events: [],
+    details: {},
+  },
+};
+
 export function connectorSpecsFor({
   scope,
 }: AccessRequest): Readonly<Record<string, Spec>> {
-  if (!scope.connector) return {};
+  if (!scope.connector || connectorSpecs[scope.operation])
+    return connectorSpecs;
   const details: Spec["details"] = {};
 
   for (const field of Object.keys(scope.connector.details) as Field[]) {
@@ -30,6 +44,7 @@ export function connectorSpecsFor({
   }
 
   return {
+    ...connectorSpecs,
     [scope.operation]: {
       help: "Review the existing filters. Changing them requires a new access review.",
       accounts: {

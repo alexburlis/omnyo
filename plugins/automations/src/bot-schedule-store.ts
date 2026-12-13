@@ -67,6 +67,7 @@ type SlotPhase =
   | "silent";
 
 export type Slot = {
+  occurrence?: string;
   id: string;
   automationId: string;
   review: ScheduleReview;
@@ -108,7 +109,7 @@ export function readSlot(db: Db, id: string): Slot {
     .prepare<
       [string],
       Omit<Slot, "review"> & { review: string; grantRevision: number }
-    >(`SELECT s.run_id id,s.automation_id automationId,s.review,s.grant_revision grantRevision,s.phase,s.reason,r.scheduled_for intended,s.admitted,s.started,s.receipt,s.receipt_digest receiptDigest,s.bypass
+    >(`SELECT s.run_id id,s.automation_id automationId,s.occurrence,s.review,s.grant_revision grantRevision,s.phase,s.reason,r.scheduled_for intended,s.admitted,s.started,s.receipt,s.receipt_digest receiptDigest,s.bypass
  FROM bot_schedule_runs s JOIN automation_runs r ON r.id=s.run_id AND r.automation_id=s.automation_id AND r.bot_action=s.revision WHERE s.run_id=?`)
     .get(id);
 

@@ -120,6 +120,10 @@ it("reviews a connection in Bots and enables it separately without running the s
             accessView.parse(await call("bot_access_review", input)),
           bot_access_allow: async (input) =>
             accessView.parse(await call("bot_access_allow", input)),
+          bot_connector_bind: async (input) =>
+            setupContract.bot_connector_bind.output.parse(
+              await call("bot_connector_bind", input),
+            ),
           bot_connector_setup: async (input) =>
             setupContract.bot_connector_setup.output.parse(
               await call("bot_connector_setup", input),
@@ -343,4 +347,46 @@ it("keeps sample review local, separates enabling and exposes the connection gap
   expect(changes).toEqual([]);
   await click("Enable Triage");
   expect(changes).toEqual(["enablereviewed"]);
+});
+
+it("moves only a named credential from protected settings and returns to a separate access review", async () => {
+  const host = createFakePluginHost({ pluginId: "automations" });
+
+  try {
+    const { call, key } = await reviewedInbox(host);
+    const review = accessView.parse(await call("bot_access_review", key));
+    let linked = false;
+
+    type Setup = Pick<typeof botAccessContract, "bot_access_review"> &
+      Pick<typeof setupContract, "bot_connector_bind">;
+
+    const slot = renderSlot<{ subPath: string }, Setup>(
+      { component: app.navPanels[0]!.component },
+      { subPath: "access/web/install-a/1" },
+      {
+        rpc: {
+          bot_access_review: async () =>
+            linked
+              ? review
+              : { ...review, status: "disconnected", connection: null },
+          bot_connector_bind: (input) => {
+            expect(input).toEqual({ ...key, credentialKey: "configured" });
+            linked = true;
+
+            return "saved" as const;
+          },
+        },
+      },
+    );
+
+    await click("Move protected settings to configured");
+    await screen.findByRole("button", { name: "Allow for this rule" });
+    expect(slot.inspection.rpcCalls.map((row) => row.method)).toEqual([
+      "bot_access_review",
+      "bot_connector_bind",
+      "bot_access_review",
+    ]);
+  } finally {
+    await host.harness.dispose();
+  }
 });
