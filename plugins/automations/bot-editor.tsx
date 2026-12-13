@@ -19,6 +19,7 @@ import {
   type ProfileList,
   type ProfileCommand,
 } from "./src/bot-profile-contract.js";
+import { mapping } from "./src/bot-operation-catalog.js";
 import { useProfileChange } from "./use-bot-profiles.js";
 import { PERSONAL_PROJECT_ID } from "./lib/format-schedule.js";
 
@@ -561,7 +562,18 @@ export function BotEditor({
             {proposal && (
               <p>
                 Suggestions only ·{" "}
-                {[proposal.sources, proposal.trigger]
+                {[
+                  proposal.sources,
+                  ...(proposal.reads ?? []).map(
+                    (read) =>
+                      (mapping(read.operation)?.label ?? read.operation) +
+                      " (" +
+                      (read.required ? "required" : "optional") +
+                      ") for " +
+                      read.purpose,
+                  ),
+                  proposal.trigger,
+                ]
                   .filter(Boolean)
                   .join(" · ") || "No sources or schedule"}
               </p>

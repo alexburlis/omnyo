@@ -189,12 +189,16 @@ function stubPluginFetch(
       values: Record<string, unknown>;
     };
     onDisable?: () => Response | Promise<Response>;
+    onCatalogInstall?: () => Response;
   } = {},
 ) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+
+      if (options.onCatalogInstall && url === "/api/v1/plugin-catalog/install")
+        return options.onCatalogInstall();
 
       if (options.onDisable && url.includes("/disable")) {
         return options.onDisable();
@@ -952,6 +956,85 @@ describe("Omnyo Official plugin detail routing", () => {
     await waitFor(() => {
       expect(routeUrl()).toBe("/plugins/canvas?q=canvas&listing=acme-plugins");
     });
+  });
+
+  it("preserves the access revision across cancel, failed installation and explicit retry", async () => {
+    const onCatalogInstall = vi.fn(() =>
+      Response.json(
+        {
+          ok: true,
+          job: {
+            id: "github-install",
+            target: {
+              kind: "catalog",
+              entryId: "github",
+              marketplace: "omnyo-official",
+            },
+            displayName: "GitHub",
+            state: "succeeded",
+            plugin: makeInstalledPlugin({
+              id: "github",
+              source: "builtin:github",
+            }),
+          },
+        },
+        { status: 202 },
+      ),
+    );
+
+    onCatalogInstall.mockReturnValueOnce(
+      Response.json({ error: "Installation failed" }, { status: 503 }),
+    );
+    stubPluginFetch({
+      plugins: [],
+      catalog: [GITHUB_CATALOG_ENTRY],
+      onCatalogInstall,
+    });
+    renderWithProviders(
+      <Routes>
+        <Route path="/plugins/github" element={<RoutedPluginsView />} />
+        <Route path="/plugins/automations/*" element={<LocationProbe />} />
+      </Routes>,
+      {
+        router: {
+          initialEntries: [
+            "/plugins/github?listing=omnyo-official&botProject=web&botOperation=check-1&botRevision=2",
+          ],
+        },
+        tooltip: true,
+      },
+    );
+
+    const start = async () => {
+      const buttons = await screen.findAllByRole("button", {
+        name: "Install GitHub",
+      });
+
+      fireEvent.click(buttons.at(-1)!);
+
+      return within(await screen.findByRole("dialog"));
+    };
+
+    const first = await start();
+    fireEvent.click(first.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onCatalogInstall).not.toHaveBeenCalled();
+    const retry = await start();
+    const confirm = retry.getByRole("button", { name: "Install GitHub" });
+    fireEvent.click(confirm);
+    await retry.findByRole("alert");
+    expect(onCatalogInstall).toHaveBeenCalledOnce();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onCatalogInstall).toHaveBeenCalledTimes(2);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Return to bot access" }),
+    );
+    await waitFor(() =>
+      expect(routeUrl()).toBe(
+        "/plugins/automations/automations/access/web/check-1/2",
+      ),
+    );
   });
 
   it("uses the installed catalog identity when plugin ids collide", async () => {
@@ -2272,7 +2355,8 @@ describe("detail disable workspace cleanup", () => {
         );
       } else {
         expect(store.get(splitLayoutAtom)?.root).toMatchObject({
-          content: { kind: "new-thread" },
+          activeTabId: "tab-1",
+          tabs: [{ tabId: "tab-1", content: { kind: "new-thread" } }],
         });
         expect(store.get(maximizedPaneIdAtom)).toBeNull();
         expect(screen.getByTestId("route-path").textContent).toBe("/");

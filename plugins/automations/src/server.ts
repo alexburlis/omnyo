@@ -34,6 +34,11 @@ import { openAutomationEnv } from "./env-secrets.js";
 import { ingestLegacyImport } from "./legacy-import.js";
 import { pluginDataDirFromDb } from "./path.js";
 import { automationRpcContract, createRpcHandlers } from "./rpc.js";
+import { botAccessContract } from "./bot-access-contract.js";
+import { botAccessMigration } from "./bot-access-store.js";
+import { mapping } from "./bot-operations.js";
+import { assignmentPolicy } from "./bot-access-policy.js";
+import { createBotAccess } from "./bot-access.js";
 import { createBotsReader } from "./bots.js";
 import {
   closeAutomationRunForSettledThread,
@@ -77,6 +82,7 @@ export default async function plugin(api: PluginApi) {
     workflowCliBindingMigration,
     openSeoMigration,
     profileMigration,
+    botAccessMigration,
   ]);
   const pluginDataDir = pluginDataDirFromDb(db);
   await ingestLegacyImport({ api, db, pluginDataDir });
@@ -107,6 +113,27 @@ export default async function plugin(api: PluginApi) {
     pluginDataDir,
     scriptHostRouting,
     workflows,
+  });
+
+  const access = createBotAccess({
+    db,
+    directory: api.experimental_botSources,
+    policy: assignmentPolicy(db),
+  });
+
+  api.experimental_botSources?.registerReader?.(
+    async (issuer, { grantId, grantRevision, scope, operationKey }) => {
+      if (mapping(scope.operation)?.pluginId !== issuer)
+        throw new Error("Wrong read issuer.");
+
+      return access.read(
+        access.prepare(grantId, grantRevision, scope, operationKey),
+      );
+    },
+  );
+
+  api.rpc.register(botAccessContract, access.handlers, {
+    experimental_discoverable: false,
   });
 
   const bots = createBotsReader({ api, service });

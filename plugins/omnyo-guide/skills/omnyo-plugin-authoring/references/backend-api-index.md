@@ -16,6 +16,10 @@ Read the installed declarations for exact current signatures.
 - `experimental_cliJsonOption`
 - `experimental_cliOutput`
 - `experimental_withCliError`
+- `experimental_getHttpHumanActionContext` reads the current
+  `ExperimentalHumanActionContext` through `OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY`.
+  It returns null without a resolver. Recheck after asynchronous work and
+  verify approval for the specific action separately.
 - `experimental_requirePluginCaller`
 - `experimental_guardRpcHandlers`
 - `experimental_errorMessage`
@@ -118,6 +122,16 @@ Read the installed declarations for exact current signatures.
 - `PluginServerAccess` — `api.experimental_serverAccess.register`
 - `ExperimentalPluginTeamApi` — `api.experimental_team`: `listMembers` returns active synced workspace team members
 - `ExperimentalPluginTeamMember` — `{ userId, githubLogin, displayName, handle, avatarUrl, role }` row returned by `api.experimental_team.listMembers`
+- `BotSourceDirectory` — `api.experimental_botSources` lets an eligible source
+  plugin register one `BotSourceAdapter` for scoped reads. The current Automations
+  owner can inspect a `BotSourceRegistration`, check the grant session and
+  register a `BotSourceReader`. Only the active issuer can request its own read.
+- `BotSourceScope` identifies the assignment, audience, account, resource,
+  operation and rule. Return `BotSourceEvidence` with the connection status
+  and expiry. Keep credentials and read results in the source plugin.
+- `BotSourceCall` binds a read to a reviewed grant and connection revision.
+  Recheck access and call `authorize` at the read boundary. Deduplicate by
+  `operationKey` across restarts. Reconcile an interrupted read before retrying.
 - `PluginEventSources` — `api.experimental_eventSources.register` (see
   backend-event-sources.md)
 - `PluginEventSourceDeclaration` — family, label, key format, examples,

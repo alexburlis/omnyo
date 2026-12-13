@@ -14,6 +14,7 @@ import {
   type FakePluginHost,
 } from "@omnyo/plugin-sdk/testing";
 import plugin from "./server.js";
+import { botAccessContract } from "./bot-access-contract.js";
 import { profileContract } from "./bot-profile-contract.js";
 import { openSeoRpcContract } from "./openseo-contract.js";
 import { workflowRpcContract } from "./workflow-contract.js";
@@ -103,6 +104,7 @@ const rpcMethods = [
   "automations_run",
   "automations_runs",
   "bots_list",
+  ...Object.keys(botAccessContract),
   ...Object.keys(profileContract),
   ...Object.keys(workflowRpcContract),
   ...Object.keys(openSeoRpcContract),

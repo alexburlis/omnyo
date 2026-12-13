@@ -1,6 +1,7 @@
 import { getAppSettings, setAppSettings } from "@omnyo/db";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
+import { installProjectMemory } from "../helpers/bot-memory.js";
 import { startTestServer } from "../helpers/test-app.js";
 
 const modulePath = process.env.OMNYO_FRONTEND_PLAYWRIGHT_MODULE;
@@ -36,6 +37,7 @@ it.skipIf(!modulePath || !dist)(
       );
 
       expect(installed.app.bundle?.compatible).toBe(true);
+      await installProjectMemory(server);
 
       const reminder = await server.app.request(
         "/api/v1/plugins/automations/rpc/automations_create",
@@ -285,6 +287,72 @@ it.skipIf(!modulePath || !dist)(
           document.documentElement.style.zoom = "";
         });
         await owner.reload();
+        await owner.getByText(/Inactive · Private/).waitFor();
+        await owner.setViewportSize({ width: 360, height: 800 });
+        const access = owner.getByText("Access", { exact: true });
+        await access.press("Enter");
+        const operation = owner.getByLabel("Read operation");
+        await operation.selectOption("memory.read");
+        await owner
+          .getByLabel("Project memory")
+          .selectOption({ label: "review-checks" });
+        await owner
+          .getByLabel("Purpose", { exact: true })
+          .fill("A".repeat(256));
+        await owner
+          .getByRole("button", { name: "Review request" })
+          .press("Enter");
+        const once = owner.getByRole("button", { name: "Allow once" });
+        await once.waitFor();
+        await owner
+          .getByRole("heading", { name: /Step 3 of 3/ })
+          .press("Escape");
+        await owner
+          .getByRole("button", { name: /Read Memory ·/ })
+          .press("Enter");
+        await once.waitFor();
+        await owner.reload();
+        await once.waitFor();
+
+        for (const width of [360, 710, 1280]) {
+          await owner.setViewportSize({ width, height: 800 });
+
+          for (const colorScheme of ["dark", "light"]) {
+            await owner.emulateMedia({ colorScheme });
+            await once.click({ trial: true });
+            expect(
+              await once.evaluate((el: HTMLElement) => {
+                const section = el.closest("section")!;
+
+                return (
+                  section.scrollWidth <= section.clientWidth + 1 &&
+                  el.getBoundingClientRect().right <= window.innerWidth &&
+                  (window.innerWidth > 360 ||
+                    el.getBoundingClientRect().height >= 40)
+                );
+              }),
+            ).toBe(true);
+          }
+        }
+
+        await owner.emulateMedia({ forcedColors: "active" });
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "200%";
+        });
+        await once.press("Enter");
+        await owner.getByRole("button", { name: "Test read" }).press("Enter");
+        await owner.getByText(/Read test passed/).waitFor();
+        await owner
+          .getByRole("button", { name: "Revoke", exact: true })
+          .press("Enter");
+        await owner.getByText(/Access revoked/).waitFor();
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "";
+        });
+        await owner.emulateMedia({ forcedColors: "none" });
+        await owner
+          .getByRole("button", { name: "Cancel", exact: true })
+          .press("Enter");
         await owner.getByText(/Inactive · Private/).waitFor();
         await owner.setViewportSize({ width: 360, height: 800 });
         await owner.getByText("Attach an existing job").press("Enter");

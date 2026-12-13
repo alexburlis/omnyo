@@ -784,6 +784,7 @@ function createStagedRegistrations<
 const PLUGIN_HOST_CALL_MAX_TIMEOUT_MS = 30 * 60_000;
 
 export function createPluginApi(options: {
+  botSources?: PluginApi["experimental_botSources"];
   githubApp?: import("../github-app/provider.js").GitHubAppTokenProvider;
   pluginId: string;
   logger: ServerLogger;
@@ -1981,7 +1982,57 @@ export function createPluginApi(options: {
     register: aiServiceRegistrations.register,
   };
 
+  const { botSources } = options;
+
   const api: PluginApi = {
+    ...(botSources && {
+      experimental_botSources: {
+        registerReader(reader) {
+          assertLive();
+
+          if (isActive())
+            throw new Error(
+              "Register the bot read owner during initialization.",
+            );
+          botSources.registerReader(reader);
+        },
+        read(request) {
+          assertLive();
+
+          if (!isActive())
+            throw new Error("Bot reads require an active plugin.");
+
+          return botSources.read(request);
+        },
+        checkScope(scope) {
+          assertLive();
+
+          return isActive() ? botSources.checkScope(scope) : "host-unavailable";
+        },
+        activeGrantSession(principalId, sessionId) {
+          assertLive();
+
+          return (
+            isActive() && botSources.activeGrantSession(principalId, sessionId)
+          );
+        },
+        register(adapter) {
+          assertLive();
+
+          if (isActive())
+            throw new Error("Register bot sources during initialization.");
+          botSources.register(adapter);
+        },
+        inspect(id, minimumVersion) {
+          assertLive();
+
+          if (!isActive())
+            throw new Error("Bot sources require an active plugin.");
+
+          return botSources.inspect(id, minimumVersion);
+        },
+      },
+    }),
     pluginId,
     log,
     experimental_reportError(error, report) {

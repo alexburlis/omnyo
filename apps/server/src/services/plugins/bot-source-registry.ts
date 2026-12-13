@@ -1,0 +1,199 @@
+import { randomUUID } from "node:crypto";
+import semver from "semver";
+import type { InstalledPluginRow } from "@omnyo/db";
+import type {
+  BotSourceAdapter,
+  BotSourceDirectory,
+  BotSourceReader,
+  BotSourceRegistration,
+} from "@omnyo/plugin-sdk";
+import type { PluginRuntimeStatus } from "@omnyo/server-contract";
+import type { BundledPluginDefinition } from "./builtin-registry.js";
+import type { PluginManifest } from "./manifest.js";
+
+type Installation = Pick<
+  InstalledPluginRow,
+  | "id"
+  | "sourceKind"
+  | "sourceBuiltinName"
+  | "activeArtifactId"
+  | "rootDir"
+  | "enabled"
+  | "removedAt"
+  | "version"
+  | "installedAt"
+>;
+
+interface Registry {
+  checkScope: BotSourceDirectory["checkScope"];
+  activeGrantSession: BotSourceDirectory["activeGrantSession"];
+  catalog: readonly Pick<BundledPluginDefinition, "name" | "pluginId">[];
+  installed(id: string): Installation | undefined;
+  active(id: string): { handle?: object; status?: PluginRuntimeStatus };
+}
+
+type Active = Extract<BotSourceRegistration, { kind: "active" }>;
+
+export function createBotSourceRegistry({
+  catalog,
+  checkScope,
+  activeGrantSession,
+  installed,
+  active,
+}: Registry) {
+  const registrations = new WeakMap<
+    object,
+    { row: Installation; source: Active }
+  >();
+
+  const readers = new WeakMap<object, BotSourceReader>();
+  const publisher = "Omnyo";
+
+  function inspect(id: string, minimum: string): BotSourceRegistration {
+    if (!catalog.length) return { kind: "catalog-offline" };
+    const entry = catalog.find((item) => item.pluginId === id);
+
+    if (!entry) return { kind: "unsupported" };
+    const row = installed(id);
+
+    if (!row || row.removedAt !== null) return { kind: "missing", publisher };
+
+    if (
+      row.id !== id ||
+      row.sourceKind !== "builtin" ||
+      row.sourceBuiltinName !== entry.name
+    )
+      return { kind: "untrusted" };
+
+    if (!row.enabled) return { kind: "disabled", publisher };
+    const { handle, status } = active(id);
+
+    if (
+      status === "incompatible" ||
+      !semver.satisfies(row.version, ">=" + minimum)
+    )
+      return { kind: "incompatible", publisher };
+    const loaded = handle && registrations.get(handle);
+
+    if (
+      !loaded ||
+      loaded.source.pluginId !== id ||
+      loaded.source.version !== row.version ||
+      loaded.row.rootDir !== row.rootDir ||
+      loaded.row.installedAt !== row.installedAt ||
+      loaded.row.activeArtifactId !== row.activeArtifactId
+    )
+      return { kind: "unavailable", publisher };
+
+    if (status === "needs-configuration")
+      return { kind: "disconnected", publisher };
+
+    if (status !== "running") return { kind: "unavailable", publisher };
+
+    return { ...loaded.source };
+  }
+
+  function candidate(
+    row: Installation,
+    manifest: Pick<PluginManifest, "id" | "version">,
+  ) {
+    const source: Active = {
+      kind: "active",
+      pluginId: manifest.id,
+      version: manifest.version,
+      publisher,
+      registrationId: randomUUID(),
+      artifact: "",
+      adapter: null,
+    };
+
+    const trusted =
+      row.sourceKind === "builtin" &&
+      manifest.id === row.id &&
+      catalog.some(
+        (item) =>
+          item.pluginId === row.id && item.name === row.sourceBuiltinName,
+      );
+
+    function currentOwner() {
+      if (!trusted || row.id !== "automations") return false;
+      const owner = inspect(row.id, "0.1.0");
+
+      return (
+        owner.kind === "active" &&
+        owner.registrationId === source.registrationId
+      );
+    }
+
+    let reader: BotSourceReader | undefined;
+
+    const directory: BotSourceDirectory = {
+      registerReader(next) {
+        if (!trusted || row.id !== "automations" || reader)
+          throw new Error("Invalid bot read owner.");
+        reader = next;
+      },
+      async read(request) {
+        const caller = inspect(row.id, "0.0.0");
+        const owner = inspect("automations", "0.1.0");
+        const handle = active("automations").handle;
+        const admit = handle && readers.get(handle);
+
+        if (
+          !trusted ||
+          caller.kind !== "active" ||
+          caller.registrationId !== source.registrationId ||
+          !caller.adapter ||
+          owner.kind !== "active" ||
+          !admit
+        )
+          throw new Error("Bot read unavailable.");
+
+        return admit(row.id, structuredClone(request));
+      },
+      checkScope(scope) {
+        return currentOwner() ? checkScope(scope) : "host-unavailable";
+      },
+      activeGrantSession(principalId, sessionId) {
+        return currentOwner() && activeGrantSession(principalId, sessionId);
+      },
+      register(adapter: BotSourceAdapter) {
+        if (
+          !trusted ||
+          source.adapter ||
+          adapter.contract !== "scoped-read-v1" ||
+          [
+            adapter.describe,
+            adapter.test,
+            adapter.read,
+            adapter.cancel,
+            adapter.reconcile,
+          ].some((fn) => typeof fn !== "function")
+        )
+          throw new Error("Invalid or duplicate scoped read adapter.");
+        source.adapter = adapter;
+      },
+      inspect(id, minimum) {
+        if (!trusted || row.id !== "automations") return { kind: "untrusted" };
+
+        if (!currentOwner()) return { kind: "host-unavailable" };
+
+        return inspect(id, minimum);
+      },
+    };
+
+    return {
+      trusted,
+      directory,
+      bind(handle: object, digest: string) {
+        if (!trusted || !digest) return;
+        source.artifact = digest;
+        registrations.set(handle, { row: { ...row }, source });
+
+        if (reader) readers.set(handle, reader);
+      },
+    };
+  }
+
+  return { candidate };
+}

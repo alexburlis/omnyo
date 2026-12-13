@@ -28,6 +28,7 @@ import type {
   AutomationRunResponse,
   AutomationsOverviewResponse,
 } from "./src/rpc-types";
+import { BotAccessPanel } from "./src/bot-access-review";
 import { BotsSidebar } from "./bots-sidebar";
 import { AutomationDetailView } from "./detail-view";
 import {
@@ -1255,6 +1256,27 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
     },
     [navigate],
   );
+
+  if (
+    route === "access" &&
+    first &&
+    second &&
+    subPath.split("/").length === 4
+  ) {
+    return (
+      <AutomationsPageFrame fill={false}>
+        <BotAccessPanel
+          key={subPath}
+          draft={{
+            projectId: first,
+            operationId: second,
+            revision: Number(subPath.split("/")[3]),
+          }}
+          close={backToList}
+        />
+      </AutomationsPageFrame>
+    );
+  }
 
   if (route === "import" || (route === "copies" && second)) {
     return (

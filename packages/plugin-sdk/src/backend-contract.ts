@@ -2359,6 +2359,118 @@ export interface ExperimentalPluginTeamApi {
   getThreadOwnerUserId(threadId: string): string | null;
 }
 
+/** Metadata and receipts only. Secrets and read results stay with the issuer. */
+export interface BotSourceScope {
+  profileId: string;
+  assignmentRevision: number;
+  principalId: string;
+  workspaceId: string;
+  projectId: string;
+  assignmentId: string;
+  generation: number;
+  audience: string;
+  hostId: string;
+  operation: string;
+  resourceId: string;
+  accountId: string;
+  organizationId: string;
+  purpose: string;
+  unattended: boolean;
+  rule: { id: string; revision: number } | null;
+}
+
+export type BotSourceEvidence =
+  | { kind: "disconnected" | "expired" | "denied" | "unavailable" }
+  | {
+      kind: "connected";
+      accountId: string;
+      organizationId: string;
+      accountLabel: string;
+      connectionRevision: string;
+      resourceId: string;
+      resourceLabel: string;
+      operations: readonly string[];
+      validatedAt: number;
+      validUntil: number;
+    };
+
+export interface BotSourceCall {
+  scope: BotSourceScope;
+  connectionRevision: string;
+  operationKey: string;
+  grantId: string;
+  grantRevision: number;
+}
+
+/** Recheck the caller, account and resource, then invoke authorize synchronously
+ * at the read boundary. Deduplicate by operationKey, including after restart. */
+export interface BotSourceAdapter {
+  readonly contract: "scoped-read-v1";
+  /** Only on explicit owner selection. Return stable IDs and display names, never content. */
+  resources?(projectId: string): readonly { id: string; name: string }[];
+  describe(scope: BotSourceScope): Promise<BotSourceEvidence>;
+  test(
+    scope: BotSourceScope,
+    connectionRevision: string,
+    authorize: () => void,
+  ): Promise<void>;
+  read(
+    call: BotSourceCall,
+    authorize: () => void,
+  ): Promise<{ receiptId: string }>;
+  cancel(call: BotSourceCall): Promise<void>;
+  reconcile(
+    call: BotSourceCall,
+  ): Promise<{ receiptId: string } | "cancelled" | "unknown">;
+}
+
+export type BotSourceRegistration =
+  | {
+      kind:
+        | "unsupported"
+        | "catalog-offline"
+        | "untrusted"
+        | "host-unavailable";
+    }
+  | {
+      kind:
+        | "missing"
+        | "disabled"
+        | "incompatible"
+        | "disconnected"
+        | "unavailable";
+      publisher: string;
+    }
+  | {
+      kind: "active";
+      publisher: string;
+      pluginId: string;
+      version: string;
+      artifact: string;
+      registrationId: string;
+      adapter: BotSourceAdapter | null;
+    };
+
+export type BotSourceReader = (
+  issuer: string,
+  request: Omit<BotSourceCall, "connectionRevision">,
+) => Promise<{ state: "held" } | { state: "completed"; receiptId: string }>;
+
+export interface BotSourceDirectory {
+  /** Automations owns admission. Only the active issuer can request its own scoped read. */
+  registerReader(reader: BotSourceReader): void;
+  read(request: Parameters<BotSourceReader>[1]): ReturnType<BotSourceReader>;
+  checkScope(
+    scope: Pick<
+      BotSourceScope,
+      "principalId" | "projectId" | "hostId" | "operation"
+    >,
+  ): "allowed" | "workspace-policy" | "host-policy" | "host-unavailable";
+  activeGrantSession(principalId: string, sessionId: string): boolean;
+  register(adapter: BotSourceAdapter): void;
+  inspect(pluginId: string, minimumVersion: string): BotSourceRegistration;
+}
+
 export interface PluginStatusApi {
   /**
    * Mark this plugin `needs-configuration` (with a message shown in
@@ -2412,6 +2524,8 @@ export type PluginSdk = Omit<OmnyoSdk, "threads"> & {
  * against.
  */
 export interface PluginApi {
+  /** Optional on older coordinators. Only the active bundled Automations can resolve sources. */
+  readonly experimental_botSources?: BotSourceDirectory;
   /** The plugin's own id (namespaces storage, routes, commands). */
   readonly pluginId: string;
   /** Leveled, plugin-scoped logger. */

@@ -1,3 +1,4 @@
+import { registerMemorySource, memoryReadMigration } from "./bot-source.js";
 import { randomBytes } from "node:crypto";
 import {
   defineRpcContract,
@@ -858,8 +859,10 @@ export default async function plugin(api: PluginApi) {
      END;
      DELETE FROM memories_fts
      WHERE memory_id IN (SELECT id FROM memories WHERE deleted_at IS NOT NULL);`,
+    memoryReadMigration,
   ]);
   const store = new MemoryStore(db);
+  registerMemorySource(api, db);
 
   const requireClient = (
     context: ExperimentalPluginRpcHandlerContext,

@@ -118,6 +118,34 @@ export function humanActionContext(c: Context) {
   return actions.get(c)?.() ?? null;
 }
 
+function storedSession(db: ServerAppDeps["db"], id: string) {
+  const row = db
+    .select()
+    .from(appSettingsValues)
+    .where(eq(appSettingsValues.key, PREFIX + id))
+    .get();
+
+  return row && sessionSchema.parse(JSON.parse(row.value));
+}
+
+export function activeBotGrantSession(
+  db: ServerAppDeps["db"],
+  principalId: string,
+  sessionId: string,
+) {
+  if (principalId !== LOCAL_OWNER_USER_ID) return false;
+  const entry = storedSession(db, sessionId);
+
+  return (
+    entry?.id === sessionId &&
+    entry.tier === "admin" &&
+    entry.expiresAt > Date.now() &&
+    entry.account ===
+      (getTeamMember(db, LOCAL_OWNER_USER_ID)?.relayUserId ??
+        LOCAL_OWNER_USER_ID)
+  );
+}
+
 export function createBotAccess(
   deps: ServerAppDeps,
   dialog: BotOwnerDialog | null,
@@ -210,16 +238,6 @@ export function createBotAccess(
     };
   }
 
-  function stored(id: string) {
-    const row = db
-      .select()
-      .from(appSettingsValues)
-      .where(eq(appSettingsValues.key, PREFIX + id))
-      .get();
-
-    return row && sessionSchema.parse(JSON.parse(row.value));
-  }
-
   function finish(
     entry: Session,
     status: "declined" | "cancelled" | "revoked",
@@ -237,7 +255,7 @@ export function createBotAccess(
 
   function lookup(id: string): RecordState | undefined {
     const pending = transient.get(id);
-    const entry = pending?.entry ?? stored(id);
+    const entry = pending?.entry ?? storedSession(db, id);
 
     if (!entry) return undefined;
 

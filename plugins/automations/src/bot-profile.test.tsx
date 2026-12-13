@@ -1,4 +1,10 @@
 // @vitest-environment jsdom
+import type {
+  BotSourceDirectory,
+  BotSourceReader,
+  BotSourceAdapter,
+} from "@omnyo/plugin-sdk";
+import { botAccessContract, accessView } from "./bot-access-contract.js";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   createFakePluginHost,
@@ -83,7 +89,7 @@ function target(p: BotProfile) {
   return { profileId: p.profileId, revision: p.revision };
 }
 
-async function setup() {
+async function setup(directory?: BotSourceDirectory) {
   let host = createFakePluginHost({ pluginId: "automations" });
   cleanups.add(() => host.harness.dispose());
 
@@ -130,7 +136,7 @@ async function setup() {
   }
 
   stub();
-  await plugin(host.api);
+  await plugin({ ...host.api, experimental_botSources: directory });
 
   async function list(projectId: string | null = "web", ctx = admin) {
     return profileContract.bot_profiles_list.output.parse(
@@ -445,8 +451,23 @@ it("offers only a private proposal to the thread owner and never turns a tool ca
     name: "Review",
     role: "Review releases",
     sources: "GitHub",
+    reads: [
+      {
+        operation: "github.checks.read",
+        purpose: "Review release checks",
+        required: true,
+      },
+    ],
     trigger: "Tomorrow",
   };
+
+  await expect(
+    harness.callAgentTool(
+      "omnyo_propose_bot",
+      { ...draft, reads: [{ ...draft.reads[0], operation: "github.post" }] },
+      { threadId: "chat", projectId: "web" },
+    ),
+  ).rejects.toThrow();
 
   const result = await harness.callAgentTool("omnyo_propose_bot", draft, {
     threadId: "chat",
@@ -479,6 +500,182 @@ it("offers only a private proposal to the thread owner and never turns a tool ca
   expect(
     await harness.callRpc("bot_profile_proposal", { threadId: "chat" }, admin),
   ).toBeNull();
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+it("grants a single linked rule, honors the live assignment, and never enables the schedule", async () => {
+  let reader: BotSourceReader | undefined;
+
+  const read = vi.fn<BotSourceAdapter["read"]>(async (_call, authorize) => {
+    authorize();
+
+    return { receiptId: "github-receipt" };
+  });
+
+  const adapter: BotSourceAdapter = {
+    contract: "scoped-read-v1",
+    describe: async () => ({
+      kind: "connected",
+      accountId: "maya",
+      accountLabel: "Maya",
+      organizationId: "acme",
+      resourceId: "14",
+      resourceLabel: "acme/web",
+      operations: ["github.checks.read"],
+      connectionRevision: "1",
+      validatedAt: Date.now(),
+      validUntil: Date.now() + 60000,
+    }),
+    test: async (_scope, _rev, authorize) => authorize(),
+    read,
+    cancel: async () => {},
+    reconcile: async () => "unknown",
+  };
+
+  const h = await setup({
+    registerReader(next) {
+      reader = next;
+    },
+    register() {
+      throw new Error("Unexpected adapter");
+    },
+    read: async () => {
+      throw new Error("Unexpected admission");
+    },
+    activeGrantSession: (user, session) =>
+      user === "local-owner" && session === "A",
+    checkScope: (scope) =>
+      scope.hostId === "mac" || scope.hostId === "coordinator"
+        ? "allowed"
+        : "host-policy",
+    inspect: (pluginId) => ({
+      kind: "active",
+      pluginId,
+      artifact: "verified",
+      publisher: "Omnyo",
+      version: "0.2.3",
+      registrationId: "active",
+      adapter,
+    }),
+  });
+
+  const rpc = (method: string, input: unknown) =>
+    h.host.harness.callRpc(method, input, admin);
+
+  await rpc("automations_create", {
+    projectId: "web",
+    name: "Report",
+    enabled: false,
+    trigger: { triggerType: "schedule", cron: "0 * * * *", timezone: "UTC" },
+    origin: "human",
+    execution: { mode: "script", interpreter: "sh", script: "echo hello" },
+  });
+  await h.ok(create);
+  const current = async () => (await h.list()).profiles[0]!;
+  const p = await current();
+
+  const job = (await h.list()).jobs.find(
+    (item) => item.source === "automation",
+  )!;
+
+  await h.ok({
+    action: "bind",
+    ...target(p),
+    assignment: assignmentRef(p.assignments[0]!),
+    job: {
+      source: job.source,
+      sourceId: job.sourceId,
+      registration: job.registration,
+    },
+  });
+  const a = (await current()).assignments[0]!;
+  const selection = { projectId: "web", assignmentId: a.assignmentId };
+
+  const { rules } = botAccessContract.bot_access_list.output.parse(
+    await rpc("bot_access_list", selection),
+  );
+
+  expect(rules).toMatchObject([{ id: job.sourceId, name: "Report" }]);
+
+  const scope = {
+    ...selection,
+    profileId: p.profileId,
+    workspaceId: "installation-one",
+    generation: a.generation,
+    assignmentRevision: a.revision,
+    audience: "private",
+    hostId: "mac",
+    operation: "github.checks.read",
+    accountId: "maya",
+    organizationId: "acme",
+    resourceId: "14",
+    purpose: "Explain a failed check",
+    unattended: false,
+    rule: { id: job.sourceId, revision: rules[0]!.revision },
+  };
+
+  const key = { projectId: "web", operationId: "checks", revision: 1 };
+  const { projectId, ...detail } = scope;
+  await rpc("bot_access_save", { ...key, required: true, scope: detail });
+
+  const review = async () =>
+    accessView.parse(await rpc("bot_access_review", key));
+
+  const pending = await review();
+  expect(pending.status).toBe("review");
+
+  const ready = accessView.parse(
+    await rpc("bot_access_allow", {
+      ...key,
+      reviewId: pending.connection!.reviewId,
+      duration: "rule",
+      expiresAt: null,
+    }),
+  );
+
+  expect(ready.status).toBe("ready");
+  const db = h.host.api.storage.database();
+  expect(db.prepare("SELECT enabled,run_count FROM automations").get()).toEqual(
+    { enabled: 0, run_count: 0 },
+  );
+
+  const call = {
+    grantId: ready.grant!.id,
+    grantRevision: 1,
+    scope: { ...scope, principalId: "local-owner" },
+    operationKey: "one",
+  };
+
+  if (!reader) throw new Error("Missing read owner");
+  await expect(reader("workspace-github", call)).rejects.toThrow();
+  await h.ok({ action: "enable", ...target(await current()) });
+  await expect(reader("sentry", call)).rejects.toThrow();
+  expect(read).not.toHaveBeenCalled();
+  expect(await reader("workspace-github", call)).toEqual({
+    state: "completed",
+    receiptId: "github-receipt",
+  });
+  db.prepare("UPDATE automations SET updated_at=updated_at+1 WHERE id=?").run(
+    job.sourceId,
+  );
+  expect((await review()).status).toBe("rule-changed");
+  await expect(
+    reader("workspace-github", { ...call, operationKey: "two" }),
+  ).rejects.toThrow();
+  await h.ok({
+    action: "remove",
+    ...target(await current()),
+    assignment: assignmentRef(a),
+  });
+  await h.ok({
+    action: "assign",
+    ...target((await h.list(null)).profiles[0]!),
+    projectId,
+    local: emptyLocal(),
+  });
+  expect((await review()).status).toBe("assignment-changed");
+  await expect(reader("workspace-github", call)).rejects.toThrow();
+  expect(read).toHaveBeenCalledOnce();
   expect(h.effects).not.toHaveBeenCalled();
 });
 

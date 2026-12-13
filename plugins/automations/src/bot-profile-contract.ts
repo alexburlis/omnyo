@@ -1,5 +1,6 @@
 import type { PluginRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { proposedReads } from "./bot-operations.js";
 import { botListItemSchema, botSourceKindSchema } from "./rpc-types.js";
 
 const id = z.string().min(1).max(256);
@@ -37,6 +38,7 @@ export const proposalSchema = z.strictObject({
   name: z.string().trim().max(100),
   role: z.string().trim().min(1).max(4000),
   sources: z.string().max(500),
+  reads: proposedReads.optional(),
   trigger: z.string().max(500),
 });
 

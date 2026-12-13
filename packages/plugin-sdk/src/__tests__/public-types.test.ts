@@ -27,6 +27,7 @@ type ExpectedPluginApiKey =
   | "experimental_reportError"
   | "onInstall"
   | "experimental_serverAccess"
+  | "experimental_botSources"
   | "experimental_eventSources"
   | "experimental_secrets"
   | "experimental_team"
@@ -49,6 +50,13 @@ const EXPECTED_BACKEND_ROOT_TYPE_EXPORTS = [
   "PluginApi",
   "MessageDispatchHookContext",
   "MessageDispatchHookDecision",
+  "BotSourceScope",
+  "BotSourceEvidence",
+  "BotSourceCall",
+  "BotSourceAdapter",
+  "BotSourceRegistration",
+  "BotSourceDirectory",
+  "BotSourceReader",
   "PluginAgents",
   "PluginAiCompleteOptions",
   "PluginAiPrepareOptions",
@@ -173,6 +181,7 @@ const EXPECTED_BACKEND_ROOT_VALUE_EXPORTS = [
 ] as const;
 
 const EXPECTED_RPC_ROOT_TYPE_EXPORTS = [
+  "ExperimentalHumanActionContext",
   "ExperimentalPluginCallerSurface",
   "ExperimentalPluginRpcCaller",
   "ExperimentalPluginRpcCallerUser",
@@ -195,7 +204,11 @@ const EXPECTED_RPC_ROOT_TYPE_EXPORTS = [
   "StandardSchemaV1Result",
 ] as const;
 
-const EXPECTED_RPC_ROOT_VALUE_EXPORTS = ["defineRpcContract"] as const;
+const EXPECTED_RPC_ROOT_VALUE_EXPORTS = [
+  "OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY",
+  "defineRpcContract",
+  "experimental_getHttpHumanActionContext",
+] as const;
 
 const EXPECTED_HOST_ROOT_TYPE_EXPORTS = [
   "ExperimentalHostCallOptions",

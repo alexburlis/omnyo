@@ -13,6 +13,7 @@ import {
   type ProfileList,
   type ProfileJob,
 } from "./src/bot-profile-contract.js";
+import { AssignmentAccessEditor } from "./src/bot-access-review.js";
 import { useBotProfiles, useProfileChange } from "./use-bot-profiles.js";
 import {
   BotEditor,
@@ -140,6 +141,7 @@ export function BotProfiles({ path = "" }: { path?: string }) {
       reload={load}
       profileId={route === "profile" ? id : undefined}
       assignmentId={assignmentId}
+      returnToAccess={path.endsWith("/access")}
       start={route === "new-bot" ? (id ?? "") : null}
     />
   );
@@ -162,6 +164,7 @@ function Directory({
   reload,
   profileId,
   assignmentId,
+  returnToAccess,
   start,
 }: {
   data: ProfileList;
@@ -169,6 +172,7 @@ function Directory({
   reload: () => void;
   profileId?: string;
   assignmentId?: string;
+  returnToAccess: boolean;
   start: string | null;
 }) {
   const navigate = experimental_useAppNavigate();
@@ -231,8 +235,9 @@ function Directory({
 
       (button ?? heading).focus();
       trigger.current = null;
-    } else if (view.kind === "review" || profileId) heading?.focus();
-  }, [view, profileId]);
+    } else if (view.kind === "review" || (profileId && !returnToAccess))
+      heading?.focus();
+  }, [view, profileId, returnToAccess]);
 
   function cancel() {
     if (change.blocked) return;
@@ -444,7 +449,7 @@ function Directory({
               : "Active"}{" "}
           · Private · {name}
         </p>
-        <p>Ask unavailable. No connections or background usage.</p>
+        <p>Ask unavailable. No background usage.</p>
         {status}
         {sources}
         {selected ? (
@@ -603,6 +608,19 @@ function Directory({
                 </>
               )}
             </div>
+            {data.admin && (
+              <AssignmentAccessEditor
+                key={selected.assignmentId + ":" + selected.revision}
+                assignment={selected}
+                profile={p}
+                workspaceId={data.ownerKey}
+                hosts={
+                  data.projects.find((item) => item.id === selected.projectId)
+                    ?.hosts ?? []
+                }
+                returning={returnToAccess}
+              />
+            )}
             <h3 className="font-medium">Linked jobs · Run independently</h3>
             {selected.bindings.map((b) => {
               const job = data.jobs.find((j) => matches(j, selected, b));

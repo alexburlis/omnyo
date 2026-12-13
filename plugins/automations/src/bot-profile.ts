@@ -292,7 +292,7 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
   api.agents.registerTool({
     name: "omnyo_propose_bot",
     description:
-      "Only for an explicit human request to create a reusable bot in this chat. Propose a short role for private review. Never copy history or secrets. No job, access or profile is created. For a one-off request stay in chat.",
+      "Only for an explicit human request to create a reusable bot in this chat. Propose a short role for private review. Suggest only listed reads with their purpose. Leave reads out if the source is unclear. Never copy history or secrets. No job, access or profile is created. For a one-off request stay in chat.",
     parameters: proposalSchema,
     execute(input, ctx) {
       const team = api.experimental_team;

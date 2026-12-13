@@ -55,6 +55,9 @@ import { createNodeOmnyoSdk, type OmnyoSdk } from "@omnyo/sdk";
 import {
   deletePluginHostGeneration,
   getInstalledPlugin,
+  getHost,
+  listProjectSourcesByProjectIds,
+  LOCAL_OWNER_USER_ID,
   getPluginArtifact,
   type PluginArtifactRow,
   getPluginHostGeneration,
@@ -87,6 +90,9 @@ import { readPluginManifest, type PluginManifest } from "./manifest.js";
 import { buildPluginProviderRegistration } from "../providers/plugin-provider-registration.js";
 import type { ProviderInstallRank } from "../providers/provider-registry.js";
 import { BUNDLED_PLUGINS } from "./builtin-registry.js";
+import { resourceAccessAllowed } from "../authz/index.js";
+import { activeBotGrantSession } from "../system/bot-access.js";
+import { createBotSourceRegistry } from "./bot-source-registry.js";
 import { readPluginSettingsValuesSync } from "./plugin-settings.js";
 import type { PluginSecretStores } from "./plugin-secrets.js";
 import {
@@ -517,6 +523,58 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     string,
     { status: PluginRuntimeStatus; detail: string | null }
   >();
+
+  const botSources = createBotSourceRegistry({
+    checkScope({ principalId, projectId, hostId, operation }) {
+      const principal = { userId: principalId, role: "owner" as const };
+
+      if (
+        principalId !== LOCAL_OWNER_USER_ID ||
+        !resourceAccessAllowed(deps.db, {
+          principal,
+          kind: "project",
+          id: projectId,
+          action: "view",
+        })
+      )
+        return "workspace-policy";
+
+      if (
+        hostId === "coordinator" &&
+        (operation === "memory.read" || operation === "bot_access_list")
+      )
+        return "allowed";
+
+      if (
+        getHost(deps.db, hostId)?.ownerUserId !== principalId ||
+        !listProjectSourcesByProjectIds(deps.db, [projectId]).some(
+          (source) => source.hostId === hostId,
+        )
+      )
+        return "host-policy";
+
+      return deps.hub.getDaemonSessionIdForHost(hostId)
+        ? "allowed"
+        : "host-unavailable";
+    },
+    activeGrantSession: (principalId, sessionId) =>
+      activeBotGrantSession(deps.db, principalId, sessionId),
+    catalog: deps.bundledPlugins ?? BUNDLED_PLUGINS,
+    installed: (id) => getInstalledPlugin(deps.db, id),
+    active: (id) => {
+      const current = loaded.get(id);
+
+      return {
+        handle:
+          current &&
+          !current.stopping.signal.aborted &&
+          !stabilizingPluginIds.has(id)
+            ? current.handle
+            : undefined,
+        status: statuses.get(id)?.status,
+      };
+    },
+  });
 
   const devBuildProblems = new Map<
     string,
@@ -2953,7 +3011,10 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     const githubApp = deps.githubApp?.forPlugin(row.id, row.source);
 
+    const registration = botSources.candidate(row, manifest);
+
     const handle = createPluginApi({
+      ...(registration.trusted && { botSources: registration.directory }),
       ...(githubApp && { githubApp }),
       pluginId: row.id,
       logger: deps.logger,
@@ -3248,6 +3309,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       await pluginCodeContext.run(row.id, () =>
         runFactoryTimeBoxed(factory as (api: PluginApi) => unknown, handle.api),
       );
+      registration.bind(handle, serverEntry.digest);
     } catch (error) {
       for (const rollback of rollbackGenerations.reverse()) rollback();
       await discardCandidate(plugin);

@@ -4,8 +4,20 @@ Use this index to check public imports from `@omnyo/plugin-sdk/app`.
 Read the other frontend references for behavior, fields, and examples.
 Read the installed SDK declarations for the exact current signatures.
 
+## Navigation and errors
+
+- `ExperimentalPageBreadcrumb` refers to a project or a label with an optional link.
+- `ExperimentalAppOpenIntent` chooses the current view, a tab or a view beside it.
+- `ExperimentalProjectSidebarSummaryBadge` gives a count, tone and label.
+  `ExperimentalProjectSidebarRowState` describes a row's progress.
+- `PluginRequestError` identifies the failing plugin, operation, stage and error ID.
+
 ## Runtime values
 
+- `experimental_useWindowOpenItems` returns the focused thread ID and open thread
+  IDs for this window as `ExperimentalWindowOpenItems`.
+- `experimental_useViewStateSlot` returns an `ExperimentalViewStateSlot`.
+  Save a page's view state to the current history entry and read it on return.
 - `experimental_Icon`
 - `experimental_ProviderIcon`
 - `experimental_ProjectIcon` — decorative project artwork from the sidebar
