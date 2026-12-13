@@ -1978,7 +1978,7 @@ function serviceCommandLine(dataDir, hostId) {
     .join(" ");
 }
 
-function bootOwner(dataDir) {
+export function bootOwner(dataDir) {
   return {
     version: 1,
     mode: "boot",
@@ -2048,12 +2048,11 @@ if($admin -or (${requireBackground ? "$true" : "$false"} -and [Diagnostics.Proce
   return stdout.trim();
 }
 
-async function registerBootTask(dataDir, service) {
-  const sid = await workerSid();
-  const task = bootTaskXml(dataDir, service.hostId, sid);
+export function bootRegistrationScript(dataDir, hostId, sid) {
+  const task = bootTaskXml(dataDir, hostId, sid);
   const name = bootOwner(dataDir).taskName;
 
-  const registration = `
+  return `
 $ErrorActionPreference='Stop'
 ${windowsIdentity}
 if(!$admin -or $sid -ne '${sid}'){exit 2}
@@ -2066,6 +2065,14 @@ try {
   exit ($_.Exception.GetBaseException().HResult)
 }
 exit 0`;
+}
+
+async function registerBootTask(dataDir, service) {
+  const registration = bootRegistrationScript(
+    dataDir,
+    service.hostId,
+    await workerSid(),
+  );
 
   step(
     "Approve Windows Task Scheduler setup once for this account. The worker runs with limited permissions.",
