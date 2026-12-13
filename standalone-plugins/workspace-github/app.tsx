@@ -722,7 +722,10 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
 
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
 
-      if (target instanceof HTMLElement && target.closest("[role='dialog'],[role='menu']") !== null)
+      if (
+        target instanceof HTMLElement &&
+        target.closest("[role='dialog'],[role='menu'],[data-private-checks]") !== null
+      )
         return;
 
       if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey) {

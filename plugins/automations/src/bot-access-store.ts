@@ -231,14 +231,20 @@ export function createAccessStore(db: Db) {
     return row && decode(row);
   }
 
-  function get(id: string) {
+  function find(id: string) {
     const row = db
       .prepare<[string], GrantRow>(grants + " WHERE g.id=?")
       .get(id);
 
-    if (!row) throw new Error("Unknown grant.");
+    return row && decode(row);
+  }
 
-    return decode(row);
+  function get(id: string) {
+    const grant = find(id);
+
+    if (!grant) throw new Error("Unknown grant.");
+
+    return grant;
   }
 
   function issue(
@@ -351,6 +357,7 @@ export function createAccessStore(db: Db) {
     save,
     latest,
     get,
+    find,
     issue,
     revoke,
     usage,

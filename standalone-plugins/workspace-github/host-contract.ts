@@ -56,6 +56,10 @@ function allowedGhArgs(args: string[]): boolean {
       endpoint === "user" ||
       endpoint === "graphql" ||
       /^notifications(?:\?[^\s]*)?$/.test(endpoint ?? "") ||
+      (args.length === 2 &&
+        /^repos\/[\w.-]+\/[\w.-]+\/commits\/[a-f0-9]{40}\/(?:check-runs\?filter=latest&per_page=100|statuses\?per_page=100)$/.test(
+          endpoint ?? "",
+        )) ||
       /^repos\/[\w.-]+\/[\w.-]+(?:\?[^\s]*)?$/.test(endpoint ?? "") ||
       /^repos\/[\w.-]+\/[\w.-]+\/(?:assignees|labels|actions\/runs(?:\/\d+(?:\/jobs)?)?|issues\/\d+(?:\/comments)?|issues\/comments\/\d+|pulls(?:\/\d+(?:\/(?:comments|files))?)?)(?:\?[^\s]*)?$/.test(
         endpoint ?? "",

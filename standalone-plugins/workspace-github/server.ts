@@ -7,6 +7,10 @@ import {
   verifyBranchList,
 } from "./git-retention.js";
 import { triage } from "./launchpad.js";
+import { watchContract } from "./bot-watch-contract.js";
+import { createPrWatches, watchAccess } from "./bot-watch.js";
+import { githubWatchConnection } from "./bot-watch-github.js";
+import { watchMigration } from "./bot-watch-store.js";
 import { assertNever } from "./assert-never.js";
 import {
   GithubAutoSolve,
@@ -1331,6 +1335,7 @@ export default async function plugin(api: PluginApi) {
     repos: RepoInfo[];
     repoLocations: GithubRepoLocation[];
     projectRepos: Map<string, string[]>;
+    verifiedRepos: Set<string>;
     projects: { id: string; name: string }[];
     warnings: string[];
     notices: string[];
@@ -1341,6 +1346,7 @@ export default async function plugin(api: PluginApi) {
     repos: [],
     repoLocations: [],
     projectRepos: new Map(),
+    verifiedRepos: new Set(),
     projects: [],
     warnings: [],
     notices: [],
@@ -1479,6 +1485,7 @@ export default async function plugin(api: PluginApi) {
     const byRepo = new Map<string, RepoInfo>();
     const locationsByRepo = new Map<string, GithubRepoLocation>();
     const projectRepos = new Map<string, string[]>();
+    const verifiedRepos = new Set<string>();
     const warnings: string[] = [];
     const notices: string[] = [];
 
@@ -1605,6 +1612,13 @@ export default async function plugin(api: PluginApi) {
 
           for (const source of roots) {
             if (source.path !== owner.path) continue;
+
+            if (
+              result.notice === undefined &&
+              result.warnings.length === 0 &&
+              hostStatus !== "disconnected"
+            )
+              verifiedRepos.add(JSON.stringify([source.projectId, hostId, repo.toLowerCase()]));
             const ownRepos = projectRepos.get(source.projectId) ?? [];
 
             if (!ownRepos.includes(repo)) {
@@ -1653,6 +1667,7 @@ export default async function plugin(api: PluginApi) {
       repos,
       repoLocations: [...locationsByRepo.values()],
       projectRepos,
+      verifiedRepos,
       projects: projectList,
       warnings,
       notices,
@@ -1837,7 +1852,52 @@ export default async function plugin(api: PluginApi) {
      )`,
     `CREATE INDEX IF NOT EXISTS github_auto_attempts_instance_day ON github_auto_attempts (instance_id, day)`,
     `CREATE INDEX IF NOT EXISTS github_auto_attempts_event_key_state ON github_auto_attempts (event_key, state)`,
+    watchMigration,
   ]);
+
+  const directory = api.experimental_botSources;
+
+  const watches = createPrWatches({
+    db,
+    access: watchAccess(directory),
+    signal: lifetime.signal,
+    changed: (principal) =>
+      api.realtime.publish("private-checks-changed", {}, { userIds: [principal] }),
+    connect: githubWatchConnection({
+      app: githubApp,
+      mode: selectedConnection,
+      primary: async () => (await api.sdk.system.config()).primaryHostId,
+      personal: async (hostId, args, signal) =>
+        (
+          await discovery.call(
+            "gh",
+            { args, timeoutMs: 30_000 },
+            { hostId, signal, timeoutMs: 40_000 },
+          )
+        ).stdout,
+      async attached(projectId, repo, hostId, signal) {
+        if (!isRepoName(repo) || isExcludedRepo(repo)) return false;
+        const catalog = await discoverCatalogSnapshot(false, signal);
+
+        return catalog.verifiedRepos.has(JSON.stringify([projectId, hostId, repo.toLowerCase()]));
+      },
+      retryAt: (repo) => repoFailureBackoff.get(canonicalRepo(repo).toLowerCase())?.retryAfter,
+    }),
+  });
+
+  // Core supplies the in-process issuer only to the trusted builtin.
+  if (directory?.githubWatch) directory.register(watches.adapter);
+  api.rpc.register(
+    watchContract,
+    {
+      privateChecks(input, context) {
+        repoNameSchema.parse(input.repo);
+
+        return watches.privateChecks(input, context);
+      },
+    },
+    { experimental_discoverable: false },
+  );
 
   const createAutoSolve = (scopedApi: PluginApi) =>
     new GithubAutoSolve({
@@ -2296,11 +2356,13 @@ export default async function plugin(api: PluginApi) {
         waiters: 0,
         settled: false,
         manual,
-        promise: runSync(combineSignals(controller.signal), { manual }).finally(() => {
-          active.settled = true;
+        promise: runSync(combineSignals(controller.signal), { manual })
+          .finally(() => watches.sync(combineSignals(controller.signal)))
+          .finally(() => {
+            active.settled = true;
 
-          if (syncing === active) syncing = null;
-        }),
+            if (syncing === active) syncing = null;
+          }),
       };
 
       syncing = active;

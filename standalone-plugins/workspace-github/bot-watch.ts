@@ -1,0 +1,434 @@
+import type {
+  BotSourceDirectory,
+  ExperimentalPluginRpcHandlerContext as Context,
+} from "@omnyo/plugin-sdk";
+import type Database from "better-sqlite3";
+import { isDeepStrictEqual } from "node:util";
+import { readChecks, WatchHold } from "./bot-checks.js";
+import {
+  targetFor,
+  type Connect,
+  type WatchAccess,
+  type WatchCall,
+  type WatchGrant,
+  type WatchScope,
+} from "./bot-watch-access.js";
+import { callFor, createWatchStore, type Watch } from "./bot-watch-store.js";
+import type { WatchInput, WatchView } from "./bot-watch-contract.js";
+
+const accessHold = "Review the project assignment and GitHub check grant in Bots.";
+
+const incomplete = "GitHub couldn’t verify every check. Review access and refresh.";
+
+const backoff = "GitHub has paused reads. Wait until the retry time.";
+
+interface Options {
+  db: Database.Database;
+  access?: WatchAccess;
+  connect: Connect;
+  signal: AbortSignal;
+  changed: (principalId: string) => void;
+  now?: () => number;
+}
+
+function owner(context: Context, now: number) {
+  const user = context.experimental_callerUser;
+
+  const session = context.experimental_humanActionContext;
+
+  if (
+    context.experimental_caller.kind !== "client" ||
+    context.callerSurface !== "app" ||
+    context.experimental_signal.aborted ||
+    user?.role !== "owner" ||
+    !session?.ownerInteractive ||
+    !session.ownerKey ||
+    session.expiresAt <= now
+  )
+    throw new Error("Open a verified owner app to view private checks.");
+
+  return { principal: user.userId, workspaceId: session.ownerKey };
+}
+
+export function createPrWatches({ db, access, connect, changed, signal, now = Date.now }: Options) {
+  const store = createWatchStore(db);
+  const reading = new Map<string, AbortController>();
+  const refreshing = new Map<string, Promise<void>>();
+
+  function current(grant: WatchGrant) {
+    return (
+      !signal.aborted &&
+      grant.scope.unattended &&
+      (grant.duration === "project" || (grant.duration === "rule" && !!grant.scope.rule)) &&
+      access?.current(grant) === true
+    );
+  }
+
+  function guard(w: Watch) {
+    if (!current(w.grant) || store.get(w.id).state !== "watching") throw new WatchHold(accessHold);
+    const until = store.retryAt(w.grant.scope.accountId);
+
+    if (until && until > now()) throw new WatchHold(backoff, until);
+  }
+
+  function issued(call: WatchCall) {
+    const row = store.receipt(call.operationKey);
+
+    if (!row) return;
+    const w = store.get(row.watchId);
+
+    if (!isDeepStrictEqual(callFor({ ...w, pending: call.operationKey }), call))
+      throw new WatchHold(accessHold);
+
+    return { row, w };
+  }
+
+  function pause(scope: WatchScope, error: WatchHold) {
+    if (error.retryAt) store.backoff(scope.accountId, error.retryAt);
+  }
+
+  async function connection(scope: WatchScope, abort: AbortSignal) {
+    const target = targetFor(scope);
+    const until = store.retryAt(scope.accountId);
+
+    if (until && until > now()) throw new WatchHold(backoff, until);
+    const source = await connect(scope, target, abort);
+
+    if (source.accountId !== scope.accountId || source.organizationId !== scope.organizationId)
+      throw new WatchHold(accessHold);
+
+    return source;
+  }
+
+  const adapter = {
+    contract: "scoped-read-v1" as const,
+    async describe(scope: WatchScope) {
+      if (scope.operation !== "github.checks.read") return { kind: "denied" } as const;
+
+      try {
+        const source = await connection(scope, signal);
+        const target = targetFor(scope);
+        const validatedAt = now();
+
+        return {
+          kind: "connected",
+          accountId: source.accountId,
+          organizationId: source.organizationId,
+          accountLabel: source.accountLabel,
+          connectionRevision: source.connectionRevision,
+          resourceId: scope.resourceId,
+          resourceLabel: `${target.repo} #${target.number}`,
+          operations: ["github.checks.read"],
+          validatedAt,
+          validUntil: validatedAt + 60_000,
+        } as const;
+      } catch (error) {
+        if (error instanceof WatchHold) pause(scope, error);
+
+        return { kind: "unavailable" } as const;
+      }
+    },
+    async test(scope: WatchScope, revision: string, authorize: () => void) {
+      const source = await connection(scope, signal);
+
+      if (revision !== source.connectionRevision) throw new WatchHold(accessHold);
+      authorize();
+
+      try {
+        await readChecks(targetFor(scope), source.get);
+      } catch (error) {
+        if (error instanceof WatchHold) pause(scope, error);
+        throw new WatchHold(incomplete);
+      }
+    },
+    async read(call: WatchCall, authorize: () => void) {
+      const prior = issued(call);
+
+      if (!prior || prior.row.cancelled || reading.has(call.operationKey))
+        throw new WatchHold(accessHold);
+      const { w, row } = prior;
+      guard(w);
+
+      if (row.receiptId) {
+        authorize();
+
+        return { receiptId: row.receiptId };
+      }
+
+      const controller = new AbortController();
+      reading.set(call.operationKey, controller);
+      const abort = AbortSignal.any([controller.signal, signal]);
+
+      try {
+        guard(w);
+        authorize();
+
+        try {
+          const source = await connection(call.scope, abort);
+
+          if (source.connectionRevision !== call.connectionRevision)
+            throw new WatchHold(accessHold);
+
+          const snapshot = await readChecks(w, async (path) => {
+            guard(w);
+            abort.throwIfAborted();
+
+            return source.get(path);
+          });
+
+          guard(w);
+          abort.throwIfAborted();
+
+          return store.stage(call.operationKey, { snapshot, observedAt: now() });
+        } catch (error) {
+          if (error instanceof WatchHold) pause(call.scope, error);
+
+          return store.stage(call.operationKey, {
+            error: error instanceof WatchHold ? error.message : incomplete,
+          });
+        }
+      } finally {
+        controller.abort();
+        reading.delete(call.operationKey);
+      }
+    },
+    async cancel(call: WatchCall) {
+      const prior = issued(call);
+
+      if (!prior) return;
+      reading.get(call.operationKey)?.abort();
+      store.cancel(call.operationKey);
+    },
+    async reconcile(call: WatchCall) {
+      const prior = issued(call);
+
+      if (prior?.row.receiptId) return { receiptId: prior.row.receiptId };
+
+      if (prior?.row.cancelled) return "cancelled" as const;
+
+      // No response survived the restart. Complete this read with an explicit
+      // interruption so the next refresh can use its own operation key.
+      if (prior?.w.pending === call.operationKey && !reading.has(call.operationKey)) {
+        return store.stage(call.operationKey, {
+          error: "The last read was interrupted. Refresh to check the latest attempts.",
+        });
+      }
+
+      return "unknown" as const;
+    },
+  };
+
+  async function observe(w: Watch) {
+    try {
+      guard(w);
+
+      if (!access) throw new WatchHold(accessHold);
+      const pending = store.begin(w.id, now());
+      const call = callFor(pending);
+      const result = await access.read(call);
+
+      if (result.state !== "completed" || !current(w.grant)) throw new WatchHold(accessHold);
+      store.deliver(call.operationKey, result.receiptId);
+    } catch (error) {
+      if (signal.aborted) return;
+      store.hold(w.id, error instanceof WatchHold ? error.message : accessHold, now());
+    } finally {
+      if (!signal.aborted) changed(w.grant.scope.principalId);
+    }
+  }
+
+  function refresh(w: Watch) {
+    const active = refreshing.get(w.id);
+
+    if (active) return active;
+    const task = observe(w).finally(() => refreshing.delete(w.id));
+    refreshing.set(w.id, task);
+
+    return task;
+  }
+
+  async function sync(abort: AbortSignal) {
+    for (const w of store.active()) {
+      if (abort.aborted || signal.aborted) return;
+      await refresh(w);
+    }
+  }
+
+  async function privateChecks(input: WatchInput, context: Context): Promise<WatchView> {
+    const { principal, workspaceId } = owner(context, now());
+    const { repo, number, projectId, command } = input;
+
+    const matches = (grant: WatchGrant) => {
+      const { scope } = grant;
+
+      if (
+        scope.principalId !== principal ||
+        scope.workspaceId !== workspaceId ||
+        (projectId !== null && scope.projectId !== projectId)
+      )
+        return false;
+      const target = targetFor(scope);
+
+      return target.repo.toLowerCase() === repo.toLowerCase() && target.number === number;
+    };
+
+    const rows = () => store.list(principal, repo, number).filter((w) => matches(w.grant));
+
+    const grants = () =>
+      access?.grants(principal, repo, number).filter((grant) => matches(grant) && current(grant)) ??
+      [];
+
+    if (command.kind === "watch") {
+      const grant = grants().find(
+        (g) =>
+          g.grantId === command.grantId &&
+          g.grantRevision === command.grantRevision &&
+          g.scope.projectId === command.projectId,
+      );
+
+      if (!grant) throw new WatchHold(accessHold);
+      await refresh(store.start(grant, targetFor(grant.scope)));
+    } else if (command.kind !== "status") {
+      const w = rows().find((item) => item.id === command.watchId);
+
+      if (!w || w.state !== "watching") throw new WatchHold("This watch ended.");
+
+      if (command.kind === "stop") {
+        store.stop(w.id);
+
+        if (w.pending) reading.get(w.pending)?.abort();
+        changed(principal);
+      } else if (command.kind === "refresh") {
+        await refresh(w);
+      } else {
+        guard(w);
+
+        if (w.hold || w.head !== command.head || w.epoch !== command.epoch)
+          throw new WatchHold("Review the latest head before continuing.");
+
+        if (command.kind === "review") store.review(w);
+        else store.dismiss(w, command.revision);
+        changed(principal);
+      }
+    }
+
+    const after = owner(context, now());
+
+    if (after.principal !== principal || after.workspaceId !== workspaceId)
+      throw new WatchHold(accessHold);
+    const watches = rows();
+
+    const choices = grants()
+      .filter(
+        (g) =>
+          !watches.some(
+            (w) =>
+              w.state === "watching" &&
+              w.grant.scope.assignmentId === g.scope.assignmentId &&
+              w.repositoryId === targetFor(g.scope).repositoryId,
+          ),
+      )
+      .map((g) => ({
+        grantId: g.grantId,
+        grantRevision: g.grantRevision,
+        projectId: g.scope.projectId,
+        project: g.project,
+        account: g.account,
+        bot: g.bot,
+      }));
+
+    return {
+      choices,
+      watches: watches.map((w) => store.view(w, current(w.grant), now())),
+      notice: !access
+        ? "Bot access is unavailable. Check Automations in Plugins."
+        : !choices.length && !watches.some((w) => w.state === "watching")
+          ? accessHold
+          : null,
+    };
+  }
+
+  // INVARIANT: Investigation and review read the same grant and current provider attempts.
+  function reviewEvidence(principal: string, id: string) {
+    const w = store.find(id);
+
+    if (!w || w.grant.scope.principalId !== principal || w.state === "stopped" || !current(w.grant))
+      return null;
+    const latest = store.snapshot(w.id, w.head);
+
+    if (!latest || w.head !== latest.head) return null;
+    const { scope, grantId, grantRevision, connectionRevision } = w.grant;
+    const complete = !w.pending && !w.hold && (store.retryAt(scope.accountId) ?? 0) <= now();
+
+    const ready =
+      complete && w.state === "watching" && latest.state === "open" && w.reviewed === w.epoch;
+
+    return {
+      watchId: w.id,
+      target: { repositoryId: w.repositoryId, repo: w.repo, number: w.number },
+      scope,
+      grantId,
+      grantRevision,
+      connectionRevision,
+      head: latest.head,
+      node: latest.node,
+      state: latest.state,
+      epoch: w.epoch,
+      complete,
+      ready,
+      attempts: ready ? store.failures(w, latest) : [],
+    };
+  }
+
+  async function verifyWatch(principal: string, id: string, head: string, epoch: number) {
+    const w = store.get(id);
+
+    if (w.grant.scope.principalId !== principal) throw new WatchHold(accessHold);
+    guard(w);
+    await refresh(w);
+
+    if (w.pending) throw new WatchHold("Refresh the recovered checks before continuing.");
+    const evidence = reviewEvidence(principal, id);
+
+    if (!evidence?.ready || evidence.epoch !== epoch || evidence.head !== head)
+      throw new WatchHold("Review the latest check attempts.");
+
+    return evidence;
+  }
+
+  async function verifyAttempts(
+    principal: string,
+    id: string,
+    head: string,
+    epoch: number,
+    revisions: readonly string[],
+  ) {
+    const selected = new Set(revisions);
+
+    if (!selected.size || selected.size > 100 || selected.size !== revisions.length)
+      throw new WatchHold("Review the selected check attempts.");
+    const { attempts, ...watch } = await verifyWatch(principal, id, head, epoch);
+    const checks = attempts.map((item) => item.check).filter((item) => selected.has(item.revision));
+
+    if (checks.length !== selected.size) throw new WatchHold("Review the latest check attempts.");
+
+    return { ...watch, checks };
+  }
+
+  return { adapter, privateChecks, sync, reviewEvidence, verifyWatch, verifyAttempts };
+}
+
+export type WatchDirectory = Pick<BotSourceDirectory, "register" | "githubWatch" | "read">;
+
+export function watchAccess(directory?: WatchDirectory): WatchAccess | undefined {
+  const index = directory?.githubWatch;
+
+  if (!directory || !index) return;
+
+  return {
+    grants: (principalId, repo, number) => index.grants(principalId, repo, number),
+    current: (grant) => index.current(grant),
+    read: ({ scope, operationKey, grantId, grantRevision }) =>
+      directory.read({ scope, operationKey, grantId, grantRevision }),
+  };
+}

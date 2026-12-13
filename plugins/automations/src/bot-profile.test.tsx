@@ -503,8 +503,16 @@ it("offers only a private proposal to the thread owner and never turns a tool ca
   expect(h.effects).not.toHaveBeenCalled();
 });
 
-it("grants a single linked rule, honors the live assignment, and never enables the schedule", async () => {
+it("grants a single linked rule, honors the live assignment, and never enables the schedule", () =>
+  exerciseLinkedRule(false));
+
+it("only lists a background grant until the linked rule changes", () =>
+  exerciseLinkedRule(true));
+
+async function exerciseLinkedRule(unattended: boolean) {
   let reader: BotSourceReader | undefined;
+  let index: BotSourceDirectory["githubWatch"];
+  const resourceId = unattended ? "github:37:acme/web#84" : "14";
 
   const read = vi.fn<BotSourceAdapter["read"]>(async (_call, authorize) => {
     authorize();
@@ -519,7 +527,7 @@ it("grants a single linked rule, honors the live assignment, and never enables t
       accountId: "maya",
       accountLabel: "Maya",
       organizationId: "acme",
-      resourceId: "14",
+      resourceId,
       resourceLabel: "acme/web",
       operations: ["github.checks.read"],
       connectionRevision: "1",
@@ -533,7 +541,8 @@ it("grants a single linked rule, honors the live assignment, and never enables t
   };
 
   const h = await setup({
-    registerReader(next) {
+    registerReader(next, watch) {
+      index = watch;
       reader = next;
     },
     register() {
@@ -608,9 +617,9 @@ it("grants a single linked rule, honors the live assignment, and never enables t
     operation: "github.checks.read",
     accountId: "maya",
     organizationId: "acme",
-    resourceId: "14",
+    resourceId,
     purpose: "Explain a failed check",
-    unattended: false,
+    unattended,
     rule: { id: job.sourceId, revision: rules[0]!.revision },
   };
 
@@ -646,9 +655,27 @@ it("grants a single linked rule, honors the live assignment, and never enables t
     operationKey: "one",
   };
 
-  if (!reader) throw new Error("Missing read owner");
+  if (!reader || !index) throw new Error("Missing read owner");
+  const watches = () => index!.grants("local-owner", "acme/web", 84);
+  expect(watches()).toEqual([]);
   await expect(reader("workspace-github", call)).rejects.toThrow();
   await h.ok({ action: "enable", ...target(await current()) });
+  expect(watches()).toHaveLength(unattended ? 1 : 0);
+  const grant = watches()[0];
+
+  if (grant) {
+    expect(index.current(grant)).toBe(true);
+    expect(
+      index.current({ ...grant, grantRevision: grant.grantRevision + 1 }),
+    ).toBe(false);
+    expect(
+      index.current({
+        ...grant,
+        scope: { ...grant.scope, resourceId: "github:37:acme/web#85" },
+      }),
+    ).toBe(false);
+  }
+
   await expect(reader("sentry", call)).rejects.toThrow();
   expect(read).not.toHaveBeenCalled();
   expect(await reader("workspace-github", call)).toEqual({
@@ -659,6 +686,9 @@ it("grants a single linked rule, honors the live assignment, and never enables t
     job.sourceId,
   );
   expect((await review()).status).toBe("rule-changed");
+  expect(watches()).toEqual([]);
+
+  if (grant) expect(index.current(grant)).toBe(false);
   await expect(
     reader("workspace-github", { ...call, operationKey: "two" }),
   ).rejects.toThrow();
@@ -677,7 +707,7 @@ it("grants a single linked rule, honors the live assignment, and never enables t
   await expect(reader("workspace-github", call)).rejects.toThrow();
   expect(read).toHaveBeenCalledOnce();
   expect(h.effects).not.toHaveBeenCalled();
-});
+}
 
 function screenRpc(h: Awaited<ReturnType<typeof setup>>) {
   return Object.fromEntries(

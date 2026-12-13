@@ -3,7 +3,11 @@ import { experimental_useAppNavigate, useRpc } from "@omnyo/plugin-sdk/app";
 import type { BotAssignment, BotProfile } from "./bot-profile-contract.js";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { botOperations, mapping } from "./bot-operation-catalog.js";
+import {
+  botOperations,
+  mapping,
+  watchTarget,
+} from "./bot-operation-catalog.js";
 import type {
   AssignmentAccess,
   AccessGrant,
@@ -352,6 +356,30 @@ export function AccessRequestEditor({
         if (!mapping(operation) || busy) return;
         const values = new FormData(event.currentTarget);
 
+        const unattended =
+          operation === "github.checks.read" && values.has("backgroundChecks");
+
+        if (
+          unattended &&
+          !watchTarget({
+            operation,
+            unattended,
+            audience: request.scope.audience,
+            resourceId: String(values.get("resourceId")),
+          })
+        ) {
+          setMessage(
+            "Enter one pull request in the format github:37:acme/web#84.",
+          );
+          event.currentTarget
+            .querySelector<HTMLInputElement>('input[name="resourceId"]')
+            ?.focus();
+
+          return;
+        }
+
+        setMessage("");
+
         const selectedRule = rules?.find(
           (rule) => rule.id === values.get("rule"),
         );
@@ -364,6 +392,7 @@ export function AccessRequestEditor({
             scope: {
               ...request.scope,
               operation,
+              unattended,
               purpose: ask ? "private-ask" : String(values.get("purpose")),
               hostId: String(values.get("hostId") ?? request.scope.hostId),
               rule: ask
@@ -462,6 +491,29 @@ export function AccessRequestEditor({
           </select>
         </label>
       )}
+      {operation === "github.checks.read" && (
+        <div>
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              name="backgroundChecks"
+              defaultChecked={
+                request.scope.operation === operation &&
+                request.scope.unattended
+              }
+            />
+            Allow background checks for this pull request
+          </label>
+          <p>
+            Start watching separately in GitHub. Watching cannot run an agent or
+            post to GitHub.
+          </p>
+          <p className="[overflow-wrap:anywhere]">
+            Use personal:USER_ID or app:APP_ID, the numeric repository owner ID
+            and a resource such as github:37:acme/web#84.
+          </p>
+        </div>
+      )}
       {local && Array.isArray(resources) && resources.length > 0 && (
         <label>
           Project memory
@@ -537,12 +589,14 @@ export function AccessRequestEditor({
 export function BotAccessReview({
   draft,
   actions,
+  viewChecks,
   open,
   select,
   close,
 }: {
   draft: AccessKey;
   actions: Actions;
+  viewChecks?: (subPath: string) => void;
   open?: (path: string) => void;
   select: (key: AccessKey) => void;
   close: (request?: AccessRequest) => void;
@@ -634,6 +688,7 @@ export function BotAccessReview({
 
   const path = view && setupPath(view);
   const scope = view?.request.scope;
+  const watch = scope && watchTarget(scope);
   const grant = view?.grant;
   const connection = view?.connection;
   const step = install ? 1 : connect ? 2 : 3;
@@ -858,7 +913,9 @@ export function BotAccessReview({
                 ) : (
                   <details>
                     <summary className="flex min-h-11 cursor-pointer items-center">
-                      More access options
+                      {scope.unattended
+                        ? "Choose an expiry for background checks"
+                        : "More access options"}
                     </summary>
                     <label>
                       Project access expires
@@ -881,6 +938,17 @@ export function BotAccessReview({
                   </details>
                 )}
               </>
+            )}
+            {status === "ready" && watch && viewChecks && (
+              <Button
+                className={control}
+                disabled={busy}
+                onClick={() =>
+                  viewChecks("pulls/" + watch.repo + "/" + watch.number)
+                }
+              >
+                View checks
+              </Button>
             )}
             {status === "ready" && (
               <Button
@@ -973,6 +1041,9 @@ export function BotAccessPanel({
         navigate.toPluginPanel("automations", {
           subPath: accessPath({ projectId, operationId, revision }),
         })
+      }
+      viewChecks={(subPath) =>
+        navigate.toPluginPanel("workspace-github", { subPath })
       }
       open={navigate.experimental_navigateToPath}
       actions={{

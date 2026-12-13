@@ -36,7 +36,6 @@ import { pluginDataDirFromDb } from "./path.js";
 import { automationRpcContract, createRpcHandlers } from "./rpc.js";
 import { botAccessContract } from "./bot-access-contract.js";
 import { botAccessMigration } from "./bot-access-store.js";
-import { mapping } from "./bot-operations.js";
 import { assignmentPolicy } from "./bot-access-policy.js";
 import { createBotAccess } from "./bot-access.js";
 import { botHomeMigration, createBotHomes } from "./bot-home.js";
@@ -133,14 +132,8 @@ export async function installAutomations(api: PluginApi) {
     access.verifyForExecution,
   );
   api.experimental_botSources?.registerReader?.(
-    async (issuer, { grantId, grantRevision, scope, operationKey }) => {
-      if (mapping(scope.operation)?.pluginId !== issuer)
-        throw new Error("Wrong read issuer.");
-
-      return access.read(
-        access.prepare(grantId, grantRevision, scope, operationKey),
-      );
-    },
+    access.reader,
+    access.githubWatch,
   );
 
   api.rpc.register(botAccessContract, access.handlers, {

@@ -22,3 +22,26 @@ export function mapping(operation: string) {
     ? botOperations[operation as keyof typeof botOperations]
     : null;
 }
+
+export function watchTarget(scope: {
+  unattended: boolean;
+  operation: string;
+  audience: string;
+  resourceId: string;
+}) {
+  if (
+    !scope.unattended ||
+    scope.operation !== "github.checks.read" ||
+    scope.audience !== "private"
+  )
+    return;
+
+  const match =
+    /^github:[1-9]\d*:([a-z0-9][a-z0-9-]{0,38}\/[\w.][\w.-]{0,99})#([1-9]\d*)$/iu.exec(
+      scope.resourceId,
+    );
+
+  if (!match) return;
+
+  return { repo: match[1]!.toLowerCase(), number: Number(match[2]) };
+}

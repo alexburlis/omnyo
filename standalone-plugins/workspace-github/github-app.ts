@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { discoveryContract } from "./host-contract.js";
 import { branchListArgs, gitRetentionArgs } from "./git-retention.js";
+import { WatchHold } from "./bot-checks.js";
 import {
   applyLargeDiffGuard,
   assertSafeDiffContent,
@@ -130,6 +131,33 @@ export abstract class GitHubPublisher {
       throw new Error("Unsupported GitHub App operation");
     const credential = await this.issue(repository, operation, runId);
 
+    return this.send(credential, endpoint, method, body, signal);
+  }
+  async checkReader(repository: string, signal: AbortSignal) {
+    const credential = await this.issue(repository, "discovery", "private-checks");
+
+    return {
+      accountId: `app:${credential.appId}`,
+      accountLabel: credential.appSlug,
+      get: (path: string) => {
+        const endpoint = path ? `repos/${repository}/${path}` : `repos/${repository}`;
+        discoveryContract.gh.input.parse({ args: ["api", endpoint], timeoutMs: 30_000 });
+
+        if (path.split("/").some((part) => part === "." || part === ".."))
+          throw new Error("Invalid GitHub read path");
+
+        return this.send(credential, endpoint, "GET", undefined, signal, true);
+      },
+    };
+  }
+  private async send(
+    credential: z.infer<typeof tokenSchema>,
+    endpoint: string,
+    method: string,
+    body?: GitHubPayload,
+    signal?: AbortSignal,
+    watch = false,
+  ) {
     const options: RequestInit = {
       method,
       headers: {
@@ -147,6 +175,27 @@ export abstract class GitHubPublisher {
     if (body !== undefined) options.body = JSON.stringify(body);
 
     const response = await fetch(`https://api.github.com/${endpoint}`, options);
+
+    if (
+      watch &&
+      (response.status === 429 ||
+        (response.status === 403 &&
+          (response.headers.get("x-ratelimit-remaining") === "0" ||
+            response.headers.has("retry-after"))))
+    ) {
+      const delay = Number(response.headers.get("retry-after")) * 1000;
+      const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+      throw new WatchHold(
+        "GitHub rate limit reached.",
+        Math.max(
+          Number.isSafeInteger(reset) ? reset : 0,
+          Date.now() + (Number.isSafeInteger(delay) && delay > 0 ? delay : 60_000),
+        ),
+      );
+    }
+
+    if (watch && [401, 403, 404].includes(response.status))
+      throw new WatchHold("Check the GitHub App connection and repository permissions.");
 
     if (!response.ok) throw new Error("GitHub App request failed");
 

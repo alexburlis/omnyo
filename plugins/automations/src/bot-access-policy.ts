@@ -1,3 +1,4 @@
+import { watchTarget } from "./bot-operation-catalog.js";
 import type { BotAccessPolicy } from "./bot-access.js";
 import { localSchema } from "./bot-profile-contract.js";
 import type { Db } from "./data.js";
@@ -32,7 +33,7 @@ export function assignmentPolicy(db: Db): BotAccessPolicy {
       if (local.hostId && local.hostId !== scope.hostId) return "host-policy";
 
       if (
-        scope.unattended ||
+        (scope.unattended && !watchTarget(scope)) ||
         current.profileState === "paused" ||
         current.state !== "active" ||
         (phase === "execute" && current.profileState !== "active")

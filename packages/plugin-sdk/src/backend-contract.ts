@@ -2539,7 +2539,23 @@ export type BotSourceReader = (
   request: Omit<BotSourceCall, "connectionRevision">,
 ) => Promise<{ state: "held" } | { state: "completed"; receiptId: string }>;
 
+type GitHubWatchGrant = Omit<BotSourceCall, "operationKey"> & {
+  bot: string;
+  project: string;
+  account: string;
+  duration: "project" | "rule";
+};
+
 export interface BotSourceDirectory {
+  /** Only the active Workspace GitHub issuer can inspect its background read grants. */
+  readonly githubWatch?: {
+    grants(
+      principalId: string,
+      repo: string,
+      number: number,
+    ): readonly GitHubWatchGrant[];
+    current(grant: GitHubWatchGrant): boolean;
+  };
   registerPrivatePool?(pool: {
     review(
       accountId: string,
@@ -2582,7 +2598,10 @@ export interface BotSourceDirectory {
     },
   ): void;
   /** Automations owns admission. Only the active issuer can request its own scoped read. */
-  registerReader(reader: BotSourceReader): void;
+  registerReader(
+    reader: BotSourceReader,
+    githubWatch?: BotSourceDirectory["githubWatch"],
+  ): void;
   read(request: Parameters<BotSourceReader>[1]): ReturnType<BotSourceReader>;
   checkScope(
     scope: Pick<

@@ -2089,14 +2089,30 @@ export function createPluginApi(options: {
             );
           botSources.registerGrantVerifier(verify);
         },
-        registerReader(reader) {
+        ...(botSources.githubWatch && {
+          githubWatch: {
+            grants(principal, repo, number) {
+              assertLive();
+
+              return isActive()
+                ? botSources.githubWatch!.grants(principal, repo, number)
+                : [];
+            },
+            current(grant) {
+              assertLive();
+
+              return isActive() && botSources.githubWatch!.current(grant);
+            },
+          },
+        }),
+        registerReader(reader, watch) {
           assertLive();
 
           if (isActive())
             throw new Error(
               "Register the bot read owner during initialization.",
             );
-          botSources.registerReader(reader);
+          botSources.registerReader(reader, watch);
         },
         read(request) {
           assertLive();

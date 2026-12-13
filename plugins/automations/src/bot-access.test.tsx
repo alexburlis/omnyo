@@ -6,7 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { BotAccessReview } from "./bot-access-review.js";
+import { AccessRequestEditor, BotAccessReview } from "./bot-access-review.js";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -742,4 +742,37 @@ it("retries a failed test without consuming the one-time grant and revokes only 
     expect(screen.getByRole("status").textContent).toContain("Access revoked"),
   );
   expect(f.read).not.toHaveBeenCalled();
+});
+
+it("requires a specific pull before saving a background check request and keeps watching separate", async () => {
+  const input = request();
+  const save = vi.fn(async (value: AccessRequest) => key(value));
+  const select = vi.fn();
+  render(<AccessRequestEditor request={input} save={save} select={select} />);
+
+  const toggle = screen.getByRole("checkbox", {
+    name: /Allow background checks/,
+  });
+
+  expect(toggle).toHaveProperty("checked", false);
+  fireEvent.click(toggle);
+  const submit = screen.getByRole("button", { name: "Review request" });
+  fireEvent.click(submit);
+  const resource = screen.getByLabelText("Resource ID");
+  expect(document.activeElement).toBe(resource);
+  expect(screen.getByRole("status").textContent).toContain(
+    "github:37:acme/web#84",
+  );
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.change(resource, { target: { value: "github:37:acme/web#84" } });
+  fireEvent.click(submit);
+  await waitFor(() => expect(select).toHaveBeenCalledOnce());
+  expect(save).toHaveBeenCalledWith({
+    ...input,
+    scope: {
+      ...input.scope,
+      unattended: true,
+      resourceId: "github:37:acme/web#84",
+    },
+  });
 });

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import type {
   BotSourceAdapter,
@@ -5,6 +6,7 @@ import type {
   BotSourceEvidence,
   BotSourceScope,
   BotSourceCall,
+  BotSourceReader,
   BotSourceRegistration,
   ExperimentalPluginRpcHandlerContext as Context,
   ExperimentalPluginRpcHandlersWithContext,
@@ -28,6 +30,7 @@ import {
 } from "./bot-access-store.js";
 import type { Db } from "./data.js";
 import { localSchema, proposalSchema } from "./bot-profile-contract.js";
+import { watchTarget } from "./bot-operation-catalog.js";
 import { assignmentRules } from "./bot-access-policy.js";
 import { mapping } from "./bot-operations.js";
 
@@ -736,6 +739,17 @@ export function createBotAccess({
     scope: BotSourceScope,
     operationKey: string,
   ) {
+    if (watchTarget(scope)) changed();
+
+    return prepareRead(grantId, grantRevision, scope, operationKey);
+  }
+
+  function prepareRead(
+    grantId: string,
+    grantRevision: number,
+    scope: BotSourceScope,
+    operationKey: string,
+  ) {
     const grant = store.get(grantId);
     const call = { ...callFor(grant, { grantRevision, operationKey }), scope };
     liveGrant(call);
@@ -792,5 +806,99 @@ export function createBotAccess({
     };
   }
 
-  return { handlers, resolveJob, prepare, verifyForExecution, read };
+  function watchGrant(grant: StoredGrant) {
+    const scope = scopeFor(grant.principal, grant.request);
+    const target = watchTarget(scope);
+
+    if (
+      !target ||
+      grant.duration === "once" ||
+      grant.state !== "active" ||
+      (grant.expiresAt !== null && grant.expiresAt <= now()) ||
+      (grant.duration === "rule"
+        ? !scope.rule
+        : scope.rule || !grant.expiresAt) ||
+      allowed(scope, "execute", grant.sessionId) !== "allowed"
+    )
+      return;
+    const source = inspect(scope.operation);
+
+    if (
+      !sourceReady(source) ||
+      source.pluginId !== "workspace-github" ||
+      source.pluginId !== grant.issuer ||
+      source.version !== grant.version ||
+      source.artifact !== grant.artifact ||
+      source.adapter.contract !== grant.contract
+    )
+      return;
+
+    const bot = db
+      .prepare<[string, string], { handle: string }>(
+        "SELECT handle FROM bot_profiles WHERE owner=? AND id=? AND state='active'",
+      )
+      .get(scope.workspaceId, scope.profileId);
+
+    if (!bot) return;
+
+    return {
+      target,
+      grant: {
+        grantId: grant.id,
+        grantRevision: grant.revision,
+        connectionRevision: grant.connectionRevision,
+        scope,
+        bot: bot.handle,
+        account: grant.accountLabel,
+        project: scope.projectId,
+        duration: grant.duration,
+      },
+    };
+  }
+
+  const githubWatch: NonNullable<BotSourceDirectory["githubWatch"]> = {
+    grants(principal, repo, number) {
+      return store.usage(principal, "workspace-github").flatMap((row) => {
+        const entry = watchGrant(row);
+
+        return entry &&
+          entry.target.repo === repo.toLowerCase() &&
+          entry.target.number === number
+          ? [entry.grant]
+          : [];
+      });
+    },
+    current(grant) {
+      const stored = store.find(grant.grantId);
+      const live = stored && watchGrant(stored)?.grant;
+
+      return (
+        !!live &&
+        live.grantRevision === grant.grantRevision &&
+        live.connectionRevision === grant.connectionRevision &&
+        live.duration === grant.duration &&
+        isDeepStrictEqual(live.scope, grant.scope)
+      );
+    },
+  };
+
+  const reader: BotSourceReader = async (
+    issuer,
+    { grantId, grantRevision, scope, operationKey },
+  ) => {
+    if (mapping(scope.operation)?.pluginId !== issuer)
+      throw new Error("Wrong read issuer.");
+
+    return read(prepareRead(grantId, grantRevision, scope, operationKey));
+  };
+
+  return {
+    handlers,
+    resolveJob,
+    prepare,
+    verifyForExecution,
+    read,
+    reader,
+    githubWatch,
+  };
 }

@@ -57,7 +57,13 @@ export function createBotSourceRegistry({
   >[0];
 
   const pools = new WeakMap<object, Pool>();
-  const readers = new WeakMap<object, BotSourceReader>();
+
+  type Reader = {
+    read: BotSourceReader;
+    watch: BotSourceDirectory["githubWatch"];
+  };
+
+  const readers = new WeakMap<object, Reader>();
   const publisher = "Omnyo";
 
   function inspect(id: string, minimum: string): BotSourceRegistration {
@@ -136,7 +142,23 @@ export function createBotSourceRegistry({
       );
     }
 
-    let reader: BotSourceReader | undefined;
+    function activeReader() {
+      const issuer = inspect(row.id, "0.0.0");
+
+      if (
+        !trusted ||
+        issuer.kind !== "active" ||
+        issuer.registrationId !== source.registrationId ||
+        !issuer.adapter ||
+        inspect("automations", "0.1.0").kind !== "active"
+      )
+        return;
+      const handle = active("automations").handle;
+
+      return handle && readers.get(handle);
+    }
+
+    let reader: Reader | undefined;
     let pool: Pool | undefined;
     let verifier: GrantVerifier | undefined;
 
@@ -151,28 +173,36 @@ export function createBotSourceRegistry({
           throw new Error("Invalid bot grant owner.");
         verifier = next;
       },
-      registerReader(next) {
+      registerReader(next, watch) {
         if (!trusted || row.id !== "automations" || reader)
           throw new Error("Invalid bot read owner.");
-        reader = next;
+        reader = { read: next, watch };
       },
+      ...(trusted &&
+        row.id === "workspace-github" && {
+          githubWatch: {
+            grants(principal, repo, number) {
+              const grants = activeReader()?.watch?.grants(
+                principal,
+                repo,
+                number,
+              );
+
+              return grants ? structuredClone(grants) : [];
+            },
+            current(grant) {
+              return (
+                activeReader()?.watch?.current(structuredClone(grant)) === true
+              );
+            },
+          },
+        }),
       async read(request) {
-        const caller = inspect(row.id, "0.0.0");
-        const owner = inspect("automations", "0.1.0");
-        const handle = active("automations").handle;
-        const admit = handle && readers.get(handle);
+        const owner = activeReader();
 
-        if (
-          !trusted ||
-          caller.kind !== "active" ||
-          caller.registrationId !== source.registrationId ||
-          !caller.adapter ||
-          owner.kind !== "active" ||
-          !admit
-        )
-          throw new Error("Bot read unavailable.");
+        if (!owner) throw new Error("Bot read unavailable.");
 
-        return admit(row.id, structuredClone(request));
+        return owner.read(row.id, structuredClone(request));
       },
       checkScope(scope) {
         return currentOwner() ? checkScope(scope) : "host-unavailable";

@@ -42,6 +42,7 @@ import {
   StateGlyph,
 } from "./glyphs.js";
 import { ItemActions } from "./item-actions.js";
+import { PrivateChecks } from "./private-checks.js";
 import { Button } from "@omnyo/shared-ui/button";
 import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import {
@@ -902,6 +903,7 @@ export function PullInspector({
         >
           <ChecksList checks={pull.checks} />
         </Verdict>
+        <PrivateChecks key={pull.url} repo={repo} number={number} />
         {open ? <AgentButton kind="pr" repo={repo} number={number} open={open} /> : null}
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
           <ItemActions
