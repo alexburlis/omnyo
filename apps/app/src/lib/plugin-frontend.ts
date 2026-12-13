@@ -1,3 +1,4 @@
+import { shellRefreshAuth } from "./native-shell/native-shell";
 import {
   PluginPortalRetentionContext,
   pluginPortalVisibility,
@@ -332,6 +333,8 @@ export function installPluginRuntime(): void {
 }
 
 async function fetchEnabledPluginList(queryClient: QueryClient) {
+  let requestedAuthRefresh = false;
+
   for (;;) {
     try {
       return await boundedFrontendRead(
@@ -339,7 +342,19 @@ async function fetchEnabledPluginList(queryClient: QueryClient) {
         "Plugin inventory",
       );
     } catch (error) {
-      if (!isCancelledError(error)) throw error;
+      if (isCancelledError(error)) continue;
+
+      if (
+        !requestedAuthRefresh &&
+        error instanceof OmnyoHttpError &&
+        error.status === 401
+      ) {
+        requestedAuthRefresh = true;
+
+        if (await shellRefreshAuth()) continue;
+      }
+
+      throw error;
     }
   }
 }

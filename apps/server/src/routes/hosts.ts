@@ -821,7 +821,6 @@ export function registerHostRoutes(
 
   post(routes.dismissMacosPermissionIssue, async (context, payload) => {
     requireOwnerRole(context, "dismiss macOS permission alert");
-    assertHostManagementAllowed(context);
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
     assertUsableHostId(deps, { hostId, ownerUserId });

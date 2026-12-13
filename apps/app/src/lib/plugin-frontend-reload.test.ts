@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import * as nativeShell from "./native-shell/native-shell";
 import type { PluginComposerThreadRowStatus } from "@omnyo/plugin-sdk";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { createElement } from "react";
@@ -154,6 +155,44 @@ function makeDeps(initial: PluginFrontendCandidate[] = []): TestReconcileDeps {
 }
 
 describe("reconcilePluginFrontends", () => {
+  it("retries plugin discovery after the mobile shell renews an expired session", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const refresh = vi
+      .spyOn(nativeShell, "shellRefreshAuth")
+      .mockResolvedValue(true);
+
+    const plugin = candidate("chat-topics", "v1");
+
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ message: "Session expired" }, { status: 401 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          plugins: [
+            makeInstalledPlugin({
+              id: "chat-topics",
+              app: { hasApp: true, bundle: plugin.bundle },
+            }),
+          ],
+        }),
+      );
+
+    vi.stubGlobal("fetch", fetch);
+
+    try {
+      expect(await fetchFrontendCandidates(queryClient)).toEqual([plugin]);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      refresh.mockRestore();
+    }
+  });
+
   it.each(["running", "needs-configuration", "degraded"] as const)(
     "loads frontend candidates for a plugin with %s status",
     async (status) => {

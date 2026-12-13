@@ -17,7 +17,6 @@ import {
 import {
   classifyMacosPermissionFailure,
   clearPendingMacosLaunchAgentRepair,
-  dismissCaughtMacosPermission,
   maybeRunPendingMacosLaunchAgentRepair,
   normalizeMacosTargetPath,
   observeDaemonEventsForMacosPermissions,
@@ -331,12 +330,22 @@ describe("macos permission catcher runtime & routes", () => {
       "automation",
     ]);
 
-    expect(
-      dismissCaughtMacosPermission(harness.deps, {
-        hostId: macHost.id,
-        permission: "automation",
-      }),
-    ).toBe(1);
+    const dismissal = await harness.app.request(
+      `/api/v1/hosts/${macHost.id}/macos-permissions/dismiss`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-omnyo-gate-user-role": "owner",
+          "x-omnyo-gate-auth": "machine",
+          "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+        },
+        body: JSON.stringify({ permission: "automation" }),
+      },
+    );
+
+    expect(dismissal.status).toBe(200);
+    expect(await dismissal.json()).toEqual({ dismissed: 1 });
     expect(
       reconcileCaughtMacosPermissions(harness.deps.db, macHost.id, {
         platform: "darwin",
@@ -367,7 +376,7 @@ describe("macos permission catcher runtime & routes", () => {
             ok: true,
             result: {
               platform: "darwin",
-              checkedAt: "2026-12-10T09:26:51.000Z",
+              checkedAt: new Date().toISOString(),
               overall: "ready",
               fullDiskAccess: { status: "granted" },
               ...(screenRecordingStatus === undefined
@@ -413,7 +422,6 @@ describe("macos permission catcher runtime & routes", () => {
           },
         },
       ],
-      now: new Date("2026-12-10T09:25:00.000Z"),
     });
 
     for (const status of ["denied", "unknown", undefined] as const) {
