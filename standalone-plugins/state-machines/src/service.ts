@@ -59,6 +59,7 @@ import {
   applyContextPatch,
 } from "./definition/index.js";
 import { semanticHash, snapshotHash } from "./definition/hash.js";
+import { githubWorkflowOutcomes } from "./contracts/github-workflow.js";
 import { parseActionResult } from "./contracts/result.js";
 import { extractInvocationSubject } from "./subject.js";
 import { migrateStateMachines, row, rows, type StateMachineDatabase } from "./data/store.js";
@@ -70,6 +71,7 @@ import type {
   InvocationObservation,
   InvocationResult,
   StateMachineAdapter,
+  StartHome,
 } from "./runtime/adapter.js";
 import { actorPrincipal, isLocalOwner } from "./runtime/principal.js";
 import { DispatcherLoop } from "./runtime/dispatcher-loop.js";
@@ -88,10 +90,7 @@ import {
   type InvocationEvent,
 } from "./runtime/invocation-lifecycle.js";
 
-export type StartHome =
-  | { kind: "new"; title: string | null }
-  | { kind: "thread"; threadId: string }
-  | { kind: "none" };
+export type { StartHome } from "./runtime/adapter.js";
 
 interface AuthorityDecision {
   allowed: boolean;
@@ -790,6 +789,44 @@ export class StateMachineService {
 
     return structuredClone(version.document);
   }
+  // Legacy Auto Solve instances predate the GitHub launch index. Return only
+  // overlap, never a private instance ID, even across project boundaries.
+  githubOverlap(input: {
+    repo: string;
+    head: string;
+    prNumber: number;
+    excludeInstance: string | null;
+    indexed: { instanceId: string; runId: string }[];
+  }): boolean {
+    const indexed = new Map(input.indexed.map((item) => [item.instanceId, item.runId]));
+
+    const rows = this.query(`SELECT document FROM sm_instances i WHERE
+      (lifecycle IN ('running','paused','stopping') OR EXISTS (
+        SELECT 1 FROM sm_invocations a WHERE a.instance_id=i.id AND (a.owned=1 OR a.status='uncertain')))
+      AND id IS NOT ? AND json_extract(document,'$.context.githubRepository')=? COLLATE NOCASE
+      AND json_extract(document,'$.context.eventKey')<>''`).all(input.excludeInstance, input.repo);
+
+    return rows.some((row) => {
+      const instance = instanceSchema.parse(
+        JSON.parse(z.object({ document: z.string() }).parse(row).document),
+      );
+
+      if (
+        !this.definition(instance).states.some((state) =>
+          githubWorkflowOutcomes(state)?.includes("ready"),
+        )
+      )
+        return false;
+      const { headSha, eventUrl, runId } = instance.context;
+
+      if (runId && indexed.get(instance.instanceId) === runId) return false;
+
+      if (headSha && headSha !== input.head) return false;
+      const pr = /\/pull\/(\d+)/u.exec(z.string().catch("").parse(eventUrl));
+
+      return !pr || Number(pr[1]) === input.prNumber;
+    });
+  }
   async startInstance(
     input: {
       machineId: string;
@@ -854,6 +891,27 @@ export class StateMachineService {
 
     if (firstAgentState) {
       homeRequest.execution = firstAgentState.action.execution;
+    }
+
+    if (
+      checked.eventKey &&
+      version.document.states.some((state) => githubWorkflowOutcomes(state)?.includes("ready"))
+    ) {
+      if (!this.adapter.claimGithubStart || !isLocalOwner(actorPrincipal(actor)))
+        fail("CAPABILITY_UNAVAILABLE", "GitHub launch ownership cannot be verified.");
+
+      const permission = await this.adapter.claimGithubStart({
+        instanceId,
+        projectId: machine.projectId,
+        machineId: input.machineId,
+        versionId: input.versionId,
+        environmentId: input.environmentId,
+        requestId: input.requestId,
+        home: input.home,
+        context: checked,
+      });
+
+      checked.runId = permission.runId;
     }
 
     const homeThreadId = await this.prepareHome(input.home, homeRequest);

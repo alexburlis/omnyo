@@ -41,6 +41,7 @@ import {
   SectionLabel,
   StateGlyph,
 } from "./glyphs.js";
+import { LaunchStatus } from "./launch-status.js";
 import { ItemActions } from "./item-actions.js";
 import { PrivateChecks } from "./private-checks.js";
 import { Button } from "@omnyo/shared-ui/button";
@@ -904,6 +905,14 @@ export function PullInspector({
           <ChecksList checks={pull.checks} />
         </Verdict>
         <PrivateChecks key={pull.url} repo={repo} number={number} />
+        {open && !refreshing && !error && pull.headRefOid ? (
+          <LaunchStatus
+            key={`${repo}#${number}@${pull.headRefOid}`}
+            repo={repo}
+            number={number}
+            head={pull.headRefOid}
+          />
+        ) : null}
         {open ? <AgentButton kind="pr" repo={repo} number={number} open={open} /> : null}
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
           <ItemActions

@@ -196,6 +196,17 @@ async function actions(get: GitHubGet, target: Target, pull: Snapshot) {
   return { checks, suites };
 }
 
+export function verifiedPullSource({
+  base,
+  head,
+}: Pick<z.infer<typeof pullSchema>, "base" | "head">) {
+  return (
+    head.repo?.id === base.repo.id &&
+    head.repo.full_name === base.repo.full_name &&
+    !/^(?:refs\/(?:pull|merge-queue)\/|gh-readonly-queue\/|pull\/\d+\/merge$)/.test(head.ref)
+  );
+}
+
 export async function readChecks(target: Target, get: GitHubGet): Promise<Snapshot> {
   async function readPull(): Promise<Snapshot> {
     const pr = pullSchema.parse(await get(`pulls/${target.number}`));
@@ -206,11 +217,7 @@ export async function readChecks(target: Target, get: GitHubGet): Promise<Snapsh
         base.full_name.toLowerCase() === target.repo.toLowerCase(),
     );
 
-    if (
-      pr.head.repo?.id !== base.id ||
-      pr.head.repo.full_name !== base.full_name ||
-      /^(?:refs\/(?:pull|merge-queue)\/|gh-readonly-queue\/|pull\/\d+\/merge$)/.test(pr.head.ref)
-    ) {
+    if (!verifiedPullSource(pr)) {
       throw new WatchHold(
         "The source repository or head is unverified. Review this pull request on GitHub.",
       );
@@ -218,7 +225,7 @@ export async function readChecks(target: Target, get: GitHubGet): Promise<Snapsh
 
     return {
       publicRepository: [base, pr.head.repo].every(
-        (repo) => repo.private === false && repo.visibility === "public",
+        (repo) => repo?.private === false && repo.visibility === "public",
       ),
       node: pr.node_id,
       head: pr.head.sha,

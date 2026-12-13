@@ -11,6 +11,7 @@ import {
   type RpcEnvironment,
   type RpcHistoryEntry,
   type RpcInstanceView,
+  githubOverlapRpc,
   stateMachinesRpc,
 } from "./contracts/rpc.js";
 import { type Machine, type Version } from "./data/records.js";
@@ -888,6 +889,27 @@ export function registerStateMachineRpc(
   options: RpcOptions,
 ): StateMachineRpcHandlers {
   const handlers = createStateMachineRpcHandlers(service, options);
+
+  api.rpc.register(
+    githubOverlapRpc,
+    {
+      sm_github_overlap: (input, context) =>
+        attempt(() => {
+          if (
+            context.experimental_caller.kind !== "plugin" ||
+            context.experimental_caller.pluginId !== "workspace-github"
+          )
+            throw new StateMachineError(
+              "FORBIDDEN",
+              "Only Workspace GitHub can check launch ownership.",
+            );
+          requireOwnerSdk(callerActor(context));
+
+          return service.githubOverlap(input);
+        }),
+    },
+    { experimental_discoverable: false },
+  );
 
   api.rpc.register(stateMachinesRpc, handlers, {
     experimental_discoverable: true,

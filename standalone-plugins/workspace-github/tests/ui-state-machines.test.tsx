@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { useState } from "react";
+import { LaunchStatus } from "../components/launch-status";
 import { BulkMergeDialog } from "../components/bulk-merge";
 import { ItemActions } from "../components/item-actions";
 import { resetGithubReadModelsForTest, useViewer } from "../data";
@@ -530,6 +531,51 @@ it("keeps BulkMergeDialog active session intact across pulls prop churn and prev
     });
 
     await waitFor(() => expect(slot.getAllByText("Merged")).toHaveLength(2));
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+
+it("follows one readable investigation and removes the link when access changes", async () => {
+  const head = "a".repeat(40);
+  let readable = true;
+
+  const slot = renderSlot(
+    { component: () => <LaunchStatus repo="acme/app" number={41} head={head} /> },
+    {},
+    {
+      rpc: {
+        githubLaunchStatus: () =>
+          readable
+            ? {
+                kind: "follow",
+                source: "auto",
+                head,
+                purpose: "diagnose",
+                threadId: "private-home",
+                state: "active",
+              }
+            : { kind: "busy" },
+      },
+    },
+  );
+
+  try {
+    const follow = await slot.findByRole("button", { name: "Follow current run for acme/app #41" });
+    expect(slot.getByText(/Investigation only/)).toBeTruthy();
+    fireEvent.click(follow);
+    fireEvent.click(follow);
+    await waitFor(() =>
+      expect(slot.inspection.navigateCalls).toEqual([
+        { method: "toThread", threadId: "private-home" },
+      ]),
+    );
+    readable = false;
+    fireEvent.click(follow);
+    expect(await slot.findByText("Work is already in progress.")).toBeTruthy();
+    expect(slot.queryByRole("button")).toBeNull();
+    expect(slot.queryByText(/Auto Solve|private-home|aaaaaaa/)).toBeNull();
+    expect(slot.inspection.navigateCalls).toHaveLength(1);
   } finally {
     slot.lifecycle.unmount();
   }

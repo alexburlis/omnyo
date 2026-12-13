@@ -6,6 +6,13 @@ import {
   branchListArgs,
   verifyBranchList,
 } from "./git-retention.js";
+import {
+  launchMigrations,
+  protectedCommand,
+  protectedResult,
+  launchViewSchema,
+} from "./launch-claims.js";
+import { machineStart } from "./launch-coordinator.js";
 import { triage } from "./launchpad.js";
 import { watchContract } from "./bot-watch-contract.js";
 import { createPrWatches, watchAccess } from "./bot-watch.js";
@@ -200,6 +207,7 @@ const pullSchema = z
     updatedAt: z.string(),
     baseRefName: z.string(),
     headRefName: z.string(),
+    headRefOid: z.string().optional(),
     additions: z.number().nonnegative(),
     deletions: z.number().nonnegative(),
     changedFiles: z.number().int().nonnegative(),
@@ -430,6 +438,15 @@ export const githubRpcContract = defineRpcContract({
     input: z.null(),
     output: z.object({ links: z.record(z.string(), z.array(threadLinkSchema)) }).strict(),
   },
+  autoSolveClaimStart: {
+    input: machineStart,
+    output: z.strictObject({ runId: z.string().min(1) }),
+  },
+  githubLaunch: { input: protectedCommand, output: protectedResult },
+  githubLaunchStatus: {
+    input: itemInputSchema.extend({ head: z.string().regex(/^[a-f0-9]{40}$/) }),
+    output: launchViewSchema.nullable(),
+  },
   autoSolveAuthorize: {
     input: githubAutoSolveInvocationSchema,
     output: githubWorkflowAuthorizationSchema,
@@ -508,6 +525,7 @@ const ghPullSchema = ghIssueSchema.extend({
   createdAt: z.string(),
   baseRefName: z.string(),
   headRefName: z.string(),
+  headRefOid: z.string().optional(),
   additions: z.number(),
   deletions: z.number(),
   changedFiles: z.number().optional(),
@@ -1853,6 +1871,7 @@ export default async function plugin(api: PluginApi) {
     `CREATE INDEX IF NOT EXISTS github_auto_attempts_instance_day ON github_auto_attempts (instance_id, day)`,
     `CREATE INDEX IF NOT EXISTS github_auto_attempts_event_key_state ON github_auto_attempts (event_key, state)`,
     watchMigration,
+    ...launchMigrations,
   ]);
 
   const directory = api.experimental_botSources;
@@ -1908,6 +1927,7 @@ export default async function plugin(api: PluginApi) {
       githubApp,
       connectionMode: selectedConnection,
       api: scopedApi,
+      verifyAttempts: watches.verifyAttempts,
       db,
       gh: personalGh,
       discoveryHost: discovery,
@@ -1921,30 +1941,34 @@ export default async function plugin(api: PluginApi) {
 
   const autoSolve = createAutoSolve(api);
 
-  function autoSolveForCaller(context: ExperimentalPluginRpcHandlerContext): GithubAutoSolve {
+  function launchReader(context: ExperimentalPluginRpcHandlerContext) {
     const caller = context.experimental_callerUser;
 
-    if (!caller) {
-      if (
-        context.experimental_caller.kind === "plugin" &&
-        context.experimental_caller.pluginId !== "state-machines"
-      )
-        throw new Error("Only State Machines may invoke unattended GitHub workflows");
+    return caller ? api.sdk.forCaller(caller) : null;
+  }
 
+  function autoSolveForCaller(context: ExperimentalPluginRpcHandlerContext, manual = false) {
+    const caller = context.experimental_caller;
+    const user = context.experimental_callerUser;
+    const owner = user?.role === "owner" && user.userId === "local-owner";
+
+    if (caller.kind === "plugin" && caller.pluginId === "state-machines" && (!user || owner))
       return autoSolve;
-    }
 
-    const sdk: typeof api.sdk & {
-      forCaller?: (user: NonNullable<typeof caller>) => typeof api.sdk;
-    } = api.sdk;
+    const session = context.experimental_humanActionContext;
 
-    if (!sdk.forCaller) {
-      if (caller.role !== "owner") throw new Error("Caller-scoped GitHub execution is unavailable");
-
+    if (
+      manual &&
+      caller.kind === "client" &&
+      context.callerSurface === "app" &&
+      owner &&
+      session?.ownerInteractive &&
+      session.ownerKey &&
+      session.expiresAt > Date.now() &&
+      !context.experimental_signal.aborted
+    )
       return autoSolve;
-    }
-
-    return createAutoSolve({ ...api, sdk: sdk.forCaller(caller) });
+    throw new Error("Only State Machines or the workflow owner can control Auto Solve.");
   }
 
   function parseStringArray(raw: string): string[] {
@@ -3339,7 +3363,7 @@ export default async function plugin(api: PluginApi) {
     async getPull({ repo, number }) {
       const prFields =
         "number,title,body,state,isDraft,author,createdAt,updatedAt,labels," +
-        "assignees,url,baseRefName,headRefName,additions,deletions," +
+        "assignees,url,baseRefName,headRefName,headRefOid,additions,deletions," +
         "changedFiles,reviewDecision,mergeStateStatus,statusCheckRollup," +
         "comments,reviews,reviewRequests";
 
@@ -3459,6 +3483,7 @@ export default async function plugin(api: PluginApi) {
           updatedAt: String(view.updatedAt ?? ""),
           baseRefName: String(view.baseRefName ?? ""),
           headRefName: String(view.headRefName ?? ""),
+          headRefOid: view.headRefOid ?? "",
           additions: Number(view.additions ?? 0),
           deletions: Number(view.deletions ?? 0),
           changedFiles: Number(view.changedFiles ?? files.length),
@@ -3598,6 +3623,29 @@ export default async function plugin(api: PluginApi) {
       return { links: await listAllLinks() };
     },
 
+    async autoSolveClaimStart(input, context) {
+      return autoSolveForCaller(context).launches.beforeHome(input);
+    },
+    async githubLaunch(input, context) {
+      const caller = context.experimental_caller;
+
+      if (
+        caller.kind !== "plugin" ||
+        (caller.pluginId !== "automations" && caller.pluginId !== "tasks")
+      )
+        throw new Error("A protected investigation is required.");
+
+      return autoSolve.launches.protectedLaunch(caller.pluginId, input, launchReader(context));
+    },
+    async githubLaunchStatus({ repo, number, head }, context) {
+      const launches = autoSolve.launches;
+
+      if (!launches.claims.current(repo, number, head)) return null;
+      await launches.reconcile();
+      const claim = launches.claims.current(repo, number, head);
+
+      return claim ? launches.view(claim, launchReader(context)) : null;
+    },
     async autoSolveAuthorize(input, context) {
       return await autoSolveForCaller(context).authorize(input);
     },
@@ -3606,20 +3654,26 @@ export default async function plugin(api: PluginApi) {
       return await autoSolveForCaller(context).start(input);
     },
 
-    autoSolveInspect(input) {
-      return autoSolve.inspect(input);
+    autoSolveInspect(input, context) {
+      return autoSolveForCaller(context).inspect(input);
     },
 
-    autoSolveCancel(input) {
-      return autoSolve.cancel(input);
+    autoSolveCancel(input, context) {
+      const workflow = autoSolveForCaller(context, true);
+
+      return context.experimental_caller.kind === "client"
+        ? workflow.requestStop(input, () => autoSolveForCaller(context, true))
+        : workflow.cancel(input);
     },
 
-    autoSolveLog(input) {
-      return autoSolve.log(input, input.cursor, input.limit);
+    autoSolveLog(input, context) {
+      return autoSolveForCaller(context).log(input, input.cursor, input.limit);
     },
 
-    async autoSolveCheckNow({ instanceId }) {
-      return await autoSolve.checkNow(instanceId);
+    async autoSolveCheckNow({ instanceId }, context) {
+      return await autoSolveForCaller(context, true).checkNow(instanceId, () =>
+        autoSolveForCaller(context, true),
+      );
     },
   });
 
