@@ -1463,7 +1463,12 @@ describe("pooled provider retry integration", () => {
             ],
             callRpc: async ({ method, input }) =>
               retryAvailabilitySchema.parse(
-                await pool.harness.behavior.callRpc(method, input),
+                await pool.harness.behavior.callRpc(method, input, {
+                  experimental_caller: {
+                    kind: "plugin",
+                    pluginId: "provider-retry",
+                  },
+                }),
               ),
           },
           threads: {
@@ -1499,12 +1504,16 @@ describe("pooled provider retry integration", () => {
               },
             ),
         })(pool.api);
-        await pool.harness.behavior.callRpc("account.add", {
-          provider: "claude",
-          apiKey: "test-account",
-          label: null,
-          priority: 1,
-        });
+        await pool.harness.behavior.callRpc(
+          "account.add",
+          {
+            provider: "claude",
+            apiKey: "test-account",
+            label: null,
+            priority: 1,
+          },
+          { experimental_callerUser: { userId: "local-owner", role: "owner" } },
+        );
         pool.harness.behavior.runService("hub");
 
         const entries = await pool.harness.behavior.resolveProviderEnv(
