@@ -410,7 +410,7 @@ function Contents(
 
   return (
     <div className="flex min-w-0 flex-col gap-2 text-xs">
-      <p className="break-all text-muted-foreground">
+      <p className="break-all text-muted-foreground [overflow-wrap:anywhere]">
         Root · {root || environmentId || projectId}
         {hostId ? " · " + hostId : ""}
       </p>
@@ -513,13 +513,13 @@ function Contents(
               data-panel-new-tab-item=""
               ref={destination.current === index ? resultFocus : undefined}
               aria-disabled={state.loading}
-              className="min-h-11 min-w-0 rounded-md px-2 py-1 text-left break-all hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-foreground"
+              className="min-h-11 min-w-0 rounded-md px-2 py-1 text-left break-all [overflow-wrap:anywhere] hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-foreground"
               onClick={() => void active.current?.run({ kind: "open", index })}
             >
               <span className="block font-medium">
                 {hit.path} · {hit.line}:{hit.column}
               </span>
-              <code className="whitespace-pre-wrap">
+              <code className="block max-w-full whitespace-pre-wrap [overflow-wrap:anywhere]">
                 {hit.excerpt.slice(0, hit.matchOffset)}
                 <mark>
                   {hit.excerpt.slice(
