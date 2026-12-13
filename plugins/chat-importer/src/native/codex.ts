@@ -1,3 +1,4 @@
+import { protectedRoot, sessionHash, fileSessionId } from "../exclusions.js";
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -91,7 +92,8 @@ export async function listCodexRollouts(
     for (const entry of entries) {
       const entryPath = path.join(directory, entry.name);
 
-      if (entry.isDirectory()) pending.push(entryPath);
+      if (entry.isDirectory() && !protectedRoot(entry.name))
+        pending.push(entryPath);
       else if (entry.isFile() && isCodexRolloutName(entry.name))
         files.push(entryPath);
     }
@@ -107,10 +109,17 @@ export async function readCodexTitleIndex(
   const titles = new Map<string, string>();
 
   try {
-    for await (const line of readLines(
-      path.join(codexHome, "session_index.jsonl"),
-      { signal },
-    )) {
+    const index = path.join(codexHome, "session_index.jsonl");
+    const stats = await fs.lstat(index);
+
+    if (
+      !stats.isFile() ||
+      stats.nlink !== 1 ||
+      protectedRoot(await fs.realpath(index))
+    )
+      return titles;
+
+    for await (const line of readLines(index, { signal })) {
       const record = parseJsonRecord(line);
       const id = stringField(record, "id");
       const name = stringField(record, "thread_name")?.trim();
@@ -286,6 +295,7 @@ async function scanCodexHead(
 }
 
 export interface CodexSummaryOptions {
+  readonly denied?: ReadonlySet<string>;
   readonly cutoffMs: number;
   readonly titles: ReadonlyMap<string, string>;
   readonly signal?: AbortSignal;
@@ -298,7 +308,15 @@ export async function summarizeCodexRollout(
 ): Promise<NativeSummaryResult> {
   const meta = await readCodexSessionMeta(filePath, options.signal);
 
-  if (meta === null) return { kind: "dropped", reason: "unreadable" };
+  if (
+    meta === null ||
+    (options.denied &&
+      (fileSessionId("codex", filePath) !== meta.id ||
+        options.denied.has(sessionHash("codex", meta.id)) ||
+        (meta.forkedFromId &&
+          options.denied.has(sessionHash("codex", meta.forkedFromId)))))
+  )
+    return { kind: "dropped", reason: "unreadable" };
   const classification = classifyCodexMeta(meta.payload);
 
   if (classification !== null)

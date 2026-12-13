@@ -27,7 +27,7 @@ import {
   type StoredGrant,
 } from "./bot-access-store.js";
 import type { Db } from "./data.js";
-import { proposalSchema } from "./bot-profile-contract.js";
+import { localSchema, proposalSchema } from "./bot-profile-contract.js";
 import { assignmentRules } from "./bot-access-policy.js";
 import { mapping } from "./bot-operations.js";
 
@@ -743,5 +743,54 @@ export function createBotAccess({
     return call;
   }
 
-  return { handlers, resolveJob, prepare, read };
+  function verifyForExecution(
+    grantId: string,
+    revision: number,
+    scope: BotSourceScope,
+    key: string,
+    roleRevision: number,
+    route: { providerId: string; model: string; reasoningLevel: string },
+  ) {
+    accessId.parse(key);
+    const call = prepare(grantId, revision, scope, key);
+    const grant = store.get(grantId);
+    const source = inspect(scope.operation);
+
+    const profile = db
+      .prepare<[string, string, string], { revision: number; local: string }>(
+        `SELECT coalesce(a.pinned_revision,p.role_revision) revision,a.local
+       FROM bot_assignments a JOIN bot_profiles p ON a.profile_id=p.id
+       WHERE a.id=? AND p.id=? AND p.owner=?`,
+      )
+      .get(scope.assignmentId, scope.profileId, scope.workspaceId);
+
+    if (
+      !profile ||
+      profile.revision !== roleRevision ||
+      grant.state !== "active" ||
+      !sourceReady(source) ||
+      source.pluginId !== grant.issuer ||
+      source.artifact !== grant.artifact ||
+      source.version !== grant.version ||
+      source.adapter.contract !== grant.contract
+    )
+      changed();
+    const local = localSchema.parse(JSON.parse(profile.local));
+
+    if (
+      (local.providerId && local.providerId !== route.providerId) ||
+      (local.model && local.model !== route.model) ||
+      (local.reasoning && local.reasoning !== route.reasoningLevel)
+    )
+      changed();
+
+    return {
+      ...call,
+      issuer: grant.issuer,
+      artifact: grant.artifact,
+      duration: grant.duration,
+    };
+  }
+
+  return { handlers, resolveJob, prepare, verifyForExecution, read };
 }

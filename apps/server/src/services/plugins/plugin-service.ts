@@ -1,3 +1,4 @@
+import { invokingToolScope } from "./plugin-tool-calls.js";
 import type { PluginApplyUpdateRequest } from "@omnyo/server-contract";
 import {
   getPluginThreadBootstrapAssetUrls,
@@ -3103,6 +3104,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     async invokeAgentTool({ pluginId, record, input, ctx }) {
+      const protectionScope = invokingToolScope(deps.db, ctx, record.name);
       const owner = loaded.get(pluginId);
 
       if (owner === undefined || !owner.handle.agentTools.includes(record)) {
@@ -3137,7 +3139,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         async () => {
           const result = await runWithPluginSdkCaller(
             { ...threadCallerContext(ctx.threadId), signal: ctx.signal },
-            () => record.execute(parsed.value, ctx),
+            () => record.execute(parsed.value, { ...ctx, protectionScope }),
           );
 
           return normalizeAgentToolResult(record.name, result);

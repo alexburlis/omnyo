@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   and,
   asc,
@@ -15,6 +16,7 @@ import {
   environments,
   events,
   nativeThreadImports,
+  protectedNativeSessions,
   threads,
 } from "../schema.js";
 
@@ -45,11 +47,178 @@ export class NativeThreadImportConflictError extends Error {
   }
 }
 
+export class NativeSessionUnavailableError extends Error {
+  constructor() {
+    super("This native session is unavailable");
+  }
+}
+
+export function nativeSessionExclusions(
+  db: DbQueryConnection,
+  hostId: string,
+  reader: string,
+): Set<string> {
+  const denied = new Set<string>();
+
+  const add = (provider: string, session: string) =>
+    denied.add(
+      createHash("sha256")
+        .update(JSON.stringify([provider, canonicalNativeId(session)]))
+        .digest("hex"),
+    );
+
+  for (const row of db.select().from(protectedNativeSessions).all())
+    add(row.providerId, row.sessionId);
+
+  const hidden = or(
+    ne(threads.ownerUserId, reader),
+    isNotNull(threads.protectionDigest),
+    isNotNull(threads.protectionScopeJson),
+    eq(threads.visibility, "hidden"),
+    and(isNotNull(threads.deletedAt), isNull(threads.storageDeletedAt)),
+  );
+
+  for (const row of db
+    .select({ provider: threads.providerId, session: events.providerThreadId })
+    .from(events)
+    .innerJoin(threads, eq(threads.id, events.threadId))
+    .leftJoin(environments, eq(environments.id, threads.environmentId))
+    .where(
+      and(
+        eq(events.type, "thread/identity"),
+        isNotNull(events.providerThreadId),
+        hidden,
+        or(
+          isNull(environments.hostId),
+          eq(environments.hostId, hostId),
+          isNotNull(threads.protectionDigest),
+          isNotNull(threads.protectionScopeJson),
+        ),
+      ),
+    )
+    .all()) {
+    if (row.session) add(row.provider, row.session);
+  }
+
+  for (const row of db
+    .select({
+      provider: nativeThreadImports.providerId,
+      session: nativeThreadImports.sourceProviderThreadId,
+    })
+    .from(nativeThreadImports)
+    .innerJoin(threads, eq(threads.id, nativeThreadImports.threadId))
+    .where(
+      and(
+        hidden,
+        or(
+          eq(nativeThreadImports.hostId, hostId),
+          isNotNull(threads.protectionDigest),
+          isNotNull(threads.protectionScopeJson),
+        ),
+      ),
+    )
+    .all()) {
+    add(row.provider, row.session);
+  }
+
+  return denied;
+}
+
+function hiddenSession(denied: Set<string>, provider: string, id: string) {
+  return denied.has(
+    createHash("sha256")
+      .update(JSON.stringify([provider, canonicalNativeId(id)]))
+      .digest("hex"),
+  );
+}
+
+export function assertNativeSessionReadable(
+  db: DbQueryConnection,
+  key: NativeThreadImportSourceKey,
+  reader: string,
+  sourcePath: string,
+) {
+  const segments = sourcePath.split(/[\\/]/u);
+  const filename = segments.at(-1) ?? "";
+
+  const claimed =
+    key.providerId === "codex"
+      ? filename.replace(/^rollout-(?:\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-)?/u, "")
+      : filename;
+
+  if (claimed !== key.sourceProviderThreadId + ".jsonl")
+    throw new NativeSessionUnavailableError();
+  assertNativeSessionScope(db, key, reader, sourcePath);
+}
+
+export function assertNativeSessionScope(
+  db: DbQueryConnection,
+  key: NativeThreadImportSourceKey,
+  reader: string,
+  path: string,
+) {
+  const segments = path.split(/[\\/]/u);
+
+  if (
+    segments.some(
+      (part) => part === ".." || part.toLowerCase() === ".omnyo-protected",
+    ) ||
+    hiddenSession(
+      nativeSessionExclusions(db, key.hostId, reader),
+      key.providerId,
+      key.sourceProviderThreadId,
+    )
+  )
+    throw new NativeSessionUnavailableError();
+}
+
+function isNativeUuid(id: string) {
+  return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(id);
+}
+
+function canonicalNativeId(id: string) {
+  return isNativeUuid(id) ? id.toLowerCase() : id;
+}
+
+function matchesNativeId(
+  column:
+    | typeof events.providerThreadId
+    | typeof nativeThreadImports.sourceProviderThreadId
+    | typeof protectedNativeSessions.sessionId,
+  id: string,
+) {
+  return isNativeUuid(id)
+    ? sql`lower(${column}) = ${canonicalNativeId(id)}`
+    : eq(column, id);
+}
+
+export function isProtectedNativeSession(
+  db: DbQueryConnection,
+  providerId: string,
+  id: string,
+) {
+  return (
+    db
+      .select({ sessionId: protectedNativeSessions.sessionId })
+      .from(protectedNativeSessions)
+      .where(
+        and(
+          eq(protectedNativeSessions.providerId, providerId),
+          matchesNativeId(protectedNativeSessions.sessionId, id),
+        ),
+      )
+      .get() !== undefined
+  );
+}
+
 function sourceKeyWhere(key: NativeThreadImportSourceKey) {
   return and(
     eq(nativeThreadImports.hostId, key.hostId),
     eq(nativeThreadImports.providerId, key.providerId),
-    eq(nativeThreadImports.sourceProviderThreadId, key.sourceProviderThreadId),
+    matchesNativeId(
+      nativeThreadImports.sourceProviderThreadId,
+      key.sourceProviderThreadId,
+    ),
   );
 }
 
@@ -57,6 +226,19 @@ export function insertNativeThreadImportInTransaction(
   tx: DbTransaction,
   args: { threadId: string; source: NewNativeThreadImport },
 ): void {
+  const target = tx
+    .select({ reader: threads.ownerUserId })
+    .from(threads)
+    .where(eq(threads.id, args.threadId))
+    .get();
+
+  if (!target) throw new NativeSessionUnavailableError();
+  assertNativeSessionReadable(
+    tx,
+    args.source,
+    target.reader,
+    args.source.sourcePath,
+  );
   tx.delete(nativeThreadImports)
     .where(
       and(
@@ -72,7 +254,10 @@ export function insertNativeThreadImportInTransaction(
     )
     .run();
 
-  if (listIdentityClaims(tx, args.source, true).length > 0) {
+  if (
+    listImportClaims(tx, args.source).length > 0 ||
+    listIdentityClaims(tx, args.source, true).length > 0
+  ) {
     throw new NativeThreadImportConflictError();
   }
 
@@ -133,9 +318,14 @@ function listIdentityClaims(
         isNotNull(events.providerThreadId),
         args.sourceProviderThreadId === undefined
           ? undefined
-          : eq(events.providerThreadId, args.sourceProviderThreadId),
+          : matchesNativeId(
+              events.providerThreadId,
+              args.sourceProviderThreadId,
+            ),
         eq(threads.providerId, args.providerId),
-        includePendingDeletion ? undefined : isNull(threads.deletedAt),
+        includePendingDeletion
+          ? or(isNull(threads.deletedAt), isNull(threads.storageDeletedAt))
+          : isNull(threads.deletedAt),
         or(isNull(environments.hostId), eq(environments.hostId, args.hostId)),
       ),
     )
@@ -176,7 +366,7 @@ function listImportClaims(
         eq(nativeThreadImports.providerId, args.providerId),
         args.sourceProviderThreadId === undefined
           ? undefined
-          : eq(
+          : matchesNativeId(
               nativeThreadImports.sourceProviderThreadId,
               args.sourceProviderThreadId,
             ),
@@ -191,15 +381,20 @@ function listImportClaims(
 export function listNativeSessionClaims(
   db: DbQueryConnection,
   args: { hostId: string; providerId: string },
+  reader: string,
 ): NativeSessionClaim[] {
+  const denied = nativeSessionExclusions(db, args.hostId, reader);
   const claims = new Map<string, NativeSessionClaim>();
 
   for (const claim of [
     ...listImportClaims(db, args),
     ...listIdentityClaims(db, args),
   ]) {
-    if (!claims.has(claim.sourceProviderThreadId)) {
-      claims.set(claim.sourceProviderThreadId, claim);
+    if (
+      !hiddenSession(denied, args.providerId, claim.sourceProviderThreadId) &&
+      !claims.has(canonicalNativeId(claim.sourceProviderThreadId))
+    ) {
+      claims.set(canonicalNativeId(claim.sourceProviderThreadId), claim);
     }
   }
 
@@ -209,7 +404,11 @@ export function listNativeSessionClaims(
 export function findNativeSessionClaim(
   db: DbQueryConnection,
   key: NativeThreadImportSourceKey,
+  reader: string,
+  sourcePath: string,
 ): NativeSessionClaim | null {
+  assertNativeSessionReadable(db, key, reader, sourcePath);
+
   return (
     listImportClaims(db, key)[0] ?? listIdentityClaims(db, key, true)[0] ?? null
   );
@@ -301,7 +500,7 @@ export function deletedThreadNativeSessions(
       .where(
         and(
           sql`${events.type} = 'thread/identity'`,
-          eq(events.providerThreadId, id),
+          matchesNativeId(events.providerThreadId, id),
           ne(events.threadId, threadId),
         ),
       )
@@ -313,7 +512,8 @@ export function deletedThreadNativeSessions(
       .where(sourceKeyWhere({ hostId, providerId, sourceProviderThreadId: id }))
       .get();
 
-    if (!shared && !imported) sessionIds.push(id);
+    if (!shared && !imported && !isProtectedNativeSession(db, providerId, id))
+      sessionIds.push(id);
   }
 
   if (sessionIds.length === 0) return;

@@ -1170,6 +1170,8 @@ export function describeQueueWait(row: {
       return "waiting for a pending interaction";
     case "server-update":
       return "waiting for the Omnyo server update";
+    case "bot-policy":
+      return waitingOn.reason;
     case "plugin":
       return `${waitingOn.pluginId}: ${waitingOn.reason}`;
     case "superseded":

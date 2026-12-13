@@ -219,6 +219,7 @@ export function createAccountPoolPlugin(
           false));
 
     const hub = createHub({
+      resolveBotRoute: api.experimental_botRoute,
       telemetry,
       accounts,
       quotas,
@@ -573,6 +574,20 @@ export function createAccountPoolPlugin(
           );
         const routeKey = `retry-route:${context.threadId}`;
         const bypassed = await routing.isBypassed(context.threadId);
+        const bot = api.experimental_botRoute?.(context.threadId);
+
+        if (bot?.kind === "held") throw new Error(bot.reason);
+
+        if (
+          bot &&
+          (bypassed ||
+            parent !== null ||
+            bot.hostId !== context.hostId ||
+            bot.provider !== provider ||
+            bot.actorUserId !== actorUserId ||
+            bot.sessionId !== context.threadId)
+        )
+          throw new Error("Protected account routing changed.");
 
         if (bypassed && actorUserId !== "local-owner")
           throw new Error(
@@ -599,6 +614,7 @@ export function createAccountPoolPlugin(
             actorUserId,
             provider,
             sessionId: context.threadId,
+            ...(bot && { botRequestId: bot.requestId }),
           });
 
           if (provider === "claude") {
@@ -608,7 +624,7 @@ export function createAccountPoolPlugin(
           return [...(await serving(token)), ...markerEntries(token)];
         }
 
-        if (actorUserId !== "local-owner")
+        if (bot || actorUserId !== "local-owner")
           throw new Error(
             "No authorized pooled account is available for this thread.",
           );

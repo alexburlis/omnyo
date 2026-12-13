@@ -1,3 +1,4 @@
+import { assertOrdinaryThread } from "./bot-guard.js";
 import { messageSourceNotice } from "./message-source.js";
 import {
   requestQueuedMachineReadiness,
@@ -381,6 +382,14 @@ async function runDispatchAttempt(
   run: DispatchAttemptRun,
 ): Promise<DispatchAttemptOutcome> {
   const { thread } = args;
+  assertOrdinaryThread(
+    deps.db,
+    thread.id,
+    args.source.kind === "drain" &&
+      args.source.claimed.some(
+        (r) => r.protectionScopeJson !== null || r.protectionDigest !== null,
+      ),
+  );
   let { payload } = args;
 
   if (args.source.kind === "operation") {
@@ -1005,6 +1014,8 @@ function consumeClaimedRows({
   threadId: string;
   respectManualStopPause: boolean;
 }): void {
+  assertOrdinaryThread(tx, threadId);
+
   if (respectManualStopPause && isThreadQueueAutoSendPaused(tx, threadId)) {
     throw createQueuedMessageAutoSendPausedError();
   }

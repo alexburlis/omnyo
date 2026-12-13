@@ -333,10 +333,15 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
     ).toEqual(
       [
         "audit_events",
+        "bot_pauses",
+        "bot_reservations",
+        "bot_windows",
         "resource_grants",
         "coordinator_store",
         "dispatched_queued_thread_messages",
         "native_thread_imports",
+        "plugin_thread_workspace_releases",
+        "protected_native_sessions",
         "submission_receipts",
         "team_members",
         "thread_comments",
@@ -368,6 +373,26 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         name: "audit_events_time_idx",
         type: "index",
         tableName: "audit_events",
+      },
+      {
+        name: "bot_reservations_operation_key_unique",
+        type: "index",
+        tableName: "bot_reservations",
+      },
+      {
+        name: "bot_reservations_queued_message_id_unique",
+        type: "index",
+        tableName: "bot_reservations",
+      },
+      {
+        name: "bot_thread_idx",
+        type: "index",
+        tableName: "bot_reservations",
+      },
+      {
+        name: "bot_usage_idx",
+        type: "index",
+        tableName: "bot_reservations",
       },
       {
         name: "dispatched_queued_thread_messages_dispatched_at_idx",

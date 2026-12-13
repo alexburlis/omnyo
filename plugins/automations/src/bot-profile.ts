@@ -18,7 +18,10 @@ import {
 } from "./bot-profile-store.js";
 import { publishAutomationChange } from "./realtime.js";
 
-function verified(ctx: ExperimentalPluginRpcHandlerContext, admin = false) {
+export function verifiedBotOwner(
+  ctx: ExperimentalPluginRpcHandlerContext,
+  admin = false,
+) {
   const session = ctx.experimental_humanActionContext;
 
   if (
@@ -78,14 +81,14 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
     typeof profileContract
   > = {
     async bot_profiles_list({ projectId }, ctx) {
-      const viewer = verified(ctx);
+      const viewer = verifiedBotOwner(ctx);
       const available = await projects();
       const allowed = new Set(available.map((p) => p.id));
 
       if (projectId !== null && !allowed.has(projectId))
         throw new Error("Select an available project.");
       const { jobs, sources } = await bots.inventory(projectId);
-      const { ownerKey, ownerAdminInteractive: admin } = verified(ctx);
+      const { ownerKey, ownerAdminInteractive: admin } = verifiedBotOwner(ctx);
 
       if (ownerKey !== viewer.ownerKey)
         throw new Error("Owner changed. Review again.");
@@ -115,12 +118,12 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
       };
     },
     async bot_profile_share_draft({ registration: expected, draft }, ctx) {
-      const owner = verified(ctx).ownerKey;
+      const owner = verifiedBotOwner(ctx).ownerKey;
 
       if (
         expected !== registration ||
         !(await projects()).some((p) => p.id === draft.projectId) ||
-        verified(ctx).ownerKey !== owner
+        verifiedBotOwner(ctx).ownerKey !== owner
       )
         throw new Error("Review this draft again.");
       const encoded = JSON.stringify(draft);
@@ -152,7 +155,7 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
       return { draftId: draft.draftId };
     },
     async bot_profile_open_draft({ draftId }, ctx) {
-      const owner = verified(ctx, true).ownerKey;
+      const owner = verifiedBotOwner(ctx, true).ownerKey;
       const available = await projects();
 
       const row = db
@@ -167,7 +170,7 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
       if (
         !row ||
         !available.some((p) => p.id === row.projectId) ||
-        verified(ctx, true).ownerKey !== owner
+        verifiedBotOwner(ctx, true).ownerKey !== owner
       )
         throw new Error("Draft unavailable.");
 
@@ -176,7 +179,7 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
       );
     },
     async bot_profile_defaults({ projectId }, ctx) {
-      verified(ctx);
+      verifiedBotOwner(ctx);
 
       if (!(await projects()).some((p) => p.id === projectId))
         throw new Error("Project unavailable.");
@@ -185,17 +188,18 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
         projectId,
       });
 
-      verified(ctx);
+      verifiedBotOwner(ctx);
 
       return defaults;
     },
     bot_profile_receipt({ requestId }, ctx) {
       return (
-        readReceipt(db, verified(ctx).ownerKey, requestId)?.receipt ?? null
+        readReceipt(db, verifiedBotOwner(ctx).ownerKey, requestId)?.receipt ??
+        null
       );
     },
     bot_profile_proposal({ threadId }, ctx) {
-      verified(ctx);
+      verifiedBotOwner(ctx);
       checkThread(threadId, ctx);
 
       const proposal = db
@@ -220,7 +224,7 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
       ctx,
     ) {
       const admin = !reviewActions.has(command.action);
-      const owner = verified(ctx, admin).ownerKey;
+      const owner = verifiedBotOwner(ctx, admin).ownerKey;
 
       if (readReceipt(db, owner, requestId))
         return applyProfile(db, owner, requestId, command, new Set());
@@ -276,7 +280,7 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
         checkThread(row.thread, ctx);
       }
 
-      if (verified(ctx, admin).ownerKey !== owner)
+      if (verifiedBotOwner(ctx, admin).ownerKey !== owner)
         throw new Error("Owner changed. Review again.");
       const result = applyProfile(db, owner, requestId, command, allowed);
 

@@ -1,3 +1,4 @@
+import { protectedRoot } from "../exclusions.js";
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -90,7 +91,8 @@ export async function listClaudeSessions(
   for (const projectEntry of projectEntries) {
     signal?.throwIfAborted();
 
-    if (!projectEntry.isDirectory()) continue;
+    if (!projectEntry.isDirectory() || protectedRoot(projectEntry.name))
+      continue;
     const projectDir = path.join(projectsDir, projectEntry.name);
     let entries;
 

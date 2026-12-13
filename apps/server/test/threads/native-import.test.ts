@@ -1,5 +1,9 @@
 import {
   environments,
+  nativeSessionExclusions,
+  protectedNativeSessions,
+  events,
+  threads,
   getNativeThreadImport,
   getThread,
   listEvents,
@@ -15,6 +19,7 @@ import {
 } from "@omnyo/server-contract";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { assertSharedCommandAdmission } from "../../src/services/threads/thread-host-admission.js";
 import { applyLoggedThreadLifecycleEvent } from "../../src/services/threads/lifecycle-outcome.js";
 import {
   reportNextEnvironmentAttachSuccess,
@@ -194,6 +199,199 @@ async function sendText(
 }
 
 describe("POST /threads/import", () => {
+  it.each([
+    { via: "identity", marker: "hidden" },
+    { via: "import", marker: "hidden" },
+    { via: "identity", marker: "protected" },
+    { via: "import", marker: "protected" },
+  ] as const)(
+    "keeps a $marker $via hidden through deletion",
+    async ({ via, marker }) => {
+      await withTestHarness(async (harness) => {
+        const path = "/tmp/native-private";
+        const { host, project } = seedImportTarget(harness, path);
+        const source = "protected-" + via;
+
+        const body = importRequest({
+          cwd: path,
+          hostId: host.id,
+          projectId: project.id,
+          sourceProviderThreadId: source,
+        });
+
+        const threadId =
+          via === "identity"
+            ? seedIdentityOwner(harness, {
+                hostId: host.id,
+                path,
+                projectId: project.id,
+                source,
+              }).id
+            : await importOk(harness, body);
+
+        for (const patch of [
+          marker === "protected"
+            ? { protectionDigest: "protected" }
+            : { visibility: "hidden" as const },
+          { deletedAt: Date.now() },
+          { storageDeletedAt: Date.now() },
+        ]) {
+          harness.db
+            .update(threads)
+            .set(patch)
+            .where(eq(threads.id, threadId))
+            .run();
+
+          const listing = await harness.app.request(
+            `/api/v1/threads/native-sessions?hostId=${host.id}&providerId=codex`,
+          );
+
+          expect(await readJson(listing)).toEqual({ claimed: [] });
+          const response = await postImport(harness, body);
+          expect(response.status).toBe(403);
+          const error = await response.text();
+          expect(error).not.toContain(source);
+          expect(error).not.toContain(threadId);
+        }
+
+        const mismatch = await postImport(harness, {
+          ...body,
+          sourceProviderThreadId: "different",
+        });
+
+        expect(mismatch.status).toBe(403);
+
+        if (marker === "protected") {
+          harness.db.delete(threads).where(eq(threads.id, threadId)).run();
+          expect((await postImport(harness, body)).status).toBe(403);
+        }
+      });
+    },
+  );
+  it.each(["identity", "import"] as const)(
+    "keeps %s private after UUID case changes, host replacement and hard deletion",
+    async (via) => {
+      await withTestHarness(async (h) => {
+        const cwd = "/tmp/re-enrolled";
+        const { host, project } = seedImportTarget(h, cwd);
+        const source = "74fc589c-4043-4f82-ac53-dd879e984da7";
+        const args = { hostId: host.id, projectId: project.id, cwd };
+
+        const id =
+          via === "identity"
+            ? seedIdentityOwner(h, {
+                ...args,
+                path: cwd,
+                source: source.toUpperCase(),
+              }).id
+            : await importOk(
+                h,
+                importRequest({
+                  ...args,
+                  sourceProviderThreadId: source.toUpperCase(),
+                }),
+              );
+
+        const replacement = seedHostSession(h.deps, {
+          id: "host-replacement",
+        }).host;
+
+        const replacementProject = seedProjectWithSource(h.deps, {
+          hostId: replacement.id,
+          path: cwd,
+          name: "Re-enrolled",
+        });
+
+        const migrated = {
+          cwd,
+          hostId: replacement.id,
+          projectId: replacementProject.project.id,
+        };
+
+        const body = importRequest({
+          ...migrated,
+          sourceProviderThreadId: source,
+        });
+
+        const mark =
+          via === "identity"
+            ? { protectionScopeJson: '{"access":"private"}' }
+            : { protectionDigest: "protected" };
+
+        h.db.update(threads).set(mark).where(eq(threads.id, id)).run();
+        const reader = getThread(h.db, id)!.ownerUserId;
+
+        const tombstones = h.db.select().from(protectedNativeSessions).all();
+        expect(tombstones).toContainEqual({
+          providerId: "codex",
+          sessionId: source.toUpperCase(),
+        });
+        h.db.delete(protectedNativeSessions).run();
+        expect(nativeSessionExclusions(h.db, replacement.id, reader).size).toBe(
+          1,
+        );
+        expect((await postImport(h, body)).status).toBe(403);
+        h.db.insert(protectedNativeSessions).values(tombstones).run();
+        h.db.delete(threads).where(eq(threads.id, id)).run();
+
+        for (const { hostId, projectId } of [args, migrated]) {
+          const reply = await postImport(h, { ...body, hostId, projectId });
+          expect(reply.status).toBe(403);
+          expect(await reply.text()).not.toContain(source);
+          expect(nativeSessionExclusions(h.db, hostId, reader).size).toBe(1);
+        }
+
+        expect(h.db.select().from(nativeThreadImports).all()).toEqual([]);
+        expect(
+          await importOk(
+            h,
+            importRequest({
+              ...migrated,
+              sourceProviderThreadId: "public-control",
+            }),
+          ),
+        ).toBeTruthy();
+      });
+    },
+  );
+  it.each(["protected", "hidden"] as const)(
+    "refuses an import when the source becomes %s before copying turns",
+    async (cause) => {
+      await withTestHarness(async (h) => {
+        const cwd = "/tmp/native-stale";
+        const { host, project } = seedImportTarget(h, cwd);
+
+        const protect =
+          cause === "hidden"
+            ? "UPDATE threads SET visibility = 'hidden' WHERE id = NEW.thread_id;"
+            : `INSERT INTO protected_native_sessions(provider_id,session_id)
+          VALUES (NEW.provider_id, upper(NEW.source_provider_thread_id));`;
+
+        h.db.$client
+          .exec(`CREATE TEMP TRIGGER protect_during_import AFTER INSERT ON native_thread_imports
+        BEGIN
+          ${protect}
+        END`);
+
+        const body = importRequest({
+          cwd,
+          hostId: host.id,
+          projectId: project.id,
+          sourceProviderThreadId: "74fc589c-4043-4f82-ac53-dd879e984da7",
+        });
+
+        expect((await postImport(h, body)).status).toBe(403);
+        expect(h.db.select().from(nativeThreadImports).all()).toHaveLength(0);
+        expect(
+          h.db
+            .select()
+            .from(events)
+            .where(eq(events.type, "turn/started"))
+            .all(),
+        ).toHaveLength(0);
+      });
+    },
+  );
   it("creates an idle thread with original times, seeded history and no attention", async () => {
     await withTestHarness(async (harness) => {
       const path = "/tmp/native-import-idle";
@@ -440,6 +638,26 @@ describe("POST /threads/import", () => {
       );
 
       expect(next.command.type).toBe("turn.submit");
+
+      for (const [command, sessionId] of [
+        [start.command, "codex-source-send"],
+        [next.command, "codex-forked-session"],
+      ] as const) {
+        const admit = () =>
+          assertSharedCommandAdmission(
+            harness.db,
+            harness.hub,
+            host.id,
+            command,
+          );
+
+        expect(admit).not.toThrow();
+        harness.db
+          .insert(protectedNativeSessions)
+          .values({ providerId: "codex", sessionId })
+          .run();
+        expect(admit).toThrow("Protected execution");
+      }
     });
   });
 

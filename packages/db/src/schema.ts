@@ -10,7 +10,11 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
-import type { QueuedMessageDeliveryMode } from "@omnyo/domain";
+import type {
+  BotIntent,
+  BotState,
+  QueuedMessageDeliveryMode,
+} from "@omnyo/domain";
 import { threadStatusValues } from "@omnyo/domain/thread-status";
 import { startedOnBehalfOfInitiatorValues } from "@omnyo/domain/started-on-behalf-of";
 import { threadCreateOriginValues } from "@omnyo/domain/thread-create-origin";
@@ -587,6 +591,8 @@ export const threads = sqliteTable(
   "threads",
   {
     id: text("id").primaryKey(),
+    protectionScopeJson: text("protection_scope_json"),
+    protectionDigest: text("protection_digest"),
     projectId: text("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
@@ -1079,6 +1085,8 @@ export const queuedThreadMessages = sqliteTable(
   "queued_thread_messages",
   {
     id: text("id").primaryKey(),
+    protectionScopeJson: text("protection_scope_json"),
+    protectionDigest: text("protection_digest"),
 
     systemNotice: text("system_notice"),
     threadId: text("thread_id")
@@ -1234,6 +1242,60 @@ export const coordinatorStore = sqliteTable("coordinator_store", {
   storeId: text("store_id").notNull(),
   createdAt: integer("created_at").notNull(),
 });
+
+export const botWindows = sqliteTable("bot_windows", {
+  workspaceId: text("workspace_id").primaryKey(),
+  zone: text("zone").notNull(),
+  openedAt: integer("opened_at").notNull(),
+  resetAt: integer("reset_at").notNull(),
+});
+
+export const botPauses = sqliteTable("bot_pauses", {
+  assignmentKey: text("assignment_key").primaryKey(),
+  pausedAt: integer("paused_at").notNull(),
+});
+
+export const botReservations = sqliteTable(
+  "bot_reservations",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    operationKey: text("operation_key").notNull().unique(),
+    digest: text("digest").notNull(),
+    actor: text("actor").notNull(),
+    intent: text("intent", { mode: "json" }).$type<BotIntent>().notNull(),
+    budget: text("budget", { mode: "json" })
+      .$type<{
+        zone: string;
+        limits: Record<string, number>;
+        routeDigest: string;
+      }>()
+      .notNull(),
+    threadId: text("thread_id"),
+    queuedMessageId: text("queued_message_id").unique(),
+    queueDigest: text("queue_digest"),
+    reservedAt: integer("reserved_at").notNull(),
+    handedAt: integer("handed_at"),
+    startedAt: integer("started_at"),
+    deadline: integer("deadline"),
+    lastContact: integer("last_contact"),
+    state: text("state", { mode: "json" }).$type<BotState>().notNull(),
+    settledAt: integer("settled_at"),
+  },
+  (table) => [
+    index("bot_usage_idx").on(table.workspaceId, table.settledAt),
+    index("bot_thread_idx").on(table.threadId),
+  ],
+);
+
+export const protectedNativeSessions = sqliteTable(
+  "protected_native_sessions",
+  {
+    providerId: text("provider_id").notNull(),
+    sessionId: text("session_id").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.providerId, table.sessionId] })],
+);
 
 export const submissionReceipts = sqliteTable(
   "submission_receipts",

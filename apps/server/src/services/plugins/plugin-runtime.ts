@@ -3015,6 +3015,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     const handle = createPluginApi({
       ...(registration.trusted && { botSources: registration.directory }),
+      verifiedBuild: registration.verifiedBuild,
       ...(githubApp && { githubApp }),
       pluginId: row.id,
       logger: deps.logger,

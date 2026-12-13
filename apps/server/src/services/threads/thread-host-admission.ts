@@ -1,3 +1,4 @@
+import { assertOrdinaryThread } from "./bot-guard.js";
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -7,6 +8,7 @@ import {
   getHost,
   getSessionById,
   getThread,
+  isProtectedNativeSession,
   listActiveResourceGrants,
   teamMembers,
   LOCAL_OWNER_USER_ID,
@@ -300,6 +302,29 @@ export function assertSharedCommandAdmission(
       ? command.executionContext.threadId
       : command.threadId;
 
+  const source =
+    command.type === "thread.start"
+      ? command.fork?.sourceProviderThreadId
+      : command.type === "turn.submit"
+        ? command.resumeContext.providerThreadId
+        : command.type === "thread.rewind.prepare"
+          ? command.sourceProviderThreadId
+          : undefined;
+
+  const providerId =
+    command.type === "turn.submit"
+      ? command.resumeContext.providerId
+      : command.type === "shared.run.prepare"
+        ? undefined
+        : command.providerId;
+
+  assertOrdinaryThread(
+    db,
+    threadId,
+    !!source &&
+      !!providerId &&
+      isProtectedNativeSession(db, providerId, source),
+  );
   const thread = getThread(db, threadId);
   const host = getHost(db, hostId);
 

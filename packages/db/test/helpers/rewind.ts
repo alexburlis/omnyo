@@ -211,7 +211,30 @@ export function dropNativeThreadImportsTable(db: DbConnection): void {
   dropTables(db, ["native_thread_imports"]);
 }
 
+function rewindProtectedSubmissions(db: DbConnection): void {
+  db.$client.exec(`
+    DROP TRIGGER IF EXISTS bot_identity_exclusion;
+    DROP TRIGGER IF EXISTS bot_import_exclusion;
+    DROP TRIGGER IF EXISTS bot_marked_exclusions;
+    DROP TRIGGER IF EXISTS bot_keep_protection;
+  `);
+  dropTables(db, [
+    "bot_reservations",
+    "bot_windows",
+    "bot_pauses",
+    "protected_native_sessions",
+  ]);
+
+  for (const table of ["queued_thread_messages", "threads"]) {
+    dropColumnsIfPresent(db, table, [
+      "protection_digest",
+      "protection_scope_json",
+    ]);
+  }
+}
+
 export function dropThreadFailureErrorCodeColumn(db: DbConnection): void {
+  rewindProtectedSubmissions(db);
   dropColumnIfPresent(db, "thread_failures", "error_code");
 }
 

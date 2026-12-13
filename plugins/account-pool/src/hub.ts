@@ -193,7 +193,12 @@ const DROPPED_RESPONSE_HEADERS = new Set([
   "upgrade",
 ]);
 
+type BotRoute = import("@omnyo/plugin-sdk").ProtectedPoolRoute;
+
+type IncludedRoute = Extract<BotRoute, { kind: "included" }>;
+
 interface HubOptions {
+  resolveBotRoute?: ((sessionId: string) => BotRoute | null) | undefined;
   codexUsageUrl: string;
   telemetry?: PoolTelemetry;
   accounts: AccountStore;
@@ -522,6 +527,31 @@ export class AccountPoolHub {
         "This Account Pooler capability is for another provider.",
       );
 
+    const bot =
+      identity.purpose === "model-list"
+        ? null
+        : this.options.resolveBotRoute?.(identity.sessionId);
+
+    if (bot?.kind === "held") return adapter.errorResponse(403, bot.reason);
+
+    if (identity.botRequestId !== bot?.requestId)
+      return adapter.errorResponse(
+        403,
+        "The protected run is no longer authorized.",
+      );
+
+    if (
+      bot &&
+      (identity.actorUserId !== bot.actorUserId ||
+        identity.sessionId !== bot.sessionId ||
+        identity.hostId !== bot.hostId ||
+        provider !== bot.provider ||
+        request.method !== "POST" ||
+        routePath !== MODEL_ROUTED_PATH ||
+        this.options.getParentRoute() !== null)
+    )
+      return adapter.errorResponse(403, "Protected request route changed.");
+
     const isModelListRoute =
       request.method === "GET" &&
       ((provider === "codex" && routePath === CODEX_MODELS_PATH) ||
@@ -568,6 +598,7 @@ export class AccountPoolHub {
       identity.actorUserId,
       identity.sessionId,
       identity.purpose === "model-list",
+      bot ?? undefined,
     );
   }
 
@@ -1902,6 +1933,7 @@ export class AccountPoolHub {
     actorUserId: string,
     sessionId: string,
     isModelList = false,
+    bot?: IncludedRoute,
   ): Promise<Response> {
     const signal = AbortSignal.any([request.signal, this.stopped.signal]);
 
@@ -1927,6 +1959,10 @@ export class AccountPoolHub {
       (account) =>
         canUseAccount(account, actorUserId) &&
         account.provider === adapter.provider &&
+        (!bot ||
+          (account.id === bot.accountId &&
+            account.kind === "oauth" &&
+            account.codexAccountId === bot.accountIdentity)) &&
         (routePath !== "/v1/alpha/search" || account.kind === "oauth"),
     );
 
@@ -1947,6 +1983,15 @@ export class AccountPoolHub {
 
     const serviceTier =
       model === null ? null : requestedCodexServiceTier(parsed.serviceTier);
+
+    if (
+      bot &&
+      (model !== bot.model || serviceTier !== null || candidateIds.size !== 1)
+    )
+      return adapter.errorResponse(
+        403,
+        "The included account or model is unavailable.",
+      );
 
     const affinityKey =
       parsed.affinityId === null
@@ -2070,6 +2115,18 @@ export class AccountPoolHub {
 
           if (refreshed) continue;
         }
+
+        if (
+          bot &&
+          (!selected ||
+            !isSubscriptionRank(selected.rank) ||
+            selected.markedIncompatible ||
+            selected.account.id !== bot.accountId)
+        )
+          return adapter.errorResponse(
+            403,
+            "No verified included allowance remains.",
+          );
 
         if (selected === null) break;
         let pacing: PacingFlight | null = null;
@@ -2208,6 +2265,26 @@ export class AccountPoolHub {
               return adapter.errorResponse(
                 403,
                 "Account Pooler authorization changed.",
+              );
+            const live = this.options.resolveBotRoute?.(sessionId);
+
+            if (
+              !isModelList &&
+              (live || bot) &&
+              (!bot ||
+                live?.kind !== "included" ||
+                JSON.stringify(live) !== JSON.stringify(bot) ||
+                current.id !== bot.accountId ||
+                current.codexAccountId !== bot.accountIdentity ||
+                current.kind !== "oauth" ||
+                secret.kind !== "oauth" ||
+                this.options.getParentRoute() !== null ||
+                this.options.getSettings().codexUpstreamBaseUrl !==
+                  bot.upstream)
+            )
+              return adapter.errorResponse(
+                403,
+                "Protected account, grant or allowance changed.",
               );
             upstream = await this.fetchUpstream(
               request,
@@ -2449,12 +2526,13 @@ export class AccountPoolHub {
 
             if (
               modelRejected &&
-              this.anotherAccountMayServe(
-                accounts,
-                selected.account,
-                model,
-                serviceTier,
-              )
+              (bot ||
+                this.anotherAccountMayServe(
+                  accounts,
+                  selected.account,
+                  model,
+                  serviceTier,
+                ))
             ) {
               if (pacing !== null) {
                 this.releasePacing(selected.account.id, pacing);
@@ -2464,6 +2542,12 @@ export class AccountPoolHub {
               await this.discardUpstream(upstream, false);
               signal.throwIfAborted();
               this.recordModelRejection(selected.account, model);
+
+              if (bot)
+                return adapter.errorResponse(
+                  403,
+                  "The approved account rejected the selected model.",
+                );
               break;
             }
           }
@@ -3857,6 +3941,7 @@ export function createHub(options: {
   maxAffinityBindings?: number;
   getParentRoute?: () => ParentPool | null;
   isActorAuthorized?: HubOptions["isActorAuthorized"];
+  resolveBotRoute?: HubOptions["resolveBotRoute"];
   onAccountsChanged?: () => void;
   onUpstreamError?: (provider: PoolProvider, error: unknown) => void;
   onUpstreamDiagnostic?: HubOptions["onUpstreamDiagnostic"];
@@ -3875,6 +3960,7 @@ export function createHub(options: {
   ]);
 
   return new AccountPoolHub({
+    resolveBotRoute: options.resolveBotRoute,
     codexUsageUrl: options.codexUsageUrl ?? DEFAULT_CODEX_USAGE_URL,
     telemetry: options.telemetry,
     accounts: options.accounts,

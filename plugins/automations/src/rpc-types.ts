@@ -681,8 +681,58 @@ export const botsListInputSchema = z
 
 export type BotsListInput = z.infer<typeof botsListInputSchema>;
 
+const meter = z.object({
+  used: z.int().nonnegative(),
+  limit: z.int().nonnegative(),
+});
+
+export const botRunStatusSchema = z.object({
+  holdReason: z.string().optional(),
+  requestId: z.string(),
+  assignmentId: z.string(),
+  projectId: z.string(),
+  mode: z.enum(["interactive", "unattended"]),
+  lastContact: z.number().nullable(),
+  route: z.object({
+    hostId: z.string(),
+    environment: z.string(),
+    model: z.string(),
+    providerId: z.string(),
+    permissionMode: permissionModeSchema,
+    reasoningLevel: z.string(),
+    tools: z.array(z.string()),
+  }),
+  state: z.union([
+    z.object({
+      phase: z.enum(["queued", "starting", "running", "stopping"]),
+      answeredAt: z.number().optional(),
+    }),
+    z.object({ phase: z.literal("waiting"), reason: z.string() }),
+    z.object({
+      phase: z.literal("terminal"),
+      answeredAt: z.number().optional(),
+      outcome: z.enum(["unstarted", "completed", "failed", "stopped"]),
+    }),
+  ]),
+  usage: z.object({
+    assignment: meter,
+    workspace: meter,
+    zone: z.string(),
+    resetAt: z.number(),
+    paused: z.boolean(),
+    elapsedMs: z.number(),
+    reads: z.number(),
+    children: z.number(),
+    turns: z.number(),
+    upkeep: z.number(),
+  }),
+});
+
+export type BotRunStatus = z.infer<typeof botRunStatusSchema>;
+
 export const botsListResponseSchema = z
   .object({
+    protectedRuns: z.array(botRunStatusSchema).optional(),
     bots: z.array(botListItemSchema),
     sources: z.array(botSourceStatusSchema),
   })

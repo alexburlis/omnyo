@@ -1,5 +1,11 @@
 import type { PluginErrorDiagnostic } from "./error-report-diagnostic.js";
-import type { EnvironmentRemoval, ThreadMaintenanceKind } from "@omnyo/domain";
+import type {
+  BotIntent,
+  BotReceipt,
+  BotRunStatus,
+  EnvironmentRemoval,
+  ThreadMaintenanceKind,
+} from "@omnyo/domain";
 import type { MachineBootstrapApi } from "./machine-bootstrap.js";
 import type Database from "better-sqlite3";
 import type { Context } from "hono";
@@ -1303,8 +1309,49 @@ export type PluginAgentToolResult =
   | string
   | { content: PluginAgentToolContentPart[]; isError?: boolean };
 
+/** Only the authenticated run's verified, included account may send requests. */
+export type ProtectedPoolRoute =
+  | { kind: "held"; reason: string }
+  | {
+      kind: "included";
+      requestId: string;
+      actorUserId: string;
+      hostId: string;
+      sessionId: string;
+      provider: "codex";
+      accountId: string;
+      accountIdentity: string;
+      accountRevision: number;
+      model: string;
+      upstream: string;
+      grantRevision: number;
+      allowanceId: string;
+      routeId: string;
+    };
+
+export interface BotSubmissionApi {
+  submit(input: {
+    intent: BotIntent;
+    text: string;
+    threadId: string | null;
+  }): Promise<BotReceipt>;
+  reserve(intent: BotIntent): Promise<BotReceipt>;
+  lookupReceipt(intent: BotIntent): Promise<BotReceipt | null>;
+}
+
 /** Per-call context handed to a native tool's execute (design §4.4). */
 export interface PluginAgentToolContext {
+  readonly protectionScope?: Readonly<
+    Pick<
+      BotIntent,
+      | "workspaceId"
+      | "assignmentId"
+      | "generation"
+      | "purpose"
+      | "audience"
+      | "botId"
+    >
+  > | null;
   threadId: string;
   projectId: string;
   /**
@@ -2457,6 +2504,27 @@ export type BotSourceReader = (
 ) => Promise<{ state: "held" } | { state: "completed"; receiptId: string }>;
 
 export interface BotSourceDirectory {
+  /** Automations verifies the stored grant and assignment again at each protected boundary. */
+  registerGrantVerifier?(
+    verify: (
+      grantId: string,
+      grantRevision: number,
+      scope: BotSourceScope,
+      operationKey: string,
+      roleRevision: number,
+      route: Pick<
+        BotIntent["route"],
+        "providerId" | "model" | "reasoningLevel"
+      >,
+    ) => Pick<
+      BotSourceCall,
+      "grantId" | "grantRevision" | "operationKey" | "connectionRevision"
+    > & {
+      issuer: string;
+      artifact: string;
+      duration: "once" | "rule" | "project";
+    },
+  ): void;
   /** Automations owns admission. Only the active issuer can request its own scoped read. */
   registerReader(reader: BotSourceReader): void;
   read(request: Parameters<BotSourceReader>[1]): ReturnType<BotSourceReader>;
@@ -2526,6 +2594,17 @@ export type PluginSdk = Omit<OmnyoSdk, "threads"> & {
 export interface PluginApi {
   /** Optional on older coordinators. Only the active bundled Automations can resolve sources. */
   readonly experimental_botSources?: BotSourceDirectory;
+  readonly experimental_botRuns?: {
+    list(projectId: string | null): BotRunStatus[];
+    pause(requestId: string): void;
+  };
+  readonly experimental_botRoute?: (
+    sessionId: string,
+  ) => ProtectedPoolRoute | null;
+  readonly experimental_botSubmissions?: BotSubmissionApi;
+  readonly experimental_nativeExclusions?: (
+    hostId: string,
+  ) => readonly string[];
   /** The plugin's own id (namespaces storage, routes, commands). */
   readonly pluginId: string;
   /** Leveled, plugin-scoped logger. */

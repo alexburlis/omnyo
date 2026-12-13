@@ -21,9 +21,13 @@ type ExpectedPluginApiKey =
   | "cli"
   | "events"
   | "experimental_aiServices"
+  | "experimental_botRoute"
+  | "experimental_botRuns"
+  | "experimental_botSubmissions"
   | "experimental_environments"
   | "experimental_hooks"
   | "experimental_machines"
+  | "experimental_nativeExclusions"
   | "experimental_reportError"
   | "onInstall"
   | "experimental_serverAccess"
@@ -48,6 +52,8 @@ type ExpectedPluginApiKey =
 
 const EXPECTED_BACKEND_ROOT_TYPE_EXPORTS = [
   "PluginApi",
+  "BotSubmissionApi",
+  "ProtectedPoolRoute",
   "MessageDispatchHookContext",
   "MessageDispatchHookDecision",
   "BotSourceScope",

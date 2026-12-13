@@ -51,6 +51,8 @@ it("resolves only the current verified builtin, including during same-version ac
   automation.bind(handle, "automations");
   live.set(owner.id, handle);
   const a = activate(provider, "a");
+  expect(automation.verifiedBuild()).toBe("automations");
+  expect(a.verifiedBuild()).toBeNull();
   expect(automation.directory.activeGrantSession("owner", "session")).toBe(
     true,
   );
@@ -66,6 +68,8 @@ it("resolves only the current verified builtin, including during same-version ac
   const b = activate(provider, "b");
   expect(review()).toMatchObject({ artifact: "a" });
   live.set(provider.id, b.handle);
+  expect(a.verifiedBuild()).toBeNull();
+  expect(b.verifiedBuild()).toBe("b");
   expect(review()).toMatchObject({ artifact: "b" });
   expect(automation.directory.inspect(provider.id, "1.1.0").kind).toBe(
     "incompatible",

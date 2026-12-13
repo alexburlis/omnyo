@@ -121,6 +121,9 @@ export default async function plugin(api: PluginApi) {
     policy: assignmentPolicy(db),
   });
 
+  api.experimental_botSources?.registerGrantVerifier?.(
+    access.verifyForExecution,
+  );
   api.experimental_botSources?.registerReader?.(
     async (issuer, { grantId, grantRevision, scope, operationKey }) => {
       if (mapping(scope.operation)?.pluginId !== issuer)
@@ -137,7 +140,10 @@ export default async function plugin(api: PluginApi) {
   });
 
   const bots = createBotsReader({ api, service });
-  api.rpc.register(automationRpcContract, createRpcHandlers(service, bots));
+  api.rpc.register(
+    automationRpcContract,
+    createRpcHandlers(service, bots, api.experimental_botRuns),
+  );
   registerProfiles(api, db, bots);
 
   const {

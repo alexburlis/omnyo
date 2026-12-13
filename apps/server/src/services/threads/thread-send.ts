@@ -1,3 +1,4 @@
+import { assertOrdinaryThread } from "./bot-guard.js";
 import {
   getEnvironment,
   getThread,
@@ -467,6 +468,8 @@ function appendAndQueueSendThreadMessageInTransaction({
 
   const request = db.transaction(
     (tx) => {
+      assertOrdinaryThread(tx, thread.id);
+
       assertThreadHostAcceptsWork(tx, thread, undefined, hub);
       beforeAppendInTransaction?.({
         kind: "turn",
@@ -553,6 +556,8 @@ export async function sendThreadMessage(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: SendThreadMessageArgs,
 ): Promise<void> {
+  assertOrdinaryThread(deps.db, args.thread.id);
+
   if (isStandaloneBuiltinClearCommand(args.payload.input)) {
     const beforeAppendInTransaction = args.beforeAppendInTransaction;
     await clearThreadContext(deps, {

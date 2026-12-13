@@ -130,6 +130,7 @@ export async function createPool(
   shape: RejectionShape,
   definitions: readonly PoolAccount[],
   respond: Responder = () => undefined,
+  resolveBotRoute?: Parameters<typeof createHub>[0]["resolveBotRoute"],
 ) {
   const dataDir = await fs.mkdtemp(
     path.join(tmpdir(), "omnyo-account-pool-models-"),
@@ -207,6 +208,23 @@ export async function createPool(
     );
 
     ids.set(definition.name, account.id);
+  }
+
+  if (resolveBotRoute) {
+    await initial.accounts.add(
+      {
+        provider: "codex",
+        kind: "api-key",
+        label: "Metered",
+        email: null,
+        accountUuid: null,
+        subscriptionType: null,
+        rateLimitTier: null,
+        enabled: true,
+        priority: 1,
+      },
+      { kind: "api-key", apiKey: "synthetic-metered" },
+    );
   }
 
   const attempts: string[] = [];
@@ -335,6 +353,7 @@ export async function createPool(
     current: ReturnType<typeof stores>,
   ): Promise<{ hub: AccountPoolHub; stop: () => Promise<void> }> => {
     const hub = createHub({
+      resolveBotRoute,
       telemetry,
       ...current,
       now,
@@ -373,6 +392,7 @@ export async function createPool(
     actorUserId: "local-owner",
     provider: "codex",
     sessionId: "synthetic-thread",
+    ...(resolveBotRoute && { botRequestId: "request" }),
   });
 
   const id = (name: string) => {
@@ -384,6 +404,7 @@ export async function createPool(
   };
 
   return {
+    upstream: UPSTREAM_URL,
     telemetry: () => telemetry.report(null),
     attempts,
     id,

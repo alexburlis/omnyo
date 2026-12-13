@@ -1,5 +1,6 @@
 import {
   archiveThread,
+  protectedNativeSessions,
   unarchiveThread,
   threads,
   deletedThreadNativeSessions,
@@ -88,6 +89,37 @@ describe("repeated thread storage deletion", () => {
       expect(
         deletedThreadNativeSessions(harness.db, thread.id, host.id),
       ).toBeUndefined();
+    });
+  });
+  it("keeps retained sessions and case-aliased identities out of native cleanup", async () => {
+    await withTestHarness(async (h) => {
+      const { project, environment, host } = seedHostProject(h);
+      const args = { projectId: project.id, environmentId: environment.id };
+      const root = seedThread(h.deps, args);
+      const alias = seedThread(h.deps, args);
+      const retained = "550e8400-e29b-41d4-a716-446655440000";
+      const shared = "550e8400-e29b-41d4-a716-446655440001";
+      const owned = "550e8400-e29b-41d4-a716-446655440002";
+
+      for (const providerThreadId of [retained, shared, owned])
+        seedThreadIdentity(h.deps, {
+          threadId: root.id,
+          environmentId: environment.id,
+          providerThreadId,
+        });
+      seedThreadIdentity(h.deps, {
+        threadId: alias.id,
+        environmentId: environment.id,
+        providerThreadId: shared.toUpperCase(),
+      });
+      h.db
+        .insert(protectedNativeSessions)
+        .values({ providerId: "codex", sessionId: retained.toUpperCase() })
+        .run();
+      markThreadDeleted(h.db, h.hub, { threadId: root.id });
+      expect(
+        deletedThreadNativeSessions(h.db, root.id, host.id)?.sessionIds,
+      ).toEqual([owned]);
     });
   });
   it("only sends exclusive, positively owned identities after deletion and waits for acknowledgment", async () => {

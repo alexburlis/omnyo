@@ -1,3 +1,8 @@
+import { BUNDLED_MARKETPLACE_NAME } from "../plugin-catalog/bundled-marketplace-paths.js";
+import { builtinPluginSource } from "./builtin-registry.js";
+import { BotLedger } from "../threads/bot-ledger.js";
+import { ApiError } from "../../errors.js";
+import { closedBotSubmissions } from "../threads/bot-guard.js";
 import { diagnosticRunningReadFetch } from "../system/running-read-diagnostics.js";
 import { isPerformanceDiagnosticsEnabled } from "../system/performance-diagnostics.js";
 import {
@@ -34,6 +39,9 @@ import Database from "better-sqlite3";
 import { CronExpressionParser } from "cron-parser";
 import {
   deletePluginKvValue,
+  getInstalledPlugin,
+  getPluginArtifact,
+  nativeSessionExclusions,
   getPluginKvValue,
   getHost,
   getThread,
@@ -785,6 +793,7 @@ const PLUGIN_HOST_CALL_MAX_TIMEOUT_MS = 30 * 60_000;
 
 export function createPluginApi(options: {
   botSources?: PluginApi["experimental_botSources"];
+  verifiedBuild?: () => string | null;
   githubApp?: import("../github-app/provider.js").GitHubAppTokenProvider;
   pluginId: string;
   logger: ServerLogger;
@@ -1982,11 +1991,90 @@ export function createPluginApi(options: {
     register: aiServiceRegistrations.register,
   };
 
+  function verifiedRegistration(expected: string) {
+    assertLive();
+    const current = getInstalledPlugin(db, pluginId);
+    const build = options.verifiedBuild?.();
+
+    if (
+      !isActive() ||
+      !build ||
+      !current?.enabled ||
+      pluginId !== expected ||
+      current.sourceKind !== "builtin" ||
+      !current.sourceBuiltinName ||
+      current.source !== builtinPluginSource(current.sourceBuiltinName) ||
+      (current.provenance !== "builtin" &&
+        !(
+          current.provenance === "catalog" &&
+          current.catalogMarketplaceName === BUNDLED_MARKETPLACE_NAME &&
+          current.catalogEntryId === current.sourceBuiltinName
+        ))
+    )
+      throw new ApiError(
+        403,
+        "bot_policy_hold",
+        "Verified plugin and caller required",
+      );
+
+    if (current.activeArtifactId !== null) {
+      const artifact = getPluginArtifact(db, current.activeArtifactId);
+
+      if (
+        artifact?.pluginId !== pluginId ||
+        artifact.sourceKind !== "builtin" ||
+        artifact.validationResult !== "valid" ||
+        !artifact.contentHash
+      )
+        throw new ApiError(
+          403,
+          "bot_policy_hold",
+          "Plugin build could not be verified",
+        );
+    }
+
+    return { current, build };
+  }
+
+  function verifiedCaller(expected: string) {
+    const { current, build } = verifiedRegistration(expected);
+    const caller = checkedCaller();
+
+    if (!caller?.user)
+      throw new ApiError(403, "bot_policy_hold", "Verified caller required");
+
+    return {
+      userId: caller.user.userId,
+      actor: JSON.stringify([
+        pluginId,
+        caller.user.userId,
+        current.activeArtifactId,
+        current.installedAt,
+        build,
+        caller.membershipGeneration,
+      ]),
+    };
+  }
+
+  const botLedger = new BotLedger(db, () => ({
+    kind: "held",
+    reason: "Protected execution unavailable",
+  }));
+
   const { botSources } = options;
 
   const api: PluginApi = {
     ...(botSources && {
       experimental_botSources: {
+        registerGrantVerifier(verify) {
+          assertLive();
+
+          if (isActive() || !botSources.registerGrantVerifier)
+            throw new Error(
+              "Register the bot grant owner during initialization.",
+            );
+          botSources.registerGrantVerifier(verify);
+        },
         registerReader(reader) {
           assertLive();
 
@@ -2033,6 +2121,72 @@ export function createPluginApi(options: {
         },
       },
     }),
+    ...(pluginId === "account-pool"
+      ? {
+          experimental_botRoute(sessionId: string) {
+            assertLive();
+
+            const route = botLedger.poolRoute(sessionId);
+
+            if (route) verifiedRegistration("account-pool");
+
+            return route;
+          },
+        }
+      : {}),
+    ...(pluginId === "automations"
+      ? {
+          experimental_botRuns: {
+            list(projectId: string | null) {
+              if (checkedCaller()?.user?.role !== "owner") return [];
+
+              return botLedger.status(
+                verifiedCaller("automations").actor,
+                projectId,
+              );
+            },
+            pause(requestId: string) {
+              if (checkedCaller()?.user?.role !== "owner")
+                throw new ApiError(
+                  403,
+                  "bot_policy_hold",
+                  "Open Bots to pause a run",
+                );
+              botLedger.pause(
+                requestId,
+                () => {
+                  throw new ApiError(
+                    409,
+                    "bot_policy_hold",
+                    "Stop requested. The host has not confirmed it.",
+                  );
+                },
+                verifiedCaller("automations").actor,
+              );
+            },
+          },
+          experimental_botSubmissions: closedBotSubmissions(
+            botLedger,
+            () => verifiedCaller("automations").actor,
+          ),
+        }
+      : {}),
+    ...(pluginId === "omnyo--chat-importer"
+      ? {
+          experimental_nativeExclusions(hostId: string) {
+            const { userId } = verifiedCaller("omnyo--chat-importer");
+
+            if (getHost(db, hostId)?.ownerUserId !== userId)
+              throw new ApiError(
+                403,
+                "host_execution_forbidden",
+                "Host owner required",
+              );
+
+            return [...nativeSessionExclusions(db, hostId, userId)];
+          },
+        }
+      : {}),
     pluginId,
     log,
     experimental_reportError(error, report) {

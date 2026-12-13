@@ -199,7 +199,7 @@ describe("first message of a pending thread", () => {
         .toEqual([
           expect.objectContaining({
             type: "thread.start",
-            options: expect.objectContaining({ permissionEscalation: "deny" }),
+            options: expect.objectContaining({ permissionEscalation: "ask" }),
           }),
         ]);
     });

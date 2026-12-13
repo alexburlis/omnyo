@@ -104,6 +104,7 @@ const rpcMethods = [
   "automations_run",
   "automations_runs",
   "bots_list",
+  "bots_pause",
   ...Object.keys(botAccessContract),
   ...Object.keys(profileContract),
   ...Object.keys(workflowRpcContract),

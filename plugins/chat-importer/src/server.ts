@@ -1,3 +1,4 @@
+import { excluded, fileSessionId } from "./exclusions.js";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { registerCli } from "./cli.js";
@@ -17,6 +18,7 @@ import {
 } from "./host-contract.js";
 import {
   buildPreview,
+  chatKey,
   checkTarget,
   claimIndex,
   hostLocalPaths,
@@ -94,6 +96,41 @@ export function createChatImporter(api: PluginApi): ChatImporter {
   const host = api.hosts.experimental_client({
     contract: chatImporterHostContract,
   });
+
+  function exclusions(hostId: string) {
+    if (!api.experimental_nativeExclusions)
+      throw new ChatImportError(
+        "Update Omnyo to verify native session access.",
+      );
+
+    return new Set(api.experimental_nativeExclusions(hostId));
+  }
+
+  const previewPaths = new Map<string, Map<string, string>>();
+
+  function authorize(
+    hostId: string,
+    chat: Pick<
+      ImportChatInput,
+      "providerId" | "sourceProviderThreadId" | "sourcePath"
+    > & { forkedFromProviderThreadId?: string | null },
+  ) {
+    const denied = exclusions(hostId);
+
+    const prior = previewPaths
+      .get(hostId)
+      ?.get(chatKey(chat.providerId, chat.sourceProviderThreadId));
+
+    if (
+      (prior !== undefined && prior !== chat.sourcePath) ||
+      excluded(denied, chat) ||
+      fileSessionId(chat.providerId, chat.sourcePath) !==
+        chat.sourceProviderThreadId
+    )
+      throw new ChatImportError("This chat is unavailable. Scan again.");
+
+    return [...denied];
+  }
 
   const states = new Map<string, HostState>();
 
@@ -180,7 +217,12 @@ export function createChatImporter(api: PluginApi): ChatImporter {
   ) {
     const output = await host.call(
       "scan",
-      { days, nowMs, resolvePaths: [...resolvePaths] },
+      {
+        days,
+        nowMs,
+        resolvePaths: [...resolvePaths],
+        exclusions: [...exclusions(hostId)],
+      },
       { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS },
     );
 
@@ -197,7 +239,15 @@ export function createChatImporter(api: PluginApi): ChatImporter {
 
     states.set(hostId, state);
 
-    return { output, state };
+    const denied = exclusions(hostId);
+
+    return {
+      output: {
+        ...output,
+        chats: output.chats.filter((chat) => !excluded(denied, chat)),
+      },
+      state,
+    };
   }
 
   async function hostState(
@@ -255,6 +305,22 @@ export function createChatImporter(api: PluginApi): ChatImporter {
       mainRepositoryPaths(result.output.chats),
     );
 
+    const denied = exclusions(selected.id);
+
+    const visible = result.output.chats.filter(
+      (chat) => !excluded(denied, chat),
+    );
+
+    previewPaths.set(
+      selected.id,
+      new Map(
+        visible.map((chat) => [
+          chatKey(chat.providerId, chat.sourceProviderThreadId),
+          chat.sourcePath,
+        ]),
+      ),
+    );
+
     return buildPreview({
       hostId: selected.id,
       hosts,
@@ -262,6 +328,7 @@ export function createChatImporter(api: PluginApi): ChatImporter {
       nowMs,
       scan: {
         ...result.output,
+        chats: visible,
         resolvedPaths: [...state.realPaths].map(([path, realPath]) => ({
           path,
           realPath,
@@ -287,6 +354,7 @@ export function createChatImporter(api: PluginApi): ChatImporter {
         host.call(
           "readChat",
           {
+            exclusions: authorize(selected.id, input),
             providerId: input.providerId,
             sourcePath: input.sourcePath,
             sourceProviderThreadId: input.sourceProviderThreadId,
@@ -297,6 +365,13 @@ export function createChatImporter(api: PluginApi): ChatImporter {
         projectsOnHost(selected.id),
       ]);
 
+      if (
+        read.summary.sourcePath !== input.sourcePath ||
+        read.summary.providerId !== input.providerId ||
+        read.summary.sourceProviderThreadId !== input.sourceProviderThreadId
+      )
+        throw new ChatImportError("The chat changed. Scan again.");
+      authorize(selected.id, read.summary);
       progress.omittedTurns = read.omittedTurns;
       progress.skippedLines = read.skippedLines;
 
@@ -344,6 +419,8 @@ export function createChatImporter(api: PluginApi): ChatImporter {
       if (target.kind === "existing") {
         progress.projectId = target.projectId;
       } else {
+        authorize(selected.id, read.summary);
+
         const created = await api.sdk.projects.create({
           name: target.name,
           source: {
@@ -356,6 +433,8 @@ export function createChatImporter(api: PluginApi): ChatImporter {
         progress.projectId = created.id;
         progress.createdProject = true;
       }
+
+      authorize(selected.id, read.summary);
 
       const result = await api.sdk.threads.experimental_importNative({
         projectId: progress.projectId,

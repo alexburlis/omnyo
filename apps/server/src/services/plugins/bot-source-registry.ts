@@ -32,6 +32,10 @@ interface Registry {
   active(id: string): { handle?: object; status?: PluginRuntimeStatus };
 }
 
+type GrantVerifier = Parameters<
+  NonNullable<BotSourceDirectory["registerGrantVerifier"]>
+>[0];
+
 type Active = Extract<BotSourceRegistration, { kind: "active" }>;
 
 export function createBotSourceRegistry({
@@ -46,6 +50,7 @@ export function createBotSourceRegistry({
     { row: Installation; source: Active }
   >();
 
+  const verifiers = new WeakMap<object, GrantVerifier>();
   const readers = new WeakMap<object, BotSourceReader>();
   const publisher = "Omnyo";
 
@@ -126,8 +131,14 @@ export function createBotSourceRegistry({
     }
 
     let reader: BotSourceReader | undefined;
+    let verifier: GrantVerifier | undefined;
 
     const directory: BotSourceDirectory = {
+      registerGrantVerifier(next) {
+        if (!trusted || row.id !== "automations" || verifier)
+          throw new Error("Invalid bot grant owner.");
+        verifier = next;
+      },
       registerReader(next) {
         if (!trusted || row.id !== "automations" || reader)
           throw new Error("Invalid bot read owner.");
@@ -185,15 +196,46 @@ export function createBotSourceRegistry({
     return {
       trusted,
       directory,
+      verifiedBuild() {
+        const live = inspect(row.id, "0.0.0");
+
+        return trusted &&
+          live.kind === "active" &&
+          live.registrationId === source.registrationId
+          ? live.artifact
+          : null;
+      },
       bind(handle: object, digest: string) {
         if (!trusted || !digest) return;
         source.artifact = digest;
         registrations.set(handle, { row: { ...row }, source });
 
         if (reader) readers.set(handle, reader);
+
+        if (verifier) verifiers.set(handle, verifier);
       },
     };
   }
 
-  return { candidate };
+  const prepareGrant: GrantVerifier = (...args) => {
+    const owner = inspect("automations", "0.1.0");
+    const handle = active("automations").handle;
+    const verify = handle && verifiers.get(handle);
+
+    if (owner.kind !== "active" || !verify)
+      throw new Error("Bot grant owner unavailable.");
+    const grant = verify(...structuredClone(args));
+    const issuer = inspect(grant.issuer, "0.0.0");
+
+    if (
+      issuer.kind !== "active" ||
+      !issuer.adapter ||
+      grant.artifact !== issuer.artifact
+    )
+      throw new Error("Bot grant issuer changed.");
+
+    return grant;
+  };
+
+  return { candidate, prepareGrant };
 }

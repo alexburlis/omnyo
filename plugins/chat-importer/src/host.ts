@@ -1,3 +1,9 @@
+import {
+  excluded,
+  fileSessionId,
+  protectedRoot,
+  sessionHash,
+} from "./exclusions.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -74,7 +80,9 @@ async function recentStats(filePath: string, cutoffMs: number) {
   try {
     const stats = await fs.stat(filePath);
 
-    return stats.isFile() && stats.mtimeMs >= cutoffMs ? stats : null;
+    return stats.isFile() && stats.nlink === 1 && stats.mtimeMs >= cutoffMs
+      ? stats
+      : null;
   } catch {
     return null;
   }
@@ -134,7 +142,7 @@ async function settle(
   }
 
   if (result.kind === "dropped") {
-    drops.add(providerId, result.reason);
+    if (result.reason !== "unreadable") drops.add(providerId, result.reason);
 
     return null;
   }
@@ -142,10 +150,25 @@ async function settle(
   return completeSummary(result.chat);
 }
 
+async function eligible(
+  pathname: string,
+  provider: string,
+  denied: ReadonlySet<string>,
+) {
+  const id = fileSessionId(provider, pathname);
+
+  if (!id || protectedRoot(pathname) || denied.has(sessionHash(provider, id)))
+    return false;
+  const real = await realpathOrNull(pathname);
+
+  return !!real && !protectedRoot(real) && fileSessionId(provider, real) === id;
+}
+
 async function scanCodex(
   roots: NativeRoots,
   cutoffMs: number,
   drops: DropCounter,
+  denied: ReadonlySet<string>,
   signal?: AbortSignal,
 ): Promise<NativeChatSummary[]> {
   const rollouts = await listCodexRollouts(
@@ -159,6 +182,7 @@ async function scanCodex(
     rollouts,
     SCAN_CONCURRENCY,
     async (filePath) => {
+      if (!(await eligible(filePath, "codex", denied))) return null;
       const stats = await recentStats(filePath, cutoffMs);
 
       if (stats === null) return null;
@@ -166,7 +190,12 @@ async function scanCodex(
       return settle(
         "codex",
         () =>
-          summarizeCodexRollout(filePath, stats, { cutoffMs, titles, signal }),
+          summarizeCodexRollout(filePath, stats, {
+            cutoffMs,
+            titles,
+            signal,
+            denied,
+          }),
         drops,
         signal,
       );
@@ -181,6 +210,7 @@ async function scanClaude(
   roots: NativeRoots,
   cutoffMs: number,
   drops: DropCounter,
+  denied: ReadonlySet<string>,
   signal?: AbortSignal,
 ): Promise<NativeChatSummary[]> {
   const sessions = await listClaudeSessions(
@@ -192,6 +222,8 @@ async function scanClaude(
     sessions,
     SCAN_CONCURRENCY,
     async (session) => {
+      if (!(await eligible(session.filePath, "claude-code", denied)))
+        return null;
       const stats = await recentStats(session.filePath, cutoffMs);
 
       if (stats === null) return null;
@@ -221,23 +253,44 @@ export async function scanNativeChats(
   const roots = resolveNativeRoots(environment);
   const cutoffMs = input.nowMs - input.days * DAY_MS;
   const drops = new DropCounter();
+  const denied = new Set(input.exclusions);
+
+  async function availableRoot(pathname: string) {
+    if (protectedRoot(pathname)) return false;
+    const canonical = await realpathOrNull(pathname);
+
+    return (
+      canonical !== null &&
+      !protectedRoot(canonical) &&
+      (await isDirectory(canonical))
+    );
+  }
 
   const [codexExists, claudeExists] = await Promise.all([
-    isDirectory(roots.codexHome),
-    isDirectory(roots.claudeConfigDir),
+    availableRoot(roots.codexHome),
+    availableRoot(roots.claudeConfigDir),
   ]);
 
   const [codexChats, claudeChats, resolvedPaths] = await Promise.all([
-    codexExists ? scanCodex(roots, cutoffMs, drops, signal) : [],
-    claudeExists ? scanClaude(environment, roots, cutoffMs, drops, signal) : [],
+    codexExists ? scanCodex(roots, cutoffMs, drops, denied, signal) : [],
+    claudeExists
+      ? scanClaude(environment, roots, cutoffMs, drops, denied, signal)
+      : [],
     resolveRequestedPaths(input.resolvePaths),
   ]);
 
-  const chats = [...codexChats, ...claudeChats].sort(
-    (left, right) =>
-      right.lastMessageAt - left.lastMessageAt ||
-      left.sourcePath.localeCompare(right.sourcePath),
-  );
+  const chats = [...codexChats, ...claudeChats]
+    .filter(
+      (chat) =>
+        !excluded(denied, chat) &&
+        fileSessionId(chat.providerId, chat.sourcePath) ===
+          chat.sourceProviderThreadId,
+    )
+    .sort(
+      (left, right) =>
+        right.lastMessageAt - left.lastMessageAt ||
+        left.sourcePath.localeCompare(right.sourcePath),
+    );
 
   return {
     roots: {
@@ -291,6 +344,13 @@ async function assertNativeSource(
     !isPathInside(realRoot, realSource)
   )
     throw new Error("The chat file is not inside this agent's chat store.");
+
+  if (
+    protectedRoot(realRoot) ||
+    protectedRoot(realSource) ||
+    excluded(new Set(input.exclusions), input)
+  )
+    throw identityRefusal();
   const name = path.basename(realSource);
   const relativeSegments = path.relative(realRoot, realSource).split(path.sep);
 
@@ -301,7 +361,14 @@ async function assertNativeSource(
         name === `${input.sourceProviderThreadId}.jsonl`;
 
   if (!validName) throw new Error("The chat file is not a chat transcript.");
+
+  if (
+    fileSessionId(input.providerId, realSource) !== input.sourceProviderThreadId
+  )
+    throw identityRefusal();
   const stats = await fs.lstat(realSource);
+
+  if (stats.nlink !== 1) throw identityRefusal();
 
   if (!stats.isFile()) throw new Error("The chat file is not a regular file.");
 
@@ -329,6 +396,7 @@ export async function readNativeChat(
 
     summaryResult = await summarizeCodexRollout(realSource, stats, {
       cutoffMs: 0,
+      denied: new Set(input.exclusions),
       titles,
       signal,
     });
@@ -348,6 +416,7 @@ export async function readNativeChat(
     throw new Error(`This chat cannot be imported (${summaryResult.reason}).`);
 
   if (
+    excluded(new Set(input.exclusions), summaryResult.chat) ||
     summaryResult.chat.sourceProviderThreadId !== input.sourceProviderThreadId
   )
     throw identityRefusal();

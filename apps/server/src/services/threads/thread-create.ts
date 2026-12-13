@@ -108,6 +108,7 @@ import { createClientTurnRequestId } from "./thread-events.js";
 import { scheduleThreadProvisioningAdvance } from "./thread-provisioning.js";
 import { buildThreadStatusChangeMetadata } from "./thread-runtime-display.js";
 import { resolveSystemProviderModels } from "../system/execution-options.js";
+import { assertOrdinaryThread } from "./bot-guard.js";
 import { assertModelAllowedForProvider } from "./thread-execution-override.js";
 import {
   getEnvironmentProvider,
@@ -901,6 +902,14 @@ export async function createThreadFromRequest(
     acceptQueuedFirstPrompt?: AcceptQueuedFirstPrompt;
   } = {},
 ) {
+  for (const id of [
+    rawRequestInput.parentThreadId,
+    rawRequestInput.sourceThreadId,
+    rawRequestInput.launchedByThreadId,
+  ]) {
+    if (id) assertOrdinaryThread(deps.db, id);
+  }
+
   const ownerUserId = rawRequestInput.ownerUserId ?? LOCAL_OWNER_USER_ID;
 
   const project = requirePublicProjectForThreadCreate(

@@ -120,6 +120,11 @@ Read the installed declarations for exact current signatures.
 - `PluginEnvironments` — `api.experimental_environments`: `register` +
   `recheck` (see backend-events.md, environment providers)
 - `PluginServerAccess` — `api.experimental_serverAccess.register`
+- `BotSubmissionApi` — Core reserves `api.experimental_botSubmissions` for verified Automations callers. Production creation, reservation and protected dispatch are disabled. `lookupReceipt` checks the caller and original intent.
+- `api.experimental_botRuns` lets the owner inspect usage and request a pause in Automations. A stop request stays pending until the host confirms it.
+- `ProtectedPoolRoute` — Account Pooler checks `api.experimental_botRoute` for the authenticated session before routing and sending a model request. A hold prevents forwarding.
+- `api.experimental_nativeExclusions` supplies Chat Importer with the current reader's exclusions for a specific host. An unavailable check blocks discovery and import.
+- Core derives the read-only `PluginAgentToolContext.protectionScope` from the invoking thread. Ordinary threads receive `null`. Plugins cannot use this field to grant access.
 - `ExperimentalPluginTeamApi` — `api.experimental_team`: `listMembers` returns active synced workspace team members
 - `ExperimentalPluginTeamMember` — `{ userId, githubLogin, displayName, handle, avatarUrl, role }` row returned by `api.experimental_team.listMembers`
 - `BotSourceDirectory` — `api.experimental_botSources` lets an eligible source
@@ -388,7 +393,17 @@ Read the installed declarations for exact current signatures.
 - `ThreadChatProps`
 - `UrlLinkProps`
 
+## Caller and view context
+
+- `experimental_getHttpHumanActionContext` reads the request's `ExperimentalHumanActionContext` using `OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY`.
+- `experimental_useViewStateSlot` returns an `ExperimentalViewStateSlot` for the current plugin view. `experimental_useWindowOpenItems` returns `ExperimentalWindowOpenItems` for the current window.
+- `ExperimentalAppOpenIntent` describes what to open. `ExperimentalPageBreadcrumb` describes a link in page navigation.
+- `ExperimentalProjectSidebarRowState` and `ExperimentalProjectSidebarSummaryBadge` describe the project sidebar row and its summary.
+- `PluginRequestError` carries a request error ID and reason.
+
 ## MCP elicitation
+
+- `experimental_createMcpUrlElicitationCoordinator` creates a `McpUrlElicitationCoordinator`. Use `experimental_canonicalMcpUrlElicitationKey` for request identity. `McpUrlElicitationDispatchArgs`, `McpUrlElicitationDecision` and `McpUrlElicitationShortCircuitReason` describe dispatch, the decision and why a request stopped early.
 
 - `McpFormField`, `McpFormContent`, and `McpFormValidation` describe form
   fields, submitted answers, and validation results.

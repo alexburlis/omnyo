@@ -18,6 +18,7 @@ import {
   type ExperimentalAppOpenIntent,
   type ExperimentalPluginNavPanelSidebarProps,
 } from "@omnyo/plugin-sdk/app";
+import { BotUsagePanel } from "./src/bot-usage.js";
 import type { automationRpcContract } from "./src/rpc.js";
 import type {
   BotListItem,
@@ -234,6 +235,19 @@ export function BotsSidebar({
           </button>
         </div>
       ) : null}
+      {currentData?.protectedRuns?.map((run) => (
+        <BotUsagePanel
+          key={run.requestId}
+          run={run}
+          onPause={async () => {
+            try {
+              await rpc.call("bots_pause", { requestId: run.requestId });
+            } finally {
+              load();
+            }
+          }}
+        />
+      ))}
       {errorSources.map((source) => (
         <div key={source.source} className="space-y-1.5 px-2">
           <p role="alert" className="text-xs text-destructive-text">
@@ -250,6 +264,7 @@ export function BotsSidebar({
       ))}
       {currentData !== null &&
       currentData.bots.length === 0 &&
+      !currentData.protectedRuns?.length &&
       !profiles.data?.profiles.length &&
       errorSources.length === 0 ? (
         <p className="px-2 py-4 text-xs text-muted-foreground">

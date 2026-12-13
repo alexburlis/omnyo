@@ -688,7 +688,13 @@ export function registerThreadBaseRoutes(
       getRequestPrincipal(context).userId,
     );
 
-    return context.json({ claimed: listNativeSessionClaims(deps.db, query) });
+    return context.json({
+      claimed: listNativeSessionClaims(
+        deps.db,
+        query,
+        getRequestPrincipal(context).userId,
+      ),
+    });
   });
 
   registerThreadGetRoute(app, deps, plugins);
