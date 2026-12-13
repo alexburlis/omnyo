@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -200,6 +202,26 @@ test("the old sign-in owner is retired only after the new worker proves readines
 const profile = String.raw`C:\Users\Test & Example\.omnyo-machines\local`;
 
 const sid = "S-1-5-21-1234-5678-9876-1001";
+
+test("boot registration rejects a missing or outdated profile launcher before requesting approval", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omnyo-boot-profile-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const installed = join(root, "install-machine-windows.mjs");
+
+  const source = new URL(
+    "../apps/server/src/assets/install-machine-windows.mjs",
+    import.meta.url,
+  );
+
+  const prepare = () =>
+    installer.bootRegistrationScript(root, service.hostId, sid);
+
+  assert.throws(prepare, /Reconnect/);
+  await writeFile(installed, "// earlier sign-in launcher");
+  assert.throws(prepare, /Reconnect/);
+  await copyFile(source, installed);
+  assert.match(prepare(), /RegisterTask/);
+});
 
 test("reboot uses one limited worker without a logon trigger, battery cutoff or time limit", () => {
   const task = installer.bootTaskXml(profile, service.hostId, sid);

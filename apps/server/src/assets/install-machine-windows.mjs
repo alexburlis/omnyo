@@ -2093,6 +2093,16 @@ export function bootRegistrationScript(dataDir, hostId, sid) {
   const task = bootTaskXml(dataDir, hostId, sid);
   const name = bootOwner(dataDir).taskName;
 
+  const launcher = join(dataDir, INSTALLER_FILE_NAME);
+
+  if (
+    !existsSync(launcher) ||
+    !readFileSync(launcher).equals(readFileSync(fileURLToPath(import.meta.url)))
+  )
+    throw new InstallError(
+      "The installed Windows launcher is missing or differs from setup. Reconnect this machine to refresh it before enabling boot startup.",
+    );
+
   return `
 $ErrorActionPreference='Stop'
 ${windowsIdentity}
