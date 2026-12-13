@@ -1,6 +1,7 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
+import { OPERATION_PERMISSIONS } from "@omnyo/server-contract/github-app-issuer";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -131,6 +132,76 @@ describe("workspace GitHub App custody", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("limits the machine issuer to a fresh, audited read grant for one repository", async () => {
+    expect(OPERATION_PERMISSIONS.clone).toEqual({
+      metadata: "read",
+      contents: "read",
+    });
+    const store = storage();
+    store.credential.mockResolvedValue(
+      JSON.stringify({
+        baseUrl: "https://omnyo.link",
+        serverId: "s",
+        credential: random(),
+      }),
+    );
+    const token = random();
+
+    const provider = createIntegration(store, async (_url, init) => {
+      expect(JSON.parse(String(init?.body))).toEqual({
+        repository: request.repository,
+        operation: "clone",
+        runId: expect.any(String),
+      });
+
+      return Response.json({
+        token,
+        expiresAt: new Date(Date.now() + 3500000).toISOString(),
+        appId: "123",
+        appSlug: "demo",
+      });
+    });
+
+    expect(await provider.issueReadToken(request.repository)).toBe(token);
+    expect(store.audit).toHaveBeenCalledWith("machine-git", {
+      repository: request.repository,
+      operation: "clone",
+      runId: expect.any(String),
+    });
+    expect(JSON.stringify(store.audit.mock.calls)).not.toContain(token);
+  });
+
+  it("rejects expired, overlong and disconnected in-flight machine grants without auditing a success", async () => {
+    const store = storage();
+
+    const account = JSON.stringify({
+      baseUrl: "https://omnyo.link",
+      serverId: "s",
+      credential: random(),
+    });
+
+    const grant = { token: random(), appId: "123", appSlug: "demo" };
+
+    for (const ttl of [-1, 120 * 60_000, 30 * 60_000]) {
+      store.credential.mockResolvedValue(account);
+
+      const provider = createIntegration(store, async () => {
+        if (ttl === 30 * 60_000) store.credential.mockResolvedValue(undefined);
+
+        return Response.json({
+          ...grant,
+          expiresAt: new Date(Date.now() + ttl).toISOString(),
+        });
+      });
+
+      await expect(provider.issueReadToken(request.repository)).rejects.toThrow(
+        ttl === 30 * 60_000 ? "configuration-changed" : "expiry-invalid",
+      );
+    }
+
+    expect(store.audit).not.toHaveBeenCalled();
+  });
+
   it("seals a custom RSA key outside the server archive and pins the repository identity", async () => {
     const dir = await mkdtemp(join(tmpdir(), "omnyo-github-vault-"));
     dirs.push(dir);
@@ -218,7 +289,16 @@ describe("workspace GitHub App custody", () => {
       appId: "123",
       appSlug: "demo",
     });
+    await expect(
+      integration.issueReadToken(request.repository),
+    ).resolves.toEqual(expect.any(String));
+    await expect(integration.issueReadToken("sample/other")).rejects.toThrow(
+      "denied",
+    );
     repo.id++;
+    await expect(
+      integration.issueReadToken(request.repository),
+    ).rejects.toThrow("scope-mismatch");
     await expect(provider.issue(request)).rejects.toThrow("scope-mismatch");
     await integration.remove();
     await expect(readFile(join(dir, file))).rejects.toMatchObject({

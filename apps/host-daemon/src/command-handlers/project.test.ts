@@ -140,6 +140,32 @@ describe("project.clone", () => {
     expect(error).toMatchObject({ code: "target_not_empty" });
   });
 
+  it("keeps a clone grant and its basic authorization value out of progress and errors", async () => {
+    const root = await tempDir();
+    const token = "synthetic-clone-grant";
+    const encoded = Buffer.from(`x-access-token:${token}`).toString("base64");
+    const progress: string[] = [];
+
+    const error = await cloneProject({
+      dataDir: path.join(root, "data"),
+      projectSlug: "project",
+      remoteUrl: path.join(root, token, encoded + ".git"),
+      env: { GH_TOKEN: token },
+      onProgress: (line) => progress.push(line),
+    }).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      code: "git_command_failed",
+      message: expect.stringContaining("[REDACTED]"),
+    });
+    expect(progress.join(" ")).toContain("[REDACTED]");
+
+    for (const secret of [token, encoded]) {
+      expect(progress.join(" ")).not.toContain(secret);
+      expect(String(error)).not.toContain(secret);
+    }
+  });
+
   it("preserves git stderr in a structured clone failure", async () => {
     const root = await tempDir();
     const missingRemote = path.join(root, "missing.git");

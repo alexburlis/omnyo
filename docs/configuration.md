@@ -2632,20 +2632,24 @@ not to git commands an environment provider plugin runs on the machine, which
 use the global value. Project-scoped contributions require daemon protocol 211;
 older daemons update before the server accepts their session.
 
-For non-primary hosts, the built-in GitHub row uses `gh auth token --hostname
-github.com` and `gh api --hostname github.com user` on the server host. It
-supplies `GH_TOKEN`, Git's
-`GIT_CONFIG_*` environment entries for an HTTPS credential helper and SSH URL
-rewrites for github.com, and author/committer identity. The helper expands
-`GH_TOKEN` when Git calls it; no helper file, global Git config, or credential
-store is installed. The primary host continues using its local Git authentication
-unless an explicit global or project `GH_TOKEN` overrides it. A server without a
-local host daemon has no primary host, so every machine receives the built-in
-row. Private email uses
-`<id>+<login>@users.noreply.github.com`.
-A user `GH_TOKEN` overrides the built-in token, and the row shows overridden.
-Tokens obtained from gh are never persisted by the server. Image construction
-and Modal filesystem snapshot settings do not receive these contributions.
+For a managed clone on a private, connected secondary machine, the workspace
+owner can use a GitHub App installed for that repository. Omnyo requests a fresh
+installation token with read-only access to the repository's contents and
+metadata. Git receives the token for that clone. The HTTPS helper checks the
+GitHub host and repository path, including when Git rewrites an SSH URL.
+The receiving machine must be trusted. Its administrator can observe the token
+until it expires. Removing access stops future grants.
+
+Automatic access leaves the server's personal GitHub login on the server.
+Terminals, agents, previews and setup scripts receive no automatic token.
+Configure Git identity and push authentication on the machine that runs Git.
+The primary machine keeps its local authentication. When automatic access is
+unavailable, Omnyo supplies no built-in credentials. Git can still use the
+machine's own configuration.
+
+A custom global or project `GH_TOKEN` overrides automatic access. This is a
+regular environment variable. Programs running in its scope can read it and
+use all its permissions. Prefer the GitHub App for private clones.
 
 Use `omnyo machine env list`, `omnyo machine env set NAME [--note text]`, and
 `omnyo machine env unset NAME`; all accept `--project <id>` and `--json`.
@@ -2662,12 +2666,11 @@ are rejected. Project reads return `variables` and `inheritedVariables`, with
 `value: null` and `secret: true` for every row. `builtInGit` reports effective
 GitHub credential readiness.
 
-Automatic GitHub credential forwarding to non-primary hosts is enabled by default. Use
-`omnyo settings general machineGitCredentialsEnabled false` to stop forwarding the
-server gh credentials to machines; `true` enables them again. In Settings →
-Environment variables, the automatic GH_TOKEN switch controls the same setting.
-This does not log the server out or suppress an explicit custom GH_TOKEN.
-Changes apply to new turns, setup commands and terminals.
+Automatic access for remote clones is enabled by default. Change it with the
+automatic GH_TOKEN switch in Settings → Environment variables or run
+`omnyo settings general machineGitCredentialsEnabled false`. Use `true` to
+enable it again. The setting affects future clones. Custom variables are managed
+separately.
 
 ## Modal machines
 

@@ -1,9 +1,6 @@
 import { providerFailureMetadataSchema } from "@omnyo/domain";
-import { getEnvironment, getThread, getProject } from "@omnyo/db";
-import {
-  resolveHostEnvironment,
-  hostEnvironmentRun,
-} from "./host-environment.js";
+import { getEnvironment, getThread } from "@omnyo/db";
+import { resolveHostEnvironment } from "./host-environment.js";
 import { randomUUID } from "node:crypto";
 import {
   type HostDaemonCommand,
@@ -283,13 +280,7 @@ export async function runLiveHostCommand<
                 ? []
                 : await resolveHostEnvironment(deps, {
                     hostId: args.hostId,
-                    run: hostEnvironmentRun(
-                      actorUserId,
-                      environment
-                        ? (getProject(deps.db, environment.projectId)
-                            ?.gitRemoteUrl ?? null)
-                        : null,
-                    ),
+                    run: { actorUserId },
                     projectId: environment?.projectId ?? null,
                   }),
           }

@@ -1,10 +1,7 @@
 import { createCloneProgressReporter } from "./clone-progress.js";
 import type { PluginEnvironmentProviderProgress } from "@omnyo/plugin-sdk/environment-provider";
 import { registerEnvironmentProgressReport } from "../environments/environment-hooks.js";
-import {
-  resolveHostEnvironment,
-  hostEnvironmentRun,
-} from "../hosts/host-environment.js";
+import { resolveHostEnvironment } from "../hosts/host-environment.js";
 import {
   createProjectSource,
   getProjectSourceByHost,
@@ -120,7 +117,7 @@ async function cloneProjectSourceOnHost(
   const contributedEnv = await resolveHostEnvironment(deps, {
     hostId: args.hostId,
     projectId: args.projectId,
-    run: hostEnvironmentRun(args.ownerUserId ?? "", args.remoteUrl),
+    run: { actorUserId: args.ownerUserId ?? "", cloneRemote: args.remoteUrl },
   });
 
   const progress =

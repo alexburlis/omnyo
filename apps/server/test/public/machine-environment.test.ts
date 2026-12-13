@@ -101,6 +101,7 @@ describe("machine environment settings", () => {
         seedPrimaryHost(harness.deps, "local");
 
         const localEnvironment = await resolveHostEnvironment(harness.deps, {
+          run: { actorUserId: "local-owner" },
           hostId: "local",
           projectId: null,
         });
@@ -129,6 +130,7 @@ describe("machine environment settings", () => {
         });
 
         const env = await resolveHostEnvironment(harness.deps, {
+          run: { actorUserId: "local-owner" },
           hostId: "machine",
           projectId: null,
         });
@@ -144,9 +146,10 @@ describe("machine environment settings", () => {
             value: "test-region",
           }),
         );
-        resolver.mockResolvedValueOnce([]);
+        expect(resolver).not.toHaveBeenCalled();
         expect(
           await resolveHostEnvironment(harness.deps, {
+            run: { actorUserId: "local-owner" },
             hostId: "machine",
             projectId: null,
           }),
@@ -159,12 +162,17 @@ describe("machine environment settings", () => {
         await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
         expect(
           await resolveHostEnvironment(harness.deps, {
+            run: { actorUserId: "local-owner" },
             hostId: "machine",
             projectId: null,
           }),
-        ).toContainEqual(
-          expect.objectContaining({ name: "GH_TOKEN", value: "builtin-token" }),
-        );
+        ).toEqual([
+          expect.objectContaining({
+            name: "DEPLOY_REGION",
+            value: "test-region",
+          }),
+        ]);
+        expect(resolver).not.toHaveBeenCalled();
       });
     } finally {
       resolver.mockRestore();
@@ -231,6 +239,7 @@ it("isolates projects on a shared machine and restores global values after remov
     const resolve = async (projectId: string | null) =>
       (
         await resolveHostEnvironment(harness.deps, {
+          run: { actorUserId: "local-owner" },
           hostId: "shared",
           projectId,
         })
@@ -269,6 +278,7 @@ it("isolates projects on a shared machine and restores global values after remov
     ).rejects.toThrow();
     expect(
       await resolveHostEnvironment(harness.deps, {
+        run: { actorUserId: "local-owner" },
         hostId: "local",
         projectId: "project-b",
       }),

@@ -253,3 +253,9 @@ it("replaces an inherited row in place instead of appending the override", async
   expect(screen.getByRole("button", { name: "Remove REGION" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Override REGION" })).toBeNull();
 });
+
+it("shows the server's scoped access status without suggesting personal token forwarding", async () => {
+  await show("not logged in");
+  expect(screen.getByText("Git status")).toBeTruthy();
+  expect(screen.queryByText(/gh auth login/)).toBeNull();
+});

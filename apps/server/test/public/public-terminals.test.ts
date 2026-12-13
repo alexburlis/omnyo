@@ -177,7 +177,7 @@ describe("public terminal routes", () => {
     }
   });
 
-  it("uses global variables everywhere while forwarding automatic credentials only to secondary hosts", async () => {
+  it("opens owner terminals on both hosts without automatic GitHub tokens", async () => {
     const resolve = vi
       .spyOn(gitCredentials, "resolveGitCredentials")
       .mockResolvedValue([
@@ -185,7 +185,7 @@ describe("public terminal routes", () => {
           name: "GH_TOKEN",
           value: "terminal-secret",
           source: { core: "machine-git" },
-          reason: "Server gh login",
+          reason: "Read-only fixture",
         },
       ]);
 
@@ -224,28 +224,13 @@ describe("public terminal routes", () => {
         );
         const pending = await startPendingTerminalOpen(fixture);
         expect(pending.openMessage.contributedEnv).toEqual([
-          ...(!primary
-            ? [
-                {
-                  name: "GH_TOKEN",
-                  value: "terminal-secret",
-                  source: { core: "machine-git" },
-                  reason: "Server gh login",
-                },
-              ]
-            : []),
           expect.objectContaining({
             name: "CUSTOM_TERMINAL",
             value: "terminal-value",
           }),
         ]);
 
-        if (!primary)
-          expect(resolve).toHaveBeenLastCalledWith({
-            principalKey: "local-owner",
-            connectionId: "server-gh",
-            repo: "example/repo",
-          });
+        expect(resolve).not.toHaveBeenCalled();
         acknowledgeTerminalOpen(fixture, pending.openMessage);
         expect((await pending.responsePromise).status).toBe(201);
         expect(

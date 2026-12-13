@@ -23,7 +23,7 @@ interface HostSharingDeps {
   hub: HostIsolationSource;
 }
 
-function activeUseGrants(
+export function activeUseGrants(
   db: DbConnection | DbTransaction,
   hostIds: readonly string[],
 ) {

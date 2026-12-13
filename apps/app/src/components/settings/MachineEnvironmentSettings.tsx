@@ -609,23 +609,11 @@ export function MachineEnvironmentAutomaticRow({
               missing && !overridden ? "text-destructive-text" : undefined
             }
           >
-            {overridden ? (
-              "Overridden by the GH_TOKEN variable below."
-            ) : missing ? (
-              "GitHub is not logged in. Run gh auth login on the server, or add your own GH_TOKEN."
-            ) : git?.status === "logged in" ? (
-              <>
-                Forwarded to other machines using{" "}
-                <code>gh auth token --hostname github.com</code>. The primary
-                machine uses its local Git authentication.
-              </>
-            ) : git?.status === "disabled" ? (
-              "Disabled — no automatic GitHub credentials are sent to other machines."
-            ) : git?.status === "overridden" ? (
-              "The server’s GitHub login will be used after saving."
-            ) : (
-              "Checking the server’s GitHub login…"
-            )}
+            {overridden
+              ? "Your GH_TOKEN overrides automatic access. Programs on receiving machines can read it."
+              : git?.status === "overridden"
+                ? "Save to check GitHub App access."
+                : (git?.statusMessage ?? "Checking GitHub App access…")}
             {projectScope ? (
               <>
                 {" Managed in "}
