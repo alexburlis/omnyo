@@ -1,9 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   findSubmissionReceipt,
-  getEnvironment,
   getTeamMember,
-  getThread,
   type DbConnection,
   insertSubmissionReceipt,
   LOCAL_OWNER_USER_ID,
@@ -29,7 +27,10 @@ import type {
 } from "../../types.js";
 import type { InboxActor } from "../inbox/actor.js";
 import { collectAfterCommit } from "../lib/after-commit.js";
-import { requirePublicThread } from "../lib/entity-lookup.js";
+import {
+  requirePublicThread,
+  requirePublicThreadEnvironment,
+} from "../lib/entity-lookup.js";
 import {
   readAttachmentBytes,
   readAttachmentMetadata,
@@ -283,6 +284,7 @@ async function commitSubmission(
   deps: Pick<AppDeps, "db" | "logger">,
   args: {
     action: SubmissionReceiptRow["action"];
+    review?: AcceptSubmissionArgs;
     create: (tx: DbTransaction) => AcceptedSubmissionEffect;
     digest: string;
     key: SubmissionReceiptKey;
@@ -303,6 +305,13 @@ async function commitSubmission(
           assertWritable();
 
           const existing = findSubmissionReceipt(tx, args.key);
+
+          if (args.review)
+            assertReviewTarget(
+              deps.db,
+              args.review,
+              existing === null ? tx : undefined,
+            );
 
           if (existing !== null) {
             assertSameIntent(existing, args.digest);
@@ -359,33 +368,49 @@ async function commitSubmission(
   return collected.result;
 }
 
+function reviewTargetChanged() {
+  return new ApiError(
+    409,
+    "review_target_changed",
+    "Check the destination chat and account before sending this review.",
+  );
+}
+
 function assertReviewTarget(
-  db: DbConnection | DbTransaction,
+  db: DbConnection,
   args: AcceptSubmissionArgs,
-  checkAudience: boolean,
-): void {
+  insert?: DbTransaction,
+) {
   const { action } = args.request;
 
   if (action.kind !== "thread-message" || !action.diffReview) return;
   const review = action.diffReview;
 
-  const reviewer = reviewIdentity(
-    db,
-    args.ownerUserId ?? LOCAL_OWNER_USER_ID,
-    args.relayUserId,
-  );
+  const ownerUserId = args.ownerUserId ?? LOCAL_OWNER_USER_ID;
+  const reviewer = reviewIdentity(insert ?? db, ownerUserId, args.relayUserId);
 
-  const thread = getThread(db, action.threadId);
-  const environment = getEnvironment(db, review.environmentId);
+  let target;
+
+  try {
+    target = requirePublicThreadEnvironment(db, action.threadId, ownerUserId);
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.status === 404 ||
+        error.body.code === "thread_environment_unavailable")
+    )
+      throw reviewTargetChanged();
+    throw error;
+  }
+
+  const { thread, environment } = target;
 
   if (
-    !thread ||
     args.actor.kind !== "owner" ||
     !reviewer ||
     reviewer.authorId !== review.authorId ||
     reviewer.relayUserId !== review.relayUserId ||
     reviewer.membershipGeneration !== review.membershipGeneration ||
-    !environment ||
     environment.projectId !== review.projectId ||
     environment.hostId !== review.hostId ||
     environment.path !== review.repository ||
@@ -398,15 +423,11 @@ function assertReviewTarget(
     thread.archivedAt !== null ||
     thread.deletedAt !== null
   ) {
-    throw new ApiError(
-      409,
-      "review_target_changed",
-      "Check the destination chat and account before sending this review.",
-    );
+    throw reviewTargetChanged();
   }
 
-  if (checkAudience) {
-    const ids = activeGrants({ db }, { kind: "thread", id: thread.id })
+  if (insert) {
+    const ids = activeGrants({ db: insert }, { kind: "thread", id: thread.id })
       .map((grant) => grant.id)
       .sort();
 
@@ -421,6 +442,8 @@ function assertReviewTarget(
       );
     }
   }
+
+  return thread;
 }
 
 export async function acceptSubmission(
@@ -447,7 +470,8 @@ export async function acceptSubmission(
     submissionId: request.submissionId,
   };
 
-  assertReviewTarget(deps.db, args, false);
+  const reviewedThread = assertReviewTarget(deps.db, args);
+
   const digest = submissionIntentDigest(request);
   const existing = findSubmissionReceipt(deps.db, key);
 
@@ -466,11 +490,9 @@ export async function acceptSubmission(
   }
 
   if (request.action.kind === "thread-message") {
-    const thread = requirePublicThread(
-      deps.db,
-      request.action.threadId,
-      ownerUserId,
-    );
+    const thread =
+      reviewedThread ??
+      requirePublicThread(deps.db, request.action.threadId, ownerUserId);
 
     await verifyDeclaredAttachments(deps, {
       projectId: thread.projectId,
@@ -485,15 +507,12 @@ export async function acceptSubmission(
 
     const committed = await commitSubmission(deps, {
       action: "thread-message",
-      create: (tx) => {
-        assertReviewTarget(tx, args, true);
-
-        return {
-          queuedMessageId: acceptance.insert(tx, { collapseDuplicates: false })
-            .row.id,
-          threadId: thread.id,
-        };
-      },
+      review: args,
+      create: (tx) => ({
+        queuedMessageId: acceptance.insert(tx, { collapseDuplicates: false })
+          .row.id,
+        threadId: thread.id,
+      }),
       digest,
       key,
     });

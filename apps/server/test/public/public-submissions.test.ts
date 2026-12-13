@@ -9,6 +9,7 @@ import {
   createResourceGrant,
   ensureLocalOwnerTeamMember,
   getThread,
+  projects,
   queuedThreadMessages,
   submissionReceipts,
   threads,
@@ -196,47 +197,95 @@ function fileInput(path: string, content: string) {
   ];
 }
 
+async function reviewFixture(harness: TestAppHarness) {
+  ensureLocalOwnerTeamMember(harness.db, { relayUserId: "reviewer" });
+
+  const { threadId, hostId, projectId } = seedBusyThread(harness, "review");
+  const thread = getThread(harness.db, threadId)!;
+
+  const response = await harness.app.request(
+    "/api/v1/submissions/contract?review=1",
+  );
+
+  const { storeId, reviewer } = submissionContractSchema.parse(
+    await readJson(response),
+  );
+
+  expect(reviewer).toMatchObject({
+    authorId: "local-owner",
+    relayUserId: "reviewer",
+  });
+
+  const review = {
+    ...reviewer,
+    projectId,
+    environmentId: thread.environmentId,
+    providerId: thread.providerId,
+    hostId,
+    repository: "/tmp/review",
+    grantIds: [] as string[],
+    notes: [{ id: "note", revision: 1, anchorDigest: "1".repeat(64) }],
+  };
+
+  const request = (diffReview: typeof review) => ({
+    ...messageSubmission({ threadId, storeId, submissionId: SUBMISSION_A }),
+    action: {
+      kind: "thread-message",
+      threadId,
+      diffReview,
+      message: { input: text("reviewed batch") },
+    },
+  });
+
+  return { threadId, projectId, request, review };
+}
+
 describe("submission receipts", () => {
-  it("binds a diff batch to its viewer, repository, chat audience and revisions", () =>
+  it("withholds review receipts and rejects sends when the target is no longer public", () =>
     withTestHarness(async (harness) => {
-      ensureLocalOwnerTeamMember(harness.db, { relayUserId: "reviewer" });
+      const { projectId, threadId, request, review } =
+        await reviewFixture(harness);
 
-      const { threadId, hostId, projectId } = seedBusyThread(harness, "review");
-      const thread = getThread(harness.db, threadId)!;
+      const body = request(review);
 
-      const response = await harness.app.request(
-        "/api/v1/submissions/contract?review=1",
-      );
-
-      const { storeId, reviewer } = submissionContractSchema.parse(
-        await readJson(response),
-      );
-
-      expect(reviewer).toMatchObject({
-        authorId: "local-owner",
-        relayUserId: "reviewer",
-      });
-
-      const review = {
-        ...reviewer,
-        projectId,
-        environmentId: thread.environmentId,
-        providerId: thread.providerId,
-        hostId,
-        repository: "/tmp/review",
-        grantIds: [] as string[],
-        notes: [{ id: "note", revision: 1, anchorDigest: "1".repeat(64) }],
+      const missing = {
+        ...body,
+        action: { ...body.action, threadId: "thr_missing" },
       };
 
-      const request = (diffReview: typeof review) => ({
-        ...messageSubmission({ threadId, storeId, submissionId: SUBMISSION_A }),
-        action: {
-          kind: "thread-message",
-          threadId,
-          diffReview,
-          message: { input: text("reviewed batch") },
-        },
-      });
+      expect((await submit(harness, missing)).code).toBe(
+        "review_target_changed",
+      );
+      expect(
+        (await submit(harness, { ...missing, receiptOnly: true })).code,
+      ).toBe("review_target_changed");
+      expect((await submit(harness, body)).status).toBe(200);
+
+      harness.db
+        .update(projects)
+        .set({ deletedAt: Date.now() })
+        .where(eq(projects.id, projectId))
+        .run();
+
+      for (const payload of [
+        body,
+        { ...body, receiptOnly: true },
+        { ...body, submissionId: SUBMISSION_B },
+      ]) {
+        expect(await submit(harness, payload)).toMatchObject({
+          code: "review_target_changed",
+          status: 409,
+          receipt: null,
+        });
+      }
+
+      expect(queuedCount(harness, threadId)).toBe(1);
+      expect(receiptCount(harness)).toBe(1);
+    }));
+
+  it("binds a diff batch to its viewer, repository, chat audience and revisions", () =>
+    withTestHarness(async (harness) => {
+      const { threadId, request, review } = await reviewFixture(harness);
 
       expect(
         (await submit(harness, { ...request(review), receiptOnly: true })).code,
