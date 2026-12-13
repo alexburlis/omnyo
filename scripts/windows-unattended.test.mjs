@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -385,3 +385,72 @@ test(
     );
   },
 );
+
+test("launcher crashes retry five times, with updates and clean exits handled separately", async () => {
+  const events = [];
+  const codes = [23, 76, 23, 0];
+
+  const result = await installer.superviseLauncher({
+    launch: () => codes.shift(),
+    install: () => events.push("update"),
+    retry: (event) => events.push(event),
+  });
+
+  assert.equal(result, 0);
+  assert.deepEqual(events, [
+    { attempt: 1, code: 23, delayMs: 60000 },
+    "update",
+    { attempt: 2, code: 23, delayMs: 60000 },
+  ]);
+
+  let launches = 0;
+
+  const repeated = await installer.superviseLauncher({
+    launch: () => {
+      launches++;
+
+      return 23;
+    },
+    install: assert.fail,
+    retry: ({ attempt }) => assert.equal(attempt, launches),
+  });
+
+  assert.equal(launches, 6);
+  assert.equal(repeated, 23);
+  await assert.rejects(
+    installer.superviseLauncher({
+      launch: () => 23,
+      retry: () => {
+        throw Error("admission refused");
+      },
+      install: assert.fail,
+    }),
+    /admission refused/,
+  );
+});
+
+test("the supervisor replaces a failed child once and retires after a clean exit", async () => {
+  const starts = [];
+  const retries = [];
+
+  const result = await installer.superviseLauncher({
+    launch() {
+      const child = spawnSync(
+        process.execPath,
+        ["-e", starts.length === 0 ? "process.exit(23)" : "process.exit(0)"],
+        { windowsHide: true },
+      );
+
+      assert.ifError(child.error);
+      starts.push(child.status);
+
+      return child.status;
+    },
+    install: assert.fail,
+    retry: (event) => retries.push(event),
+  });
+
+  assert.equal(result, 0);
+  assert.deepEqual(starts, [23, 0]);
+  assert.deepEqual(retries, [{ attempt: 1, code: 23, delayMs: 60000 }]);
+});

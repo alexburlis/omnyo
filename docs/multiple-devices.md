@@ -211,13 +211,16 @@ Your system Node.js and PATH stay unchanged.
 Windows Task Scheduler runs the boot worker in Session 0 as the enrolling
 user with limited privileges. It uses S4U, which stores no Windows password
 and cannot use Windows credentials for network shares or access encrypted
-files. Account policy must permit batch logon. Setup checks the task, worker
+files. Account policy must permit batch logon. Keep User Account Control
+(UAC) enabled. If Windows grants the task administrator rights, Omnyo refuses
+to start the worker. Setup checks the task, worker
 process, server connection, command admission and automatic updates. A refused
 prompt or failed check stops setup and prints a retry command.
 
-The worker reconnects when the network returns. Task Scheduler retries failures
-after a minute. Stopping the worker through `--stop` disables the task until
-`--start`. The existing launcher applies automatic runtime updates without
+The worker reconnects when the network returns. If the launcher crashes,
+the supervisor retries once a minute up to five times. Task Scheduler handles
+supervisor failures. Stopping the worker through `--stop` disables the task
+until `--start`. The launcher applies automatic runtime updates without
 re-registering the task. For visible browser work, open Omnyo Desktop in
 your signed-in session. Session 0 has no visible desktop. GPU availability
 still depends on the driver and the project's admission checks.

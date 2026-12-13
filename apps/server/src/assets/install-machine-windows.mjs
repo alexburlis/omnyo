@@ -53,6 +53,12 @@ const PENDING_INSTALL_TARBALL_NAME = "host-daemon-pending-install.tgz";
 
 const SERVICE_INSTALL_EXIT_CODE = 76;
 
+const UNSAFE_SESSION_EXIT_CODE = 77;
+
+const CRASH_RETRY_MS = 60_000;
+
+const CRASH_RETRY_LIMIT = 5;
+
 const RECONCILIATION_DIR_NAME = "update-reconciliations";
 
 const INSTALLER_TIMEOUT_MS = 600_000;
@@ -94,6 +100,8 @@ class InstallError extends Error {
     this.details = details;
   }
 }
+
+class UnsafeSessionError extends InstallError {}
 
 function step(text) {
   process.stdout.write(`  > ${text}\n`);
@@ -1232,20 +1240,51 @@ async function runLauncherOnce(dataDir, service) {
   return exit;
 }
 
+export async function superviseLauncher({ launch, install, retry }) {
+  let failures = 0;
+
+  for (;;) {
+    const started = Date.now();
+    const code = await launch();
+
+    if (code === SERVICE_INSTALL_EXIT_CODE) {
+      await install();
+      continue;
+    }
+
+    if (code === 0 || !retry) return code;
+
+    if (Date.now() - started >= CRASH_RETRY_LIMIT * CRASH_RETRY_MS)
+      failures = 0;
+
+    if (failures === CRASH_RETRY_LIMIT) return code;
+    failures += 1;
+    await retry({ attempt: failures, code, delayMs: CRASH_RETRY_MS });
+  }
+}
+
 async function runDaemon(dataDir, service) {
   mkdirSync(join(dataDir, "logs"), { recursive: true });
 
-  for (;;) {
-    const code = await runLauncherOnce(dataDir, service);
-
-    if (code !== SERVICE_INSTALL_EXIT_CODE) {
-      process.exitCode = code;
-
-      return;
-    }
-
-    await installPendingRuntime(dataDir, service);
+  async function retry({ attempt, code, delayMs }) {
+    writeFileSync(
+      join(dataDir, "logs", "machine-service.log"),
+      `${new Date().toISOString()} Launcher exited with code ${code}. Retrying in one minute (${attempt}/${CRASH_RETRY_LIMIT}).\n`,
+      { flag: "a" },
+    );
+    await delay(delayMs);
+    await assertInstallationAdmission(
+      dataDir,
+      join(packageRoot(service.npmPrefix), "dist", "state-admission.mjs"),
+      true,
+    );
   }
+
+  process.exitCode = await superviseLauncher({
+    launch: () => runLauncherOnce(dataDir, service),
+    install: () => installPendingRuntime(dataDir, service),
+    retry: service.startupOwner?.mode === "boot" ? retry : null,
+  });
 }
 
 async function readManagementStatus(dataDir, service) {
@@ -2033,12 +2072,14 @@ async function workerSid(requireBackground = false) {
       "-Command",
       windowsIdentity +
         `
-if($admin -or (${requireBackground ? "$true" : "$false"} -and [Diagnostics.Process]::GetCurrentProcess().SessionId -ne 0)){exit 1}
+if($admin -or (${requireBackground ? "$true" : "$false"} -and [Diagnostics.Process]::GetCurrentProcess().SessionId -ne 0)){exit ${UNSAFE_SESSION_EXIT_CODE}}
 [Console]::Write($sid)`,
     ],
     { windowsHide: true },
-  ).catch(() => {
-    throw new InstallError(
+  ).catch((error) => {
+    if (error.code !== UNSAFE_SESSION_EXIT_CODE)
+      throw new InstallError("Could not verify the Windows worker account.");
+    throw new UnsafeSessionError(
       requireBackground
         ? "The worker requires a limited Windows background session."
         : "Run Omnyo setup from regular, non-administrator PowerShell.",
@@ -2541,6 +2582,9 @@ async function runLifecycle(options) {
     return;
   }
 
+  if (options.action === "run" && service.startupOwner?.mode === "boot")
+    await workerSid(true);
+
   await assertInstallationAdmission(
     dataDir,
     join(packageRoot(service.npmPrefix), "dist", "state-admission.mjs"),
@@ -2556,7 +2600,6 @@ async function runLifecycle(options) {
     );
 
   if (options.action === "run") {
-    if (service.startupOwner?.mode === "boot") await workerSid(true);
     await runDaemon(dataDir, service);
 
     return;
@@ -2913,6 +2956,7 @@ if (isMainModule()) {
       for (const line of error.details) process.stderr.write(`     ${line}\n`);
     }
 
-    process.exitCode = 1;
+    process.exitCode =
+      error instanceof UnsafeSessionError ? UNSAFE_SESSION_EXIT_CODE : 1;
   });
 }
