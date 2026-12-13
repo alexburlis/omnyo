@@ -1,3 +1,5 @@
+import { connectorOperation } from "./bot-connector-catalog.js";
+
 const github = { pluginId: "workspace-github", minimum: "0.2.3" };
 
 export const botOperations = {
@@ -26,7 +28,7 @@ export const botOperations = {
 export function mapping(operation: string) {
   return Object.hasOwn(botOperations, operation)
     ? botOperations[operation as keyof typeof botOperations]
-    : null;
+    : connectorOperation(operation);
 }
 
 export function watchTarget(scope: {

@@ -589,10 +589,23 @@ describe("bot access", () => {
   });
 });
 
-async function accessPanel() {
+async function accessPanel(intake = false) {
   const f = fixture();
   const input = request();
   input.scope.operation = "sentry.issues.summary";
+
+  if (intake) {
+    input.scope.operation = "github.events.receive";
+    input.scope.unattended = true;
+    input.scope.rule = { id: "investigate", revision: 2 };
+
+    if (f.state.evidence.kind === "connected")
+      f.state.evidence = {
+        ...f.state.evidence,
+        operations: [input.scope.operation],
+      };
+  }
+
   await f.draft(input);
 
   const close = vi.fn(),
@@ -625,6 +638,30 @@ async function accessPanel() {
 
   return { f, input, show, review, open, close, click };
 }
+
+it("requires a dated connector grant and never exposes it as a read", async () => {
+  const { f, show, input, click } = await accessPanel(true);
+  show();
+  await click("Allow for this rule");
+  const field = screen.getByLabelText("Access expires");
+  expect(document.activeElement).toBe(field);
+  expect((await f.draft(input)).grant).toBeNull();
+  fireEvent.change(field, { target: { value: "2040-01-01T10:00" } });
+  await click("Allow for this rule");
+  await screen.findByText(/Grant · active/);
+  const granted = await f.draft(input);
+  expect(granted.grant?.duration).toBe("rule");
+  expect(screen.queryByText("Test read")).toBeNull();
+  expect(() => f.call(granted, "read")).toThrow();
+  await expect(
+    f.rpc.bot_access_test(decision(granted), owner),
+  ).rejects.toThrow();
+  expect(f.test).not.toHaveBeenCalled();
+  await click("Revoke");
+  await screen.findByText(/Grant · revoked/);
+  f.reopen();
+  expect((await f.draft(input)).grant?.state).toBe("revoked");
+});
 
 it("preserves the draft when the owner cancels installation or connection and rejects the wrong organization", async () => {
   const { f, input, show, open, close, click } = await accessPanel();
@@ -767,6 +804,7 @@ it("requires a specific pull before saving a background check request and keeps 
   fireEvent.change(resource, { target: { value: "github:37:acme/web#84" } });
   fireEvent.click(submit);
   await waitFor(() => expect(select).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0]?.[0].scope).not.toHaveProperty("connector");
   expect(save).toHaveBeenCalledWith({
     ...input,
     scope: {

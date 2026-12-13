@@ -87,6 +87,7 @@ it
     "new-attempt",
     "reassigned",
     "events",
+    "connector-revoked",
     "manual-first",
     "rule-first",
     "scheduled",
@@ -342,6 +343,7 @@ it
               ...api,
               experimental_botSources: registration.directory,
               experimental_botSubmissions: core,
+              experimental_connectorReady: () => true,
               experimental_investigations: port(row.id, {
                 ...api,
                 experimental_botSources: registration.directory,
@@ -780,6 +782,7 @@ it
             "new-attempt",
             "reassigned",
             "events",
+            "connector-revoked",
             "manual-first",
             "rule-first",
           ].includes(scenario)
@@ -2272,7 +2275,8 @@ it
               const choice = v.choices.find((c) => c.level === level)!;
               expect(choice.reason).toBeNull();
               expect(choice.digest).toBeTruthy();
-              await review({
+
+              return review({
                 kind: "enable",
                 level,
                 digest: choice.digest,
@@ -2312,12 +2316,78 @@ it
             await next();
             await sweep(1);
             expect(turns).toHaveLength(2);
-            await enable("investigate");
+            const activeRule = await enable("investigate");
+            let withdrawIntake: (() => Promise<unknown>) | undefined;
+
+            if (scenario === "events" || scenario === "connector-revoked") {
+              const intake = { ...watchKey, operationId: "intake" };
+              await rpc("bot_access_save", {
+                ...intake,
+                required: true,
+                scope: {
+                  profileId: "bot-0",
+                  workspaceId: "workspace",
+                  assignmentId: "a",
+                  generation: 1,
+                  assignmentRevision: 1,
+                  audience: "private",
+                  hostId: host.id,
+                  operation: "github.events.receive",
+                  resourceId: "github:37:acme/web#84",
+                  organizationId: "42",
+                  accountId: "personal:9",
+                  purpose: "Receive failed checks",
+                  unattended: true,
+                  rule: { id: rule.triggerId, revision: activeRule.revision },
+                },
+              });
+
+              const reviewIntake = (await rpc("bot_access_review", intake)) as {
+                connection: { reviewId: string };
+              };
+
+              expect(reviewIntake).toMatchObject({ status: "review" });
+
+              const allowed = (await rpc("bot_access_allow", {
+                ...intake,
+                reviewId: reviewIntake.connection.reviewId,
+                duration: "rule",
+                expiresAt: Date.now() + 3600000,
+              })) as { grant: { id: string; revision: number } };
+
+              expect(allowed).toMatchObject({ status: "ready" });
+              withdrawIntake = () =>
+                rpc("bot_access_revoke", {
+                  ...intake,
+                  grantId: allowed.grant.id,
+                  grantRevision: allowed.grant.revision,
+                });
+            }
+
             const latest = await next();
 
-            if (["stale", "new-attempt", "reassigned"].includes(scenario)) {
+            if (
+              [
+                "stale",
+                "new-attempt",
+                "reassigned",
+                "connector-revoked",
+              ].includes(scenario)
+            ) {
               beforePlacementAck = async () => {
                 beforePlacementAck = undefined;
+
+                if (scenario === "connector-revoked") {
+                  await withdrawIntake!();
+                  expect(
+                    db
+                      .prepare("SELECT phase FROM bot_connector_requests")
+                      .pluck()
+                      .all(),
+                  ).toEqual(["stopped"]);
+
+                  return;
+                }
 
                 if (scenario === "new-attempt") {
                   await next();
@@ -2405,6 +2475,19 @@ it
             }
 
             await sweep(2);
+            expect(
+              db
+                .prepare(`SELECT r.phase, e.phase AS result FROM bot_connector_admissions c
+              JOIN bot_connector_requests r USING (request)
+              JOIN bot_event_receipts e ON e.receipt=c.event_receipt`)
+                .all(),
+            ).toEqual([{ phase: "admitted", result: "done" }]);
+            expect(
+              db
+                .prepare("SELECT count(*) FROM bot_connector_outbox")
+                .pluck()
+                .get(),
+            ).toBe(0);
             expect(turns).toHaveLength(3);
             expect((await review({ kind: "view" })).status).toContain(
               "lint failed",

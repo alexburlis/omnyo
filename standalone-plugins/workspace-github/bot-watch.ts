@@ -122,6 +122,7 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
       if (
         scope.operation !== "github.checks.read" &&
         scope.operation !== "github.reviews.read" &&
+        scope.operation !== "github.events.receive" &&
         scope.operation !== "github.diff.read" &&
         scope.operation !== "github.logs.read"
       )
@@ -151,6 +152,7 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
       }
     },
     async test(scope: WatchScope, revision: string, authorize: () => void) {
+      if (scope.operation === "github.events.receive") throw new WatchHold(accessHold);
       const source = await connection(scope, signal);
 
       if (revision !== source.connectionRevision) throw new WatchHold(accessHold);

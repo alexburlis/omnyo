@@ -805,6 +805,7 @@ export function createPluginApi(options: {
       >
     | undefined;
   verifiedBuild?: () => string | null;
+  connectorReady?: () => boolean;
   githubApp?: import("../github-app/provider.js").GitHubAppTokenProvider;
   pluginId: string;
   logger: ServerLogger;
@@ -2306,6 +2307,8 @@ export function createPluginApi(options: {
         }
       : {}),
     pluginId,
+    experimental_connectorReady: () =>
+      isActive() && options.connectorReady?.() === true,
     log,
     experimental_reportError(error, report) {
       assertLive();

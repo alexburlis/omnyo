@@ -39,6 +39,7 @@ import { BotHome } from "./bot-home";
 import { BotSchedulePanel } from "./src/bot-schedule-panel.js";
 import { SuggestionsPanel } from "./src/bot-suggestion-inbox.js";
 import { BotsSidebar } from "./bots-sidebar";
+import { ConnectorReply } from "./src/bot-connector-reply.js";
 import { AutomationDetailView } from "./detail-view";
 import {
   AutomationOverviewView,
@@ -1320,7 +1321,9 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
       </AutomationsPageFrame>
     );
 
-  if (route === "import" || (route === "copies" && second)) {
+  const replyId = route === "replies" && first && !second ? first : null;
+
+  if (replyId || route === "import" || (route === "copies" && second)) {
     return (
       <AutomationsPageFrame fill={false}>
         <Button
@@ -1332,7 +1335,9 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
           <Icon name="ChevronLeft" aria-hidden />
           Bots
         </Button>
-        {route === "import" ? (
+        {replyId ? (
+          <ConnectorReply key={replyId} replyId={replyId} />
+        ) : route === "import" ? (
           <WorkflowIntake shareId={first} />
         ) : (
           <WorkflowCopies key={subPath} projectId={first} importId={second} />

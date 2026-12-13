@@ -2521,6 +2521,17 @@ export interface ExperimentalPluginTeamApi {
 
 /** Metadata and receipts only. Secrets and read results stay with the issuer. */
 export interface BotSourceScope {
+  /** Reviewed installation metadata. The issuer retains the named credential. */
+  connector?:
+    | {
+        installationId: string;
+        connectionId: string;
+        credentialKey: string;
+        actors: readonly string[];
+        events: readonly string[];
+        details: Readonly<Record<string, string>>;
+      }
+    | undefined;
   profileId: string;
   assignmentRevision: number;
   principalId: string;
@@ -2885,6 +2896,8 @@ export interface PluginApi {
   readonly experimental_nativeExclusions?: (
     hostId: string,
   ) => readonly string[];
+  /** Live only after activation and stabilization, until replacement starts. */
+  readonly experimental_connectorReady?: () => boolean;
   /** The plugin's own id (namespaces storage, routes, commands). */
   readonly pluginId: string;
   /** Leveled, plugin-scoped logger. */

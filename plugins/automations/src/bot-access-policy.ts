@@ -1,3 +1,5 @@
+import { checkConnectorRule } from "./bot-connector-policy.js";
+import { connectorOperation } from "./bot-connector-catalog.js";
 import { watchTarget } from "./bot-operation-catalog.js";
 import type { BotAccessPolicy } from "./bot-access.js";
 import { localSchema } from "./bot-profile-contract.js";
@@ -32,8 +34,13 @@ export function assignmentPolicy(db: Db): BotAccessPolicy {
 
       if (local.hostId && local.hostId !== scope.hostId) return "host-policy";
 
+      const connector = connectorOperation(scope.operation);
+
+      if (scope.connector && !connector) return "rule-changed";
+
       if (
         (scope.unattended &&
+          !connector &&
           !watchTarget(scope) &&
           !(
             local.ceiling === "schedule" &&
@@ -52,6 +59,26 @@ export function assignmentPolicy(db: Db): BotAccessPolicy {
       )
         return "action-ceiling";
       const rule = scope.rule;
+
+      if (connector) {
+        if (!scope.unattended || !rule) return "rule-changed";
+
+        if (scope.operation === "github.events.receive") {
+          return !scope.connector && checkConnectorRule(db, scope, Date.now())
+            ? "allowed"
+            : "rule-changed";
+        }
+
+        if (
+          !scope.connector ||
+          rule.id !== "installation-" + scope.connector.installationId
+        )
+          return "rule-changed";
+
+        return local.ceiling === "schedule" && local.backgroundLimit > 0
+          ? "allowed"
+          : "action-ceiling";
+      }
 
       if (
         rule &&

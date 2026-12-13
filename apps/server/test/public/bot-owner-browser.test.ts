@@ -3,7 +3,7 @@ import { executeAttentionCommand } from "../../src/services/interactions/thread-
 import { seedThread } from "../helpers/seed.js";
 import { getAppSettings, setAppSettings } from "@omnyo/db";
 import { resolve } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { installProjectMemory } from "../helpers/bot-memory.js";
 import { startTestServer } from "../helpers/test-app.js";
 
@@ -716,6 +716,196 @@ it.skipIf(!modulePath || !dist)(
       }
     } finally {
       await server.close();
+    }
+  },
+  180000,
+);
+
+it.skipIf(!modulePath || !dist)(
+  "reviews setup and recovers one uncertain reply with the SQLite connector fixture in the compiled app",
+  async () => {
+    const { createFakePluginHost } = await import("@omnyo/plugin-sdk/testing");
+
+    const fixture = (name: string) =>
+      new URL(
+        "../../../../plugins/automations/src/" + name + ".ts",
+        import.meta.url,
+      ).pathname;
+
+    type Host = ReturnType<typeof createFakePluginHost>;
+
+    const { reviewedInbox } = await vi.importActual<{
+      reviewedInbox(host: Host): Promise<{
+        now: number;
+        call(method: string, input: unknown): Promise<unknown>;
+        live: { list(operation: string): unknown[] };
+      }>;
+    }>(fixture("connector-owner-fixture"));
+
+    const { connectorFixture } = await vi.importActual<{
+      connectorFixture(): {
+        attach(api: Host["api"]): {
+          seed(): string;
+          read(id: string): Promise<unknown>;
+          change(input: unknown): Promise<unknown>;
+        };
+        calls: unknown[];
+        outcomes: unknown[];
+        evidence(index: number, status: "delivered"): unknown;
+      };
+    }>(fixture("bot-connector-fixture"));
+
+    const setupHost = createFakePluginHost({ pluginId: "automations" });
+    const replyHost = createFakePluginHost({ pluginId: "automations" });
+    const server = await startOwnerServer();
+
+    try {
+      const installed = await server.pluginService.install(
+        "builtin:automations",
+        { kind: "root" },
+      );
+
+      expect(installed.status, installed.statusDetail ?? undefined).toBe(
+        "running",
+      );
+      const browser = await launchBrowser();
+
+      try {
+        const owner = await browser.newPage();
+        owner.setDefaultTimeout(15000);
+
+        const button = (name: string) =>
+          owner.getByRole("button", { name, exact: true });
+
+        const heading = (name: string) =>
+          owner.getByRole("heading", { name, exact: true });
+
+        await owner.goto(server.baseUrl + "/settings/bot-access");
+        await owner
+          .getByLabel("Local access token")
+          .fill(server.localAuthToken);
+        await button("Continue").press("Enter");
+        await button("Request access").press("Enter");
+        await owner.getByText("Trusted devices", { exact: true }).waitFor();
+        const app = server.baseUrl + "/plugins/automations/automations/";
+        const setup = await reviewedInbox(setupHost);
+        const replies = connectorFixture();
+
+        const service = replies.attach({
+          ...replyHost.api,
+          experimental_connectorReady: () => true,
+        });
+
+        const id = service.seed();
+
+        type RequestRoute = {
+          request(): { url(): string; postDataJSON(): { replyId?: string } };
+          fulfill(response: { json: unknown }): Promise<void>;
+        };
+
+        await owner.route(
+          /\/rpc\/(bot_access_(review|allow)|bot_connector_setup|bot_reply_(read|change))$/,
+          async (route: RequestRoute) => {
+            const request = route.request();
+            const method = request.url().split("/").at(-1)!;
+            const input = request.postDataJSON();
+
+            const result =
+              method === "bot_reply_read"
+                ? await service.read(input.replyId!)
+                : method === "bot_reply_change"
+                  ? await service.change(input)
+                  : await setup.call(method, input);
+
+            await route.fulfill({ json: { ok: true, result } });
+          },
+        );
+        await owner.goto(app + "access/web/install-a/1");
+        await owner
+          .getByText("Change source or resource", { exact: true })
+          .press("Enter");
+        expect(await owner.getByLabel(/Allowed sender IDs/).inputValue()).toBe(
+          "U2",
+        );
+        await owner
+          .getByText("Change source or resource", { exact: true })
+          .press("Enter");
+        const expiration = new Date(setup.now + 3600000);
+        await owner
+          .getByLabel("Access expires")
+          .fill(
+            new Date(
+              expiration.valueOf() - expiration.getTimezoneOffset() * 60000,
+            )
+              .toISOString()
+              .slice(0, 16),
+          );
+        await button("Allow for this rule").press("Enter");
+        await button("Try local example").press("Enter");
+        await owner.getByText(/No work started/).waitFor();
+        expect(setup.live.list("slack.events.receive")).toHaveLength(0);
+        await button("Enable new events").press("Enter");
+        await button("Pause new events").press("Enter");
+        await button("Enable new events").waitFor();
+        expect(setup.live.list("slack.events.receive")).toHaveLength(0);
+        await owner.goto(app + "replies/" + id);
+
+        for (const width of [360, 710, 1280]) {
+          await owner.setViewportSize({ width, height: 800 });
+
+          for (const colorScheme of ["dark", "light"]) {
+            await owner.emulateMedia({ colorScheme });
+            await button("Review draft").press("Enter");
+            const title = heading("Approve this exact reply?");
+            await title.waitFor();
+            await owner.getByText(/Everyone in #releases/).waitFor();
+            expect(
+              await button("Approve for #releases").evaluate(
+                (el: HTMLElement) => {
+                  const box = el.getBoundingClientRect();
+
+                  return (
+                    box.left >= 0 &&
+                    box.right <= innerWidth + 1 &&
+                    el.scrollWidth <= el.clientWidth + 1
+                  );
+                },
+              ),
+            ).toBe(true);
+            await title.press("Escape");
+            await button("Review draft").waitFor();
+          }
+        }
+
+        expect(replies.calls).toHaveLength(0);
+        await owner.emulateMedia({ forcedColors: "active" });
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "200%";
+        });
+        await button("Review draft").press("Enter");
+        await button("Approve for #releases").press("Enter");
+        await button("Send to #releases").waitFor();
+        expect(replies.calls).toHaveLength(0);
+        await button("Send to #releases").press("Enter");
+        await button("Leave on hold").press("Enter");
+        await heading("Delivery still on hold").waitFor();
+        await owner.reload();
+        await heading("Delivery unconfirmed").waitFor();
+        expect(await button("Send to #releases").count()).toBe(0);
+        expect(replies.calls).toHaveLength(1);
+        replies.outcomes.push(replies.evidence(0, "delivered"));
+        await button("Check receipt").press("Enter");
+        await heading("Delivered once").waitFor();
+        expect(replies.calls).toHaveLength(1);
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      await Promise.all([
+        setupHost.harness.dispose(),
+        replyHost.harness.dispose(),
+        server.close(),
+      ]);
     }
   },
   180000,

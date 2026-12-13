@@ -160,3 +160,76 @@ it("passes an immutable read only between the live registered issuer and Automat
   await expect(source.directory.read(input)).rejects.toThrow();
   expect(reader).toHaveBeenCalledOnce();
 });
+
+it.each(["omnyo--slack-bot", "omnyo--linear-bot", "tasks"])(
+  "pins the active Automations identity for %s without exposing adapters",
+  (id) => {
+    const owner = installation("automations");
+
+    const peer = {
+      ...installation(id),
+      sourceBuiltinName: id.replace(/^omnyo--/u, ""),
+    };
+
+    const other = installation("workspace-github");
+    const rows = [owner, peer, other];
+    const live = new Map<string, object>();
+
+    const registry = createBotSourceRegistry({
+      catalog: rows.map((row) => ({
+        name: row.sourceBuiltinName,
+        pluginId: row.id,
+      })),
+      installed: (id) => rows.find((row) => row.id === id),
+      active: (id) => ({ handle: live.get(id), status: "running" }),
+      activeGrantSession: () => true,
+      checkScope: () => "allowed",
+    });
+
+    function activate(row: typeof owner) {
+      const candidate = registry.candidate(row, row);
+      const handle = {};
+      candidate.bind(handle, row.id);
+      live.set(row.id, handle);
+
+      return candidate.directory;
+    }
+
+    const source = activate(peer);
+    const current = () => source.inspect(owner.id, "0.1.0");
+    expect(current().kind).toBe("unavailable");
+    const automation = activate(owner);
+    automation.register({
+      contract: "scoped-read-v1",
+      describe: async () => ({ kind: "denied" }),
+      test: async () => {},
+      read: async () => {
+        throw new Error("Unexpected read");
+      },
+      cancel: async () => {},
+      reconcile: async () => "unknown",
+    });
+    const value = current();
+    expect(value).toMatchObject({
+      kind: "active",
+      pluginId: owner.id,
+      adapter: null,
+    });
+    expect(automation.inspect(owner.id, "0.1.0")).toMatchObject({
+      adapter: { contract: "scoped-read-v1" },
+    });
+    expect(activate(other).inspect(owner.id, "0.1.0").kind).toBe("untrusted");
+    expect(source.inspect(other.id, "0.1.0").kind).toBe("untrusted");
+    activate(owner);
+    const replacement = current();
+    expect(replacement.kind).toBe("active");
+
+    if (value.kind === "active" && replacement.kind === "active")
+      expect(replacement.registrationId).not.toBe(value.registrationId);
+    owner.enabled = false;
+    expect(current().kind).toBe("disabled");
+    owner.enabled = true;
+    activate(peer);
+    expect(current().kind).toBe("host-unavailable");
+  },
+);

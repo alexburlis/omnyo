@@ -60,6 +60,19 @@ import {
   registerBotEvents,
   type BotEventOwnerFactory,
 } from "./bot-events.js";
+import {
+  createConnectorRegistry,
+  connectorEventMigration,
+} from "./bot-connector-owner.js";
+import {
+  registeredConnectors,
+  connectorSetupMigration,
+} from "./connector-issuers.js";
+import { connectorMigration } from "./bot-connector-intake.js";
+import {
+  registerConnectorRuntime,
+  type ConnectorOwners,
+} from "./connector-runtime.js";
 import { productionEvents, eventRequest } from "./bot-event-investigation.js";
 import { registerSuggestions, suggestionMigration } from "./bot-suggestions.js";
 import { productionSuggestions } from "./bot-suggestion-platform.js";
@@ -83,6 +96,10 @@ export default async function plugin(api: PluginApi) {
 export async function installAutomations(
   api: PluginApi,
   createEventOwners?: BotEventOwnerFactory,
+  connectorOwners?: (
+    active: ConnectorOwners["access"],
+    live: ReturnType<typeof registeredConnectors>,
+  ) => ConnectorOwners,
 ) {
   const settings = api.settings.define({
     scriptHostId: {
@@ -119,6 +136,9 @@ export async function installAutomations(
     botScheduleMigration,
     botEventMigration,
     suggestionMigration,
+    connectorMigration,
+    connectorEventMigration,
+    connectorSetupMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -143,7 +163,10 @@ export async function installAutomations(
   const imports = createWorkflowImports(api, db, openSeo.select);
   const workflows = createWorkflowDispatch(api, db, imports);
 
+  let connectors: ReturnType<typeof registerConnectorRuntime> | undefined;
+
   const access = createBotAccess({
+    withdrawConnector: (id) => connectors?.withdraw(id),
     db,
     directory: api.experimental_botSources,
     policy: assignmentPolicy(db),
@@ -203,11 +226,28 @@ export async function installAutomations(
     workflows,
   });
 
+  const registry = api.experimental_botSources
+    ? createConnectorRegistry(api, db, access)
+    : undefined;
+
+  if (registry) {
+    const live = registeredConnectors(api, db, access, registry.access);
+
+    const owners: ConnectorOwners = connectorOwners?.(live.access, live) ?? {
+      access: live.access,
+    };
+
+    connectors = registerConnectorRuntime(api, db, owners);
+
+    if (owners.attach) api.onDispose(owners.attach(connectors));
+  }
+
   const events = registerBotEvents(
     api,
     db,
     createEventOwners ?? productionEvents(db, api, access, botSchedules),
     botSchedules.runCondition,
+    registry,
   );
 
   const homes = createBotHomes(db, {
@@ -390,6 +430,31 @@ export async function installAutomations(
     transientTurnFailures.delete(thread.id);
     disableAutomationsForDeletedThreadEvent(api, db, thread.id);
   });
+
+  if (connectors) {
+    const inbox = connectors;
+    api.background.service("bot-connector-sweep", {
+      async start(signal) {
+        while (!signal.aborted) {
+          if (api.experimental_connectorReady?.()) {
+            for (const id of inbox.pending()) {
+              if (signal.aborted || !api.experimental_connectorReady?.()) break;
+
+              try {
+                await inbox.dispatch(id);
+              } catch {
+                api.log.error(
+                  "A private connector request could not be verified.",
+                );
+              }
+            }
+          }
+
+          await sleep(SWEEP_INTERVAL_MS, signal);
+        }
+      },
+    });
+  }
 
   api.background.service("bot-event-sweep", {
     async start(signal) {

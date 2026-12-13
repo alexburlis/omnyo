@@ -112,6 +112,7 @@ import {
   type PluginMarketplaceRow,
 } from "@omnyo/db";
 import { ApiError } from "../../errors.js";
+import { signedPluginWebhook } from "@omnyo/server-contract/signed-plugin-webhooks";
 import { toHostRecord } from "../lib/entity-lookup.js";
 import {
   catalogEntryMetadata,
@@ -2507,11 +2508,34 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     getHttpRoute(id, method, path) {
       const normalizedMethod = method.toUpperCase();
 
-      return wireLookup(id, (plugin) =>
-        plugin.handle.httpRoutes.find(
-          (route) => route.method === normalizedMethod && route.path === path,
-        ),
+      const webhook = signedPluginWebhook(
+        normalizedMethod,
+        `/api/v1/plugins/${id}/http${path}`,
       );
+
+      return wireLookup(id, (plugin) => {
+        if (webhook?.builtin) {
+          const row = getInstalledPlugin(deps.db, id);
+
+          if (
+            row?.sourceKind !== "builtin" ||
+            row.sourceBuiltinName !== webhook.builtin ||
+            !row.enabled ||
+            row.removedAt !== null ||
+            !plugin.handle.api.experimental_connectorReady?.()
+          )
+            return undefined;
+        }
+
+        return plugin.handle.httpRoutes.find(
+          (route) =>
+            route.method === normalizedMethod &&
+            route.path === (webhook?.handler ?? path) &&
+            (route.path !== "/webhooks/:hookId" ||
+              id !== "automations" ||
+              webhook !== null),
+        );
+      });
     },
 
     getWebSocketRoute(id, path) {

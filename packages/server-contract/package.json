@@ -10,6 +10,11 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./signed-plugin-webhooks": {
+      "source": "./src/signed-plugin-webhooks.ts",
+      "types": "./src/signed-plugin-webhooks.ts",
+      "default": "./src/signed-plugin-webhooks.ts"
+    },
     "./github-app": {
       "source": "./src/github-app.ts",
       "types": "./src/github-app.ts",

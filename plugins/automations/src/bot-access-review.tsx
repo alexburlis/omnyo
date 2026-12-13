@@ -1,3 +1,10 @@
+import {
+  ConnectorFields,
+  connectorSpecsFor,
+  readInstallation,
+} from "./connector-fields.js";
+import { ConnectorPanel } from "./connector-panel.js";
+import { connectorOperation } from "./bot-connector-catalog.js";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { experimental_useAppNavigate, useRpc } from "@omnyo/plugin-sdk/app";
 import type { BotAssignment, BotProfile } from "./bot-profile-contract.js";
@@ -325,6 +332,8 @@ export function AccessRequestEditor({
     { id: string; name: string }[] | "error" | null
   >(null);
 
+  const connectorSpecs = connectorSpecsFor(request);
+  const spec = connectorSpecs[operation];
   const ask = operation === "private.ask";
   const input = operation === "schedule.input";
 
@@ -363,6 +372,22 @@ export function AccessRequestEditor({
 
         if (!mapping(operation) || busy) return;
         const values = new FormData(event.currentTarget);
+
+        const installation =
+          spec && readInstallation(spec, values, request.revision);
+
+        if (spec && !installation) {
+          setMessage("Enter an allowed sender and select at least one event.");
+          event.currentTarget
+            .querySelector<HTMLInputElement>(
+              String(values.get("actors") ?? "").trim()
+                ? 'input[name="events"]'
+                : 'input[name="actors"]',
+            )
+            ?.focus();
+
+          return;
+        }
 
         const unattended =
           input ||
@@ -414,10 +439,13 @@ export function AccessRequestEditor({
         setBusy(true);
 
         try {
+          const scope = { ...request.scope };
+          delete scope.connector;
+
           const key = await save({
             ...request,
             scope: {
-              ...request.scope,
+              ...scope,
               operation,
               unattended,
               purpose: input
@@ -450,6 +478,7 @@ export function AccessRequestEditor({
               resourceId: ask
                 ? request.projectId
                 : String(values.get("resourceId")),
+              ...installation,
             },
           });
 
@@ -476,6 +505,11 @@ export function AccessRequestEditor({
           }}
         >
           <option value="">Choose a source</option>
+          {Object.keys(connectorSpecs).map((id) => (
+            <option key={id} value={id}>
+              {connectorOperation(id)?.label}
+            </option>
+          ))}
           {Object.entries(botOperations).map(([id, item]) => (
             <option key={id} value={id}>
               {item.label}
@@ -549,22 +583,27 @@ export function AccessRequestEditor({
           </select>
         </label>
       )}
-      {!ask && !input && !investigation && !reviewing && !!rules?.length && (
-        <label>
-          Limit to a linked rule
-          <select
-            name="rule"
-            className="block min-h-11 w-full rounded-md border border-input bg-background"
-          >
-            <option value="">This request</option>
-            {rules.map((rule) => (
-              <option key={rule.id} value={rule.id}>
-                {rule.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      {!spec &&
+        !ask &&
+        !input &&
+        !investigation &&
+        !reviewing &&
+        !!rules?.length && (
+          <label>
+            Limit to a linked rule
+            <select
+              name="rule"
+              className="block min-h-11 w-full rounded-md border border-input bg-background"
+            >
+              <option value="">This request</option>
+              {rules.map((rule) => (
+                <option key={rule.id} value={rule.id}>
+                  {rule.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       {operation === "sentry.issues.summary" && (
         <p>
           Use your Sentry organization slug for the account and organization.
@@ -630,6 +669,17 @@ export function AccessRequestEditor({
       {local && Array.isArray(resources) && !resources.length && (
         <p>No project memories available.</p>
       )}
+      {spec && (
+        <ConnectorFields
+          key={operation}
+          spec={spec}
+          current={
+            request.scope.operation === operation
+              ? request.scope.connector
+              : undefined
+          }
+        />
+      )}
       {(["accountId", "organizationId", "resourceId"] as const)
         .filter((field) =>
           ask
@@ -642,13 +692,12 @@ export function AccessRequestEditor({
         )
         .map((field) => (
           <label key={field} className="block">
-            {
+            {spec?.accounts[field] ??
               {
                 accountId: "Account ID",
                 organizationId: "Organization ID",
                 resourceId: "Resource ID",
-              }[field]
-            }
+              }[field]}
             <Input
               name={field}
               className="min-h-11"
@@ -784,13 +833,18 @@ export function BotAccessReview({
   const path = view && setupPath(view);
   const scope = view?.request.scope;
   const watch = scope && watchTarget(scope);
+  const connector = scope && connectorOperation(scope.operation);
   const grant = view?.grant;
   const connection = view?.connection;
   const step = install ? 1 : connect ? 2 : 3;
 
   async function act(kind: "test" | "revoke" | AccessApproval["duration"]) {
     if (!view || busy) return;
-    const expiresAt = kind === "project" ? Date.parse(expires) : null;
+
+    const expiresAt =
+      kind === "project" || (kind === "rule" && connector)
+        ? Date.parse(expires)
+        : null;
 
     if (
       expiresAt !== null &&
@@ -923,7 +977,11 @@ export function BotAccessReview({
               {scope.unattended
                 ? scope.operation === "private.ask"
                   ? "Scheduled and event model calls · Included account only"
-                  : "Background reads"
+                  : scope.operation === "slack.replies.send"
+                    ? "Owner-approved replies"
+                    : connector
+                      ? "Incoming events"
+                      : "Background reads"
                 : "Interactive only"}
             </p>
             {scope.rule && (
@@ -931,7 +989,16 @@ export function BotAccessReview({
                 Rule · {scope.rule.id} · revision {scope.rule.revision}
               </p>
             )}
-            <p>No posting, edits, worker starts or automatic runs.</p>
+            {scope.connector ? (
+              <ConnectorPanel view={view} refresh={load} />
+            ) : connector ? (
+              <p>
+                Only new failed checks enter this private investigation. No
+                replies are posted.
+              </p>
+            ) : (
+              <p>No posting, edits, worker starts or automatic runs.</p>
+            )}
             {connection && (
               <p>
                 Verified {new Date(connection.validatedAt).toLocaleString()}
@@ -953,7 +1020,7 @@ export function BotAccessReview({
                 select={select}
               />
             )}
-            {!grant && !busy && (
+            {!grant && !busy && (!connector || !!scope.connector) && (
               <details>
                 <summary className="flex min-h-11 cursor-pointer items-center">
                   Change source or resource
@@ -1001,6 +1068,18 @@ export function BotAccessReview({
                       Allow once
                     </Button>
                   )}
+                {connector && (
+                  <label>
+                    Access expires
+                    <Input
+                      type="datetime-local"
+                      className="my-2 min-h-11 min-w-0"
+                      ref={expiryField}
+                      value={expires}
+                      onChange={(event) => setExpires(event.target.value)}
+                    />
+                  </label>
+                )}
                 {scope.rule ? (
                   <Button
                     className={control}
@@ -1052,7 +1131,7 @@ export function BotAccessReview({
                 View checks
               </Button>
             )}
-            {status === "ready" && (
+            {status === "ready" && !connector && (
               <Button
                 className={control}
                 variant="outline"
@@ -1075,7 +1154,10 @@ export function BotAccessReview({
             {grant &&
               (grant.state === "active" || grant.state === "reserved") && (
                 <>
-                  <p>Revoking stops this read in {projectId} only.</p>
+                  <p>
+                    Revoking stops this {connector ? "permission" : "read"} in{" "}
+                    {projectId} only.
+                  </p>
                   <Button
                     className={control}
                     variant="outline"

@@ -23,7 +23,31 @@ const draftKey = z.strictObject({
   revision,
 });
 
+export const connectorOptions = z.strictObject({
+  installationId: routeId,
+  connectionId: routeId,
+  credentialKey: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u),
+  actors: z.array(routeId).min(1).max(64),
+  events: z.array(routeId).min(1).max(32),
+  details: z.partialRecord(
+    z.enum([
+      "appId",
+      "enterpriseId",
+      "transport",
+      "audience",
+      "clientId",
+      "assigneeId",
+      "webhookId",
+      "statusIds",
+      "definition",
+      "version",
+    ]),
+    z.string().max(512),
+  ),
+});
+
 export const requestedScope = z.strictObject({
+  connector: connectorOptions.optional(),
   workspaceId: accessId,
   profileId: accessId,
   assignmentId: accessId,

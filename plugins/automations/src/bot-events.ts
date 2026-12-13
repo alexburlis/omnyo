@@ -315,11 +315,17 @@ export function requireAdmin(caller: Caller, now: number) {
   };
 }
 
+type ConnectorRegistry = Pick<
+  ReturnType<typeof import("./bot-connector-owner.js").createConnectorRegistry>,
+  "reserve" | "current"
+>;
+
 export function createBotEvents(
   db: Db,
   owners: BotEventOwners,
   sources: EventSources,
   now: () => number = Date.now,
+  connectors?: ConnectorRegistry,
 ) {
   function rules(sql: string, ...args: unknown[]) {
     return z
@@ -592,19 +598,32 @@ export function createBotEvents(
             continue;
           const expires = Math.min(p.expiresAt, e.occurredAt + p.maxAgeMs);
           const expired = now() >= expires;
-          db.prepare(`INSERT INTO bot_event_receipts(receipt,request_id,key,revision,action,digest,event,expires,phase,detail)
-          VALUES(?,?,?,?,?,?,?,?,?,?)`).run(
-            receipt,
-            randomUUID(),
-            rule.key,
-            rule.revision,
-            hash([p.assignmentId, p.generation, p.actionId]),
-            digest,
-            JSON.stringify(e),
-            expires,
-            expired ? "expired" : "staged",
-            expired ? "The event expired." : "Waiting for admission.",
-          );
+
+          const save = () =>
+            db
+              .prepare(`INSERT INTO bot_event_receipts(receipt,request_id,key,revision,action,digest,event,expires,phase,detail)
+          VALUES(?,?,?,?,?,?,?,?,?,?)`)
+              .run(
+                receipt,
+                randomUUID(),
+                rule.key,
+                rule.revision,
+                hash([p.assignmentId, p.generation, p.actionId]),
+                digest,
+                JSON.stringify(e),
+                expires,
+                expired ? "expired" : "staged",
+                expired ? "The event expired." : "Waiting for admission.",
+              );
+
+          if (connectors && !expired && e.kind === "github") {
+            if (owners.verify(p, rule.revision, e) !== "current")
+              throw new Error("The verified event changed.");
+            connectors.reserve(
+              { policy: p, revision: rule.revision, event: e, receipt },
+              save,
+            );
+          } else save();
 
           if (expired) status(rule, "The event expired.");
 
@@ -718,6 +737,13 @@ export function createBotEvents(
     return (
       current(rule) &&
       now() < row.expires &&
+      (!connectors ||
+        connectors.current({
+          policy: rule.policy,
+          revision: rule.revision,
+          event: row.event,
+          receipt: row.receipt,
+        })) &&
       owners.verify(rule.policy, rule.revision, row.event) === "current"
     );
   }
@@ -1173,6 +1199,7 @@ export function registerBotEvents(
     target: string,
     verify: () => void,
   ) => Promise<ConditionState>,
+  connectors?: ConnectorRegistry,
 ) {
   let current: ReturnType<typeof createBotEvents>["currentAttempt"] | undefined;
 
@@ -1180,7 +1207,13 @@ export function registerBotEvents(
     db.open && current ? current(requestId) : null,
   );
 
-  const events = createBotEvents(db, owners, eventSources(api));
+  const events = createBotEvents(
+    db,
+    owners,
+    eventSources(api),
+    Date.now,
+    connectors,
+  );
 
   api.rpc.register(
     eventRpc,

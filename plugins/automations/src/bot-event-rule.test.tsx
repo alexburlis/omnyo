@@ -18,6 +18,37 @@ import {
 
 afterEach(cleanup);
 
+it("opens only the active investigation's private intake scope without enabling another rule", async () => {
+  const view = {
+    ...preview(),
+    revision: 3,
+    enabledAt: 1000000,
+    effective: reviewed("investigate"),
+  };
+
+  const call = vi.fn(async () => view);
+  const open = vi.fn(async () => {});
+  render(<RuleReview target={scope} call={call} reviewIntake={open} />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Review GitHub event access" }),
+  );
+  await waitFor(() =>
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: scope.projectId,
+        scope: expect.objectContaining({
+          assignmentId: scope.assignmentId,
+          audience: "private",
+          operation: "github.events.receive",
+          resourceId: "github:44:acme/web#84",
+          rule: { id: scope.triggerId, revision: 3 },
+        }),
+      }),
+    ),
+  );
+  expect(call).toHaveBeenCalledOnce();
+});
+
 function preview(): RuleView {
   return {
     target: scope,

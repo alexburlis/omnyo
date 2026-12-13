@@ -42,6 +42,7 @@ export function targetFor(scope: WatchScope): Target {
     repo.endsWith("/.") ||
     repo.endsWith("/..") ||
     (scope.operation !== "github.checks.read" &&
+      !(scope.operation === "github.events.receive" && scope.unattended && scope.rule) &&
       !(
         scope.operation === "github.reviews.read" &&
         scope.purpose === "private-review" &&

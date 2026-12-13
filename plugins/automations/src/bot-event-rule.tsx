@@ -12,7 +12,12 @@ import {
   maxTestArgs,
   repositoryFile,
 } from "./bot-event-fields.js";
-import { useRpc } from "@omnyo/plugin-sdk/app";
+import { experimental_useAppNavigate, useRpc } from "@omnyo/plugin-sdk/app";
+import type {
+  AccessRequest,
+  botAccessContract,
+} from "./bot-access-contract.js";
+import { githubIntakeRequest } from "./bot-connector-request.js";
 import { Button } from "@/components/ui/button";
 import type {
   Options,
@@ -217,12 +222,27 @@ export function BotEventRules({
 }
 
 export function BotEventRule({ target }: { target: Target }) {
-  const rpc = useRpc<typeof eventRpc & typeof sourceRpc>();
+  const rpc = useRpc<
+    typeof eventRpc & typeof sourceRpc & typeof botAccessContract
+  >();
+
+  const nav = experimental_useAppNavigate();
 
   return (
     <RuleReview
       key={JSON.stringify(target)}
       target={target}
+      reviewIntake={async (request) => {
+        const key = await rpc.call("bot_access_save", request);
+        nav.toPluginPanel("automations", {
+          subPath: [
+            "access",
+            key.projectId,
+            key.operationId,
+            key.revision,
+          ].join("/"),
+        });
+      }}
       waits={() => rpc.call("bot_event_waits", target)}
       call={(input) => rpc.call("bot_event_rule", input)}
     />
@@ -239,7 +259,9 @@ export function RuleReview({
   target,
   call,
   waits,
+  reviewIntake,
 }: {
+  reviewIntake?: (request: AccessRequest) => Promise<void>;
   waits?: () => Promise<WaitChoice[]>;
   target: Target;
   call: (input: RuleInput) => Promise<RuleView>;
@@ -312,6 +334,11 @@ export function RuleReview({
   const initial =
     settings ?? v.choices.find((c) => c.policy?.options)?.policy?.options;
 
+  const intake =
+    v.enabledAt !== null &&
+    v.effective &&
+    githubIntakeRequest(v.effective, v.revision);
+
   const decision = v.decision;
   const last = v.lastReceipt;
 
@@ -341,6 +368,26 @@ export function RuleReview({
           </Button>
         )}
       </div>
+      {intake && reviewIntake && (
+        <Button
+          type="button"
+          className={control}
+          variant="outline"
+          disabled={busy}
+          onClick={() => {
+            setState({ kind: "saving", view: v });
+            void reviewIntake(intake).then(
+              () => setState({ kind: "ready", view: v }),
+              () => {
+                setError("Couldn’t open event access. Refresh this rule.");
+                setState({ kind: "ready", view: v });
+              },
+            );
+          }}
+        >
+          Review GitHub event access
+        </Button>
+      )}
       {v.effective && (
         <details
           onKeyDown={(event) => {

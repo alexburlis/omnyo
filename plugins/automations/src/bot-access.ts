@@ -32,6 +32,7 @@ import type { Db } from "./data.js";
 import { localSchema, proposalSchema } from "./bot-profile-contract.js";
 import { pullTarget, watchTarget } from "./bot-operation-catalog.js";
 import { assignmentRules } from "./bot-access-policy.js";
+import { connectorOperation } from "./bot-connector-catalog.js";
 import { mapping } from "./bot-operations.js";
 
 export interface BotAccessPolicy {
@@ -46,6 +47,7 @@ interface Options {
   db: Db;
   directory?: BotSourceDirectory;
   policy?: BotAccessPolicy;
+  withdrawConnector?: (id: string) => void;
   onGrantChange?: (principal: string) => void;
   now?: () => number;
 }
@@ -121,6 +123,7 @@ export function createBotAccess({
   db,
   directory,
   policy,
+  withdrawConnector,
   onGrantChange,
   now = Date.now,
 }: Options) {
@@ -407,6 +410,13 @@ export function createBotAccess({
     }
   }
 
+  function revoke(grant: StoredGrant, reason: string) {
+    store.revoke(grant, reason, now());
+
+    if (connectorOperation(grant.request.scope.operation))
+      withdrawConnector?.(grant.id);
+  }
+
   const handlers: Handlers = {
     bot_access_memories({ projectId, assignmentId }, context) {
       const { principal, owner, session } = requireAdmin(context, now());
@@ -491,6 +501,8 @@ export function createBotAccess({
       const { scope, binding } = verified;
 
       if (
+        (connectorOperation(scope.operation) &&
+          (input.duration !== "rule" || input.expiresAt === null)) ||
         (scope.operation === "github.reviews.read" &&
           input.duration !== "project") ||
         (input.duration === "rule" && !scope.rule) ||
@@ -508,7 +520,7 @@ export function createBotAccess({
           throw new Error("Reconcile pending reads before renewing.");
 
         if (previous?.state === "active")
-          store.revoke(previous, "Replaced after access review", now());
+          revoke(previous, "Replaced after access review");
 
         store.issue(principal, session, input, binding, now());
       }).immediate();
@@ -520,6 +532,8 @@ export function createBotAccess({
       const { view, verified } = await review(input, context);
 
       if (!verified || view.status !== "ready") changed();
+
+      if (connectorOperation(verified.scope.operation)) changed();
       let tested = false;
 
       const check = () => {
@@ -576,7 +590,9 @@ export function createBotAccess({
 
       if (grant.state !== "revoked") {
         if (grant.revision !== input.grantRevision) changed();
-        store.revoke(grant, "Revoked by granting owner", now());
+        db.transaction(() =>
+          revoke(grant, "Revoked by granting owner"),
+        ).immediate();
         onGrantChange?.(principal);
       }
 
@@ -617,6 +633,7 @@ export function createBotAccess({
     const scope = scopeFor(grant.principal, grant.request);
 
     if (
+      connectorOperation(scope.operation) ||
       grant.revision !== call.grantRevision ||
       grant.connectionRevision !== call.connectionRevision ||
       grant.state === "revoked" ||
@@ -841,6 +858,89 @@ export function createBotAccess({
     };
   }
 
+  function connectionGrants(grant: StoredGrant) {
+    const { scope, projectId } = grant.request;
+
+    if (!scope.connector) changed();
+
+    return store.usage(grant.principal, grant.issuer).filter(({ request }) => {
+      const other = request.scope;
+
+      return (
+        request.projectId === projectId &&
+        other.workspaceId === scope.workspaceId &&
+        other.assignmentId === scope.assignmentId &&
+        other.generation === scope.generation &&
+        other.accountId === scope.accountId &&
+        other.organizationId === scope.organizationId &&
+        other.connector?.installationId === scope.connector?.installationId &&
+        other.connector?.connectionId === scope.connector?.connectionId &&
+        !!connectorOperation(other.operation)
+      );
+    });
+  }
+
+  function disconnect(grant: StoredGrant, context: Context) {
+    const { principal, owner } = requireAdmin(context, now());
+
+    if (
+      grant.principal !== principal ||
+      grant.request.scope.workspaceId !== owner
+    )
+      changed();
+    db.transaction(() => {
+      for (const related of connectionGrants(grant))
+        revoke(related, "Connector disconnected");
+    }).immediate();
+    onGrantChange?.(principal);
+  }
+
+  function connectorGrant(id: string) {
+    const grant = store.find(id);
+
+    if (
+      !grant ||
+      grant.state !== "active" ||
+      grant.duration !== "rule" ||
+      grant.expiresAt === null ||
+      grant.expiresAt <= now()
+    )
+      return;
+    const scope = scopeFor(grant.principal, grant.request);
+    const operation = connectorOperation(scope.operation);
+
+    if (
+      !operation ||
+      operation.pluginId !== grant.issuer ||
+      !scope.rule ||
+      !scope.unattended ||
+      allowed(scope, "execute", grant.sessionId) !== "allowed"
+    )
+      return;
+    const source = inspect(scope.operation);
+
+    if (
+      !sourceReady(source) ||
+      source.pluginId !== grant.issuer ||
+      source.artifact !== grant.artifact ||
+      source.version !== grant.version ||
+      source.adapter.contract !== grant.contract
+    )
+      return;
+
+    const assignment = db
+      .prepare<[string, string, string], { roleRevision: number }>(
+        `SELECT coalesce(a.pinned_revision,p.role_revision) roleRevision
+       FROM bot_assignments a JOIN bot_profiles p ON a.profile_id=p.id
+       WHERE a.id=? AND p.id=? AND p.owner=?`,
+      )
+      .get(scope.assignmentId, scope.profileId, scope.workspaceId);
+
+    if (!assignment) return;
+
+    return { grant, scope, roleRevision: assignment.roleRevision };
+  }
+
   function watchGrant(grant: StoredGrant) {
     const scope = scopeFor(grant.principal, grant.request);
 
@@ -941,6 +1041,9 @@ export function createBotAccess({
 
   return {
     handlers,
+    connectorGrant,
+    connectionGrants,
+    disconnect,
     resolveJob,
     prepare,
     verifyForExecution,

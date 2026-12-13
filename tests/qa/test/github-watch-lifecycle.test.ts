@@ -1,5 +1,6 @@
 import { createBotSourceRegistry } from "../../../apps/server/src/services/plugins/bot-source-registry.js";
 import { createBotAccess } from "../../../plugins/automations/src/bot-access.js";
+import { requestedScope } from "../../../plugins/automations/src/bot-access-contract.js";
 import { assignmentPolicy } from "../../../plugins/automations/src/bot-access-policy.js";
 import { botAccessMigration } from "../../../plugins/automations/src/bot-access-store.js";
 import { profileMigration } from "../../../plugins/automations/src/bot-profile-store.js";
@@ -192,7 +193,7 @@ async function grantedWatch() {
       operationId: "watch-request",
       revision: 1,
       required: true,
-      scope: { ...request, rule: null },
+      scope: requestedScope.parse({ ...request, rule: null }),
     },
     admin,
   );

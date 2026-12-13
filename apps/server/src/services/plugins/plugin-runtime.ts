@@ -3040,6 +3040,10 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
         investigations,
       }),
       verifiedBuild: registration.verifiedBuild,
+      connectorReady: () =>
+        !stopping.signal.aborted &&
+        !stabilizingPluginIds.has(row.id) &&
+        statuses.get(row.id)?.status === "running",
       ...(githubApp && { githubApp }),
       pluginId: row.id,
       logger: deps.logger,

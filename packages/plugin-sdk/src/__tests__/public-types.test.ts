@@ -28,6 +28,7 @@ type ExpectedPluginApiKey =
   | "experimental_hooks"
   | "experimental_machines"
   | "experimental_nativeExclusions"
+  | "experimental_connectorReady"
   | "experimental_reportError"
   | "onInstall"
   | "experimental_serverAccess"

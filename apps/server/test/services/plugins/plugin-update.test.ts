@@ -898,6 +898,96 @@ describe("plugin update service and routes", () => {
     expect(listPluginArtifacts(db, "updater")).toHaveLength(1);
   });
 
+  it("preserves an unconfirmed connector handoff through activation failure and rollback", async () => {
+    const { connectorFixture } = await import(
+      new URL(
+        "../../../../../plugins/automations/src/bot-connector-fixture.ts",
+        import.meta.url,
+      ).href
+    );
+
+    const fixture = connectorFixture();
+    let current!: ReturnType<typeof fixture.open>;
+    const ready: Array<() => boolean> = [];
+    vi.stubGlobal(
+      "__openConnectorFixture",
+      (api: import("@omnyo/plugin-sdk").PluginApi) => {
+        ready.push(() => api.experimental_connectorReady?.() === true);
+        current = fixture.attach(api);
+      },
+    );
+    const load = "globalThis.__openConnectorFixture(api);";
+    await commitPlugin(
+      repo,
+      "1.0.1",
+      undefined,
+      `export default function plugin(api) { ${load} }`,
+    );
+    await expect(service.applyUpdate("updater")).resolves.toMatchObject({
+      ok: true,
+      result: { applied: true },
+    });
+    const id = current.seed();
+    const draft = await current.read(id);
+    const receipt = current.stage(fixture.event);
+    const digest = draft.review.digest;
+
+    const approved = await current.change({
+      action: "approve",
+      replyId: id,
+      version: draft.version,
+      digest,
+    });
+
+    const held = await current.change({
+      action: "send",
+      replyId: id,
+      version: approved.version,
+      digest,
+    });
+
+    expect(held.delivery.phase).toBe("uncertain");
+    expect(ready[0]!()).toBe(true);
+    await commitPlugin(
+      repo,
+      "1.0.2",
+      undefined,
+      `export default function plugin(api) {
+      ${load}
+      api.storage.database().exec("UPDATE bot_connector_outbox SET record='{}'");
+      throw new Error("failed activation");
+    }`,
+    );
+    await expect(service.applyUpdate("updater")).resolves.toMatchObject({
+      ok: true,
+      result: { outcome: "rolled-back" },
+    });
+    expect(ready.map((active) => active())).toEqual([false, false, true]);
+    expect(current.stage(fixture.event)).toBe(receipt);
+    expect(await current.read(id)).toEqual(held);
+
+    const edit = await current.change({
+      action: "save",
+      replyId: id,
+      version: held.version,
+      body: "revised",
+    });
+
+    await expect(
+      current.change({
+        action: "send",
+        replyId: id,
+        version: edit.version,
+        digest,
+      }),
+    ).rejects.toThrow();
+    expect((await current.read(id)).delivery).toMatchObject({
+      phase: "uncertain",
+      attempt: { key: { number: 1 } },
+    });
+    expect(fixture.calls).toHaveLength(1);
+  }, 60000);
+
   it("rolls back when a background service crashes during stabilization", async () => {
     const installedCommit = getInstalledPluginRegistration(
       db,

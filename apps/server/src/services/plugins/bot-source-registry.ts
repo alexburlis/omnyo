@@ -182,16 +182,21 @@ export function createBotSourceRegistry({
     let botOwner: BotEvidenceOwner | undefined;
     let workOwner: WorkEvidenceOwner | undefined;
 
-    function peer<T>(id: string, entries: WeakMap<object, T>) {
+    function activePeer(id: string, minimum: string): BotSourceRegistration {
       const current = inspect(row.id, "0.0.0");
 
       if (
         !trusted ||
         current.kind !== "active" ||
-        current.registrationId !== source.registrationId ||
-        inspect(id, "0.0.0").kind !== "active"
+        current.registrationId !== source.registrationId
       )
-        return;
+        return { kind: "host-unavailable" };
+
+      return inspect(id, minimum);
+    }
+
+    function peer<T>(id: string, entries: WeakMap<object, T>) {
+      if (activePeer(id, "0.0.0").kind !== "active") return;
       const handle = active(id).handle;
 
       return handle && entries.get(handle);
@@ -359,6 +364,16 @@ export function createBotSourceRegistry({
         source.adapter = adapter;
       },
       inspect(id, minimum) {
+        if (
+          trusted &&
+          id === "automations" &&
+          ["omnyo--slack-bot", "omnyo--linear-bot", "tasks"].includes(row.id)
+        ) {
+          const owner = activePeer(id, minimum);
+
+          return owner.kind === "active" ? { ...owner, adapter: null } : owner;
+        }
+
         if (!trusted || row.id !== "automations") return { kind: "untrusted" };
 
         if (!currentOwner()) return { kind: "host-unavailable" };
