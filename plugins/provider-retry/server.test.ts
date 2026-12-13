@@ -239,6 +239,38 @@ describe("provider retry policy", () => {
     },
   );
 
+  it("does not reconnect for a 404 outside a provider turn or on a different failure category", () => {
+    const input = {
+      providerId: "acp-antigravity",
+      failure: failure({
+        rateLimits: null,
+        errorInfo: {
+          category: "unknown",
+          providerCode: "NOT_FOUND",
+          httpStatusCode: 404,
+        },
+      }),
+    };
+
+    expect(decide(input).kind).toBe("retry");
+    expect(
+      decide({ ...input, failure: { ...input.failure, turnId: null } }).kind,
+    ).toBe("decline");
+    expect(
+      decide({
+        ...input,
+        failure: {
+          ...input.failure,
+          errorInfo: {
+            category: "bad-request",
+            providerCode: "NOT_FOUND",
+            httpStatusCode: 404,
+          },
+        },
+      }).kind,
+    ).toBe("decline");
+  });
+
   it("rechecks unknown account availability slowly and respects an explicit cap", () => {
     const availability = {
       kind: "unavailable" as const,
@@ -555,6 +587,91 @@ describe("provider retry plugin", () => {
       ["status", "explain", "cancel", "retry"],
     );
   });
+
+  it.each([
+    {
+      providerId: "acp-antigravity",
+      accepted: true,
+      attempt: 1,
+      code: "NOT_FOUND",
+      retry: true,
+    },
+    {
+      providerId: "acp-antigravity",
+      accepted: true,
+      attempt: 2,
+      code: "NOT_FOUND",
+      retry: false,
+    },
+    {
+      providerId: "acp-antigravity",
+      accepted: false,
+      attempt: 1,
+      code: "NOT_FOUND",
+      retry: false,
+    },
+    {
+      providerId: "acp-antigravity",
+      accepted: true,
+      attempt: 1,
+      code: "OTHER",
+      retry: false,
+    },
+    {
+      providerId: "codex",
+      accepted: true,
+      attempt: 1,
+      code: "NOT_FOUND",
+      retry: false,
+    },
+  ])(
+    "handles 404 for $providerId, accepted=$accepted, attempt=$attempt, code=$code",
+    async ({ providerId, accepted, attempt, code, retry }) => {
+      const host = createHost();
+      host.harness.sdk.stub("threads.get", async () =>
+        makeThreadResponse({ id: THREAD_ID, providerId }),
+      );
+      host.harness.sdk.stub("providers.list", async () => [
+        { id: providerId, capabilities: { interactiveOnly: false } },
+      ]);
+      await plugin(host.api);
+
+      const { errors } = await host.harness.behavior.emitThreadEvent(
+        "turn.failed",
+        failure({
+          inputAccepted: accepted,
+          attemptNumber: attempt,
+          errorInfo: {
+            category: "unknown",
+            providerCode: code,
+            httpStatusCode: 404,
+          },
+
+          rateLimits: rateLimits({
+            providerId:
+              providerId === "codex" ? "acp-antigravity" : "antigravity",
+          }),
+        }),
+      );
+
+      expect(errors).toEqual([]);
+      expect(host.retries).toHaveLength(retry ? 1 : 0);
+
+      if (retry) {
+        expect(host.retries[0]).toMatchObject({
+          threadId: THREAD_ID,
+          turnRequestId: REQUEST_ID,
+          reason: "Reconnecting to Antigravity",
+        });
+        expect(host.retries[0]?.sendAt).toBeGreaterThanOrEqual(
+          NOW_MS + OVERLOAD_RETRY_BASE_MS,
+        );
+        expect(host.retries[0]?.sendAt).toBeLessThan(
+          NOW_MS + OVERLOAD_RETRY_BASE_MS * 2,
+        );
+      }
+    },
+  );
 
   it("asks core to retry the failed turn at the reset window", async () => {
     const host = createHost();

@@ -51,6 +51,7 @@ import {
   seedHostSession,
   seedProjectWithSource,
   seedThread,
+  seedThreadFixture,
   seedThreadRuntimeState,
 } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
@@ -792,6 +793,85 @@ describe("retrying a failed turn", () => {
       expect(data.input[0]?.visibility).toBe("agent-only");
     });
   });
+
+  it.each([false, true])(
+    "Retry continues an accepted 404 once (scheduled=%s)",
+    async (scheduled) => {
+      await withTestHarness(async (harness) => {
+        const { thread, environment } = seedThreadFixture(harness, {
+          session: { id: "host-404" },
+          environment: { path: WORKSPACE_PATH },
+          thread: { providerId: "acp-antigravity", status: "active" },
+        });
+
+        const model = "gemini-pro-orchestrator-neon";
+        seedThreadRuntimeState(harness.deps, {
+          threadId: thread.id,
+          environmentId: environment.id,
+          providerThreadId: "provider-session",
+          model,
+        });
+        const { requestId } = lastTurnRequest(harness, thread.id);
+        seedInputAccepted(harness, {
+          environmentId: environment.id,
+          threadId: thread.id,
+          requestId,
+        });
+        seedEvent(harness.deps, {
+          threadId: thread.id,
+          environmentId: environment.id,
+          providerThreadId: "provider-session",
+          sequence:
+            getLatestThreadSequence(harness.db, { threadId: thread.id }) + 1,
+          type: "provider/error",
+          scope: turnScope("turn-1"),
+          data: {
+            providerThreadId: "provider-session",
+            message: "Provider entity not found",
+            errorInfo: {
+              category: "unknown",
+              providerCode: "NOT_FOUND",
+              httpStatusCode: 404,
+            },
+          },
+        });
+        failThread(harness, thread.id);
+
+        if (scheduled) {
+          const retry = await retryFailedTurn(harness.deps, {
+            actor: OWNER_ACTOR,
+            thread: requireThread(harness, thread.id),
+            request: {
+              turnRequestId: requestId,
+              sendAt: Date.now() + 60_000,
+              reason: "Reconnecting to Antigravity",
+            },
+          });
+
+          expect(retry.delivery).toBe("queued");
+        }
+
+        const response = await harness.app.request(
+          `/api/v1/threads/${thread.id}/continue?now=true`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+          },
+        );
+
+        expect(await response.json()).toMatchObject({ outcome: "sent" });
+        expect(turnRequests(harness, thread.id)).toHaveLength(2);
+        expect(lastTurnRequest(harness, thread.id)).toMatchObject({
+          retryOfRequestId: requestId,
+          retryAttempt: 2,
+          execution: { model },
+          input: [{ text: "Please continue.", visibility: "agent-only" }],
+        });
+        expect(listQueuedThreadMessages(harness.db, thread.id)).toEqual([]);
+      });
+    },
+  );
 
   it("dispatches immediately when no instant is named", async () => {
     await withTestHarness(async (harness) => {

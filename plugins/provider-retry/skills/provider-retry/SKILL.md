@@ -17,6 +17,12 @@ a reset time queues recovery after the window opens. Core continues accepted
 input or re-sends input the provider never accepted; retries preserve the selected
 model, tier and permissions.
 
+If Antigravity reports `NOT_FOUND` (HTTP 404) during an accepted first turn
+attempt, Omnyo schedules one retry after 5–10 seconds. **Retry now** starts
+that same retry early. If the error repeats, **Retry** remains available.
+For a session that supports restoration, the bridge reconnects to the original
+conversation before continuing. This recovery does not compact the chat.
+
 The chat shows **Paused** with the failure and next action when no recovery is
 queued, or a recovery card with its schedule, countdown and blocking wait.
 `omnyo thread continue <thread-id> --status --json` and

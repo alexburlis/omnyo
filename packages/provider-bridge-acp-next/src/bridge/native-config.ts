@@ -44,6 +44,7 @@ export interface AcpNativeConfigState {
 export type AcpSessionRebuildCause =
   | "cancel-error"
   | "lost-session"
+  | "antigravity-not-found"
   | "individual-quota";
 
 export interface AcpNativeConfigSession {

@@ -376,22 +376,32 @@ function emitForSession(
   );
 
   if (
-    method === ACP_TURN_COMPLETED_METHOD &&
+    (method === ACP_TURN_COMPLETED_METHOD || method === "error") &&
     session.supportsLoadSession &&
-    session.dialect.id === "antigravity" &&
-    deltas.some(
-      (delta) =>
-        delta.kind === "provider.error" &&
-        delta.errorInfo?.providerCode === "individual_quota_reached",
-    )
+    session.dialect.id === "antigravity"
   ) {
-    session.rebuildBeforeNextPrompt = "individual-quota";
-    void session.connection.kill().catch((error: unknown) => {
-      emitSessionError(
-        session,
-        `Failed to release the quota-limited Antigravity process: ${String(error)}`,
-      );
-    });
+    const failure = deltas.find(
+      (delta) => delta.kind === "provider.error",
+    )?.errorInfo;
+
+    if (
+      method === ACP_TURN_COMPLETED_METHOD &&
+      failure?.providerCode === "individual_quota_reached"
+    ) {
+      session.rebuildBeforeNextPrompt = "individual-quota";
+      void session.connection.kill().catch((error: unknown) => {
+        emitSessionError(
+          session,
+          `Failed to release the quota-limited Antigravity process: ${String(error)}`,
+        );
+      });
+    } else if (
+      failure?.category === "unknown" &&
+      failure.providerCode === "NOT_FOUND" &&
+      failure.httpStatusCode === 404
+    ) {
+      session.rebuildBeforeNextPrompt = "antigravity-not-found";
+    }
   }
 
   sendThreadDeltas(session.appThreadId, deltas);
@@ -973,6 +983,7 @@ type AcpSessionStartRequest =
       kind: "resume";
       params: AcpSessionParams;
       resumeProviderThreadId: string;
+      requireRestore?: boolean;
     }
   | {
       kind: "fork";
@@ -1388,7 +1399,7 @@ async function startAgentSessionWhilePending(
         rememberGrokContextWindow(session, configState?.models);
         sessionId = request.resumeProviderThreadId;
       } catch (error) {
-        if (isAcpAuthRequiredResponse(error)) {
+        if (request.requireRestore || isAcpAuthRequiredResponse(error)) {
           throw error;
         }
 
@@ -1402,6 +1413,12 @@ async function startAgentSessionWhilePending(
     }
 
     if (sessionId === undefined) {
+      if (request.kind === "resume" && request.requireRestore) {
+        throw new Error(
+          `${agentLabel} cannot restore the previous conversation.`,
+        );
+      }
+
       session.loading = false;
       session.loadingSessionId = undefined;
       session.pendingLoadUsageUpdate = undefined;
@@ -2481,8 +2498,12 @@ async function rebuildAgentSession(
 ): Promise<AcpThreadSession> {
   const previousProviderThreadId = session.providerThreadId;
 
-  const reason =
-    session.rebuildBeforeNextPrompt === "individual-quota"
+  const requireRestore =
+    session.rebuildBeforeNextPrompt === "antigravity-not-found";
+
+  const reason = requireRestore
+    ? "Antigravity returned a 404. Omnyo reconnected to the same conversation."
+    : session.rebuildBeforeNextPrompt === "individual-quota"
       ? "Antigravity reached its individual quota. This chat reconnected using the current Antigravity sign-in."
       : session.connection.exited
         ? "The ACP agent exited unexpectedly; its session was rebuilt before continuing."
@@ -2502,6 +2523,7 @@ async function rebuildAgentSession(
       kind: "resume",
       params: construction,
       resumeProviderThreadId: previousProviderThreadId,
+      requireRestore,
     });
   } catch (error) {
     if (continuingTurn) {

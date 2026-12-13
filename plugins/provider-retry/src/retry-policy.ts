@@ -36,12 +36,14 @@ export type RetryDecision =
         | "Checking account availability"
         | "The account reset time is unknown"
         | "Provider overloaded"
+        | "Reconnecting to Antigravity"
         | "Provider connection interrupted"
         | "Provider temporarily unavailable";
     };
 
 export interface RetryPolicyInput {
   failure: PluginTurnFailedEvent;
+  providerId?: string | null;
   availability: RetryAvailabilityLookup;
   maximumWaitMs: number | null;
   now: number;
@@ -196,6 +198,17 @@ export function decideRetry(input: RetryPolicyInput): RetryDecision {
   const category = failure.errorInfo?.category;
   const status = failure.errorInfo?.httpStatusCode;
 
+  const antigravityNotFound =
+    input.providerId === "acp-antigravity" &&
+    failure.inputAccepted &&
+    failure.turnId !== null &&
+    category === "unknown" &&
+    failure.errorInfo?.providerCode === "NOT_FOUND" &&
+    status === 404;
+
+  if (antigravityNotFound && failure.attemptNumber !== 1)
+    return { kind: "decline", reason: "attempts-exhausted" };
+
   const connectionFailure =
     (category === "stream-disconnected" || category === "connection-failed") &&
     (status == null || status === 408 || status === 499 || status >= 500);
@@ -203,7 +216,7 @@ export function decideRetry(input: RetryPolicyInput): RetryDecision {
   const serverFailure =
     category === "internal" && status != null && status >= 500;
 
-  if (connectionFailure || serverFailure)
+  if (connectionFailure || serverFailure || antigravityNotFound)
     return {
       kind: "retry",
       sendAt: overloadedSendAtMs({
@@ -211,9 +224,11 @@ export function decideRetry(input: RetryPolicyInput): RetryDecision {
         now: input.now,
         random: input.random,
       }),
-      reason: connectionFailure
-        ? "Provider connection interrupted"
-        : "Provider temporarily unavailable",
+      reason: antigravityNotFound
+        ? "Reconnecting to Antigravity"
+        : connectionFailure
+          ? "Provider connection interrupted"
+          : "Provider temporarily unavailable",
     };
 
   if (!isRateLimitFailure(failure)) {

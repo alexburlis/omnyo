@@ -5,6 +5,7 @@ Keep threads moving when a provider is overloaded or your subscription window is
 - Automatic retry after a provider overload, with a short delay that doubles on each attempt.
 - A retry every 15 minutes while the model stays at capacity, until the maximum automatic wait or the 10-attempt limit is reached.
 - Automatic retry after a subscription limit, timed to the reset the provider reports.
+- One retry after 5–10 seconds if Antigravity returns `NOT_FOUND` (404) during an accepted turn. **Retry now** starts the scheduled attempt early.
 - A queued message card on the thread that you can send now or cancel.
 - Four quick retries for transient connections, followed by slow availability checks for exhausted accounts and models at capacity, capped at 10 total attempts across all providers.
 
