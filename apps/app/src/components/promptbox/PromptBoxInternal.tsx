@@ -4307,9 +4307,9 @@ export function PromptBoxInternal({
       : null;
 
   useEffect(() => {
-    const dom = editor?.view.dom;
+    if (!editor || editor.isDestroyed) return;
 
-    if (!dom) return;
+    const dom = editor.view.dom;
 
     if (showTypeaheadMenu) {
       dom.setAttribute("role", "combobox");
