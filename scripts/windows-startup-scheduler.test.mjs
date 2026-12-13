@@ -97,7 +97,7 @@ async function installFixture(root, hostId) {
         const response = await fetch("https://github.com/", {method:"HEAD",signal:AbortSignal.timeout(15000)});
         if (!response.ok) throw Error("Session 0 could not reach GitHub over HTTPS");
       }
-      fs.appendFileSync("starts.jsonl", JSON.stringify({pid:process.pid})+"\\n");
+      fs.appendFileSync("starts.jsonl", JSON.stringify({pid:process.pid,owner:process.ppid,at:Date.now()})+"\\n");
       require("node:http").createServer((_q,r) => {
         r.setHeader("content-type","application/json");
         r.end(JSON.stringify({hostId,serverUrl,connected}));
@@ -206,7 +206,7 @@ test(
 
       assert.equal(contract, argumentsLine);
       process.stdout.write(
-        "Waiting at most 90 seconds for the native one-minute failure retry.\n",
+        "Waiting at most 90 seconds for the one-minute launcher retry.\n",
       );
       const deadline = Date.now() + 90_000;
 
@@ -216,9 +216,15 @@ test(
       assert.equal(
         recovered.length,
         2,
-        "Task Scheduler did not restart the failed launcher",
+        "The boot task did not restart the failed launcher",
       );
       assert.notEqual(recovered[0].pid, recovered[1].pid);
+      assert.equal(recovered[0].owner, recovered[1].owner);
+      assert.ok(recovered[1].at - recovered[0].at >= 60_000);
+      assert.match(
+        await readFile(join(root, "logs", "machine-service.log"), "utf8"),
+        /Launcher exited with code 23.*\(1\/5\)/,
+      );
 
       const { stdout: session } = await powershell(
         `(Get-Process -Id ${recovered[1].pid}).SessionId`,

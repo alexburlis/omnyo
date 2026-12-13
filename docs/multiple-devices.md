@@ -207,7 +207,8 @@ Your system Node.js and PATH stay unchanged.
 
 On Windows, setup registers a Task Scheduler job that runs with limited
 privileges under your account. It starts at boot, before sign-in. If the
-worker crashes, Windows retries once a minute up to five times. Setup starts
+worker crashes, Omnyo retries once a minute up to five times. Windows also
+monitors the supervisor and retries it if the task fails. Setup starts
 the task immediately and checks that the worker connects to your server.
 Reconnecting a machine replaces its old Omnyo sign-in entry after the check.
 The task uses S4U, which cannot use your Windows network credentials or

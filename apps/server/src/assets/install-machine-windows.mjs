@@ -53,6 +53,10 @@ const PENDING_INSTALL_TARBALL_NAME = "host-daemon-pending-install.tgz";
 
 const SERVICE_INSTALL_EXIT_CODE = 76;
 
+const MAX_LAUNCHER_RETRIES = 5;
+
+const LAUNCHER_RETRY_MS = 60_000;
+
 const RECONCILIATION_DIR_NAME = "update-reconciliations";
 
 const INSTALLER_TIMEOUT_MS = 600_000;
@@ -1226,16 +1230,39 @@ async function runLauncherOnce(dataDir, service) {
 async function runDaemon(dataDir, service) {
   mkdirSync(join(dataDir, "logs"), { recursive: true });
 
+  let failures = 0;
+
   for (;;) {
+    const started = Date.now();
     const code = await runLauncherOnce(dataDir, service);
 
-    if (code !== SERVICE_INSTALL_EXIT_CODE) {
+    if (code === SERVICE_INSTALL_EXIT_CODE) {
+      await installPendingRuntime(dataDir, service);
+      continue;
+    }
+
+    if (Date.now() - started >= MAX_LAUNCHER_RETRIES * LAUNCHER_RETRY_MS)
+      failures = 0;
+
+    if (
+      code === 0 ||
+      !service.startupOwner ||
+      failures >= MAX_LAUNCHER_RETRIES
+    ) {
       process.exitCode = code;
 
       return;
     }
 
-    await installPendingRuntime(dataDir, service);
+    // INVARIANT: Task Scheduler can leave a manually started task stopped after a nonzero exit.
+    failures += 1;
+    writeFileSync(
+      join(dataDir, "logs", "machine-service.log"),
+      `${new Date().toISOString()} Launcher exited with code ${code}. Retrying in one minute (${failures}/${MAX_LAUNCHER_RETRIES}).\n`,
+      { flag: "a" },
+    );
+    await delay(LAUNCHER_RETRY_MS);
+    await assertServiceStart(dataDir, service);
   }
 }
 
@@ -2221,6 +2248,14 @@ async function assertInstallationAdmission(dataDir, helperPath, forStart) {
   else await admission.assertInstallationState(dataDir);
 }
 
+async function assertServiceStart(dataDir, service) {
+  await assertInstallationAdmission(
+    dataDir,
+    join(packageRoot(service.npmPrefix), "dist", "state-admission.mjs"),
+    true,
+  );
+}
+
 async function runLifecycle(options) {
   const { dataDir, service } = findInstallation(
     options.hostId,
@@ -2242,11 +2277,7 @@ async function runLifecycle(options) {
     return;
   }
 
-  await assertInstallationAdmission(
-    dataDir,
-    join(packageRoot(service.npmPrefix), "dist", "state-admission.mjs"),
-    true,
-  );
+  await assertServiceStart(dataDir, service);
 
   if (options.action === "run") {
     await runDaemon(dataDir, service);
