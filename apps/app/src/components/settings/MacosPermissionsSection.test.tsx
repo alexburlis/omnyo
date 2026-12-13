@@ -2,7 +2,6 @@
 
 import {
   cleanup,
-  createEvent,
   fireEvent,
   render,
   screen,
@@ -77,13 +76,17 @@ describe("MacosPermissionsSection", () => {
     expect(screen.queryByText("Server restart needed.")).toBeNull();
   });
 
-  it("opens System Settings via desktop IPC or server RPC on this machine and hides it remotely", async () => {
-    const openMacosPrivacySettings = vi.fn();
-    const onRecheck = vi.fn();
+  it("opens the selected Mac through the host even when the desktop has a drag helper", () => {
+    const desktopOpen = vi.fn();
+
+    const openMacosPrivacySettings = vi
+      .fn()
+      .mockResolvedValue({ opened: true });
 
     window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo, {
       ...createNoopDesktopBrowserApi(),
-      openMacosPrivacySettings,
+      openMacosPrivacySettings: desktopOpen,
+      startMacosAppBundleDrag: vi.fn(),
     });
 
     const denied = makePermissions({
@@ -91,62 +94,126 @@ describe("MacosPermissionsSection", () => {
       fullDiskAccess: { status: "denied" },
     });
 
-    const { rerender } = render(
+    const view = (local: boolean) => (
       <MacosPermissionsSection
-        hostId="host_mac"
-        hostName="Mac Pro"
-        isThisMachine
+        hostId={local ? "host_mac" : "host_remote"}
+        hostName={local ? "Mac Pro" : "Remote Mac"}
+        isThisMachine={local}
         permissions={denied}
-        onRecheck={onRecheck}
-      />,
+        hostsApi={{ openMacosPrivacySettings }}
+      />
     );
 
-    expect(screen.getByText("Required")).toBeTruthy();
+    const { rerender } = render(view(true));
+    expect(screen.queryByTestId("macos-app-drag-tile")).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "Open System Settings" }),
     );
-    expect(openMacosPrivacySettings).toHaveBeenCalledWith("fullDiskAccess");
+    expect(openMacosPrivacySettings).toHaveBeenCalledWith({
+      hostId: "host_mac",
+      permission: "fullDiskAccess",
+    });
+    rerender(view(false));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open settings on Remote Mac" }),
+    );
+    expect(openMacosPrivacySettings).toHaveBeenLastCalledWith({
+      hostId: "host_remote",
+      permission: "fullDiskAccess",
+    });
+    expect(desktopOpen).not.toHaveBeenCalled();
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    expect(onRecheck).toHaveBeenCalledOnce();
-
-    rerender(
+  it("explains the missing app without offering an impossible switch or grant", () => {
+    render(
       <MacosPermissionsSection
         hostId="host_remote"
         hostName="Remote Mac"
         isThisMachine={false}
-        permissions={denied}
-        onRecheck={onRecheck}
-        hostsApi={{}}
+        hostsApi={{
+          openMacosPrivacySettings: vi.fn(),
+          repairMacosLaunchAgent: vi.fn(),
+        }}
+        permissions={makePermissions({
+          overall: "needsAttention",
+          fullDiskAccess: { status: "denied" },
+          launchAgentAttribution: {
+            ...makePermissions().launchAgentAttribution,
+            status: "standaloneNode",
+            appBundlePath: null,
+            appBundleInstalled: false,
+            currentProgram: "/usr/bin/node",
+          },
+        })}
       />,
     );
-
+    expect(screen.getByText(/Install Omnyo.*Remote Mac/)).toBeTruthy();
     expect(
-      screen.queryByRole("button", { name: "Open System Settings" }),
+      screen.queryByRole("button", {
+        name: /Open settings|Fix background service/i,
+      }),
     ).toBeNull();
+  });
 
-    delete window.omnyoDesktop;
-    const serverOpenSettings = vi.fn().mockResolvedValue({ opened: true });
+  it("offers a safe restart for a replaced app even when signed attribution still matches", async () => {
+    const repairMacosLaunchAgent = vi
+      .fn()
+      .mockResolvedValue({ status: "scheduled_when_idle" });
 
-    rerender(
+    render(
       <MacosPermissionsSection
         hostId="host_mac"
         hostName="Mac Pro"
         isThisMachine
-        permissions={denied}
-        onRecheck={onRecheck}
-        hostsApi={{ openMacosPrivacySettings: serverOpenSettings }}
+        hostsApi={{ repairMacosLaunchAgent, openMacosPrivacySettings: vi.fn() }}
+        permissions={makePermissions({
+          overall: "needsAttention",
+          fullDiskAccess: { status: "denied" },
+          launchAgentAttribution: {
+            ...makePermissions().launchAgentAttribution,
+            plistUpdatedPendingRestart: true,
+            canRepairInApp: true,
+          },
+          launchAgentRepair: { pendingWhenIdle: false, activeThreadCount: 2 },
+        })}
       />,
     );
+    expect(screen.getByText(/older copy of Omnyo/)).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Open System Settings" }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Restart background service" }),
+    );
+    expect(repairMacosLaunchAgent).toHaveBeenCalledWith({
+      hostId: "host_mac",
+      mode: "auto",
+    });
+    expect(await screen.findByText("Queued for idle")).toBeTruthy();
+  });
 
+  it("reports a refused settings request instead of implying it opened", async () => {
+    render(
+      <MacosPermissionsSection
+        hostId="host_mac"
+        hostName="Mac Pro"
+        isThisMachine
+        hostsApi={{
+          openMacosPrivacySettings: vi
+            .fn()
+            .mockResolvedValue({ opened: false }),
+        }}
+        permissions={makePermissions({
+          overall: "needsAttention",
+          fullDiskAccess: { status: "denied" },
+        })}
+      />,
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Open System Settings" }),
     );
-    await waitFor(() =>
-      expect(serverOpenSettings).toHaveBeenCalledWith({
-        hostId: "host_mac",
-        permission: "fullDiskAccess",
-      }),
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /could not open/i,
     );
   });
 
@@ -218,7 +285,9 @@ describe("MacosPermissionsSection", () => {
     );
 
     expect(screen.getByText("Needs switch")).toBeTruthy();
-    expect(screen.getByText("Background service switch needed.")).toBeTruthy();
+    expect(
+      screen.getAllByRole("button", { name: "Fix background service" }),
+    ).toHaveLength(1);
     expect(screen.getByText("Recent blocked permissions")).toBeTruthy();
     expect(screen.getByText("Accessibility")).toBeTruthy();
     expect(screen.getByText("3×")).toBeTruthy();
@@ -280,71 +349,14 @@ describe("MacosPermissionsSection", () => {
     expect(screen.getByText("Signed app")).toBeTruthy();
   });
 
-  it("renders inline drag tile only for this local desktop machine and dismisses helper once ready", () => {
-    const startMacosAppBundleDrag = vi.fn();
-    const revealMacosAppBundle = vi.fn();
-    const dismissMacosPermissionHelper = vi.fn();
-
-    window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo, {
-      ...createNoopDesktopBrowserApi(),
-      startMacosAppBundleDrag,
-      revealMacosAppBundle,
-      dismissMacosPermissionHelper,
-    });
-
-    const { rerender } = render(
-      <MacosPermissionsSection
-        hostId="host_mac"
-        hostName="Mac Pro"
-        isThisMachine
-        permissions={makePermissions({
-          overall: "needsAttention",
-          fullDiskAccess: { status: "denied" },
-        })}
-      />,
-    );
-
-    const tile = screen.getByTestId("macos-app-drag-tile");
-    fireEvent(tile, createEvent.dragStart(tile));
-    expect(startMacosAppBundleDrag).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Show in Finder" }));
-    expect(revealMacosAppBundle).toHaveBeenCalledTimes(1);
-
-    rerender(
-      <MacosPermissionsSection
-        hostId="host_mac"
-        hostName="Remote Mac"
-        isThisMachine={false}
-        permissions={makePermissions({
-          overall: "needsAttention",
-          fullDiskAccess: { status: "denied" },
-        })}
-      />,
-    );
-
-    expect(screen.queryByTestId("macos-app-drag-tile")).toBeNull();
-
-    rerender(
-      <MacosPermissionsSection
-        hostId="host_mac"
-        hostName="Mac Pro"
-        isThisMachine
-        permissions={makePermissions({
-          overall: "ready",
-          fullDiskAccess: { status: "granted" },
-        })}
-      />,
-    );
-
-    expect(dismissMacosPermissionHelper).toHaveBeenCalledTimes(1);
-  });
-
   it("polls onRecheck after Open System Settings and stops once granted", () => {
     vi.useFakeTimers();
 
     try {
-      const openMacosPrivacySettings = vi.fn();
+      const openMacosPrivacySettings = vi
+        .fn()
+        .mockResolvedValue({ opened: true });
+
       const dismissMacosPermissionHelper = vi.fn();
       const onRecheck = vi.fn();
 
@@ -363,6 +375,7 @@ describe("MacosPermissionsSection", () => {
             overall: "needsAttention",
             fullDiskAccess: { status: "denied" },
           })}
+          hostsApi={{ openMacosPrivacySettings }}
           onRecheck={onRecheck}
         />,
       );
@@ -370,7 +383,10 @@ describe("MacosPermissionsSection", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "Open System Settings" }),
       );
-      expect(openMacosPrivacySettings).toHaveBeenCalledWith("fullDiskAccess");
+      expect(openMacosPrivacySettings).toHaveBeenCalledWith({
+        hostId: "host_mac",
+        permission: "fullDiskAccess",
+      });
 
       vi.advanceTimersByTime(2_000);
       expect(onRecheck).toHaveBeenCalledTimes(1);
@@ -384,11 +400,12 @@ describe("MacosPermissionsSection", () => {
             overall: "ready",
             fullDiskAccess: { status: "granted" },
           })}
+          hostsApi={{ openMacosPrivacySettings }}
           onRecheck={onRecheck}
         />,
       );
 
-      expect(dismissMacosPermissionHelper).toHaveBeenCalled();
+      expect(dismissMacosPermissionHelper).not.toHaveBeenCalled();
 
       onRecheck.mockClear();
       vi.advanceTimersByTime(6_000);

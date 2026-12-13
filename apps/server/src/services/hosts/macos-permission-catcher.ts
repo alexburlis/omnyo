@@ -290,7 +290,8 @@ function recordCaughtPermissionIssue(
 
   pruneExpiredIssues(byKind, args.now.getTime());
 
-  const existing = byKind.get(args.classified.permission);
+  const previous = byKind.get(args.classified.permission);
+  const existing = previous?.threadId === args.threadId ? previous : undefined;
 
   byKind.set(args.classified.permission, {
     permission: args.classified.permission,
@@ -298,7 +299,7 @@ function recordCaughtPermissionIssue(
     summary: args.classified.summary,
     detail: args.classified.detail,
     targetPath: args.classified.targetPath ?? existing?.targetPath ?? null,
-    threadId: args.threadId ?? existing?.threadId ?? null,
+    threadId: args.threadId,
     detectedAt: args.now.toISOString(),
     occurrenceCount: (existing?.occurrenceCount ?? 0) + 1,
   });

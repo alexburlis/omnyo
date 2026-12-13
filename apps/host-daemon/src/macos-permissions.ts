@@ -41,6 +41,7 @@ export interface InspectMacosPermissionsOptions {
     | MacosScreenRecordingStatus
     | Promise<MacosScreenRecordingStatus>;
   readPsOutput?: () => string | Promise<string>;
+  isAppReplaced?: typeof isMacosAppReplaced;
   readdir?: (dirPath: string) => string[];
   readFile?: (filePath: string) => string;
   canonicalPath?: (targetPath: string) => string;
@@ -206,7 +207,7 @@ function resolveFullDiskAccessStatus(
   return "unknown";
 }
 
-export function parseAncestorCommands(pid: number, psOutput: string): string[] {
+export function parseAncestorCommands(pid: number, psOutput: string) {
   const rows = new Map<number, { ppid: number; command: string }>();
 
   for (const rawLine of psOutput.split(/\r?\n/u)) {
@@ -225,7 +226,7 @@ export function parseAncestorCommands(pid: number, psOutput: string): string[] {
     }
   }
 
-  const commands: string[] = [];
+  const commands: { pid: number; command: string }[] = [];
   const visited = new Set<number>();
   let cursor = pid;
 
@@ -236,12 +237,43 @@ export function parseAncestorCommands(pid: number, psOutput: string): string[] {
       break;
     }
 
-    commands.push(row.command);
+    commands.push({ pid: cursor, command: row.command });
     visited.add(cursor);
     cursor = row.ppid;
   }
 
   return commands;
+}
+
+export function loadedAppWasReplaced(
+  output: string,
+  installed: { dev: bigint; ino: bigint },
+): boolean {
+  for (const record of output.split(/^ftxt$/mu)) {
+    if (!/^n.*\.app\/Contents\/MacOS\/Omnyo$/mu.test(record)) continue;
+    const device = /^D(0x[\da-f]+)$/imu.exec(record)?.[1];
+    const inode = /^i(\d+)$/mu.exec(record)?.[1];
+
+    if (device && inode)
+      return (
+        BigInt(device) !== installed.dev || BigInt(inode) !== installed.ino
+      );
+  }
+
+  throw new Error("Could not identify the running Omnyo app.");
+}
+
+export async function isMacosAppReplaced(
+  pid: number,
+  executable: string,
+): Promise<boolean> {
+  const { stdout } = await execFileAsync(
+    "/usr/sbin/lsof",
+    ["-nP", "-a", "-p", String(pid), "-d", "txt", "-F", "Dfin"],
+    { encoding: "utf8", timeout: 5000 },
+  );
+
+  return loadedAppWasReplaced(stdout, statSync(executable, { bigint: true }));
 }
 
 function extractMatchingAppExecutable(command: string): string | null {
@@ -412,12 +444,9 @@ export async function inspectMacosPermissions(
 
   const ancestorCommands = parseAncestorCommands(pid, psOutput);
 
-  const appAncestorCommand =
-    ancestorCommands.find((command) =>
-      OMNYO_APP_EXECUTABLE_PATTERN.test(command),
-    ) ?? null;
-
-  const hasAppBundleAncestor = appAncestorCommand !== null;
+  const appAncestor = ancestorCommands.find(({ command }) =>
+    OMNYO_APP_EXECUTABLE_PATTERN.test(command),
+  );
 
   const matchingLaunchAgent = findMatchingLaunchAgent({
     homeDir,
@@ -434,8 +463,19 @@ export async function inspectMacosPermissions(
   let attributionStatus: MacosLaunchAgentAttributionStatus;
   let plistUpdatedPendingRestart = false;
 
-  if (hasAppBundleAncestor) {
+  if (appAncestor) {
     attributionStatus = "appBundle";
+
+    if (
+      fullDiskAccessStatus === "denied" &&
+      appBundlePath !== null &&
+      matchingLaunchAgent?.programArguments[0] === appBundlePath &&
+      appAncestor.command.startsWith(appBundlePath + " ")
+    ) {
+      plistUpdatedPendingRestart = await (
+        options.isAppReplaced ?? isMacosAppReplaced
+      )(appAncestor.pid, appBundlePath);
+    }
   } else if (matchingLaunchAgent !== null) {
     attributionStatus = "standaloneNode";
     plistUpdatedPendingRestart = OMNYO_APP_EXECUTABLE_PATTERN.test(
@@ -447,14 +487,12 @@ export async function inspectMacosPermissions(
 
   const currentProgram =
     matchingLaunchAgent?.programArguments[0] ??
-    (appAncestorCommand
-      ? extractMatchingAppExecutable(appAncestorCommand)
-      : null) ??
-    ancestorCommands[0]?.split(/\s+/u)[0] ??
+    (appAncestor ? extractMatchingAppExecutable(appAncestor.command) : null) ??
+    ancestorCommands[0]?.command.split(/\s+/u)[0] ??
     null;
 
   const canRepairInApp =
-    attributionStatus === "standaloneNode" &&
+    (attributionStatus === "standaloneNode" || plistUpdatedPendingRestart) &&
     appBundleInstalled &&
     matchingLaunchAgent !== null;
 

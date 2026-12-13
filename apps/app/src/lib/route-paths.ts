@@ -1,5 +1,6 @@
 import { matchPath } from "react-router-dom";
 import {
+  getSettingsMachineRoutePath,
   PLUGIN_DETAIL_ROUTE_PATH,
   PLUGINS_ROUTE_PATH,
   PLUGIN_PANEL_ROUTE_PATH,
@@ -78,6 +79,12 @@ export {
 } from "@omnyo/client-core/route-paths";
 
 export type { ThreadRoutePathArgs } from "@omnyo/client-core/route-paths";
+
+export const MACOS_PERMISSIONS_HASH = "#macos-permissions";
+
+export function getMacosPermissionsRoutePath(hostId: string): string {
+  return getSettingsMachineRoutePath(hostId) + MACOS_PERMISSIONS_HASH;
+}
 
 export const SKILLS_PANEL = {
   pluginId: "skill-discovery",

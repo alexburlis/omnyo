@@ -293,6 +293,35 @@ describe("macos permission catcher runtime & routes", () => {
       },
     ]);
 
+    observeHostRpcErrorForMacosPermissions(harness.deps, {
+      hostId: macHost.id,
+      command: {
+        type: "host.browse_directory",
+        path: "/Users/test/Library/Messages",
+      },
+      errorCode: "EPERM",
+      errorMessage: "Operation not permitted",
+      now: new Date("2026-12-09T19:02:00.000Z"),
+    });
+    expect(
+      reconcileCaughtMacosPermissions(
+        harness.deps.db,
+        macHost.id,
+        {
+          platform: "darwin",
+          fullDiskAccess: { status: "denied" },
+        },
+        new Date("2026-12-09T19:02:30.000Z"),
+      ),
+    ).toMatchObject([
+      {
+        source: "host_rpc",
+        threadId: null,
+        targetPath: "~/Library/Messages",
+        occurrenceCount: 1,
+      },
+    ]);
+
     observeDaemonEventsForMacosPermissions(harness.deps, {
       hostId: macHost.id,
       events: [
@@ -605,146 +634,163 @@ describe("macos permission catcher runtime & routes", () => {
     });
   });
 
-  it("defers coordinator restart when active chats are running and triggers on turn completion", async () => {
-    harness = await createTestAppHarness();
+  it.each(["standaloneNode", "appBundle"] as const)(
+    "keeps a pending %s restart through a recheck until chats finish",
+    async (status) => {
+      harness = await createTestAppHarness();
 
-    const { host, session, thread } = seedThreadFixture(harness, {
-      session: { name: "Mac Pro", platform: "darwin" },
-      thread: { status: "active" },
-    });
+      const { host, session, thread } = seedThreadFixture(harness, {
+        session: { name: "Mac Pro", platform: "darwin" },
+        thread: { status: "active" },
+      });
 
-    seedPrimaryHost(harness.deps, host.id);
+      seedPrimaryHost(harness.deps, host.id);
 
-    const rpcCommands: Array<{ type: string; restart?: boolean }> = [];
+      const rpcCommands: Array<{ type: string; restart?: boolean }> = [];
 
-    registerHostRpcResponder(harness, {
-      hostId: host.id,
-      sessionId: session.id,
-      handle: (request) => {
-        if (
-          request.command.type === "host.macos_permissions.repair_launch_agent"
-        ) {
-          rpcCommands.push({
-            type: request.command.type,
-            restart: request.command.restart,
-          });
+      registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle: (request) => {
+          if (
+            request.command.type ===
+            "host.macos_permissions.repair_launch_agent"
+          ) {
+            rpcCommands.push({
+              type: request.command.type,
+              restart: request.command.restart,
+            });
 
-          return {
-            ok: true,
-            result: {
-              status: request.command.restart ? "restarting" : "plist_updated",
-              plistPath:
-                "/Users/alex/Library/LaunchAgents/app.omnyo.private-coordinator.plist",
-              label: "app.omnyo.private-coordinator",
-              appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
-              supervisorPath: "/Users/alex/.omnyo/bin/launchd-supervisor.mjs",
-              backupPath:
-                "/Users/alex/Library/LaunchAgents/app.omnyo.private-coordinator.plist.bak",
-            },
-          };
-        }
-
-        if (request.command.type === "host.macos_permissions") {
-          return {
-            ok: true,
-            result: {
-              platform: "darwin",
-              checkedAt: "2026-12-09T19:10:00.000Z",
-              overall: "needsAttention",
-              fullDiskAccess: { status: "denied" },
-              launchAgentAttribution: {
-                status: "standaloneNode",
+            return {
+              ok: true,
+              result: {
+                status: request.command.restart
+                  ? "restarting"
+                  : "plist_updated",
                 plistPath:
                   "/Users/alex/Library/LaunchAgents/app.omnyo.private-coordinator.plist",
                 label: "app.omnyo.private-coordinator",
-                currentProgram: "/opt/homebrew/bin/node",
                 appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
-                appBundleInstalled: true,
-                plistUpdatedPendingRestart: true,
-                canRepairInApp: true,
+                supervisorPath: "/Users/alex/.omnyo/bin/launchd-supervisor.mjs",
+                backupPath:
+                  "/Users/alex/Library/LaunchAgents/app.omnyo.private-coordinator.plist.bak",
               },
-            },
-          };
-        }
+            };
+          }
 
-        throw new Error(`Unexpected command ${request.command.type}`);
-      },
-    });
+          if (request.command.type === "host.macos_permissions") {
+            return {
+              ok: true,
+              result: {
+                platform: "darwin",
+                checkedAt: "2026-12-09T19:10:00.000Z",
+                overall: "needsAttention",
+                fullDiskAccess: { status: "denied" },
+                launchAgentAttribution: {
+                  status,
+                  plistPath:
+                    "/Users/alex/Library/LaunchAgents/app.omnyo.private-coordinator.plist",
+                  label: "app.omnyo.private-coordinator",
+                  currentProgram: "/opt/homebrew/bin/node",
+                  appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+                  appBundleInstalled: true,
+                  plistUpdatedPendingRestart: true,
+                  canRepairInApp: true,
+                },
+              },
+            };
+          }
 
-    const repairResponse = await harness.app.request(
-      `/api/v1/hosts/${host.id}/macos-permissions/repair-launch-agent`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode: "auto" }),
-      },
-    );
+          throw new Error(`Unexpected command ${request.command.type}`);
+        },
+      });
 
-    expect(repairResponse.status).toBe(200);
-    expect(await readJson(repairResponse)).toMatchObject({
-      status: "scheduled_when_idle",
-      activeThreadCount: 1,
-    });
-    expect(rpcCommands).toEqual([
-      {
-        type: "host.macos_permissions.repair_launch_agent",
-        restart: false,
-      },
-    ]);
+      const repairResponse = await harness.app.request(
+        `/api/v1/hosts/${host.id}/macos-permissions/repair-launch-agent`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ mode: "auto" }),
+        },
+      );
 
-    const didRunWhileActive = await maybeRunPendingMacosLaunchAgentRepair(
-      harness.deps,
-      host.id,
-    );
+      expect(repairResponse.status).toBe(200);
+      expect(await readJson(repairResponse)).toMatchObject({
+        status: "scheduled_when_idle",
+        activeThreadCount: 1,
+      });
+      expect(rpcCommands).toEqual([
+        {
+          type: "host.macos_permissions.repair_launch_agent",
+          restart: false,
+        },
+      ]);
 
-    expect(didRunWhileActive).toBe(false);
+      const recheck = await harness.app.request(
+        `/api/v1/hosts/${host.id}/macos-permissions`,
+      );
 
-    harness.deps.db
-      .update(threads)
-      .set({ status: "idle" })
-      .where(eq(threads.id, thread.id))
-      .run();
+      expect(await readJson(recheck)).toMatchObject({
+        launchAgentRepair: { pendingWhenIdle: true },
+      });
 
-    const didRunWhenIdle = await maybeRunPendingMacosLaunchAgentRepair(
-      harness.deps,
-      host.id,
-    );
+      const didRunWhileActive = await maybeRunPendingMacosLaunchAgentRepair(
+        harness.deps,
+        host.id,
+      );
 
-    expect(didRunWhenIdle).toBe(true);
-    expect(rpcCommands).toEqual([
-      {
-        type: "host.macos_permissions.repair_launch_agent",
-        restart: false,
-      },
-      {
-        type: "host.macos_permissions.repair_launch_agent",
-        restart: true,
-      },
-    ]);
+      expect(didRunWhileActive).toBe(false);
 
-    const statusResponse = await harness.app.request(
-      `/api/v1/hosts/${host.id}/macos-permissions`,
-    );
+      harness.deps.db
+        .update(threads)
+        .set({ status: "idle" })
+        .where(eq(threads.id, thread.id))
+        .run();
 
-    expect(statusResponse.status).toBe(200);
+      const didRunWhenIdle = await maybeRunPendingMacosLaunchAgentRepair(
+        harness.deps,
+        host.id,
+      );
 
-    const statusBody = (await readJson(
-      statusResponse,
-    )) as HostMacosPermissionsResponse;
+      expect(didRunWhenIdle).toBe(true);
+      expect(rpcCommands).toEqual([
+        {
+          type: "host.macos_permissions.repair_launch_agent",
+          restart: false,
+        },
+        {
+          type: "host.macos_permissions.repair_launch_agent",
+          restart: true,
+        },
+      ]);
 
-    expect(statusBody.launchAgentRepair).toEqual({
-      pendingWhenIdle: false,
-      activeThreadCount: 0,
-    });
+      const statusResponse = await harness.app.request(
+        `/api/v1/hosts/${host.id}/macos-permissions`,
+      );
 
-    scheduleMacosLaunchAgentRepairWhenIdle(harness.deps, host.id);
-    clearPendingMacosLaunchAgentRepair(harness.deps.db, host.id);
-    observeHostRpcErrorForMacosPermissions(harness.deps, {
-      hostId: host.id,
-      command: { type: "host.browse_directory", path: "/Users/alex/Downloads" },
-      errorCode: "EACCES",
-      errorMessage:
-        "EACCES: permission denied, scandir '/Users/alex/Downloads'",
-    });
-  });
+      expect(statusResponse.status).toBe(200);
+
+      const statusBody = (await readJson(
+        statusResponse,
+      )) as HostMacosPermissionsResponse;
+
+      expect(statusBody.launchAgentRepair).toEqual({
+        pendingWhenIdle: false,
+        activeThreadCount: 0,
+      });
+
+      scheduleMacosLaunchAgentRepairWhenIdle(harness.deps, host.id);
+      clearPendingMacosLaunchAgentRepair(harness.deps.db, host.id);
+      observeHostRpcErrorForMacosPermissions(harness.deps, {
+        hostId: host.id,
+        command: {
+          type: "host.browse_directory",
+          path: "/Users/alex/Downloads",
+        },
+        errorCode: "EACCES",
+        errorMessage:
+          "EACCES: permission denied, scandir '/Users/alex/Downloads'",
+      });
+    },
+  );
 });

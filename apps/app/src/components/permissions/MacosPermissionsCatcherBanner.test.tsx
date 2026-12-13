@@ -20,7 +20,6 @@ import {
 import {
   MacosPermissionsCatcherBannerView,
   selectActiveMacosPermissionsAlert,
-  staticMacosPermissionBannerKey,
 } from "./MacosPermissionsCatcherBanner";
 
 const desktopInfo: OmnyoDesktopInfo = {
@@ -68,49 +67,51 @@ afterEach(() => {
 describe("selectActiveMacosPermissionsAlert", () => {
   const macHost = makeHost({ id: "host_mac", name: "Mac Pro" });
 
-  it("prioritizes dynamically caught issues even when static banner was dismissed", () => {
-    const staticPermissions = makePermissions();
+  const issue = {
+    permission: "automation" as const,
+    source: "command" as const,
+    summary: "Automation permission blocked",
+    detail: "macOS denied Apple Events control.",
+    targetPath: null,
+    threadId: "thr_here",
+    detectedAt: "2026-12-09T19:05:00.000Z",
+    occurrenceCount: 1,
+  };
 
-    const staticKey = staticMacosPermissionBannerKey(
-      macHost.id,
-      staticPermissions,
-    );
+  it("keeps static checks, unassigned denials and other chats out of the current chat", () => {
+    for (const caughtIssues of [
+      [],
+      [{ ...issue, threadId: null }],
+      [{ ...issue, threadId: "thr_other" }],
+    ]) {
+      expect(
+        selectActiveMacosPermissionsAlert(
+          macHost,
+          makePermissions({ caughtIssues }),
+          "thr_here",
+        ),
+      ).toBeNull();
+    }
+  });
 
-    const permissionsWithCatch = makePermissions({
+  it("finds the matching denial even when a newer one is first", () => {
+    const permissions = makePermissions({
       caughtIssues: [
-        {
-          permission: "automation",
-          source: "command",
-          summary: "Automation permission blocked",
-          detail: "macOS denied Apple Events / Automation control.",
-          targetPath: null,
-          threadId: "thr_1",
-          detectedAt: "2026-12-09T19:05:00.000Z",
-          occurrenceCount: 1,
-        },
+        { ...issue, permission: "microphone", threadId: "thr_other" },
+        issue,
       ],
     });
 
-    const selected = selectActiveMacosPermissionsAlert({
-      hosts: [macHost],
-      permissionsByHost: new Map([[macHost.id, permissionsWithCatch]]),
-      dismissedStaticKeys: [staticKey],
-      currentPathname: "/",
-    });
-
-    expect(selected?.kind).toBe("caught");
-  });
-
-  it("suppresses the banner when already viewing that machine's settings page", () => {
-    const permissions = makePermissions();
-
     expect(
-      selectActiveMacosPermissionsAlert({
-        hosts: [macHost],
-        permissionsByHost: new Map([[macHost.id, permissions]]),
-        dismissedStaticKeys: [],
-        currentPathname: "/settings/machines/host_mac",
-      }),
+      selectActiveMacosPermissionsAlert(macHost, permissions, "thr_here")
+        ?.issue,
+    ).toEqual(issue);
+    expect(
+      selectActiveMacosPermissionsAlert(
+        { ...macHost, status: "disconnected" },
+        permissions,
+        "thr_here",
+      ),
     ).toBeNull();
   });
 });
@@ -118,7 +119,7 @@ describe("selectActiveMacosPermissionsAlert", () => {
 describe("MacosPermissionsCatcherBannerView", () => {
   const macHost = makeHost({ id: "host_mac", name: "Mac Pro" });
 
-  it("opens the exact Desktop privacy pane and triggers 1-click LaunchAgent repair", async () => {
+  it("opens the affected machine’s privacy pane without the desktop drag sheet and triggers 1-click LaunchAgent repair", async () => {
     const openMacosPrivacySettings = vi.fn();
 
     window.omnyoDesktop = createOmnyoDesktopApi(desktopInfo, {
@@ -138,7 +139,10 @@ describe("MacosPermissionsCatcherBannerView", () => {
       .fn()
       .mockResolvedValue({ dismissed: 1 });
 
+    const openOnHost = vi.fn().mockResolvedValue({ opened: true });
+
     const hostsApi: MacosPermissionsActionClient = {
+      openMacosPrivacySettings: openOnHost,
       repairMacosLaunchAgent,
       dismissMacosPermissionIssue,
     };
@@ -173,14 +177,12 @@ describe("MacosPermissionsCatcherBannerView", () => {
       <MemoryRouter>
         <MacosPermissionsCatcherBannerView
           alert={{
-            kind: "caught",
             host: macHost,
             permissions,
             issue: permissions.caughtIssues[0]!,
           }}
           isThisMachine
           onRecheck={vi.fn()}
-          onDismissStatic={vi.fn()}
           hostsApi={hostsApi}
         />
       </MemoryRouter>,
@@ -199,7 +201,11 @@ describe("MacosPermissionsCatcherBannerView", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Open System Settings" }),
     );
-    expect(openMacosPrivacySettings).toHaveBeenCalledWith("filesAndFolders");
+    expect(openOnHost).toHaveBeenCalledWith({
+      hostId: macHost.id,
+      permission: "filesAndFolders",
+    });
+    expect(openMacosPrivacySettings).not.toHaveBeenCalled();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Fix background service" }),
@@ -220,111 +226,115 @@ describe("MacosPermissionsCatcherBannerView", () => {
     );
   });
 
-  it("shows idle-queue state when both FDA is denied and LaunchAgent repair is queued", async () => {
-    const repairMacosLaunchAgent = vi.fn().mockResolvedValue({
-      status: "scheduled_when_idle",
-      activeThreadCount: 2,
-      plistPath: "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
-      label: "app.omnyo.coordinator",
-      appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
-    });
+  it("offers an idle restart before asking for access again after an app update", async () => {
+    const repairMacosLaunchAgent = vi
+      .fn()
+      .mockResolvedValue({ status: "scheduled_when_idle" });
 
-    const basePermissions = makePermissions({
-      fullDiskAccess: { status: "denied" },
+    const permissions = makePermissions({
       launchAgentAttribution: {
-        status: "standaloneNode",
-        plistPath:
-          "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
-        label: "app.omnyo.coordinator",
-        currentProgram: "/opt/homebrew/bin/node",
-        appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
-        appBundleInstalled: true,
-        plistUpdatedPendingRestart: false,
+        ...makePermissions().launchAgentAttribution,
+        plistUpdatedPendingRestart: true,
         canRepairInApp: true,
       },
-      launchAgentRepair: {
-        pendingWhenIdle: false,
-        activeThreadCount: 2,
+    });
+
+    render(
+      <MemoryRouter>
+        <MacosPermissionsCatcherBannerView
+          alert={{
+            host: macHost,
+            permissions,
+            issue: {
+              permission: "fullDiskAccess",
+              source: "tool",
+              summary: "Access denied",
+              detail: "Protected folder unavailable.",
+              threadId: "thr_here",
+              targetPath: null,
+              detectedAt: permissions.checkedAt,
+              occurrenceCount: 1,
+            },
+          }}
+          isThisMachine
+          hostsApi={{
+            openMacosPrivacySettings: vi.fn(),
+            repairMacosLaunchAgent,
+          }}
+          onRecheck={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Open System Settings" }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Restart background service" }),
+    );
+    expect(repairMacosLaunchAgent).toHaveBeenCalledWith({
+      hostId: macHost.id,
+      mode: "auto",
+    });
+    expect(
+      await screen.findByText(/will restart when chats finish/),
+    ).toBeTruthy();
+    expect(repairMacosLaunchAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("links a worker missing Omnyo.app to its own permission section without opening this Mac", () => {
+    const openMacosPrivacySettings = vi.fn();
+
+    const permissions = makePermissions({
+      launchAgentAttribution: {
+        ...makePermissions().launchAgentAttribution,
+        status: "standaloneNode",
+        appBundleInstalled: false,
+        appBundlePath: null,
+        currentProgram: "/usr/bin/node",
       },
     });
 
-    const { rerender } = render(
-      <MemoryRouter>
-        <MacosPermissionsCatcherBannerView
-          alert={{
-            kind: "static",
-            host: macHost,
-            permissions: basePermissions,
-            staticKey: "k1",
-          }}
-          isThisMachine
-          onRecheck={vi.fn()}
-          onDismissStatic={vi.fn()}
-          hostsApi={{ repairMacosLaunchAgent }}
-        />
-      </MemoryRouter>,
-    );
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Fix background service" }),
-    );
-
-    await waitFor(() =>
-      expect(
-        screen.getByText(
-          /Background service switch is queued for idle \(2 active chats\)/u,
-        ),
-      ).toBeTruthy(),
-    );
-
-    const restartingClient: MacosPermissionsActionClient = {
-      repairMacosLaunchAgent: vi.fn().mockResolvedValue({
-        status: "restarting",
-        activeThreadCount: 0,
-        plistPath:
-          "/Users/alex/Library/LaunchAgents/app.omnyo.coordinator.plist",
-        label: "app.omnyo.coordinator",
-        appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
-      }),
+    const issue = {
+      permission: "fullDiskAccess" as const,
+      source: "tool" as const,
+      summary: "Access denied",
+      detail: "Protected folder unavailable.",
+      threadId: "thr_here",
+      targetPath: null,
+      detectedAt: permissions.checkedAt,
+      occurrenceCount: 1,
     };
 
-    rerender(
+    render(
       <MemoryRouter>
         <MacosPermissionsCatcherBannerView
-          alert={{
-            kind: "static",
-            host: macHost,
-            permissions: {
-              ...basePermissions,
-              launchAgentRepair: {
-                pendingWhenIdle: false,
-                activeThreadCount: 0,
-              },
-            },
-            staticKey: "k2",
-          }}
-          isThisMachine
+          alert={{ host: macHost, permissions, issue }}
+          isThisMachine={false}
+          hostsApi={{ openMacosPrivacySettings }}
           onRecheck={vi.fn()}
-          onDismissStatic={vi.fn()}
-          hostsApi={restartingClient}
         />
       </MemoryRouter>,
     );
-
-    fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
-
-    await waitFor(() =>
-      expect(
-        screen.getByText(/Reloading background service under Omnyo\.app/u),
-      ).toBeTruthy(),
-    );
+    expect(
+      screen
+        .getByRole("link", { name: "Review permissions" })
+        .getAttribute("href"),
+    ).toBe("/settings/machines/host_mac#macos-permissions");
+    expect(screen.getByText(/Install Omnyo/)).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Fix background service" }),
+    ).toBeNull();
+    expect(openMacosPrivacySettings).not.toHaveBeenCalled();
   });
 
-  it("stops recovery polling and dismisses the helper when Screen Recording becomes granted", () => {
+  it("stops recovery polling without touching desktop guidance when Screen Recording becomes granted", () => {
     vi.useFakeTimers();
 
     try {
-      const openMacosPrivacySettings = vi.fn();
+      const openMacosPrivacySettings = vi
+        .fn()
+        .mockResolvedValue({ opened: true });
+
       const dismissMacosPermissionHelper = vi.fn();
       const onRecheck = vi.fn();
 
@@ -356,14 +366,13 @@ describe("MacosPermissionsCatcherBannerView", () => {
         <MemoryRouter>
           <MacosPermissionsCatcherBannerView
             alert={{
-              kind: "caught",
               host: macHost,
               permissions: deniedPermissions,
               issue: screenRecordingIssue,
             }}
             isThisMachine
+            hostsApi={{ openMacosPrivacySettings }}
             onRecheck={onRecheck}
-            onDismissStatic={vi.fn()}
           />
         </MemoryRouter>,
       );
@@ -371,7 +380,10 @@ describe("MacosPermissionsCatcherBannerView", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "Open System Settings" }),
       );
-      expect(openMacosPrivacySettings).toHaveBeenCalledWith("screenRecording");
+      expect(openMacosPrivacySettings).toHaveBeenCalledWith({
+        hostId: macHost.id,
+        permission: "screenRecording",
+      });
 
       vi.advanceTimersByTime(2_000);
       expect(onRecheck).toHaveBeenCalledTimes(1);
@@ -386,19 +398,18 @@ describe("MacosPermissionsCatcherBannerView", () => {
         <MemoryRouter>
           <MacosPermissionsCatcherBannerView
             alert={{
-              kind: "caught",
               host: macHost,
               permissions: grantedPermissions,
               issue: screenRecordingIssue,
             }}
             isThisMachine
+            hostsApi={{ openMacosPrivacySettings }}
             onRecheck={onRecheck}
-            onDismissStatic={vi.fn()}
           />
         </MemoryRouter>,
       );
 
-      expect(dismissMacosPermissionHelper).toHaveBeenCalledTimes(1);
+      expect(dismissMacosPermissionHelper).not.toHaveBeenCalled();
 
       onRecheck.mockClear();
       vi.advanceTimersByTime(6_000);

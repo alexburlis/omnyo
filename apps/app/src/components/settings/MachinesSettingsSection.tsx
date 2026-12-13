@@ -779,7 +779,7 @@ export function MachineServerCard({
             tone="warning"
             actions={
               <Button asChild size="xs" variant="soft">
-                <Link to={detailPath}>
+                <Link to={permissionsAttention.targetPath ?? detailPath}>
                   Review permissions
                   <Icon name="ArrowRight" />
                 </Link>
@@ -1023,7 +1023,7 @@ export function MachineRowContent({
               tone="warning"
               actions={
                 <Button asChild size="xs" variant="soft">
-                  <Link to={detailPath}>
+                  <Link to={permissionsAttention.targetPath ?? detailPath}>
                     Review permissions
                     <Icon name="ArrowRight" />
                   </Link>

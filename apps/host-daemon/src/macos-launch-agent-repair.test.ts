@@ -297,12 +297,14 @@ describe("repairMacosLaunchAgent", () => {
     ]);
   });
 
-  it("returns already_configured when already running under Omnyo.app and plist matches", async () => {
-    const tempRoot = createTempDir();
-    const dataDir = join(tempRoot, "data");
-    const supervisorPath = join(dataDir, "bin", "launchd-supervisor.mjs");
+  it.each([false, true])(
+    "restarts a configured service only if the app was replaced (%s)",
+    async (replaced) => {
+      const tempRoot = createTempDir();
+      const dataDir = join(tempRoot, "data");
+      const supervisorPath = join(dataDir, "bin", "launchd-supervisor.mjs");
 
-    const configuredPlist = `<?xml version="1.0" encoding="UTF-8"?>
+      const configuredPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
   <key>Label</key><string>app.omnyo.private-coordinator</string>
@@ -322,28 +324,37 @@ describe("repairMacosLaunchAgent", () => {
 </dict>
 </plist>`;
 
-    const result = await repairMacosLaunchAgent({
-      platform: "darwin",
-      uid: 501,
-      pid: 6109,
-      homeDir: tempRoot,
-      dataDir,
-      env: {},
-      canonicalPath: (target) => target,
-      isExecutable: () => true,
-      readPsOutput: () =>
-        " 6109     1 /Applications/Omnyo.app/Contents/MacOS/Omnyo app.js",
-      readdir: () => ["app.omnyo.private-coordinator.plist"],
-      readFile: () => configuredPlist,
-      ensureSupervisorScript: async () => supervisorPath,
-      spawnDetached: async () => {
-        throw new Error("should not restart when already configured");
-      },
-    });
+      let spawns = 0;
 
-    expect(result.status).toBe("already_configured");
-    expect(result.backupPath).toBeNull();
-  });
+      const result = await repairMacosLaunchAgent({
+        platform: "darwin",
+        uid: 501,
+        pid: 6109,
+        isAppReplaced: async () => replaced,
+        homeDir: tempRoot,
+        dataDir,
+        env: {},
+        canonicalPath: (target) => target,
+        isExecutable: () => true,
+        readPsOutput: () =>
+          " 6109     1 /Applications/Omnyo.app/Contents/MacOS/Omnyo app.js",
+        readdir: () => ["app.omnyo.private-coordinator.plist"],
+        readFile: () => configuredPlist,
+        ensureSupervisorScript: async () => supervisorPath,
+        spawnDetached: async () => {
+          spawns++;
+
+          return 1234;
+        },
+      });
+
+      expect(result.status).toBe(
+        replaced ? "restarting" : "already_configured",
+      );
+      expect(spawns).toBe(replaced ? 1 : 0);
+      expect(result.backupPath).toBeNull();
+    },
+  );
 
   it("refuses root uid 0 and missing Omnyo.app bundle", async () => {
     await expect(

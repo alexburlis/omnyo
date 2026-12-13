@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   inspectMacosPermissions,
+  loadedAppWasReplaced,
   parseScreenRecordingPreflightOutput,
 } from "./macos-permissions.js";
 
@@ -168,6 +169,59 @@ describe("inspectMacosPermissions", () => {
     expect(result.fullDiskAccess).toEqual({ status: "denied" });
     expect(result.screenRecording).toEqual({ status: "denied" });
     expect(result.launchAgentAttribution.status).toBe("appBundle");
+  });
+
+  it("distinguishes a replaced service executable from the current signed app", async () => {
+    const executable = "/Applications/Omnyo.app/Contents/MacOS/Omnyo";
+    const installed = { dev: 16n, ino: 800n };
+
+    const loaded =
+      "p503\nftxt\nD0x10\ni799\nn/Old/Omnyo.old.app/Contents/MacOS/Omnyo\n";
+
+    expect(loadedAppWasReplaced(loaded, { ...installed, ino: 799n })).toBe(
+      false,
+    );
+    expect(loadedAppWasReplaced(loaded, installed)).toBe(true);
+    expect(() => loadedAppWasReplaced("p503\n", installed)).toThrow(
+      /identify/u,
+    );
+
+    const dataDir = "/Users/test/.omnyo";
+
+    const result = await inspectMacosPermissions({
+      platform: "darwin",
+      pid: 504,
+      homeDir: "/Users/test",
+      dataDir,
+      env: {},
+      canonicalPath: (target) => target,
+      isExecutable: () => true,
+      probePath: () => "denied",
+      probeScreenRecording: () => "unknown",
+      readPsOutput: () =>
+        "503 1 " + executable + " supervisor.mjs\n504 503 node daemon.js",
+      readdir: () => ["app.omnyo.private-coordinator.plist"],
+      readFile: () =>
+        coordinatorPlist([
+          executable,
+          "supervisor.mjs",
+          "--",
+          "node",
+          "--data-dir",
+          dataDir,
+        ]),
+      isAppReplaced: async (pid, path) => {
+        expect([pid, path]).toEqual([503, executable]);
+
+        return loadedAppWasReplaced(loaded, installed);
+      },
+    });
+
+    expect(result.launchAgentAttribution).toMatchObject({
+      status: "appBundle",
+      plistUpdatedPendingRestart: true,
+      canRepairInApp: true,
+    });
   });
 
   it("flags standaloneNode when coordinator LaunchAgent matches --data-dir and enables in-app repair", async () => {

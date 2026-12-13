@@ -73,12 +73,13 @@ describe("macosPermissionsAttentionIssue", () => {
         "macos-permissions",
         "denied",
         "appBundle",
+        true,
         false,
         [],
       ]),
-      label: "Mac Pro needs Full Disk Access",
+      label: "Check Full Disk Access on Mac Pro",
       offline: false,
-      targetPath: "/settings/machines/host_mac",
+      targetPath: "/settings/machines/host_mac#macos-permissions",
     });
   });
 
@@ -115,7 +116,7 @@ describe("macosPermissionsAttentionIssue", () => {
     expect(dynamicCaught?.key).not.toBe(baseline?.key);
   });
 
-  it("assigns distinct keys and labels across standaloneNode failure states", () => {
+  it("identifies the next service action and distinguishes grants in the attention key", () => {
     const both = macosPermissionsAttentionIssue(
       macHost,
       makePermissions({
@@ -174,13 +175,13 @@ describe("macosPermissionsAttentionIssue", () => {
     );
 
     expect(both?.label).toBe(
-      "Mac Pro needs Full Disk Access and coordinator switch",
+      "Switch the background service on Mac Pro to Omnyo.app",
     );
     expect(switchOnly?.label).toBe(
-      "Mac Pro needs coordinator launch switch for macOS permissions",
+      "Switch the background service on Mac Pro to Omnyo.app",
     );
     expect(pendingRestart?.label).toBe(
-      "Restart Mac Pro coordinator to apply macOS permissions",
+      "Restart the background service on Mac Pro to apply macOS permissions",
     );
     expect(
       new Set([both?.key, switchOnly?.key, pendingRestart?.key]).size,

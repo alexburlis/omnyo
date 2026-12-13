@@ -1324,9 +1324,17 @@ export function AppLayout({ children }: AppLayoutProps) {
                             {restoreIOSViewportOnKeyboardDismissal ? null : (
                               <ServerConnectionBanner />
                             )}
-                            <MacosPermissionsCatcherBanner
-                              padForTrafficLights={reserveMacosTrafficLights}
-                            />
+                            {isThreadView &&
+                            threadId &&
+                            thread?.id === threadId &&
+                            thread.environmentId ? (
+                              <MacosPermissionsCatcherBanner
+                                key={threadId}
+                                threadId={threadId}
+                                environmentId={thread.environmentId}
+                                padForTrafficLights={reserveMacosTrafficLights}
+                              />
+                            ) : null}
                             {isChatOnlyMember ? null : (
                               <OwnerOnlyUsageCountNotice />
                             )}
