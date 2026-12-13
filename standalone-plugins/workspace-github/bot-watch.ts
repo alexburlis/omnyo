@@ -702,6 +702,25 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
     prepareReview: reviews.prepare,
     privateChecks,
     sync,
+    async wake(binding: import("./mentions.js").MentionBinding) {
+      for (const w of store.active()) {
+        const { scope, connectionRevision } = w.grant;
+
+        if (
+          w.repositoryId === binding.repositoryId &&
+          w.repo.toLowerCase() === binding.repository.toLowerCase() &&
+          w.number === binding.number &&
+          connectionRevision === binding.accountRevision &&
+          scope.assignmentId === binding.assignmentId &&
+          scope.generation === binding.generation &&
+          scope.projectId === binding.projectId &&
+          scope.principalId === binding.principal &&
+          scope.workspaceId === binding.workspaceId &&
+          current(w.grant)
+        )
+          await refresh(w);
+      }
+    },
     reviewEvidence,
     verifyWatch,
     verifyAttempts,

@@ -31,6 +31,15 @@ function allowedGhArgs(args: string[]): boolean {
     );
   }
 
+  if (args[0] === "api" && args[1] === "graphql" && args[2] === "--include") {
+    return (
+      args.length === 5 &&
+      args[3] === "-f" &&
+      args[4].startsWith("query=query GitHubMentions {") &&
+      !/\bmutation\b/iu.test(args[4])
+    );
+  }
+
   if (args[0] === "api") {
     let endpoint: string | undefined;
 

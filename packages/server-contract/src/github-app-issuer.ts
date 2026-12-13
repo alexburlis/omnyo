@@ -54,6 +54,7 @@ export class GitHubAppError extends Error {
   constructor(
     readonly code: string,
     readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 502 | 503,
+    readonly retryAt?: number,
   ) {
     super(code);
     this.name = "GitHubAppError";
@@ -104,6 +105,21 @@ const tokenSchema = z.object({
   repositories: z.array(repoSchema),
 });
 
+export function githubRetryAt(headers: Headers, now: number) {
+  const wait = headers.get("retry-after");
+  const reset = Number(headers.get("x-ratelimit-reset")) * 1000;
+
+  const retry =
+    wait && !Number.isFinite(Number(wait))
+      ? Date.parse(wait)
+      : now + Number(wait) * 1000;
+
+  return Math.max(
+    Number.isSafeInteger(retry) && retry > now ? retry : now + 60_000,
+    Number.isSafeInteger(reset) ? reset : 0,
+  );
+}
+
 export class GitHubAppClient {
   constructor(
     readonly config: GitHubAppIssuerConfig,
@@ -142,7 +158,11 @@ export class GitHubAppClient {
         response.headers.get("x-ratelimit-remaining") === "0" ||
         response.headers.has("retry-after")
       )
-        throw new GitHubAppError("github-rate-limited", 429);
+        throw new GitHubAppError(
+          "github-rate-limited",
+          429,
+          githubRetryAt(response.headers, this.now()),
+        );
 
       if (response.status === 404)
         throw new GitHubAppError("github-not-found", 404);
@@ -260,6 +280,9 @@ export class GitHubAppClient {
       expiresAt: result.expiresAt,
       appId: this.config.appId,
       appSlug: this.config.appSlug,
+      ...(operation === "discovery"
+        ? { installationId, repositoryId: result.repositoryId }
+        : {}),
     };
   }
 

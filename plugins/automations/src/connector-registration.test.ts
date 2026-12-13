@@ -113,6 +113,15 @@ it.each(["github", "slack"] as const)(
     ).toHaveLength(0);
     expect(() => before.stage(f.event)).toThrow();
     ready = true;
+
+    if (connector === "github") {
+      expect(() => before.stage(f.event)).toThrow(
+        "No verified connector route.",
+      );
+      f.event.kind = "check";
+      f.current.kinds = ["check"];
+    }
+
     before.stage(f.event);
     const [request] = before.pending();
     expect(request).toBeTruthy();

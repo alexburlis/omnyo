@@ -21,7 +21,11 @@ import { createHash, randomUUID } from "node:crypto";
 export const scheduleDigest = (payload: object) =>
   createHash("sha256").update(JSON.stringify(payload)).digest("hex");
 
-type CheckSlot = Pick<Slot, "id" | "automationId" | "review">;
+type CheckSlot = Pick<Slot, "id" | "automationId"> & {
+  review: Pick<ScheduleReview, "access" | "draft" | "revision">;
+};
+
+type TurnEffect = { slot: CheckSlot; verify: () => void };
 
 export type ScheduleEffect = { slot: Slot; verify: () => void };
 
@@ -37,6 +41,17 @@ export type ScheduleReceipt = {
 };
 
 export interface ScheduleOwners {
+  connector?(input: {
+    ownerId: string;
+    workspaceId: string;
+    target: ScheduleTarget;
+    hostId: string;
+    roleRevision: number;
+    requestId: string;
+    rule: { id: string; revision: number };
+    question: string;
+    verify: () => void;
+  }): Promise<string>;
   targets(
     ownerId: string,
     projectId: string,
@@ -162,10 +177,6 @@ export function protectedScheduleOwners(
 
   if (!scheduled || !interactive) return null;
   const store = createAccessStore(db);
-
-  const call = db.prepare<[string, string], Call>(
-    "SELECT * FROM bot_schedule_calls WHERE operation_key=? AND run_id=?",
-  );
 
   const inbox = db.prepare<[string, string], { receiptId: string }>(
     "SELECT receipt receiptId FROM bot_schedule_inbox WHERE run_id=? AND destination=?",
@@ -456,215 +467,247 @@ export function protectedScheduleOwners(
     return Buffer.from(selected(effect, core, input, id, 0));
   }
 
-  async function release(
-    home: NonNullable<Background["privateAsk"]>,
-    key: string,
-    placement: Placement,
-  ) {
-    await home.release(placement);
-    db.prepare(
-      "UPDATE bot_schedule_calls SET cleanup_pending=0 WHERE operation_key=?",
-    ).run(key);
-  }
+  function turns(table: "bot_schedule_calls" | "bot_connector_calls") {
+    const call = db.prepare<[string, string], Call>(
+      `SELECT * FROM ${table} WHERE operation_key=? AND run_id=?`,
+    );
 
-  async function reconcile(effect: ScheduleEffect, key: string) {
-    const { core, home } = live(effect);
-    const row = call.get(key, effect.slot.id);
-
-    if (!row) return null;
-
-    if (!row.intent) throw new UnstartedSchedule();
-    const intent: Placement = JSON.parse(row.intent);
-
-    if (!("storeId" in intent)) {
-      if (row.cleanup_pending) await release(home, key, intent);
-      throw new UnstartedSchedule();
+    async function release(
+      home: NonNullable<Background["privateAsk"]>,
+      key: string,
+      placement: Placement,
+    ) {
+      await home.release(placement);
+      db.prepare(
+        `UPDATE ${table} SET cleanup_pending=0 WHERE operation_key=?`,
+      ).run(key);
     }
 
-    const receipt = await core.lookupReceipt(intent);
+    async function reconcile(effect: TurnEffect, key: string) {
+      const { core, home } = live(effect);
+      const row = call.get(key, effect.slot.id);
 
-    if (receipt?.state.phase === "terminal") {
-      if (
-        receipt.state.outcome === "completed" &&
-        (receipt.requestId !== row.receipt ||
-          receipt.digest !== row.receipt_digest ||
-          !row.result)
-      )
-        return changed();
+      if (!row) return null;
 
-      if (row.cleanup_pending) await release(home, key, intent);
+      if (!row.intent) throw new UnstartedSchedule();
+      const intent: Placement = JSON.parse(row.intent);
+
+      if (!("storeId" in intent)) {
+        if (row.cleanup_pending) await release(home, key, intent);
+        throw new UnstartedSchedule();
+      }
+
+      const receipt = await core.lookupReceipt(intent);
+
+      if (receipt?.state.phase === "terminal") {
+        if (
+          receipt.state.outcome === "completed" &&
+          (receipt.requestId !== row.receipt ||
+            receipt.digest !== row.receipt_digest ||
+            !row.result)
+        )
+          return changed();
+
+        if (row.cleanup_pending) await release(home, key, intent);
+      }
+
+      return receipt;
     }
 
-    return receipt;
-  }
+    async function turn(effect: TurnEffect, key: string, question: string) {
+      const { slot, verify } = effect;
+      const { access: a, draft } = slot.review;
+      const { core, home, local, g, instructions } = live(effect);
+      const model = a.model ?? changed();
 
-  async function turn(effect: ScheduleEffect, key: string, question: string) {
-    const { slot, verify } = effect;
-    const { access: a, draft } = slot.review;
-    const { core, home, local, g, instructions } = live(effect);
-    const model = a.model ?? changed();
-    const digest = scheduleDigest({ question, revision: slot.review.revision });
-    const old = call.get(key, slot.id);
+      const digest = scheduleDigest({
+        question,
+        revision: slot.review.revision,
+      });
 
-    if (old) {
-      if (old.digest !== digest) return changed();
+      const old = call.get(key, slot.id);
+
+      if (old) {
+        if (old.digest !== digest) return changed();
+
+        return (await reconcile(effect, key)) ?? changed();
+      }
+
+      if (!question.trim() || question.length > 16384)
+        throw new Error("Review the prompt length.");
+      const parts: string[] = [];
+
+      if (draft.source.kind === "ask") {
+        for (const [index, item] of draft.source.attachments.entries()) {
+          const full = selected(
+            effect,
+            core,
+            g,
+            item.id,
+            index,
+            local.reasoning!,
+          );
+
+          const selection = item.selection ?? changed();
+          const text = full.slice(selection.start, selection.end);
+
+          if (
+            !text ||
+            selection.end > full.length ||
+            createHash("sha256").update(text).digest("hex") !==
+              selection.digest ||
+            /[\uD800-\uDFFF]/u.test(text)
+          )
+            return changed();
+          parts.push(text);
+        }
+      }
+
+      const excerpt = parts.length ? parts.join("\n\n") : null;
+
+      if (excerpt && excerpt.length > 16384) return changed();
+      const text = JSON.stringify({ role: instructions, question, excerpt });
+
+      const request = requestFor(
+        slot,
+        g,
+        randomUUID(),
+        scheduleDigest({ text, threadId: null }),
+      );
+
+      const current = () => {
+        try {
+          verify();
+
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      db.prepare(
+        `INSERT INTO ${table}(operation_key,run_id,digest) VALUES(?,?,?)`,
+      ).run(key, slot.id, digest);
+
+      let intent: Intent;
+
+      try {
+        intent = await home.prepare(
+          request,
+          {
+            threadId: null,
+            hostId: a.hostId,
+            model: model.model,
+            reasoningLevel: local.reasoning!,
+            recordHost(id) {
+              verify();
+
+              if (id !== a.hostIdentity) changed();
+
+              const placement: Placement = {
+                ...request,
+                route: { hostId: a.hostId, hostIdentity: id },
+              };
+
+              db.prepare(
+                `UPDATE ${table} SET intent=?,cleanup_pending=1 WHERE operation_key=?`,
+              ).run(JSON.stringify(placement), key);
+            },
+          },
+          current,
+          (receipt, result) => {
+            verify();
+
+            if (
+              receipt.state.phase !== "running" ||
+              !receipt.state.answeredAt ||
+              !db
+                .prepare(
+                  `UPDATE ${table} SET receipt=?,receipt_digest=?,result=? WHERE operation_key=? AND run_id=? AND receipt IS NULL`,
+                )
+                .run(receipt.requestId, receipt.digest, result, key, slot.id)
+                .changes
+            )
+              changed();
+          },
+        );
+      } catch {
+        const row = call.get(key, slot.id);
+
+        if (row?.cleanup_pending && row.intent)
+          await release(home, key, JSON.parse(row.intent));
+        throw new UnstartedSchedule();
+      }
+
+      db.prepare(
+        `UPDATE ${table} SET intent=?,cleanup_pending=1 WHERE operation_key=?`,
+      ).run(JSON.stringify(intent), key);
+      let submission: ReturnType<typeof prepareBotRequest>;
+
+      try {
+        const r = intent.route;
+
+        if (
+          r.hostId !== a.hostId ||
+          r.hostIdentity !== a.hostIdentity ||
+          r.providerId !== model.providerId ||
+          r.model !== model.model ||
+          r.reasoningLevel !== model.reasoningLevel ||
+          r.profileId !== model.profileId ||
+          r.accountId !== model.accountId ||
+          r.accountRevision !== model.accountRevision ||
+          r.allowanceId !== model.allowanceId ||
+          r.launcherRevision !== model.launcherRevision
+        )
+          return changed();
+        verify();
+
+        submission = prepareBotRequest(
+          { experimental_botSubmissions: core },
+          { text, threadId: null, intent },
+          intent.operationKey,
+        );
+
+        if (submission.intent.operationDigest !== intent.operationDigest)
+          return changed();
+      } catch {
+        await release(home, key, intent);
+        throw new UnstartedSchedule();
+      }
+
+      try {
+        await submission.send();
+      } finally {
+        const receipt = await core.lookupReceipt(intent);
+
+        if (!receipt || receipt.state.phase === "terminal")
+          await release(home, key, intent);
+      }
 
       return (await reconcile(effect, key)) ?? changed();
     }
 
-    if (!question.trim() || question.length > 16384)
-      throw new Error("Review the prompt length.");
-    const parts: string[] = [];
-
-    if (draft.source.kind === "ask") {
-      for (const [index, item] of draft.source.attachments.entries()) {
-        const full = selected(
-          effect,
-          core,
-          g,
-          item.id,
-          index,
-          local.reasoning!,
-        );
-
-        const selection = item.selection ?? changed();
-        const text = full.slice(selection.start, selection.end);
-
-        if (
-          !text ||
-          selection.end > full.length ||
-          createHash("sha256").update(text).digest("hex") !==
-            selection.digest ||
-          /[\uD800-\uDFFF]/u.test(text)
-        )
-          return changed();
-        parts.push(text);
-      }
-    }
-
-    const excerpt = parts.length ? parts.join("\n\n") : null;
-
-    if (excerpt && excerpt.length > 16384) return changed();
-    const text = JSON.stringify({ role: instructions, question, excerpt });
-
-    const request = requestFor(
-      slot,
-      g,
-      randomUUID(),
-      scheduleDigest({ text, threadId: null }),
-    );
-
-    const current = () => {
-      try {
-        verify();
-
-        return true;
-      } catch {
-        return false;
-      }
-    };
-
-    db.prepare(
-      "INSERT INTO bot_schedule_calls(operation_key,run_id,digest) VALUES(?,?,?)",
-    ).run(key, slot.id, digest);
-
-    let intent: Intent;
-
-    try {
-      intent = await home.prepare(
-        request,
-        {
-          threadId: null,
-          hostId: a.hostId,
-          model: model.model,
-          reasoningLevel: local.reasoning!,
-          recordHost(id) {
-            verify();
-
-            if (id !== a.hostIdentity) changed();
-
-            const placement: Placement = {
-              ...request,
-              route: { hostId: a.hostId, hostIdentity: id },
-            };
-
-            db.prepare(
-              "UPDATE bot_schedule_calls SET intent=?,cleanup_pending=1 WHERE operation_key=?",
-            ).run(JSON.stringify(placement), key);
-          },
-        },
-        current,
-        (receipt, result) => {
-          verify();
-
-          if (
-            receipt.state.phase !== "running" ||
-            !receipt.state.answeredAt ||
-            !db
-              .prepare(
-                "UPDATE bot_schedule_calls SET receipt=?,receipt_digest=?,result=? WHERE operation_key=? AND run_id=? AND receipt IS NULL",
-              )
-              .run(receipt.requestId, receipt.digest, result, key, slot.id)
-              .changes
-          )
-            changed();
-        },
-      );
-    } catch {
-      const row = call.get(key, slot.id);
-
-      if (row?.cleanup_pending && row.intent)
-        await release(home, key, JSON.parse(row.intent));
-      throw new UnstartedSchedule();
-    }
-
-    db.prepare(
-      "UPDATE bot_schedule_calls SET intent=?,cleanup_pending=1 WHERE operation_key=?",
-    ).run(JSON.stringify(intent), key);
-    let submission: ReturnType<typeof prepareBotRequest>;
-
-    try {
-      const r = intent.route;
+    function graphResult(
+      effect: TurnEffect,
+      key: string,
+      receipt: ScheduleReceipt | null,
+    ) {
+      effect.verify();
 
       if (
-        r.hostId !== a.hostId ||
-        r.hostIdentity !== a.hostIdentity ||
-        r.providerId !== model.providerId ||
-        r.model !== model.model ||
-        r.reasoningLevel !== model.reasoningLevel ||
-        r.profileId !== model.profileId ||
-        r.accountId !== model.accountId ||
-        r.accountRevision !== model.accountRevision ||
-        r.allowanceId !== model.allowanceId ||
-        r.launcherRevision !== model.launcherRevision
+        receipt?.state.phase !== "terminal" ||
+        receipt.state.outcome !== "completed"
       )
         return changed();
-      verify();
 
-      submission = prepareBotRequest(
-        { experimental_botSubmissions: core },
-        { text, threadId: null, intent },
-        intent.operationKey,
-      );
-
-      if (submission.intent.operationDigest !== intent.operationDigest)
-        return changed();
-    } catch {
-      await release(home, key, intent);
-      throw new UnstartedSchedule();
+      return call.get(key, effect.slot.id)?.result ?? changed();
     }
 
-    try {
-      await submission.send();
-    } finally {
-      const receipt = await core.lookupReceipt(intent);
-
-      if (!receipt || receipt.state.phase === "terminal")
-        await release(home, key, intent);
-    }
-
-    return (await reconcile(effect, key)) ?? changed();
+    return { turn, reconcile, graphResult, call, release };
   }
+
+  const { turn, reconcile, graphResult, call, release } =
+    turns("bot_schedule_calls");
 
   function graphKey(
     effect: ScheduleEffect,
@@ -677,23 +720,86 @@ export function protectedScheduleOwners(
     );
   }
 
-  function graphResult(
-    effect: ScheduleEffect,
-    key: string,
-    receipt: ScheduleReceipt | null,
-  ) {
-    effect.verify();
-
-    if (
-      receipt?.state.phase !== "terminal" ||
-      receipt.state.outcome !== "completed"
-    )
-      return changed();
-
-    return call.get(key, effect.slot.id)?.result ?? changed();
-  }
-
   return {
+    async connector({
+      ownerId,
+      workspaceId,
+      target,
+      hostId,
+      roleRevision,
+      requestId,
+      rule,
+      question,
+      verify,
+    }) {
+      verify();
+
+      const draft: ScheduleDraft = {
+        target,
+        source: { kind: "ask", local: requestId, attachments: [], question },
+        timezone: "UTC",
+        missed: "skip",
+        maxAgeMs: 86400000,
+        delivery: "silent",
+      };
+
+      const b = binding(ownerId, workspaceId, draft);
+
+      const model = await b.core.reviewModel(
+        b.hostId,
+        b.accountId,
+        b.local.model!,
+      );
+
+      if (model.allowanceId !== b.g.connectionRevision) return changed();
+      const a = b.snapshot(model.accountRevision);
+
+      if (
+        a.hostId !== hostId ||
+        a.roleRevision !== roleRevision ||
+        !a.model ||
+        a.model.cap < 1
+      )
+        return changed();
+      const snapshot = scheduleDigest(a);
+
+      function current() {
+        verify();
+
+        if (
+          snapshot !==
+          scheduleDigest(
+            binding(ownerId, workspaceId, draft).snapshot(
+              model.accountRevision,
+            ),
+          )
+        )
+          changed();
+      }
+
+      current();
+      const worker = turns("bot_connector_calls");
+      const key = "connector:" + requestId;
+
+      const slot = {
+        id: requestId,
+        automationId: rule.id,
+        review: {
+          draft,
+          access: {
+            ...a,
+            ruleRevision: rule.revision,
+            destination: "Private connector draft · " + requestId,
+          },
+          revision: scheduleDigest({ rule, requestId, snapshot }),
+        },
+      };
+
+      const effect = { slot, verify: current };
+      const response = await worker.turn(effect, key, question);
+
+      return worker.graphResult(effect, key, response);
+    },
     targets(_owner, project, workspace) {
       if (!interactive.project(project)) return [];
 

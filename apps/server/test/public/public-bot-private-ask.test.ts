@@ -88,6 +88,7 @@ it
     "reassigned",
     "events",
     "connector-revoked",
+    "mentions",
     "manual-first",
     "rule-first",
     "scheduled",
@@ -783,6 +784,7 @@ it
             "reassigned",
             "events",
             "connector-revoked",
+            "mentions",
             "manual-first",
             "rule-first",
           ].includes(scenario)
@@ -1694,6 +1696,9 @@ it
         const mergeSha = "1".repeat(40);
         let onRead: (() => Promise<void>) | undefined;
 
+        let commentBody = "@bot-0 Please explain the check.";
+        let mentionReads = 0;
+
         const github = createFakePluginHost({
           pluginId: "workspace-github",
           sdk,
@@ -1710,6 +1715,74 @@ it
             const { args } = call.input as { args: string[] };
             const endpoint = args[1]!;
             const json = (data: unknown) => ({ stdout: JSON.stringify(data) });
+
+            if (
+              endpoint === "graphql" &&
+              args[4]?.includes("query GitHubMentions")
+            ) {
+              expect(args.slice(0, 4)).toEqual([
+                "api",
+                "graphql",
+                "--include",
+                "-f",
+              ]);
+              const pageInfo = { hasNextPage: false, endCursor: null };
+              const empty = { pageInfo, nodes: [] };
+              mentionReads++;
+
+              const item = {
+                id: "pr",
+                number: 84,
+                reviews: empty,
+                reviewThreads: empty,
+                comments: {
+                  pageInfo,
+                  nodes: [
+                    {
+                      id: "C1",
+                      body: commentBody,
+                      updatedAt: completedAt,
+                      url: "https://github.com/acme/web/pull/84#issuecomment-1",
+                      author: { __typename: "User", id: "mia", login: "Mia" },
+                      isMinimized: false,
+                    },
+                  ],
+                },
+              };
+
+              return {
+                stdout:
+                  "HTTP/2 200 OK\nServer: Mock\n\n" +
+                  JSON.stringify({
+                    data: {
+                      viewer: { id: "U9", databaseId: 9 },
+                      repository: {
+                        databaseId: 37,
+                        nameWithOwner: repo.full_name,
+                        item,
+                      },
+                    },
+                  }),
+              };
+            }
+
+            if (endpoint === "graphql" && args[5]?.includes("openIssues")) {
+              const empty = { nodes: [] };
+
+              return json({
+                data: {
+                  repository: {
+                    nameWithOwner: repo.full_name,
+                    hasIssuesEnabled: true,
+                    viewerPermission: "READ",
+                    openIssues: empty,
+                    closedIssues: empty,
+                    openPrs: empty,
+                    closedPrs: empty,
+                  },
+                },
+              });
+            }
 
             if (
               endpoint === "graphql" &&
@@ -1935,6 +2008,7 @@ it
             await mod.default(
               {
                 ...client,
+                experimental_connectorReady: () => true,
                 experimental_botSources: registration.directory,
                 experimental_investigations: port(plugin, client),
               },
@@ -2232,6 +2306,139 @@ it
               duration: "project",
               expiresAt: Date.now() + 3600000,
             })) as { grant: { id: string; revision: number } };
+
+            if (scenario === "mentions") {
+              investigating = false;
+              const grantKey = { ...key, operationId: "mention" };
+
+              const config = {
+                installationId: "personal:9",
+                connectionId: "personal:9",
+                credentialKey: "workspace-github",
+                actors: ["mia"],
+                events: ["mention"],
+                details: { objectId: "pr", objectKind: "pr" },
+              };
+
+              const destination = {
+                repo: repo.full_name,
+                number: 84,
+                kind: "pr",
+              };
+
+              const drafts = () =>
+                github.harness.callRpc("mentionDrafts", destination, ctx);
+
+              const refresh = () =>
+                github.harness.callRpc("refresh", null, ctx);
+
+              await rpc("bot_access_save", {
+                ...grantKey,
+                required: true,
+                scope: {
+                  assignmentId: "a",
+                  generation: 1,
+                  profileId: "bot-0",
+                  workspaceId: "workspace",
+                  assignmentRevision: 1,
+                  audience: "private",
+                  hostId: host.id,
+                  operation: "github.events.receive",
+                  resourceId: "github:37:acme/web#84",
+                  organizationId: "42",
+                  accountId: "personal:9",
+                  purpose: "Private mention drafts",
+                  unattended: true,
+                  rule: { id: "installation-personal:9", revision: 1 },
+                  connector: config,
+                },
+              });
+
+              const review = (await rpc("bot_access_review", grantKey)) as {
+                connection: { reviewId: string };
+              };
+
+              expect(review).toMatchObject({ status: "review" });
+
+              const approved = (await rpc("bot_access_allow", {
+                ...grantKey,
+                reviewId: review.connection.reviewId,
+                duration: "rule",
+                expiresAt: Date.now() + 3600000,
+              })) as {
+                grant: { id: string; revision: number };
+                connection: { reviewId: string };
+              };
+
+              const setup = async (
+                kind: "status" | "enable" | "pause",
+                version?: string,
+              ) =>
+                rpc("bot_connector_setup", {
+                  ...grantKey,
+                  command: version
+                    ? { kind, version, reviewId: approved.connection.reviewId }
+                    : { kind },
+                }) as Promise<{ version: string }>;
+
+              const paused = await setup("status");
+              expect(await drafts()).toEqual([]);
+              const start = turns.length;
+              await setup("enable", paused.version);
+              expect(await drafts()).toMatchObject([
+                { state: "gap", handle: "bot-0" },
+              ]);
+              await refresh();
+              expect(mentionReads).toBe(1);
+              expect(turns.slice(start)).toHaveLength(1);
+              expect(turns[start]).toContain(commentBody);
+              expect(turns[start]).not.toContain("Private review comment");
+              expect(await drafts()).toMatchObject([
+                {
+                  state: "current",
+                  drafts: [{ body: "Verified reply", author: "Mia" }],
+                },
+              ]);
+              await refresh();
+              expect(turns.slice(start)).toHaveLength(1);
+              expect(
+                db
+                  .prepare(
+                    "SELECT count(*) n FROM bot_connector_calls WHERE cleanup_pending=0 AND receipt IS NOT NULL",
+                  )
+                  .get(),
+              ).toEqual({ n: 1 });
+              expect(
+                db.prepare("SELECT count(*) n FROM bot_connector_outbox").get(),
+              ).toEqual({ n: 0 });
+              expect(
+                await github.harness.callRpc(
+                  "mentionDrafts",
+                  destination,
+                  internal("tasks"),
+                ),
+              ).toEqual([]);
+              const active = await setup("status");
+              await setup("pause", active.version);
+              expect(await drafts()).toEqual([]);
+              const disabled = await setup("status");
+              await setup("enable", disabled.version);
+              expect(await drafts()).toMatchObject([{ drafts: [] }]);
+              commentBody = "@bot-0 New question";
+              completedAt = new Date().toISOString();
+              beforePlacementAck = () =>
+                rpc("bot_access_revoke", {
+                  ...grantKey,
+                  grantId: approved.grant.id,
+                  grantRevision: approved.grant.revision,
+                });
+              await refresh();
+              expect(await drafts()).toEqual([]);
+              expect(mentionReads).toBe(3);
+              expect(turns.slice(start)).toHaveLength(1);
+
+              return;
+            }
 
             await allowEvidence("logs", true);
             await allowEvidence("diff", true);

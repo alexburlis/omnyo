@@ -4,6 +4,10 @@ import { z } from "zod";
 import { isAllowedBaseUrl } from "@omnyo/connect-client";
 import { listTeamMembers, LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import {
+  gitHubWakeCursorSchema,
+  gitHubWakePageSchema,
+  type GitHubWakeCursor,
+  type GitHubWakePage,
   gitHubAppRelayStatusSchema,
   gitHubAppTokenRequestSchema,
   gitHubAppTokenSchema,
@@ -14,6 +18,7 @@ import {
   type GitHubAppToken,
 } from "@omnyo/server-contract/github-app";
 import {
+  githubRetryAt,
   GitHubAppClient,
   GitHubAppError,
 } from "@omnyo/server-contract/github-app-issuer";
@@ -28,6 +33,7 @@ import {
 
 export interface GitHubAppTokenProvider {
   status(): Promise<GitHubAppStatus>;
+  events?(cursor: GitHubWakeCursor | null): Promise<GitHubWakePage>;
   issue(request: GitHubAppTokenRequest): Promise<GitHubAppToken>;
 }
 
@@ -97,22 +103,35 @@ export function createIntegration(
 
   async function relay(
     account: Credential,
-    action: "status" | "token" | "reconcile",
+    action: "status" | "token" | "reconcile" | "events",
     body?: GitHubAppTokenRequest,
+    cursor?: GitHubWakeCursor | null,
   ) {
-    const response = await transport(
-      new URL("/api/v1/github-app/" + action, account.baseUrl),
-      {
-        redirect: "error",
-        signal: AbortSignal.timeout(15_000),
-        method: action === "status" ? "GET" : "POST",
-        headers: {
-          "x-omnyo-connect-machine": account.credential,
-          "content-type": "application/json",
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
+    const url = new URL("/api/v1/github-app/" + action, account.baseUrl);
+
+    if (cursor)
+      for (const [name, value] of Object.entries(
+        gitHubWakeCursorSchema.parse(cursor),
+      ))
+        url.searchParams.set(name, String(value));
+
+    const response = await transport(url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+      method: action === "status" || action === "events" ? "GET" : "POST",
+      headers: {
+        "x-omnyo-connect-machine": account.credential,
+        "content-type": "application/json",
       },
-    );
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+
+    if (response.status === 429)
+      throw new GitHubAppError(
+        "github-rate-limited",
+        429,
+        githubRetryAt(response.headers, Date.now()),
+      );
 
     if (!response.ok)
       throw new GitHubAppError(
@@ -176,6 +195,48 @@ export function createIntegration(
     };
   }
 
+  async function assertCurrent(account: Credential) {
+    const [current, override] = await Promise.all([
+      credential(),
+      storage.custom(),
+    ]);
+
+    if (
+      current?.serverId !== account.serverId ||
+      current.credential !== account.credential ||
+      current.baseUrl !== account.baseUrl ||
+      override !== undefined
+    )
+      throw new GitHubAppError("github-app-configuration-changed", 409);
+  }
+
+  async function events(cursor: GitHubWakeCursor | null) {
+    if (await custom())
+      throw new GitHubAppError("github-relay-unavailable", 409);
+    const account = await credential();
+
+    if (!account) throw new GitHubAppError("github-app-disconnected", 409);
+
+    const page = gitHubWakePageSchema.parse(
+      await relay(account, "events", undefined, cursor),
+    );
+
+    await assertCurrent(account);
+    const same = cursor && cursor.streamId === page.streamId;
+
+    if (
+      page.verifiedUntil <= Date.now() ||
+      (!page.reconcileRequired && (!same || cursor.scopeId !== page.scopeId)) ||
+      (same &&
+        (page.nextCursor < cursor.after ||
+          page.highWater < cursor.highWater ||
+          page.events.some((event) => event.sequence <= cursor.after)))
+    )
+      throw new GitHubAppError("github-stream-unavailable", 503);
+
+    return page;
+  }
+
   async function issue(input: GitHubAppTokenRequest) {
     const request = gitHubAppTokenRequestSchema.parse(input);
     const config = await custom();
@@ -205,15 +266,7 @@ export function createIntegration(
       token = gitHubAppTokenSchema.parse(
         await relay(account, "token", request),
       );
-      const current = await credential();
-
-      if (
-        current?.serverId !== account.serverId ||
-        current.credential !== account.credential ||
-        current.baseUrl !== account.baseUrl ||
-        (await storage.custom()) !== undefined
-      )
-        throw new GitHubAppError("github-app-configuration-changed", 409);
+      await assertCurrent(account);
     }
 
     const expires = Date.parse(token.expiresAt);
@@ -283,6 +336,7 @@ export function createIntegration(
 
       return {
         status,
+        ...(id === "workspace-github" && { events }),
         async issue(input) {
           if (
             id === "tasks" &&

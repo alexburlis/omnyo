@@ -5,6 +5,8 @@ import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { z } from "zod";
 import type { PluginApi } from "@omnyo/plugin-sdk";
+import type { WakeReader } from "./mentions.js";
+import { checkRateLimit } from "./mention-source.js";
 import { discoveryContract } from "./host-contract.js";
 import { branchListArgs, gitRetentionArgs } from "./git-retention.js";
 import { WatchHold } from "./bot-checks.js";
@@ -29,17 +31,21 @@ export type GitHubAppOperation =
   | "clone";
 
 export interface GitHubAppTokenProvider {
+  events?: WakeReader;
   status(): Promise<{
     connected: boolean;
     repositories: string[];
     appSlug: string | null;
     personalFallbackAllowed: boolean;
   }>;
-  issue(input: {
-    repository: string;
-    operation: GitHubAppOperation;
-    runId: string;
-  }): Promise<{ token: string; expiresAt: string; appId: string; appSlug: string }>;
+  issue(input: { repository: string; operation: GitHubAppOperation; runId: string }): Promise<{
+    token: string;
+    expiresAt: string;
+    appId: string;
+    appSlug: string;
+    installationId?: number;
+    repositoryId?: number;
+  }>;
 }
 
 const repositorySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]+$/u);
@@ -53,6 +59,8 @@ const tokenSchema = z.object({
   expiresAt: z.string(),
   appId: z.string().regex(/^\d+$/u),
   appSlug: z.string().regex(/^[A-Za-z0-9-]+$/u),
+  installationId: z.int().positive().optional(),
+  repositoryId: z.int().positive().optional(),
 });
 
 const pullSchema = z.object({
@@ -138,6 +146,7 @@ export abstract class GitHubPublisher {
 
     return {
       accountId: `app:${credential.appId}`,
+      installationId: credential.installationId,
       accountLabel: credential.appSlug,
       get: (path: string) => {
         const endpoint = path ? `repos/${repository}/${path}` : `repos/${repository}`;
@@ -687,6 +696,38 @@ export class GitHubAppAccess extends GitHubPublisher {
   }
   status() {
     return this.provider.status();
+  }
+  async readMentionQuery(
+    repository: string,
+    appId: string,
+    query: string,
+    signal: AbortSignal,
+    scope: { installationId: number; repositoryId: number },
+  ) {
+    if (!query.startsWith("query GitHubMentions {") || /\bmutation\b/iu.test(query))
+      throw new Error("Expected GitHub mention query");
+    const grant = await this.issue(repository, "discovery", "github-mentions");
+
+    if (
+      grant.appId !== appId ||
+      grant.installationId !== scope.installationId ||
+      grant.repositoryId !== scope.repositoryId
+    )
+      throw new Error("GitHub App changed");
+
+    const response = await fetch("https://api.github.com/graphql", {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+      headers: { Authorization: `Bearer ${grant.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ query }),
+    });
+
+    checkRateLimit(response.status, response.headers);
+
+    if (!response.ok) throw new Error("GitHub mention read failed");
+
+    return z.json().parse(await response.json());
   }
   protected async issue(repository: string, operation: GitHubAppOperation, runId: string) {
     repositorySchema.parse(repository);

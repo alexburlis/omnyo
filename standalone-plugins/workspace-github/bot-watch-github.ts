@@ -76,6 +76,16 @@ export function githubWatchConnection(deps: Dependencies): Connect {
     const reader =
       mode === "app" ? await deps.app.checkReader(repo, signal) : await personalReader();
 
+    if (
+      scope.operation === "github.events.receive" &&
+      scope.connector &&
+      scope.connector.installationId !==
+        (mode === "app" && "installationId" in reader && reader.installationId
+          ? reader.accountId + ":" + reader.installationId
+          : reader.accountId)
+    )
+      throw new WatchHold("Review the connected GitHub installation.");
+
     if (reader.accountId !== scope.accountId)
       throw new WatchHold("Review the connected GitHub account.");
     const meta = repository.parse(await reader.get(""));

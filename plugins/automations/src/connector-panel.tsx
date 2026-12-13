@@ -85,9 +85,11 @@ export function ConnectorPanel({
           </p>
         ))}
       <p>
-        {send
-          ? "Every reply needs your approval for its exact text and audience."
-          : "Matching events appear privately. Nothing posts automatically."}
+        {view.request.scope.operation === "github.events.receive"
+          ? "Each addressed comment may start one included, read-only Ask turn for a private draft. Nothing gets posted."
+          : send
+            ? "Every reply needs your approval for its exact text and audience."
+            : "Matching events appear privately. Nothing posts automatically."}
       </p>
       {actions &&
         (state.kind === "loading" ? (

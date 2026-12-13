@@ -6,6 +6,13 @@ import {
   followMigration,
   reviewPrincipal,
 } from "./review-follow-up.js";
+import {
+  GitHubMentions,
+  mentionGroupSchema,
+  mentionMigrations,
+  type MentionAuthority,
+} from "./mentions.js";
+import { personalResponse } from "./mention-source.js";
 import { GitHubAppAccess, githubAppProvider, RepositoryNotAuthorized } from "./github-app.js";
 import {
   gitRetentionEvidence,
@@ -275,11 +282,27 @@ const retentionContract = defineRpcContract({
   },
 });
 
+const mentionTarget = z.strictObject({
+  repo: repoNameSchema,
+  number: itemNumberSchema,
+  kind: z.enum(["issue", "pr"]),
+});
+
 export const githubRpcContract = defineRpcContract({
+  mentionDrafts: { input: mentionTarget, output: z.array(mentionGroupSchema) },
+  saveMention: {
+    input: mentionTarget.extend({
+      draftId: z.string().min(1).max(256),
+      version: z.number().int().nonnegative(),
+      body: z.string().min(1).max(65536),
+    }),
+    output: z.object({ ok: z.literal(true) }),
+  },
   status: {
     input: z.null(),
     output: z
       .object({
+        mentionDraftsEnabled: z.boolean().optional(),
         ghOk: z.boolean(),
         ghState: z.enum(["ready", "needs_configuration", "unavailable"]),
         ghError: z.string().nullable(),
@@ -1881,6 +1904,7 @@ export default async function plugin(api: PluginApi) {
     watchMigration,
     ...launchMigrations,
     followMigration,
+    ...mentionMigrations,
   ]);
 
   const directory = api.experimental_botSources;
@@ -2037,6 +2061,81 @@ export default async function plugin(api: PluginApi) {
     },
     { experimental_discoverable: false },
   );
+
+  const issuer = directory?.githubWatch?.mentions;
+
+  const authority: MentionAuthority | undefined = issuer && {
+    async resolve() {
+      const bindings = await issuer.resolve();
+
+      if (!bindings.length) return [];
+      const mode = await selectedConnection();
+
+      return bindings.filter(
+        (binding) => binding.identity.mode === mode && !isExcludedRepo(binding.repository),
+      );
+    },
+    receive: (input) => issuer.receive(input),
+    reconcileCheck: (binding) => watches.wake(binding),
+  };
+
+  const mentions =
+    authority &&
+    new GitHubMentions(db, authority, {
+      ready: () => !lifetime.signal.aborted && api.experimental_connectorReady?.() === true,
+      events: provider.events,
+      app: async (binding, query) => {
+        if (binding.identity.mode !== "app" || isExcludedRepo(binding.repository))
+          throw new Error("GitHub App unavailable");
+
+        return githubApp.readMentionQuery(
+          binding.repository,
+          binding.identity.appId,
+          query,
+          lifetime.signal,
+          { installationId: binding.identity.installationId, repositoryId: binding.repositoryId },
+        );
+      },
+      personal: async (binding, query) => {
+        if (binding.identity.mode !== "personal" || isExcludedRepo(binding.repository))
+          throw new Error("Personal GitHub unavailable");
+
+        return personalResponse(
+          await personalGh(
+            ["api", "graphql", "--include", "-f", "query=" + query],
+            30000,
+            lifetime.signal,
+          ),
+        );
+      },
+    });
+
+  async function visibleBindings(
+    input: z.infer<typeof mentionTarget>,
+    context: ExperimentalPluginRpcHandlerContext,
+  ) {
+    if (
+      !mentions ||
+      !context?.experimental_humanActionContext?.ownerInteractive ||
+      context.callerSurface !== "app" ||
+      isExcludedRepo(input.repo)
+    )
+      return [];
+    const bindings = await mentions.bindings(context);
+
+    if (
+      !context.experimental_humanActionContext?.ownerInteractive ||
+      context.experimental_signal.aborted
+    )
+      return [];
+
+    return bindings.filter(
+      (binding) =>
+        binding.repository.toLowerCase() === input.repo.toLowerCase() &&
+        binding.number === input.number &&
+        binding.kind === input.kind,
+    );
+  }
 
   function launchReader(context: ExperimentalPluginRpcHandlerContext) {
     const caller = context.experimental_callerUser;
@@ -2526,6 +2625,12 @@ export default async function plugin(api: PluginApi) {
     const runSignal = combineSignals(signal);
     runSignal.throwIfAborted();
     cancelMergeRecheck();
+
+    if (mentions) {
+      await mentions.sync(manual ? "refresh" : "poll");
+      runSignal.throwIfAborted();
+      api.realtime.publish("data-changed", {});
+    }
 
     try {
       await checkAuth(runSignal);
@@ -3231,6 +3336,37 @@ export default async function plugin(api: PluginApi) {
   );
 
   api.rpc.register(githubRpcContract, {
+    async mentionDrafts(input, context) {
+      if (!mentions) return [];
+      const bindings = await visibleBindings(input, context);
+
+      return bindings.map((binding) => {
+        const { state, observed, retryAt, expires } = mentions.status(binding);
+
+        return {
+          handle: binding.handle,
+          mode: binding.identity.mode,
+          state,
+          observed,
+          retryAt,
+          expires,
+          drafts: mentions.views(binding),
+        };
+      });
+    },
+    async saveMention(input, context) {
+      if (!mentions) throw new Error("GitHub mentions unavailable");
+      const bindings = await visibleBindings(input, context);
+
+      const binding = bindings.find((value) =>
+        mentions.views(value).some((draft) => draft.draftId === input.draftId),
+      );
+
+      if (!binding) throw new Error("Refresh the GitHub comment");
+      await mentions.save(binding, input.draftId, input.version, input.body, context);
+
+      return { ok: true as const };
+    },
     async itemActions({ kind, repo, number }) {
       return await getItemActions(kind, repo, number);
     },
@@ -3299,6 +3435,7 @@ export default async function plugin(api: PluginApi) {
 
       return {
         ...auth,
+        ...(mentions && { mentionDraftsEnabled: true }),
         repos,
         projects: catalog.projects,
         lastSyncedAt: cursor?.lastSyncedAt ?? null,

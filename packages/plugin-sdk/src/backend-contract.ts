@@ -2747,6 +2747,50 @@ export interface WorkEvidenceOwner {
   accepted(key: string): boolean;
 }
 
+interface GitHubMentionBinding {
+  workspaceId: string;
+  principal: string;
+  audience: string;
+  connectionId: string;
+  bindingRevision: string;
+  accountRevision: string;
+  profileId: string;
+  roleRevision: string;
+  handle: string;
+  projectId: string;
+  assignmentId: string;
+  generation: number;
+  repository: string;
+  repositoryId: number;
+  objectId: string;
+  kind: "pr" | "issue";
+  number: number;
+  authorIds: string[];
+  identity:
+    | { mode: "app"; appId: string; installationId: number }
+    | { mode: "personal"; viewerId: string };
+}
+
+interface GitHubMentionReader {
+  resolve(): Promise<GitHubMentionBinding[]>;
+  receive(input: {
+    binding: GitHubMentionBinding;
+    source: {
+      sourceId: string;
+      kind: "comment" | "review" | "inline";
+      anchor: string;
+      authorId: string;
+      author: string;
+      revision: string;
+      text: string;
+      url: string;
+    };
+    eventId: string;
+    digest: string;
+    conversation: string;
+  }): Promise<{ privateResponse: string }>;
+}
+
 export interface BotSourceDirectory {
   readonly suggestions?: {
     register(owner: BotEvidenceOwner): void;
@@ -2763,6 +2807,7 @@ export interface BotSourceDirectory {
   ): void;
   /** Only the active Workspace GitHub issuer can inspect its scoped read grants. */
   readonly githubWatch?: {
+    readonly mentions?: GitHubMentionReader;
     grants(
       principalId: string,
       repo: string,

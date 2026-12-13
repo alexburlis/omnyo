@@ -1573,6 +1573,17 @@ export function createPluginApi(options: {
   const server: PluginServerApi = {
     ...(githubApp && {
       experimental_githubApp: {
+        ...(githubApp.events && {
+          events: async (
+            cursor: import("@omnyo/server-contract").GitHubWakeCursor | null,
+          ) => {
+            assertLive();
+            const page = await githubApp.events!(cursor);
+            assertLive();
+
+            return page;
+          },
+        }),
         status: () => {
           assertLive();
 

@@ -45,9 +45,40 @@ function provider() {
       expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
       appId: "42",
       appSlug: "sample-bot",
+      installationId: 501,
+      repositoryId: 901,
     })),
   } satisfies GitHubAppTokenProvider;
 }
+
+it("reads mentions in process with discovery access and no GitHub write or host call", async () => {
+  const issuer = provider();
+  const api = new GitHubAppAccess(issuer, command);
+  const transport = vi.fn(async () => Response.json({ data: {} }));
+  vi.stubGlobal("fetch", transport);
+  const signal = new AbortController().signal;
+  const query = 'query GitHubMentions { repository(owner:"sample", name:"repo"){ id } }';
+  const scope = { installationId: 501, repositoryId: 901 };
+  await api.readMentionQuery("sample/repo", "42", query, signal, scope);
+
+  for (const mismatch of [{ installationId: 502 }, { repositoryId: 902 }])
+    await expect(
+      api.readMentionQuery("sample/repo", "42", query, signal, { ...scope, ...mismatch }),
+    ).rejects.toThrow("GitHub App changed");
+  await expect(
+    api.readMentionQuery("sample/repo", "42", "mutation { addComment }", signal, scope),
+  ).rejects.toThrow();
+  expect(issuer.issue.mock.calls.map(([request]) => request.operation)).toEqual([
+    "discovery",
+    "discovery",
+    "discovery",
+  ]);
+  expect(transport).toHaveBeenCalledExactlyOnceWith(
+    "https://api.github.com/graphql",
+    expect.objectContaining({ body: JSON.stringify({ query }), redirect: "error" }),
+  );
+  expect(command).not.toHaveBeenCalled();
+});
 
 function pull(overrides = {}) {
   return {

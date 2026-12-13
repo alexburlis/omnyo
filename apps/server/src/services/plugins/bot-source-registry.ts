@@ -317,6 +317,30 @@ export function createBotSourceRegistry({
       ...(trusted &&
         row.id === "workspace-github" && {
           githubWatch: {
+            mentions: {
+              async resolve() {
+                const owner = activeReader()?.watch?.mentions;
+
+                if (!owner) return [];
+                const items = await owner.resolve();
+
+                return activeReader()?.watch?.mentions === owner
+                  ? structuredClone(items)
+                  : [];
+              },
+              async receive(input) {
+                const owner = activeReader()?.watch?.mentions;
+
+                if (!owner)
+                  throw new Error("GitHub mention owner unavailable.");
+                const result = await owner.receive(structuredClone(input));
+
+                if (activeReader()?.watch?.mentions !== owner)
+                  throw new Error("GitHub mention owner changed.");
+
+                return structuredClone(result);
+              },
+            },
             grants(principal, repo, number, operation) {
               const grants = activeReader()?.watch?.grants(
                 principal,

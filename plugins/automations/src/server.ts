@@ -38,6 +38,10 @@ import {
   scheduleContract,
   botWorkflowContract,
 } from "./bot-schedule-contract.js";
+import {
+  registerGitHubMentions,
+  mentionWorkerMigration,
+} from "./github-mention-owner.js";
 import { protectedScheduleOwners } from "./bot-schedule-delivery.js";
 import {
   createReviewedScriptHost,
@@ -139,6 +143,7 @@ export async function installAutomations(
     connectorMigration,
     connectorEventMigration,
     connectorSetupMigration,
+    mentionWorkerMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -182,10 +187,7 @@ export async function installAutomations(
   api.experimental_botSources?.registerGrantVerifier?.(
     access.verifyForExecution,
   );
-  api.experimental_botSources?.registerReader?.(
-    access.reader,
-    access.githubWatch,
-  );
+  const workers = protectedScheduleOwners(db, api, access);
 
   api.rpc.register(botAccessContract, access.handlers, {
     experimental_discoverable: false,
@@ -194,7 +196,7 @@ export async function installAutomations(
   const botSchedules = createBotSchedules({
     db,
     env,
-    owners: protectedScheduleOwners(db, api, access),
+    owners: workers,
     interval: SWEEP_INTERVAL_MS,
     workflows,
     host: createReviewedScriptHost(
@@ -230,8 +232,13 @@ export async function installAutomations(
     ? createConnectorRegistry(api, db, access)
     : undefined;
 
-  if (registry) {
+  if (registry && api.experimental_botSources) {
     const live = registeredConnectors(api, db, access, registry.access);
+    const mentions = registerGitHubMentions(api, db, live, workers);
+    api.experimental_botSources.registerReader?.(access.reader, {
+      ...access.githubWatch,
+      mentions,
+    });
 
     const owners: ConnectorOwners = connectorOwners?.(live.access, live) ?? {
       access: live.access,

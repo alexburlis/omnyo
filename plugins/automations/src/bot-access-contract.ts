@@ -31,6 +31,8 @@ export const connectorOptions = z.strictObject({
   events: z.array(routeId).min(1).max(32),
   details: z.partialRecord(
     z.enum([
+      "objectId",
+      "objectKind",
       "appId",
       "enterpriseId",
       "transport",

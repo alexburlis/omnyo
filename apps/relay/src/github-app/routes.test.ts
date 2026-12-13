@@ -45,6 +45,8 @@ let env: NodeJS.ProcessEnv;
 
 let clock: number;
 
+let githubCalls: number;
+
 let removed: Set<string>;
 
 let suspended: boolean;
@@ -75,6 +77,7 @@ let minted: Array<{
 beforeEach(() => {
   database = openRelayDatabase(":memory:", sourceMigrationDirectories());
   clock = T0;
+  githubCalls = 0;
   credential = randomBytes(32).toString("hex");
   token = randomBytes(32).toString("hex");
   secret = randomBytes(32).toString("hex");
@@ -166,6 +169,7 @@ beforeEach(() => {
           };
     },
     fetch: async (input, init) => {
+      githubCalls++;
       const path = new URL(String(input)).pathname;
 
       const installation = {
@@ -467,6 +471,25 @@ describe("GitHub App relay", () => {
     ).toBe(1);
   });
 
+  it("pins discovery to the installed GitHub App and immutable repository", async () => {
+    await connect();
+
+    const response = await hit("/token", {
+      repository: "sample-org/project",
+      operation: "discovery",
+      runId: "github-mentions",
+    });
+
+    expect(response.status).toBe(200);
+    const { appId, installationId, repositoryId } = await response.json();
+    expect({ appId, installationId, repositoryId }).toEqual({
+      appId: "7",
+      installationId: 501,
+      repositoryId: 901,
+    });
+    expect(minted.at(-1)?.permissions).toEqual(OPERATION_PERMISSIONS.discovery);
+  });
+
   it("issues only an explicitly scoped repository and operation with an audit record", async () => {
     await connect();
 
@@ -640,7 +663,8 @@ describe("GitHub App relay", () => {
   it("caps streamed webhook bytes before parsing", async () => {
     const response = await app.request(`${ORIGIN}${BASE}/webhook`, {
       method: "POST",
-      body: new Uint8Array(65_537),
+      headers: { "content-length": "1" },
+      body: new Uint8Array(512 * 1024 + 1),
     });
 
     expect(response.status).toBe(413);
@@ -649,6 +673,156 @@ describe("GitHub App relay", () => {
         sql`SELECT count(*) AS count FROM github_app_delivery`,
       )?.count,
     ).toBe(0);
+  });
+
+  it("carries bounded hints without forwarding content or rechecking a quiet stream", async () => {
+    await connect();
+    const repo = { id: 901, full_name: "sample-org/project" };
+    const first = await (await hit("/events")).json();
+    expect(first.reconcileRequired).toBe(true);
+
+    const cursor = new URLSearchParams({
+      after: String(first.nextCursor),
+      streamId: first.streamId,
+      scopeId: first.scopeId,
+      highWater: String(first.highWater),
+    });
+
+    const calls = githubCalls;
+    const quiet = await (await hit("/events?" + cursor)).json();
+    expect(quiet).toMatchObject({
+      events: [],
+      nextCursor: 1,
+      highWater: 1,
+      reconcileRequired: false,
+    });
+    expect(
+      (
+        await delivery("workflow_run", {
+          repository: repo,
+          workflow_run: { id: 55, run_attempt: 3 },
+          pad: "x".repeat(450_000),
+        })
+      ).status,
+    ).toBe(202);
+
+    const mention = {
+      repository: repo,
+      issue: { number: 7 },
+      comment: { id: 24, body: "private text" },
+    };
+
+    const deliveryId = randomUUID();
+    expect(
+      (await delivery("issue_comment", mention, 101, deliveryId)).status,
+    ).toBe(202);
+    expect(
+      await (await delivery("issue_comment", mention, 101, deliveryId)).json(),
+    ).toMatchObject({ duplicate: true });
+    expect(
+      (
+        await delivery(
+          "issue_comment",
+          { ...mention, comment: { id: 24, body: "changed" } },
+          101,
+          deliveryId,
+        )
+      ).status,
+    ).toBe(409);
+    await delivery("pull_request_review_comment", {
+      repository: repo,
+      pull_request: { number: 7, head: { sha: "a".repeat(40) } },
+      comment: { id: 25, pull_request_review_id: 17 },
+    });
+    await delivery("pull_request_review", {
+      repository: repo,
+      pull_request: { number: 7, head: { sha: "a".repeat(40) } },
+      review: { id: 18 },
+    });
+    await delivery("issue_comment", {
+      ...mention,
+      repository: { ...repo, id: 999 },
+    });
+    const page = await (await hit("/events?" + cursor)).json();
+    expect(page.nextCursor).toBe(6);
+    expect(page.events).toMatchObject([
+      { sequence: 2, workflowRunId: 55, runAttempt: 3 },
+      { sequence: 3, commentId: 24, number: 7 },
+      { sequence: 4, commentId: 25, reviewId: 17 },
+      { sequence: 5, reviewId: 18 },
+    ]);
+    expect(JSON.stringify(page)).not.toContain("private text");
+    expect(githubCalls).toBe(calls);
+    clock = page.verifiedUntil;
+    deniedStatus = 403;
+    expect((await hit("/events?" + cursor)).status).toBe(403);
+    expect(githubCalls).toBeGreaterThan(calls);
+    deniedStatus = undefined;
+    expect(await (await hit("/events?" + cursor)).json()).toMatchObject({
+      reconcileRequired: true,
+    });
+  });
+
+  it("preserves discarded positions across empty history and rotates a lost counter", async () => {
+    await connect();
+    const saved = await (await hit("/events")).json();
+
+    const cursor = new URLSearchParams({
+      after: "1",
+      streamId: saved.streamId,
+      scopeId: saved.scopeId,
+      highWater: "1",
+    });
+
+    const payload = {
+      repository: { id: 901, full_name: "sample-org/project" },
+      issue: { number: 8 },
+      comment: { id: 12 },
+    };
+
+    await delivery("issue_comment", payload);
+    database.db.run(sql`DELETE FROM github_app_delivery`);
+    await delivery("issue_comment", payload);
+    const gap = await (await hit("/events?" + cursor)).json();
+    expect(gap).toMatchObject({
+      streamId: saved.streamId,
+      reconcileRequired: true,
+      highWater: 3,
+      nextCursor: 3,
+      events: [{ sequence: 3 }],
+    });
+    database.db.run(sql`DELETE FROM github_app_stream`);
+    cursor.set("after", "3");
+    cursor.set("highWater", "3");
+    const reset = await (await hit("/events?" + cursor)).json();
+    expect(reset.streamId).not.toBe(saved.streamId);
+    expect(reset.reconcileRequired).toBe(true);
+    await delivery("issue_comment", payload);
+    expect(
+      await (await hit("/events?after=3&streamId=" + reset.streamId)).json(),
+    ).toMatchObject({ nextCursor: 4, events: [{ sequence: 4 }] });
+  });
+
+  it("invalidates verification on changes, permission events, suspension and removal", async () => {
+    await connect();
+    await hit("/events");
+    const calls = githubCalls;
+    database.db.run(sql`UPDATE github_app_connection SET revision=revision+1`);
+    await hit("/events");
+    expect(githubCalls).toBeGreaterThan(calls);
+    await delivery("installation", { action: "new_permissions_accepted" });
+    deniedStatus = 403;
+    expect((await hit("/events")).status).toBe(403);
+    deniedStatus = undefined;
+    expect((await hit("/events")).status).toBe(200);
+    await delivery("installation", { action: "suspend" });
+    expect((await hit("/events")).status).toBe(403);
+    await delivery("installation", { action: "unsuspend" });
+    expect((await hit("/events")).status).toBe(200);
+    await delivery("installation_repositories", {
+      repositories_removed: [{ full_name: "sample-org/project" }],
+    });
+    expect((await hit("/events")).status).toBe(403);
   });
 
   it("offers existing authenticated account linking for email managers", async () => {

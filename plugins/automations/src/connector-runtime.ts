@@ -17,7 +17,26 @@ export function registerConnectorRuntime(
   owners: ConnectorOwners,
   now = Date.now,
 ) {
-  const replies = registerBotConnectors(api, db, owners.access, now);
+  const { access } = owners;
+
+  const replies = registerBotConnectors(
+    api,
+    db,
+    {
+      ...access,
+      resolve(source, route) {
+        return source.connector === "github" && source.kind !== "check"
+          ? []
+          : access.resolve(source, route);
+      },
+      verifiedInstallation(source) {
+        return source.connector === "github" && source.kind !== "check"
+          ? null
+          : access.verifiedInstallation(source);
+      },
+    },
+    now,
+  );
 
   return {
     dispatch: replies.dispatch,

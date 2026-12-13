@@ -91,6 +91,8 @@ function execute(
       },
       (error, stdout, stderr) => {
         if (signal.aborted) reject(signal.reason);
+        else if (error && args[2] === "--include" && /^HTTP\/\S+ (?:403|429)\b/u.test(stdout))
+          resolve(stdout);
         else if (error) reject(new Error(ghFailureMessage(error, stderr)));
         else resolve(stdout);
       },

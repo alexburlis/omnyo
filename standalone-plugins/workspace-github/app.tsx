@@ -46,6 +46,7 @@ import {
 import { assertNever } from "./assert-never.js";
 import type { githubRpcContract } from "./server.js";
 import { useGithubNeedsYouItems } from "./needs-you.js";
+import { MentionInspector } from "./components/mention-card.js";
 import { EmptyState } from "./components/empty-state.js";
 import {
   GitHubAppDisconnectedBanner,
@@ -1127,6 +1128,17 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
           ref={inspectorRef}
           tabIndex={-1}
         >
+          {status?.mentionDraftsEnabled && (route.view === "pull" || route.view === "issue") && (
+            <MentionInspector
+              key={activeKey}
+              target={{
+                repo: route.repo,
+                kind: route.view === "pull" ? "pr" : "issue",
+                number: route.number,
+              }}
+              refresh={refresh}
+            />
+          )}
           {inspector}
         </div>
       </div>

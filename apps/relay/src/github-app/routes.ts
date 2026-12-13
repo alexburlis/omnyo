@@ -2,9 +2,13 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { bodyLimit } from "hono/body-limit";
+import { readBoundedRequestBody } from "../net/http-helpers.js";
 import { createTokenBucketRateLimiter } from "../rate-limit.js";
-import { gitHubAppTokenRequestSchema as tokenRequestSchema } from "@omnyo/server-contract/github-app";
+import {
+  gitHubWakePageSchema,
+  gitHubWakeSignalSchema,
+  gitHubAppTokenRequestSchema as tokenRequestSchema,
+} from "@omnyo/server-contract/github-app";
 import type { RelayAuthService } from "../auth/auth-service.js";
 import { findServerByCredential } from "../account/api.js";
 import { htmlPageResponse } from "../account/html.js";
@@ -29,6 +33,8 @@ import {
   connection,
   createSetup,
   getSetup,
+  hash,
+  stream,
   ingestWebhook,
   linkedGitHubAccount,
   repositoriesSchema,
@@ -39,6 +45,24 @@ import {
 } from "./store.js";
 
 const BASE = "/api/v1/github-app";
+
+export const GITHUB_WEBHOOK_PATH = BASE + "/webhook";
+
+const SCOPE_TTL_MS = 5 * 60_000;
+
+function scopeId(row: Connection) {
+  return hash(
+    JSON.stringify([
+      row.installation_id,
+      row.account_id,
+      row.account_login,
+      row.revision,
+      row.installation_revision,
+      row.repositories,
+      row.repository_ids,
+    ]),
+  );
+}
 
 const setupSchema = z.object({
   serverId: z.string().min(1).max(128),
@@ -69,14 +93,6 @@ export function createGitHubAppRoutes(input: {
     now,
   );
 
-  app.use(
-    `${BASE}/webhook`,
-    bodyLimit({
-      maxSize: 64 * 1024,
-      onError: () =>
-        Response.json({ error: "payload-too-large" }, { status: 413 }),
-    }),
-  );
   let configured: GitHubAppClient | null | undefined;
   let webhookSecret = "";
 
@@ -125,6 +141,12 @@ export function createGitHubAppRoutes(input: {
         status,
       );
 
+    if (error instanceof GitHubAppError && error.retryAt)
+      c.header(
+        "retry-after",
+        String(Math.max(1, Math.ceil((error.retryAt - now()) / 1000))),
+      );
+
     return c.json({ error: code }, status);
   });
 
@@ -162,7 +184,18 @@ export function createGitHubAppRoutes(input: {
     };
   }
 
-  async function current(
+  async function current(serverId: string, requested?: string) {
+    try {
+      return await verifyScope(serverId, requested);
+    } catch (error) {
+      db.run(
+        sql`UPDATE github_app_connection SET verified_until = NULL WHERE server_id = ${serverId}`,
+      );
+      throw error;
+    }
+  }
+
+  async function verifyScope(
     serverId: string,
     requested?: string,
   ): Promise<{ row: Connection; repositories: string[] } | null> {
@@ -244,11 +277,7 @@ export function createGitHubAppRoutes(input: {
       );
     const fresh = connection(db, serverId, api.config.appId);
 
-    if (
-      !fresh ||
-      fresh.revision !== row.revision ||
-      fresh.installation_revision !== row.installation_revision
-    )
+    if (!fresh || scopeId(fresh) !== scopeId(row))
       throw new GitHubAppError("github-connection-changed", 409);
 
     if (allowed.length !== repositories.length || row.disabled_at !== null) {
@@ -602,9 +631,12 @@ export function createGitHubAppRoutes(input: {
     );
   });
 
-  app.post(`${BASE}/webhook`, async (c) => {
+  app.post(GITHUB_WEBHOOK_PATH, async (c) => {
+    const read = await readBoundedRequestBody(c.req.raw, 512 * 1024);
+
+    if (!read.ok) throw new GitHubAppError("payload-too-large", 413);
     const api = client();
-    const body = new Uint8Array(await c.req.arrayBuffer());
+    const body = read.bytes;
     verifyWebhook(
       body,
       c.req.header("x-hub-signature-256") ?? null,
@@ -648,61 +680,138 @@ export function createGitHubAppRoutes(input: {
       .safeParse(c.req.query("after") ?? "0");
 
     if (!cursor.success) throw new GitHubAppError("invalid-cursor", 400);
-    const active = await current(auth.srv.id);
 
-    if (!active)
-      return c.json({
-        events: [],
-        nextCursor: cursor.data,
-        streamId: null,
-        reconcileRequired: true,
-      });
-    const streamId = `${client().config.appId}:${active.row.installation_id}`;
+    const water = z.coerce
+      .number()
+      .int()
+      .nonnegative()
+      .safe()
+      .safeParse(c.req.query("highWater") ?? cursor.data);
 
-    const after =
-      c.req.query("streamId") !== undefined &&
-      c.req.query("streamId") !== streamId
-        ? 0
-        : cursor.data;
+    if (!water.success) throw new GitHubAppError("invalid-cursor", 400);
+    const appId = client().config.appId;
+    const serverId = auth.srv.id;
+    let row = connection(db, serverId, appId);
 
-    const rows = db.all<{
+    if (!row || row.deleted_at !== null || row.disabled_at !== null)
+      throw new GitHubAppError("github-installation-unavailable", 403);
+
+    const verify =
+      row.verified_scope !== scopeId(row) ||
+      !row.verified_until ||
+      row.verified_until <= now();
+
+    if (verify) {
+      const active = await current(serverId);
+
+      if (!active || active.repositories.length === 0)
+        throw new GitHubAppError("github-repository-denied", 403);
+
+      const credential = await findServerByCredential(
+        db,
+        serverCredentialFromHeaders(c.req.raw.headers),
+      );
+
+      row = connection(db, serverId, appId);
+
+      if (
+        credential?.id !== serverId ||
+        !row ||
+        row.disabled_at !== null ||
+        row.deleted_at !== null ||
+        scopeId(row) !== scopeId(active.row)
+      )
+        throw new GitHubAppError("github-connection-changed", 409);
+      row.verified_scope = scopeId(row);
+      row.verified_until = now() + SCOPE_TTL_MS;
+      db.run(
+        sql`UPDATE github_app_connection SET verified_scope = ${row.verified_scope}, verified_until = ${row.verified_until} WHERE server_id = ${serverId}`,
+      );
+    }
+
+    return c.json(
+      wakePage(db, appId, row, {
+        streamId: c.req.query("streamId"),
+        scopeId: c.req.query("scopeId"),
+        highWater: water.data,
+        after: cursor.data,
+        needsReconcile:
+          verify ||
+          c.req.query("after") === undefined ||
+          c.req.query("highWater") === undefined,
+      }),
+    );
+  });
+
+  return app;
+}
+
+function wakePage(
+  db: RelayDb,
+  appId: string,
+  row: Connection,
+  cursor: {
+    streamId?: string;
+    scopeId?: string;
+    highWater: number;
+    after: number;
+    needsReconcile: boolean;
+  },
+) {
+  const repositories = repositoriesSchema.parse(JSON.parse(row.repositories));
+
+  const ids = z
+    .record(z.string(), numericId)
+    .parse(JSON.parse(row.repository_ids));
+
+  return db.transaction((tx) => {
+    const state = stream(tx, appId, row.installation_id);
+    const streamId = `${appId}:${row.installation_id}:${state.generation}`;
+
+    const reset =
+      (cursor.streamId !== undefined && cursor.streamId !== streamId) ||
+      cursor.highWater > state.high_water ||
+      cursor.after > cursor.highWater;
+
+    const after = reset ? 0 : cursor.after;
+
+    const rows = tx.all<{
       sequence: number;
       event: string;
       action: string;
       repository: string | null;
       signal: string;
     }>(
-      sql`SELECT scope_sequence AS sequence, event, action, repository, signal FROM github_app_delivery WHERE installation_id = ${active.row.installation_id} AND scope_sequence > ${after} ORDER BY scope_sequence LIMIT 100`,
+      sql`SELECT scope_sequence AS sequence, event, action, repository, signal FROM github_app_delivery WHERE app_id = ${appId} AND installation_id = ${row.installation_id} AND scope_sequence > ${after} ORDER BY scope_sequence LIMIT 100`,
     );
 
-    const events = rows
-      .filter((row) =>
-        row.repository === null
-          ? row.event === "installation" ||
-            row.event === "installation_repositories"
-          : active.repositories.includes(row.repository),
-      )
-      .map((row) => ({
-        sequence: row.sequence,
-        event: row.event,
-        action: row.action,
-        repository: row.repository,
-        ...z
-          .object({
-            number: numericId.optional(),
-            headSha: z.string().optional(),
-            deploymentId: numericId.optional(),
-          })
-          .parse(JSON.parse(row.signal)),
-      }));
+    const events = rows.flatMap(({ signal, ...event }) => {
+      const hints = gitHubWakeSignalSchema.parse(JSON.parse(signal));
 
-    return c.json({
+      const allowed =
+        event.repository === null
+          ? event.event === "installation" ||
+            event.event === "installation_repositories"
+          : repositories.includes(event.repository) &&
+            (hints.repositoryId === undefined ||
+              ids[event.repository] === hints.repositoryId);
+
+      return allowed ? [{ ...event, ...hints }] : [];
+    });
+
+    return gitHubWakePageSchema.parse({
       events,
-      nextCursor: rows.at(-1)?.sequence ?? after,
+      nextCursor: rows.at(-1)?.sequence ?? state.high_water,
       streamId,
-      reconcileRequired: true,
+      scopeId: row.verified_scope,
+      verifiedUntil: row.verified_until,
+      highWater: state.high_water,
+      reconcileRequired:
+        reset ||
+        cursor.needsReconcile ||
+        !cursor.streamId ||
+        cursor.scopeId !== row.verified_scope ||
+        after < state.discarded,
     });
   });
-
-  return app;
 }

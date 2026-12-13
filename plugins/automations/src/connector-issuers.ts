@@ -216,12 +216,14 @@ export function registeredConnectors(
     liveGrant(id) {
       const g = github.liveGrant(id);
 
-      return g?.request.scope.operation === "github.events.receive"
+      return g?.request.scope.operation === "github.events.receive" &&
+        !("connector" in g.request.scope && g.request.scope.connector)
         ? g
         : enabled(id)?.grant;
     },
     verifiedInstallation(e) {
-      if (e.connector === "github") return github.verifiedInstallation(e);
+      if (e.connector === "github" && e.kind !== "mention")
+        return github.verifiedInstallation(e);
       const rows = matches(e);
 
       return rows.length === 1
@@ -229,7 +231,8 @@ export function registeredConnectors(
         : null;
     },
     resolve(e, r) {
-      if (e.connector === "github") return github.resolve(e, r);
+      if (e.connector === "github" && e.kind !== "mention")
+        return github.resolve(e, r);
       const rows = matches(e);
 
       return rows.length === 1 && isDeepStrictEqual(rows[0]!.route, r)
@@ -237,7 +240,8 @@ export function registeredConnectors(
         : [];
     },
     canRead(r, e, ctx) {
-      if (e.connector === "github") return github.canRead(r, e, ctx);
+      if (e.connector === "github" && e.kind !== "mention")
+        return github.canRead(r, e, ctx);
 
       return (
         r.principalId === ctx.experimental_callerUser?.userId &&
@@ -390,10 +394,7 @@ export function registeredConnectors(
     access,
     list,
     reserve,
-    register(
-      kind: Exclude<SourceEvent["connector"], "github">,
-      resolve: Issuer,
-    ) {
+    register(kind: SourceEvent["connector"], resolve: Issuer) {
       if (issuers.has(kind)) throw new Error("Duplicate connector issuer.");
       issuers.set(kind, resolve);
     },

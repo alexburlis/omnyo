@@ -1,5 +1,6 @@
 import { checkConnectorRule } from "./bot-connector-policy.js";
 import { connectorOperation } from "./bot-connector-catalog.js";
+import { mentionTarget } from "./github-mention-target.js";
 import { watchTarget } from "./bot-operation-catalog.js";
 import type { BotAccessPolicy } from "./bot-access.js";
 import { localSchema } from "./bot-profile-contract.js";
@@ -63,14 +64,16 @@ export function assignmentPolicy(db: Db): BotAccessPolicy {
       if (connector) {
         if (!scope.unattended || !rule) return "rule-changed";
 
-        if (scope.operation === "github.events.receive") {
-          return !scope.connector && checkConnectorRule(db, scope, Date.now())
+        if (scope.operation === "github.events.receive" && !scope.connector) {
+          return checkConnectorRule(db, scope, Date.now())
             ? "allowed"
             : "rule-changed";
         }
 
         if (
           !scope.connector ||
+          (scope.operation === "github.events.receive" &&
+            !mentionTarget(scope)) ||
           rule.id !== "installation-" + scope.connector.installationId
         )
           return "rule-changed";
