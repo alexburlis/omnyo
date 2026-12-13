@@ -14,6 +14,7 @@ import {
 import type {
   CommitActionResponse,
   EnvironmentArchiveThreadsResponse,
+  EnvironmentCapabilities,
   EnvironmentDiffBranchesQuery,
   EnvironmentDiffBranchesResponse,
   EnvironmentDiffFileQuery,
@@ -184,6 +185,7 @@ export type EnvironmentListProvidersResult = SystemEnvironmentProvider[];
 const okResponseSchema = z.object({ ok: z.literal(true) });
 
 export interface EnvironmentsArea {
+  capabilities(input: EnvironmentGetArgs): Promise<EnvironmentCapabilities>;
   experimental_cleanup(args: EnvironmentCleanupArgs): Promise<{ ok: true }>;
   archiveThreads(
     args: EnvironmentActionArgs,
@@ -312,6 +314,14 @@ export function createEnvironmentsArea(
   const { transport } = args;
 
   return {
+    async capabilities(input) {
+      return transport.readJson(
+        transport.api.v1.environments[":id"].capabilities.$get(
+          { param: { id: input.environmentId } },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
     async archiveThreads(input) {
       return transport.readJson(
         transport.api.v1.environments[":id"]["archive-threads"].$post({

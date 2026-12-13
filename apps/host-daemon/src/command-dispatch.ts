@@ -1,3 +1,4 @@
+import { inspectCapabilities } from "./command-handlers/capability-inventory.js";
 import {
   manageClaudeProfiles,
   forgetClaudeProfileThread,
@@ -823,6 +824,7 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
     openMacosSpotlightSettings({
       env: options.runtimeManager.getShellEnv(),
     }),
+  "host.capabilities_v1": inspectCapabilities,
   "host.detect_provider_clis": async (command, options) => {
     const env = options.runtimeManager.getShellEnv();
 

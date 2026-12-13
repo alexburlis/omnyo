@@ -17,6 +17,31 @@ import {
   pathListIncludeQueryValueSchema,
 } from "./shared.js";
 
+export type CapabilityEvidence = "yes" | "no" | "unknown";
+
+export interface CapabilityRow {
+  label: string;
+  source: string;
+  account: string;
+  version: string | null;
+  next: string;
+  installed: CapabilityEvidence;
+  configured: CapabilityEvidence;
+  authorized: CapabilityEvidence;
+  interactive: CapabilityEvidence;
+  unattended: CapabilityEvidence;
+  observed: CapabilityEvidence;
+}
+
+export type EnvironmentCapabilities =
+  | { state: "offline" | "unsupported" | "changed" | "unavailable" }
+  | {
+      state: "current";
+      observedAt: number;
+      maximumPermission: string;
+      rows: CapabilityRow[];
+    };
+
 export const environmentNameSchema = z.string().trim().min(1).max(80);
 
 export const updateEnvironmentRequestSchema = z
