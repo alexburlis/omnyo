@@ -199,7 +199,10 @@ export function createTeamExecution(
       AbortSignal.timeout(
         Math.max(
           1,
-          Math.min(600_000, (input.parent?.deadline ?? Infinity) - Date.now()),
+          Math.min(
+            600_000,
+            (input.deadline ?? input.parent?.deadline ?? Infinity) - Date.now(),
+          ),
         ),
       ),
     ]);

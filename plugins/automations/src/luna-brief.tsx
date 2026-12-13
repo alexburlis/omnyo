@@ -16,6 +16,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { lunaCards, sourceKey } from "./luna-cards.js";
+import { LunaRoutingPanel } from "./luna-routing-panel.js";
 import type {
   lunaContract,
   LunaPolicy,
@@ -303,6 +304,7 @@ function Cards({
   level: LunaPolicy["level"];
   projects: ProjectList;
 }) {
+  const [selected, setSelected] = useState<string | null>(null);
   const cards = lunaCards(evidence, level);
 
   if (!cards.length) return <p>No items to show from the available sources.</p>;
@@ -384,6 +386,28 @@ function Cards({
                 ))}
               </ul>
             </details>
+            {step.routingReference &&
+              items.every((item) => item.projectId === step.projectId) && (
+                <div>
+                  <Button
+                    className={target}
+                    variant="outline"
+                    aria-expanded={selected === key}
+                    onClick={() => setSelected(selected === key ? null : key)}
+                  >
+                    Review next step
+                  </Button>
+                  {selected === key && (
+                    <LunaRoutingPanel
+                      key={step.routingReference}
+                      scope={{
+                        projectId: step.projectId,
+                        reference: step.routingReference,
+                      }}
+                    />
+                  )}
+                </div>
+              )}
             {possibleOverlap.map((other) => (
               <a
                 key={other.path}

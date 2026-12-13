@@ -11,6 +11,8 @@ import Database from "better-sqlite3";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { installAutomations } from "./server.js";
+import { routingFixture } from "./luna-routing-fixture.js";
+import { routingContract } from "./luna-routing-contract.js";
 import { productionLuna } from "./luna-production.js";
 import { botAccessMigration } from "./bot-access-store.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -952,4 +954,93 @@ it("keeps both job readers under one cap and rechecks the signed caller between 
   expect(jobs.project(scope, host, ctx)).toBeNull();
   expect(first).toHaveBeenCalledTimes(2);
   expect(second).toHaveBeenCalledTimes(1);
+});
+
+it("opens only the reviewed project reference and removes the routing panel when that source is withdrawn", async () => {
+  const f = fixture();
+  const route = routingFixture("coordinate", Date.now(), "editor");
+  const { frame } = route;
+  route.scope.reference = frame.reference = "reviewed-editor-check";
+  frame.obligation =
+    frame.selection.obligation =
+    route.check.obligation =
+      JSON.stringify([
+        check.kind,
+        check.repositoryId,
+        check.pr,
+        check.head,
+        check.checkId,
+        check.attempt,
+      ]);
+  frame.assignmentId =
+    frame.selection.assignmentId =
+    route.check.assignmentId =
+      "a-editor";
+  frame.audienceId =
+    frame.selection.audienceId =
+    route.check.audienceId =
+    frame.rule!.audience =
+    route.peer.audienceId =
+      "owner";
+  frame.audienceEpoch =
+    frame.selection.audienceEpoch =
+    route.check.audienceEpoch =
+    route.peer.audienceEpoch =
+      1;
+  frame.grantId = "editor" + sourceKey({ kind: "github" });
+  frame.profileId = "reserved";
+  frame.selection.revision = route.check.revision = "r1";
+  frame.selection.text = "Browser failed on the reviewed head";
+
+  try {
+    f.platform.routingReference = (scope, item) =>
+      scope.assignment.projectId === "editor" && item.id === "check"
+        ? route.scope.reference
+        : null;
+    await f.save({
+      state: "active",
+      level: "advise",
+      projects: [{ projectId: "editor", sources: [{ kind: "github" }] }],
+    });
+    const app = await loadPluginApp(() => import("../app.js"));
+    const panel = app.navPanels.find((entry) => entry.id === "automations")!;
+    const client = f.client();
+
+    const host = renderSlot(
+      panel,
+      { subPath: "luna" },
+      {
+        projectScope: { projectId: "editor" },
+        sidebarThreads: { projects: [], threads: [], sections: [] },
+        rpc: {
+          luna_open: (input) =>
+            client.open(lunaContract.luna_open.input.parse(input).projectId),
+          luna_route: (input) =>
+            route.router.route(
+              routingContract.luna_route.input.parse(input),
+              route.caller,
+            ),
+        },
+      },
+    );
+
+    const button = await screen.findByText("Review next step");
+    expect(host.rpcCalls.map(({ method }) => method)).toEqual(["luna_open"]);
+    fireEvent.click(button);
+    expect(await screen.findByText("Ask Triage once")).toBeTruthy();
+    expect(screen.getByText(frame.selection.text)).toBeTruthy();
+    expect(host.rpcCalls[1]).toEqual({
+      method: "luna_route",
+      input: { scope: route.scope, command: { kind: "open" } },
+    });
+    expect(route.sent).toEqual([]);
+    f.revoked.add("github");
+    await host.emitRealtime("luna-changed", null);
+    await screen.findByText("Part of your brief is unavailable");
+    expect(screen.queryByText(frame.selection.text)).toBeNull();
+    expect(screen.queryByText("Review next step")).toBeNull();
+    expect(route.charges.size).toBe(0);
+  } finally {
+    route.close();
+  }
 });

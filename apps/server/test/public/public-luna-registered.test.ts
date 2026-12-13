@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { threadScope } from "@omnyo/domain";
 import {
@@ -29,7 +29,16 @@ import { activeBotGrantSession } from "../../src/services/system/bot-access.js";
 const source = (path: string) =>
   import(new URL("../../../../" + path, import.meta.url).href);
 
-it.each(["disable", "revoke", "source"])(
+it.each([
+  "disable",
+  "revoke",
+  "source",
+  "delegate",
+  "stop",
+  "withdraw",
+  "lost",
+  "changed",
+])(
   "protects the registered Luna brief through %s and a plugin restart",
   async (mode) => {
     const [
@@ -128,6 +137,71 @@ it.each(["disable", "revoke", "source"])(
         registry,
       );
 
+      const recorded: string[] = [];
+      const closed = new WeakSet<object>();
+      let lastCaller: object | undefined;
+      let release!: () => void;
+
+      const response = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+
+      const pool = registry.candidate(rows[4]!, rows[4]!);
+      const signals: AbortSignal[] = [];
+      pool.directory.registerPrivatePool!({
+        async review() {
+          throw new Error("No private Ask.");
+        },
+        async reviewMember(actor) {
+          expect(actor).toBe(owner.userId);
+
+          return {
+            accountId: "account",
+            revision: 1,
+            upstream: "included",
+            validUntil: expiresAt,
+            accountIdentity: "owner-account",
+            label: "Team fixture",
+          };
+        },
+        async send(route, instructions, text, _reasoning, signal) {
+          expect(coordinator.execution?.poolRoute?.(route.sessionId)).toEqual(
+            route,
+          );
+          expect(route.actorUserId).toBe(owner.userId);
+          expect(route.sessionId).toMatch(/^team:/u);
+          expect(instructions).not.toMatch(
+            /unselected private text|private-role|playbook/i,
+          );
+          recorded.push(text);
+          signals.push(signal);
+
+          if (mode === "delegate" || mode === "changed") await response;
+
+          if (mode === "stop" || mode === "withdraw")
+            await new Promise<void>((resolve) => {
+              if (signal.aborted) resolve();
+              else
+                signal.addEventListener("abort", () => resolve(), {
+                  once: true,
+                });
+            });
+
+          return new Response(
+            'data: {"type":"response.output_text.delta","delta":"For the owner."}\ndata: {"type":"response.completed","response":{"status":"completed"}}\n',
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        },
+      });
+
+      const poolHandle = {},
+        provider = {};
+
+      active.set("account-pool", poolHandle);
+      active.set("provider-codex", provider);
+      pool.bind(poolHandle, "pool");
+      registry.candidate(rows[5]!, rows[5]!).bind(provider, "codex");
+
       const profile = {
         id: projectId,
         name: "Editor",
@@ -177,10 +251,23 @@ it.each(["disable", "revoke", "source"])(
         Object.assign(api, { experimental_botSources: registration.directory });
 
         if (api.pluginId === "automations") {
+          const source = registration.directory.luna!;
+          const inspect = source.inspect;
+          source.inspect = (project, request, ctx) => {
+            if (closed.has(ctx))
+              throw new Error("Caller-scoped SDK invocation has ended");
+            lastCaller = ctx;
+
+            return inspect(project, request, ctx);
+          };
+
           Object.assign(api.experimental_team!, {
             registerBotOwner: (owner: TeamBotOwner) =>
               coordinator.register(registration.verifiedBuild, owner),
           });
+        }
+
+        if (api.pluginId === "automations" || api.pluginId === "team-chat") {
           const register = api.rpc.register;
           api.rpc.register = (contract, handlers, options) =>
             register(
@@ -348,7 +435,198 @@ it.each(["disable", "revoke", "source"])(
         );
         expect(db.select().from(botReservations).all()).toEqual([]);
 
-        if (mode === "disable")
+        const reference = brief.evidence.find(
+          (x) => x.title === "Chosen text",
+        )?.routingReference;
+
+        expect(reference).toBeTruthy();
+        expect(
+          brief.evidence
+            .filter(
+              (x) => x.title === "Canvas chat" || x.title === "Room reference",
+            )
+            .every((x) => !x.routingReference),
+        ).toBe(true);
+
+        type View = {
+          result: {
+            kind: string;
+            state?: string;
+            review?: unknown;
+            target?: { id: string };
+            operation?: string;
+            privateAnswer?: string;
+          };
+        };
+
+        const route = (command: Record<string, unknown> = { kind: "open" }) =>
+          ask("luna_route", {
+            scope: { projectId, reference },
+            command,
+          }) as Promise<View>;
+
+        db.update(threads)
+          .set({ status: "active" })
+          .where(eq(threads.id, threadId))
+          .run();
+        expect((await route()).result).toMatchObject({
+          kind: "follow",
+          actor: "Chat",
+        });
+        db.update(threads)
+          .set({ status: "idle" })
+          .where(eq(threads.id, threadId))
+          .run();
+        expect((await route()).result.kind).toBe("advise");
+
+        if (
+          ["delegate", "stop", "withdraw", "lost", "changed"].includes(mode)
+        ) {
+          const dbots = bots.api.storage.database();
+          dbots
+            .prepare(
+              "INSERT INTO bot_profiles VALUES('p','workspace','active',1,1,'reviewer')",
+            )
+            .run();
+          dbots.prepare("INSERT INTO bot_roles VALUES('p',1,?)").run(
+            JSON.stringify({
+              name: "Reviewer",
+              handle: "reviewer",
+              role: "private-role",
+              playbook: "private-playbook",
+              skills: [],
+            }),
+          );
+          dbots
+            .prepare(
+              "INSERT INTO bot_assignments VALUES ('a','p',?,1,1,'active',NULL,NULL,?)",
+            )
+            .run(
+              projectId,
+              JSON.stringify({
+                instructions: "private-project",
+                hostId: "host-luna",
+                providerId: "codex",
+                model: "model",
+                reasoning: null,
+                pinned: false,
+                ceiling: "interactive",
+                backgroundLimit: 0,
+              }),
+            );
+          await member.callRpc("bots.list", { channelId: channel.id }, client);
+          const teamOwner = chat.api.experimental_team!.bots!;
+          const assignment = teamOwner.assignments()[0]!;
+          expect(assignment.assignmentId).toBe("a");
+          await member.callRpc(
+            "bots.grant",
+            {
+              channelId: channel.id,
+              reviewId: randomUUID(),
+              target: {
+                profileId: "p",
+                assignmentId: "a",
+                generation: 1,
+                assignmentRevision: 1,
+                roleRevision: 1,
+                routeRevision: assignment.routeRevision,
+              },
+              memberId: owner.userId,
+              membershipGeneration: owner.membershipGeneration,
+              room: null,
+              operations: ["ask", "read"],
+              context: "question",
+              expiresAt,
+            },
+            client,
+          );
+          const change = { level: "coordinate", preferred: null };
+          const review = (await route({ kind: "authority", change })).result;
+          expect(review.kind).toBe("authority");
+
+          const request = (
+            await route({ kind: "save", change, review: review.review })
+          ).result;
+
+          expect(request).toMatchObject({
+            kind: "preview",
+            excerpt: "Chosen text",
+            target: { name: "@reviewer" },
+          });
+          expect(recorded).toEqual([]);
+
+          const confirm = {
+            kind: "confirm",
+            target: request.target!.id,
+            review: request.review,
+          };
+
+          if (mode === "lost") {
+            const g = teamOwner.grants(owner.userId)[0]!;
+            teamOwner.withdraw(g, "revoked");
+            expect((await route(confirm)).result.kind).toBe("hold");
+            expect(recorded).toEqual([]);
+          } else {
+            const status = (await route(confirm)).result;
+            expect(status.kind).toBe("progress");
+            closed.add(lastCaller!);
+            await vi.waitFor(() => expect(recorded).toHaveLength(1));
+            expect(JSON.parse(recorded[0]!)).toEqual({
+              question:
+                "Read the selected excerpt and report findings privately",
+              selected: "Chosen text",
+            });
+            expect((await route(confirm)).result.operation).toBe(
+              status.operation,
+            );
+
+            if (mode === "changed") {
+              db.update(threads)
+                .set({ visibility: "hidden" })
+                .where(eq(threads.id, threadId))
+                .run();
+              release();
+              await vi.waitFor(() =>
+                expect(
+                  dbots.prepare("SELECT result FROM bot_team_runs").get(),
+                ).toEqual({ result: JSON.stringify({ state: "unknown" }) }),
+              );
+              await expect(route()).rejects.toThrow();
+            }
+
+            if (mode === "delegate") {
+              release();
+              await vi.waitFor(async () =>
+                expect((await route()).result).toMatchObject({
+                  kind: "progress",
+                  state: "delivered",
+                  charged: 1,
+                  privateAnswer: "For the owner.",
+                }),
+              );
+              bots = await bots.harness.reload((api) =>
+                install(api, automations),
+              );
+              expect((await route()).result).toMatchObject({
+                kind: "progress",
+                state: "delivered",
+                privateAnswer: "For the owner.",
+              });
+              expect(recorded).toHaveLength(1);
+            }
+
+            if (mode === "stop") {
+              const stopped = (
+                await route({ kind: "stop", operation: status.operation })
+              ).result;
+
+              expect(stopped.state).toBe("stopping");
+              expect(stopped.privateAnswer).toBeUndefined();
+            }
+          }
+        }
+
+        if (mode !== "source" && mode !== "revoke")
           await save({
             revision: 1,
             policy: { state: "disabled", level: "advise", projects: [] },
@@ -378,10 +656,18 @@ it.each(["disable", "revoke", "source"])(
           rows[3]!.enabled = false;
         }
 
+        if (mode === "withdraw" || mode === "stop")
+          await vi.waitFor(() => expect(signals[0]?.aborted).toBe(true));
         expect((await open()).evidence).toEqual([]);
+        await expect(route()).rejects.toThrow();
         bots = await bots.harness.reload((api) => install(api, automations));
         expect((await open()).evidence).toEqual([]);
+        await expect(route()).rejects.toThrow();
+        expect(recorded).toHaveLength(
+          ["delegate", "stop", "withdraw", "changed"].includes(mode) ? 1 : 0,
+        );
       } finally {
+        release();
         await Promise.all(
           [bots, chat, work, board].map((x) => x.harness.dispose()),
         );

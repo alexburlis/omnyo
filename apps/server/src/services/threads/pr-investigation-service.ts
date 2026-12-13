@@ -695,21 +695,27 @@ export function createInvestigationService(
     return { saved, selected };
   }
 
-  async function runEvent(
-    requestId: string,
-    lookup: boolean,
-  ): Promise<RuleResult> {
-    const { owner, db: store } = registered("automations");
-
+  function eventDecision(store: Store, requestId: string) {
     const previous = store
       .prepare<[string], { intent: string }>(
         "SELECT intent FROM bot_pr_investigations_reviews WHERE json_extract(intent,'$.rule.requestId')=?",
       )
       .get(requestId);
 
+    return previous ? (JSON.parse(previous.intent) as Decision) : null;
+  }
+
+  async function runEvent(
+    requestId: string,
+    lookup: boolean,
+  ): Promise<RuleResult> {
+    const { owner, db: store } = registered("automations");
+
+    const previous = eventDecision(store, requestId);
+
     let saved: Decision;
 
-    if (previous) saved = JSON.parse(previous.intent);
+    if (previous) saved = previous;
     else {
       const rule = access("automations").event?.(requestId);
 
@@ -1365,6 +1371,48 @@ export function createInvestigationService(
               assignment: defaults.assignment,
               workspace: defaults.workspace,
             };
+          },
+          stopInvalidEvent(requestId: string) {
+            live();
+
+            const saved = eventDecision(
+              registered("automations").db,
+              requestId,
+            );
+
+            const rule = saved?.rule;
+
+            if (
+              !saved ||
+              !rule ||
+              rule.requestId !== requestId ||
+              sameRule(rule)
+            )
+              return;
+            const i = investigation.parse(saved.intent);
+
+            if (
+              i.reference.kind !== "private" ||
+              i.reference.requestId !== requestId ||
+              i.ownerId !== rule.ownerId
+            )
+              return;
+
+            const running = db
+              .select()
+              .from(botReservations)
+              .where(eq(botReservations.operationKey, requestId))
+              .get();
+
+            if (
+              running &&
+              running.settledAt === null &&
+              running.intent.mode === "unattended" &&
+              running.intent.contextDigest === hash(i) &&
+              running.intent.rule?.id === "event-" + rule.id &&
+              running.intent.rule.revision === rule.revision
+            )
+              runtime.stop(running.id);
           },
           async runEvent(requestId: string, lookup: boolean) {
             live();

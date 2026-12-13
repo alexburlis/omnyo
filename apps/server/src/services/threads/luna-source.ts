@@ -19,6 +19,25 @@ type Reader = Parameters<
   NonNullable<BotSourceDirectory["registerLunaSource"]>
 >[0];
 
+export function lunaEvent(
+  db: DbConnection,
+  threadId: string,
+  sequence: number,
+) {
+  const [event] = listStoredEventRows(db, {
+    threadId,
+    afterSequence: sequence - 1,
+    beforeSequence: sequence + 1,
+    types: ["system/manager/user_message", "item/completed"],
+    limit: 1,
+  });
+
+  if (!event || event.sequence !== sequence || event.parentToolCallId !== null)
+    return null;
+
+  return event;
+}
+
 /** Credentials and scope come from the current interactive owner. Do not retain the caller beyond this read. */
 export function inspectLunaSource(
   db: DbConnection,
@@ -122,20 +141,9 @@ export function inspectLunaSource(
       if (!threadId || sequence === undefined || !metadata(threadId))
         return null;
 
-      const [event] = listStoredEventRows(db, {
-        threadId,
-        afterSequence: sequence - 1,
-        beforeSequence: sequence + 1,
-        types: ["system/manager/user_message", "item/completed"],
-        limit: 1,
-      });
+      const event = lunaEvent(db, threadId, sequence);
 
-      if (
-        !event ||
-        event.sequence !== sequence ||
-        event.parentToolCallId !== null
-      )
-        return null;
+      if (!event) return null;
       const content = { kind: "excerpt" as const, sequence, eventId: event.id };
 
       return {
@@ -202,7 +210,17 @@ export function inspectLunaSource(
     link(threadId) {
       const item = metadata(threadId);
 
-      return item ? { path: item.path, status: item.status } : null;
+      return item
+        ? {
+            path: item.path,
+            status: item.status,
+            pending: !!(
+              item.waits.length ||
+              item.questions.length ||
+              item.callbacks.length
+            ),
+          }
+        : null;
     },
   };
 }

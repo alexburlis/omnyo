@@ -188,6 +188,34 @@ export interface TeamBotRuntime {
 
 /** Only the verified Automations instance supplies assignments and its grant ledger. */
 export interface TeamBotOwner {
+  /** One verified owner-approved excerpt. Member grants alone never authorize Luna. */
+  bindLuna?(worker: {
+    current(grant: TeamBotGrant): boolean;
+    reserve(input: {
+      threadId: string;
+      sequence: number;
+      operation: string;
+      grant: TeamBotGrant;
+      binding: string;
+      caller: ExperimentalPluginRpcHandlerContext;
+      review: { digest: string; expiresAt: number };
+      purpose: string;
+      excerpt: string;
+      deadline: number;
+    }): boolean;
+    submit(input: {
+      operation: string;
+      grant: TeamBotGrant;
+      binding: string;
+      purpose: string;
+      excerpt: string;
+      deadline: number;
+      current(): boolean;
+    }): Promise<void>;
+    stop(operation: string): void;
+    started(operation: string): boolean;
+    result(operation: string, grant: TeamBotGrant): TeamBotResult;
+  }): void;
   slots?: TeamSlotOwner;
   transfers?: {
     request(input: {

@@ -2912,7 +2912,9 @@ export interface BotSourceDirectory {
       projectName: string;
       connectionRevision: string;
       project(): unknown;
-      link(threadId: string): { path: string; status: string } | null;
+      link(
+        threadId: string,
+      ): { path: string; status: string; pending: boolean } | null;
     } | null;
   };
   readonly maintenanceMemory?: PrivateReflection;

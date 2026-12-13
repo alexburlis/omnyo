@@ -1,3 +1,12 @@
+import {
+  productionRouting,
+  lunaAuthorityMigration,
+} from "./luna-routing-production.js";
+import {
+  registerLunaRouting,
+  type LunaRoutingPlatform,
+} from "./luna-routing.js";
+import { routingMigration } from "./luna-routing-store.js";
 import { memberHandoffs, teamHandoffMigration } from "./bot-member-handoffs.js";
 import {
   privateWorkerMigration,
@@ -115,8 +124,9 @@ export async function installAutomations(
   api: PluginApi,
   createEventOwners?: BotEventOwnerFactory,
   services: {
-    luna?: LunaPlatform;
     onDiscoveryObservation?: OnDiscoveryObservation;
+    luna?: LunaPlatform;
+    routing?: LunaRoutingPlatform;
   } = {},
 ) {
   const settings = api.settings.define({
@@ -166,6 +176,8 @@ export async function installAutomations(
     teamSlotMigration,
     botHandoffMigration,
     teamHandoffMigration,
+    routingMigration,
+    lunaAuthorityMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -314,6 +326,30 @@ export async function installAutomations(
     production?.jobScope,
   );
 
+  const stopInvalid = api.experimental_investigations?.stopInvalidEvent;
+
+  const productionRouter =
+    production && !services.luna && !services.routing
+      ? productionRouting(db, production, {
+          subscribed: discovery.sweep.runtime.subscription,
+          ...(teamOwner && { team: teamOwner }),
+          ...(!createEventOwners &&
+            stopInvalid &&
+            api.experimental_investigations?.runEvent && {
+              events: events.luna,
+              stopInvalid,
+            }),
+        })
+      : undefined;
+
+  const routing = services.routing ?? productionRouter;
+
+  if (
+    productionRouter?.onDiscoveryObservation &&
+    !services.onDiscoveryObservation
+  )
+    discovery.sweep.runtime.onObservation =
+      productionRouter.onDiscoveryObservation;
   production?.registerJobs((scope, ctx) =>
     discoveryJobs(db, discovery.sweep.runtime, scope, ctx),
   );
@@ -328,6 +364,8 @@ export async function installAutomations(
 
   if (teamOwner && team?.registerBotOwner)
     api.onDispose(team.registerBotOwner(teamOwner));
+
+  if (routing) await registerLunaRouting(api, db, routing);
 
   if (handoffs) {
     api.rpc.register(

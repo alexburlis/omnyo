@@ -109,6 +109,13 @@ it
     "new-attempt",
     "reassigned",
     "events",
+    "luna",
+    "luna-off",
+    "luna-withdraw",
+    "luna-stop",
+    "luna-timer",
+    "luna-timer-revoke",
+    "luna-timer-withdraw",
     "manual-first",
     "rule-first",
     "scheduled",
@@ -163,6 +170,9 @@ it
       });
 
       ensureCoordinatorStoreId(h.db);
+      const routing = scenario.startsWith("luna");
+
+      if (routing) ensureLocalOwnerTeamMember(h.db);
 
       const source = seedThread(h.deps, {
         projectId: project.id,
@@ -255,6 +265,7 @@ it
         let memoryAllowed = true;
 
         const registry = createBotSourceRegistry({
+          ...(routing && { luna: { db: h.db, workspace: () => "workspace" } }),
           knowledgeCore: {
             ...createKnowledgeCore(h.db),
             privateCheck: (key) => investigations.privateCheck(key),
@@ -1114,6 +1125,7 @@ it
           rpc("bot_home_ask", input) as Promise<View>;
 
         if (
+          !routing &&
           ![
             "private",
             "selection",
@@ -3117,6 +3129,300 @@ it
                 Array.from({ length: n }, () => ({ phase: "done" })),
               );
             };
+
+            if (routing) {
+              await enable("investigate");
+              const stopped = vi.spyOn(runtime, "stop");
+              let liveStopChecked = false;
+
+              const routes = () =>
+                db
+                  .prepare(
+                    "SELECT phase,issued,binding,receipt FROM luna_routes",
+                  )
+                  .all() as {
+                  phase: string;
+                  issued: number;
+                  binding: string;
+                  receipt: string;
+                }[];
+
+              {
+                const approveCoverage = async (
+                  revision: number,
+                  policy: object,
+                ) => {
+                  const update = { revision, policy };
+                  const review = await rpc("luna_review", update);
+                  await rpc("luna_confirm", { ...update, review });
+                };
+
+                await approveCoverage(0, {
+                  state: "active",
+                  level: "advise",
+                  projects: [{ projectId, sources: [{ kind: "jobs" }] }],
+                });
+
+                const open = () =>
+                  rpc("luna_open", { projectId }) as Promise<{
+                    evidence: { title: string; routingReference?: string }[];
+                  }>;
+
+                const brief = await open();
+
+                const card = brief.evidence.find((x) =>
+                  x.title.includes("#84"),
+                );
+
+                expect(
+                  card?.routingReference,
+                  JSON.stringify(brief),
+                ).toBeTruthy();
+                const scope = { projectId, reference: card!.routingReference };
+
+                const route = (command: object) =>
+                  rpc("luna_route", { scope, command }) as Promise<{
+                    result: { kind: string; review: unknown };
+                    authority: { level: string };
+                  }>;
+
+                const change = { level: "act", preferred: null };
+
+                const review = (await route({ kind: "authority", change }))
+                  .result;
+
+                expect(review).toMatchObject({
+                  kind: "authority",
+                  proposed: {
+                    level: "act",
+                    rule: {
+                      id: rule.triggerId,
+                      revision: 1,
+                      ceiling: "investigate",
+                    },
+                  },
+                });
+                expect(routes()).toEqual([]);
+
+                const saved = await route({
+                  kind: "save",
+                  change,
+                  review: review.review,
+                });
+
+                expect(saved.authority.level).toBe("act");
+                expect(routes()).toEqual([]);
+                await expect(
+                  route({ kind: "save", change, review: review.review }),
+                ).rejects.toThrow();
+
+                if (scenario === "luna-stop") {
+                  beforeScheduledReply = async () => {
+                    const id = db
+                      .prepare("SELECT request_id FROM bot_event_receipts")
+                      .pluck()
+                      .get() as string;
+
+                    const stop = port("automations", api).stopInvalidEvent!;
+                    stop("other");
+                    stop(id);
+                    liveStopChecked = stopped.mock.calls.length === 0;
+                    await approveCoverage(1, {
+                      state: "disabled",
+                      level: "advise",
+                      projects: [],
+                    });
+                  };
+                }
+
+                if (scenario === "luna-withdraw") {
+                  beforePlacementAck = () =>
+                    approveCoverage(1, {
+                      state: "disabled",
+                      level: "advise",
+                      projects: [],
+                    });
+                }
+
+                if (scenario === "luna-off") {
+                  await approveCoverage(1, {
+                    state: "disabled",
+                    level: "advise",
+                    projects: [],
+                  });
+                  await expect(route({ kind: "open" })).rejects.toThrow();
+                }
+              }
+
+              const latest = await next();
+              expect(latest.watches[0]!.evidence.checks[0]!.revision).not.toBe(
+                revision,
+              );
+
+              if (scenario.startsWith("luna-timer")) {
+                const view = (await rpc("botDiscovery", {
+                  target: selectedBot,
+                  command: "view",
+                  timezone: "UTC",
+                })) as {
+                  draft: Record<string, unknown>;
+                  lunaBinding: string;
+                };
+
+                expect(view.lunaBinding).toBeTruthy();
+
+                const mandate = {
+                  ...view.draft,
+                  mode: "luna",
+                  lunaBinding: view.lunaBinding,
+                  quiet: null,
+                };
+
+                for (const change of ["save", "enable"]) {
+                  const input = { target: selectedBot, mandate, change };
+
+                  const review = (await rpc("botDiscovery", {
+                    ...input,
+                    command: "review",
+                  })) as { proposal: { key: string } };
+
+                  expect(
+                    await rpc("botDiscovery", {
+                      ...input,
+                      command: "apply",
+                      proof: review.proposal.key,
+                      weeklyKey: null,
+                    }),
+                  ).toMatchObject({ state: "saved" });
+                }
+
+                const permit = () =>
+                  db.prepare("DELETE FROM bot_discovery_bindings").run()
+                    .changes;
+
+                if (scenario === "luna-timer-revoke") expect(permit()).toBe(1);
+
+                if (scenario === "luna-timer-withdraw")
+                  beforePlacementAck = async () => {
+                    expect(permit()).toBe(1);
+                  };
+
+                db.prepare(
+                  "UPDATE bot_mandates SET next_at=? WHERE state='active'",
+                ).run(Date.now());
+                const step = harness.runService("automation-sweep");
+
+                try {
+                  await vi.waitFor(
+                    () => {
+                      expect(
+                        db
+                          .prepare(
+                            "SELECT status FROM bot_discovery_runs WHERE status<>'running'",
+                          )
+                          .all(),
+                      ).toHaveLength(1);
+                    },
+                    { timeout: 20_000 },
+                  );
+                } finally {
+                  step.controller.abort();
+                  await step.done;
+                }
+
+                if (scenario === "luna-timer-revoke") {
+                  expect(routes()).toEqual([]);
+                  expect(receipts.all()).toEqual([]);
+                  expect(turns).toHaveLength(2);
+
+                  return;
+                }
+
+                expect(
+                  db
+                    .prepare("SELECT COUNT(*) FROM bot_discovery_sources")
+                    .pluck()
+                    .get(),
+                ).toBe(1);
+              } else await runEventSweep();
+
+              if (scenario === "luna-stop") {
+                expect(liveStopChecked).toBe(true);
+
+                const worker = h.db
+                  .select()
+                  .from(botReservations)
+                  .all()
+                  .filter((r) => r.intent.mode === "unattended");
+
+                expect(worker).toHaveLength(1);
+                expect(stopped).toHaveBeenCalledWith(worker[0]!.id);
+                expect(
+                  stopped.mock.calls.every(([id]) => id === worker[0]!.id),
+                ).toBe(true);
+                expect(turns).toHaveLength(3);
+                expect(routes()).toHaveLength(1);
+                expect(routes()[0]!.phase).not.toBe("delivered");
+
+                return;
+              }
+
+              if (
+                scenario === "luna-withdraw" ||
+                scenario === "luna-timer-withdraw"
+              ) {
+                expect(turns).toHaveLength(2);
+                expect(routes()).toHaveLength(1);
+                expect(routes()[0]!.phase).not.toBe("delivered");
+                expect(
+                  h.db
+                    .select()
+                    .from(botReservations)
+                    .all()
+                    .filter((r) => r.intent.mode === "unattended")
+                    .every((row) => !row.startedAt),
+                ).toBe(true);
+
+                return;
+              }
+
+              await sweep(1);
+              await sweep(1);
+              expect(turns).toHaveLength(3);
+
+              if (scenario === "luna-off") expect(routes()).toEqual([]);
+              else {
+                expect(routes()).toMatchObject([
+                  { phase: "delivered", issued: 1 },
+                ]);
+
+                const origin =
+                  scenario === "luna-timer" ? "scheduled" : "event";
+
+                const id = db
+                  .prepare("SELECT request_id FROM bot_event_receipts")
+                  .pluck()
+                  .get();
+
+                expect(JSON.parse(routes()[0]!.binding)).toMatchObject({
+                  origin,
+                  occurrenceId: id,
+                });
+                expect(
+                  h.db
+                    .select()
+                    .from(botReservations)
+                    .all()
+                    .filter(
+                      (r) =>
+                        r.intent.mode === "unattended" &&
+                        r.intent.kind === "turn",
+                    ),
+                ).toMatchObject([{ operationKey: id }]);
+              }
+
+              return;
+            }
 
             await enable("notify");
             await next();

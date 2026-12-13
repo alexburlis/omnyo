@@ -218,6 +218,16 @@ export type Effect =
   | { kind: "failed" | "held"; reason: string }
   | { kind: "unknown" };
 
+export type EventSponsor = {
+  recover(): Promise<void>;
+  submit(
+    attempt: Attempt,
+    start: (guard: () => boolean) => Promise<Effect>,
+  ): Promise<Effect>;
+  current(requestId: string): boolean;
+  settled(requestId: string): Promise<void>;
+};
+
 export interface BotEventOwners {
   review(
     target: Target,
@@ -321,6 +331,8 @@ export function createBotEvents(
   sources: EventSources,
   now: () => number = Date.now,
 ) {
+  let sponsor: EventSponsor | undefined;
+
   function rules(sql: string, ...args: unknown[]) {
     return z
       .array(ruleRow)
@@ -976,11 +988,17 @@ export function createBotEvents(
     const issuing = { ...row, phase: "issuing" as const };
 
     try {
-      record(
-        r,
-        issuing,
-        await owners.start(attempt(r, row), () => eligible(r, row)),
-      );
+      const approved = attempt(r, row);
+
+      const start = (guard: () => boolean) =>
+        owners.start(approved, () => eligible(r, row) && guard());
+
+      const effect = sponsor
+        ? await sponsor.submit(approved, start)
+        : await start(() => true);
+
+      record(r, issuing, effect);
+      await sponsor?.settled(row.request_id);
     } catch {
       record(r, issuing, { kind: "unknown" });
     }
@@ -1030,6 +1048,7 @@ export function createBotEvents(
       try {
         if (row.phase === "issuing" || row.phase === "active") {
           record(r, row, await owners.lookup(attempt(r, row)));
+          await sponsor?.settled(row.request_id);
           continue;
         }
 
@@ -1120,6 +1139,7 @@ export function createBotEvents(
     }
 
     await deliver();
+    await sponsor?.recover();
 
     for (const r of rules(
       "decision IS NULL AND json_type(policy,'$.wait')='object' ORDER BY rowid",
@@ -1154,10 +1174,128 @@ export function createBotEvents(
     if (!row || !rule || rule.revision !== row.revision || !eligible(rule, row))
       return null;
 
-    return attempt(rule, row);
+    return sponsor && !sponsor.current(requestId) ? null : attempt(rule, row);
   }
 
-  return { handle, sweep, conditionAllowed, currentAttempt };
+  const luna = {
+    async wake(
+      ruleKey: string,
+      revision: number,
+      eventRevision: string,
+      authorized: () => boolean,
+      route: (id: string, start: () => Promise<void>) => Promise<void>,
+    ) {
+      if (running || !sponsor || !authorized()) return;
+
+      async function review() {
+        const r = latest(ruleKey);
+
+        if (
+          !r ||
+          r.revision !== revision ||
+          !current(r) ||
+          r.policy.level !== "investigate" ||
+          r.policy.filter.kind !== "github" ||
+          r.policy.edit ||
+          r.policy.wait ||
+          r.policy.condition ||
+          owners.verify(r.policy, revision) !== "current"
+        )
+          return;
+        const evidence = await owners.observe(r.policy, r.cursor);
+
+        if (evidence.kind !== "complete" || !authorized()) return;
+
+        const found = evidence.events.filter(
+          (e) => e.revision === eventRevision,
+        );
+
+        if (found.length !== 1) return;
+        stage(r, found, null);
+
+        const row = receipts(
+          `key=? AND revision=? AND json_extract(event,'$.revision')=? AND phase IN ('staged','ready') AND seq IN (
+          SELECT MIN(seq) FROM bot_event_receipts WHERE phase IN (${queuePhases}) GROUP BY action
+        )`,
+          r.key,
+          r.revision,
+          eventRevision,
+        )[0];
+
+        if (
+          !row ||
+          !authorized() ||
+          (row.phase === "staged" && !(await admit(r, row)))
+        )
+          return;
+        const ready = receipts("receipt=? AND phase='ready'", row.receipt)[0];
+
+        if (ready && authorized())
+          await route(ready.request_id, () => dispatch(r, ready));
+      }
+
+      running = review().finally(() => {
+        running = undefined;
+      });
+      await running;
+    },
+    bind(next: EventSponsor) {
+      if (sponsor) throw new Error("A Luna event owner is already registered.");
+      sponsor = next;
+
+      return () => {
+        if (sponsor === next) sponsor = undefined;
+      };
+    },
+    approved(ownerId: string, workspaceId: string, projectId: string) {
+      return rules(
+        "enabled=1 AND json_extract(policy,'$.principal')=? AND json_extract(policy,'$.workspaceId')=? AND json_extract(policy,'$.projectId')=? ORDER BY key",
+        ownerId,
+        workspaceId,
+        projectId,
+      ).filter(
+        (r) =>
+          r.policy.level === "investigate" &&
+          r.policy.filter.kind === "github" &&
+          !r.policy.edit &&
+          !!r.policy.allowance &&
+          current(r) &&
+          owners.verify(r.policy, r.revision) === "current",
+      );
+    },
+    read(requestId: string) {
+      const row = receipts(
+        "request_id=? AND phase IN ('issuing','active','done','held','failed')",
+        requestId,
+      )[0];
+
+      const rule = row && latest(row.key);
+
+      if (
+        !rule ||
+        !row ||
+        row.revision !== rule.revision ||
+        rule.policy.level !== "investigate" ||
+        rule.policy.edit ||
+        !eligible(rule, row)
+      )
+        return null;
+
+      return {
+        attempt: attempt(rule, row),
+        phase: row.phase,
+        effect: row.effect ? (JSON.parse(row.effect) as Effect) : null,
+      };
+    },
+  };
+
+  return {
+    handle,
+    sweep,
+    conditionAllowed,
+    currentAttempt,
+    luna,
+  };
 }
 
 export type BotEventOwnerFactory = (

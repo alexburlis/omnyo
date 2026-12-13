@@ -115,6 +115,7 @@ export interface LunaPlatform {
     ctx?: Context,
   ): { profileId: string; assignments: Assignment[] };
   onInvalidated(notify: (ownerId: string) => void): () => void;
+  changed?(ownerId: string): Promise<void>;
   current(scope: LunaScope): boolean;
   /** Resolve an opaque routing reference from approved fields. Opening it rechecks the full scope. */
   routingReference?(scope: LunaScope, fact: LunaFact): string | null;
@@ -309,6 +310,7 @@ export function createLunaHandlers(
         .immediate();
 
       invalidate(result.ownerId);
+      await platform.changed?.(result.ownerId);
 
       return result.saved;
     },

@@ -1,3 +1,4 @@
+import { bindLunaWorker } from "./team-luna-worker.js";
 import { isDeepStrictEqual } from "node:util";
 import { eq } from "drizzle-orm";
 import { botReservations, getProject, LOCAL_OWNER_USER_ID } from "@omnyo/db";
@@ -37,6 +38,7 @@ export interface TeamBotExecution extends Pick<
     | null;
 
   submit(input: {
+    deadline?: number;
     parent?: { id: string; deadline: number };
     operationKey: string;
     admission: {
@@ -224,7 +226,32 @@ export function createTeamBotCoordinator(
 
     owners.add(source);
 
+    let stopLuna: (() => void) | undefined;
+
     if (execution?.stop) {
+      if (value.bindLuna)
+        stopLuna = bindLunaWorker(deps.db, value, execution, (grant) => {
+          if (!source.live() || !owners.has(source) || !room()) return null;
+          const instance = active();
+
+          if (!instance || instance !== source.instance) return null;
+
+          const liveGrant = value.grants
+            .list(LOCAL_OWNER_USER_ID)
+            .find((g) => g.id === grant.id && g.revision === grant.revision);
+
+          if (
+            !liveGrant ||
+            !isDeepStrictEqual(
+              { ...liveGrant, lastUsedAt: grant.lastUsedAt },
+              grant,
+            )
+          )
+            return null;
+
+          return instance.boundary(liveGrant, "ask");
+        });
+
       function eligible(member: string, id: string, revision: number) {
         if (!source.live() || !owners.has(source)) return;
 
@@ -343,6 +370,7 @@ export function createTeamBotCoordinator(
 
     return () => {
       unbind?.();
+      stopLuna?.();
       owners.delete(source);
       source.instance?.dispose();
     };

@@ -260,6 +260,8 @@ export interface InvestigationApi {
     assignment: number;
     workspace: number;
   } | null;
+  /** Only a stale, reviewed private event can interrupt its own running worker. */
+  stopInvalidEvent?(requestId: string): void;
   runEvent?(requestId: string, lookup: boolean): Promise<RuleResult>;
   callbacks(thread: string): InvestigationUpdate[];
   registerOwner(db: Database.Database, registration: InvestigationOwner): void;
