@@ -476,7 +476,7 @@ const PLUGINS: readonly OnboardingInstalledPlugin[] = [
     id: "self-improvement",
     name: "Omnyo Customizer",
     description:
-      "Toggle Omnyo Customizer in the footer, click any part of Omnyo, and describe the change in a new chat.",
+      "Open Customize Omnyo in the sidebar to mark changes and send comments and screenshots in one chat.",
     icon: "./assets/improve.svg",
     enabled: true,
   },
