@@ -93,10 +93,6 @@ export interface ExperimentalPluginErrorReport {
   code: string;
 }
 
-// ---------------------------------------------------------------------------
-// Settings (design §4.2).
-// ---------------------------------------------------------------------------
-
 /**
  * A titled group on the settings page. Fields naming the same `title` render
  * together, after the ungrouped fields, in the order each group's first field
@@ -215,10 +211,6 @@ export interface PluginSettings {
   ): PluginSettingsHandle<Ds>;
 }
 
-// ---------------------------------------------------------------------------
-// Storage (design §4.3).
-// ---------------------------------------------------------------------------
-
 export interface PluginKvStorage {
   get<T>(key: string): Promise<T | undefined>;
   set(key: string, value: unknown): Promise<void>;
@@ -264,10 +256,6 @@ export interface PluginStorage {
    */
   migrate(db: Database.Database, statements: string[]): void;
 }
-
-// ---------------------------------------------------------------------------
-// Thread lifecycle events (design §4.5).
-// ---------------------------------------------------------------------------
 
 /**
  * Why a turn failed, assembled by core from the failed turn's own records so a
@@ -487,10 +475,6 @@ export type PluginThreadEventName = keyof PluginThreadEventPayloads;
 export type PluginThreadEventHandler<E extends PluginThreadEventName> = (
   payload: PluginThreadEventPayloads[E],
 ) => void | Promise<void>;
-
-// ---------------------------------------------------------------------------
-// Environment providers: places a thread can run that a plugin provisions.
-// ---------------------------------------------------------------------------
 
 /**
  * The facts this provider consumes, in one declaration. Every member is
@@ -728,10 +712,6 @@ export type PluginDispatchEnvironmentIntent =
           };
       inputs: JsonValue | null;
     };
-
-// ---------------------------------------------------------------------------
-// Hooks: the questions core asks (plans/dispatch-queue-rework.md).
-// ---------------------------------------------------------------------------
 
 /**
  * What a `message.dispatch` hook answers.
@@ -993,10 +973,6 @@ export interface PluginHooks {
   recheck(hook: PluginHookName): Promise<void>;
 }
 
-// ---------------------------------------------------------------------------
-// Wire surfaces: HTTP, rpc, realtime (design §4.6/§4.7).
-// ---------------------------------------------------------------------------
-
 export type PluginHttpRouteAuthMode =
   | "local"
   | "local-binary"
@@ -1121,10 +1097,6 @@ export interface PluginRealtime {
   ): void;
 }
 
-// ---------------------------------------------------------------------------
-// Background services and schedules (design §4.8).
-// ---------------------------------------------------------------------------
-
 export interface PluginBackground {
   /**
    * Register a long-lived background service. `start` runs after the
@@ -1153,10 +1125,6 @@ export interface PluginBackground {
    */
   schedule(name: string, cron: string, fn: () => void | Promise<void>): void;
 }
-
-// ---------------------------------------------------------------------------
-// Agent-facing CLI subcommands (design §4.4).
-// ---------------------------------------------------------------------------
 
 export interface PluginCliCommandInfo {
   name: string;
@@ -1294,10 +1262,6 @@ export interface PluginCli {
    */
   register(registration: PluginCliRegistration): void;
 }
-
-// ---------------------------------------------------------------------------
-// Agent surfaces: per-turn context and native tools (design §4.4).
-// ---------------------------------------------------------------------------
 
 /** Per-turn context handed to api.agents context providers (design §4.4). */
 /** MCP-style content parts a native tool may return (design §4.4). */
@@ -1609,10 +1573,6 @@ export interface PluginAgentConfiguration {
   instructions?: string;
 }
 
-// ---------------------------------------------------------------------------
-// Agent provider declarations.
-// ---------------------------------------------------------------------------
-
 /**
  * Permission modes a provider can run a session in — Omnyo's own permission
  * vocabulary, ordered least ("accept-edits") to most ("full") privileged.
@@ -1898,12 +1858,7 @@ export interface PluginProviderDeclaration {
    * `omnyo settings completed-turns`, and that choice wins.
    */
   completedTurnDisplay?: PluginProviderCompletedTurnDisplay;
-  // -------------------------------------------------------------------------
-  // Target-state declaration fields (docs/provider-plugin-api.md §1). Each is
-  // validated and carried on the normalized declaration; WS2a projects them
-  // onto `ProviderInfo` and the surfaces that read per-provider tables today.
-  // See docs/api_to_audit.md for what to audit before stabilizing.
-  // -------------------------------------------------------------------------
+
   /** Provider copy for core surfaces ({@link PluginProviderStrings}). */
   strings?: PluginProviderStrings;
   /** Service tiers this provider accepts, as picker options. Non-empty when
@@ -2182,10 +2137,6 @@ export interface ExperimentalPluginProviderEnvHealth {
   statusMessage: string;
 }
 
-// ---------------------------------------------------------------------------
-// Host-rendered UI contributions (design §4.9).
-// ---------------------------------------------------------------------------
-
 export type PluginMentionTrigger = "@" | "#" | "$" | "!" | "~";
 
 /** Search context handed to a mention provider (design §4.9). `projectId`/
@@ -2300,10 +2251,6 @@ export interface PluginEvents {
   ): void;
 }
 
-// ---------------------------------------------------------------------------
-// Server info.
-// ---------------------------------------------------------------------------
-
 export interface PluginServerApi {
   /**
    * The operator-configured public app URL from `OMNYO_APP_URL`, or `null` when
@@ -2332,10 +2279,6 @@ export interface PluginServerApi {
    */
   readonly experimental_dataDir: string;
 }
-
-// ---------------------------------------------------------------------------
-// AI services.
-// ---------------------------------------------------------------------------
 
 /** Options for one `complete` call. */
 export interface PluginAiCompleteOptions {
@@ -2439,10 +2382,6 @@ export interface PluginAiServices {
   register(declaration: PluginAiServiceDeclaration): { dispose(): void };
 }
 
-// ---------------------------------------------------------------------------
-// Host control plane.
-// ---------------------------------------------------------------------------
-
 export interface PluginSharedPortTunnelIdentity {
   /** Gate routing label assigned to this machine. */
   label: string;
@@ -2480,10 +2419,6 @@ export interface PluginHosts {
    */
   declareSharedPorts(hostId: string, ports: readonly number[]): void;
 }
-
-// ---------------------------------------------------------------------------
-// Status + the API root.
-// ---------------------------------------------------------------------------
 
 export interface ExperimentalPluginTeamMember {
   readonly userId: string;
@@ -2531,6 +2466,9 @@ export interface WorkAssignmentCore {
 }
 
 export interface ExperimentalPluginTeamApi {
+  registerBotMemory?(facts: import("./team-bots.js").TeamFacts): () => void;
+  readonly bots?: import("./team-bots.js").TeamBotRuntime;
+  registerBotOwner?(owner: import("./team-bots.js").TeamBotOwner): () => void;
   /** Classification only. A protected thread always needs a separate scope check. */
   threadKind?(threadId: string): "ordinary" | "protected" | null;
   readonly workAssignments?: WorkAssignmentCore;
@@ -2993,6 +2931,17 @@ export interface BotSourceDirectory {
     current(grant: GitHubWatchGrant): boolean;
   };
   registerPrivatePool?(pool: {
+    /** Select only an included Codex account accessible to this team member. */
+    reviewMember?(
+      memberId: string,
+      signal: AbortSignal,
+    ): Promise<{
+      accountId: string;
+      accountIdentity: string;
+      revision: number;
+      upstream: string;
+      validUntil: number;
+    }>;
     review(
       accountId: string,
       owner: string,

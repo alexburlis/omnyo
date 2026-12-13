@@ -19,6 +19,8 @@ export * from "./host-contract.js";
 
 export type * from "./json-value.js";
 
+export type * from "./team-bots.js";
+
 export * from "./rpc-contract.js";
 
 export { experimental_THREAD_ACTION_GROUPS } from "./thread-action-groups.js";

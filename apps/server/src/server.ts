@@ -327,6 +327,7 @@ export interface ServerMoveAppOptions {
 }
 
 interface CreateAppOptions {
+  teamBotExecution?: import("./services/threads/team-bot-coordinator.js").TeamBotExecution;
   botOwnerDialog?: BotOwnerDialog | null;
   appArtifactService?: OmnyoAppArtifactService;
   localAuthToken?: string;
@@ -2085,6 +2086,9 @@ export function createApp(
   const pluginService = createPluginService({
     privateAskDeps: deps,
     botWorkspace: botAccess.ownerKey,
+    ...(options?.teamBotExecution && {
+      teamBotExecution: options.teamBotExecution,
+    }),
     githubApp,
     machineEnrollments: getMachineEnrollmentService(deps),
     db: deps.db,

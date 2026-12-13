@@ -133,7 +133,16 @@ export function expectedPluginTurboTasks(root = repoRoot) {
 
   for (const plugin of discoverWorkspacePlugins(root)) {
     const flavorInputs = plugin.usesFlavors
-      ? ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/plugin-registry/flavors/**"]
+      ? [
+          "$TURBO_DEFAULT$",
+          ...(plugin.name === "omnyo-plugin-team-chat"
+            ? [
+                "$TURBO_ROOT$/apps/server/src/services/threads/team-bot-access.ts",
+                "$TURBO_ROOT$/plugins/automations/src/bot-team-grants.ts",
+              ]
+            : []),
+          "$TURBO_ROOT$/packages/plugin-registry/flavors/**",
+        ]
       : null;
 
     const stateMachines = plugin.name === "omnyo-plugin-state-machines";

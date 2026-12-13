@@ -1,3 +1,4 @@
+import { botContract } from "./bot-contract";
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { MAX_IMPORT_ATTACHMENT_BYTES } from "./contract-shared";
@@ -96,6 +97,7 @@ export const customEmojiSchema = z.object({
 });
 
 export const messageSummarySchema = z.object({
+  botHandle: z.string().optional(),
   id: z.string(),
   channelId: z.string(),
   seq: z.number().int(),
@@ -277,6 +279,7 @@ export const slackIdentitySummarySchema = z.object({
 });
 
 export const bootstrapOutputSchema = z.object({
+  botsAvailable: z.boolean().optional(),
   currentUserId: z.string(),
   currentUserRole: z.enum(["owner", "admin", "member"]),
   channels: z.array(channelSummarySchema),
@@ -322,6 +325,7 @@ export const teamAttentionItemSchema = z.object({
 });
 
 export const teamChatRpcContract = defineRpcContract({
+  ...botContract,
   "luna.room": {
     input: z.strictObject({
       projectId: z.string().min(1),

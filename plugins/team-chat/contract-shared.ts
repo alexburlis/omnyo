@@ -130,6 +130,7 @@ export interface MessageSummary {
   parentMessageId: string | null;
   broadcastToChannel: boolean;
   authorUserId: string;
+  botHandle?: string;
   body: string;
   createdAt: number;
   editedAt: number | null;
@@ -299,6 +300,7 @@ export interface InitialChannelMessages {
 export interface TeamChatBootstrap {
   currentUserId: string;
   currentUserRole: TeamChatRole;
+  botsAvailable?: boolean;
   channels: ChannelSummary[];
   archivedChannels?: ChannelSummary[];
   profiles: TeamProfile[];
@@ -337,4 +339,24 @@ export interface TeamAttentionItem {
   body: string;
   createdAt: number;
   parentMessageId: string | null;
+}
+
+export function botTarget(p: import("./bot-contract").BotGrant["profile"]) {
+  const {
+    assignmentId,
+    profileId,
+    generation,
+    assignmentRevision,
+    roleRevision,
+    routeRevision,
+  } = p;
+
+  return {
+    assignmentId,
+    profileId,
+    generation,
+    assignmentRevision,
+    roleRevision,
+    routeRevision,
+  };
 }

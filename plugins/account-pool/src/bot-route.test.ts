@@ -109,34 +109,41 @@ it("rechecks the included allowance on an inline retry even with a second subscr
   expect(pool.attempts).toEqual([]);
 });
 
-it("revalidates private Ask subscription identity and allowance before sending", async () => {
-  let route: ProtectedPoolRoute = { kind: "held", reason: "No allowance" };
+it.each(["private-ask", "team"])(
+  "revalidates %s subscription identity and allowance before sending",
+  async (scope) => {
+    let route: ProtectedPoolRoute = { kind: "held", reason: "No allowance" };
 
-  const pool = await createPool(
-    "http",
-    accounts.map((a) => ({ ...a, includedAllowance: true })),
-    undefined,
-    () => route,
-  );
+    const pool = await createPool(
+      "http",
+      accounts.map((a) => ({ ...a, includedAllowance: true })),
+      undefined,
+      () => route,
+    );
 
-  const account = await pool
-    .hub()
-    .privateAccount(pool.id("A"), "local-owner", new AbortController().signal);
+    const account = await pool
+      .hub()
+      .privateAccount(
+        pool.id("A"),
+        "local-owner",
+        new AbortController().signal,
+      );
 
-  const current = included(pool);
+    const current = included(pool);
 
-  if (current.kind !== "included") throw new Error("Missing route");
-  route = {
-    ...current,
-    routeId: "private-ask/turn",
-    accountRevision: account.revision,
-  };
-  expect((await pool.request(SOL)).status).toBe(200);
-  expect(pool.attempts).toEqual(["A:" + SOL]);
-  pool.setPlan("A", "free");
-  expect((await pool.request(SOL)).status).toBe(403);
-  expect(pool.attempts).toEqual([]);
-});
+    if (current.kind !== "included") throw new Error("Missing route");
+    route = {
+      ...current,
+      routeId: scope + "/turn",
+      accountRevision: account.revision,
+    };
+    expect((await pool.request(SOL)).status).toBe(200);
+    expect(pool.attempts).toEqual(["A:" + SOL]);
+    pool.setPlan("A", "free");
+    expect((await pool.request(SOL)).status).toBe(403);
+    expect(pool.attempts).toEqual([]);
+  },
+);
 
 it("checks grant revision at the sending service", async () => {
   let route: ProtectedPoolRoute = { kind: "held", reason: "Unavailable" };

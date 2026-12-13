@@ -2287,6 +2287,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/server/src/services/threads/team-bot-access.ts",
+        "$TURBO_ROOT$/plugins/automations/src/bot-team-grants.ts",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
     },
@@ -2297,6 +2299,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/server/src/services/threads/team-bot-access.ts",
+        "$TURBO_ROOT$/plugins/automations/src/bot-team-grants.ts",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
       "outputs": [

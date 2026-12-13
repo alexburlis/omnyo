@@ -236,10 +236,26 @@ export function createAccountPoolPlugin(
       drainTimeoutMs: options.drainTimeoutMs,
       maxAffinityBindings: options.maxAffinityBindings,
       getParentRoute: proxyingParent,
-      isActorAuthorized: (actor, threadId) =>
-        isAuthorizedActor(actor) &&
-        (threadId === null ||
-          api.experimental_team?.getThreadOwnerUserId(threadId) === actor),
+      isActorAuthorized(actor, sessionId) {
+        if (!isAuthorizedActor(actor)) return false;
+
+        if (sessionId === null) return true;
+
+        if (!sessionId.startsWith("team:"))
+          return (
+            api.experimental_team?.getThreadOwnerUserId(sessionId) === actor
+          );
+        const route = api.experimental_botRoute?.(sessionId);
+
+        return (
+          route?.kind === "included" &&
+          route.provider === "codex" &&
+          route.actorUserId === actor &&
+          route.sessionId === sessionId &&
+          sessionId === "team:" + route.requestId &&
+          route.routeId.startsWith("team/")
+        );
+      },
       onUpstreamError: (provider, error) =>
         api.log.warn(
           `Account Pooler ${provider} transport failed: ${transportErrorCode(error)}.`,
@@ -423,6 +439,20 @@ export function createAccountPoolPlugin(
     registerPoolCli(api, operations, codexLogin, config, hub, telemetry);
 
     api.experimental_botSources?.registerPrivatePool?.({
+      async reviewMember(memberId, signal) {
+        if (
+          !memberId ||
+          !(await operations.isRoutingEnabled("codex")) ||
+          proxyingParent() !== null
+        )
+          throw new Error("Review your included Codex routing.");
+        const account = await hub.workflowAccount("codex", signal, memberId);
+
+        return {
+          accountId: account.id,
+          ...(await hub.privateAccount(account.id, memberId, signal)),
+        };
+      },
       async review(accountId, owner, signal) {
         if (!(await operations.isRoutingEnabled("codex")))
           throw new Error("Enable Codex routing.");

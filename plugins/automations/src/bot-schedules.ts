@@ -58,6 +58,7 @@ type Options = {
   db: Db;
   env: AutomationEnvValues;
   owners: ScheduleOwners | null;
+  teamSlots?: import("@omnyo/plugin-sdk").TeamSlotOwner | undefined;
   host: ReviewedScriptHost;
   workflows?: ReturnType<typeof createWorkflowDispatch>;
   interval: number;
@@ -866,6 +867,17 @@ export function createBotSchedules(options: Options) {
   }
 
   async function due(id: string, now: number) {
+    if (reviewedAction(db, id)?.startsWith("room:")) {
+      if (!options.teamSlots)
+        throw new Error("Team schedule owner unavailable.");
+      await options.teamSlots.due(id, now);
+      const job = getAutomation(db, id);
+
+      if (job) changed(job.projectId);
+
+      return;
+    }
+
     const run = claimBotSlot(db, id, now, interval);
 
     if (run) await dispatch(run.id);
@@ -877,6 +889,8 @@ export function createBotSchedules(options: Options) {
   }
 
   async function recover(now: number) {
+    options.teamSlots?.recover();
+
     const rules = db
       .prepare<[], { id: string; phase: string }>(
         `SELECT automation_id id,phase FROM bot_schedules WHERE phase='handover' OR (phase='active' AND EXISTS (SELECT 1 FROM automation_runs r WHERE r.automation_id=bot_schedules.automation_id AND r.status='running'))`,

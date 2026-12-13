@@ -582,6 +582,48 @@ export class BotMemoryStore {
     }
   }
 
+  changeTeamFact(
+    access: MemoryAccess,
+    key: string,
+    requested: Learning | { kind: "forget"; head: Head },
+  ) {
+    requireMemory(
+      access.authority === "member" &&
+        access.current() &&
+        !access.automaticLearning &&
+        (access.scope.audienceKind === "member" ||
+          access.scope.audienceKind === "room") &&
+        key.length > 0 &&
+        key.length <= 256,
+    );
+    const intent = intentSchema.parse(requested);
+    requireMemory(
+      intent.kind === "forget" ||
+        (intent.kind === "learn" &&
+          intent.operation === "save" &&
+          !intent.inputs.length &&
+          intent.outputs.length === 1 &&
+          !intent.outputs[0]?.expected &&
+          !intent.outputs[0]?.fact.links.length),
+    );
+
+    const result = this.run(access, true, (k) => {
+      const result = apply(k, key, intent, "", [], true);
+      requireMemory(
+        !this.db
+          .prepare(
+            "SELECT 1 FROM bot_facts WHERE scope=? AND status='active' LIMIT 1 OFFSET 10",
+          )
+          .get(k.scope),
+        "Forget a private fact before saving another.",
+      );
+
+      return result;
+    });
+
+    if (result.created) access.invalidate(access.scope, result.receipt.heads);
+  }
+
   list(access: MemoryAccess, query: Query = {}) {
     owner(access);
 

@@ -5,7 +5,7 @@ import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import registerTeamChatPlugin from "../server.js";
 import { GENERAL_CHANNEL_ID } from "../contract.js";
-import { readLunaRoom } from "../server/membership.js";
+import { readLunaRoom, lunaRoomIdentity } from "../server/membership.js";
 import { sweepExpiredUploads } from "../server/attachments.js";
 
 const VALID_1X1_PNG = Buffer.from(
@@ -128,6 +128,16 @@ describe("plugins/team-chat server", () => {
       }),
     ).toThrow();
     expect(db.serialize()).toEqual(before);
+    const { identity } = lunaRoomIdentity(api, db, input, context);
+    db.prepare(
+      "UPDATE channel_members SET bot_epoch=lower(hex(randomblob(16))) WHERE channel_id=?",
+    ).run(input.channelId);
+    expect(() => readLunaRoom(api, db, input, context, identity)).toThrow(
+      "Room membership changed.",
+    );
+    expect(lunaRoomIdentity(api, db, input, context).identity).not.toBe(
+      identity,
+    );
     member.membershipGeneration++;
     expect(read).toThrow();
     member.membershipGeneration--;

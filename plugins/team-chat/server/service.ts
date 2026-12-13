@@ -1,4 +1,5 @@
 import type { TeamChatRole } from "../contract-shared";
+import { createBotHandlers } from "./bots";
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import type {
@@ -32,9 +33,10 @@ import { prepareCached } from "./stmt-cache";
 import {
   clearMemberAccess,
   currentTeamMembers,
+  reconcileMembershipAccess,
+  roomMembership,
   readLunaRoom,
   lunaRoomIdentity,
-  reconcileMembershipAccess,
 } from "./membership";
 import { resolveCanvasItemLink } from "./canvas-links";
 import {
@@ -68,6 +70,7 @@ interface MessageRow {
   parent_message_id: string | null;
   broadcast_to_channel: number;
   author_user_id: string;
+  bot_handle: string | null;
   body: string;
   created_at: number;
   edited_at: number | null;
@@ -971,6 +974,7 @@ export function registerTeamChatService(args: {
         parentMessageId: row.parent_message_id,
         broadcastToChannel: row.broadcast_to_channel === 1,
         authorUserId: row.author_user_id,
+        ...(row.bot_handle ? { botHandle: row.bot_handle } : {}),
         body: row.body,
         createdAt: row.created_at,
         editedAt: row.edited_at,
@@ -1181,6 +1185,211 @@ export function registerTeamChatService(args: {
     } catch {}
   }
 
+  function appendMessage(
+    input: {
+      channelId: string;
+      body: string;
+      mentionText?: string;
+      attachmentIds?: string[];
+      parentMessageId?: string | null;
+      broadcastToChannel?: boolean;
+    },
+    actorId: string,
+    bot?: { profileId: string; handle: string },
+  ) {
+    const senderId = bot ? "bot:" + bot.profileId : actorId;
+    const attachmentIds = input.attachmentIds ?? [];
+
+    const channelRow = requireChannelMember(input.channelId, actorId);
+
+    if (channelRow.archived_at !== null) {
+      throw new Error("Cannot send messages to an archived channel");
+    }
+
+    if (input.parentMessageId) {
+      const root = prepareCached<
+        [string],
+        {
+          channel_id: string;
+          parent_message_id: string | null;
+          deleted_at: number | null;
+        }
+      >(
+        db,
+        `SELECT channel_id, parent_message_id, deleted_at FROM messages WHERE id = ? LIMIT 1`,
+      ).get(input.parentMessageId);
+
+      if (
+        !root ||
+        root.channel_id !== channelRow.id ||
+        root.parent_message_id !== null ||
+        root.deleted_at !== null
+      ) {
+        throw new Error(
+          "Thread replies require a live root message in the same channel",
+        );
+      }
+    }
+
+    const maxSeqRow = prepareCached<[string], { next_seq: number }>(
+      db,
+      `SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM messages WHERE channel_id = ?`,
+    ).get(channelRow.id);
+
+    const seq = maxSeqRow?.next_seq ?? 1;
+    const messageId = `msg_${randomUUID().replace(/-/gu, "")}`;
+    const now = Date.now();
+
+    const broadcastToChannel =
+      input.parentMessageId && input.broadcastToChannel ? 1 : 0;
+
+    const info = prepareCached(
+      db,
+      `INSERT INTO messages (
+            id, channel_id, seq, parent_message_id, broadcast_to_channel, author_user_id, body, created_at, bot_handle, edited_at, deleted_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
+    ).run(
+      messageId,
+      channelRow.id,
+      seq,
+      input.parentMessageId ?? null,
+      broadcastToChannel,
+      senderId,
+      input.body,
+      now,
+      bot?.handle ?? null,
+    );
+
+    prepareCached(
+      db,
+      `INSERT INTO messages_fts (rowid, body) VALUES (?, ?)`,
+    ).run(info.lastInsertRowid, input.body);
+
+    if (attachmentIds.length > 0) {
+      const claimStmt = prepareCached(
+        db,
+        `UPDATE attachments
+             SET status = 'attached', message_id = ?
+             WHERE id = ? AND uploader_user_id = ? AND channel_id = ? AND status = 'staged'`,
+      );
+
+      for (const attId of attachmentIds) {
+        const claimed = claimStmt.run(
+          messageId,
+          attId,
+          senderId,
+          channelRow.id,
+        );
+
+        if (claimed.changes !== 1) {
+          throw new Error(
+            `Attachment "${attId}" is not staged for this user/channel`,
+          );
+        }
+      }
+    }
+
+    const extracted = bot
+      ? { mentionUserIds: [], mentionsChannel: false }
+      : extractMentions(input.mentionText ?? input.body);
+
+    if (extracted.mentionsChannel || extracted.mentionUserIds.length > 0) {
+      const mentionStmt = prepareCached(
+        db,
+        `INSERT OR IGNORE INTO message_mentions (message_id, target_kind, target_id) VALUES (?, ?, ?)`,
+      );
+
+      if (extracted.mentionsChannel) {
+        mentionStmt.run(messageId, "channel", channelRow.id);
+      }
+
+      for (const targetUserId of extracted.mentionUserIds) {
+        mentionStmt.run(messageId, "user", targetUserId);
+      }
+    }
+
+    if (!bot && (!input.parentMessageId || broadcastToChannel === 1)) {
+      prepareCached(
+        db,
+        `UPDATE channel_members
+             SET last_read_seq = MAX(last_read_seq, ?)
+             WHERE channel_id = ? AND user_id = ?`,
+      ).run(seq, channelRow.id, senderId);
+    }
+
+    if (!bot && input.parentMessageId) {
+      prepareCached(
+        db,
+        `INSERT INTO thread_reads (user_id, root_message_id, last_read_seq, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(user_id, root_message_id) DO UPDATE SET
+               last_read_seq = MAX(thread_reads.last_read_seq, excluded.last_read_seq),
+               updated_at = excluded.updated_at`,
+      ).run(senderId, input.parentMessageId, seq, now);
+    }
+
+    const attachments: AttachmentSummary[] =
+      attachmentIds.length > 0
+        ? prepareCached<[string], AttachmentRow>(
+            db,
+            `SELECT * FROM attachments WHERE message_id = ? AND status = 'attached' ORDER BY created_at ASC`,
+          )
+            .all(messageId)
+            .map(toAttachmentSummary)
+        : [];
+
+    const hydrated: MessageSummary = {
+      id: messageId,
+      channelId: channelRow.id,
+      seq,
+      parentMessageId: input.parentMessageId ?? null,
+      broadcastToChannel: broadcastToChannel === 1,
+      authorUserId: senderId,
+      ...(bot ? { botHandle: bot.handle } : {}),
+      body: input.body,
+      createdAt: now,
+      editedAt: null,
+      deletedAt: null,
+      reactions: [],
+      attachments,
+      replyCount: 0,
+      latestReplyAt: null,
+      replyParticipantUserIds: [],
+      mentionUserIds: extracted.mentionUserIds,
+      mentionsChannel: extracted.mentionsChannel,
+      pinned: false,
+      pinnedBy: null,
+      pinnedAt: null,
+    };
+
+    return {
+      value: hydrated,
+      publish() {
+        const memberIds = getChannelMemberIds(channelRow.id);
+        api.realtime.publish(
+          "chat",
+          {
+            type: "message.created",
+            channelId: channelRow.id,
+            parentMessageId: hydrated.parentMessageId,
+            messageId: hydrated.id,
+            seq: hydrated.seq,
+            message: hydrated,
+          },
+          { userIds: memberIds },
+        );
+
+        void notifyChatPush({
+          channel: channelRow,
+          message: hydrated,
+          senderId: hydrated.authorUserId,
+          mentionUserIds: hydrated.mentionUserIds,
+          mentionsChannel: hydrated.mentionsChannel,
+        });
+      },
+    };
+  }
+
   const slackImportModule = createSlackImportModule({
     api,
     db,
@@ -1194,26 +1403,29 @@ export function registerTeamChatService(args: {
     },
   });
 
+  const membership = roomMembership(db, api.experimental_team?.bots);
   api.experimental_botSources?.registerLunaSource?.(
     ({ projectId, id, kind }, context) => {
       if (kind !== "room" || !id) return null;
       const input = { projectId, channelId: id };
-
-      const { joinedAt, generation } = lunaRoomIdentity(
-        api,
-        db,
-        input,
-        context,
-      );
+      const { identity } = lunaRoomIdentity(api, db, input, context);
 
       return {
-        identity: JSON.stringify([projectId, id, joinedAt, generation]),
-        project: () => readLunaRoom(api, db, input, context),
+        identity,
+        project: () => readLunaRoom(api, db, input, context, identity),
       };
     },
   );
   api.rpc.register(teamChatRpcContract, {
     "luna.room": (input, context) => readLunaRoom(api, db, input, context),
+    ...createBotHandlers({
+      api,
+      db,
+      membership,
+      ensureProfile,
+      requireChannelMember,
+      appendMessage,
+    }),
     "canvas.itemLink": async (input, context) => {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);
@@ -1309,6 +1521,7 @@ export function registerTeamChatService(args: {
 
       return {
         ...cached,
+        ...(api.experimental_team?.bots ? { botsAvailable: true } : {}),
         onlineUserIds: presence.listOnlineUserIds(),
         ...(initialChannelMessages !== undefined
           ? { initialChannelMessages }
@@ -1544,10 +1757,7 @@ export function registerTeamChatService(args: {
         throw new Error("Cannot leave a direct message");
       }
 
-      prepareCached(
-        db,
-        `DELETE FROM channel_members WHERE channel_id = ? AND user_id = ?`,
-      ).run(channel.id, caller.userId);
+      membership.withdraw(channel.id, caller.userId, "leave", Date.now());
 
       api.realtime.publish(
         "chat",
@@ -1574,10 +1784,7 @@ export function registerTeamChatService(args: {
       }
 
       const now = Date.now();
-      prepareCached(
-        db,
-        `UPDATE channels SET archived_at = ?, updated_at = ? WHERE id = ?`,
-      ).run(now, now, channel.id);
+      membership.withdraw(channel.id, caller.userId, "archive", now);
 
       api.realtime.publish(
         "chat",
@@ -1925,197 +2132,13 @@ export function registerTeamChatService(args: {
         throw new Error("Message cannot be empty");
       }
 
-      let channelRow!: ChannelRow;
-      let extracted!: { mentionUserIds: string[]; mentionsChannel: boolean };
-      let messageId = "";
-      let seq = 1;
-      let now = 0;
-      let broadcastToChannel = 0;
+      const message = db
+        .transaction(() => appendMessage(input, caller.userId))
+        .immediate();
 
-      const tx = db.transaction(() => {
-        channelRow = requireChannelMember(input.channelId, caller.userId);
+      message.publish();
 
-        if (channelRow.archived_at !== null) {
-          throw new Error("Cannot send messages to an archived channel");
-        }
-
-        if (input.parentMessageId) {
-          const root = prepareCached<
-            [string],
-            {
-              channel_id: string;
-              parent_message_id: string | null;
-              deleted_at: number | null;
-            }
-          >(
-            db,
-            `SELECT channel_id, parent_message_id, deleted_at FROM messages WHERE id = ? LIMIT 1`,
-          ).get(input.parentMessageId);
-
-          if (
-            !root ||
-            root.channel_id !== channelRow.id ||
-            root.parent_message_id !== null ||
-            root.deleted_at !== null
-          ) {
-            throw new Error(
-              "Thread replies require a live root message in the same channel",
-            );
-          }
-        }
-
-        const maxSeqRow = prepareCached<[string], { next_seq: number }>(
-          db,
-          `SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM messages WHERE channel_id = ?`,
-        ).get(channelRow.id);
-
-        seq = maxSeqRow?.next_seq ?? 1;
-        messageId = `msg_${randomUUID().replace(/-/gu, "")}`;
-        now = Date.now();
-        broadcastToChannel =
-          input.parentMessageId && input.broadcastToChannel ? 1 : 0;
-
-        const info = prepareCached(
-          db,
-          `INSERT INTO messages (
-            id, channel_id, seq, parent_message_id, broadcast_to_channel, author_user_id, body, created_at, edited_at, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
-        ).run(
-          messageId,
-          channelRow.id,
-          seq,
-          input.parentMessageId ?? null,
-          broadcastToChannel,
-          caller.userId,
-          input.body,
-          now,
-        );
-
-        prepareCached(
-          db,
-          `INSERT INTO messages_fts (rowid, body) VALUES (?, ?)`,
-        ).run(info.lastInsertRowid, input.body);
-
-        if (attachmentIds.length > 0) {
-          const claimStmt = prepareCached(
-            db,
-            `UPDATE attachments
-             SET status = 'attached', message_id = ?
-             WHERE id = ? AND uploader_user_id = ? AND channel_id = ? AND status = 'staged'`,
-          );
-
-          for (const attId of attachmentIds) {
-            const claimed = claimStmt.run(
-              messageId,
-              attId,
-              caller.userId,
-              channelRow.id,
-            );
-
-            if (claimed.changes !== 1) {
-              throw new Error(
-                `Attachment "${attId}" is not staged for this user/channel`,
-              );
-            }
-          }
-        }
-
-        extracted = extractMentions(input.body);
-
-        if (extracted.mentionsChannel || extracted.mentionUserIds.length > 0) {
-          const mentionStmt = prepareCached(
-            db,
-            `INSERT OR IGNORE INTO message_mentions (message_id, target_kind, target_id) VALUES (?, ?, ?)`,
-          );
-
-          if (extracted.mentionsChannel) {
-            mentionStmt.run(messageId, "channel", channelRow.id);
-          }
-
-          for (const targetUserId of extracted.mentionUserIds) {
-            mentionStmt.run(messageId, "user", targetUserId);
-          }
-        }
-
-        if (!input.parentMessageId || broadcastToChannel === 1) {
-          prepareCached(
-            db,
-            `UPDATE channel_members
-             SET last_read_seq = MAX(last_read_seq, ?)
-             WHERE channel_id = ? AND user_id = ?`,
-          ).run(seq, channelRow.id, caller.userId);
-        }
-
-        if (input.parentMessageId) {
-          prepareCached(
-            db,
-            `INSERT INTO thread_reads (user_id, root_message_id, last_read_seq, updated_at)
-             VALUES (?, ?, ?, ?)
-             ON CONFLICT(user_id, root_message_id) DO UPDATE SET
-               last_read_seq = MAX(thread_reads.last_read_seq, excluded.last_read_seq),
-               updated_at = excluded.updated_at`,
-          ).run(caller.userId, input.parentMessageId, seq, now);
-        }
-      });
-
-      tx.immediate();
-
-      const attachments: AttachmentSummary[] =
-        attachmentIds.length > 0
-          ? prepareCached<[string], AttachmentRow>(
-              db,
-              `SELECT * FROM attachments WHERE message_id = ? AND status = 'attached' ORDER BY created_at ASC`,
-            )
-              .all(messageId)
-              .map(toAttachmentSummary)
-          : [];
-
-      const hydrated: MessageSummary = {
-        id: messageId,
-        channelId: channelRow.id,
-        seq,
-        parentMessageId: input.parentMessageId ?? null,
-        broadcastToChannel: broadcastToChannel === 1,
-        authorUserId: caller.userId,
-        body: input.body,
-        createdAt: now,
-        editedAt: null,
-        deletedAt: null,
-        reactions: [],
-        attachments,
-        replyCount: 0,
-        latestReplyAt: null,
-        replyParticipantUserIds: [],
-        mentionUserIds: extracted.mentionUserIds,
-        mentionsChannel: extracted.mentionsChannel,
-        pinned: false,
-        pinnedBy: null,
-        pinnedAt: null,
-      };
-
-      const memberIds = getChannelMemberIds(channelRow.id);
-      api.realtime.publish(
-        "chat",
-        {
-          type: "message.created",
-          channelId: channelRow.id,
-          parentMessageId: hydrated.parentMessageId,
-          messageId: hydrated.id,
-          seq: hydrated.seq,
-          message: hydrated,
-        },
-        { userIds: memberIds },
-      );
-
-      void notifyChatPush({
-        channel: channelRow,
-        message: hydrated,
-        senderId: caller.userId,
-        mentionUserIds: extracted.mentionUserIds,
-        mentionsChannel: extracted.mentionsChannel,
-      });
-
-      return { message: hydrated };
+      return { message: message.value };
     },
 
     "messages.edit": async (input, context) => {

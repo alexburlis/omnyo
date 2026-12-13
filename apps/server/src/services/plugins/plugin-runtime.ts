@@ -95,6 +95,7 @@ import { resourceAccessAllowed } from "../authz/index.js";
 import { activeBotGrantSession } from "../system/bot-access.js";
 import { createInvestigationService } from "../threads/pr-investigation-service.js";
 import { privateWorkerQuestions } from "../interactions/bot-worker-questions.js";
+import { createTeamBotCoordinator } from "../threads/team-bot-coordinator.js";
 import { createPrivateAskRuntime } from "../threads/private-ask.js";
 import {
   createBotSourceRegistry,
@@ -534,15 +535,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     { status: PluginRuntimeStatus; detail: string | null }
   >();
 
-  const botSources = createBotSourceRegistry({
-    ...(deps.botWorkspace && {
-      luna: { db: deps.db, workspace: deps.botWorkspace },
-    }),
-    knowledgeCore: {
-      ...createKnowledgeCore(deps.db),
-      privateCheck: (key) => investigations?.privateCheck(key) ?? null,
-    },
-    checkScope({ principalId, projectId, hostId, operation }) {
+  const checkScope: import("@omnyo/plugin-sdk").BotSourceDirectory["checkScope"] =
+    ({ principalId, projectId, hostId, operation }) => {
       const principal = { userId: principalId, role: "owner" as const };
 
       if (
@@ -573,7 +567,17 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       return deps.hub.getDaemonSessionIdForHost(hostId)
         ? "allowed"
         : "host-unavailable";
+    };
+
+  const botSources = createBotSourceRegistry({
+    ...(deps.botWorkspace && {
+      luna: { db: deps.db, workspace: deps.botWorkspace },
+    }),
+    knowledgeCore: {
+      ...createKnowledgeCore(deps.db),
+      privateCheck: (key) => investigations?.privateCheck(key) ?? null,
     },
+    checkScope,
     activeGrantSession: (principalId, sessionId) =>
       activeBotGrantSession(deps.db, principalId, sessionId),
     catalog: deps.bundledPlugins ?? BUNDLED_PLUGINS,
@@ -603,6 +607,17 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       botSources,
       privateAsk.workerAnswers,
     );
+
+  const teamBots =
+    deps.privateAskDeps && deps.botWorkspace
+      ? createTeamBotCoordinator(
+          deps.privateAskDeps,
+          deps.botWorkspace,
+          checkScope,
+          deps.teamBotExecution,
+          botSources,
+        )
+      : undefined;
 
   const investigations:
     | ReturnType<typeof createInvestigationService>
@@ -3057,6 +3072,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     const handle = createPluginApi({
       ...(registration.trusted && {
+        teamBots,
+        teamPoolRoute: teamBots?.execution?.poolRoute,
         botSources: registration.directory,
         privateAsk,
         investigations,
@@ -3803,6 +3820,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     wireLookup,
     withArtifactLock,
     withLifecycleLock,
+    teamBots,
     withPluginOperationLock,
   };
 }

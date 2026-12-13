@@ -229,9 +229,11 @@ interface AwaitedThreadStopOutcome {
   result: ThreadStopCommandResult | null;
 }
 
+type ThreadStopSettlement = ThreadStopFailure | "unconfirmed" | null;
+
 const threadStopRequestDeduper = createAsyncDeduper<
   string,
-  ThreadStopFailure | null
+  ThreadStopSettlement
 >();
 
 const MAX_EXPLICIT_THREAD_STOP_ROUNDS = 4;
@@ -2483,11 +2485,11 @@ export async function stopThreadForCurrentState(
   deps: RequestThreadStopForCurrentStateDeps,
   thread: RequestThreadStopForCurrentStateThread,
   environment: RequestThreadStopForCurrentStateEnvironment | null,
-  options?: { intent?: "context-clear"; requireStopped?: true },
+  options?: { intent?: "context-clear"; requireStopped?: true | "confirmed" },
 ): Promise<void> {
   await stopThreadExplicitly(deps, thread, environment, {
     intent: options?.intent ?? "manual-stop",
-    requireStopped: options?.requireStopped === true,
+    requireStopped: options?.requireStopped ?? false,
   });
 }
 
@@ -2508,7 +2510,7 @@ async function stopThreadExplicitly(
   environment: RequestThreadStopForCurrentStateEnvironment | null,
   options: {
     intent: ExplicitThreadStopReason | "context-clear";
-    requireStopped: boolean;
+    requireStopped: boolean | "confirmed";
   },
 ): Promise<void> {
   const interruptionReason =
@@ -2580,6 +2582,13 @@ async function stopThreadExplicitly(
     ),
   );
 
+  if (failure === "unconfirmed") {
+    if (options.requireStopped === "confirmed")
+      throw new Error("Host did not acknowledge the thread stop.");
+
+    return;
+  }
+
   if (failure === null) {
     return;
   }
@@ -2631,17 +2640,17 @@ async function stopThreadUntilSettled(
   threadId: string,
   environment: RequestThreadStopForCurrentStateEnvironment | null,
   reason: ExplicitThreadStopReason,
-): Promise<ThreadStopFailure | null> {
+): Promise<ThreadStopSettlement> {
   for (let round = 0; round < MAX_EXPLICIT_THREAD_STOP_ROUNDS; round += 1) {
     const current = getThread(deps.db, threadId);
 
     if (current === null) {
-      return null;
+      return "unconfirmed";
     }
 
     if (hasLiveThreadRuntime(deps, current)) {
       if (environment === null) {
-        return null;
+        return "unconfirmed";
       }
 
       const args = explicitThreadStopArgs(threadId, environment, reason);
@@ -2660,7 +2669,7 @@ async function stopThreadUntilSettled(
             afterInterrupt?.status === "error"
           ) {
             if (isUnansweredStopError(interrupted.failure.error)) {
-              return null;
+              return "unconfirmed";
             }
 
             continue;
@@ -2676,7 +2685,7 @@ async function stopThreadUntilSettled(
         settled === null ||
         (settled.status !== "idle" && settled.status !== "error")
       ) {
-        return null;
+        return "unconfirmed";
       }
     } else if (
       isPreStartThreadStatus(current.status) ||
@@ -2685,11 +2694,11 @@ async function stopThreadUntilSettled(
     ) {
       requestPreStartThreadStop(deps, current, true);
 
-      return null;
+      return "unconfirmed";
     }
 
     if (environment === null) {
-      return null;
+      return "unconfirmed";
     }
 
     const args = explicitThreadStopArgs(threadId, environment, reason);

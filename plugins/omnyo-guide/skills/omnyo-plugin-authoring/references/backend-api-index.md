@@ -127,6 +127,18 @@ Read the installed declarations for exact current signatures.
 - `ProtectedPoolRoute` — Account Pooler checks `api.experimental_botRoute` for the authenticated session before routing and sending a model request. A hold prevents forwarding.
 - `api.experimental_nativeExclusions` supplies Chat Importer with the current reader's exclusions for a specific host. An unavailable check blocks discovery and import.
 - Core derives the read-only `PluginAgentToolContext.protectionScope` from the invoking thread. Ordinary threads receive `null`. Plugins cannot use this field to grant access.
+- `TeamFactHead`, `TeamFact`, `TeamFactChange` and `TeamFacts` support explicit member knowledge through the verified Memory owner. Only a selected fact reaches a question.
+- `TeamQuestionSlot` binds a public room question to one future review. `TeamSlotOwner` uses the existing Automations clock and receipt store.
+- `TeamBotOwner` supplies assignments and grants through `api.experimental_team.registerBotOwner` in verified Automations only.
+- `TeamBotRuntime` is available only to the trusted Team Chat instance through
+  `api.experimental_team.bots`. Its `TeamBotRooms` binding verifies membership
+  and selected messages. Use the member's current `membershipGeneration`,
+  including zero, and the `TeamBotRoom` join epoch.
+- `TeamBotScope` binds a member and optional room to a `TeamBotAssignment`,
+  allowed operations, context and expiry. A `TeamBotGrant` records that scope
+  and its revision. A `TeamBotWithdrawal` fences the affected grants.
+- `TeamBotRequest` carries the authorized question and optional selected excerpt.
+  `TeamBotResult` returns the current state or a revisioned private answer.
 - `ExperimentalPluginTeamApi` — `api.experimental_team`: `listMembers` returns active synced workspace team members
 - `WorkPublicationSources` lets the active Tasks plugin review a `WorkPublicationTarget`.
   Automations provides active project profiles. Workspace GitHub verifies selected

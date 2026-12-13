@@ -1062,3 +1062,62 @@ it("enforces owner tiers on the installed Automations RPC and reloads a personal
     await h.close();
   }
 }, 90000);
+
+it("rebinds the signed Team Chat registration to the active Automations grant owner", async () => {
+  const h = await startTestServer();
+
+  try {
+    h.pluginService.bindSdk({ baseUrl: h.baseUrl });
+
+    for (const name of ["team-chat", "automations"]) {
+      const result = await h.pluginService.install("builtin:" + name, {
+        kind: "root",
+      });
+
+      expect(result.status, result.statusDetail ?? undefined).toBe("running");
+    }
+
+    const app = client(h);
+    await app.act(admin);
+
+    async function team(name: string, input: unknown) {
+      const res = await app.send(
+        input,
+        "/api/v1/plugins/team-chat/rpc/" + name,
+      );
+
+      const data = await res.json();
+      expect(res.status, JSON.stringify(data)).toBe(200);
+
+      return z.object({ result: z.unknown() }).parse(data).result;
+    }
+
+    await team("bootstrap", {});
+
+    const {
+      channel: { id: channelId },
+    } = z
+      .object({ channel: z.object({ id: z.string() }) })
+      .parse(
+        await team("channels.create", { kind: "public", name: "release" }),
+      );
+
+    const list = () => team("bots.list", { channelId });
+    await expect(list()).resolves.toMatchObject({
+      available: true,
+      admin: true,
+      profiles: [],
+      grants: [],
+    });
+    await h.pluginService.reload("automations");
+    await h.pluginService.reload("team-chat");
+    await expect(list()).resolves.toMatchObject({
+      available: true,
+      admin: true,
+      profiles: [],
+      grants: [],
+    });
+  } finally {
+    await h.close();
+  }
+}, 90000);

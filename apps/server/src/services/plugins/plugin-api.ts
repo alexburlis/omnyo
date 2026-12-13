@@ -794,6 +794,12 @@ function createStagedRegistrations<
 const PLUGIN_HOST_CALL_MAX_TIMEOUT_MS = 30 * 60_000;
 
 export function createPluginApi(options: {
+  teamPoolRoute?: import("../threads/team-bot-coordinator.js").TeamBotExecution["poolRoute"];
+  teamBots?:
+    | ReturnType<
+        typeof import("../threads/team-bot-coordinator.js").createTeamBotCoordinator
+      >
+    | undefined;
   botSources?: PluginApi["experimental_botSources"];
   investigations?:
     | ReturnType<
@@ -2048,6 +2054,14 @@ export function createPluginApi(options: {
     return { current, build };
   }
 
+  let botOwnerBound = false;
+
+  function verifiedTeamBuild() {
+    return isActive() && options.verifiedBuild?.()
+      ? verifiedRegistration(pluginId).build
+      : null;
+  }
+
   function verifiedCaller(expected: string) {
     const { current, build } = verifiedRegistration(expected);
     const caller = checkedCaller();
@@ -2306,6 +2320,7 @@ export function createPluginApi(options: {
             assertLive();
 
             const route =
+              options.teamPoolRoute?.(sessionId) ??
               options.privateAsk?.route(sessionId) ??
               botLedger.poolRoute(sessionId);
 
@@ -2446,6 +2461,34 @@ export function createPluginApi(options: {
     server,
     hosts,
     experimental_team: {
+      ...(options.teamBots &&
+        pluginId === "memory" && {
+          registerBotMemory(facts: import("@omnyo/plugin-sdk").TeamFacts) {
+            assertLive();
+
+            if (isActive() || botOwnerBound)
+              throw new Error("Invalid Team memory owner.");
+            botOwnerBound = true;
+
+            return options.teamBots!.registerMemory(verifiedTeamBuild, facts);
+          },
+        }),
+      ...(options.teamBots &&
+        pluginId === "team-chat" && {
+          bots: options.teamBots.forChat(verifiedTeamBuild),
+        }),
+      ...(options.teamBots &&
+        pluginId === "automations" && {
+          registerBotOwner(owner: import("@omnyo/plugin-sdk").TeamBotOwner) {
+            assertLive();
+
+            if (isActive() || botOwnerBound)
+              throw new Error("Invalid Team Chat grant owner.");
+            botOwnerBound = true;
+
+            return options.teamBots!.register(verifiedTeamBuild, owner);
+          },
+        }),
       ...(botSources?.workPublication && pluginId === "tasks"
         ? {
             workAssignments: workAssignmentCore(

@@ -2403,7 +2403,11 @@ export class AccountPoolHub {
                 "Account Pooler authorization changed.",
               );
 
-            if (bot && bot.routeId.startsWith("private-ask/")) {
+            if (
+              bot &&
+              (bot.routeId.startsWith("private-ask/") ||
+                bot.routeId.startsWith("team/"))
+            ) {
               if (current.createdAt !== bot.accountRevision)
                 return adapter.errorResponse(403, "Account changed.");
 

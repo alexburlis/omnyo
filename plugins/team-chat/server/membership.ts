@@ -1,4 +1,7 @@
+import { randomUUID } from "node:crypto";
 import type {
+  TeamBotRoom,
+  TeamBotRuntime,
   PluginApi,
   ExperimentalPluginRpcHandlerContext,
 } from "@omnyo/plugin-sdk";
@@ -98,9 +101,25 @@ export function lunaRoomIdentity(
       )
       .get(channelId, projectId, caller.userId, member.membershipGeneration);
 
-    if (!room) throw new Error("Room unavailable");
+    const active = roomMembership(db, api.experimental_team?.bots).current(
+      channelId,
+      caller.userId,
+    );
 
-    return { ...room, generation: member.membershipGeneration };
+    if (!room || !active) throw new Error("Room unavailable");
+
+    return {
+      ...room,
+      generation: member.membershipGeneration,
+      identity: JSON.stringify([
+        projectId,
+        channelId,
+        room.joinedAt,
+        member.membershipGeneration,
+        active.generation,
+        active.epoch,
+      ]),
+    };
   })();
 }
 
@@ -109,11 +128,15 @@ export function readLunaRoom(
   db: Database.Database,
   input: { projectId: string; channelId: string },
   context: ExperimentalPluginRpcHandlerContext,
+  expected?: string,
 ) {
   const { channelId, projectId } = input;
 
   return db.transaction(() => {
-    const room = lunaRoomIdentity(api, db, input, context);
+    const { identity, ...room } = lunaRoomIdentity(api, db, input, context);
+
+    if (expected !== undefined && expected !== identity)
+      throw new Error("Room membership changed.");
 
     const messages = db
       .prepare<[string], { id: string; body: string; observedAt: number }>(
@@ -213,4 +236,135 @@ export function reconcileMembershipAccess(
       }
     }
   })();
+}
+
+type Withdrawal = {
+  id: string;
+  channel_id: string;
+  generation: number;
+  member_id: string | null;
+  epoch: string | null;
+  requested_at: number;
+  phase: "prepared" | "detached";
+};
+
+export function roomMembership(
+  db: Database.Database,
+  runtime: TeamBotRuntime | undefined,
+) {
+  function current(channelId: string, memberId: string): TeamBotRoom | null {
+    return (
+      prepareCached<[string, string], TeamBotRoom>(
+        db,
+        `SELECT c.id AS channelId,c.bot_generation AS generation,m.bot_epoch AS epoch
+      FROM channels c JOIN channel_members m ON c.id=m.channel_id
+      WHERE c.id=? AND m.user_id=? AND c.archived_at IS NULL AND c.kind!='dm' AND m.bot_epoch IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM team_bot_withdrawals w WHERE w.channel_id=c.id AND w.phase='prepared'
+        AND (w.member_id IS NULL OR w.member_id=m.user_id))`,
+      ).get(channelId, memberId) ?? null
+    );
+  }
+
+  function finish(row: Withdrawal) {
+    const {
+      id,
+      channel_id: channelId,
+      generation,
+      member_id: memberId,
+      requested_at: now,
+    } = row;
+
+    const fenced = runtime?.fence(
+      id,
+      memberId === null
+        ? { kind: "archive", channelId, generation }
+        : {
+            kind: "leave",
+            memberId,
+            room: { channelId, generation, epoch: row.epoch! },
+          },
+    );
+
+    db.transaction(() => {
+      const claimed = db
+        .prepare(
+          "UPDATE team_bot_withdrawals SET phase=? WHERE id=? AND phase=?",
+        )
+        .run(runtime && fenced !== false ? "done" : "detached", id, row.phase);
+
+      if (!claimed.changes || row.phase !== "prepared") return;
+
+      if (memberId === null) {
+        db.prepare(`UPDATE channels SET archived_at=?,updated_at=?,bot_generation=bot_generation+1
+          WHERE id=? AND bot_generation=? AND archived_at IS NULL`).run(
+          now,
+          now,
+          channelId,
+          generation,
+        );
+      } else {
+        db.prepare(
+          "DELETE FROM channel_members WHERE channel_id=? AND user_id=? AND bot_epoch=?",
+        ).run(channelId, memberId, row.epoch);
+      }
+    }).immediate();
+  }
+
+  function recover() {
+    const pending = db
+      .prepare<[], Withdrawal>(
+        runtime
+          ? "SELECT * FROM team_bot_withdrawals WHERE phase!='done' ORDER BY rowid"
+          : "SELECT * FROM team_bot_withdrawals WHERE phase='prepared' ORDER BY rowid",
+      )
+      .all();
+
+    for (const row of pending) finish(row);
+  }
+
+  function withdraw(
+    channelId: string,
+    actor: string,
+    kind: "leave" | "archive",
+    now: number,
+  ) {
+    recover();
+
+    const row = db
+      .transaction((): Withdrawal | null => {
+        const room =
+          kind === "archive"
+            ? current(channelId, actor)
+            : db
+                .prepare<[string, string], TeamBotRoom>(
+                  `SELECT c.id AS channelId,c.bot_generation AS generation,m.bot_epoch AS epoch
+          FROM channels c JOIN channel_members m ON c.id=m.channel_id
+          WHERE c.id=? AND m.user_id=? AND m.bot_epoch IS NOT NULL`,
+                )
+                .get(channelId, actor);
+
+        if (!room) return null;
+
+        const change: Withdrawal = {
+          id: randomUUID(),
+          channel_id: channelId,
+          generation: room.generation,
+          member_id: kind === "leave" ? actor : null,
+          epoch: kind === "leave" ? room.epoch : null,
+          requested_at: now,
+          phase: "prepared",
+        };
+
+        db.prepare(
+          `INSERT INTO team_bot_withdrawals VALUES (@id,@channel_id,@generation,@member_id,@epoch,@requested_at,@phase)`,
+        ).run(change);
+
+        return change;
+      })
+      .immediate();
+
+    if (row) finish(row);
+  }
+
+  return { current, withdraw, recover };
 }

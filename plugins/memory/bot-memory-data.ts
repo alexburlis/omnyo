@@ -18,7 +18,7 @@ import { validateText } from "./memory-text.js";
 export interface MemoryAccess {
   scope: MemoryScope;
   actor: string;
-  authority: "reader" | "owner" | "admin" | "automatic" | "proposer";
+  authority: "reader" | "owner" | "admin" | "automatic" | "proposer" | "member";
   revision: string;
   automaticLearning?: boolean;
   installationLimit?: number;

@@ -200,7 +200,11 @@ function limits(
 }
 
 function isStart(i: BotIntent) {
-  return i.kind !== "source" && i.kind !== "check" && i.mode === "unattended";
+  return (
+    i.kind !== "source" &&
+    i.kind !== "check" &&
+    (i.mode === "unattended" || i.purpose === "team-ask")
+  );
 }
 
 function sameLineage(a: BotIntent, b: BotIntent) {
@@ -736,7 +740,33 @@ export class BotLedger {
       return old;
     }
 
-    if (
+    if (i.purpose === "team-ask") {
+      if (
+        effect ||
+        (i.kind !== "turn" && i.kind !== "child") ||
+        (i.mode === "interactive"
+          ? !!i.rule
+          : i.kind !== "turn" ||
+            !i.rule ||
+            "team/" + i.rule.id !== i.operationKey ||
+            i.rule.revision !== i.policyRevision) ||
+        !/^team:[a-f0-9]{64}$/.test(i.audience) ||
+        i.destination !== i.audience ||
+        i.grants.length !== 1 ||
+        i.grants[0]?.issuer !== "automations" ||
+        i.grants[0].operation !==
+          (i.mode === "unattended" ? "team.schedule" : "team.ask") ||
+        i.grants[0].resourceId !== i.projectId ||
+        i.route.environment !== "team:selected" ||
+        i.route.providerId !== "codex" ||
+        i.route.profileId !== null ||
+        i.route.tools.length ||
+        i.route.roots.length ||
+        i.route.credentialRefs.length ||
+        i.route.destinations.length
+      )
+        hold("Invalid team bot scope");
+    } else if (
       (i.kind === "source" || i.kind === "check"
         ? "source-read"
         : i.kind === "text"

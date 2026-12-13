@@ -1,6 +1,7 @@
 import { registerMemorySource, memoryReadMigration } from "./bot-source.js";
 import { reflectionOwner } from "./bot-reflection.js";
 import { assignmentMemory } from "./bot-memory-authority.js";
+import { teamMemory } from "./team-memory.js";
 import { validateText } from "./memory-text.js";
 import { botMemoryContract } from "./bot-memory-contract.js";
 import { BotMemoryStore, botMemoryMigration } from "./bot-memory.js";
@@ -846,6 +847,11 @@ export async function installMemory(api: PluginApi, ports: MemoryPorts | null) {
       "Bot knowledge unavailable. Check Memory migrations and storage accounting.",
     );
   }
+
+  if (ports && knowledge && api.experimental_team?.registerBotMemory)
+    api.onDispose(
+      api.experimental_team.registerBotMemory(teamMemory(knowledge)),
+    );
 
   api.rpc.register(botMemoryContract, createMemoryHandlers(knowledge, ports), {
     experimental_discoverable: false,

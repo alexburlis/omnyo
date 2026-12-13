@@ -18,10 +18,12 @@ import {
 import {
   experimental_guardRpcHandlers,
   type PluginApi,
+  type TeamBotOwner,
 } from "@omnyo/plugin-sdk";
 import { withTestHarness } from "../helpers/test-app.js";
 import { seedInboxWorld, seedChat } from "../inbox/inbox-driver.js";
 import { createBotSourceRegistry } from "../../src/services/plugins/bot-source-registry.js";
+import { createTeamBotCoordinator } from "../../src/services/threads/team-bot-coordinator.js";
 import { activeBotGrantSession } from "../../src/services/system/bot-access.js";
 
 const source = (path: string) =>
@@ -118,6 +120,14 @@ it.each(["disable", "revoke", "source"])(
         }),
       });
 
+      const coordinator = createTeamBotCoordinator(
+        h.deps,
+        () => "workspace",
+        () => "allowed",
+        undefined,
+        registry,
+      );
+
       const profile = {
         id: projectId,
         name: "Editor",
@@ -167,6 +177,10 @@ it.each(["disable", "revoke", "source"])(
         Object.assign(api, { experimental_botSources: registration.directory });
 
         if (api.pluginId === "automations") {
+          Object.assign(api.experimental_team!, {
+            registerBotOwner: (owner: TeamBotOwner) =>
+              coordinator.register(registration.verifiedBuild, owner),
+          });
           const register = api.rpc.register;
           api.rpc.register = (contract, handlers, options) =>
             register(
@@ -191,6 +205,10 @@ it.each(["disable", "revoke", "source"])(
             );
         }
 
+        if (api.pluginId === "team-chat")
+          Object.assign(api.experimental_team!, {
+            bots: coordinator.forChat(registration.verifiedBuild),
+          });
         await activate(api);
         registration.bind(api, row.id);
         active.set(row.id, api);
@@ -349,7 +367,7 @@ it.each(["disable", "revoke", "source"])(
           chat.api.storage
             .database()
             .prepare(
-              "UPDATE channel_members SET joined_at=joined_at+1 WHERE channel_id=?",
+              "UPDATE channel_members SET bot_epoch=lower(hex(randomblob(16))) WHERE channel_id=?",
             )
             .run(channel.id);
           store.database

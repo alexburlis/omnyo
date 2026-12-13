@@ -16,6 +16,9 @@ import {
   investigationMigration,
   investigationCallbackMigration,
 } from "@omnyo/plugin-sdk";
+import { teamBotOwner, teamBotRunMigration } from "./bot-team-owner.js";
+import { teamSlotMigration } from "./team-slots.js";
+import { teamBotGrantMigration } from "./bot-team-grants.js";
 import { registerProfiles } from "./bot-profile.js";
 import {
   learningConsentMigration,
@@ -150,6 +153,9 @@ export async function installAutomations(
     activationMigration,
     privateWorkerMigration,
     privateWorkerRepairMigration,
+    teamBotGrantMigration,
+    teamBotRunMigration,
+    teamSlotMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -194,6 +200,15 @@ export async function installAutomations(
   const luna = services.luna ?? production?.platform;
 
   if (luna) registerLuna(api, db, luna);
+  const team = api.experimental_team;
+
+  const teamOwner =
+    team?.registerBotOwner && api.experimental_botSources
+      ? teamBotOwner(db, api.experimental_botSources)
+      : undefined;
+
+  if (teamOwner && team?.registerBotOwner)
+    api.onDispose(team.registerBotOwner(teamOwner));
   api.experimental_botSources?.registerGrantVerifier?.(
     access.verifyForExecution,
   );
@@ -211,6 +226,7 @@ export async function installAutomations(
     db,
     env,
     owners: protectedScheduleOwners(db, api, access),
+    teamSlots: teamOwner?.slots,
     interval: SWEEP_INTERVAL_MS,
     workflows,
     host: createReviewedScriptHost(

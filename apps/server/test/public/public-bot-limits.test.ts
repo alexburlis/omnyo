@@ -544,6 +544,45 @@ describe("protected bot admission", () => {
       }
     }));
 
+  it("counts included Team turns against the shared daily limit on replay and restart", async () => {
+    const db = createTestDb();
+
+    try {
+      const ledger = new BotLedger(db, policy);
+      const request = intent(ensureCoordinatorStoreId(db), "team");
+      request.purpose = "team-ask";
+      request.mode = "interactive";
+      request.rule = null;
+      request.audience = "team:" + botDigest("mia");
+      request.destination = request.audience;
+      request.grants = request.grants.map((grant) => ({
+        ...grant,
+        operation: "team.ask",
+        resourceId: request.projectId,
+      }));
+      request.route = {
+        ...request.route,
+        environment: "team:selected",
+        tools: [],
+        roots: [],
+      };
+
+      const first = await ledger.reserve("mia", request);
+      const reopened = new BotLedger(db, policy);
+      expect(await reopened.reserve("mia", request)).toEqual(first);
+      await expect(
+        reopened.reserve("mia", {
+          ...request,
+          operationKey: "second",
+          attemptId: "second",
+        }),
+      ).rejects.toThrow("Workspace daily limit reached");
+      expect(db.select().from(botReservations).all()).toHaveLength(1);
+    } finally {
+      db.$client.close();
+    }
+  });
+
   it("keeps live Automations closed even with a verified caller and available allowance", async () => {
     const db = createTestDb();
 

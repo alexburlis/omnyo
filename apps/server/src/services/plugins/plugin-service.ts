@@ -280,6 +280,7 @@ export interface PluginStartOptions {
 }
 
 export interface PluginService {
+  fenceTeamBotMembership(memberId: string, membershipGeneration: number): void;
   removalRefusal(id: string): string | null;
   events: PluginThreadEventEmitter;
 
@@ -846,6 +847,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     wireLookup,
     withArtifactLock,
     withLifecycleLock,
+    teamBots,
     withPluginOperationLock,
   } = createPluginRuntime({
     deps,
@@ -1547,6 +1549,9 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
   }
 
   return {
+    fenceTeamBotMembership(memberId, membershipGeneration) {
+      teamBots?.fenceWorkspace(memberId, membershipGeneration);
+    },
     removalRefusal(id) {
       const row = getInstalledPlugin(deps.db, id);
 
