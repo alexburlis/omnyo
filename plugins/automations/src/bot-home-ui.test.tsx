@@ -130,6 +130,26 @@ it("keeps a selection out of tab history and requires a deliberate recipient pic
   ]);
 });
 
+it("shows delivered private scheduled replies in Ask and Activity without starting a chat", async () => {
+  rpc.call.mockResolvedValue({
+    ...base,
+    scheduledReplies: [
+      {
+        id: "run",
+        intended: 1,
+        title: "What changed?",
+        result: "Reviewed reply",
+      },
+    ],
+  });
+  render(<BotHome target={target} />);
+  await screen.findByText("Reviewed reply");
+  fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
+  expect(screen.getByText("What changed?")).toBeTruthy();
+  expect(screen.getByText("Reviewed reply")).toBeTruthy();
+  expect(rpc.call).toHaveBeenCalledTimes(1);
+});
+
 it("removes a picked excerpt, keeps focus and cancels one queued private request", async () => {
   rpc.call.mockImplementation(async (method: string, input: HomeDraft) => {
     if (method === "bot_home_preview") return { excerpt: "private text" };

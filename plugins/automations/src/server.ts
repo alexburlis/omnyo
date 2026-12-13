@@ -32,7 +32,17 @@ import {
   requireWorkflowSetupClient,
   setupRpcHandlers,
 } from "./openseo-access.js";
-import { createScriptHostRouting } from "./script-host.js";
+import { createBotSchedules } from "./bot-schedules.js";
+import { botScheduleMigration } from "./bot-schedule-store.js";
+import {
+  scheduleContract,
+  botWorkflowContract,
+} from "./bot-schedule-contract.js";
+import { protectedScheduleOwners } from "./bot-schedule-delivery.js";
+import {
+  createReviewedScriptHost,
+  createScriptHostRouting,
+} from "./script-host.js";
 import { listRunningAutomationRunsByThread, migrations } from "./data.js";
 import { openAutomationEnv } from "./env-secrets.js";
 import { ingestLegacyImport } from "./legacy-import.js";
@@ -78,10 +88,8 @@ export async function installAutomations(api: PluginApi) {
     },
   });
 
-  const scriptHostRouting = createScriptHostRouting(
-    api,
-    (await settings.get()).scriptHostId.trim(),
-  );
+  const configuredHost = (await settings.get()).scriptHostId.trim();
+  const scriptHostRouting = createScriptHostRouting(api, configuredHost);
 
   const db = api.storage.database();
   api.storage.migrate(db, [
@@ -96,6 +104,7 @@ export async function installAutomations(api: PluginApi) {
     botHomeMigration,
     investigationMigration("automations"),
     investigationCallbackMigration,
+    botScheduleMigration,
   ]);
   const pluginDataDir = pluginDataDirFromDb(db);
   await ingestLegacyImport({ api, db, pluginDataDir });
@@ -119,15 +128,6 @@ export async function installAutomations(api: PluginApi) {
   const imports = createWorkflowImports(api, db, openSeo.select);
   const workflows = createWorkflowDispatch(api, db, imports);
 
-  const service = createAutomationService({
-    api,
-    db,
-    env,
-    pluginDataDir,
-    scriptHostRouting,
-    workflows,
-  });
-
   const access = createBotAccess({
     db,
     directory: api.experimental_botSources,
@@ -146,7 +146,45 @@ export async function installAutomations(api: PluginApi) {
     experimental_discoverable: false,
   });
 
-  const homes = createBotHomes(db, privateHomePorts(db, api, access));
+  const botSchedules = createBotSchedules({
+    db,
+    env,
+    owners: protectedScheduleOwners(db, api, access),
+    interval: SWEEP_INTERVAL_MS,
+    workflows,
+    host: createReviewedScriptHost(
+      pluginDataDir,
+      async () => (await api.sdk.system.config()).primaryHostId,
+      configuredHost,
+    ),
+    changed: (projectId) =>
+      publishAutomationChange(api, projectId, [
+        "automations-changed",
+        "automation-runs-changed",
+      ]),
+  });
+
+  api.rpc.register(scheduleContract, botSchedules.handlers, {
+    experimental_discoverable: false,
+  });
+  api.rpc.register(botWorkflowContract, botSchedules.graphHandlers, {
+    experimental_discoverable: false,
+  });
+
+  const service = createAutomationService({
+    botSchedules,
+    api,
+    db,
+    env,
+    pluginDataDir,
+    scriptHostRouting,
+    workflows,
+  });
+
+  const homes = createBotHomes(db, {
+    ...privateHomePorts(db, api, access),
+    scheduledReplies: botSchedules.scheduledReplies,
+  });
 
   api.rpc.register(botHomeContract, homes.handlers, {
     experimental_discoverable: false,
@@ -325,6 +363,7 @@ export async function installAutomations(api: PluginApi) {
     async start(signal) {
       try {
         workflows.reconcilePending();
+        await botSchedules.recover(Date.now());
         await reconcileRunningAutomationRuns(api, db);
       } catch (error) {
         api.log.error(
@@ -344,6 +383,7 @@ export async function installAutomations(api: PluginApi) {
             env,
             serverHostId,
             scriptHostRouting,
+            botSchedules,
             workflows,
           });
         } catch (error) {

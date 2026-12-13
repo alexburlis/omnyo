@@ -157,8 +157,8 @@ function isDraft(value: unknown): value is Draft {
     typeof local.instructions === "string" &&
     local.instructions.length <= 8000 &&
     typeof local.pinned === "boolean" &&
-    local.ceiling === "interactive" &&
-    local.backgroundLimit === 0 &&
+    ((local.ceiling === "interactive" && local.backgroundLimit === 0) ||
+      (local.ceiling === "schedule" && local.backgroundLimit === 2)) &&
     [local.hostId, local.providerId, local.model, local.reasoning].every(
       (v) => v === null || id(v),
     )
@@ -657,8 +657,10 @@ export function BotEditor({
           </>
         )}
         <p>
-          Only you · Interactive · No connections, automatic learning or
-          background usage. Saving starts no work.
+          {local.ceiling === "schedule"
+            ? "Only you · Reviewed schedules · Up to two model starts per day. Review access and timing separately."
+            : "Only you · Interactive · No connections, automatic learning or background usage."}{" "}
+          Saving starts no work.
         </p>
         <details
           open={draft.advanced}
@@ -719,6 +721,24 @@ export function BotEditor({
                     }
                   />
                   Pin the reviewed role version
+                </label>
+                <label className="flex min-h-11 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={local.ceiling === "schedule"}
+                    onChange={(e) =>
+                      patch({
+                        local: {
+                          ...local,
+                          ceiling: e.target.checked
+                            ? "schedule"
+                            : "interactive",
+                          backgroundLimit: e.target.checked ? 2 : 0,
+                        },
+                      })
+                    }
+                  />
+                  Allow reviewed schedules for this assignment
                 </label>
                 {label(
                   "host",

@@ -325,6 +325,7 @@ export function AccessRequestEditor({
   >(null);
 
   const ask = operation === "private.ask";
+  const input = operation === "schedule.input";
 
   const investigation =
     operation === "github.diff.read" || operation === "github.logs.read";
@@ -361,9 +362,13 @@ export function AccessRequestEditor({
         const values = new FormData(event.currentTarget);
 
         const unattended =
-          operation === "github.checks.read" && values.has("backgroundChecks");
+          input ||
+          (ask && values.has("scheduledAsk")) ||
+          (operation === "github.checks.read" &&
+            values.has("backgroundChecks"));
 
         if (
+          operation === "github.checks.read" &&
           unattended &&
           !watchTarget({
             operation,
@@ -397,23 +402,25 @@ export function AccessRequestEditor({
               ...request.scope,
               operation,
               unattended,
-              purpose:
-                ask || investigation
+              purpose: input
+                ? "source-read"
+                : ask || investigation
                   ? "private-ask"
                   : String(values.get("purpose")),
               hostId: String(values.get("hostId") ?? request.scope.hostId),
               rule:
-                ask || investigation
+                ask || investigation || input
                   ? null
                   : rules
                     ? selectedRule
                       ? { id: selectedRule.id, revision: selectedRule.revision }
                       : null
                     : request.scope.rule,
-              accountId: local ? "workspace" : String(values.get("accountId")),
+              accountId:
+                local || input ? "workspace" : String(values.get("accountId")),
               organizationId: ask
                 ? "account-pool"
-                : local
+                : local || input
                   ? request.projectId
                   : String(values.get("organizationId")),
               resourceId: ask
@@ -452,11 +459,30 @@ export function AccessRequestEditor({
           ))}
         </select>
       </label>
-      {ask ? (
+      {input ? (
         <p>
-          Private Ask uses one included Codex account for this project. Each
-          private question or investigation needs a separate decision.
+          Enter one message ID in the form thread#msg=2. A read-only check can
+          inspect this message after you confirm a schedule.
         </p>
+      ) : ask ? (
+        <>
+          <p>Use one included Codex account for this project.</p>
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              name="scheduledAsk"
+              type="checkbox"
+              defaultChecked={
+                request.scope.operation === operation &&
+                request.scope.unattended
+              }
+            />
+            Scheduled questions and reviewed excerpts only
+          </label>
+          <p>
+            Leave unchecked for interactive questions and private
+            investigations.
+          </p>
+        </>
       ) : investigation ? (
         <p>
           Private investigations only. Read{" "}
@@ -493,7 +519,7 @@ export function AccessRequestEditor({
           </select>
         </label>
       )}
-      {!ask && !investigation && !!rules?.length && (
+      {!ask && !input && !investigation && !!rules?.length && (
         <label>
           Limit to a linked rule
           <select
@@ -559,9 +585,11 @@ export function AccessRequestEditor({
         .filter((field) =>
           ask
             ? field === "accountId"
-            : !local ||
-              (field === "resourceId" &&
-                !(Array.isArray(resources) && resources.length)),
+            : input
+              ? field === "resourceId"
+              : !local ||
+                (field === "resourceId" &&
+                  !(Array.isArray(resources) && resources.length)),
         )
         .map((field) => (
           <label key={field} className="block">
@@ -843,7 +871,11 @@ export function BotAccessReview({
             </p>
             <p>
               Host · {scope.hostId} ·{" "}
-              {scope.unattended ? "Background reads" : "Interactive only"}
+              {scope.unattended
+                ? scope.operation === "private.ask"
+                  ? "Scheduled model calls · Included account only"
+                  : "Background reads"
+                : "Interactive only"}
             </p>
             {scope.rule && (
               <p>

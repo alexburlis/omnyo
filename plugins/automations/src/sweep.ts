@@ -1,3 +1,5 @@
+import type { BotSchedules } from "./bot-schedules.js";
+import { reviewedAction } from "./data.js";
 import type { createWorkflowDispatch } from "./workflow-dispatch.js";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -67,11 +69,26 @@ async function processDueAutomation(
     now: number;
     agentHostsAvailable: boolean;
     resolveWorkingDirectory: ScriptWorkingDirectoryResolver;
+    botSchedules?: BotSchedules;
     workflows?: ReturnType<typeof createWorkflowDispatch>;
     scriptHostRouting?: ScriptHostRouting;
   },
 ): Promise<void> {
   if (args.automation.nextRunAt === null) return;
+
+  if (reviewedAction(db, args.automation.id) !== null) {
+    if (!args.botSchedules)
+      throw new Error("Protected schedule owner unavailable.");
+
+    void args.botSchedules
+      .due(args.automation.id, args.now)
+      .catch(() =>
+        api.log.error("A protected schedule is held. Check its receipt."),
+      );
+
+    return;
+  }
+
   const expectedNextRunAt = args.automation.nextRunAt;
   let newNextRunAt: number | null;
   let execution;
@@ -189,10 +206,19 @@ export async function sweepDueAutomations(
     serverHostId: string | null;
     scriptHostRouting?: ScriptHostRouting;
     now?: number;
+    botSchedules?: BotSchedules;
     workflows?: ReturnType<typeof createWorkflowDispatch>;
   },
 ): Promise<void> {
   const now = args.now ?? Date.now();
+
+  if (args.botSchedules) {
+    void args.botSchedules
+      .recover(now)
+      .catch(() =>
+        api.log.error("Check the original protected schedule receipts."),
+      );
+  }
 
   const due = listDueAutomations(db, args.env, {
     now,
@@ -218,6 +244,7 @@ export async function sweepDueAutomations(
         now,
         agentHostsAvailable,
         resolveWorkingDirectory,
+        botSchedules: args.botSchedules,
         workflows: args.workflows,
         scriptHostRouting: args.scriptHostRouting,
       });

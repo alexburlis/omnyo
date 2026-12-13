@@ -292,6 +292,74 @@ it.skipIf(!modulePath || !dist)(
           .getByRole("button", { name: "Reviewer · @reviewer" })
           .first()
           .waitFor();
+        await observer
+          .getByRole("button", { name: "Open Checklist in Automations" })
+          .press("Enter");
+
+        const scheduler = observer.getByRole("button", {
+          name: "Bot schedule",
+          exact: true,
+        });
+
+        await scheduler.waitFor();
+        const jobUrl = observer.url();
+
+        for (const width of [360, 710, 1280]) {
+          await observer.setViewportSize({ width, height: 800 });
+          await observer.goto(jobUrl);
+          await scheduler.press("Enter");
+          await observer
+            .getByRole("button", { name: "Ask later", exact: true })
+            .press("Enter");
+          const question = observer.getByLabel("Question", { exact: true });
+          await question.fill("What changed?");
+
+          const review = observer.getByRole("button", {
+            name: "Review schedule",
+            exact: true,
+          });
+
+          await review.press("Enter");
+          expect(
+            await observer
+              .getByLabel("Local date and time")
+              .evaluate((el: HTMLElement) => el === document.activeElement),
+          ).toBe(true);
+
+          for (const colorScheme of ["dark", "light"]) {
+            await observer.emulateMedia({ colorScheme });
+            await review.click({ trial: true });
+            expect(
+              await review.evaluate((el: HTMLElement) => {
+                const section = el.closest("section")!;
+
+                return (
+                  section.scrollWidth <= section.clientWidth + 1 &&
+                  el.getBoundingClientRect().right <= window.innerWidth &&
+                  (window.innerWidth > 360 ||
+                    el.getBoundingClientRect().height >= 40)
+                );
+              }),
+            ).toBe(true);
+          }
+
+          await question.press("Escape");
+          expect(
+            await scheduler.evaluate(
+              (el: HTMLElement) => el === document.activeElement,
+            ),
+          ).toBe(true);
+          await scheduler.press("Enter");
+          expect(await question.inputValue()).toBe("What changed?");
+        }
+
+        await observer.emulateMedia({ forcedColors: "active" });
+        await observer.evaluate(() => {
+          document.documentElement.style.zoom = "200%";
+        });
+        await observer
+          .getByRole("button", { name: "Review schedule", exact: true })
+          .click({ trial: true });
         await observer.close();
         await owner.getByText(/Inactive · Private/).waitFor();
         await owner.evaluate(() => {

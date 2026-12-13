@@ -36,6 +36,7 @@ import {
   openPrivateAsk,
 } from "./bot-home-picker";
 import { BotHome } from "./bot-home";
+import { BotSchedulePanel } from "./src/bot-schedule-panel.js";
 import { BotsSidebar } from "./bots-sidebar";
 import { AutomationDetailView } from "./detail-view";
 import {
@@ -1194,6 +1195,11 @@ function DetailView({
       footer={
         <>
           {deleteDialog}
+          <BotSchedulePanel
+            key={automation.id}
+            projectId={automation.projectId}
+            job={readableAutomation}
+          />
           {automation.execution.mode !== "workflow" && (
             <AutomationAuthoring
               key={automation.updatedAt}

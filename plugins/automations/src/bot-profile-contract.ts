@@ -23,16 +23,20 @@ export const roleSchema = z.strictObject({
   skills: z.array(id).max(32),
 });
 
-export const localSchema = z.strictObject({
-  instructions: z.string().max(8000),
-  pinned: z.boolean(),
-  hostId: id.nullable(),
-  providerId: id.nullable(),
-  model: id.nullable(),
-  reasoning: id.nullable(),
-  ceiling: z.literal("interactive"),
-  backgroundLimit: z.literal(0),
-});
+export const localSchema = z
+  .strictObject({
+    instructions: z.string().max(8000),
+    pinned: z.boolean(),
+    hostId: id.nullable(),
+    providerId: id.nullable(),
+    model: id.nullable(),
+    reasoning: id.nullable(),
+    ceiling: z.enum(["interactive", "schedule"]),
+    backgroundLimit: z.union([z.literal(0), z.literal(2)]),
+  })
+  .refine(
+    (value) => value.backgroundLimit === (value.ceiling === "schedule" ? 2 : 0),
+  );
 
 export const proposalSchema = z.strictObject({
   name: z.string().trim().max(100),

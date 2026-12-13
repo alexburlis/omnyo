@@ -60,3 +60,24 @@ export const automationScriptHostContract = defineRpcContract({
       .strict(),
   },
 });
+
+export const reviewedCheckSchema = z.strictObject({
+  policy: z.literal("fixed-stdin-v1"),
+  hostId: z.string().min(1),
+  executable: z.literal("/usr/bin/grep"),
+  executableDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  args: z.tuple([
+    z.literal("-Fq"),
+    z.literal("--"),
+    z.string().min(1).max(512),
+  ]),
+  cwd: z.literal("/"),
+  timeoutMs: z.int().min(1).max(10000),
+  maxOutputBytes: z.literal(4096),
+  inputId: z.string().min(1),
+  automationId: storedSegment,
+  scriptFile: storedSegment,
+  scriptDigest: z.string().regex(/^[a-f0-9]{64}$/),
+});
+
+export type ReviewedCheck = z.infer<typeof reviewedCheckSchema>;

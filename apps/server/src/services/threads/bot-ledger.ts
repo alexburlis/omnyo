@@ -200,7 +200,7 @@ function limits(
 }
 
 function isStart(i: BotIntent) {
-  return i.kind !== "source" && i.mode === "unattended";
+  return i.kind !== "source" && i.kind !== "check" && i.mode === "unattended";
 }
 
 function sameLineage(a: BotIntent, b: BotIntent) {
@@ -364,7 +364,8 @@ function meters(
         !sameLineage(parent.intent, i) ||
         !parent.deadline ||
         parent.deadline <= now ||
-        i.kind === "turn"
+        i.kind === "turn" ||
+        i.kind === "check"
       )
         hold("Parent authority expired or changed");
 
@@ -736,13 +737,22 @@ export class BotLedger {
     }
 
     if (
-      (i.kind === "source"
+      (i.kind === "source" || i.kind === "check"
         ? "source-read"
         : i.kind === "text"
           ? "upkeep"
           : "private-ask") !== i.purpose
     )
       hold("Invalid bot purpose");
+
+    if (
+      i.kind === "check" &&
+      (i.route.providerId !== "source" ||
+        i.route.model !== "none" ||
+        i.mode !== "unattended" ||
+        effect)
+    )
+      hold("A check requires a model-free read.");
 
     if (i.kind === "text" && i.mode !== "unattended")
       hold("Review the background allowance for upkeep.");

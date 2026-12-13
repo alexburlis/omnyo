@@ -31,7 +31,7 @@ export const botIntentSchema = z.strictObject({
     .optional(),
   operationDigest: id,
   purpose: z.enum(["private-ask", "source-read", "upkeep"]),
-  kind: z.enum(["turn", "child", "source", "text"]),
+  kind: z.enum(["turn", "child", "check", "source", "text"]),
   mode: z.enum(["interactive", "unattended"]),
   rule: z.strictObject({ id, revision: count }).nullable(),
   parentId: id.nullable(),

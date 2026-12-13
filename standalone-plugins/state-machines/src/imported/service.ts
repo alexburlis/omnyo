@@ -25,11 +25,15 @@ import { frozenOpenSeoEvidence, openSeoFocus } from "./open-seo-evidence.js";
 export const contentDigest = <T>(value: T): string =>
   createHash("sha256").update(canonicalJson(value)).digest("hex");
 
+type ReviewOperation = "admit" | "lookup" | "execute" | "export" | "reconcile";
+
 export interface WorkflowTextRunner {
+  verify?(admission: z.infer<typeof admitInputSchema>, operation: ReviewOperation): Promise<void>;
   preflight?(
     binding: z.infer<typeof admitInputSchema>["binding"],
   ): Promise<{ available: boolean; code?: string; message?: string }>;
   run(input: {
+    protectedGraph?: { marker: NonNullable<ImportedRun["bot"]>; graphRunId: string };
     requestId: string;
     binding: z.infer<typeof admitInputSchema>["binding"];
     prompt: string;
@@ -189,6 +193,8 @@ export class ImportedWorkflowService {
       : null;
 
     if (run) {
+      if (canonicalJson(run.bot ?? null) !== canonicalJson(input.bot ?? null))
+        throw new Error("Missing or changed protected graph marker.");
       const topics = new Set<string>();
       const dates = new Set<string>();
 
@@ -211,6 +217,55 @@ export class ImportedWorkflowService {
 
     return { graph, run };
   }
+  async verify(
+    input: z.infer<typeof admitInputSchema> | z.infer<typeof lookupInputSchema>,
+    operation: ReviewOperation,
+  ) {
+    if (!input.bot) return;
+
+    if (!this.runner.verify) throw new Error("Protected workflow access is unavailable.");
+
+    const saved =
+      "binding" in input
+        ? input
+        : this.lookup({
+            projectId: input.projectId,
+            importId: input.importId,
+            occurrenceKey: input.occurrenceKey,
+            bot: input.bot,
+          })?.run;
+
+    if (!saved) throw new Error("Missing reviewed admission.");
+
+    const {
+      bot,
+      projectId,
+      importId,
+      graphId,
+      graphVersion,
+      executionDigest,
+      occurrenceKey,
+      bindingRevision,
+      binding,
+      assets,
+    } = saved;
+
+    await this.runner.verify(
+      {
+        bot,
+        projectId,
+        importId,
+        graphId,
+        graphVersion,
+        executionDigest,
+        occurrenceKey,
+        bindingRevision,
+        binding,
+        assets,
+      },
+      operation,
+    );
+  }
   admit(raw: z.input<typeof admitInputSchema>): ImportedRun {
     const input = admitInputSchema.parse(raw);
 
@@ -221,6 +276,7 @@ export class ImportedWorkflowService {
         projectId: input.projectId,
         importId: input.importId,
         occurrenceKey: input.occurrenceKey,
+        bot: input.bot,
       });
 
       if (existing?.run) {
@@ -285,6 +341,9 @@ export class ImportedWorkflowService {
       )
       .run(JSON.stringify(run), run.projectId, run.importId, run.occurrenceKey);
   }
+  supportsReviewedRuns() {
+    return this.runner.verify !== undefined;
+  }
   async preflight(binding: z.infer<typeof admitInputSchema>["binding"]) {
     if (!supportsSubscription(binding)) return unsupportedBinding;
 
@@ -314,6 +373,8 @@ export class ImportedWorkflowService {
       throw new Error("Pinned graph version is unavailable");
     validateImportedFlow(graph.flow);
 
+    if (run.bot) await this.verify(input, "execute");
+
     if (run.status === "complete") return run;
 
     if (this.active.has(run.runId)) throw new Error("Run already executing");
@@ -325,7 +386,7 @@ export class ImportedWorkflowService {
     this.active.add(run.runId);
 
     try {
-      if (this.runner.preflight) {
+      if (!run.bot && this.runner.preflight) {
         const capability = await this.runner.preflight(run.binding);
 
         if (!capability.available)
@@ -552,6 +613,7 @@ export class ImportedWorkflowService {
     destinationId: string,
     destination: WorkflowDestination,
   ) {
+    if (raw.bot) throw new Error("Deliver protected results through the reviewed destination.");
     const manifest = this.export(raw);
     const key = contentDigest({ destinationId, manifestDigest: manifest.manifestDigest });
 
@@ -595,6 +657,7 @@ export class ImportedWorkflowService {
       projectId: input.projectId,
       importId: input.importId,
       occurrenceKey: input.occurrenceKey,
+      bot: input.bot,
     });
 
     if (!saved?.run || saved.run.pending?.requestId !== input.requestId)
@@ -672,10 +735,16 @@ export class ImportedWorkflowService {
       return cached;
     }
 
+    if (run.bot) {
+      await this.verify(run, "execute");
+      signal.throwIfAborted();
+    }
+
     run.pending = { requestId, phase, candidateId, draft };
     this.save(run);
 
     const text = await this.runner.run({
+      protectedGraph: run.bot ? { marker: run.bot, graphRunId: run.runId } : undefined,
       requestId,
       binding: run.binding,
       prompt,

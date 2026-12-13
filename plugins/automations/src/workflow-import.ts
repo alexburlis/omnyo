@@ -20,6 +20,7 @@ import {
   getAutomationForProject,
   parseAutomationExecution,
   parseAutomationTrigger,
+  reviewedAction,
   setAutomationEnabled,
   updateAutomation,
   type AutomationRow,
@@ -476,6 +477,21 @@ export function createWorkflowImports(
       requireCapability: (binding: Omit<Bindings, "inputs">) => Promise<void>,
     ) {
       const copy = await get(target);
+
+      if (copy.automationId && reviewedAction(db, copy.automationId) !== null) {
+        if (enabled)
+          throw new Error("Resume this schedule in its reviewed bot action.");
+
+        const existing = getAutomationForProject(db, {
+          projectId: copy.projectId,
+          automationId: copy.automationId,
+        });
+
+        if (!existing || !scheduleTarget(existing).confirmation)
+          throw new Error("Review the current graph first.");
+
+        return existing;
+      }
 
       if (
         !copy.graphId ||

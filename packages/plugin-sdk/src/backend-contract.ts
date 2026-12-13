@@ -1330,6 +1330,33 @@ export type ProtectedPoolRoute =
     };
 
 export interface BotSubmissionApi {
+  scheduled?(
+    ownerId: string,
+    sessionId: string,
+  ): BotSubmissionApi & {
+    host(
+      hostId: string,
+      model?: string,
+    ): {
+      hostIdentity: string;
+      launcherRevision: string | null;
+    };
+    reviewModel(
+      hostId: string,
+      accountId: string,
+      model: string,
+    ): Promise<{ accountRevision: number; allowanceId: string }>;
+    readInput(
+      request: Omit<BotIntent, "storeId" | "route">,
+      hostId: string,
+      inputId: string,
+      current: () => boolean,
+      modelRoute?: Pick<
+        BotIntent["route"],
+        "providerId" | "model" | "reasoningLevel"
+      >,
+    ): string;
+  };
   readonly privateAsk?: {
     policy: 3;
     project(projectId: string): string | null;

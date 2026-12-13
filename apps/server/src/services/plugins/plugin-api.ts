@@ -2246,14 +2246,36 @@ export function createPluginApi(options: {
             },
           },
           experimental_botSubmissions:
-            options.privateAsk?.bind(() => {
-              const active = checkedCaller();
+            options.privateAsk?.bind(
+              () => {
+                const active = checkedCaller();
 
-              if (active?.surface !== "app" || active.user?.role !== "owner")
-                throw new Error("Open private Ask from the owner app.");
+                if (active?.surface !== "app" || active.user?.role !== "owner")
+                  throw new Error("Open private Ask from the owner app.");
 
-              return verifiedCaller("automations");
-            }) ??
+                return verifiedCaller("automations");
+              },
+              undefined,
+              (userId, sessionId) => {
+                const { current, build } = verifiedRegistration("automations");
+
+                if (!botSources?.activeGrantSession(userId, sessionId))
+                  throw new Error("Review the original schedule grant.");
+
+                return {
+                  userId,
+                  actor: JSON.stringify([
+                    pluginId,
+                    userId,
+                    current.activeArtifactId,
+                    current.installedAt,
+                    build,
+                    "schedule",
+                    sessionId,
+                  ]),
+                };
+              },
+            ) ??
             closedBotSubmissions(
               botLedger,
               () => verifiedCaller("automations").actor,

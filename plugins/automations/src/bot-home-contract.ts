@@ -136,6 +136,16 @@ const inspection = z.strictObject({
   paused: z.boolean(),
   profileId: id.optional(),
   homeId: id.nullable(),
+  scheduledReplies: z
+    .array(
+      z.strictObject({
+        id,
+        intended: z.int(),
+        title: z.string(),
+        result: z.string(),
+      }),
+    )
+    .optional(),
   investigationCallbacks: z
     .array(
       z.strictObject({

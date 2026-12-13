@@ -1,3 +1,4 @@
+import { availableModelFixture } from "../helpers/available-models.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,6 +9,8 @@ import { expect, it, vi } from "vitest";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import {
+  heartbeatSession,
+  replaceStoredProviderModelCatalog,
   nativeSessionExclusions,
   threads,
   botReservations,
@@ -72,9 +75,20 @@ type HostModule = {
   };
 };
 
-it.runIf(process.platform === "darwin")(
-  "upgrades the closed gate, dispatches two private turns and redacts the result after revocation",
-  () =>
+it
+  .runIf(process.platform === "darwin")
+  .each([
+    "private",
+    "scheduled",
+    "check",
+    "placement",
+    "graph",
+    "expired",
+    "revoked",
+    "issued",
+  ])(
+  "enforces %s Ask access through the registered host and included account",
+  (scenario) =>
     withTestHarness(async (h) => {
       const { host, session } = seedHostSession(h.deps);
 
@@ -137,6 +151,7 @@ it.runIf(process.platform === "darwin")(
       installFakePersonalWorkspaceProvider();
       const fake = createFakePluginHost({ pluginId: "automations" });
       const { api, harness } = fake;
+      const clock = vi.spyOn(Date, "now");
 
       try {
         const [automation, personal, codex, gitHost] = await Promise.all([
@@ -154,6 +169,8 @@ it.runIf(process.platform === "darwin")(
             ).pathname,
           ),
         ]);
+
+        let accountRevision = 1;
 
         const ids = [
           "automations",
@@ -209,12 +226,21 @@ it.runIf(process.platform === "darwin")(
         let fixing = false;
         let rerunDuringReply: (() => void) | undefined;
 
-        const core = runtime.bind(() => ({
-          actor: "automations/owner",
-          userId: "local-owner",
-        }));
+        const core = runtime.bind(
+          () => ({
+            actor: "automations/owner",
+            userId: "local-owner",
+          }),
+          undefined,
+          (userId, sessionId) => {
+            expect([userId, sessionId]).toEqual(["local-owner", "owner"]);
+
+            return { userId, actor: "automations/scheduled" };
+          },
+        );
 
         const turns: string[] = [];
+        let beforeScheduledReply: (() => Promise<unknown>) | undefined;
         const dataDir = h.deps.config.dataDir;
 
         for (const row of rows) {
@@ -226,7 +252,7 @@ it.runIf(process.platform === "darwin")(
                 return {
                   accountIdentity: "owner",
                   label: "Owner",
-                  revision: 1,
+                  revision: accountRevision,
                   validUntil: Date.now() + 60000,
                   upstream: "https://fixture.invalid",
                 };
@@ -235,6 +261,7 @@ it.runIf(process.platform === "darwin")(
                 expect(runtime.route(route.sessionId)).toEqual(route);
                 expect(instructions).toBe("Review selected evidence");
                 turns.push(input);
+                await beforeScheduledReply?.();
 
                 if (investigating) {
                   rerunDuringReply?.();
@@ -273,6 +300,15 @@ it.runIf(process.platform === "darwin")(
             harness.sdk.stub("threads.get", async () => source);
             harness.sdk.stub("threads.message", async () => ({
               message: { messageSeq: 2, text: full },
+            }));
+            harness.sdk.stub("projects.get", async () => ({
+              id: project.id,
+              name: project.name,
+              kind: "standard",
+              createdAt: 1,
+              updatedAt: 1,
+              gitRemoteUrl: null,
+              sources: [],
             }));
             harness.sdk.stub("projects.list", async () => [
               {
@@ -448,6 +484,729 @@ it.runIf(process.platform === "darwin")(
 
         const ask = (input: unknown) =>
           rpc("bot_home_ask", input) as Promise<View>;
+
+        if (scenario !== "private") {
+          const local = new Date(
+            Date.now() + (scenario === "expired" ? 180000 : 65000),
+          )
+            .toISOString()
+            .slice(0, 16);
+
+          const due = Date.parse(local + ":00Z");
+
+          const scheduled = {
+            target,
+            source: {
+              kind: "ask",
+              local,
+              question: "Scheduled once",
+              attachments: [
+                {
+                  id: source.id + "#msg=2",
+                  revision: hash(full),
+                  selection: {
+                    start: draft.selection.start,
+                    end: draft.selection.end,
+                    digest: hash(selected),
+                  },
+                },
+              ],
+            },
+            timezone: "UTC",
+            missed: "skip",
+            delivery: "home",
+            maxAgeMs: 86400000,
+          };
+
+          const preview = () =>
+            rpc("bot_schedule_preview", scheduled) as Promise<{
+              revision: string;
+            }>;
+
+          await expect(preview()).rejects.toThrow();
+          db.prepare(
+            "UPDATE bot_assignments SET local=json_set(local,'$.ceiling','schedule','$.backgroundLimit',2,'$.model','schedule-alias') WHERE id='a'",
+          ).run();
+          await expect(preview()).rejects.toThrow(/grant/);
+
+          if (scenario === "check") {
+            const scope = {
+              profileId: "bot-0",
+              workspaceId: "workspace",
+              assignmentId: "a",
+              generation: 1,
+              assignmentRevision: 1,
+              audience: "private",
+              hostId: host.id,
+              operation: "schedule.input",
+              resourceId: source.id + "#msg=2",
+              accountId: "workspace",
+              organizationId: project.id,
+              purpose: "source-read",
+              unattended: true,
+              rule: null,
+            };
+
+            const input = { ...key, operationId: "check" };
+            await rpc("bot_access_save", { ...input, required: true, scope });
+
+            const permission = (await rpc("bot_access_review", input)) as {
+              connection: { reviewId: string };
+            };
+
+            const allow = (reviewId: string) =>
+              rpc("bot_access_allow", {
+                ...input,
+                reviewId,
+                duration: "project",
+                expiresAt: Date.now() + 3600000,
+              }) as Promise<{ grant: { id: string; revision: number } }>;
+
+            const initial = await allow(permission.connection.reviewId);
+
+            const job = (await rpc("automations_create", {
+              projectId: project.id,
+              name: "Morning checks",
+              enabled: false,
+              trigger: {
+                triggerType: "schedule",
+                cron: "* * * * *",
+                timezone: "UTC",
+              },
+              execution: {
+                mode: "script",
+                interpreter: "sh",
+                script: "/usr/bin/grep -Fq -- 'approved'",
+              },
+              origin: "human",
+            })) as { id: string };
+
+            const draft = {
+              ...scheduled,
+              source: { kind: "job", automationId: job.id },
+              inputId: scope.resourceId,
+            };
+
+            const { revision } = (await rpc("bot_schedule_preview", draft)) as {
+              revision: string;
+            };
+
+            const status = (await rpc("bot_schedule_confirm", {
+              draft,
+              revision,
+            })) as { next: { at: number } };
+
+            heartbeatSession(h.db, session.id, status.next.at + 60000);
+            clock.mockReturnValue(status.next.at);
+
+            try {
+              await rpc("automations_run", {
+                projectId: project.id,
+                automationId: job.id,
+                idempotencyKey: "once",
+              });
+              expect(
+                await rpc("bot_schedule_list", {
+                  projectId: project.id,
+                  assignmentId: "a",
+                }),
+              ).toMatchObject({
+                schedules: [
+                  {
+                    runs: [
+                      {
+                        phase: "succeeded",
+                        delivered: true,
+                        result: "Check met.",
+                      },
+                    ],
+                  },
+                ],
+              });
+              expect(
+                h.db
+                  .select()
+                  .from(botReservations)
+                  .all()
+                  .map((row) => row.intent.kind)
+                  .sort(),
+              ).toEqual(["check", "source"]);
+              expect(turns).toEqual([]);
+              expect(h.db.select().from(environments).all()).toEqual([]);
+              await rpc("bot_access_revoke", {
+                ...input,
+                grantId: initial.grant.id,
+                grantRevision: initial.grant.revision,
+              });
+
+              const list = () =>
+                rpc("bot_schedule_list", {
+                  projectId: project.id,
+                  automationId: job.id,
+                });
+
+              expect(await list()).toMatchObject({
+                schedules: [],
+                recovery: [{ automationId: job.id, revision, action: "pause" }],
+              });
+              expect(JSON.stringify(await list())).not.toContain("Check met.");
+              await rpc("bot_schedule_control", {
+                projectId: project.id,
+                automationId: job.id,
+                revision,
+                action: "pause",
+                requestId: randomUUID(),
+              });
+              expect(await list()).toMatchObject({
+                schedules: [],
+                jobs: [{ id: job.id }],
+                recovery: [{ action: "review" }],
+              });
+              await expect(
+                rpc("bot_schedule_preview", draft),
+              ).rejects.toThrow();
+
+              const renewed = (await rpc(
+                "bot_access_review",
+                input,
+              )) as typeof permission;
+
+              const fresh = await allow(renewed.connection.reviewId);
+
+              const review = (await rpc("bot_schedule_preview", draft)) as {
+                revision: string;
+              };
+
+              expect(review.revision).not.toBe(revision);
+              expect(JSON.stringify(review)).not.toContain(initial.grant.id);
+              await expect(
+                rpc("bot_schedule_confirm", {
+                  draft,
+                  revision: review.revision,
+                }),
+              ).resolves.toMatchObject({
+                automationId: job.id,
+                phase: "active",
+                runs: [],
+                review: { access: { grantId: fresh.grant.id } },
+              });
+              expect(h.db.select().from(botReservations).all()).toHaveLength(2);
+              expect(await inspect()).toMatchObject({ scheduledReplies: [] });
+              h.db
+                .update(threads)
+                .set({ archivedAt: Date.now() })
+                .where(eq(threads.id, source.id))
+                .run();
+              expect(await inspect()).toMatchObject({ scheduledReplies: [] });
+            } finally {
+              clock.mockRestore();
+            }
+
+            return;
+          }
+
+          const catalog = (providerId: string, alias: string) =>
+            replaceStoredProviderModelCatalog(h.db, {
+              row: {
+                hostId: host.id,
+                providerId,
+                scopeKey: "",
+                fingerprint: "scheduled-" + providerId,
+                modelsJson: JSON.stringify([
+                  {
+                    ...availableModelFixture({
+                      model: "schedule-model-" + providerId,
+                    }),
+                    id: alias,
+                  },
+                ]),
+                selectedOnlyModelsJson: "[]",
+                fetchedAt: Date.now(),
+              },
+              pruneWorkspaceRowsFetchedBefore: null,
+            });
+
+          catalog("codex", "schedule-alias");
+          const background = { ...key, operationId: "scheduled" };
+          await rpc("bot_access_save", {
+            ...background,
+            required: true,
+            scope: {
+              profileId: "bot-0",
+              workspaceId: "workspace",
+              assignmentId: "a",
+              generation: 1,
+              assignmentRevision: 1,
+              audience: "private",
+              hostId: host.id,
+              operation: "private.ask",
+              resourceId: project.id,
+              accountId: "account",
+              organizationId: "account-pool",
+              purpose: "private-ask",
+              unattended: true,
+              rule: null,
+            },
+          });
+
+          const permission = (await rpc("bot_access_review", background)) as {
+            connection: { reviewId: string };
+          };
+
+          const allowed = (await rpc("bot_access_allow", {
+            ...background,
+            reviewId: permission.connection.reviewId,
+            duration: "project",
+            expiresAt:
+              scenario === "expired" ? due - 1000 : Date.now() + 3600000,
+          })) as { grant: { id: string; revision: number } };
+
+          if (scenario === "graph") {
+            const sm = createFakePluginHost({ pluginId: "state-machines" });
+
+            try {
+              const modulePath = (name: string) =>
+                new URL(
+                  "../../../../standalone-plugins/state-machines/src/imported/" +
+                    name +
+                    ".ts",
+                  import.meta.url,
+                ).pathname;
+
+              const [
+                { ImportedWorkflowService },
+                { importedWorkflowHandlers },
+                { createImportedTextRunner },
+              ] = await Promise.all([
+                vi.importActual<{
+                  ImportedWorkflowService: new (
+                    database: typeof db,
+                    runner: object,
+                  ) => object;
+                }>(modulePath("service")),
+                vi.importActual<{
+                  importedWorkflowHandlers: (
+                    service: object,
+                  ) => Record<
+                    string,
+                    (input: unknown, ctx: object) => Promise<unknown>
+                  >;
+                }>(modulePath("rpc")),
+                vi.importActual<{
+                  createImportedTextRunner: (api: PluginApi) => object;
+                }>(modulePath("provider")),
+              ]);
+
+              const graphDb = sm.api.storage.database();
+
+              const service = new ImportedWorkflowService(
+                graphDb,
+                createImportedTextRunner(sm.api),
+              );
+
+              const handlers = importedWorkflowHandlers(service);
+              sm.harness.sdk.stub(
+                "plugins.callRpc",
+                async ({ method, input }) => {
+                  if (method === "workflowModelCapabilities")
+                    return { available: true };
+
+                  if (
+                    !["bot_workflow_verify", "bot_workflow_text"].includes(
+                      method,
+                    )
+                  )
+                    throw new Error("Unreviewed provider");
+
+                  return harness.callRpc(method, input, {
+                    experimental_caller: {
+                      kind: "plugin",
+                      pluginId: "state-machines",
+                    },
+                  });
+                },
+              );
+              harness.sdk.stub("plugins.callRpc", async ({ method, input }) =>
+                handlers[method]!(input, {
+                  experimental_caller: {
+                    kind: "plugin",
+                    pluginId: "automations",
+                  },
+                  experimental_signal: new AbortController().signal,
+                }),
+              );
+              const projectId = project.id;
+
+              const review = (await rpc("workflow_inspect", {
+                kind: "file",
+                text: JSON.stringify({
+                  schemaVersion: 1,
+                  revision: 1,
+                  title: "Private reviews",
+                  description: "Review selected notes",
+                  skills: [],
+                  inputs: [{ id: "notes", label: "Notes", type: "text" }],
+                  trigger: {
+                    kind: "weekly",
+                    weekday: 1,
+                    time: "09:00",
+                    timezone: "UTC",
+                  },
+                  flow: {
+                    kind: "graph",
+                    engine: "restricted",
+                    startStepId: "one",
+                    steps: [
+                      {
+                        kind: "model",
+                        id: "one",
+                        prompt: "Summarize notes.",
+                        nextStepId: "two",
+                      },
+                      {
+                        kind: "model",
+                        id: "two",
+                        prompt: "Review summary.",
+                        nextStepId: "end",
+                      },
+                      { kind: "export", id: "end" },
+                    ],
+                  },
+                }),
+              })) as {
+                reviewId: string;
+                packageDigest: string;
+                executionDigest: string;
+              };
+
+              const copy = (await rpc("workflow_install", {
+                projectId,
+                reviewId: review.reviewId,
+                packageDigest: review.packageDigest,
+                requestId: "install",
+              })) as { importId: string };
+
+              const job = { projectId, importId: copy.importId };
+              await rpc("workflow_bind", {
+                ...job,
+                expectedRevision: 0,
+                bindings: {
+                  hostId: host.id,
+                  providerId: "codex",
+                  model: "schedule-alias",
+                  inputs: { notes: "Approved notes" },
+                },
+              });
+              await rpc("workflow_preview", job);
+              await rpc("workflow_confirm", {
+                ...job,
+                expectedRevision: 1,
+                executionDigest: review.executionDigest,
+              });
+
+              const { automationId } = (await rpc("workflow_enable", job)) as {
+                automationId: string;
+              };
+
+              const draft = {
+                ...scheduled,
+                source: { kind: "job", automationId, cron: "* * * * *" },
+              };
+
+              const { revision } = (await rpc(
+                "bot_schedule_preview",
+                draft,
+              )) as { revision: string };
+
+              const status = (await rpc("bot_schedule_confirm", {
+                draft,
+                revision,
+              })) as { next: { at: number } };
+
+              heartbeatSession(h.db, session.id, status.next.at + 60000);
+
+              clock.mockReturnValue(status.next.at);
+
+              try {
+                await rpc("workflow_run", { ...job, requestId: "due" });
+                await rpc("automations_run", {
+                  projectId,
+                  automationId,
+                  idempotencyKey: "due",
+                });
+                expect(turns).toHaveLength(2);
+                expect(turns[0]).toContain("Summarize notes.");
+                expect(turns[1]).toContain("Review summary.");
+                expect(await inspect()).toMatchObject({
+                  scheduledReplies: [
+                    {
+                      title: "Private reviews",
+                      result: expect.stringContaining("Verified reply"),
+                    },
+                  ],
+                });
+                expect(
+                  graphDb
+                    .prepare("SELECT count(*) n FROM sm_imported_runs")
+                    .get(),
+                ).toEqual({ n: 1 });
+                expect(
+                  h.db
+                    .select()
+                    .from(botReservations)
+                    .all()
+                    .map((row) => row.intent.rule?.id),
+                ).toEqual([automationId, automationId]);
+              } finally {
+                clock.mockRestore();
+              }
+            } finally {
+              await sm.harness.dispose();
+            }
+
+            return;
+          }
+
+          const confirm = async () => {
+            const { revision } = await preview();
+
+            return rpc("bot_schedule_confirm", {
+              draft: scheduled,
+              revision,
+            }) as Promise<{ automationId: string }>;
+          };
+
+          const { automationId } = await confirm();
+          expect(await confirm()).toMatchObject({ automationId });
+          expect(turns).toEqual([]);
+          heartbeatSession(h.db, session.id, due + 60000);
+          clock.mockReturnValue(due);
+
+          try {
+            const run = () =>
+              rpc("automations_run", {
+                projectId: project.id,
+                automationId,
+                idempotencyKey: "due",
+              });
+
+            if (
+              scenario === "expired" ||
+              scenario === "revoked" ||
+              scenario === "issued"
+            ) {
+              const revoke = () =>
+                rpc("bot_access_revoke", {
+                  ...background,
+                  grantId: allowed.grant.id,
+                  grantRevision: allowed.grant.revision,
+                });
+
+              if (scenario === "revoked") await revoke();
+
+              if (scenario === "issued") beforeScheduledReply = revoke;
+              await run();
+              expect(turns).toHaveLength(scenario === "issued" ? 1 : 0);
+
+              const restricted = () =>
+                rpc("bot_schedule_list", {
+                  projectId: project.id,
+                  assignmentId: "a",
+                }) as Promise<{
+                  recovery: {
+                    automationId: string;
+                    revision: string;
+                    action: string;
+                  }[];
+                }>;
+
+              const view = await restricted();
+              const action = scenario === "issued" ? "reconcile" : "cancel";
+              expect(view).toMatchObject({
+                schedules: [],
+                recovery: [{ automationId, action }],
+              });
+              expect(JSON.stringify(view)).not.toMatch(
+                /Scheduled once|Verified reply|schedule-alias|#msg=|account-pool/,
+              );
+
+              const command = {
+                ...view.recovery[0],
+                projectId: project.id,
+                requestId: randomUUID(),
+              };
+
+              await expect(
+                rpc("bot_schedule_control", command),
+              ).resolves.toBeNull();
+              await expect(
+                rpc("bot_schedule_control", command),
+              ).resolves.toBeNull();
+              expect(await restricted()).toMatchObject({
+                schedules: [],
+                recovery: [],
+              });
+              expect(await inspect()).toMatchObject({ scheduledReplies: [] });
+              expect(
+                db.prepare("SELECT phase FROM bot_schedules").get(),
+              ).toEqual({
+                phase: scenario === "issued" ? "finished" : "cancelled",
+              });
+              expect(
+                db.prepare("SELECT phase FROM bot_schedule_runs").get(),
+              ).toEqual({
+                phase: scenario === "issued" ? "failed" : "skipped",
+              });
+              expect(
+                db
+                  .prepare("SELECT COUNT(*) FROM bot_schedule_inbox")
+                  .pluck()
+                  .get(),
+              ).toBe(0);
+              expect(turns).toHaveLength(scenario === "issued" ? 1 : 0);
+
+              return;
+            }
+
+            if (scenario === "placement") {
+              const { revision } = db
+                .prepare<[], { revision: string }>(
+                  "SELECT revision FROM bot_schedules",
+                )
+                .get()!;
+
+              beforePlacementAck = () =>
+                rpc("bot_schedule_control", {
+                  projectId: project.id,
+                  automationId,
+                  requestId: "8bb55c6e-0993-4f4f-9777-f6e387047df4",
+                  action: "pause",
+                  revision,
+                });
+              await run();
+              expect(turns).toEqual([]);
+              expect(
+                db.prepare("SELECT phase,started FROM bot_schedule_runs").get(),
+              ).toEqual({ phase: "failed", started: null });
+              expect(calls).toContain("retireProtectedEmpty");
+              expect(
+                db
+                  .prepare("SELECT cleanup_pending FROM bot_schedule_calls")
+                  .all(),
+              ).toEqual([{ cleanup_pending: 0 }]);
+              expect(
+                h.db
+                  .select()
+                  .from(botReservations)
+                  .all()
+                  .filter((r) => r.intent.kind === "turn"),
+              ).toEqual([]);
+
+              return;
+            }
+
+            db.prepare(
+              "INSERT INTO bot_roles SELECT profile_id,2,json_set(role,'$.role','New instructions') FROM bot_roles WHERE profile_id='bot-0' AND revision=1",
+            ).run();
+            db.prepare(
+              "UPDATE bot_profiles SET role_revision=2 WHERE id='bot-0'",
+            ).run();
+            catalog("codex", "replacement");
+            catalog("claude-code", "schedule-alias");
+            await run();
+            await run();
+            expect(turns).toEqual([]);
+            expect(h.db.select().from(botReservations).all()).toEqual([]);
+            expect(
+              db.prepare("SELECT started,reason FROM bot_schedule_runs").all(),
+            ).toEqual([
+              { started: null, reason: expect.stringContaining("Held") },
+            ]);
+            catalog("codex", "schedule-alias");
+            accountRevision++;
+            await run();
+            expect(h.db.select().from(botReservations).all()).toEqual([]);
+            expect(calls).toEqual([]);
+            accountRevision--;
+            await run();
+            await run();
+
+            const list = () =>
+              rpc("bot_schedule_list", {
+                projectId: project.id,
+                assignmentId: "a",
+              });
+
+            expect(await inspect()).toMatchObject({
+              scheduledReplies: [
+                { title: "Scheduled once", result: "Verified reply" },
+              ],
+            });
+            const view = await list();
+            expect(view, JSON.stringify({ calls, turns })).toMatchObject({
+              schedules: [
+                {
+                  phase: "finished",
+                  runs: [
+                    {
+                      phase: "succeeded",
+                      delivered: true,
+                      result: "Verified reply",
+                    },
+                  ],
+                },
+              ],
+            });
+            expect(turns).toHaveLength(1);
+            expect(JSON.parse(turns[0]!)).toMatchObject({
+              question: "Scheduled once",
+              evidence: [{ text: selected }],
+            });
+            expect(turns[0]).not.toContain("unselected");
+            const rows = h.db.select().from(botReservations).all();
+            const parent = rows.find((r) => r.intent.kind === "check")!;
+            expect(parent.state).toMatchObject({
+              phase: "terminal",
+              outcome: "completed",
+            });
+            expect(
+              rows.find((r) => r.intent.kind === "source")?.intent,
+            ).toMatchObject({ parentId: parent.id, rootId: parent.id });
+            expect(
+              rows.filter((r) => r.intent.kind === "turn").map((r) => r.intent),
+            ).toMatchObject([
+              {
+                mode: "unattended",
+                roleRevision: 1,
+                route: { model: "schedule-alias" },
+                rule: { id: automationId },
+              },
+            ]);
+            expect(
+              db.prepare("SELECT count(*) n FROM bot_schedule_inbox").get(),
+            ).toEqual({ n: 1 });
+            catalog("codex", "replacement");
+            catalog("claude-code", "schedule-alias");
+            scheduled.source.local = new Date(due + 60000)
+              .toISOString()
+              .slice(0, 16);
+            await expect(preview()).rejects.toThrow();
+            expect(turns).toHaveLength(1);
+            await rpc("bot_access_revoke", {
+              ...background,
+              grantId: allowed.grant.id,
+              grantRevision: allowed.grant.revision,
+            });
+            expect(await inspect()).toMatchObject({ scheduledReplies: [] });
+            expect(JSON.stringify(await list())).not.toContain(
+              "Verified reply",
+            );
+          } finally {
+            clock.mockRestore();
+          }
+
+          return;
+        }
 
         const first = await ask(draft);
         expect(
@@ -1274,6 +2033,7 @@ it.runIf(process.platform === "darwin")(
         ).rejects.toThrow();
         expect(turns).toHaveLength(6);
       } finally {
+        clock.mockRestore();
         await harness.dispose();
       }
     }),

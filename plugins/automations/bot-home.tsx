@@ -9,6 +9,9 @@ import type {
   HomeTarget,
 } from "./src/bot-home-contract.js";
 
+import { CREATE_AUTOMATION_PROMPT } from "./composer.js";
+import { BotSchedulePanel } from "./src/bot-schedule-panel.js";
+
 const tabs = ["Ask", "Activity", "Knowledge", "Files", "Access"] as const;
 
 const action =
@@ -83,6 +86,7 @@ function EvidenceLink({ threadId }: { threadId: string }) {
 
 function PrivateHome({ target, selection, sourceThreadId }: Props) {
   const rpc = useRpc<typeof botHomeContract>();
+  const navigate = experimental_useAppNavigate();
   const [data, setData] = useState<HomeInspection>();
   const [section, setSection] = useState<(typeof tabs)[number]>("Ask");
   const [question, setQuestion] = useState("");
@@ -471,6 +475,45 @@ function PrivateHome({ target, selection, sourceThreadId }: Props) {
                 ))}
               </>
             )}
+            {(section === "Activity" || section === "Ask") && (
+              <BotSchedulePanel
+                scheduleOnly={() =>
+                  navigate.toCompose({
+                    initialPrompt: CREATE_AUTOMATION_PROMPT,
+                    focusPrompt: true,
+                  })
+                }
+                projectId={target.projectId}
+                assignmentId={target.assignmentId}
+                question={question}
+                attachments={
+                  selected
+                    ? [
+                        {
+                          id: selected.threadId + "#msg=" + selected.messageId,
+                          revision: selected.revision,
+                          selection: {
+                            start: selected.start,
+                            end: selected.end,
+                            digest: selected.digest,
+                          },
+                        },
+                      ]
+                    : []
+                }
+              />
+            )}
+            {(section === "Activity" || section === "Ask") &&
+              data.scheduledReplies?.map((reply) => (
+                <article key={reply.id} className="min-w-0 border-t pt-2">
+                  <h3>
+                    Scheduled reply ·{" "}
+                    {new Date(reply.intended).toLocaleString()}
+                  </h3>
+                  <p className={text}>{reply.title}</p>
+                  <p className={text}>{reply.result}</p>
+                </article>
+              ))}
             {(section === "Activity" || section === "Ask") &&
               requests.map((r, i) => (
                 <article key={r.id} className="min-w-0 border-t pt-2">

@@ -39,7 +39,8 @@ export async function preparePrivateTurn(
           scope.investigation.head !== JSON.parse(question).head ||
           excerpt !== null)) ||
       intent.purpose !== "private-ask" ||
-      intent.mode !== "interactive" ||
+      (intent.mode === "unattended" &&
+        (!intent.rule || !!scope.investigation)) ||
       intent.kind !== "turn" ||
       intent.attemptId !== intent.operationKey ||
       route.providerId !== "codex" ||

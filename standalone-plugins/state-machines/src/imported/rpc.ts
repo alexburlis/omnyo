@@ -22,6 +22,7 @@ export const importedWorkflowRpc = defineRpcContract({
     input: bindingSchema,
     output: z.strictObject({
       available: z.boolean(),
+      reviewedVersion: z.literal(1).optional(),
       code: z.string().optional(),
       message: z.string().optional(),
     }),
@@ -60,15 +61,24 @@ export function importedWorkflowHandlers(
     sm_workflow_preflight(input, context) {
       authorize(context);
 
-      return service.preflight(input);
+      return service
+        .preflight(input)
+        .then((result) =>
+          service.supportsReviewedRuns() ? { ...result, reviewedVersion: 1 as const } : result,
+        );
     },
     sm_workflow_reconcile(input, context) {
       authorize(context);
+
+      if (input.bot)
+        return service.verify(input, "reconcile").then(() => service.reconcileRun(input));
 
       return service.reconcileRun(input);
     },
     sm_workflow_export(input, context) {
       authorize(context);
+
+      if (input.bot) return service.verify(input, "export").then(() => service.export(input));
 
       return service.export(input);
     },
@@ -85,10 +95,14 @@ export function importedWorkflowHandlers(
     sm_workflow_admit(input, context) {
       authorize(context);
 
+      if (input.bot) return service.verify(input, "admit").then(() => service.admit(input));
+
       return service.admit(input);
     },
     sm_workflow_lookup(input, context) {
       authorize(context);
+
+      if (input.bot) return service.verify(input, "lookup").then(() => service.lookup(input));
 
       return service.lookup(input);
     },

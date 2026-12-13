@@ -21,7 +21,7 @@ import { resolveNewThreadClaudeProfile } from "../providers/claude-profiles.js";
 import { acceptSubmission } from "./submission-accept.js";
 import { assertModelAllowedForProvider } from "./thread-execution-override.js";
 
-function sourceScope(
+export function sourceScope(
   i: BotIntent,
   g: BotIntent["grants"][number],
   principalId: string,

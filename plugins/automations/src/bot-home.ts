@@ -127,6 +127,9 @@ export interface HomePorts {
     dependencies: readonly HomeDependency[],
   ): boolean;
   pause(assignment: Assignment): void;
+  scheduledReplies?(
+    assignment: Assignment,
+  ): NonNullable<HomeInspection["scheduledReplies"]>;
   investigationCallbacks?(
     thread: string,
   ): import("@omnyo/plugin-sdk").InvestigationUpdate[];
@@ -313,6 +316,7 @@ export function createBotHomes(db: Db, ports: HomePorts | null) {
       hold: a.hold,
       paused: a.paused,
       homeId: home?.id ?? null,
+      scheduledReplies: ports?.scheduledReplies?.(a),
       investigationCallbacks:
         home?.thread_id && ports?.investigationCallbacks
           ? ports.investigationCallbacks(home.thread_id)

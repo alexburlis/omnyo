@@ -778,9 +778,35 @@ export function createBotAccess({
       )
       .get(scope.assignmentId, scope.profileId, scope.workspaceId);
 
+    const reviewedRole =
+      profile &&
+      profile.revision !== roleRevision &&
+      scope.unattended &&
+      !scope.rule &&
+      (scope.operation === "schedule.input" ||
+        scope.operation === "private.ask") &&
+      db
+        .prepare(`SELECT 1 FROM bot_schedules b JOIN automations j ON j.id=b.automation_id
+       WHERE j.bot_action=b.revision AND b.phase IN ('active','paused','handover')
+       AND j.project_id=? AND json_extract(b.review,'$.access.target.assignmentId')=?
+       AND json_extract(b.review,'$.access.assignmentRevision')=?
+       AND json_extract(b.review,'$.access.roleRevision')=?
+       AND ((json_extract(b.review,'$.access.grantId')=? AND json_extract(b.review,'$.access.grantRevision')=?)
+         OR (json_extract(b.review,'$.access.inputGrant.id')=? AND json_extract(b.review,'$.access.inputGrant.revision')=?))`)
+        .get(
+          scope.projectId,
+          scope.assignmentId,
+          scope.assignmentRevision,
+          roleRevision,
+          grantId,
+          revision,
+          grantId,
+          revision,
+        );
+
     if (
       !profile ||
-      profile.revision !== roleRevision ||
+      (profile.revision !== roleRevision && !reviewedRole) ||
       grant.state !== "active" ||
       !sourceReady(source) ||
       source.pluginId !== grant.issuer ||
@@ -792,9 +818,10 @@ export function createBotAccess({
     const local = localSchema.parse(JSON.parse(profile.local));
 
     if (
-      (local.providerId && local.providerId !== route.providerId) ||
-      (local.model && local.model !== route.model) ||
-      (local.reasoning && local.reasoning !== route.reasoningLevel)
+      scope.operation !== "schedule.input" &&
+      ((local.providerId && local.providerId !== route.providerId) ||
+        (local.model && local.model !== route.model) ||
+        (local.reasoning && local.reasoning !== route.reasoningLevel))
     )
       changed();
 

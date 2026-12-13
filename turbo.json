@@ -1173,6 +1173,7 @@
         "topo"
       ],
       "inputs": [
+        "$TURBO_ROOT$/standalone-plugins/state-machines/src/**",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],

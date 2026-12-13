@@ -807,3 +807,53 @@ it.each(["github.diff.read", "github.logs.read"])(
     });
   },
 );
+
+it.each(["private.ask", "schedule.input"])(
+  "keeps %s background access scoped to the chosen resource",
+  async (operation) => {
+    const input = request();
+    const save = vi.fn(async (value: AccessRequest) => key(value));
+    const select = vi.fn();
+    render(<AccessRequestEditor request={input} save={save} select={select} />);
+    fireEvent.change(screen.getByLabelText("Read operation"), {
+      target: { value: operation },
+    });
+
+    if (operation === "private.ask") {
+      const toggle = screen.getByRole("checkbox", {
+        name: /Scheduled questions/,
+      });
+
+      expect(toggle).toHaveProperty("checked", false);
+      fireEvent.click(toggle);
+      fireEvent.change(screen.getByLabelText("Account ID"), {
+        target: { value: "included" },
+      });
+    } else {
+      fireEvent.change(screen.getByLabelText("Resource ID"), {
+        target: { value: "thread#msg=2" },
+      });
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "Review request" }));
+    await waitFor(() => expect(select).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0]?.[0].scope).toMatchObject({
+      operation,
+      unattended: true,
+      rule: null,
+      ...(operation === "private.ask"
+        ? {
+            purpose: "private-ask",
+            accountId: "included",
+            organizationId: "account-pool",
+            resourceId: input.projectId,
+          }
+        : {
+            purpose: "source-read",
+            accountId: "workspace",
+            organizationId: input.projectId,
+            resourceId: "thread#msg=2",
+          }),
+    });
+  },
+);

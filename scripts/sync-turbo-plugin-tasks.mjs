@@ -150,9 +150,17 @@ export function expectedPluginTurboTasks(root = repoRoot) {
       if (plugin.usesSdkDist) dependsOn.push("@omnyo/plugin-sdk#build");
       dependsOn.push("topo");
 
+      const inputs =
+        plugin.name === "omnyo-plugin-automations"
+          ? [
+              "$TURBO_ROOT$/standalone-plugins/state-machines/src/**",
+              ...(flavorInputs ?? ["$TURBO_DEFAULT$"]),
+            ]
+          : flavorInputs;
+
       tasks[`${plugin.name}#test`] = {
         dependsOn,
-        ...(flavorInputs ? { inputs: flavorInputs } : {}),
+        ...(inputs ? { inputs } : {}),
         outputs: [".vitest-report/**"],
       };
     }

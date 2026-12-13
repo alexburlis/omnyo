@@ -6,6 +6,7 @@ import {
   privateEnvironmentPrefix,
   getProject,
   getThread,
+  getHost,
   isPrivateBotThread,
   listThreadQuestions,
   getSessionById,
@@ -21,6 +22,8 @@ import type { PlacementIntent } from "../environments/bot-placement.js";
 import { callPluginHostRpc } from "../plugins/plugin-host-rpc.js";
 import type { createBotSourceRegistry } from "../plugins/bot-source-registry.js";
 import { createBotSubmissions } from "./bot-submissions.js";
+import { assertModelAllowedForProvider } from "./thread-execution-override.js";
+import { readScheduledInput } from "./scheduled-input.js";
 import { botDigest, type ResolveBotPolicy } from "./bot-ledger.js";
 import { shapeThreadMessageResponse } from "./timeline-response-shaping.js";
 
@@ -177,9 +180,59 @@ export function createPrivateAskRuntime(
   const revision = (a: Account) =>
     botDigest([a.accountIdentity, a.revision, a.upstream]);
 
+  function messageForOwner(ownerId: string, projectId: string, id: string) {
+    const [threadId, seq] = id.split("#msg=");
+
+    if (
+      !threadId ||
+      !seq ||
+      getProject(db, projectId)?.ownerUserId !== ownerId ||
+      getProject(db, projectId)?.deletedAt !== null
+    )
+      return null;
+
+    if (
+      !/^[1-9]\d*$/.test(seq) ||
+      id !== threadId + "#msg=" + seq ||
+      !Number.isSafeInteger(Number(seq))
+    )
+      return null;
+    const thread = getThread(db, threadId);
+
+    if (
+      !thread ||
+      thread.ownerUserId !== ownerId ||
+      thread.projectId !== projectId ||
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null ||
+      isPrivateBotThread(db, threadId)
+    )
+      return null;
+
+    try {
+      const { message } = shapeThreadMessageResponse(db, thread, {
+        seq: Number(seq),
+        before: 0,
+        after: 0,
+        includeClearedContextHistory: false,
+        completedTurnDisplay: "collapse",
+        maxSeq: Number.MAX_SAFE_INTEGER,
+      });
+
+      return message.messageSeq === Number(seq) ? message.text : null;
+    } catch {
+      return null;
+    }
+  }
+
   function bind(
     caller: () => { userId: string; actor: string },
     investigation?: ProtectedInvestigation,
+    grantCaller?: (
+      userId: string,
+      sessionId: string,
+    ) => ReturnType<typeof caller>,
+    scheduled = false,
   ): BotSubmissionApi {
     const prepared = new Map<string, Prepared>();
 
@@ -222,7 +275,7 @@ export function createPrivateAskRuntime(
         kind: "verified",
         intentDigest: botDigest(intent),
         zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        unattended: false,
+        unattended: scheduled,
         includedOnly: true,
         allowance: {
           accountId,
@@ -250,47 +303,47 @@ export function createPrivateAskRuntime(
         userId,
         actor,
         resolve,
-        registry.prepareGrant,
+        scheduled
+          ? (id, revision, scope, key, role, route) => {
+              if (
+                !scope.unattended ||
+                !scope.rule ||
+                scope.operation !== "private.ask"
+              )
+                return changed();
+
+              const grant = registry.prepareGrant(
+                id,
+                revision,
+                { ...scope, rule: null },
+                key,
+                role,
+                route,
+              );
+
+              if (grant.duration !== "project") return changed();
+
+              return grant;
+            }
+          : registry.prepareGrant,
         investigation?.accept,
       );
     }
+
+    const message = (projectId: string, id: string) =>
+      messageForOwner(caller().userId, projectId, id);
 
     const privateAsk: Home = {
       policy: 3,
       project,
       available: (host) => !!launcher(host),
       source(projectId, id, revision) {
-        const [threadId, seq] = id.split("#msg=");
+        const value = message(projectId, id);
 
-        if (!threadId || !seq || !project(projectId)) return false;
-        const thread = getThread(db, threadId);
-
-        if (
-          !thread ||
-          thread.ownerUserId !== caller().userId ||
-          thread.projectId !== projectId ||
-          thread.deletedAt !== null ||
-          thread.archivedAt !== null ||
-          isPrivateBotThread(db, threadId)
-        )
-          return false;
-
-        try {
-          const { message } = shapeThreadMessageResponse(db, thread, {
-            seq: Number(seq),
-            before: 0,
-            after: 0,
-            includeClearedContextHistory: false,
-            completedTurnDisplay: "collapse",
-            maxSeq: Number.MAX_SAFE_INTEGER,
-          });
-
-          return (
-            createHash("sha256").update(message.text).digest("hex") === revision
-          );
-        } catch {
-          return false;
-        }
+        return (
+          value !== null &&
+          createHash("sha256").update(value).digest("hex") === revision
+        );
       },
       obligations(threadId) {
         const thread = getThread(db, threadId);
@@ -322,6 +375,34 @@ export function createPrivateAskRuntime(
       },
       async account(scope) {
         const { userId } = caller();
+
+        if (
+          scope.operation === "schedule.input" &&
+          scope.unattended &&
+          !scope.rule &&
+          scope.principalId === userId &&
+          scope.organizationId === scope.projectId &&
+          scope.accountId === "workspace" &&
+          scope.purpose === "source-read"
+        ) {
+          const text = message(scope.projectId, scope.resourceId);
+
+          if (text === null) return { kind: "denied" };
+
+          return {
+            kind: "connected",
+            accountId: "workspace",
+            organizationId: scope.projectId,
+            accountLabel: "Private project message",
+            connectionRevision: createHash("sha256").update(text).digest("hex"),
+            resourceId: scope.resourceId,
+            resourceLabel: scope.resourceId,
+            operations: ["schedule.input"],
+            validatedAt: Date.now(),
+            validUntil: Date.now() + 60000,
+          };
+        }
+
         const pool = registry.privatePool();
 
         if (
@@ -330,7 +411,6 @@ export function createPrivateAskRuntime(
           scope.operation !== "private.ask" ||
           scope.purpose !== "private-ask" ||
           scope.rule ||
-          scope.unattended ||
           scope.organizationId !== "account-pool" ||
           scope.resourceId !== scope.projectId ||
           !project(scope.projectId)
@@ -399,13 +479,13 @@ export function createPrivateAskRuntime(
             request.grants.slice(1),
             request.executionConfinement,
           ) ||
-          request.mode !== "interactive" ||
+          request.mode !== (scheduled ? "unattended" : "interactive") ||
           request.kind !== "turn" ||
           request.purpose !== "private-ask" ||
           request.attemptId !== operationKey ||
           request.rootId ||
           request.parentId ||
-          request.rule
+          !!request.rule !== scheduled
         )
           return changed();
 
@@ -572,6 +652,97 @@ export function createPrivateAskRuntime(
     };
 
     return {
+      ...(grantCaller &&
+        !investigation && {
+          scheduled(ownerId: string, sessionId: string) {
+            const owner = () => grantCaller(ownerId, sessionId);
+            const api = bind(owner, undefined, undefined, true);
+
+            const host = (hostId: string, model?: string) => {
+              const current = session(hostId);
+              const machine = getHost(db, hostId);
+
+              if (
+                !current ||
+                current.status !== "active" ||
+                current.leaseExpiresAt <= Date.now() ||
+                current.hostId !== hostId ||
+                !machine?.executionEnabled ||
+                machine.phase !== "active" ||
+                machine.availability !== "available" ||
+                machine.destroyedAt !== null ||
+                machine.ownerUserId !== owner().userId
+              )
+                return changed();
+
+              if (model)
+                assertModelAllowedForProvider(deps, {
+                  hostId,
+                  providerId: "codex",
+                  model,
+                  ownerUserId: owner().userId,
+                  claudeProfileId: null,
+                  cwd: null,
+                });
+
+              return {
+                hostIdentity: current.instanceId,
+                launcherRevision: launcher(hostId)?.digest ?? null,
+              };
+            };
+
+            return {
+              ...api,
+              host,
+              async reviewModel(
+                hostId: string,
+                accountId: string,
+                model: string,
+              ) {
+                const pool = registry.privatePool();
+
+                if (!pool || !host(hostId, model).launcherRevision)
+                  return changed();
+
+                const account = await pool.review(
+                  accountId,
+                  ownerId,
+                  AbortSignal.timeout(15000),
+                );
+
+                if (
+                  pool !== registry.privatePool() ||
+                  account.validUntil <= Date.now()
+                )
+                  return changed();
+
+                return {
+                  accountRevision: account.revision,
+                  allowanceId: revision(account),
+                };
+              },
+              readInput(request, hostId, inputId, current, modelRoute) {
+                const active = host(hostId);
+
+                return readScheduledInput(
+                  db,
+                  owner(),
+                  request,
+                  hostId,
+                  active.hostIdentity,
+                  inputId,
+                  registry.prepareGrant,
+                  () =>
+                    host(hostId).hostIdentity === active.hostIdentity &&
+                    current(),
+                  () =>
+                    messageForOwner(owner().userId, request.projectId, inputId),
+                  modelRoute,
+                );
+              },
+            };
+          },
+        }),
       privateAsk,
       reserve: async () => changed(),
       lookupReceipt: (i) => submissions().lookupReceipt(i),
@@ -703,15 +874,17 @@ export function createPrivateAskRuntime(
             api.receive(p.sessionId, id, "started");
             started = true;
 
-            const response = await withWorkGate(db, thread, () =>
-              p.pool.send(
+            const response = await withWorkGate(db, thread, () => {
+              if (!current()) return changed();
+
+              return p.pool.send(
                 bound,
                 result.instructions,
                 result.input,
                 i.route.reasoningLevel,
                 signal,
-              ),
-            );
+              );
+            });
 
             const textResult = await answer(response, current);
 

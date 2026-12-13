@@ -641,6 +641,23 @@ export function listAllAutomations(db: Db): AutomationRow[] {
     .map(requiredAutomationRow);
 }
 
+export function reviewedAction(db: Db, id: string, run = false): string | null {
+  const row = db
+    .prepare<[string], { bot_action?: string | null }>(
+      run
+        ? "SELECT * FROM automation_runs WHERE id=?"
+        : "SELECT * FROM automations WHERE id=?",
+    )
+    .get(id);
+
+  return row?.bot_action ?? null;
+}
+
+export function requireStandalone(db: Db, id: string) {
+  if (reviewedAction(db, id) !== null)
+    throw new Error("Manage this schedule from its reviewed bot action.");
+}
+
 export function updateAutomation(
   db: Db,
   env: AutomationEnvValues,
@@ -653,6 +670,7 @@ export function updateAutomation(
   const existing = getAutomationForProject(db, args);
 
   if (!existing) return null;
+  requireStandalone(db, existing.id);
   const next = resolveAutomationUpdate(existing, args.patch, env);
   const now = Date.now();
 
@@ -707,6 +725,7 @@ export function setAutomationEnabled(
     resetConsecutiveFailures?: boolean;
   },
 ): AutomationRow | null {
+  requireStandalone(db, args.automationId);
   db.prepare(
     `UPDATE automations SET
        enabled = @enabled,
@@ -739,6 +758,7 @@ export function deleteAutomation(
   const existing = getAutomationForProject(db, args);
 
   if (!existing) return false;
+  requireStandalone(db, args.automationId);
   db.prepare(`DELETE FROM automation_runs WHERE automation_id = ?`).run(
     args.automationId,
   );
@@ -826,6 +846,7 @@ export function claimAutomationScheduledRun(
     newNextRunAt: number | null;
     now: number;
     skipReason?: string | null;
+    reviewedRevision?: string;
     persistClaim?: (run: AutomationRunRow) => void;
   },
 ): ClaimScheduledRunResult {
@@ -834,6 +855,7 @@ export function claimAutomationScheduledRun(
 
     if (
       !row ||
+      reviewedAction(db, row.id) !== (args.reviewedRevision ?? null) ||
       !row.enabled ||
       (row.triggerType !== "schedule" && row.triggerType !== "once") ||
       row.nextRunAt !== args.expectedNextRunAt
@@ -900,7 +922,7 @@ export function claimAutomationScheduledRun(
 
     if (!run) throw new Error("failed to create automation run");
 
-    if (!skip) args.persistClaim?.(run);
+    if (!skip || args.reviewedRevision) args.persistClaim?.(run);
 
     return { advanced: true, automation: requiredAutomationRow(updated), run };
   })();
@@ -973,6 +995,7 @@ export function closeAutomationRun(
     output?: string | null;
     exitCode?: number | null;
     threadId?: string | null;
+    reviewedRevision?: string;
     transientFailure?: boolean;
     now: number;
   },
@@ -980,7 +1003,12 @@ export function closeAutomationRun(
   return db.transaction(() => {
     const existing = getAutomationRun(db, args.runId);
 
-    if (!existing || existing.status !== "running") return null;
+    if (
+      !existing ||
+      existing.status !== "running" ||
+      reviewedAction(db, args.runId, true) !== (args.reviewedRevision ?? null)
+    )
+      return null;
 
     const settled = db
       .prepare(
@@ -1013,7 +1041,8 @@ export function closeAutomationRun(
 
       const failure = recordAutomationFailure(db, {
         automationId: existing.automationId,
-        retrySchedule: existing.trigger === "schedule",
+        retrySchedule:
+          !args.reviewedRevision && existing.trigger === "schedule",
         transient,
         error: args.error ?? "Automation run failed",
         now: args.now,
@@ -1021,7 +1050,7 @@ export function closeAutomationRun(
 
       const notice = failureNoticeKind({ transient, ...failure });
 
-      if (notice !== null) {
+      if (!args.reviewedRevision && notice !== null) {
         db.prepare(
           `UPDATE automation_runs SET failure_notice = ? WHERE id = ?`,
         ).run(notice, args.runId);
@@ -1108,10 +1137,16 @@ export function createManualRun(
     runMode: AutomationRunMode;
     idempotencyKey?: string | null;
     now: number;
+    reviewedRevision?: string;
     persistClaim?: (run: AutomationRunRow) => void;
   },
 ): { run: AutomationRunRow; deduped: boolean } {
   return db.transaction(() => {
+    if (
+      reviewedAction(db, args.automationId) !== (args.reviewedRevision ?? null)
+    )
+      throw new Error("Use the reviewed schedule to run this action.");
+
     if (args.idempotencyKey) {
       const existing = optionalRunRow(
         db
@@ -1157,7 +1192,7 @@ export function createManualRun(
   })();
 }
 
-function getAutomationRun(db: Db, id: string): AutomationRunRow | null {
+export function getAutomationRun(db: Db, id: string): AutomationRunRow | null {
   return optionalRunRow(
     db
       .prepare(

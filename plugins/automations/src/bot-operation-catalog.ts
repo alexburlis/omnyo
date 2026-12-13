@@ -9,6 +9,11 @@ export const botOperations = {
     minimum: "0.3.10",
     label: "Read Sentry issue summaries",
   },
+  "schedule.input": {
+    pluginId: "automations",
+    minimum: "0.1.0",
+    label: "Check one message on a schedule",
+  },
   "private.ask": {
     pluginId: "automations",
     minimum: "0.1.0",

@@ -33,7 +33,14 @@ export function assignmentPolicy(db: Db): BotAccessPolicy {
       if (local.hostId && local.hostId !== scope.hostId) return "host-policy";
 
       if (
-        (scope.unattended && !watchTarget(scope)) ||
+        (scope.unattended &&
+          !watchTarget(scope) &&
+          !(
+            local.ceiling === "schedule" &&
+            !scope.rule &&
+            (scope.operation === "private.ask" ||
+              scope.operation === "schedule.input")
+          )) ||
         current.profileState === "paused" ||
         current.state !== "active" ||
         (phase === "execute" && current.profileState !== "active")
