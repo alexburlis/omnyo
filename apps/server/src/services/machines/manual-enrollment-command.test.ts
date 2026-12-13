@@ -174,6 +174,8 @@ it("checks the Node archive before extraction and before setting enrollment cred
   const script = enrolledWindowsInstallerScript("", bootstrap);
 
   const steps = [
+    "IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+    "Open PowerShell as administrator",
     "Invoke-WebRequest -UseBasicParsing",
     "Get-FileHash -LiteralPath $archive -Algorithm SHA256",
     "[IO.Compression.ZipFile]::ExtractToDirectory",
@@ -186,7 +188,7 @@ it("checks the Node archive before extraction and before setting enrollment cred
 });
 
 it.runIf(process.platform === "win32")(
-  "runs in Windows PowerShell with the current Node and npm",
+  "requires administrator PowerShell before starting Node on Windows",
   () => {
     const script = enrolledWindowsInstallerScript(
       "console.log(JSON.parse(process.env.OMNYO_ENROLLMENT).hostId);",
@@ -200,10 +202,19 @@ it.runIf(process.platform === "win32")(
         "-NonInteractive",
         "-Command",
         `function Invoke-WebRequest { throw 'Unexpected download' }
+if (-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Write-Output 'unelevated' }
 ${script}`,
       ],
       { encoding: "utf8" },
     );
+
+    if (result.stdout.includes("unelevated")) {
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("Open PowerShell as administrator");
+      expect(result.stdout).not.toContain(bootstrap.hostId);
+
+      return;
+    }
 
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain(bootstrap.hostId);

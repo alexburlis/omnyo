@@ -198,13 +198,22 @@ them when it starts, when it becomes active, and every five minutes.
 
 Open Settings → Machines and choose Add a machine. Run the generated one-line
 installer on the computer that should execute work. On Windows, install Git for
-Windows and paste the Windows command into regular PowerShell 5.1 or later.
-Use the account that will run Omnyo. You don't need administrator rights.
+Windows. From the account that will run Omnyo, open PowerShell 5.1 or later
+as administrator and paste the Windows command. In Windows Terminal, open
+an administrator window and select PowerShell.
 Setup reuses Node.js 22.19 or newer with npm. If needed, it downloads and
 verifies a private copy under `%LOCALAPPDATA%\Omnyo` on x64 and ARM64.
 Your system Node.js and PATH stay unchanged.
 
-The installer enrolls a host daemon that starts at sign-in on Windows.
+On Windows, setup registers a Task Scheduler job that runs with limited
+privileges under your account. It starts at boot, before sign-in. If the
+worker crashes, Windows retries once a minute up to five times. Setup starts
+the task immediately and checks that the worker connects to your server.
+Reconnecting a machine replaces its old Omnyo sign-in entry after the check.
+The task uses S4U, which cannot use your Windows network credentials or
+access EFS-encrypted files. Keep the installation on a local drive.
+Use an administrator PowerShell window to stop, start or uninstall the task.
+
 When Omnyo connect is paired, setup also configures the machine credential used to reach the server
 through the account gate. Without Omnyo connect, open the server through a
 Tailscale Serve URL before generating the installer; the loopback listener is

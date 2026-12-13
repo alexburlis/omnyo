@@ -135,6 +135,12 @@ export function enrolledWindowsInstallerScript(
   return [
     "& {",
     "$ErrorActionPreference = 'Stop'",
+    "if ($env:OS -eq 'Windows_NT') {",
+    "  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()",
+    "  if (-not ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {",
+    "    throw 'Open PowerShell as administrator and run the Omnyo setup command again.'",
+    "  }",
+    "}",
     windowsNodeBootstrap,
     "$omnyoNode = Get-OmnyoNode",
     "$omnyoInstaller = Join-Path ([IO.Path]::GetTempPath()) ('omnyo-install-machine-' + [guid]::NewGuid().ToString('N') + '.mjs')",

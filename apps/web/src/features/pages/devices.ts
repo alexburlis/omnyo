@@ -16,11 +16,11 @@ export const page: FeaturePageBody = {
     },
     {
       heading: "Add a computer with one command",
-      body: "In Settings → Machines, choose Add a machine. Omnyo shows a setup code and a one-line command: a shell command for macOS and Linux, or a PowerShell command for Windows. Run it on the new computer and it appears in your list as soon as it connects.",
+      body: "In Settings → Machines, choose Add a machine. Omnyo shows a setup code and a one-line command: a shell command for macOS and Linux, or a Windows command for PowerShell running as administrator. Run it on the new computer and it appears in your list as soon as it connects.",
       bullets: [
         "It installs the host-only `omnyo-app` package from your own server: the daemon, the agent workers and the `omnyo` CLI, with no web app and no server.",
-        "The installer checks the package's SHA-256 digest and needs no sudo.",
-        "A launchd or systemd service keeps the machine connected. On Windows it starts when you sign in.",
+        "The installer checks the package's SHA-256 digest. On macOS and Linux, it runs without sudo.",
+        "On Windows, Task Scheduler starts the worker at boot and restarts it after a crash. macOS uses launchd and Linux uses systemd.",
         "Each machine updates itself from your server, checks the digest again and never downgrades.",
       ],
       visual: "devices-join",
@@ -56,7 +56,7 @@ export const page: FeaturePageBody = {
     {
       label: "Windows",
       value:
-        "Install Git for Windows and run the command in regular PowerShell. Omnyo installs Node.js for your account if needed. Hosting the server natively on Windows is in alpha.",
+        "Install Git for Windows, open PowerShell as administrator and paste the command. Omnyo installs Node.js for your account if needed. Hosting the server natively on Windows is in alpha.",
     },
     {
       label: "Linux",

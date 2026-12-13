@@ -41,7 +41,7 @@ export function Visual() {
               <i className="is-on dt-b" />
               <span>Windows</span>
             </span>
-            <span className="dj-ps dt-b">Run in PowerShell</span>
+            <span className="dj-ps dt-b">Run PowerShell as administrator</span>
           </p>
           <p className="dj-code">
             <small>Setup code</small>

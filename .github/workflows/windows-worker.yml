@@ -1,0 +1,30 @@
+name: Windows worker installation
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/windows-worker.yml"
+      - "apps/server/src/assets/install-machine-windows.mjs"
+      - "apps/server/src/services/machines/manual-enrollment-command.ts"
+      - "scripts/windows-startup-*.test.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-worker-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  startup:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: node --test --test-concurrency=1 scripts/windows-startup-supervision.test.mjs scripts/windows-startup-scheduler.test.mjs

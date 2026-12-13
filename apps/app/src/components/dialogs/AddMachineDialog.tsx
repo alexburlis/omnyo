@@ -508,7 +508,7 @@ export function MachineLaunchCommand({
         />
         {platform === "windows" ? (
           <span className="ml-auto text-xs text-subtle-foreground">
-            Run in PowerShell
+            Run PowerShell as administrator
           </span>
         ) : null}
       </div>

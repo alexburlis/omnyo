@@ -41,6 +41,10 @@ for (const adopted of [false, true]) {
           const prefix = join(root, "npm");
           const dist = join(prefix, "node_modules", "omnyo-app", "dist");
           await mkdir(dist, { recursive: true });
+          await writeFile(
+            join(dist, "state-admission.mjs"),
+            "export function assertInstallationStateForStart() {}",
+          );
           const port = await availablePort();
           await writeFile(
             join(root, "machine-service.json"),

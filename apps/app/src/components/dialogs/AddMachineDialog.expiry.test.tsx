@@ -43,7 +43,7 @@ describe("MachineLaunchCommand", () => {
 
     expect(screen.getByText("irm windows-command | iex")).toBeTruthy();
     expect(screen.queryByText(COMMAND)).toBeNull();
-    expect(screen.getByText("Run in PowerShell")).toBeTruthy();
+    expect(screen.getByText("Run PowerShell as administrator")).toBeTruthy();
   });
 
   it("counts the remaining time down while the command is still valid", () => {

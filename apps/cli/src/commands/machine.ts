@@ -372,7 +372,9 @@ export function registerMachineCommands(
                 console.error(`Setup code: ${shortCommand.code}`);
                 console.error("On macOS or Linux, run:");
                 console.error(shortCommand.command);
-                console.error("On Windows, run in PowerShell:");
+                console.error(
+                  "On Windows, open PowerShell as administrator and run:",
+                );
                 console.error(shortCommand.windowsCommand);
 
                 if (shortCommand.pageUrl !== undefined)
@@ -385,7 +387,9 @@ export function registerMachineCommands(
 
               console.error("On macOS or Linux, run:");
               console.error(enrollmentCommand.command);
-              console.error("On Windows, run in PowerShell:");
+              console.error(
+                "On Windows, open PowerShell as administrator and run:",
+              );
               console.error(enrollmentCommand.windowsCommand);
               console.error(
                 enrollmentExpiryNotice(enrollmentCommand.expiresAt),

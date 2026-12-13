@@ -586,7 +586,7 @@ describe("Windows machine installer", () => {
     );
   });
 
-  it("starts the daemon at sign-in through a hidden PowerShell with quoted paths", async () => {
+  it("recognizes legacy sign-in commands with quoted paths during migration", async () => {
     const { startupCommand, parseArguments } = await loadInstaller();
 
     const command = startupCommand({
@@ -612,7 +612,7 @@ describe("Windows machine installer", () => {
     });
   });
 
-  it("keeps the Run command within 260 characters without repeating the user profile", async () => {
+  it("matches legacy profile-relative paths without imposing the Run key limit", async () => {
     const { startupCommand } = await loadInstaller();
 
     const settings = {
@@ -631,12 +631,12 @@ describe("Windows machine installer", () => {
     const command = startupCommand(settings);
     expect(command.match(/\$HOME/gu)).toHaveLength(2);
     expect(command.length).toBeLessThanOrEqual(260);
-    expect(() =>
+    expect(
       startupCommand({
         ...settings,
         dataDir: join(settings.dataDir, "x".repeat(120)),
-      }),
-    ).toThrow("260 characters");
+      }).length,
+    ).toBeGreaterThan(260);
   });
 
   it("serves a PowerShell error when the request carries no usable enrollment", async () => {

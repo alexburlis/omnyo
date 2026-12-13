@@ -33,7 +33,7 @@ const FIRST_HOST_DAEMON_PORT = 38888;
 
 const NATIVE_MODULES = "better-sqlite3,node-pty,@parcel/watcher";
 
-const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const RUN_KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 const INSTALLER_FILE_NAME = "install-machine-windows.mjs";
 
@@ -264,15 +264,7 @@ export function startupCommand({ dataDir, hostId, nodePath }) {
     quotePowerShell(hostId),
   ].join(" ");
 
-  const line = `powershell.exe -NoProfile -NonInteractive -W Hidden -C "${command.replaceAll('"', '\\"')}"`;
-
-  if (line.length > 260) {
-    throw new InstallError(
-      "The Windows sign-in command exceeds 260 characters. Use a shorter Node.js or machine directory path.",
-    );
-  }
-
-  return line;
+  return `powershell.exe -NoProfile -NonInteractive -W Hidden -C "${command.replaceAll('"', '\\"')}"`;
 }
 
 function readText(path) {
@@ -1887,6 +1879,71 @@ export async function launchSupervisor(dataDir, hostId) {
   }
 }
 
+const startupTaskScript = String.raw`
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$op = $env:MACHINE_SERVICE_ACTION
+$name = $env:MACHINE_SERVICE_TASK_NAME
+$path = $env:MACHINE_SERVICE_TASK_PATH
+if ($name) {
+  $candidates = Get-ScheduledTask -TaskName $name -TaskPath $path |
+    Where-Object { $_.TaskName -eq $name -and $_.TaskPath -eq $path }
+} else {
+  $candidates = Get-ScheduledTask
+}
+$tasks = @($candidates | Where-Object {
+  @($_.Actions).Count -eq 1 -and $_.Actions[0].Execute -eq $env:MACHINE_SERVICE_NODE -and
+    $_.Actions[0].Arguments -ceq $env:MACHINE_SERVICE_ARGUMENTS
+})
+if ($name -and $tasks.Count -ne 1) { throw 'The verified Windows startup owner changed' }
+if ($tasks.Count -gt 1) { throw 'Conflicting machine service startup tasks' }
+$task = $tasks[0]
+if ($op -eq 'prepare') {
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  if (-not ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Open PowerShell as administrator and run the Omnyo setup command again.'
+  }
+  $sid = $identity.User.Value
+  $created = $null -eq $task
+  $trigger = New-ScheduledTaskTrigger -AtStartup
+  $settings = New-ScheduledTaskSettingsSet -Disable -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
+  if ($created) {
+    $action = New-ScheduledTaskAction -Execute $env:MACHINE_SERVICE_NODE -Argument $env:MACHINE_SERVICE_ARGUMENTS -WorkingDirectory $env:MACHINE_SERVICE_DIR
+    $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType S4U -RunLevel Limited
+    $task = Register-ScheduledTask -TaskName $env:MACHINE_SERVICE_NEW_NAME -TaskPath '\' -Action $action -Trigger $trigger -Settings $settings -Principal $principal
+  } else {
+    $user = $task.Principal.UserId
+    if ($user -ne $sid) { $user = ([Security.Principal.NTAccount]::new($user)).Translate([Security.Principal.SecurityIdentifier]).Value }
+    if ($user -ne $sid -or $task.Principal.RunLevel -ne 'Limited' -or $task.Principal.LogonType -ne 'S4U') {
+      throw 'The existing startup task has a different Windows account or logon policy.'
+    }
+    $settings.Enabled = $task.Settings.Enabled
+    Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Trigger $trigger -Settings $settings | Out-Null
+  }
+  [Console]::Write((@{created=$created; taskName=$task.TaskName; taskPath=$task.TaskPath} | ConvertTo-Json -Compress))
+  exit 0
+}
+if (!$task) { [Console]::Write('false'); exit 0 }
+$target = @{ TaskName = $task.TaskName; TaskPath = $task.TaskPath }
+switch ($op) {
+  'rebind' {
+    $task.Actions[0].Arguments = $env:MACHINE_SERVICE_NEXT_ARGUMENTS
+    Set-ScheduledTask @target -Action $task.Actions | Out-Null
+  }
+  'start' {
+    Enable-ScheduledTask @target | Out-Null
+    Start-ScheduledTask @target
+  }
+  'stop' {
+    Disable-ScheduledTask @target | Out-Null
+    Stop-ScheduledTask @target
+  }
+  'remove' { Unregister-ScheduledTask @target -Confirm:$false }
+  default { throw 'Unknown machine service action' }
+}
+[Console]::Write('true')
+`;
+
 async function controlScheduledService(
   dataDir,
   service,
@@ -1900,7 +1957,9 @@ async function controlScheduledService(
     (startupOwner === null ||
       startupOwner.version !== 1 ||
       typeof startupOwner.taskName !== "string" ||
+      !startupOwner.taskName ||
       typeof startupOwner.taskPath !== "string" ||
+      !startupOwner.taskPath ||
       typeof startupOwner.nodePath !== "string" ||
       realpathSync(startupOwner.nodePath).toLowerCase() !==
         realpathSync(process.execPath).toLowerCase())
@@ -1914,29 +1973,19 @@ async function controlScheduledService(
       .map((part) => `"${part}"`)
       .join(" ");
 
-  const script = [
-    "$ErrorActionPreference='Stop'",
-    "$candidates=if($env:MACHINE_SERVICE_TASK_NAME){@(Get-ScheduledTask -TaskName $env:MACHINE_SERVICE_TASK_NAME -TaskPath $env:MACHINE_SERVICE_TASK_PATH)}else{@(Get-ScheduledTask)}",
-    "$tasks=@($candidates | Where-Object { @($_.Actions).Count -eq 1 -and $_.Actions[0].Execute -eq $env:MACHINE_SERVICE_NODE -and $_.Actions[0].Arguments -eq $env:MACHINE_SERVICE_ARGUMENTS })",
-    "if($env:MACHINE_SERVICE_TASK_NAME -and $tasks.Count -ne 1){throw 'The verified Windows startup owner changed'}",
-    "if($tasks.Count -gt 1){throw 'Conflicting machine service startup tasks'}",
-    "if($tasks.Count -eq 0){[Console]::Write('false');exit 0}",
-    "$task=$tasks[0]",
-    "if($env:MACHINE_SERVICE_ACTION -eq 'rebind'){$task.Actions[0].Arguments=$env:MACHINE_SERVICE_NEXT_ARGUMENTS; Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $task.Actions | Out-Null}",
-    "if($env:MACHINE_SERVICE_ACTION -eq 'start'){Enable-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath | Out-Null; Start-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath}",
-    "if($env:MACHINE_SERVICE_ACTION -eq 'stop'){Disable-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath | Out-Null; Stop-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath}",
-    "if($env:MACHINE_SERVICE_ACTION -eq 'remove'){Unregister-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Confirm:$false}",
-    "[Console]::Write('true')",
-  ].join("; ");
-
   const { stdout } = await execFileAsync(
     "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", script],
+    ["-NoProfile", "-NonInteractive", "-Command", startupTaskScript],
     {
       windowsHide: true,
       env: {
         ...process.env,
         MACHINE_SERVICE_NODE: process.execPath,
+        MACHINE_SERVICE_DIR: dataDir,
+        MACHINE_SERVICE_NEW_NAME: serviceName(
+          service.serverUrl,
+          service.hostId,
+        ),
         MACHINE_SERVICE_ARGUMENTS: argumentsLine(service.hostId),
         MACHINE_SERVICE_NEXT_ARGUMENTS: argumentsLine(nextHostId),
         MACHINE_SERVICE_ACTION: action,
@@ -1944,7 +1993,15 @@ async function controlScheduledService(
         MACHINE_SERVICE_TASK_PATH: startupOwner?.taskPath ?? "",
       },
     },
-  );
+  ).catch((error) => {
+    const reason = error.stderr?.trim().split(/\r?\n/u)[0];
+
+    throw new InstallError(
+      `Windows Task Scheduler could not ${action} the Omnyo worker. ${reason || "Check the Task Scheduler service and administrator permissions."}`,
+    );
+  });
+
+  if (action === "prepare") return JSON.parse(stdout);
 
   if (stdout.trim() !== "true" && stdout.trim() !== "false") {
     throw new InstallError("Windows returned an invalid startup task result.");
@@ -2049,46 +2106,63 @@ async function stopService(dataDir, service) {
   );
 }
 
-async function registerStartup(dataDir, service) {
-  if (await controlScheduledService(dataDir, service, "exists")) return;
-  await execFileAsync(
-    "reg.exe",
-    [
-      "add",
-      RUN_KEY,
-      "/v",
-      serviceName(service.serverUrl, service.hostId),
-      "/t",
-      "REG_SZ",
-      "/d",
-      startupCommand({
-        dataDir,
-        hostId: service.hostId,
-        nodePath: process.execPath,
-      }),
-      "/f",
-    ],
-    { windowsHide: true },
-  );
+// INVARIANT: Register disabled before enrollment. Only enable after verifying the installed profile.
+export async function prepareStartup(dataDir, service) {
+  const result = await controlScheduledService(dataDir, service, "prepare");
+
+  if (
+    typeof result?.created !== "boolean" ||
+    typeof result.taskName !== "string" ||
+    !result.taskName ||
+    typeof result.taskPath !== "string" ||
+    !result.taskPath
+  ) {
+    throw new InstallError("Windows returned an invalid startup task owner.");
+  }
+
+  return {
+    created: result.created,
+    startupOwner: {
+      version: 1,
+      nodePath: process.execPath,
+      taskName: result.taskName,
+      taskPath: result.taskPath,
+    },
+  };
 }
 
 async function unregisterStartup(dataDir, service) {
   await controlScheduledService(dataDir, service, "remove");
-  await removeSignInEntry(service);
+  await removeSignInEntry(dataDir, service);
 }
 
-async function removeSignInEntry(service) {
+// SAFETY: Remove only the legacy command that matches this installation.
+async function removeSignInEntry(dataDir, service) {
+  const command = startupCommand({
+    dataDir,
+    hostId: service.hostId,
+    nodePath: process.execPath,
+  });
+
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:MACHINE_RUN_KEY, $true)",
+    "if ($key) { try { if ($key.GetValue($env:MACHINE_RUN_NAME) -ceq $env:MACHINE_RUN_COMMAND) { $key.DeleteValue($env:MACHINE_RUN_NAME) } } finally { $key.Dispose() } }",
+  ].join("; ");
+
   await execFileAsync(
-    "reg.exe",
-    [
-      "delete",
-      RUN_KEY,
-      "/v",
-      serviceName(service.serverUrl, service.hostId),
-      "/f",
-    ],
-    { windowsHide: true },
-  ).catch(() => undefined);
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    {
+      windowsHide: true,
+      env: {
+        ...process.env,
+        MACHINE_RUN_KEY: RUN_KEY,
+        MACHINE_RUN_NAME: serviceName(service.serverUrl, service.hostId),
+        MACHINE_RUN_COMMAND: command,
+      },
+    },
+  );
 }
 
 function findInstallation(hostId, requestedDataDir) {
@@ -2304,6 +2378,7 @@ async function runInstall(options) {
   }
 
   const previousService = enrollmentService(dataDir, bootstrap);
+  let pendingTask;
 
   const preparedPackage = await preparePackage({
     bootstrap,
@@ -2318,20 +2393,32 @@ async function runInstall(options) {
       false,
     );
     mkdirSync(join(dataDir, "logs"), { recursive: true });
-    rmSync(join(dataDir, "machine-suspended"), { force: true });
     const canonicalDataDir = realpathSync(dataDir);
     const npmPrefix = join(canonicalDataDir, "npm");
     const root = packageRoot(npmPrefix);
 
-    if (previousService === null) {
-      startupCommand({
-        dataDir: canonicalDataDir,
-        hostId: bootstrap.hostId,
-        nodePath: process.execPath,
-      });
-    } else {
+    step("Configuring unattended Windows startup");
+
+    const owner = previousService ?? {
+      hostId: bootstrap.hostId,
+      serverUrl: bootstrap.serverUrl,
+    };
+
+    const { created, startupOwner } = await prepareStartup(
+      canonicalDataDir,
+      owner,
+    );
+
+    const scheduled = { ...owner, startupOwner };
+
+    if (created)
+      pendingTask = { dataDir: canonicalDataDir, service: scheduled };
+
+    rmSync(join(canonicalDataDir, "machine-suspended"), { force: true });
+
+    if (previousService !== null) {
       step("Stopping the host daemon before updating it");
-      await stopService(canonicalDataDir, previousService);
+      await stopService(canonicalDataDir, scheduled);
     }
 
     const port = await chooseHostDaemonPort({
@@ -2386,20 +2473,18 @@ async function runInstall(options) {
 
     verifyEnrollment(canonicalDataDir, bootstrap);
 
-    if (previousService && previousService.hostId !== bootstrap.hostId) {
+    if (scheduled.hostId !== bootstrap.hostId) {
       await controlScheduledService(
         canonicalDataDir,
-        previousService,
+        scheduled,
         "rebind",
         bootstrap.hostId,
       );
-      await removeSignInEntry(previousService);
+      scheduled.hostId = bootstrap.hostId;
     }
 
     const service = {
-      ...(previousService?.startupOwner
-        ? { startupOwner: previousService.startupOwner }
-        : {}),
+      startupOwner,
       hostDaemonPort: port,
       hostId: bootstrap.hostId,
       npmPrefix,
@@ -2410,6 +2495,7 @@ async function runInstall(options) {
       join(canonicalDataDir, SERVICE_FILE_NAME),
       `${JSON.stringify(service, null, 2)}\n`,
     );
+    pendingTask = undefined;
     const installerCopy = join(canonicalDataDir, INSTALLER_FILE_NAME);
     const installerSource = fileURLToPath(import.meta.url);
 
@@ -2419,8 +2505,12 @@ async function runInstall(options) {
 
     step("Starting the host daemon");
     await startService(canonicalDataDir, service);
-    await registerStartup(canonicalDataDir, service);
-    done("The host daemon starts when you sign in to Windows");
+
+    if (previousService)
+      await removeSignInEntry(canonicalDataDir, previousService);
+    done(
+      "Windows will start the host daemon at boot and restart it after a crash",
+    );
     detail(
       `Omnyo CLI for this machine: & ${quotePowerShell(process.execPath)} ${quotePowerShell(join(root, "dist", "omnyo.js"))}`,
     );
@@ -2428,8 +2518,17 @@ async function runInstall(options) {
       `To remove this machine: ${removalCommand(installerCopy, bootstrap.hostId)}`,
     );
   } finally {
-    if (preparedPackage.packageDir !== null)
-      rmSync(preparedPackage.packageDir, { force: true, recursive: true });
+    try {
+      if (pendingTask)
+        await controlScheduledService(
+          pendingTask.dataDir,
+          pendingTask.service,
+          "remove",
+        );
+    } finally {
+      if (preparedPackage.packageDir !== null)
+        rmSync(preparedPackage.packageDir, { force: true, recursive: true });
+    }
   }
 }
 
