@@ -43,7 +43,7 @@ async function ask(message: string, skip: string, next: string) {
 
 export async function confirmSetup(serverUrl: string, installed: boolean) {
   return ask(
-    `${hostname()} is connected to ${new URL(serverUrl).origin}.\n\n${installed ? "Omnyo will check the installed app" : "Omnyo will download the signed Mac app and install it in Applications"} and switch this Mac’s background service when it’s idle. Your pairing and work stay in place.\n\nYou can choose protected folder access and Spotlight exclusions separately.`,
+    `${hostname()} is connected to ${new URL(serverUrl).origin}.\n\n${installed ? "Omnyo will check the installed app" : "Omnyo will download the signed Mac app and install it in Applications"} and switch this Mac’s background service when it’s idle. Your pairing and work stay in place.\n\nAgents can use any access already granted to Omnyo. You can choose additional folder access and Spotlight exclusions separately.`,
     "Command line only",
     installed ? "Set up this Mac" : "Install and set up",
   );

@@ -718,6 +718,9 @@ if ! node --input-type=module -e '
   }
 ' "$data_dir" "$HOME"; then
   fail_step "Installation refused before profile writes; use the existing maintenance owner."
+  if [ "$platform" = darwin ] && [ -n "${installed_host_id:-}" ]; then
+    detail "For a paired Mac, keep the current installation. Choose Machines → this Mac → Finish setup." >&2
+  fi
   exit 1
 fi
 }
@@ -1242,7 +1245,12 @@ if [ "$platform" = darwin ]; then
   macos_app_exec="$macos_app_bundle/Contents/MacOS/Omnyo"
   launchd_supervisor="${app_runtime_root:-}/dist/launchd-supervisor.mjs"
   use_macos_app_wrapper=no
-  if [ -n "$macos_app_bundle" ] && [ -x "$macos_app_exec" ] && [ -n "${app_runtime_root:-}" ] && [ -f "$launchd_supervisor" ]; then
+  # A new worker must not inherit permissions previously granted to the app
+  # before the owner confirms the switch. Honor explicit service definitions.
+  if [ "${OMNYO_MACOS_SETUP:-auto}" != cli ] &&
+     { [ "$adopt" = yes ] || [ "${OMNYO_MACOS_APP_BUNDLE+set}" = set ]; } &&
+     [ -n "$macos_app_bundle" ] && [ -x "$macos_app_exec" ] &&
+     [ -n "${app_runtime_root:-}" ] && [ -f "$launchd_supervisor" ]; then
     # An explicit bundle is for custom installations. Never attribute a public
     # worker to an arbitrary executable just because it has the right filename.
     if [ "$macos_app_bundle" != /Applications/Omnyo.app ] ||

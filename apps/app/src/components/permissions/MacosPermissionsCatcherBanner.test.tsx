@@ -281,6 +281,17 @@ describe("MacosPermissionsCatcherBannerView", () => {
     expect(repairMacosLaunchAgent).toHaveBeenCalledTimes(1);
   });
 
+  const protectedFolderIssue = {
+    permission: "fullDiskAccess" as const,
+    source: "tool" as const,
+    summary: "Access denied",
+    detail: "Protected folder unavailable.",
+    threadId: "thr_here",
+    targetPath: null,
+    detectedAt: makePermissions().checkedAt,
+    occurrenceCount: 1,
+  };
+
   it("routes a guided worker to its own setup instead of requesting a direct restart", () => {
     const permissions = makePermissions({
       workerSetup: "waitingForIdle",
@@ -294,7 +305,7 @@ describe("MacosPermissionsCatcherBannerView", () => {
     render(
       <MemoryRouter>
         <MacosPermissionsCatcherBannerView
-          alert={{ host: macHost, permissions, issue }}
+          alert={{ host: macHost, permissions, issue: protectedFolderIssue }}
           isThisMachine={false}
           hostsApi={{
             openMacosPrivacySettings: vi.fn(),
@@ -327,21 +338,10 @@ describe("MacosPermissionsCatcherBannerView", () => {
       },
     });
 
-    const issue = {
-      permission: "fullDiskAccess" as const,
-      source: "tool" as const,
-      summary: "Access denied",
-      detail: "Protected folder unavailable.",
-      threadId: "thr_here",
-      targetPath: null,
-      detectedAt: permissions.checkedAt,
-      occurrenceCount: 1,
-    };
-
     render(
       <MemoryRouter>
         <MacosPermissionsCatcherBannerView
-          alert={{ host: macHost, permissions, issue }}
+          alert={{ host: macHost, permissions, issue: protectedFolderIssue }}
           isThisMachine={false}
           hostsApi={{ openMacosPrivacySettings }}
           onRecheck={vi.fn()}

@@ -2587,7 +2587,9 @@ Without an explicit directory, lifecycle commands locate the unique matching hos
 #### Finish setup on a paired Mac
 
 After a local interactive installation, the paired Mac offers guided setup.
-Choose **Command line only** to keep using the worker without setup. SSH,
+New workers start in command-line mode until you confirm the switch.
+Agents can then use access already granted to Omnyo.app. Choose
+**Command line only** to skip the switch. SSH,
 unattended installs, service adoption and `OMNYO_MACOS_SETUP=cli` skip the
 initial window. To resume, select **Machines → your Mac → Finish setup** or
 run `omnyo machine setup <id-or-name>` from an owner CLI connected to the
