@@ -2584,6 +2584,33 @@ require a canonical installer-owned directory under `~/.omnyo-machines` and veri
 identity and service/process ownership. Optional `--server-url` asserts the server.
 Without an explicit directory, lifecycle commands locate the unique matching host.
 
+#### Finish setup on a paired Mac
+
+After a local interactive installation, the paired Mac offers guided setup.
+New workers start in command-line mode until you confirm the switch.
+Agents can then use access already granted to Omnyo.app. Choose
+**Command line only** to skip the switch. SSH,
+unattended installs, service adoption and `OMNYO_MACOS_SETUP=cli` skip the
+initial window. To resume, select **Machines → your Mac → Finish setup** or
+run `omnyo machine setup <id-or-name>` from an owner CLI connected to the
+same server. The window opens on the selected Mac. Keep the existing pairing.
+
+The worker can install the signed public app on Apple silicon if Applications
+is writable. It leaves existing apps in place. A service switch waits for
+idle, backs up the matching login item and checks that the same paired
+worker reconnects. If the switch times out, it attempts to restore its own
+unchanged configuration. Check Login Items & Extensions if macOS blocks it.
+
+Full Disk Access is optional. Grant it locally only if agents need protected
+folders. Choose **Open Settings**, then drag the Omnyo tile from the floating
+setup panel into Full Disk Access. Turn on Omnyo and choose **Check access**.
+If Omnyo is listed already, just turn it on. **Show in Finder** is available
+if you need it or the installed app predates the drag panel.
+
+Review any Spotlight exclusions on that Mac. Excluded folders
+disappear from Spotlight search. Setup never changes indexing or requests an
+administrator password.
+
 ### Machine environment
 
 Core resolves machine contributions through

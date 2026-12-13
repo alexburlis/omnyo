@@ -785,22 +785,35 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
         env: options.runtimeManager.getShellEnv(),
       }) !== undefined,
   }),
-  "host.macos_permissions": async (_command, options) =>
-    inspectMacosPermissions({
+  "host.macos_permissions": async (_command, options) => ({
+    ...(await inspectMacosPermissions({
       dataDir: options.dataDir,
       env: options.runtimeManager.getShellEnv(),
+    })),
+    ...(options.macosWorkerSetup && {
+      workerSetup: options.macosWorkerSetup.phase(),
     }),
-  "host.macos_permissions.repair_launch_agent": async (command, options) =>
-    repairMacosLaunchAgent({
+  }),
+  "host.macos_permissions.repair_launch_agent": async (command, options) => {
+    if (options.macosWorkerSetup)
+      throw new ExpectedCommandDispatchError(
+        "macos_worker_setup_required",
+        "Choose Finish setup on the paired Mac to switch its service when idle.",
+      );
+
+    return repairMacosLaunchAgent({
       dataDir: options.dataDir,
       restart: command.restart,
       env: options.runtimeManager.getShellEnv(),
-    }),
+    });
+  },
   "host.macos_permissions.open_settings": async (command, options) =>
-    openMacosPrivacySettings({
-      permission: command.permission,
-      env: options.runtimeManager.getShellEnv(),
-    }),
+    command.permission === "workerSetup"
+      ? { opened: options.macosWorkerSetup?.request() ?? false }
+      : openMacosPrivacySettings({
+          permission: command.permission,
+          env: options.runtimeManager.getShellEnv(),
+        }),
   "host.macos_spotlight": async (_command, options) =>
     inspectMacosSpotlight({
       dataDir: options.dataDir,

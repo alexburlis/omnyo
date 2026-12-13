@@ -376,6 +376,25 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if ! command -v node >/dev/null 2>&1; then
+  fail_step "omnyo-app requires Node.js 22.19 or newer (22.19, 24, and 26 are tested), but node is not on PATH."
+  exit 1
+fi
+node_version=$(node -p 'process.versions.node')
+# Open-ended floor rather than an allow-list of tested majors: Pi only requires
+# >=22.19, and a closed list turns every future release line into a hard
+# install failure on the day it ships.
+node_supported=$(node -e '
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  const supported = major > 22 || (major === 22 && minor >= 19);
+  process.exit(supported ? 0 : 1);
+' && echo yes || echo no)
+if [ "$node_supported" != yes ]; then
+  fail_step "Node.js $node_version is too old; omnyo-app requires Node.js 22.19 or newer (22.19, 24, and 26 are tested)."
+  exit 1
+fi
+node_bin=$(node -p 'process.execPath')
+
 if [ -n "$artifact_path$artifact_sha256" ]; then
   if [ "$adopt" != yes ] || [ -z "$artifact_path" ] || [ -z "$artifact_sha256" ] || [ -n "$lifecycle_action" ]; then
     fail_step "Local artifact installation requires --adopt, --artifact-path and --artifact-sha256 together."
@@ -431,25 +450,6 @@ case "$(uname -s)" in
     exit 1
     ;;
 esac
-
-if ! command -v node >/dev/null 2>&1; then
-  fail_step "omnyo-app requires Node.js 22.19 or newer (22.19, 24, and 26 are tested), but node is not on PATH."
-  exit 1
-fi
-node_version=$(node -p 'process.versions.node')
-# Open-ended floor rather than an allow-list of tested majors: Pi only requires
-# >=22.19, and a closed list turns every future release line into a hard
-# install failure on the day it ships.
-node_supported=$(node -e '
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  const supported = major > 22 || (major === 22 && minor >= 19);
-  process.exit(supported ? 0 : 1);
-' && echo yes || echo no)
-if [ "$node_supported" != yes ]; then
-  fail_step "Node.js $node_version is too old; omnyo-app requires Node.js 22.19 or newer (22.19, 24, and 26 are tested)."
-  exit 1
-fi
-node_bin=$(node -p 'process.execPath')
 
 if [ -n "$artifact_path" ]; then
   if ! node -e '
@@ -697,7 +697,10 @@ if ! node --input-type=module -e '
         continue;
       }
       const text = fs.readFileSync(file, "utf8");
-      if (matchesProfile(text)) throw new Error("The machine service already has an owner. Remove it with --uninstall, then enroll this machine again");
+      if (matchesProfile(text)) {
+        if (name.startsWith("app.omnyo.host-daemon.")) throw new Error("The machine service already has an owner. Keep its pairing. In Machines, select the existing Mac and choose Finish setup.");
+        throw new Error("The machine service already has an owner. Remove it with --uninstall, then enroll this machine again");
+      }
     }
   }
   const recordedPort = read("host-daemon-port");
@@ -715,6 +718,9 @@ if ! node --input-type=module -e '
   }
 ' "$data_dir" "$HOME"; then
   fail_step "Installation refused before profile writes; use the existing maintenance owner."
+  if [ "$platform" = darwin ] && [ -n "${installed_host_id:-}" ]; then
+    detail "For a paired Mac, keep the current installation. Choose Machines → this Mac → Finish setup." >&2
+  fi
   exit 1
 fi
 }
@@ -832,6 +838,7 @@ if [ -z "$host_daemon_port" ]; then
   host_daemon_port=$(find_available_host_daemon_port)
 fi
 complete_step "Using local host-daemon port $host_daemon_port"
+require_npm
 
 package_url="${server_url%/}/install/omnyo-app.tgz"
 package_dir=$(mktemp -d "${TMPDIR:-/tmp}/omnyo-app.XXXXXX")
@@ -1071,7 +1078,6 @@ app_runtime_allow_scripts="--allow-scripts=$app_runtime_native_modules"
 host_daemon_port_temp="$host_daemon_port_file.$$.tmp"
 (umask 077 && printf '%s\n' "$host_daemon_port" >"$host_daemon_port_temp")
 mv "$host_daemon_port_temp" "$host_daemon_port_file"
-  require_npm
   complete_step "Downloaded the server's omnyo-app package"
   active_step "Installing the server's omnyo-app build"
   rm -f "$host_artifact_digest_file"
@@ -1239,8 +1245,22 @@ if [ "$platform" = darwin ]; then
   macos_app_exec="$macos_app_bundle/Contents/MacOS/Omnyo"
   launchd_supervisor="${app_runtime_root:-}/dist/launchd-supervisor.mjs"
   use_macos_app_wrapper=no
-  if [ -n "$macos_app_bundle" ] && [ -x "$macos_app_exec" ] && [ -n "${app_runtime_root:-}" ] && [ -f "$launchd_supervisor" ]; then
-    use_macos_app_wrapper=yes
+  # A new worker must not inherit permissions previously granted to the app
+  # before the owner confirms the switch. Honor explicit service definitions.
+  if [ "${OMNYO_MACOS_SETUP:-auto}" != cli ] &&
+     { [ "$adopt" = yes ] || [ "${OMNYO_MACOS_APP_BUNDLE+set}" = set ]; } &&
+     [ -n "$macos_app_bundle" ] && [ -x "$macos_app_exec" ] &&
+     [ -n "${app_runtime_root:-}" ] && [ -f "$launchd_supervisor" ]; then
+    # An explicit bundle is for custom installations. Never attribute a public
+    # worker to an arbitrary executable just because it has the right filename.
+    if [ "$macos_app_bundle" != /Applications/Omnyo.app ] ||
+       ( /usr/bin/codesign --verify --deep --strict -R='anchor apple generic and identifier "dev.omnyo.beta" and certificate leaf[subject.OU] = "Z7T4C33A35"' "$macos_app_bundle" &&
+         /usr/sbin/spctl --assess --type execute "$macos_app_bundle" &&
+         /usr/bin/cmp -s "$launchd_supervisor" "$macos_app_bundle/Contents/Resources/app.asar.unpacked/node_modules/omnyo-app/dist/launchd-supervisor.mjs" ); then
+      use_macos_app_wrapper=yes
+    else
+      warning_step "macOS could not verify Omnyo.app. This machine will use command-line mode."
+    fi
   fi
   if [ "$use_macos_app_wrapper" = yes ]; then
     escaped_macos_app_exec=$(xml_escape "$macos_app_exec")
@@ -1256,7 +1276,7 @@ if [ "$platform" = darwin ]; then
     extra_env_xml=""
   fi
   if [ -e "$service_file" ] || [ -L "$service_file" ]; then
-    fail_step "The machine service already has an owner. Remove it with --uninstall, then enroll this machine again."
+    fail_step "The machine service already has an owner. Keep its pairing and choose Finish setup in Machines."
     exit 1
   fi
   (set -C; cat >"$service_file" <<EOF
@@ -1290,13 +1310,29 @@ ${extra_env_xml}    <key>OMNYO_APP_NPM_PREFIX</key><string>$escaped_app_runtime_
 </plist>
 EOF
   )
+  # stdin belongs to the piped installer. The connected user agent owns the
+  # dialog. No prompts during adoption, remote installation or unattended use.
+  guide_mac=no
+  if [ "$adopt" = no ] && [ -t 1 ] && [ -z "${SSH_CONNECTION:-}${SSH_TTY:-}${SSH_CLIENT:-}" ] &&
+     [ "$macos_app_bundle" = /Applications/Omnyo.app ] && [ "${OMNYO_MACOS_SETUP:-auto}" != cli ] &&
+     [ "$(/usr/bin/stat -f %u /dev/console 2>/dev/null || true)" = "$(id -u)" ]; then
+    if node -e '
+      const [dir, hostId, serverUrl] = process.argv.slice(1);
+      require("node:fs").writeFileSync(dir + "/macos-setup-request.json",
+        JSON.stringify({ hostId, serverUrl }), { flag: "wx", mode: 0o600 });
+    ' "$data_dir" "$host_id" "$server_url"; then
+      guide_mac=yes
+    fi
+  fi
   if ! launchctl_error=$(launchctl bootstrap "gui/$(id -u)" "$service_file" 2>&1); then
     fail_step "Could not register the Omnyo host-daemon launch agent $service_label."
+    detail "Keep your pairing. Check System Settings → General → Login Items & Extensions, then start this service again." >&2
     [ -z "$launchctl_error" ] || detail "launchctl: $launchctl_error" >&2
     exit 1
   fi
   if ! wait_for_daemon_connection "the launch agent"; then
     fail_step "The Omnyo host-daemon launch agent started but did not connect to $server_url."
+    detail "Check that Omnyo is allowed in System Settings → General → Login Items & Extensions. Keep your pairing." >&2
     if [ -d "$data_dir/daemon.lock.lock" ]; then
       detail "Another daemon may be using $data_dir. Check for another Omnyo launch agent using this data directory." >&2
     fi
@@ -1305,7 +1341,14 @@ EOF
   fi
   complete_step "Installed and started the launch agent"
   printf '\n'
-  log "$(green "●")" "$(bold "Omnyo machine is ready")"
+  log "$(green "●")" "$(bold "Omnyo machine connected")"
+  if [ "$guide_mac" = yes ]; then
+    detail "Continue in the setup window on this Mac to check the background service and choose access."
+  else
+    detail "Limited setup. macOS permissions have not been checked."
+  fi
+  detail "To resume, choose Machines → this Mac → Finish setup. Keep your existing pairing."
+  detail "From an owner CLI connected to this server: omnyo machine setup $host_id"
   printf '\n'
   ready_row "server" "$(cyan "$server_url")"
   ready_row "daemon" "http://127.0.0.1:$host_daemon_port"

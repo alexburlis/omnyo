@@ -1,0 +1,352 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
+import { parseWorkerMacRelease, executable } from "./macos-worker-app.js";
+import { workerSetup } from "./macos-worker-setup.js";
+import {
+  workerChoiceScript,
+  workerSpotlightScript,
+} from "./macos-worker-guidance.js";
+import {
+  prepareWorkerSwitch,
+  workerDigest,
+  workerRestartScript,
+} from "./macos-worker-service.js";
+import { findMatchingLaunchAgent } from "./macos-permissions.js";
+
+let dir: string;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "mac-setup-"));
+  await writeFile(join(dir, "host-daemon-port"), "42123\n");
+  await writeFile(join(dir, "host-id"), "host_air\n");
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await rm(dir, { recursive: true, force: true });
+});
+
+function fixture() {
+  const profile = {
+    dataDir: dir,
+    uid: process.getuid?.() ?? 0,
+    hostId: "host_air",
+    serverUrl: "https://work.example",
+    port: 42123,
+  };
+
+  const prefix = join(dir, "npm");
+  const label = "app.omnyo.host-daemon.work-example-host_air";
+
+  const args = [
+    "/opt/node",
+    join(prefix, "bin/omnyo-app"),
+    "host-daemon",
+    "--auto-update",
+    "--host-daemon-port",
+    "42123",
+    "--server-url",
+    profile.serverUrl,
+  ];
+
+  const before = `<plist><dict>
+  <key>Label</key><string>${label}</string>
+  <key>ProgramArguments</key><array>${args.map((a) => " <string>" + a + "</string>").join("")}</array>
+  <key>EnvironmentVariables</key><dict>
+  <key>OMNYO_DATA_DIR</key><string>${dir}</string>
+  <key>OMNYO_APP_NPM_PREFIX</key><string>${prefix}</string>
+  </dict><key>RunAtLoad</key><true/></dict></plist>`;
+
+  const after = prepareWorkerSwitch(profile, before, prefix, args[0]!).content;
+
+  const plan = {
+    path: join(dir, "worker.plist"),
+    label,
+    before,
+    after,
+    pid: "456",
+    active: false,
+  };
+
+  const deps = {
+    serverMove: {
+      tryAcquireRuntimeUpdateHold: vi.fn(() => true),
+      releaseRuntimeUpdateHold: vi.fn(),
+      restoreRuntimeUpdateHold: vi.fn(() => true),
+    },
+    connected: () => true,
+    warn: vi.fn(),
+  };
+
+  const effects = {
+    consoleActive: vi.fn(() => true),
+    installedApp: vi.fn(async () => true),
+    installWorkerApp: vi.fn(async () => {}),
+    confirmSetup: vi.fn(async () => true),
+    guideProtectedFolders: vi.fn(async () => "skipped" as const),
+    guideSpotlight: vi.fn(async () => "skipped" as const),
+    showSetupProblem: vi.fn(async () => {}),
+    showSetupResult: vi.fn(async () => {}),
+    verifyWorkerChild: vi.fn(async () => {}),
+    inspectWorkerService: vi.fn(async () => plan),
+    startWorkerSwitch: vi.fn(
+      async (_profile: typeof profile, _plan: typeof plan, path: string) => {
+        await mkdir(path);
+      },
+    ),
+  };
+
+  return { profile, plan, args, prefix, deps, effects };
+}
+
+it("wraps exactly one existing worker, retaining every pairing argument and refusing another owner", () => {
+  const { profile, plan, args, prefix } = fixture();
+  const next = prepareWorkerSwitch(profile, plan.after, prefix, args[0]!);
+  expect(next.changed).toBe(false);
+  expect(next.programArguments).toEqual([
+    executable,
+    join(prefix, "lib/node_modules/omnyo-app/dist/launchd-supervisor.mjs"),
+    "--",
+    ...args,
+  ]);
+
+  for (const changed of [
+    { hostId: "host_other" },
+    { port: 40000 },
+    { dataDir: "/another" },
+    { serverUrl: "https://other.example" },
+  ])
+    expect(() =>
+      prepareWorkerSwitch(
+        { ...profile, ...changed },
+        plan.before,
+        prefix,
+        args[0]!,
+      ),
+    ).toThrow();
+  expect(() =>
+    findMatchingLaunchAgent({
+      homeDir: dir,
+      dataDir: dir,
+      canonicalPath: (p) => p,
+      readdir: () => ["one.plist", "two.plist"],
+      readFile: () => plan.before,
+      requireUnique: true,
+    }),
+  ).toThrow(/More than one/);
+});
+
+it("consumes a local handoff once, respects command line only and ignores a different pairing", async () => {
+  const { profile, deps, effects } = fixture();
+  const request = join(dir, "macos-setup-request.json");
+  await writeFile(
+    request,
+    JSON.stringify({ hostId: profile.hostId, serverUrl: profile.serverUrl }),
+    { mode: 0o600 },
+  );
+  effects.confirmSetup.mockResolvedValue(false);
+  const worker = await workerSetup(profile, deps, effects);
+  worker.connected();
+  worker.connected();
+  await vi.waitFor(() => expect(worker.phase()).toBe("limited"));
+  expect(effects.confirmSetup).toHaveBeenCalledOnce();
+  expect(effects.installWorkerApp).not.toHaveBeenCalled();
+  expect(effects.startWorkerSwitch).not.toHaveBeenCalled();
+  await expect(readFile(request)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(
+    (
+      await workerSetup({ ...profile, hostId: "host_b" }, deps, effects)
+    ).phase(),
+  ).toBe("available");
+  expect((await workerSetup(profile, deps, effects)).phase()).toBe("limited");
+});
+
+it("waits through busy and re-checks idle admission, then confirms the same worker after restart", async () => {
+  const { profile, plan, deps, effects } = fixture();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  effects.installedApp.mockResolvedValue(false);
+  deps.serverMove.tryAcquireRuntimeUpdateHold
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true)
+    .mockReturnValueOnce(false);
+  const worker = await workerSetup(profile, deps, effects);
+  worker.request();
+  worker.request();
+  await vi.waitFor(() => expect(worker.phase()).toBe("waitingForIdle"));
+  expect(effects.installWorkerApp).toHaveBeenCalledOnce();
+  expect(effects.inspectWorkerService).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(5000);
+  await vi.waitFor(() =>
+    expect(deps.serverMove.releaseRuntimeUpdateHold).toHaveBeenCalledOnce(),
+  );
+  expect(effects.startWorkerSwitch).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(5000);
+  await vi.waitFor(() =>
+    expect(effects.startWorkerSwitch).toHaveBeenCalledOnce(),
+  );
+  expect(
+    (
+      await workerSetup({ ...profile, hostId: "host_pro" }, deps, effects)
+    ).phase(),
+  ).toBe("available");
+  expect(deps.serverMove.restoreRuntimeUpdateHold).not.toHaveBeenCalled();
+
+  const switched = await workerSetup(profile, deps, effects);
+  expect(switched.phase()).toBe("switching");
+  effects.inspectWorkerService.mockResolvedValue({
+    ...plan,
+    before: plan.after,
+    active: true,
+  });
+  switched.connected();
+  await vi.waitFor(() => expect(switched.phase()).toBe("complete"));
+  expect(effects.confirmSetup).toHaveBeenCalledOnce();
+  expect(effects.verifyWorkerChild).toHaveBeenCalledOnce();
+  expect(effects.guideProtectedFolders).toHaveBeenCalledOnce();
+  expect(effects.guideSpotlight).toHaveBeenCalledOnce();
+  expect(effects.startWorkerSwitch).toHaveBeenCalledOnce();
+  expect(deps.serverMove.restoreRuntimeUpdateHold).toHaveBeenCalledOnce();
+});
+
+it("rechecks the recorded pairing before a deferred switch", async () => {
+  const { profile, deps, effects } = fixture();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  deps.serverMove.tryAcquireRuntimeUpdateHold.mockReturnValueOnce(false);
+  const worker = await workerSetup(profile, deps, effects);
+  worker.request();
+  await vi.waitFor(() => expect(worker.phase()).toBe("waitingForIdle"));
+  await writeFile(join(dir, "host-id"), "host_replaced\n");
+  const resumed = await workerSetup(profile, deps, effects);
+  resumed.connected();
+  await vi.waitFor(() => expect(resumed.phase()).toBe("repairNeeded"));
+  expect(effects.startWorkerSwitch).not.toHaveBeenCalled();
+  expect(await readFile(join(dir, "host-id"), "utf8")).toBe("host_replaced\n");
+});
+
+it("does not grant access or rewrite the service on verification failure", async () => {
+  const { profile, deps, effects } = fixture();
+  effects.inspectWorkerService.mockRejectedValue(
+    new Error("Wrong signing team"),
+  );
+  const worker = await workerSetup(profile, deps, effects);
+  worker.request();
+  await vi.waitFor(() => expect(worker.phase()).toBe("repairNeeded"));
+  expect(effects.guideProtectedFolders).not.toHaveBeenCalled();
+  expect(effects.startWorkerSwitch).not.toHaveBeenCalled();
+  expect(deps.serverMove.releaseRuntimeUpdateHold).toHaveBeenCalledOnce();
+});
+
+it.runIf(process.platform === "darwin")(
+  "compiles both native setup dialogs without showing UI",
+  () => {
+    for (const [i, script] of [
+      workerChoiceScript,
+      workerSpotlightScript,
+    ].entries())
+      execFileSync(
+        "/usr/bin/osacompile",
+        ["-o", join(dir, `prompt-${i}.scpt`), "-e", script],
+        { timeout: 5000 },
+      );
+  },
+);
+
+it("leaves an unattended Mac alone", async () => {
+  const { profile, deps, effects } = fixture();
+  effects.consoleActive.mockReturnValue(false);
+  const worker = await workerSetup(profile, deps, effects);
+  expect(worker.request()).toBe(false);
+  expect(effects.confirmSetup).not.toHaveBeenCalled();
+});
+
+it("accepts only the compatible public arm64 feed and a fixed release filename", () => {
+  const file = {
+    url: "omnyo-1.0.356-arm64.zip",
+    size: 123,
+    sha512: Buffer.alloc(64).toString("base64"),
+  };
+
+  const feed = {
+    version: "1.0.356",
+    files: [file],
+    omnyoPrivate: {
+      appId: "dev.omnyo.beta",
+      teamId: "Z7T4C33A35",
+      runtimeVersion: "1.0.356",
+      protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+    },
+  };
+
+  expect(parseWorkerMacRelease(JSON.stringify(feed)).url).toBe(file.url);
+
+  for (const altered of [
+    { files: [{ ...file, url: "https://other.invalid/app.zip" }] },
+    { omnyoPrivate: { ...feed.omnyoPrivate, teamId: "other" } },
+    { omnyoPrivate: { ...feed.omnyoPrivate, protocolVersion: 0 } },
+  ])
+    expect(() =>
+      parseWorkerMacRelease(JSON.stringify({ ...feed, ...altered })),
+    ).toThrow();
+});
+
+it
+  .runIf(process.platform !== "win32")
+  .each(["accepted", "rollback", "changed"])(
+  "runs the detached switch against simulated launchd (%s)",
+  async (mode) => {
+    const { plan } = fixture();
+    await Promise.all([
+      writeFile(join(dir, "original"), plan.before),
+      writeFile(join(dir, "next"), plan.after),
+      writeFile(plan.path, plan.before),
+    ]);
+
+    const fake = String.raw`
+sleep() { :; }
+launchctl() {
+  case "$1" in
+    print) printf '\tpid = 456\n\tprogram = /Applications/Omnyo.app/Contents/MacOS/Omnyo\n' ;;
+    bootout) : ;;
+    bootstrap)
+      if [ "$mode" = accepted ]; then mkdir "$dir/decision"; fi
+      if [ "$mode" = changed ]; then echo foreign > "$plist"; fi
+      ;;
+    *) exit 20 ;;
+  esac
+}
+`;
+
+    const run = () =>
+      execFileSync(
+        "/bin/sh",
+        [
+          "-c",
+          `mode=${mode}\n` + fake + workerRestartScript,
+          "test",
+          "gui/501",
+          plan.label,
+          plan.path,
+          dir,
+          workerDigest(plan.before),
+          workerDigest(plan.after),
+          plan.pid,
+        ],
+        { stdio: "pipe", timeout: 5000 },
+      );
+
+    if (mode === "changed") expect(run).toThrow();
+    else run();
+    expect(await readFile(plan.path, "utf8")).toBe(
+      mode === "changed"
+        ? "foreign\n"
+        : mode === "accepted"
+          ? plan.after
+          : plan.before,
+    );
+    expect(await readFile(join(dir, "original"), "utf8")).toBe(plan.before);
+  },
+);

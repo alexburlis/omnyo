@@ -94,6 +94,7 @@ export interface CommandRouterOptions {
   pluginHostManager?: PluginHostManager;
   ensureConnectTunnelIdentity?: CommandDispatchOptions["ensureConnectTunnelIdentity"];
   serverMove?: CommandDispatchOptions["serverMove"];
+  macosWorkerSetup?: CommandDispatchOptions["macosWorkerSetup"];
   threadStorageRootPath: string;
   logger: CommandRouterLogger;
 }
@@ -454,6 +455,7 @@ export class CommandRouter {
       resolveInteractiveRequest: this.options.resolveInteractiveRequest,
       ensureConnectTunnelIdentity: this.options.ensureConnectTunnelIdentity,
       serverMove: this.options.serverMove,
+      macosWorkerSetup: this.options.macosWorkerSetup,
       runtimeUpdateOwnCommands: 1,
       runtimeUpdatePluginBlockers: () =>
         (this.options.pluginHostManager?.getRuntimeUpdateBlockers() ?? []).map(

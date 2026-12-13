@@ -22,10 +22,18 @@ import {
 } from "@omnyo/shared-ui/segmented-control";
 import { MachineStatusDot } from "@/components/machines/MachineStatusDot";
 import { useHosts } from "@/hooks/queries/host-queries";
+import {
+  useHostMacosPermissions,
+  workerSetupProgress,
+  type WorkerSetupPhase,
+} from "@/hooks/queries/macos-permissions-queries";
 import { sdk } from "@/lib/sdk";
 import { useClipboardCopy } from "@/lib/clipboard";
 import { Link } from "react-router-dom";
-import { getSettingsMachineRoutePath } from "@/lib/route-paths";
+import {
+  getMacosPermissionsRoutePath,
+  getSettingsMachineRoutePath,
+} from "@/lib/route-paths";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
 
 const MANUAL_MACHINE_PROVIDER_ID = "manual";
@@ -188,6 +196,7 @@ export function ManualMachineSetup({
   const lifecycleGeneration = useRef(0);
   const [command, setCommand] = useState<EnrollmentCommand | null>(null);
   const [connectedHost, setConnectedHost] = useState<Host | null>(null);
+  const setup = useHostMacosPermissions(connectedHost?.id ?? null);
   useEffect(
     () => () => {
       lifecycleGeneration.current += 1;
@@ -314,6 +323,7 @@ export function ManualMachineSetup({
     <ManualMachineSetupView
       command={command}
       connectedHost={connectedHost}
+      setupPhase={setup.data?.workerSetup}
       serverMachineName={serverMachineName}
       errorMessage={
         createMachine.isError
@@ -333,6 +343,7 @@ export function ManualMachineSetup({
 export function ManualMachineSetupView({
   command,
   connectedHost,
+  setupPhase,
   serverMachineName,
   errorMessage,
   onRetry,
@@ -341,6 +352,7 @@ export function ManualMachineSetupView({
 }: {
   command: EnrollmentCommand | null;
   connectedHost: Host | null;
+  setupPhase?: WorkerSetupPhase | undefined;
   serverMachineName: string | null;
   errorMessage: string | null;
   onRetry: () => void;
@@ -357,7 +369,9 @@ export function ManualMachineSetupView({
           }
         >
           {errorMessage ??
-            "Run this command on the machine you want to add. It installs Omnyo and keeps the machine connected to this server."}
+            (setupPhase && connectedHost
+              ? workerSetupProgress(setupPhase, connectedHost.name).detail
+              : "Run this command on the machine you want to add. It installs Omnyo and keeps the machine connected to this server.")}
         </DialogDescription>
       </DialogHeader>
       {errorMessage === null ? null : (
@@ -414,10 +428,16 @@ export function ManualMachineSetupView({
                 className="h-7 shrink-0 px-2 text-xs"
               >
                 <Link
-                  to={getSettingsMachineRoutePath(connectedHost.id)}
+                  to={
+                    setupPhase && setupPhase !== "complete"
+                      ? getMacosPermissionsRoutePath(connectedHost.id)
+                      : getSettingsMachineRoutePath(connectedHost.id)
+                  }
                   onClick={onOpenMachine}
                 >
-                  Open machine
+                  {setupPhase && setupPhase !== "complete"
+                    ? "Mac setup"
+                    : "Open machine"}
                   <Icon name="ArrowRight" />
                 </Link>
               </Button>

@@ -23,12 +23,16 @@ async function boot(argv: string[]) {
     process: {
       argv: ["fixture", ...argv],
       env: {},
+      platform: "darwin",
       exit: (code: number) => exits.push(code),
     },
     require: (name: string) => {
       if (name === "node:fs" || name === "node:path") return {};
 
-      if (name === "./desktop-main.cjs") {
+      if (
+        name === "./desktop-main.cjs" ||
+        name === "./macos-worker-panel.cjs"
+      ) {
         ordinary.push(name);
 
         return {};
@@ -51,6 +55,16 @@ it.each([[], ["--another-user-argument"]])(
     expect(result.exits).toEqual([]);
   },
 );
+
+it("starts only the paired Mac panel without desktop or server startup", async () => {
+  const result = await boot([
+    "--omnyo-worker-full-disk-access",
+    "--user-data-dir=/tmp/isolated",
+  ]);
+
+  expect(result.ordinary).toEqual(["./macos-worker-panel.cjs"]);
+  expect(result.exits).toEqual([]);
+});
 
 it("retains the exact trust-probe argument refusal", async () => {
   await expect(boot(["--omnyo-electron-trust-probe=bad"])).rejects.toThrow(

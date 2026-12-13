@@ -810,6 +810,21 @@ export function registerHostRoutes(
     const hostId = context.req.param("id");
     assertUsableHostId(deps, { hostId, ownerUserId });
 
+    if (payload.permission === "workerSetup") {
+      const host = requireMutableHost(deps, hostId, ownerUserId);
+
+      if (
+        resolvePrimaryHostId(deps) === hostId ||
+        host.machineProviderId !== "manual" ||
+        host.phase !== "active"
+      )
+        throw new ApiError(
+          400,
+          "macos_worker_setup_unavailable",
+          "Choose an active, manually paired Mac.",
+        );
+    }
+
     const result = await callHostOnlineRpcForWork(deps, {
       hostId,
       timeoutMs: COMMAND_TIMEOUT_MS,

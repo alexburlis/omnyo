@@ -22,6 +22,7 @@ import { SharedAgentExecution } from "./shared-agent-execution.js";
 import { startDesktopBrowserBroker } from "./desktop-browser-broker.js";
 import { MachineEnvironment } from "./machine-environment.js";
 import { CommandRouter } from "./command-router.js";
+import { createMacosWorkerSetup } from "./macos-worker-setup.js";
 import { ExpectedCommandDispatchError } from "./command-errors.js";
 import { WorkspaceReadCoalescer } from "./workspace-read-coalescer.js";
 import {
@@ -1184,7 +1185,18 @@ export async function createHostDaemonApp(
   });
   await sharedExecution.verify();
 
+  const macosWorkerSetup = await createMacosWorkerSetup({
+    dataDir: options.dataDir,
+    hostId: options.hostId,
+    serverUrl: options.serverUrl,
+    port: options.localApiConfig?.port,
+    serverMove,
+    connected: () => sessionState.value !== null,
+    warn: (message) => options.logger.warn(message),
+  });
+
   const router = new CommandRouter({
+    macosWorkerSetup,
     sharedExecution,
     workspaceReads,
     managedPreviews,
@@ -1493,6 +1505,7 @@ export async function createHostDaemonApp(
         );
       });
       void flushPendingInteractiveInterrupts();
+      macosWorkerSetup?.connected();
       void protocolSelfUpdater.checkForUpdates();
     },
     setSession: (session) => {

@@ -109,11 +109,28 @@ export type MacosOpenPrivacySettingsResult = z.infer<
   typeof macosOpenPrivacySettingsResultSchema
 >;
 
+export const macosWorkerSetupPhaseSchema = z.enum([
+  "available",
+  "confirm",
+  "installing",
+  "waitingForIdle",
+  "switching",
+  "permissions",
+  "spotlight",
+  "complete",
+  "unverified",
+  "limited",
+  "repairNeeded",
+]);
+
+export type MacosWorkerSetupPhase = z.infer<typeof macosWorkerSetupPhaseSchema>;
+
 export const macosPermissionsStatusSchema = z
   .object({
     platform: hostPlatformSchema,
     checkedAt: z.iso.datetime(),
     overall: macosPermissionsOverallStatusSchema,
+    workerSetup: macosWorkerSetupPhaseSchema.optional(),
     fullDiskAccess: z
       .object({
         status: macosFullDiskAccessStatusSchema,
