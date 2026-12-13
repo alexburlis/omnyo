@@ -181,6 +181,119 @@ function idFor(e: EvidenceScope, action: Action) {
   return "auto_" + hash(scopeId(scopeOf(e)), action).slice(0, 24);
 }
 
+export function privateScope(
+  api: PluginApi,
+  db: Db,
+  target: Selection,
+  ownerId: string,
+  workspaceId: string,
+): EvidenceScope {
+  const { assignment, profile } = backgroundAssignment(db, target, workspaceId);
+
+  if (
+    profile.profileId !== target.profileId ||
+    api.experimental_botSources?.checkScope({
+      projectId: target.projectId,
+      principalId: ownerId,
+      operation: "bot_access_list",
+      hostId: "coordinator",
+    }) !== "allowed"
+  )
+    return changed();
+
+  return {
+    projectId: target.projectId,
+    profileId: target.profileId,
+    assignmentId: target.assignmentId,
+    generation: target.generation,
+    workspaceId,
+    ownerId,
+    assignmentRevision: assignment.revision,
+    roleRevision: assignment.roleRevision,
+    audienceId: "private",
+    audienceEpoch: privateAudienceEpoch(api, ownerId),
+  };
+}
+
+export async function reservePrivateText(
+  prepare: NonNullable<Core["upkeep"]>,
+  e: EvidenceScope,
+  turn: ReturnType<typeof approvedModel>,
+  id: string,
+  revision: number,
+  action: Action | "luna" | "exploration",
+  attemptId: string,
+  zone: string,
+  contextDigest: string,
+  operationDigest: string,
+  current: () => boolean,
+) {
+  const { accountId, allowanceId, model, launcherRevision, cap } = turn.model;
+
+  const operationKey = "upkeep/" + attemptId;
+
+  const { accountRevision, allowanceId: live } = await turn.core.reviewModel(
+    turn.hostId,
+    accountId,
+    model,
+  );
+
+  if (!current() || live !== allowanceId) return changed();
+
+  return prepare({
+    ownerId: e.ownerId,
+    sessionId: turn.grant.sessionId,
+    attemptId,
+    zone,
+    cap,
+    current,
+    intent: {
+      storeId: turn.route.storeId,
+      operationKey,
+      workspaceId: e.workspaceId,
+      botId: e.profileId,
+      projectId: e.projectId,
+      assignmentId: e.assignmentId,
+      generation: e.generation,
+      assignmentRevision: e.assignmentRevision,
+      roleRevision: e.roleRevision,
+      policyRevision: 3,
+      executionRevision: e.assignmentRevision,
+      audience: "private",
+      destination: action,
+      contextDigest,
+      operationDigest,
+      purpose: "upkeep",
+      kind: "text",
+      mode: "unattended",
+      rule: { id, revision },
+      parentId: null,
+      rootId: null,
+      attemptId,
+      grants: turn.grants,
+      route: {
+        hostId: turn.hostId,
+        hostIdentity: turn.route.hostIdentity,
+        environment: "text",
+        providerId: "codex",
+        launcherRevision,
+        profileId: null,
+        accountId,
+        accountRevision,
+        allowanceId,
+        routeId: operationKey,
+        model,
+        reasoningLevel: turn.reasoning,
+        permissionMode: "accept-edits",
+        tools: [],
+        roots: [],
+        destinations: [],
+        credentialRefs: [],
+      },
+    },
+  });
+}
+
 export function activateMaintenance(
   api: PluginApi,
   db: Db,
@@ -190,42 +303,6 @@ export function activateMaintenance(
   const core = api.experimental_botSubmissions?.scheduled;
   const memory = api.experimental_botSources?.maintenanceMemory;
   const service = registerBotMaintenance(api, db, override ?? resolve);
-
-  function authority(
-    target: Selection,
-    ownerId: string,
-    workspaceId: string,
-  ): EvidenceScope {
-    const { assignment, profile } = backgroundAssignment(
-      db,
-      target,
-      workspaceId,
-    );
-
-    if (
-      profile.profileId !== target.profileId ||
-      api.experimental_botSources?.checkScope({
-        projectId: target.projectId,
-        principalId: ownerId,
-        operation: "bot_access_list",
-        hostId: "coordinator",
-      }) !== "allowed"
-    )
-      return changed();
-
-    return {
-      projectId: target.projectId,
-      profileId: target.profileId,
-      assignmentId: target.assignmentId,
-      generation: target.generation,
-      workspaceId,
-      ownerId,
-      assignmentRevision: assignment.revision,
-      roleRevision: assignment.roleRevision,
-      audienceId: "private",
-      audienceEpoch: privateAudienceEpoch(api, ownerId),
-    };
-  }
 
   function reviewAccess(e: EvidenceScope, action: Action) {
     if (!core) return changed();
@@ -286,7 +363,7 @@ export function activateMaintenance(
 
     const current = () => {
       try {
-        const live = authority(e, e.ownerId, e.workspaceId);
+        const live = privateScope(api, db, e, e.ownerId, e.workspaceId);
 
         return (
           service.scheduled(id)?.revision === revision &&
@@ -349,8 +426,7 @@ export function activateMaintenance(
           if (phase !== "prepare") return false;
           const { turn } = reviewAccess(e, action);
 
-          const { accountId, allowanceId, model, launcherRevision, cap } =
-            turn.model;
+          const { accountId } = turn.model;
 
           if (
             !isDeepStrictEqual(
@@ -360,71 +436,19 @@ export function activateMaintenance(
             !live(snapshot)
           )
             return false;
-          const { attemptId } = snapshot;
-          const operationKey = "upkeep/" + attemptId;
-          const prepare = turn.core.upkeep ?? changed();
-
-          const account = await turn.core.reviewModel(
-            turn.hostId,
-            accountId,
-            model,
+          pending = await reservePrivateText(
+            turn.core.upkeep ?? changed(),
+            e,
+            turn,
+            id,
+            e.assignmentRevision,
+            action,
+            snapshot.attemptId,
+            review.timezone,
+            hash(snapshot),
+            hash(action, snapshot.page.prompt),
+            () => live(snapshot),
           );
-
-          if (!live(snapshot) || account.allowanceId !== allowanceId)
-            return false;
-          const { accountRevision } = account;
-          pending = await prepare({
-            ownerId: e.ownerId,
-            sessionId: turn.grant.sessionId,
-            attemptId,
-            zone: review.timezone,
-            cap,
-            current: () => live(snapshot),
-            intent: {
-              storeId: turn.route.storeId,
-              operationKey,
-              workspaceId: e.workspaceId,
-              botId: e.profileId,
-              projectId: e.projectId,
-              assignmentId: e.assignmentId,
-              generation: e.generation,
-              assignmentRevision: e.assignmentRevision,
-              roleRevision: e.roleRevision,
-              policyRevision: 3,
-              executionRevision: e.assignmentRevision,
-              audience: "private",
-              destination: action,
-              contextDigest: hash(snapshot),
-              operationDigest: hash(action, snapshot.page.prompt),
-              purpose: "upkeep",
-              kind: "text",
-              mode: "unattended",
-              rule: { id, revision: e.assignmentRevision },
-              parentId: null,
-              rootId: null,
-              attemptId,
-              grants: turn.grants,
-              route: {
-                hostId: turn.hostId,
-                hostIdentity: turn.route.hostIdentity,
-                environment: "text",
-                providerId: "codex",
-                launcherRevision,
-                profileId: null,
-                accountId,
-                accountRevision,
-                allowanceId,
-                routeId: operationKey,
-                model,
-                reasoningLevel: turn.reasoning,
-                permissionMode: "accept-edits",
-                tools: [],
-                roots: [],
-                destinations: [],
-                credentialRefs: [],
-              },
-            },
-          });
         }
 
         return pending.current() && (phase !== "handoff" || pending.admit());
@@ -451,7 +475,7 @@ export function activateMaintenance(
         const { target, action, command } = input;
         const { ownerKey, sessionId } = verifiedBotOwner(ctx, true);
         const user = ctx.experimental_callerUser?.userId ?? changed();
-        const e = authority(target, user, ownerKey);
+        const e = privateScope(api, db, target, user, ownerKey);
         const id = idFor(e, action);
         const row = saved(id);
         const current = service.scheduled(id);
@@ -511,7 +535,8 @@ export function activateMaintenance(
         if (
           verifiedBotOwner(ctx, true).sessionId !== sessionId ||
           !isDeepStrictEqual(
-            reviewAccess(authority(target, user, ownerKey), action).binding,
+            reviewAccess(privateScope(api, db, target, user, ownerKey), action)
+              .binding,
             binding,
           )
         )

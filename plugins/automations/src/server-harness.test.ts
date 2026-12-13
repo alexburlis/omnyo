@@ -96,6 +96,7 @@ const SECTION_ID = "sec_reviews";
 
 const rpcMethods = [
   "bot_maintenance_check",
+  "botDiscovery",
   "botUpkeep",
   ...Object.keys(suggestionContract),
   "bot_schedule_list",

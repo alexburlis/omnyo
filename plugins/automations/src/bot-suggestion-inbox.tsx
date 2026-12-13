@@ -16,6 +16,7 @@ import {
   useRealtimeConnectionState,
 } from "@omnyo/plugin-sdk/app";
 import { SuggestionReview, control } from "./bot-suggestion-review.js";
+import { Discovery } from "./discovery/panel.js";
 import { Upkeep } from "./bot-upkeep-view.js";
 import { Button } from "@/components/ui/button";
 import type {
@@ -461,6 +462,10 @@ function PickBot({
           </select>
         </label>
       )}
+      <Discovery
+        key={"discovery:" + choice.assignmentId + ":" + choice.generation}
+        choice={choice}
+      />
       <Upkeep
         key={choice.assignmentId + ":" + choice.generation}
         choice={choice}

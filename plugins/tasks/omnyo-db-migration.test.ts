@@ -243,10 +243,9 @@ test("v13 adds per-user review dismissals once and preserves existing milestones
       db.prepare("SELECT * FROM schema_version ORDER BY version").all(),
     ).toEqual([
       ...previous,
-      expect.objectContaining({ version: 13 }),
-      expect.objectContaining({ version: 14 }),
-      expect.objectContaining({ version: 15 }),
-      expect.objectContaining({ version: 16 }),
+      ...MIGRATIONS.slice(12).map((_, index) =>
+        expect.objectContaining({ version: index + 13 }),
+      ),
     ]);
     expect(db.prepare("SELECT id, name FROM milestones").all()).toEqual([
       { id: "prior-milestone", name: "Beta" },
@@ -256,14 +255,31 @@ test("v13 adds per-user review dismissals once and preserves existing milestones
   }
 });
 
-test("the previous build tolerates schema version 16", async () => {
+test("the previous build preserves the discovery trigger and complete migration history", async () => {
   const { db, harness } = legacyFixture();
 
   try {
     initializeTasksSchema(db);
+
+    const history = () =>
+      db.prepare("SELECT * FROM schema_version ORDER BY version").all();
+
+    const before = history();
     expect(() =>
-      initializeTasksSchema(db, MIGRATIONS.slice(0, 15)),
+      initializeTasksSchema(db, MIGRATIONS.slice(0, -1)),
     ).not.toThrow();
+    expect(history()).toEqual(before);
+
+    const epoch = () =>
+      db
+        .prepare("SELECT discovery_epoch FROM projects WHERE id = ?")
+        .get("stable-project");
+
+    expect(epoch()).toEqual({ discovery_epoch: 1 });
+    db.prepare(
+      "UPDATE projects SET linked_app_project_id = ? WHERE id = ?",
+    ).run("proj_different", "stable-project");
+    expect(epoch()).toEqual({ discovery_epoch: 2 });
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
     ).toEqual({ count: MIGRATIONS.length });

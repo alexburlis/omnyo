@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, createHash, randomBytes } from "node:crypto";
 import type {
   ExperimentalPluginRpcHandlerContext as Context,
   PluginApi,
@@ -72,6 +72,32 @@ type Item = {
 
 const freshness = 4 * 60_000;
 
+function staleFacts(
+  store: TasksApiStore,
+  id: string,
+  projectId: string,
+  now: number,
+) {
+  const db = store.database;
+  const facts: WorkSlice["facts"] = [];
+
+  const items = db.prepare<
+    [string, string],
+    Item
+  >(`SELECT t.id AS taskId, p.prefix || '-' || t.number AS taskKey,
+    t.title, t.status, t.updated_at AS updated FROM tasks t JOIN projects p ON t.project_id=p.id
+    WHERE p.id=? AND p.linked_app_project_id=? AND t.status NOT IN ('canceled','done') ORDER BY t.id`);
+
+  for (const { updated, ...task } of items.all(id, projectId)) {
+    const changedAt = Date.parse(updated);
+
+    if (changedAt <= now - 7 * 86400000)
+      facts.push({ ...task, kind: "stale", changedAt, observedAt: now });
+  }
+
+  return facts;
+}
+
 function project(
   store: TasksApiStore,
   access: Pick<Access, "projects"> & {
@@ -105,13 +131,6 @@ function project(
     approved,
   );
 
-  const items = db.prepare<
-    [string, string],
-    Item
-  >(`SELECT t.id AS taskId, p.prefix || '-' || t.number AS taskKey,
-    t.title, t.status, t.updated_at AS updated FROM tasks t JOIN projects p ON t.project_id=p.id
-    WHERE p.id=? AND p.linked_app_project_id=? AND t.status NOT IN ('canceled','done') ORDER BY t.id`);
-
   const pulls = db.prepare<
     [string, string],
     Pull
@@ -129,12 +148,7 @@ function project(
     WHERE p.id=? AND p.linked_app_project_id=? AND t.status<>'canceled' ORDER BY pr.id`);
 
   for (const { id, repositories, pulls: permitted } of approved) {
-    for (const { updated, ...task } of items.all(id, access.scope.projectId)) {
-      const changedAt = Date.parse(updated);
-
-      if (changedAt <= now - 7 * 86400000)
-        facts.push({ ...task, kind: "stale", changedAt, observedAt: now });
-    }
+    facts.push(...staleFacts(store, id, access.scope.projectId, now));
 
     for (const p of pulls.all(id, access.scope.projectId)) {
       if (!repositories.some((repo) => repo.toLowerCase() === p.repo)) continue;
@@ -440,7 +454,57 @@ export function registerWorkEvidence(api: PluginApi, store: TasksApiStore) {
     },
   });
 
+  function revision(scope: EvidenceScope) {
+    if (
+      scope.audienceId !== "private" ||
+      scope.audienceEpoch !==
+        (api.experimental_team
+          ?.listMembers()
+          .find((m) => m.userId === scope.ownerId)?.membershipGeneration ?? 0)
+    )
+      return null;
+
+    const rows = store.database
+      .prepare(
+        "SELECT id,discovery_epoch FROM projects WHERE linked_app_project_id=? ORDER BY id",
+      )
+      .all(scope.projectId);
+
+    return rows.length
+      ? createHash("sha256")
+          .update(JSON.stringify([scope, rows]))
+          .digest("hex")
+      : null;
+  }
+
   directory?.register({
+    background: {
+      inspect: revision,
+      read(scope, connection) {
+        if (connection !== revision(scope)) return null;
+        const now = Date.now();
+
+        const projects = store.database
+          .prepare<[string], { id: string }>(
+            "SELECT id FROM projects WHERE linked_app_project_id=? ORDER BY id",
+          )
+          .all(scope.projectId);
+
+        const facts = projects.flatMap(({ id }) =>
+          staleFacts(store, id, scope.projectId, now),
+        );
+
+        if (connection !== revision(scope) || facts.length > 100) return null;
+
+        return {
+          facts,
+          destinations: [],
+          problems: [],
+          reference: connection,
+          expiresAt: now + freshness,
+        };
+      },
+    },
     verify: issuer.verify,
     accepted(key) {
       return !!store.database

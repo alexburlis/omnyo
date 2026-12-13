@@ -1,3 +1,10 @@
+import {
+  registerDiscovery,
+  type OnDiscoveryObservation,
+} from "./discovery/owner.js";
+import { discoveryJobs } from "./discovery/jobs.js";
+import { activationMigration } from "./discovery/engine.js";
+import { discoveryMigration } from "./data.js";
 import { lunaMigration, registerLuna, type LunaPlatform } from "./luna.js";
 import { productionLuna } from "./luna-production.js";
 import {
@@ -91,7 +98,10 @@ export default async function plugin(api: PluginApi) {
 export async function installAutomations(
   api: PluginApi,
   createEventOwners?: BotEventOwnerFactory,
-  services: { luna?: LunaPlatform } = {},
+  services: {
+    luna?: LunaPlatform;
+    onDiscoveryObservation?: OnDiscoveryObservation;
+  } = {},
 ) {
   const settings = api.settings.define({
     scriptHostId: {
@@ -131,6 +141,8 @@ export async function installAutomations(
     learningConsentMigration,
     maintenanceMigration,
     lunaMigration,
+    discoveryMigration,
+    activationMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -248,6 +260,20 @@ export async function installAutomations(
     productionSuggestions(api, db, access),
     maintenance,
   );
+
+  const discovery = await registerDiscovery(
+    api,
+    db,
+    access,
+    maintenance,
+    services.onDiscoveryObservation,
+    production?.jobScope,
+  );
+
+  production?.registerJobs((scope, ctx) =>
+    discoveryJobs(db, discovery.sweep.runtime, scope, ctx),
+  );
+
   const bots = createBotsReader({ api, service });
   api.rpc.register(
     automationRpcContract,
@@ -454,6 +480,7 @@ export async function installAutomations(
           serverHostId ??= (await api.sdk.system.config()).primaryHostId;
           workflows.reconcilePending();
           await sweepDueAutomations(api, db, {
+            discovery: discovery.sweep,
             maintenance: { service: maintenance, signal },
             pluginDataDir,
             env,

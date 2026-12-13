@@ -1,3 +1,5 @@
+export { runDiscovery, deliverDigest } from "./discovery/runtime.js";
+
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {

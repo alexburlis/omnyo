@@ -2784,6 +2784,13 @@ export interface BotEvidenceOwner {
 }
 
 export interface WorkEvidenceOwner {
+  readonly background?: {
+    inspect(scope: EvidenceScope): string | null;
+    read(
+      scope: EvidenceScope,
+      connection: string,
+    ): ReturnType<WorkEvidenceOwner["verify"]>;
+  };
   verify(
     scope: EvidenceScope,
     proof: WorkProof,

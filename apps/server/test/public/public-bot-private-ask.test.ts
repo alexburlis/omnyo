@@ -3083,6 +3083,131 @@ it
             linkedAppProjectId: projectId,
           })) as { project: { id: string } };
 
+          if (scenario === "private") {
+            const inspectDiscovery = () =>
+              rpc("botDiscovery", {
+                target: selectedBot,
+                command: "view",
+                timezone: "UTC",
+              }) as Promise<{
+                state: string;
+                draft: { sources: { operation: string }[]; weekly: unknown };
+                activity: { evidence: string[]; coverage: string[] };
+                lunaBinding: string | null;
+              }>;
+
+            const page = await inspectDiscovery();
+            expect(page.state).toBe("ready");
+            expect(page.draft.weekly).toBeNull();
+            expect(page.lunaBinding).toBeNull();
+            expect(page.draft.sources.map((s) => s.operation)).toEqual([
+              "github.watch",
+              "work.summary",
+            ]);
+            const mandate = { ...page.draft, quiet: null };
+
+            const inspect = {
+              command: "once",
+              target: selectedBot,
+              mandate,
+              requestId: randomUUID(),
+            };
+
+            await expect(
+              rpc("botDiscovery", {
+                ...inspect,
+                mandate: {
+                  ...mandate,
+                  mode: "luna",
+                  lunaBinding: "a".repeat(64),
+                },
+              }),
+            ).rejects.toThrow();
+            expect(await rpc("botDiscovery", inspect)).toMatchObject({
+              state: "once",
+              result: {
+                reads: 2,
+                starts: 0,
+                delivery: "private",
+                omissions: [],
+              },
+            });
+            await expect(rpc("botDiscovery", inspect)).rejects.toThrow();
+
+            const amend = async (change: "save" | "enable" | "pause") => {
+              const request = { target: selectedBot, mandate, change };
+
+              const review = (await rpc("botDiscovery", {
+                ...request,
+                command: "review",
+              })) as { proposal: { key: string } };
+
+              const confirm = {
+                ...request,
+                command: "apply",
+                weeklyKey: null,
+                proof: review.proposal.key,
+              };
+
+              await expect(
+                rpc("botDiscovery", { ...confirm, proof: "forged" }),
+              ).rejects.toThrow();
+              expect(await rpc("botDiscovery", confirm)).toEqual({
+                state: "saved",
+              });
+              await expect(rpc("botDiscovery", confirm)).rejects.toThrow();
+            };
+
+            await amend("save");
+            expect(await inspectDiscovery()).toMatchObject({
+              current: { state: "disabled", nextAt: null },
+            });
+            await amend("enable");
+            db.prepare(
+              "UPDATE bot_mandates SET next_at=? WHERE state='active'",
+            ).run(Date.now());
+            const step = harness.runService("automation-sweep");
+
+            try {
+              await vi.waitFor(() =>
+                expect(
+                  db
+                    .prepare(
+                      "SELECT status,reads,calls FROM bot_discovery_runs",
+                    )
+                    .all(),
+                ).toEqual([{ status: "complete", reads: 2, calls: 0 }]),
+              );
+            } finally {
+              step.controller.abort();
+              await step.done;
+            }
+
+            expect((await inspectDiscovery()).activity.evidence).toHaveLength(
+              1,
+            );
+
+            const relink = tasks.api.storage
+              .database()
+              .prepare(
+                "UPDATE projects SET linked_app_project_id=? WHERE id=?",
+              );
+
+            relink.run(null, created.project.id);
+            relink.run(projectId, created.project.id);
+            expect((await inspectDiscovery()).activity.coverage).toEqual([
+              projectId + " · work.summary",
+            ]);
+            await expect(
+              rpc("botDiscovery", { ...inspect, requestId: randomUUID() }),
+            ).rejects.toThrow();
+            await amend("pause");
+            expect(await inspectDiscovery()).toMatchObject({
+              current: { state: "paused", nextAt: null },
+            });
+            expect(turns).toHaveLength(4);
+          }
+
           const publish = async (action: object) => {
             const { request } = (await work("workReview", {
               projectId: created.project.id,

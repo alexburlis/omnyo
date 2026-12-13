@@ -389,7 +389,43 @@ export function createBotSourceRegistry({
               if (botOwner) throw new Error("Duplicate suggestion owner.");
               botOwner = next;
             },
-            work: () => peer("tasks", evidence),
+            work() {
+              const owner = peer("tasks", evidence);
+
+              if (!owner?.background) return owner;
+              const { background } = owner;
+
+              function allowed(
+                scope: Parameters<typeof background.inspect>[0],
+              ) {
+                return (
+                  currentOwner() &&
+                  peer("tasks", evidence) === owner &&
+                  scope.audienceId === "private" &&
+                  checkScope({
+                    projectId: scope.projectId,
+                    principalId: scope.ownerId,
+                    operation: "bot_access_list",
+                    hostId: "coordinator",
+                  }) === "allowed"
+                );
+              }
+
+              return {
+                ...owner,
+                background: {
+                  inspect(scope) {
+                    return allowed(scope) ? background.inspect(scope) : null;
+                  },
+                  read(scope, connection) {
+                    if (!allowed(scope)) return null;
+                    const rows = background.read(scope, connection);
+
+                    return allowed(scope) ? rows : null;
+                  },
+                },
+              };
+            },
           },
         }),
       ...(trusted &&

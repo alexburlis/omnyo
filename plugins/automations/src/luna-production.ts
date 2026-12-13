@@ -213,7 +213,13 @@ function projection(
   }
 }
 
-export function productionLuna(db: Db, directory: BotSourceDirectory) {
+export function productionLuna(
+  db: Db,
+  directory: Pick<
+    BotSourceDirectory,
+    "luna" | "activeGrantSession" | "inspect"
+  >,
+) {
   const host = directory.luna ?? denied();
   const access = createAccessStore(db);
   const workspaceId = host.workspace();
@@ -329,6 +335,66 @@ export function productionLuna(db: Db, directory: BotSourceDirectory) {
       return null;
 
     return owner;
+  }
+
+  const jobReaders = new Set<(scope: LunaScope, ctx: Context) => LunaFact[]>();
+
+  function project(scope: LunaScope, owner: Project, ctx?: Context) {
+    const value = projection(db, scope, owner);
+
+    if (value?.kind === "jobs" && jobReaders.size) {
+      if (!ctx) return null;
+      const otherRuns: LunaFact[] = [];
+
+      for (const read of jobReaders) {
+        if (!inspect(scope, ctx)) return null;
+        otherRuns.push(...read(scope, ctx));
+      }
+
+      if (!inspect(scope, ctx)) return null;
+      otherRuns.sort(
+        (a, b) => b.observedAt - a.observedAt || a.id.localeCompare(b.id),
+      );
+
+      return { ...value, otherRuns: otherRuns.slice(0, 50) };
+    }
+
+    return value;
+  }
+
+  function jobScope(ownerId: string, projectId: string) {
+    const live = coverage(ownerId);
+
+    if (
+      !live ||
+      live.policy.state !== "active" ||
+      live.policy.level !== "advise"
+    )
+      return null;
+    const source = { kind: "jobs" as const };
+
+    const target = live.assignments.find(
+      (item) => item.projectId === projectId,
+    );
+
+    if (!target) return null;
+    const { grants, ...assignment } = target;
+    const grant = grants.find((g) => g.key === sourceKey(source));
+    const sessionId = grant && access.find(grant.grantId)?.sessionId;
+
+    if (!sessionId || !grant) return null;
+
+    const scope = {
+      ownerId,
+      workspaceId,
+      sessionId,
+      source,
+      assignment,
+      profileId: live.profileId,
+      grant,
+    };
+
+    return current(scope) ? scope : null;
   }
 
   const subscribers = new Set<(ownerId: string) => void>();
@@ -456,7 +522,7 @@ export function productionLuna(db: Db, directory: BotSourceDirectory) {
           Date.now() + 30000,
           ctx.experimental_humanActionContext?.expiresAt ?? 0,
         ),
-        project: () => (current(scope) ? projection(db, scope, owner) : null),
+        project: () => (current(scope) ? project(scope, owner, ctx) : null),
       };
     },
   };
@@ -465,6 +531,10 @@ export function productionLuna(db: Db, directory: BotSourceDirectory) {
     platform,
     coverage,
     inspect,
-    project: (scope: LunaScope, owner: Project) => projection(db, scope, owner),
+    project,
+    jobScope,
+    registerJobs(read: (scope: LunaScope, ctx: Context) => LunaFact[]) {
+      jobReaders.add(read);
+    },
   };
 }

@@ -11,6 +11,8 @@ import Database from "better-sqlite3";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { installAutomations } from "./server.js";
+import { productionLuna } from "./luna-production.js";
+import { botAccessMigration } from "./bot-access-store.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExperimentalPluginRpcHandlerContext as Context } from "@omnyo/plugin-sdk";
 import { migrations, createAutomation } from "./data.js";
@@ -864,4 +866,90 @@ it("Luna boundary removes earlier sources revoked during a later projection", as
     source: { kind: "github" },
     reason: "revoked",
   });
+});
+
+it("keeps both job readers under one cap and rechecks the signed caller between reads", async () => {
+  const db = database();
+
+  for (const migration of migrations) db.exec(migration);
+  db.exec(botAccessMigration);
+  const ctx = context();
+  let active = true;
+
+  const host = {
+    projectName: "Editor",
+    connectionRevision: "r1",
+    project: () => ({}),
+    link: () => null,
+  };
+
+  const jobs = productionLuna(db, {
+    inspect: () => ({
+      kind: "active",
+      publisher: "Omnyo",
+      pluginId: "automations",
+      version: "0.1.0",
+      artifact: "builtin",
+      registrationId: "automation",
+      adapter: null,
+    }),
+    activeGrantSession: () => active,
+    luna: {
+      workspace: () => "workspace",
+      inspect: (_project, _source, caller) =>
+        caller === ctx && active ? host : null,
+    },
+  });
+
+  const handlers = createLunaHandlers(db, jobs.platform, () => {});
+
+  const update = {
+    revision: 0,
+    policy: {
+      state: "active",
+      level: "advise",
+      projects: [{ projectId: "editor", sources: [{ kind: "jobs" }] }],
+    } satisfies LunaPolicy,
+  };
+
+  const review = await handlers.luna_review(update, ctx);
+  await handlers.luna_confirm({ ...update, review }, ctx);
+  const scope = jobs.jobScope("owner", "editor")!;
+  expect(scope).toBeTruthy();
+  let revoke = false;
+
+  const read = (offset: number) =>
+    vi.fn((live: LunaScope, actor: Context) => {
+      expect(live).toEqual(scope);
+      expect(actor).toBe(ctx);
+
+      if (revoke) active = false;
+
+      return Array.from({ length: 40 }, (_, i) => {
+        const observedAt = 2 * i + offset;
+
+        return fact("run-" + observedAt, "Run " + observedAt, "running", {
+          observedAt,
+        });
+      });
+    });
+
+  const first = read(0);
+  const second = read(1);
+  jobs.registerJobs(first);
+  jobs.registerJobs(second);
+  const projected = jobs.project(scope, host, ctx);
+
+  if (projected?.kind !== "jobs") throw new Error("Missing jobs");
+  expect(projected.otherRuns.map((job) => job.observedAt)).toEqual(
+    Array.from({ length: 50 }, (_, i) => 79 - i),
+  );
+  expect(jobs.project(scope, host, context())).toBeNull();
+  expect(jobs.project(scope, host, context("other"))).toBeNull();
+  expect(first).toHaveBeenCalledTimes(1);
+  expect(second).toHaveBeenCalledTimes(1);
+  revoke = true;
+  expect(jobs.project(scope, host, ctx)).toBeNull();
+  expect(first).toHaveBeenCalledTimes(2);
+  expect(second).toHaveBeenCalledTimes(1);
 });

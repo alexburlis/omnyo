@@ -1,3 +1,5 @@
+export { discoveryMigration } from "./discovery/store.js";
+
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { createAutomationId, createAutomationRunId } from "./ids.js";

@@ -1,3 +1,5 @@
+import type { DiscoveryRuntime, Occurrence } from "./discovery/runtime.js";
+import type { Rule } from "./discovery/store.js";
 import type { BotMaintenance } from "./bot-maintenance.js";
 import type { BotSchedules } from "./bot-schedules.js";
 import { reviewedAction } from "./data.js";
@@ -22,6 +24,8 @@ import { computeNextScheduledTime } from "./schedule-helpers.js";
 import {
   errorMessage,
   executeAgentRun,
+  runDiscovery,
+  deliverDigest,
   executeScriptRun,
   type AgentRunApi,
   type ScriptRunApi,
@@ -251,12 +255,38 @@ export async function sweepDueAutomations(
     serverHostId: string | null;
     scriptHostRouting?: ScriptHostRouting;
     now?: number;
+    discovery?: {
+      runtime: DiscoveryRuntime;
+      due(now: number, limit: number): Occurrence[];
+      pending(now: number, limit: number): Rule[];
+    };
+
     botSchedules?: BotSchedules;
     workflows?: ReturnType<typeof createWorkflowDispatch>;
     maintenance?: { service: BotMaintenance; signal: AbortSignal };
   },
 ): Promise<void> {
   const now = args.now ?? Date.now();
+
+  if (args.discovery) {
+    const { runtime } = args.discovery;
+
+    for (const slot of args.discovery.due(now, DUE_AUTOMATION_BATCH_SIZE)) {
+      try {
+        await runDiscovery(db, runtime, slot);
+      } catch {
+        api.log.error("Discovery check held. Review the run receipt.");
+      }
+    }
+
+    for (const rule of args.discovery.pending(now, DUE_AUTOMATION_BATCH_SIZE)) {
+      try {
+        await deliverDigest(db, runtime, rule);
+      } catch {
+        api.log.error("Discovery delivery held. Review the delivery receipt.");
+      }
+    }
+  }
 
   if (args.botSchedules) {
     void args.botSchedules

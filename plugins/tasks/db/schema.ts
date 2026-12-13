@@ -447,6 +447,12 @@ export const MIGRATIONS = [
       observed TEXT NOT NULL, head TEXT, reviewed INTEGER, complete INTEGER NOT NULL
     );
   `,
+  `
+    ALTER TABLE projects ADD COLUMN discovery_epoch INTEGER NOT NULL DEFAULT 1;
+    CREATE TRIGGER work_discovery_relink AFTER UPDATE OF linked_app_project_id ON projects
+      WHEN OLD.linked_app_project_id IS NOT NEW.linked_app_project_id
+      BEGIN UPDATE projects SET discovery_epoch=OLD.discovery_epoch+1 WHERE id=NEW.id; END;
+  `,
 ] as const;
 
 export function initializeTasksSchema(
