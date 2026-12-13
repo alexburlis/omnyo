@@ -15,6 +15,11 @@ import {
 const mocks = vi.hoisted(() => ({
   bootPluginFrontends: vi.fn(async () => {}),
   systemConfigData: undefined as unknown,
+  nativeShell: false,
+}));
+
+vi.mock("@/lib/native-shell/native-shell", () => ({
+  isInsideNativeShell: () => mocks.nativeShell,
 }));
 
 vi.mock("@/lib/plugin-frontend-lazy", () => ({
@@ -34,6 +39,7 @@ const flushMicrotasks = () => act(async () => {});
 
 beforeEach(() => {
   vi.useFakeTimers();
+  mocks.nativeShell = false;
   mocks.systemConfigData = { generalSettings: {} };
   resetRouteContentPaintForTest();
   window.history.replaceState(null, "", "/settings");
@@ -100,6 +106,18 @@ describe("usePluginFrontendBoot", () => {
       markRouteContentPainted();
       await vi.advanceTimersByTimeAsync(50);
     });
+    expect(mocks.bootPluginFrontends).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads the mobile chat list while system config is pending", async () => {
+    mocks.nativeShell = true;
+    mocks.systemConfigData = undefined;
+    const { rerender } = renderHook(() => usePluginFrontendBoot());
+    await flushMicrotasks();
+    expect(mocks.bootPluginFrontends).toHaveBeenCalledTimes(1);
+
+    mocks.systemConfigData = {};
+    rerender();
     expect(mocks.bootPluginFrontends).toHaveBeenCalledTimes(1);
   });
 

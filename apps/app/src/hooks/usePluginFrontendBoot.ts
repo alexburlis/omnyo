@@ -8,20 +8,23 @@ import { markPluginFrontendSettleFloorReached } from "../lib/plugin-frontend-boo
 import { bootPluginFrontends } from "../lib/plugin-frontend-lazy";
 import { whenRouteContentPainted } from "../lib/route-content-paint";
 import { getPluginPanelRoutePluginId } from "../lib/route-paths";
+import { isInsideNativeShell } from "../lib/native-shell/native-shell";
 import { useSystemConfig } from "./queries/system-queries";
 
 export const PLUGIN_FRONTEND_SETTLE_FLOOR_MS = 15_000;
 
 export function usePluginFrontendBoot(): void {
   const systemConfig = useSystemConfig();
-  const resolved = systemConfig.data !== undefined;
+
+  const nativeShell = isInsideNativeShell();
+  const ready = nativeShell || systemConfig.data !== undefined;
   useEffect(() => {
-    if (!resolved) return;
+    if (!ready) return;
     const routePluginId = getPluginPanelRoutePluginId(window.location.pathname);
 
     const pathname = window.location.pathname;
 
-    if (routePluginId !== null || pathname === "/") {
+    if (nativeShell || routePluginId !== null || pathname === "/") {
       void bootPluginFrontends();
 
       return;
@@ -37,7 +40,7 @@ export function usePluginFrontendBoot(): void {
         timeoutMs: PLUGIN_FRONTEND_BOOT_TIMEOUT_MS,
       },
     );
-  }, [resolved]);
+  }, [nativeShell, ready]);
   useEffect(() => {
     const timeout = window.setTimeout(
       markPluginFrontendSettleFloorReached,
