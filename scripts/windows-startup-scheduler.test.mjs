@@ -87,6 +87,10 @@ test(
 
     try {
       await mkdir(dist, { recursive: true });
+      await writeFile(
+        join(dist, "state-admission.mjs"),
+        "export function assertInstallationStateForStart() {}",
+      );
       await writeFile(installedInstaller, await readFile(installer));
       await writeFile(
         join(root, "machine-service.json"),
@@ -102,7 +106,7 @@ test(
         `const fs=require('node:fs'); const counter=${JSON.stringify(counter)}; const previous=fs.existsSync(counter)?fs.readFileSync(counter,'utf8').trim().split('\\n').filter(Boolean).length:0; fs.appendFileSync(counter,JSON.stringify({pid:process.pid,start:previous+1})+'\\n'); require('node:http').createServer((_q,r)=>{r.setHeader('content-type','application/json');r.end(JSON.stringify({hostId:${JSON.stringify(hostId)},serverUrl:'https://omnyo.example.invalid',connected:true}));}).listen(${port},'127.0.0.1'); if(previous===0)setTimeout(()=>process.exit(23),1000);`,
       );
       await powershell(
-        `$action=New-ScheduledTaskAction -Execute ${quote(process.execPath)} -Argument ${quote(argumentsLine)} -WorkingDirectory ${quote(root)}; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $principal=New-ScheduledTaskPrincipal -UserId $sid -LogonType S4U -RunLevel Limited; $settings=New-ScheduledTaskSettingsSet -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew; $trigger=New-ScheduledTaskTrigger -Once -At ((Get-Date).AddSeconds(5)) -RepetitionInterval (New-TimeSpan -Minutes 1); Register-ScheduledTask -TaskName ${quote(taskName)} -Action $action -Principal $principal -Settings $settings -Trigger $trigger | Out-Null`,
+        `$action=New-ScheduledTaskAction -Execute ${quote(process.execPath)} -Argument ${quote(argumentsLine)} -WorkingDirectory ${quote(root)}; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $principal=New-ScheduledTaskPrincipal -UserId $sid -LogonType S4U -RunLevel Limited; $settings=New-ScheduledTaskSettingsSet -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew; $trigger=New-ScheduledTaskTrigger -Once -At ((Get-Date).AddSeconds(5)); Register-ScheduledTask -TaskName ${quote(taskName)} -Action $action -Principal $principal -Settings $settings -Trigger $trigger | Out-Null`,
       );
       process.stdout.write(
         "Waiting at most 90 seconds for the native one-minute failure retry.\n",

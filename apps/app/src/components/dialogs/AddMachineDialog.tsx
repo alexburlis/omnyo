@@ -366,6 +366,7 @@ export function ManualMachineSetupView({
       {command === null ? null : (
         <MachineLaunchCommand
           key={command.value}
+          allowStartupChoice
           command={command.value}
           windowsCommand={command.windowsValue}
           expiresAt={command.expiresAt}
@@ -462,6 +463,7 @@ function coarseExpiryAnnouncement(remainingMs: number): string {
 export function MachineLaunchCommand({
   command,
   windowsCommand,
+  allowStartupChoice = false,
   expiresAt,
   shortCommand = null,
   unavailable = false,
@@ -469,19 +471,28 @@ export function MachineLaunchCommand({
 }: {
   command: string;
   windowsCommand: string;
+  allowStartupChoice?: boolean;
   expiresAt: number;
   shortCommand?: ShortEnrollmentCommand | null;
   unavailable?: boolean;
   onRegenerate: () => void;
 }) {
   const [platform, setPlatform] = useState<MachineLaunchPlatform>("posix");
-  const fullCommand = platform === "windows" ? windowsCommand : command;
+  const [signInOnly, setSignInOnly] = useState(false);
+
+  const windowsSetup = (value: string) =>
+    allowStartupChoice && signInOnly
+      ? `& { $prior = $env:OMNYO_WINDOWS_STARTUP; try { $env:OMNYO_WINDOWS_STARTUP = 'sign-in'; ${value} } finally { $env:OMNYO_WINDOWS_STARTUP = $prior } }`
+      : value;
+
+  const fullCommand =
+    platform === "windows" ? windowsSetup(windowsCommand) : command;
 
   const shownCommand =
     shortCommand === null
       ? fullCommand
       : platform === "windows"
-        ? shortCommand.windowsCommand
+        ? windowsSetup(shortCommand.windowsCommand)
         : shortCommand.command;
 
   const { copied, copy } = useClipboardCopy({ text: shownCommand });
@@ -512,6 +523,23 @@ export function MachineLaunchCommand({
           </span>
         ) : null}
       </div>
+      {platform === "windows" && allowStartupChoice ? (
+        <div className="space-y-1 border-b border-border px-3 py-2 text-xs">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={!signInOnly}
+              onChange={(event) => setSignInOnly(!event.target.checked)}
+            />
+            Start before sign-in
+          </label>
+          <p className="text-subtle-foreground">
+            {signInOnly
+              ? "Copy this command for setup without administrator approval. Omnyo starts when you sign in."
+              : "Approve setup once in Windows. Omnyo runs with limited permissions after each restart."}
+          </p>
+        </div>
+      ) : null}
       {shortCommand === null ? (
         <pre className="overflow-x-auto whitespace-pre-wrap break-all p-3 font-mono text-xs text-foreground">
           {shownCommand}
@@ -531,6 +559,7 @@ export function MachineLaunchCommand({
             {shownCommand}
           </pre>
           {shortCommand.pageUrl === undefined ||
+          (platform === "windows" && signInOnly) ||
           expired ||
           unavailable ? null : (
             <p className="px-3 pb-3 text-xs text-subtle-foreground">

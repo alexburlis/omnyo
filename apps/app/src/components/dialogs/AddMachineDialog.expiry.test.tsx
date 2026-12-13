@@ -46,6 +46,53 @@ describe("MachineLaunchCommand", () => {
     expect(screen.getByText("Run in PowerShell")).toBeTruthy();
   });
 
+  it("offers one-time approval by default and scopes sign-in only to both Windows commands", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+
+    try {
+      render(
+        <MachineLaunchCommand
+          allowStartupChoice
+          command={COMMAND}
+          windowsCommand="irm full | iex"
+          shortCommand={{
+            command: "short",
+            windowsCommand: "irm short | iex",
+            code: "AB12-CD34",
+            expiresAt: 60000,
+          }}
+          expiresAt={60000}
+          onRegenerate={() => {}}
+        />,
+      );
+      fireEvent.click(screen.getByRole("radio", { name: "Windows" }));
+      expect(screen.getByText("irm short | iex")).toBeTruthy();
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: "Start before sign-in" }),
+      );
+
+      for (const [name, url] of [
+        ["Copy", "short"],
+        ["Copy full command", "full"],
+      ] as const) {
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name }));
+        });
+        expect(writeText).toHaveBeenLastCalledWith(
+          expect.stringContaining(
+            `$env:OMNYO_WINDOWS_STARTUP = 'sign-in'; irm ${url} | iex`,
+          ),
+        );
+      }
+
+      fireEvent.click(screen.getByRole("radio", { name: "macOS or Linux" }));
+      expect(screen.getByText("short")).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("counts the remaining time down while the command is still valid", () => {
     render(
       <MachineLaunchCommand

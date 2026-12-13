@@ -1,0 +1,303 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import * as installer from "../apps/server/src/assets/install-machine-windows.mjs";
+
+const service = {
+  hostId: "host_fixture",
+  serverUrl: "https://example.invalid",
+};
+
+const connected = {
+  ...service,
+  instanceId: "worker-1",
+  runtimeVersion: "1.2.3",
+  automaticUpdates: true,
+  connected: true,
+  admission: {
+    held: false,
+    directProbe: false,
+    activation: false,
+    blockers: [],
+    activity: {
+      commands: 0,
+      runtimes: 0,
+      terminals: 0,
+      pluginHosts: 0,
+      interactions: 0,
+    },
+  },
+  update: { phase: "idle" },
+};
+
+test("new machines default to boot, existing owners and no-admin choice survive reconnect", () => {
+  assert.equal(installer.startupMode(null, undefined), "boot");
+  assert.equal(installer.startupMode(null, "sign-in"), "sign-in");
+  assert.equal(installer.startupMode(service, undefined), "preserve");
+  const boot = { ...service, startupOwner: { mode: "boot" } };
+  assert.equal(installer.startupMode(boot, undefined), "preserve");
+  assert.throws(() => installer.startupMode(boot, "sign-in"));
+  assert.throws(() => installer.startupMode(null, "unexpected"));
+  assert.equal(
+    installer.parseArguments([
+      "--enable-unattended",
+      "--host-id",
+      service.hostId,
+    ]).action,
+    "enable-unattended",
+  );
+  assert.throws(() =>
+    installer.parseArguments(["--enable-unattended", "--bootstrap-env", "X"]),
+  );
+});
+
+test("migration refuses unknown, busy, stale and updating workers", () => {
+  installer.assertMigrationIdle(service, connected);
+  installer.assertMigrationIdle(service, {
+    ...connected,
+    update: { phase: "current" },
+  });
+
+  for (const status of [
+    null,
+    { ...connected, admission: {} },
+    { ...connected, admission: { ...connected.admission, activity: {} } },
+    { ...connected, hostId: "another" },
+    { ...connected, serverUrl: "https://another.invalid" },
+    { ...connected, connected: false },
+    { ...connected, automaticUpdates: false },
+    { ...connected, update: { phase: "installing" } },
+    { ...connected, admission: { ...connected.admission, held: true } },
+    {
+      ...connected,
+      admission: { ...connected.admission, blockers: ["direct_probe"] },
+    },
+    {
+      ...connected,
+      admission: {
+        ...connected.admission,
+        activity: { ...connected.admission.activity, terminals: 1 },
+      },
+    },
+  ])
+    assert.throws(() => installer.assertMigrationIdle(service, status));
+});
+
+function fixture(failure) {
+  const events = [];
+
+  const effects = Object.fromEntries(
+    [
+      "checkIdle",
+      "register",
+      "stopPrevious",
+      "startAndVerify",
+      "retireSignIn",
+      "removeTask",
+      "restorePrevious",
+    ].map((key) => [
+      key,
+      async () => {
+        events.push(key);
+
+        if (
+          failure === key ||
+          (failure === "lateWork" && key === "checkIdle" && events.length > 1)
+        )
+          throw new Error(failure);
+      },
+    ]),
+  );
+
+  return { events, effects };
+}
+
+test("UAC cancellation or activity during approval leaves the old worker running", async () => {
+  for (const failure of ["register", "lateWork"]) {
+    const { events, effects } = fixture(failure);
+    await assert.rejects(
+      installer.activateBootTask("migrate", effects),
+      new RegExp(failure),
+    );
+    assert.deepEqual(
+      events,
+      failure === "register"
+        ? ["checkIdle", "register"]
+        : ["checkIdle", "register", "checkIdle", "removeTask"],
+    );
+  }
+});
+
+test("the old sign-in owner is retired only after the new worker proves readiness", async () => {
+  const { events, effects } = fixture();
+  await installer.activateBootTask("migrate", effects);
+  assert.deepEqual(events, [
+    "checkIdle",
+    "register",
+    "checkIdle",
+    "stopPrevious",
+    "startAndVerify",
+    "retireSignIn",
+  ]);
+  const failed = fixture("startAndVerify");
+  await assert.rejects(
+    installer.activateBootTask("migrate", failed.effects),
+    /startAndVerify/,
+  );
+  assert.deepEqual(failed.events.slice(-3), [
+    "startAndVerify",
+    "removeTask",
+    "restorePrevious",
+  ]);
+  const fresh = fixture("startAndVerify");
+  await assert.rejects(installer.activateBootTask("new", fresh.effects));
+  assert.deepEqual(fresh.events, ["register", "startAndVerify", "removeTask"]);
+});
+
+const profile = String.raw`C:\Users\Test & Example\.omnyo-machines\local`;
+
+const sid = "S-1-5-21-1234-5678-9876-1001";
+
+test("reboot uses one limited worker without a logon trigger, battery cutoff or time limit", () => {
+  const task = installer.bootTaskXml(profile, service.hostId, sid);
+  assert.match(task, /<BootTrigger><Enabled>true/);
+  assert.match(task, /<LogonType>S4U<\/LogonType><RunLevel>LeastPrivilege/);
+  assert.doesNotMatch(
+    task,
+    /LogonTrigger|HighestAvailable|Password|OMNYO_ENROLLMENT/,
+  );
+  assert.match(task, /<MultipleInstancesPolicy>IgnoreNew/);
+  assert.match(task, /<ExecutionTimeLimit>PT0S/);
+  assert.match(task, /<StopIfGoingOnBatteries>false/);
+  assert.match(task, /<RestartOnFailure><Interval>PT1M<\/Interval><Count>999/);
+  assert.match(task, /Test &amp; Example/);
+  assert.match(task, /"--run" "--host-id" "host_fixture"/);
+  assert.throws(() =>
+    installer.bootTaskXml(profile, service.hostId, "S-1-5-18"),
+  );
+  assert.throws(() => installer.bootTaskXml(profile, 'a" --uninstall', sid));
+});
+
+function powershell(script, variables = {}) {
+  return execFileSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `$ErrorActionPreference='Stop'; ${script}`,
+    ],
+    {
+      encoding: "utf8",
+      windowsHide: true,
+      env: { ...process.env, ...variables },
+    },
+  ).trim();
+}
+
+test(
+  "Windows parses the actual boot definition without registering a task",
+  { skip: process.platform !== "win32" },
+  () => {
+    const xml = installer.bootTaskXml(
+      profile,
+      service.hostId,
+      powershell(
+        "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+      ),
+    );
+
+    const actual = JSON.parse(
+      powershell(
+        `
+    $scheduler=New-Object -ComObject Schedule.Service
+    $scheduler.Connect()
+    $task=$scheduler.NewTask(0)
+    $task.XmlText=$env:WORKER_XML
+    @{trigger=$task.Triggers.Item(1).Type;restart=$task.Settings.RestartCount;account=$task.Principal.LogonType;level=$task.Principal.RunLevel;dir=$task.Actions.Item(1).WorkingDirectory} | ConvertTo-Json -Compress`,
+        { WORKER_XML: xml },
+      ),
+    );
+
+    assert.deepEqual(actual, {
+      trigger: 8,
+      restart: 999,
+      account: 2,
+      level: 0,
+      dir: profile,
+    });
+  },
+);
+
+test(
+  "the same enrolled worker reconnected after a real Windows reboot",
+  {
+    skip: process.platform !== "win32" || !process.env.OMNYO_REBOOT_PROFILE,
+  },
+  (context) => {
+    const root = process.env.OMNYO_REBOOT_PROFILE;
+
+    const current = JSON.parse(
+      readFileSync(join(root, "machine-service.json"), "utf8"),
+    );
+
+    assert.equal(current.startupOwner?.mode, "boot");
+
+    const boot = Number(
+      powershell(
+        "(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks.ToString()",
+      ),
+    );
+
+    assert.ok(Number.isFinite(boot) && boot > 0);
+    const key = `${current.hostId}/${current.startupOwner.taskName}/`;
+    const prior = process.env.OMNYO_PRIOR_BOOT;
+    execFileSync(
+      process.execPath,
+      [
+        fileURLToPath(
+          new URL(
+            "../apps/server/src/assets/install-machine-windows.mjs",
+            import.meta.url,
+          ),
+        ),
+        "--check-startup",
+        "--host-id",
+        current.hostId,
+        "--data-dir",
+        root,
+      ],
+      { stdio: "inherit" },
+    );
+
+    if (!prior) {
+      console.log(`Before restarting, record OMNYO_PRIOR_BOOT=${key}${boot}`);
+
+      return context.skip(
+        "Recorded the baseline. Verification needs a later boot.",
+      );
+    }
+
+    assert.ok(
+      prior.startsWith(key),
+      "The machine or task changed during reboot",
+    );
+    const previous = Number(prior.slice(key.length));
+    assert.ok(previous > 0 && boot > previous, "No new Windows boot observed");
+
+    const elapsed = Number(
+      powershell(
+        `$os=Get-CimInstance Win32_OperatingSystem; ((Get-ScheduledTaskInfo -TaskPath '\\' -TaskName $env:WORKER_TASK).LastRunTime - $os.LastBootUpTime).TotalSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)`,
+        { WORKER_TASK: current.startupOwner.taskName },
+      ),
+    );
+
+    assert.ok(
+      elapsed >= 0 && elapsed < 300,
+      "The worker did not launch during boot",
+    );
+  },
+);
