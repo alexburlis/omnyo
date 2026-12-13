@@ -1,3 +1,6 @@
+import { createKnowledgeCore } from "../../src/services/threads/knowledge-selection.js";
+import { invokingToolScope } from "../../src/services/plugins/plugin-tool-calls.js";
+import { z } from "zod";
 import { availableModelFixture } from "../helpers/available-models.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
@@ -161,6 +164,11 @@ it
       const { api, harness } = fake;
       const clock = vi.spyOn(Date, "now");
 
+      const memory =
+        scenario === "private"
+          ? createFakePluginHost({ pluginId: "memory" })
+          : null;
+
       try {
         const [automation, personal, codex, gitHost] = await Promise.all([
           vi.importActual<{ default(api: PluginApi): Promise<void> }>(
@@ -188,6 +196,7 @@ it
           "provider-codex",
           "account-pool",
           "environment-personal-workspace",
+          ...(memory ? ["memory"] : []),
         ];
 
         const rows = ids.map((id) => ({
@@ -207,13 +216,19 @@ it
           rootDir: "/builtin/" + id,
         }));
 
+        let memoryAllowed = true;
+
         const registry = createBotSourceRegistry({
+          knowledgeCore: createKnowledgeCore(h.db),
           installed: (id) => rows.find((r) => r.id === id),
           active: (id) => ({
             handle: rows.find((r) => r.id === id),
             status: "running",
           }),
-          checkScope: () => "allowed",
+          checkScope: ({ operation }) =>
+            operation === "memory.read" && !memoryAllowed
+              ? "host-policy"
+              : "allowed",
           activeGrantSession: () => true,
           catalog: ids.map((id) => ({ pluginId: id, name: id })),
         });
@@ -309,6 +324,17 @@ it
                 );
               },
             });
+
+          if (row.id === "memory" && memory) {
+            const plugin = await vi.importActual<{
+              default(api: PluginApi): Promise<void>;
+            }>(path("memory/server"));
+
+            await plugin.default({
+              ...memory.api,
+              experimental_botSources: registration.directory,
+            });
+          }
 
           if (row.id === "automations") {
             harness.sdk.stub("threads.get", async () => source);
@@ -1455,6 +1481,42 @@ it
           return;
         }
 
+        const readKnowledge = () =>
+          memory?.harness.callRpc("botMemoryList", { target, query: {} }, ctx);
+
+        if (memory) {
+          const invoke = (method: string, input: unknown) =>
+            memory.harness.callRpc(method, input, ctx);
+
+          const intent = await invoke("botMemoryDraft", {
+            target,
+            draft: {
+              subject: "Review",
+              property: "Build",
+              kind: "fact",
+              value: "Only for manual lookup",
+              summary: "Private build preference",
+              conditions: "",
+              exception: "",
+              expected: null,
+              reason: "Owner reviewed",
+            },
+          });
+
+          const { digest } = z
+            .object({ digest: z.string() })
+            .parse(await invoke("botMemoryPreview", { target, intent }));
+
+          await invoke("botMemoryConfirm", {
+            target,
+            intent,
+            digest,
+            resolve: [],
+            operationKey: randomUUID(),
+          });
+          expect(await readKnowledge()).toMatchObject({ total: 1 });
+        }
+
         const first = await ask(draft);
         expect(
           first.requests[0],
@@ -1512,6 +1574,39 @@ it
         const id = first.requests[0]!.threadId;
         expect(next.requests[1]!.threadId).toEqual(id);
         expect(isPrivateBotThread(h.db, id)).toBe(true);
+
+        if (memory) {
+          const context = { threadId: id, projectId: project.id };
+          const registered = memory.harness.registrations;
+          expect(registered.instructionProvider?.(context)).toBeNull();
+
+          for (const name of ["bot_memory_search", "bot_memory_detail"]) {
+            expect(registered.agentTools.some((t) => t.name === name)).toBe(
+              true,
+            );
+            expect(() => invokingToolScope(h.db, context, name)).toThrow(
+              "Protected tool access is unavailable",
+            );
+          }
+
+          expect(
+            h.db
+              .select()
+              .from(botReservations)
+              .all()
+              .map((row) => row.intent.route.tools),
+          ).toEqual([[], []]);
+          expect(await readKnowledge()).toMatchObject({
+            total: 1,
+            items: [{ version: 1, uses: null }],
+          });
+          memoryAllowed = false;
+          await expect(readKnowledge()).rejects.toThrow();
+          expect(() =>
+            invokingToolScope(h.db, context, "bot_memory_detail"),
+          ).toThrow("Protected tool access is unavailable");
+        }
+
         expect(getThread(h.db, id)?.projectId).toBe(project.id);
         expect((await h.app.request("/api/v1/threads/" + id)).status).toBe(404);
         expect(() =>
@@ -2725,6 +2820,7 @@ it
         expect(turns).toHaveLength(6);
       } finally {
         clock.mockRestore();
+        await memory?.harness.dispose();
         await harness.dispose();
       }
     }),

@@ -53,6 +53,7 @@ import { botAccessMigration } from "./bot-access-store.js";
 import { assignmentPolicy } from "./bot-access-policy.js";
 import { createBotAccess } from "./bot-access.js";
 import { botHomeMigration, createBotHomes } from "./bot-home.js";
+import { knowledgeAssignments } from "./bot-knowledge-assignments.js";
 import { privateHomePorts } from "./private-ask.js";
 import { botHomeContract } from "./bot-home-contract.js";
 import {
@@ -162,6 +163,7 @@ export async function installAutomations(
   api.experimental_botSources?.registerReader?.(
     access.reader,
     access.githubWatch,
+    knowledgeAssignments(db),
   );
 
   api.rpc.register(botAccessContract, access.handlers, {

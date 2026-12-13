@@ -1,3 +1,4 @@
+import { createKnowledgeCore } from "../threads/knowledge-selection.js";
 import { deriveLocalCliAuthToken } from "@omnyo/config/local-auth";
 import { verifyBuiltinPluginArtifact } from "./builtin-plugin-artifacts.js";
 import {
@@ -533,6 +534,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   >();
 
   const botSources = createBotSourceRegistry({
+    knowledgeCore: createKnowledgeCore(deps.db),
     checkScope({ principalId, projectId, hostId, operation }) {
       const principal = { userId: principalId, role: "owner" as const };
 

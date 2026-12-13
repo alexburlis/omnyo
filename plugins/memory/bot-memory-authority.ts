@@ -1,0 +1,202 @@
+import type { BotSourceDirectory, PluginApi } from "@omnyo/plugin-sdk";
+import { selectionSchema, type MemoryTarget } from "./bot-memory-contract.js";
+import {
+  factId,
+  hash,
+  targetMatches,
+  type MemoryAccess,
+} from "./bot-memory-data.js";
+import type { MemoryOwner } from "./bot-memory-owner.js";
+import { editDigest, type MemoryPorts } from "./bot-memory-rpc.js";
+
+type Directory = NonNullable<BotSourceDirectory["knowledge"]>;
+
+type Assignment = ReturnType<Directory["assignments"]>[number];
+
+function revision(a: Assignment) {
+  return hash([a.profileId, a.profileRevision, a.assignmentRevision]);
+}
+
+export function assignmentMemory(
+  api: PluginApi,
+  directory: Directory,
+): MemoryPorts {
+  function resolve(owner: MemoryOwner, target: MemoryTarget, reader = false) {
+    const { ownerKey, ownerUserId } = owner;
+
+    const find = () =>
+      directory
+        .assignments(ownerKey, ownerUserId)
+        .find((a) => targetMatches(a, target));
+
+    const a = find();
+
+    if (!a || (reader && !a.active)) return null;
+    const version = revision(a);
+
+    const access: MemoryAccess = {
+      actor: ownerUserId,
+      installationLimit: 32 * 1024 * 1024,
+      authority: reader ? "reader" : owner.admin ? "admin" : "owner",
+      revision: version,
+      scope: {
+        workspaceId: ownerKey,
+        projectId: a.projectId,
+        assignmentId: a.assignmentId,
+        botId: a.profileId,
+        generation: a.generation,
+        audienceKind: "owner",
+        audience: "private",
+        epoch: a.generation,
+      },
+      current() {
+        if (!directory.ready()) return false;
+        const live = find();
+
+        return (
+          !!live &&
+          live.registration === a.registration &&
+          (!reader || live.active) &&
+          revision(live) === version
+        );
+      },
+      authorized(e) {
+        if (e.issuer === "chat" && e.proof === "selection") {
+          const [threadId, messageId, extra] = e.object.split("#msg=");
+
+          if (extra !== undefined || !/^\d+:\d+$/u.test(e.authorization))
+            return false;
+          const [start, end] = e.authorization.split(":").map(Number);
+
+          const pick = selectionSchema.safeParse({
+            threadId,
+            messageId,
+            start,
+            end,
+            revision: e.revision,
+            digest: e.digest,
+          });
+
+          return (
+            pick.success &&
+            !!directory.selection?.(ownerUserId, a.projectId, pick.data)
+          );
+        }
+
+        return (
+          e.issuer === "owner" &&
+          e.proof === "explicit-edit" &&
+          e.authorization === ownerUserId &&
+          e.digest === e.revision
+        );
+      },
+      invalidate() {
+        api.realtime.publish(
+          "bot-knowledge-changed",
+          {},
+          { userIds: [ownerUserId] },
+        );
+      },
+    };
+
+    return { access, name: a.name, project: a.project };
+  }
+
+  return {
+    ready: directory.ready,
+    protectedThread: directory.protectedThread,
+    destinations({ ownerKey, ownerUserId }) {
+      return directory
+        .assignments(ownerKey, ownerUserId)
+        .map(({ assignmentId, projectId, generation }) => ({
+          assignmentId,
+          projectId,
+          generation,
+        }));
+    },
+    owner: resolve,
+    selection(access, pick) {
+      if (!access.current()) return null;
+
+      return (
+        directory.selection?.(access.actor, access.scope.projectId, pick) ??
+        null
+      );
+    },
+    verifyIntent(_caller, a, intent) {
+      if (
+        intent.kind !== "learn" ||
+        intent.operation !== "save" ||
+        intent.inputs.length !== 0 ||
+        intent.outputs.length !== 1
+      )
+        return false;
+      const { expected, fact } = intent.outputs[0]!;
+
+      const e = fact.evidence[0];
+
+      return (
+        fact.evidence.length === 1 &&
+        !!e &&
+        e.issuer === "owner" &&
+        a.authorized(e) &&
+        e.object === factId(fact) &&
+        editDigest(a, fact, expected, intent.reason) === e.digest
+      );
+    },
+    reader(call) {
+      const scope = call.protectionScope;
+
+      if (!scope || scope.audience !== "private") return null;
+      const ownerUserId = directory.readerOwner(call);
+
+      if (!ownerUserId) return null;
+
+      const result = resolve(
+        { ownerKey: scope.workspaceId, ownerUserId },
+        {
+          projectId: call.projectId,
+          assignmentId: scope.assignmentId,
+          generation: scope.generation,
+        },
+        true,
+      );
+
+      return result?.access.scope.botId === scope.botId ? result.access : null;
+    },
+    sources: {
+      resolveSource(scope) {
+        if (
+          scope.accountId !== "owner" ||
+          scope.organizationId !== "local" ||
+          scope.hostId !== "coordinator" ||
+          scope.audience !== "private"
+        )
+          return null;
+
+        const owner = {
+          ownerKey: scope.workspaceId,
+          ownerUserId: scope.principalId,
+        };
+
+        const result = resolve(owner, scope, true);
+
+        if (!result || result.access.scope.botId !== scope.profileId)
+          return null;
+        const now = Date.now();
+
+        return {
+          access: result.access,
+          accountId: "owner",
+          accountLabel: "Private",
+          organizationId: "local",
+          resourceId: scope.resourceId,
+          resourceLabel: result.project,
+          connectionRevision: result.access.revision,
+          validatedAt: now,
+          validUntil: now + 60000,
+        };
+      },
+    },
+  };
+}

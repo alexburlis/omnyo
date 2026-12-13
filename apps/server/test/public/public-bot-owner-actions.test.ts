@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createApp } from "../../src/server.js";
+import { verifyInstalledKnowledge } from "../helpers/bot-knowledge.js";
 import { installProjectMemory } from "../helpers/bot-memory.js";
 import { activeBotGrantSession } from "../../src/services/system/bot-access.js";
 import { LOCAL_OWNER_USER_ID } from "../../src/request-context.js";
@@ -812,6 +813,7 @@ it("enforces owner tiers on the installed Automations RPC and reloads a personal
     });
     expect((await rpc(client(h), "bot_home_inspect", target)).ok).toBe(false);
     const resourceId = await installProjectMemory(h);
+    await verifyInstalledKnowledge(h, target, a.send, client(h).send);
 
     const key = {
       projectId: personal.projectId,

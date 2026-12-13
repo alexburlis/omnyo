@@ -2154,14 +2154,45 @@ export function createPluginApi(options: {
             },
           },
         }),
-        registerReader(reader, watch) {
+        ...(botSources.knowledge && {
+          knowledge: {
+            ready: () => isActive() && botSources.knowledge!.ready(),
+            assignments(workspaceId, principalId) {
+              verifiedRegistration("memory");
+
+              return botSources.knowledge!.assignments(
+                workspaceId,
+                principalId,
+              );
+            },
+            protectedThread(id) {
+              verifiedRegistration("memory");
+
+              return botSources.knowledge!.protectedThread(id);
+            },
+            readerOwner(call) {
+              verifiedRegistration("memory");
+
+              return botSources.knowledge!.readerOwner(call);
+            },
+            selection(owner, projectId, span) {
+              verifiedRegistration("memory");
+
+              return (
+                botSources.knowledge!.selection?.(owner, projectId, span) ??
+                null
+              );
+            },
+          },
+        }),
+        registerReader(reader, watch, knowledge) {
           assertLive();
 
           if (isActive())
             throw new Error(
               "Register the bot read owner during initialization.",
             );
-          botSources.registerReader(reader, watch);
+          botSources.registerReader(reader, watch, knowledge);
         },
         read(request) {
           assertLive();

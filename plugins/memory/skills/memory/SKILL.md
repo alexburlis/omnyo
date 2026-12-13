@@ -9,7 +9,18 @@ This plugin is provider-independent. When diagnosing duplicate or conflicting
 memories, check whether provider-native memory is also enabled.
 
 The memory plugin automatically injects a compact index of global memories and
-memories for the current Omnyo project. The index contains summaries only.
+memories for the current Omnyo project. Core caches this summary index per thread.
+Search again for current values after changes.
+
+## Protected bot requests
+
+Use only the current assignment's `bot_memory_search` and
+`bot_memory_detail` tools when available. They check live scope and evidence.
+If a required source is unavailable, say so and hold that request. Never use
+the ordinary catalog, CLI, another project or provider memory as a substitute.
+The interactive owner reviews private edits in Bot knowledge. Revert creates a
+new revision. Forget withdraws recall and retains restricted history for undo.
+A fact grants no permission to act. The CLI guidance below is for ordinary chats.
 
 ## Retrieve progressively
 
@@ -24,8 +35,7 @@ Do not load every memory. Stop after the relevant records are clear.
 
 ## Save durable learning
 
-The agent may proactively write memory when information is likely to help in a
-future thread and is costly or error-prone to rediscover.
+Save only when the user asks. Keep verified facts that will help future work.
 
 Use project scope for repository-specific information:
 

@@ -1,3 +1,8 @@
+import {
+  BotKnowledgeSettings,
+  BotKnowledgePanel,
+} from "./bot-knowledge-panel.js";
+import { RememberPanel, openRemember, rememberAction } from "./bot-remember.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   definePluginApp,
@@ -422,17 +427,20 @@ function MemorySettings() {
   };
 
   return (
-    <MemorySettingsView
-      memories={memories}
-      loading={loading}
-      error={error}
-      editingId={editingId}
-      onToggleEdit={(memory) =>
-        setEditingId((current) => (current === memory.id ? null : memory.id))
-      }
-      onDelete={deleteMemory}
-      onSaved={saveMemory}
-    />
+    <>
+      <BotKnowledgeSettings />
+      <MemorySettingsView
+        memories={memories}
+        loading={loading}
+        error={error}
+        editingId={editingId}
+        onToggleEdit={(memory) =>
+          setEditingId((current) => (current === memory.id ? null : memory.id))
+        }
+        onDelete={deleteMemory}
+        onSaved={saveMemory}
+      />
+    </>
   );
 }
 
@@ -508,6 +516,15 @@ export function MemorySettingsView({
 }
 
 export default definePluginApp((app) => {
+  app.slots.threadPanelAction({ ...rememberAction, component: RememberPanel });
+  app.slots.messageAction({ ...rememberAction, run: openRemember });
+  app.slots.navPanel({
+    id: "knowledge",
+    title: "Bot knowledge",
+    icon: "Brain",
+    path: "knowledge",
+    component: BotKnowledgePanel,
+  });
   app.slots.settingsSection({
     id: "memory",
     title: "Memory",

@@ -1,5 +1,8 @@
+import { createMemorySource, memoryOperation } from "./bot-memory-source.js";
+import type { MemoryPorts } from "./bot-memory-rpc.js";
 import { randomUUID } from "node:crypto";
 import type {
+  BotSourceAdapter,
   BotSourceScope,
   BotSourceCall,
   PluginApi,
@@ -13,8 +16,32 @@ export const memoryReadMigration = `CREATE TABLE memory_bot_reads(
 
 type Database = ReturnType<PluginApi["storage"]["database"]>;
 
-export function registerMemorySource(api: PluginApi, db: Database) {
+export function registerMemorySource(
+  api: PluginApi,
+  db: Database,
+  ports: MemoryPorts | null,
+) {
   if (!api.experimental_botSources) return;
+  let active = true;
+  api.onDispose(() => {
+    active = false;
+  });
+  const owner = ports?.sources;
+
+  const ready = () =>
+    active && !!owner && ports?.sources === owner && ports.ready();
+
+  const privateSource = owner
+    ? createMemorySource(db, (scope) => owner.resolveSource(scope), ready)
+    : null;
+
+  const privateReceipts = db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_source_receipts'",
+    )
+    .get()
+    ? db.prepare("SELECT 1 FROM bot_source_receipts WHERE operation=?")
+    : null;
 
   const metadata = db.prepare<
     [string, string],
@@ -23,17 +50,19 @@ export function registerMemorySource(api: PluginApi, db: Database) {
     "SELECT name,version FROM memories WHERE id=? AND scope='project' AND project_id=? AND deleted_at IS NULL",
   );
 
-  function entry(scope: BotSourceScope) {
-    if (
-      scope.operation !== "memory.read" ||
-      scope.audience !== "private" ||
-      scope.unattended ||
-      scope.accountId !== "workspace" ||
-      scope.organizationId !== scope.projectId
-    )
-      return;
+  function projectScope(scope: BotSourceScope) {
+    return (
+      scope.operation === "memory.read" &&
+      scope.audience === "private" &&
+      !scope.unattended &&
+      scope.accountId === "workspace" &&
+      scope.organizationId === scope.projectId
+    );
+  }
 
-    return metadata.get(scope.resourceId, scope.projectId);
+  function entry(scope: BotSourceScope) {
+    if (projectScope(scope))
+      return metadata.get(scope.resourceId, scope.projectId);
   }
 
   function check(
@@ -46,6 +75,9 @@ export function registerMemorySource(api: PluginApi, db: Database) {
     if (!row || revision !== String(row.version))
       throw new Error("Review the current memory.");
     authorize();
+
+    if (!active || entry(scope)?.version !== row.version)
+      throw new Error("Memory unavailable.");
 
     return row.version;
   }
@@ -88,15 +120,8 @@ export function registerMemorySource(api: PluginApi, db: Database) {
     );
   }
 
-  api.experimental_botSources.register({
+  const project: BotSourceAdapter = {
     contract: "scoped-read-v1",
-    resources(projectId) {
-      return db
-        .prepare<[string], { id: string; name: string }>(
-          "SELECT id,name FROM memories WHERE project_id=? AND scope='project' AND deleted_at IS NULL ORDER BY name",
-        )
-        .all(projectId);
-    },
     async describe(scope) {
       const row = entry(scope);
 
@@ -118,9 +143,6 @@ export function registerMemorySource(api: PluginApi, db: Database) {
     },
     async test(scope, revision, authorize) {
       check(scope, revision, authorize);
-
-      if (!metadata.get(scope.resourceId, scope.projectId))
-        throw new Error("Memory unavailable.");
     },
     async read(call, authorize) {
       return db
@@ -163,6 +185,63 @@ export function registerMemorySource(api: PluginApi, db: Database) {
       if (!row) return "unknown";
 
       return row.receipt ? { receiptId: row.receipt } : "cancelled";
+    },
+  };
+
+  function issuer(scope: BotSourceScope) {
+    if (!active || scope.operation !== "memory.read" || !scope.accountId)
+      return null;
+
+    if (scope.accountId === "workspace") return project;
+
+    return ready() ? privateSource : null;
+  }
+
+  function forCall(call: BotSourceCall) {
+    const source = issuer(call.scope);
+
+    if (!source || (source === project && !projectScope(call.scope)))
+      throw new Error("Memory unavailable.");
+
+    const conflict =
+      source === project
+        ? privateReceipts?.get(memoryOperation(call))
+        : find.get(call.scope.principalId, call.operationKey);
+
+    if (conflict) throw new Error("Memory read changed.");
+
+    return source;
+  }
+
+  api.experimental_botSources.register({
+    contract: "scoped-read-v1",
+    resources(projectId) {
+      if (!active) throw new Error("Memory unavailable.");
+
+      return db
+        .prepare<[string], { id: string; name: string }>(
+          "SELECT id,name FROM memories WHERE project_id=? AND scope='project' AND deleted_at IS NULL ORDER BY name",
+        )
+        .all(projectId);
+    },
+    async describe(scope) {
+      return issuer(scope)?.describe(scope) ?? { kind: "unavailable" as const };
+    },
+    async test(scope, revision, authorize) {
+      const source = issuer(scope);
+
+      if (!source) throw new Error("Memory unavailable.");
+
+      return source.test(scope, revision, authorize);
+    },
+    async read(call, authorize) {
+      return forCall(call).read(call, authorize);
+    },
+    async cancel(call) {
+      return forCall(call).cancel(call);
+    },
+    async reconcile(call) {
+      return forCall(call).reconcile(call);
     },
   });
 }

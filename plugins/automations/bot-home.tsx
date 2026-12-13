@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useRpc, experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
+import { BotKnowledgeLink } from "./src/bot-knowledge-link.js";
 import { Button } from "@/components/ui/button";
 import type {
   botHomeContract,
@@ -434,6 +435,7 @@ function PrivateHome({ target, selection, sourceThreadId }: Props) {
                   Private Ask uses the role and selected text. Skill files and
                   memory stay out of this session.
                 </p>
+                <BotKnowledgeLink target={target} />
               </>
             )}
             {section === "Access" && (

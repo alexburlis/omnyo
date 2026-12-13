@@ -140,6 +140,9 @@ Read the installed declarations for exact current signatures.
   plugin register one `BotSourceAdapter` for scoped reads. The current Automations
   owner can inspect a `BotSourceRegistration`, check the grant session and
   register a `BotSourceReader`. Only the active issuer can request its own read.
+  The bundled Memory issuer uses `knowledge` for current assignments, protected
+  thread identity and exact message selections. Automations supplies assignment
+  revisions through `registerReader`. Core checks project access on each read.
   Workspace GitHub uses `githubWatch` to list and recheck private pull request
   grants. Each refresh still needs a scoped read. A watch cannot start a worker.
 - `BotEvidenceOwner` checks the current assignment and authorized sources for a private suggestion. `WorkEvidenceOwner` verifies a Work reference in the same scope and checks whether Work already accepted the decision.

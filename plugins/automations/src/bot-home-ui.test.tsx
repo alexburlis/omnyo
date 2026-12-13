@@ -21,10 +21,18 @@ const rpc = vi.hoisted(() => ({ call: vi.fn() }));
 
 const navigate = vi.hoisted(() => vi.fn());
 
+const plugins = vi.hoisted(() => ({ list: vi.fn(), callRpc: vi.fn() }));
+
+const openPath = vi.hoisted(() => vi.fn());
+
 vi.mock("@omnyo/plugin-sdk/app", () => ({
   useRpc: () => rpc,
   useComposer: () => ({ scope: { kind: "thread", threadId: "shared" } }),
-  experimental_useAppNavigate: () => ({ toPluginPanel: navigate }),
+  useSdk: () => ({ plugins }),
+  experimental_useAppNavigate: () => ({
+    toPluginPanel: navigate,
+    experimental_navigateToPath: openPath,
+  }),
 }));
 
 afterEach(() => {
@@ -242,4 +250,61 @@ it("shows uncertainty and files once, drops the answer on revocation and preserv
   await waitFor(() => expect(screen.queryByText("granted answer")).toBeNull());
   expect(field.value).toBe("draft");
   expect(screen.getAllByRole("status")).toHaveLength(1);
+});
+
+it("checks setup and the exact assignment before opening private knowledge without sending a question", async () => {
+  rpc.call.mockResolvedValue(base);
+
+  const memory = {
+    id: "memory",
+    enabled: true,
+    official: true,
+    status: "running",
+    app: { hasApp: true, bundle: { compatible: true } },
+  };
+
+  render(<BotHome target={target} />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Knowledge" }));
+
+  const open = () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open knowledge and history" }),
+    );
+
+  for (const [pluginsList, message] of [
+    [[], /not installed/],
+    [[{ ...memory, enabled: false }], /is disabled/],
+    [[{ ...memory, status: "incompatible" }], /version of Memory/],
+    [[{ ...memory, official: false }], /verify this Memory/],
+    [[{ ...memory, status: "error" }], /knowledge is unavailable/],
+  ] as const) {
+    plugins.list.mockResolvedValueOnce({ plugins: pluginsList });
+    open();
+    await screen.findByText(message);
+    expect(openPath).not.toHaveBeenCalled();
+    expect(plugins.callRpc).not.toHaveBeenCalled();
+  }
+
+  fireEvent.click(screen.getByRole("button", { name: "Review Memory setup" }));
+  expect(openPath).toHaveBeenLastCalledWith("/plugins/memory?configure=memory");
+  openPath.mockClear();
+  plugins.list.mockResolvedValue({ plugins: [memory] });
+  plugins.callRpc.mockImplementation(async ({ method, outputSchema }) => {
+    expect(method).toBe("botMemoryTargets");
+
+    return outputSchema.parse([{ target: { ...target, generation: 2 } }]);
+  });
+  open();
+  await screen.findByText(/assignment changed/);
+  expect(openPath).not.toHaveBeenCalled();
+  plugins.callRpc.mockImplementationOnce(async ({ outputSchema }) =>
+    outputSchema.parse([{ target }]),
+  );
+  open();
+  await waitFor(() =>
+    expect(openPath).toHaveBeenCalledWith("/plugins/memory/knowledge/web/a/1"),
+  );
+  expect(
+    rpc.call.mock.calls.every(([method]) => method === "bot_home_inspect"),
+  ).toBe(true);
 });

@@ -720,3 +720,138 @@ it.skipIf(!modulePath || !dist)(
   },
   180000,
 );
+
+it.skipIf(!modulePath || !dist)(
+  "reviews private knowledge in the compiled app and preserves the inverse after reload",
+  async () => {
+    const server = await startOwnerServer();
+
+    try {
+      const bots = await server.pluginService.install("builtin:automations", {
+        kind: "root",
+      });
+
+      expect(bots.status, bots.statusDetail ?? undefined).toBe("running");
+      const browser = await launchBrowser();
+
+      try {
+        const owner = await browser.newPage();
+        owner.setDefaultTimeout(10000);
+
+        const button = (name: string) =>
+          owner.getByRole("button", { name, exact: true });
+
+        await owner.goto(server.baseUrl + "/settings/bot-access");
+        await owner
+          .getByLabel("Local access token")
+          .fill(server.localAuthToken);
+        await button("Continue").press("Enter");
+        await button("Request access").press("Enter");
+        await owner.getByText("Trusted devices", { exact: true }).waitFor();
+        await owner.goto(server.baseUrl + "/plugins/automations/automations");
+        await button("Review Reviewer").press("Enter");
+        await owner.getByRole("checkbox", { name: /Confirm/ }).press("Space");
+        await button("Save inactive").press("Enter");
+        await button("Open private home").press("Enter");
+
+        const open = async () => {
+          await owner.getByRole("tab", { name: "Knowledge" }).press("Enter");
+          await button("Open knowledge and history").press("Enter");
+        };
+
+        await open();
+        await owner.getByText(/Memory is not installed/).waitFor();
+        await installProjectMemory(server);
+        await owner.reload();
+        await open();
+        await owner.getByText(/No eligible facts/).waitFor();
+        const remember = button("Remember");
+
+        for (const width of [360, 710, 1280]) {
+          await owner.setViewportSize({ width, height: 800 });
+          await owner.reload();
+          await owner.getByText(/No eligible facts/).waitFor();
+          await button(
+            width === 360 ? "Remember a fact" : "Continue draft",
+          ).press("Enter");
+
+          for (const [name, text] of Object.entries({
+            Subject: "Review",
+            Property: "Tests",
+            Summary: "Use pnpm",
+            Value: "Check " + "long-path/".repeat(36),
+            Reason: "Reviewed by owner",
+          })) {
+            const field = owner.getByRole("textbox", { name, exact: true });
+
+            if (width === 360) await field.fill(text);
+            else expect(await field.inputValue()).toBe(text);
+          }
+
+          await button("Review change").press("Enter");
+          await remember.waitFor();
+
+          for (const colorScheme of ["dark", "light"]) {
+            await owner.emulateMedia({ colorScheme });
+            await remember.click({ trial: true });
+
+            const sizes = await remember.evaluate((el: HTMLElement) => {
+              const section = el.closest("section")!;
+
+              return {
+                overflow: section.scrollWidth - section.clientWidth,
+                edge: el.getBoundingClientRect().right - window.innerWidth,
+                height: el.getBoundingClientRect().height,
+              };
+            });
+
+            expect(
+              sizes.overflow,
+              width + " " + colorScheme,
+            ).toBeLessThanOrEqual(1);
+            expect(sizes.edge).toBeLessThanOrEqual(0);
+            expect(sizes.height).toBeGreaterThanOrEqual(
+              width === 360 ? 40 : 28,
+            );
+          }
+        }
+
+        await owner.reload();
+        await button("Continue draft").press("Enter");
+        expect(
+          await owner.getByLabel("Subject", { exact: true }).inputValue(),
+        ).toBe("Review");
+        await button("Review change").press("Enter");
+        await owner.emulateMedia({ forcedColors: "active" });
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "200%";
+        });
+        await remember.press("Escape");
+        expect(
+          await owner.getByLabel("Subject", { exact: true }).inputValue(),
+        ).toBe("Review");
+        await button("Review change").press("Enter");
+        await remember.press("Enter");
+        await owner.getByText("Learned · v1").waitFor();
+        await button("Remember a fact").waitFor();
+        await button("Undo").press("Enter");
+        await button("Revert change").press("Enter");
+        await owner.getByText("Knowledge updated · v2").waitFor();
+        await owner.reload();
+        await owner.getByText(/No eligible facts/).waitFor();
+        await owner.getByRole("tab", { name: "Knowledge" }).press("ArrowRight");
+        await button("History for Review · Tests v2").press("Enter");
+        await button("Restore Review · Tests v2").press("Enter");
+        await button("Restore").press("Enter");
+        await owner.getByText("Knowledge updated · v3").waitFor();
+        await owner.reload();
+        await button("History for Review · Tests v3").waitFor();
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      await server.close();
+    }
+  },
+  90000,
+);

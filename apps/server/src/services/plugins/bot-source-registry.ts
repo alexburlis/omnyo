@@ -39,7 +39,15 @@ type Installation = Pick<
   | "installedAt"
 >;
 
+export type KnowledgeCore = Pick<
+  NonNullable<BotSourceDirectory["knowledge"]>,
+  "protectedThread" | "selection" | "readerOwner"
+> & {
+  project(principalId: string, projectId: string): string | null;
+};
+
 interface Registry {
+  knowledgeCore?: KnowledgeCore;
   checkScope: BotSourceDirectory["checkScope"];
   activeGrantSession: BotSourceDirectory["activeGrantSession"];
   catalog: readonly Pick<BundledPluginDefinition, "name" | "pluginId">[];
@@ -54,6 +62,7 @@ type GrantVerifier = Parameters<
 type Active = Extract<BotSourceRegistration, { kind: "active" }>;
 
 export function createBotSourceRegistry({
+  knowledgeCore,
   catalog,
   checkScope,
   activeGrantSession,
@@ -76,6 +85,7 @@ export function createBotSourceRegistry({
   type Reader = {
     read: BotSourceReader;
     watch: BotSourceDirectory["githubWatch"];
+    knowledge: Parameters<BotSourceDirectory["registerReader"]>[2];
   };
 
   type Findings = Pick<WorkPublicationSources, "findings" | "verifyAttempts">;
@@ -219,7 +229,47 @@ export function createBotSourceRegistry({
       return handle ? entries.get(handle) : undefined;
     }
 
+    function knowledgeProject(principalId: string, projectId: string) {
+      return checkScope({
+        principalId,
+        projectId,
+        hostId: "coordinator",
+        operation: "memory.read",
+      }) === "allowed"
+        ? knowledgeCore?.project(principalId, projectId)
+        : null;
+    }
+
     const directory: BotSourceDirectory = {
+      ...(trusted &&
+        row.id === "memory" &&
+        knowledgeCore && {
+          knowledge: {
+            ready: () => !!activeReader()?.knowledge,
+            protectedThread: knowledgeCore.protectedThread,
+            readerOwner: (ctx) =>
+              activeReader()?.knowledge ? knowledgeCore.readerOwner(ctx) : null,
+            selection: (actor, projectId, span) =>
+              activeReader()?.knowledge && knowledgeProject(actor, projectId)
+                ? (knowledgeCore.selection?.(actor, projectId, span) ?? null)
+                : null,
+            assignments(workspaceId, principalId) {
+              const owner = activeReader();
+              const authority = inspect("automations", "0.1.0");
+
+              if (!owner?.knowledge || authority.kind !== "active")
+                throw new Error("Memory assignments unavailable.");
+
+              return owner.knowledge(workspaceId).flatMap((a) => {
+                const project = knowledgeProject(principalId, a.projectId);
+
+                return project
+                  ? [{ ...a, project, registration: authority.registrationId }]
+                  : [];
+              });
+            },
+          },
+        }),
       ...(trusted &&
         row.id === "automations" && {
           suggestions: {
@@ -304,10 +354,10 @@ export function createBotSourceRegistry({
           throw new Error("Invalid bot grant owner.");
         verifier = next;
       },
-      registerReader(next, watch) {
+      registerReader(next, watch, knowledge) {
         if (!trusted || row.id !== "automations" || reader)
           throw new Error("Invalid bot read owner.");
-        reader = { read: next, watch };
+        reader = { read: next, watch, knowledge };
       },
       ...(trusted &&
         row.id === "workspace-github" && {

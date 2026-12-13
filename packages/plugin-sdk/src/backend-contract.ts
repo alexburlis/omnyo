@@ -2733,7 +2733,46 @@ export interface WorkEvidenceOwner {
   accepted(key: string): boolean;
 }
 
+type KnowledgeAssignment = Pick<
+  BotSourceScope,
+  | "projectId"
+  | "assignmentId"
+  | "generation"
+  | "assignmentRevision"
+  | "profileId"
+> & { name: string; profileRevision: number; active: boolean };
+
 export interface BotSourceDirectory {
+  /** Live private assignments and evidence for the bundled Memory issuer only. */
+  readonly knowledge?: {
+    ready(): boolean;
+    assignments(
+      workspaceId: string,
+      principalId: string,
+    ): readonly (KnowledgeAssignment & {
+      project: string;
+      registration: string;
+    })[];
+    protectedThread(id: string): boolean;
+    readerOwner(
+      call: Pick<
+        PluginAgentToolContext,
+        "threadId" | "projectId" | "protectionScope"
+      >,
+    ): string | null;
+    selection?(
+      ownerUserId: string,
+      projectId: string,
+      span: {
+        threadId: string;
+        messageId: string;
+        revision: string;
+        start: number;
+        end: number;
+        digest: string;
+      },
+    ): { literal: string; observedAt: number } | null;
+  };
   readonly suggestions?: {
     register(owner: BotEvidenceOwner): void;
     work(): WorkEvidenceOwner | undefined;
@@ -2801,6 +2840,7 @@ export interface BotSourceDirectory {
   registerReader(
     reader: BotSourceReader,
     githubWatch?: BotSourceDirectory["githubWatch"],
+    knowledge?: (workspaceId: string) => readonly KnowledgeAssignment[],
   ): void;
   read(request: Parameters<BotSourceReader>[1]): ReturnType<BotSourceReader>;
   checkScope(
