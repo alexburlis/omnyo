@@ -146,38 +146,39 @@ test("collision and active writer refusal leave source and destination unchanged
   ).rejects.toThrow(/collision/u);
   expect(await readdir(path.join(f.workspacePath, ".omnyo"))).toEqual([]);
   await rm(path.join(f.workspacePath, ".omnyo"), { recursive: true });
-  let entered!: () => void;
-  let release!: () => void;
+  const admission = new RuntimeManager({ workspaceIdentityDrainTimeoutMs: 50 });
+  const command = blockedWork();
 
-  const ready = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-
-  const writer = f.admission.runWorkspaceCommand(
+  const writer = admission.runWorkspaceCommand(
     { paths: [f.workspacePath], unscopedWriter: false },
-    async () => {
-      entered();
-      await blocked;
-    },
+    command.work,
   );
 
-  await ready;
+  await command.ready;
 
   try {
     await expect(
-      prepareWorkspaceIdentityV1({ rootPath: f.workspacePath, ...f }),
-    ).rejects.toThrow(/commands are still active/u);
+      prepareWorkspaceIdentityV1({
+        rootPath: f.workspacePath,
+        ...f,
+        admission,
+      }),
+    ).rejects.toMatchObject({
+      code: "workspace_identity_busy",
+      message: "Workspace commands are still active",
+    });
     expect(existsSync(path.join(f.workspacePath, ".bb"))).toBe(true);
+    expect(existsSync(path.join(f.workspacePath, ".omnyo"))).toBe(false);
   } finally {
-    release();
+    command.release();
     await writer;
   }
 
-  await prepareWorkspaceIdentityV1({ rootPath: f.workspacePath, ...f });
+  await prepareWorkspaceIdentityV1({
+    rootPath: f.workspacePath,
+    ...f,
+    admission,
+  });
 });
 
 function blockedWork() {
@@ -201,6 +202,55 @@ function blockedWork() {
     },
   };
 }
+
+test(
+  "identity preparation drains an overlapping command without waiting for unrelated work",
+  { timeout: 5_000 },
+  async () => {
+    const f = await fixture();
+    const related = blockedWork();
+    const unrelated = blockedWork();
+    const sibling = path.join(f.root, "workspace-other");
+    const alias = path.join(f.root, "alias");
+    await symlink(f.workspacePath, alias, "junction");
+
+    let finished = false;
+
+    const writer = f.admission.runWorkspaceCommand(
+      {
+        paths: [sibling, path.join(alias, ".bb", "new-file")],
+        unscopedWriter: false,
+      },
+      async () => {
+        await related.work();
+        finished = true;
+      },
+    );
+
+    const other = f.admission.runWorkspaceCommand(
+      { paths: [sibling], unscopedWriter: false },
+      unrelated.work,
+    );
+
+    await Promise.all([related.ready, unrelated.ready]);
+
+    const release = setTimeout(related.release, 50);
+
+    try {
+      await expect(
+        prepareWorkspaceIdentityV1({ rootPath: f.workspacePath, ...f }),
+      ).resolves.toMatchObject({ status: "adopted" });
+      expect(finished).toBe(true);
+      expect(existsSync(path.join(f.workspacePath, ".bb"))).toBe(false);
+      expect(existsSync(path.join(f.workspacePath, ".omnyo"))).toBe(true);
+    } finally {
+      clearTimeout(release);
+      related.release();
+      unrelated.release();
+      await Promise.all([writer, other]);
+    }
+  },
+);
 
 test("identity preparation waits for an in-flight unscoped plugin call and then adopts", async () => {
   const f = await fixture();

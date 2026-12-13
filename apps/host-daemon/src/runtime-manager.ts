@@ -535,6 +535,36 @@ export class RuntimeManager {
     }
   }
 
+  private async overlappingWorkspaceCommands(
+    root: string,
+  ): Promise<Promise<void>[]> {
+    const commands = [...this.workspaceCommands].filter(
+      ([, activity]) => activity.admitted && !activity.unscopedWriter,
+    );
+
+    const blockers: Promise<void>[] = [];
+
+    for (let start = 0; start < commands.length; start += 8) {
+      await Promise.all(
+        commands.slice(start, start + 8).map(async ([token, activity]) => {
+          const targets = await Promise.all(
+            activity.paths.map((target) =>
+              this.workspaceCommandRealPath(target),
+            ),
+          );
+
+          if (
+            this.workspaceCommands.has(token) &&
+            targets.some((target) => this.workspacePathsOverlap(root, target))
+          )
+            blockers.push(activity.done);
+        }),
+      );
+    }
+
+    return blockers;
+  }
+
   private workspaceIdentityDrainableWork(): Promise<unknown>[] {
     return [
       ...this.pendingEntries.values(),
@@ -549,7 +579,7 @@ export class RuntimeManager {
     ];
   }
 
-  private async drainWorkspaceIdentityBlockers(): Promise<void> {
+  private async drainWorkspaceIdentityBlockers(root: string): Promise<void> {
     const awaited = new Set<Promise<unknown>>();
     let timedOut = false;
     let expire!: () => void;
@@ -565,9 +595,12 @@ export class RuntimeManager {
 
     try {
       while (!timedOut) {
-        const work = this.workspaceIdentityDrainableWork().filter(
-          (pending) => !awaited.has(pending),
-        );
+        const overlapping = await this.overlappingWorkspaceCommands(root);
+
+        const work = [
+          ...this.workspaceIdentityDrainableWork(),
+          ...overlapping,
+        ].filter((pending) => !awaited.has(pending));
 
         if (work.length === 0) return;
 
@@ -598,7 +631,7 @@ export class RuntimeManager {
     const root = await realpath(workspacePath);
 
     this.assertNoOverlappingWorkspaceIdentityAdmission(root);
-    await this.drainWorkspaceIdentityBlockers();
+    await this.drainWorkspaceIdentityBlockers(root);
     this.assertNoOverlappingWorkspaceIdentityAdmission(root);
     this.workspaceIdentityAdmissions.add(root);
 
@@ -638,39 +671,21 @@ export class RuntimeManager {
           );
       }
 
-      const commands = [...this.workspaceCommands.values()].filter(
-        (activity) => activity.admitted,
-      );
-
-      if (commands.some((activity) => activity.unscopedWriter))
+      if (
+        [...this.workspaceCommands.values()].some(
+          (activity) => activity.admitted && activity.unscopedWriter,
+        )
+      )
         throw new ExpectedCommandDispatchError(
           "workspace_identity_busy",
           "Unscoped plugin work prevents workspace identity preparation",
         );
 
-      for (let start = 0; start < commands.length; start += 8) {
-        const targets = await Promise.all(
-          commands
-            .slice(start, start + 8)
-            .map((activity) =>
-              Promise.all(
-                activity.paths.map((target) =>
-                  this.workspaceCommandRealPath(target),
-                ),
-              ),
-            ),
+      if ((await this.overlappingWorkspaceCommands(root)).length > 0)
+        throw new ExpectedCommandDispatchError(
+          "workspace_identity_busy",
+          "Workspace commands are still active",
         );
-
-        if (
-          targets
-            .flat()
-            .some((target) => this.workspacePathsOverlap(root, target))
-        )
-          throw new ExpectedCommandDispatchError(
-            "workspace_identity_busy",
-            "Workspace commands are still active",
-          );
-      }
 
       return await work();
     } finally {
