@@ -1,3 +1,4 @@
+import { submitWorkCommand } from "../threads/work-assignments.js";
 import { assertSharedCommandAdmission } from "../threads/thread-host-admission.js";
 import {
   isServerMoveFrozen,
@@ -7,7 +8,12 @@ import { assertDirectAccessAdmission } from "../machines/direct-access-state.js"
 import { hostCommandMayWake } from "./wake-policy.js";
 import { isHostCleanupAllowed } from "./cleanup-context.js";
 import { assertMachineLifecycleAdmission } from "../machines/lifecycle.js";
-import { getHost, getLatestSessionForHost, getThread } from "@omnyo/db";
+import {
+  getHost,
+  getLatestSessionForHost,
+  getThread,
+  type DbQueryConnection,
+} from "@omnyo/db";
 import { randomUUID } from "node:crypto";
 import {
   type HostDaemonOnlineRpcResponseMessage,
@@ -444,28 +450,47 @@ function requestHostOnlineRpcResponse(
   args: CallHostOnlineRpcArgs<HostDaemonRpcCommand>,
 ): Promise<HostDaemonOnlineRpcResponseMessage> {
   args.signal?.throwIfAborted();
-  assertSharedCommandAdmission(deps.db, deps.hub, args.hostId, args.command);
 
   if (!args.command.type.startsWith("server_access."))
     assertDirectAccessAdmission(deps, args.hostId);
 
   assertHostRpcAllowedWhileServerMoveFrozen(deps, args.command.type);
 
-  return traceTurnRpc(args.command.type, () =>
-    deps.hub.requestHostOnlineRpc({
-      hostId: args.hostId,
-      ...(args.expectedSessionId === undefined
-        ? {}
-        : { expectedSessionId: args.expectedSessionId }),
-      message: {
-        type: "host-rpc.request",
-        requestId: randomUUID(),
-        command: args.command,
-      },
-      ...(args.signal === undefined ? {} : { signal: args.signal }),
-      timeoutMs: args.timeoutMs,
-    }),
-  );
+  function prepare(tx: DbQueryConnection) {
+    assertSharedCommandAdmission(tx, deps.hub, args.hostId, args.command);
+  }
+
+  const send = () =>
+    traceTurnRpc(args.command.type, () =>
+      deps.hub.requestHostOnlineRpc({
+        hostId: args.hostId,
+        ...(args.expectedSessionId === undefined
+          ? {}
+          : { expectedSessionId: args.expectedSessionId }),
+        message: {
+          type: "host-rpc.request",
+          requestId: randomUUID(),
+          command: args.command,
+        },
+        ...(args.signal === undefined ? {} : { signal: args.signal }),
+        timeoutMs: args.timeoutMs,
+      }),
+    );
+
+  const { command } = args;
+
+  if (command.type === "thread.start" || command.type === "turn.submit")
+    return submitWorkCommand(
+      deps.db,
+      command.threadId,
+      command.requestId,
+      send,
+      prepare,
+    );
+
+  prepare(deps.db);
+
+  return send();
 }
 
 export function hostCommandTimeoutError(): ApiError {

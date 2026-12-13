@@ -20,7 +20,12 @@ const name = z.string().min(1);
 
 const time = z.iso.datetime({ offset: true }).transform(Date.parse);
 
-const repository = z.object({ id, full_name: name });
+const repository = z.object({
+  id,
+  full_name: name,
+  private: z.boolean().optional(),
+  visibility: z.string().optional(),
+});
 
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 
@@ -75,6 +80,7 @@ export type Check = {
 };
 
 export type Snapshot = {
+  publicRepository?: boolean;
   node: string;
   head: string;
   branch: string;
@@ -211,6 +217,9 @@ export async function readChecks(target: Target, get: GitHubGet): Promise<Snapsh
     }
 
     return {
+      publicRepository: [base, pr.head.repo].every(
+        (repo) => repo.private === false && repo.visibility === "public",
+      ),
       node: pr.node_id,
       head: pr.head.sha,
       branch: pr.head.ref,

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { installWorkAccess } from "./work-access";
 import { initializeTasksSchema } from "./schema";
 import {
   TASKS_PAGE_DEFAULT_LIMIT,
@@ -561,10 +562,11 @@ export function escapeLike(value: string): string {
 
 export function createTasksStore(
   db: PluginDatabase,
-  options: { now?: () => Date } = {},
+  options: { now?: () => Date; visible?: (id: string) => boolean } = {},
 ) {
   const nowIso = (): string => (options.now?.() ?? new Date()).toISOString();
   initializeTasksSchema(db);
+  const access = installWorkAccess(db, options.visible);
 
   const getFolderRow = db.prepare<[string], FolderRow>(
     "SELECT * FROM folders WHERE id = ?",
@@ -594,15 +596,15 @@ export function createTasksStore(
   );
 
   const getCommentRow = db.prepare<[string], CommentRow>(
-    "SELECT * FROM comments WHERE id = ?",
+    "SELECT * FROM shared_work_comments WHERE id = ?",
   );
 
   const getAttachmentRow = db.prepare<[string], AttachmentRow>(
-    "SELECT * FROM attachments WHERE id = ?",
+    "SELECT * FROM shared_work_files WHERE id = ?",
   );
 
   const getTaskThreadRow = db.prepare<[string], TaskThreadRow>(
-    "SELECT * FROM task_threads WHERE id = ?",
+    "SELECT * FROM shared_work_threads WHERE id = ?",
   );
 
   const getPresetRow = db.prepare<[string], PresetRow>(
@@ -1065,7 +1067,7 @@ export function createTasksStore(
 
     if (filters.activeOnly === true) {
       clauses.push(`EXISTS (
-        SELECT 1 FROM task_threads tt
+        SELECT 1 FROM shared_work_threads tt
         WHERE tt.task_id = t.id AND tt.live_status IN ('starting', 'working')
       )`);
     }
@@ -2010,7 +2012,7 @@ export function createTasksStore(
     return db
       .prepare<[string], CommentRow>(
         `
-        SELECT * FROM comments WHERE task_id = ? ORDER BY created_at, rowid
+        SELECT * FROM shared_work_comments WHERE task_id = ? ORDER BY created_at, rowid
       `,
       )
       .all(taskId)
@@ -2024,7 +2026,7 @@ export function createTasksStore(
     const row = db
       .prepare<[string, string], CommentRow>(
         `
-        SELECT * FROM comments
+        SELECT * FROM shared_work_comments
         WHERE task_id = ?
           AND kind = 'agent'
           AND id <> ?
@@ -2112,7 +2114,7 @@ export function createTasksStore(
     return db
       .prepare<[string], AttachmentRow>(
         `
-        SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at, id
+        SELECT * FROM shared_work_files WHERE task_id = ? ORDER BY created_at, id
       `,
       )
       .all(taskId)
@@ -2123,7 +2125,7 @@ export function createTasksStore(
     return db
       .prepare<[string], AttachmentRow>(
         `
-        SELECT * FROM attachments WHERE comment_id = ? ORDER BY created_at, id
+        SELECT * FROM shared_work_files WHERE comment_id = ? ORDER BY created_at, id
       `,
       )
       .all(commentId)
@@ -2134,8 +2136,8 @@ export function createTasksStore(
     return db
       .prepare<[string], AttachmentRow>(
         `
-        SELECT attachments.* FROM attachments
-        JOIN comments ON comments.id = attachments.comment_id
+        SELECT attachments.* FROM shared_work_files attachments
+        JOIN shared_work_comments comments ON comments.id = attachments.comment_id
         WHERE comments.task_id = ?
         ORDER BY attachments.created_at, attachments.id
       `,
@@ -2176,7 +2178,7 @@ export function createTasksStore(
     const row = db
       .prepare<[string, string], TaskThreadRow>(
         `
-        SELECT * FROM task_threads WHERE task_id = ? AND thread_id = ?
+        SELECT * FROM shared_work_threads WHERE task_id = ? AND thread_id = ?
       `,
       )
       .get(taskId, threadId);
@@ -2188,7 +2190,7 @@ export function createTasksStore(
     return db
       .prepare<[string], TaskThreadRow>(
         `
-        SELECT * FROM task_threads
+        SELECT * FROM shared_work_threads
         WHERE thread_id = ?
         ORDER BY task_id, id
       `,
@@ -2368,7 +2370,7 @@ export function createTasksStore(
     return db
       .prepare<[string], TaskThreadRow>(
         `
-        SELECT * FROM task_threads
+        SELECT * FROM shared_work_threads
         WHERE task_id = ?
         ORDER BY
           CASE WHEN live_status IN ('completed', 'failed') THEN 1 ELSE 0 END,
@@ -2539,6 +2541,7 @@ export function createTasksStore(
   }
 
   return {
+    ...access,
     createFolder,
     getFolder,
     listFolders,

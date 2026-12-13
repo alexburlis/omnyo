@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createStore } from "../api";
 import plugin from "../server";
+import { publicationContract } from "../shared/publication";
 import { tasksRpcContract } from "../shared/contract";
 import { delegationRpcContract } from "../delegate/contract";
 import { attachmentDownloadUrl } from "../shared/attachments";
@@ -146,6 +147,18 @@ function rpcInputs(seed: Awaited<ReturnType<typeof setup>>) {
 
   return {
     ping: null,
+    workChoices: { appProjectId: "proj_one", projectId: project.id },
+    workReview: {
+      appProjectId: "proj_one",
+      projectId: project.id,
+      action: { kind: "takeover", taskId: task.id },
+    },
+    workAccept: { request: "fdc592d8-25aa-4456-8009-c779040966f1" },
+    workReceipt: { request: "fdc592d8-25aa-4456-8009-c779040966f1" },
+    workResume: {
+      taskId: task.id,
+      request: "fdc592d8-25aa-4456-8009-c779040966f1",
+    },
     createFolder: { name: "New folder" },
     renameFolder: { folderId: folder.id, name: "Renamed" },
     moveFolder: { folderId: folder.id, parentFolderId: null },
@@ -245,6 +258,9 @@ function snapshot(seed: Awaited<ReturnType<typeof setup>>) {
 
   return {
     rows: [
+      "task_bot_assignments",
+      "work_reviews",
+      "work_publications",
       "tasks",
       "projects",
       "folders",
@@ -271,9 +287,14 @@ describe("Work access through the fake plugin host", () => {
   it("enumerates every registered RPC and HTTP route with a valid input fixture", async () => {
     const seed = await setup();
     const inputs = rpcInputs(seed);
-    const contracts = { ...tasksRpcContract, ...delegationRpcContract };
 
-    expect(seed.harness.registrations.rpcMethods).toHaveLength(61);
+    const contracts = {
+      ...publicationContract,
+      ...tasksRpcContract,
+      ...delegationRpcContract,
+    };
+
+    expect(seed.harness.registrations.rpcMethods).toHaveLength(66);
     expect([...seed.harness.registrations.rpcMethods].sort()).toEqual(
       Object.keys(ALL_RPC_ACCESS).sort(),
     );
@@ -363,6 +384,24 @@ describe("Work access through the fake plugin host", () => {
         configureDeploySources: false,
       },
     });
+  });
+
+  it("requires a fresh interactive owner for every publication method", async () => {
+    const seed = await setup();
+    const inputs = rpcInputs(seed);
+    const before = snapshot(seed);
+
+    for (const method of Object.keys(inputs) as Array<keyof typeof inputs>) {
+      if (ALL_RPC_ACCESS[method] !== "interactive") continue;
+
+      for (const user of [PRIYA, OWNER]) {
+        await expect(
+          asUser(seed.harness, user).call(method, inputs[method]),
+        ).rejects.toThrow("owner session");
+      }
+    }
+
+    expect(snapshot(seed)).toEqual(before);
   });
 
   it("denies every owner RPC for a member before domain or SDK work", async () => {

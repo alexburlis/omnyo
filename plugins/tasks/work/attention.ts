@@ -28,7 +28,7 @@ export function listWorkReviewAttention(
     FROM work_pr_review_requests r
     JOIN work_pull_requests pr ON pr.id = r.pr_id
     JOIN work_repositories approved ON approved.repo = pr.repo
-    JOIN task_pull_requests l ON l.pr_id = pr.id
+    JOIN shared_work_prs l ON l.pr_id = pr.id
     JOIN tasks t ON t.id = l.task_id
     JOIN projects p ON p.id = t.project_id
     LEFT JOIN work_needs_you_dismissals d ON d.pr_id = pr.id AND d.user_id = ?

@@ -100,6 +100,10 @@ function RouteHarness({ subPath }: { subPath: string }) {
 }
 
 interface SetupOptions {
+  publication?: boolean;
+  acceptPublication?: () => unknown;
+  receipt?: () => unknown;
+  savedReview?: string;
   session?: WorkSession;
   workSession?: () => unknown;
   workSummary?: () => unknown;
@@ -222,6 +226,40 @@ function setup(options: SetupOptions = {}) {
         };
       }),
     listProjects: () => ({ projects }),
+    listAppProjects: () => ({
+      appProjects: projects.map((p) => ({
+        id: p.linkedAppProjectId,
+        name: p.name,
+      })),
+    }),
+    workChoices: () => null,
+    workReview: (value: unknown) => {
+      const action = rpcInput(rpcInput(value).action);
+
+      return {
+        request: "fdc592d8-25aa-4456-8009-c779040966f1",
+        project: "Atlas",
+        audience: ["Priya"],
+        key: "ATL-1",
+        assignee: "Priya",
+        bot: null,
+        running: 1,
+        questions: 2,
+        generation: 2,
+        hold: null,
+        label: action.kind === "link" ? "Link to ATL-1" : "Take over ATL-1",
+        fields: [{ label: "Reference", before: null, after: "Test failure" }],
+      };
+    },
+    workReceipt: options.receipt ?? (() => ({ state: "draft" })),
+    workAccept:
+      options.acceptPublication ??
+      (() => ({
+        key: "ATL-1",
+        taskId: "item",
+        action: "link",
+        generation: 2,
+      })),
     listWorkItems: (raw: unknown) => {
       state.reads++;
 
@@ -317,7 +355,12 @@ function setup(options: SetupOptions = {}) {
       };
     },
     listComments: () => ({ comments: [] }),
-    listTasks: () => ({ tasks: [], nextCursor: null }),
+    listTasks: () => ({
+      tasks: options.publication
+        ? [makeTask({ projectId: ATLAS, key: "ATL-1" })]
+        : [],
+      nextCursor: null,
+    }),
     listLabels: () => ({ labels: [] }),
     listAttachments: () => ({ attachments: [] }),
   };
@@ -328,10 +371,15 @@ function setup(options: SetupOptions = {}) {
     {
       rpc,
       projectScope: options.projectScope,
-      ...(options.savedPosition
+      ...(options.savedPosition || options.savedReview
         ? {
             experimental_viewState: {
-              work: options.savedPosition as Record<string, never>,
+              ...(options.savedPosition && {
+                work: options.savedPosition as Record<string, never>,
+              }),
+              ...(options.savedReview && {
+                "work-review": options.savedReview,
+              }),
             },
           }
         : {}),
@@ -2033,4 +2081,220 @@ describe("progressive Work sections", () => {
       0,
     );
   });
+});
+
+it("clears optional publication fields, reviews only a link and resets the destination when scope changes", async () => {
+  const projectScope = { projectId: "proj_atl" };
+  const { slot } = setup({ projectScope, publication: true });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Review a summary" }),
+  );
+  await screen.findByRole("option", { name: "Atlas (ATL)" });
+
+  const change = (name: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
+
+  change("Work project", ATLAS);
+  change("Title", "Private title");
+  change("Assignee", WORK_SESSION.members[0]!.userId);
+  fireEvent.click(screen.getByLabelText("Include summary"));
+  change("Summary", "Private report");
+  change("Reference for the team", "Test failure");
+  change("Change", "link");
+  expect(screen.queryByLabelText("Assignee")).toBeNull();
+  await screen.findByRole("option", { name: /ATL-1 · Test task/ });
+  change("Work item", makeTask().id);
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  await screen.findByRole("button", { name: "Link to ATL-1" });
+  const sent = slot.inspection.rpcCalls.find((c) => c.method === "workReview");
+  expect(sent?.input).toEqual({
+    appProjectId: "proj_atl",
+    projectId: ATLAS,
+    action: {
+      kind: "link",
+      taskId: makeTask().id,
+      source: { kind: "manual", reference: "Test failure" },
+    },
+  });
+  expect(screen.getByText(/Running attempts · 1/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  change("Change", "create");
+  expect(
+    (screen.getByLabelText("Include summary") as HTMLInputElement).checked,
+  ).toBe(false);
+  expect((screen.getByLabelText("Assignee") as HTMLSelectElement).value).toBe(
+    "",
+  );
+  projectScope.projectId = "proj_bcn";
+  await act(async () => slot.lifecycle.rerender(<RouteHarness subPath="" />));
+  expect(
+    (screen.getByLabelText("Work project") as HTMLSelectElement).value,
+  ).toBe("");
+  expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe(
+    "Private title",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Keep private" }));
+  expect(slot.inspection.rpcCalls.some((c) => c.method === "workAccept")).toBe(
+    false,
+  );
+});
+
+it.each(["link", "takeover"])(
+  "reviews a %s with a running attempt before the decision",
+  async (mode) => {
+    const { slot } = setup({
+      projectScope: { projectId: "proj_atl" },
+      publication: true,
+    });
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review a summary" }),
+    );
+    await screen.findByRole("option", { name: "Atlas (ATL)" });
+
+    const change = (name: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(name), { target: { value } });
+
+    change("Work project", ATLAS);
+    change("Change", mode);
+    await screen.findByRole("option", { name: /ATL-1 · Test task/ });
+    change("Work item", makeTask().id);
+
+    if (mode === "link") change("Reference for the team", "Test failure");
+    fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+    await screen.findByText(/Running attempts · 1/);
+
+    if (mode === "takeover") {
+      expect(
+        screen.getByRole("button", { name: "Take over ATL-1" }),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(
+        slot.inspection.rpcCalls.some((c) => c.method === "workAccept"),
+      ).toBe(false);
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Link to ATL-1" }));
+      expect(await screen.findByText(/Reference linked/)).toBeTruthy();
+      expect(
+        slot.inspection.rpcCalls.filter((c) => c.method === "workAccept"),
+      ).toHaveLength(1);
+    }
+  },
+);
+
+it("keeps a rejected draft, labels the invalid field and requires another comparison after an edit", async () => {
+  const { slot } = setup({
+    projectScope: { projectId: "proj_atl" },
+    publication: true,
+    acceptPublication() {
+      throw new Error("Item changed");
+    },
+  });
+
+  const trigger = await screen.findByRole("button", {
+    name: "Review a summary",
+  });
+
+  trigger.focus();
+  fireEvent.click(trigger);
+  await screen.findByRole("option", { name: "Atlas (ATL)" });
+
+  const change = (name: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
+
+  change("Work project", ATLAS);
+  change("Change", "link");
+  await screen.findByRole("option", { name: /ATL-1 · Test task/ });
+  change("Work item", makeTask().id);
+  const input = screen.getByLabelText("Reference for the team");
+  fireEvent.change(input, { target: { value: "thr_private" } });
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  expect(await screen.findByText(/Remove chat IDs/)).toBeTruthy();
+  expect(document.activeElement).toBe(input);
+  expect(slot.inspection.rpcCalls.some((c) => c.method === "workReview")).toBe(
+    false,
+  );
+  fireEvent.input(input, { target: { value: "Check attempt 3" } });
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const accept = await screen.findByRole("button", { name: "Link to ATL-1" });
+  expect(document.activeElement?.textContent).toBe("Link to ATL-1");
+  fireEvent.click(accept);
+  expect(await screen.findByText(/Compare the current values/)).toBeTruthy();
+  expect(
+    (screen.getByLabelText("Reference for the team") as HTMLInputElement).value,
+  ).toBe("Check attempt 3");
+  expect(screen.queryByRole("button", { name: "Link to ATL-1" })).toBeNull();
+  fireEvent.keyDown(screen.getByLabelText("Reference for the team"), {
+    key: "Escape",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(
+    slot.inspection.rpcCalls.filter((c) => c.method === "workAccept"),
+  ).toHaveLength(1);
+});
+
+it("recovers a minimized unknown Work result by receipt without sending twice", async () => {
+  const view = { projectScope: { projectId: "proj_atl" }, publication: true };
+
+  const lost = () => {
+    throw new Error("Connection interrupted");
+  };
+
+  const { slot } = setup({ ...view, acceptPublication: lost, receipt: lost });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Review a summary" }),
+  );
+  await screen.findByRole("option", { name: "Atlas (ATL)" });
+
+  const change = (name: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
+
+  change("Work project", ATLAS);
+  change("Change", "link");
+  await screen.findByRole("option", { name: /ATL-1 · Test task/ });
+  change("Work item", makeTask().id);
+  change("Reference for the team", "Test failure");
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Link to ATL-1" }));
+
+  const reconcile = await screen.findByRole("button", {
+    name: "Reconcile this request",
+  });
+
+  fireEvent.keyDown(reconcile, { key: "Escape" });
+  await screen.findByRole("button", { name: "Check pending change" });
+
+  const [send] = slot.inspection.rpcCalls.filter(
+    (c) => c.method === "workAccept",
+  );
+
+  const request = String(rpcInput(send!.input).request);
+  expect(slot.inspection.experimental_viewState.get("work-review")).toBe(
+    request,
+  );
+  slot.unmount();
+
+  const recovered = setup({
+    ...view,
+    savedReview: request,
+    receipt: () => ({
+      state: "complete",
+      result: {
+        key: "ATL-1",
+        taskId: makeTask().id,
+        action: "link",
+        generation: 2,
+      },
+    }),
+  });
+
+  expect(await screen.findByText(/Reference linked/)).toBeTruthy();
+  expect(
+    recovered.slot.inspection.rpcCalls
+      .filter((c) => c.method === "workReceipt")
+      .map((c) => c.input),
+  ).toEqual([{ request, restore: true }]);
+  expect(
+    recovered.slot.inspection.rpcCalls.some((c) => c.method === "workAccept"),
+  ).toBe(false);
 });

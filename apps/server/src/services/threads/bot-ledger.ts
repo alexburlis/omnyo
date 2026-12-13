@@ -24,6 +24,7 @@ import {
   type BotState,
 } from "@omnyo/domain";
 import type { ProtectedPoolRoute } from "@omnyo/plugin-sdk";
+import { checkWorkAttempt, withWorkGate } from "./work-assignments.js";
 import { ApiError } from "../../errors.js";
 
 export type BotPolicy =
@@ -537,6 +538,14 @@ export class BotLedger {
       (run.state.phase !== "starting" && run.state.phase !== "running")
     )
       return denied;
+
+    try {
+      checkWorkAttempt(this.db, sessionId);
+    } catch (error) {
+      if (error instanceof ApiError) return denied;
+      throw error;
+    }
+
     const i = run.intent;
     const { route } = i;
     const grant = i.grants.find((g) => g.operation === "private.ask");
@@ -858,6 +867,8 @@ export class BotLedger {
         hold("Incomplete bot reservation");
 
       if (threadId && queuedMessageId) {
+        checkWorkAttempt(this.db, threadId, tx);
+
         const thread = tx
           .select()
           .from(threads)
@@ -947,7 +958,7 @@ export class BotLedger {
           const ready = this.prepareHandoff(tx, row);
 
           if (ready?.deadline == null) return;
-          const { threadId, queuedMessageId } = ready;
+          const { threadId, queuedMessageId, deadline } = ready;
 
           const queued = queuedMessageId
             ? tx
@@ -958,15 +969,20 @@ export class BotLedger {
             : null;
 
           if (queuedMessageId && !queued) hold("Missing protected prompt");
-          send({
-            id,
-            intent: ready.intent,
-            deadline: ready.deadline,
-            message:
-              threadId && queuedMessageId && queued
-                ? { threadId, queuedMessageId, content: queued.content }
-                : null,
-          });
+
+          const dispatch = () =>
+            send({
+              id,
+              intent: ready.intent,
+              deadline,
+              message:
+                threadId && queuedMessageId && queued
+                  ? { threadId, queuedMessageId, content: queued.content }
+                  : null,
+            });
+
+          if (threadId) withWorkGate(this.db, threadId, dispatch);
+          else dispatch();
         },
         { behavior: "immediate" },
       );

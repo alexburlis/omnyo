@@ -1,0 +1,743 @@
+import { createHash, randomUUID } from "node:crypto";
+import type {
+  PluginApi,
+  WorkPublicationSources as PublicationSources,
+  WorkPublicationTarget,
+} from "@omnyo/plugin-sdk";
+import {
+  registerGuardedRpc,
+  requireInteractiveOwner,
+  requireTeamMember,
+  type GuardedHandlers,
+  type WorkActor,
+} from "../access";
+import { PUBLICATION_ACCESS } from "../access/rules";
+import { tasksAudience, publishTasksSignal } from "../access/audience";
+import { publishTasksChanged, type TasksApiStore } from "../api";
+import {
+  publicationContract,
+  workIntent,
+  workResult,
+  type WorkIntent,
+  type WorkFields,
+  type WorkPreview,
+  type WorkResult,
+} from "../shared/publication";
+import {
+  assignment,
+  currentAttempt,
+  finishTransfer,
+  inspectAssignment,
+  reserveTransfer,
+} from "./assignments";
+
+interface Receipt {
+  owner: string;
+  intent: string;
+  digest: string;
+  expires: number;
+  task_id: string | null;
+  result: string | null;
+}
+
+function stale(): never {
+  throw new Error(
+    "The item, audience or source changed. Keep your draft and review the current values.",
+  );
+}
+
+function sessionFor(
+  actor: WorkActor,
+  ctx: Parameters<typeof requireInteractiveOwner>[1],
+) {
+  const { ownerKey } = requireInteractiveOwner(actor, ctx);
+
+  if (!ownerKey) stale();
+
+  return {
+    workspaceId: ownerKey,
+    identity: digest([actor.userId, ownerKey]),
+    recheck() {
+      const current = requireInteractiveOwner(actor, ctx);
+
+      if (current.ownerKey !== ownerKey) stale();
+
+      return current;
+    },
+  };
+}
+
+function digest(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+export function publicationHandlers(
+  api: PluginApi,
+  store: TasksApiStore,
+  sources?: PublicationSources,
+): GuardedHandlers<typeof publicationContract> {
+  const db = store.database;
+  const core = api.experimental_team?.workAssignments;
+
+  async function projectName(appProjectId: string) {
+    const projects = await api.sdk.projects.list({ includePersonal: true });
+
+    return projects.find((p) => p.id === appProjectId)?.name ?? stale();
+  }
+
+  function targetFor(
+    intent: Pick<WorkIntent, "projectId" | "appProjectId">,
+    actor: WorkActor,
+    workspaceId: string,
+  ): WorkPublicationTarget {
+    return {
+      workspaceId,
+      owner: actor.userId,
+      projectId: intent.projectId,
+      appProjectId: intent.appProjectId,
+      audience: tasksAudience(api).sort(),
+    };
+  }
+
+  async function context(
+    intent: WorkIntent,
+    actor: WorkActor,
+    workspaceId: string,
+  ) {
+    const { action } = intent;
+
+    if (!("source" in action) || action.source.kind === "manual")
+      return {
+        app: await projectName(intent.appProjectId),
+        verified: null,
+        workspaceId,
+      };
+
+    if (!sources)
+      throw new Error(
+        "Check evidence unavailable. Refresh the private finding.",
+      );
+    const { watchId, head, epoch, selected } = action.source;
+
+    const target = targetFor(intent, actor, workspaceId);
+
+    if (
+      store.tasks.getProject(intent.projectId)?.linkedAppProjectId !==
+      intent.appProjectId
+    )
+      stale();
+
+    const [app] = await Promise.all([
+      projectName(intent.appProjectId),
+      sources.verifyAttempts(target, watchId, head, epoch, selected),
+    ]);
+
+    return { app, verified: target, workspaceId };
+  }
+
+  function profileFor(id: string, appProjectId: string, workspaceId: string) {
+    return (
+      sources
+        ?.profiles(workspaceId, appProjectId)
+        ?.find((p) => p.id === id && p.appProjectId === appProjectId) ?? null
+    );
+  }
+
+  function resolveDestination(
+    intent: WorkIntent,
+    actor: WorkActor,
+    app: string,
+  ) {
+    const { action, projectId, appProjectId } = intent;
+    const project = store.tasks.getProject(projectId);
+
+    if (!project || project.linkedAppProjectId !== appProjectId) stale();
+    const roster = api.experimental_team?.listMembers();
+
+    if (!roster) stale();
+
+    const task =
+      action.kind === "create"
+        ? null
+        : (store.tasks.getTask(action.taskId) ?? stale());
+
+    if (task && task.projectId !== projectId) stale();
+
+    const revision = (id: string) =>
+      db
+        .prepare<[string], { revision: number }>(
+          "SELECT revision FROM work_target_revisions WHERE id=?",
+        )
+        .get(id)?.revision ?? 0;
+
+    const destination = digest([
+      app,
+      actor.userId,
+      actor.displayName,
+      roster.map((m) => [
+        m.userId,
+        m.membershipGeneration,
+        m.displayName,
+        m.handle,
+      ]),
+      projectId,
+      appProjectId,
+      revision(projectId),
+      task && revision(task.id),
+      task?.key,
+      task?.milestone,
+    ]);
+
+    return { task, project, roster, destination };
+  }
+
+  function compare(
+    intent: WorkIntent,
+    actor: WorkActor,
+    { app, verified, workspaceId }: Awaited<ReturnType<typeof context>>,
+    request: string,
+  ) {
+    const { appProjectId, projectId, action } = intent;
+
+    const { task, project, roster, destination } = resolveDestination(
+      intent,
+      actor,
+      app,
+    );
+
+    const audience = tasksAudience(api).sort();
+
+    function person(id: string | null) {
+      if (id === null) return "Unassigned";
+
+      const member = roster.find((m) => m.userId === id);
+
+      return member
+        ? `${member.displayName} (@${member.handle})`
+        : id === actor.userId
+          ? actor.displayName
+          : stale();
+    }
+
+    const owner =
+      action.kind === "create"
+        ? requireTeamMember(api, action.owner)
+        : (task?.ownerUserId ?? null);
+
+    const assignee = person(owner);
+    const assigned = task ? assignment(store, task.id) : undefined;
+
+    if (assigned?.pending)
+      throw new Error("A transfer is pending. Resume it in Work.");
+    const generation = assigned?.generation ?? 0;
+    const fields: WorkFields = [];
+
+    function field(label: string, after: string, before: string | null = null) {
+      fields.push({ label, before, after });
+    }
+
+    const key = task?.key ?? project.prefix + "-" + project.nextTaskNumber;
+
+    const profileId =
+      action.kind === "assign"
+        ? action.profileId
+        : action.kind === "create"
+          ? action.proposal
+          : null;
+
+    const profile = profileId
+      ? profileFor(profileId, appProjectId, workspaceId)
+      : null;
+
+    if (
+      profileId &&
+      (!profile ||
+        profile.id !== profileId ||
+        profile.appProjectId !== appProjectId)
+    )
+      throw new Error(
+        "Bot assignment unavailable. Review the project in Bots.",
+      );
+    let reference = "";
+    let sourceRevision: [string, number] | undefined;
+
+    if ("source" in action) {
+      const source = action.source;
+
+      if (source.kind === "manual") {
+        reference = source.reference;
+      } else {
+        const target = targetFor(intent, actor, workspaceId);
+
+        if (!verified || digest(verified) !== digest(target)) stale();
+
+        const proof = sources
+          ?.findings(target)
+          ?.find((f) => f.watchId === source.watchId);
+
+        if (
+          !proof ||
+          proof.issuer !== "workspace-github" ||
+          proof.consumer !== "tasks" ||
+          proof.appProjectId !== appProjectId ||
+          proof.projectId !== projectId ||
+          proof.owner !== actor.userId ||
+          proof.workspaceId !== workspaceId ||
+          digest([...proof.audience].sort()) !== digest(audience) ||
+          proof.head !== source.head ||
+          proof.epoch !== source.epoch ||
+          !(proof.expires > Date.now()) ||
+          !source.selected.length
+        )
+          stale();
+        sourceRevision = [proof.assignmentId, proof.generation];
+        reference = source.selected
+          .map(
+            (id) => proof.checks.find((c) => c.revision === id)?.url ?? stale(),
+          )
+          .join("\n");
+      }
+
+      if (!reference.trim() || /thr_|omnyo:\/\//i.test(reference)) stale();
+      field("Reference", reference);
+    }
+
+    let label: string;
+    let hold: string | null = null;
+
+    const status =
+      assigned && task && core
+        ? inspectAssignment(store, core, task.id, generation)
+        : null;
+
+    const { questions = 0, running = 0, attempts = [] } = status ?? {};
+
+    switch (action.kind) {
+      case "create": {
+        field("Title", action.title);
+
+        if (action.summary) field("Summary", action.summary);
+        field("Assignee", assignee);
+
+        if (action.milestone) {
+          const milestone = store.tasks.getMilestone(action.milestone);
+
+          if (!milestone || milestone.projectId !== projectId) stale();
+          field("Milestone", milestone.name);
+        }
+
+        if (profile) field("Proposed bot", profile.name);
+        label = "Create Work item";
+        break;
+      }
+
+      case "link":
+        label = "Link to " + key;
+        break;
+      case "takeover":
+      case "assign": {
+        if (!assigned || !task || assigned.app_project !== appProjectId)
+          stale();
+
+        if (!status)
+          throw new Error("Reconnect Tasks before changing responsibility.");
+
+        if (status.uncertain)
+          hold =
+            "Work cannot verify an attempt. Reconcile it before transferring.";
+        field(
+          "Responsibility",
+          profile?.name ?? actor.displayName,
+          assigned.profile_name ?? assigned.responsible_name ?? assignee,
+        );
+        label = (profile ? "Reassign " : "Take over ") + key;
+        break;
+      }
+
+      case "followup": {
+        const comment = store.tasks.getComment(action.commentId);
+
+        if (!assigned || !comment || comment.taskId !== task?.id) stale();
+        field("Comment", comment.body);
+        label = "Review follow-up";
+        hold = "Draft only. A verified worker destination is required.";
+        break;
+      }
+    }
+
+    const preview: WorkPreview = {
+      key,
+      label,
+      request,
+      assignee,
+      bot: assigned?.profile_name ?? null,
+      project: app + " / " + project.name,
+      audience: audience.map(person),
+      generation,
+      fields,
+      hold,
+      running,
+      questions,
+    };
+
+    const hash = digest([
+      preview,
+      sourceRevision,
+      intent,
+      actor.userId,
+      actor.displayName,
+      profile,
+      audience,
+      destination,
+      attempts,
+    ]);
+
+    return { preview, hash, reference, profile, destination };
+  }
+
+  function receipt(request: string, identity: string) {
+    return (
+      db
+        .prepare<[string, string], Receipt>(
+          "SELECT * FROM work_reviews WHERE request=? AND owner=?",
+        )
+        .get(request, identity) ?? stale()
+    );
+  }
+
+  const accepting = new Map<string, number>();
+
+  async function accept(...args: Parameters<typeof commitReview>) {
+    const [request] = args;
+    accepting.set(request, (accepting.get(request) ?? 0) + 1);
+
+    try {
+      return await commitReview(...args);
+    } finally {
+      const remaining = accepting.get(request)! - 1;
+
+      if (remaining) accepting.set(request, remaining);
+      else accepting.delete(request);
+    }
+  }
+
+  async function commitReview(
+    request: string,
+    actor: WorkActor,
+    ctx: Parameters<typeof requireInteractiveOwner>[1],
+    resume?: string,
+  ) {
+    const {
+      workspaceId,
+      identity,
+      recheck: authorize,
+    } = sessionFor(actor, ctx);
+
+    const read = () => receipt(request, identity);
+    const original = read();
+
+    if (resume && original.task_id !== resume) stale();
+
+    if (!original.task_id && original.expires <= Date.now()) stale();
+
+    if (original.result) return workResult.parse(JSON.parse(original.result));
+
+    const { intent, fields, profile, generation, destination } = JSON.parse(
+      original.intent,
+    ) as {
+      intent: WorkIntent;
+      fields: WorkFields;
+      profile: { id: string; name: string; revision: string } | null;
+      generation: number;
+      destination: string;
+    };
+
+    const { action, projectId, appProjectId } = workIntent.parse(intent);
+    const app = await context(intent, actor, workspaceId);
+    authorize();
+    const row = read();
+
+    if (row.result) return workResult.parse(JSON.parse(row.result));
+
+    function validate() {
+      authorize();
+
+      if (row.expires <= Date.now()) stale();
+      const next = compare(intent, actor, app, request);
+
+      if (next.hash !== row.digest) stale();
+
+      if (next.preview.hold) throw new Error(next.preview.hold);
+
+      return next;
+    }
+
+    function record(taskId: string): WorkResult {
+      const task = store.tasks.getTask(taskId) ?? stale();
+
+      if (
+        task.projectId !== projectId ||
+        store.tasks.getProject(projectId)?.linkedAppProjectId !== appProjectId
+      )
+        stale();
+
+      const result = {
+        key: task.key,
+        taskId,
+        action: action.kind,
+        generation: assignment(store, taskId)?.generation ?? 0,
+      };
+
+      db.prepare(
+        "INSERT INTO work_publications(request,task_id,actor,action,fields,at) VALUES (?,?,?,?,?,?)",
+      ).run(
+        request,
+        taskId,
+        actor.displayName,
+        action.kind,
+        JSON.stringify(fields),
+        new Date().toISOString(),
+      );
+      db.prepare(
+        "UPDATE work_reviews SET task_id=?,result=? WHERE request=?",
+      ).run(taskId, JSON.stringify(result), request);
+
+      return result;
+    }
+
+    let result: WorkResult;
+
+    if (action.kind === "assign" || action.kind === "takeover") {
+      if (!core) throw new Error("Reconnect Tasks to resume the transfer.");
+
+      if (
+        row.task_id &&
+        resolveDestination(intent, actor, app.app).destination !== destination
+      )
+        throw new Error(
+          "The item or audience changed. Transfer held for reconciliation.",
+        );
+
+      if (
+        row.task_id &&
+        profile &&
+        digest(profileFor(profile.id, appProjectId, workspaceId) ?? null) !==
+          digest(profile)
+      )
+        throw new Error("The bot changed. Transfer held for reconciliation.");
+
+      const transfer = {
+        taskId: action.taskId,
+        generation,
+        transferId: request,
+      };
+
+      if (!row.task_id) reserveTransfer(store, core, transfer, validate);
+      result = finishTransfer(
+        store,
+        core,
+        transfer,
+        profile
+          ? {
+              profileId: profile.id,
+              name: profile.name,
+              revision: profile.revision,
+              workspaceId,
+            }
+          : { userId: actor.userId, name: actor.displayName },
+        () => record(action.taskId),
+      );
+    } else {
+      if (action.kind === "followup")
+        throw new Error(
+          "Draft only. A verified worker destination is required.",
+        );
+      result = store.transaction(() => {
+        const { reference } = validate();
+
+        const taskId =
+          action.kind === "create"
+            ? store.tasks.createTask({
+                projectId,
+                title: action.title,
+                description: action.summary ?? "",
+                ownerUserId: action.owner,
+                creatorUserId: actor.userId,
+                milestoneId: action.milestone,
+              }).id
+            : action.taskId;
+
+        db.prepare(`INSERT INTO task_bot_assignments(task_id,reference,app_project,proposal,proposal_id) VALUES(?,?,?,?,?)
+ ON CONFLICT(task_id) DO UPDATE SET reference=excluded.reference,app_project=excluded.app_project WHERE profile_id IS NULL`).run(
+          taskId,
+          reference,
+          appProjectId,
+          profile?.name ?? null,
+          profile?.id ?? null,
+        );
+
+        return record(taskId);
+      });
+    }
+
+    publishTasksChanged(api, result.taskId, projectId);
+    publishTasksSignal(api, "work:changed", { taskIds: [result.taskId] });
+
+    return result;
+  }
+
+  async function restoreReview(
+    request: string,
+    row: Receipt,
+    actor: WorkActor,
+    session: ReturnType<typeof sessionFor>,
+  ) {
+    if (row.expires <= Date.now()) stale();
+    const intent = workIntent.parse(JSON.parse(row.intent).intent);
+    const app = await context(intent, actor, session.workspaceId);
+    session.recheck();
+
+    return store.transaction(() => {
+      const current = receipt(request, session.identity);
+
+      if (
+        current.result ||
+        current.task_id ||
+        accepting.has(request) ||
+        current.expires <= Date.now()
+      )
+        stale();
+      const { preview, hash } = compare(intent, actor, app, request);
+
+      if (hash !== current.digest) stale();
+
+      return { state: "review" as const, intent, preview };
+    });
+  }
+
+  return {
+    async workChoices({ appProjectId, projectId }, actor, ctx) {
+      const session = sessionFor(actor, ctx);
+
+      await projectName(appProjectId);
+      session.recheck();
+
+      if (
+        store.tasks.getProject(projectId)?.linkedAppProjectId !== appProjectId
+      )
+        stale();
+
+      const profiles = sources?.profiles(session.workspaceId, appProjectId);
+
+      const findings = sources?.findings(
+        targetFor({ projectId, appProjectId }, actor, session.workspaceId),
+      );
+
+      return {
+        profiles: (profiles ?? []).map(({ id, name }) => ({ id, name })),
+        findings: (findings ?? []).map(({ watchId, head, epoch, checks }) => ({
+          watchId,
+          head,
+          epoch,
+          checks: checks.map(({ revision, label }) => ({ revision, label })),
+        })),
+        unavailable: [
+          ...(!profiles ? ["Automations"] : []),
+          ...(!findings ? ["Workspace GitHub"] : []),
+        ],
+      };
+    },
+    async workReview(raw, actor, ctx) {
+      const session = sessionFor(actor, ctx);
+      const intent = workIntent.parse(raw);
+      const app = await context(intent, actor, session.workspaceId);
+      const live = session.recheck();
+
+      return store.transaction(() => {
+        const request = randomUUID();
+
+        const { preview, hash, profile, destination } = compare(
+          intent,
+          actor,
+          app,
+          request,
+        );
+
+        db.prepare(
+          "INSERT INTO work_reviews(request,owner,intent,digest,expires) VALUES (?,?,?,?,?)",
+        ).run(
+          request,
+          session.identity,
+          JSON.stringify({
+            intent,
+            fields: preview.fields,
+            destination,
+            profile,
+            generation: preview.generation,
+          }),
+          hash,
+          Math.min(live.expiresAt, Date.now() + 600000),
+        );
+
+        return preview;
+      });
+    },
+    workReceipt: ({ request, restore }, actor, ctx) => {
+      const session = sessionFor(actor, ctx);
+      const row = receipt(request, session.identity);
+
+      if (row.result)
+        return {
+          state: "complete",
+          result: workResult.parse(JSON.parse(row.result)),
+        };
+
+      if (accepting.has(request))
+        throw new Error("Still checking Work. Reconcile this request again.");
+
+      if (row.task_id) return { state: "pending", taskId: row.task_id };
+
+      if (restore) return restoreReview(request, row, actor, session);
+
+      return { state: "draft" };
+    },
+    workAccept: ({ request }, actor, ctx) => accept(request, actor, ctx),
+    workResume: ({ request, taskId }, actor, ctx) =>
+      accept(request, actor, ctx, taskId),
+  };
+}
+
+export function registerPublication(
+  api: PluginApi,
+  store: TasksApiStore,
+  sources?: PublicationSources,
+) {
+  const core = api.experimental_team?.workAssignments;
+
+  if (core)
+    api.onDispose(
+      core.register((b, phase) => {
+        if (!currentAttempt(store, b, phase)) return false;
+        const owner = assignment(store, b.taskId);
+
+        if (!owner?.profile_workspace || !owner.profile_revision) return false;
+
+        return (
+          sources
+            ?.profiles(owner.profile_workspace, owner.app_project)
+            ?.some(
+              (profile) =>
+                profile.id === owner.profile_id &&
+                profile.appProjectId === owner.app_project &&
+                profile.revision === owner.profile_revision,
+            ) === true
+        );
+      }),
+    );
+  registerGuardedRpc(
+    api,
+    publicationContract,
+    PUBLICATION_ACCESS,
+    publicationHandlers(api, store, sources),
+  );
+}

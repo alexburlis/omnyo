@@ -349,6 +349,9 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         "user_preferences",
         "user_ui_preferences",
         "workspace_settings",
+        "bot_assignment_fences",
+        "work_attempt_threads",
+        "work_handoffs",
         ...inboxTables,
       ].sort(),
     );
@@ -447,6 +450,16 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
       },
       { name: "threads_group_idx", type: "index", tableName: "threads" },
       { name: "threads_launched_by_idx", type: "index", tableName: "threads" },
+      {
+        name: "work_attempt_task",
+        type: "index",
+        tableName: "work_attempt_threads",
+      },
+      {
+        name: "work_handoff_thread",
+        type: "index",
+        tableName: "work_handoffs",
+      },
     ]);
     expect(sqlite.pragma("integrity_check")).toEqual([
       { integrity_check: "ok" },

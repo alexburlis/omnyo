@@ -1303,6 +1303,13 @@
       "when": 1797125073787,
       "tag": "0185_protected_submissions",
       "breakpoints": true
+    },
+    {
+      "idx": 186,
+      "version": "6",
+      "when": 1797143473868,
+      "tag": "0186_work_assignment_fences",
+      "breakpoints": true
     }
   ]
 }

@@ -40,6 +40,8 @@ export function linkWorkPullRequest(
   },
 ): { pr: WorkPullRequestRecord; created: boolean } {
   return store.transaction(() => {
+    if (input.threadId && !store.tasks.canShare(input.threadId))
+      throw new Error("This chat is unavailable to Work.");
     const { number } = input.identity;
     const repo = input.identity.repo.toLowerCase();
 
@@ -210,7 +212,8 @@ export async function discoverChatPullRequests(
         signal,
       });
 
-      if (!thread.environmentId) return;
+      if (!thread.environmentId || !store.tasks.canShare(tracked.threadId))
+        return;
 
       const [pullRequestResult, environmentResult] = await Promise.allSettled([
         api.sdk.environments.pullRequest({
@@ -224,6 +227,8 @@ export async function discoverChatPullRequests(
       ]);
 
       signal?.throwIfAborted();
+
+      if (!store.tasks.canShare(tracked.threadId)) return;
 
       if (
         pullRequestResult.status === "rejected" ||

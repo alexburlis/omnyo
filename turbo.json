@@ -755,6 +755,7 @@
         "$TURBO_ROOT$/plugins/memory/**",
         "$TURBO_ROOT$/standalone-plugins/state-machines/**",
         "$TURBO_ROOT$/standalone-plugins/workspace-github/**",
+        "$TURBO_ROOT$/plugins/tasks/**",
         "$TURBO_ROOT$/plugins/provider-retry/*.ts",
         "$TURBO_ROOT$/plugins/provider-retry/src/**",
         "$TURBO_ROOT$/plugins/provider-retry/package.json",

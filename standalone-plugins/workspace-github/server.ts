@@ -1886,7 +1886,11 @@ export default async function plugin(api: PluginApi) {
   });
 
   // Core supplies the in-process issuer only to the trusted builtin.
-  if (directory?.githubWatch) directory.register(watches.adapter);
+  if (directory?.githubWatch) {
+    directory.register(watches.adapter);
+    directory.registerWorkFindings?.(watches.publication);
+  }
+
   api.rpc.register(
     watchContract,
     {

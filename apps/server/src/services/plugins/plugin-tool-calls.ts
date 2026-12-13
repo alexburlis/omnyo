@@ -1,3 +1,4 @@
+import { checkWorkAttempt } from "../threads/work-assignments.js";
 import type { PluginAgentToolContext } from "@omnyo/plugin-sdk";
 import { getThread, botReservations, type DbConnection } from "@omnyo/db";
 import { and, eq, isNull } from "drizzle-orm";
@@ -69,6 +70,7 @@ export function invokingToolScope(
     !run.intent.route.tools.includes(toolName)
   )
     return deny();
+  checkWorkAttempt(db, thread.id);
   const scope = threadScope(run.intent);
   const p = resolve(structuredClone(run.intent), run.actor);
 

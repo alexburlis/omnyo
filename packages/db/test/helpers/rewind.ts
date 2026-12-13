@@ -235,6 +235,12 @@ function rewindProtectedSubmissions(db: DbConnection): void {
 
 export function dropThreadFailureErrorCodeColumn(db: DbConnection): void {
   rewindProtectedSubmissions(db);
+  dropTables(db, [
+    "work_handoffs",
+    "work_attempt_threads",
+    "bot_assignment_fences",
+  ]);
+  dropColumnIfPresent(db, "thread_questions", "work_binding");
   dropColumnIfPresent(db, "thread_failures", "error_code");
 }
 

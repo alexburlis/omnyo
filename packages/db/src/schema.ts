@@ -1378,6 +1378,36 @@ export const terminalSessions = sqliteTable(
   ],
 );
 
+export const botAssignmentFences = sqliteTable("bot_assignment_fences", {
+  assignment: text("assignment").primaryKey(),
+  generation: integer("generation").notNull(),
+  fencedThrough: integer("fenced_through").notNull(),
+  transfer: text("transfer"),
+  activatedTransfer: text("activated_transfer"),
+  revision: integer("revision").notNull(),
+});
+
+export const workAttemptThreads = sqliteTable(
+  "work_attempt_threads",
+  {
+    threadId: text("thread_id").primaryKey(),
+    taskId: text("task_id").notNull(),
+    generation: integer("generation").notNull(),
+    attemptId: text("attempt_id").notNull(),
+  },
+  (t) => [index("work_attempt_task").on(t.taskId, t.generation)],
+);
+
+export const workHandoffs = sqliteTable(
+  "work_handoffs",
+  {
+    requestId: text("request_id").primaryKey(),
+    threadId: text("thread_id").notNull(),
+    state: text("state").$type<"submitted" | "unknown" | "settled">().notNull(),
+  },
+  (t) => [index("work_handoff_thread").on(t.threadId, t.state)],
+);
+
 export const threadQuestions = sqliteTable(
   "thread_questions",
   {
@@ -1386,6 +1416,7 @@ export const threadQuestions = sqliteTable(
       .notNull()
       .references(() => threads.id, { onDelete: "cascade" }),
     revision: integer("revision").notNull(),
+    workBinding: text("work_binding"),
     question: text("question").notNull(),
     mode: text("mode").$type<"required" | "optional">().notNull(),
     key: text("key"),

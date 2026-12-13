@@ -376,6 +376,67 @@ export const MIGRATIONS = [
     );
     CREATE INDEX idx_work_needs_you_dismissals_pr ON work_needs_you_dismissals(pr_id);
   `,
+  `
+    CREATE TABLE task_bot_assignments (
+      task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+      generation INTEGER NOT NULL DEFAULT 0,
+      profile_id TEXT, profile_name TEXT, profile_revision TEXT, profile_workspace TEXT,
+      proposal TEXT, proposal_id TEXT,
+      responsible_user_id TEXT, responsible_name TEXT,
+      reference TEXT NOT NULL, app_project TEXT NOT NULL,
+      pending TEXT UNIQUE, phase TEXT CHECK(phase IN ('reserved','committed')),
+      CHECK((pending IS NULL) = (phase IS NULL))
+    );
+    CREATE TABLE task_bot_attempts (
+      attempt_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, generation INTEGER NOT NULL,
+      thread_id TEXT UNIQUE NOT NULL, intent TEXT NOT NULL, submission TEXT UNIQUE NOT NULL,
+      destination TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('binding','active','settled','held'))
+    );
+    CREATE INDEX task_bot_attempt_task ON task_bot_attempts(task_id,generation);
+    CREATE TABLE work_reviews (
+      request TEXT PRIMARY KEY, owner TEXT NOT NULL, intent TEXT NOT NULL,
+      digest TEXT NOT NULL, expires INTEGER NOT NULL, task_id TEXT, result TEXT
+    );
+    CREATE TABLE work_publications (
+      request TEXT PRIMARY KEY REFERENCES work_reviews(request),
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      actor TEXT NOT NULL, action TEXT NOT NULL, fields TEXT NOT NULL, at TEXT NOT NULL
+    );
+    CREATE INDEX work_publication_item ON work_publications(task_id,at);
+    CREATE TABLE work_target_revisions (id TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+    CREATE TRIGGER work_attachment_revision AFTER INSERT ON attachments BEGIN
+      INSERT INTO work_target_revisions VALUES(coalesce(NEW.task_id,(SELECT task_id FROM comments WHERE id=NEW.comment_id)),1)
+        ON CONFLICT DO UPDATE SET revision=revision+1;
+    END;
+    CREATE TRIGGER work_attachment_delete_revision AFTER DELETE ON attachments
+      WHEN OLD.task_id IS NOT NULL OR EXISTS (SELECT 1 FROM comments WHERE id=OLD.comment_id)
+    BEGIN
+      INSERT INTO work_target_revisions VALUES(coalesce(OLD.task_id,(SELECT task_id FROM comments WHERE id=OLD.comment_id)),1)
+        ON CONFLICT DO UPDATE SET revision=revision+1;
+    END;
+    CREATE TRIGGER work_publication_revision AFTER INSERT ON work_publications BEGIN
+      INSERT INTO work_target_revisions VALUES(NEW.task_id,1) ON CONFLICT DO UPDATE SET revision=revision+1;
+    END;
+    CREATE TRIGGER work_item_revision AFTER UPDATE ON tasks BEGIN
+      INSERT INTO work_target_revisions VALUES(NEW.id,1) ON CONFLICT DO UPDATE SET revision=revision+1;
+    END;
+    CREATE TRIGGER work_project_revision AFTER UPDATE OF linked_app_project_id, name, prefix ON projects BEGIN
+      INSERT INTO work_target_revisions VALUES(NEW.id,1) ON CONFLICT DO UPDATE SET revision=revision+1;
+    END;
+    CREATE TRIGGER work_comment_revision AFTER INSERT ON comments BEGIN
+      INSERT INTO work_target_revisions VALUES(NEW.task_id,1) ON CONFLICT DO UPDATE SET revision=revision+1;
+    END;
+    CREATE TRIGGER work_delete_hold BEFORE DELETE ON tasks
+      WHEN EXISTS (SELECT 1 FROM task_bot_assignments WHERE task_id=OLD.id AND (pending IS NOT NULL OR profile_id IS NOT NULL))
+      BEGIN SELECT RAISE(ABORT,'Take over this item before deleting it.'); END;
+    CREATE TRIGGER work_move_hold BEFORE UPDATE OF project_id ON tasks
+      WHEN OLD.project_id<>NEW.project_id AND EXISTS (SELECT 1 FROM task_bot_assignments WHERE task_id=OLD.id AND (pending IS NOT NULL OR profile_id IS NOT NULL))
+      BEGIN SELECT RAISE(ABORT,'Take over this item before moving it.'); END;
+    CREATE TRIGGER work_relink_hold BEFORE UPDATE OF linked_app_project_id ON projects
+      WHEN OLD.linked_app_project_id IS NOT NEW.linked_app_project_id AND EXISTS
+        (SELECT 1 FROM task_bot_assignments a JOIN tasks t ON t.id=a.task_id WHERE t.project_id=OLD.id AND (a.pending IS NOT NULL OR a.profile_id IS NOT NULL))
+      BEGIN SELECT RAISE(ABORT,'Take over assigned items before changing the project link.'); END;
+  `,
 ] as const;
 
 export function initializeTasksSchema(

@@ -7,6 +7,7 @@ import { createStore, registerTasksApi } from "./api";
 import { registerAttachments } from "./attachments";
 import { registerTasksCli } from "./cli";
 import { registerDelegation } from "./delegate";
+import { registerPublication } from "./work/publication";
 import { registerLifecycle } from "./lifecycle";
 import { registerMentions } from "./mentions";
 import {
@@ -38,6 +39,7 @@ export default async function plugin(api: PluginApi, workDeps?: WorkDeps) {
   const store = createStore(api, { now: deps.now });
   const work = createWorkServer(api, store, deps);
   registerTasksApi(api, store, work);
+  registerPublication(api, store, api.experimental_botSources?.workPublication);
   registerAttachments(api, store.tasks);
   registerTasksCli(api, store, statusPayload());
   registerDelegation(api, store);

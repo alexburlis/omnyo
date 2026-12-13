@@ -2437,7 +2437,43 @@ export interface ExperimentalPluginTeamMember {
   readonly githubLogin: string | null;
 }
 
+export interface WorkAttemptBinding {
+  taskId: string;
+  generation: number;
+  threadId: string;
+  attemptId: string;
+}
+
+export interface WorkTransfer {
+  taskId: string;
+  generation: number;
+  transferId: string;
+}
+
+/** Available only to the active bundled Tasks owner. No RPC forwards this authority. */
+export interface WorkAssignmentCore {
+  register(
+    check: (binding: WorkAttemptBinding, phase: "bind" | "effect") => boolean,
+  ): () => void;
+  assertAttempt(binding: WorkAttemptBinding): void;
+  canShareThread(threadId: string): boolean;
+  bindAttempt(binding: WorkAttemptBinding): void;
+  inspect(
+    taskId: string,
+    generation: number,
+  ): {
+    questions: number;
+    running: number;
+    uncertain: boolean;
+    attempts: string[];
+  };
+  reserve(transfer: WorkTransfer, save: () => void): void;
+  fenceGeneration(transfer: WorkTransfer): void;
+  activateGeneration(transfer: WorkTransfer): void;
+}
+
 export interface ExperimentalPluginTeamApi {
+  readonly workAssignments?: WorkAssignmentCore;
   listMembers(): readonly ExperimentalPluginTeamMember[];
   getThreadOwnerUserId(threadId: string): string | null;
 }
@@ -2546,7 +2582,54 @@ type GitHubWatchGrant = Omit<BotSourceCall, "operationKey"> & {
   duration: "project" | "rule";
 };
 
+export interface WorkPublicationTarget {
+  workspaceId: string;
+  owner: string;
+  appProjectId: string;
+  projectId: string;
+  audience: string[];
+}
+
+export interface WorkPublicationSources {
+  profiles(
+    workspaceId: string,
+    appProjectId: string,
+  ):
+    | {
+        id: string;
+        name: string;
+        revision: string;
+        appProjectId: string;
+      }[]
+    | null;
+  findings(target: WorkPublicationTarget):
+    | (WorkPublicationTarget & {
+        issuer: "workspace-github";
+        consumer: "tasks";
+        watchId: string;
+        head: string;
+        epoch: number;
+        assignmentId: string;
+        generation: number;
+        expires: number;
+        checks: { revision: string; label: string; url: string }[];
+      })[]
+    | null;
+  verifyAttempts(
+    target: WorkPublicationTarget,
+    watchId: string,
+    head: string,
+    epoch: number,
+    revisions: readonly string[],
+  ): Promise<void>;
+}
+
 export interface BotSourceDirectory {
+  readonly workPublication?: WorkPublicationSources;
+  registerWorkProfiles?(profiles: WorkPublicationSources["profiles"]): void;
+  registerWorkFindings?(
+    issuer: Pick<WorkPublicationSources, "findings" | "verifyAttempts">,
+  ): void;
   /** Only the active Workspace GitHub issuer can inspect its background read grants. */
   readonly githubWatch?: {
     grants(

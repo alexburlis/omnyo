@@ -20,6 +20,7 @@ import type {
   WorkSummary,
   WorkWindowDays,
 } from "../shared/work-contract";
+import { workHistory } from "../shared/work-contract";
 import { workStage } from "./stage";
 import { presentWorkPullRequest } from "./pull-request-view";
 
@@ -37,6 +38,11 @@ type TaskRow = Omit<Task, "milestone"> & {
   milestoneId: string | null;
   milestoneName: string | null;
   inWindow: number;
+  history?: string | null;
+  pending?: string | null;
+  bot?: string | null;
+  proposal?: string | null;
+  human?: string | null;
 };
 
 type PrRow = WorkPullRequestRecord & { taskId: string; approved: number };
@@ -145,7 +151,7 @@ function readRows(
           ? `AND (
       t.status IN ('backlog', 'todo', 'in_progress', 'in_review') OR t.status_changed_at >= ?
       OR EXISTS (
-        SELECT 1 FROM task_pull_requests l JOIN work_pull_requests pr ON pr.id = l.pr_id
+        SELECT 1 FROM shared_work_prs l JOIN work_pull_requests pr ON pr.id = l.pr_id
         JOIN work_repositories approved ON approved.repo = pr.repo
         WHERE l.task_id = t.id AND (
           pr.state IN ('open', 'draft') OR (pr.state = 'merged' AND pr.merged_at >= ?)
@@ -171,7 +177,18 @@ function readRows(
 
     if (taskKey !== undefined) params.push(taskKey.trim(), taskKey.trim());
 
-    const windowed = `SELECT ${taskColumns}, 1 AS inWindow ${taskSource}
+    const detail =
+      taskKey === undefined
+        ? ""
+        : `, a.profile_name AS bot, a.responsible_name AS human,
+      a.proposal, a.pending, CASE WHEN a.task_id IS NOT NULL THEN (
+        SELECT json_group_array(json_object('actor', actor, 'action', action, 'at', at, 'fields', json(fields))
+          ORDER BY at DESC, rowid DESC)
+        FROM work_publications WHERE task_id = t.id
+      ) END AS history`;
+
+    const windowed = `SELECT ${taskColumns}, 1 AS inWindow ${detail} ${taskSource}
+      ${taskKey === undefined ? "" : "LEFT JOIN task_bot_assignments a ON a.task_id=t.id"}
       WHERE ${taskScope} AND (? IS NULL OR t.milestone_id = ?)
       ${keyFilter} ORDER BY ${rank}t.updated_at DESC, t.id LIMIT 501`;
 
@@ -208,13 +225,13 @@ function readRows(
       preset_name AS presetName, title, live_status AS liveStatus, owner_user_id AS ownerUserId,
       provider_id AS providerId, branch_name AS branchName, branch_seen_at AS branchSeenAt,
       status_reported_at AS statusReportedAt, attached_at AS attachedAt, updated_at AS updatedAt
-      FROM task_threads WHERE task_id IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC, id`)
+      FROM shared_work_threads WHERE task_id IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC, id`)
       .all(ids);
 
     const prs = db
       .prepare<[string], PrRow>(`SELECT ${prColumns}, l.task_id AS taskId,
       CASE WHEN approved.repo IS NULL THEN 0 ELSE 1 END AS approved
-      FROM task_pull_requests l JOIN work_pull_requests p ON p.id = l.pr_id
+      FROM shared_work_prs l JOIN work_pull_requests p ON p.id = l.pr_id
       LEFT JOIN work_repositories approved ON approved.repo = p.repo
       WHERE l.task_id IN (SELECT value FROM json_each(?))
       ORDER BY COALESCE(p.gh_updated_at, p.first_seen_at) DESC, p.id`)
@@ -226,7 +243,7 @@ function readRows(
         WorkReviewRequestRecord
       >(`SELECT pr_id AS prId, kind, login,
       requested_at AS requestedAt, first_seen_at AS firstSeenAt FROM work_pr_review_requests
-      WHERE pr_id IN (SELECT pr_id FROM task_pull_requests WHERE task_id IN (SELECT value FROM json_each(?)))`)
+      WHERE pr_id IN (SELECT pr_id FROM shared_work_prs WHERE task_id IN (SELECT value FROM json_each(?)))`)
       .all(ids);
 
     const deploys = db
@@ -236,7 +253,7 @@ function readRows(
       >(`SELECT pr_id AS prId, environment, state,
       deployment_id AS deploymentId, deploy_sha AS deploySha, environment_url AS environmentUrl,
       live_at AS liveAt, checked_at AS checkedAt, error FROM work_pr_deploys
-      WHERE pr_id IN (SELECT pr_id FROM task_pull_requests WHERE task_id IN (SELECT value FROM json_each(?)))`)
+      WHERE pr_id IN (SELECT pr_id FROM shared_work_prs WHERE task_id IN (SELECT value FROM json_each(?)))`)
       .all(ids);
 
     // INVARIANT: every non-canceled task has a stage, so All items counts tasks without reading their evidence.
@@ -842,6 +859,21 @@ export function buildWorkItemDetail(
 
   return {
     ...item,
+    ...(task.history
+      ? {
+          responsibility: {
+            bot: task.bot ?? null,
+            human: task.human ?? null,
+            proposal: task.proposal ?? null,
+            pending: task.pending != null,
+            resume:
+              actor.role === "owner" && actor.via === "app"
+                ? (task.pending ?? null)
+                : null,
+            history: workHistory.parse(JSON.parse(task.history)),
+          },
+        }
+      : {}),
     description: task.description,
     chats: threads.map((thread) => ({
       threadId: thread.threadId,

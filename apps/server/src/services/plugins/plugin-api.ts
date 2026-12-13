@@ -3,6 +3,7 @@ import { builtinPluginSource } from "./builtin-registry.js";
 import { BotLedger } from "../threads/bot-ledger.js";
 import { ApiError } from "../../errors.js";
 import { closedBotSubmissions } from "../threads/bot-guard.js";
+import { workAssignmentCore } from "../threads/work-assignments.js";
 import { diagnosticRunningReadFetch } from "../system/running-read-diagnostics.js";
 import { isPerformanceDiagnosticsEnabled } from "../system/performance-diagnostics.js";
 import {
@@ -2067,10 +2068,32 @@ export function createPluginApi(options: {
   }));
 
   const { botSources } = options;
+  let activateWork: (() => void) | undefined;
 
   const api: PluginApi = {
     ...(botSources && {
       experimental_botSources: {
+        ...(botSources.registerWorkProfiles && {
+          registerWorkProfiles(read) {
+            assertLive();
+
+            if (isActive())
+              throw new Error("Work profiles must register during setup.");
+            botSources.registerWorkProfiles!(read);
+          },
+        }),
+        ...(botSources.registerWorkFindings && {
+          registerWorkFindings(issuer) {
+            assertLive();
+
+            if (isActive())
+              throw new Error("Work findings must register during setup.");
+            botSources.registerWorkFindings!(issuer);
+          },
+        }),
+        ...(botSources.workPublication && {
+          workPublication: botSources.workPublication,
+        }),
         registerPrivatePool(pool) {
           assertLive();
 
@@ -2275,6 +2298,25 @@ export function createPluginApi(options: {
     server,
     hosts,
     experimental_team: {
+      ...(botSources?.workPublication && pluginId === "tasks"
+        ? {
+            workAssignments: workAssignmentCore(
+              options.db,
+              () => {
+                assertLive();
+
+                if (isActive()) verifiedRegistration("tasks");
+              },
+              (run) => {
+                assertLive();
+
+                if (isActive() || activateWork)
+                  throw new Error("Register Work during setup.");
+                activateWork = run;
+              },
+            ),
+          }
+        : {}),
       listMembers() {
         assertLive();
 
@@ -2374,6 +2416,7 @@ export function createPluginApi(options: {
       providerRegistrations.flush();
       aiServiceRegistrations.flush();
       lifecyclePhase = "active";
+      activateWork?.();
 
       const cliWarning = cliRecord.registration
         ? pluginCliCollisionWarning(pluginId, cliRecord.registration.name)

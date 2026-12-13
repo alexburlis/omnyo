@@ -180,6 +180,11 @@ const EXPECTED_BACKEND_ROOT_TYPE_EXPORTS = [
   "ServerAccessProviderDeclaration",
   "ExperimentalPluginTeamApi",
   "ExperimentalPluginTeamMember",
+  "WorkPublicationTarget",
+  "WorkPublicationSources",
+  "WorkAssignmentCore",
+  "WorkAttemptBinding",
+  "WorkTransfer",
 ] as const;
 
 const EXPECTED_BACKEND_ROOT_VALUE_EXPORTS = [

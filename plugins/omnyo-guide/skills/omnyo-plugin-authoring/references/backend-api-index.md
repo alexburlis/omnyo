@@ -126,6 +126,13 @@ Read the installed declarations for exact current signatures.
 - `api.experimental_nativeExclusions` supplies Chat Importer with the current reader's exclusions for a specific host. An unavailable check blocks discovery and import.
 - Core derives the read-only `PluginAgentToolContext.protectionScope` from the invoking thread. Ordinary threads receive `null`. Plugins cannot use this field to grant access.
 - `ExperimentalPluginTeamApi` — `api.experimental_team`: `listMembers` returns active synced workspace team members
+- `WorkPublicationSources` lets the active Tasks plugin review a `WorkPublicationTarget`.
+  Automations provides active project profiles. Workspace GitHub verifies selected
+  check attempts and provides only public links. These reads cannot launch a worker.
+- `WorkAssignmentCore` is available only to the active Tasks plugin through
+  `api.experimental_team.workAssignments`. It validates each `WorkAttemptBinding`
+  before binding a thread and again before an action. A `WorkTransfer` identifies
+  the task, generation and transfer being reserved, fenced or activated.
 - `ExperimentalPluginTeamMember` — `{ userId, githubLogin, displayName, handle, avatarUrl, role }` row returned by `api.experimental_team.listMembers`
 - `BotSourceDirectory` — `api.experimental_botSources` lets an eligible source
   plugin register one `BotSourceAdapter` for scoped reads. The current Automations

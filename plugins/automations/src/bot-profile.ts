@@ -55,6 +55,36 @@ const reviewActions = new Set<ProfileCommand["action"]>([
 
 export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
   const registration = randomUUID();
+  api.experimental_botSources?.registerWorkProfiles?.(
+    (workspace, appProjectId) =>
+      listProfiles(
+        db,
+        workspace,
+        new Set([appProjectId]),
+        appProjectId,
+      ).flatMap((profile) => {
+        const link = profile.assignments.find(
+          (a) => a.projectId === appProjectId && a.state === "active",
+        );
+
+        if (!link || profile.state !== "active") return [];
+
+        return [
+          {
+            appProjectId,
+            id: profile.profileId,
+            name: link.pinnedRole?.name ?? profile.name,
+            revision: JSON.stringify([
+              profile.revision,
+              link.assignmentId,
+              link.generation,
+              link.revision,
+              link.roleRevision,
+            ]),
+          },
+        ];
+      }),
+  );
 
   async function projects() {
     const items = await api.sdk.projects.list({ includePersonal: true });

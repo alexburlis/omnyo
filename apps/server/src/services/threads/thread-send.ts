@@ -1,4 +1,5 @@
 import { assertOrdinaryThread } from "./bot-guard.js";
+import { checkWorkAttempt } from "./work-assignments.js";
 import {
   getEnvironment,
   getThread,
@@ -872,6 +873,8 @@ async function sendThreadMessageWithoutContextClear(
         }
       : await prepareReadyThreadTurnCommand(deps, commandArgs);
 
+    checkWorkAttempt(deps.db, thread.id);
+
     const queuedRequest = appendAndQueueSendThreadMessageInTransaction({
       ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),
       beforeAppendInTransaction: (acceptance) => {
@@ -991,6 +994,8 @@ async function sendThreadMessageWithoutContextClear(
     preparedCommand,
     requestId,
   });
+
+  checkWorkAttempt(deps.db, thread.id);
 
   const queuedRequest = appendAndQueueSendThreadMessageInTransaction({
     ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),

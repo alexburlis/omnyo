@@ -1,5 +1,6 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { workFields } from "./publication";
 import { WORK_STAGES } from "../work/stage";
 
 export const workRepoSchema = z
@@ -220,7 +221,26 @@ const workDeployCoordinatesSchema = z.object({
   environment: z.string(),
 });
 
+export const workHistory = z.array(
+  z.object({
+    actor: z.string(),
+    action: z.string(),
+    at: z.string(),
+    fields: workFields,
+  }),
+);
+
 const workItemDetailSchema = workItemSchema.extend({
+  responsibility: z
+    .object({
+      bot: z.string().nullable(),
+      human: z.string().nullable(),
+      proposal: z.string().nullable(),
+      pending: z.boolean(),
+      resume: z.string().nullable(),
+      history: workHistory,
+    })
+    .optional(),
   description: z.string(),
   chats: z.array(
     z.object({

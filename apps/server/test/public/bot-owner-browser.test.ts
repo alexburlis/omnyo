@@ -8,25 +8,41 @@ const modulePath = process.env.OMNYO_FRONTEND_PLAYWRIGHT_MODULE;
 
 const dist = process.env.OMNYO_FRONTEND_APP_DIST;
 
+async function startOwnerServer() {
+  if (!dist) throw new Error("Missing app build");
+
+  const server = await startTestServer({
+    staticDir: resolve(dist),
+    botOwnerDialog: async () => true,
+  });
+
+  setAppSettings(server.db, {
+    ...getAppSettings(server.db),
+    onboardingCompletedAt: "2026-12-13T00:00:00.000Z",
+  });
+  server.pluginService.bindSdk({ baseUrl: server.baseUrl });
+
+  return server;
+}
+
+async function launchBrowser() {
+  if (!modulePath) throw new Error("Missing browser");
+  const { chromium } = await import(modulePath);
+
+  return chromium.launch({
+    headless: true,
+    chromiumSandbox: true,
+    executablePath:
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  });
+}
+
 it.skipIf(!modulePath || !dist)(
   "signs in, approves a second client, reloads and revokes in the compiled app",
   async () => {
-    if (!modulePath || !dist) throw new Error("Missing browser or app build");
-    const { chromium } = await import(modulePath);
-
-    const server = await startTestServer({
-      staticDir: resolve(dist),
-      botOwnerDialog: async () => true,
-    });
+    const server = await startOwnerServer();
 
     try {
-      setAppSettings(server.db, {
-        ...getAppSettings(server.db),
-        onboardingCompletedAt: "2026-12-13T00:00:00.000Z",
-      });
-
-      server.pluginService.bindSdk({ baseUrl: server.baseUrl });
-
       const installed = await server.pluginService.install(
         "builtin:automations",
         { kind: "root" },
@@ -65,12 +81,7 @@ it.skipIf(!modulePath || !dist)(
 
       expect(reminder.status).toBe(200);
 
-      const browser = await chromium.launch({
-        headless: true,
-        chromiumSandbox: true,
-        executablePath:
-          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-      });
+      const browser = await launchBrowser();
 
       try {
         const ownerContext = await browser.newContext();
@@ -286,9 +297,9 @@ it.skipIf(!modulePath || !dist)(
         await owner.evaluate(() => {
           document.documentElement.style.zoom = "";
         });
+        await owner.setViewportSize({ width: 360, height: 800 });
         await owner.reload();
         await owner.getByText(/Inactive · Private/).waitFor();
-        await owner.setViewportSize({ width: 360, height: 800 });
         const access = owner.getByText("Access", { exact: true });
         await access.press("Enter");
         const operation = owner.getByLabel("Read operation");
@@ -382,6 +393,143 @@ it.skipIf(!modulePath || !dist)(
           .getByRole("button", { name: "Enable", exact: true })
           .press("Enter");
         await owner.getByText(/Active · Private/).waitFor();
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      await server.close();
+    }
+  },
+  180000,
+);
+
+it.skipIf(!modulePath || !dist)(
+  "reviews a Work summary privately and reloads one approved change in the compiled app",
+  async () => {
+    const server = await startOwnerServer();
+
+    try {
+      const browser = await launchBrowser();
+
+      try {
+        const ownerContext = await browser.newContext();
+        const owner = await ownerContext.newPage();
+
+        owner.setDefaultTimeout(15000);
+        await owner.goto(server.baseUrl + "/settings/bot-access");
+        await owner
+          .getByLabel("Local access token")
+          .fill(server.localAuthToken);
+        await owner
+          .getByRole("button", { name: "Continue", exact: true })
+          .press("Enter");
+        await owner
+          .getByRole("button", { name: "Request access" })
+          .press("Enter");
+        await owner.getByText("Trusted devices", { exact: true }).waitFor();
+
+        const bots = await server.pluginService.install("builtin:automations", {
+          kind: "root",
+        });
+
+        expect(bots.status, bots.statusDetail ?? undefined).toBe("running");
+
+        const tasks = await server.pluginService.install("builtin:tasks", {
+          kind: "root",
+        });
+
+        expect(tasks.status, tasks.statusDetail ?? undefined).toBe("running");
+
+        const project = await server.app.request(
+          "/api/v1/plugins/tasks/rpc/createProject",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              name: "Review",
+              prefix: "REV",
+              color: "blue",
+              linkedAppProjectId: "proj_personal",
+            }),
+          },
+        );
+
+        expect(project.status).toBe(200);
+
+        const workUrl = server.baseUrl + "/plugins/tasks/tasks/work/all";
+        await owner.setViewportSize({ width: 360, height: 800 });
+        await owner.goto(workUrl);
+        const open = owner.getByRole("button", { name: "Review a summary" });
+        await open.press("Enter");
+
+        const dialog = owner
+          .getByRole("dialog")
+          .filter({ hasText: "Chats and attachments stay private." });
+
+        const scope = dialog.getByLabel("Omnyo project");
+        await scope.waitFor();
+
+        if (await scope.isEnabled()) await scope.selectOption("proj_personal");
+        await dialog
+          .getByLabel("Work project")
+          .selectOption({ label: "Review (REV)" });
+        await dialog
+          .getByLabel("Title", { exact: true })
+          .fill("Review check results");
+        await dialog
+          .getByLabel("Reference for the team")
+          .fill("Lint attempt 2");
+        const compare = dialog.getByRole("button", { name: "Review changes" });
+        await compare.press("Enter");
+        const accept = dialog.getByRole("button", { name: "Create Work item" });
+        await accept.waitFor();
+        await dialog.getByRole("button", { name: "Cancel" }).press("Enter");
+        await dialog.waitFor({ state: "hidden" });
+        await open.press("Enter");
+        await compare.press("Enter");
+        await accept.waitFor();
+
+        for (const width of [360, 710, 1280]) {
+          await owner.setViewportSize({ width, height: 800 });
+
+          for (const colorScheme of ["dark", "light"]) {
+            await owner.emulateMedia({ colorScheme });
+            await accept.click({ trial: true });
+            expect(
+              await dialog.evaluate(
+                (el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1,
+              ),
+            ).toBe(true);
+          }
+        }
+
+        await owner.emulateMedia({ forcedColors: "active" });
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "200%";
+        });
+        await accept.press("Enter");
+        await dialog
+          .getByRole("status")
+          .filter({ hasText: /REV-1 · Item created/ })
+          .waitFor();
+        await dialog.getByRole("button", { name: "View REV-1" }).press("Enter");
+        await owner.getByText("Shared changes", { exact: true }).waitFor();
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "";
+        });
+        await owner.emulateMedia({ forcedColors: "none" });
+        await owner.reload();
+
+        await owner.getByText("Shared changes", { exact: true }).press("Enter");
+        await owner.getByText(/Reference · Lint attempt 2/).waitFor();
+        await owner.goto(server.baseUrl + "/plugins/tasks/tasks/work/backlog");
+        await owner
+          .getByRole("button", { name: /^REV-1, Review check results/ })
+          .first()
+          .waitFor();
+        expect(
+          await owner.getByRole("button", { name: /^REV-2, / }).count(),
+        ).toBe(0);
       } finally {
         await browser.close();
       }

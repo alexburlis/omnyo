@@ -1,4 +1,5 @@
 import { assertOrdinaryThread } from "./bot-guard.js";
+import { checkWorkAttempt } from "./work-assignments.js";
 import { messageSourceNotice } from "./message-source.js";
 import {
   requestQueuedMachineReadiness,
@@ -390,6 +391,7 @@ async function runDispatchAttempt(
         (r) => r.protectionScopeJson !== null || r.protectionDigest !== null,
       ),
   );
+  checkWorkAttempt(deps.db, thread.id);
   let { payload } = args;
 
   if (args.source.kind === "operation") {
@@ -1088,6 +1090,8 @@ async function admitPendingThread(
   try {
     startingThread = deps.db.transaction(
       (tx) => {
+        checkWorkAttempt(deps.db, args.thread.id, tx);
+
         const admittedContext =
           args.startContext ??
           readThreadStartupContextOfKind(

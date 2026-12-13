@@ -1,3 +1,4 @@
+import { workAssignmentCore } from "../../src/services/threads/work-assignments.js";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
@@ -69,6 +70,83 @@ const question = threadQuestionInputSchema.parse({
 });
 
 describe("native thread attention", () => {
+  it.each(["answer", "transfer"])(
+    "keeps historical answers and blocks stale delivery when %s wins",
+    async (first) => {
+      await withTestHarness(async (h) => {
+        const { thread, environment } = seedThreadFixture(h, {
+          thread: { status: "active" },
+        });
+
+        seedThreadRuntimeState(h.deps, {
+          threadId: thread.id,
+          environmentId: environment.id,
+          providerThreadId: "provider-test",
+        });
+        const core = workAssignmentCore(h.db, () => {});
+        let pending = false;
+        core.register(
+          (b) => !pending && b.generation === 1 && b.attemptId === "attempt",
+        );
+        const initial = { taskId: "item", generation: 0, transferId: "first" };
+        core.fenceGeneration(initial);
+        core.activateGeneration(initial);
+        core.bindAttempt({
+          taskId: "item",
+          generation: 1,
+          attemptId: "attempt",
+          threadId: thread.id,
+        });
+
+        const opened = await command(h, thread.id, {
+          action: "open",
+          questions: [question],
+        });
+
+        const [row] = threadAttentionResultSchema.parse(opened.body).questions;
+
+        if (!row) throw new Error("Missing question");
+
+        const answer = {
+          action: "answer",
+          id: row.id,
+          revision: row.revision,
+          answer: { selected: ["a"] },
+        };
+
+        expect(core.inspect("item", 1).questions).toBe(1);
+
+        if (first === "answer")
+          expect((await command(h, thread.id, answer)).status).toBe(200);
+        const transfer = { taskId: "item", generation: 1, transferId: "next" };
+        core.reserve(transfer, () => {
+          pending = true;
+        });
+        expect((await command(h, thread.id, answer)).status).toBe(409);
+        core.fenceGeneration(transfer);
+        core.activateGeneration(transfer);
+        pending = false;
+        expect((await command(h, thread.id, answer)).status).toBe(409);
+        expect(
+          h.db
+            .select()
+            .from(threadQuestions)
+            .where(eq(threadQuestions.id, row.id))
+            .get(),
+        ).toMatchObject({
+          state: first === "answer" ? "answered" : "withdrawn",
+          workBinding: JSON.stringify(["item", 1, "attempt"]),
+        });
+        expect(listQueuedThreadMessages(h.db, thread.id)).toHaveLength(
+          first === "answer" ? 1 : 0,
+        );
+        expect(
+          listQueuedThreadCommands(h, "turn.submit", thread.id),
+        ).toHaveLength(0);
+      });
+    },
+  );
+
   it("keeps web questions open when only the coordinator commit is known", async () => {
     await withTestHarness(async (harness) => {
       const { thread } = seedThreadFixture(harness);

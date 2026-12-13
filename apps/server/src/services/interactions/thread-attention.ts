@@ -1,3 +1,4 @@
+import { checkWorkAttempt } from "../threads/work-assignments.js";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import {
@@ -271,6 +272,7 @@ export async function executeAttentionCommand(
               .insert(threadQuestions)
               .values({
                 id: `question_${randomUUID()}`,
+                workBinding: checkWorkAttempt(deps.db, threadId, tx),
                 threadId,
                 revision: 1,
                 question: JSON.stringify(question),
@@ -457,30 +459,36 @@ export async function executeAttentionCommand(
       eq(threadQuestions.state, "open"),
     );
 
-    const updated =
-      command.action === "update"
-        ? deps.db
-            .update(threadQuestions)
-            .set({
-              question: JSON.stringify(command.question),
-              key: command.question.key,
-              mode: command.question.mode,
-              ...(alreadyObsolete ? { state: "withdrawn" } : {}),
-              revision: current.revision + 1,
-              updatedAt: Date.now(),
-            })
-            .where(identity)
-            .returning()
-            .get()
-        : deps.db
-            .update(threadQuestions)
-            .set({
-              state: command.action === "skip" ? "skipped" : "withdrawn",
-              updatedAt: Date.now(),
-            })
-            .where(identity)
-            .returning()
-            .get();
+    const updated = deps.db.transaction(
+      (tx) => {
+        checkWorkAttempt(deps.db, threadId, tx, [current.id]);
+
+        return command.action === "update"
+          ? tx
+              .update(threadQuestions)
+              .set({
+                question: JSON.stringify(command.question),
+                key: command.question.key,
+                mode: command.question.mode,
+                ...(alreadyObsolete ? { state: "withdrawn" } : {}),
+                revision: current.revision + 1,
+                updatedAt: Date.now(),
+              })
+              .where(identity)
+              .returning()
+              .get()
+          : tx
+              .update(threadQuestions)
+              .set({
+                state: command.action === "skip" ? "skipped" : "withdrawn",
+                updatedAt: Date.now(),
+              })
+              .where(identity)
+              .returning()
+              .get();
+      },
+      { behavior: "immediate" },
+    );
 
     if (!updated) conflict("Question changed during submission");
     changedQuestions = [toThreadQuestion(updated)];
@@ -637,7 +645,20 @@ async function resolveQuestions(
   ) {
     const questions = current.map(({ question }) => question);
 
-    return { questions, delivery: firstDelivery(questions), retried: true };
+    return deps.db.transaction(
+      (tx) => {
+        recheck();
+        checkWorkAttempt(
+          deps.db,
+          thread.id,
+          tx,
+          resolutions.map((r) => r.id),
+        );
+
+        return { questions, delivery: firstDelivery(questions), retried: true };
+      },
+      { behavior: "immediate" },
+    );
   }
 
   for (const { question, resolution } of current) {
@@ -664,6 +685,12 @@ async function resolveQuestions(
 
       if (protectedReply !== isPrivateBotThread(tx, thread.id))
         conflict("Private destination changed.");
+      checkWorkAttempt(
+        deps.db,
+        thread.id,
+        tx,
+        resolutions.map((r) => r.id),
+      );
       const latest = read(tx);
       const settled: ThreadQuestion[] = [];
 
@@ -749,6 +776,7 @@ async function dispatchQuestionAnswer(
   question: ThreadQuestion,
 ): Promise<void> {
   if (isPrivateBotThread(deps.db, question.threadId)) return;
+  checkWorkAttempt(deps.db, question.threadId, deps.db, [question.id]);
   const queuedMessageId = question.queuedMessageId;
 
   if (

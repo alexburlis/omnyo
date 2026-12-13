@@ -13,6 +13,7 @@ import {
 } from "@omnyo/db";
 import type { BotIntent, BotHostCommand } from "@omnyo/domain";
 import type { BotSubmissionApi, ProtectedPoolRoute } from "@omnyo/plugin-sdk";
+import { withWorkGate } from "./work-assignments.js";
 import { experimental_privateAskHostContract as contract } from "@omnyo/plugin-sdk/host";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { createRegisteredPrivatePlacement } from "../environments/bot-placement-host.js";
@@ -627,12 +628,14 @@ export function createPrivateAskRuntime(
             return changed();
           api.receive(p.sessionId, id, "started");
 
-          const response = await p.pool.send(
-            bound,
-            result.instructions,
-            result.input,
-            i.route.reasoningLevel,
-            signal,
+          const response = await withWorkGate(db, thread, () =>
+            p.pool.send(
+              bound,
+              result.instructions,
+              result.input,
+              i.route.reasoningLevel,
+              signal,
+            ),
           );
 
           const textResult = await answer(response, current);

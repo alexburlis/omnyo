@@ -1,5 +1,6 @@
 import type {
   BotSourceDirectory,
+  WorkPublicationSources,
   ExperimentalPluginRpcHandlerContext as Context,
 } from "@omnyo/plugin-sdk";
 import type Database from "better-sqlite3";
@@ -415,7 +416,74 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
     return { ...watch, checks };
   }
 
-  return { adapter, privateChecks, sync, reviewEvidence, verifyWatch, verifyAttempts };
+  const publication: Pick<WorkPublicationSources, "findings" | "verifyAttempts"> = {
+    findings(target) {
+      return store.active().flatMap((w) => {
+        const { scope } = w.grant;
+
+        if (
+          scope.principalId !== target.owner ||
+          scope.workspaceId !== target.workspaceId ||
+          scope.projectId !== target.appProjectId ||
+          !target.audience.includes(target.owner) ||
+          !w.completeAt ||
+          !store.snapshot(w.id, w.head)?.publicRepository
+        )
+          return [];
+        const evidence = reviewEvidence(target.owner, w.id);
+
+        if (!evidence?.ready || !evidence.attempts.length) return [];
+
+        return [
+          {
+            ...target,
+            issuer: "workspace-github" as const,
+            consumer: "tasks" as const,
+            watchId: w.id,
+            head: evidence.head,
+            epoch: evidence.epoch,
+            assignmentId: scope.assignmentId,
+            generation: scope.generation,
+            expires: w.completeAt + 600_000,
+            checks: evidence.attempts.map(({ check }) => ({
+              revision: check.revision,
+              url: check.url,
+              label: (
+                w.repo +
+                " #" +
+                w.number +
+                " · " +
+                check.name +
+                " · attempt " +
+                check.attempt
+              ).slice(0, 256),
+            })),
+          },
+        ];
+      });
+    },
+    async verifyAttempts(target, watchId, head, epoch, revisions) {
+      const eligible = () =>
+        publication
+          .findings(target)
+          ?.find(
+            (w) =>
+              w.watchId === watchId &&
+              w.head === head &&
+              w.epoch === epoch &&
+              revisions.every((id) => w.checks.some((c) => c.revision === id)),
+          );
+
+      if (!eligible()) throw new WatchHold(accessHold);
+      await verifyAttempts(target.owner, watchId, head, epoch, revisions);
+      const refreshed = eligible();
+
+      if (!refreshed || refreshed.expires <= now())
+        throw new WatchHold("Refresh the public check references before sharing.");
+    },
+  };
+
+  return { adapter, privateChecks, sync, reviewEvidence, verifyWatch, verifyAttempts, publication };
 }
 
 export type WatchDirectory = Pick<BotSourceDirectory, "register" | "githubWatch" | "read">;

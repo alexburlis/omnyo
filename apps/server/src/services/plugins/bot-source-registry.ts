@@ -5,6 +5,7 @@ import type {
   BotSourceAdapter,
   BotSourceDirectory,
   BotSourceReader,
+  WorkPublicationSources,
   BotSourceRegistration,
 } from "@omnyo/plugin-sdk";
 import type { PluginRuntimeStatus } from "@omnyo/server-contract";
@@ -63,6 +64,10 @@ export function createBotSourceRegistry({
     watch: BotSourceDirectory["githubWatch"];
   };
 
+  type Findings = Pick<WorkPublicationSources, "findings" | "verifyAttempts">;
+
+  const profiles = new WeakMap<object, WorkPublicationSources["profiles"]>();
+  const findings = new WeakMap<object, Findings>();
   const readers = new WeakMap<object, Reader>();
   const publisher = "Omnyo";
 
@@ -162,7 +167,79 @@ export function createBotSourceRegistry({
     let pool: Pool | undefined;
     let verifier: GrantVerifier | undefined;
 
+    let workProfiles: WorkPublicationSources["profiles"] | undefined;
+    let workFindings: Findings | undefined;
+
+    function publicationOwner<T>(id: string, entries: WeakMap<object, T>) {
+      const tasks = inspect("tasks", "0.0.0");
+
+      if (
+        tasks.kind !== "active" ||
+        tasks.registrationId !== source.registrationId
+      )
+        throw new Error("Reconnect Tasks before reviewing this change.");
+
+      if (inspect(id, "0.0.0").kind !== "active") return;
+      const handle = active(id).handle;
+
+      return handle ? entries.get(handle) : undefined;
+    }
+
     const directory: BotSourceDirectory = {
+      ...(trusted &&
+        row.id === "automations" && {
+          registerWorkProfiles(next) {
+            if (workProfiles) throw new Error("Duplicate Work profile owner.");
+            workProfiles = next;
+          },
+        }),
+      ...(trusted &&
+        row.id === "workspace-github" && {
+          registerWorkFindings(next) {
+            if (workFindings) throw new Error("Duplicate Work finding owner.");
+            workFindings = next;
+          },
+        }),
+      ...(trusted &&
+        row.id === "tasks" && {
+          workPublication: {
+            profiles(workspace, project) {
+              return (
+                publicationOwner("automations", profiles)?.(
+                  workspace,
+                  project,
+                ) ?? null
+              );
+            },
+            findings(target) {
+              return (
+                publicationOwner("workspace-github", findings)?.findings(
+                  structuredClone(target),
+                ) ?? null
+              );
+            },
+            async verifyAttempts(target, watch, head, epoch, revisions) {
+              const issuer = publicationOwner("workspace-github", findings);
+
+              if (!issuer)
+                throw new Error(
+                  "Reconnect Workspace GitHub and refresh the finding.",
+                );
+              await issuer.verifyAttempts(
+                structuredClone(target),
+                watch,
+                head,
+                epoch,
+                [...revisions],
+              );
+
+              if (issuer !== publicationOwner("workspace-github", findings))
+                throw new Error(
+                  "Workspace GitHub changed. Refresh the finding.",
+                );
+            },
+          },
+        }),
       registerPrivatePool(next) {
         if (!trusted || row.id !== "account-pool" || pool)
           throw new Error("Invalid private account owner.");
@@ -253,6 +330,10 @@ export function createBotSourceRegistry({
         registrations.set(handle, { row: { ...row }, source });
 
         if (pool) pools.set(handle, pool);
+
+        if (workProfiles) profiles.set(handle, workProfiles);
+
+        if (workFindings) findings.set(handle, workFindings);
 
         if (reader) readers.set(handle, reader);
 

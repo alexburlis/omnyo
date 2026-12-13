@@ -202,6 +202,38 @@ export function WorkDetail({
             </span>
           ) : null}
         </div>
+        {detail.responsibility && (
+          <div className="mt-2 space-y-1 break-words text-xs">
+            <p>
+              Responsible ·{" "}
+              {detail.responsibility.bot ??
+                detail.responsibility.human ??
+                "Unassigned"}
+            </p>
+            {detail.responsibility.proposal && (
+              <p>Proposed bot · {detail.responsibility.proposal}</p>
+            )}
+            {detail.responsibility.pending && (
+              <p>Transfer pending. Worker actions are on hold.</p>
+            )}
+            <details>
+              <summary className="cursor-pointer py-2">Shared changes</summary>
+              {detail.responsibility.history.map((entry, i) => (
+                <div key={i} className="mt-2">
+                  <p>
+                    {entry.actor} · {entry.action} ·{" "}
+                    {new Date(entry.at).toLocaleString()}
+                  </p>
+                  {entry.fields.map((f) => (
+                    <p key={f.label} className="whitespace-pre-wrap">
+                      {f.label} · {f.after}
+                    </p>
+                  ))}
+                </div>
+              ))}
+            </details>
+          </div>
+        )}
         <div className="mt-2 flex items-center gap-2 text-xs">
           <span className="text-muted-foreground" aria-hidden="true">
             <WorkGlyph name="milestone" className="size-3.5" />

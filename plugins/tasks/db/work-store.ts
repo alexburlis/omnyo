@@ -116,7 +116,7 @@ export function createWorkStore(db: Database) {
 
     const link = db
       .prepare<[string, string], TaskPullRequestLink>(
-        `SELECT ${linkColumns} FROM task_pull_requests WHERE task_id = ? AND pr_id = ?`,
+        `SELECT ${linkColumns} FROM shared_work_prs WHERE task_id = ? AND pr_id = ?`,
       )
       .get(input.taskId, input.prId);
 
@@ -142,7 +142,7 @@ export function createWorkStore(db: Database) {
 
     const links = db
       .prepare<[string], TaskPullRequestLink>(
-        `SELECT ${linkColumns} FROM task_pull_requests
+        `SELECT ${linkColumns} FROM shared_work_prs
        WHERE task_id IN (SELECT value FROM json_each(?))
        ORDER BY linked_at, task_id, pr_id`,
       )
@@ -151,7 +151,7 @@ export function createWorkStore(db: Database) {
     const prs = db
       .prepare<[string], WorkPullRequestRecord>(
         `SELECT ${prColumns} FROM work_pull_requests WHERE id IN (
-         SELECT pr_id FROM task_pull_requests
+         SELECT pr_id FROM shared_work_prs
          WHERE task_id IN (SELECT value FROM json_each(?))
        )`,
       )
@@ -185,7 +185,7 @@ export function createWorkStore(db: Database) {
       >(
         `SELECT ${prColumns} FROM work_pull_requests
        WHERE repo IN (SELECT repo FROM work_repositories)
-         AND EXISTS (SELECT 1 FROM task_pull_requests
+         AND EXISTS (SELECT 1 FROM shared_work_prs
            WHERE pr_id = work_pull_requests.id AND (? IS NULL OR task_id = ?))
          AND (state IS NULL
            OR (state IN ('open', 'draft') AND (fetched_at IS NULL OR fetched_at <= ?))
@@ -359,13 +359,13 @@ export function createWorkStore(db: Database) {
       `DELETE FROM work_pr_deploys AS deploy
        WHERE EXISTS (
          SELECT 1 FROM tasks
-         JOIN task_pull_requests link ON link.task_id = tasks.id AND link.pr_id = deploy.pr_id
+         JOIN shared_work_prs link ON link.task_id = tasks.id AND link.pr_id = deploy.pr_id
          WHERE tasks.project_id = ?
        )
        AND NOT EXISTS (
          SELECT 1 FROM work_deploy_sources source
          JOIN tasks ON tasks.project_id = source.project_id
-         JOIN task_pull_requests link ON link.task_id = tasks.id AND link.pr_id = deploy.pr_id
+         JOIN shared_work_prs link ON link.task_id = tasks.id AND link.pr_id = deploy.pr_id
          JOIN work_pull_requests pr ON pr.id = deploy.pr_id AND pr.repo = source.repo
          WHERE source.project_id <> ? AND source.environment = deploy.environment
        )`,
@@ -433,7 +433,7 @@ export function createWorkStore(db: Database) {
         WorkPullRequestRecord
       >(`SELECT ${prColumns} FROM work_pull_requests
       WHERE repo = ? AND state = 'merged' AND merge_commit_sha IS NOT NULL AND merged_at >= ?
-      AND id IN (SELECT pr_id FROM task_pull_requests JOIN tasks ON tasks.id = task_id WHERE project_id = ?)
+      AND id IN (SELECT pr_id FROM shared_work_prs JOIN tasks ON tasks.id = task_id WHERE project_id = ?)
       ORDER BY merged_at, id`)
       .all(repo, mergedAfter, projectId);
   }
@@ -472,7 +472,7 @@ export function createWorkStore(db: Database) {
   function linkedTaskIds(prId: string) {
     return db
       .prepare<[string], { taskId: string }>(
-        "SELECT task_id AS taskId FROM task_pull_requests WHERE pr_id = ? ORDER BY task_id",
+        "SELECT task_id AS taskId FROM shared_work_prs WHERE pr_id = ? ORDER BY task_id",
       )
       .all(prId)
       .map((row) => row.taskId);

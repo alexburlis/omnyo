@@ -28,6 +28,7 @@ import {
   useWorkItems,
   useWorkSummary,
 } from "./data";
+import { WorkPublication } from "./publication";
 import { WorkDetail } from "./detail";
 import { DeploySourceDialog } from "./deploy-source-dialog";
 import {
@@ -479,6 +480,19 @@ export function WorkView({ route }: { route: WorkRoute }) {
           <>
             {sectionState("Session", viewer)}
             {sectionState("Summary", summary)}
+            {session?.currentUser.role === "owner" && (
+              <WorkPublication
+                session={session}
+                scope={appProjectId}
+                detail={linkedProjectId ? null : (itemDetail ?? null)}
+                onView={(itemKey) => changeRoute({ ...route, itemKey })}
+                onSaved={() => {
+                  ledger.refresh();
+                  detail.refresh();
+                  summary.refresh();
+                }}
+              />
+            )}
           </>
         }
         route={route}

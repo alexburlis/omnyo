@@ -1,3 +1,4 @@
+import { workAssignmentCore } from "../../src/services/threads/work-assignments.js";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import fs from "node:fs/promises";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
@@ -857,6 +858,26 @@ describe("protected bot admission", () => {
       });
       expect(sent).not.toHaveBeenCalled();
       connectionRevision = "c1";
+      const core = workAssignmentCore(h.db, () => {});
+      let current = true;
+      core.register(() => current);
+      const initial = { taskId: "work", generation: 0, transferId: "assign" };
+      core.fenceGeneration(initial);
+      core.activateGeneration(initial);
+      core.bindAttempt({
+        taskId: "work",
+        generation: 1,
+        attemptId: "active",
+        threadId: ctx.threadId,
+      });
+      expect(core.canShareThread(ctx.threadId)).toBe(false);
+      submitter.resume(first.requestId);
+      current = false;
+      expect((await submitter.handoff(first.requestId, sent)).state.phase).toBe(
+        "waiting",
+      );
+      expect(sent).not.toHaveBeenCalled();
+      current = true;
       submitter.resume(first.requestId);
       await submitter.handoff(first.requestId, sent);
       await submitter.handoff(first.requestId, sent);
@@ -896,6 +917,20 @@ describe("protected bot admission", () => {
       expect(Object.isFrozen(scope)).toBe(true);
       expect(() => invokingToolScope(h.db, ctx, "shell", policy)).toThrow(
         /unavailable/,
+      );
+      const next = { taskId: "work", generation: 1, transferId: "take" };
+      expect(core.inspect("work", 1)).toMatchObject({
+        running: 1,
+        uncertain: false,
+      });
+      core.reserve(next, () => {
+        current = false;
+      });
+      core.fenceGeneration(next);
+      core.activateGeneration(next);
+      expect(submitter.poolRoute(ctx.threadId)?.kind).toBe("held");
+      expect(() => invokingToolScope(h.db, ctx, "read", policy)).toThrow(
+        /assignment/,
       );
       submitter.receive(session.id, first.requestId, "completed");
       expect(submitter.poolRoute(ctx.threadId)?.kind).toBe("held");

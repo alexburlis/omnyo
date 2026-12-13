@@ -138,7 +138,7 @@ test("upgrades populated task links once without rewriting applied statements or
     ]);
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 13 });
+    ).toEqual({ count: 14 });
     expect(
       db
         .prepare(
@@ -241,7 +241,11 @@ test("v13 adds per-user review dismissals once and preserves existing milestones
     ]);
     expect(
       db.prepare("SELECT * FROM schema_version ORDER BY version").all(),
-    ).toEqual([...previous, expect.objectContaining({ version: 13 })]);
+    ).toEqual([
+      ...previous,
+      expect.objectContaining({ version: 13 }),
+      expect.objectContaining({ version: 14 }),
+    ]);
     expect(db.prepare("SELECT id, name FROM milestones").all()).toEqual([
       { id: "prior-milestone", name: "Beta" },
     ]);
@@ -250,17 +254,17 @@ test("v13 adds per-user review dismissals once and preserves existing milestones
   }
 });
 
-test("the previous build tolerates schema version 13", async () => {
+test("the previous build tolerates schema version 14", async () => {
   const { db, harness } = legacyFixture();
 
   try {
     initializeTasksSchema(db);
     expect(() =>
-      initializeTasksSchema(db, MIGRATIONS.slice(0, 12)),
+      initializeTasksSchema(db, MIGRATIONS.slice(0, 13)),
     ).not.toThrow();
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 13 });
+    ).toEqual({ count: 14 });
     db.prepare(`
       INSERT INTO tasks (
         id, project_id, number, title, description, status, priority, due_date,
@@ -451,7 +455,7 @@ test("v12 adds milestones to a fresh database", async () => {
     });
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 13 });
+    ).toEqual({ count: 14 });
   } finally {
     await harness.dispose();
   }
@@ -483,7 +487,7 @@ test("v12 upgrades a populated v11 database without touching its rows", async ()
     });
     expect(
       db.prepare("SELECT version FROM schema_version ORDER BY version").all(),
-    ).toHaveLength(13);
+    ).toHaveLength(14);
     expect(
       db
         .prepare(
