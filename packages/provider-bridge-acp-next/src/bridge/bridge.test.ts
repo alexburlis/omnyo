@@ -2354,7 +2354,7 @@ describe("acp bridge", () => {
     expect(env.threadEventsOfType("provider/error")).toHaveLength(0);
   });
 
-  it("fails an Antigravity turn on mid-turn 404 banner without killing the process", async () => {
+  it("keeps the existing process after a mid-turn 404 when Antigravity cannot restore sessions", async () => {
     const launchLog = join(env.workspaceDir, "midturn-404-launches.log");
 
     const { providerThreadId } = await env.startThread({
@@ -2383,6 +2383,82 @@ describe("acp bridge", () => {
       "echo:follow-up",
     );
     expect(launches()).toHaveLength(1);
+  });
+
+  it.each([
+    ["session/resume", "FAKE_ACP_RESUME_SESSION", "banner"],
+    ["session/load", "FAKE_ACP_LOAD_SESSION", "banner"],
+    ["session/resume", "FAKE_ACP_RESUME_SESSION", "RPC error"],
+  ])(
+    "reconnects once to the same Antigravity session via %s (%s) after a 404 %s",
+    async (method, flag, source) => {
+      const log = join(env.workspaceDir, "requests.log");
+
+      const { providerThreadId } = await env.startThread({
+        dialectId: "antigravity",
+        envVars: {
+          [flag]: "1",
+          FAKE_ACP_REQUEST_LOG: log,
+          ...(source === "RPC error"
+            ? {
+                FAKE_ACP_LOST_SESSION_FILE: join(
+                  env.workspaceDir,
+                  "first-launch",
+                ),
+                FAKE_ACP_LOST_SESSION_ERROR: JSON.stringify({
+                  code: -32000,
+                  message:
+                    "NOT_FOUND (code 404): Requested entity was not found.",
+                }),
+              }
+            : {}),
+        },
+      });
+
+      await env.completeTurnWith(providerThreadId, "tool-then-antigravity-404");
+      expect(env.threadEventsOfType("turn/completed").at(-1)).toMatchObject({
+        status: "failed",
+      });
+      expect(
+        await env.completeTurnWith(providerThreadId, "Please continue."),
+      ).toBe("echo:Please continue.");
+      expect(await env.completeTurnWith(providerThreadId, "follow-up")).toBe(
+        "echo:follow-up",
+      );
+
+      const requests = loggedAcpRequests(log);
+      expect(requests.filter((r) => r.method === "session/new")).toHaveLength(
+        1,
+      );
+      expect(requests.filter((r) => r.method === method)).toMatchObject([
+        { params: { sessionId: providerThreadId } },
+      ]);
+      expect(
+        env.notifications("session/replaced").map((event) => event.params),
+      ).toMatchObject([{ providerThreadId, contextLost: false }]);
+    },
+  );
+
+  it("does not continue in an empty session if restoring Antigravity after a 404 fails", async () => {
+    const log = join(env.workspaceDir, "requests.log");
+
+    const { providerThreadId } = await env.startThread({
+      dialectId: "antigravity",
+      envVars: { FAKE_ACP_FAIL_LOAD: "1", FAKE_ACP_REQUEST_LOG: log },
+    });
+
+    await env.completeTurnWith(providerThreadId, "tool-then-antigravity-404");
+
+    const result = await env.sendTurn("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "Please continue.", mentions: [] }],
+    });
+
+    expect(result.error?.message).toContain("session/load failed");
+    const requests = loggedAcpRequests(log);
+    expect(requests.filter((r) => r.method === "session/new")).toHaveLength(1);
+    expect(requests.filter((r) => r.method === "session/prompt")).toHaveLength(
+      1,
+    );
   });
 
   it("fails on mid-turn Antigravity quota warning, releases the process, and resumes on the next turn", async () => {

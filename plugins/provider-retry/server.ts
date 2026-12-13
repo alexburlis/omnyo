@@ -33,25 +33,22 @@ function maximumWaitMs(value: string): number | null {
   }
 }
 
-async function isInteractiveOnlyFailure(
-  api: PluginApi,
-  event: PluginTurnFailedEvent,
-): Promise<boolean> {
+async function failureProvider(api: PluginApi, event: PluginTurnFailedEvent) {
   try {
-    let providerId = event.rateLimits?.providerId;
+    const snapshotId = event.rateLimits?.providerId;
 
-    if (providerId === undefined) {
-      const thread = await api.sdk.threads.get({ threadId: event.threadId });
-      providerId = thread.providerId;
-    }
+    const [providerId, providers] = await Promise.all([
+      snapshotId === undefined || event.errorInfo?.httpStatusCode === 404
+        ? api.sdk.threads
+            .get({ threadId: event.threadId })
+            .then((thread) => thread.providerId)
+        : snapshotId,
+      api.sdk.providers.list(),
+    ]);
 
-    const providers = await api.sdk.providers.list();
-
-    const provider = providers.find((candidate) => candidate.id === providerId);
-
-    return provider?.capabilities.interactiveOnly === true;
+    return providers.find((candidate) => candidate.id === providerId);
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -106,7 +103,9 @@ export default async function plugin(api: PluginApi) {
   api.events.on("turn.failed", async (event) => {
     let availability: RetryAvailabilityLookup = { kind: "not-routed" };
 
-    if (await isInteractiveOnlyFailure(api, event)) {
+    const provider = await failureProvider(api, event);
+
+    if (provider?.capabilities.interactiveOnly) {
       const declineDecision = {
         kind: "decline" as const,
         reason: "interactive-only" as const,
@@ -170,6 +169,7 @@ export default async function plugin(api: PluginApi) {
     const decision = decideRetry({
       availability,
       failure: event,
+      providerId: provider?.id ?? null,
       maximumWaitMs: maximumWait,
       now: Date.now(),
       random: Math.random(),
