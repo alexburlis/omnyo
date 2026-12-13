@@ -81,7 +81,7 @@ test(
       exec(
         process.execPath,
         [installedInstaller, action, "--host-id", hostId, "--data-dir", root],
-        { windowsHide: true },
+        { windowsHide: true, timeout: 45_000 },
       );
 
     const starts = async () =>
@@ -95,7 +95,16 @@ test(
       await mkdir(dist, { recursive: true });
       await writeFile(
         join(dist, "state-admission.mjs"),
-        "export function assertInstallationStateForStart() {}",
+        `import { writeFileSync } from "node:fs";
+        import { execFileSync } from "node:child_process";
+        import { join } from "node:path";
+        export function assertInstallationStateForStart(root) {
+          if (!process.argv.includes("--run")) return;
+          const identity = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+            "$id=[Security.Principal.WindowsIdentity]::GetCurrent(); @{admin=([Security.Principal.WindowsPrincipal]::new($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);session=[Diagnostics.Process]::GetCurrentProcess().SessionId}|ConvertTo-Json -Compress"]);
+          writeFileSync(join(root, "fixture-identity.json"),identity);
+          process.on("exit",code => writeFileSync(join(root,"fixture-exit"), String(code)));
+        }`,
       );
       await writeFile(installedInstaller, await readFile(installer));
       await writeFile(
@@ -188,6 +197,36 @@ test(
       process.stdout.write(
         "Verified failure recovery, intentional stop, task-owned start and uninstall.\n",
       );
+    } catch (error) {
+      if (registered) {
+        const { stdout: result } = await powershell(
+          `Get-ScheduledTaskInfo -TaskName ${quote(taskName)} | Select-Object LastTaskResult,NumberOfMissedRuns | ConvertTo-Json -Compress`,
+        );
+
+        const details = await Promise.all(
+          [
+            "fixture-identity.json",
+            "fixture-exit",
+            "starts.jsonl",
+            "logs/machine-service.log",
+          ].map(async (name) => {
+            try {
+              return [
+                name,
+                (await readFile(join(root, name), "utf8")).slice(-400),
+              ];
+            } catch (readError) {
+              return [name, readError.code];
+            }
+          }),
+        );
+
+        process.stdout.write(
+          "Scheduler evidence " + JSON.stringify({ result, details }) + "\n",
+        );
+      }
+
+      throw error;
     } finally {
       if (registered)
         await powershell(
