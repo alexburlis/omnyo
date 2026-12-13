@@ -12,6 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   botOperations,
+  draftOperations,
+  draftOperation,
   mapping,
   watchTarget,
   pullTarget,
@@ -337,6 +339,7 @@ export function AccessRequestEditor({
   const ask = operation === "private.ask";
   const input = operation === "schedule.input";
 
+  const publication = draftOperation(operation);
   const reviewing = operation === "github.reviews.read";
 
   const investigation =
@@ -398,7 +401,8 @@ export function AccessRequestEditor({
             values.has("backgroundChecks"));
 
         if (
-          (reviewing && !pullTarget(String(values.get("resourceId")))) ||
+          ((reviewing || publication) &&
+            !pullTarget(String(values.get("resourceId")))) ||
           (operation === "github.checks.read" &&
             unattended &&
             !watchTarget({
@@ -450,15 +454,18 @@ export function AccessRequestEditor({
               unattended,
               purpose: input
                 ? "source-read"
-                : reviewing
-                  ? "private-review"
-                  : ask || investigation
-                    ? "private-ask"
-                    : String(values.get("purpose")),
+                : publication
+                  ? "reviewed-draft"
+                  : reviewing
+                    ? "private-review"
+                    : ask || investigation
+                      ? "private-ask"
+                      : String(values.get("purpose")),
               hostId: String(values.get("hostId") ?? request.scope.hostId),
               rule:
                 ask ||
                 reviewing ||
+                publication ||
                 investigation ||
                 input ||
                 (operation === "sentry.issues.summary" && unattended)
@@ -510,11 +517,13 @@ export function AccessRequestEditor({
               {connectorOperation(id)?.label}
             </option>
           ))}
-          {Object.entries(botOperations).map(([id, item]) => (
-            <option key={id} value={id}>
-              {item.label}
-            </option>
-          ))}
+          {Object.entries({ ...botOperations, ...draftOperations }).map(
+            ([id, item]) => (
+              <option key={id} value={id}>
+                {item.label}
+              </option>
+            ),
+          )}
         </select>
       </label>
       {input ? (
@@ -541,6 +550,12 @@ export function AccessRequestEditor({
             investigations.
           </p>
         </>
+      ) : publication ? (
+        <p>
+          Use the watched PR, account and organization. A branch push and a
+          draft PR need separate grants and one final review of the exact
+          change.
+        </p>
       ) : reviewing ? (
         <p>
           Read comments and merge status when you open private follow-up. Use
@@ -588,6 +603,7 @@ export function AccessRequestEditor({
         !input &&
         !investigation &&
         !reviewing &&
+        !publication &&
         !!rules?.length && (
           <label>
             Limit to a linked rule
@@ -991,6 +1007,14 @@ export function BotAccessReview({
             )}
             {scope.connector ? (
               <ConnectorPanel view={view} refresh={load} />
+            ) : draftOperation(scope.operation) ? (
+              <p>
+                {scope.operation === "github.branch.push"
+                  ? "Allow a new branch only. Existing branches stay unchanged."
+                  : "Allow a draft PR on the reviewed branch only."}{" "}
+                You approve the exact patch and both public actions together
+                before anything leaves Omnyo.
+              </p>
             ) : connector ? (
               <p>
                 Only new failed checks enter this private investigation. No
@@ -1059,7 +1083,8 @@ export function BotAccessReview({
             {status === "review" && connection && (
               <>
                 {!scope.unattended &&
-                  scope.operation !== "github.reviews.read" && (
+                  scope.operation !== "github.reviews.read" &&
+                  !draftOperation(scope.operation) && (
                     <Button
                       className={control}
                       disabled={busy}
@@ -1094,9 +1119,11 @@ export function BotAccessReview({
                     <summary className="flex min-h-11 cursor-pointer items-center">
                       {scope.unattended
                         ? "Choose an expiry for background checks"
-                        : scope.operation === "github.reviews.read"
-                          ? "Choose an expiry for review access"
-                          : "More access options"}
+                        : draftOperation(scope.operation)
+                          ? "Choose an expiry for publication access"
+                          : scope.operation === "github.reviews.read"
+                            ? "Choose an expiry for review access"
+                            : "More access options"}
                     </summary>
                     <label>
                       Project access expires
@@ -1131,16 +1158,18 @@ export function BotAccessReview({
                 View checks
               </Button>
             )}
-            {status === "ready" && !connector && (
-              <Button
-                className={control}
-                variant="outline"
-                disabled={busy}
-                onClick={() => void act("test")}
-              >
-                Test read
-              </Button>
-            )}
+            {status === "ready" &&
+              !connector &&
+              !draftOperation(scope.operation) && (
+                <Button
+                  className={control}
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void act("test")}
+                >
+                  Test read
+                </Button>
+              )}
             {grant?.state === "reconciling" && (
               <Button
                 className={control}

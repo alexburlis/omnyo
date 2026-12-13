@@ -11,6 +11,7 @@ import { createReviewReads } from "./review-reads.js";
 import { isDeepStrictEqual } from "node:util";
 import { readChecks, WatchHold } from "./bot-checks.js";
 import {
+  draftAccess,
   targetFor,
   type Connect,
   type WatchAccess,
@@ -120,6 +121,7 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
     contract: "scoped-read-v1" as const,
     async describe(scope: WatchScope) {
       if (
+        !draftAccess(scope) &&
         scope.operation !== "github.checks.read" &&
         scope.operation !== "github.reviews.read" &&
         scope.operation !== "github.events.receive" &&
@@ -152,7 +154,8 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
       }
     },
     async test(scope: WatchScope, revision: string, authorize: () => void) {
-      if (scope.operation === "github.events.receive") throw new WatchHold(accessHold);
+      if (scope.operation === "github.events.receive" || draftAccess(scope))
+        throw new WatchHold(accessHold);
       const source = await connection(scope, signal);
 
       if (revision !== source.connectionRevision) throw new WatchHold(accessHold);
@@ -699,6 +702,7 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
 
   return {
     adapter,
+    connection,
     prepareReview: reviews.prepare,
     privateChecks,
     sync,

@@ -15,6 +15,7 @@ import type {
   BotSourceRegistration,
   ExperimentalPluginRpcHandlerContext,
 } from "@omnyo/plugin-sdk";
+import { proposedReads } from "./bot-operations.js";
 import { createBotAccess, type BotAccessPolicy } from "./bot-access.js";
 import { botAccessMigration, scopeFor } from "./bot-access-store.js";
 import {
@@ -22,6 +23,18 @@ import {
   type AccessRequest,
   type AccessView,
 } from "./bot-access-contract.js";
+
+it.each(["github.branch.push", "github.draft.open"])(
+  "keeps %s out of proposed reads",
+  (operation) => {
+    const request = { operation, purpose: "review", required: true };
+    expect(
+      proposedReads.safeParse([{ ...request, operation: "github.checks.read" }])
+        .success,
+    ).toBe(true);
+    expect(proposedReads.safeParse([request]).success).toBe(false);
+  },
+);
 
 const owner: ExperimentalPluginRpcHandlerContext = {
   experimental_caller: { kind: "client" },

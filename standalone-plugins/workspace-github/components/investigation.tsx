@@ -251,7 +251,17 @@ function InvestigationBody({ view, onAction }: Props) {
               {JSON.stringify(test.argv)} · {test.outcome} at {test.tree}
             </p>
           ))}
-          <p>Publishing requires a separate review.</p>
+          {view.publication ? (
+            <a
+              href={"https://github.com/" + view.repo + "/pull/" + view.publication.number}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open draft PR #{view.publication.number}
+            </a>
+          ) : (
+            <p>Publishing requires a separate review.</p>
+          )}
         </>
       )}
       <p role="status">

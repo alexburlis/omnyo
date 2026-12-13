@@ -11,7 +11,8 @@ import {
   publishPr,
 } from "./git-auto-solve.js";
 import { investigationHost } from "./investigation-host.js";
-import { discoveryContract } from "./host-contract.js";
+import { discoveryContract, draftSignals } from "./host-contract.js";
+import { PersonalGitHubPublisher } from "./personal-publisher.js";
 
 const ignored = new Set([
   "node_modules",
@@ -156,13 +157,52 @@ function credentialPresence(
   });
 }
 
-function requestSignal(context: ExperimentalHostRpcContext): AbortSignal {
+function requestSignal(
+  context: Pick<ExperimentalHostRpcContext, "signal" | "lifecycle">,
+): AbortSignal {
   return AbortSignal.any([context.signal, context.lifecycle.signal]);
 }
 
+const handoffs = new Map<string, (allow: boolean) => void>();
+
 export default experimental_defineHostEntry({
   contract: discoveryContract,
+  experimental_signals: draftSignals,
   handlers: {
+    async personalBotDraft({ nonce, job }, context) {
+      const signal = requestSignal(context);
+
+      // The primary host waits at the actual write boundary. A worker restart loses permission.
+      const gate = async () => {
+        if (handoffs.has(nonce)) throw new Error("Duplicate handoff.");
+        const permit = new Promise<boolean>((resolve) => handoffs.set(nonce, resolve));
+        const limit = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
+        const deny = () => handoffs.get(nonce)?.(false);
+        limit.addEventListener("abort", deny, { once: true });
+
+        try {
+          limit.throwIfAborted();
+          await context.experimental_emitSignal("draftReady", { nonce });
+
+          if (!(await permit)) throw new Error("Draft handoff withheld.");
+          limit.throwIfAborted();
+        } finally {
+          limit.removeEventListener("abort", deny);
+          handoffs.delete(nonce);
+        }
+      };
+
+      return new PersonalGitHubPublisher().botDraft(job, gate, signal);
+    },
+    async confirmBotHandoff({ nonce, allow }) {
+      const confirm = handoffs.get(nonce);
+
+      if (!confirm) throw new Error("The publication handoff expired.");
+      handoffs.delete(nonce);
+      confirm(allow);
+
+      return null;
+    },
     async authStatus(_input, context) {
       const signal = requestSignal(context);
       const file = await resolveGh(signal);

@@ -86,6 +86,9 @@ export const investigationView = z.discriminatedUnion("kind", [
     tree: id,
     diffDigest: id,
     retained: id,
+    publication: z
+      .strictObject({ number: z.int().positive(), head: id })
+      .optional(),
     tests: z.array(test),
     outcome: z.enum(["completed", "failed", "stopped"]),
     historical: z.boolean(),
@@ -323,7 +326,66 @@ export type InvestigationUpdate = {
   url: string;
 };
 
+interface TestedPrivatePatch {
+  requestId: string;
+  workspaceId: string;
+  principalId: string;
+  projectId: string;
+  assignmentId: string;
+  generation: number;
+  audience: string;
+  repositoryId: number;
+  repo: string;
+  number: number;
+  baseSha: string;
+  head: string;
+  patchDigest: string;
+  checks: {
+    name: string;
+    result: "passed";
+    head: string;
+    patchDigest: string;
+  }[];
+  source: {
+    kind: "retained";
+    operationId: string;
+    receiptId: string;
+    reference: string;
+    hostId: string;
+    hostIdentity: string;
+    connection: "app" | "personal";
+    tree: string;
+    files: string[];
+    timestamp: string;
+  };
+}
+
+interface RetainedInvestigation {
+  patch: TestedPrivatePatch;
+  scope: BotSourceScope;
+  roleRevision: number;
+  ruleRevision: number;
+  expiresAt: number;
+  claimId: string;
+  connectionRevision: string;
+  evidenceRevision: string;
+}
+
 export interface InvestigationApi {
+  privatePatches?(
+    target: { repo: string; number: number } | { requestId: string },
+    context: ExperimentalPluginRpcHandlerContext,
+  ): RetainedInvestigation[];
+  readPrivatePatch?(
+    requestId: string,
+    patchDigest: string,
+    context: ExperimentalPluginRpcHandlerContext,
+  ): Promise<string>;
+  linkDraft?(
+    requestId: string,
+    receipt: { digest: string; number: number; head: string },
+    context: ExperimentalPluginRpcHandlerContext,
+  ): void;
   reviewWorkers?(
     request: ReviewWatch & { verify(): Promise<void> },
     context: ExperimentalPluginRpcHandlerContext,

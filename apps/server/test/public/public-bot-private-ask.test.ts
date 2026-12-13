@@ -83,6 +83,8 @@ it
     "review",
     "private",
     "sentry",
+    "publication",
+    "interrupted",
     "stale",
     "new-attempt",
     "reassigned",
@@ -780,6 +782,8 @@ it
             "review",
             "private",
             "stale",
+            "publication",
+            "interrupted",
             "new-attempt",
             "reassigned",
             "events",
@@ -1668,6 +1672,7 @@ it
           id: 37,
           owner: { id: 42 },
           full_name: "acme/web",
+          fork: false,
         };
 
         const sdk = {
@@ -1699,11 +1704,72 @@ it
         let commentBody = "@bot-0 Please explain the check.";
         let mentionReads = 0;
 
+        const writes: string[] = [];
+        const approvals = new Set<string>();
+        let afterPush: (() => Promise<unknown>) | undefined;
+        let signal: (nonce: string) => Promise<void>;
+        const newHead = "a".repeat(40);
+
         const github = createFakePluginHost({
           pluginId: "workspace-github",
           sdk,
           settings: { connection: "personal" },
           experimental_callHostRpc: async (call) => {
+            if (call.method === "confirmBotHandoff") {
+              const { nonce, allow } = call.input as {
+                nonce: string;
+                allow: boolean;
+              };
+
+              if (allow) approvals.add(nonce);
+
+              return null;
+            }
+
+            if (call.method === "personalBotDraft") {
+              const { nonce, job } = call.input as {
+                nonce: string;
+                job: {
+                  kind: string;
+                  seed: object;
+                  change: {
+                    patch: string;
+                    retained: { tree: string; files: string[] };
+                  };
+                };
+              };
+
+              expect(call.hostId).toBe(host.id);
+
+              if (job.kind === "preview") {
+                expect(job.change.patch).toContain("+fixed");
+
+                return {
+                  kind: "preview",
+                  intent: {
+                    ...job.seed,
+                    ...job.change.retained,
+                    publishedHead: newHead,
+                  },
+                };
+              }
+
+              if (!["push", "draft"].includes(job.kind))
+                throw new Error("Unreviewed operation");
+              await signal(nonce);
+
+              if (!approvals.delete(nonce)) throw new Error("Denied handoff");
+              writes.push(job.kind);
+
+              if (job.kind === "push") {
+                await afterPush?.();
+
+                return { kind: "push", head: newHead };
+              }
+
+              return { kind: "draft", number: 87, head: newHead };
+            }
+
             if (call.method === "authStatus")
               return { state: "ready", error: null };
 
@@ -1937,6 +2003,12 @@ it
           },
         });
 
+        signal = (nonce) =>
+          github.harness.behavior.experimental_emitHostSignal(
+            host.id,
+            "draftReady",
+            { nonce },
+          );
         let tasks = createFakePluginHost({ pluginId: "tasks", sdk });
 
         try {
@@ -2270,7 +2342,11 @@ it
             expect(await invoke({ kind: "status" })).toEqual(report);
           };
 
-          if (scenario !== "private" && scenario !== "review") {
+          if (
+            !["private", "review", "publication", "interrupted"].includes(
+              scenario,
+            )
+          ) {
             db.prepare(
               "UPDATE bot_assignments SET local=json_set(local,'$.ceiling','schedule','$.backgroundLimit',2) WHERE id='a'",
             ).run();
@@ -3107,6 +3183,146 @@ it
               .pluck()
               .get(),
           ).toBe(0);
+
+          if (scenario === "publication" || scenario === "interrupted") {
+            const point = { repo: repo.full_name, number: 84 };
+
+            const list = () =>
+              github.harness.callRpc("draftRequests", point, ctx) as Promise<
+                string[]
+              >;
+
+            const allow = async (operation: string) => {
+              const operationId = operation.replaceAll(".", "-");
+              const scopeKey = { ...key, operationId };
+              await rpc("bot_access_save", {
+                ...scopeKey,
+                required: true,
+                scope: {
+                  profileId: "bot-0",
+                  workspaceId: "workspace",
+                  assignmentId: "a",
+                  generation: 1,
+                  assignmentRevision: 1,
+                  audience: "private",
+                  hostId: host.id,
+                  operation,
+                  resourceId: "github:37:acme/web#84",
+                  organizationId: "42",
+                  accountId: "personal:9",
+                  purpose: "reviewed-draft",
+                  unattended: false,
+                  rule: null,
+                },
+              });
+
+              const review = (await rpc("bot_access_review", scopeKey)) as {
+                connection: { reviewId: string };
+              };
+
+              expect(review).toMatchObject({ status: "review" });
+
+              const approve = {
+                ...scopeKey,
+                reviewId: review.connection.reviewId,
+                duration: "project",
+                expiresAt: Date.now() + 3600000,
+              };
+
+              await expect(
+                rpc("bot_access_allow", {
+                  ...approve,
+                  duration: "once",
+                  expiresAt: null,
+                }),
+              ).rejects.toThrow();
+
+              const { grant } = (await rpc("bot_access_allow", approve)) as {
+                grant: { id: string; revision: number };
+              };
+
+              return () =>
+                rpc("bot_access_revoke", {
+                  ...scopeKey,
+                  grantId: grant.id,
+                  grantRevision: grant.revision,
+                });
+            };
+
+            expect(await list()).toEqual([]);
+            await allow("github.branch.push");
+            expect(await list()).toEqual([]);
+            const revoke = await allow("github.draft.open");
+            const ids = await list();
+            expect(ids).toHaveLength(1);
+            const origin = { ...point, requestId: ids[0]! };
+
+            const preview = (await github.harness.callRpc(
+              "botDraft",
+              { ...origin, action: "review" },
+              ctx,
+            )) as { digest: string; patch: string };
+
+            expect(preview.patch).toBe(saved);
+            expect(writes).toEqual([]);
+
+            const decision = {
+              ...origin,
+              action: "approve",
+              digest: preview.digest,
+            };
+
+            await expect(
+              github.harness.callRpc("botDraft", decision, internal("tasks")),
+            ).rejects.toThrow();
+            expect(writes).toEqual([]);
+
+            if (scenario === "interrupted") afterPush = revoke;
+
+            const publish = () =>
+              github.harness.callRpc("botDraft", decision, ctx);
+
+            const result = await publish();
+            const known = await publish();
+            expect(known).toMatchObject({ digest: preview.digest });
+
+            if (scenario === "interrupted") {
+              expect(result).toMatchObject({ state: { phase: "branch" } });
+              expect(known).toMatchObject({ state: { phase: "branch" } });
+              db.prepare(
+                "UPDATE bot_pr_investigations_reviews SET expires=1",
+              ).run();
+              expect(await list()).toEqual(ids);
+              expect(await publish()).toMatchObject({
+                state: { phase: "branch" },
+              });
+              expect(writes).toEqual(["push"]);
+              expect(
+                db
+                  .prepare("SELECT number FROM bot_investigation_publications")
+                  .all(),
+              ).toEqual([]);
+            } else {
+              expect(result).toMatchObject({
+                state: { phase: "delivered", number: 87 },
+              });
+              expect(writes).toEqual(["push", "draft"]);
+              merged = true;
+              expect(await publish()).toMatchObject({
+                state: { phase: "delivered", number: 87 },
+                problem: "changed",
+              });
+              expect(writes).toEqual(["push", "draft"]);
+              merged = false;
+              expect(await edit(fix)).toMatchObject({
+                publication: { number: 87, head: newHead },
+              });
+            }
+
+            expect(await readFile(join(root, "log"), "utf8")).toBe("broken\n");
+
+            return;
+          }
 
           const work = (method: string, input: unknown) =>
             tasks.harness.callRpc(method, input, ctx);

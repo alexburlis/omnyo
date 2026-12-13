@@ -2,6 +2,7 @@ import { experimental_investigationHostContract } from "@omnyo/plugin-sdk/host";
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { branchListArgs } from "./git-retention.js";
+import { draftJob, draftReply, patchSchema } from "./bot-draft-contract.js";
 
 function allowedGhArgs(args: string[]): boolean {
   const branches =
@@ -116,8 +117,18 @@ function allowedGhArgs(args: string[]): boolean {
   return repository && (args[1] === "create" ? !number : number);
 }
 
+export const draftSignals = { draftReady: { payload: z.strictObject({ nonce: z.uuid() }) } };
+
 export const discoveryContract = defineRpcContract({
   ...experimental_investigationHostContract,
+  personalBotDraft: {
+    input: z.strictObject({ nonce: z.uuid(), job: draftJob }),
+    output: draftReply,
+  },
+  confirmBotHandoff: {
+    input: z.strictObject({ nonce: z.uuid(), allow: z.boolean() }),
+    output: z.null(),
+  },
   authStatus: {
     input: z.null(),
     output: z
@@ -227,14 +238,7 @@ export const discoveryContract = defineRpcContract({
         allowWorkflowEdits: z.boolean(),
       })
       .strict(),
-    output: z
-      .object({
-        patch: z.string().max(4 * 1024 * 1024),
-        subject: z.string().max(4096),
-        timestamp: z.iso.datetime({ offset: true }),
-        commitObject: z.string().max(128 * 1024),
-      })
-      .strict(),
+    output: patchSchema,
   },
   autoSolveMergePr: {
     input: z

@@ -1,7 +1,8 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { experimental_killProcessesWithCwdUnder } from "@omnyo/plugin-sdk/host";
 import { z } from "zod";
@@ -77,6 +78,29 @@ export function resolvePrTitle(
   }
 
   return fallbackTitle.slice(0, 190);
+}
+
+export function publicationPayload(
+  input: {
+    branch: string;
+    baseBranch: string;
+    title: string;
+    body: string;
+    draft: boolean;
+    allowWorkflowEdits: boolean;
+  },
+  files: string[],
+  subject: string,
+) {
+  const { body, draft } = applyLargeDiffGuard(files, input.draft, input.body);
+
+  return {
+    head: input.branch,
+    base: input.baseBranch,
+    title: resolvePrTitle(input.title, subject, input.allowWorkflowEdits),
+    body,
+    draft,
+  };
 }
 
 export function assertSafeChangedFiles(files: readonly string[]): void {
@@ -819,17 +843,57 @@ type PatchSource = {
   privateDirectory: string;
 };
 
-// Use a throwaway index and object directory. Keep both the shared index and object store unchanged.
-export async function captureInvestigationPatch(input: PatchSource) {
-  const { path, head, files, privateDirectory } = input;
-  shaSchema.parse(head);
+async function requirePrivateDirectory(privateDirectory: string) {
   const entry = await lstat(privateDirectory);
 
   if (
     !entry.isDirectory() ||
     entry.mode & 0o077 ||
     entry.uid !== process.getuid?.() ||
-    (await realpath(privateDirectory)) !== privateDirectory ||
+    (await realpath(privateDirectory)) !== privateDirectory
+  )
+    throw new Error("Review patch retention and checkout identity.");
+}
+
+export async function readInvestigationPatch(privateDirectory: string, diffDigest: string) {
+  if (!/^[a-f0-9]{64}$/u.test(diffDigest)) throw new Error("Invalid patch digest.");
+  await requirePrivateDirectory(privateDirectory);
+
+  const file = await open(
+    resolve(privateDirectory, diffDigest + ".patch"),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+
+  try {
+    const stat = await file.stat();
+
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      stat.mode & 0o077 ||
+      stat.uid !== process.getuid?.() ||
+      stat.size < 1 ||
+      stat.size > 4 * 1024 * 1024
+    )
+      throw new Error("Retained patch unavailable.");
+    const bytes = await file.readFile();
+
+    if (createHash("sha256").update(bytes).digest("hex") !== diffDigest)
+      throw new Error("The retained patch changed.");
+
+    return bytes.toString("utf8");
+  } finally {
+    await file.close();
+  }
+}
+
+// Use a throwaway index and object directory. Keep both the shared index and object store unchanged.
+export async function captureInvestigationPatch(input: PatchSource) {
+  const { path, head, files, privateDirectory } = input;
+  shaSchema.parse(head);
+  await requirePrivateDirectory(privateDirectory);
+
+  if (
     (await realpath(path)) !== path ||
     privateDirectory === path ||
     privateDirectory.startsWith(path + "/") ||
@@ -884,8 +948,7 @@ export async function captureInvestigationPatch(input: PatchSource) {
       async (error: NodeJS.ErrnoException) => {
         if (
           error.code !== "EEXIST" ||
-          !(await lstat(target)).isFile() ||
-          (await readFile(target, "utf8")) !== patch
+          (await readInvestigationPatch(privateDirectory, diffDigest)) !== patch
         )
           throw error;
       },

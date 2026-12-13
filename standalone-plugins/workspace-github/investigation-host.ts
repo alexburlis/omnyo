@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { lstat, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ExperimentalHostRpcHandlers } from "@omnyo/plugin-sdk";
 import type {
   experimental_investigationHostContract as contract,
@@ -8,6 +8,7 @@ import type {
 } from "@omnyo/plugin-sdk/host";
 import { applyInvestigationEdit } from "./investigation-command.js";
 import {
+  readInvestigationPatch,
   assertSafeChangedFiles,
   inspectEditSource,
   placeEditCheckout,
@@ -79,6 +80,14 @@ async function settle<T>(
 }
 
 export const investigationHost: ExperimentalHostRpcHandlers<typeof contract> = {
+  async readPrivatePatch({ key, patchDigest }, ctx) {
+    ctx.signal.throwIfAborted();
+    const parent = dirname(await location(ctx.experimental_paths.dataDir, key));
+    const patch = await readInvestigationPatch(parent, patchDigest);
+    ctx.signal.throwIfAborted();
+
+    return patch;
+  },
   async planPrivateEdit(input, ctx) {
     if (process.platform !== "darwin") throw new Error("Choose a supported Mac.");
     assertSafeChangedFiles([input.file]);

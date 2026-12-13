@@ -17,6 +17,7 @@ export interface WatchAccess {
 }
 
 export interface WatchConnection {
+  publisher?: () => Promise<{ actorId: number; installationId: number; login: string }>;
   get: GitHubGet;
   review?: (args: string[], signal: AbortSignal) => Promise<string>;
   accountId: string;
@@ -33,6 +34,16 @@ export type Connect = (
 
 const resource = /^github:([1-9]\d*):([a-z0-9][a-z0-9-]{0,38}\/[\w.][\w.-]{0,99})#([1-9]\d*)$/iu;
 
+export function draftAccess(scope: WatchScope) {
+  return (
+    ["github.branch.push", "github.draft.open"].includes(scope.operation) &&
+    scope.purpose === "reviewed-draft" &&
+    !scope.unattended &&
+    !scope.rule &&
+    scope.audience === "private"
+  );
+}
+
 export function targetFor(scope: WatchScope): Target {
   const match = resource.exec(scope.resourceId);
   const repo = match?.[2];
@@ -42,6 +53,7 @@ export function targetFor(scope: WatchScope): Target {
     repo.endsWith("/.") ||
     repo.endsWith("/..") ||
     (scope.operation !== "github.checks.read" &&
+      !draftAccess(scope) &&
       !(scope.operation === "github.events.receive" && scope.unattended && scope.rule) &&
       !(
         scope.operation === "github.reviews.read" &&

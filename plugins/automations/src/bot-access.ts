@@ -30,7 +30,11 @@ import {
 } from "./bot-access-store.js";
 import type { Db } from "./data.js";
 import { localSchema, proposalSchema } from "./bot-profile-contract.js";
-import { pullTarget, watchTarget } from "./bot-operation-catalog.js";
+import {
+  draftOperation,
+  pullTarget,
+  watchTarget,
+} from "./bot-operation-catalog.js";
 import { assignmentRules } from "./bot-access-policy.js";
 import { connectorOperation } from "./bot-connector-catalog.js";
 import { mapping } from "./bot-operations.js";
@@ -503,7 +507,8 @@ export function createBotAccess({
       if (
         (connectorOperation(scope.operation) &&
           (input.duration !== "rule" || input.expiresAt === null)) ||
-        (scope.operation === "github.reviews.read" &&
+        ((scope.operation === "github.reviews.read" ||
+          draftOperation(scope.operation)) &&
           input.duration !== "project") ||
         (input.duration === "rule" && !scope.rule) ||
         (input.duration === "project" &&
@@ -533,7 +538,11 @@ export function createBotAccess({
 
       if (!verified || view.status !== "ready") changed();
 
-      if (connectorOperation(verified.scope.operation)) changed();
+      if (
+        connectorOperation(verified.scope.operation) ||
+        draftOperation(verified.scope.operation)
+      )
+        changed();
       let tested = false;
 
       const check = () => {
@@ -634,6 +643,7 @@ export function createBotAccess({
 
     if (
       connectorOperation(scope.operation) ||
+      draftOperation(scope.operation) ||
       grant.revision !== call.grantRevision ||
       grant.connectionRevision !== call.connectionRevision ||
       grant.state === "revoked" ||
@@ -944,15 +954,25 @@ export function createBotAccess({
   function watchGrant(grant: StoredGrant) {
     const scope = scopeFor(grant.principal, grant.request);
 
-    const target =
+    const review =
       scope.operation === "github.reviews.read" &&
-      scope.purpose === "private-review" &&
-      scope.audience === "private" &&
       !scope.unattended &&
       !scope.rule &&
-      grant.duration === "project"
-        ? pullTarget(scope.resourceId)
-        : watchTarget(scope);
+      scope.purpose === "private-review" &&
+      scope.audience === "private" &&
+      grant.duration === "project";
+
+    const draft =
+      draftOperation(scope.operation) &&
+      scope.purpose === "reviewed-draft" &&
+      !scope.unattended &&
+      !scope.rule &&
+      scope.audience === "private" &&
+      grant.duration === "project" &&
+      store.latest(grant.principal, grant.request)?.id === grant.id;
+
+    const target =
+      review || draft ? pullTarget(scope.resourceId) : watchTarget(scope);
 
     if (
       !target ||
@@ -995,6 +1015,7 @@ export function createBotAccess({
         bot: bot.handle,
         account: grant.accountLabel,
         project: scope.projectId,
+        ...(draft && grant.expiresAt && { expiresAt: grant.expiresAt }),
         duration: grant.duration,
       },
     };

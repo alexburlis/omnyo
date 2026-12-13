@@ -33,6 +33,8 @@ export const OPERATION_PERMISSIONS: Record<GitHubAppOperation, Permissions> = {
     checks: "read",
     statuses: "read",
   },
+  "bot-branch": { metadata: "read", contents: "write" },
+  "bot-draft": { metadata: "read", pull_requests: "write" },
   publish: { metadata: "read", contents: "write", pull_requests: "write" },
   merge: {
     metadata: "read",
@@ -280,9 +282,8 @@ export class GitHubAppClient {
       expiresAt: result.expiresAt,
       appId: this.config.appId,
       appSlug: this.config.appSlug,
-      ...(operation === "discovery"
-        ? { installationId, repositoryId: result.repositoryId }
-        : {}),
+      installationId,
+      repositoryId: result.repositoryId,
     };
   }
 

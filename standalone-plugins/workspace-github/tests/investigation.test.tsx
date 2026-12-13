@@ -141,3 +141,27 @@ it("holds an unavailable route, suppresses duplicate starts and displays literal
   expect(screen.getByText(/unavailable at rev/)).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+it("links a verified publication to the original private result", () => {
+  render(
+    <InvestigationPanel
+      view={{
+        ...base,
+        kind: "patch",
+        outcome: "completed",
+        files: ["a"],
+        diffDigest: "d",
+        tree: "rev",
+        retained: "Private files",
+        historical: false,
+        tests: [],
+        publication: { number: 87, head: "b".repeat(40) },
+      }}
+      onAction={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("link", { name: "Open draft PR #87" }).getAttribute("href")).toBe(
+    "https://github.com/acme/web/pull/87",
+  );
+  expect(screen.queryByText(/Publishing requires/)).toBeNull();
+});

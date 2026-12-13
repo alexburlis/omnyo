@@ -42,7 +42,11 @@ import {
   githubWorkflowObservationSchema,
   type GithubRepoLocation,
 } from "./auto-solve.js";
-import { discoveryContract } from "./host-contract.js";
+import { discoveryContract, draftSignals } from "./host-contract.js";
+import { draftContract } from "./bot-draft-contract.js";
+import { draftMigrations } from "./bot-draft-publication.js";
+import { privateDraftAuthority } from "./bot-draft-authority.js";
+import { createDraftHandlers } from "./bot-draft-rpc.js";
 import {
   CLOSED_ISSUE_PAGE,
   CLOSED_PR_PAGE,
@@ -298,6 +302,7 @@ export const githubRpcContract = defineRpcContract({
     }),
     output: z.object({ ok: z.literal(true) }),
   },
+  ...draftContract,
   status: {
     input: z.null(),
     output: z
@@ -310,6 +315,7 @@ export const githubRpcContract = defineRpcContract({
         projects: z.array(z.object({ id: z.string(), name: z.string() }).strict()),
         lastSyncedAt: z.string().nullable(),
         warnings: z.array(z.string()),
+        botDraftsEnabled: z.boolean().optional(),
         notices: z.array(z.string()),
       })
       .strict(),
@@ -1214,7 +1220,10 @@ export default async function plugin(api: PluginApi) {
     });
   }
 
-  const discovery = api.hosts.experimental_client({ contract: discoveryContract });
+  const discovery = api.hosts.experimental_client({
+    contract: discoveryContract,
+    experimental_signals: draftSignals,
+  });
 
   type GhAuthState =
     | { kind: "checking" }
@@ -1905,6 +1914,7 @@ export default async function plugin(api: PluginApi) {
     ...launchMigrations,
     followMigration,
     ...mentionMigrations,
+    ...draftMigrations,
   ]);
 
   const directory = api.experimental_botSources;
@@ -2136,6 +2146,16 @@ export default async function plugin(api: PluginApi) {
         binding.kind === input.kind,
     );
   }
+
+  const draftHandlers = createDraftHandlers({
+    api,
+    authority: privateDraftAuthority(api, db, autoSolve.launches.claims, watches.connection),
+    db,
+    discovery,
+    githubApp,
+    selectedConnection,
+    isExcludedRepo,
+  });
 
   function launchReader(context: ExperimentalPluginRpcHandlerContext) {
     const caller = context.experimental_callerUser;
@@ -3367,6 +3387,7 @@ export default async function plugin(api: PluginApi) {
 
       return { ok: true as const };
     },
+    ...draftHandlers.rpc,
     async itemActions({ kind, repo, number }) {
       return await getItemActions(kind, repo, number);
     },
@@ -3441,6 +3462,7 @@ export default async function plugin(api: PluginApi) {
         lastSyncedAt: cursor?.lastSyncedAt ?? null,
         warnings: [...catalog.warnings, ...syncWarnings],
         notices: catalog.notices,
+        ...(draftHandlers.enabled && { botDraftsEnabled: true }),
       };
     },
 

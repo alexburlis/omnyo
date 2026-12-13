@@ -2,6 +2,18 @@ import { connectorOperation } from "./bot-connector-catalog.js";
 
 const github = { pluginId: "workspace-github", minimum: "0.2.3" };
 
+export function draftOperation(value: string) {
+  return Object.hasOwn(draftOperations, value);
+}
+
+export const draftOperations = {
+  "github.branch.push": {
+    ...github,
+    label: "Push a new reviewed GitHub branch",
+  },
+  "github.draft.open": { ...github, label: "Open a reviewed draft PR" },
+};
+
 export const botOperations = {
   "github.checks.read": { ...github, label: "Read GitHub checks" },
   "github.reviews.read": { ...github, label: "Read private review comments" },
@@ -26,6 +38,9 @@ export const botOperations = {
 };
 
 export function mapping(operation: string) {
+  if (Object.hasOwn(draftOperations, operation))
+    return draftOperations[operation as keyof typeof draftOperations];
+
   return Object.hasOwn(botOperations, operation)
     ? botOperations[operation as keyof typeof botOperations]
     : connectorOperation(operation);

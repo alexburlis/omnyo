@@ -76,7 +76,7 @@ export function editPlan(
 export async function hostCall<K extends keyof typeof contract>(
   deps: Deps,
   method: K,
-  input: EditPlan,
+  input: EditPlan | z.infer<typeof contract.readPrivatePatch.input>,
   signal?: AbortSignal,
 ) {
   const pluginId = "workspace-github";

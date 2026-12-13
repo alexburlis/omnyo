@@ -506,6 +506,8 @@ describe("GitHub App relay", () => {
       expiresAt: new Date(clock + 3_600_000).toISOString(),
       appId: "7",
       appSlug: "sample-app",
+      installationId: 501,
+      repositoryId: 901,
     });
     expect(minted.at(-1)).toEqual({
       repositories: ["project"],

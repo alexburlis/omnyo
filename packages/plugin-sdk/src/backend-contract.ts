@@ -2629,6 +2629,7 @@ export type BotSourceReader = (
 ) => Promise<{ state: "held" } | { state: "completed"; receiptId: string }>;
 
 type GitHubWatchGrant = Omit<BotSourceCall, "operationKey"> & {
+  expiresAt?: number;
   bot: string;
   project: string;
   account: string;
@@ -2812,7 +2813,11 @@ export interface BotSourceDirectory {
       principalId: string,
       repo: string,
       number: number,
-      operation?: "github.checks.read" | "github.reviews.read",
+      operation?:
+        | "github.checks.read"
+        | "github.reviews.read"
+        | "github.branch.push"
+        | "github.draft.open",
     ): readonly GitHubWatchGrant[];
     current(grant: GitHubWatchGrant): boolean;
   };

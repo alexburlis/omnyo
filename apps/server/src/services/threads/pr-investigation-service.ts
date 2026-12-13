@@ -929,13 +929,23 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
       if (!result.result)
         return held("The attempt ended without a verified result.");
 
-      if (result.result.kind === "patch")
+      if (result.result.kind === "patch") {
+        const publication =
+          i.reference.kind === "private" &&
+          registered("automations")
+            .db.prepare<[string], { number: number; head: string }>(
+              "SELECT p.number,p.head FROM bot_investigation_publications p JOIN bot_pr_investigations t ON p.operation_id=t.operation_id WHERE t.decision_id=? AND p.receipt=json_extract(t.state,'$.receipt.receiptId')",
+            )
+            .get(i.decisionId);
+
         return {
           ...meta,
           ...result.result,
+          ...(publication && { publication }),
           historical: result.historical,
           outcome: result.outcome,
         };
+      }
 
       return {
         kind: "report",
@@ -946,6 +956,131 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
         canShare: owners.has("tasks") && result.outcome === "completed",
       };
     }
+  }
+
+  function patches(
+    caller: Caller,
+    target: { requestId: string } | { repo: string; number: number },
+    ctx: Context,
+  ): ReturnType<NonNullable<InvestigationApi["privatePatches"]>> {
+    const source = github();
+
+    if (source.caller !== caller || !ownerSession(ctx)) hold();
+    const r = registered("automations");
+    const owner = caller().userId;
+
+    const records = r.db
+      .prepare<
+        [string, string, string | null, string | null, number | null],
+        { ref: string; expires: number; decision: string }
+      >(`
+     SELECT json_extract(t.intent,'$.reference') AS ref,d.expires,d.intent AS decision FROM bot_pr_investigations t
+     JOIN bot_pr_investigations_reviews d ON d.decision_id=t.decision_id AND d.approved=1
+     WHERE json_extract(t.intent,'$.ownerId')=? AND json_extract(t.intent,'$.workspaceId')=?
+       AND json_extract(t.intent,'$.reference.kind')='private'
+       AND json_extract(t.intent,'$.confinement.kind')='approved-edit'
+       AND json_extract(t.state,'$.phase') IN ('settled','delivered')
+       AND (json_extract(t.intent,'$.reference.requestId')=? OR
+         (json_extract(t.intent,'$.repo')=? COLLATE NOCASE AND json_extract(t.intent,'$.prNumber')=?))
+     ORDER BY t.rowid DESC`)
+      .all(
+        owner,
+        ctx.experimental_humanActionContext!.ownerKey!,
+        "requestId" in target ? target.requestId : null,
+        "repo" in target ? target.repo : null,
+        "number" in target ? target.number : null,
+      );
+
+    return records.flatMap(({ ref, expires, decision }) => {
+      const {
+        intent: i,
+        operationId,
+        intentDigest,
+        state,
+      } = r.owner.read(reference.parse(JSON.parse(ref)));
+
+      if (
+        (state.phase !== "settled" && state.phase !== "delivered") ||
+        state.receipt.terminal.result?.kind !== "patch" ||
+        state.receipt.terminal.outcome !== "completed" ||
+        !ownerSession(ctx, i) ||
+        i.reference.kind !== "private" ||
+        i.ownerId !== owner ||
+        i.audience !== "private"
+      )
+        return [];
+      const w = source.issuer.inspect(owner, i.watchId);
+
+      if (
+        !w ||
+        w.grantId !== i.grantId ||
+        w.target.repositoryId !== i.repositoryId ||
+        w.target.repo !== i.repo ||
+        w.target.number !== i.prNumber ||
+        w.scope.assignmentId !== i.assignmentId
+      )
+        return [];
+      const evidence = r.inspect(i);
+
+      if (!readable(i, evidence)) return [];
+
+      const authorized =
+        w.ready &&
+        w.epoch === i.epoch &&
+        eligible(i, evidence) &&
+        expires > Date.now();
+
+      const saved: Decision = JSON.parse(decision);
+
+      if (hash(saved.intent) !== intentDigest) hold();
+
+      const a = access("automations").access(
+        w.scope,
+        true,
+        i.checks[0]?.provider !== "status",
+        w.connectionRevision,
+        !!saved.rule,
+      );
+
+      if (!a) return [];
+
+      const proof = receipts.retainedSummary(
+        { intent: i, operationId, intentDigest, token: state.token },
+        evidence,
+      );
+
+      if (proof.source.receiptId !== state.receipt.receiptId) hold();
+
+      const settled = db.$client
+        .prepare<
+          [string, string],
+          { at: number }
+        >(`SELECT settled_at at FROM bot_reservations
+        WHERE operation_key=? AND thread_id=? AND json_extract(state,'$.phase')='terminal' AND json_extract(state,'$.outcome')='completed'`)
+        .get(proof.requestId, state.receipt.worker);
+
+      if (!settled?.at) return [];
+
+      return [
+        {
+          patch: {
+            ...proof,
+            source: {
+              ...proof.source,
+              reference: hash(proof.source.reference),
+              timestamp: new Date(settled.at).toISOString(),
+            },
+          },
+          scope: structuredClone(w.scope),
+          roleRevision: a.roleRevision,
+          ruleRevision: saved.rule?.revision ?? i.epoch,
+          expiresAt: authorized ? expires : 1,
+          claimId: state.token,
+          connectionRevision: w.connectionRevision,
+          evidenceRevision: intentDigest,
+        },
+      ];
+    });
   }
 
   return {
@@ -1026,6 +1161,91 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
                 ctx.experimental_signal,
               ) ?? null)
             : null;
+        },
+        privatePatches(target, ctx) {
+          if (id !== "workspace-github") hold();
+
+          return patches(caller, target, ctx);
+        },
+        async readPrivatePatch(requestId, patchDigest, ctx) {
+          if (id !== "workspace-github") hold();
+          const item = patches(caller, { requestId }, ctx)[0] ?? hold();
+
+          const {
+            workspaceId,
+            projectId,
+            assignmentId,
+            generation,
+            audience,
+            source,
+          } = item.patch;
+
+          if (
+            item.expiresAt <= Date.now() ||
+            item.patch.patchDigest !== patchDigest
+          )
+            hold();
+
+          const patch = await hostCall(
+            deps,
+            "readPrivatePatch",
+            {
+              key: {
+                operationId: requestId,
+                hostId: source.hostId,
+                workspaceId,
+                projectId,
+                assignmentId,
+                generation,
+                audience,
+              },
+              patchDigest,
+            },
+            ctx.experimental_signal,
+          );
+
+          if (
+            item.expiresAt <= Date.now() ||
+            hash(patches(caller, { requestId }, ctx)[0] ?? hold()) !==
+              hash(item)
+          )
+            hold();
+
+          return patch;
+        },
+        linkDraft(requestId, receipt, ctx) {
+          if (id !== "workspace-github") hold();
+
+          const {
+            patch: { source },
+            expiresAt,
+          } = patches(caller, { requestId }, ctx)[0] ?? hold();
+
+          const store = registered("automations").db;
+
+          if (
+            expiresAt <= Date.now() ||
+            !/^[a-f0-9]{64}$/u.test(receipt.digest) ||
+            !/^[a-f0-9]{40}$/u.test(receipt.head) ||
+            !Number.isSafeInteger(receipt.number) ||
+            receipt.number < 1
+          )
+            hold();
+
+          if (
+            !store
+              .prepare(`INSERT INTO bot_investigation_publications VALUES(?,?,?,?,?)
+            ON CONFLICT(operation_id) DO UPDATE SET receipt=excluded.receipt WHERE receipt=excluded.receipt AND digest=excluded.digest
+            AND number=excluded.number AND head=excluded.head`)
+              .run(
+                source.operationId,
+                source.receiptId,
+                receipt.digest,
+                receipt.number,
+                receipt.head,
+              ).changes
+          )
+            hold();
         },
         reviewWorkers(request, ctx) {
           const { watchId, head, epoch } = request;

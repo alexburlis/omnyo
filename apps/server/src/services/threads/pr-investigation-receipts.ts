@@ -1,5 +1,8 @@
 import type Database from "better-sqlite3";
 import {
+  readable,
+  eligible,
+  type LiveEvidence,
   hash,
   terminal,
   validateResult,
@@ -13,6 +16,7 @@ export type Completion =
   | { kind: "verified-nonstart" };
 
 type Row = {
+  issued: number;
   worker: string;
   result: string | null;
   settlement_id: string | null;
@@ -22,7 +26,7 @@ export function createInvestigationReceipts(db: Database.Database) {
   function row(input: Submission) {
     return db
       .prepare<[string, string, string], Row>(
-        `SELECT worker,result,settlement_id FROM bot_investigation_completions
+        `SELECT issued,worker,result,settlement_id FROM bot_investigation_completions
        WHERE operation_id=? AND binding=? AND host_identity=?`,
       )
       .get(input.operationId, hash(input), input.intent.hostIdentity);
@@ -35,6 +39,67 @@ export function createInvestigationReceipts(db: Database.Database) {
       throw new Error("Unmatched investigation worker.");
 
     return found;
+  }
+
+  function retainedSummary(input: Submission, live: LiveEvidence) {
+    const { intent, operationId } = input;
+    const found = row(input);
+
+    if (
+      !found?.issued ||
+      !found.result ||
+      !found.settlement_id ||
+      hash(intent) !== input.intentDigest ||
+      intent.reference.kind !== "private" ||
+      intent.confinement.kind !== "approved-edit" ||
+      !readable(intent, live)
+    )
+      throw new Error("The protected investigation is unavailable.");
+
+    const { outcome, result } = validateResult(
+      intent,
+      terminal.parse(JSON.parse(found.result)),
+    );
+
+    if (outcome !== "completed" || result?.kind !== "patch")
+      throw new Error("The investigation did not produce a tested patch.");
+
+    return {
+      requestId: intent.reference.requestId,
+      workspaceId: intent.workspaceId,
+      principalId: intent.ownerId,
+      projectId: intent.projectId,
+      assignmentId: intent.assignmentId,
+      generation: intent.generation,
+      audience: intent.audience,
+      repositoryId: intent.repositoryId,
+      repo: intent.repo,
+      number: intent.prNumber,
+      baseSha: intent.head,
+      head: intent.head,
+      patchDigest: result.diffDigest,
+      checks: result.tests.map((test, index) => ({
+        name:
+          "Check " +
+          (index + 1) +
+          " · " +
+          (test.argv[0]?.split(/[\\/]/).at(-1)?.slice(0, 96) || "test"),
+        result: "passed" as const,
+        head: intent.head,
+        patchDigest: result.diffDigest,
+      })),
+      source: {
+        kind: "retained" as const,
+        operationId,
+        receiptId: found.settlement_id,
+        reference: result.retained,
+        hostId: intent.hostId,
+        hostIdentity: intent.hostIdentity,
+        connection: intent.connection,
+        tree: result.tree,
+        files: result.files,
+      },
+    };
   }
 
   return {
@@ -66,6 +131,14 @@ export function createInvestigationReceipts(db: Database.Database) {
         WHERE operation_id=? AND worker=? AND binding=? AND issued=0 AND settlement_id IS NULL`)
           .run(input.operationId, worker, hash(input)).changes === 1
       );
+    },
+
+    retainedSummary,
+    retained(input: Submission, live: LiveEvidence) {
+      if (!eligible(input.intent, live))
+        throw new Error("The protected investigation is unavailable.");
+
+      return retainedSummary(input, live);
     },
 
     lookup(input: Submission): Completion | null {

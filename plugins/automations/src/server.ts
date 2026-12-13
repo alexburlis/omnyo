@@ -144,6 +144,10 @@ export async function installAutomations(
     connectorEventMigration,
     connectorSetupMigration,
     mentionWorkerMigration,
+    `CREATE TABLE bot_investigation_publications(
+      operation_id TEXT PRIMARY KEY REFERENCES bot_pr_investigations(operation_id),
+      receipt TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,number INTEGER NOT NULL,head TEXT NOT NULL
+    )`,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);

@@ -16,6 +16,8 @@ export const gitHubAppOperationSchema = z.enum([
   "deployments-read",
   "discovery",
   "publish",
+  "bot-branch",
+  "bot-draft",
   "merge",
   "clone",
 ]);

@@ -96,6 +96,16 @@ const command = z
   .refine((v) => v.length <= 64);
 
 export const experimental_investigationHostContract = defineRpcContract({
+  readPrivatePatch: {
+    input: z.strictObject({
+      key: protectedDirectoryKey,
+      patchDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+    }),
+    output: z
+      .string()
+      .min(1)
+      .max(4 * 1024 * 1024),
+  },
   planPrivateEdit: {
     input: planned,
     output: z.strictObject({ path, identity: id }),

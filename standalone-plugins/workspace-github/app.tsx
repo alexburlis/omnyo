@@ -47,6 +47,7 @@ import { assertNever } from "./assert-never.js";
 import type { githubRpcContract } from "./server.js";
 import { useGithubNeedsYouItems } from "./needs-you.js";
 import { MentionInspector } from "./components/mention-card.js";
+import { BotDraftInspector } from "./components/bot-draft.js";
 import { EmptyState } from "./components/empty-state.js";
 import {
   GitHubAppDisconnectedBanner,
@@ -1138,6 +1139,9 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
               }}
               refresh={refresh}
             />
+          )}
+          {status?.botDraftsEnabled && route.view === "pull" && (
+            <BotDraftInspector key={activeKey} repo={route.repo} number={route.number} />
           )}
           {inspector}
         </div>

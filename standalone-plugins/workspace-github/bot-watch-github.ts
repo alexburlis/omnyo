@@ -97,10 +97,15 @@ export function githubWatchConnection(deps: Dependencies): Connect {
     )
       throw new WatchHold("The repository identity changed. Review access in Bots.");
 
+    const installation =
+      mode === "app" && "installationId" in reader ? reader.installationId : undefined;
+
     return {
       ...reader,
       organizationId: String(meta.owner.id),
-      connectionRevision: `${reader.accountId}:${meta.owner.id}:${meta.id}:${primary}`,
+      connectionRevision:
+        `${reader.accountId}:${meta.owner.id}:${meta.id}:${primary}` +
+        (installation ? ":" + installation : ""),
       ...(scope.operation === "github.reviews.read" && {
         async review(args: string[], abort: AbortSignal) {
           abort.throwIfAborted();
