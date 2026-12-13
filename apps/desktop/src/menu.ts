@@ -83,6 +83,7 @@ export interface InstallApplicationMenuArgs {
   createNewWindow(): void;
   openServerDaemonLogs(): void;
   selectServer(serverId: string): void;
+  signInToConnect?(): void;
   setServerUrl(): void;
   addServer(): void;
   onServerMenuWillShow?: () => void;
@@ -96,6 +97,7 @@ export type ServerMenuArgs = Pick<
   | "addServer"
   | "connectServersSkipReason"
   | "selectServer"
+  | "signInToConnect"
   | "servers"
   | "setServerUrl"
 >;
@@ -127,6 +129,9 @@ export function createServerMenuItems(
           },
         ]),
     { type: "separator" },
+    ...(args.signInToConnect
+      ? [{ label: "Sign in to Omnyo Connect…", click: args.signInToConnect }]
+      : []),
     {
       label: "Add Server…",
       click() {

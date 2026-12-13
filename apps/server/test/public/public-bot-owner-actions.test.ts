@@ -1,0 +1,552 @@
+import {
+  deriveLocalCliAuthToken,
+  deriveLocalSessionCookieValue,
+  LOCAL_AUTH_COOKIE_NAME,
+} from "@omnyo/config/local-auth";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createApp } from "../../src/server.js";
+import { appSettingsValues, createConnection } from "@omnyo/db";
+import { botAccessStateSchema } from "@omnyo/server-contract";
+import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+
+const endpoint = "/api/v1/system/bot-access";
+
+const origin = "https://omnyo.example.test";
+
+const request = { action: "request", tier: "review", device: "My iPhone" };
+
+const admin = { ...request, tier: "admin", device: "My browser" };
+
+const status = { action: "status" };
+
+const start = Date.UTC(2026, 11, 13);
+
+function client(
+  h: TestAppHarness,
+  type: "web" | "desktop" | "paired" | "direct" | "local" = "web",
+) {
+  const paired = type === "paired";
+
+  const headers: Record<string, string> = {
+    origin,
+    "content-type": "application/json",
+    "x-omnyo-app-surface":
+      paired || type === "direct"
+        ? "mobile"
+        : type === "local"
+          ? "desktop"
+          : type,
+    ...(type === "direct" || type === "local"
+      ? {}
+      : {
+          "x-omnyo-tunnel-proof": h.tunnelProofToken,
+          "x-omnyo-gate-auth": paired ? "machine" : "session",
+          "x-omnyo-gate-caller-surface": paired ? "cli" : "app",
+          "x-omnyo-gate-user-role": "owner",
+          "x-omnyo-gate-user-id": "alice",
+          "x-omnyo-gate-app-binding": (paired
+            ? "b"
+            : type === "desktop"
+              ? "c"
+              : "a"
+          ).repeat(64),
+          ...(paired ? { "x-omnyo-gate-machine-id": "phone" } : {}),
+        }),
+  };
+
+  const cookies = new Map<string, string>();
+
+  async function send(
+    command: unknown,
+    path = endpoint,
+    extra: Record<string, string> = {},
+  ) {
+    const response = await h.rawApp.request(path, {
+      method: "POST",
+      headers: {
+        ...headers,
+        cookie: [...cookies.values()].join("; "),
+        ...extra,
+      },
+      body: JSON.stringify(command),
+    });
+
+    for (const cookie of response.headers.getSetCookie()) {
+      const pair = cookie.split(";")[0]!;
+      cookies.set(pair.split("=")[0]!, pair);
+    }
+
+    return response;
+  }
+
+  async function act(command: unknown) {
+    const res = await send(command);
+    expect(res.status).toBe(200);
+
+    return botAccessStateSchema.parse(await res.json());
+  }
+
+  return { act, send, headers, cookies };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const decisions: Array<(allowed: boolean) => void> = [];
+
+const dialog = vi.fn(
+  (_challenge: unknown, _signal?: AbortSignal) =>
+    new Promise<boolean>((resolve) => decisions.push(resolve)),
+);
+
+describe("owner-only bot access", () => {
+  it("binds Relay web and desktop to their verified sign-ins and consumes a phone request once", () =>
+    withTestHarness(async (h) => {
+      const a = client(h),
+        b = client(h, "paired"),
+        desktop = client(h, "desktop");
+
+      vi.spyOn(Date, "now").mockReturnValue(start);
+      expect((await a.act(admin)).current?.tier).toBe("admin");
+      expect((await desktop.act(admin)).current?.tier).toBe("admin");
+      const pending = await b.act(request);
+      const id = pending.current!.id;
+      expect(pending.status).toBe("pending");
+      expect(pending.current?.expiresAt).toBe(start + 300000);
+      const confirm = { action: "confirm", id };
+      expect((await b.send(confirm)).status).toBe(403);
+      expect((await b.send(admin)).status).toBe(403);
+      expect((await a.act(status)).requests).toEqual([pending.current]);
+      vi.mocked(Date.now).mockReturnValue(start + 299999);
+      const both = await Promise.all([a.send(confirm), desktop.send(confirm)]);
+      expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect((await b.act(status)).current?.tier).toBe("review");
+      expect((await b.send(confirm)).status).toBe(403);
+      expect((await a.send(confirm)).status).toBe(409);
+      const overview = await desktop.act(status);
+      expect(overview.requests).toEqual([]);
+      expect(overview.sessions.filter((s) => s.tier === "review")).toHaveLength(
+        1,
+      );
+      expect(overview.sessions.find((s) => s.id === id)?.expiresAt).toBe(
+        Date.now() + 604800000,
+      );
+      expect((await b.send({ action: "revoke", id })).status).toBe(403);
+      await desktop.act({ action: "revoke", id });
+      expect((await b.act(status)).status).toBe("revoked");
+    }));
+  it("expires exactly at the boundary, supports decline and cancellation and isolates sign-ins", () =>
+    withTestHarness(async (h) => {
+      const a = client(h),
+        b = client(h, "paired");
+
+      const now = vi.spyOn(Date, "now").mockReturnValue(start);
+      await a.act(admin);
+      const id = (await b.act(request)).current!.id;
+      const allow = () => a.send({ action: "confirm", id });
+      now.mockReturnValue(start + 300000);
+      expect((await allow()).status).toBe(409);
+      expect((await b.act(status)).status).toBe("expired");
+      const next = (await b.act(request)).current!;
+      expect((await b.act({ action: "cancel" })).status).toBe("cancelled");
+      expect((await a.send({ action: "confirm", id: next.id })).status).toBe(
+        409,
+      );
+      const declined = (await b.act(request)).current!;
+      await a.act({ action: "decline", id: declined.id });
+      expect((await b.act(status)).status).toBe("declined");
+      expect(
+        (await a.send({ action: "confirm", id: declined.id })).status,
+      ).toBe(409);
+      const fresh = (await b.act(request)).current!;
+      await a.act({ action: "confirm", id: fresh.id });
+      const old = b.headers["x-omnyo-gate-machine-id"]!;
+      b.headers["x-omnyo-gate-machine-id"] = "other";
+      expect((await b.act(status)).status).toBe("idle");
+      b.headers["x-omnyo-gate-machine-id"] = old;
+      expect((await b.act(status)).status).toBe("confirmed");
+      a.headers["x-omnyo-gate-app-binding"] = "e".repeat(64);
+      expect((await a.act(status)).status).toBe("idle");
+      expect((await a.send({ action: "revoke", id: fresh.id })).status).toBe(
+        403,
+      );
+      now.mockReturnValue(fresh.expiresAt + 604800000);
+      expect((await b.act(status)).status).toBe("expired");
+      expect(
+        (
+          await h.rawApp.request("/api/v1/system/config", {
+            headers: b.headers,
+          })
+        ).status,
+      ).toBe(200);
+    }));
+
+  it("requires an independent desktop decision after local sign-in and cancels outstanding requests on logout", () =>
+    withTestHarness({ botOwnerDialog: dialog }, async (h) => {
+      const a = client(h, "local"),
+        b = client(h, "direct");
+
+      for (const actor of [a, b])
+        expect(
+          (await actor.send({ token: h.localAuthToken }, "/_omnyo/auth/local"))
+            .status,
+        ).toBe(200);
+      const pending = await a.act(admin);
+      expect(pending.status).toBe("pending");
+      expect(dialog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: pending.current!.id,
+          device: admin.device,
+          installationId: pending.installation,
+        }),
+        expect.any(AbortSignal),
+      );
+      expect(
+        (await a.send({ action: "confirm", id: pending.current!.id })).status,
+      ).toBe(403);
+      await a.act({ action: "cancel" });
+      expect(dialog.mock.calls[0]?.[1]?.aborted).toBe(true);
+      decisions.shift()!(true);
+      expect((await a.act(status)).status).toBe("cancelled");
+      await a.act(admin);
+      decisions.shift()!(true);
+      expect((await a.act(status)).current?.tier).toBe("admin");
+      expect((await b.send(admin)).status).toBe(403);
+      const aborted = (await b.act(request)).current!;
+      const cookies = new Map(b.cookies);
+      expect((await b.send({}, "/_omnyo/auth/logout")).status).toBe(200);
+      expect((await a.send({ action: "confirm", id: aborted.id })).status).toBe(
+        409,
+      );
+
+      for (const [k, v] of cookies) b.cookies.set(k, v);
+      expect((await b.act(status)).status).toBe("cancelled");
+      const fresh = (await b.act(request)).current!;
+      await a.act({ action: "confirm", id: fresh.id });
+      expect((await b.act(status)).current?.tier).toBe("review");
+      expect((await b.send({ action: "confirm", id: fresh.id })).status).toBe(
+        403,
+      );
+      const saved = new Map(a.cookies);
+      await a.send({}, "/_omnyo/auth/logout");
+
+      for (const [k, v] of saved) a.cookies.set(k, v);
+      expect((await a.act(status)).status).toBe("revoked");
+      expect((await a.send({ action: "revoke", id: fresh.id })).status).toBe(
+        403,
+      );
+    }));
+
+  it("holds local setup without a native channel, including both real login exchanges and a derived cookie", () =>
+    withTestHarness(async (h) => {
+      const a = client(h, "local");
+      const token = h.localAuthToken;
+      const headers = { "x-omnyo-local-token": token };
+      expect((await a.send(admin, endpoint, headers)).status).toBe(403);
+      const cli = { "x-omnyo-local-token": deriveLocalCliAuthToken(token) };
+      expect((await a.send(admin, endpoint, cli)).status).toBe(403);
+
+      const get = await h.rawApp.request(
+        "/_omnyo/auth/local?token=" + encodeURIComponent(token),
+      );
+
+      expect(get.status).toBe(302);
+      const post = await a.send({ token }, "/_omnyo/auth/local");
+      expect(post.status).toBe(200);
+
+      for (const pair of [
+        get.headers.get("set-cookie")!.split(";")[0]!,
+        post.headers.get("set-cookie")!.split(";")[0]!,
+        LOCAL_AUTH_COOKIE_NAME + "=" + deriveLocalSessionCookieValue(token),
+      ]) {
+        const extra = { cookie: pair };
+        expect((await a.send(admin, endpoint, extra)).status).toBe(403);
+        expect(
+          (
+            await a.send(
+              { action: "confirm", id: crypto.randomUUID() },
+              endpoint,
+              extra,
+            )
+          ).status,
+        ).toBe(403);
+        expect(
+          (await h.rawApp.request("/api/v1/system/config", { headers: extra }))
+            .status,
+        ).toBe(200);
+      }
+
+      expect((await a.act(status)).adminRoute).toBeNull();
+      expect((await a.act(status)).sessions).toHaveLength(0);
+    }));
+
+  it("keeps a challenge on its installation and denies unknown, delegated and non-owner callers", () =>
+    withTestHarness(async (h) => {
+      const a = client(h),
+        b = client(h, "paired");
+
+      await a.act(admin);
+      const pending = (await b.act(request)).current!;
+      await withTestHarness(async (other) => {
+        const elsewhere = client(other);
+        await elsewhere.act(admin);
+        expect(
+          (await elsewhere.send({ action: "confirm", id: pending.id })).status,
+        ).toBe(409);
+        const phone = client(other, "paired");
+
+        for (const [k, v] of b.cookies) phone.cookies.set(k, v);
+        expect((await phone.act(status)).status).toBe("idle");
+      });
+      const confirm = { action: "confirm", id: pending.id };
+
+      for (const [name, value] of [
+        ["origin", "https://other.invalid"],
+        ["origin", ""],
+        ["authorization", "Bearer machine"],
+        ["x-omnyo-gate-auth", "machine"],
+        ["x-omnyo-gate-caller-surface", "cli"],
+        ["x-omnyo-caller-thread-id", "thread"],
+        ["x-omnyo-automation-id", "auto"],
+        ["x-omnyo-caller-plugin", "plugin"],
+        ["x-omnyo-plugin-caller", "plugin"],
+        ["x-omnyo-gate-user-role", "member"],
+        ["x-omnyo-app-surface", "unknown"],
+        ["x-omnyo-gate-app-binding", ""],
+        ["x-omnyo-local-token", h.localAuthToken],
+      ] as const) {
+        expect(
+          (await a.send(confirm, endpoint, { [name]: value })).status,
+          name,
+        ).toBe(403);
+      }
+
+      expect(
+        (await a.send({ ...confirm, role: "owner", pluginId: "automations" }))
+          .status,
+      ).toBe(400);
+      expect((await b.act(status)).status).toBe("pending");
+      expect((await a.act(status)).sessions).toHaveLength(1);
+      expect(
+        (
+          await a.send(confirm, endpoint, {
+            "x-omnyo-gate-user-id": "mismatch",
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await client(h).send(admin, endpoint, {
+            "x-omnyo-gate-user-id": "mismatch",
+          })
+        ).status,
+      ).toBe(403);
+      expect((await a.act(status)).status).toBe("confirmed");
+    }));
+
+  it("reopens only confirmed bindings and cannot revive an approval after revocation", () =>
+    withTestHarness(async (h) => {
+      const a = client(h),
+        b = client(h, "paired"),
+        pending = client(h, "desktop");
+
+      await a.act(admin);
+      const phone = (await b.act(request)).current!;
+      await a.act({ action: "confirm", id: phone.id });
+      await pending.act(request);
+
+      async function reopen(revoke: boolean) {
+        const db = createConnection(h.db.$client.serialize());
+
+        const server = createApp(
+          { ...h.deps, db },
+          {
+            localAuthToken: h.localAuthToken,
+            tunnelProofToken: h.tunnelProofToken,
+            botOwnerDialog: null,
+          },
+        );
+
+        const restart = { ...h, rawApp: server.app };
+
+        const read = async (previous: ReturnType<typeof client>) => {
+          const next = client(restart);
+          Object.assign(next.headers, previous.headers);
+
+          for (const [k, v] of previous.cookies) next.cookies.set(k, v);
+
+          return next.act(status);
+        };
+
+        try {
+          expect((await read(a)).status).toBe("confirmed");
+          expect((await read(pending)).status).toBe("idle");
+          expect((await read(b)).status).toBe(revoke ? "idle" : "confirmed");
+        } finally {
+          await server.pluginService.stop();
+          await server.closeWebSockets();
+          db.$client.close();
+        }
+      }
+
+      await reopen(false);
+      await a.act({ action: "revoke", id: phone.id });
+      await reopen(true);
+    }));
+
+  it("checks a live session at HTTP and RPC effects, with no writes for a rejected edit or a restored draft", () =>
+    withTestHarness(async (h) => {
+      const fixture = join(h.config.dataDir, "omnyo-plugin-action-probe");
+      await mkdir(fixture);
+      await writeFile(
+        join(fixture, "package.json"),
+        JSON.stringify({
+          name: "omnyo-plugin-action-probe",
+          version: "0.1.0",
+          omnyo: {
+            name: "Action probe",
+            description: "Bot session fixture",
+            branding: { icon: "Zap" },
+            server: "./server.ts",
+          },
+        }),
+      );
+      await writeFile(
+        join(fixture, "server.ts"),
+        `
+      import {defineRpcContract, experimental_getHttpHumanActionContext} from "@omnyo/plugin-sdk";
+      import {z} from "zod";
+      export default function plugin(api) {
+        let edits=0, reviews=0;
+        const started=Promise.withResolvers(), resume=Promise.withResolvers();
+        api.http.route("POST","/ready", async c=>{await started.promise;return c.json(true)});
+        api.http.route("POST","/resume", c=>{resume.resolve();return c.json(true)});
+        const contract=defineRpcContract({apply:{input:z.object({edit:z.boolean(),wait:z.boolean().optional()}),output:z.any()}});
+        api.rpc.register(contract,{async apply({edit,wait},ctx){
+          if(wait && ctx.experimental_humanActionContext){
+            started.resolve();
+            await resume.promise;
+          }
+          const session=ctx.experimental_humanActionContext;
+          if(edit && session?.ownerAdminInteractive) edits++;
+          if(!edit && session?.ownerInteractive) reviews++;
+          return {edits,reviews,surface:ctx.callerSurface};
+        }});
+        api.http.route("POST","/session",c=>c.json({session:experimental_getHttpHumanActionContext(c), hasToken:c.req.header("cookie")?.includes("omnyo_bot_access=")??false}));
+      }
+    `,
+      );
+      const plugin = await h.pluginService.installPath(fixture);
+      expect(plugin.status, plugin.statusDetail ?? undefined).toBe("running");
+
+      const a = client(h),
+        b = client(h, "paired");
+
+      const path = "/api/v1/plugins/action-probe/";
+
+      const invoke = async (
+        actor: ReturnType<typeof client>,
+        edit: boolean,
+        extra: Record<string, string> = {},
+      ) => {
+        const res = await actor.send(
+          {
+            edit,
+            experimental_humanActionContext: { ownerAdminInteractive: true },
+          },
+          path + "rpc/apply",
+          extra,
+        );
+
+        expect(res.status).toBe(200);
+
+        return ((await res.json()) as { result: unknown }).result;
+      };
+
+      const http = async () =>
+        await (await b.send({}, path + "http/session")).json();
+
+      await a.act(admin);
+      const pending = (await b.act(request)).current!;
+      expect(await http()).toEqual({ session: null, hasToken: false });
+      expect(await invoke(b, true)).toEqual({
+        edits: 0,
+        reviews: 0,
+        surface: "cli",
+      });
+      await a.act({ action: "confirm", id: pending.id });
+      expect(await http()).toMatchObject({
+        session: {
+          sessionId: pending.id,
+          ownerAdminInteractive: false,
+          ownerInteractive: true,
+        },
+        hasToken: false,
+      });
+      expect(await invoke(b, true)).toEqual({
+        edits: 0,
+        reviews: 0,
+        surface: "cli",
+      });
+      expect(await invoke(b, false)).toEqual({
+        edits: 0,
+        reviews: 1,
+        surface: "cli",
+      });
+      expect(
+        await invoke(a, true, { "x-omnyo-caller-thread-id": "agent" }),
+      ).toEqual({ edits: 0, reviews: 1, surface: "agent" });
+      expect(await invoke(a, true)).toEqual({
+        edits: 1,
+        reviews: 1,
+        surface: "app",
+      });
+      const inFlight = b.send({ edit: false, wait: true }, path + "rpc/apply");
+      expect((await a.send({}, path + "http/ready")).status).toBe(200);
+      await a.act({ action: "revoke", id: pending.id });
+      expect((await a.send({}, path + "http/resume")).status).toBe(200);
+      expect(await (await inFlight).json()).toMatchObject({
+        result: { edits: 1, reviews: 1 },
+      });
+      expect(await invoke(b, false)).toEqual({
+        edits: 1,
+        reviews: 1,
+        surface: "cli",
+      });
+      const next = (await b.act(request)).current!;
+      await a.act({ action: "confirm", id: next.id });
+      expect(await invoke(b, true)).toEqual({
+        edits: 1,
+        reviews: 1,
+        surface: "cli",
+      });
+
+      const sessions = h.db
+        .select()
+        .from(appSettingsValues)
+        .all()
+        .filter((r) => r.key.startsWith("botAccess:"));
+
+      expect(sessions).toHaveLength(2);
+
+      for (const row of sessions) {
+        expect(row.value).not.toContain(
+          b.cookies.get("omnyo_bot_access")!.split("=")[1],
+        );
+      }
+
+      const local = client(h, "local");
+      await local.send({ token: h.localAuthToken }, "/_omnyo/auth/local");
+      expect(await invoke(local, true)).toEqual({
+        edits: 1,
+        reviews: 1,
+        surface: "app",
+      });
+      expect(
+        await invoke(local, false, { "x-omnyo-local-token": h.localAuthToken }),
+      ).toEqual({ edits: 1, reviews: 1, surface: "cli" });
+    }));
+});

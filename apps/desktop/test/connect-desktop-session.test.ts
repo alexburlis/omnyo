@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  BOT_ACCESS_COOKIE,
+  leaveDesktopBotSession,
   createAccountCookieSource,
   createCredentialCookieSource,
   createLocalServerCookieSource,
@@ -184,6 +186,32 @@ function successfulSource() {
 }
 
 describe("installConnectDesktopSession", () => {
+  it("never installs a bot session through a Connect exchange or an obsolete renewal", async () => {
+    const cookieStore = createCookieStore();
+    const set = vi.spyOn(cookieStore, "set");
+
+    const install = (name: string, current: boolean) =>
+      installConnectDesktopSession({
+        cookieStore,
+        isCurrent: () => current,
+        mintCookie: async () => ({ ok: true, cookie: { ...COOKIE, name } }),
+        remoteServerUrl: CREDENTIAL.serverUrl,
+      });
+
+    await expect(install(BOT_ACCESS_COOKIE, true)).resolves.toMatchObject({
+      ok: false,
+      code: "invalid_response",
+    });
+    await expect(install(COOKIE.name, false)).resolves.toMatchObject({
+      ok: false,
+      code: "request_rejected",
+    });
+    expect(set).not.toHaveBeenCalled();
+    await expect(
+      install("__Secure-omnyo-connect.desktop_session", true),
+    ).resolves.toMatchObject({ ok: true });
+  });
+
   it("installs and verifies the cookie the source minted", async () => {
     const cookieStore = createCookieStore();
     const set = vi.spyOn(cookieStore, "set");
@@ -339,5 +367,62 @@ describe("createCredentialCookieSource", () => {
         fetchImpl: async () => new Response("no", { status: 403 }),
       })(),
     ).resolves.toMatchObject({ code: "unauthorized", ok: false });
+  });
+});
+
+describe("leaving a desktop bot session", () => {
+  it.each([true, false])(
+    "ends only bot access on a server or account switch, online %s",
+    async (online) => {
+      const origin = CREDENTIAL.serverUrl;
+
+      const cookies = {
+        get: vi.fn(async () => [
+          { name: BOT_ACCESS_COOKIE, value: "confirmed" },
+        ]),
+        remove: vi.fn(async () => {}),
+      };
+
+      const fetch = vi.fn(async () => {
+        if (!online) throw new Error("offline");
+
+        return Response.json({ status: "cancelled" });
+      });
+
+      const warn = vi.fn();
+      await leaveDesktopBotSession({ origin, cookies, fetch, warn });
+      expect(fetch).toHaveBeenCalledWith(
+        `${origin}/api/v1/system/bot-access`,
+        expect.objectContaining({
+          method: "POST",
+          credentials: "include",
+          redirect: "error",
+          headers: {
+            "content-type": "application/json",
+            origin,
+            "x-omnyo-app-surface": "desktop",
+          },
+          body: JSON.stringify({ action: "logout" }),
+        }),
+      );
+      expect(cookies.remove).toHaveBeenCalledExactlyOnceWith(
+        origin,
+        BOT_ACCESS_COOKIE,
+      );
+      expect(warn).toHaveBeenCalledTimes(online ? 0 : 1);
+    },
+  );
+
+  it("does not start any session while switching ordinary chat", async () => {
+    const fetch = vi.fn();
+    const cookies = { get: async () => [], remove: vi.fn() };
+    await leaveDesktopBotSession({
+      origin: CREDENTIAL.serverUrl,
+      cookies,
+      fetch,
+      warn: vi.fn(),
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(cookies.remove).not.toHaveBeenCalled();
   });
 });

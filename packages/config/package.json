@@ -139,6 +139,11 @@
       "types": "./src/app-update.ts",
       "default": "./src/app-update.ts"
     },
+    "./bot-owner-dialog": {
+      "source": "./src/bot-owner-dialog.ts",
+      "types": "./src/bot-owner-dialog.ts",
+      "default": "./src/bot-owner-dialog.ts"
+    },
     "./app-surface": {
       "source": "./src/app-surface.ts",
       "types": "./src/app-surface.ts",

@@ -105,6 +105,40 @@ describe("app surface request metadata", () => {
     }
   });
 
+  it("opens local sign-in only for the direct mobile server's own challenge", async () => {
+    const check = vi
+      .spyOn(localAuth, "checkLocalAuthRequired")
+      .mockResolvedValue(true);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(null, { status: 401 })),
+    );
+
+    try {
+      for (const profileMode of ["direct", "connect"] as const) {
+        const mobile = {
+          location: new URL("https://server.example"),
+          ReactNativeWebView: { postMessage: () => {} },
+        };
+
+        new Function(
+          "window",
+          buildBridgeInjectionScript({ ...mobileHandshake, profileMode }),
+        )(mobile);
+        vi.stubGlobal("window", mobile);
+        resetNativeShellForTests();
+        await fetchWithAppSurface("/api/v1/system/config");
+        await fetchWithAppSurface(
+          "https://external.example/api/v1/system/config",
+        );
+        expect(check).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      check.mockRestore();
+    }
+  });
+
   it("marks requests from the Omnyo mobile shell as mobile", () => {
     const fakeWindow: Record<string, unknown> = {
       ReactNativeWebView: { postMessage: () => {} },

@@ -59,7 +59,7 @@ export function createProfileClientRegistry(
 
     const onServerMoved = options.onServerMoved;
 
-    const { sdk, realtime, fetch } = createMobileSdk(profile, {
+    const mobile = createMobileSdk(profile, {
       ...options.sdk,
       onAuthFailure: (status) => {
         emitAuthFailure({ source: "fetch", status });
@@ -70,6 +70,8 @@ export function createProfileClientRegistry(
           }
         : undefined,
     });
+
+    const { realtime } = mobile;
 
     const unsubscribeConnectFailed = realtime.onConnectFailed((event) => {
       if (event.authRejected) {
@@ -85,9 +87,7 @@ export function createProfileClientRegistry(
     return {
       profileId: profile.id,
       serverUrl: profile.serverUrl,
-      sdk,
-      realtime,
-      fetch,
+      ...mobile,
       queryClient,
       onAuthFailure(listener) {
         authFailureListeners.add(listener);

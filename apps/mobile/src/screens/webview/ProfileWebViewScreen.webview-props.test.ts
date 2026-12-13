@@ -1,19 +1,34 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
+import type { NativeShellApi } from "@omnyo/client-core/mobile-bridge";
+import { createProfileClientRegistry } from "@/lib/sdk";
+import { createFakeSocketFactory } from "../../../test/helpers/fake-socket";
+import {
+  CONNECT_PROFILE,
+  DIRECT_PROFILE,
+  okJsonResponse,
+} from "../../../test/helpers/mobile-kit";
 
 const capturedProps = vi.hoisted(() => {
   (globalThis as Record<string, unknown>).__DEV__ = true;
 
   return {
+    connection: null as {
+      profile: typeof CONNECT_PROFILE | typeof DIRECT_PROFILE;
+      client: unknown;
+      session: { status: string };
+    } | null,
     lastWebViewProps: null as Record<string, unknown> | null,
   };
 });
 
-vi.mock("@omnyo/client-core/mobile-bridge", () => ({
-  MOBILE_BRIDGE_VERSION: 1,
-  buildBridgeInjectionScript: JSON.stringify,
-  parseAppPath: () => "/webview",
-}));
+vi.mock("expo-file-system", () => ({}));
+
+vi.mock("expo", () => ({}));
+
+vi.mock("@/lib/haptics", () => ({}));
+
+vi.mock("@/notifications/AppBadgeSync", () => ({}));
 
 vi.mock("expo-constants", () => ({
   default: { expoConfig: { version: "1.0.0" } },
@@ -76,32 +91,24 @@ vi.mock("react-native-webview", () => ({
 
 vi.mock("@/app-shell", () => ({
   revealApp: vi.fn(),
-  useProfiles: () => ({
-    profiles: [
-      {
-        id: "p1",
-        label: "Local",
-        mode: "direct",
-        serverUrl: "https://omnyo.example.test",
-      },
-    ],
-    activeProfile: {
-      id: "p1",
-      label: "Local",
-      mode: "direct",
-      serverUrl: "https://omnyo.example.test",
-    },
-    connection: null,
-  }),
+  useProfiles: () => {
+    const activeProfile = capturedProps.connection?.profile ?? DIRECT_PROFILE;
+
+    return {
+      profiles: [activeProfile],
+      activeProfile,
+      connection: capturedProps.connection,
+    };
+  },
 }));
 
 vi.mock("@/lib/native", () => ({
   nativeSessionCache: { read: vi.fn(), write: vi.fn() },
 }));
 
-vi.mock("@/lib/shell", () => ({
+vi.mock("@/lib/shell", async () => ({
+  ...(await import("@/lib/shell/shell-url")),
   SHELL_ORIGIN_WHITELIST: ["https://*"],
-  buildShellUrl: () => "https://omnyo.example.test/projects",
   clearWebsiteData: vi.fn(async () => {}),
   decideShellNavigation: () => "load",
   isRedundantLoadingOpen: () => false,
@@ -134,15 +141,6 @@ vi.mock("@/ui", () => ({
   Spinner: "Spinner",
   Text: "Text",
   toast: { error: vi.fn(), message: vi.fn() },
-}));
-
-vi.mock("./useShellBridge", () => ({
-  useShellBridge: () => ({
-    handshake: { version: 1, capabilities: [] },
-    injectScript: "",
-    onMessage: vi.fn(),
-    sendNavigation: vi.fn(),
-  }),
 }));
 
 import { ProfileWebViewScreen } from "./ProfileWebViewScreen";
@@ -211,3 +209,121 @@ describe("ProfileWebViewScreen ShellWebView native props (ENG-06)", () => {
     ).toBeUndefined();
   });
 });
+
+function openWebView() {
+  const elements = collectElements(ProfileWebViewScreen({ tab: null }));
+  const view = elements.find((el) => el.type === "MockWebView");
+
+  const props = view?.props as {
+    ref: { current: { injectJavaScript(script: string): void } };
+    sharedCookiesEnabled: boolean;
+    injectedJavaScriptBeforeContentLoaded: string;
+    source: { uri: string };
+    onMessage(event: { nativeEvent: { data: string; url: string } }): void;
+  };
+
+  expect(props.sharedCookiesEnabled).toBe(true);
+
+  const page = {
+    ReactNativeWebView: {
+      postMessage(data: string) {
+        props.onMessage({ nativeEvent: { data, url: props.source.uri } });
+      },
+    },
+    omnyo: {} as { native: NativeShellApi },
+  };
+
+  const injectJavaScript = (script: string) =>
+    new Function("window", script)(page);
+
+  props.ref.current = { injectJavaScript };
+  injectJavaScript(props.injectedJavaScriptBeforeContentLoaded);
+  expect(page.omnyo.native.capabilities).toContain("bot-access");
+
+  return (id: string) => page.omnyo.native.request("bot-access", { id });
+}
+
+it.each([DIRECT_PROFILE, CONNECT_PROFILE])(
+  "rechecks the same $mode review session via the native cookie jar on reload",
+  async (profile) => {
+    const id = "b9ac8391-896f-4663-878a-57505c930452";
+
+    const current = {
+      id,
+      tier: "review",
+      device: "Phone",
+      expiresAt: Date.now() + 60_000,
+    };
+
+    const state = {
+      account: "Owner",
+      installation: "Home",
+      adminRoute: null,
+      status: "confirmed",
+      current,
+      requests: [],
+      sessions: [],
+    };
+
+    const request = vi.fn<typeof fetch>(async () => okJsonResponse(state));
+
+    const registry = createProfileClientRegistry({
+      sdk: {
+        fetch: request,
+        realtime: {
+          socketFactory: createFakeSocketFactory(),
+          onInvalidMessage: () => {},
+        },
+      },
+    });
+
+    const client = registry.getClientForProfile({
+      ...profile,
+      ...(profile.mode === "direct" ? { localAuthToken: "fixture" } : {}),
+    });
+
+    capturedProps.connection = {
+      profile,
+      client,
+      session: { status: "authenticated" },
+    };
+
+    try {
+      const verify = openWebView();
+      await expect(verify(id)).resolves.toEqual({ verified: true });
+      await expect(
+        verify("d8befc1f-6ba6-489a-9b90-a304d8dfe5a9"),
+      ).resolves.toEqual({ verified: false });
+      current.tier = "admin";
+      await expect(verify(id)).resolves.toEqual({ verified: false });
+      current.tier = "review";
+      current.expiresAt = Date.now();
+      await expect(verify(id)).resolves.toEqual({ verified: false });
+      current.expiresAt += 60_000;
+      state.status = "revoked";
+      const reloaded = openWebView();
+      await expect(reloaded(id)).resolves.toEqual({ verified: false });
+      request.mockResolvedValueOnce(new Response(null, { status: 401 }));
+      await expect(reloaded(id)).resolves.toEqual({ verified: false });
+
+      expect(request).toHaveBeenCalledTimes(6);
+
+      for (const [url, init] of request.mock.calls) {
+        expect(url).toBe(`${profile.serverUrl}/api/v1/system/bot-access`);
+        expect(init).toMatchObject({
+          credentials: "include",
+          method: "POST",
+          body: '{"action":"status"}',
+        });
+        expect(init?.headers).toEqual({
+          "content-type": "application/json",
+          origin: profile.serverUrl,
+          "x-omnyo-app-surface": "mobile",
+        });
+      }
+    } finally {
+      capturedProps.connection = null;
+      registry.disposeAll();
+    }
+  },
+);

@@ -135,9 +135,31 @@ export type ExperimentalPluginCallerSurface =
   | "agent"
   | "plugin";
 
+/** Read immediately before a protected effect. A session is not approval for any individual action. */
+export interface ExperimentalHumanActionContext {
+  readonly sessionId: string;
+  readonly expiresAt: number;
+  readonly ownerInteractive: true;
+  readonly ownerAdminInteractive: boolean;
+}
+
+export const OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY = "omnyoHumanActionContext";
+
+export function experimental_getHttpHumanActionContext(context: {
+  get?(name: string): unknown;
+}): ExperimentalHumanActionContext | null {
+  const resolve = context.get?.(OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY);
+
+  return typeof resolve === "function"
+    ? (resolve() as ExperimentalHumanActionContext | null)
+    : null;
+}
+
 /** Second argument of every rpc handler. */
 export interface ExperimentalPluginRpcHandlerContext {
   readonly experimental_caller: ExperimentalPluginRpcCaller;
+  /** Live for this direct invocation only. Re-read after awaiting other work. */
+  readonly experimental_humanActionContext?: ExperimentalHumanActionContext | null;
   readonly callerSurface: ExperimentalPluginCallerSurface;
   /** Resolved caller user principal for client/team calls, or null for plugin-to-plugin calls without a user session. */
   readonly experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;

@@ -73,6 +73,24 @@ describe("parsePageToShellMessage", () => {
     }
   });
 
+  it("limits the bot check to a session ID and never takes an action or destination", () => {
+    const check = (payload: unknown) =>
+      parsePageToShellMessage(
+        json({
+          type: "request",
+          id: "status",
+          request: { kind: "bot-access", payload },
+        }),
+      ).ok;
+
+    expect(check({ id: "session" })).toBe(true);
+    expect(check({ id: "" })).toBe(false);
+    expect(check({ id: "session", action: "confirm" })).toBe(false);
+    expect(check({ id: "session", serverUrl: "https://other.example" })).toBe(
+      false,
+    );
+  });
+
   it("accepts bounded UIKit confirmation and prompt requests", () => {
     const confirm = {
       kind: "confirm",

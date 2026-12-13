@@ -1,14 +1,15 @@
 import CookieManager from "@react-native-cookies/cookies";
 import * as SecureStore from "expo-secure-store";
-import { AppState } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 import { createMMKV, type MMKV } from "react-native-mmkv";
 import {
   createProfileStore,
   type ProfileStore,
 } from "../profiles/profile-store";
 import type { SecureStorageLike } from "../profiles/secure-storage";
+import { isSupportedRelayServer } from "../profiles/supported-relay";
 import type { AppStateLike } from "../realtime/app-state";
-import type { CookieStoreLike } from "../session/cookie-store";
+import { endBotAccess, type CookieStoreLike } from "../session/cookie-store";
 import { createSessionCache } from "../session/session-cache";
 
 export const nativeAppState: AppStateLike = AppState;
@@ -43,7 +44,30 @@ let profileStore: ProfileStore | null = null;
 
 export function getProfileStore(): ProfileStore {
   if (!profileStore) {
-    profileStore = createProfileStore({ storage: expoSecureStorage });
+    profileStore = createProfileStore({
+      storage: expoSecureStorage,
+      async beforeDeactivate(profile) {
+        if (
+          profile.mode === "connect" &&
+          !isSupportedRelayServer(profile.serverUrl)
+        )
+          return;
+
+        const result = await endBotAccess(
+          CookieManager,
+          profile.serverUrl,
+          Platform.OS === "ios",
+          fetch,
+        );
+
+        if (result === "local-only") {
+          Alert.alert(
+            "Bot access cleared on this device",
+            "The server could not confirm sign-out. Revoke this device from a trusted session.",
+          );
+        }
+      },
+    });
   }
 
   return profileStore;

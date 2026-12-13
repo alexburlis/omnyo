@@ -484,6 +484,9 @@ function createPluginIdentifiedSdk(args: {
         : timeoutFetch;
 
       const headers = new Headers(init?.headers);
+
+      headers.delete("cookie");
+      headers.delete("x-omnyo-gate-app-binding");
       headers.set(INBOX_CALLER_PLUGIN_HEADER, args.pluginId);
       headers.set(PLUGIN_RPC_CALLER_HEADER, args.callerToken);
 
@@ -515,8 +518,7 @@ function createPluginIdentifiedSdk(args: {
           if (
             name.startsWith("x-omnyo-gate-") ||
             name === LOCAL_AUTH_TOKEN_HEADER ||
-            name === "authorization" ||
-            name === "cookie"
+            name === "authorization"
           ) {
             headers.delete(name);
           }

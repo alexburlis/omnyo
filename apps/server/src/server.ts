@@ -1,3 +1,8 @@
+import {
+  createBotOwnerDialog,
+  type BotOwnerDialog,
+} from "@omnyo/config/bot-owner-dialog";
+import { createBotAccess } from "./services/system/bot-access.js";
 import { authenticateSharedRunRequest } from "./services/threads/shared-run-request.js";
 import {
   resourceAccessAllowed,
@@ -75,6 +80,7 @@ import {
   getEnvironment,
   getHost,
   getMembershipGeneration,
+  getTeamMember,
   getTeamMemberRemoval,
   getThread,
 } from "@omnyo/db";
@@ -320,6 +326,7 @@ export interface ServerMoveAppOptions {
 }
 
 interface CreateAppOptions {
+  botOwnerDialog?: BotOwnerDialog | null;
   appArtifactService?: OmnyoAppArtifactService;
   localAuthToken?: string;
   onActivity?: () => void;
@@ -906,6 +913,14 @@ export function createApp(
   const localSessionCookieValue = deriveLocalSessionCookieValue(localAuthToken);
   const localCliAuthToken = deriveLocalCliAuthToken(localAuthToken);
 
+  const botAccess = createBotAccess(
+    deps,
+    options?.botOwnerDialog === undefined
+      ? createBotOwnerDialog()
+      : options.botOwnerDialog,
+    localSessionCookieValue,
+  );
+
   const localAuthFailures = new Map<
     string,
     { count: number; resetAt: number }
@@ -1136,6 +1151,20 @@ export function createApp(
         setRequestPrincipal(context, principal);
 
         if (isWorkspaceOwner(principal) && principal.relayUserId) {
+          if (context.req.path === "/api/v1/system/bot-access") {
+            const linked = getTeamMember(
+              deps.db,
+              LOCAL_OWNER_USER_ID,
+            )?.relayUserId;
+
+            if (linked && linked !== principal.relayUserId)
+              throw new ApiError(
+                403,
+                "bot_owner_changed",
+                "Sign in with the account that owns this server.",
+              );
+          }
+
           ensureLocalOwnerTeamMember(deps.db, {
             relayUserId: principal.relayUserId,
           });
@@ -1708,6 +1737,7 @@ export function createApp(
 
     context.header("cache-control", "no-store");
     context.header("set-cookie", buildLocalSessionCookieHeader(context, "", 0));
+    botAccess.logout(context);
 
     return context.json({ ok: true });
   });
@@ -2313,6 +2343,8 @@ export function createApp(
     warn: (message) => deps.logger.warn(message),
   });
 
+  publicApi.post("/system/bot-access", botAccess.handle);
+  publicApi.use("/plugins/*", botAccess.plugins);
   registerProjectRoutes(publicApi, deps);
   registerPromptHistoryRoutes(publicApi, deps);
   registerThreadSectionRoutes(publicApi, deps);

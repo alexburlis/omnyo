@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { relayBotOwnerDialog } from "@omnyo/config/bot-owner-dialog";
 import { posix as posixPath } from "node:path";
 import {
   hasProcessExited,
@@ -97,6 +98,7 @@ const APPIMAGE_BRIDGE_RELATIVE_PATH_ENV =
 
 async function runAppImageBridgeSupervisor(
   bridgeRelativePathEnv: string,
+  relay: typeof relayBotOwnerDialog,
 ): Promise<void> {
   const { spawn: spawnChild } = process.getBuiltinModule("node:child_process");
   const { readdirSync, readFileSync } = process.getBuiltinModule("node:fs");
@@ -112,8 +114,12 @@ async function runAppImageBridgeSupervisor(
 
   const bridgeProcess = spawnChild(process.execPath, [bridgePath], {
     env: process.env,
-    stdio: "inherit",
+    stdio: process.connected
+      ? ["inherit", "inherit", "inherit", "ipc"]
+      : "inherit",
   });
+
+  if (process.connected) relay(bridgeProcess);
 
   if (bridgeProcess.pid === undefined) {
     throw new Error("AppImage bridge process did not expose a PID");
@@ -215,7 +221,7 @@ async function runAppImageBridgeSupervisor(
   }
 }
 
-const APPIMAGE_BRIDGE_BOOTSTRAP = `await (${runAppImageBridgeSupervisor.toString()})(${JSON.stringify(APPIMAGE_BRIDGE_RELATIVE_PATH_ENV)});`;
+const APPIMAGE_BRIDGE_BOOTSTRAP = `await (${runAppImageBridgeSupervisor.toString()})(${JSON.stringify(APPIMAGE_BRIDGE_RELATIVE_PATH_ENV)}, ${relayBotOwnerDialog.toString()});`;
 
 function createRuntimeLogBuffer(
   args: CreateRuntimeLogBufferArgs,
@@ -363,7 +369,7 @@ export function startOmnyoAppProcess(
     cwd: args.cwd,
     detached: args.runtime.kind === "appimage",
     env: launch.env,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
 
   const pid = childProcess.pid;

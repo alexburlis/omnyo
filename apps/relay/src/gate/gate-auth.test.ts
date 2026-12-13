@@ -191,6 +191,9 @@ describe("visitor handshake", () => {
     expect(echoed.grant).toBe("session");
     expect(echoed.headers["x-omnyo-gate-auth"]).toBe("session");
     expect(echoed.headers["x-omnyo-gate-caller-surface"]).toBe("app");
+    expect(echoed.headers["x-omnyo-gate-app-binding"]).toMatch(
+      /^[a-f0-9]{64}$/u,
+    );
     expect(echoed.headers["x-omnyo-gate-machine-id"]).toBeUndefined();
   });
 
@@ -602,7 +605,10 @@ describe("tenant-host account routes", () => {
     const viaPhone = await send(h.port, {
       host: ALICE_HOST,
       path: "/api/v1/threads",
-      headers: { cookie: await issue(phone.credential) },
+      headers: {
+        cookie: (await issue(phone.credential)) + "; omnyo_bot_access=fixture",
+        "x-omnyo-gate-app-binding": "untrusted",
+      },
     });
 
     const phoneHeaders = (
@@ -613,7 +619,22 @@ describe("tenant-host account routes", () => {
     expect(phoneHeaders["x-omnyo-gate-auth"]).toBe("machine");
     expect(phoneHeaders["x-omnyo-gate-caller-surface"]).toBe("cli");
     expect(phoneHeaders["x-omnyo-gate-machine-id"]).toBe(phone.id);
-    expect(phoneHeaders.cookie).toBeUndefined();
+    expect(phoneHeaders.cookie).toBe("omnyo_bot_access=fixture");
+    expect(phoneHeaders["x-omnyo-gate-app-binding"]).toMatch(/^[a-f0-9]{64}$/u);
+
+    const raw = await send(h.port, {
+      host: ALICE_HOST,
+      path: "/api/v1/threads",
+      headers: {
+        "x-omnyo-connect-machine": phone.credential,
+        "x-omnyo-gate-app-binding": "untrusted",
+      },
+    });
+
+    expect(raw.status).toBe(200);
+    expect(
+      JSON.parse(raw.body).headers["x-omnyo-gate-app-binding"],
+    ).toBeUndefined();
     const firstSeen = h.clock.now();
     expect(
       h.database.db
@@ -677,6 +698,9 @@ describe("tenant-host account routes", () => {
     });
 
     expect(viaOwnServer.status).toBe(200);
+    expect(
+      JSON.parse(viaOwnServer.body).headers["x-omnyo-gate-app-binding"],
+    ).toBeUndefined();
     expect(
       JSON.parse(viaOwnServer.body).headers["x-omnyo-gate-caller-surface"],
     ).toBe("cli");

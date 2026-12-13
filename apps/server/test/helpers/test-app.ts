@@ -111,6 +111,8 @@ export async function installTestBuiltinPlugin(
 
 export type TestAppHarnessConfigOverrides = Partial<ServerRuntimeConfig> & {
   databaseSource?: string;
+  staticDir?: string;
+  botOwnerDialog?: import("@omnyo/config/bot-owner-dialog").BotOwnerDialog;
   appUpdateService?: AppUpdateService;
   appVersionService?: AppVersionService;
   terminalAttachTimeoutMs?: number;
@@ -317,6 +319,8 @@ async function createInternalTestAppHarness(
 ): Promise<InternalTestAppHarnessResult> {
   const {
     databaseSource,
+    botOwnerDialog,
+    staticDir,
     appUpdateService,
     appVersionService,
     terminalAttachTimeoutMs = TEST_TERMINAL_RPC_TIMEOUT_MS,
@@ -530,7 +534,10 @@ async function createInternalTestAppHarness(
     pluginService,
     serverMove,
     tunnelProofToken,
-  } = createApp(deps);
+  } = createApp(deps, {
+    botOwnerDialog: botOwnerDialog ?? null,
+    ...(staticDir ? { staticDir } : {}),
+  });
 
   const app = wrapTestAppWithLocalAuth(rawApp, localAuthToken);
 

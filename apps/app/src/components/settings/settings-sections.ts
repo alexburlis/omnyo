@@ -12,6 +12,7 @@ export const SETTINGS_NAV_SECTIONS = [
   { icon: "Laptop", id: "machines", label: "Machines" },
   { icon: "Smartphone", id: "mobile", label: "Mobile" },
   { icon: "Users", id: "team", label: "Team" },
+  { icon: "ShieldCheck", id: "bot-access", label: "Bot access" },
   {
     icon: "Lock",
     id: "environment-variables",

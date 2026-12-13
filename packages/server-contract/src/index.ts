@@ -1,5 +1,7 @@
 export * from "./api-client.js";
 
+export * from "./api/bot-access.js";
+
 export * from "./api/voice-diagnostics.js";
 
 export * from "./api/attachment-diagnostics.js";

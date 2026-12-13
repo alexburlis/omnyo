@@ -72,6 +72,7 @@ export interface CreateProfileStoreDeps {
   storage: SecureStorageLike;
   now?: () => number;
   generateId?: () => string;
+  beforeDeactivate?: (profile: ServerProfile) => Promise<void>;
 }
 
 function defaultGenerateId(): string {
@@ -255,6 +256,12 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
     return loadPromise;
   }
 
+  async function deactivate(): Promise<void> {
+    const active = state.profiles.find((p) => p.id === state.activeProfileId);
+
+    if (active) await deps.beforeDeactivate?.(active);
+  }
+
   function mutate<T>(fn: () => Promise<T>): Promise<T> {
     const run = mutationChain.then(load).then(fn);
     mutationChain = run.catch(() => undefined);
@@ -307,6 +314,20 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
 
         const merged = { ...existing, ...withoutUndefined(patch) };
         const profile = serverProfileSchema.parse(merged);
+
+        if (
+          id === state.activeProfileId &&
+          (profile.serverUrl !== existing.serverUrl ||
+            (profile.mode === "connect" &&
+              existing.mode === "connect" &&
+              profile.credential !== existing.credential) ||
+            (profile.mode === "direct" &&
+              existing.mode === "direct" &&
+              profile.localAuthToken !== existing.localAuthToken))
+        ) {
+          await deactivate();
+        }
+
         await writeProfileItem(
           profileStorageKey(id),
           serializeProfile(profile),
@@ -323,6 +344,8 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
     removeProfile(id) {
       return mutate(async () => {
         if (!state.profiles.some((p) => p.id === id)) return;
+
+        if (state.activeProfileId === id) await deactivate();
         const profiles = state.profiles.filter((p) => p.id !== id);
 
         const activeProfileId =
@@ -343,6 +366,7 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
         }
 
         if (id === state.activeProfileId) return;
+        await deactivate();
         await writeIndex({ ...currentIndex(), activeProfileId: id });
         setState({ ...state, activeProfileId: id });
       });

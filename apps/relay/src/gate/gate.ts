@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { type IncomingMessage, STATUS_CODES } from "node:http";
 import { Socket } from "node:net";
 import type { Duplex } from "node:stream";
@@ -81,6 +81,7 @@ import {
 import {
   GATE_AUTH_HEADER,
   GATE_CALLER_SURFACE_HEADER,
+  GATE_APP_BINDING_HEADER,
   GATE_CONTROLLED_HEADERS,
   GATE_MACHINE_ID_HEADER,
   GATE_REAUTH_HEADER,
@@ -296,6 +297,35 @@ function authenticatedCallerSurface(auth: Authenticated): "app" | "cli" {
     (auth.binding.kind === "desktop" && auth.binding.grant.kind === "session")
     ? "app"
     : "cli";
+}
+
+function ownerAppBinding({ binding }: Authenticated): string | null {
+  if (
+    binding.role !== "owner" ||
+    binding.ownerUserId !== binding.userId ||
+    binding.kind === "machine-credential"
+  )
+    return null;
+
+  const grant =
+    binding.kind === "gate"
+      ? { kind: "session" as const, sessionId: binding.sessionId }
+      : binding.grant;
+
+  if (grant.kind === "server") return null;
+  const id = grant.kind === "session" ? grant.sessionId : grant.machineId;
+
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        binding.label,
+        binding.userId,
+        binding.kind,
+        grant.kind,
+        id,
+      ]),
+    )
+    .digest("hex");
 }
 
 function requiredProtocolVersion(
@@ -1881,6 +1911,10 @@ export function createGate(options: GateOptions): Gate {
             role: authResult.role,
           },
     );
+
+    const appBinding = authResult && ownerAppBinding(authResult);
+
+    if (appBinding) headers.push([GATE_APP_BINDING_HEADER, appBinding]);
 
     const { splitAssetAttempt } = opts;
 

@@ -38,6 +38,7 @@ import {
   type ExperimentalPluginProviderModelNoticeContext,
   type PluginRpcError,
   type ExperimentalPluginCallerSurface,
+  type ExperimentalHumanActionContext,
   type ExperimentalPluginRpcHandlerContext,
   type ExperimentalPluginRpcCaller,
   type ExperimentalPluginRpcCallerUser,
@@ -449,6 +450,7 @@ export interface PluginService {
     signal: AbortSignal | null,
     callerUser?: ExperimentalPluginRpcCallerUser | null,
     callerSurface?: ExperimentalPluginCallerSurface,
+    humanAction?: () => ExperimentalHumanActionContext | null,
   ): Promise<
     { ok: true; result: JsonValue } | { ok: false; error: PluginRpcError }
   >;
@@ -2674,6 +2676,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       signal,
       callerUser = null,
       callerSurface = "cli",
+      humanAction,
     ) {
       const resolvedUser = resolveRpcCallerUser(caller, callerUser);
 
@@ -2712,6 +2715,11 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
             const result = await handler.handler(parsedInput, {
               experimental_caller: caller,
+              get experimental_humanActionContext() {
+                return caller.kind === "client" && !invocationSignal.aborted
+                  ? (humanAction?.() ?? null)
+                  : null;
+              },
               callerSurface: surface,
               experimental_callerUser: user,
               experimental_signal: invocationSignal,

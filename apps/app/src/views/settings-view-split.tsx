@@ -160,7 +160,15 @@ function SettingsPage({ children }: { children: ReactNode }) {
 
 export function SettingsRoute() {
   const route = resolveSettingsRoute(useLocation());
-  const teamMe = useTeamMe().data;
+  const team = useTeamMe();
+  const teamMe = team.data;
+
+  if (
+    route?.kind === "core" &&
+    route.section === "bot-access" &&
+    team.isPending
+  )
+    return <SettingsLoading />;
 
   if (teamMe !== undefined && teamMe.role !== "owner") {
     const allowed =

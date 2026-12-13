@@ -4,6 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { relayBotOwnerDialog } from "@omnyo/config/bot-owner-dialog";
 import { spawnLoggedProcess } from "./logged-process.js";
 import { HOST_DAEMON_CHILD_BUNDLE_ENTRIES } from "./host-artifact-manifest.mjs";
 import { startHostDaemonLivenessMonitor } from "./host-daemon-liveness.js";
@@ -3251,16 +3252,23 @@ export async function startFullStackServerProcess(args: {
 
   const launchId = randomUUID();
 
+  const ownerDialog =
+    args.onSpawned === undefined &&
+    args.env[APP_SURFACE_ENV_NAME] === APP_SURFACE_DESKTOP &&
+    process.connected;
+
   const serverRun = spawnNamedManagedProcess({
     args: [args.context.serverEntry],
     command: process.execPath,
     env: { ...args.env, OMNYO_SERVER_LAUNCH_ID: launchId },
-    ipc: args.onSpawned !== undefined,
+    ipc: ownerDialog || args.onSpawned !== undefined,
     logDir: args.context.logDir,
     processName: "server",
   });
 
   args.processes.serverRun = serverRun;
+
+  if (ownerDialog) relayBotOwnerDialog(serverRun.childProcess);
   args.onSpawned?.(serverRun.childProcess);
 
   try {

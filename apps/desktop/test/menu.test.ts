@@ -251,6 +251,19 @@ describe("application menu", () => {
     expect(reloadWindow).toHaveBeenNthCalledWith(2, focusedWindow, true);
   });
 
+  it("offers interactive sign-in from a Connect target", () => {
+    const signInToConnect = vi.fn();
+
+    const menu = findServerSubmenu(
+      buildApplicationMenuTemplate(menuArgs(() => {}, { signInToConnect })),
+    );
+
+    menu
+      .find((item) => item.label === "Sign in to Omnyo Connect…")
+      ?.click?.({} as never, undefined, {} as never);
+    expect(signInToConnect).toHaveBeenCalledOnce();
+  });
+
   it("builds a Server menu with multiple custom targets and separate add/edit actions", () => {
     const selectServer = vi.fn();
     const setServerUrl = vi.fn();

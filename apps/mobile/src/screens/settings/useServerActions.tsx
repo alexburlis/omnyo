@@ -35,7 +35,7 @@ export interface ServerActions {
 function removalMessage(profile: ServerProfile): string {
   return profile.mode === "connect"
     ? `This phone forgets ${profile.label}. Other servers on the same Omnyo connect account stay signed in. To revoke this phone, open omnyo.link → Machines.`
-    : `This phone forgets ${profile.label}. Nothing on the server changes.`;
+    : `This phone forgets ${profile.label} and signs out of bot reviews.`;
 }
 
 function openDashboard(profile: ServerProfile): void {

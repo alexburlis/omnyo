@@ -218,6 +218,17 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
     onOpenNative: (screen) => {
       if (screen === "device-settings") openServers();
     },
+    onVerifyBotAccess: async (id) => {
+      if (
+        !connection?.client ||
+        connection.profile !== profile ||
+        (profile.mode === "connect" && session.status !== "authenticated")
+      ) {
+        return false;
+      }
+
+      return connection.client.verifyBotAccess(id);
+    },
     onRefreshAuth: async () => {
       if (profile?.mode === "connect") {
         await renewSession(profile.id);
@@ -437,6 +448,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         "open-native",
         "keep-awake",
         "refresh-auth",
+        "bot-access",
         "open-settings",
         "share-file",
         "appearance",

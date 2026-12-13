@@ -92,6 +92,40 @@ describe("probeServer", () => {
     expect(fetchImpl.calls).toHaveLength(1);
   });
 
+  it("opens local sign-in only after a healthy direct server asks for its own login", async () => {
+    const server = "http://192.168.1.20:20304";
+    const required = { status: 401, body: { code: "local_auth_required" } };
+
+    const locked = fakeFetch({
+      "/health": { body: { ok: true } },
+      "/api/v1/system/config": required,
+    });
+
+    await expect(probeServer(server, locked)).resolves.toEqual({
+      ok: true,
+      serverUrl: server,
+      advertisedServerUrl: null,
+    });
+    await expect(
+      probeServer(server, locked, { localAuthToken: "wrong" }),
+    ).resolves.toMatchObject({ ok: false, stage: "config" });
+    await expect(
+      probeServer(server, fakeFetch({ "/health": required })),
+    ).resolves.toMatchObject({ ok: false, stage: "health" });
+    await expect(
+      probeServer(
+        server,
+        fakeFetch({
+          "/health": { body: { ok: true } },
+          "/api/v1/system/config": {
+            status: 401,
+            body: { code: "unauthorized" },
+          },
+        }),
+      ),
+    ).resolves.toMatchObject({ ok: false, stage: "config" });
+  });
+
   it("reports the config stage for an auth-gated or broken server", async () => {
     const fetchImpl = fakeFetch({
       "/health": { body: { ok: true } },

@@ -10,12 +10,14 @@ import {
   type MobileRealtime,
 } from "../realtime/mobile-realtime";
 import { createRealtimeSocketFactory } from "../realtime/socket";
+import { verifyBotAccess } from "./bot-access";
 import { createMobileFetch, type MobileFetchOptions } from "./mobile-fetch";
 
 export interface MobileSdk {
   sdk: BrowserOmnyoSdk;
   realtime: MobileRealtime;
   fetch: typeof fetch;
+  verifyBotAccess(id: string): Promise<boolean>;
 }
 
 export interface CreateMobileSdkOptions {
@@ -55,5 +57,10 @@ export function createMobileSdk(
     url: realtimeUrlForServer(profile.serverUrl),
   });
 
-  return { sdk, realtime, fetch: mobileFetch };
+  return {
+    sdk,
+    realtime,
+    fetch: mobileFetch,
+    verifyBotAccess: (id) => verifyBotAccess(baseFetch, profile.serverUrl, id),
+  };
 }

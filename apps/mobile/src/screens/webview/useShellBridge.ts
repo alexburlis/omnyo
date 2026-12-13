@@ -70,6 +70,7 @@ export interface ShellBridgeCallbacks {
   onOpenNative(screen: NativeScreen): void;
   onAppearance?: (appearance: BridgeAppearancePayload) => void;
   onRefreshAuth?: () => Promise<void>;
+  onVerifyBotAccess?: (id: string) => Promise<boolean>;
   onKeepAwakeChange?: (active: boolean) => void;
 }
 
@@ -298,6 +299,34 @@ export function useShellBridge(
             return;
           }
 
+          if (request.kind === "bot-access") {
+            const view = webViewRef.current;
+
+            if (view === null) return;
+
+            try {
+              const verified = await callbacksRef.current.onVerifyBotAccess?.(
+                request.payload.id,
+              );
+
+              if (view === webViewRef.current) {
+                respond(message.id, {
+                  ok: true,
+                  result: { verified: verified === true },
+                });
+              }
+            } catch {
+              if (view === webViewRef.current) {
+                respond(message.id, {
+                  ok: false,
+                  error: "Could not verify bot access on this device.",
+                });
+              }
+            }
+
+            return;
+          }
+
           if (message.request.kind === "refresh-auth") {
             try {
               await callbacksRef.current.onRefreshAuth?.();
@@ -351,7 +380,7 @@ export function useShellBridge(
         }
       }
     },
-    [releaseSharedFile, respond, setKeepAwake],
+    [releaseSharedFile, respond, setKeepAwake, webViewRef],
   );
 
   const onMessage = useCallback(

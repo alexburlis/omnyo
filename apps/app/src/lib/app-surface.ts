@@ -11,7 +11,10 @@ import {
   BOOT_COMPACT_HEADER_NAME,
   type RequestAppSurface,
 } from "@omnyo/config/app-surface";
-import { isInsideNativeShell } from "@/lib/native-shell";
+import {
+  isInsideNativeShell,
+  nativeShellServerSummary,
+} from "@/lib/native-shell";
 import { abortable, serveBootRead } from "./boot-reads";
 import { reloadForGateReauth } from "./gate-reauth";
 import { isLoopbackHostname } from "./loopback-hostname";
@@ -126,11 +129,12 @@ export async function fetchWithAppSurface(
       void checkLocalAuthRequired(response);
     }
   } else if (
-    surface === APP_SURFACE_DESKTOP &&
     response.status === 401 &&
     target !== null &&
     target.origin === pageOrigin &&
-    isLoopbackHostname(target.hostname)
+    ((surface === APP_SURFACE_DESKTOP && isLoopbackHostname(target.hostname)) ||
+      (surface === APP_SURFACE_MOBILE &&
+        nativeShellServerSummary()?.mode === "direct"))
   ) {
     void checkLocalAuthRequired(response);
   }

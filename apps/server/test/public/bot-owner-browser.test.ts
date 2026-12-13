@@ -1,0 +1,174 @@
+import { getAppSettings, setAppSettings } from "@omnyo/db";
+import { resolve } from "node:path";
+import { expect, it } from "vitest";
+import { startTestServer } from "../helpers/test-app.js";
+
+const modulePath = process.env.OMNYO_FRONTEND_PLAYWRIGHT_MODULE;
+
+const dist = process.env.OMNYO_FRONTEND_APP_DIST;
+
+it.skipIf(!modulePath || !dist)(
+  "signs in, approves a second client, reloads and revokes in the compiled app",
+  async () => {
+    if (!modulePath || !dist) throw new Error("Missing browser or app build");
+    const { chromium } = await import(modulePath);
+
+    const server = await startTestServer({
+      staticDir: resolve(dist),
+      botOwnerDialog: async () => true,
+    });
+
+    try {
+      setAppSettings(server.db, {
+        ...getAppSettings(server.db),
+        onboardingCompletedAt: "2026-12-13T00:00:00.000Z",
+      });
+
+      const browser = await chromium.launch({
+        headless: true,
+        chromiumSandbox: true,
+        executablePath:
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      });
+
+      try {
+        const owner = await browser.newPage();
+
+        const phone = await browser.newPage({
+          viewport: { width: 360, height: 800 },
+        });
+
+        const url = server.baseUrl + "/settings/bot-access";
+        const nativeModule = resolve("../mobile/src/lib/sdk/bot-access.ts");
+        const { verifyBotAccess } = await import(nativeModule);
+        let checks = 0;
+        await phone.exposeFunction("checkSession", async (id: string) => {
+          checks++;
+
+          return verifyBotAccess(
+            async (input: string, init: RequestInit) => {
+              const response = await phone.request.post(input, {
+                headers: init.headers,
+                data: init.body,
+              });
+
+              return new Response(await response.text(), {
+                status: response.status(),
+              });
+            },
+            server.baseUrl,
+            id,
+          );
+        });
+        await phone.addInitScript(() => {
+          Object.assign(window, {
+            omnyo: {
+              native: {
+                bridgeVersion: 3,
+                platform: "ios",
+                appVersion: "1.0",
+                profileMode: "direct",
+                secureContext: true,
+                safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+                capabilities: ["bot-access"],
+                post() {},
+                subscribe() {
+                  return () => {};
+                },
+                async request(kind: string, payload: { id: string }) {
+                  if (kind !== "bot-access")
+                    throw new Error("Unexpected bridge call");
+
+                  return {
+                    verified: await Reflect.get(
+                      window,
+                      "checkSession",
+                    )(payload.id),
+                  };
+                },
+              },
+            },
+          });
+        });
+
+        for (const page of [owner, phone]) {
+          page.setDefaultTimeout(10000);
+
+          await page.goto(url);
+          await page
+            .getByLabel("Local access token")
+            .fill(server.localAuthToken);
+          await page
+            .getByRole("button", { name: "Continue", exact: true })
+            .click();
+          await page.getByRole("button", { name: "Request access" }).click();
+
+          if (page === owner)
+            await owner.getByText("Trusted devices", { exact: true }).waitFor();
+          else
+            await phone
+              .getByRole("button", { name: "Cancel request" })
+              .waitFor();
+        }
+
+        await owner.reload();
+        const allow = owner.getByRole("button", { name: /Allow iPhone/ });
+        await allow.waitFor();
+
+        for (const width of [360, 710, 1280]) {
+          await owner.setViewportSize({ width, height: 800 });
+
+          for (const colorScheme of ["dark", "light"]) {
+            await owner.emulateMedia({ colorScheme });
+            await allow.click({ trial: true });
+            expect(
+              await allow.evaluate(
+                (el: HTMLElement) =>
+                  el.getBoundingClientRect().right <= window.innerWidth &&
+                  el.scrollWidth <= el.clientWidth + 1,
+              ),
+            ).toBe(true);
+          }
+        }
+
+        await owner.emulateMedia({ forcedColors: "active" });
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "200%";
+        });
+        await allow.click({ trial: true });
+        await allow.press("Enter");
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "";
+        });
+        const confirmed = phone.getByText("Device confirmed.", { exact: true });
+        await confirmed.waitFor();
+        await phone.reload();
+        await confirmed.waitFor();
+        expect(checks).toBeGreaterThanOrEqual(2);
+        await owner
+          .getByRole("button", { name: /Revoke access for iPhone/ })
+          .press("Enter");
+        await owner
+          .getByRole("button", { name: "Revoke access", exact: true })
+          .last()
+          .press("Enter");
+        await owner
+          .getByText("Device access revoked.", { exact: true })
+          .waitFor();
+        await phone.reload();
+        const again = phone.getByRole("button", { name: "Request again" });
+        await again.waitFor();
+        await again.press("Enter");
+        await phone
+          .getByRole("button", { name: "Cancel request" })
+          .press("Enter");
+        await again.waitFor();
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      await server.close();
+    }
+  },
+  60000,
+);
