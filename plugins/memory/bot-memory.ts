@@ -534,7 +534,7 @@ function page(
 
 export class BotMemoryStore {
   private suspended = false;
-  constructor(private readonly db: Database.Database) {
+  constructor(readonly db: Database.Database) {
     const drift = db
       .prepare(`SELECT 1 FROM bot_assignments a WHERE
       a.used <> (SELECT COALESCE(SUM(c.bytes),0) FROM bot_changes c JOIN bot_scopes s USING(scope) WHERE s.assignment=a.assignment)

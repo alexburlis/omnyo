@@ -534,7 +534,10 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   >();
 
   const botSources = createBotSourceRegistry({
-    knowledgeCore: createKnowledgeCore(deps.db),
+    knowledgeCore: {
+      ...createKnowledgeCore(deps.db),
+      privateCheck: (key) => investigations?.privateCheck(key) ?? null,
+    },
     checkScope({ principalId, projectId, hostId, operation }) {
       const principal = { userId: principalId, role: "owner" as const };
 
@@ -590,9 +593,15 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     ? createPrivateAskRuntime(deps.privateAskDeps, botSources)
     : undefined;
 
-  const investigations =
+  const investigations:
+    | ReturnType<typeof createInvestigationService>
+    | undefined =
     privateAsk && deps.privateAskDeps
-      ? createInvestigationService(deps.privateAskDeps, privateAsk)
+      ? createInvestigationService(
+          deps.privateAskDeps,
+          privateAsk,
+          botSources.prepareCheck,
+        )
       : undefined;
 
   const devBuildProblems = new Map<

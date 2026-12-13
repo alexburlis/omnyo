@@ -1,11 +1,9 @@
 import type {
   ExperimentalPluginRpcHandlerContext as Caller,
   ExperimentalPluginRpcHandlersWithContext,
-  PluginAgentToolContext,
-  PluginApi,
 } from "@omnyo/plugin-sdk";
 import { createHash } from "node:crypto";
-import { z } from "zod";
+
 import {
   botMemoryContract,
   factSchema,
@@ -30,26 +28,25 @@ import {
   resolveMemoryOwner,
 } from "./bot-memory-owner.js";
 import type { SourceOwner } from "./bot-memory-source.js";
+import { explicitAccess, type Library, type Turn } from "./bot-memory-turn.js";
+import type { MemoryToolPorts, ReceiptPorts } from "./bot-memory-tools.js";
 import type { BotMemoryStore } from "./bot-memory.js";
 
-export type ProtectedCall = PluginAgentToolContext & {
-  readonly protectionScope?: Readonly<{
-    workspaceId: string;
-    assignmentId: string;
-    generation: number;
-    purpose: string;
-    audience: string;
-    botId: string;
-  }> | null;
-};
+export interface DirectPorts extends ReceiptPorts {
+  activate(library: Library): void;
+  canViewRequest(access: Turn["access"], id: string): boolean;
+  protectedThread(id: string): boolean;
+}
 
 export interface MemoryPorts extends MemoryAssignmentPorts {
+  turns?: DirectPorts;
+  tools?: MemoryToolPorts;
   sources?: SourceOwner;
   selection?(
     access: MemoryAccess,
     pick: MemorySelection,
   ): { literal: string; observedAt: number } | null;
-  reader(call: ProtectedCall): MemoryAccess | null;
+
   protectedThread(threadId: string): boolean;
 
   verifyIntent(caller: Caller, access: MemoryAccess, intent: Intent): boolean;
@@ -60,8 +57,20 @@ function ownerAccess(
   target: MemoryTarget,
   ports: MemoryPorts,
   intent?: Intent,
+  store?: BotMemoryStore,
+  writing = false,
 ) {
-  const { access } = resolveMemoryOwner(c, target, ports);
+  let { access } = resolveMemoryOwner(c, target, ports);
+
+  if (ports.turns && (writing || intent?.kind === "learn")) {
+    requireMemory(store);
+    const { allowed } = resolveMemoryOwner(c, target, ports.turns);
+    access = explicitAccess({ db: store.db, store }, access, allowed);
+    requireMemory(
+      access.current(),
+      "Remember is off. Check the learning settings.",
+    );
+  }
 
   if (intent?.kind === "learn")
     requireMemory(
@@ -93,10 +102,15 @@ export function createMemoryHandlers(
   store: BotMemoryStore | null,
   ports: MemoryPorts | null,
 ): ExperimentalPluginRpcHandlersWithContext<typeof botMemoryContract> {
-  function access(c: Caller, target: MemoryTarget, intent?: Intent) {
+  function access(
+    c: Caller,
+    target: MemoryTarget,
+    intent?: Intent,
+    writing = false,
+  ) {
     requireMemory(ports && store);
 
-    return ownerAccess(c, target, ports, intent);
+    return ownerAccess(c, target, ports, intent, store, writing);
   }
 
   function ready() {
@@ -110,7 +124,7 @@ export function createMemoryHandlers(
     target: MemoryTarget,
     selection: MemorySelection,
   ) {
-    const a = access(c, target);
+    const a = access(c, target, undefined, true);
     const source = ports?.selection?.(a, selection);
     requireMemory(source && a.current(), "Select the current message again.");
 
@@ -163,7 +177,7 @@ export function createMemoryHandlers(
       return null;
     },
     botMemoryDraft({ target, draft, replace }, c) {
-      const a = access(c, target);
+      const a = access(c, target, undefined, true);
       const old = draft.expected ? ready().get(a, draft.expected.id) : null;
       requireMemory(!draft.expected || (old && matches(old, draft.expected)));
       const { expected, reason, ...fields } = draft;
@@ -240,63 +254,6 @@ export function createMemoryHandlers(
   };
 }
 
-export function registerLookup(
-  api: PluginApi,
-  store: BotMemoryStore,
-  ports: MemoryPorts,
-) {
-  function read(ctx: ProtectedCall) {
-    const s = ctx.protectionScope;
-
-    const live = () =>
-      ports.ready() &&
-      !ctx.signal.aborted &&
-      ports.protectedThread(ctx.threadId);
-
-    requireMemory(s && live());
-    const a = ports.reader(ctx);
-    requireMemory(
-      a &&
-        a.authority === "reader" &&
-        a.scope.botId === s.botId &&
-        a.scope.workspaceId === s.workspaceId &&
-        a.scope.projectId === ctx.projectId &&
-        a.scope.audience === s.audience &&
-        a.scope.assignmentId === s.assignmentId &&
-        a.scope.generation === s.generation,
-    );
-
-    return { ...a, current: () => a.current() && live() };
-  }
-
-  api.agents.registerTool({
-    name: "bot_memory_search",
-    description: "Search eligible knowledge for this private assignment.",
-    parameters: z.strictObject({ search: z.string().trim().min(1).max(400) }),
-    execute({ search }, ctx) {
-      return JSON.stringify(store.lookup(read(ctx), { search }));
-    },
-  });
-  api.agents.registerTool({
-    name: "bot_memory_detail",
-    description: "Inspect a current fact from this assignment by ID.",
-    parameters: z.strictObject({ id: z.string().min(1).max(256) }),
-    execute({ id }, ctx) {
-      return JSON.stringify(store.lookup(read(ctx), {}, id)[0] ?? null);
-    },
-  });
-  api.agents.configure(({ thread }) =>
-    ports.protectedThread(thread.id)
-      ? {
-          tools: ports.ready()
-            ? ["bot_memory_search", "bot_memory_detail"]
-            : [],
-          skills: [],
-        }
-      : { tools: [], skills: ["memory"] },
-  );
-}
-
 export function rememberSelection(
   store: BotMemoryStore,
   caller: Caller,
@@ -369,7 +326,7 @@ export function rememberSelection(
   };
 
   return store.remember(
-    ownerAccess(caller, target, ports, intent),
+    ownerAccess(caller, target, ports, intent, store),
     key,
     intent,
   );

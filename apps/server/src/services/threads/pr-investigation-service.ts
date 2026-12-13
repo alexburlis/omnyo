@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import type Database from "better-sqlite3";
 import type {
   ExperimentalPluginRpcHandlerContext as Context,
+  BotSourceDirectory,
   InvestigationApi,
   InvestigationRule,
   RuleResult,
@@ -123,7 +124,36 @@ function limits(i: Investigation) {
   };
 }
 
-export function createInvestigationService(deps: Deps, runtime: Runtime) {
+type Knowledge = NonNullable<BotSourceDirectory["knowledge"]>;
+
+type Check = NonNullable<Knowledge["privateCheck"]>;
+
+type Prepare = Parameters<Knowledge["registerPrivateRecall"]>[1];
+
+function verifiedSyntax(path: string, argv: readonly string[]) {
+  if (
+    !/^[a-zA-Z0-9_][\w./-]{0,159}$/u.test(path) ||
+    path.split("/").includes("..") ||
+    argv.length !== 3 ||
+    argv[2] !== path
+  )
+    return null;
+  const [command, option] = argv;
+
+  if (command === "/usr/bin/plutil" && option === "-lint")
+    return "property list syntax";
+
+  if (command && /^\/bin\/(?:ba|da|z)?sh$/u.test(command) && option === "-n")
+    return command.slice(5) + " syntax";
+
+  return null;
+}
+
+export function createInvestigationService(
+  deps: Deps,
+  runtime: Runtime,
+  memory?: () => Prepare,
+) {
   const { db } = deps;
   const receipts = createInvestigationReceipts(db.$client);
   const owners = new Map<Source, Registration>();
@@ -763,6 +793,99 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
       : { kind: "report", reportId: requestId, summary: value.observed };
   }
 
+  const privateCheck: Check = (key) => {
+    const registration = owners.get("automations");
+
+    if (!source || !registration) return null;
+    registration.live();
+    const { assignmentId, generation, requestId } = key;
+
+    const {
+      intent: i,
+      operationId,
+      intentDigest,
+      state,
+    } = registration.owner.read({
+      kind: "private",
+      assignmentId,
+      generation,
+      requestId,
+    });
+
+    if (
+      i.reference.kind !== "private" ||
+      i.audience !== "private" ||
+      i.workspaceId !== key.workspaceId ||
+      i.ownerId !== key.ownerUserId ||
+      i.projectId !== key.projectId ||
+      i.assignmentRevision !== key.assignmentRevision ||
+      i.confinement.kind !== "approved-edit" ||
+      state.phase !== "delivered"
+    )
+      return null;
+    const watch = github().issuer.inspect(i.ownerId, i.watchId);
+
+    if (watch?.scope.profileId !== key.botId) return null;
+    const live = registration.inspect(i);
+
+    if (
+      !readable(i, live) ||
+      !currentEvidence(i, live) ||
+      live.assignmentRevision !== i.assignmentRevision ||
+      live.authorityRevision !== i.authorityRevision ||
+      live.grantRevision !== i.grantRevision ||
+      live.hostIdentity !== i.hostIdentity ||
+      !live.confined
+    )
+      return null;
+
+    const receipt = receipts.lookup({
+      intent: i,
+      operationId,
+      intentDigest,
+      token: state.token,
+    });
+
+    if (
+      receipt?.kind !== "terminal" ||
+      hash(receipt) !== hash(state.receipt) ||
+      receipt.terminal.outcome !== "completed"
+    )
+      return null;
+    const patch = receipt.terminal.result;
+
+    if (
+      patch?.kind !== "patch" ||
+      patch.tests.length !== 1 ||
+      patch.files.length !== 1
+    )
+      return null;
+    const anchor = patch.files[0]!;
+    const test = patch.tests[0]!;
+    const check = verifiedSyntax(anchor, test.argv);
+
+    if (
+      !check ||
+      !i.confinement.files.includes(anchor) ||
+      test.outcome !== "passed" ||
+      patch.tree !== test.tree ||
+      hash([test.argv]) !== hash(i.confinement.tests)
+    )
+      return null;
+
+    return {
+      resource: "github:" + i.repositoryId,
+      revision: i.head,
+      anchor,
+      check,
+      step: test.argv.join(" "),
+      worker: receipt.worker,
+      receipt: receipt.receiptId,
+      inputDigest: intentDigest,
+      digest: hash([intentDigest, receipt]),
+    };
+  };
+
   async function review(
     input: InvestigationAction,
     ctx: Context,
@@ -819,6 +942,9 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
       )
         hold();
 
+      const prepare = memory?.();
+      let save: (() => void) | null = null;
+
       if (!row.approved) {
         if (row.expires <= Date.now()) hold();
 
@@ -831,14 +957,48 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
         }
 
         if (!ownerSession(ctx, i)) hold();
-        store
+
+        const approved = store
           .prepare(
-            "UPDATE " + table + "_reviews SET approved=1 WHERE decision_id=?",
+            "UPDATE " +
+              table +
+              "_reviews SET approved=1 WHERE decision_id=? AND approved=0",
           )
           .run(i.decisionId);
+
+        if (
+          approved.changes === 1 &&
+          i.reference.kind === "private" &&
+          i.audience === "private" &&
+          i.confinement.kind === "approved-edit" &&
+          prepare &&
+          prepare === memory?.()
+        ) {
+          save = prepare({
+            requestId: i.reference.requestId,
+            ownerUserId: i.ownerId,
+            workspaceId: i.workspaceId,
+            botId: s.profileId,
+            generation: i.generation,
+            assignmentId: i.assignmentId,
+            assignmentRevision: i.assignmentRevision,
+            projectId: i.projectId,
+          });
+        }
       }
 
-      return present(i, await owner.start(ctx, i));
+      const view = present(i, await owner.start(ctx, i));
+
+      if (
+        save &&
+        view.kind === "patch" &&
+        !view.historical &&
+        view.outcome === "completed" &&
+        prepare === memory?.()
+      )
+        save();
+
+      return view;
     }
 
     if (prior) {
@@ -948,6 +1108,7 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
   }
 
   return {
+    privateCheck,
     bind(
       id: string,
       api: () => PluginApi,

@@ -3,11 +3,9 @@ import { assignmentMemory } from "./bot-memory-authority.js";
 import { validateText } from "./memory-text.js";
 import { botMemoryContract } from "./bot-memory-contract.js";
 import { BotMemoryStore, botMemoryMigration } from "./bot-memory.js";
-import {
-  createMemoryHandlers,
-  registerLookup,
-  type MemoryPorts,
-} from "./bot-memory-rpc.js";
+import { createMemoryHandlers, type MemoryPorts } from "./bot-memory-rpc.js";
+import { registerTurnMemory, registerTurnTools } from "./bot-memory-tools.js";
+import { memoryTurnMigration } from "./bot-memory-turn.js";
 import { randomBytes } from "node:crypto";
 import {
   defineRpcContract,
@@ -836,7 +834,11 @@ export async function installMemory(api: PluginApi, ports: MemoryPorts | null) {
   let knowledge: BotMemoryStore | null = null;
 
   try {
-    api.storage.migrate(db, [...migrations, botMemoryMigration]);
+    api.storage.migrate(db, [
+      ...migrations,
+      botMemoryMigration,
+      memoryTurnMigration,
+    ]);
     knowledge = new BotMemoryStore(db);
   } catch {
     api.log.error(
@@ -848,7 +850,10 @@ export async function installMemory(api: PluginApi, ports: MemoryPorts | null) {
     experimental_discoverable: false,
   });
 
-  if (ports && knowledge) registerLookup(api, knowledge, ports);
+  if (ports?.turns && knowledge)
+    registerTurnMemory(api, { db, store: knowledge }, ports.turns);
+  else if (ports?.tools && knowledge)
+    registerTurnTools(api, { db, store: knowledge }, ports.tools);
   registerMemorySource(api, db, knowledge ? ports : null);
   const store = new MemoryStore(db);
 

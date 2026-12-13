@@ -8,7 +8,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import type { botMemoryContract, Destination } from "./bot-memory-contract.js";
-import { BotLearningHistory } from "./bot-learning-history.js";
+import { BotKnowledgeWorkspace } from "./bot-knowledge-workspace.js";
 
 export function path({ target }: Destination) {
   return [target.projectId, target.assignmentId, String(target.generation)]
@@ -100,10 +100,16 @@ export function useKnowledgeAccess() {
 
 function Workspace({ subPath }: PluginNavPanelProps) {
   const nav = experimental_useAppNavigate();
-  const { rpc, current, active, targets, refresh } = useKnowledgeAccess();
+  const { current, active, targets, refresh } = useKnowledgeAccess();
+
+  const turn =
+    /^([^/]+\/[^/]+\/[1-9]\d*)\/turn\/([a-zA-Z0-9._:-]{1,256})$/u.exec(
+      subPath ?? "",
+    );
 
   const destination =
-    Array.isArray(targets) && targets.find((d) => path(d) === subPath);
+    Array.isArray(targets) &&
+    targets.find((d) => path(d) === (turn?.[1] ?? subPath));
 
   return (
     <>
@@ -167,11 +173,16 @@ function Workspace({ subPath }: PluginNavPanelProps) {
       )}
       {destination && (
         <div hidden={!current}>
-          <BotLearningHistory
+          <BotKnowledgeWorkspace
             destination={destination}
-            client={rpc}
-            openSource={(_, object) => nav.toThread(object.split("#msg=")[0]!)}
-            availability={current ? "ready" : "unavailable"}
+            active={current}
+            turnId={turn?.[2]}
+            refresh={refresh}
+            openRun={(id) =>
+              nav.toPluginPanel("knowledge", {
+                subPath: path(destination) + "/turn/" + encodeURIComponent(id),
+              })
+            }
           />
         </div>
       )}

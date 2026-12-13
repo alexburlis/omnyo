@@ -1,3 +1,6 @@
+import { memoryTurnMigration } from "./bot-memory-turn.js";
+import { protectedRecall } from "./bot-memory-fixture.js";
+import type { MemoryToolPorts } from "./bot-memory-tools.js";
 import { factId } from "./bot-memory-data.js";
 import Database from "better-sqlite3";
 import { createMemorySource } from "./bot-memory-source.js";
@@ -28,7 +31,6 @@ import {
   createMemoryHandlers,
   rememberSelection,
   type MemoryPorts,
-  type ProtectedCall,
 } from "./bot-memory-rpc.js";
 import memoryPlugin, { installMemory } from "./server.js";
 
@@ -605,7 +607,7 @@ function ports(a: MemoryAccess): MemoryPorts {
     owner: () => ({ access: a, name: "Reviewer", project: "Web" }),
     ready: () => true,
     protectedThread: (id) => id === "protected",
-    reader: () => ({ ...a, authority: "reader" }),
+
     verifyIntent: () => true,
     destinations: () => [target],
   };
@@ -1006,11 +1008,24 @@ describe("Memory delivery", () => {
 
     const p = ports(a);
 
+    const tracked: Parameters<MemoryToolPorts["track"]>[1][] = [];
+    p.tools = {
+      ready: () => p.ready(),
+      protectedThread: p.protectedThread,
+      resolve: () => protectedRecall(a, "private"),
+      track: (_, d) => tracked.push(d),
+    };
     const load = () => host.harness.reload((api) => installMemory(api, p));
 
     host = await load();
     const db = host.api.storage.database();
-    const saved = commit(new BotMemoryStore(db), a, learn(fact("private")));
+
+    const saved = commit(
+      new BotMemoryStore(db),
+      a,
+      learn(fact("private", "private", { kind: "fact" })),
+    );
+
     host = await load();
     expect(legacy()).toEqual(before);
     expect((await run("search", "legacy")).memories).toHaveLength(1);
@@ -1023,7 +1038,7 @@ describe("Memory delivery", () => {
     ).toBeNull();
     const tools = host.harness.registrations.agentTools;
 
-    const call: ProtectedCall = {
+    const call: Parameters<MemoryToolPorts["resolve"]>[0] = {
       threadId: "protected",
       projectId: "web",
       signal: new AbortController().signal,
@@ -1037,6 +1052,11 @@ describe("Memory delivery", () => {
       },
     };
 
+    const search = tools.find((t) => t.name === "bot_memory_search")!;
+    expect(await search.execute({ search: "private" }, call)).toContain(
+      "private",
+    );
+    tracked[0]!.provided();
     const detail = tools.find((t) => t.name === "bot_memory_detail")!;
     expect(detail.execute({ id: saved.heads[0]!.id }, call)).toContain(
       "private",
@@ -1047,18 +1067,15 @@ describe("Memory delivery", () => {
         { ...call, projectId: "other" },
       ),
     ).toThrow();
-    const reader = p.reader;
-    p.reader = (context) => {
-      p.ready = () => false;
-
-      return reader(context);
-    };
+    tracked[1]!.provided();
+    p.ready = () => false;
 
     expect(() => detail.execute({ id: saved.heads[0]!.id }, call)).toThrow();
-    p.reader = reader;
+
     p.ready = () => true;
     a.authorized = () => false;
-    expect(detail.execute({ id: saved.heads[0]!.id }, call)).toBe("null");
+    expect(() => detail.execute({ id: saved.heads[0]!.id }, call)).toThrow();
+    expect(tracked[1]!.current()).toBe(false);
     await host.harness.dispose();
   });
 });
@@ -1412,6 +1429,12 @@ describe("Memory issuer activation", () => {
           id: 3,
           statement_hash: createHash("sha256")
             .update(botMemoryMigration)
+            .digest("hex"),
+        },
+        {
+          id: 4,
+          statement_hash: createHash("sha256")
+            .update(memoryTurnMigration)
             .digest("hex"),
         },
       ]);

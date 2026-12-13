@@ -243,12 +243,35 @@ it("shows uncertainty and files once, drops the answer on revocation and preserv
     });
   render(<BotHome target={target} />);
   await screen.findByText("granted answer");
+  plugins.list.mockResolvedValueOnce({
+    plugins: [
+      {
+        id: "memory",
+        enabled: true,
+        official: true,
+        status: "running",
+        app: { hasApp: true, bundle: { compatible: true } },
+      },
+    ],
+  });
+  plugins.callRpc.mockResolvedValueOnce([{ target }]);
+  fireEvent.click(
+    screen.getByRole("button", { name: "What reached this turn? Question 1" }),
+  );
+  await waitFor(() =>
+    expect(openPath).toHaveBeenCalledWith(
+      "/plugins/memory/knowledge/web/a/1/turn/r",
+    ),
+  );
+  openPath.mockClear();
+  plugins.callRpc.mockClear();
   expect(screen.getByText(/not reproduced/)).toBeTruthy();
   const field = screen.getByRole("textbox") as HTMLTextAreaElement;
   fireEvent.change(field, { target: { value: "draft" } });
   fireEvent.click(screen.getByText("Inspect current status"));
   await waitFor(() => expect(screen.queryByText("granted answer")).toBeNull());
   expect(field.value).toBe("draft");
+  expect(screen.queryByText("What reached this turn?")).toBeNull();
   expect(screen.getAllByRole("status")).toHaveLength(1);
 });
 

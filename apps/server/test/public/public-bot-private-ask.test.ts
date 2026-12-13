@@ -13,6 +13,7 @@ import { expect, it, vi } from "vitest";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import {
+  archiveThread,
   heartbeatSession,
   replaceStoredProviderModelCatalog,
   nativeSessionExclusions,
@@ -83,6 +84,9 @@ it
   .runIf(process.platform === "darwin")
   .each([
     "private",
+    "recall",
+    "withdrawn",
+    "verified",
     "sentry",
     "stale",
     "new-attempt",
@@ -142,7 +146,12 @@ it
       });
 
       ensureCoordinatorStoreId(h.db);
-      const source = seedThread(h.deps, { projectId: project.id });
+
+      const source = seedThread(h.deps, {
+        projectId: project.id,
+        status: "idle",
+      });
+
       const selected = "approved excerpt";
       const full = "unselected prefix " + selected + " unselected suffix";
       seedTurnStarted(h.deps, {
@@ -164,10 +173,11 @@ it
       const { api, harness } = fake;
       const clock = vi.spyOn(Date, "now");
 
-      const memory =
-        scenario === "private"
-          ? createFakePluginHost({ pluginId: "memory" })
-          : null;
+      const memory = ["private", "recall", "withdrawn", "verified"].includes(
+        scenario,
+      )
+        ? createFakePluginHost({ pluginId: "memory" })
+        : null;
 
       try {
         const [automation, personal, codex, gitHost] = await Promise.all([
@@ -206,9 +216,11 @@ it
           version:
             id === "sentry"
               ? "0.3.10"
-              : id === "workspace-github"
-                ? "0.2.3"
-                : "0.1.0",
+              : id === "memory"
+                ? "0.2.0"
+                : id === "workspace-github"
+                  ? "0.2.3"
+                  : "0.1.0",
           activeArtifactId: null,
           installedAt: 1,
           enabled: true,
@@ -219,7 +231,10 @@ it
         let memoryAllowed = true;
 
         const registry = createBotSourceRegistry({
-          knowledgeCore: createKnowledgeCore(h.db),
+          knowledgeCore: {
+            ...createKnowledgeCore(h.db),
+            privateCheck: (key) => investigations.privateCheck(key),
+          },
           installed: (id) => rows.find((r) => r.id === id),
           active: (id) => ({
             handle: rows.find((r) => r.id === id),
@@ -235,7 +250,8 @@ it
 
         const runtime = createPrivateAskRuntime(h.deps, registry);
 
-        const investigations = createInvestigationService(h.deps, runtime);
+        const investigations: ReturnType<typeof createInvestigationService> =
+          createInvestigationService(h.deps, runtime, registry.prepareCheck);
 
         const activateInvestigation = new Map<string, () => void>();
 
@@ -751,6 +767,9 @@ it
         if (
           ![
             "private",
+            "recall",
+            "withdrawn",
+            "verified",
             "stale",
             "new-attempt",
             "reassigned",
@@ -1507,14 +1526,212 @@ it
             .object({ digest: z.string() })
             .parse(await invoke("botMemoryPreview", { target, intent }));
 
-          await invoke("botMemoryConfirm", {
+          const saved = await invoke("botMemoryConfirm", {
             target,
             intent,
             digest,
             resolve: [],
             operationKey: randomUUID(),
           });
+
           expect(await readKnowledge()).toMatchObject({ total: 1 });
+
+          const settings = {
+            remember: true,
+            automatic: false,
+            recall: true,
+            reflection: false,
+          };
+
+          expect(await invoke("botLearningSettings", { target })).toMatchObject(
+            { effective: settings, revision: 0 },
+          );
+
+          if (scenario === "recall" || scenario === "withdrawn") {
+            const question = async (question: string) => {
+              const view = await ask({
+                target,
+                roleRevision: "1",
+                selection: null,
+                operationKey: randomUUID(),
+                question,
+              });
+
+              const row = view.requests.at(-1)!;
+              expect(row.phase, JSON.stringify(row)).toBe("completed");
+
+              return { target, turnId: row.id };
+            };
+
+            if (scenario === "withdrawn") {
+              const { threadId, messageId, start, end, digest, revision } =
+                draft.selection;
+
+              await invoke("botMemoryRemember", {
+                target,
+                operationKey: randomUUID(),
+                selection: {
+                  threadId,
+                  messageId,
+                  start,
+                  end,
+                  digest,
+                  revision,
+                },
+                draft: {
+                  subject: "Release",
+                  property: "Build",
+                  kind: "fact",
+                  value: selected,
+                  summary: selected,
+                  conditions: "",
+                  exception: "",
+                  expected: null,
+                  reason: "Owner selected",
+                },
+              });
+              const query = "Recall both build settings";
+              const first = await question(query);
+              expect(turns[0]).toContain(selected);
+              expect(turns[0]).not.toContain("unselected");
+              expect(await invoke("botContextReceipt", first)).toMatchObject({
+                usage: { summaries: 2 },
+              });
+              archiveThread(h.db, h.hub, source.id);
+              expect(await readKnowledge()).toMatchObject({ total: 2 });
+
+              const removed = await h.app.request(
+                "/api/v1/threads/" + source.id,
+                {
+                  method: "DELETE",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    childThreadsConfirmed: true,
+                    archivedBefore: Date.now() + 1,
+                  }),
+                },
+              );
+
+              expect(removed.status).toBe(200);
+              const history = await invoke("botContextReceipt", first);
+              expect(history).toMatchObject({
+                invalid: true,
+                items: [{ summary: "Private build preference" }],
+              });
+              expect(JSON.stringify(history)).not.toContain(selected);
+              const next = await question(query);
+              expect(await invoke("botContextReceipt", next)).toMatchObject({
+                invalid: false,
+                usage: { summaries: 1 },
+              });
+              expect(turns).toHaveLength(2);
+              expect(turns[1]).toContain("Only for manual lookup");
+              expect(turns[1]).not.toContain(selected);
+
+              return;
+            }
+
+            const live = await question("Build status?");
+            expect(await invoke("botContextReceipt", live)).toMatchObject({
+              mode: "none",
+              items: [],
+            });
+            expect(JSON.parse(turns[0]!).evidence).toEqual([]);
+            const recalled = await question("Recall the build preference");
+            const block = JSON.parse(turns[1]!).evidence;
+            expect(block).toHaveLength(1);
+            expect(block[0]).toMatchObject({
+              id: "prior-knowledge",
+              text: expect.stringContaining("Only for manual lookup"),
+            });
+
+            const head = z.object({ heads: z.array(z.unknown()) }).parse(saved)
+              .heads[0];
+
+            const receipt = await invoke("botContextReceipt", recalled);
+            expect(receipt).toMatchObject({
+              mode: "recall",
+              items: [{ summary: "Private build preference", version: 1 }],
+              usage: {
+                characters: Array.from(block[0].text).length,
+                summaries: 1,
+              },
+            });
+            expect(await readKnowledge()).toMatchObject({
+              items: [
+                { uses: [{ outcome: "provided", turnId: recalled.turnId }] },
+              ],
+            });
+            expect(
+              await invoke("botContextWrong", { ...recalled, head }),
+            ).toMatchObject({ items: [{ feedback: "wrong" }] });
+            expect(await readKnowledge()).toMatchObject({ total: 1 });
+            memoryAllowed = false;
+            await expect(
+              invoke("botContextReceipt", recalled),
+            ).rejects.toThrow();
+            memoryAllowed = true;
+            const action = await question("Investigate Review build");
+            expect(await invoke("botContextReceipt", action)).toMatchObject({
+              mode: "action",
+              usage: { summaries: 1 },
+            });
+
+            const changeId = z
+              .object({ changeId: z.string() })
+              .parse(saved).changeId;
+
+            const review = await question("Review knowledge " + changeId);
+            expect(await invoke("botContextReceipt", review)).toMatchObject({
+              mode: "review",
+              usage: { summaries: 1 },
+            });
+            const forget = { kind: "forget", head };
+
+            const preview = z
+              .object({ digest: z.string() })
+              .parse(
+                await invoke("botMemoryPreview", { target, intent: forget }),
+              );
+
+            await invoke("botMemoryConfirm", {
+              target,
+              intent: forget,
+              digest: preview.digest,
+              resolve: [],
+              operationKey: randomUUID(),
+            });
+            expect(await invoke("botContextReceipt", recalled)).toMatchObject({
+              items: [],
+              invalid: true,
+            });
+            const fresh = await question("Recall the build preference");
+            expect(await invoke("botContextReceipt", fresh)).toMatchObject({
+              items: [],
+            });
+            expect(JSON.parse(turns[4]!).evidence).toEqual([]);
+            await invoke("botLearningChange", {
+              target,
+              expected: 0,
+              values: { ...settings, recall: false },
+            });
+            await ask({
+              target,
+              roleRevision: "1",
+              selection: null,
+              operationKey: randomUUID(),
+              question: "Recall build",
+            });
+            expect(turns).toHaveLength(5);
+
+            return;
+          }
+
+          await invoke("botLearningChange", {
+            target,
+            expected: 0,
+            values: { ...settings, automatic: true },
+          });
         }
 
         const first = await ask(draft);
@@ -1580,9 +1797,13 @@ it
           const registered = memory.harness.registrations;
           expect(registered.instructionProvider?.(context)).toBeNull();
 
-          for (const name of ["bot_memory_search", "bot_memory_detail"]) {
+          for (const name of [
+            "bot_memory_search",
+            "bot_memory_detail",
+            "bot_memory_propose",
+          ]) {
             expect(registered.agentTools.some((t) => t.name === name)).toBe(
-              true,
+              false,
             );
             expect(() => invokingToolScope(h.db, context, name)).toThrow(
               "Protected tool access is unavailable",
@@ -1598,13 +1819,14 @@ it
           ).toEqual([[], []]);
           expect(await readKnowledge()).toMatchObject({
             total: 1,
-            items: [{ version: 1, uses: null }],
+            items: [{ version: 1, uses: [] }],
           });
           memoryAllowed = false;
           await expect(readKnowledge()).rejects.toThrow();
           expect(() =>
             invokingToolScope(h.db, context, "bot_memory_detail"),
           ).toThrow("Protected tool access is unavailable");
+          memoryAllowed = true;
         }
 
         expect(getThread(h.db, id)?.projectId).toBe(project.id);
@@ -2157,7 +2379,7 @@ it
             expect(await invoke({ kind: "status" })).toEqual(report);
           };
 
-          if (scenario !== "private") {
+          if (!["private", "verified"].includes(scenario)) {
             db.prepare(
               "UPDATE bot_assignments SET local=json_set(local,'$.ceiling','schedule','$.backgroundLimit',2) WHERE id='a'",
             ).run();
@@ -2309,7 +2531,6 @@ it
                 { phase: "done" },
                 { phase: expect.stringMatching(/held|failed/) },
               ]);
-
               expect(turns).toHaveLength(2);
 
               return;
@@ -2489,11 +2710,14 @@ it
           const plan = {
             kind: "prepare-edit",
             file: "log",
-            test: [
-              "/bin/dash",
-              "-c",
-              'read -r line < log && test "$line" = fixed',
-            ],
+            test:
+              scenario === "verified"
+                ? ["/bin/dash", "-n", "log"]
+                : [
+                    "/bin/dash",
+                    "-c",
+                    'read -r line < log && test "$line" = fixed',
+                  ],
           };
 
           expect(await edit(plan)).toMatchObject({ kind: "held" });
@@ -2525,6 +2749,56 @@ it
             tests: [{ argv: plan.test, tree: patch.tree, outcome: "passed" }],
           });
           expect(await edit(fix)).toEqual(patch);
+
+          if (memory) {
+            expect(turns.slice(2).join("")).not.toContain(
+              "Only for manual lookup",
+            );
+
+            if (scenario === "verified") {
+              expect(await readKnowledge()).toMatchObject({
+                total: 2,
+                items: expect.arrayContaining([
+                  expect.objectContaining({
+                    mode: "automatic",
+                    fact: expect.objectContaining({
+                      kind: "procedure",
+                      anchors: ["log"],
+                      qualifier: sha,
+                    }),
+                  }),
+                ]),
+              });
+              investigating = false;
+              fixing = false;
+
+              const follow = await ask({
+                target,
+                roleRevision: "1",
+                selection: null,
+                operationKey: randomUUID(),
+                question: "Investigate github:37@" + sha + " log",
+              });
+
+              expect(follow.requests.at(-1)).toMatchObject({
+                phase: "completed",
+              });
+              const evidence = JSON.parse(turns.at(-1)!).evidence;
+              expect(evidence).toEqual([
+                expect.objectContaining({
+                  id: "prior-knowledge",
+                  text: expect.stringContaining("Run /bin/dash -n log"),
+                }),
+              ]);
+              expect(Array.from(evidence[0].text).length).toBeLessThanOrEqual(
+                600,
+              );
+
+              return;
+            }
+
+            expect(await readKnowledge()).toMatchObject({ total: 1 });
+          }
 
           const saved = await readFile(
             join(patch.retained, patch.diffDigest + ".patch"),
@@ -2824,7 +3098,7 @@ it
         await harness.dispose();
       }
     }),
-  30000,
+  120000,
 );
 
 async function verifyImporter(nativeId: string, exclusions: string[]) {

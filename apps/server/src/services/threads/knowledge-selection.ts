@@ -1,3 +1,4 @@
+import { privateKnowledgeRequest } from "./private-knowledge.js";
 import { botDigest } from "./bot-ledger.js";
 import type { KnowledgeCore } from "../plugins/bot-source-registry.js";
 import { createHash } from "node:crypto";
@@ -13,6 +14,7 @@ import { shapeThreadMessageResponse } from "./timeline-response-shaping.js";
 
 export function createKnowledgeCore(db: DbConnection): KnowledgeCore {
   return {
+    request: (id) => privateKnowledgeRequest(db, id),
     project(user, projectId) {
       const project = getProject(db, projectId);
 

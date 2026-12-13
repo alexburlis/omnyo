@@ -142,7 +142,9 @@ Read the installed declarations for exact current signatures.
   register a `BotSourceReader`. Only the active issuer can request its own read.
   The bundled Memory issuer uses `knowledge` for current assignments, protected
   thread identity and exact message selections. Automations supplies assignment
-  revisions through `registerReader`. Core checks project access on each read.
+  revisions and creation consent through `registerReader`. Core checks project access
+  on each read. Memory registers private recall and verified checks through
+  `knowledge.registerPrivateRecall`. Each turn uses the active registration.
   Workspace GitHub uses `githubWatch` to list and recheck private pull request
   grants. Each refresh still needs a scoped read. A watch cannot start a worker.
 - `BotEvidenceOwner` checks the current assignment and authorized sources for a private suggestion. `WorkEvidenceOwner` verifies a Work reference in the same scope and checks whether Work already accepted the decision.

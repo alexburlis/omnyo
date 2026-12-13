@@ -334,8 +334,8 @@ function Review({
         </p>
       ) : literal === null ? (
         <p role="status">
-          Selection unavailable. Check the project and source, then select the
-          message again.
+          Selection unavailable. Check Remember, the project and source, then
+          select the message again.
         </p>
       ) : !literal ? (
         <p role="status">Verifying the selected text…</p>

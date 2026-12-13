@@ -15,6 +15,11 @@ import {
   type ProfileResult,
 } from "./bot-profile-contract.js";
 
+export const learningConsentMigration = `CREATE TABLE bot_learning_consent(
+  assignment_id TEXT PRIMARY KEY REFERENCES bot_assignments(id),
+  registration TEXT NOT NULL
+)`;
+
 export const profileMigration = `
 CREATE TABLE bot_profiles (
  id TEXT PRIMARY KEY, owner TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -251,6 +256,8 @@ export function applyProfile(
           projectId,
         );
         changed.push(assignmentRef(get.get(assignmentId)!));
+
+        return assignmentId;
       }
 
       function saveRole(profileId: string, revision: number, role: BotRole) {
@@ -356,7 +363,13 @@ export function applyProfile(
           cmd.role.handle,
         );
         saveRole(id, 1, cmd.role);
-        assign(id, cmd.projectId, 1, cmd.local);
+        const assigned = assign(id, cmd.projectId, 1, cmd.local);
+
+        if (cmd.automaticLearning)
+          db.prepare("INSERT INTO bot_learning_consent VALUES (?,?)").run(
+            assigned,
+            cmd.automaticLearning,
+          );
 
         if (cmd.draftId)
           db.prepare(

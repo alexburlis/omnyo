@@ -125,6 +125,7 @@ interface Draft {
   local: BotLocal;
   advanced: boolean;
   confirmed: boolean;
+  automatic?: boolean;
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -144,6 +145,7 @@ function isDraft(value: unknown): value is Draft {
     typeof value.projectId === "string" &&
     typeof value.advanced === "boolean" &&
     typeof value.confirmed === "boolean" &&
+    (value.automatic === undefined || typeof value.automatic === "boolean") &&
     Object.keys(role).length === 5 &&
     typeof role.name === "string" &&
     typeof role.role === "string" &&
@@ -295,6 +297,17 @@ export function BotEditor({
   const title = useRef<HTMLHeadingElement>(null);
   const project = projects.find((p) => p.id === draft.projectId);
 
+  const registration =
+    mode.kind === "create" && data.admin
+      ? data.learning?.find((x) => x.projectId === draft.projectId)
+          ?.registration
+      : undefined;
+
+  const automatic =
+    !!registration &&
+    (draft.automatic ??
+      (draft.projectId === PERSONAL_PROJECT_ID && !seed.handoff));
+
   const change = useProfileChange((receipt) => {
     sessionStorage.removeItem(storageKey);
 
@@ -377,6 +390,7 @@ export function BotEditor({
     if (mode.kind === "create")
       command = {
         action: "create",
+        ...(automatic && { automaticLearning: registration }),
         role: draft.role,
         local: draft.local,
         projectId: draft.projectId,
@@ -603,6 +617,7 @@ export function BotEditor({
                   patch({
                     projectId: e.target.value,
                     confirmed: false,
+                    automatic: undefined,
                     local: {
                       ...emptyLocal(),
                       instructions:
@@ -656,10 +671,29 @@ export function BotEditor({
             )}
           </>
         )}
+        {mode.kind === "create" && project && (
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 min-h-7 max-sm:min-h-11 pointer-coarse:min-h-11">
+              <input
+                type="checkbox"
+                className="focus-visible:outline-2 focus-visible:outline-ring"
+                checked={automatic}
+                disabled={!registration}
+                onChange={(e) => patch({ automatic: e.target.checked })}
+              />
+              Save automatically
+            </label>
+            <p>
+              {registration
+                ? "Private verified work only. Remember and recall start on. Reflection is off."
+                : "Automatic saving is off. Check Memory and project access to enable it."}
+            </p>
+          </div>
+        )}
         <p>
           {local.ceiling === "schedule"
             ? "Only you · Reviewed schedules · Up to two model starts per day. Review access and timing separately."
-            : "Only you · Interactive · No connections, automatic learning or background usage."}{" "}
+            : "Only you · Interactive · No connections or background usage."}{" "}
           Saving starts no work.
         </p>
         <details

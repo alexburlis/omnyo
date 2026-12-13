@@ -86,6 +86,28 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
       }),
   );
 
+  function learning(
+    ctx: ExperimentalPluginRpcHandlerContext,
+    projectId: string,
+  ) {
+    const sources = api.experimental_botSources;
+    const principalId = ctx.experimental_callerUser?.userId;
+
+    if (
+      !principalId ||
+      !sources?.learningRegistration ||
+      sources.checkScope({
+        principalId,
+        projectId,
+        operation: "memory.read",
+        hostId: "coordinator",
+      }) !== "allowed"
+    )
+      return null;
+
+    return sources.learningRegistration();
+  }
+
   async function projects() {
     const items = await api.sdk.projects.list({ includePersonal: true });
 
@@ -128,6 +150,13 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
         ownerKey,
         registration,
         admin,
+        learning: admin
+          ? available.flatMap(({ id: projectId }) => {
+              const registration = learning(ctx, projectId);
+
+              return registration ? [{ projectId, registration }] : [];
+            })
+          : [],
         projects: available,
         sources,
         jobs: jobs.filter((job) => allowed.has(job.projectId)),
@@ -312,6 +341,13 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
 
       if (verifiedBotOwner(ctx, admin).ownerKey !== owner)
         throw new Error("Owner changed. Review again.");
+
+      if (
+        command.action === "create" &&
+        command.automaticLearning &&
+        learning(ctx, command.projectId) !== command.automaticLearning
+      )
+        return { ok: false, reason: "changed", profileId: null };
       const result = applyProfile(db, owner, requestId, command, allowed);
 
       if (result.ok) publishAutomationChange(api, "", "bot-profiles-changed");

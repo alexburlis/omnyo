@@ -120,6 +120,7 @@ export type Lifecycle = z.infer<typeof lifecycle>;
 
 export const usageSchema = z.strictObject({
   requestId: id,
+  turnId: id.optional(),
   at: count,
   outcome: z.enum(["provided", "used"]),
 });

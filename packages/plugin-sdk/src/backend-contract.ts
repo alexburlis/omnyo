@@ -2740,7 +2740,50 @@ type KnowledgeAssignment = Pick<
   | "generation"
   | "assignmentRevision"
   | "profileId"
-> & { name: string; profileRevision: number; active: boolean };
+> & {
+  name: string;
+  profileRevision: number;
+  active: boolean;
+  automaticLearning?: boolean;
+};
+
+type PrivateRequest = Pick<
+  BotIntent,
+  | "operationKey"
+  | "workspaceId"
+  | "botId"
+  | "projectId"
+  | "assignmentId"
+  | "generation"
+  | "assignmentRevision"
+  | "contextDigest"
+> & {
+  requestId: string;
+  ownerUserId: string;
+  threadId: string;
+  settled: boolean;
+};
+
+type CheckKey = Omit<
+  PrivateRequest,
+  "operationKey" | "contextDigest" | "threadId" | "settled"
+>;
+
+interface RecallSession {
+  current(batch?: string): boolean;
+  recorded(): boolean;
+  prepare(
+    input: { kind: "start" | "symptom" },
+    space: {
+      remaining: number;
+      instructionSpace: number;
+      observations: number;
+      reply: number;
+    },
+  ): { text: string; batch?: string };
+  provided(batch: string): void;
+  close(): void;
+}
 
 export interface BotSourceDirectory {
   /** Live private assignments and evidence for the bundled Memory issuer only. */
@@ -2749,11 +2792,33 @@ export interface BotSourceDirectory {
     assignments(
       workspaceId: string,
       principalId: string,
+      assignmentId?: string,
     ): readonly (KnowledgeAssignment & {
       project: string;
       registration: string;
     })[];
     protectedThread(id: string): boolean;
+    request(id: string): PrivateRequest | null;
+    registerPrivateRecall(
+      open: (
+        requestId: string,
+        question: string,
+        recall: boolean,
+        interrupt: () => void,
+      ) => RecallSession | null,
+      prepareCheck?: (key: CheckKey) => (() => void) | null,
+    ): void;
+    privateCheck?(key: CheckKey): {
+      resource: string;
+      revision: string;
+      anchor: string;
+      check: string;
+      step: string;
+      inputDigest: string;
+      worker: string;
+      receipt: string;
+      digest: string;
+    } | null;
     readerOwner(
       call: Pick<
         PluginAgentToolContext,
@@ -2773,6 +2838,8 @@ export interface BotSourceDirectory {
       },
     ): { literal: string; observedAt: number } | null;
   };
+  /** Only Automations can review the current Memory registration for new assignments. */
+  learningRegistration?(): string | null;
   readonly suggestions?: {
     register(owner: BotEvidenceOwner): void;
     work(): WorkEvidenceOwner | undefined;
@@ -2840,7 +2907,10 @@ export interface BotSourceDirectory {
   registerReader(
     reader: BotSourceReader,
     githubWatch?: BotSourceDirectory["githubWatch"],
-    knowledge?: (workspaceId: string) => readonly KnowledgeAssignment[],
+    knowledge?: (
+      workspaceId: string,
+      assignmentId?: string,
+    ) => readonly KnowledgeAssignment[],
   ): void;
   read(request: Parameters<BotSourceReader>[1]): ReturnType<BotSourceReader>;
   checkScope(

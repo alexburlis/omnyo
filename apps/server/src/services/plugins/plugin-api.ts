@@ -2154,21 +2154,46 @@ export function createPluginApi(options: {
             },
           },
         }),
+        ...(botSources.learningRegistration && {
+          learningRegistration() {
+            verifiedRegistration("automations");
+
+            return botSources.learningRegistration!();
+          },
+        }),
         ...(botSources.knowledge && {
           knowledge: {
             ready: () => isActive() && botSources.knowledge!.ready(),
-            assignments(workspaceId, principalId) {
+            assignments(workspaceId, principalId, assignmentId) {
               verifiedRegistration("memory");
 
               return botSources.knowledge!.assignments(
                 workspaceId,
                 principalId,
+                assignmentId,
               );
             },
             protectedThread(id) {
               verifiedRegistration("memory");
 
               return botSources.knowledge!.protectedThread(id);
+            },
+            request(id) {
+              verifiedRegistration("memory");
+
+              return botSources.knowledge!.request(id);
+            },
+            privateCheck(key) {
+              verifiedRegistration("memory");
+
+              return botSources.knowledge!.privateCheck?.(key) ?? null;
+            },
+            registerPrivateRecall(...handlers) {
+              assertLive();
+
+              if (isActive() || pluginId !== "memory")
+                throw new Error("Register Memory during initialization.");
+              botSources.knowledge!.registerPrivateRecall(...handlers);
             },
             readerOwner(call) {
               verifiedRegistration("memory");

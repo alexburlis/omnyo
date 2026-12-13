@@ -104,6 +104,9 @@ const list = z.strictObject({
   registration: id,
   ownerKey: id,
   admin: z.boolean(),
+  learning: z
+    .array(z.strictObject({ projectId: id, registration: id }))
+    .optional(),
   profiles: z.array(profile),
   drafts: z.array(z.strictObject({ draftId: id, projectId: id, name: id })),
   projects: z.array(project),
@@ -119,6 +122,7 @@ const list = z.strictObject({
 const command = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("create"),
+    automaticLearning: id.optional(),
     role: roleSchema,
     projectId: id,
     local: localSchema,

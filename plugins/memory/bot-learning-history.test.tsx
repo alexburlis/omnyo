@@ -65,7 +65,6 @@ function fixture(
       name: destination.name,
       project: destination.project,
     }),
-    reader: () => null,
   });
 
   const caller = {
@@ -277,6 +276,22 @@ describe("registered bot knowledge panel", () => {
     const panel = app.navPanels.find((p) => p.path === "knowledge")!;
 
     const rpc = {
+      botLearningSettings: () => ({
+        revision: 0,
+        canChange: true,
+        allowed: {
+          remember: true,
+          automatic: true,
+          recall: true,
+          reflection: false,
+        },
+        effective: {
+          remember: true,
+          automatic: false,
+          recall: true,
+          reflection: false,
+        },
+      }),
       botMemoryTargets: () => handlers.botMemoryTargets(null, caller),
       botMemoryList: (input: unknown) =>
         handlers.botMemoryList(input as never, caller),

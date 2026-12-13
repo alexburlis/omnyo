@@ -1,3 +1,8 @@
+import { directRecall } from "./bot-memory-direct.js";
+import { currentCheck } from "./bot-memory-check.js";
+import { usageForHead } from "./bot-memory-context.js";
+import { Knowledge } from "./bot-memory-data.js";
+import type { Library } from "./bot-memory-turn.js";
 import type { BotSourceDirectory, PluginApi } from "@omnyo/plugin-sdk";
 import { selectionSchema, type MemoryTarget } from "./bot-memory-contract.js";
 import {
@@ -21,12 +26,22 @@ export function assignmentMemory(
   api: PluginApi,
   directory: Directory,
 ): MemoryPorts {
+  let library: Library | undefined;
+
+  const { ports, invalidate } = directRecall(directory, (key) =>
+    resolve(
+      { ownerKey: key.workspaceId, ownerUserId: key.ownerUserId },
+      key,
+      true,
+    ),
+  );
+
   function resolve(owner: MemoryOwner, target: MemoryTarget, reader = false) {
     const { ownerKey, ownerUserId } = owner;
 
     const find = () =>
       directory
-        .assignments(ownerKey, ownerUserId)
+        .assignments(ownerKey, ownerUserId, target.assignmentId)
         .find((a) => targetMatches(a, target));
 
     const a = find();
@@ -36,6 +51,14 @@ export function assignmentMemory(
 
     const access: MemoryAccess = {
       actor: ownerUserId,
+      automaticLearning: a.automaticLearning === true,
+      uses(ref) {
+        if (!library) return [];
+
+        return usageForHead(new Knowledge(library.db, access), ref, (id) =>
+          ports.canViewRequest(access, id),
+        );
+      },
       installationLimit: 32 * 1024 * 1024,
       authority: reader ? "reader" : owner.admin ? "admin" : "owner",
       revision: version,
@@ -61,6 +84,22 @@ export function assignmentMemory(
         );
       },
       authorized(e) {
+        if (e.issuer === "local-check")
+          return currentCheck(
+            directory,
+            {
+              workspaceId: ownerKey,
+              ownerUserId,
+              projectId: a.projectId,
+              assignmentId: a.assignmentId,
+              generation: a.generation,
+              botId: a.profileId,
+              assignmentRevision: a.assignmentRevision,
+              requestId: e.object,
+            },
+            e,
+          );
+
         if (e.issuer === "chat" && e.proof === "selection") {
           const [threadId, messageId, extra] = e.object.split("#msg=");
 
@@ -91,6 +130,7 @@ export function assignmentMemory(
         );
       },
       invalidate() {
+        invalidate(access);
         api.realtime.publish(
           "bot-knowledge-changed",
           {},
@@ -99,10 +139,31 @@ export function assignmentMemory(
       },
     };
 
-    return { access, name: a.name, project: a.project };
+    return {
+      access,
+      name: a.name,
+      project: a.project,
+      assignmentRevision: a.assignmentRevision,
+      allowed: {
+        remember: true,
+        automatic: true,
+        recall: true,
+        reflection: false,
+      },
+    };
   }
 
   return {
+    turns: {
+      ...ports,
+      ready: directory.ready,
+      owner: resolve,
+      protectedThread: directory.protectedThread,
+      activate(current) {
+        library = current;
+        ports.activate(current);
+      },
+    },
     ready: directory.ready,
     protectedThread: directory.protectedThread,
     destinations({ ownerKey, ownerUserId }) {
@@ -143,26 +204,6 @@ export function assignmentMemory(
         e.object === factId(fact) &&
         editDigest(a, fact, expected, intent.reason) === e.digest
       );
-    },
-    reader(call) {
-      const scope = call.protectionScope;
-
-      if (!scope || scope.audience !== "private") return null;
-      const ownerUserId = directory.readerOwner(call);
-
-      if (!ownerUserId) return null;
-
-      const result = resolve(
-        { ownerKey: scope.workspaceId, ownerUserId },
-        {
-          projectId: call.projectId,
-          assignmentId: scope.assignmentId,
-          generation: scope.generation,
-        },
-        true,
-      );
-
-      return result?.access.scope.botId === scope.botId ? result.access : null;
     },
     sources: {
       resolveSource(scope) {

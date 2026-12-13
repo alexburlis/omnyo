@@ -765,6 +765,34 @@ it.skipIf(!modulePath || !dist)(
         await owner.reload();
         await open();
         await owner.getByText(/No eligible facts/).waitFor();
+
+        const automatic = owner.getByRole("checkbox", {
+          name: "Save automatically",
+        });
+
+        await automatic.waitFor();
+        expect(await automatic.isChecked()).toBe(false);
+        await automatic.press("Space");
+        await owner.getByText(/Only verified private work/).waitFor();
+        await owner.reload();
+        await owner.getByText(/Only verified private work/).waitFor();
+        expect(await automatic.isChecked()).toBe(true);
+
+        const recall = owner.getByRole("checkbox", {
+          name: "Recall relevant knowledge",
+        });
+
+        await recall.press("Space");
+        await owner
+          .getByRole("checkbox", {
+            name: "Recall relevant knowledge",
+            checked: false,
+          })
+          .waitFor();
+        await owner.reload();
+        await recall.waitFor();
+        expect(await recall.isChecked()).toBe(false);
+        expect(await automatic.isChecked()).toBe(true);
         const remember = button("Remember");
 
         for (const width of [360, 710, 1280]) {

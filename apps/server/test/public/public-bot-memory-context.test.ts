@@ -1,5 +1,15 @@
+import { fileURLToPath } from "node:url";
+
+import {
+  dispatchWithMemory,
+  requireCurrentContext,
+  type ProtectedDelivery,
+  type ProtectedEnvelope,
+  type MemoryBoundary,
+} from "../../src/services/threads/bot-memory-context.js";
+
 import { z } from "zod";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { createBotSourceRegistry } from "../../src/services/plugins/bot-source-registry.js";
@@ -211,4 +221,273 @@ it("activates private knowledge only for this workspace and current project on b
     await knowledge.harness.lifecycle.dispose();
     await bots.harness.lifecycle.dispose();
   }
+});
+
+const memoryPath = fileURLToPath(
+  new URL("../../../../plugins/memory/bot-memory-fixture.ts", import.meta.url),
+);
+
+const { fixture, space, permitted } = await import(memoryPath);
+
+const turnPath = fileURLToPath(
+  new URL("../../../../plugins/memory/bot-memory-turn.ts", import.meta.url),
+);
+
+const { saveSettings } = await import(turnPath);
+
+function recordingWorker() {
+  let db = fixture();
+  saveSettings(db.library.db, db.access, permitted, 0, {
+    ...permitted,
+    reflection: false,
+  });
+  expect(db.learn("A")).toMatchObject([{ outcome: "saved" }]);
+  const sent: ProtectedEnvelope[] = [];
+  const stopped: string[] = [];
+  let contextId = "original";
+  let fresh = true;
+  let revision = 0;
+  let installed = true;
+  let clean = true;
+  let name = "B";
+  let scopeDigest = "owner";
+  let checkpoint: string | null = null;
+
+  const owners: ProtectedDelivery = {
+    resolve(): MemoryBoundary {
+      const current = db.context(name, contextId);
+
+      return {
+        binding: {
+          contextId,
+          threadId: "private",
+          requestId: name,
+          turnId: name,
+          scopeDigest,
+        },
+        memory: installed
+          ? { kind: "ready", service: current }
+          : { kind: "disabled" },
+        isolated: true,
+        nativeMemoryDisabled: true,
+        requiresKnowledge: false,
+        current: () => true,
+        route: fresh
+          ? { kind: "fresh" }
+          : { kind: "resume", scopeDigest: "owner", memoryRequired: true },
+      };
+    },
+    interrupt(binding) {
+      stopped.push(binding.contextId);
+    },
+    clear() {
+      if (!clean) return false;
+      contextId = "clean" + ++revision;
+      fresh = true;
+
+      return true;
+    },
+    freshInputs() {
+      return {
+        role: "Reviewer",
+        question: "Diagnose the missing input",
+        evidence: [],
+        space,
+        ...(checkpoint
+          ? {
+              checkpoint: {
+                objective: "test",
+                revision: "one",
+                result: checkpoint,
+                openQuestion: null,
+                nextCheck: "test",
+                artifacts: [],
+              },
+            }
+          : {}),
+      };
+    },
+    async send(envelope) {
+      sent.push(envelope);
+      fresh = false;
+
+      return {
+        requestId: envelope.requestId,
+        contextId: envelope.contextId,
+        accepted: true,
+      };
+    },
+  };
+
+  return {
+    owners,
+    stopped,
+    sent,
+    data: () => db,
+    resume(next: string) {
+      db = fixture(db.capture());
+      name = next;
+      checkpoint = "old cached summary";
+    },
+    disable() {
+      installed = false;
+    },
+    noClear() {
+      clean = false;
+    },
+    switchAudience() {
+      scopeDigest = "other";
+      db.access.scope = { ...db.access.scope, audience: "other", epoch: 2 };
+    },
+  };
+}
+
+describe("protected turn delivery with scoped SQLite knowledge", () => {
+  it("rechecks the original head after equal text returns and clears provider history on forget", async () => {
+    const w = recordingWorker();
+    expect((await dispatchWithMemory(w.owners)).kind).toBe("sent");
+    const a = w.data().library.store.list(w.data().access).items[0];
+    const head = { id: a.id, version: 1, deletionGeneration: 0 };
+    expect(w.sent[0]?.sources[0]?.text).toContain(head.id + "@1");
+    expect(w.sent[0]?.nativeMemory).toBe(false);
+    const cached = w.owners.resolve();
+    requireCurrentContext(cached, w.owners.interrupt);
+
+    const next = w.data().save({ ...a.fact, value: "different" }, head)
+      .heads[0];
+
+    w.data().save(a.fact, next);
+    expect(() => requireCurrentContext(cached, w.owners.interrupt)).toThrow(
+      /clean context/,
+    );
+    w.resume("C");
+    expect(w.data().context("B", "original").receipt().items).toEqual([]);
+    expect(await dispatchWithMemory(w.owners)).toMatchObject({
+      kind: "sent",
+      cleared: true,
+    });
+    expect(w.sent[1]?.resume).toBe(false);
+    const actual = JSON.stringify(w.sent[1]);
+    expect(actual).not.toContain("old cached summary");
+    expect(actual).not.toContain(head.id + "@1");
+    expect(actual.split(head.id + "@3")).toHaveLength(2);
+    w.data().commit({ kind: "forget", head: { ...head, version: 3 } });
+    w.resume("D");
+    await dispatchWithMemory(w.owners);
+    expect(w.sent).toHaveLength(3);
+    expect(w.sent[2]).toMatchObject({ resume: false, sources: [] });
+    expect(JSON.stringify(w.sent[2])).not.toContain("fixture");
+    expect(w.data().learn("replay")).toEqual([{ outcome: "ignored" }]);
+    w.data().library.db.close();
+  });
+
+  it.each(["removed", "disabled", "audience"] as const)(
+    "holds when %s and the route cannot clear",
+    async (reason) => {
+      const w = recordingWorker();
+      await dispatchWithMemory(w.owners);
+      w.resume("C");
+
+      if (reason === "disabled") w.disable();
+
+      if (reason === "audience") w.switchAudience();
+
+      if (reason === "removed") w.data().revoked.add("repo");
+      w.noClear();
+      expect(await dispatchWithMemory(w.owners)).toMatchObject({
+        kind: "held",
+      });
+      expect(w.sent).toHaveLength(1);
+      expect(w.stopped).toEqual(["original"]);
+      w.data().library.db.close();
+    },
+  );
+
+  it("rechecks a queued source and denies a mismatched receipt without claiming delivery", async () => {
+    const w = recordingWorker();
+    const resolve = w.owners.resolve;
+    w.owners.resolve = () => {
+      const b = resolve();
+
+      if (b.memory.kind !== "ready") throw new Error("Missing knowledge");
+      const service = b.memory.service;
+
+      return {
+        ...b,
+        memory: {
+          kind: "ready",
+          service: {
+            ...service,
+            prepare(input, window) {
+              const block = service.prepare(input, window);
+              w.data().revoked.add("repo");
+
+              return block;
+            },
+          },
+        },
+      };
+    };
+
+    await expect(dispatchWithMemory(w.owners)).rejects.toThrow(/clean context/);
+    expect(w.sent).toHaveLength(0);
+    expect(w.stopped).toEqual(["original"]);
+    w.data().library.db.close();
+    const lost = recordingWorker();
+    lost.owners.send = async (envelope) => ({
+      ...envelope,
+      accepted: true,
+      requestId: "unrelated",
+    });
+    expect(await dispatchWithMemory(lost.owners)).toMatchObject({
+      kind: "held",
+    });
+    expect(lost.data().context("B", "original").receipt()).toMatchObject({
+      items: [],
+      uncertain: true,
+    });
+    lost.data().library.db.close();
+  });
+});
+
+it("runs the generated fixture check only for the matching package and abstains on live status", async () => {
+  const worker = recordingWorker();
+  const generated = new Map<string, string>();
+
+  const check = (name: string) =>
+    generated.get(name + "/fixture.json") === '{"status":"ready"}';
+
+  expect(check("web")).toBe(false);
+  const original = worker.owners.send;
+  worker.owners.send = async (envelope) => {
+    const ref = envelope.sources.find((s) => s.id === "prior-knowledge");
+
+    if (ref) {
+      const row = JSON.parse(ref.text.split("\n")[1]!);
+
+      if (
+        row.value === "Generate fixture 🧪 before testing" &&
+        row.when === "web tests" &&
+        row.except === "CI generates it"
+      )
+        generated.set(row.anchors[0], JSON.stringify({ status: "ready" }));
+    }
+
+    return original(envelope);
+  };
+
+  worker.data().task.operation = "live";
+  expect((await dispatchWithMemory(worker.owners)).kind).toBe("sent");
+  expect(worker.sent[0]?.sources).toEqual([]);
+  expect(check("web")).toBe(false);
+  worker.resume("next");
+  worker.data().task.resources[0].anchors = ["cli/fixture.json"];
+  await dispatchWithMemory(worker.owners);
+  expect(generated.size).toBe(0);
+  worker.resume("web");
+  await dispatchWithMemory(worker.owners);
+  expect(check("web")).toBe(true);
+  expect(check("cli")).toBe(false);
+  expect(worker.sent).toHaveLength(3);
+  worker.data().library.db.close();
 });

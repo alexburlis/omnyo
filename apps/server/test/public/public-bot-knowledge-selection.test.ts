@@ -188,6 +188,30 @@ it("checks a selected span again on save and withdraws its fact after archive re
       visible = false;
       await expect(invoke("botMemoryRemember", request)).rejects.toThrow();
       visible = true;
+
+      const policy = {
+        remember: false,
+        automatic: false,
+        recall: true,
+        reflection: false,
+      };
+
+      await invoke("botLearningChange", {
+        target,
+        expected: 0,
+        values: policy,
+      });
+      await expect(
+        invoke("botMemorySelection", { target, selection }),
+      ).rejects.toThrow(/Remember/);
+      await expect(invoke("botMemoryRemember", request)).rejects.toThrow(
+        /Remember/,
+      );
+      await invoke("botLearningChange", {
+        target,
+        expected: 1,
+        values: { ...policy, remember: true },
+      });
       const saved = await invoke("botMemoryRemember", request);
       expect(await invoke("botMemoryRemember", request)).toEqual(saved);
       expect(await list()).toMatchObject({ total: 1 });

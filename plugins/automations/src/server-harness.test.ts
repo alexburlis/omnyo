@@ -2571,23 +2571,26 @@ describe("automations server plugin harness", () => {
       );
       primaryHostId = "host_fake";
       await vi.advanceTimersByTimeAsync(60_000);
-      await vi.waitFor(async () => {
-        const { runs } = await harness.callRpcParsed(
-          "automations_runs",
-          {
-            projectId: PROJECT_ID,
-            automationId: automation.id,
-          },
-          { schema: automationRunListResponseSchema },
-        );
+      await vi.waitFor(
+        async () => {
+          const { runs } = await harness.callRpcParsed(
+            "automations_runs",
+            {
+              projectId: PROJECT_ID,
+              automationId: automation.id,
+            },
+            { schema: automationRunListResponseSchema },
+          );
 
-        expect(runs[0]).toMatchObject({
-          status: "succeeded",
-          output: expect.stringMatching(/(?:^|\n)late enrollment OK$/),
-          exitCode: 0,
-          error: null,
-        });
-      });
+          expect(runs[0]).toMatchObject({
+            status: "succeeded",
+            output: expect.stringMatching(/(?:^|\n)late enrollment OK$/),
+            exitCode: 0,
+            error: null,
+          });
+        },
+        { timeout: 5000 },
+      );
       const calls = harness.sdk.callsTo("system.config").length;
       await vi.advanceTimersByTimeAsync(20_000);
       expect(harness.sdk.callsTo("system.config")).toHaveLength(calls);

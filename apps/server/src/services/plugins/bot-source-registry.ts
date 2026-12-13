@@ -39,12 +39,19 @@ type Installation = Pick<
   | "installedAt"
 >;
 
-export type KnowledgeCore = Pick<
-  NonNullable<BotSourceDirectory["knowledge"]>,
-  "protectedThread" | "selection" | "readerOwner"
-> & {
-  project(principalId: string, projectId: string): string | null;
-};
+type Knowledge = NonNullable<BotSourceDirectory["knowledge"]>;
+
+type Recall = Parameters<Knowledge["registerPrivateRecall"]>;
+
+export type KnowledgeCore = Partial<
+  Pick<Knowledge, "request" | "privateCheck">
+> &
+  Pick<
+    NonNullable<BotSourceDirectory["knowledge"]>,
+    "protectedThread" | "selection" | "readerOwner"
+  > & {
+    project(principalId: string, projectId: string): string | null;
+  };
 
 interface Registry {
   knowledgeCore?: KnowledgeCore;
@@ -80,6 +87,7 @@ export function createBotSourceRegistry({
     NonNullable<BotSourceDirectory["registerPrivatePool"]>
   >[0];
 
+  const recalls = new WeakMap<object, Recall>();
   const pools = new WeakMap<object, Pool>();
 
   type Reader = {
@@ -207,6 +215,7 @@ export function createBotSourceRegistry({
       return handle && entries.get(handle);
     }
 
+    let recall: Recall | undefined;
     let reader: Reader | undefined;
     let pool: Pool | undefined;
     let verifier: GrantVerifier | undefined;
@@ -247,20 +256,39 @@ export function createBotSourceRegistry({
           knowledge: {
             ready: () => !!activeReader()?.knowledge,
             protectedThread: knowledgeCore.protectedThread,
+            request(id) {
+              if (!activeReader()?.knowledge) return null;
+              const request = knowledgeCore.request?.(id);
+
+              return request &&
+                knowledgeProject(request.ownerUserId, request.projectId)
+                ? request
+                : null;
+            },
+            privateCheck(key) {
+              return activeReader()?.knowledge &&
+                knowledgeProject(key.ownerUserId, key.projectId)
+                ? (knowledgeCore.privateCheck?.(key) ?? null)
+                : null;
+            },
+            registerPrivateRecall(...handlers) {
+              if (recall) throw new Error("Duplicate Memory registration.");
+              recall = handlers;
+            },
             readerOwner: (ctx) =>
               activeReader()?.knowledge ? knowledgeCore.readerOwner(ctx) : null,
             selection: (actor, projectId, span) =>
               activeReader()?.knowledge && knowledgeProject(actor, projectId)
                 ? (knowledgeCore.selection?.(actor, projectId, span) ?? null)
                 : null,
-            assignments(workspaceId, principalId) {
+            assignments(workspaceId, principalId, assignmentId) {
               const owner = activeReader();
               const authority = inspect("automations", "0.1.0");
 
               if (!owner?.knowledge || authority.kind !== "active")
                 throw new Error("Memory assignments unavailable.");
 
-              return owner.knowledge(workspaceId).flatMap((a) => {
+              return owner.knowledge(workspaceId, assignmentId).flatMap((a) => {
                 const project = knowledgeProject(principalId, a.projectId);
 
                 return project
@@ -272,6 +300,19 @@ export function createBotSourceRegistry({
         }),
       ...(trusted &&
         row.id === "automations" && {
+          learningRegistration() {
+            if (
+              !currentOwner() ||
+              !knowledgeCore?.request ||
+              !peer("memory", recalls)
+            )
+              return null;
+            const memory = inspect("memory", "0.2.0");
+
+            return memory.kind === "active" && memory.adapter
+              ? memory.registrationId
+              : null;
+          },
           suggestions: {
             register(next: BotEvidenceOwner) {
               if (botOwner) throw new Error("Duplicate suggestion owner.");
@@ -443,6 +484,8 @@ export function createBotSourceRegistry({
 
         if (workFindings) findings.set(handle, workFindings);
 
+        if (recall) recalls.set(handle, recall);
+
         if (reader) readers.set(handle, reader);
 
         if (verifier) verifiers.set(handle, verifier);
@@ -478,5 +521,21 @@ export function createBotSourceRegistry({
       : undefined;
   }
 
-  return { candidate, prepareGrant, privatePool, inspect };
+  function memory() {
+    const row = inspect("memory", "0.2.0");
+    const handle = active("memory").handle;
+
+    return handle && row.kind === "active" && row.adapter
+      ? recalls.get(handle)
+      : undefined;
+  }
+
+  return {
+    candidate,
+    prepareGrant,
+    privatePool,
+    inspect,
+    privateRecall: () => memory()?.[0],
+    prepareCheck: () => memory()?.[1],
+  };
 }

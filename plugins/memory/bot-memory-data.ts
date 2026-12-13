@@ -20,6 +20,7 @@ export interface MemoryAccess {
   actor: string;
   authority: "reader" | "owner" | "admin" | "automatic" | "proposer";
   revision: string;
+  automaticLearning?: boolean;
   installationLimit?: number;
   current(): boolean;
   authorized(source: Evidence): boolean;

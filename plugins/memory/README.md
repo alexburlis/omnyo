@@ -66,9 +66,17 @@ undo history. It leaves source chats and completed actions intact.
 
 The same SQLite database holds a separate index and history for each private
 assignment and audience. The CLI and ordinary catalog never include those rows.
-Protected lookups use `bot_memory_search` and `bot_memory_detail`. They require a
-live protected call and current source access. A missing assignment resolver,
-unsupported plugin or unverified caller cannot read or save bot knowledge.
+Each private Ask starts a fresh session. Ask “Recall the build preference” to
+request relevant facts. A live status question adds no prior knowledge. Open
+**What reached this turn?** on a completed question to inspect what was provided.
+**Wrong for this task** flags the match and keeps the fact.
+
+Review **Save automatically** before saving a new personal bot. For existing
+assignments, enable it in Knowledge to learn from verified private checks.
+Remember and recall have independent switches. Protected tool calls require a
+live, authorized turn and share its allowance. Private Ask keeps tools disabled.
+A missing assignment resolver, unsupported plugin or unverified caller cannot
+read or save bot knowledge.
 Installing Memory alone grants no access and starts no automatic learning.
 
 The default logical allowance is 32 MiB per assignment. Memory warns at 80%,

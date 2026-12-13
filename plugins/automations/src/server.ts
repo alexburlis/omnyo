@@ -3,7 +3,10 @@ import {
   investigationCallbackMigration,
 } from "@omnyo/plugin-sdk";
 import { registerProfiles } from "./bot-profile.js";
-import { profileMigration } from "./bot-profile-store.js";
+import {
+  learningConsentMigration,
+  profileMigration,
+} from "./bot-profile-store.js";
 import {
   createWorkflowImports,
   workflowImportMigration,
@@ -120,6 +123,7 @@ export async function installAutomations(
     botScheduleMigration,
     botEventMigration,
     suggestionMigration,
+    learningConsentMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);

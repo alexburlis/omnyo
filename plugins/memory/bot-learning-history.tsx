@@ -79,6 +79,8 @@ export type LearningProps = {
   destination: Destination;
   client: Client;
   availability: Availability;
+  initialFact?: string;
+  canRemember?: boolean;
   initialReceipt?: Receipt;
   setup?: () => void;
   openSource?: (issuer: string, object: string, revision: string) => void;
@@ -174,6 +176,8 @@ function Assignment({
   client,
   availability,
   initialReceipt,
+  initialFact,
+  canRemember = true,
   setup,
   openRun,
   openSource,
@@ -182,7 +186,7 @@ function Assignment({
   const [tab, setTab] = useState<Tab>("Knowledge");
   const [query, setQuery] = useState<Query>({});
   const [page, setPage] = useState<MemoryPage>();
-  const [detail, selectDetail] = useState<string>();
+  const [detail, selectDetail] = useState<string | undefined>(initialFact);
   const [detailOffset, setDetailOffset] = useState(0);
 
   function setDetail(id?: string) {
@@ -291,7 +295,7 @@ function Assignment({
   }
 
   async function preview(intent?: Intent) {
-    if (busy || decision.kind !== "idle") return;
+    if (busy || decision.kind !== "idle" || (!intent && !canRemember)) return;
     const token = sequence.current;
     opener.current = document.activeElement as HTMLElement;
     setBusy(true);
@@ -521,7 +525,7 @@ function Assignment({
               <DraftEditor
                 draft={draft}
                 setDraft={setDraft}
-                busy={busy}
+                busy={busy || !canRemember}
                 back={back}
                 preview={preview}
               />
@@ -537,7 +541,9 @@ function Assignment({
                       tab={tab}
                       setTab={setTab}
                     />
-                    {page?.reviewDraft ? (
+                    {!canRemember ? (
+                      <p>Remember is unavailable. Check learning settings.</p>
+                    ) : page?.reviewDraft ? (
                       <div className="flex flex-wrap gap-2">
                         <Action
                           disabled={blocked}
@@ -675,6 +681,7 @@ function Assignment({
                     r={r}
                     first={i === 0 && offset === 0}
                     detail={!!detail}
+                    canRemember={canRemember}
                     openRun={openRun}
                     openSource={openSource}
                     preview={preview}
@@ -1001,6 +1008,7 @@ function KnowledgeFilters({
 function RevisionRow({
   r,
   first,
+  canRemember,
   detail,
   openRun,
   openSource,
@@ -1011,6 +1019,7 @@ function RevisionRow({
 }: Pick<LearningProps, "openRun" | "openSource"> & {
   r: Revision;
   first: boolean;
+  canRemember: boolean;
   detail: boolean;
   preview: (intent: Intent) => void;
   setDraft: (draft: MemoryDraft) => void;
@@ -1084,7 +1093,7 @@ function RevisionRow({
               {openRun && (
                 <Action
                   label={"Open run " + u.requestId}
-                  onClick={() => openRun(u.requestId)}
+                  onClick={() => openRun(u.turnId ?? u.requestId)}
                 >
                   Open run
                 </Action>
@@ -1092,7 +1101,7 @@ function RevisionRow({
             </p>
           ))}
           <div className="flex flex-wrap gap-2">
-            {first && r.status === "active" && (
+            {canRemember && first && r.status === "active" && (
               <Action onClick={() => setDraft(editor(r))}>Edit</Action>
             )}
             {first && ["active", "consumed"].includes(r.status) && (

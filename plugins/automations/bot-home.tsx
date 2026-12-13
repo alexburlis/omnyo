@@ -288,7 +288,8 @@ function PrivateHome({ target, selection, sourceThreadId }: Props) {
             </p>
             <p>
               Each question starts a fresh session. Only your question and
-              selected excerpt are sent from chat.
+              selected excerpt are sent from chat. You can ask to recall private
+              knowledge.
             </p>
             {data.paused && <p>Paused. Review access before continuing.</p>}
             {data.hold && <p>{data.hold}</p>}
@@ -528,6 +529,13 @@ function PrivateHome({ target, selection, sourceThreadId }: Props) {
                     {r.position > 0 ? " · Queue position " + r.position : ""}
                   </h3>
                   <p className={text}>{r.question}</p>
+                  {r.phase === "completed" && r.answer && (
+                    <BotKnowledgeLink
+                      target={target}
+                      turnId={r.id}
+                      question={i + 1}
+                    />
+                  )}
                   {r.checkpoint && (
                     <details>
                       <summary className={action}>

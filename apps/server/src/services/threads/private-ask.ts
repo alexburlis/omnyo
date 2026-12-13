@@ -1,3 +1,4 @@
+import { deliverPrivateQuestion } from "./private-knowledge.js";
 import { createHash } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import {
@@ -909,19 +910,38 @@ export function createPrivateAskRuntime(
             api.receive(p.sessionId, id, "started");
             started = true;
 
-            const response = await withWorkGate(db, thread, () => {
-              if (!current()) return changed();
+            const send = (instructions: string, input: string) =>
+              withWorkGate(db, thread, () => {
+                if (!current()) return changed();
 
-              return p.pool.send(
-                bound,
-                result.instructions,
-                result.input,
-                i.route.reasoningLevel,
-                signal,
-              );
-            });
+                return p.pool.send(
+                  bound,
+                  instructions,
+                  input,
+                  i.route.reasoningLevel,
+                  signal,
+                );
+              });
 
-            const textResult = await answer(response, current);
+            const textResult =
+              investigation ||
+              i.executionConfinement ||
+              i.rule ||
+              i.parentId ||
+              i.mode !== "interactive"
+                ? await answer(
+                    await send(result.instructions, result.input),
+                    current,
+                  )
+                : await deliverPrivateQuestion(
+                    registry,
+                    { requestId: id, threadId: thread, intent: i },
+                    { role: result.instructions, input: result.input },
+                    current,
+                    () => controller.abort(),
+                    send,
+                    answer,
+                  );
 
             if (!current()) return changed();
             const answered = api.receive(p.sessionId, id, "answered");

@@ -871,6 +871,9 @@ it("keeps a selected message unchanged through duplicate correction, access loss
     rpc: screenRpc(h),
   });
 
+  expect(
+    screen.getByRole("checkbox", { name: "Save automatically" }),
+  ).toHaveProperty("disabled", true);
   fireEvent.click(screen.getByRole("checkbox", { name: /Confirm/ }));
   fireEvent.click(screen.getByText("Save inactive"));
   expect(await screen.findByText(/This handle is taken/)).toBeTruthy();
@@ -1250,5 +1253,79 @@ it("hands a private draft from a confirmed phone to the administrator without gr
   expect(
     await h.apply({ ...command, role: { ...role, handle: "other" } }),
   ).toMatchObject({ reason: "stale" });
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+it("reviews private learning at creation and records consent for only the new assignment", async () => {
+  let live = "current";
+  let assignments: Parameters<BotSourceDirectory["registerReader"]>[2];
+
+  const h = await setup({
+    learningRegistration: () => live,
+    registerReader(_, __, read) {
+      assignments = read;
+    },
+    register() {
+      throw new Error("Unexpected adapter");
+    },
+    read: async () => {
+      throw new Error("Unexpected read");
+    },
+    activeGrantSession: () => false,
+    checkScope: () => "allowed",
+    inspect: () => ({ kind: "unsupported" }),
+  });
+
+  const data = await h.list(null);
+  const onOpen = vi.fn();
+
+  const panel = renderSlot(
+    { component: BotEditor },
+    {
+      data,
+      mode: {
+        kind: "create" as const,
+        seed: { name: "Reviewer", role: "Review", excerpt: "Exact excerpt" },
+      },
+      initialProject: "proj_personal",
+      onCancel: vi.fn(),
+      onOpen,
+    },
+    { rpc: screenRpc(h) },
+  );
+
+  const automatic = screen.getByRole("checkbox", {
+    name: "Save automatically",
+  });
+
+  expect(automatic).toHaveProperty("checked", true);
+  fireEvent.click(automatic);
+  fireEvent.click(screen.getByRole("checkbox", { name: /Confirm/ }));
+  const handle = screen.getByLabelText(/^Handle/);
+  fireEvent.change(handle, { target: { value: "luna" } });
+  fireEvent.click(screen.getByText("Save inactive"));
+  expect(document.activeElement).toBe(handle);
+  expect(automatic).toHaveProperty("checked", false);
+  expect(screen.getByLabelText(/^Private project/)).toHaveProperty(
+    "value",
+    "Exact excerpt",
+  );
+  fireEvent.change(handle, { target: { value: "reviewer" } });
+  fireEvent.click(automatic);
+  fireEvent.click(screen.getByText("Save inactive"));
+  await waitFor(() => expect(onOpen).toHaveBeenCalledOnce());
+  panel.unmount();
+  expect(assignments!("installation-one")).toMatchObject([
+    { active: false, automaticLearning: true },
+  ]);
+  live = "new";
+  expect(
+    await h.apply({ ...create, automaticLearning: "current" }),
+  ).toMatchObject({ ok: false, reason: "changed" });
+  await h.ok({ ...create, role: { ...role, handle: "worker" } });
+  expect(assignments!("installation-one")).toMatchObject([
+    { automaticLearning: true },
+    { automaticLearning: false },
+  ]);
   expect(h.effects).not.toHaveBeenCalled();
 });

@@ -99,7 +99,15 @@ export async function inspectMemory(
 const action =
   "min-h-7 h-auto max-w-full whitespace-normal max-sm:min-h-11 pointer-coarse:min-h-11";
 
-export function BotKnowledgeLink({ target }: { target: HomeTarget }) {
+export function BotKnowledgeLink({
+  target,
+  turnId,
+  question,
+}: {
+  target: HomeTarget;
+  turnId?: string;
+  question?: number;
+}) {
   const sdk = useSdk();
   const nav = experimental_useAppNavigate();
 
@@ -138,7 +146,11 @@ export function BotKnowledgeLink({ target }: { target: HomeTarget }) {
       .join("/");
 
     setState("idle");
-    go("/plugins/memory/knowledge/" + route);
+    go(
+      "/plugins/memory/knowledge/" +
+        route +
+        (turnId ? "/turn/" + encodeURIComponent(turnId) : ""),
+    );
   }
 
   return (
@@ -147,12 +159,17 @@ export function BotKnowledgeLink({ target }: { target: HomeTarget }) {
         className={action}
         type="button"
         variant="outline"
+        aria-label={
+          turnId ? "What reached this turn? Question " + question : undefined
+        }
         disabled={state === "checking"}
         onClick={open}
       >
         {state === "checking"
           ? "Checking access…"
-          : "Open knowledge and history"}
+          : turnId
+            ? "What reached this turn?"
+            : "Open knowledge and history"}
       </Button>
       {state !== "idle" && state !== "checking" && (
         <div>
