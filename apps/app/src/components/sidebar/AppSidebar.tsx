@@ -8,6 +8,7 @@ import {
 } from "react";
 import { SidebarListHeader } from "./SidebarListHeader";
 import { WindowLeftColumnTopRow } from "@/components/layout/WindowTopRowControls";
+import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { PluginSidebarEntry } from "@/components/plugin/PluginSidebarEntry";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { THREAD_JUMP_APP_COMMAND_IDS } from "@omnyo/domain";
@@ -368,6 +369,9 @@ export function AppSidebar({
           </SidebarContent>
         )}
       </div>
+      {isChatOnlyMember ? null : (
+        <PluginSidebarFooterCards placement="sidebar" />
+      )}
       {isCompactViewport ? (
         <div
           className={cn(

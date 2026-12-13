@@ -169,7 +169,9 @@ vi.mock("@/components/plugin/PluginSidebarFooterItems", () => ({
 }));
 
 vi.mock("@/components/plugin/PluginSidebarFooterCards", () => ({
-  PluginSidebarFooterCards: () => null,
+  PluginSidebarFooterCards: ({ placement }: { placement: string }) => (
+    <div data-card-placement={placement} />
+  ),
   PluginFooterSidebarCards: () => null,
 }));
 
@@ -289,6 +291,17 @@ afterEach(() => {
 });
 
 describe("AppSidebar", () => {
+  it("mounts plugin cards in the sidebar outside the scrolling thread list", () => {
+    renderSidebarAtThread(["thr_a"]);
+
+    const card = document.querySelector(
+      '[data-testid="app-sidebar-body"] [data-card-placement="sidebar"]',
+    );
+
+    expect(card).not.toBeNull();
+    expect(card?.closest('[data-testid="thread-list"]')).toBeNull();
+  });
+
   it("advances from the thread a shortcut just opened, before the route commits, without clicking rows", () => {
     const rowClicks = renderSidebarAtThread(["thr_a", "thr_b", "thr_c"]);
 

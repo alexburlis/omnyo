@@ -1,6 +1,8 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 
+export const MAX_STORED_SNAPSHOTS = 50;
+
 export const configSchema = z.object({
   environmentId: z.string().min(1),
   providerId: z.string().min(1),

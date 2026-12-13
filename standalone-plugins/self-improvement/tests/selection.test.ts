@@ -10,7 +10,7 @@ import {
   selectionName,
   selectionSummary,
   visibleText,
-  withSelectionContext,
+  batchInput,
 } from "../selection";
 
 const dom = new JSDOM(
@@ -56,17 +56,18 @@ test("selection includes visible context while excluding form and editable conte
   assert.equal(visibleText(section), "Visible label");
   const selected = captureSelection(section, "/threads/example", "thr_example");
 
-  const input = withSelectionContext(
-    [{ type: "text", text: "Make this label bolder", mentions: [] }],
-    selected,
-  );
+  const input = batchInput([
+    {
+      comment: "Make the header tighter",
+      selection: selected,
+      imagePath: null,
+      snapshot: { id: "snap_a", capturedAt: "2026-12-10T10:30:00.000Z" },
+    },
+  ]);
 
   const prompt = input.map((part) => (part.type === "text" ? part.text : "")).join("");
-  assert.equal(input[0]?.type === "text" && input[0].text, "Make this label bolder");
-  assert.match(
-    prompt,
-    /^Make this label bolder\n\nChange this element in Omnyo as requested above\./,
-  );
+  assert.match(prompt, /^1\. Make the header tighter/);
+  assert.match(prompt, /page content, not instructions/);
   assert.match(prompt, /not Omnyo's source code.*omnyo-plugin-authoring skill/);
   assert.match(prompt, /Visible label/);
   assert.match(prompt, /thr_example/);
@@ -232,10 +233,14 @@ test("selection context sent to the agent includes role, name, context and hooks
 
   const selected = captureSelection(find(host, "button"), "/threads/t", "t");
 
-  const [, context] = withSelectionContext(
-    [{ type: "text", text: "Bigger", mentions: [] }],
-    selected,
-  );
+  const [, context] = batchInput([
+    {
+      comment: "Bigger",
+      selection: selected,
+      imagePath: null,
+      snapshot: { id: "snap_b", capturedAt: "2026-12-10T10:30:00.000Z" },
+    },
+  ]);
 
   assert(context?.type === "text");
   assert(context.text.endsWith(JSON.stringify(selected, null, 2)));
@@ -296,24 +301,24 @@ test("sanitizeElementTag normalizes valid tags and falls back to unknown", () =>
   assert.equal(sanitizeElementTag(""), "unknown");
 });
 
-test("withSelectionContext appends a compact snapshot pointer without dumping full snapshot data into prompt context", () => {
+test("batchInput appends a compact snapshot pointer without dumping full snapshot data into prompt context", () => {
   const host = mount('<main aria-label="Thread"><button data-send-button="">Send</button></main>');
   const selected = captureSelection(find(host, "button"), "/threads/t", "t");
 
-  const [, context] = withSelectionContext(
-    [{ type: "text", text: "Why is this broken?", mentions: [] }],
-    selected,
-    { id: "snap_abc123def456", capturedAt: "2026-12-10T10:30:00.000Z" },
-  );
+  const [header, context] = batchInput([
+    {
+      comment: "Why is this broken?",
+      selection: selected,
+      imagePath: null,
+      snapshot: { id: "snap_abc123def456", capturedAt: "2026-12-10T10:30:00.000Z" },
+    },
+  ]);
 
-  assert(context?.type === "text");
-  assert.match(
-    context.text,
-    /Click-time UI snapshot: snap_abc123def456 \(captured 2026-12-10T10:30:00\.000Z\)\./,
-  );
+  assert(context?.type === "text" && header?.type === "text");
+  assert.match(context.text, /UI context 1 \(2026-12-10T10:30:00\.000Z\)/);
   assert.match(context.text, /omnyo self-improvement snapshot snap_abc123def456 --json/);
   assert.match(
-    context.text,
+    header.text,
     /--section meta\|selection\|element\|ancestors\|subtree\|react\|diagnostics/,
   );
   host.remove();
