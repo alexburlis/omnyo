@@ -29,6 +29,7 @@ import {
   WORKSPACE_DIFF_MAX_DIFF_BYTES,
   WORKSPACE_DIFF_MAX_FILE_LIST_BYTES,
 } from "../constants.js";
+import { workspaceContentSearch } from "../services/environments/content-search.js";
 import { ApiError } from "../errors.js";
 import { getRequestPrincipal } from "../request-context.js";
 import { requestEnvironmentRemoval } from "../services/environments/environment-engine.js";
@@ -748,6 +749,21 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       remoteBranchesTruncated: result.remoteBranchesTruncated,
       selectedBranch: result.selectedBranch,
     });
+  });
+
+  post(routes.contentSearch, async (context, payload) => {
+    const environmentId = context.req.param("id");
+    const userId = getRequestPrincipal(context).userId;
+
+    return context.json(
+      await workspaceContentSearch(deps, {
+        scope: "environments:" + environmentId,
+        userId,
+        request: payload,
+        signal: context.req.raw.signal,
+        resolve: () => requireReadyEnvironment(deps.db, environmentId, userId),
+      }),
+    );
   });
 
   get(routes.paths, async (context, query) => {

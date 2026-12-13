@@ -70,6 +70,7 @@ import {
 } from "../services/authz/index.js";
 import { audienceForProject } from "../ws/audience.js";
 import { COMMAND_TIMEOUT_MS } from "../constants.js";
+import { workspaceContentSearch } from "../services/environments/content-search.js";
 import { ApiError } from "../errors.js";
 import { toPublicThreadGroup } from "./thread-groups.js";
 import { toPublicThreadSection } from "./thread-sections.js";
@@ -1010,6 +1011,29 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     });
 
     return context.json({ files: result.files, truncated: result.truncated });
+  });
+
+  post(routes.contentSearch, async (context, payload) => {
+    const projectId = context.req.param("id");
+    const userId = getRequestPrincipal(context).userId;
+
+    return context.json(
+      await workspaceContentSearch(deps, {
+        scope: "projects:" + projectId,
+        userId,
+        request: payload,
+        signal: context.req.raw.signal,
+        resolve: () => {
+          requirePublicProject(deps.db, projectId, userId);
+
+          return resolveProjectWorkspaceTarget(deps, {
+            projectId,
+            hostId: payload.hostId,
+            ownerUserId: userId,
+          });
+        },
+      }),
+    );
   });
 
   get(routes.paths, async (context, query) => {

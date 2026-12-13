@@ -120,6 +120,13 @@ describe("createServerClient", () => {
 
   it.each([
     {
+      server: "predates content search",
+      olderServerRequestSchema: hostDaemonSessionOpenRequestSchema.omit({
+        contentSearchVersion: true,
+      }),
+      unsupportedFields: ["contentSearchVersion"],
+    },
+    {
       server: "predates open-work sync",
       olderServerRequestSchema: hostDaemonSessionOpenRequestSchema.omit({
         openThreadWork: true,
@@ -196,10 +203,11 @@ describe("createServerClient", () => {
       });
       expect(bodies).toHaveLength(2);
       expect(bodies[0]).toMatchObject({
+        contentSearchVersion: 1,
         openThreadWork: [{ threadId: "thr_123" }],
       });
 
-      for (const field of ["openThreadWork"]) {
+      for (const field of ["openThreadWork", "contentSearchVersion"]) {
         if (unsupportedFields.includes(field)) {
           expect(bodies[1]).not.toHaveProperty(field);
         } else {

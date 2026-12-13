@@ -95,6 +95,13 @@ interface UseThreadFileTabsParams {
 
 interface FileSearchWorkspaceSelection {
   source: "workspace";
+  position?: {
+    environmentId: string | null;
+    hostId: string;
+    line: number;
+    column: number;
+    length: number;
+  };
   path: string;
 }
 
@@ -254,10 +261,19 @@ function openRequestForFileSearchSelection(
   selection: FileSearchSelection,
 ): OpenSecondaryPanelTabRequest {
   if (selection.source === "workspace") {
+    const pos = selection.position;
+
     return {
       kind: "workspace-file-preview",
+      ...(pos?.environmentId ? { environmentId: pos.environmentId } : {}),
       tab: {
-        lineRange: null,
+        lineRange: pos
+          ? {
+              startLineNumber: pos.line,
+              endLineNumber: pos.line,
+              match: { column: pos.column, length: pos.length },
+            }
+          : null,
         path: selection.path,
         source: { kind: "working-tree" },
         statusLabel: null,
@@ -716,12 +732,22 @@ export function useThreadFileTabs({
 
   const selectFileSearchResult = useCallback(
     (selection: FileSearchSelection) => {
+      const pos =
+        selection.source === "workspace" ? selection.position : undefined;
+
+      if (
+        pos &&
+        (pos.environmentId !== resolvedEnvironmentId ||
+          (!pos.environmentId && projectHostId && projectHostId !== pos.hostId))
+      )
+        return;
       openResolvedTab(
         openRequestForFileSearchSelection(selection),
-        "replace-new-tab",
+        pos ? "open" : "replace-new-tab",
+        pos ? "builtin" : undefined,
       );
     },
-    [openResolvedTab],
+    [openResolvedTab, resolvedEnvironmentId, projectHostId],
   );
 
   const updateBrowserTab = useCallback(

@@ -1535,6 +1535,7 @@ function FilePreviewCode({
       cacheKey={file.cacheKey ?? file.name}
       overflow={lineOverflowMode}
       highlightedLines={highlightedLines}
+      match={lineRange?.match}
       scrollToHighlightedLines
       onSelectionAddToChat={onSelectionAddToChat}
     />

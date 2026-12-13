@@ -1,3 +1,4 @@
+import { selectSearchMatch } from "./selectSearchMatch";
 import { SourceLoadingSkeleton } from "@/components/code/code-loading-skeletons";
 import {
   type CSSProperties,
@@ -263,6 +264,7 @@ function OmnyoSourceCode({
   highlightedLines,
   className,
   scrollToHighlightedLines = false,
+  match,
   onSelectionAddToChat,
 }: OmnyoSourceCodeProps) {
   const fileCacheKey = cacheKey ?? path;
@@ -471,6 +473,8 @@ function OmnyoSourceCode({
         line.setAttribute("data-selected-line", "single");
         scrollTargetLine(container, line);
 
+        if (match) selectSearchMatch(line, match);
+
         return;
       }
 
@@ -498,6 +502,7 @@ function OmnyoSourceCode({
     renderedFile.name,
     shouldWaitForWorkerPool,
     targetLineNumber,
+    match,
     workerHighlightCacheState,
   ]);
 

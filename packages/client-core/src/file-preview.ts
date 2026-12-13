@@ -84,6 +84,8 @@ export type EnvironmentFilePreviewSource =
 export type WorkspaceFilePreviewStatusLabel = "deleted";
 
 export interface FilePreviewLineRange {
+  /** Transient UTF-16 position for a verified content hit. */
+  match?: { column: number; length: number };
   endLineNumber: number;
   startLineNumber: number;
 }
@@ -149,7 +151,9 @@ export function areFilePreviewLineRangesEqual({
 
   return (
     a.startLineNumber === b.startLineNumber &&
-    a.endLineNumber === b.endLineNumber
+    a.endLineNumber === b.endLineNumber &&
+    a.match?.column === b.match?.column &&
+    a.match?.length === b.match?.length
   );
 }
 

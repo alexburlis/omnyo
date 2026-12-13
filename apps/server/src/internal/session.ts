@@ -226,6 +226,9 @@ export function registerInternalSessionRoutes(
       runtimeVersion: payload.runtimeVersion,
       automaticUpdates: payload.automaticUpdates,
     });
+
+    if (payload.contentSearchVersion === 1)
+      deps.hub.recordContentSearchSupport(session.id);
     deps.hub.recordDaemonSessionReportsOpenWork(
       session.id,
       payload.openThreadWork !== undefined,

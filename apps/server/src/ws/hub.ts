@@ -376,6 +376,16 @@ export class NotificationHub implements DbNotifier {
     string,
     DaemonRuntimeUpdate
   >();
+  private readonly contentSearchSessions = new Set<string>();
+
+  recordContentSearchSupport(sessionId: string): void {
+    this.contentSearchSessions.add(sessionId);
+  }
+
+  supportsContentSearch(sessionId: string): boolean {
+    return this.contentSearchSessions.has(sessionId);
+  }
+
   private readonly daemonSessionIdsReportingOpenWork = new Set<string>();
   private readonly daemonRegistrationWaiters = new Map<
     string,
@@ -1060,6 +1070,7 @@ export class NotificationHub implements DbNotifier {
   }
 
   unregisterDaemon(sessionId: string): void {
+    this.contentSearchSessions.delete(sessionId);
     this.seatbeltSessions.delete(sessionId);
     this.daemonSessionLocalApiPortsBySessionId.delete(sessionId);
     this.daemonSessionPlatformsBySessionId.delete(sessionId);

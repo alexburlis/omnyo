@@ -1,3 +1,5 @@
+import { ContentIndex } from "./content-search.js";
+import type { ContentWorkerRequest } from "./content-search-client.js";
 import { discoverProjectIcons } from "./project-icon-search.js";
 import { parentPort, workerData } from "node:worker_threads";
 import { enableInheritedProcessGroup } from "@omnyo/process-utils";
@@ -159,7 +161,30 @@ if (port === null) {
   throw new Error("The file search worker must run in a worker thread");
 }
 
-port.on("message", (message: unknown) => {
+let content: ContentIndex | undefined;
+
+async function contentOperation(message: ContentWorkerRequest) {
+  const { operation } = message;
+
+  if (operation.kind === "start") {
+    content = new ContentIndex(message.path, message.excludeNames, operation);
+
+    return content.start(message.deadline);
+  }
+
+  return content?.resolve(operation) ?? { kind: "expired" };
+}
+
+port.on("message", (message: ContentWorkerRequest | FileSearchRequest) => {
+  if (message.kind === "content") {
+    contentOperation(message).then(
+      (result) => port.postMessage(result),
+      () => port.postMessage({ kind: "failed" }),
+    );
+
+    return;
+  }
+
   const request = fileSearchRequestSchema.parse(message);
 
   search(request).then(

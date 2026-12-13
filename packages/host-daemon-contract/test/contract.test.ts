@@ -364,6 +364,7 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
     label: "sawyer-air",
     baseDomain: "example.test",
   },
+  "host.content_search_v1": { kind: "cancelled" },
   "host.list_files": {
     files: [
       {
@@ -1150,6 +1151,10 @@ function terminalDataBase64(byteLength: number): string {
 }
 
 const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
+  "hostDaemonCommandSchema.nativeSessions":
+    "Thread storage deletion also removes native sessions only when the server identifies the sessions owned by the deleted thread.",
+  "hostDaemonCommandSchema.nativeSessions.claudeProfileId":
+    "A named Claude profile locates its own session directory. The default profile and other providers omit this field.",
   "hostDaemonCommandSchema.executionContext":
     "Shared starts require a verified actor and daemon session. Personal starts omit the run context.",
   "hostDaemonCommandSchema.resumeContext.executionContext":
@@ -3123,6 +3128,23 @@ describe("host-daemon session schemas", () => {
         diagnosticsPolicy: { revision: 0, crashReportsEnabled: false },
       }).diagnosticsPolicy,
     ).toEqual({ revision: 0, crashReportsEnabled: false });
+  });
+
+  it("advertises content search only for daemon sessions that support v1", () => {
+    expect(
+      hostDaemonSessionOpenRequestSchema.parse(makeSessionOpenRequest())
+        .contentSearchVersion,
+    ).toBeUndefined();
+    expect(
+      hostDaemonSessionOpenRequestSchema.parse(
+        makeSessionOpenRequest({ contentSearchVersion: 1 }),
+      ).contentSearchVersion,
+    ).toBe(1);
+    expect(
+      hostDaemonSessionOpenRequestSchema.safeParse(
+        makeSessionOpenRequest({ contentSearchVersion: 0 }),
+      ).success,
+    ).toBe(false);
   });
 
   it("keeps session open compatible with daemons and servers that predate open-work sync", () => {

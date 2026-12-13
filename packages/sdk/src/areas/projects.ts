@@ -262,6 +262,12 @@ export interface ProjectsArea {
   files(args: ProjectFilesArgs): Promise<ProjectFilesResult>;
   get(args: ProjectGetArgs): Promise<ProjectGetResult>;
   list(args?: ProjectListArgs): Promise<ProjectListResult>;
+  contentSearch(
+    args: import("@omnyo/server-contract").ProjectContentSearchRequest & {
+      projectId: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<import("@omnyo/server-contract").ContentSearchResponse>;
   paths(args: ProjectPathsArgs): Promise<ProjectPathsResult>;
   promptHistory(
     args: ProjectPromptHistoryArgs,
@@ -708,6 +714,16 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
           {
             query: projectListQuery(query),
           },
+          ...signalRequestArgs(signal),
+        ),
+      );
+    },
+    async contentSearch(input) {
+      const { projectId, signal, ...json } = input;
+
+      return transport.readJson(
+        transport.api.v1.projects[":id"]["content-search"].$post(
+          { param: { id: projectId }, json },
           ...signalRequestArgs(signal),
         ),
       );

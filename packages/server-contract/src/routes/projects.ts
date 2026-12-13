@@ -72,6 +72,8 @@ import {
   type UploadedPromptAttachment,
   type WorkspaceFileListResponse,
   type WorkspacePathListResponse,
+  projectContentSearchRequestSchema,
+  type ContentSearchResponse,
 } from "../api-types.js";
 
 export const promptHistoryRoutes = {
@@ -167,6 +169,11 @@ export const projectsRoutes = {
     "/projects/:id/hosts/:hostId/files/:filePath{.+}",
     optionalQueryRequest(fileThumbnailQuerySchema),
     binaryResponse<Uint8Array>(),
+  ),
+  contentSearch: postRoute(
+    "/projects/:id/content-search",
+    jsonRequest(projectContentSearchRequestSchema),
+    jsonResponse<ContentSearchResponse>(),
   ),
   paths: getRoute(
     "/projects/:id/paths",

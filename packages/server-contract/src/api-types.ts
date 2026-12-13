@@ -8,6 +8,8 @@ export * from "./api/skills.js";
 
 export * from "./api/environments.js";
 
+export * from "./api/content-search.js";
+
 export * from "./api/files.js";
 
 export * from "./api/hosts.js";

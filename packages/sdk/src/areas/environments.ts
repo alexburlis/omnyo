@@ -214,6 +214,12 @@ export interface EnvironmentsArea {
   mergePullRequest(
     args: EnvironmentPullRequestMergeArgs,
   ): Promise<EnvironmentMergePullRequestResult>;
+  contentSearch(
+    args: import("@omnyo/server-contract").ContentSearchRequest & {
+      environmentId: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<import("@omnyo/server-contract").ContentSearchResponse>;
   paths(args: EnvironmentPathsArgs): Promise<EnvironmentPathsResult>;
   status(args: EnvironmentStatusArgs): Promise<EnvironmentStatusResult>;
   update(args: EnvironmentUpdateArgs): Promise<EnvironmentUpdateResult>;
@@ -508,6 +514,16 @@ export function createEnvironmentsArea(
       );
 
       return pullRequestMergeActionResponseSchema.parse(body);
+    },
+    async contentSearch(input) {
+      const { environmentId, signal, ...json } = input;
+
+      return transport.readJson(
+        transport.api.v1.environments[":id"]["content-search"].$post(
+          { param: { id: environmentId }, json },
+          ...signalRequestArgs(signal),
+        ),
+      );
     },
     async paths(input) {
       return transport.readJson(

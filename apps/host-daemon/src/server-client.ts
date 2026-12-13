@@ -447,7 +447,10 @@ export async function readHostArtifactBytes(
   return bytes;
 }
 
-const OPTIONAL_SESSION_OPEN_FIELDS = ["openThreadWork"] as const;
+const OPTIONAL_SESSION_OPEN_FIELDS = [
+  "openThreadWork",
+  "contentSearchVersion",
+] as const;
 
 type OptionalSessionOpenField = (typeof OPTIONAL_SESSION_OPEN_FIELDS)[number];
 
@@ -556,6 +559,7 @@ export function createServerClient(
         localApiPort: args.localApiPort,
         protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
         activeThreads: await args.activeThreads,
+        contentSearchVersion: 1,
         openThreadWork: args.openThreadWork,
         undeliveredEventThreadIds: args.undeliveredEventThreadIds,
         loadedEnvironments: await args.loadedEnvironments,

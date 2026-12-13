@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { SearchModes } from "./NewTabContentSearch";
 import { directoryFromPath } from "@omnyo/thread-view";
 import {
   COARSE_POINTER_COMPACT_ICON_SIZE_CLASS,
@@ -548,7 +549,22 @@ function ShowMoreToggle({
   );
 }
 
-export function NewTabFileSearch({
+export function NewTabFileSearch(props: NewTabFileSearchProps) {
+  return (
+    <SearchModes
+      key={JSON.stringify([
+        props.environmentId,
+        props.hostId,
+        props.projectId,
+        props.currentThreadId,
+      ])}
+      {...props}
+      fileNames={<FileNames {...props} />}
+    />
+  );
+}
+
+function FileNames({
   projectId,
   environmentId,
   hostId,

@@ -31,6 +31,7 @@ export function SourceCodeHost({
   highlightedLines = null,
   className,
   scrollToHighlightedLines,
+  match,
   onSelectionAddToChat,
 }: SourceCodeHostProps) {
   const replacement = useSourceCodeRendererReplacement();
@@ -44,9 +45,12 @@ export function SourceCodeHost({
       highlightedLines={highlightedLines}
       className={className}
       scrollToHighlightedLines={scrollToHighlightedLines}
+      match={match}
       onSelectionAddToChat={onSelectionAddToChat}
     />
   );
+
+  if (match) return original;
 
   return (
     <PluginReplacementSlot
