@@ -67,9 +67,7 @@ export function searchInFileSearchWorker(
 }
 
 function startWorker(): Worker {
-  const created = createWorker(
-    resolveSiblingEntryPath(import.meta.url, WORKER_ENTRY_CANDIDATES),
-  );
+  const created = createFileSearchWorker();
 
   worker = created;
 
@@ -132,7 +130,12 @@ function retire(owner: Worker, cause: Error): void {
   pendingSearches.clear();
 }
 
-function createWorker(entryPath: string): Worker {
+export function createFileSearchWorker(): Worker {
+  const entryPath = resolveSiblingEntryPath(
+    import.meta.url,
+    WORKER_ENTRY_CANDIDATES,
+  );
+
   if (!entryPath.endsWith(".ts")) {
     return new Worker(entryPath, {
       execArgv: [],

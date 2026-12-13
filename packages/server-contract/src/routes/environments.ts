@@ -53,6 +53,8 @@ import {
   type TerminalOutputResponse,
   type TerminalSession,
   type WorkspacePathListResponse,
+  contentSearchRequestSchema,
+  type ContentSearchResponse,
 } from "../api-types.js";
 import type { ApiError } from "../errors.js";
 
@@ -186,6 +188,11 @@ export const environmentsRoutes = {
     "/environments/:id/diff/branches",
     queryRequest(environmentDiffBranchesQuerySchema),
     jsonResponse<EnvironmentDiffBranchesResponse>(),
+  ),
+  contentSearch: postRoute(
+    "/environments/:id/content-search",
+    jsonRequest(contentSearchRequestSchema),
+    jsonResponse<ContentSearchResponse>(),
   ),
   paths: getRoute(
     "/environments/:id/paths",

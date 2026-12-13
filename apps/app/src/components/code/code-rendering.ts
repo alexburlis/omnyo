@@ -26,6 +26,7 @@ export interface OmnyoSourceCodeProps extends SourceCodePresentation {
   path: string;
   cacheKey?: string;
   className?: string;
+  match?: { column: number; length: number } | undefined;
   scrollToHighlightedLines?: boolean;
   onSelectionAddToChat?: (text: string) => void;
 }

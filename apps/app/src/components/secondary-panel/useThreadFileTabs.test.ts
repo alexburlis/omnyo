@@ -111,6 +111,56 @@ afterEach(() => {
 });
 
 describe("useThreadFileTabs recently closed tabs", () => {
+  it("keeps the launcher and opens a verified UTF-16 position only in its original environment", () => {
+    const { result } = renderThreadHook(() =>
+      useThreadFileTabsWithActiveTab({
+        panelStateId: "search-match",
+        syncThreadId: null,
+        environmentId: "env1",
+        storageFiles: undefined,
+        terminalSessions: undefined,
+      }),
+    );
+
+    act(() => result.current.openTab({ kind: "new-tab" }));
+
+    const position = {
+      environmentId: "env1",
+      hostId: "host",
+      line: 4,
+      column: 7,
+      length: 3,
+    };
+
+    act(() =>
+      result.current.selectFileSearchResult({
+        source: "workspace",
+        path: "a.ts",
+        position: { ...position, environmentId: "env2" },
+      }),
+    );
+    expect(result.current.activeTab?.kind).toBe("new-tab");
+    act(() =>
+      result.current.selectFileSearchResult({
+        source: "workspace",
+        path: "a.ts",
+        position,
+      }),
+    );
+    expect(result.current.activeTab).toMatchObject({
+      kind: "workspace-file-preview",
+      environmentId: "env1",
+      path: "a.ts",
+      lineRange: {
+        startLineNumber: 4,
+        endLineNumber: 4,
+        match: { column: 7, length: 3 },
+      },
+    });
+    const id = result.current.activeTab!.id;
+    act(() => result.current.closeTab(id));
+    expect(result.current.activeTab?.kind).toBe("new-tab");
+  });
   it("preserves desktop ownership when a reopened browser becomes inactive", async () => {
     const desktopTarget = {
       hostId: "host-1",

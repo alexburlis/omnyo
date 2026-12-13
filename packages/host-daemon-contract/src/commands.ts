@@ -83,6 +83,10 @@ import {
   providerCliInstallActionKindSchema,
 } from "./local.js";
 import { workspaceResolutionFailureSchema } from "./workspace.js";
+import {
+  contentSearchOperationSchema,
+  contentSearchResultSchema,
+} from "./content-search.js";
 import { HOST_ARTIFACT_MAX_BYTES } from "./protocol.js";
 import {
   providerHealthResultSchema,
@@ -2008,6 +2012,18 @@ export const hostDaemonCommandRegistry = {
     workspacePullRequestActionResultSchema,
     false,
     "write",
+  ),
+  "host.content_search_v1": onlineRpc(
+    "host.content_search_v1",
+    z.strictObject({
+      type: z.literal("host.content_search_v1"),
+      path: z.string().min(1),
+      excludeNames: fileListExcludeNamesSchema,
+      sessionId: z.string().min(1),
+      searchId: z.uuid(),
+      operation: contentSearchOperationSchema,
+    }),
+    contentSearchResultSchema,
   ),
   "host.list_files": onlineRpc(
     "host.list_files",

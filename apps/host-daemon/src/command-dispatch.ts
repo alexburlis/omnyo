@@ -48,6 +48,7 @@ import {
   cancelEnvironmentProvision,
   provisionEnvironment,
 } from "./command-handlers/environment.js";
+import { searchContents } from "./command-handlers/content-search-client.js";
 import { resolveInteractiveRequest } from "./command-handlers/interactive.js";
 import { pickHostFolder } from "./command-handlers/native-folder-picker.js";
 import {
@@ -767,6 +768,7 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
 
     return options.ensureConnectTunnelIdentity();
   },
+  "host.content_search_v1": searchContents,
   "host.list_files": readIsolatedHostCommand,
   "host.list_paths": readIsolatedHostCommand,
   "host.mkdir": mutateIsolatedHostCommand,

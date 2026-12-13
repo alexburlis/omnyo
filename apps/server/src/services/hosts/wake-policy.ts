@@ -59,6 +59,7 @@ const hostCommandWakePolicy = {
   "desktop.browser.cookie_sync_status": "work",
   "desktop.browser.cookie_sync_configure": "work",
   "desktop.browser.cookie_sync_run": "work",
+  "host.content_search_v1": "never",
   "host.list_files": "work",
   "host.list_paths": "work",
   "host.mkdir": "work",

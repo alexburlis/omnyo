@@ -1,3 +1,4 @@
+import { cancelSessionSearches } from "./command-handlers/content-search-client.js";
 import { Buffer } from "node:buffer";
 import {
   HOST_DAEMON_PROTOCOL_VERSION,
@@ -1109,6 +1110,7 @@ export class ServerConnection {
       return;
     }
 
+    cancelSessionSearches(this.session.sessionId);
     this.session = null;
     this.options.setSession?.(null);
   }
