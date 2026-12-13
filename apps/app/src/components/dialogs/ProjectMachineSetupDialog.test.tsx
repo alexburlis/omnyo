@@ -12,11 +12,16 @@ import type { ProjectSource } from "@omnyo/domain";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { appToast } from "@/components/ui/app-toast";
 import { sdk } from "@/lib/sdk";
 import {
   ProjectMachineSetupDialog,
   type ProjectMachineSetupDialogTarget,
 } from "./ProjectMachineSetupDialog";
+
+vi.mock("@/components/ui/app-toast", () => ({
+  appToast: { success: vi.fn(), error: vi.fn() },
+}));
 
 vi.mock("@/lib/sdk", () => ({
   sdk: {
@@ -82,7 +87,9 @@ describe("ProjectMachineSetupDialog", () => {
     vi.mocked(sdk.hosts.cloneDefaultPath).mockResolvedValue({
       path: DEFAULT_CLONE_PATH,
     });
-    vi.mocked(sdk.projects.sources.add).mockResolvedValue(createdSource);
+    vi.mocked(sdk.projects.sources.add).mockReturnValueOnce(
+      new Promise(() => {}),
+    );
     const { onComplete } = renderDialog(gitTarget);
 
     expect(screen.getByText("Set up Omnyo on Mac Studio")).toBeTruthy();
@@ -101,10 +108,11 @@ describe("ProjectMachineSetupDialog", () => {
       projectId: "proj_test",
       type: "clone",
       hostId: "host_studio",
+      targetPath: DEFAULT_CLONE_PATH,
     });
     expect(onComplete).toHaveBeenCalledWith({
       hostId: "host_studio",
-      source: createdSource,
+      clonePath: DEFAULT_CLONE_PATH,
     });
   });
 
@@ -134,7 +142,7 @@ describe("ProjectMachineSetupDialog", () => {
     });
   });
 
-  it("shows the clone error verbatim and allows retrying", async () => {
+  it("reports a background error after closing", async () => {
     vi.mocked(sdk.hosts.cloneDefaultPath).mockResolvedValue({
       path: DEFAULT_CLONE_PATH,
     });
@@ -155,9 +163,12 @@ describe("ProjectMachineSetupDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Clone & continue" }));
 
-    expect(await screen.findByText(gitStderr)).toBeTruthy();
-    const submit = screen.getByRole("button", { name: "Clone & continue" });
-    expect(submit.hasAttribute("disabled")).toBe(false);
+    await waitFor(() =>
+      expect(appToast.error).toHaveBeenCalledWith(
+        expect.stringContaining("Mac Studio"),
+        { description: gitStderr },
+      ),
+    );
   });
 
   it("suggests another path or the folder option when the target is not empty", async () => {
@@ -180,10 +191,11 @@ describe("ProjectMachineSetupDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Clone & continue" }));
 
-    expect(
-      await screen.findByText("Target directory is not empty"),
-    ).toBeTruthy();
-    expect(screen.getByText(/use the existing-folder option/u)).toBeTruthy();
+    await waitFor(() =>
+      expect(appToast.error).toHaveBeenCalledWith(expect.any(String), {
+        description: expect.stringContaining("existing folder"),
+      }),
+    );
   });
 
   it("submits an existing browsed folder as a local_path source", async () => {

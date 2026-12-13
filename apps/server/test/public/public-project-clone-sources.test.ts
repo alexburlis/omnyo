@@ -1,6 +1,14 @@
 import { replaceMachineEnvironment } from "../../src/services/machines/environment-settings.js";
 import * as gitCredentials from "../../src/services/machines/git-credentials.js";
-import { updateHost } from "@omnyo/db";
+import { continueThread } from "../../src/services/threads/thread-continue.js";
+import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
+import { readThreadProvisionContext } from "../../src/services/threads/thread-startup-store.js";
+import { textInput } from "../helpers/prompt-input.js";
+import {
+  getThread,
+  setProjectGitRemoteUrlIfMissing,
+  updateHost,
+} from "@omnyo/db";
 import {
   countProjectSources,
   getAppSettings,
@@ -48,6 +56,138 @@ function cloneSourceRequest(args: {
 }
 
 describe("project clone sources", () => {
+  it.each(["ready", "failed"] as const)(
+    "saves the first turn and joins background setup until %s",
+    async (outcome) => {
+      await withTestHarness(async (harness) => {
+        const first = seedHostSession(harness.deps, { id: "host-origin" });
+        const { host } = seedHostSession(harness.deps, { id: "host-target" });
+        seedPrimaryHost(harness.deps, first.host.id);
+
+        const { project } = seedProjectWithSource(harness.deps, {
+          hostId: first.host.id,
+        });
+
+        const remoteUrl = "https://example.test/team/project.git";
+        const path = "/custom/path";
+        setProjectGitRemoteUrlIfMissing(
+          harness.db,
+          harness.hub,
+          project.id,
+          remoteUrl,
+        );
+
+        const pending = harness.app.fetch(
+          cloneSourceRequest({
+            projectId: project.id,
+            hostId: host.id,
+            targetPath: path,
+          }),
+        );
+
+        let clone = await waitForQueuedCommand(
+          harness,
+          ({ command }) => command.type === "project.clone",
+        );
+
+        const machine = {
+          type: "existing" as const,
+          hostId: host.id,
+          clonePath: path,
+        };
+
+        const input = textInput("Keep my first turn");
+
+        const thread = await createThreadFromRequest(harness.deps, {
+          projectId: project.id,
+          environment: {
+            type: "provider",
+            environmentProviderId: "project-checkout",
+            machine,
+            inputs: {},
+          },
+          input,
+          providerId: "codex",
+          model: "requested-model",
+          origin: "app",
+          startedOnBehalfOf: null,
+        });
+
+        const stored = () =>
+          readThreadProvisionContext(harness.db, thread.id)?.request;
+
+        await vi.waitFor(() =>
+          expect(stored()).toMatchObject({
+            input,
+            environmentIntent: { machine },
+          }),
+        );
+        expect(listQueuedCommands(harness, "project.clone")).toHaveLength(1);
+        expect(listQueuedCommands(harness, "thread.start")).toHaveLength(0);
+        expect(listQueuedCommands(harness, "environment.attach")).toHaveLength(
+          0,
+        );
+
+        if (outcome === "failed") {
+          await reportQueuedCommandError(harness, clone, {
+            errorCode: "git_command_failed",
+            errorMessage: "Clone failed",
+          });
+          expect((await pending).status).toBe(502);
+          await vi.waitFor(() =>
+            expect(getThread(harness.db, thread.id)).toMatchObject({
+              status: "error",
+              deletedAt: null,
+            }),
+          );
+          expect(stored()).toMatchObject({
+            input,
+            environmentIntent: { machine },
+          });
+          expect(listQueuedCommands(harness, "thread.start")).toHaveLength(0);
+          await continueThread(harness.deps, thread.id, { now: true });
+          clone = await waitForQueuedCommand(
+            harness,
+            ({ command }) => command.type === "project.clone",
+          );
+          expect(clone.command).toMatchObject({ targetPath: path, remoteUrl });
+          expect(stored()?.input).toMatchObject([
+            { text: "Keep my first turn" },
+          ]);
+        }
+
+        await reportQueuedCommandSuccess(harness, clone, {
+          path,
+          gitRemoteUrl: remoteUrl,
+        });
+
+        if (outcome === "ready") expect((await pending).status).toBe(201);
+
+        const attach = await waitForQueuedCommand(
+          harness,
+          ({ command }) => command.type === "environment.attach",
+        );
+
+        expect(attach.row.hostId).toBe(host.id);
+        await reportQueuedCommandSuccess(harness, attach, {
+          path,
+          branchName: "main",
+          defaultBranch: "main",
+          isGitRepo: true,
+          isWorktree: false,
+        });
+
+        const start = await waitForQueuedCommand(
+          harness,
+          ({ command }) => command.type === "thread.start",
+        );
+
+        expect(start.row.hostId).toBe(host.id);
+        expect(listQueuedCommands(harness, "thread.start")).toHaveLength(1);
+      });
+    },
+  );
+
   it("contributes machine credentials to setup clones without persisting them", async () => {
     const resolve = vi
       .spyOn(gitCredentials, "resolveGitCredentials")

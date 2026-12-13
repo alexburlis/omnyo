@@ -1,8 +1,36 @@
 import { jsonValueSchema } from "./json-value.js";
 import { z } from "zod";
+import {
+  getProjectPathValidationMessage,
+  normalizeProjectPathInput,
+} from "./project-path.js";
+
+export const localProjectPathRequestSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .transform(normalizeProjectPathInput)
+  .superRefine((path, ctx) => {
+    const validationMessage = getProjectPathValidationMessage(path);
+
+    if (!validationMessage) {
+      return;
+    }
+
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: validationMessage,
+    });
+  });
+
+export const existingMachineSelectionSchema = z.object({
+  type: z.literal("existing"),
+  hostId: z.string().min(1),
+  clonePath: localProjectPathRequestSchema.optional(),
+});
 
 export const environmentMachineSelectionSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("existing"), hostId: z.string().min(1) }),
+  existingMachineSelectionSchema,
   z.object({
     type: z.literal("new"),
     machineProviderId: z.string().min(1),

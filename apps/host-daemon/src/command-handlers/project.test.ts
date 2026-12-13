@@ -74,6 +74,55 @@ describe("project.clone", () => {
     expect(progress.join("\n")).toContain("Receiving objects:");
   });
 
+  it("checks out the tip and fetches historical blobs only on demand", async () => {
+    const root = await tempDir();
+    const remote = await createRemoteRepo(root);
+    const source = path.join(root, "source");
+    const remoteUrl = "https://example.invalid/repo.git";
+    await runGit(["config", "uploadpack.allowFilter", "true"], { cwd: remote });
+    await fs.writeFile(path.join(source, "README.md"), "updated");
+    await runGit(
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.test",
+        "commit",
+        "-am",
+        "update",
+      ],
+      { cwd: source },
+    );
+    await runGit(["push", remote, "HEAD"], { cwd: source });
+
+    const env = {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: `url.${pathToFileURL(remote).href}.insteadOf`,
+      GIT_CONFIG_VALUE_0: remoteUrl,
+    };
+
+    const { path: cwd } = await cloneProject({
+      dataDir: root,
+      projectSlug: "filtered",
+      remoteUrl,
+      env,
+    });
+
+    expect(await fs.readFile(path.join(cwd, "README.md"), "utf8")).toBe(
+      "updated",
+    );
+
+    const missing = await runGit(
+      ["rev-list", "--objects", "--all", "--missing=print"],
+      { cwd },
+    );
+
+    expect(missing.stdout).toMatch(/^\?/mu);
+    expect(
+      (await runGit(["show", "HEAD~1:README.md"], { cwd, env })).stdout.trim(),
+    ).toBe("hello");
+  });
+
   it("refuses a non-empty target with a structured error", async () => {
     const root = await tempDir();
     const targetPath = path.join(root, "target");

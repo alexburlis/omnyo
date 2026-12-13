@@ -18,6 +18,38 @@ import { callHostRetryableOnlineRpcForWork } from "../hosts/online-rpc.js";
 import { runLiveHostCommand } from "../hosts/live-command.js";
 import { randomUUID } from "node:crypto";
 
+import { isWindowsHostPath } from "@omnyo/domain";
+import type { AppDeps } from "../../types.js";
+
+export function assertPathMatchesHostPlatform(
+  deps: Pick<AppDeps, "hub">,
+  args: { hostId: string; path: string },
+): void {
+  const platform = deps.hub.getDaemonPlatformForHost(args.hostId);
+
+  if (platform === null || platform === "unknown") {
+    return;
+  }
+
+  const isWindowsPath = isWindowsHostPath(args.path);
+
+  if (platform === "win32" && !isWindowsPath) {
+    throw new ApiError(
+      400,
+      "invalid_request",
+      "This machine uses Windows paths. Use an absolute path like C:\\Users\\me\\repo.",
+    );
+  }
+
+  if (platform !== "win32" && isWindowsPath) {
+    throw new ApiError(
+      400,
+      "invalid_request",
+      "This machine uses POSIX paths. Use an absolute path like /home/me/repo.",
+    );
+  }
+}
+
 export function projectSourceHostConflict(): ApiError {
   return new ApiError(
     409,
@@ -73,17 +105,9 @@ export function registerProjectSourceOnHost(
   return source;
 }
 
-export async function cloneProjectSourceOnHost(
+async function cloneProjectSourceOnHost(
   deps: CommandResultSideEffectsDeps,
-  args: {
-    projectId: string;
-    projectName: string;
-    ownerUserId?: string;
-    hostId: string;
-    remoteUrl: string | null;
-    targetPath?: string;
-    report?: PluginEnvironmentProviderProgress;
-  },
+  args: EnsureProjectSourceArgs,
 ) {
   if (!args.remoteUrl) {
     throw new ApiError(
@@ -142,6 +166,8 @@ export async function cloneProjectSourceOnHost(
 }
 
 interface EnsureProjectSourceArgs {
+  mode?: "explicit";
+  targetPath?: string;
   ownerUserId?: string;
   report?: PluginEnvironmentProviderProgress;
   projectId: string;
@@ -156,6 +182,8 @@ const pendingSetups = new WeakMap<
     string,
     {
       hostId: string;
+      targetPath: string | undefined;
+      listeners: Set<PluginEnvironmentProviderProgress>;
       promise: Promise<ReturnType<typeof registerProjectSourceOnHost>>;
     }
   >
@@ -189,13 +217,47 @@ export async function ensureProjectSourceOnHost(
     args.projectId,
     args.hostId,
     args.remoteUrl,
+    args.mode ?? "recover",
   ]);
 
   const active = pending.get(key);
 
-  if (active !== undefined) return active.promise;
-  const setup = recoverOrCloneProjectSource(deps, args);
-  pending.set(key, { hostId: args.hostId, promise: setup });
+  if (active !== undefined) {
+    if (active.targetPath !== args.targetPath)
+      throw projectSourceHostConflict();
+
+    if (args.report) active.listeners.add(args.report);
+
+    return active.promise;
+  }
+
+  const listeners = new Set<PluginEnvironmentProviderProgress>();
+
+  if (args.report) listeners.add(args.report);
+
+  const request = {
+    ...args,
+    report: {
+      step: (step: string) => {
+        for (const listener of listeners) listener.step(step);
+      },
+      log: (log: string) => {
+        for (const listener of listeners) listener.log(log);
+      },
+    },
+  };
+
+  const setup =
+    args.mode === "explicit"
+      ? cloneProjectSourceOnHost(deps, request)
+      : recoverOrCloneProjectSource(deps, request);
+
+  pending.set(key, {
+    hostId: args.hostId,
+    targetPath: args.targetPath,
+    listeners,
+    promise: setup,
+  });
 
   try {
     return await setup;

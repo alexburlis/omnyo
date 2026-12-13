@@ -117,13 +117,29 @@ export async function cloneProject(args: {
   }
 
   try {
-    await runGit(["clone", "--progress", "--", args.remoteUrl, targetPath], {
-      cwd: path.dirname(targetPath),
-      env: args.env,
-      ...(args.shellPath !== undefined ? { shellPath: args.shellPath } : {}),
-      timeoutMs: PROJECT_CLONE_TIMEOUT_MS,
-      ...(onStderr === undefined ? {} : { onStderr }),
-    });
+    const filter = /^(?:https?:|ssh:|git:|[^/]+@[^:]+:)/iu.test(args.remoteUrl)
+      ? ["--filter=blob:none"]
+      : [];
+
+    await runGit(
+      [
+        "-c",
+        "checkout.workers=0",
+        "clone",
+        "--progress",
+        ...filter,
+        "--",
+        args.remoteUrl,
+        targetPath,
+      ],
+      {
+        cwd: path.dirname(targetPath),
+        env: args.env,
+        ...(args.shellPath !== undefined ? { shellPath: args.shellPath } : {}),
+        timeoutMs: PROJECT_CLONE_TIMEOUT_MS,
+        ...(onStderr === undefined ? {} : { onStderr }),
+      },
+    );
   } catch (error) {
     if (error instanceof WorkspaceError) {
       throw new ExpectedCommandDispatchError(error.code, error.message);

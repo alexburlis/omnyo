@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   canonicalizeHostPath,
+  existingMachineSelectionSchema,
   contextSnapshotSchema,
   BRANCH_LIST_QUERY_MAX_LENGTH,
   changedMessageLenientSchema,
@@ -182,7 +183,7 @@ export const providerEnvironmentSchema = z.object({
   environmentProviderId: z.string().min(1),
   machine: z
     .discriminatedUnion("type", [
-      z.object({ type: z.literal("existing"), hostId: z.string().min(1) }),
+      existingMachineSelectionSchema,
       z.object({
         type: z.literal("new"),
         machineProviderId: z.string().min(1),

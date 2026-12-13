@@ -77,7 +77,11 @@ import {
   askMachineLaunch,
   prepareMachineProviderSelection,
 } from "../machines/provider-orchestration.js";
-import { ensureProjectSourceOnHost } from "../projects/project-source-setup.js";
+import {
+  assertPathMatchesHostPlatform,
+  ensureProjectSourceOnHost,
+  projectSourceHostConflict,
+} from "../projects/project-source-setup.js";
 import { requireSourceForHost } from "./thread-create-helpers.js";
 import {
   foreignProjectOwnedPathRefusal,
@@ -248,7 +252,17 @@ export async function completeProviderSelection(
       ownerUserId,
     );
 
-    if (requires.projectCheckout) {
+    if (selection.machine.clonePath !== undefined) {
+      if (!requires.projectCheckout || projectId === PERSONAL_PROJECT_ID)
+        refuseProviderSelection(
+          environmentProviderId,
+          "does not use a project checkout",
+        );
+      assertPathMatchesHostPlatform(deps, {
+        hostId: selection.machine.hostId,
+        path: selection.machine.clonePath,
+      });
+    } else if (requires.projectCheckout) {
       requireSourceForHost(deps, projectId, selection.machine.hostId);
     }
 
@@ -278,7 +292,7 @@ export async function completeProviderSelection(
 
   const inputs = await parseProviderInputs(record, selection.inputs);
 
-  if (machine.type === "existing") {
+  if (machine.type === "existing" && machine.clonePath === undefined) {
     await validateProviderSelection(deps, record, {
       hostId: machine.hostId,
       inputs,
@@ -765,8 +779,13 @@ export async function resolveProviderOperationContext(
 
   let checkout = getProjectSourceByHost(deps.db, thread.projectId, host.id);
 
+  const clonePath =
+    selection.machine.type === "existing"
+      ? selection.machine.clonePath
+      : undefined;
+
   if (
-    selection.machine.type === "new" &&
+    (selection.machine.type === "new" || clonePath !== undefined) &&
     requires.projectCheckout &&
     checkout === null
   ) {
@@ -778,7 +797,10 @@ export async function resolveProviderOperationContext(
       statusMessage: "Setting up project on machine",
     });
     checkout = await ensureProjectSourceOnHost(deps, {
-      ownerUserId: getThread(deps.db, thread.id)?.ownerUserId,
+      ownerUserId: threadOwnerUserId,
+      ...(clonePath === undefined
+        ? {}
+        : { mode: "explicit", targetPath: clonePath }),
       report: {
         step: (step) =>
           reportMachineProgress(deps, thread.id, { step, log: "" }),
@@ -804,6 +826,21 @@ export async function resolveProviderOperationContext(
       record.pluginId,
       "works from this project's checkout on the machine, which is no longer configured",
     );
+  }
+
+  if (clonePath !== undefined) {
+    if (
+      !projectCheckout ||
+      canonicalizeHostPath(projectCheckout.path) !==
+        canonicalizeHostPath(clonePath)
+    )
+      throw projectSourceHostConflict();
+    await validateProviderSelection(deps, record, {
+      hostId: host.id,
+      inputs: selection.inputs,
+      projectId: project.id,
+    });
+    selection.machine = { type: "existing", hostId: host.id };
   }
 
   intent.machine = selection.machine;
@@ -1491,6 +1528,7 @@ async function providerPlacement(
 
   if (
     selection.machine.type === "existing" &&
+    selection.machine.clonePath === undefined &&
     record.provider.experimental_existingPath
   ) {
     const selectPath = record.provider.experimental_existingPath;
