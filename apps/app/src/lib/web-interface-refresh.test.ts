@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { journalReviewedSubmission } from "./composer-submission-journal";
 import { holdWebInterfaceRefresh } from "./web-interface-refresh-blockers";
 import { watchWebInterfaceRefresh } from "./web-interface-refresh";
 
@@ -89,6 +90,59 @@ afterEach(() => {
 });
 
 describe("web interface refresh", () => {
+  it("waits for the diff review edit and the journaled delivery before reloading", async () => {
+    fetchGeneration.mockImplementation(async () => generationResponse(NEXT));
+    const release = holdWebInterfaceRefresh();
+    const editor = document.createElement("textarea");
+
+    editor.setAttribute("data-web-interface-refresh-managed", "");
+    document.body.append(editor);
+    start();
+    editor.focus();
+    editor.value = "save this review";
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(reload).not.toHaveBeenCalled();
+    const persisted = vi.fn();
+
+    const journal = journalReviewedSubmission(
+      {
+        version: 1,
+        submissionId: "sub_" + "a".repeat(32),
+        storeId: "store",
+        attachments: [],
+        action: {
+          kind: "thread-message",
+          threadId: "chat",
+          message: { input: [{ type: "text", text: "review", mentions: [] }] },
+          diffReview: {
+            authorId: "me",
+            relayUserId: null,
+            membershipGeneration: 0,
+            projectId: "web",
+            environmentId: "env",
+            hostId: "host",
+            repository: "/repo",
+            providerId: "test",
+            grantIds: [],
+            notes: [{ id: "note", revision: 1, anchorDigest: "a".repeat(64) }],
+          },
+        },
+      },
+      persisted,
+    );
+
+    expect(persisted).toHaveBeenCalledTimes(1);
+    release();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(reload).not.toHaveBeenCalled();
+    journal.complete();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(reload).not.toHaveBeenCalled();
+    editor.blur();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
   it("uses the current generation on startup and after a generation event", async () => {
     fetchGeneration.mockResolvedValue(generationResponse(SOURCE));
     start();

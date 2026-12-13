@@ -20,7 +20,30 @@ let sessionKey: string | undefined;
 
 let entries: Entry[] | undefined;
 
-registerWebInterfaceRefreshBlocker(() => (entries?.length ?? 0) > 0);
+const reviewedSubmissions = new Set<string>();
+
+export function journalReviewedSubmission(
+  request: import("@omnyo/server-contract").SubmitRequest,
+  persistPending: () => void,
+) {
+  if (request.action.kind !== "thread-message" || !request.action.diffReview)
+    throw new Error("Expected a reviewed message.");
+
+  if (reviewedSubmissions.has(request.submissionId))
+    throw new Error("Already checking this submission.");
+  persistPending();
+  reviewedSubmissions.add(request.submissionId);
+
+  return {
+    complete() {
+      reviewedSubmissions.delete(request.submissionId);
+    },
+  };
+}
+
+registerWebInterfaceRefreshBlocker(
+  () => reviewedSubmissions.size > 0 || (entries?.length ?? 0) > 0,
+);
 
 function storageKey(): string | null {
   if (typeof window === "undefined") return null;

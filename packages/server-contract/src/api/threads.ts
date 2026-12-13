@@ -766,12 +766,42 @@ export const submissionAttachmentSchema = z
 
 export type SubmissionAttachment = z.infer<typeof submissionAttachmentSchema>;
 
+const reviewerSchema = z
+  .object({
+    authorId: z.string().min(1),
+    relayUserId: z.string().nullable(),
+    membershipGeneration: z.number().int().nonnegative(),
+  })
+  .strict();
+
 export const submissionActionSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("thread-message"),
       threadId: z.string().min(1),
       message: createQueuedMessageRequestSchema,
+      diffReview: reviewerSchema
+        .extend({
+          hostId: z.string().min(1),
+          repository: z.string().min(1),
+          projectId: z.string().min(1),
+          environmentId: z.string().min(1),
+          providerId: z.string().min(1),
+          grantIds: z.array(z.string().min(1)),
+          notes: z
+            .array(
+              z
+                .object({
+                  id: z.string().min(1),
+                  revision: z.number().int().positive(),
+                  anchorDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+                })
+                .strict(),
+            )
+            .min(1),
+        })
+        .strict()
+        .optional(),
     })
     .strict(),
   z
@@ -791,6 +821,7 @@ export const submitRequestSchema = z
     storeId: z.string().min(1),
     action: submissionActionSchema,
     attachments: z.array(submissionAttachmentSchema),
+    receiptOnly: z.literal(true).optional(),
   })
   .strict();
 
@@ -810,6 +841,7 @@ export const submissionReceiptSchema = z.object({
 export type SubmissionReceipt = z.infer<typeof submissionReceiptSchema>;
 
 export const submissionContractSchema = z.object({
+  reviewer: reviewerSchema.optional(),
   version: z.literal(SUBMISSION_CONTRACT_VERSION),
   storeId: z.string().min(1),
 });

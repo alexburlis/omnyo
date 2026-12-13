@@ -63,7 +63,9 @@ function getDiffPatchPaths(fileDiff: ParsedGitDiffFile) {
   };
 }
 
-function collectDiffPatchLines(fileDiff: ParsedGitDiffFile): DiffPatchLine[] {
+export function collectDiffPatchLines(
+  fileDiff: ParsedGitDiffFile,
+): DiffPatchLine[] {
   const patchLines: DiffPatchLine[] = [];
 
   fileDiff.hunks.forEach((hunk, hunkIndex) => {

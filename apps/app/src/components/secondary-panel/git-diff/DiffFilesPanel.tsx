@@ -1,5 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useAtom } from "jotai";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useAtom, useStore } from "jotai";
+import {
+  DiffReview,
+  type DraftSelection,
+} from "@/components/git-diff/DiffReview";
+import { DiffReviewLine } from "@/components/git-diff/diff-review-selection";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { DiffFileEntry, DiffPatchEntry } from "@omnyo/server-contract";
 import type { DiffPresentation } from "@/components/code/code-rendering";
@@ -28,7 +40,9 @@ const DIFF_FILES_OVERSCAN = 4;
 const DIFF_FILES_GAP_PX = 8;
 
 interface DiffFilesPanelProps {
+  empty: ReactNode;
   environmentId: string;
+  mergeBaseRef: string | null;
   target: WorkspaceDiffTarget;
   diffIdentity: string;
   files: DiffFileEntry[];
@@ -48,8 +62,10 @@ interface DiffFilesPanelProps {
 }
 
 export function DiffFilesPanel({
+  empty,
   environmentId,
   target,
+  mergeBaseRef,
   diffIdentity,
   files,
   fileFilter,
@@ -67,6 +83,9 @@ export function DiffFilesPanel({
   onSelectionAddToChat,
 }: DiffFilesPanelProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const draft = useRef<DraftSelection>(null);
+  const [canDraft, setCanDraft] = useState(false);
+  const store = useStore();
 
   const {
     requestPaths,
@@ -188,62 +207,124 @@ export function DiffFilesPanel({
     onScrolledToPath,
   ]);
 
+  const review =
+    isPanelOpen && !isPlaceholderData ? (
+      <DiffReview
+        ref={draft}
+        onReady={setCanDraft}
+        environmentId={environmentId}
+        target={target}
+        files={files}
+        mergeBaseRef={mergeBaseRef}
+        filesUpdatedAt={filesUpdatedAt}
+        jump={(path) => {
+          const index = visibleFiles.findIndex((file) => file.path === path);
+
+          if (index < 0) return false;
+          store.set(diffFileCardStateAtomFamily({ diffIdentity, path }), {
+            collapsed: false,
+          });
+          virtualizer.scrollToIndex(index, { align: "start" });
+
+          if (getPatchState(path).status === "idle") loadPath(path);
+          requestAnimationFrame(() => {
+            const row = scrollRef.current?.querySelector<HTMLElement>(
+              '[data-index="' + index + '"]',
+            );
+
+            if (row?.dataset.path === path) row.focus({ preventScroll: true });
+          });
+
+          return true;
+        }}
+      />
+    ) : null;
+
+  if (files.length === 0)
+    return (
+      <>
+        {review}
+        {empty}
+      </>
+    );
+
   if (visibleFiles.length === 0) {
     return (
-      <div className={cn(PANEL_SCROLL_SLOT_CLASS, "px-4 pb-3")}>
-        <EmptyStateBlock
-          icon="Search"
-          title={`No changed files match “${fileFilter.trim()}”`}
-          description={`${files.length.toLocaleString()} ${files.length === 1 ? "file has" : "files have"} changes. Clear or change the filter to see them.`}
-          className="py-14"
-        />
-      </div>
+      <>
+        {review}
+        <div className={cn(PANEL_SCROLL_SLOT_CLASS, "px-4 pb-3")}>
+          <EmptyStateBlock
+            icon="Search"
+            title={`No changed files match “${fileFilter.trim()}”`}
+            description={`${files.length.toLocaleString()} ${files.length === 1 ? "file has" : "files have"} changes. Clear or change the filter to see them.`}
+            className="py-14"
+          />
+        </div>
+      </>
     );
   }
 
   return (
-    <div ref={scrollRef} className={cn(PANEL_SCROLL_SLOT_CLASS, "px-4 pb-3")}>
-      <div
-        className="relative w-full"
-        style={{ height: virtualizer.getTotalSize() }}
-      >
-        {virtualItems.map((item) => {
-          const entry = visibleFiles[item.index];
+    <>
+      {review}
+      <div ref={scrollRef} className={cn(PANEL_SCROLL_SLOT_CLASS, "px-4 pb-3")}>
+        <div
+          className="relative w-full"
+          style={{ height: virtualizer.getTotalSize() }}
+        >
+          {virtualItems.map((item) => {
+            const entry = visibleFiles[item.index];
 
-          if (!entry) {
-            return null;
-          }
+            if (!entry) {
+              return null;
+            }
 
-          return (
-            <div
-              key={entry.path}
-              data-index={item.index}
-              ref={virtualizer.measureElement}
-              className="absolute left-0 w-full"
-              style={{
-                top: item.start,
-                paddingBottom: DIFF_FILES_GAP_PX,
-              }}
-            >
-              <DiffFileRow
-                entry={entry}
-                diffIdentity={diffIdentity}
-                fileCount={files.length}
-                presentation={presentation}
-                filePathRoot={filePathRoot}
-                patchState={getPatchState(entry.path)}
-                loadPath={loadPath}
-                retry={retry}
-                onOpenFileInEditor={onOpenFileInEditor}
-                onOpenFilePreview={onOpenFilePreview}
-                onRequestFileContents={onRequestFileContents}
-                onSelectionAddToChat={onSelectionAddToChat}
-              />
-            </div>
-          );
-        })}
+            return (
+              <div
+                key={entry.path}
+                data-index={item.index}
+                data-path={entry.path}
+                tabIndex={-1}
+                ref={virtualizer.measureElement}
+                className="absolute left-0 w-full"
+                style={{
+                  top: item.start,
+                  paddingBottom: DIFF_FILES_GAP_PX,
+                }}
+              >
+                <DiffReviewLine.Provider
+                  value={
+                    canDraft && review
+                      ? (range) =>
+                          draft.current?.open(
+                            entry,
+                            range,
+                            getPatchState(entry.path),
+                          )
+                      : undefined
+                  }
+                >
+                  <DiffFileRow
+                    entry={entry}
+                    diffIdentity={diffIdentity}
+                    fileCount={files.length}
+                    presentation={presentation}
+                    filePathRoot={filePathRoot}
+                    patchState={getPatchState(entry.path)}
+                    loadPath={loadPath}
+                    retry={retry}
+                    onOpenFileInEditor={onOpenFileInEditor}
+                    onOpenFilePreview={onOpenFilePreview}
+                    onRequestFileContents={onRequestFileContents}
+                    onSelectionAddToChat={onSelectionAddToChat}
+                  />
+                </DiffReviewLine.Provider>
+              </div>
+            );
+          })}
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 

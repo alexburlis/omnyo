@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import {
   findSubmissionReceipt,
+  getTeamMember,
+  type DbConnection,
   insertSubmissionReceipt,
   LOCAL_OWNER_USER_ID,
   PrimaryWriteBusyError,
@@ -18,13 +20,17 @@ import {
   type SubmitRequest,
 } from "@omnyo/server-contract";
 import { ApiError } from "../../errors.js";
+import { activeGrants } from "../authz/active-grants.js";
 import type {
   AppDeps,
   LoggedPendingInteractionWorkSessionDeps,
 } from "../../types.js";
 import type { InboxActor } from "../inbox/actor.js";
 import { collectAfterCommit } from "../lib/after-commit.js";
-import { requirePublicThread } from "../lib/entity-lookup.js";
+import {
+  requirePublicThread,
+  requirePublicThreadEnvironment,
+} from "../lib/entity-lookup.js";
 import {
   readAttachmentBytes,
   readAttachmentMetadata,
@@ -41,6 +47,7 @@ const SUBMISSION_WRITE_BUSY_WAIT_MS = 125;
 interface AcceptSubmissionArgs {
   actor: InboxActor;
   launchedByThreadId: string | null;
+  relayUserId?: string | null;
   ownerUserId?: string;
   request: SubmitRequest;
 }
@@ -65,12 +72,37 @@ function requireCoordinatorStoreId(deps: Pick<AppDeps, "db">): string {
   return storeId;
 }
 
+function reviewIdentity(
+  db: DbConnection | DbTransaction,
+  userId: string,
+  relayUserId?: string | null,
+): SubmissionContract["reviewer"] {
+  const member = getTeamMember(db, userId);
+
+  if (!member && userId !== LOCAL_OWNER_USER_ID) return undefined;
+
+  if (relayUserId && member?.relayUserId && relayUserId !== member.relayUserId)
+    return undefined;
+
+  return {
+    authorId: userId,
+    relayUserId: member?.relayUserId ?? relayUserId ?? null,
+    membershipGeneration: member?.membershipGeneration ?? 0,
+  };
+}
+
 export function readSubmissionContract(
   deps: Pick<AppDeps, "db">,
+  principal?: { userId: string; relayUserId?: string | null },
 ): SubmissionContract {
+  const reviewer = principal
+    ? reviewIdentity(deps.db, principal.userId, principal.relayUserId)
+    : undefined;
+
   return {
     version: SUBMISSION_CONTRACT_VERSION,
     storeId: requireCoordinatorStoreId(deps),
+    ...(reviewer ? { reviewer } : {}),
   };
 }
 
@@ -171,6 +203,7 @@ function submissionIntentDigest(request: SubmitRequest): string {
       ? {
           kind: request.action.kind,
           threadId: request.action.threadId,
+          diffReview: request.action.diffReview,
           message: { ...request.action.message, input },
         }
       : {
@@ -251,6 +284,7 @@ async function commitSubmission(
   deps: Pick<AppDeps, "db" | "logger">,
   args: {
     action: SubmissionReceiptRow["action"];
+    review?: AcceptSubmissionArgs;
     create: (tx: DbTransaction) => AcceptedSubmissionEffect;
     digest: string;
     key: SubmissionReceiptKey;
@@ -271,6 +305,13 @@ async function commitSubmission(
           assertWritable();
 
           const existing = findSubmissionReceipt(tx, args.key);
+
+          if (args.review)
+            assertReviewTarget(
+              deps.db,
+              args.review,
+              existing === null ? tx : undefined,
+            );
 
           if (existing !== null) {
             assertSameIntent(existing, args.digest);
@@ -327,6 +368,84 @@ async function commitSubmission(
   return collected.result;
 }
 
+function reviewTargetChanged() {
+  return new ApiError(
+    409,
+    "review_target_changed",
+    "Check the destination chat and account before sending this review.",
+  );
+}
+
+function assertReviewTarget(
+  db: DbConnection,
+  args: AcceptSubmissionArgs,
+  insert?: DbTransaction,
+) {
+  const { action } = args.request;
+
+  if (action.kind !== "thread-message" || !action.diffReview) return;
+  const review = action.diffReview;
+
+  const ownerUserId = args.ownerUserId ?? LOCAL_OWNER_USER_ID;
+  const reviewer = reviewIdentity(insert ?? db, ownerUserId, args.relayUserId);
+
+  let target;
+
+  try {
+    target = requirePublicThreadEnvironment(db, action.threadId, ownerUserId);
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.status === 404 ||
+        error.body.code === "thread_environment_unavailable")
+    )
+      throw reviewTargetChanged();
+    throw error;
+  }
+
+  const { thread, environment } = target;
+
+  if (
+    args.actor.kind !== "owner" ||
+    !reviewer ||
+    reviewer.authorId !== review.authorId ||
+    reviewer.relayUserId !== review.relayUserId ||
+    reviewer.membershipGeneration !== review.membershipGeneration ||
+    environment.projectId !== review.projectId ||
+    environment.hostId !== review.hostId ||
+    environment.path !== review.repository ||
+    environment.status !== "ready" ||
+    thread.ownerUserId !== review.authorId ||
+    thread.environmentId !== review.environmentId ||
+    thread.projectId !== review.projectId ||
+    thread.providerId !== review.providerId ||
+    thread.visibility !== "visible" ||
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null
+  ) {
+    throw reviewTargetChanged();
+  }
+
+  if (insert) {
+    const ids = activeGrants({ db: insert }, { kind: "thread", id: thread.id })
+      .map((grant) => grant.id)
+      .sort();
+
+    if (
+      ids.length !== review.grantIds.length ||
+      ids.some((id, i) => review.grantIds[i] !== id)
+    ) {
+      throw new ApiError(
+        409,
+        "review_audience_changed",
+        "Sharing changed. Review who can read the chat before sending.",
+      );
+    }
+  }
+
+  return thread;
+}
+
 export async function acceptSubmission(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: AcceptSubmissionArgs,
@@ -351,6 +470,8 @@ export async function acceptSubmission(
     submissionId: request.submissionId,
   };
 
+  const reviewedThread = assertReviewTarget(deps.db, args);
+
   const digest = submissionIntentDigest(request);
   const existing = findSubmissionReceipt(deps.db, key);
 
@@ -360,12 +481,18 @@ export async function acceptSubmission(
     return toSubmissionReceipt(existing, { replayed: true, storeId });
   }
 
-  if (request.action.kind === "thread-message") {
-    const thread = requirePublicThread(
-      deps.db,
-      request.action.threadId,
-      ownerUserId,
+  if (request.receiptOnly) {
+    throw new ApiError(
+      404,
+      "submission_not_received",
+      "No receipt has been recorded for this submission.",
     );
+  }
+
+  if (request.action.kind === "thread-message") {
+    const thread =
+      reviewedThread ??
+      requirePublicThread(deps.db, request.action.threadId, ownerUserId);
 
     await verifyDeclaredAttachments(deps, {
       projectId: thread.projectId,
@@ -380,6 +507,7 @@ export async function acceptSubmission(
 
     const committed = await commitSubmission(deps, {
       action: "thread-message",
+      review: args,
       create: (tx) => ({
         queuedMessageId: acceptance.insert(tx, { collapseDuplicates: false })
           .row.id,

@@ -23,6 +23,7 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
+import { activeGrants } from "../services/authz/active-grants.js";
 import {
   assertNotMachineGate,
   assertNotThreadCaller,
@@ -222,19 +223,6 @@ function assertSubject(
       "membership_changed",
       "The recipient's membership changed; refresh the team",
     );
-}
-
-function activeGrants(deps: GrantDeps, resource: Resource): ResourceGrantRow[] {
-  return listResourceGrants(deps.db, {
-    resourceKind: resource.kind,
-    resourceId: resource.id,
-  }).filter(
-    (grant) =>
-      grant.subjectType === "workspace" ||
-      (getTeamMember(deps.db, grant.subjectId)?.membershipGeneration ??
-        (grant.subjectId === LOCAL_OWNER_USER_ID ? 0 : null)) ===
-        grant.membershipGeneration,
-  );
 }
 
 function visibility(

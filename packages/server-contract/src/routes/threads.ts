@@ -371,6 +371,7 @@ export const threadsRoutes = {
   ),
   submissionContract: getRoute(
     "/submissions/contract",
+    optionalQueryRequest(z.object({ review: z.literal("1").optional() })),
     jsonResponse<SubmissionContract>(),
   ),
   submit: postRoute(

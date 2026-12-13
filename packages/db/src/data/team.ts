@@ -35,7 +35,7 @@ export function listTeamMembers(db: DbConnection): TeamMemberRow[] {
 }
 
 export function getTeamMember(
-  db: DbConnection,
+  db: DbConnection | DbTransaction,
   userId: string,
 ): TeamMemberRow | undefined {
   return db

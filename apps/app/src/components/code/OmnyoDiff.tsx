@@ -1,5 +1,12 @@
 import { DiffLoadingSkeleton } from "@/components/code/code-loading-skeletons";
-import { useCallback, useMemo, useRef, type CSSProperties } from "react";
+import { DiffReviewLine } from "@/components/git-diff/diff-review-selection";
+import {
+  useContext,
+  useCallback,
+  useMemo,
+  useRef,
+  type CSSProperties,
+} from "react";
 import type { FileDiffOptions, SelectedLineRange } from "@pierre/diffs";
 import { FileDiff as DiffView } from "@pierre/diffs/react";
 import { usePierreLineSelectionActions } from "@/components/git-diff/PierreLineSelectionActions.js";
@@ -90,11 +97,15 @@ function OmnyoDiff({
     [resolvedFile],
   );
 
+  const onDraftNote = useContext(DiffReviewLine);
+  const allowSelection = !!(onDraftNote || onSelectionAddToChat);
+
   const lineSelectionActions = usePierreLineSelectionActions({
+    onDraftNote,
     buildFallbackSelectionText,
     buildSelectionText,
     containerRef,
-    enabled: onSelectionAddToChat !== undefined,
+    enabled: allowSelection,
     onSelectionAddToChat,
   });
 
@@ -107,14 +118,12 @@ function OmnyoDiff({
       ...(expansionLineCount === undefined ? {} : { expansionLineCount }),
       themeType,
       theme: codeTheme,
-      enableGutterUtility: onSelectionAddToChat !== undefined,
-      enableLineSelection: onSelectionAddToChat !== undefined,
-      lineHoverHighlight:
-        onSelectionAddToChat === undefined ? "disabled" : "number",
-      onGutterUtilityClick:
-        onSelectionAddToChat === undefined
-          ? undefined
-          : lineSelectionActions.onGutterUtilityClick,
+      enableGutterUtility: allowSelection,
+      enableLineSelection: allowSelection,
+      lineHoverHighlight: allowSelection ? "number" : "disabled",
+      onGutterUtilityClick: !allowSelection
+        ? undefined
+        : lineSelectionActions.onGutterUtilityClick,
       onLineSelectionChange: lineSelectionActions.onLineSelectionChange,
       onLineSelectionEnd: lineSelectionActions.onLineSelectionEnd,
       onLineSelectionStart: lineSelectionActions.onLineSelectionStart,
@@ -127,7 +136,7 @@ function OmnyoDiff({
       lineSelectionActions.onLineSelectionChange,
       lineSelectionActions.onLineSelectionEnd,
       lineSelectionActions.onLineSelectionStart,
-      onSelectionAddToChat,
+      allowSelection,
       overflow,
       showLineNumbers,
       themeType,

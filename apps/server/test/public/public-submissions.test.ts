@@ -6,6 +6,10 @@ import { eq } from "drizzle-orm";
 import {
   createConnection,
   listQueuedThreadMessages,
+  createResourceGrant,
+  ensureLocalOwnerTeamMember,
+  getThread,
+  projects,
   queuedThreadMessages,
   submissionReceipts,
   threads,
@@ -193,7 +197,165 @@ function fileInput(path: string, content: string) {
   ];
 }
 
+async function reviewFixture(harness: TestAppHarness) {
+  ensureLocalOwnerTeamMember(harness.db, { relayUserId: "reviewer" });
+
+  const { threadId, hostId, projectId } = seedBusyThread(harness, "review");
+  const thread = getThread(harness.db, threadId)!;
+
+  const response = await harness.app.request(
+    "/api/v1/submissions/contract?review=1",
+  );
+
+  const { storeId, reviewer } = submissionContractSchema.parse(
+    await readJson(response),
+  );
+
+  expect(reviewer).toMatchObject({
+    authorId: "local-owner",
+    relayUserId: "reviewer",
+  });
+
+  const review = {
+    ...reviewer,
+    projectId,
+    environmentId: thread.environmentId,
+    providerId: thread.providerId,
+    hostId,
+    repository: "/tmp/review",
+    grantIds: [] as string[],
+    notes: [{ id: "note", revision: 1, anchorDigest: "1".repeat(64) }],
+  };
+
+  const request = (diffReview: typeof review) => ({
+    ...messageSubmission({ threadId, storeId, submissionId: SUBMISSION_A }),
+    action: {
+      kind: "thread-message",
+      threadId,
+      diffReview,
+      message: { input: text("reviewed batch") },
+    },
+  });
+
+  return { threadId, projectId, request, review };
+}
+
 describe("submission receipts", () => {
+  it("withholds review receipts and rejects sends when the target is no longer public", () =>
+    withTestHarness(async (harness) => {
+      const { projectId, threadId, request, review } =
+        await reviewFixture(harness);
+
+      const body = request(review);
+
+      const missing = {
+        ...body,
+        action: { ...body.action, threadId: "thr_missing" },
+      };
+
+      expect((await submit(harness, missing)).code).toBe(
+        "review_target_changed",
+      );
+      expect(
+        (await submit(harness, { ...missing, receiptOnly: true })).code,
+      ).toBe("review_target_changed");
+      expect((await submit(harness, body)).status).toBe(200);
+
+      harness.db
+        .update(projects)
+        .set({ deletedAt: Date.now() })
+        .where(eq(projects.id, projectId))
+        .run();
+
+      for (const payload of [
+        body,
+        { ...body, receiptOnly: true },
+        { ...body, submissionId: SUBMISSION_B },
+      ]) {
+        expect(await submit(harness, payload)).toMatchObject({
+          code: "review_target_changed",
+          status: 409,
+          receipt: null,
+        });
+      }
+
+      expect(queuedCount(harness, threadId)).toBe(1);
+      expect(receiptCount(harness)).toBe(1);
+    }));
+
+  it("binds a diff batch to its viewer, repository, chat audience and revisions", () =>
+    withTestHarness(async (harness) => {
+      const { threadId, request, review } = await reviewFixture(harness);
+
+      expect(
+        (await submit(harness, { ...request(review), receiptOnly: true })).code,
+      ).toBe("submission_not_received");
+
+      for (const change of [
+        { authorId: "other" },
+        { membershipGeneration: 44 },
+        { relayUserId: "other" },
+        { environmentId: "other" },
+        { hostId: "unrelated" },
+        { repository: "/other" },
+        { providerId: "other" },
+      ]) {
+        expect(
+          (await submit(harness, request({ ...review, ...change }))).code,
+        ).toBe("review_target_changed");
+      }
+
+      const grant = createResourceGrant(harness.db, {
+        resourceKind: "thread",
+        resourceId: threadId,
+        subjectType: "workspace",
+        subjectId: "default",
+        permission: "view",
+        grantedByUserId: "local-owner",
+        membershipGeneration: 0,
+      });
+
+      expect((await submit(harness, request(review))).code).toBe(
+        "review_audience_changed",
+      );
+      expect(queuedCount(harness, threadId)).toBe(0);
+      const accepted = { ...review, grantIds: [grant.id] };
+
+      const [a, b] = await Promise.all([
+        submit(harness, request(accepted)),
+        submit(harness, request(accepted)),
+      ]);
+
+      expect([a.status, b.status]).toEqual([200, 200]);
+
+      const replay = await submit(harness, {
+        ...request(accepted),
+        receiptOnly: true,
+      });
+
+      expect(replay.receipt?.replayed).toBe(true);
+      expect(replay.receipt?.queuedMessageId).toBe(a.receipt?.queuedMessageId);
+      expect(
+        (
+          await submit(
+            harness,
+            request({
+              ...accepted,
+              notes: [
+                { id: "note", revision: 2, anchorDigest: "1".repeat(64) },
+              ],
+            }),
+          )
+        ).code,
+      ).toBe("submission_conflict");
+      ensureLocalOwnerTeamMember(harness.db, { relayUserId: "other-owner" });
+      expect(
+        (await submit(harness, { ...request(accepted), receiptOnly: true }))
+          .code,
+      ).toBe("review_target_changed");
+      expect(queuedCount(harness, threadId)).toBe(1);
+      expect(receiptCount(harness)).toBe(1);
+    }));
   it("accepts a thread message once and replays its receipt, also after its queue entry is consumed", () =>
     withTestHarness(async (harness) => {
       const { threadId } = seedBusyThread(harness, "submission-replay");
