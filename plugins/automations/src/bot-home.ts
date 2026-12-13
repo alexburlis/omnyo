@@ -127,6 +127,9 @@ export interface HomePorts {
     dependencies: readonly HomeDependency[],
   ): boolean;
   pause(assignment: Assignment): void;
+  investigationCallbacks?(
+    thread: string,
+  ): import("@omnyo/plugin-sdk").InvestigationUpdate[];
   reconcile?(ownerId: string, homeId: string): Promise<void>;
   obligations(assignment: Assignment, threadId: string): string[];
   submit(input: HomeSubmission, recheck: () => boolean): Promise<HomeReceipt>;
@@ -310,6 +313,10 @@ export function createBotHomes(db: Db, ports: HomePorts | null) {
       hold: a.hold,
       paused: a.paused,
       homeId: home?.id ?? null,
+      investigationCallbacks:
+        home?.thread_id && ports?.investigationCallbacks
+          ? ports.investigationCallbacks(home.thread_id)
+          : [],
       active: requests.some((r) => !terminal.has(r.phase)),
       obligations: home ? obligations(a, home) : [],
       requests: requests.map((r) => {

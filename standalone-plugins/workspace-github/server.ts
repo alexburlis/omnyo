@@ -1908,11 +1908,22 @@ export default async function plugin(api: PluginApi) {
   if (directory?.githubWatch) {
     directory.register(watches.adapter);
     directory.registerWorkFindings?.(watches.publication);
+    api.experimental_investigations?.registerIssuer(watches.investigations);
   }
 
   api.rpc.register(
     watchContract,
     {
+      async privateInvestigation(input, context) {
+        if (!api.experimental_investigations)
+          return {
+            kind: "held" as const,
+            reason: "Private investigations are unavailable.",
+            recovery: "Check Automations and the installed GitHub plugin.",
+          };
+
+        return api.experimental_investigations.review(input, context);
+      },
       privateChecks(input, context) {
         repoNameSchema.parse(input.repo);
 

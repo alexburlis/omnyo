@@ -333,6 +333,8 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
     ).toEqual(
       [
         "audit_events",
+        "bot_investigation_completions",
+        "bot_investigation_effects",
         "bot_pauses",
         "bot_reservations",
         "bot_windows",
@@ -376,6 +378,21 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         name: "audit_events_time_idx",
         type: "index",
         tableName: "audit_events",
+      },
+      {
+        name: "bot_investigation_pending",
+        type: "index",
+        tableName: "bot_investigation_effects",
+      },
+      {
+        name: "bot_investigation_settlement_unique",
+        type: "index",
+        tableName: "bot_investigation_completions",
+      },
+      {
+        name: "bot_investigation_worker_unique",
+        type: "index",
+        tableName: "bot_investigation_completions",
       },
       {
         name: "bot_reservations_operation_key_unique",

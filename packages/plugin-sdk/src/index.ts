@@ -11,6 +11,8 @@ export * from "./app-contract.js";
 
 export * from "./backend-contract.js";
 
+export * from "./investigations.js";
+
 export * from "./cli-spec.js";
 
 export * from "./host-contract.js";

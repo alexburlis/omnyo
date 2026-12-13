@@ -31,6 +31,7 @@ type ExpectedPluginApiKey =
   | "experimental_reportError"
   | "onInstall"
   | "experimental_serverAccess"
+  | "experimental_investigations"
   | "experimental_botSources"
   | "experimental_eventSources"
   | "experimental_secrets"

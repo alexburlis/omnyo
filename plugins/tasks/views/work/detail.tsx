@@ -1,3 +1,8 @@
+import { experimental_useAppNavigate, useRpc } from "@omnyo/plugin-sdk/app";
+import type {
+  publicationContract,
+  PublicationChoices,
+} from "../../shared/publication";
 import { useState, type ReactNode } from "react";
 import { experimental_ProviderIcon as ProviderIcon } from "@omnyo/plugin-sdk/app";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -55,6 +60,78 @@ export interface WorkDetailProps {
   onRefresh?: () => void | Promise<void>;
   onApproveRepository?: (repo: string) => void | Promise<void>;
   activity?: ReactNode;
+}
+
+function PrivateChecks({ detail }: { detail: WorkItemDetail }) {
+  const rpc = useRpc<typeof publicationContract>();
+  const nav = experimental_useAppNavigate();
+
+  const [state, set] = useState<
+    | { kind: "closed" | "checking" | "held" }
+    | { kind: "ready"; choices: PublicationChoices["findings"] }
+  >({ kind: "closed" });
+
+  async function review() {
+    if (!detail.appProjectId) return;
+    set({ kind: "checking" });
+
+    try {
+      const data = await rpc.call("workChoices", {
+        taskId: detail.id,
+        projectId: detail.projectId,
+        appProjectId: detail.appProjectId,
+      });
+
+      const choices = data?.findings.filter((f) => f.pull);
+      set(choices?.length ? { kind: "ready", choices } : { kind: "held" });
+    } catch {
+      set({ kind: "held" });
+    }
+  }
+
+  return (
+    <div className="space-y-1">
+      <Button
+        variant="outline"
+        className="h-auto min-h-7 text-xs pointer-coarse:min-h-11"
+        disabled={state.kind === "checking"}
+        onClick={review}
+      >
+        Investigate privately
+      </Button>
+      <p role="status">
+        {state.kind === "held"
+          ? "No current shared failure could be verified. Check the assignment and private pull request watch."
+          : state.kind === "checking"
+            ? "Checking the shared references…"
+            : ""}
+      </p>
+      {state.kind === "ready" &&
+        state.choices.map(
+          ({ watchId, head, pull }) =>
+            pull && (
+              <Button
+                key={watchId}
+                variant="outline"
+                className="h-auto min-h-7 max-w-full whitespace-normal text-xs [overflow-wrap:anywhere] pointer-coarse:min-h-11"
+                onClick={() =>
+                  nav.toPluginPanel("workspace-github", {
+                    subPath:
+                      "pulls/" +
+                      pull.repo +
+                      "/" +
+                      pull.number +
+                      "/work/" +
+                      encodeURIComponent(detail.id),
+                  })
+                }
+              >
+                Review {pull.repo} #{pull.number} · {head}
+              </Button>
+            ),
+        )}
+    </div>
+  );
 }
 
 export function WorkDetail({
@@ -216,6 +293,12 @@ export function WorkDetail({
             {detail.responsibility.pending && (
               <p>Transfer pending. Worker actions are on hold.</p>
             )}
+            {session.currentUser.role === "owner" &&
+              detail.appProjectId &&
+              detail.responsibility.bot &&
+              !detail.responsibility.pending && (
+                <PrivateChecks key={detail.id} detail={detail} />
+              )}
             <details>
               <summary className="cursor-pointer py-2">Shared changes</summary>
               {detail.responsibility.history.map((entry, i) => (

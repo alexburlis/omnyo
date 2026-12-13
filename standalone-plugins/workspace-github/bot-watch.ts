@@ -1,9 +1,12 @@
 import type {
   BotSourceDirectory,
+  InvestigationIssuer,
   WorkPublicationSources,
   ExperimentalPluginRpcHandlerContext as Context,
 } from "@omnyo/plugin-sdk";
 import type Database from "better-sqlite3";
+import { z } from "zod";
+import { assertSafeChangedFiles, assertSafeDiffContent } from "./git-auto-solve.js";
 import { isDeepStrictEqual } from "node:util";
 import { readChecks, WatchHold } from "./bot-checks.js";
 import {
@@ -104,7 +107,12 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
   const adapter = {
     contract: "scoped-read-v1" as const,
     async describe(scope: WatchScope) {
-      if (scope.operation !== "github.checks.read") return { kind: "denied" } as const;
+      if (
+        scope.operation !== "github.checks.read" &&
+        scope.operation !== "github.diff.read" &&
+        scope.operation !== "github.logs.read"
+      )
+        return { kind: "denied" } as const;
 
       try {
         const source = await connection(scope, signal);
@@ -119,7 +127,7 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
           connectionRevision: source.connectionRevision,
           resourceId: scope.resourceId,
           resourceLabel: `${target.repo} #${target.number}`,
-          operations: ["github.checks.read"],
+          operations: [scope.operation],
           validatedAt,
           validUntil: validatedAt + 60_000,
         } as const;
@@ -136,7 +144,13 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
       authorize();
 
       try {
-        await readChecks(targetFor(scope), source.get);
+        const target = targetFor(scope);
+
+        if (scope.operation === "github.diff.read")
+          z.array(z.object({ filename: z.string() })).parse(
+            await source.get("pulls/" + target.number + "/files?per_page=1"),
+          );
+        else await readChecks(target, source.get);
       } catch (error) {
         if (error instanceof WatchHold) pause(scope, error);
         throw new WatchHold(incomplete);
@@ -439,6 +453,7 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
             ...target,
             issuer: "workspace-github" as const,
             consumer: "tasks" as const,
+            pull: { repo: w.repo, number: w.number },
             watchId: w.id,
             head: evidence.head,
             epoch: evidence.epoch,
@@ -483,7 +498,164 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
     },
   };
 
-  return { adapter, privateChecks, sync, reviewEvidence, verifyWatch, verifyAttempts, publication };
+  const investigations: InvestigationIssuer = {
+    inspect(owner, id) {
+      const w = reviewEvidence(owner, id);
+
+      return w && { ...w, checks: w.attempts.map((a) => a.check) };
+    },
+    async verify(owner, id, head, epoch, revisions) {
+      await verifyAttempts(owner, id, head, epoch, revisions);
+    },
+    async read(owner, id, revision, kind, file) {
+      const w = reviewEvidence(owner, id);
+      const selected = w?.attempts.find((a) => a.check.revision === revision)?.check;
+
+      if (!w?.ready || !selected) throw new WatchHold(accessHold);
+      const watch = store.get(id);
+      guard(watch);
+      const source = await connection(w.scope, signal);
+
+      if (source.connectionRevision !== w.connectionRevision) throw new WatchHold(accessHold);
+      guard(watch);
+      let text: string;
+
+      if (kind === "diff") {
+        if (!file) throw new WatchHold();
+        assertSafeChangedFiles([file]);
+
+        const files = z
+          .array(z.object({ filename: z.string(), patch: z.string().optional() }))
+          .parse(await source.get("pulls/" + w.target.number + "/files?per_page=100"));
+
+        const patch = files.find((f) => f.filename === file)?.patch;
+
+        if (!patch || patch.length > 6000)
+          throw new WatchHold("Choose a small text change from the pull request.");
+        text = JSON.stringify({ file, patch });
+      } else {
+        const { name, attempt, id: job, runId, conclusion, provider } = selected;
+        const log = { name, attempt, job, runId, conclusion, provider };
+
+        async function annotations(id: number) {
+          const entries = z
+            .array(
+              z.object({
+                annotation_level: z.string(),
+                message: z.string(),
+                path: z.string(),
+                start_line: z.number(),
+              }),
+            )
+            .parse(await source.get("check-runs/" + id + "/annotations?per_page=100"));
+
+          return entries
+            .filter((a) => a.annotation_level === "failure")
+            .slice(0, 3)
+            .map((a) => ({ ...a, message: a.message.slice(0, 720), path: a.path.slice(0, 240) }));
+        }
+
+        if (provider === "actions") {
+          const jobs = z
+            .object({
+              jobs: z.array(
+                z.object({
+                  id: z.number(),
+                  head_sha: z.string(),
+                  run_attempt: z.number(),
+                  check_run_url: z.string(),
+                  conclusion: z.string().nullable(),
+                  steps: z
+                    .array(
+                      z.object({
+                        number: z.number(),
+                        name: z.string(),
+                        conclusion: z.string().nullable(),
+                      }),
+                    )
+                    .optional(),
+                }),
+              ),
+            })
+            .parse(await source.get("actions/runs/" + runId + "/jobs?filter=all&per_page=100"));
+
+          const match = jobs.jobs.find(
+            (j) =>
+              j.id === job &&
+              j.head_sha === w.head &&
+              j.run_attempt === attempt &&
+              j.conclusion === conclusion,
+          );
+
+          if (!match) throw new WatchHold();
+          const prefix = "https://api.github.com/repos/" + w.target.repo + "/check-runs/";
+          const id = match.check_run_url.slice(prefix.length);
+
+          if (
+            !match.check_run_url.toLowerCase().startsWith(prefix.toLowerCase()) ||
+            !/^[1-9]\d*$/.test(id)
+          )
+            throw new WatchHold();
+          text = JSON.stringify({
+            ...log,
+            annotations: await annotations(z.int().positive().parse(Number(id))),
+            failedSteps:
+              match.steps?.filter(
+                (s) => s.conclusion === "failure" || s.conclusion === "timed_out",
+              ) ?? [],
+          });
+        } else if (provider === "check") {
+          const page = z
+            .object({
+              check_runs: z.array(
+                z.object({
+                  id: z.number(),
+                  head_sha: z.string(),
+                  conclusion: z.string().nullable(),
+                  output: z
+                    .object({ title: z.string().nullish(), summary: z.string().nullish() })
+                    .nullish(),
+                }),
+              ),
+            })
+            .parse(
+              await source.get("commits/" + w.head + "/check-runs?filter=latest&per_page=100"),
+            );
+
+          const check = page.check_runs.find(
+            (c) => c.id === job && c.head_sha === w.head && c.conclusion === conclusion,
+          );
+
+          if (!check) throw new WatchHold();
+          text = JSON.stringify({
+            ...log,
+            annotations: await annotations(job),
+            title: check.output?.title,
+            summary: check.output?.summary?.slice(0, 4096),
+          });
+        } else text = JSON.stringify(log);
+      }
+
+      guard(watch);
+
+      if (!reviewEvidence(owner, id)?.attempts.some((a) => a.check.revision === revision))
+        throw new WatchHold();
+      assertSafeDiffContent(text);
+
+      return text;
+    },
+  };
+
+  return {
+    adapter,
+    privateChecks,
+    sync,
+    reviewEvidence,
+    verifyWatch,
+    verifyAttempts,
+    publication,
+    investigations,
+  };
 }
 
 export type WatchDirectory = Pick<BotSourceDirectory, "register" | "githubWatch" | "read">;

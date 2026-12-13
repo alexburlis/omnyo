@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { turnScope } from "@omnyo/domain";
 import { eq } from "drizzle-orm";
@@ -15,6 +18,8 @@ import {
   listEnvironments,
   assertNativeSessionScope,
 } from "@omnyo/db";
+import { createInvestigationService } from "../../src/services/threads/pr-investigation-service.js";
+import { workAssignmentCore } from "../../src/services/threads/work-assignments.js";
 import { createPrivateAskRuntime } from "../../src/services/threads/private-ask.js";
 import { createBotSourceRegistry } from "../../src/services/plugins/bot-source-registry.js";
 import { installFakePersonalWorkspaceProvider } from "../helpers/environment-provider.js";
@@ -73,9 +78,42 @@ it.runIf(process.platform === "darwin")(
     withTestHarness(async (h) => {
       const { host, session } = seedHostSession(h.deps);
 
+      const root = join(await realpath(h.deps.config.dataDir), "web");
+      await mkdir(root);
+
+      const git = (...args: string[]) =>
+        execFileSync(
+          "/usr/bin/git",
+          [
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            ...args,
+          ],
+          {
+            cwd: root,
+            env: {
+              PATH: "/usr/bin:/bin",
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL: "/dev/null",
+            },
+            encoding: "utf8",
+          },
+        ).trim();
+
+      git("init", "--initial-branch=main");
+      git("remote", "add", "origin", "https://github.com/acme/web.git");
+      git("commit", "--allow-empty", "-m", "Green base");
+      git("switch", "-c", "feature");
+      await writeFile(join(root, "log"), "broken\n");
+      git("add", "log");
+      git("commit", "-m", "Lint failure");
+      const sha = git("rev-parse", "HEAD");
+
       const { project } = seedProjectWithSource(h.deps, {
         hostId: host.id,
-        path: "/fixture",
+        path: root,
       });
 
       ensureCoordinatorStoreId(h.db);
@@ -101,7 +139,7 @@ it.runIf(process.platform === "darwin")(
       const { api, harness } = fake;
 
       try {
-        const [automation, personal, codex] = await Promise.all([
+        const [automation, personal, codex, gitHost] = await Promise.all([
           vi.importActual<{ default(api: PluginApi): Promise<void> }>(
             path("automations/src/server"),
           ),
@@ -109,10 +147,18 @@ it.runIf(process.platform === "darwin")(
             path("environment-personal-workspace/host"),
           ),
           vi.importActual<HostModule>(path("provider-codex/src/host")),
+          vi.importActual<HostModule>(
+            new URL(
+              "../../../../standalone-plugins/workspace-github/host.ts",
+              import.meta.url,
+            ).pathname,
+          ),
         ]);
 
         const ids = [
           "automations",
+          "workspace-github",
+          "tasks",
           "provider-codex",
           "account-pool",
           "environment-personal-workspace",
@@ -122,7 +168,7 @@ it.runIf(process.platform === "darwin")(
           id,
           sourceKind: "builtin" as const,
           sourceBuiltinName: id,
-          version: "0.1.0",
+          version: id === "workspace-github" ? "0.2.3" : "0.1.0",
           activeArtifactId: null,
           installedAt: 1,
           enabled: true,
@@ -142,6 +188,26 @@ it.runIf(process.platform === "darwin")(
         });
 
         const runtime = createPrivateAskRuntime(h.deps, registry);
+
+        const investigations = createInvestigationService(h.deps, runtime);
+
+        const activateInvestigation = new Map<string, () => void>();
+
+        const port = (id: string, plugin: PluginApi) =>
+          investigations.bind(
+            id,
+            () => plugin,
+            () => {},
+            () => ({ actor: "github/owner", userId: "local-owner" }),
+            (f) => {
+              activateInvestigation.set(id, f);
+              f();
+            },
+          );
+
+        let investigating = false;
+        let fixing = false;
+        let rerunDuringReply: (() => void) | undefined;
 
         const core = runtime.bind(() => ({
           actor: "automations/owner",
@@ -169,6 +235,32 @@ it.runIf(process.platform === "darwin")(
                 expect(runtime.route(route.sessionId)).toEqual(route);
                 expect(instructions).toBe("Review selected evidence");
                 turns.push(input);
+
+                if (investigating) {
+                  rerunDuringReply?.();
+
+                  const message = JSON.stringify(
+                    fixing
+                      ? { changes: [{ file: "log", content: "fixed\n" }] }
+                      : {
+                          observed: "lint failed",
+                          likelyCause: "A lint rule",
+                          uncertainty: "No full log",
+                          next: "Inspect the rule",
+                          classification: "insufficient-evidence",
+                        },
+                  );
+
+                  return new Response(
+                    "data: " +
+                      JSON.stringify({
+                        type: "response.output_text.delta",
+                        delta: message,
+                      }) +
+                      '\n\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n',
+                    { headers: { "content-type": "text/event-stream" } },
+                  );
+                }
 
                 return new Response(
                   'data: {"type":"response.output_text.delta","delta":"Verified reply"}\n\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n',
@@ -198,6 +290,7 @@ it.runIf(process.platform === "darwin")(
               ...api,
               experimental_botSources: registration.directory,
               experimental_botSubmissions: core,
+              experimental_investigations: port(row.id, api),
             });
           }
 
@@ -221,7 +314,11 @@ it.runIf(process.platform === "darwin")(
               return { ok: true, result: { output: { removed: false } } };
 
             const entry =
-              command.pluginId === "provider-codex" ? codex : personal;
+              command.pluginId === "provider-codex"
+                ? codex
+                : command.pluginId === "workspace-github"
+                  ? gitHost
+                  : personal;
 
             const output = await entry.default.handlers[command.method]!(
               command.input,
@@ -497,6 +594,652 @@ it.runIf(process.platform === "darwin")(
           ),
         ).toThrow();
         await verifyImporter(nativeId, exclusions);
+        investigating = true;
+
+        let attempt = 1;
+        const projectId = project.id;
+
+        const repo = {
+          private: false,
+          visibility: "public",
+          id: 37,
+          owner: { id: 42 },
+          full_name: "acme/web",
+        };
+
+        const sdk = {
+          projects: {
+            list: async () => [
+              {
+                id: projectId,
+                name: "Web",
+                kind: "standard",
+                sources: [{ type: "local_path", hostId: host.id, path: root }],
+              },
+            ],
+          },
+          hosts: { list: async () => [{ id: host.id, status: "connected" }] },
+          system: { config: async () => ({ primaryHostId: host.id }) },
+          plugins: {
+            list: async () => ({ plugins: [] }),
+            getSettings: async () => ({ ok: true, schema: {}, values: {} }),
+          },
+        };
+
+        const github = createFakePluginHost({
+          pluginId: "workspace-github",
+          sdk,
+          settings: { connection: "personal" },
+          experimental_callHostRpc: async (call) => {
+            if (call.method === "authStatus")
+              return { state: "ready", error: null };
+
+            if (call.method === "discover")
+              return {
+                repos: [{ repo: repo.full_name, path: root }],
+                problems: [],
+              };
+            const { args } = call.input as { args: string[] };
+            const endpoint = args[1]!;
+            const json = (data: unknown) => ({ stdout: JSON.stringify(data) });
+
+            if (endpoint === "user") return json({ id: 9, login: "dev" });
+
+            if (endpoint === "repos/acme/web") return json(repo);
+
+            if (endpoint.startsWith("repos/acme/web/pulls/84/files?"))
+              return json([
+                { filename: "log", patch: "@@ -0,0 +1 @@\n+broken" },
+              ]);
+
+            if (endpoint === "repos/acme/web/pulls/84")
+              return json({
+                number: 84,
+                node_id: "pr",
+                head: { repo, ref: "feature", sha },
+                base: { repo },
+                state: "open",
+                draft: false,
+                merged: false,
+                updated_at: "2026-10-14T01:00:00Z",
+              });
+
+            if (endpoint.includes("/actions/runs?"))
+              return json({
+                total_count: 1,
+                workflow_runs: [
+                  {
+                    id: 14,
+                    head_branch: "feature",
+                    head_sha: sha,
+                    head_repository: repo,
+                    workflow_id: 5,
+                    run_number: 6,
+                    run_attempt: attempt,
+                    check_suite_id: 29,
+                    status: "completed",
+                    conclusion: "failure",
+                  },
+                ],
+              });
+
+            if (endpoint.includes("/actions/runs/14/jobs?"))
+              return json({
+                total_count: 1,
+                jobs: [
+                  {
+                    id: attempt,
+                    run_id: 14,
+                    run_attempt: attempt,
+                    head_sha: sha,
+                    name: "lint",
+                    status: "completed",
+                    conclusion: "failure",
+                    check_run_url:
+                      "https://api.github.com/repos/acme/web/check-runs/" +
+                      (90 + attempt),
+                    steps: [
+                      { name: "Run lint", number: 3, conclusion: "failure" },
+                    ],
+                  },
+                ],
+              });
+
+            if (
+              endpoint.includes("/check-runs/91/annotations?") ||
+              endpoint.includes("/check-runs/92/annotations?")
+            )
+              return json([
+                {
+                  annotation_level: "failure",
+                  message: "Fixture missing",
+                  path: "log",
+                  start_line: 1,
+                },
+                {
+                  annotation_level: "notice",
+                  message: "Unrelated",
+                  path: "other",
+                  start_line: 2,
+                },
+              ]);
+
+            if (endpoint.includes("/check-runs?"))
+              return json({ total_count: 0, check_runs: [] });
+
+            if (endpoint.includes("/statuses?")) return json([]);
+            throw new Error("Unreviewed operation");
+          },
+        });
+
+        const tasks = createFakePluginHost({ pluginId: "tasks", sdk });
+
+        try {
+          const internal = (pluginId: string) => ({
+            experimental_caller: { kind: "plugin" as const, pluginId },
+          });
+
+          github.harness.sdk.stub(
+            "plugins.callRpc",
+            async ({ pluginId, method, input }) => {
+              if (
+                pluginId === "state-machines" &&
+                method === "sm_github_overlap"
+              )
+                return { ok: true, value: false };
+
+              if (method !== "resolveGithubLaunchIntent")
+                throw new Error(method);
+
+              return (pluginId === "tasks" ? tasks.harness : harness).callRpc(
+                method,
+                input,
+                internal("workspace-github"),
+              );
+            },
+          );
+
+          let interruptAttach = false;
+
+          for (const [client, plugin] of [
+            [harness, "automations"],
+            [tasks.harness, "tasks"],
+          ] as const) {
+            client.sdk.stub("plugins.callRpc", async ({ method, input }) => {
+              const command: unknown = input;
+
+              if (
+                method === "githubLaunch" &&
+                interruptAttach &&
+                command &&
+                typeof command === "object" &&
+                "action" in command &&
+                command.action === "attach"
+              ) {
+                interruptAttach = false;
+                throw new Error("Interrupted before attachment");
+              }
+
+              return github.harness.callRpc(method, input, internal(plugin));
+            });
+          }
+
+          const activate = async (
+            client: PluginApi,
+            plugin: string,
+            filename: string,
+          ) => {
+            const row = rows.find((r) => r.id === plugin)!;
+            const registration = registry.candidate(row, row);
+
+            const mod = await vi.importActual<{
+              default(api: PluginApi): Promise<void>;
+            }>(
+              new URL("../../../../" + filename + ".ts", import.meta.url)
+                .pathname,
+            );
+
+            await mod.default({
+              ...client,
+              experimental_botSources: registration.directory,
+              experimental_investigations: port(plugin, client),
+            });
+            registration.bind(row, row.id + "-build");
+          };
+
+          Object.defineProperty(github.api.server, "experimental_githubApp", {
+            configurable: true,
+            value: {
+              status: async () => ({
+                connected: false,
+                personalFallbackAllowed: true,
+                appSlug: null,
+                repositories: [],
+              }),
+            },
+          });
+          await activate(
+            github.api,
+            "workspace-github",
+            "standalone-plugins/workspace-github/server",
+          );
+          const watchKey = { projectId, operationId: "checks", revision: 1 };
+          await rpc("bot_access_save", {
+            ...watchKey,
+            required: true,
+            scope: {
+              profileId: "bot-0",
+              workspaceId: "workspace",
+              assignmentId: "a",
+              generation: 1,
+              assignmentRevision: 1,
+              audience: "private",
+              hostId: host.id,
+              operation: "github.checks.read",
+              resourceId: "github:37:acme/web#84",
+              organizationId: "42",
+              accountId: "personal:9",
+              purpose: "Watch CI",
+              unattended: true,
+              rule: null,
+            },
+          });
+
+          const permission = (await rpc("bot_access_review", watchKey)) as {
+            connection: { reviewId: string };
+          };
+
+          const { grant } = (await rpc("bot_access_allow", {
+            ...watchKey,
+            reviewId: permission.connection.reviewId,
+            duration: "project",
+            expiresAt: Date.now() + 3600000,
+          })) as { grant: { id: string; revision: number } };
+
+          const watch = (await github.harness.callRpc(
+            "privateChecks",
+            {
+              repo: repo.full_name,
+              number: 84,
+              projectId,
+              command: {
+                kind: "watch",
+                projectId,
+                grantId: grant.id,
+                grantRevision: grant.revision,
+              },
+            },
+            ctx,
+          )) as {
+            watches: {
+              watchId: string;
+              epoch: number;
+              evidence: { checks: { revision: string }[] };
+            }[];
+          };
+
+          const { watchId, epoch, evidence } = watch.watches[0]!;
+          const revision = evidence.checks[0]!.revision;
+
+          async function allowEvidence(kind: "diff" | "logs") {
+            const evidenceKey = { ...watchKey, operationId: kind };
+            await rpc("bot_access_save", {
+              ...evidenceKey,
+              required: true,
+              scope: {
+                profileId: "bot-0",
+                workspaceId: "workspace",
+                assignmentId: "a",
+                generation: 1,
+                assignmentRevision: 1,
+                audience: "private",
+                hostId: host.id,
+                operation: "github." + kind + ".read",
+                resourceId: "github:37:acme/web#84",
+                organizationId: "42",
+                accountId: "personal:9",
+                purpose: "private-ask",
+                unattended: false,
+                rule: null,
+              },
+            });
+
+            const evidencePermission = (await rpc(
+              "bot_access_review",
+              evidenceKey,
+            )) as { connection: { reviewId: string } };
+
+            await rpc("bot_access_allow", {
+              ...evidenceKey,
+              reviewId: evidencePermission.connection.reviewId,
+              duration: "project",
+              expiresAt: Date.now() + 3600000,
+            });
+          }
+
+          const selection = {
+            watchId,
+            head: sha,
+            revision,
+            epoch,
+            home: false,
+          };
+
+          const edit = (action: object) =>
+            github.harness.callRpc(
+              "privateInvestigation",
+              { ...selection, action },
+              ctx,
+            );
+
+          expect(await edit({ kind: "review" })).toMatchObject({
+            kind: "held",
+          });
+          await allowEvidence("logs");
+
+          const run = async (taskId?: string) => {
+            const selection = {
+              watchId,
+              epoch,
+              revision,
+              head: sha,
+              home: !!taskId,
+              taskId,
+            };
+
+            const invoke = (action: object) =>
+              github.harness.callRpc(
+                "privateInvestigation",
+                { ...selection, action },
+                ctx,
+              );
+
+            const preview = (await invoke({ kind: "review" })) as {
+              review: { decisionId: string };
+            };
+
+            expect(preview).toMatchObject({ kind: "finding", head: sha });
+
+            const decision = {
+              kind: "diagnose",
+              decisionId: preview.review.decisionId,
+            };
+
+            interruptAttach = true;
+
+            const pending = () =>
+              github.api.storage
+                .database()
+                .prepare(
+                  "SELECT count(*) FROM github_launch_claims WHERE state!='settled'",
+                )
+                .pluck()
+                .get();
+
+            const count = turns.length;
+            await expect(invoke(decision)).rejects.toThrow(
+              "Interrupted before attachment",
+            );
+            expect(pending()).toBe(1);
+            expect(turns).toHaveLength(count + 1);
+
+            activateInvestigation.get(taskId ? "tasks" : "workspace-github")!();
+            await vi.waitFor(() => expect(pending()).toBe(0));
+            expect(turns).toHaveLength(count + 1);
+            const report = await invoke({ kind: "status" });
+            expect(report).toMatchObject({
+              kind: "report",
+              head: sha,
+              report: {
+                observed: "lint failed",
+                reproduction: { kind: "skipped" },
+              },
+            });
+            expect(await invoke(decision)).toEqual(report);
+            expect(await invoke({ kind: "status" })).toEqual(report);
+          };
+
+          await run();
+          expect(turns).toHaveLength(3);
+          expect(turns[2]).toContain("Run lint");
+          expect(turns[2]).toContain("Fixture missing");
+          expect(turns[2]).not.toContain("Unrelated");
+          expect(turns[2]).not.toContain(selected);
+          Object.assign(tasks.api.experimental_team!, {
+            workAssignments: workAssignmentCore(h.db, () => {}),
+          });
+          await activate(tasks.api, "tasks", "plugins/tasks/server");
+
+          const plan = {
+            kind: "prepare-edit",
+            file: "log",
+            test: [
+              "/bin/dash",
+              "-c",
+              'read -r line < log && test "$line" = fixed',
+            ],
+          };
+
+          expect(await edit(plan)).toMatchObject({ kind: "held" });
+          await allowEvidence("diff");
+
+          const approval = (await edit(plan)) as {
+            edit: { decisionId: string };
+          };
+
+          expect(approval).toMatchObject({
+            kind: "report",
+            edit: { files: ["log"], tests: [plan.test] },
+          });
+          expect(turns).toHaveLength(3);
+          fixing = true;
+          const fix = { kind: "fix", decisionId: approval.edit.decisionId };
+
+          const patch = (await edit(fix)) as {
+            retained: string;
+            diffDigest: string;
+            tree: string;
+          };
+
+          expect(patch).toMatchObject({
+            kind: "patch",
+            head: sha,
+            outcome: "completed",
+            files: ["log"],
+            tests: [{ argv: plan.test, tree: patch.tree, outcome: "passed" }],
+          });
+          expect(await edit(fix)).toEqual(patch);
+
+          const saved = await readFile(
+            join(patch.retained, patch.diffDigest + ".patch"),
+            "utf8",
+          );
+
+          expect(hash(saved)).toBe(patch.diffDigest);
+          expect(saved).toContain("+fixed");
+          expect(await readFile(join(root, "log"), "utf8")).toBe("broken\n");
+          expect(git("status", "--porcelain")).toBe("");
+          expect(turns).toHaveLength(4);
+          fixing = false;
+          expect(
+            tasks.api.storage
+              .database()
+              .prepare("SELECT count(*) FROM tasks")
+              .pluck()
+              .get(),
+          ).toBe(0);
+
+          const work = (method: string, input: unknown) =>
+            tasks.harness.callRpc(method, input, ctx);
+
+          const created = (await work("createProject", {
+            name: "Web",
+            prefix: "WEB",
+            color: "blue",
+            linkedAppProjectId: projectId,
+          })) as { project: { id: string } };
+
+          const publish = async (action: object) => {
+            const { request } = (await work("workReview", {
+              projectId: created.project.id,
+              appProjectId: projectId,
+              action,
+            })) as { request: string };
+
+            return work("workAccept", { request }) as Promise<{
+              taskId: string;
+            }>;
+          };
+
+          const { taskId } = await publish({
+            kind: "create",
+            title: "Check lint",
+            summary: null,
+            owner: null,
+            milestone: null,
+            proposal: "bot-0",
+            source: {
+              kind: "finding",
+              head: sha,
+              watchId,
+              epoch,
+              selected: [revision],
+            },
+          });
+
+          await publish({ kind: "assign", taskId, profileId: "bot-0" });
+          expect(turns).toHaveLength(4);
+          expect(
+            await work("workChoices", {
+              taskId,
+              appProjectId: projectId,
+              projectId: created.project.id,
+            }),
+          ).toMatchObject({
+            findings: [
+              {
+                head: sha,
+                pull: { repo: repo.full_name, number: 84 },
+                checks: [{ revision }],
+              },
+            ],
+          });
+          await run(taskId);
+          expect(turns).toHaveLength(5);
+          expect(
+            db
+              .prepare("SELECT count(*) FROM bot_investigation_callbacks")
+              .pluck()
+              .get(),
+          ).toBe(1);
+          expect(await inspect()).toMatchObject({
+            investigationCallbacks: [
+              { head: sha, summary: "lint failed", historical: false },
+            ],
+          });
+          expect(
+            tasks.api.storage
+              .database()
+              .prepare("SELECT state FROM task_bot_attempts")
+              .pluck()
+              .all(),
+          ).toEqual(["settled"]);
+          expect(
+            JSON.stringify(
+              tasks.api.storage.database().prepare("SELECT * FROM tasks").all(),
+            ),
+          ).not.toContain("A lint rule");
+          expect(
+            h.db.$client
+              .prepare(
+                "SELECT count(*) FROM bot_investigation_completions WHERE settlement_id IS NOT NULL",
+              )
+              .pluck()
+              .get(),
+          ).toBe(3);
+          expect(
+            github.api.storage
+              .database()
+              .prepare("SELECT state FROM github_launch_claims")
+              .pluck()
+              .all(),
+          ).toEqual(["settled", "settled", "settled"]);
+
+          const next = (await edit({ kind: "retry" })) as {
+            review: { decisionId: string };
+          };
+
+          attempt++;
+          expect(
+            await edit({
+              kind: "diagnose",
+              decisionId: next.review.decisionId,
+            }),
+          ).toMatchObject({ kind: "held" });
+          expect(turns).toHaveLength(5);
+          expect(
+            github.api.storage
+              .database()
+              .prepare(
+                "SELECT count(*) FROM github_launch_claims WHERE state!='settled'",
+              )
+              .pluck()
+              .get(),
+          ).toBe(0);
+
+          const fresh = (await github.harness.callRpc(
+            "privateChecks",
+            {
+              repo: repo.full_name,
+              number: 84,
+              projectId,
+              command: { kind: "status" },
+            },
+            ctx,
+          )) as typeof watch;
+
+          const changed = {
+            ...selection,
+            revision: fresh.watches[0]!.evidence.checks[0]!.revision,
+          };
+
+          expect(changed.revision).not.toBe(revision);
+
+          const invoke = (action: object) =>
+            github.harness.callRpc(
+              "privateInvestigation",
+              { ...changed, action },
+              ctx,
+            );
+
+          const again = (await invoke({ kind: "review" })) as typeof next;
+          rerunDuringReply = () => {
+            attempt = 3;
+          };
+
+          const historical = await invoke({
+            kind: "diagnose",
+            decisionId: again.review.decisionId,
+          });
+
+          expect(historical).toMatchObject({
+            kind: "report",
+            historical: true,
+            head: sha,
+            checks: [{ attempt: 2 }],
+          });
+          expect(await invoke({ kind: "status" })).toEqual(historical);
+          await expect(invoke(plan)).rejects.toThrow();
+          expect(turns).toHaveLength(6);
+          expect(await inspect()).toMatchObject({
+            investigationCallbacks: [{ head: sha, historical: true }],
+          });
+        } finally {
+          await tasks.harness.dispose();
+          await github.harness.dispose();
+        }
+
+        const beforeRevocation = calls.length;
         beforePlacementAck = () =>
           rpc("bot_access_revoke", {
             ...key,
@@ -515,7 +1258,7 @@ it.runIf(process.platform === "darwin")(
           { phase: "restricted", question: null },
           { phase: "restricted", answer: null },
         ]);
-        expect(calls.slice(7)).toEqual([
+        expect(calls.slice(beforeRevocation)).toEqual([
           "protectedEmpty",
           "retireProtectedEmpty",
         ]);
@@ -524,12 +1267,12 @@ it.runIf(process.platform === "darwin")(
             .select()
             .from(environments)
             .all()
-            .every((row) => row.status === "destroyed"),
-        ).toBe(true);
+            .filter((row) => row.status !== "destroyed"),
+        ).toHaveLength(1);
         await expect(
           ask({ ...draft, operationKey: randomUUID() }),
         ).rejects.toThrow();
-        expect(turns).toHaveLength(2);
+        expect(turns).toHaveLength(6);
       } finally {
         await harness.dispose();
       }

@@ -5,6 +5,7 @@ import {
   useRealtime,
   useRpc,
 } from "@omnyo/plugin-sdk/app";
+import { InvestigationEntry } from "./investigation-entry.js";
 import { Button } from "@omnyo/shared-ui/button";
 import type {
   watchContract,
@@ -14,7 +15,7 @@ import type {
   WatchView,
 } from "../bot-watch-contract.js";
 
-type Pull = Pick<WatchInput, "repo" | "number">;
+type Pull = Pick<WatchInput, "repo" | "number"> & { taskId?: string | undefined };
 
 const control =
   "min-h-7 max-sm:min-h-11 pointer-coarse:min-h-11 h-auto max-w-full whitespace-normal text-xs";
@@ -24,10 +25,12 @@ function format(at: number | null) {
 }
 
 function Findings({
+  taskId,
   row,
   busy,
   send,
 }: {
+  taskId?: string | undefined;
   row: WatchRow;
   busy: boolean;
   send: (command: WatchCommand) => void;
@@ -138,6 +141,22 @@ function Findings({
                     </Button>
                   )}
                 </div>
+                {active &&
+                  !row.reviewRequired &&
+                  !row.hold &&
+                  !evidence.draft &&
+                  check.failure &&
+                  !check.dismissed && (
+                    <InvestigationEntry
+                      taskId={taskId}
+                      watchId={watchId}
+                      head={evidence.head}
+                      epoch={epoch}
+                      revision={check.revision}
+                      history={false}
+                      name={check.name + " · Attempt " + check.attempt}
+                    />
+                  )}
               </li>
             ))}
           </ul>
@@ -155,6 +174,17 @@ function Findings({
                     {c.name} · {c.provider} · Attempt {c.attempt} · {c.conclusion}{" "}
                     {c.dismissed ? "· Dismissed" : ""} · {format(c.observedAt)} ·{" "}
                     <code>{c.head}</code>
+                    {c.failure && (
+                      <InvestigationEntry
+                        taskId={taskId}
+                        watchId={watchId}
+                        head={c.head}
+                        epoch={epoch}
+                        revision={c.revision}
+                        history
+                        name={c.name + " · Attempt " + c.attempt}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>
@@ -232,7 +262,7 @@ type State =
   | { kind: "failed" }
   | { kind: "ready" | "saving"; view: WatchView };
 
-function WatchPanel({ repo, number, projectId }: Pull & { projectId: string | null }) {
+function WatchPanel({ repo, number, projectId, taskId }: Pull & { projectId: string | null }) {
   const rpc = useRpc<typeof watchContract>();
   const [state, setState] = useState<State>({ kind: "loading" });
   const [selected, select] = useState("");
@@ -367,15 +397,15 @@ function WatchPanel({ repo, number, projectId }: Pull & { projectId: string | nu
         </div>
       )}
       {view?.watches.map((row) => (
-        <Findings key={row.watchId} row={row} busy={saving} send={send} />
+        <Findings taskId={taskId} key={row.watchId} row={row} busy={saving} send={send} />
       ))}
     </div>
   );
 }
 
-export function PrivateChecks({ repo, number }: Pull) {
+export function PrivateChecks({ repo, number, taskId }: Pull) {
   const { projectId } = experimental_useScope();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!taskId);
   const toggle = useRef<HTMLButtonElement>(null);
   const id = useId();
 
@@ -418,6 +448,7 @@ export function PrivateChecks({ repo, number }: Pull) {
       <div id={id} hidden={!open}>
         {open && (
           <WatchPanel
+            taskId={taskId}
             key={JSON.stringify([repo, number, projectId])}
             repo={repo}
             number={number}

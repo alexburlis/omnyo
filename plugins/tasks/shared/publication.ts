@@ -94,6 +94,12 @@ const choices = z.strictObject({
   profiles: z.array(z.strictObject({ id, name: id })),
   findings: z.array(
     z.strictObject({
+      pull: z
+        .strictObject({
+          repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+          number: z.int().positive(),
+        })
+        .optional(),
       watchId: id,
       head: id,
       epoch: z.int().positive(),
@@ -106,7 +112,11 @@ export type PublicationChoices = z.infer<typeof choices>;
 
 export const publicationContract = defineRpcContract({
   workChoices: {
-    input: z.strictObject({ appProjectId: id, projectId: id }),
+    input: z.strictObject({
+      appProjectId: id,
+      projectId: id,
+      taskId: id.optional(),
+    }),
     output: choices.nullable(),
   },
   workReview: { input: workIntent, output: workPreview },

@@ -2606,6 +2606,7 @@ export interface WorkPublicationSources {
     | (WorkPublicationTarget & {
         issuer: "workspace-github";
         consumer: "tasks";
+        pull?: { repo: string; number: number };
         watchId: string;
         head: string;
         epoch: number;
@@ -2751,6 +2752,7 @@ export type PluginSdk = Omit<OmnyoSdk, "threads"> & {
  */
 export interface PluginApi {
   /** Optional on older coordinators. Only the active bundled Automations can resolve sources. */
+  readonly experimental_investigations?: import("./investigations.js").InvestigationApi;
   readonly experimental_botSources?: BotSourceDirectory;
   readonly experimental_botRuns?: {
     list(projectId: string | null): BotRunStatus[];

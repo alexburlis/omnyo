@@ -1,0 +1,234 @@
+import type { BotIntent } from "@omnyo/domain";
+import type Database from "better-sqlite3";
+import type { ExperimentalPluginRpcHandlerContext } from "./rpc-contract.js";
+import type { BotSourceScope, WorkAttemptBinding } from "./backend-contract.js";
+
+import { z } from "zod";
+
+const id = z.string().min(1);
+
+const scope = z.strictObject({
+  decisionId: id,
+  host: id,
+  model: id,
+  reads: z.int().positive(),
+  wallMs: z.int().positive(),
+  destination: id,
+});
+
+const check = z.strictObject({
+  name: id,
+  attempt: z.int().nonnegative(),
+  url: z.url({ protocol: /^https$/, hostname: /^github\.com$/ }),
+  revision: id,
+});
+
+const context = z.strictObject({
+  project: id,
+  bot: id,
+  repo: id,
+  prNumber: z.int().positive(),
+  head: id,
+  checks: z.array(check).min(1),
+});
+
+const argv = z.array(id);
+
+const test = z.strictObject({ argv, outcome: id, tree: id });
+
+const report = z.strictObject({
+  kind: z.literal("report").optional(),
+  observed: id,
+  likelyCause: id,
+  uncertainty: id,
+  next: id,
+  classification: id,
+  reproduction: z.union([
+    z.strictObject({ kind: z.literal("skipped"), reason: id }),
+    z.strictObject({
+      kind: z.enum(["reproduced", "not-reproduced"]),
+      command: test,
+    }),
+  ]),
+});
+
+export const investigationView = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("held"), reason: id, recovery: id }),
+  context.extend({
+    kind: z.literal("finding"),
+    review: scope,
+    checkout: id.nullable(),
+    evidence: z.array(id),
+  }),
+  context.extend({
+    kind: z.literal("running"),
+    mode: z.enum(["diagnose", "fix"]),
+    destination: id,
+  }),
+  context.extend({
+    kind: z.literal("report"),
+    report,
+    historical: z.boolean(),
+    canShare: z.boolean(),
+    editHold: id.optional(),
+    edit: scope
+      .extend({
+        checkout: id,
+        files: z.array(id),
+        tests: z.array(argv),
+        retain: id,
+      })
+      .nullable(),
+  }),
+  context.extend({
+    kind: z.literal("patch"),
+    files: z.array(id),
+    tree: id,
+    diffDigest: id,
+    retained: id,
+    tests: z.array(test),
+    outcome: z.enum(["completed", "failed", "stopped"]),
+    historical: z.boolean(),
+  }),
+]);
+
+export type InvestigationView = z.infer<typeof investigationView>;
+
+export type InvestigationAction = {
+  watchId: string;
+  head: string;
+  revision: string;
+  epoch: number;
+  taskId?: string | undefined;
+  home?: boolean | undefined;
+  action:
+    | { kind: "review" | "status" | "retry" }
+    | { kind: "diagnose" | "fix"; decisionId: string }
+    | { kind: "prepare-edit"; file: string; test: string[] };
+};
+
+export type InvestigationCheck = {
+  name: string;
+  stream: string;
+  provider: "actions" | "check" | "status";
+  id: number;
+  runId: number;
+  attempt: number;
+  revision: string;
+  conclusion: string;
+  pending: boolean;
+  url: string;
+};
+
+export interface InvestigationWatch {
+  scope: BotSourceScope;
+  grantId: string;
+  grantRevision: number;
+  connectionRevision: string;
+  target: { repositoryId: number; repo: string; number: number };
+  head: string;
+  epoch: number;
+  ready: boolean;
+  checks: InvestigationCheck[];
+}
+
+export type InvestigationAccess = {
+  role: string;
+  roleRevision: number;
+  profileId: string;
+  model: string;
+  reasoning: string;
+  name: string;
+  grants: BotIntent["grants"];
+  home: string | null;
+};
+
+export type InvestigationOwner =
+  | {
+      kind: "automations";
+      access(
+        scope: BotSourceScope,
+        edit: boolean,
+        logs: boolean,
+        connectionRevision: string,
+      ): InvestigationAccess | null;
+      consume(grants: BotIntent["grants"]): void;
+      readable(grants: BotIntent["grants"], scope: BotSourceScope): boolean;
+    }
+  | {
+      kind: "tasks";
+      assignment(
+        taskId: string,
+        scope: BotSourceScope,
+        checkUrl: string,
+      ): number | null;
+      bindPrivateAttempt(
+        binding: WorkAttemptBinding,
+        details: {
+          profileId: string;
+          intent: string;
+          submission: string;
+          destination: string;
+        },
+      ): void;
+      assertAttempt(binding: WorkAttemptBinding): void;
+      settlePrivateAttempt(binding: WorkAttemptBinding): void;
+    };
+
+export type InvestigationIssuer = {
+  inspect(owner: string, watch: string): InvestigationWatch | null;
+  verify(
+    owner: string,
+    watch: string,
+    head: string,
+    epoch: number,
+    revisions: string[],
+  ): Promise<void>;
+  read(
+    owner: string,
+    watch: string,
+    revision: string,
+    kind: "log" | "diff",
+    file?: string,
+  ): Promise<string>;
+};
+
+export type InvestigationUpdate = {
+  head: string;
+  check: string;
+  repo: string;
+  prNumber: number;
+  historical: boolean;
+  summary: string;
+  url: string;
+};
+
+export interface InvestigationApi {
+  callbacks(thread: string): InvestigationUpdate[];
+  registerOwner(db: Database.Database, registration: InvestigationOwner): void;
+  registerIssuer(issuer: InvestigationIssuer): void;
+  review(
+    input: InvestigationAction,
+    context: ExperimentalPluginRpcHandlerContext,
+  ): Promise<InvestigationView>;
+}
+
+export function investigationMigration(source: "automations" | "tasks") {
+  const table =
+    source === "automations"
+      ? "bot_pr_investigations"
+      : "task_bot_investigations";
+
+  return `CREATE TABLE ${table} (
+    operation_id TEXT PRIMARY KEY, intent TEXT NOT NULL, digest TEXT NOT NULL,
+    decision_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0
+  ); CREATE TABLE ${table}_reviews(
+    decision_id TEXT PRIMARY KEY, intent TEXT NOT NULL, expires INTEGER NOT NULL, approved INTEGER NOT NULL DEFAULT 0
+  );`;
+}
+
+export const investigationCallbackMigration = `
+  CREATE TABLE bot_investigation_callbacks (
+    delivery_id TEXT PRIMARY KEY, binding TEXT NOT NULL, home_id TEXT NOT NULL, reference TEXT, receipt_id TEXT
+  );
+`;

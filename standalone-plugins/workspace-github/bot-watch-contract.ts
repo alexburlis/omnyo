@@ -1,4 +1,4 @@
-import { defineRpcContract } from "@omnyo/plugin-sdk";
+import { defineRpcContract, investigationView } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 
 const id = z.string().min(1).max(256);
@@ -75,6 +75,26 @@ const view = z.strictObject({
 });
 
 export const watchContract = defineRpcContract({
+  privateInvestigation: {
+    input: z.strictObject({
+      watchId: id,
+      head: id,
+      revision: id,
+      epoch: z.int().positive(),
+      taskId: id.optional(),
+      home: z.boolean().optional(),
+      action: z.union([
+        z.strictObject({ kind: z.enum(["review", "retry", "status"]) }),
+        z.strictObject({ kind: z.enum(["diagnose", "fix"]), decisionId: z.uuid() }),
+        z.strictObject({
+          kind: z.literal("prepare-edit"),
+          file: z.string().trim().min(1).max(1024),
+          test: z.array(z.string().min(1).max(1024)).min(1).max(64),
+        }),
+      ]),
+    }),
+    output: investigationView,
+  },
   privateChecks: {
     input: z.strictObject({
       repo: z.string().max(140),

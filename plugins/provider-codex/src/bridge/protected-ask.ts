@@ -1,3 +1,4 @@
+import { experimental_privateAskHostContract as privateContract } from "@omnyo/plugin-sdk/host";
 import { spawn } from "node:child_process";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
@@ -14,6 +15,9 @@ import {
 const confinement = z.strictObject({
   kind: z.literal("private-ask"),
   operationId: z.uuid(),
+  investigation:
+    privateContract.preparePrivateTurn.input.shape.intent.shape
+      .executionConfinement,
   manifestDigest: z.string().regex(/^[a-f0-9]{64}$/),
   hostId: z.string().min(1),
   identity: z.string().min(1),
@@ -110,6 +114,13 @@ export async function runConfinedAsk(
   },
 ) {
   const scope = Object.freeze(confinement.parse(request.executionConfinement));
+
+  if (
+    scope.investigation &&
+    (scope.investigation.intentDigest !== scope.manifestDigest ||
+      request.sources.length)
+  )
+    throw new Error(unsupported);
 
   const options: CodexSessionOptions = {
     executionConfinement: scope,

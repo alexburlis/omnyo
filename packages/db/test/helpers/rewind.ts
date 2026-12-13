@@ -233,7 +233,15 @@ function rewindProtectedSubmissions(db: DbConnection): void {
   }
 }
 
+export function dropBotInvestigationReceipts(db: DbConnection): void {
+  dropTables(db, [
+    "bot_investigation_effects",
+    "bot_investigation_completions",
+  ]);
+}
+
 export function dropThreadFailureErrorCodeColumn(db: DbConnection): void {
+  dropBotInvestigationReceipts(db);
   rewindProtectedSubmissions(db);
   dropTables(db, [
     "work_handoffs",

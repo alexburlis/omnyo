@@ -56,6 +56,7 @@ export function createBotSubmissions(
   actor: string,
   resolve: ResolveBotPolicy,
   prepare: PrepareBotGrant,
+  onAccept?: (threadId: string) => void,
 ): BotSubmissionApi & {
   handoff(
     id: string,
@@ -258,6 +259,7 @@ export function createBotSubmissions(
       const { text, threadId } = input;
 
       if (
+        !!onAccept !== !!i.executionConfinement ||
         !text.trim() ||
         i.purpose !== "private-ask" ||
         (i.kind !== "turn" && i.kind !== "child") ||
@@ -354,7 +356,7 @@ export function createBotSubmissions(
         launchedByThreadId: null,
         ownerUserId,
         request,
-        protection: { ledger, actor, intent: i },
+        protection: { ledger, actor, intent: i, onAccept },
       });
       const result = ledger.lookup(actor, i);
 

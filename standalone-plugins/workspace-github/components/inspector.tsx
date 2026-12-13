@@ -782,11 +782,13 @@ function AgentButton({
 }
 
 export function PullInspector({
+  taskId,
   repo,
   number,
   navigation,
   workspaceEnvironmentId = null,
 }: {
+  taskId?: string | undefined;
   repo: string;
   number: number;
   navigation: InspectorNavigation;
@@ -904,7 +906,7 @@ export function PullInspector({
         >
           <ChecksList checks={pull.checks} />
         </Verdict>
-        <PrivateChecks key={pull.url} repo={repo} number={number} />
+        <PrivateChecks taskId={taskId} key={pull.url} repo={repo} number={number} />
         {open && !refreshing && !error && pull.headRefOid ? (
           <LaunchStatus
             key={`${repo}#${number}@${pull.headRefOid}`}

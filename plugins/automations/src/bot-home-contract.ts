@@ -136,6 +136,19 @@ const inspection = z.strictObject({
   paused: z.boolean(),
   profileId: id.optional(),
   homeId: id.nullable(),
+  investigationCallbacks: z
+    .array(
+      z.strictObject({
+        repo: id,
+        prNumber: z.int().positive(),
+        head: id,
+        check: z.string(),
+        url: z.url(),
+        historical: z.boolean(),
+        summary: z.string(),
+      }),
+    )
+    .optional(),
   active: z.boolean(),
   obligations: z.array(z.string()),
   requests: z.array(request),

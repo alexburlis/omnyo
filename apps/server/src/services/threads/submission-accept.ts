@@ -49,6 +49,7 @@ import { createThreadFromRequest } from "./thread-create.js";
 const SUBMISSION_WRITE_BUSY_WAIT_MS = 125;
 
 interface ProtectedAcceptance {
+  onAccept?: ((threadId: string) => void) | undefined;
   ledger: BotLedger;
   actor: string;
   intent: BotIntent;
@@ -334,7 +335,10 @@ async function commitSubmission(
           const accepted = args.create(tx);
           const bot = args.protection;
 
-          if (bot) bot.ledger.bind(tx, bot.actor, bot.intent, accepted);
+          if (bot) {
+            bot.ledger.bind(tx, bot.actor, bot.intent, accepted);
+            bot.onAccept?.(accepted.threadId);
+          }
 
           const row: SubmissionReceiptRow = {
             ...args.key,

@@ -800,7 +800,7 @@ export function toCodexPermissionSettings(
       args.additionalWorkspaceWriteRoots.length ||
       args.gitWritableRoots.length
     )
-      throw new Error("Private Ask cannot grant writable roots.");
+      throw new Error("Private sessions cannot grant writable roots.");
 
     return {
       ...confinedApprovals(args.sandboxControl),

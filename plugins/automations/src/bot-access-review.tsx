@@ -325,6 +325,10 @@ export function AccessRequestEditor({
   >(null);
 
   const ask = operation === "private.ask";
+
+  const investigation =
+    operation === "github.diff.read" || operation === "github.logs.read";
+
   const local = operation === "memory.read";
   const listMemories = useEffectEvent(() => memories?.());
   useEffect(() => {
@@ -393,15 +397,19 @@ export function AccessRequestEditor({
               ...request.scope,
               operation,
               unattended,
-              purpose: ask ? "private-ask" : String(values.get("purpose")),
+              purpose:
+                ask || investigation
+                  ? "private-ask"
+                  : String(values.get("purpose")),
               hostId: String(values.get("hostId") ?? request.scope.hostId),
-              rule: ask
-                ? null
-                : rules
-                  ? selectedRule
-                    ? { id: selectedRule.id, revision: selectedRule.revision }
-                    : null
-                  : request.scope.rule,
+              rule:
+                ask || investigation
+                  ? null
+                  : rules
+                    ? selectedRule
+                      ? { id: selectedRule.id, revision: selectedRule.revision }
+                      : null
+                    : request.scope.rule,
               accountId: local ? "workspace" : String(values.get("accountId")),
               organizationId: ask
                 ? "account-pool"
@@ -446,8 +454,18 @@ export function AccessRequestEditor({
       </label>
       {ask ? (
         <p>
-          Private Ask uses one included Codex account for this project. Only a
-          separate Ask can start a turn.
+          Private Ask uses one included Codex account for this project. Each
+          private question or investigation needs a separate decision.
+        </p>
+      ) : investigation ? (
+        <p>
+          Private investigations only. Read{" "}
+          {operation === "github.diff.read"
+            ? "a selected file diff"
+            : "failure annotations for one selected check"}{" "}
+          from a watched pull request. Use the same account, organization and
+          resource ID as the watch, such as github:37:acme/web#84. This cannot
+          start work or publish changes.
         </p>
       ) : (
         <label className="block">
@@ -475,7 +493,7 @@ export function AccessRequestEditor({
           </select>
         </label>
       )}
-      {!ask && !!rules?.length && (
+      {!ask && !investigation && !!rules?.length && (
         <label>
           Limit to a linked rule
           <select

@@ -1,4 +1,4 @@
-import type { PluginApi } from "@omnyo/plugin-sdk";
+import { investigationMigration, type PluginApi } from "@omnyo/plugin-sdk";
 
 type PluginDatabase = ReturnType<PluginApi["storage"]["database"]>;
 
@@ -437,6 +437,7 @@ export const MIGRATIONS = [
         (SELECT 1 FROM task_bot_assignments a JOIN tasks t ON t.id=a.task_id WHERE t.project_id=OLD.id AND (a.pending IS NOT NULL OR a.profile_id IS NOT NULL))
       BEGIN SELECT RAISE(ABORT,'Take over assigned items before changing the project link.'); END;
   `,
+  investigationMigration("tasks"),
 ] as const;
 
 export function initializeTasksSchema(

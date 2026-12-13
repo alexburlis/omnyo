@@ -101,6 +101,7 @@ function RouteHarness({ subPath }: { subPath: string }) {
 
 interface SetupOptions {
   publication?: boolean;
+  finding?: { head: string; revision: string };
   acceptPublication?: () => unknown;
   receipt?: () => unknown;
   savedReview?: string;
@@ -232,7 +233,24 @@ function setup(options: SetupOptions = {}) {
         name: p.name,
       })),
     }),
-    workChoices: () => null,
+    workChoices: () =>
+      options.finding
+        ? {
+            unavailable: [],
+            profiles: [],
+            findings: [
+              {
+                head: options.finding.head,
+                epoch: 1,
+                watchId: "watch",
+                checks: [
+                  { revision: options.finding.revision, label: "Lint failure" },
+                  { revision: "unselected", label: "Unrelated" },
+                ],
+              },
+            ],
+          }
+        : null,
     workReview: (value: unknown) => {
       const action = rpcInput(rpcInput(value).action);
 
@@ -2081,6 +2099,54 @@ describe("progressive Work sections", () => {
       0,
     );
   });
+});
+
+it("opens the public check preview for a private investigation without approving it", async () => {
+  const head = "b".repeat(40);
+  const revision = "a".repeat(64);
+
+  const { slot } = setup({
+    subPath: "work/all?finding=" + head + "." + revision,
+    projectScope: { projectId: "proj_atl" },
+    publication: true,
+    finding: { head, revision },
+  });
+
+  const lint = await screen.findByRole("checkbox", { name: "Lint failure" });
+  expect(lint).toHaveProperty("checked", true);
+  expect(screen.getByRole("checkbox", { name: "Unrelated" })).toHaveProperty(
+    "checked",
+    false,
+  );
+  expect(screen.getByLabelText("Title")).toHaveProperty("value", "");
+  expect(screen.queryByLabelText("Summary")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Title"), {
+    target: { value: "Investigate lint" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  await waitFor(() =>
+    expect(
+      slot.inspection.rpcCalls.find((c) => c.method === "workReview")?.input,
+    ).toMatchObject({
+      appProjectId: "proj_atl",
+      projectId: ATLAS,
+      action: {
+        kind: "create",
+        title: "Investigate lint",
+        summary: null,
+        source: {
+          kind: "finding",
+          head,
+          epoch: 1,
+          watchId: "watch",
+          selected: [revision],
+        },
+      },
+    }),
+  );
+  expect(slot.inspection.rpcCalls.some((c) => c.method === "workAccept")).toBe(
+    false,
+  );
 });
 
 it("clears optional publication fields, reviews only a link and resets the destination when scope changes", async () => {

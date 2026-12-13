@@ -794,6 +794,11 @@ const PLUGIN_HOST_CALL_MAX_TIMEOUT_MS = 30 * 60_000;
 
 export function createPluginApi(options: {
   botSources?: PluginApi["experimental_botSources"];
+  investigations?:
+    | ReturnType<
+        typeof import("../threads/pr-investigation-service.js").createInvestigationService
+      >
+    | undefined;
   privateAsk?:
     | ReturnType<
         typeof import("../threads/private-ask.js").createPrivateAskRuntime
@@ -2068,9 +2073,28 @@ export function createPluginApi(options: {
   }));
 
   const { botSources } = options;
+  let activateInvestigation: (() => void) | undefined;
   let activateWork: (() => void) | undefined;
 
   const api: PluginApi = {
+    ...(options.investigations &&
+      ["automations", "tasks", "workspace-github"].includes(pluginId) && {
+        experimental_investigations: options.investigations.bind(
+          pluginId,
+          () => api,
+          () => verifiedRegistration(pluginId),
+          () => verifiedCaller(pluginId),
+          (activate) => {
+            assertLive();
+
+            if (isActive() || activateInvestigation)
+              throw new Error(
+                "Register investigations once during initialization.",
+              );
+            activateInvestigation = activate;
+          },
+        ),
+      }),
     ...(botSources && {
       experimental_botSources: {
         ...(botSources.registerWorkProfiles && {
@@ -2417,6 +2441,7 @@ export function createPluginApi(options: {
       aiServiceRegistrations.flush();
       lifecyclePhase = "active";
       activateWork?.();
+      activateInvestigation?.();
 
       const cliWarning = cliRecord.registration
         ? pluginCliCollisionWarning(pluginId, cliRecord.registration.name)

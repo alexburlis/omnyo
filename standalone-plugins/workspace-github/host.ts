@@ -6,9 +6,11 @@ import {
   cleanupWorktree,
   exportChange,
   mergePr,
+  prepareInvestigationHead,
   prepareWorktree,
   publishPr,
 } from "./git-auto-solve.js";
+import { investigationHost } from "./investigation-host.js";
 import { discoveryContract } from "./host-contract.js";
 
 const ignored = new Set([
@@ -338,6 +340,10 @@ export default experimental_defineHostEntry({
       await mkdir(root, { recursive: true });
 
       return { path: join(root, pathKey) };
+    },
+    ...investigationHost,
+    prepareInvestigationHead(input, context) {
+      return prepareInvestigationHead(input, requestSignal(context));
     },
     autoSolvePrepareWorktree(input, context) {
       return prepareWorktree({ ...input, signal: requestSignal(context) });

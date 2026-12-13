@@ -32,6 +32,21 @@ type ActivePool = NonNullable<ReturnType<Registry["privatePool"]>>;
 
 type Account = Awaited<ReturnType<ActivePool["review"]>>;
 
+export interface ProtectedInvestigation {
+  accept(threadId: string): void;
+  beforeHandoff(threadId: string): Promise<void>;
+  run(
+    threadId: string,
+    respond: () => Promise<string>,
+    signal: AbortSignal,
+  ): Promise<"completed" | "failed" | "stopped">;
+  settle(
+    threadId: string,
+    receiptId: string,
+    outcome: "completed" | "failed" | "stopped" | "unstarted",
+  ): void;
+}
+
 type Prepared = {
   actor: string;
   intent: BotIntent;
@@ -108,6 +123,24 @@ async function answer(response: Response, current: () => boolean) {
   }
 }
 
+function validInvestigationGrants(
+  grants: BotIntent["grants"],
+  scope: BotIntent["executionConfinement"],
+) {
+  if (!scope) return grants.length === 0;
+
+  if (grants.some((g) => g.issuer !== "workspace-github")) return false;
+  const operations = grants.map((g) => g.operation);
+
+  if (scope.kind === "approved-edit" && operations.pop() !== "github.diff.read")
+    return false;
+
+  return (
+    !operations.length ||
+    (operations.length === 1 && operations[0] === "github.logs.read")
+  );
+}
+
 export function createPrivateAskRuntime(
   deps: LoggedPendingInteractionWorkSessionDeps,
   registry: Registry,
@@ -146,6 +179,7 @@ export function createPrivateAskRuntime(
 
   function bind(
     caller: () => { userId: string; actor: string },
+    investigation?: ProtectedInvestigation,
   ): BotSubmissionApi {
     const prepared = new Map<string, Prepared>();
 
@@ -217,6 +251,7 @@ export function createPrivateAskRuntime(
         actor,
         resolve,
         registry.prepareGrant,
+        investigation?.accept,
       );
     }
 
@@ -359,7 +394,11 @@ export function createPrivateAskRuntime(
           grant.issuer !== "automations" ||
           grant.operation !== "private.ask" ||
           grant.resourceId !== projectId ||
-          request.grants.length !== 1 ||
+          !!request.executionConfinement !== !!investigation ||
+          !validInvestigationGrants(
+            request.grants.slice(1),
+            request.executionConfinement,
+          ) ||
           request.mode !== "interactive" ||
           request.kind !== "turn" ||
           request.purpose !== "private-ask" ||
@@ -554,12 +593,43 @@ export function createPrivateAskRuntime(
         const accepted = await api.submit(input);
         const id = accepted.requestId;
         const thread = accepted.threadId ?? changed();
+
+        function finish(
+          outcome: "completed" | "failed" | "stopped" | "unstarted",
+          cancel = false,
+        ) {
+          if (!investigation)
+            return cancel
+              ? api.cancel(id)
+              : api.receive(p!.sessionId, id, outcome);
+
+          return db.$client
+            .transaction(() => {
+              investigation.settle(thread, id, outcome);
+
+              return cancel
+                ? api.cancel(id)
+                : api.receive(p!.sessionId, id, outcome);
+            })
+            .immediate();
+        }
+
+        if (investigation) {
+          try {
+            await investigation.beforeHandoff(thread);
+          } catch {
+            return finish("unstarted", true);
+          }
+        }
+
         const commands: BotHostCommand[] = [];
         const handoff = await api.handoff(id, (c) => commands.push(c));
         const command = commands[0];
 
         if (!command)
-          return handoff.state.phase === "waiting" ? api.cancel(id) : handoff;
+          return handoff.state.phase === "waiting"
+            ? finish("unstarted", true)
+            : handoff;
         const hostId = i.route.hostId;
         const controller = new AbortController();
 
@@ -573,12 +643,13 @@ export function createPrivateAskRuntime(
         const current = () =>
           !signal.aborted && check(p) && route()?.kind === "included";
 
+        let started = false;
         running.set(thread, { id, route, stop: () => controller.abort() });
 
         try {
           const artifact = launcher(hostId) ?? changed();
 
-          if (!current()) return api.receive(p.sessionId, id, "unstarted");
+          if (!current()) return finish("unstarted");
 
           const result = contract.preparePrivateTurn.output.parse(
             await callPluginHostRpc(deps, {
@@ -621,40 +692,51 @@ export function createPrivateAskRuntime(
             result.input !== expected ||
             !current()
           )
-            return api.receive(p.sessionId, id, "unstarted");
+            return finish("unstarted");
           const bound = route();
 
           if (bound?.kind !== "included" || bound.requestId !== id)
             return changed();
-          api.receive(p.sessionId, id, "started");
 
-          const response = await withWorkGate(db, thread, () =>
-            p.pool.send(
-              bound,
-              result.instructions,
-              result.input,
-              i.route.reasoningLevel,
-              signal,
-            ),
-          );
+          const respond = async () => {
+            if (!current()) return changed();
+            api.receive(p.sessionId, id, "started");
+            started = true;
 
-          const textResult = await answer(response, current);
+            const response = await withWorkGate(db, thread, () =>
+              p.pool.send(
+                bound,
+                result.instructions,
+                result.input,
+                i.route.reasoningLevel,
+                signal,
+              ),
+            );
 
-          if (!current()) return changed();
-          const receipt = api.receive(p.sessionId, id, "answered");
-          p.save(
-            receipt,
-            textResult,
-            "Private empty directory. Cleanup pending.",
-          );
+            const textResult = await answer(response, current);
+
+            if (!current()) return changed();
+            const answered = api.receive(p.sessionId, id, "answered");
+
+            if (!investigation)
+              p.save(
+                answered,
+                textResult,
+                "Private empty directory. Cleanup pending.",
+              );
+
+            return textResult;
+          };
+
+          if (investigation)
+            return finish(await investigation.run(thread, respond, signal));
+          await respond();
 
           return api.receive(p.sessionId, id, "completed");
         } catch {
-          return api.receive(
-            p.sessionId,
-            id,
-            controller.signal.aborted ? "stopped" : "failed",
-          );
+          if (investigation && !started) return finish("unstarted");
+
+          return finish(controller.signal.aborted ? "stopped" : "failed");
         } finally {
           running.delete(thread);
         }
@@ -664,6 +746,9 @@ export function createPrivateAskRuntime(
 
   return {
     bind,
+    hostIdentity(hostId: string) {
+      return launcher(hostId) ? session(hostId)?.instanceId : null;
+    },
     route: (thread: string) => running.get(thread)?.route(),
     stop: (id: string) => {
       const run = [...running.values()].find((r) => r.id === id);

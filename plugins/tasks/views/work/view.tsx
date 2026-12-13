@@ -482,6 +482,8 @@ export function WorkView({ route }: { route: WorkRoute }) {
             {sectionState("Summary", summary)}
             {session?.currentUser.role === "owner" && (
               <WorkPublication
+                key={route.finding}
+                findingKey={route.finding}
                 session={session}
                 scope={appProjectId}
                 detail={linkedProjectId ? null : (itemDetail ?? null)}

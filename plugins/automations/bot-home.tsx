@@ -328,6 +328,33 @@ function PrivateHome({ target, selection, sourceThreadId }: Props) {
             id="home-section"
             aria-labelledby={"home-" + section}
           >
+            {section === "Ask" &&
+              data.investigationCallbacks?.map((update, index) => (
+                <article
+                  key={update.head + update.check + index}
+                  className="space-y-1 rounded-md border border-border p-3 text-xs [overflow-wrap:anywhere]"
+                >
+                  <h4>
+                    {update.historical
+                      ? "Historical result"
+                      : "Private investigation"}{" "}
+                    · {update.repo} #{update.prNumber}
+                  </h4>
+                  <a
+                    className="underline"
+                    href={update.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {update.check} · {update.head}
+                  </a>
+                  <p>{update.summary}</p>
+                  <p>
+                    Open the private checks for this pull request in Workspace
+                    GitHub for details.
+                  </p>
+                </article>
+              ))}
             {section === "Ask" && (
               <>
                 {!requests.length && (

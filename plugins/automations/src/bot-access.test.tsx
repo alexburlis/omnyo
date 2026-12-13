@@ -776,3 +776,34 @@ it("requires a specific pull before saving a background check request and keeps 
     },
   });
 });
+
+it.each(["github.diff.read", "github.logs.read"])(
+  "binds %s to a separate interactive investigation",
+  async (operation) => {
+    const input = request();
+    const save = vi.fn(async (value: AccessRequest) => key(value));
+    const select = vi.fn();
+    render(<AccessRequestEditor request={input} save={save} select={select} />);
+    fireEvent.change(screen.getByLabelText("Read operation"), {
+      target: { value: operation },
+    });
+
+    for (const [label, value] of [
+      ["Account ID", "personal:9"],
+      ["Organization ID", "42"],
+      ["Resource ID", "github:37:acme/web#84"],
+    ] as const) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+
+    expect(screen.queryByLabelText("Purpose")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Review request" }));
+    await waitFor(() => expect(select).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0]?.[0].scope).toMatchObject({
+      operation,
+      purpose: "private-ask",
+      unattended: false,
+      rule: null,
+    });
+  },
+);

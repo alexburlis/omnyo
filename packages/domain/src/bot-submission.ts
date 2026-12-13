@@ -20,6 +20,15 @@ export const botIntentSchema = z.strictObject({
   audience: id,
   destination: id,
   contextDigest: id,
+  executionConfinement: z
+    .strictObject({
+      kind: z.enum(["read-only", "approved-edit"]),
+      operationId: id,
+      intentDigest: z.string().regex(/^[a-f0-9]{64}$/),
+      head: z.string().regex(/^[a-f0-9]{40}$/),
+      wallMs: z.int().positive().max(600000),
+    })
+    .optional(),
   operationDigest: id,
   purpose: z.enum(["private-ask", "source-read", "upkeep"]),
   kind: z.enum(["turn", "child", "source", "text"]),

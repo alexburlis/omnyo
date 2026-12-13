@@ -3709,6 +3709,19 @@ async function handleSkillsConfigure(
 async function handleRequest(
   request: CodexBridgeCommand & { id: string | number },
 ): Promise<void> {
+  if (
+    request.method === "thread/start" ||
+    request.method === "thread/resume" ||
+    request.method === "thread/fork" ||
+    request.method === "turn/start" ||
+    request.method === "turn/steer"
+  ) {
+    const { options } = request.params;
+
+    rejectAmbientConfinement(options);
+    rejectAmbientConfinement(options.providerOptions);
+  }
+
   switch (request.method) {
     case "initialize":
       handleInitialize(request.id);

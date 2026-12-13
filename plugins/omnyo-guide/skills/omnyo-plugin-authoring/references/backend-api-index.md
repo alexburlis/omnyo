@@ -120,7 +120,8 @@ Read the installed declarations for exact current signatures.
 - `PluginEnvironments` — `api.experimental_environments`: `register` +
   `recheck` (see backend-events.md, environment providers)
 - `PluginServerAccess` — `api.experimental_serverAccess.register`
-- `BotSubmissionApi` — Core reserves `api.experimental_botSubmissions` for verified Automations callers. Production creation, reservation and protected dispatch are disabled. `lookupReceipt` checks the caller and original intent.
+- `InvestigationApi` — Core limits `api.experimental_investigations` to the verified Automations, Tasks and Workspace GitHub plugins. `InvestigationOwner` binds private or Work attempts to the assignment. `InvestigationIssuer` verifies the selected `InvestigationCheck` against its `InvestigationWatch`. Core checks `InvestigationAccess` and the interactive owner before accepting an `InvestigationAction` and returning a private `InvestigationView`. Owners append `investigationMigration` to their stores. The `investigationView` schema validates the response. Automations applies `investigationCallbackMigration` and checks access again before showing an `InvestigationUpdate` in the private home.
+- `BotSubmissionApi` — Core reserves `api.experimental_botSubmissions` for verified Automations callers. Private Ask uses the protected, included route. Unverified routes stay closed. `lookupReceipt` checks the caller and original intent.
 - `api.experimental_botRuns` lets the owner inspect usage and request a pause in Automations. A stop request stays pending until the host confirms it.
 - `ProtectedPoolRoute` — Account Pooler checks `api.experimental_botRoute` for the authenticated session before routing and sending a model request. A hold prevents forwarding.
 - `api.experimental_nativeExclusions` supplies Chat Importer with the current reader's exclusions for a specific host. An unavailable check blocks discovery and import.
@@ -487,6 +488,7 @@ Read the installed declarations for exact current signatures.
 - `experimental_nativeRootsHostContract`
 - `experimental_privateAskHostContract` binds a private Codex turn to its reviewed request, deadline and verified directory. The host returns a tool-free request for Core to check before sending through Account Pooler.
 - `experimental_launchBotAttempt` checks the host and directory fence before starting a protected worker. Pass the caller's abort signal and await the worker's exit before releasing its workspace.
+- `experimental_investigationHostContract` checks a project source and head, prepares an isolated checkout and applies a reviewed local edit. It returns patch and test evidence without publishing.
 - `experimental_privateWorkspaceHostContract` uses a `ProtectedDirectoryKey` to bind a private directory to its host, workspace, project, assignment, generation, audience and operation. `protectedEmpty` returns a `ProtectedDirectory` with the verified path and identity. Pass that result to `retireProtectedEmpty`, which checks ownership and refuses to remove a changed or nonempty directory.
 - `experimental_nativeRootsResolveInputSchema`
 - `experimental_nativeRootsResolveOutputSchema`

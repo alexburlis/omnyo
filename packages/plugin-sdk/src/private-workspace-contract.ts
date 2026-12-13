@@ -56,3 +56,76 @@ export const experimental_privateAskHostContract = defineRpcContract({
     }),
   },
 });
+
+const commit = z.string().regex(/^[a-f0-9]{40}$/);
+
+const path = z.string().min(1).max(4096);
+
+const file = path.refine(
+  (value) =>
+    !/[\\:\0-\x1f]/.test(value) &&
+    value
+      .split("/")
+      .every((p) => !!p && ![".", "..", ".git"].includes(p.toLowerCase())),
+);
+
+const planned = z.strictObject({
+  key: protectedDirectoryKey,
+  sourcePath: path,
+  head: commit,
+  repository: id,
+  file,
+});
+
+const worktree = planned.extend({
+  parent: protectedDirectory,
+  executionConfinement: botIntentSchema.shape.executionConfinement
+    .unwrap()
+    .extend({ kind: z.literal("approved-edit") }),
+});
+
+function effect<T extends z.ZodType>(value: T) {
+  return z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("failed"), effectId: id }),
+    z.strictObject({ kind: z.literal("completed"), effectId: id, value }),
+  ]);
+}
+
+const command = z
+  .tuple([path], z.string().max(1024))
+  .refine((v) => v.length <= 64);
+
+export const experimental_investigationHostContract = defineRpcContract({
+  planPrivateEdit: {
+    input: planned,
+    output: z.strictObject({ path, identity: id }),
+  },
+  preparePrivateEdit: { input: worktree, output: effect(protectedDirectory) },
+  applyPrivateEdit: {
+    input: worktree.extend({
+      checkout: protectedDirectory,
+      content: z.string().max(512 * 1024),
+      test: command,
+      deadline: z.int().positive(),
+    }),
+    output: effect(
+      z.strictObject({
+        outcome: z.enum(["completed", "failed", "stopped"]),
+        result: z.strictObject({
+          kind: z.literal("patch"),
+          files: z.array(file),
+          tree: commit,
+          diffDigest: id,
+          retained: path,
+          tests: z.array(
+            z.strictObject({
+              argv: z.array(z.string()),
+              tree: commit,
+              outcome: z.enum(["passed", "failed", "unavailable", "cancelled"]),
+            }),
+          ),
+        }),
+      }),
+    ),
+  },
+});

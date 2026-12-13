@@ -1,0 +1,873 @@
+import { randomUUID } from "node:crypto";
+import { dirname } from "node:path";
+import type Database from "better-sqlite3";
+import type {
+  ExperimentalPluginRpcHandlerContext as Context,
+  InvestigationApi,
+  InvestigationUpdate,
+  InvestigationOwner,
+  InvestigationIssuer,
+  InvestigationWatch,
+  InvestigationAccess,
+  InvestigationView,
+  InvestigationAction,
+  PluginApi,
+} from "@omnyo/plugin-sdk";
+import { getProject, getThread, isPrivateBotThread } from "@omnyo/db";
+import type { LoggedPendingInteractionWorkSessionDeps as Deps } from "../../types.js";
+import {
+  hash,
+  investigation,
+  eligible,
+  reference,
+  readable,
+  current as currentEvidence,
+  type Investigation,
+  type Source,
+  type LiveEvidence,
+} from "./pr-investigation-contract.js";
+import { tables, ownerSession } from "./pr-investigation.js";
+import { createInvestigationReceipts } from "./pr-investigation-receipts.js";
+import {
+  registerInvestigations,
+  investigationHomeDelivery,
+  investigationAdmission,
+  workInvestigationFence,
+} from "./pr-investigation-runtime.js";
+import {
+  editPlan,
+  executeInvestigation,
+  hold,
+  hostCall,
+  operation,
+  type Runtime,
+} from "./pr-investigation-execution.js";
+
+type Store = Database.Database;
+
+type Registration = {
+  db: Store;
+  owner: ReturnType<typeof registerInvestigations>;
+  access: InvestigationOwner;
+  live: () => void;
+  inspect: (i: Investigation) => LiveEvidence;
+};
+
+type Caller = () => { userId: string; actor: string };
+
+type Decision = {
+  intent: Investigation;
+  grants: InvestigationAccess["grants"];
+  name: string;
+  project: string;
+};
+
+type ReviewRow = { intent: string; expires: number; approved: number };
+
+function authority(
+  w: InvestigationWatch,
+  a: InvestigationAccess,
+  task: number | null,
+) {
+  return hash([
+    w.grantId,
+    w.grantRevision,
+    w.connectionRevision,
+    w.scope,
+    w.epoch,
+    { ...a, home: undefined },
+    task,
+  ]);
+}
+
+function held(reason: string): InvestigationView {
+  return {
+    kind: "held",
+    reason,
+    recovery:
+      "Check the assignment, selected checks and private access, then refresh.",
+  };
+}
+
+function details(i: Investigation, decision: Decision) {
+  return {
+    bot: decision.name,
+    project: decision.project,
+    repo: i.repo,
+    prNumber: i.prNumber,
+    head: i.head,
+    checks: i.checks.map(({ name, url, revision, attempt }) => ({
+      name,
+      url,
+      revision,
+      attempt,
+    })),
+  };
+}
+
+function limits(i: Investigation) {
+  return {
+    decisionId: i.decisionId,
+    host: i.hostId,
+    model: i.model,
+    reads: i.limits.reads,
+    wallMs: i.limits.wallMs,
+    destination:
+      i.destination.kind === "home"
+        ? "your private bot home"
+        : "private attempt details",
+  };
+}
+
+export function createInvestigationService(deps: Deps, runtime: Runtime) {
+  const { db } = deps;
+  const receipts = createInvestigationReceipts(db.$client);
+  const owners = new Map<Source, Registration>();
+
+  let source:
+    | { issuer: InvestigationIssuer; live: () => void; caller: Caller }
+    | undefined;
+
+  function github() {
+    const current = source ?? hold();
+    current.live();
+
+    return current;
+  }
+
+  function registered(key: Source) {
+    const r = owners.get(key) ?? hold();
+    r.live();
+
+    return r;
+  }
+
+  async function recover(key: Source, head?: string) {
+    const registration = owners.get(key);
+
+    if (!registration || !source) return;
+
+    try {
+      github();
+      registration.live();
+      const { held } = await registration.owner.recoverReceipts(head);
+
+      if (held)
+        deps.logger.warn(
+          { owner: key, held },
+          "Investigation receipts still awaiting confirmation",
+        );
+    } catch {
+      deps.logger.warn(
+        { owner: key },
+        "Investigation owner unavailable during receipt recovery",
+      );
+    }
+  }
+
+  function access<K extends Source>(key: K) {
+    return registered(key).access as Extract<InvestigationOwner, { kind: K }>;
+  }
+
+  function homeThread(id: string, scope: InvestigationWatch["scope"]) {
+    const t = getThread(db, id);
+
+    return (
+      !!t &&
+      t.projectId === scope.projectId &&
+      t.ownerUserId === scope.principalId &&
+      t.archivedAt === null &&
+      t.deletedAt === null &&
+      isPrivateBotThread(db, id)
+    );
+  }
+
+  function attach(
+    api: PluginApi,
+    store: Store,
+    plugin: InvestigationOwner,
+    live: () => void,
+  ) {
+    const key = plugin.kind;
+    const table = tables[key];
+
+    function decision(id: string) {
+      const row =
+        store
+          .prepare<[string], ReviewRow>(
+            "SELECT * FROM " + table + "_reviews WHERE decision_id=?",
+          )
+          .get(id) ?? hold();
+
+      const saved: Decision = JSON.parse(row.intent);
+
+      return {
+        ...saved,
+        intent: investigation.parse(saved.intent),
+        expires: row.expires,
+        approved: row.approved,
+      };
+    }
+
+    function inspect(i: Investigation): LiveEvidence {
+      live();
+      const w = github().issuer.inspect(i.ownerId, i.watchId) ?? hold();
+      const s = w.scope;
+      const saved = decision(i.decisionId);
+      const profile = access("automations");
+      const ref = i.reference;
+
+      const task =
+        ref.kind === "work"
+          ? access("tasks").assignment(ref.taskId, s, i.checks[0]!.url)
+          : null;
+
+      const home = i.destination.kind === "home" ? i.destination.id : null;
+      const homeDb = registered("automations").db;
+
+      const destination =
+        !home ||
+        (!!homeDb
+          .prepare(
+            "SELECT 1 FROM bot_homes WHERE thread_id=? AND scope=? AND closed=0",
+          )
+          .get(
+            home,
+            JSON.stringify([
+              s.workspaceId,
+              s.principalId,
+              s.projectId,
+              s.assignmentId,
+              s.generation,
+              s.audience,
+            ]),
+          ) &&
+          homeThread(home, s));
+
+      const canRead =
+        s.assignmentId === i.assignmentId &&
+        s.projectId === i.projectId &&
+        s.audience === i.audience &&
+        s.principalId === i.ownerId &&
+        s.hostId === i.hostId &&
+        profile.readable(saved.grants, s);
+
+      const identity = runtime.hostIdentity(i.hostId);
+
+      const a =
+        canRead && w.ready
+          ? profile.access(
+              s,
+              i.confinement.kind === "approved-edit",
+              i.checks[0]?.provider !== "status",
+              w.connectionRevision,
+            )
+          : null;
+
+      return {
+        repo: w.target.repo,
+        repositoryId: w.target.repositoryId,
+        prNumber: w.target.number,
+        head: w.head,
+        checks: w.ready && w.epoch === i.epoch ? w.checks : [],
+        ownerId: s.principalId,
+        workspaceId: s.workspaceId,
+        generation: s.generation,
+        assignmentRevision: s.assignmentRevision,
+        workGeneration: task,
+        grantRevision: w.grantRevision,
+        hostIdentity: identity ?? "",
+        confined: !!identity && i.provider === "codex",
+        authorityRevision: a ? authority(w, a, task) : "",
+        active:
+          !!a && w.ready && saved.approved === 1 && saved.expires > Date.now(),
+        canRead,
+        destination,
+        withinLimits: i.limits.starts === 1,
+        placement: i.confinement.checkout,
+      };
+    }
+
+    const owner = registerInvestigations(api, key, store, {
+      async inspect(i) {
+        return inspect(i);
+      },
+      async beforeDelivery(i, input, worker) {
+        if (plugin.kind === "tasks" && i.reference.kind === "work") {
+          const w = github().issuer.inspect(i.ownerId, i.watchId) ?? hold();
+
+          if (
+            plugin.assignment(i.reference.taskId, w.scope, i.checks[0]!.url) !==
+            i.reference.generation
+          )
+            hold();
+          workInvestigationFence(
+            input,
+            worker,
+            w.scope.profileId,
+            plugin,
+          ).settle(receipts);
+        }
+
+        try {
+          await github().issuer.verify(
+            i.ownerId,
+            i.watchId,
+            i.head,
+            i.epoch,
+            i.checks.map((c) => c.revision),
+          );
+        } catch (error) {
+          if (currentEvidence(i, inspect(i))) throw error;
+        }
+      },
+      async approved(i, digest) {
+        const saved = decision(i.decisionId);
+
+        return (
+          saved.approved === 1 &&
+          saved.expires > Date.now() &&
+          hash(saved.intent) === digest
+        );
+      },
+      async submit(input, verify, context) {
+        const i = input.intent;
+        const original = github();
+        const issuer = original.issuer;
+        const w = issuer.inspect(i.ownerId, i.watchId) ?? hold();
+        const profile = access("automations");
+
+        const a =
+          profile.access(
+            w.scope,
+            i.confinement.kind === "approved-edit",
+            i.checks[0]?.provider !== "status",
+            w.connectionRevision,
+          ) ?? hold();
+
+        const current = () =>
+          !!context &&
+          ownerSession(context, i) &&
+          original === github() &&
+          registered(key).owner === owner &&
+          eligible(i, inspect(i));
+
+        const admission = investigationAdmission(db.$client, {
+          async submit(submission, recheck, bind) {
+            if (!current()) hold();
+            await executeInvestigation(
+              deps,
+              runtime,
+              submission,
+              recheck,
+              bind,
+              {
+                caller: original.caller,
+                access: a,
+                watch: w,
+                current,
+                issuer,
+                tasks: plugin.kind === "tasks" ? plugin : undefined,
+                consume: () => profile.consume(a.grants),
+              },
+            );
+          },
+          async verifiedNonstart({ intent }) {
+            return !db.$client
+              .prepare("SELECT 1 FROM bot_reservations WHERE operation_key=?")
+              .get(operation(intent));
+          },
+        });
+
+        try {
+          await admission.submit(input, verify, context);
+        } catch (error) {
+          if ((await admission.lookup(input))?.kind === "verified-nonstart")
+            return "verified-nonstart" as const;
+          throw error;
+        }
+      },
+      async lookup(input) {
+        return receipts.lookup(input);
+      },
+      async deliverHome(callback) {
+        const { intent } = owner.read(callback.reference);
+        const homes = registered("automations").db;
+
+        const deliver = investigationHomeDelivery(
+          homes,
+          () => {
+            const proof = inspect(intent);
+
+            return (
+              readable(intent, proof) &&
+              intent.destination.id === callback.homeId &&
+              hash(intent) === callback.intentDigest
+            );
+          },
+          (item) => {
+            homes
+              .prepare(
+                "UPDATE bot_investigation_callbacks SET reference=?,receipt_id=? WHERE delivery_id=?",
+              )
+              .run(
+                JSON.stringify(item.reference),
+                item.receiptId,
+                item.deliveryId,
+              );
+
+            return true;
+          },
+        );
+
+        return deliver(callback);
+      },
+    });
+
+    return { db: store, owner, access: plugin, live, inspect };
+  }
+
+  async function review(
+    input: InvestigationAction,
+    ctx: Context,
+  ): Promise<InvestigationView> {
+    if (!ownerSession(ctx)) hold();
+    const { watchId, head, epoch, revision, taskId, action } = input;
+    const { issuer, caller } = github();
+    const ownerId = caller().userId;
+    const w = issuer.inspect(ownerId, watchId) ?? hold();
+    const s = w.scope;
+    const workspaceId = s.workspaceId;
+
+    if (!ownerSession(ctx, { ownerId, workspaceId })) hold();
+    const profile = access("automations");
+    const key = taskId ? "tasks" : "automations";
+    const table = tables[key];
+    const r = registered(key);
+    const { owner, db: store } = r;
+
+    const previous = store
+      .prepare<[string, string, string, string, string], { intent: string }>(
+        "SELECT intent FROM " +
+          table +
+          " WHERE json_extract(intent,'$.watchId')=? AND json_extract(intent,'$.head')=? AND json_extract(intent,'$.checks[0].revision')=? AND json_extract(intent,'$.ownerId')=? AND coalesce(json_extract(intent,'$.reference.taskId'),'')=? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(watchId, head, revision, ownerId, taskId ?? "");
+
+    const prior = previous && investigation.parse(JSON.parse(previous.intent));
+    const edit = action.kind === "prepare-edit";
+
+    if (action.kind === "status" && !prior)
+      return held("No private result is recorded for this selection.");
+
+    if (action.kind === "diagnose" || action.kind === "fix") {
+      const row =
+        store
+          .prepare<[string], ReviewRow>(
+            "SELECT * FROM " + table + "_reviews WHERE decision_id=?",
+          )
+          .get(action.decisionId) ?? hold();
+
+      const i = investigation.parse(JSON.parse(row.intent).intent);
+
+      if (
+        !ownerSession(ctx, i) ||
+        i.head !== head ||
+        i.epoch !== epoch ||
+        i.watchId !== watchId ||
+        i.checks[0]?.revision !== revision ||
+        (i.reference.kind === "work" ? i.reference.taskId : undefined) !==
+          taskId ||
+        (i.destination.kind === "home") !== !!input.home ||
+        (action.kind === "fix") !== (i.confinement.kind === "approved-edit")
+      )
+        hold();
+
+      if (!row.approved) {
+        if (row.expires <= Date.now()) hold();
+
+        try {
+          await issuer.verify(ownerId, watchId, head, epoch, [revision]);
+        } catch {
+          return held(
+            "The selected failure could not be verified. No investigation started.",
+          );
+        }
+
+        if (!ownerSession(ctx, i)) hold();
+        store
+          .prepare(
+            "UPDATE " + table + "_reviews SET approved=1 WHERE decision_id=?",
+          )
+          .run(i.decisionId);
+      }
+
+      return present(i, await owner.start(ctx, i));
+    }
+
+    if (prior) {
+      const result = await owner.inspect(ctx, prior.reference);
+
+      if (action.kind !== "retry" && !edit) return present(prior, result);
+
+      if (result.kind !== "delivered" && result.kind !== "busy")
+        return present(prior, result);
+
+      if (
+        edit &&
+        (result.kind !== "delivered" ||
+          result.historical ||
+          result.result?.kind !== "report" ||
+          result.outcome !== "completed")
+      )
+        hold();
+    } else if (edit) hold();
+
+    if (!w.ready || w.head !== head || w.epoch !== epoch)
+      return held("This check is no longer current.");
+    const selected = w.checks.find((c) => c.revision === revision) ?? hold();
+
+    const task = taskId
+      ? access("tasks").assignment(taskId, s, selected.url)
+      : null;
+
+    if (taskId && task === null)
+      return held("This check is not assigned to the selected Work item.");
+
+    const a = profile.access(
+      s,
+      edit,
+      selected.provider !== "status",
+      w.connectionRevision,
+    );
+
+    if (!a)
+      return held(
+        edit
+          ? "Review private Ask and GitHub changes access for this project."
+          : "Enable the assignment and review private Ask and GitHub log access.",
+      );
+    const hostIdentity = runtime.hostIdentity(s.hostId);
+
+    if (!hostIdentity)
+      return held(
+        "Cannot verify read-only access. Reconnect the reviewed Mac and included Codex account.",
+      );
+
+    if (edit) await issuer.verify(ownerId, watchId, head, epoch, [revision]);
+    const project = getProject(db, s.projectId) ?? hold();
+
+    if (project.ownerUserId !== ownerId || project.deletedAt !== null) hold();
+
+    if (input.home && (!a.home || !homeThread(a.home, s)))
+      return held(
+        "Open a verified private home first or choose private details.",
+      );
+    const requestId = randomUUID();
+    const decisionId = randomUUID();
+
+    const confinement = await (async (): Promise<
+      Investigation["confinement"]
+    > => {
+      if (action.kind !== "prepare-edit")
+        return { kind: "read-only", checkout: null, tests: [] };
+      const plan = editPlan(deps, w, requestId, action.file);
+
+      const planned = await hostCall(
+        deps,
+        "planPrivateEdit",
+        plan,
+        ctx.experimental_signal,
+      );
+
+      return {
+        kind: "approved-edit",
+        checkout: { ...planned, head, placementId: requestId },
+        files: [action.file],
+        tests: [action.test],
+        retain: dirname(planned.path),
+      };
+    })();
+
+    const kinds: ("log" | "diff")[] = edit ? ["log", "diff"] : ["log"];
+
+    const slices = await Promise.all(
+      kinds.map(async (kind) => {
+        const text = await issuer.read(
+          ownerId,
+          watchId,
+          revision,
+          kind,
+          action.kind === "prepare-edit" ? action.file : undefined,
+        );
+
+        return {
+          id: kind + "-" + revision,
+          revision: hash(text),
+          kind,
+          checkRevision: revision,
+        };
+      }),
+    );
+
+    const i = investigation.parse({
+      ownerId,
+      workspaceId,
+      projectId: s.projectId,
+      assignmentId: s.assignmentId,
+      assignmentRevision: s.assignmentRevision,
+      generation: s.generation,
+      reference: taskId
+        ? { kind: "work", taskId, generation: task, attemptId: requestId }
+        : {
+            kind: "private",
+            assignmentId: s.assignmentId,
+            generation: s.generation,
+            requestId,
+          },
+      provider: "codex",
+      model: a.model,
+      hostId: s.hostId,
+      hostIdentity,
+      repo: w.target.repo,
+      repositoryId: w.target.repositoryId,
+      prNumber: w.target.number,
+      head,
+      epoch,
+      watchId,
+      grantId: w.grantId,
+      grantRevision: w.grantRevision,
+      authorityRevision: authority(w, a, task),
+      decisionId,
+      connection: s.accountId.split(":")[0],
+      audience: s.audience,
+      checks: [selected],
+      slices,
+      confinement,
+      limits: { starts: 1, reads: slices.length, wallMs: 120000 },
+      destination: input.home
+        ? { kind: "home", id: a.home }
+        : { kind: "detail", id: requestId },
+    });
+
+    if (!ownerSession(ctx, i)) hold();
+
+    const saved: Decision = {
+      intent: i,
+      grants: a.grants,
+      name: a.name,
+      project: project.name,
+    };
+
+    store
+      .prepare(
+        "INSERT INTO " +
+          table +
+          "_reviews(decision_id,intent,expires) VALUES (?,?,?)",
+      )
+      .run(decisionId, JSON.stringify(saved), Date.now() + 600000);
+
+    if (confinement.kind === "approved-edit" && prior) {
+      const report = present(prior, await owner.inspect(ctx, prior.reference));
+
+      if (report.kind !== "report" || report.historical) hold();
+
+      return {
+        ...report,
+        edit: {
+          ...limits(i),
+          checkout: confinement.checkout.path,
+          files: confinement.files,
+          tests: confinement.tests,
+          retain: confinement.retain,
+        },
+      };
+    }
+
+    return {
+      kind: "finding",
+      ...details(i, saved),
+      review: limits(i),
+      checkout: null,
+      evidence: [
+        selected.provider === "status"
+          ? "Selected commit status only"
+          : selected.provider === "actions"
+            ? "Selected failing steps and failure annotations"
+            : "Selected check summary and failure annotations",
+      ],
+    };
+
+    function present(
+      i: Investigation,
+      result: Awaited<ReturnType<typeof owner.start>>,
+    ): InvestigationView {
+      if (result.kind === "held") return held(result.reason);
+
+      if (result.kind === "busy" || result.kind === "follow")
+        return held(
+          "Work is already in progress. No second request was queued.",
+        );
+
+      const row =
+        store
+          .prepare<[string], ReviewRow>(
+            "SELECT * FROM " + table + "_reviews WHERE decision_id=?",
+          )
+          .get(i.decisionId) ?? hold();
+
+      const meta = details(i, JSON.parse(row.intent));
+
+      if (result.kind === "running")
+        return {
+          kind: "running",
+          ...meta,
+          mode: i.confinement.kind === "read-only" ? "diagnose" : "fix",
+          destination: limits(i).destination,
+        };
+
+      if (!result.result)
+        return held("The attempt ended without a verified result.");
+
+      if (result.result.kind === "patch")
+        return {
+          ...meta,
+          ...result.result,
+          historical: result.historical,
+          outcome: result.outcome,
+        };
+
+      return {
+        kind: "report",
+        ...meta,
+        report: result.result,
+        historical: result.historical,
+        edit: null,
+        canShare: owners.has("tasks") && result.outcome === "completed",
+      };
+    }
+  }
+
+  return {
+    bind(
+      id: string,
+      api: () => PluginApi,
+      live: () => void,
+      caller: Caller,
+      activate: (fn: () => void) => void,
+    ): InvestigationApi {
+      return {
+        callbacks(thread) {
+          if (id !== "automations" || !source) return [];
+          const user = caller().userId;
+          const homes = registered("automations").db;
+          const updates: InvestigationUpdate[] = [];
+
+          const items = homes
+            .prepare<
+              [string],
+              { reference: string; receipt_id: string; binding: string }
+            >(
+              "SELECT reference,receipt_id,binding FROM bot_investigation_callbacks WHERE home_id=? ORDER BY rowid DESC",
+            )
+            .all(thread);
+
+          for (const item of items) {
+            const ref = reference.parse(JSON.parse(item.reference));
+
+            const owner = owners.get(
+              ref.kind === "private" ? "automations" : "tasks",
+            );
+
+            if (!owner) continue;
+            const { intent: i, state, intentDigest } = owner.owner.read(ref);
+
+            if (
+              i.ownerId !== user ||
+              i.destination.kind !== "home" ||
+              i.destination.id !== thread ||
+              state.phase !== "delivered" ||
+              state.receipt.receiptId !== item.receipt_id ||
+              item.binding !==
+                hash([thread, ref, item.receipt_id, intentDigest])
+            )
+              continue;
+
+            if (!github().issuer.inspect(user, i.watchId)) continue;
+            const live = owner.inspect(i);
+
+            if (!readable(i, live)) continue;
+            const { result, outcome } = state.receipt.terminal;
+            const check = i.checks[0]!;
+
+            const summary =
+              result?.kind === "report"
+                ? result.observed
+                : result?.kind === "patch"
+                  ? "Local patch · " + outcome
+                  : "No verified result · " + outcome;
+
+            updates.push({
+              repo: i.repo,
+              prNumber: i.prNumber,
+              head: i.head,
+              check: check.name,
+              url: check.url,
+              historical: !currentEvidence(i, live),
+              summary,
+            });
+          }
+
+          return updates;
+        },
+        registerOwner(store, plugin) {
+          if (plugin.kind !== id) hold();
+          const registration = attach(api(), store, plugin, live);
+          api().onDispose(() => {
+            if (owners.get(plugin.kind) === registration)
+              owners.delete(plugin.kind);
+          });
+          activate(() => {
+            owners.set(plugin.kind, registration);
+
+            if (source) queueMicrotask(() => void recover(plugin.kind));
+          });
+        },
+        registerIssuer(issuer) {
+          if (id !== "workspace-github") hold();
+          api().onDispose(() => {
+            if (source?.issuer === issuer) source = undefined;
+          });
+          activate(() => {
+            source = { issuer, live, caller };
+
+            for (const key of owners.keys())
+              queueMicrotask(() => void recover(key));
+          });
+        },
+        async review(input, ctx) {
+          if (
+            id !== "workspace-github" ||
+            github().caller !== caller ||
+            !ownerSession(ctx)
+          )
+            hold();
+
+          if (input.action.kind === "review" || input.action.kind === "retry") {
+            await Promise.all(
+              [...owners.keys()].map((key) => recover(key, input.head)),
+            );
+
+            if (!ownerSession(ctx) || github().caller !== caller) hold();
+          }
+
+          const view = await review(input, ctx);
+
+          if (!ownerSession(ctx) || github().caller !== caller) hold();
+
+          return view;
+        },
+      };
+    },
+  };
+}

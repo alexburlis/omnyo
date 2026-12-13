@@ -42,6 +42,7 @@ export { launchBotAttempt as experimental_launchBotAttempt } from "@omnyo/proces
 
 export {
   experimental_privateAskHostContract,
+  experimental_investigationHostContract,
   experimental_privateWorkspaceHostContract,
   type ProtectedDirectoryKey,
   type ProtectedDirectory,

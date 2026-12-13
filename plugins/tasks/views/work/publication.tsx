@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { experimental_useViewStateSlot, useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +31,7 @@ type Decision =
   | { phase: "done"; result: WorkResult; request: string };
 
 type Props = {
+  findingKey?: string | undefined;
   session: WorkSession;
   scope: string | null;
   detail: WorkItemDetail | null;
@@ -55,6 +56,7 @@ const empty = {
 type Mode = WorkIntent["action"]["kind"];
 
 export function WorkPublication({
+  findingKey,
   session,
   scope,
   detail,
@@ -69,7 +71,7 @@ export function WorkPublication({
   );
 
   const [recover] = useState(() => slot.readEntry() || null);
-  const [open, setOpen] = useState(!!recover);
+  const [open, setOpen] = useState(!!recover || !!findingKey);
   const [app, setApp] = useState(scope ?? "");
   const [project, setProject] = useState("");
   const [mode, setMode] = useState<Mode>("create");
@@ -105,7 +107,15 @@ export function WorkPublication({
     { enabled: open },
   );
 
-  const linked = app ? projectsInAppScope(projects.data?.work ?? [], app) : [];
+  const linked = useMemo(
+    () => (app ? projectsInAppScope(projects.data?.work ?? [], app) : []),
+    [app, projects.data?.work],
+  );
+
+  useEffect(() => {
+    if (findingKey && !recover && !project && linked.length === 1)
+      setProject(linked[0].id);
+  }, [project, linked, findingKey, recover]);
   const target = linked.find((p) => p.id === project);
 
   const options = useTasksQuery(
@@ -145,6 +155,21 @@ export function WorkPublication({
   const finding = sources.data?.findings.find(
     (f) => f.watchId === choice.watchId,
   );
+
+  const selectedFinding = useRef(false);
+  useEffect(() => {
+    if (!findingKey || recover || selectedFinding.current || !sources.data)
+      return;
+    const [sha, revision] = findingKey.split(".");
+
+    const matches = sources.data.findings.filter(
+      (f) => f.head === sha && f.checks.some((c) => c.revision === revision),
+    );
+
+    if (matches.length !== 1) return;
+    selectedFinding.current = true;
+    setChoice({ ...empty, watchId: matches[0].watchId, selected: [revision] });
+  }, [findingKey, recover, sources.data]);
 
   const sourceError =
     projects.error ||

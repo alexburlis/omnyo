@@ -894,7 +894,8 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   if (route.view === "pull") {
     inspector = (
       <PullInspector
-        key={activeKey}
+        key={activeKey + ":" + (route.taskId ?? "")}
+        taskId={route.taskId}
         repo={route.repo}
         number={route.number}
         navigation={navigation}

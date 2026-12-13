@@ -92,6 +92,7 @@ import type { ProviderInstallRank } from "../providers/provider-registry.js";
 import { BUNDLED_PLUGINS } from "./builtin-registry.js";
 import { resourceAccessAllowed } from "../authz/index.js";
 import { activeBotGrantSession } from "../system/bot-access.js";
+import { createInvestigationService } from "../threads/pr-investigation-service.js";
 import { createPrivateAskRuntime } from "../threads/private-ask.js";
 import { createBotSourceRegistry } from "./bot-source-registry.js";
 import { readPluginSettingsValuesSync } from "./plugin-settings.js";
@@ -583,6 +584,11 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   const privateAsk = deps.privateAskDeps
     ? createPrivateAskRuntime(deps.privateAskDeps, botSources)
     : undefined;
+
+  const investigations =
+    privateAsk && deps.privateAskDeps
+      ? createInvestigationService(deps.privateAskDeps, privateAsk)
+      : undefined;
 
   const devBuildProblems = new Map<
     string,
@@ -3028,6 +3034,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       ...(registration.trusted && {
         botSources: registration.directory,
         privateAsk,
+        investigations,
       }),
       verifiedBuild: registration.verifiedBuild,
       ...(githubApp && { githubApp }),

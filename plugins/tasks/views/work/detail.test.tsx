@@ -150,6 +150,58 @@ describe("Work detail", () => {
     );
   });
 
+  it("opens only the assigned item’s verified check in Workspace GitHub", async () => {
+    const detail = {
+      ...WORK_DETAIL,
+      responsibility: {
+        bot: "Reviewer",
+        human: null,
+        proposal: null,
+        pending: false,
+        resume: null,
+        history: [],
+      },
+    };
+
+    const head = "a".repeat(40);
+
+    const slot = renderSlot(
+      { component: ActionHarness },
+      { detail },
+      {
+        rpc: {
+          workChoices: () => ({
+            profiles: [],
+            unavailable: [],
+            findings: [
+              {
+                watchId: "watch",
+                head,
+                epoch: 1,
+                pull: { repo: "acme/web", number: 84 },
+                checks: [{ revision: "check", label: "Lint" }],
+              },
+            ],
+          }),
+        },
+      },
+    );
+
+    fireEvent.click(screen.getByText("Investigate privately"));
+    fireEvent.click(await screen.findByText(/Review acme\/web #84/));
+    expect(
+      slot.inspection.rpcCalls.find((c) => c.method === "workChoices")?.input,
+    ).toEqual({
+      taskId: detail.id,
+      projectId: detail.projectId,
+      appProjectId: detail.appProjectId,
+    });
+    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({
+      method: "toPluginPanel",
+      options: { subPath: "pulls/acme/web/84/work/" + detail.id },
+    });
+  });
+
   it("changes owner through updateTask and clears the owner explicitly", async () => {
     const updates: Record<string, unknown>[] = [];
     renderSlot(

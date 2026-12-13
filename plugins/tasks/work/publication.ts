@@ -25,6 +25,8 @@ import {
 } from "../shared/publication";
 import {
   assignment,
+  bindPrivateAttempt,
+  settlePrivateAttempt,
   currentAttempt,
   finishTransfer,
   inspectAssignment,
@@ -616,7 +618,7 @@ export function publicationHandlers(
   }
 
   return {
-    async workChoices({ appProjectId, projectId }, actor, ctx) {
+    async workChoices({ appProjectId, projectId, taskId }, actor, ctx) {
       const session = sessionFor(actor, ctx);
 
       await projectName(appProjectId);
@@ -629,18 +631,48 @@ export function publicationHandlers(
 
       const profiles = sources?.profiles(session.workspaceId, appProjectId);
 
+      const bindings = taskId ? assignment(store, taskId) : null;
+
+      if (
+        taskId &&
+        (!bindings ||
+          bindings.pending ||
+          !bindings.profile_id ||
+          bindings.profile_workspace !== session.workspaceId ||
+          bindings.app_project !== appProjectId ||
+          store.tasks.getTask(taskId)?.projectId !== projectId)
+      )
+        stale();
+      const references = bindings?.reference.split("\n");
+
       const findings = sources?.findings(
         targetFor({ projectId, appProjectId }, actor, session.workspaceId),
       );
 
       return {
         profiles: (profiles ?? []).map(({ id, name }) => ({ id, name })),
-        findings: (findings ?? []).map(({ watchId, head, epoch, checks }) => ({
-          watchId,
-          head,
-          epoch,
-          checks: checks.map(({ revision, label }) => ({ revision, label })),
-        })),
+        findings: (findings ?? []).flatMap(
+          ({ watchId, head, epoch, checks, pull }) => {
+            const selected = references
+              ? checks.filter((c) => references.includes(c.url))
+              : checks;
+
+            if (!selected.length) return [];
+
+            return [
+              {
+                watchId,
+                head,
+                epoch,
+                ...(bindings && pull && { pull }),
+                checks: selected.map(({ revision, label }) => ({
+                  revision,
+                  label,
+                })),
+              },
+            ];
+          },
+        ),
         unavailable: [
           ...(!profiles ? ["Automations"] : []),
           ...(!findings ? ["Workspace GitHub"] : []),
@@ -713,6 +745,43 @@ export function registerPublication(
   sources?: PublicationSources,
 ) {
   const core = api.experimental_team?.workAssignments;
+
+  if (core)
+    api.experimental_investigations?.registerOwner(store.database, {
+      kind: "tasks",
+      assignment(taskId, s, checkUrl) {
+        const a = assignment(store, taskId);
+
+        if (
+          !a ||
+          a.pending ||
+          !a.reference.split("\n").includes(checkUrl) ||
+          a.profile_workspace !== s.workspaceId ||
+          a.profile_id !== s.profileId ||
+          a.app_project !== s.projectId ||
+          !sources
+            ?.profiles(s.workspaceId, s.projectId)
+            ?.some(
+              (p) => p.id === s.profileId && p.revision === a.profile_revision,
+            )
+        )
+          return null;
+
+        return a.generation;
+      },
+      bindPrivateAttempt: (b, details) =>
+        bindPrivateAttempt(store, core, b, details),
+      assertAttempt: (b) => core.assertAttempt(b),
+      settlePrivateAttempt(b) {
+        const row = store.database
+          .prepare(
+            "SELECT 1 FROM task_bot_attempts WHERE task_id=? AND generation=? AND thread_id=? AND attempt_id=? AND state='settled'",
+          )
+          .get(b.taskId, b.generation, b.threadId, b.attemptId);
+
+        if (!row) settlePrivateAttempt(store, core, b);
+      },
+    });
 
   if (core)
     api.onDispose(

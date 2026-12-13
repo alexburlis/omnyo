@@ -899,6 +899,7 @@ export class BotLedger {
 
       const deadline = Math.min(
         row.deadline ?? Infinity,
+        i.executionConfinement ? now + i.executionConfinement.wallMs : Infinity,
         meters(tx, i, policy, now, id).check(row.actor, policy),
       );
 

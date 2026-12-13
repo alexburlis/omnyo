@@ -40,7 +40,13 @@ export function targetFor(scope: WatchScope): Target {
     !repo ||
     repo.endsWith("/.") ||
     repo.endsWith("/..") ||
-    scope.operation !== "github.checks.read" ||
+    (scope.operation !== "github.checks.read" &&
+      !(
+        (scope.operation === "github.diff.read" || scope.operation === "github.logs.read") &&
+        scope.purpose === "private-ask" &&
+        !scope.rule &&
+        !scope.unattended
+      )) ||
     scope.audience !== "private" ||
     !scope.principalId ||
     !scope.projectId ||

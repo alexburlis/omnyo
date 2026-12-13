@@ -1311,6 +1311,45 @@ export const submissionReceipts = sqliteTable(
   (table) => [primaryKey({ columns: [table.actorKey, table.submissionId] })],
 );
 
+export const botInvestigationCompletions = sqliteTable(
+  "bot_investigation_completions",
+  {
+    operationId: text("operation_id").primaryKey(),
+    binding: text("binding").notNull(),
+    worker: text("worker").notNull(),
+    hostIdentity: text("host_identity").notNull(),
+    issued: integer("issued").notNull().default(0),
+    result: text("result"),
+    settlementId: text("settlement_id"),
+  },
+  (table) => [
+    uniqueIndex("bot_investigation_worker_unique").on(table.worker),
+    uniqueIndex("bot_investigation_settlement_unique").on(table.settlementId),
+    check(
+      "bot_investigation_settlement_check",
+      sql`(${table.settlementId} IS NULL) = (${table.result} IS NULL)`,
+    ),
+  ],
+);
+
+export const botInvestigationEffects = sqliteTable(
+  "bot_investigation_effects",
+  {
+    effectId: text("effect_id").primaryKey(),
+    operationId: text("operation_id")
+      .notNull()
+      .references(() => botInvestigationCompletions.operationId),
+    outcome: text("outcome").$type<"completed" | "failed" | "stopped">(),
+  },
+  (table) => [
+    index("bot_investigation_pending").on(table.operationId, table.outcome),
+    check(
+      "bot_investigation_outcome_check",
+      sql`${table.outcome} IN ('completed', 'failed', 'stopped')`,
+    ),
+  ],
+);
+
 export const providerModelCatalogs = sqliteTable(
   "provider_model_catalogs",
   {

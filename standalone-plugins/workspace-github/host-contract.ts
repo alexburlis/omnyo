@@ -1,3 +1,4 @@
+import { experimental_investigationHostContract } from "@omnyo/plugin-sdk/host";
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { branchListArgs } from "./git-retention.js";
@@ -55,6 +56,10 @@ function allowedGhArgs(args: string[]): boolean {
     return (
       endpoint === "user" ||
       endpoint === "graphql" ||
+      (args.length === 2 &&
+        /^repos\/[\w.-]+\/[\w.-]+\/check-runs\/[1-9]\d*\/annotations\?per_page=100$/.test(
+          endpoint ?? "",
+        )) ||
       /^notifications(?:\?[^\s]*)?$/.test(endpoint ?? "") ||
       (args.length === 2 &&
         /^repos\/[\w.-]+\/[\w.-]+\/commits\/[a-f0-9]{40}\/(?:check-runs\?filter=latest&per_page=100|statuses\?per_page=100)$/.test(
@@ -103,6 +108,7 @@ function allowedGhArgs(args: string[]): boolean {
 }
 
 export const discoveryContract = defineRpcContract({
+  ...experimental_investigationHostContract,
   authStatus: {
     input: z.null(),
     output: z
@@ -133,6 +139,23 @@ export const discoveryContract = defineRpcContract({
   autoSolveWorktreePath: {
     input: z.object({ pathKey: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }).strict(),
     output: z.object({ path: z.string() }).strict(),
+  },
+  prepareInvestigationHead: {
+    input: z.strictObject({
+      sourcePath: z.string().min(1),
+      path: z.string().min(1),
+      identity: z.string().min(1),
+      placementId: z.string().min(1),
+      repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+      head: z.string().regex(/^[a-f0-9]{40}$/),
+      setup: z.array(z.never()).max(0),
+    }),
+    output: z.strictObject({
+      path: z.string(),
+      head: z.string(),
+      identity: z.string(),
+      placementId: z.string(),
+    }),
   },
   autoSolvePrepareWorktree: {
     input: z

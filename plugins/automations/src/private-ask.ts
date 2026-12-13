@@ -103,6 +103,152 @@ export function privateHomePorts(
     return { projects, profile, a, role, local, hostId, grant, grants };
   }
 
+  api.experimental_investigations?.registerOwner(db, {
+    kind: "automations",
+    access(s, edit, logs, connectionRevision) {
+      const { principalId, workspaceId, assignmentId, projectId, generation } =
+        s;
+
+      const { profile, a, role, local, hostId, grant } = binding(
+        principalId,
+        { assignmentId, projectId, generation },
+        workspaceId,
+      );
+
+      if (
+        !grant ||
+        hostId !== s.hostId ||
+        a.revision !== s.assignmentRevision ||
+        profile.profileId !== s.profileId ||
+        profile.state !== "active" ||
+        a.state !== "active" ||
+        local.providerId !== "codex" ||
+        !local.model ||
+        !local.reasoning
+      )
+        return null;
+      const grants = [grant];
+
+      const operations = [
+        ...(logs ? ["github.logs.read"] : []),
+        ...(edit ? ["github.diff.read"] : []),
+      ];
+
+      for (const operation of operations) {
+        const matches = store
+          .usage(principalId, "workspace-github")
+          .filter((g) => {
+            const x = g.request.scope;
+
+            return (
+              g.state === "active" &&
+              x.operation === operation &&
+              x.profileId === s.profileId &&
+              x.audience === s.audience &&
+              x.assignmentRevision === s.assignmentRevision &&
+              g.connectionRevision === connectionRevision &&
+              (!g.expiresAt || g.expiresAt > Date.now()) &&
+              x.resourceId === s.resourceId &&
+              x.accountId === s.accountId &&
+              x.organizationId === s.organizationId &&
+              x.assignmentId === assignmentId &&
+              x.generation === generation &&
+              x.workspaceId === workspaceId &&
+              x.hostId === hostId &&
+              x.purpose === "private-ask" &&
+              !x.unattended &&
+              !x.rule &&
+              g.request.projectId === projectId
+            );
+          });
+
+        if (matches.length !== 1) return null;
+        grants.push(matches[0]!);
+      }
+
+      const homeRow = db
+        .prepare<[string], { thread_id: string }>(
+          "SELECT thread_id FROM bot_homes WHERE scope=? AND closed=0 AND thread_id IS NOT NULL",
+        )
+        .get(
+          JSON.stringify([
+            workspaceId,
+            principalId,
+            projectId,
+            assignmentId,
+            generation,
+            s.audience,
+          ]),
+        );
+
+      return {
+        role: [role.role, role.playbook, local.instructions]
+          .filter(Boolean)
+          .join("\n\n"),
+        name: role.name,
+        profileId: profile.profileId,
+        roleRevision: a.roleRevision,
+        model: local.model,
+        reasoning: local.reasoning,
+        home: homeRow?.thread_id ?? null,
+        grants: grants.map((g) => {
+          const scope = scopeFor(principalId, g.request);
+          access.verifyForExecution(
+            g.id,
+            g.revision,
+            scope,
+            "inspect",
+            a.roleRevision,
+            {
+              providerId: "codex",
+              model: local.model!,
+              reasoningLevel: local.reasoning!,
+            },
+          );
+          const { operation, resourceId, accountId, organizationId } = scope;
+
+          return {
+            issuer: g.issuer,
+            artifact: g.artifact,
+            grantId: g.id,
+            revision: g.revision,
+            connectionRevision: g.connectionRevision,
+            operation,
+            resourceId,
+            accountId,
+            organizationId,
+          };
+        }),
+      };
+    },
+    consume(grants) {
+      for (const g of grants)
+        db.prepare(
+          "UPDATE bot_grants SET state='consumed' WHERE id=? AND revision=? AND duration='once' AND state='active'",
+        ).run(g.grantId, g.revision);
+    },
+    readable(grants, s) {
+      return grants.every((g) => {
+        const current = store.get(g.grantId);
+        const x = scopeFor(current.principal, current.request);
+
+        return (
+          current.principal === s.principalId &&
+          x.workspaceId === s.workspaceId &&
+          x.assignmentId === s.assignmentId &&
+          x.generation === s.generation &&
+          current.revision === g.revision &&
+          current.state !== "revoked" &&
+          (!current.expiresAt || current.expiresAt > Date.now()) &&
+          api.experimental_botSources?.activeGrantSession(
+            s.principalId,
+            current.sessionId,
+          ) === true
+        );
+      });
+    },
+  });
+
   const resolve: HomePorts["resolve"] = (ownerId, target, workspaceId) => {
     const { profile, a, role, local, hostId, grant, grants } = binding(
       ownerId,
@@ -519,6 +665,9 @@ export function privateHomePorts(
     ...delivery,
     authorized,
     resolve,
+    investigationCallbacks(thread) {
+      return api.experimental_investigations?.callbacks(thread) ?? [];
+    },
     async reconcile(ownerId, homeId) {
       if (!core || !home) return;
 

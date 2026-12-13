@@ -24,6 +24,7 @@ export async function preparePrivateTurn(
     kind: "private-ask" as const,
     operationId: intent.operationKey,
     manifestDigest: intent.contextDigest,
+    investigation: intent.executionConfinement,
     hostId: route.hostId,
     identity: directory.identity,
   };
@@ -33,6 +34,10 @@ export async function preparePrivateTurn(
 
     if (
       deadline <= Date.now() ||
+      (scope.investigation &&
+        (deadline > Date.now() + scope.investigation.wallMs ||
+          scope.investigation.head !== JSON.parse(question).head ||
+          excerpt !== null)) ||
       intent.purpose !== "private-ask" ||
       intent.mode !== "interactive" ||
       intent.kind !== "turn" ||

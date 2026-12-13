@@ -1,3 +1,7 @@
+import {
+  investigationMigration,
+  investigationCallbackMigration,
+} from "@omnyo/plugin-sdk";
 import { registerProfiles } from "./bot-profile.js";
 import { profileMigration } from "./bot-profile-store.js";
 import {
@@ -90,6 +94,8 @@ export async function installAutomations(api: PluginApi) {
     profileMigration,
     botAccessMigration,
     botHomeMigration,
+    investigationMigration("automations"),
+    investigationCallbackMigration,
   ]);
   const pluginDataDir = pluginDataDirFromDb(db);
   await ingestLegacyImport({ api, db, pluginDataDir });
