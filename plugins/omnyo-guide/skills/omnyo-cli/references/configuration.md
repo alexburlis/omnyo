@@ -240,29 +240,25 @@ Repository setup receives freshly resolved machine variables on each dispatch,
 including recovery. Values are sent transiently to the setup process and are
 not stored in provisioning requests. Existing attached paths skip setup.
 
-Use `omnyo machine env list --json` for variables and built-in gh health.
+Use `omnyo machine env list --json` for variables and GitHub App status.
 `omnyo machine env set NAME [--note text] --json` reads the value from
 stdin and removes one trailing newline; never pass secrets in argv. Runtime
 output is forwarded as-is, so commands and providers can print contributed
 values. `omnyo machine env unset NAME --json` removes an override. All values are
 encrypted in the database and omitted from settings responses.
 
-These settings apply globally to every connected machine, including the primary
-host. The server synchronizes them into the daemon environment on connection and
-settings changes, so background commands and new child processes inherit them.
-Removing an override restores the original daemon value. User values override
-built-ins; agent-provider entries override host values. Environment synchronization
-does not restart cached provider runtimes; they retain their launch environment until
-recreated. Reopen existing terminals after a change. The server gh login provides
-GitHub Git/gh authentication and commit identity to non-primary hosts by default;
-the primary host uses its local Git authentication. A user GH_TOKEN replaces it.
-See Settings → Machines →
-Machine environment, and `omnyo machine env list` for builtInGit readiness.
+Global and project variables are supplied to eligible owner operations when
+they start. Provider variables take precedence during agent turns. Reopen
+existing terminals after changing their variables.
 
-Plugin host calls start immediately using the current environment while any calls
-are active in that plugin worker. Changed or removed machine variables take
-effect on the next call after all active calls finish. Continuous overlapping
-calls can keep the previous values until the worker becomes idle.
+For a managed clone on a private secondary machine, Omnyo can request a
+short-lived, read-only GitHub App token for one approved repository. Only the
+workspace owner can use this feature. The machine must be trusted. Omnyo keeps
+the server's personal GitHub login on the server. Terminals and agents receive
+no automatic token. Configure commit identity and pushes on the machine
+running Git. An explicit GH_TOKEN overrides automatic access and is available
+to programs in its scope. Check GitHub App access with
+`omnyo machine env list --project <id>`.
 
 On macOS, right-panel tabs use `panel.previousTab` / `panel.nextTab` with
 `Command+Control+ArrowLeft` / `Command+Control+ArrowRight`. They wrap through visible

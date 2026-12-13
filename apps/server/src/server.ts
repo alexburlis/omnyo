@@ -22,6 +22,7 @@ import {
 } from "./services/previews/managed-previews.js";
 import { requireConnectedHostSession } from "./services/lib/entity-lookup.js";
 import { registerGitHubAppRoutes } from "./routes/github-app.js";
+import { registerMachineGitProvider } from "./services/machines/git-credentials.js";
 import { createServerGitHubAppIntegration } from "./services/github-app/provider.js";
 import { registerPreviewRoutes } from "./routes/previews.js";
 import { registerInboxRoutes } from "./routes/inbox.js";
@@ -2047,6 +2048,7 @@ export function createApp(
   });
 
   const githubApp = createServerGitHubAppIntegration(deps);
+  registerMachineGitProvider(deps.db, githubApp);
 
   const pluginService = createPluginService({
     githubApp,

@@ -25,12 +25,13 @@ function secret(name: string, note: string | null = null): Variable {
 
 const LOGGED_IN: MachineEnvironmentList["builtInGit"] = {
   status: "logged in",
-  statusMessage: "gh is authenticated",
+  statusMessage:
+    "Remote clones use a read-only GitHub App token for one repository. Shells and pushes use local authentication.",
 };
 
 const SIGNED_OUT: MachineEnvironmentList["builtInGit"] = {
   status: "not logged in",
-  statusMessage: "gh is signed out",
+  statusMessage: "Connect a GitHub App and grant access to the repository.",
 };
 
 const GIT_OFF: MachineEnvironmentList["builtInGit"] = {
@@ -394,7 +395,7 @@ export function Rows() {
           <MachineEnvironmentVariableRow
             row={draftRow("GH_TOKEN")}
             index={0}
-            caption="Overrides the automatic token from the server’s GitHub login."
+            caption="Programs on receiving machines can read this GH_TOKEN."
             {...rowHandlers}
           />
         </RowStage>

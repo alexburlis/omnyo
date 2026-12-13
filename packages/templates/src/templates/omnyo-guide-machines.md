@@ -613,27 +613,20 @@ from stdin, removing one trailing newline; values are never accepted in argv.
 Settings → Environment variables edits variables inline. Add, remove,
 then Save variables; Discard changes leaves saved values
 untouched. Saved secrets can be replaced but never revealed. The automatic
-GH_TOKEN row shows server login health; a custom GH_TOKEN overrides it. User variables
-override built-in values on every connected host, including the primary host.
-Agent-provider variables win over these host values for agent turns. The server synchronizes these values into the daemon environment at connection
-and whenever settings change. Background commands and newly launched processes
-inherit them, including git and gh operations. Removing an override restores the
-original daemon value. Existing processes and terminals retain their launch
-environment. Environment synchronization does not restart cached provider
-runtimes; they retain their launch environment until recreated. Runtime output is forwarded as-is,
-so commands and providers can print contributed values.
+GH_TOKEN row shows GitHub App status. Existing processes retain their launch
+environment. Agent-provider variables take precedence during agent turns.
+Runtime output can contain values printed by commands and providers.
 
-Plugin host calls start immediately using the current environment while any calls
-are active in that plugin worker. Changed or removed machine variables take
-effect on the next call after all active calls finish. Continuous overlapping
-calls can keep the previous values until the worker becomes idle.
+For a managed clone on a private secondary machine, Omnyo can request a
+short-lived, read-only GitHub App token for one approved repository. Only the
+workspace owner can use this feature. The machine must be trusted. Omnyo keeps
+the server's personal GitHub login on the server. Terminals and agents receive
+no automatic token. Configure commit identity and pushes on the machine
+running Git. An explicit GH_TOKEN overrides automatic access and is available
+to programs in its scope. Check GitHub App access with
+`omnyo machine env list --project <id>`.
 
-The server's gh login provides GitHub credentials, a Git environment-only HTTPS
-helper and SSH rewrites, and commit identity to non-primary hosts. The primary
-host uses its local Git authentication unless a user supplies an explicit global
-or project GH_TOKEN. The built-in row reports logged in,
-not logged in, or overridden. No credentials are installed in images or global
-Git config. SDK: system.machineEnvironment() and
+SDK: system.machineEnvironment() and
 system.replaceMachineEnvironment({ variables }). Replacement is atomic; pass
 every row to retain, using value: null for an unchanged saved secret.
 
@@ -645,12 +638,11 @@ new continuation turn after restore; interrupted turns are never reported succes
 
 Resuming a machine restores its provider state without rerunning environment setup.
 
-Automatic GitHub credential forwarding to non-primary hosts is enabled by default. Use
-`omnyo settings general machineGitCredentialsEnabled false` to stop forwarding the
-server gh credentials to machines; `true` enables them again. In Settings →
-Environment variables, the automatic GH_TOKEN switch controls the same setting.
-This does not log the server out or suppress an explicit custom GH_TOKEN.
-Changes apply to new turns, setup commands and terminals.
+Automatic GitHub App access for managed remote clones is enabled by default.
+Use `omnyo settings general machineGitCredentialsEnabled false` to disable it
+or `true` to enable it. The automatic GH_TOKEN switch in Settings →
+Environment variables controls the same setting. This affects future clones.
+Explicit custom variables are managed separately.
 
 Manual enrollment commands display the server expiry timestamp as a countdown;
 while a short setup code is shown, the countdown is the code's. When the code

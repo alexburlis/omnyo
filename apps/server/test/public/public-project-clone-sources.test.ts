@@ -189,74 +189,71 @@ describe("project clone sources", () => {
   );
 
   it("contributes machine credentials to setup clones without persisting them", async () => {
-    const resolve = vi
-      .spyOn(gitCredentials, "resolveGitCredentials")
-      .mockResolvedValue([
-        {
-          name: "GH_TOKEN",
-          value: "clone-secret",
-          source: { core: "machine-git" },
-          reason: "Server gh login",
-        },
-      ]);
-
-    try {
-      await withTestHarness(async (harness) => {
-        setAppSettings(harness.db, {
-          ...getAppSettings(harness.db),
-          machineGitCredentialsEnabled: true,
-        });
-        const first = seedHostSession(harness.deps, { id: "host-source" });
-        const machine = seedHostSession(harness.deps, { id: "host-machine" });
-        seedPrimaryHost(harness.deps, first.host.id);
-        updateHost(harness.db, harness.hub, machine.host.id, {
-          machineProviderId: "manual",
-        });
-
-        const { project } = seedProjectWithSource(harness.deps, {
-          hostId: first.host.id,
-        });
-
-        await replaceMachineEnvironment(harness.db, harness.deps.vault, {
-          variables: [
-            { name: "CUSTOM_SETUP", value: "setup-value", note: null },
-          ],
-        });
-
-        const response = harness.app.fetch(
-          cloneSourceRequest({
-            projectId: project.id,
-            hostId: machine.host.id,
-            remoteUrl: "git@github.com:octocat/private.git",
-          }),
-        );
-
-        const queued = await waitForQueuedCommand(
-          harness,
-          ({ command }) => command.type === "project.clone",
-        );
-
-        expect(queued.command).toMatchObject({
-          contributedEnv: [
-            ...(await resolve()),
-            expect.objectContaining({
-              name: "CUSTOM_SETUP",
-              value: "setup-value",
-            }),
-          ],
-        });
-        await reportQueuedCommandSuccess(harness, queued, {
-          path: "/private",
-          gitRemoteUrl: "git@github.com:octocat/private.git",
-        });
-        expect((await response).status).toBe(201);
-        expect(
-          JSON.stringify(getProject(harness.db, project.id)),
-        ).not.toContain("clone-secret");
+    await withTestHarness(async (harness) => {
+      const issueReadToken = vi.fn(async () => "clone-secret");
+      gitCredentials.registerMachineGitProvider(harness.db, {
+        status: async () => ({
+          connected: true,
+          repositories: ["octocat/private"],
+        }),
+        issueReadToken,
       });
-    } finally {
-      resolve.mockRestore();
-    }
+      setAppSettings(harness.db, {
+        ...getAppSettings(harness.db),
+        machineGitCredentialsEnabled: true,
+      });
+      const first = seedHostSession(harness.deps, { id: "host-source" });
+      const machine = seedHostSession(harness.deps, { id: "host-machine" });
+      seedPrimaryHost(harness.deps, first.host.id);
+      updateHost(harness.db, harness.hub, machine.host.id, {
+        machineProviderId: "manual",
+      });
+
+      const { project } = seedProjectWithSource(harness.deps, {
+        hostId: first.host.id,
+      });
+
+      await replaceMachineEnvironment(harness.db, harness.deps.vault, {
+        variables: [{ name: "CUSTOM_SETUP", value: "setup-value", note: null }],
+      });
+
+      const response = harness.app.fetch(
+        cloneSourceRequest({
+          projectId: project.id,
+          hostId: machine.host.id,
+          remoteUrl: "git@github.com:octocat/private.git",
+        }),
+      );
+
+      const queued = await waitForQueuedCommand(
+        harness,
+        ({ command }) => command.type === "project.clone",
+      );
+
+      expect(issueReadToken).toHaveBeenCalledExactlyOnceWith("octocat/private");
+      expect(queued.command).toMatchObject({
+        contributedEnv: [
+          ...gitCredentials.githubGitConfiguration("octocat/private"),
+          expect.objectContaining({
+            name: "GH_TOKEN",
+            value: "clone-secret",
+            source: { core: "machine-git" },
+          }),
+          expect.objectContaining({
+            name: "CUSTOM_SETUP",
+            value: "setup-value",
+          }),
+        ],
+      });
+      await reportQueuedCommandSuccess(harness, queued, {
+        path: "/private",
+        gitRemoteUrl: "git@github.com:octocat/private.git",
+      });
+      expect((await response).status).toBe(201);
+      expect(JSON.stringify(getProject(harness.db, project.id))).not.toContain(
+        "clone-secret",
+      );
+    });
   });
 
   it("rejects an already-sourced host before dispatching clone", async () => {

@@ -1,3 +1,7 @@
+import {
+  createCredentialTextRedactor,
+  CREDENTIAL_REDACTION_MARKER,
+} from "@omnyo/domain";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -90,6 +94,23 @@ export async function cloneProject(args: {
 
   await requireEmptyOrMissingTarget(targetPath);
   await fs.mkdir(path.dirname(targetPath), { recursive: true });
+
+  const token = args.env?.GH_TOKEN;
+
+  const redact = createCredentialTextRedactor(
+    token
+      ? [token, Buffer.from(`x-access-token:${token}`).toString("base64")]
+      : [],
+  );
+
+  function safeOutput(text: string) {
+    try {
+      return redact(text);
+    } catch {
+      return CREDENTIAL_REDACTION_MARKER;
+    }
+  }
+
   let pendingProgress = "";
 
   const onStderr =
@@ -102,7 +123,9 @@ export async function cloneProject(args: {
             const match = /\r\n|\r|\n/u.exec(pendingProgress);
 
             if (match === null) return;
-            args.onProgress?.(pendingProgress.slice(0, match.index));
+            args.onProgress?.(
+              safeOutput(pendingProgress.slice(0, match.index)),
+            );
             pendingProgress = pendingProgress.slice(
               match.index + match[0].length,
             );
@@ -142,12 +165,18 @@ export async function cloneProject(args: {
     );
   } catch (error) {
     if (error instanceof WorkspaceError) {
-      throw new ExpectedCommandDispatchError(error.code, error.message);
+      throw new ExpectedCommandDispatchError(
+        error.code,
+        safeOutput(error.message),
+      );
     }
 
-    throw new Error(error instanceof Error ? error.message : String(error));
+    throw new Error(
+      safeOutput(error instanceof Error ? error.message : String(error)),
+    );
   } finally {
-    if (pendingProgress.length > 0) args.onProgress?.(pendingProgress);
+    if (pendingProgress.length > 0)
+      args.onProgress?.(safeOutput(pendingProgress));
   }
 
   return inspectProjectPath(

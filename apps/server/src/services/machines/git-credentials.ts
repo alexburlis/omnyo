@@ -1,206 +1,164 @@
-import {
-  createAsyncTtlMemo,
-  type AsyncTtlMemo,
-} from "../lib/async-ttl-memo.js";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import type { DbConnection } from "@omnyo/db";
 import type { HostDaemonContributedEnvEntry } from "@omnyo/host-daemon-contract";
-import { z } from "zod";
+import { gitHubAppRepositorySchema } from "@omnyo/server-contract/github-app";
 
-const exec = promisify(execFile);
-
-const githubCredentialHelper =
-  '!f() { test "$1" = get || exit 0; protocol=; host=; while IFS= read -r line && test -n "$line"; do case "$line" in protocol=*) protocol=${line#protocol=} ;; host=*) host=${line#host=} ;; esac; done; if test "$protocol" = https && test "$host" = github.com && test -n "$GH_TOKEN"; then printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; fi; }; f';
-
-const gitConfig = [
-  ["credential.https://github.com.helper", ""],
-  ["credential.https://github.com.helper", githubCredentialHelper],
-  ["url.https://github.com/.insteadOf", "git@github.com:"],
-  ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
-] as const;
-
-const identitySchema = z.object({
-  login: z.string().regex(/^[a-zA-Z0-9-]+$/u),
-  id: z.number().int().positive(),
-  email: z.email().nullable(),
-});
-
-async function runGh(args: string[]): Promise<string> {
-  const { stdout } = await exec("gh", args, {
-    timeout: 15_000,
-    maxBuffer: 1024 * 1024,
-  });
-
-  return stdout;
+export interface MachineGitProvider {
+  status(): Promise<{ connected: boolean; repositories: string[] }>;
+  issueReadToken(repository: string): Promise<string>;
 }
 
-export function githubGitConfiguration(): HostDaemonContributedEnvEntry[] {
-  const configEnv: Record<string, string> = {
-    GIT_CONFIG_COUNT: String(gitConfig.length),
+const providers = new WeakMap<DbConnection, MachineGitProvider>();
+
+export function registerMachineGitProvider(
+  db: DbConnection,
+  provider: MachineGitProvider,
+) {
+  providers.set(db, {
+    status: () => provider.status(),
+    issueReadToken: (repo) => provider.issueReadToken(repo),
+  });
+}
+
+export function machineGitProvider(db: DbConnection) {
+  return providers.get(db);
+}
+
+export function githubRepositoryIdentity(remote: string | null): string | null {
+  if (!remote) return null;
+
+  const path =
+    /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([a-z0-9._-]+\/[a-z0-9._-]+)\/?$/i.exec(
+      remote,
+    )?.[1];
+
+  if (!path) return null;
+  const repo = path.replace(/\.git$/i, "").toLowerCase();
+
+  return gitHubAppRepositorySchema.safeParse(repo).success ? repo : null;
+}
+
+export function githubGitConfiguration(
+  repo?: string,
+): HostDaemonContributedEnvEntry[] {
+  if (repo !== undefined && !gitHubAppRepositorySchema.safeParse(repo).success)
+    return [];
+
+  const pathCheck =
+    repo === undefined
+      ? ""
+      : 'case "$(printf %s "$path" | LC_ALL=C tr A-Z a-z)" in "' +
+        repo +
+        '"|"' +
+        repo +
+        '.git") ;; *) exit 0 ;; esac; ';
+
+  const helper =
+    '!f() { test "$1" = get || exit 0; protocol=; host=; path=; while IFS= read -r line && test -n "$line"; do case "$line" in protocol=*) protocol=${line#protocol=} ;; host=*) host=${line#host=} ;; path=*) path=${line#path=} ;; esac; done; ' +
+    pathCheck +
+    'if test "$protocol" = https && test "$host" = github.com && test -n "$GH_TOKEN"; then printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; fi; }; f';
+
+  const config: [string, string][] = [
+    ["credential.https://github.com.helper", ""],
+    ["credential.https://github.com.helper", helper],
+    ["url.https://github.com/.insteadOf", "git@github.com:"],
+    ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
+  ];
+
+  if (repo !== undefined)
+    config.push(
+      ["credential.https://github.com.useHttpPath", "true"],
+      ["http.https://github.com.followRedirects", "false"],
+      ["credential.https://github.com.interactive", "false"],
+    );
+
+  const env: Record<string, string> = {
+    GIT_CONFIG_COUNT: String(config.length),
   };
 
-  gitConfig.forEach(([key, value], index) => {
-    configEnv[`GIT_CONFIG_KEY_${index}`] = key;
-    configEnv[`GIT_CONFIG_VALUE_${index}`] = value;
+  config.forEach(([key, value], index) => {
+    env[`GIT_CONFIG_KEY_${index}`] = key;
+    env[`GIT_CONFIG_VALUE_${index}`] = value;
   });
 
-  return Object.entries(configEnv).map<HostDaemonContributedEnvEntry>(
-    ([name, value]) => ({
-      name,
-      value,
-      source: { core: "machine-git" },
-      reason: "GitHub HTTPS authentication",
-    }),
-  );
+  return Object.entries(env).map(([name, value]) => ({
+    name,
+    value,
+    source: { core: "machine-git" },
+    reason: "GitHub HTTPS authentication",
+  }));
 }
 
-async function loadGitCredentials(
-  run = runGh,
+export interface GitCredentialScope {
+  readonly principalKey: string;
+  readonly repo: string;
+}
+
+export async function resolveGitCredentials(
+  scope?: GitCredentialScope,
+  provider?: MachineGitProvider,
 ): Promise<HostDaemonContributedEnvEntry[]> {
+  if (
+    !provider ||
+    scope?.principalKey !== "local-owner" ||
+    !gitHubAppRepositorySchema.safeParse(scope.repo).success
+  )
+    return [];
+
   try {
-    const [rawToken, rawUser] = await Promise.all([
-      run(["auth", "token", "--hostname", "github.com"]),
-      run(["api", "--hostname", "github.com", "user"]),
-    ]);
+    const token = await provider.issueReadToken(scope.repo);
 
-    const token = z
-      .string()
-      .trim()
-      .min(1)
-      .regex(/^[^\s\x00]+$/u)
-      .parse(rawToken);
-
-    const user = identitySchema.parse(JSON.parse(rawUser));
-
-    const email =
-      user.email ?? `${user.id}+${user.login}@users.noreply.github.com`;
+    if (!/^[!-~]+$/u.test(token)) return [];
 
     return [
-      ...githubGitConfiguration(),
-      ...Object.entries({
-        GH_TOKEN: token,
-        GIT_AUTHOR_NAME: user.login,
-        GIT_AUTHOR_EMAIL: email,
-        GIT_COMMITTER_NAME: user.login,
-        GIT_COMMITTER_EMAIL: email,
-      }).map<HostDaemonContributedEnvEntry>(([name, value]) => ({
-        name,
-        value,
+      ...githubGitConfiguration(scope.repo),
+      {
+        name: "GH_TOKEN",
+        value: token,
         source: { core: "machine-git" },
-        reason: "GitHub credentials from the server gh login",
-      })),
+        reason: "Read-only GitHub App access to a single repository",
+      },
     ];
   } catch {
     return [];
   }
 }
 
-export interface GitCredentialScope {
-  readonly principalKey: string;
-  readonly connectionId: string;
-  readonly repo: string;
-}
-
-export function githubRepositoryIdentity(remote: string | null): string | null {
-  if (remote === null) return null;
-  let path: string;
-  const scp = /^git@github\.com:([^?#]+)$/iu.exec(remote);
-
-  if (scp?.[1]) path = scp[1];
-  else {
-    try {
-      const url = new URL(remote);
-
-      if (
-        url.hostname.toLowerCase() !== "github.com" ||
-        url.password ||
-        url.search ||
-        url.hash ||
-        url.port ||
-        (url.protocol !== "https:" && url.protocol !== "ssh:") ||
-        (url.username && (url.protocol !== "ssh:" || url.username !== "git"))
-      )
-        return null;
-      path = url.pathname.slice(1);
-    } catch {
-      return null;
-    }
-  }
-
-  const repo = path.replace(/\.git$/iu, "").replace(/\/$/u, "");
-
-  return /^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/u.test(
-    repo,
-  )
-    ? repo.toLowerCase()
-    : null;
-}
-
-const ownerHealthScope: GitCredentialScope = {
-  principalKey: "local-owner",
-  connectionId: "server-gh",
-  repo: "health",
-};
-
-type GitEntries = HostDaemonContributedEnvEntry[];
-
-const credentialCaches = new WeakMap<
-  typeof runGh,
-  AsyncTtlMemo<string, GitEntries>
->();
-
-async function cachedGitCredentials(
-  scope: GitCredentialScope,
-  run: typeof runGh,
-  refresh: boolean,
+export async function machineGitHealth(
+  provider?: MachineGitProvider,
+  repo?: string | null,
 ) {
-  if (
-    scope.principalKey !== "local-owner" ||
-    scope.connectionId !== "server-gh" ||
-    (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/u.test(
-      scope.repo,
-    ) &&
-      !(refresh && scope === ownerHealthScope))
-  )
-    return [];
+  const unavailable = (statusMessage: string) => ({
+    status: "not configured" as const,
+    statusMessage,
+  });
 
-  let cache = credentialCaches.get(run);
+  if (!provider) return unavailable("GitHub App integration is unavailable.");
 
-  if (!cache) {
-    cache = createAsyncTtlMemo({
-      maxEntries: 1_024,
-      ttlMs: (entries) => (entries.length ? 60_000 : 5_000),
-      staleWhileRevalidate: true,
-    });
-    credentialCaches.set(run, cache);
+  if (repo === null)
+    return unavailable("This project has no supported GitHub remote.");
+
+  try {
+    const { connected, repositories } = await provider.status();
+
+    if (!connected)
+      return unavailable(
+        "Connect a GitHub App and grant access to the repository.",
+      );
+
+    if (
+      !repositories.length ||
+      (repo && !repositories.some((name) => name.toLowerCase() === repo))
+    )
+      return unavailable("Grant the GitHub App access to this repository.");
+
+    return {
+      status: "ready" as const,
+      statusMessage:
+        "Remote clones use a read-only GitHub App token for one repository. Shells and pushes use local authentication.",
+    };
+  } catch {
+    return unavailable(
+      "Could not verify GitHub App access. Check the connection and try again.",
+    );
   }
-
-  const key = JSON.stringify([
-    scope.principalKey,
-    scope.connectionId,
-    scope.repo,
-  ]);
-
-  return structuredClone(
-    await cache.run(key, () => loadGitCredentials(run), refresh),
-  );
-}
-
-export async function resolveGitCredentials(
-  scope?: GitCredentialScope,
-  run = runGh,
-): Promise<GitEntries> {
-  return scope ? cachedGitCredentials(scope, run, false) : [];
-}
-
-export async function machineGitHealth(run = runGh) {
-  credentialCaches.get(run)?.clear();
-  const entries = await cachedGitCredentials(ownerHealthScope, run, true);
-
-  return {
-    status: entries.length ? ("ready" as const) : ("not configured" as const),
-    statusMessage: entries.length
-      ? "Generated using gh auth token --hostname github.com."
-      : "gh is not logged in on the server",
-  };
 }

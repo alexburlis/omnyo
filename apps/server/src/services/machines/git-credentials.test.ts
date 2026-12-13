@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDeferredPromise } from "@omnyo/test-helpers";
+import type { MachineGitProvider } from "./git-credentials.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   resolveGitCredentials,
@@ -16,8 +16,7 @@ const exec = promisify(execFile);
 
 const ownerScope = {
   principalKey: "local-owner",
-  connectionId: "server-gh",
-  repo: "example/repo",
+  repo: "octocat/private",
 };
 
 it("derives an exact GitHub repository without treating credentials or another host as identity", async () => {
@@ -35,20 +34,14 @@ it("derives an exact GitHub repository without treating credentials or another h
     "https://github.com/example/repo?token=fixture",
     "git@github.com:example/repo/extra",
     "https://github.com/example",
+    "https://github.com/other/../example/repo",
+    "https://github.com/example/%72epo",
+    "https://github.com:443/example/repo",
+    "https://@github.com/example/repo",
+    "https://github.com/example/repo#",
+    "https://github.com/example/repo\n",
   ])
     expect(githubRepositoryIdentity(remote)).toBeNull();
-
-  const run = vi.fn(async () => {
-    throw new Error("Credential source must not run");
-  });
-
-  for (const scope of [
-    { ...ownerScope, repo: "" },
-    { ...ownerScope, repo: "health" },
-    { ...ownerScope, principalKey: "member-a" },
-  ])
-    expect(await resolveGitCredentials(scope, run)).toEqual([]);
-  expect(run).not.toHaveBeenCalled();
 });
 
 const cleanup: Array<() => Promise<void>> = [];
@@ -57,22 +50,29 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0)) await dispose();
 });
 
-function gh(email: string | null = null) {
-  return vi.fn(async (args: string[]) =>
-    args[0] === "auth"
-      ? "test-private-token\n"
-      : JSON.stringify({ login: "octocat", id: 123, email }),
-  );
+function app(): MachineGitProvider {
+  return {
+    status: vi.fn(async () => ({
+      connected: true,
+      repositories: [ownerScope.repo],
+    })),
+    issueReadToken: vi.fn(async () => "test-private-token"),
+  };
 }
 
 async function gitEnv() {
   const home = await mkdtemp(join(tmpdir(), "omnyo-git-env-"));
   cleanup.push(() => rm(home, { recursive: true, force: true }));
-  const entries = await resolveGitCredentials(ownerScope, gh());
+  const entries = await resolveGitCredentials(ownerScope, app());
 
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    PATH: process.env.PATH,
+    SystemRoot: process.env.SystemRoot,
     HOME: home,
+    GIT_AUTHOR_NAME: "fixture",
+    GIT_COMMITTER_NAME: "fixture",
+    GIT_AUTHOR_EMAIL: "fixture@example.com",
+    GIT_COMMITTER_EMAIL: "fixture@example.com",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: join(home, "gitconfig"),
     GIT_TERMINAL_PROMPT: "0",
@@ -104,53 +104,55 @@ function fill(
 }
 
 describe("machine Git environment", () => {
-  it("separates repository caches and rejects ambient credentials for missing, member and bot scopes", async () => {
-    const run = gh();
-    await resolveGitCredentials(ownerScope, run);
-    await resolveGitCredentials({ ...ownerScope, repo: "example/second" }, run);
-    expect(run).toHaveBeenCalledTimes(4);
+  it("does not mint for an unknown repository, missing connection or non-owner", async () => {
+    const provider = app();
 
     for (const scope of [
       undefined,
+      { ...ownerScope, repo: "" },
+      { ...ownerScope, repo: "health" },
+      { ...ownerScope, repo: "octocat/private;bad" },
       { ...ownerScope, principalKey: "member-a" },
       { ...ownerScope, principalKey: "company-bot" },
-      { ...ownerScope, connectionId: "company-installation" },
-    ]) {
-      expect(await resolveGitCredentials(scope, run)).toEqual([]);
-    }
-
-    expect(run).toHaveBeenCalledTimes(4);
+    ])
+      expect(await resolveGitCredentials(scope, provider)).toEqual([]);
+    expect(provider.issueReadToken).not.toHaveBeenCalled();
+    expect(await resolveGitCredentials(ownerScope, undefined)).toEqual([]);
   });
 
-  it("starts the identity lookup while the independent token lookup is pending", async () => {
-    const token = createDeferredPromise<string>();
-
-    const run = vi.fn((args: string[]) =>
-      args[0] === "auth"
-        ? token.promise
-        : Promise.resolve(
-            JSON.stringify({ login: "octocat", id: 123, email: null }),
-          ),
+  it("never caches or reuses a grant after revocation and keeps failures out of status", async () => {
+    const provider = app();
+    expect(await machineGitHealth(provider, ownerScope.repo)).toMatchObject({
+      status: "ready",
+    });
+    expect(await machineGitHealth(provider, "octocat/other")).toMatchObject({
+      status: "not configured",
+    });
+    expect(provider.issueReadToken).not.toHaveBeenCalled();
+    const entries = await resolveGitCredentials(ownerScope, provider);
+    expect(provider.issueReadToken).toHaveBeenCalledWith(ownerScope.repo);
+    expect(entries.filter((entry) => entry.name === "GH_TOKEN")).toHaveLength(
+      1,
     );
+    expect(
+      JSON.stringify(entries.filter((entry) => entry.name !== "GH_TOKEN")),
+    ).not.toContain("test-private-token");
+    const error = new Error("private-token-in-stderr");
+    vi.mocked(provider.issueReadToken).mockRejectedValue(error);
+    vi.mocked(provider.status).mockRejectedValue(error);
+    expect(await resolveGitCredentials(ownerScope, provider)).toEqual([]);
+    const health = await machineGitHealth(provider);
+    expect(health.status).toBe("not configured");
+    expect(JSON.stringify(health)).not.toContain(error.message);
 
-    const credentials = resolveGitCredentials(ownerScope, run);
-
-    try {
-      expect(run.mock.calls.map(([args]) => args[0])).toEqual(["auth", "api"]);
-    } finally {
-      token.resolve("test-private-token\n");
-      await credentials;
+    for (const value of ["", "invalid value", "token\nextra", "token\0"]) {
+      vi.mocked(provider.issueReadToken).mockResolvedValue(value);
+      expect(await resolveGitCredentials(ownerScope, provider)).toEqual([]);
     }
-
-    expect(await credentials).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "GIT_AUTHOR_NAME", value: "octocat" }),
-      ]),
-    );
   });
 
   it("lets agent-provider contributions override host credentials", async () => {
-    const host = await resolveGitCredentials(ownerScope, gh());
+    const host = await resolveGitCredentials(ownerScope, app());
 
     const provider = [
       {
@@ -172,45 +174,15 @@ describe("machine Git environment", () => {
     );
   });
 
-  it("derives login identity and public or noreply email", async () => {
-    for (const email of [null, "public@example.com"]) {
-      const entries = await resolveGitCredentials(ownerScope, gh(email));
-
-      const env = Object.fromEntries(
-        entries.map((entry) => [entry.name, entry.value]),
-      );
-
-      expect(env.GIT_AUTHOR_NAME).toBe("octocat");
-      expect(env.GIT_COMMITTER_NAME).toBe("octocat");
-      expect(env.GIT_AUTHOR_EMAIL).toBe(
-        email ?? "123+octocat@users.noreply.github.com",
-      );
-      expect(env.GIT_COMMITTER_EMAIL).toBe(env.GIT_AUTHOR_EMAIL);
-      expect(
-        JSON.stringify(entries.filter((entry) => entry.name !== "GH_TOKEN")),
-      ).not.toContain("test-private-token");
-    }
-  });
-
-  it("returns no credentials and safe health for gh failure or malformed identity", async () => {
-    for (const run of [
-      async () => {
-        throw new Error("private-token-in-stderr");
-      },
-      async () => "invalid-json",
-    ]) {
-      expect(await resolveGitCredentials(ownerScope, run)).toEqual([]);
-      expect(await machineGitHealth(run)).toEqual({
-        status: "not configured",
-        statusMessage: "gh is not logged in on the server",
-      });
-    }
-  });
-
   it("expands GH_TOKEN when Git invokes the helper, and only for github.com HTTPS", async () => {
     const { env } = await gitEnv();
     env.GH_TOKEN = "rotated-token";
-    const result = await fill(env, "protocol=https\nhost=github.com\n\n");
+
+    const result = await fill(
+      env,
+      "protocol=https\nhost=github.com\npath=Octocat/Private.git\n\n",
+    );
+
     expect(result.code).toBe(0);
     expect(result.stdout).toContain(
       "username=x-access-token\npassword=rotated-token\n",
@@ -218,7 +190,11 @@ describe("machine Git environment", () => {
 
     for (const input of [
       "protocol=https\nhost=github.com.attacker.example\n\n",
-      "protocol=http\nhost=github.com\n\n",
+      "protocol=https\nhost=github.com\n\n",
+      "protocol=https\nhost=github.com\npath=octocat/other.git\n\n",
+      "protocol=https\nhost=github.com\npath=someone/private\n\n",
+      "protocol=https\nhost=github.com\npath=octocat/private/extra\n\n",
+      "protocol=http\nhost=github.com\npath=Octocat/Private.git\n\n",
     ]) {
       const rejected = await fill(env, input);
       expect(rejected.code).not.toBe(0);
@@ -256,7 +232,12 @@ describe("machine Git environment", () => {
     }
 
     await writeFile(log, "");
-    const github = await fill(env, "protocol=https\nhost=github.com\n\n");
+
+    const github = await fill(
+      env,
+      "protocol=https\nhost=github.com\npath=Octocat/Private.git\n\n",
+    );
+
     expect(github.code).toBe(0);
     expect(github.stdout).toContain(
       "username=x-access-token\npassword=test-private-token\n",
@@ -281,7 +262,7 @@ const assert = require("node:assert");
 const { execFileSync, spawnSync } = require("node:child_process");
 const { readSync, writeSync } = require("node:fs");
 assert.strictEqual(process.argv[3], "https://github.com/octocat/private.git");
-const auth = execFileSync("git", ["credential", "fill"], { input: "protocol=https\\nhost=github.com\\n\\n", encoding: "utf8" });
+const auth = execFileSync("git", ["credential", "fill"], { input: "protocol=https\\nhost=github.com\\npath=octocat/private.git\\n\\n", encoding: "utf8" });
 assert.ok(auth.includes("username=x-access-token\\n"));
 assert.ok(auth.includes("password=" + process.env.GH_TOKEN + "\\n"));
 function readLine() {
@@ -345,104 +326,5 @@ for (let line = readLine(); line !== null; line = readLine()) {
 
     expect(result.stdout).not.toContain("credential");
     expect(result.stdout).not.toContain("test-private-token");
-  });
-});
-
-describe("server Git credential refresh", () => {
-  afterEach(() => vi.useRealTimers());
-
-  it("shares concurrent and repeated lookups, isolates returned entries, and serves expired credentials while refreshing rotated ones in the background", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const run = gh();
-
-    const results = await Promise.all(
-      Array.from({ length: 20 }, () => resolveGitCredentials(ownerScope, run)),
-    );
-
-    expect(run).toHaveBeenCalledTimes(2);
-    results[0]!.find((entry) => entry.name === "GH_TOKEN")!.value = "mutated";
-    results[0]!.push({
-      name: "EXTRA",
-      value: "mutated",
-      source: { core: "machine-git" },
-      reason: "mutation",
-    });
-    run.mockImplementation(async (args) =>
-      args[0] === "auth"
-        ? "rotated-token"
-        : JSON.stringify({ login: "new-user", id: 456, email: null }),
-    );
-    vi.advanceTimersByTime(59_999);
-    const cached = await resolveGitCredentials(ownerScope, run);
-    expect(cached.find((entry) => entry.name === "GH_TOKEN")?.value).toBe(
-      "test-private-token",
-    );
-    expect(cached.some((entry) => entry.name === "EXTRA")).toBe(false);
-    expect(run).toHaveBeenCalledTimes(2);
-    vi.advanceTimersByTime(1);
-    const expired = await resolveGitCredentials(ownerScope, run);
-    expect(expired.find((entry) => entry.name === "GH_TOKEN")?.value).toBe(
-      "test-private-token",
-    );
-    await vi.waitFor(async () => {
-      const refreshed = await resolveGitCredentials(ownerScope, run);
-      expect(refreshed.find((entry) => entry.name === "GH_TOKEN")?.value).toBe(
-        "rotated-token",
-      );
-      expect(
-        refreshed.find((entry) => entry.name === "GIT_AUTHOR_NAME")?.value,
-      ).toBe("new-user");
-    });
-    expect(run).toHaveBeenCalledTimes(4);
-  });
-
-  it("retries unavailable credentials in the background after five seconds and lets health checks observe logout and login immediately", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const run = gh();
-    run.mockRejectedValue(new Error("unavailable"));
-    expect(await resolveGitCredentials(ownerScope, run)).toEqual([]);
-    expect(await resolveGitCredentials(ownerScope, run)).toEqual([]);
-    expect(run).toHaveBeenCalledTimes(2);
-    run.mockImplementation(gh());
-    vi.advanceTimersByTime(5_000);
-    expect(await resolveGitCredentials(ownerScope, run)).toEqual([]);
-    await vi.waitFor(async () =>
-      expect(await resolveGitCredentials(ownerScope, run)).toEqual(
-        expect.arrayContaining([expect.objectContaining({ name: "GH_TOKEN" })]),
-      ),
-    );
-    run.mockRejectedValue(new Error("logged out"));
-    expect((await machineGitHealth(run)).status).toBe("not configured");
-    expect(await resolveGitCredentials(ownerScope, run)).toEqual([]);
-    run.mockImplementation(gh());
-    expect((await machineGitHealth(run)).status).toBe("ready");
-    expect(await resolveGitCredentials(ownerScope, run)).toEqual(
-      expect.arrayContaining([expect.objectContaining({ name: "GH_TOKEN" })]),
-    );
-  });
-
-  it("keeps a slow lookup shared and starts its cache lifetime when it completes", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    let complete!: (token: string) => void;
-
-    const token = new Promise<string>((resolve) => {
-      complete = resolve;
-    });
-
-    const run = vi.fn(async (args: string[]) =>
-      args[0] === "auth"
-        ? token
-        : JSON.stringify({ login: "octocat", id: 123, email: null }),
-    );
-
-    const first = resolveGitCredentials(ownerScope, run);
-    vi.advanceTimersByTime(60_000);
-    const second = resolveGitCredentials(ownerScope, run);
-    complete("delayed-token");
-    const entries = await first;
-    expect(await second).toEqual(entries);
-    vi.advanceTimersByTime(59_999);
-    expect(await resolveGitCredentials(ownerScope, run)).toEqual(entries);
-    expect(run).toHaveBeenCalledTimes(2);
   });
 });

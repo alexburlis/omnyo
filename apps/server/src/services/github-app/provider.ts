@@ -1,4 +1,4 @@
-import { createPrivateKey } from "node:crypto";
+import { createPrivateKey, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { isAllowedBaseUrl } from "@omnyo/connect-client";
@@ -230,6 +230,18 @@ export function createIntegration(
 
   return {
     status,
+    async issueReadToken(repository: string) {
+      const request = {
+        repository,
+        operation: "clone",
+        runId: randomUUID(),
+      } as const;
+
+      const grant = await issue(request);
+      storage.audit("machine-git", request);
+
+      return grant.token;
+    },
     async installUrl(repositories: string[]) {
       const account = await credential();
 

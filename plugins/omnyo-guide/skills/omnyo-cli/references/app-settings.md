@@ -351,12 +351,11 @@ on each read, with failed or timed-out checks reported as unavailable. It does
 not acquire a machine grant. These grants carry runtime
 requests, including account-pool traffic, after enrolment.
 
-Automatic machine GitHub credentials are enabled by default. Use
-`omnyo settings general machineGitCredentialsEnabled false` to stop forwarding the
-server gh credentials to machines; `true` enables them again. In Machines →
-Advanced settings, the automatic GH_TOKEN switch controls the same setting.
-This does not log the server out or suppress an explicit custom GH_TOKEN.
-Changes apply to new turns, setup commands and terminals.
+Automatic GitHub App access for managed remote clones is enabled by default.
+Use `omnyo settings general machineGitCredentialsEnabled false` to disable it
+or `true` to enable it. The automatic GH_TOKEN switch in Settings →
+Environment variables controls the same setting. This affects future clones.
+Explicit custom variables are managed separately.
 
 Sidebar footer actions use `sidebar.footerOrder` and `sidebar.hiddenFooterItems`.
 Both are string lists shared across clients. Keys are `builtin:mobile` or `plugin:<encoded pluginId>/<encoded registrationId>` (for example `plugin:omnyo--report-bug/report-bug`).

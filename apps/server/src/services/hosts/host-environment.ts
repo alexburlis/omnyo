@@ -1,4 +1,4 @@
-import { getAppSettings, getHost } from "@omnyo/db";
+import { getAppSettings, getHost, getProject, getSessionById } from "@omnyo/db";
 import { resolveUserMachineEnvironment } from "../machines/environment-settings.js";
 import type { AppDeps } from "../../types.js";
 import type { HostDaemonContributedEnvEntry } from "@omnyo/host-daemon-contract";
@@ -6,34 +6,15 @@ import {
   githubGitConfiguration,
   githubRepositoryIdentity,
   resolveGitCredentials,
-  type GitCredentialScope,
+  machineGitProvider,
 } from "../machines/git-credentials.js";
-import { readPrimaryHostIdFromDataDir } from "./primary-host.js";
-
-export interface HostEnvironmentRun {
-  actorUserId: string;
-  git: Pick<GitCredentialScope, "connectionId" | "repo"> | null;
-}
-
-export function hostEnvironmentRun(
-  actorUserId: string,
-  remoteUrl: string | null,
-): HostEnvironmentRun {
-  const repo = githubRepositoryIdentity(remoteUrl);
-
-  return {
-    actorUserId,
-    git:
-      actorUserId === "local-owner" && repo !== null
-        ? { connectionId: "server-gh", repo }
-        : null,
-  };
-}
+import { readPrimaryHostIdFromDataDir } from "./primary-host-id.js";
+import { activeUseGrants } from "./host-sharing.js";
 
 type HostEnvironmentContext = {
   hostId: string;
   projectId: string | null;
-  run?: HostEnvironmentRun;
+  run?: { actorUserId: string; cloneRemote?: string };
 };
 
 export async function resolveHostEnvironment(
@@ -60,29 +41,59 @@ export async function resolveHostEnvironment(
   if (session && deps.hub?.getVerifiedDaemonIsolation(session) === "sandboxed")
     return [];
 
-  const primaryHostId = readPrimaryHostIdFromDataDir({
-    dataDir: deps.config.dataDir,
-  });
+  const repo = githubRepositoryIdentity(context.run.cloneRemote ?? null);
+  const { db, hub } = deps;
+  const { hostId, projectId } = context;
 
-  const [builtIn, global, project] = await Promise.all([
-    primaryHostId !== context.hostId &&
-    getAppSettings(deps.db).machineGitCredentialsEnabled &&
-    context.run.git !== null
-      ? resolveGitCredentials({
-          principalKey: context.run.actorUserId,
-          ...context.run.git,
-        })
-      : Promise.resolve<HostDaemonContributedEnvEntry[]>([]),
-    resolveUserMachineEnvironment(deps.db, deps.vault),
-    context.projectId === null
+  function canReceiveGrant() {
+    if (
+      !session ||
+      !hub ||
+      !projectId ||
+      !repo ||
+      hub.getDaemonSessionIdForHost(hostId) !== session ||
+      hub.getVerifiedDaemonIsolation(session) !== null ||
+      !getAppSettings(db).machineGitCredentialsEnabled ||
+      readPrimaryHostIdFromDataDir(deps.config) === hostId ||
+      activeUseGrants(db, [hostId]).length !== 0
+    )
+      return false;
+    const currentHost = getHost(db, hostId);
+    const project = getProject(db, projectId);
+    const lease = getSessionById(db, { sessionId: session });
+
+    return (
+      currentHost?.ownerUserId === "local-owner" &&
+      currentHost.destroyedAt === null &&
+      lease?.hostId === hostId &&
+      lease.status === "active" &&
+      lease.leaseExpiresAt > Date.now() &&
+      project !== null &&
+      (project.gitRemoteUrl === null ||
+        githubRepositoryIdentity(project.gitRemoteUrl) === repo)
+    );
+  }
+
+  const [global, project] = await Promise.all([
+    resolveUserMachineEnvironment(db, deps.vault),
+    projectId === null
       ? []
-      : resolveUserMachineEnvironment(deps.db, deps.vault, context.projectId),
+      : resolveUserMachineEnvironment(db, deps.vault, projectId),
   ]);
 
   const user = mergeHostAndProviderEnvironment(global, project);
 
-  if (!builtIn.length && user.some((entry) => entry.name === "GH_TOKEN"))
-    builtIn.push(...githubGitConfiguration());
+  if (user.some((entry) => entry.name === "GH_TOKEN"))
+    return mergeHostAndProviderEnvironment(githubGitConfiguration(), user);
+
+  if (!repo || !canReceiveGrant()) return user;
+
+  const builtIn = await resolveGitCredentials(
+    { principalKey: context.run.actorUserId, repo },
+    machineGitProvider(db),
+  );
+
+  if (!builtIn.length || !canReceiveGrant()) return user;
 
   return mergeHostAndProviderEnvironment(builtIn, user);
 }

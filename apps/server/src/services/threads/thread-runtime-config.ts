@@ -2,7 +2,6 @@ import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import { callHostRetryableOnlineRpc } from "../hosts/online-rpc.js";
 import {
   resolveHostEnvironment,
-  hostEnvironmentRun,
   mergeHostAndProviderEnvironment,
 } from "../hosts/host-environment.js";
 import { getEnvironment, getHost, getThread, getProject } from "@omnyo/db";
@@ -497,7 +496,7 @@ export async function resolveThreadRuntimeCommandConfig(
     resolveHostEnvironment(deps, {
       hostId: host.id,
       projectId: project.id,
-      run: hostEnvironmentRun(actorUserId, project.gitRemoteUrl),
+      run: { actorUserId },
     }),
     claudeProfileBinding === null
       ? resolvePluginProviderEnv({

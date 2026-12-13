@@ -4,7 +4,6 @@ import {
   deleteManagedPreview,
   findManagedPreview,
   getManagedPreview,
-  getProject,
   getHost,
   getThread,
   insertManagedPreview,
@@ -31,10 +30,7 @@ import {
 } from "../lib/entity-lookup.js";
 import { requireWorkspaceCommandTarget } from "../environments/workspace-command-target.js";
 import { callHostOnlineRpc } from "../hosts/online-rpc.js";
-import {
-  resolveHostEnvironment,
-  hostEnvironmentRun,
-} from "../hosts/host-environment.js";
+import { resolveHostEnvironment } from "../hosts/host-environment.js";
 import { recordPreviewStartedActivity } from "./preview-activity.js";
 import { emitPluginPreviewChanged } from "../plugins/plugin-thread-events.js";
 
@@ -398,10 +394,7 @@ async function restartPreviewOnce(
         contributedEnv: await resolveHostEnvironment(deps, {
           hostId: row.hostId,
           projectId: row.projectId,
-          run: hostEnvironmentRun(
-            ownerUserId ?? "",
-            getProject(deps.db, row.projectId)?.gitRemoteUrl ?? null,
-          ),
+          run: { actorUserId: ownerUserId ?? "" },
         }),
       },
       timeoutMs: 25000,
