@@ -168,4 +168,34 @@ describe("PromptBoxInternal inside a kept chat view", () => {
     await settle();
     expect(initialEditor.isDestroyed).toBe(true);
   });
+
+  it("restores the draft and textbox when the workspace Activity hides the lifecycle scope", async () => {
+    function Workspace({ visible }: { visible: boolean }) {
+      return (
+        <Activity mode={visible ? "visible" : "hidden"}>
+          <ScopedKeptChat mounted visible />
+        </Activity>
+      );
+    }
+
+    const view = render(<Workspace visible />);
+    await settle();
+
+    const initialEditor = currentEditor();
+    act(() => {
+      initialEditor.commands.insertContent("kept draft");
+    });
+
+    view.rerender(<Workspace visible={false} />);
+    await settle();
+    expect(initialEditor.isDestroyed).toBe(true);
+
+    view.rerender(<Workspace visible />);
+    await settle();
+
+    const restoredEditor = currentEditor();
+    expect(restoredEditor).not.toBe(initialEditor);
+    expect(restoredEditor.getText()).toBe("kept draft");
+    expect(restoredEditor.view.dom.getAttribute("role")).toBe("textbox");
+  });
 });
