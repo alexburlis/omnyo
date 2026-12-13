@@ -1,6 +1,9 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
 
-type AutomationSignalKind = "automations-changed" | "automation-runs-changed";
+type AutomationSignalKind =
+  | "bot-profiles-changed"
+  | "automations-changed"
+  | "automation-runs-changed";
 
 export function publishAutomationChange(
   api: Pick<PluginApi, "realtime">,

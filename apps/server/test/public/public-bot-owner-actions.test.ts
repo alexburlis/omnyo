@@ -6,10 +6,15 @@ import {
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { createApp } from "../../src/server.js";
 import { appSettingsValues, createConnection } from "@omnyo/db";
 import { botAccessStateSchema } from "@omnyo/server-contract";
-import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+import {
+  startTestServer,
+  withTestHarness,
+  type TestAppHarness,
+} from "../helpers/test-app.js";
 
 const endpoint = "/api/v1/system/bot-access";
 
@@ -550,3 +555,228 @@ describe("owner-only bot access", () => {
       ).toEqual({ edits: 1, reviews: 1, surface: "cli" });
     }));
 });
+
+it("enforces owner tiers on the installed Automations RPC and reloads a personal profile without creating work", async () => {
+  const h = await startTestServer();
+
+  try {
+    h.pluginService.bindSdk({ baseUrl: h.baseUrl });
+
+    const entry = await h.pluginService.install("builtin:automations", {
+      kind: "root",
+    });
+
+    expect(entry.status, entry.statusDetail ?? undefined).toBe("running");
+
+    const a = client(h),
+      b = client(h, "paired");
+
+    const rpc = (
+      actor: ReturnType<typeof client>,
+      name: string,
+      input: unknown,
+    ) => actor.send(input, "/api/v1/plugins/automations/rpc/" + name);
+
+    await a.act(admin);
+    const id = (await b.act(request)).current!.id;
+    await a.act({ action: "confirm", id });
+
+    const list = async () => {
+      const response = await rpc(a, "bot_profiles_list", { projectId: null });
+      const body = await response.json();
+      expect(response.status, JSON.stringify(body)).toBe(200);
+
+      return z
+        .object({
+          result: z.object({
+            registration: z.string(),
+            profiles: z.array(
+              z.object({
+                profileId: z.string(),
+                state: z.string(),
+                revision: z.number(),
+                assignments: z.array(
+                  z.object({
+                    assignmentId: z.string(),
+                    projectId: z.string(),
+                    revision: z.number(),
+                    generation: z.number(),
+                    bindings: z.array(z.object({ sourceId: z.string() })),
+                  }),
+                ),
+              }),
+            ),
+            jobs: z.array(
+              z.object({
+                source: z.string(),
+                sourceId: z.string(),
+                registration: z.string(),
+                name: z.string(),
+                openPath: z.string(),
+              }),
+            ),
+          }),
+        })
+        .parse(body).result;
+    };
+
+    const before = await list();
+
+    const create = {
+      requestId: "reviewed",
+      registration: before.registration,
+      command: {
+        action: "create",
+        role: {
+          name: "Personal brief",
+          role: "Summarize",
+          handle: "brief",
+          skills: [],
+          playbook: "",
+        },
+        projectId: "proj_personal",
+        local: {
+          instructions: "",
+          providerId: null,
+          model: null,
+          reasoning: null,
+          pinned: false,
+          hostId: null,
+          ceiling: "interactive",
+          backgroundLimit: 0,
+        },
+        proposalId: null,
+      },
+    };
+
+    const invoke = (actor: ReturnType<typeof client>, input: unknown) =>
+      rpc(actor, "bot_profile_apply", input);
+
+    expect((await invoke(b, create)).ok).toBe(false);
+    const response = await invoke(a, create);
+    expect(await response.json()).toMatchObject({ result: { ok: true } });
+    const profile = (await list()).profiles[0]!;
+    expect(profile).toMatchObject({
+      state: "draft",
+      assignments: [{ projectId: "proj_personal" }],
+    });
+
+    const update = (action: string, revision: number) => ({
+      registration: before.registration,
+      requestId: action,
+      command: { action, profileId: profile.profileId, revision },
+    });
+
+    expect((await invoke(a, update("enable", 1))).ok).toBe(true);
+    expect((await invoke(b, update("pause", 2))).ok).toBe(true);
+    await a.act({ action: "revoke", id });
+    expect((await invoke(b, update("resume", 3))).ok).toBe(false);
+    await h.pluginService.reload("automations");
+    expect(await list()).toMatchObject({
+      profiles: [{ state: "paused", revision: 3 }],
+      jobs: before.jobs,
+    });
+    expect((await invoke(a, update("resume", 3))).status).toBe(200);
+    const restored = await list();
+    expect(restored.profiles[0]!.state).toBe("paused");
+
+    const machineEntry = await h.pluginService.install(
+      "builtin:state-machines",
+      {
+        kind: "root",
+      },
+    );
+
+    expect(machineEntry.status, machineEntry.statusDetail ?? undefined).toBe(
+      "running",
+    );
+
+    async function machine(method: string, input: unknown) {
+      const result = await a.send(
+        input,
+        "/api/v1/plugins/state-machines/rpc/" + method,
+      );
+
+      expect(result.status).toBe(200);
+
+      return z
+        .object({
+          result: z.object({ ok: z.literal(true), value: z.unknown() }),
+        })
+        .parse(await result.json()).result.value;
+    }
+
+    const { machineId } = z.object({ machineId: z.string() }).parse(
+      await machine("sm_machine_create", {
+        projectId: "proj_personal",
+        name: "Local checks",
+        description: "",
+        template: "blank",
+        requestId: "initial",
+      }),
+    );
+
+    const { jobs } = await list();
+    const item = jobs.find((j) => j.sourceId === machineId);
+
+    if (!item) throw new Error("Machine missing from Automations inventory");
+    expect(item.openPath).toBe(
+      "/plugins/state-machines/machines/m/" + machineId,
+    );
+    const assignment = restored.profiles[0]!.assignments[0]!;
+
+    const link = await invoke(a, {
+      requestId: "machine-link",
+      registration: restored.registration,
+      command: {
+        action: "bind",
+        profileId: profile.profileId,
+        revision: 3,
+        assignment: {
+          assignmentId: assignment.assignmentId,
+          projectId: assignment.projectId,
+          generation: assignment.generation,
+          revision: assignment.revision,
+        },
+        job: {
+          source: item.source,
+          sourceId: machineId,
+          registration: item.registration,
+        },
+      },
+    });
+
+    expect(await link.json()).toMatchObject({ result: { ok: true } });
+
+    const draft = z
+      .object({
+        draftRevision: z.number(),
+        document: z.record(z.string(), z.unknown()),
+      })
+      .parse(await machine("sm_machine_draft_get", { machineId }));
+
+    await machine("sm_machine_draft_save", {
+      machineId,
+      expectedRevision: draft.draftRevision,
+      document: { ...draft.document, name: "Renamed checks" },
+      requestId: "renamed",
+    });
+    expect(await list()).toMatchObject({
+      profiles: [
+        {
+          state: "paused",
+          assignments: [{ bindings: [{ sourceId: machineId }] }],
+        },
+      ],
+      jobs: [
+        {
+          sourceId: machineId,
+          name: "Renamed checks",
+          openPath: item.openPath,
+        },
+      ],
+    });
+  } finally {
+    await h.close();
+  }
+}, 90000);

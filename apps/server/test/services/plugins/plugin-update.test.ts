@@ -1001,6 +1001,76 @@ describe("plugin update service and routes", () => {
 
     if (api === undefined) throw new Error("updater did not load");
     const pluginDb = api.storage.database();
+
+    const { profileMigration, applyProfile, listProfiles } =
+      await vi.importActual<{
+        profileMigration: string;
+        applyProfile(
+          db: Database.Database,
+          owner: string,
+          key: string,
+          command: unknown,
+          projects: Set<string>,
+        ): { ok: boolean; profileId: string; changed: unknown[] };
+        listProfiles(
+          db: Database.Database,
+          owner: string,
+          projects: Set<string>,
+          project: string,
+        ): unknown[];
+      }>(
+        new URL(
+          "../../../../../plugins/automations/src/bot-profile-store.ts",
+          import.meta.url,
+        ).pathname,
+      );
+
+    const { emptyLocal } = await vi.importActual<{ emptyLocal(): unknown }>(
+      new URL(
+        "../../../../../plugins/automations/src/bot-profile-contract.ts",
+        import.meta.url,
+      ).pathname,
+    );
+
+    pluginDb.exec(profileMigration);
+    const projects = new Set(["web"]);
+
+    const created = applyProfile(
+      pluginDb,
+      "owner",
+      "create",
+      {
+        action: "create",
+        projectId: "web",
+        role: {
+          name: "Web",
+          handle: "web",
+          role: "Review",
+          skills: [],
+          playbook: "",
+        },
+        local: emptyLocal(),
+        proposalId: null,
+      },
+      projects,
+    );
+
+    if (!created.ok || !created.profileId)
+      throw new Error("Missing test profile");
+    expect(
+      applyProfile(
+        pluginDb,
+        "owner",
+        "remove",
+        {
+          action: "remove",
+          profileId: created.profileId,
+          revision: 1,
+          assignment: created.changed[0],
+        },
+        projects,
+      ).ok,
+    ).toBe(true);
     pluginDb.exec("CREATE TABLE restart_state (value TEXT NOT NULL)");
     pluginDb.prepare("INSERT INTO restart_state VALUES (?)").run("old-db");
     await api.storage.kv.set("restart-cursor", "old-kv");
@@ -1018,6 +1088,7 @@ describe("plugin update service and routes", () => {
         import { writeFileSync } from "node:fs";
         export default async function plugin(api: any) {
           const database = api.storage.database();
+          database.exec("UPDATE bot_assignments SET state='active'");
           database.prepare("UPDATE restart_state SET value = ?").run("new-db");
           await api.storage.kv.set("restart-cursor", "new-kv");
           writeFileSync(${JSON.stringify(secretPath)}, "changed-secret");
@@ -1094,6 +1165,11 @@ describe("plugin update service and routes", () => {
     expect(
       restored.prepare("SELECT value FROM restart_state").pluck().get(),
     ).toBe("old-db");
+    expect(listProfiles(restored, "owner", projects, "web")).toEqual([]);
+    expect(
+      restored.prepare("SELECT state FROM bot_assignments").pluck().get(),
+    ).toBe("removed");
+    expect(() => api.storage.database()).toThrow();
     restored.close();
     expect(getPluginKvValue(db, "updater", "restart-cursor")).toBe(
       JSON.stringify("old-kv"),

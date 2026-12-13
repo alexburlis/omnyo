@@ -336,6 +336,9 @@ export function createBotAccess(
         return {
           sessionId: id,
           expiresAt,
+          ownerKey: digest(
+            JSON.stringify(["profile", installationKey, who.account]),
+          ),
           ownerInteractive: true,
           ownerAdminInteractive: tier === "admin",
         };

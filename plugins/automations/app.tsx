@@ -1,3 +1,5 @@
+import { ChatBot, messageBot, ProposalBanner } from "./bot-chat.js";
+import { BotProfiles } from "./bot-profiles.js";
 import {
   AutomationAuthoring,
   WorkflowCopies,
@@ -1226,7 +1228,9 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
   const collectionMode: AutomationCollectionMode =
     route === "browse" || route === "graphs" || route === "copies"
       ? route
-      : "installed";
+      : route === "installed"
+        ? "installed"
+        : "profiles";
 
   const openDetail = useCallback(
     (next: DetailRoute, options?: { editing?: boolean }) => {
@@ -1246,7 +1250,7 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
   const changeCollectionMode = useCallback(
     (mode: AutomationCollectionMode) => {
       navigate.toPluginPanel(PANEL_PATH, {
-        subPath: mode === "installed" ? "" : mode,
+        subPath: mode === "profiles" ? "" : mode,
       });
     },
     [navigate],
@@ -1273,7 +1277,14 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
     );
   }
 
-  if (parsedRoute !== null && collectionMode === "installed") {
+  if (route === "profile" || route === "new-bot")
+    return (
+      <AutomationsPageFrame fill={false}>
+        <BotProfiles path={subPath} />
+      </AutomationsPageFrame>
+    );
+
+  if (parsedRoute !== null && collectionMode === "profiles") {
     return (
       <AutomationsPageFrame fill={false}>
         <DetailView
@@ -1298,7 +1309,21 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
 }
 
 export default definePluginApp((app) => {
-  app.composer.customize(composerCustomization);
+  app.composer.customize({
+    ...composerCustomization,
+    experimental_popups: [
+      { id: "review-bot", label: "Create a bot", component: ChatBot },
+    ],
+    banners: [
+      { id: "bot-proposal", chrome: "bare", component: ProposalBanner },
+    ],
+  });
+  app.slots.messageAction({
+    id: "create-bot",
+    title: "Create a bot",
+    icon: "Bot",
+    run: messageBot,
+  });
   app.slots.experimental_threadInfoSection({
     id: "schedule",
     component: ThreadAutomationSchedule,

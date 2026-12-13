@@ -2716,7 +2716,11 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
             const result = await handler.handler(parsedInput, {
               experimental_caller: caller,
               get experimental_humanActionContext() {
-                return caller.kind === "client" && !invocationSignal.aborted
+                return caller.kind === "client" &&
+                  !invocationSignal.aborted &&
+                  loaded.get(owner.pluginId) === owner &&
+                  !owner.stopping.signal.aborted &&
+                  !stabilizingPluginIds.has(owner.pluginId)
                   ? (humanAction?.() ?? null)
                   : null;
               },

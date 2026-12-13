@@ -1,3 +1,5 @@
+import { profilePath } from "./bot-profiles.js";
+import { useBotProfiles, isBotSignal } from "./use-bot-profiles.js";
 import {
   useCallback,
   useEffect,
@@ -79,8 +81,7 @@ export function BotsSidebar({
     scopeKey: projectId ?? "__all__",
   });
 
-  const activeScopeRef = useRef(projectId);
-  activeScopeRef.current = projectId;
+  const profiles = useBotProfiles(projectId);
   const scopeKey = projectId ?? "__all__";
   const requestIdRef = useRef(0);
 
@@ -110,8 +111,9 @@ export function BotsSidebar({
     load();
   }, [load]);
 
-  useRealtime("automations-changed", load);
-  useRealtime("automation-runs-changed", load);
+  useRealtime("automations", (payload) => {
+    if (isBotSignal(payload)) load();
+  });
 
   useEffect(() => {
     const handleFocus = () => load();
@@ -186,6 +188,38 @@ export function BotsSidebar({
 
   return (
     <div className="flex flex-col gap-3 px-2 py-2" data-testid="bots-sidebar">
+      <section className="space-y-1 px-2">
+        <h2 className="text-xs font-medium">My bots</h2>
+        <button
+          aria-label="New bot from sidebar"
+          className="block min-h-7 rounded-md px-2 text-sm hover:bg-state-hover focus-visible:outline-2 max-sm:min-h-11 pointer-coarse:min-h-11"
+          onClick={() => {
+            navigate.toPluginPanel("automations", { subPath: "new-bot" });
+            onNavigate();
+          }}
+        >
+          New bot
+        </button>
+        {profiles.data?.profiles.map((p) => (
+          <button
+            key={p.profileId}
+            className="block min-h-7 w-full truncate rounded-md px-2 text-left text-sm hover:bg-state-hover focus-visible:outline-2 max-sm:min-h-11 pointer-coarse:min-h-11"
+            onClick={() => {
+              navigate.toPluginPanel("automations", {
+                subPath: profilePath(
+                  p.profileId,
+                  projectId,
+                  projectId ? p.assignments[0]?.assignmentId : undefined,
+                ),
+              });
+              onNavigate();
+            }}
+          >
+            {p.name} · @{p.handle}
+          </button>
+        ))}
+        {profiles.error && <p className="text-xs">{profiles.error}</p>}
+      </section>
       {currentError !== null ? (
         <div className="space-y-1.5 px-2">
           <p role="alert" className="text-xs text-destructive-text">
@@ -216,6 +250,7 @@ export function BotsSidebar({
       ))}
       {currentData !== null &&
       currentData.bots.length === 0 &&
+      !profiles.data?.profiles.length &&
       errorSources.length === 0 ? (
         <p className="px-2 py-4 text-xs text-muted-foreground">
           {`No bots in ${projectName} yet.`}

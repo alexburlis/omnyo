@@ -1,0 +1,1027 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createFakePluginHost,
+  createCleanupStack,
+} from "@omnyo/plugin-sdk/testing";
+import { useComposer } from "@omnyo/plugin-sdk/app";
+import { ChatBot, messageBot } from "../bot-chat.js";
+import { BotEditor } from "../bot-editor.js";
+import { BotsSidebar } from "../bots-sidebar.js";
+import { BotProfiles } from "../bot-profiles.js";
+import { useBotProfiles } from "../use-bot-profiles.js";
+import { useState } from "react";
+import {
+  renderSlot,
+  installTestPluginRuntime,
+} from "@omnyo/plugin-sdk/testing/app";
+import {
+  cleanup,
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import plugin from "./server.js";
+import {
+  assignmentRef,
+  profileContract,
+  emptyLocal,
+  type ProfileCommand,
+  type ProfileList,
+  type BotProfile,
+} from "./bot-profile-contract.js";
+
+installTestPluginRuntime();
+
+const cleanups = createCleanupStack();
+
+afterEach(async () => {
+  cleanup();
+  sessionStorage.clear();
+  await cleanups.run();
+});
+
+const admin = {
+  experimental_callerUser: { userId: "local-owner", role: "owner" as const },
+  callerSurface: "app" as const,
+  experimental_humanActionContext: {
+    sessionId: "A",
+    ownerKey: "installation-one",
+    expiresAt: Date.now() + 86400000,
+    ownerInteractive: true as const,
+    ownerAdminInteractive: true,
+  },
+};
+
+const phone = {
+  ...admin,
+  callerSurface: "cli" as const,
+  experimental_humanActionContext: {
+    ...admin.experimental_humanActionContext,
+    ownerAdminInteractive: false,
+  },
+};
+
+const role = {
+  name: "Reviewer",
+  role: "Check changes",
+  handle: "reviewer",
+  playbook: "",
+  skills: [],
+};
+
+const create = {
+  action: "create",
+  role,
+  projectId: "web",
+  local: emptyLocal(),
+  proposalId: null,
+} as const;
+
+function target(p: BotProfile) {
+  return { profileId: p.profileId, revision: p.revision };
+}
+
+async function setup() {
+  let host = createFakePluginHost({ pluginId: "automations" });
+  cleanups.add(() => host.harness.dispose());
+
+  const projects = ["web", "mobile", "proj_personal"].map((id) => ({
+    id,
+    name: id,
+    kind: id === "proj_personal" ? "personal" : "standard",
+    sources: [{ hostId: "mac", path: "/test" }],
+  }));
+
+  const sources = [
+    { id: "sentry", enabled: true, status: "running" },
+    { id: "state-machines", enabled: true, status: "running" },
+  ];
+
+  const effects = vi.fn(() => {
+    throw new Error("Unexpected worker");
+  });
+
+  const machine = {
+    machineId: "m",
+    projectId: "web",
+    name: "Deploy",
+    latestVersionId: "v1",
+    openAttentionCount: 0,
+    instances: [],
+  };
+
+  const route = { id: "r", projectId: "web", name: "Errors", enabled: true };
+
+  function stub() {
+    const sdk = host.harness.sdk;
+    sdk.stub("projects.list", async () => projects);
+    sdk.stub("projects.get", async () => projects[0]);
+    sdk.stub("projects.defaultExecutionOptions", async () => null);
+    sdk.stub("system.config", async () => ({ primaryHostId: "mac" }));
+    sdk.stub("plugins.list", async () => ({ plugins: sources }));
+    sdk.stub("plugins.callRpc", async ({ pluginId }: { pluginId: string }) =>
+      pluginId === "sentry"
+        ? { routes: [route], syncs: [] }
+        : { ok: true, value: [machine] },
+    );
+    sdk.stub("threads.create", effects);
+  }
+
+  stub();
+  await plugin(host.api);
+
+  async function list(projectId: string | null = "web", ctx = admin) {
+    return profileContract.bot_profiles_list.output.parse(
+      await host.harness.callRpc("bot_profiles_list", { projectId }, ctx),
+    );
+  }
+
+  async function apply(
+    command: ProfileCommand,
+    requestId = crypto.randomUUID() as string,
+    ctx: Omit<typeof admin, "callerSurface"> & {
+      callerSurface: "app" | "cli";
+    } = admin,
+    registration?: string,
+  ) {
+    return profileContract.bot_profile_apply.output.parse(
+      await host.harness.callRpc(
+        "bot_profile_apply",
+        {
+          requestId,
+          command,
+          registration: registration ?? (await list(null)).registration,
+        },
+        ctx,
+      ),
+    );
+  }
+
+  async function ok(command: ProfileCommand) {
+    const result = await apply(command);
+    expect(result).toMatchObject({ ok: true });
+
+    return result;
+  }
+
+  return {
+    get host() {
+      return host;
+    },
+    list,
+    apply,
+    ok,
+    effects,
+    route,
+    machine,
+    sources,
+    async reload() {
+      host = await host.harness.reload(plugin);
+      stub();
+    },
+  };
+}
+
+it("fences stale Web edits and bindings through reassignment and two reopens without touching Mobile", async () => {
+  const h = await setup();
+  await h.ok(create);
+  const current = async () => (await h.list()).profiles[0]!;
+  await h.ok({
+    action: "assign",
+    ...target(await current()),
+    projectId: "mobile",
+    local: { ...emptyLocal(), instructions: "Mobile only" },
+  });
+
+  const mobile = async () =>
+    (await h.list("mobile")).profiles[0]!.assignments[0]!;
+
+  const before = await mobile();
+  const web = await current();
+  const old = assignmentRef(web.assignments[0]!);
+
+  const edit = {
+    action: "edit" as const,
+    ...target(web),
+    assignment: old,
+    local: { ...emptyLocal(), instructions: "Old" },
+  };
+
+  const binding = {
+    action: "bind" as const,
+    ...target(web),
+    assignment: old,
+    job: {
+      source: "state-machine" as const,
+      sourceId: "m",
+      registration: (await h.list()).jobs[0]!.registration,
+    },
+  };
+
+  await h.ok({ ...binding });
+  const bound = await current();
+  await h.ok({
+    action: "remove",
+    ...target(bound),
+    assignment: assignmentRef(bound.assignments[0]!),
+  });
+  await h.ok({
+    action: "assign",
+    ...target((await h.list(null)).profiles[0]!),
+    projectId: "web",
+    local: emptyLocal(),
+  });
+  await h.reload();
+  await h.reload();
+  const fresh = await current();
+  const a = fresh.assignments[0]!;
+  expect(a.assignmentId).not.toBe(old.assignmentId);
+  expect(a.generation).toBe(old.generation + 1);
+  expect(a.bindings).toEqual([]);
+
+  for (const cmd of [edit, binding]) {
+    expect(await h.apply(cmd)).toMatchObject({ reason: "stale" });
+    expect(await h.apply({ ...cmd, ...target(fresh) })).toMatchObject({
+      reason: "stale",
+    });
+  }
+
+  expect(await current()).toEqual(fresh);
+  expect(await mobile()).toEqual(before);
+  expect(JSON.stringify(await h.list())).not.toContain("Mobile only");
+  const next = { ...edit, ...target(fresh), assignment: assignmentRef(a) };
+  const one = await h.apply(next, "reviewed");
+  expect(one.ok).toBe(true);
+  expect(await h.apply(next, "reviewed")).toEqual(one);
+  expect((await current()).assignments[0]!.revision).toBe(a.revision + 1);
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+it("binds by source and project, keeps independent schedules, pins role revisions and retires handles", async () => {
+  const h = await setup();
+
+  const job = (await h.host.harness.callRpc("automations_create", {
+    projectId: "web",
+    name: "Hourly",
+    enabled: false,
+    trigger: { triggerType: "schedule", cron: "0 * * * *", timezone: "UTC" },
+    origin: "human",
+    execution: { mode: "script", interpreter: "sh", script: "echo hello" },
+  })) as { id: string };
+
+  const db = h.host.api.storage.database();
+
+  const original = db
+    .prepare("SELECT id,enabled,next_run_at,run_count FROM automations")
+    .all();
+
+  const current = async () => (await h.list()).profiles[0]!;
+  await h.ok(create);
+
+  for (const { source, sourceId, registration } of (await h.list()).jobs) {
+    const p = await current();
+
+    const cmd = {
+      action: "bind" as const,
+      ...target(p),
+      assignment: assignmentRef(p.assignments[0]!),
+      job: { source, sourceId, registration },
+    };
+
+    await h.ok(cmd);
+    const after = await current();
+    expect(
+      await h.apply({
+        ...cmd,
+        ...target(after),
+        assignment: assignmentRef(after.assignments[0]!),
+      }),
+    ).toMatchObject({ reason: "bound" });
+  }
+
+  const registration = (await h.list()).registration;
+  await h.reload();
+  const p = await current();
+  expect(p.assignments[0]!.bindings).toHaveLength(3);
+  expect(
+    await h.apply(
+      { action: "enable", ...target(p) },
+      "hold",
+      admin,
+      registration,
+    ),
+  ).toMatchObject({ reason: "changed" });
+  await h.ok({
+    action: "update",
+    ...target(p),
+    role: { ...role, handle: "checks" },
+  });
+  expect(await h.apply(create)).toMatchObject({
+    reason: "duplicate",
+    profileId: null,
+  });
+  expect(
+    (await current()).assignments[0]!.bindings.map((b) => b.roleRevision),
+  ).toEqual([1, 1, 1]);
+  h.machine.name = "Pipeline";
+  h.route.name = "Issues";
+  const reopened = h.host.api.storage.database();
+  reopened
+    .prepare("UPDATE automations SET name=? WHERE id=?")
+    .run("Digest", job.id);
+  expect((await h.list()).jobs.map((j) => j.name)).toEqual([
+    "Digest",
+    "Pipeline",
+    "Issues",
+  ]);
+  h.sources[0]!.enabled = false;
+  expect((await h.list()).sources).toContainEqual({
+    source: "sentry",
+    state: "disabled",
+  });
+  expect((await h.list()).jobs).toHaveLength(2);
+  const updated = await current();
+  await h.ok({
+    action: "unbind",
+    ...target(updated),
+    assignment: assignmentRef(updated.assignments[0]!),
+    job: { source: "sentry", sourceId: "r" },
+  });
+  await h.ok({ action: "archive", ...target(await current()) });
+  expect((await h.list()).profiles).toEqual([]);
+  expect(
+    reopened
+      .prepare("SELECT id,enabled,next_run_at,run_count FROM automations")
+      .all(),
+  ).toEqual(original);
+  expect(reopened.pragma("foreign_key_check")).toEqual([]);
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+it("requires a live verified owner, reconciles duplicate submissions and preserves independent pauses", async () => {
+  const h = await setup();
+  await expect(
+    h.host.harness.callRpc("bot_profiles_list", { projectId: null }),
+  ).rejects.toThrow(/Verify/);
+  await expect(h.apply(create, "phone", phone)).rejects.toThrow(/Verify/);
+
+  for (const handle of ["luna", "A", "", "a".repeat(41), "@test"])
+    await expect(
+      h.apply({ ...create, role: { ...role, handle } }),
+    ).rejects.toThrow();
+  expect(await h.apply({ ...create, projectId: "unknown" })).toMatchObject({
+    reason: "unavailable",
+  });
+
+  const [one, two] = await Promise.all([
+    h.apply(create, "same"),
+    h.apply(create, "same"),
+  ]);
+
+  expect(one.ok).toBe(true);
+  expect(two).toEqual(one);
+  expect(
+    await h.apply({ ...create, projectId: "mobile" }, "same"),
+  ).toMatchObject({ reason: "changed" });
+  const first = (await h.list()).profiles[0]!;
+  expect(first.state).toBe("draft");
+  await h.ok({ action: "enable", ...target(first) });
+  await h.ok({ ...create, role: { ...role, handle: "writer" } });
+  const second = (await h.list()).profiles[1]!;
+  await h.ok({ action: "enable", ...target(second) });
+  expect(
+    (
+      await h.apply(
+        { action: "pause", ...target((await h.list()).profiles[1]!) },
+        "individual",
+        phone,
+      )
+    ).ok,
+  ).toBe(true);
+
+  const all = (await h.list()).profiles.map((p) =>
+    assignmentRef(p.assignments[0]!),
+  );
+
+  const pause = await h.apply(
+    { action: "pauseProject", projectId: "web", group: null, assignments: all },
+    "batch",
+  );
+
+  expect(pause).toMatchObject({ ok: true, conflicts: [all[1]!.assignmentId] });
+
+  if (!pause.ok) throw new Error("Missing pause receipt");
+  await h.ok({
+    action: "resumeProject",
+    projectId: "web",
+    group: "batch",
+    assignments: pause.changed,
+  });
+  expect((await h.list()).profiles.map((p) => p.state)).toEqual([
+    "active",
+    "paused",
+  ]);
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+it("offers only a private proposal to the thread owner and never turns a tool call into an effect", async () => {
+  const h = await setup();
+  const harness = h.host.harness;
+  harness.experimental_setTeamMembers([
+    {
+      userId: "local-owner",
+      role: "owner",
+      displayName: "Alex",
+      handle: "alex",
+      avatarUrl: null,
+      githubLogin: null,
+    },
+  ]);
+  harness.experimental_setThreadOwner("chat", "local-owner");
+
+  const draft = {
+    name: "Review",
+    role: "Review releases",
+    sources: "GitHub",
+    trigger: "Tomorrow",
+  };
+
+  const result = await harness.callAgentTool("omnyo_propose_bot", draft, {
+    threadId: "chat",
+    projectId: "web",
+  });
+
+  expect(JSON.stringify(result)).not.toContain(draft.role);
+  expect((await h.list()).profiles).toEqual([]);
+
+  const proposal = (await harness.callRpc(
+    "bot_profile_proposal",
+    { threadId: "chat" },
+    admin,
+  )) as { proposalId: string };
+
+  expect(proposal).toMatchObject(draft);
+  const approved = { ...create, proposalId: proposal.proposalId };
+
+  const [first, retry] = await Promise.all([
+    h.apply(approved, "single-proposal"),
+    h.apply(approved, "single-proposal"),
+  ]);
+
+  expect(first).toMatchObject({ ok: true, profileId: expect.any(String) });
+  expect(retry).toEqual(first);
+  expect(await h.apply(approved)).toMatchObject({ reason: "stale" });
+  expect((await h.list()).profiles).toMatchObject([
+    { profileId: first.profileId },
+  ]);
+  expect(
+    await harness.callRpc("bot_profile_proposal", { threadId: "chat" }, admin),
+  ).toBeNull();
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+function screenRpc(h: Awaited<ReturnType<typeof setup>>) {
+  return Object.fromEntries(
+    Object.keys(profileContract).map((method) => [
+      method,
+      (input: unknown) => h.host.harness.callRpc(method, input, admin),
+    ]),
+  );
+}
+
+it("rejects empty and reserved fields in place, previews locally and saves a starter inactive", async () => {
+  const h = await setup();
+
+  const open = (path: string) =>
+    renderSlot(
+      { component: BotProfiles },
+      { path },
+      { projectScope: { projectId: "web" }, rpc: screenRpc(h) },
+    );
+
+  const directory = open("");
+  fireEvent.click(await screen.findByText("New bot"));
+  expect(directory.navigateCalls).toMatchObject([
+    { options: { subPath: "new-bot" } },
+  ]);
+  directory.unmount();
+  const blank = open("new-bot");
+  fireEvent.click(await screen.findByText("Save inactive"));
+  expect(document.activeElement).toBe(screen.getByLabelText(/^Name/));
+  fireEvent.click(screen.getByText("Cancel"));
+  expect(blank.navigateCalls).toMatchObject([{ options: { subPath: "" } }]);
+  blank.unmount();
+  const examples = open("");
+  fireEvent.click(await screen.findByLabelText("Try example Reviewer"));
+  expect(screen.getByText(/Local sample/)).toBeTruthy();
+  expect((await h.list()).profiles).toEqual([]);
+  fireEvent.click(screen.getByLabelText("Review Reviewer"));
+  expect(examples.navigateCalls).toMatchObject([
+    { options: { subPath: "new-bot/reviewer" } },
+  ]);
+  examples.unmount();
+  const panel = open("new-bot/reviewer");
+  fireEvent.change(await screen.findByLabelText(/^Handle/), {
+    target: { value: "luna" },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: /Confirm/ }));
+  fireEvent.click(screen.getByText("Save inactive"));
+  expect(screen.getByText(/reserved/)).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByLabelText(/^Handle/));
+  fireEvent.change(screen.getByLabelText(/^Handle/), {
+    target: { value: "reviewer" },
+  });
+  fireEvent.click(screen.getByText("Save inactive"));
+  await waitFor(() => expect(panel.navigateCalls.length).toBe(1));
+  expect((await h.list()).profiles).toMatchObject([
+    { state: "draft", handle: "reviewer" },
+  ]);
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+it("opens the pinned assignment from the sidebar, reviews a job and distinguishes a project pause from a workspace pause", async () => {
+  const h = await setup();
+  await h.ok(create);
+  const current = async () => (await h.list()).profiles[0]!;
+  const profile = await current();
+  const assignment = profile.assignments[0]!;
+  await h.ok({ action: "enable", ...target(profile) });
+
+  const options = {
+    projectScope: { projectId: "web" },
+    rpc: {
+      ...screenRpc(h),
+      bots_list: (input: unknown) =>
+        h.host.harness.callRpc("bots_list", input, admin),
+    },
+  };
+
+  const path =
+    "profile/" + profile.profileId + "/web/" + assignment.assignmentId;
+
+  const sidebar = renderSlot(
+    { component: BotsSidebar },
+    { subPath: "", onNavigate: vi.fn() },
+    {
+      ...options,
+      sidebarThreads: { projects: [], threads: [], sections: [] },
+    },
+  );
+
+  fireEvent.click(await screen.findByText(/Reviewer · @reviewer/));
+  expect(sidebar.navigateCalls).toMatchObject([
+    { method: "toPluginPanel", options: { subPath: path } },
+  ]);
+  sidebar.unmount();
+
+  const detail = renderSlot({ component: BotProfiles }, { path }, options);
+  fireEvent.click(await screen.findByText("Attach an existing job"));
+  fireEvent.click(screen.getByLabelText("Attach Deploy"));
+  expect(screen.getByText(/State Machines keeps control/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Cancel"));
+  expect((await current()).assignments[0]!.bindings).toEqual([]);
+
+  fireEvent.click(screen.getByText("Attach an existing job"));
+  fireEvent.click(screen.getByLabelText("Attach Deploy"));
+  fireEvent.click(screen.getByText("Attach job"));
+  await screen.findByLabelText("Detach Deploy");
+  fireEvent.click(screen.getByText("Pause in web"));
+  expect(screen.getByText(/in web only. Deploy/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Pause in web"));
+  await screen.findByText("Resume in web");
+  expect((await current()).state).toBe("active");
+  fireEvent.click(screen.getByLabelText("Open Deploy in State Machines"));
+  expect(detail.navigateCalls).toMatchObject([
+    {
+      method: "experimental_navigateToPath",
+      path: "/plugins/state-machines/machines/m/m",
+    },
+  ]);
+  detail.unmount();
+
+  const global = renderSlot(
+    { component: BotProfiles },
+    { path: "profile/" + profile.profileId },
+    options,
+  );
+
+  fireEvent.click(await screen.findByText("Pause everywhere"));
+  expect(screen.getByText(/all projects. web · Deploy/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Pause everywhere"));
+  await screen.findByText("Resume everywhere");
+  global.unmount();
+  expect(await current()).toMatchObject({
+    state: "paused",
+    assignments: [{ state: "paused", bindings: [{ sourceId: "m" }] }],
+  });
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+it("keeps a selected message unchanged through duplicate correction, access loss, and cancellation", async () => {
+  const h = await setup();
+  await h.ok(create);
+  const data = await h.list(null);
+  const excerpt = "  Check only this exact line.\n";
+  const cancel = vi.fn();
+  const open = vi.fn();
+
+  const mode = {
+    kind: "create" as const,
+    seed: { name: "Reviewer", role: "Review", threadId: "chat", excerpt },
+  };
+
+  const props = {
+    data,
+    initialProject: "web",
+    onCancel: cancel,
+    onOpen: open,
+    mode,
+  };
+
+  const panel = renderSlot({ component: BotEditor }, props, {
+    rpc: screenRpc(h),
+  });
+
+  fireEvent.click(screen.getByRole("checkbox", { name: /Confirm/ }));
+  fireEvent.click(screen.getByText("Save inactive"));
+  expect(await screen.findByText(/This handle is taken/)).toBeTruthy();
+  expect(screen.getByText("Open existing bot")).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByLabelText(/^Handle/));
+  fireEvent.change(screen.getByLabelText(/^Handle/), {
+    target: { value: "new" },
+  });
+  fireEvent.click(screen.getByText("Cancel"));
+  expect(cancel).toHaveBeenCalledOnce();
+  panel.unmount();
+  renderSlot(
+    { component: BotEditor },
+    { ...props, data: { ...data, admin: false } },
+    { rpc: screenRpc(h) },
+  );
+  expect(screen.getByLabelText(/^Private project/)).toHaveProperty(
+    "value",
+    excerpt,
+  );
+  expect(screen.getByLabelText(/^Handle/)).toHaveProperty("value", "new");
+  expect(screen.getByText("Save inactive")).toHaveProperty("disabled", true);
+  expect((await h.list()).profiles).toHaveLength(1);
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("ignores a late Web result, switches all private sections and requires an assignment in All projects", async () => {
+  const h = await setup();
+  await h.ok({
+    ...create,
+    local: { ...emptyLocal(), instructions: "secret web" },
+  });
+  const web = await h.list();
+  await h.ok({
+    action: "assign",
+    ...target(web.profiles[0]!),
+    projectId: "mobile",
+    local: { ...emptyLocal(), instructions: "secret mobile" },
+  });
+  const mobile = await h.list("mobile");
+  const all = await h.list(null);
+  let resolve!: (data: ProfileList) => void;
+
+  const wait = new Promise<ProfileList>((done) => {
+    resolve = done;
+  });
+
+  function Scope() {
+    const [scope, setScope] = useState<string | null>("web");
+    const { data } = useBotProfiles(scope);
+
+    return (
+      <>
+        <button onClick={() => setScope("mobile")}>Mobile</button>
+        <button onClick={() => setScope(null)}>All</button>
+        <output>{JSON.stringify(data)}</output>
+      </>
+    );
+  }
+
+  const component = renderSlot(
+    { component: Scope },
+    {},
+    {
+      rpc: {
+        bot_profiles_list: (i: unknown) => {
+          const { projectId } =
+            profileContract.bot_profiles_list.input.parse(i);
+
+          return projectId === "web" ? wait : projectId === null ? all : mobile;
+        },
+      },
+    },
+  );
+
+  fireEvent.click(screen.getByText("Mobile"));
+  expect(await screen.findByText(/secret mobile/)).toBeTruthy();
+  await act(async () => resolve(web));
+  expect(screen.queryByText(/secret web/)).toBeNull();
+  fireEvent.click(screen.getByText("All"));
+  await waitFor(() => expect(screen.queryByText(/secret mobile/)).toBeNull());
+  component.unmount();
+  expect(all.profiles).toHaveLength(1);
+  const id = all.profiles[0]!.profileId;
+
+  const panel = renderSlot(
+    { component: BotProfiles },
+    { path: "profile/" + id },
+    { rpc: screenRpc(h) },
+  );
+
+  expect(await screen.findByText("Project assignments")).toBeTruthy();
+  expect(screen.queryByText("Edit assignment")).toBeNull();
+  expect(screen.queryByText(/secret/)).toBeNull();
+  const calls = panel.rpcCalls.length;
+  await panel.emitRealtime("automations", { kind: "bot-profiles-changed" });
+  expect(panel.rpcCalls.length).toBeGreaterThan(calls);
+});
+
+it("holds an older plugin without losing a draft or making a second write after a lost response", async () => {
+  const h = await setup();
+  const rpc = screenRpc(h);
+
+  const save = vi.fn(async (input: unknown) => {
+    await h.host.harness.callRpc("bot_profile_apply", input, admin);
+    throw new Error("Lost response");
+  });
+
+  const panel = renderSlot(
+    { component: BotProfiles },
+    { path: "new-bot" },
+    { projectScope: { projectId: "web" }, rpc },
+  );
+
+  fireEvent.change(await screen.findByLabelText(/^Name/), {
+    target: { value: "Recover me" },
+  });
+  panel.unmount();
+
+  const old = renderSlot(
+    { component: BotProfiles },
+    { path: "new-bot" },
+    {
+      projectScope: { projectId: "web" },
+      rpc: { bot_profiles_list: () => ({ version: 0 }) },
+    },
+  );
+
+  expect(await screen.findByText(/Profiles unavailable/)).toBeTruthy();
+  expect(screen.queryByText("Save inactive")).toBeNull();
+  old.unmount();
+
+  const current = renderSlot(
+    { component: BotProfiles },
+    { path: "new-bot" },
+    {
+      projectScope: { projectId: "web" },
+      rpc: { ...rpc, bot_profile_apply: save },
+    },
+  );
+
+  expect(await screen.findByLabelText(/^Name/)).toHaveProperty(
+    "value",
+    "Recover me",
+  );
+  fireEvent.change(screen.getByLabelText(/^Handle/), {
+    target: { value: "recovery" },
+  });
+  fireEvent.change(screen.getByLabelText(/^Shared/), {
+    target: { value: "Check" },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: /Confirm/ }));
+  fireEvent.click(screen.getByText("Save inactive"));
+  await waitFor(() => expect(current.navigateCalls.length).toBe(1));
+  expect(save).toHaveBeenCalledOnce();
+  expect((await h.list()).profiles).toHaveLength(1);
+});
+
+it("reviews only the selected text, restores selection and returns to the original private chat", async () => {
+  const h = await setup();
+  const threadId = "thread-with-selection";
+
+  const message = {
+    id: "m1",
+    threadId,
+    role: "assistant" as const,
+    text: "Before. Only this. After.",
+    sourceSeqEnd: 2,
+    experimental_messageSeq: 1,
+  };
+
+  const options = {
+    projectScope: { projectId: "web" },
+    composer: {
+      scope: { kind: "thread" as const, threadId },
+      text: "Keep my unsent draft",
+    },
+    rpc: screenRpc(h),
+  };
+
+  const popup = vi.fn(() => true);
+
+  function Selection() {
+    const composer = useComposer();
+
+    return (
+      <>
+        <p>{message.text}</p>
+        <button
+          onClick={() =>
+            messageBot({
+              openPanel: () => false,
+              message,
+              threadId,
+              selectedText: window.getSelection()?.toString(),
+              composer: { ...composer, experimental_openPopup: popup },
+            })
+          }
+        >
+          Review selection
+        </button>
+      </>
+    );
+  }
+
+  const original = renderSlot({ component: Selection }, {}, options);
+  const node = screen.getByText(message.text).firstChild!;
+  const range = document.createRange();
+  range.setStart(node, 8);
+  range.setEnd(node, 18);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+
+  function open() {
+    fireEvent.click(screen.getByText("Review selection"));
+    expect(popup).toHaveBeenCalledWith("review-bot");
+    const panel = renderSlot({ component: ChatBot }, {}, options);
+    fireEvent.click(screen.getByText("Review bot"));
+
+    return panel;
+  }
+
+  const first = open();
+  expect(await screen.findByLabelText(/^Private project/)).toHaveProperty(
+    "value",
+    "Only this.",
+  );
+  selection.removeAllRanges();
+  fireEvent.click(screen.getByText("Cancel"));
+  first.unmount();
+  await waitFor(() => expect(selection.toString()).toBe("Only this."));
+  const panel = open();
+  fireEvent.change(await screen.findByLabelText(/^Name/), {
+    target: { value: "Report" },
+  });
+  fireEvent.change(screen.getByLabelText(/^Handle/), {
+    target: { value: "report" },
+  });
+  fireEvent.change(screen.getByLabelText(/^Shared responsibility/), {
+    target: { value: "Report changes" },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: /Confirm/ }));
+  message.text = "A different source";
+  fireEvent.click(screen.getByText("Save inactive"));
+  await waitFor(() => expect(panel.navigateCalls).toHaveLength(1));
+  expect(original.composer.text).toBe("Keep my unsent draft");
+  const p = (await h.list()).profiles[0]!;
+  const a = p.assignments[0]!;
+  expect(a.local?.instructions).toBe("Only this.");
+  const path = "profile/" + p.profileId + "/web/" + a.assignmentId;
+  expect(panel.navigateCalls).toMatchObject([
+    { method: "toPluginPanel", options: { subPath: path, open: "tab" } },
+  ]);
+  panel.unmount();
+  const detail = renderSlot({ component: BotProfiles }, { path }, options);
+  fireEvent.click(await screen.findByText("Return to private chat"));
+  expect(detail.navigateCalls).toMatchObject([
+    { method: "toThread", threadId },
+  ]);
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+it("keeps a reminder in chat or opens the standalone scheduler without creating a profile", async () => {
+  const h = await setup();
+  const text = "Check my release tomorrow";
+
+  const show = () =>
+    renderSlot(
+      { component: ChatBot },
+      {},
+      {
+        composer: { scope: { kind: "thread", threadId: "chat" }, text },
+        rpc: screenRpc(h),
+      },
+    );
+
+  const once = show();
+  fireEvent.click(screen.getByText("Use once"));
+  expect(once.navigateCalls).toEqual([]);
+  once.unmount();
+  const schedule = show();
+  fireEvent.click(screen.getByText("Schedule only"));
+  expect(schedule.navigateCalls).toMatchObject([
+    {
+      method: "toCompose",
+      options: { initialPrompt: "Create a new Omnyo automation to " + text },
+    },
+  ]);
+  schedule.unmount();
+  show();
+  fireEvent.click(screen.getByText("Review bot"));
+  expect(await screen.findByLabelText(/^Shared responsibility/)).toHaveProperty(
+    "value",
+    text,
+  );
+  fireEvent.click(screen.getByText("Cancel"));
+  expect((await h.list()).profiles).toEqual([]);
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+it("keeps pinned instructions on the reviewed role and rejects other owners and revoked sessions", async () => {
+  const h = await setup();
+  await h.ok({ ...create, local: { ...emptyLocal(), pinned: true } });
+  const p = (await h.list()).profiles[0]!;
+  await h.ok({
+    action: "update",
+    ...target(p),
+    role: { ...role, role: "Other work" },
+  });
+  const updated = (await h.list()).profiles[0]!;
+  expect(updated.assignments[0]!.pinnedRole?.role).toBe(role.role);
+
+  const foreign = {
+    ...admin,
+    experimental_humanActionContext: {
+      ...admin.experimental_humanActionContext,
+      ownerKey: "other",
+    },
+  };
+
+  expect((await h.list(null, foreign)).profiles).toEqual([]);
+  expect(await h.apply(create, "foreign", foreign)).toMatchObject({
+    reason: "duplicate",
+    profileId: null,
+  });
+  expect(
+    await h.apply(
+      { action: "archive", ...target(updated) },
+      "archive",
+      foreign,
+    ),
+  ).toMatchObject({ reason: "stale" });
+  const stale = h.host.harness;
+  await h.reload();
+  await expect(
+    stale.callRpc("bot_profiles_list", { projectId: null }, admin),
+  ).rejects.toThrow();
+  expect((await h.list()).profiles).toEqual([updated]);
+});
+
+it("hands a private draft from a confirmed phone to the administrator without granting create access", async () => {
+  const h = await setup();
+  const { registration } = await h.list();
+
+  const request = {
+    registration,
+    draft: {
+      draftId: "phone-draft",
+      projectId: "web",
+      role,
+      local: { ...emptyLocal(), instructions: "Only Web" },
+      proposalId: null,
+    },
+  };
+
+  const send = () =>
+    h.host.harness.callRpc("bot_profile_share_draft", request, phone);
+
+  expect(await send()).toEqual(await send());
+  expect((await h.list()).profiles).toEqual([]);
+  expect((await h.list("mobile")).drafts).toEqual([]);
+  expect((await h.list()).drafts).toEqual([
+    { name: "Reviewer", draftId: "phone-draft", projectId: "web" },
+  ]);
+  const input = { draftId: "phone-draft" };
+  await expect(
+    h.host.harness.callRpc("bot_profile_open_draft", input, phone),
+  ).rejects.toThrow(/Verify/);
+  await h.reload();
+  expect(
+    await h.host.harness.callRpc("bot_profile_open_draft", input, admin),
+  ).toEqual(request.draft);
+  const command = { ...create, ...request.draft };
+  await h.ok(command);
+  expect((await h.list()).drafts).toEqual([]);
+  expect(
+    await h.apply({ ...command, role: { ...role, handle: "other" } }),
+  ).toMatchObject({ reason: "stale" });
+  expect(h.effects).not.toHaveBeenCalled();
+});

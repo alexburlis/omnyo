@@ -139,6 +139,8 @@ export type ExperimentalPluginCallerSurface =
 export interface ExperimentalHumanActionContext {
   readonly sessionId: string;
   readonly expiresAt: number;
+  /** Stable across verified devices for this installation and owner only. */
+  readonly ownerKey: string;
   readonly ownerInteractive: true;
   readonly ownerAdminInteractive: boolean;
 }

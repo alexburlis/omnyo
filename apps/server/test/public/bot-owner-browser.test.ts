@@ -24,6 +24,45 @@ it.skipIf(!modulePath || !dist)(
         onboardingCompletedAt: "2026-12-13T00:00:00.000Z",
       });
 
+      server.pluginService.bindSdk({ baseUrl: server.baseUrl });
+
+      const installed = await server.pluginService.install(
+        "builtin:automations",
+        { kind: "root" },
+      );
+
+      expect(installed.status, installed.statusDetail ?? undefined).toBe(
+        "running",
+      );
+
+      expect(installed.app.bundle?.compatible).toBe(true);
+
+      const reminder = await server.app.request(
+        "/api/v1/plugins/automations/rpc/automations_create",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            projectId: "proj_personal",
+            name: "Checklist",
+            enabled: false,
+            trigger: {
+              triggerType: "schedule",
+              cron: "0 * * * *",
+              timezone: "UTC",
+            },
+            execution: {
+              mode: "script",
+              interpreter: "sh",
+              script: "echo check",
+            },
+            origin: "human",
+          }),
+        },
+      );
+
+      expect(reminder.status).toBe(200);
+
       const browser = await chromium.launch({
         headless: true,
         chromiumSandbox: true,
@@ -32,7 +71,8 @@ it.skipIf(!modulePath || !dist)(
       });
 
       try {
-        const owner = await browser.newPage();
+        const ownerContext = await browser.newContext();
+        const owner = await ownerContext.newPage();
 
         const phone = await browser.newPage({
           viewport: { width: 360, height: 800 },
@@ -163,6 +203,117 @@ it.skipIf(!modulePath || !dist)(
           .getByRole("button", { name: "Cancel request" })
           .press("Enter");
         await again.waitFor();
+        await owner.emulateMedia({ forcedColors: "none" });
+
+        const [inventory] = await Promise.all([
+          owner.waitForResponse(
+            "**/api/v1/plugins/automations/rpc/bot_profiles_list",
+            { timeout: 30000 },
+          ),
+          owner.goto(server.baseUrl + "/plugins/automations/automations"),
+        ]);
+
+        expect(inventory.request().headers()["x-omnyo-app-surface"]).toBe(
+          "web",
+        );
+        expect(inventory.status()).toBe(200);
+
+        const starter = owner.getByRole("button", {
+          name: "Review Reviewer",
+          exact: true,
+        });
+
+        await starter.press("Enter");
+        await owner.waitForURL(
+          "**/plugins/automations/automations/new-bot/reviewer",
+        );
+        const save = owner.getByRole("button", { name: "Save inactive" });
+        const handle = owner.getByRole("textbox", { name: /^Handle/ });
+        await save.waitFor();
+
+        for (const width of [360, 710, 1280]) {
+          await owner.setViewportSize({ width, height: 800 });
+
+          for (const colorScheme of ["dark", "light"]) {
+            await owner.emulateMedia({ colorScheme });
+            await save.click({ trial: true });
+            expect(
+              await save.evaluate((element: HTMLElement) => {
+                const form = element.closest("form")!;
+
+                return (
+                  form.scrollWidth <= form.clientWidth + 1 &&
+                  element.getBoundingClientRect().right <= window.innerWidth
+                );
+              }),
+            ).toBe(true);
+          }
+        }
+
+        await owner.emulateMedia({ forcedColors: "active" });
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "200%";
+        });
+        await handle.fill("luna");
+        await save.press("Enter");
+        await owner
+          .getByText(/reserved for the workspace coordinator/)
+          .waitFor();
+        expect(
+          await handle.evaluate(
+            (element: HTMLElement) => document.activeElement === element,
+          ),
+        ).toBe(true);
+        const observer = await ownerContext.newPage();
+        observer.setDefaultTimeout(10000);
+        await observer.goto(
+          server.baseUrl + "/plugins/automations/automations",
+        );
+        await observer
+          .getByRole("button", { name: "Open Checklist in Automations" })
+          .waitFor();
+        await handle.fill("reviewer");
+        await owner.getByRole("checkbox", { name: /Confirm/ }).press("Space");
+        await save.press("Enter");
+        await observer
+          .getByRole("button", { name: "Reviewer · @reviewer" })
+          .first()
+          .waitFor();
+        await observer.close();
+        await owner.getByText(/Inactive · Private/).waitFor();
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "";
+        });
+        await owner.reload();
+        await owner.getByText(/Inactive · Private/).waitFor();
+        await owner.setViewportSize({ width: 360, height: 800 });
+        await owner.getByText("Attach an existing job").press("Enter");
+        await owner
+          .getByRole("button", { name: "Attach Checklist" })
+          .press("Enter");
+        await owner.getByRole("button", { name: "Attach job" }).press("Enter");
+        await owner.getByRole("button", { name: "Detach Checklist" }).waitFor();
+        await owner
+          .getByRole("button", { name: "Manage all projects" })
+          .press("Enter");
+        await owner
+          .getByRole("button", { name: "Enable", exact: true })
+          .press("Enter");
+        await owner.getByRole("heading", { name: "Enable?" }).press("Escape");
+        expect(
+          await owner
+            .getByRole("button", { name: "Enable", exact: true })
+            .evaluate(
+              (element: HTMLElement) => document.activeElement === element,
+            ),
+        ).toBe(true);
+        await owner
+          .getByRole("button", { name: "Enable", exact: true })
+          .press("Enter");
+        await owner
+          .getByRole("button", { name: "Enable", exact: true })
+          .press("Enter");
+        await owner.getByText(/Active · Private/).waitFor();
       } finally {
         await browser.close();
       }
@@ -170,5 +321,5 @@ it.skipIf(!modulePath || !dist)(
       await server.close();
     }
   },
-  60000,
+  180000,
 );

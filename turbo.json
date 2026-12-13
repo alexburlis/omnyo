@@ -748,8 +748,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/plugins/*/skills/**",
-        "$TURBO_ROOT$/plugins/automations/src/**",
-        "$TURBO_ROOT$/plugins/automations/package.json",
+        "$TURBO_ROOT$/plugins/automations/**",
+        "$TURBO_ROOT$/standalone-plugins/state-machines/**",
         "$TURBO_ROOT$/plugins/provider-retry/*.ts",
         "$TURBO_ROOT$/plugins/provider-retry/src/**",
         "$TURBO_ROOT$/plugins/provider-retry/package.json",

@@ -1,3 +1,4 @@
+import { BotProfiles } from "./bot-profiles.js";
 import {
   useCallback,
   useEffect,
@@ -187,6 +188,7 @@ type AutomationSortMode = "project" | "alpha";
 type AutomationSortDirection = "asc" | "desc";
 
 export type AutomationCollectionMode =
+  | "profiles"
   | "installed"
   | "graphs"
   | "copies"
@@ -875,6 +877,7 @@ export function AutomationOverviewView({
       bandClassName="[&_[role=tablist]]:flex-wrap"
       description="Manage scheduled automations, state machines and installed workflows."
       modes={[
+        { id: "profiles", label: "My bots" },
         {
           id: "installed",
           label: "Automations",
@@ -896,7 +899,11 @@ export function AutomationOverviewView({
         )
       }
     >
-      {activeMode === "graphs" ? (
+      {activeMode === "profiles" ? (
+        <ResourceCollectionViewport>
+          <BotProfiles />
+        </ResourceCollectionViewport>
+      ) : activeMode === "graphs" ? (
         <ResourceCollectionViewport>
           <WorkflowGraphs />
         </ResourceCollectionViewport>

@@ -565,7 +565,9 @@ it("preserves disabled builtins and user-installed plugin sources during public 
 it("defers a public builtin update while a plugin caller is active", async () => {
   const f = await fixture();
   const id = "omnyo--fixture";
-  const { bundledCandidate } = f.candidate();
+  const candidate = files("1.0.0");
+  candidate["dist/server.js"] = files("same-version patch")["dist/server.js"];
+  const { bundledCandidate } = f.candidate(candidate);
   const handler = f.service.getRpcHandler(id, "version");
 
   if (handler.outcome !== "found") throw new Error("Version RPC missing");
@@ -593,7 +595,26 @@ it("defers a public builtin update while a plugin caller is active", async () =>
   expect(await f.service.applyPublicBuiltinUpdate(id, bundledCandidate)).toBe(
     "updated",
   );
-  expect(await version(f.service)).toEqual({ ok: true, result: "1.0.1" });
+
+  const queued = await f.service.invokeRpcHandler(
+    handler.owner,
+    "version",
+    handler.value,
+    null,
+    { kind: "client" },
+    null,
+  );
+
+  expect(queued.ok).toBe(false);
+  expect(await version(f.service)).toEqual({
+    ok: true,
+    result: "same-version patch",
+  });
+  const restarted = await f.restart();
+  expect(await version(restarted)).toEqual({
+    ok: true,
+    result: "same-version patch",
+  });
 });
 
 it("rolls back a public builtin candidate whose activation fails", async () => {

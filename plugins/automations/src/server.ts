@@ -1,3 +1,5 @@
+import { registerProfiles } from "./bot-profile.js";
+import { profileMigration } from "./bot-profile-store.js";
 import {
   createWorkflowImports,
   workflowImportMigration,
@@ -74,6 +76,7 @@ export default async function plugin(api: PluginApi) {
     workflowRevisionMigration,
     workflowCliBindingMigration,
     openSeoMigration,
+    profileMigration,
   ]);
   const pluginDataDir = pluginDataDirFromDb(db);
   await ingestLegacyImport({ api, db, pluginDataDir });
@@ -108,6 +111,7 @@ export default async function plugin(api: PluginApi) {
 
   const bots = createBotsReader({ api, service });
   api.rpc.register(automationRpcContract, createRpcHandlers(service, bots));
+  registerProfiles(api, db, bots);
 
   const {
     get: _get,
@@ -226,7 +230,10 @@ export default async function plugin(api: PluginApi) {
     return {
       tools: isActiveAutomationThread
         ? ["omnyo_automation_report_problem"]
-        : [],
+        : context.thread.experimental_visibility === "visible" &&
+            !context.thread.parentThreadId
+          ? ["omnyo_propose_bot"]
+          : [],
       skills: [],
     };
   });
