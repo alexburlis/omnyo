@@ -63,6 +63,8 @@ const EXPECTED_BACKEND_ROOT_TYPE_EXPORTS = [
   "BotSourceAdapter",
   "BotSourceRegistration",
   "BotSourceDirectory",
+  "BotEvidenceOwner",
+  "WorkEvidenceOwner",
   "BotSourceReader",
   "PluginAgents",
   "PluginAiCompleteOptions",

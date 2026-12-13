@@ -37,6 +37,7 @@ import {
 } from "./bot-home-picker";
 import { BotHome } from "./bot-home";
 import { BotSchedulePanel } from "./src/bot-schedule-panel.js";
+import { SuggestionsPanel } from "./src/bot-suggestion-inbox.js";
 import { BotsSidebar } from "./bots-sidebar";
 import { AutomationDetailView } from "./detail-view";
 import {
@@ -1311,6 +1312,13 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
       </AutomationsPageFrame>
     );
   }
+
+  if (route === "suggestions" && !second)
+    return (
+      <AutomationsPageFrame fill={false}>
+        <SuggestionsPanel selectedProject={first} />
+      </AutomationsPageFrame>
+    );
 
   if (route === "import" || (route === "copies" && second)) {
     return (

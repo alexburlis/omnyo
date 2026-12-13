@@ -1,6 +1,7 @@
 import { defineRpcContract, type PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 
+import { registerWorkEvidence } from "./access/bot-evidence";
 import { registerGuardedRpc } from "./access";
 import { SERVER_RPC_ACCESS } from "./access/rules";
 import { createStore, registerTasksApi } from "./api";
@@ -39,7 +40,12 @@ export default async function plugin(api: PluginApi, workDeps?: WorkDeps) {
   const store = createStore(api, { now: deps.now });
   const work = createWorkServer(api, store, deps);
   registerTasksApi(api, store, work);
-  registerPublication(api, store, api.experimental_botSources?.workPublication);
+  registerPublication(
+    api,
+    store,
+    api.experimental_botSources?.workPublication,
+    registerWorkEvidence(api, store),
+  );
   registerAttachments(api, store.tasks);
   registerTasksCli(api, store, statusPayload());
   registerDelegation(api, store);

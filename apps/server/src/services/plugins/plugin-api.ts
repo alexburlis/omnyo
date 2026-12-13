@@ -2097,6 +2097,8 @@ export function createPluginApi(options: {
       }),
     ...(botSources && {
       experimental_botSources: {
+        ...(botSources.suggestions && { suggestions: botSources.suggestions }),
+        ...(botSources.evidence && { evidence: botSources.evidence }),
         ...(botSources.registerWorkProfiles && {
           registerWorkProfiles(read) {
             assertLive();

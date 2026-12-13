@@ -510,6 +510,8 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
         return [
           {
             ...w,
+            ...(watch.completeAt && { observedAt: watch.completeAt }),
+            publicRepository: snapshot.publicRepository === true,
             checks: w.attempts.map((a) => a.check),
             streams: snapshot.checks.map(({ name, provider, stream }) => ({
               name,

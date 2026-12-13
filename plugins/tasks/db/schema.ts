@@ -438,6 +438,15 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT,'Take over assigned items before changing the project link.'); END;
   `,
   investigationMigration("tasks"),
+  `
+    CREATE TABLE work_suggestion_acceptances (
+      key TEXT PRIMARY KEY, request TEXT UNIQUE NOT NULL REFERENCES work_reviews(request)
+    );
+    CREATE TABLE work_pr_review_proof (
+      pr_id TEXT PRIMARY KEY REFERENCES work_pull_requests(id) ON DELETE CASCADE,
+      observed TEXT NOT NULL, head TEXT, reviewed INTEGER, complete INTEGER NOT NULL
+    );
+  `,
 ] as const;
 
 export function initializeTasksSchema(

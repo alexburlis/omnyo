@@ -133,6 +133,8 @@ export interface InvestigationWatch {
 }
 
 export type RuleWatch = InvestigationWatch & {
+  observedAt?: number;
+  publicRepository?: boolean;
   watchId: string;
   node: string;
   complete: boolean;

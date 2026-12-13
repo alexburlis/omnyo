@@ -3,6 +3,8 @@ import semver from "semver";
 import type { InstalledPluginRow } from "@omnyo/db";
 import type {
   BotSourceAdapter,
+  BotEvidenceOwner,
+  WorkEvidenceOwner,
   BotSourceDirectory,
   BotSourceReader,
   WorkPublicationSources,
@@ -10,7 +12,19 @@ import type {
 } from "@omnyo/plugin-sdk";
 import type { PluginRuntimeStatus } from "@omnyo/server-contract";
 import type { BundledPluginDefinition } from "./builtin-registry.js";
+import type { AppDeps } from "../../types.js";
 import type { PluginManifest } from "./manifest.js";
+
+export function notifyBotSuggestions(
+  hub: Pick<AppDeps["hub"], "notifyPluginSignal">,
+) {
+  hub.notifyPluginSignal(
+    "automations",
+    "bot-suggestions-changed",
+    {},
+    { kind: "owner" },
+  );
+}
 
 type Installation = Pick<
   InstalledPluginRow,
@@ -69,6 +83,8 @@ export function createBotSourceRegistry({
   const profiles = new WeakMap<object, WorkPublicationSources["profiles"]>();
   const findings = new WeakMap<object, Findings>();
   const readers = new WeakMap<object, Reader>();
+  const suggestions = new WeakMap<object, BotEvidenceOwner>();
+  const evidence = new WeakMap<object, WorkEvidenceOwner>();
   const publisher = "Omnyo";
 
   function inspect(id: string, minimum: string): BotSourceRegistration {
@@ -163,6 +179,24 @@ export function createBotSourceRegistry({
       return handle && readers.get(handle);
     }
 
+    let botOwner: BotEvidenceOwner | undefined;
+    let workOwner: WorkEvidenceOwner | undefined;
+
+    function peer<T>(id: string, entries: WeakMap<object, T>) {
+      const current = inspect(row.id, "0.0.0");
+
+      if (
+        !trusted ||
+        current.kind !== "active" ||
+        current.registrationId !== source.registrationId ||
+        inspect(id, "0.0.0").kind !== "active"
+      )
+        return;
+      const handle = active(id).handle;
+
+      return handle && entries.get(handle);
+    }
+
     let reader: Reader | undefined;
     let pool: Pool | undefined;
     let verifier: GrantVerifier | undefined;
@@ -186,6 +220,26 @@ export function createBotSourceRegistry({
     }
 
     const directory: BotSourceDirectory = {
+      ...(trusted &&
+        row.id === "automations" && {
+          suggestions: {
+            register(next: BotEvidenceOwner) {
+              if (botOwner) throw new Error("Duplicate suggestion owner.");
+              botOwner = next;
+            },
+            work: () => peer("tasks", evidence),
+          },
+        }),
+      ...(trusted &&
+        row.id === "tasks" && {
+          evidence: {
+            register(next: WorkEvidenceOwner) {
+              if (workOwner) throw new Error("Duplicate evidence owner.");
+              workOwner = next;
+            },
+            suggestions: () => peer("automations", suggestions),
+          },
+        }),
       ...(trusted &&
         row.id === "automations" && {
           registerWorkProfiles(next) {
@@ -330,6 +384,10 @@ export function createBotSourceRegistry({
         registrations.set(handle, { row: { ...row }, source });
 
         if (pool) pools.set(handle, pool);
+
+        if (botOwner) suggestions.set(handle, botOwner);
+
+        if (workOwner) evidence.set(handle, workOwner);
 
         if (workProfiles) profiles.set(handle, workProfiles);
 

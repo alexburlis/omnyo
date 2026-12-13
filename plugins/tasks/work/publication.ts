@@ -1,3 +1,4 @@
+import type { WorkEvidenceIssuer } from "../access/bot-evidence";
 import { createHash, randomUUID } from "node:crypto";
 import type {
   PluginApi,
@@ -77,6 +78,7 @@ export function publicationHandlers(
   api: PluginApi,
   store: TasksApiStore,
   sources?: PublicationSources,
+  evidence?: { verify: WorkEvidenceIssuer },
 ): GuardedHandlers<typeof publicationContract> {
   const db = store.database;
   const core = api.experimental_team?.workAssignments;
@@ -100,6 +102,8 @@ export function publicationHandlers(
       audience: tasksAudience(api).sort(),
     };
   }
+
+  const verification = new Map<string, Promise<void>>();
 
   async function context(
     intent: WorkIntent,
@@ -129,10 +133,17 @@ export function publicationHandlers(
     )
       stale();
 
-    const [app] = await Promise.all([
-      projectName(intent.appProjectId),
-      sources.verifyAttempts(target, watchId, head, epoch, selected),
-    ]);
+    const key = digest([target, watchId, head, epoch, selected]);
+    let read = verification.get(key);
+
+    if (!read) {
+      read = sources
+        .verifyAttempts(target, watchId, head, epoch, selected)
+        .finally(() => verification.delete(key));
+      verification.set(key, read);
+    }
+
+    const [app] = await Promise.all([projectName(intent.appProjectId), read]);
 
     return { app, verified: target, workspaceId };
   }
@@ -198,6 +209,7 @@ export function publicationHandlers(
     actor: WorkActor,
     { app, verified, workspaceId }: Awaited<ReturnType<typeof context>>,
     request: string,
+    ctx: Parameters<typeof requireInteractiveOwner>[1],
   ) {
     const { appProjectId, projectId, action } = intent;
 
@@ -260,6 +272,7 @@ export function publicationHandlers(
       throw new Error(
         "Bot assignment unavailable. Review the project in Bots.",
       );
+    let acceptanceKey: string | undefined;
     let reference = "";
     let sourceRevision: [string, number] | undefined;
 
@@ -293,6 +306,39 @@ export function publicationHandlers(
         )
           stale();
         sourceRevision = [proof.assignmentId, proof.generation];
+
+        if (source.suggestion) {
+          if (action.kind !== "create" || !ctx || source.selected.length !== 1)
+            stale();
+          const { target: selection, pin, work } = source.suggestion;
+
+          const owner =
+            api.experimental_botSources?.evidence?.suggestions() ?? stale();
+
+          const { scope } = owner.resolve(selection, ctx) ?? stale();
+
+          if (
+            scope.projectId !== appProjectId ||
+            scope.assignmentId !== proof.assignmentId ||
+            scope.generation !== proof.generation ||
+            !evidence
+              ?.verify(scope, work, ctx)
+              ?.destinations.some((d) => d.id === projectId)
+          )
+            stale();
+          acceptanceKey = owner.verify(
+            {
+              target: selection,
+              pin,
+              watchId: source.watchId,
+              head: source.head,
+              epoch: source.epoch,
+              revision: source.selected[0]!,
+            },
+            ctx,
+          );
+        }
+
         reference = source.selected
           .map(
             (id) => proof.checks.find((c) => c.revision === id)?.url ?? stale(),
@@ -394,7 +440,7 @@ export function publicationHandlers(
       attempts,
     ]);
 
-    return { preview, hash, reference, profile, destination };
+    return { preview, hash, reference, profile, destination, acceptanceKey };
   }
 
   function receipt(request: string, identity: string) {
@@ -465,9 +511,9 @@ export function publicationHandlers(
       authorize();
 
       if (row.expires <= Date.now()) stale();
-      const next = compare(intent, actor, app, request);
+      const next = compare(intent, actor, app, request, ctx);
 
-      if (next.hash !== row.digest) stale();
+      if (!next.acceptanceKey && next.hash !== row.digest) stale();
 
       if (next.preview.hold) throw new Error(next.preview.hold);
 
@@ -555,7 +601,35 @@ export function publicationHandlers(
           "Draft only. A verified worker destination is required.",
         );
       result = store.transaction(() => {
-        const { reference } = validate();
+        const { reference, acceptanceKey, hash } = validate();
+
+        if (acceptanceKey) {
+          const reserved = db
+            .prepare(
+              "INSERT INTO work_suggestion_acceptances(key,request) VALUES(?,?) ON CONFLICT(key) DO NOTHING",
+            )
+            .run(acceptanceKey, request);
+
+          if (!reserved.changes) {
+            const prior =
+              db
+                .prepare<[string], { request: string }>(
+                  "SELECT request FROM work_suggestion_acceptances WHERE key=?",
+                )
+                .get(acceptanceKey) ?? stale();
+
+            const saved = receipt(prior.request, identity);
+
+            if (!saved.result || saved.intent !== original.intent) stale();
+            db.prepare(
+              "UPDATE work_reviews SET task_id=?,result=? WHERE request=?",
+            ).run(saved.task_id, saved.result, request);
+
+            return workResult.parse(JSON.parse(saved.result));
+          }
+
+          if (hash !== row.digest) stale();
+        }
 
         const taskId =
           action.kind === "create"
@@ -593,6 +667,7 @@ export function publicationHandlers(
     row: Receipt,
     actor: WorkActor,
     session: ReturnType<typeof sessionFor>,
+    ctx: Parameters<typeof requireInteractiveOwner>[1],
   ) {
     if (row.expires <= Date.now()) stale();
     const intent = workIntent.parse(JSON.parse(row.intent).intent);
@@ -609,7 +684,7 @@ export function publicationHandlers(
         current.expires <= Date.now()
       )
         stale();
-      const { preview, hash } = compare(intent, actor, app, request);
+      const { preview, hash } = compare(intent, actor, app, request, ctx);
 
       if (hash !== current.digest) stale();
 
@@ -693,6 +768,7 @@ export function publicationHandlers(
           actor,
           app,
           request,
+          ctx,
         );
 
         db.prepare(
@@ -729,7 +805,7 @@ export function publicationHandlers(
 
       if (row.task_id) return { state: "pending", taskId: row.task_id };
 
-      if (restore) return restoreReview(request, row, actor, session);
+      if (restore) return restoreReview(request, row, actor, session, ctx);
 
       return { state: "draft" };
     },
@@ -743,6 +819,7 @@ export function registerPublication(
   api: PluginApi,
   store: TasksApiStore,
   sources?: PublicationSources,
+  evidence?: { verify: WorkEvidenceIssuer },
 ) {
   const core = api.experimental_team?.workAssignments;
 
@@ -807,6 +884,6 @@ export function registerPublication(
     api,
     publicationContract,
     PUBLICATION_ACCESS,
-    publicationHandlers(api, store, sources),
+    publicationHandlers(api, store, sources, evidence),
   );
 }

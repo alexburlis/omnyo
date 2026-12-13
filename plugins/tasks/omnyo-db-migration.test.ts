@@ -138,7 +138,7 @@ test("upgrades populated task links once without rewriting applied statements or
     ]);
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 14 });
+    ).toEqual({ count: MIGRATIONS.length });
     expect(
       db
         .prepare(
@@ -245,6 +245,8 @@ test("v13 adds per-user review dismissals once and preserves existing milestones
       ...previous,
       expect.objectContaining({ version: 13 }),
       expect.objectContaining({ version: 14 }),
+      expect.objectContaining({ version: 15 }),
+      expect.objectContaining({ version: 16 }),
     ]);
     expect(db.prepare("SELECT id, name FROM milestones").all()).toEqual([
       { id: "prior-milestone", name: "Beta" },
@@ -254,17 +256,17 @@ test("v13 adds per-user review dismissals once and preserves existing milestones
   }
 });
 
-test("the previous build tolerates schema version 14", async () => {
+test("the previous build tolerates schema version 16", async () => {
   const { db, harness } = legacyFixture();
 
   try {
     initializeTasksSchema(db);
     expect(() =>
-      initializeTasksSchema(db, MIGRATIONS.slice(0, 13)),
+      initializeTasksSchema(db, MIGRATIONS.slice(0, 15)),
     ).not.toThrow();
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 14 });
+    ).toEqual({ count: MIGRATIONS.length });
     db.prepare(`
       INSERT INTO tasks (
         id, project_id, number, title, description, status, priority, due_date,
@@ -455,7 +457,7 @@ test("v12 adds milestones to a fresh database", async () => {
     });
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 14 });
+    ).toEqual({ count: MIGRATIONS.length });
   } finally {
     await harness.dispose();
   }
@@ -487,7 +489,7 @@ test("v12 upgrades a populated v11 database without touching its rows", async ()
     });
     expect(
       db.prepare("SELECT version FROM schema_version ORDER BY version").all(),
-    ).toHaveLength(14);
+    ).toHaveLength(MIGRATIONS.length);
     expect(
       db
         .prepare(

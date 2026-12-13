@@ -61,6 +61,8 @@ import {
   type BotEventOwnerFactory,
 } from "./bot-events.js";
 import { productionEvents, eventRequest } from "./bot-event-investigation.js";
+import { registerSuggestions, suggestionMigration } from "./bot-suggestions.js";
+import { productionSuggestions } from "./bot-suggestion-platform.js";
 import { createBotsReader } from "./bots.js";
 import {
   closeAutomationRunForSettledThread,
@@ -116,6 +118,7 @@ export async function installAutomations(
     investigationCallbackMigration,
     botScheduleMigration,
     botEventMigration,
+    suggestionMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -144,6 +147,13 @@ export async function installAutomations(
     db,
     directory: api.experimental_botSources,
     policy: assignmentPolicy(db),
+    onGrantChange(principal) {
+      api.realtime.publish(
+        "bot-suggestions-changed",
+        {},
+        { userIds: [principal] },
+      );
+    },
   });
 
   api.experimental_botSources?.registerGrantVerifier?.(
@@ -211,6 +221,7 @@ export async function installAutomations(
     experimental_discoverable: false,
   });
 
+  registerSuggestions(api, db, productionSuggestions(api, db, access));
   const bots = createBotsReader({ api, service });
   api.rpc.register(
     automationRpcContract,

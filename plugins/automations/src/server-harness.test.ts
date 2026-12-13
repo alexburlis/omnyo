@@ -15,6 +15,7 @@ import {
 } from "@omnyo/plugin-sdk/testing";
 import plugin from "./server.js";
 import { conditionRpc, eventRpc, sourceRpc } from "./bot-event-contract.js";
+import { suggestionContract } from "./bot-suggestion-contract.js";
 import { botAccessContract } from "./bot-access-contract.js";
 import { profileContract } from "./bot-profile-contract.js";
 import { botHomeContract } from "./bot-home-contract.js";
@@ -94,6 +95,7 @@ const THREAD_ID = "thr_target";
 const SECTION_ID = "sec_reviews";
 
 const rpcMethods = [
+  ...Object.keys(suggestionContract),
   "bot_schedule_list",
   "bot_schedule_preview",
   "bot_schedule_confirm",

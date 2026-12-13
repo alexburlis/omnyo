@@ -142,6 +142,7 @@ Read the installed declarations for exact current signatures.
   register a `BotSourceReader`. Only the active issuer can request its own read.
   Workspace GitHub uses `githubWatch` to list and recheck private pull request
   grants. Each refresh still needs a scoped read. A watch cannot start a worker.
+- `BotEvidenceOwner` checks the current assignment and authorized sources for a private suggestion. `WorkEvidenceOwner` verifies a Work reference in the same scope and checks whether Work already accepted the decision.
 - `BotSourceScope` identifies the assignment, audience, account, resource,
   operation and rule. Return `BotSourceEvidence` with the connection status
   and expiry. Keep credentials and read results in the source plugin.

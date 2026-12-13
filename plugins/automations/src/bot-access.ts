@@ -46,6 +46,7 @@ interface Options {
   db: Db;
   directory?: BotSourceDirectory;
   policy?: BotAccessPolicy;
+  onGrantChange?: (principal: string) => void;
   now?: () => number;
 }
 
@@ -120,6 +121,7 @@ export function createBotAccess({
   db,
   directory,
   policy,
+  onGrantChange,
   now = Date.now,
 }: Options) {
   const store = createAccessStore(db);
@@ -508,6 +510,7 @@ export function createBotAccess({
 
         store.issue(principal, session, input, binding, now());
       }).immediate();
+      onGrantChange?.(scope.principalId);
 
       return (await review(input, context)).view;
     },
@@ -572,6 +575,7 @@ export function createBotAccess({
       if (grant.state !== "revoked") {
         if (grant.revision !== input.grantRevision) changed();
         store.revoke(grant, "Revoked by granting owner", now());
+        onGrantChange?.(principal);
       }
 
       await Promise.all(
@@ -884,17 +888,19 @@ export function createBotAccess({
     };
   }
 
+  function watchGrants(principal: string) {
+    return store
+      .usage(principal, "workspace-github")
+      .flatMap((row) => watchGrant(row) ?? []);
+  }
+
   const githubWatch: NonNullable<BotSourceDirectory["githubWatch"]> = {
     grants(principal, repo, number) {
-      return store.usage(principal, "workspace-github").flatMap((row) => {
-        const entry = watchGrant(row);
-
-        return entry &&
-          entry.target.repo === repo.toLowerCase() &&
-          entry.target.number === number
-          ? [entry.grant]
-          : [];
-      });
+      return watchGrants(principal).flatMap(({ target, grant }) =>
+        target.repo === repo.toLowerCase() && target.number === number
+          ? [grant]
+          : [],
+      );
     },
     current(grant) {
       const stored = store.find(grant.grantId);
@@ -927,6 +933,7 @@ export function createBotAccess({
     verifyForExecution,
     read,
     reader,
+    watchGrants,
     githubWatch,
   };
 }

@@ -221,6 +221,26 @@ export function BotsSidebar({
         ))}
         {profiles.error && <p className="text-xs">{profiles.error}</p>}
       </section>
+      <a
+        className="flex min-h-7 items-center rounded-md px-2 text-sm hover:bg-state-hover active:bg-state-active focus-visible:outline-2 focus-visible:outline-foreground pointer-coarse:min-h-11 max-sm:min-h-11"
+        href="/plugins/automations/automations/suggestions"
+        aria-current={
+          activeSubPath.split("/")[0] === "suggestions" ? "page" : undefined
+        }
+        onClick={(event) => {
+          const open = openIntentFromClick(event);
+
+          if (!open) return;
+          event.preventDefault();
+          navigate.toPluginPanel("automations", {
+            subPath: "suggestions",
+            open,
+          });
+          onNavigate();
+        }}
+      >
+        Private suggestions
+      </a>
       {currentError !== null ? (
         <div className="space-y-1.5 px-2">
           <p role="alert" className="text-xs text-destructive-text">

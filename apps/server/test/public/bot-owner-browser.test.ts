@@ -1,3 +1,6 @@
+import { threadQuestionInputSchema } from "@omnyo/domain";
+import { executeAttentionCommand } from "../../src/services/interactions/thread-attention.js";
+import { seedThread } from "../helpers/seed.js";
 import { getAppSettings, setAppSettings } from "@omnyo/db";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -472,7 +475,7 @@ it.skipIf(!modulePath || !dist)(
 );
 
 it.skipIf(!modulePath || !dist)(
-  "reviews a Work summary privately and reloads one approved change in the compiled app",
+  "reviews a Work summary privately, reloads one change and checks private suggestions in the compiled app",
   async () => {
     const server = await startOwnerServer();
 
@@ -598,6 +601,116 @@ it.skipIf(!modulePath || !dist)(
         expect(
           await owner.getByRole("button", { name: /^REV-2, / }).count(),
         ).toBe(0);
+
+        await owner.goto(server.baseUrl + "/plugins/automations/automations");
+
+        const button = (name: string) =>
+          owner.getByRole("button", { name, exact: true });
+
+        await button("Review Reviewer").press("Enter");
+        await owner.getByRole("textbox", { name: /^Handle/ }).fill("reviewer");
+        await owner.getByRole("checkbox", { name: /Confirm/ }).press("Space");
+        await button("Save inactive").press("Enter");
+        await button("Manage all projects").press("Enter");
+        await button("Enable").press("Enter");
+        await owner.getByRole("heading", { name: "Enable?" }).waitFor();
+        await button("Enable").press("Enter");
+        await owner.getByText(/Active · Private/).waitFor();
+        await owner
+          .getByRole("link", { name: "Private suggestions" })
+          .press("Enter");
+        await owner.waitForURL(
+          "**/plugins/automations/automations/suggestions",
+        );
+
+        const projectPicker = owner.getByRole("combobox", {
+          name: "Omnyo project",
+        });
+
+        await projectPicker.selectOption("proj_personal");
+        await owner.waitForURL(
+          "**/plugins/automations/automations/suggestions/proj_personal",
+        );
+
+        const empty = owner.getByText(
+          "No suggestions from the sources checked.",
+        );
+
+        await empty.waitFor();
+        await owner.getByText(/incomplete · GitHub\./).waitFor();
+
+        const threadId = seedThread(server.deps, {
+          projectId: "proj_personal",
+        }).id;
+
+        const prompt = "Check " + "long-path-".repeat(12);
+        await executeAttentionCommand(
+          server.deps,
+          threadId,
+          {
+            action: "open",
+            questions: [
+              threadQuestionInputSchema.parse({
+                prompt,
+                mode: "optional",
+                delegable: false,
+              }),
+            ],
+          },
+          { kind: "thread", threadId },
+          { kind: "native", invokingThreadId: threadId },
+        );
+        const item = owner.getByRole("link", { name: prompt.trim() });
+        await item.waitFor();
+        expect(await item.getAttribute("href")).toBe(
+          "/projects/proj_personal/threads/" + threadId,
+        );
+
+        const dismiss = owner.getByRole("button", {
+          name: /^Dismiss this change/,
+        });
+
+        for (const width of [360, 710, 1280]) {
+          await owner.setViewportSize({ width, height: 800 });
+
+          for (const colorScheme of ["dark", "light"]) {
+            await owner.emulateMedia({ colorScheme });
+            await dismiss.click({ trial: true });
+            expect(
+              await item.evaluate((el: HTMLElement) => {
+                const box = el.closest("section")!;
+
+                return (
+                  box.scrollWidth <= box.clientWidth + 1 &&
+                  el.getBoundingClientRect().right <= innerWidth &&
+                  (innerWidth > 360 || el.getBoundingClientRect().height >= 40)
+                );
+              }),
+            ).toBe(true);
+          }
+        }
+
+        await owner.emulateMedia({ forcedColors: "active" });
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "200%";
+        });
+        const disclosure = owner.getByText("How suggestions are ranked");
+        await disclosure.press("Enter");
+        await owner.getByText(/Requests come first/).waitFor();
+        await disclosure.press("Escape");
+        expect(
+          await disclosure.evaluate(
+            (el: HTMLElement) => document.activeElement === el,
+          ),
+        ).toBe(true);
+        await dismiss.press("Enter");
+        await owner.getByText("Change dismissed for 30 days.").waitFor();
+        await empty.waitFor();
+        await owner.reload();
+        await empty.waitFor();
+        expect(await item.count()).toBe(0);
+        await owner.getByText("How suggestions are ranked").press("Enter");
+        await owner.getByText(/1 dismissed/).waitFor();
       } finally {
         await browser.close();
       }

@@ -94,7 +94,10 @@ import { resourceAccessAllowed } from "../authz/index.js";
 import { activeBotGrantSession } from "../system/bot-access.js";
 import { createInvestigationService } from "../threads/pr-investigation-service.js";
 import { createPrivateAskRuntime } from "../threads/private-ask.js";
-import { createBotSourceRegistry } from "./bot-source-registry.js";
+import {
+  createBotSourceRegistry,
+  notifyBotSuggestions,
+} from "./bot-source-registry.js";
 import { readPluginSettingsValuesSync } from "./plugin-settings.js";
 import type { PluginSecretStores } from "./plugin-secrets.js";
 import {
@@ -3083,8 +3086,24 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
             ? { kind: "users", userIds: options.userIds }
             : { kind: "owner" },
         );
+
+        if (
+          registration.trusted &&
+          isEvidenceSource(row.id) &&
+          (!options?.userIds || options.userIds.includes("local-owner")) &&
+          [
+            "private-checks-changed",
+            "data-changed",
+            "work:changed",
+            "projects:changed",
+            "tasks:changed",
+          ].includes(channel)
+        )
+          notifyBotSuggestions(deps.hub);
       },
       settingsChanged: () => {
+        if (registration.trusted && isEvidenceSource(row.id))
+          notifyBotSuggestions(deps.hub);
         deps.onSettingsChanged?.(row.id);
         settingsChanged();
       },
@@ -3459,6 +3478,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     needsConfiguration.delete(row.id);
     agentToolProblems.delete(row.id);
     handle.activate();
+
+    if (registration.trusted && isEvidenceSource(row.id))
+      notifyBotSuggestions(deps.hub);
     const now = Date.now();
     const previousSchedules = listPluginSchedules(deps.db, row.id);
     prunePluginSchedules(
@@ -3583,6 +3605,10 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     } else disposalFailures.delete(id);
   }
 
+  function isEvidenceSource(id: string) {
+    return id === "tasks" || id === "workspace-github";
+  }
+
   async function disposeOne(id: string, strict = false): Promise<void> {
     await disposeLoaded(id, "stop", strict);
   }
@@ -3607,6 +3633,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     }
 
     loaded.delete(id);
+
+    if (!shuttingDown && isEvidenceSource(id)) notifyBotSuggestions(deps.hub);
     clearPluginThreadEventsSlots(plugin);
 
     try {

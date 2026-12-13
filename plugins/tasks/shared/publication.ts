@@ -31,6 +31,22 @@ const source = z.discriminatedUnion("kind", [
     head: id,
     epoch: z.int().positive(),
     selected: z.array(id).min(1).max(10),
+    suggestion: z
+      .strictObject({
+        target: z.strictObject({
+          profileId: id,
+          projectId: id,
+          assignmentId: id,
+          generation: z.int().positive(),
+        }),
+        pin: z.strictObject({
+          key: id,
+          revision: z.int().positive(),
+          binding: id,
+        }),
+        work: z.strictObject({ reference: id, expiresAt: z.int().positive() }),
+      })
+      .optional(),
   }),
 ]);
 

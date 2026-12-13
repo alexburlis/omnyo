@@ -10,6 +10,7 @@ import { z } from "zod";
 import { createStore } from "../api";
 import plugin from "../server";
 import { publicationContract } from "../shared/publication";
+import { botEvidenceContract } from "../shared/bot-evidence";
 import { tasksRpcContract } from "../shared/contract";
 import { delegationRpcContract } from "../delegate/contract";
 import { attachmentDownloadUrl } from "../shared/attachments";
@@ -159,6 +160,12 @@ function rpcInputs(seed: Awaited<ReturnType<typeof setup>>) {
       taskId: task.id,
       request: "fdc592d8-25aa-4456-8009-c779040966f1",
     },
+    botEvidenceSlice: {
+      projectId: "proj_one",
+      profileId: "profile",
+      assignmentId: "assignment",
+      generation: 1,
+    },
     createFolder: { name: "New folder" },
     renameFolder: { folderId: folder.id, name: "Renamed" },
     moveFolder: { folderId: folder.id, parentFolderId: null },
@@ -292,9 +299,10 @@ describe("Work access through the fake plugin host", () => {
       ...publicationContract,
       ...tasksRpcContract,
       ...delegationRpcContract,
+      ...botEvidenceContract,
     };
 
-    expect(seed.harness.registrations.rpcMethods).toHaveLength(66);
+    expect(seed.harness.registrations.rpcMethods).toHaveLength(67);
     expect([...seed.harness.registrations.rpcMethods].sort()).toEqual(
       Object.keys(ALL_RPC_ACCESS).sort(),
     );

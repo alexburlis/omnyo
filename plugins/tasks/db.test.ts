@@ -1,3 +1,4 @@
+import { MIGRATIONS } from "./db/schema";
 import { createHash } from "node:crypto";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
@@ -71,7 +72,7 @@ describe("tasks storage", () => {
             "SELECT COUNT(*) AS count FROM schema_version",
           )
           .get()?.count,
-      ).toBe(14);
+      ).toBe(MIGRATIONS.length);
     } finally {
       await harness.dispose();
     }

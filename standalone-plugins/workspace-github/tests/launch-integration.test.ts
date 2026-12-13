@@ -120,6 +120,15 @@ async function fixture(
     evidence: { kind: "eligible" },
   };
 
+  const grants = [grant];
+
+  const other = {
+    ...intent,
+    projectId: "proj-b",
+    assignmentId: "assignment-b",
+    intentDigest: "d".repeat(64),
+  };
+
   let liveHead = head;
   let issueCount = 0;
   let worktrees = 0;
@@ -188,13 +197,12 @@ async function fixture(
     sdk: {
       forCaller: (user) => (user.userId === owner.userId ? githubHost.api.sdk : restricted.api.sdk),
       projects: {
-        list: async () => [
-          {
-            id: projectId,
+        list: async () =>
+          [projectId, other.projectId].map((id) => ({
+            id,
             name: "Project",
             sources: [{ type: "local_path", path: "/repo", hostId: "mac" }],
-          },
-        ],
+          })),
       },
       hosts: { list: async () => [{ id: "mac", name: "Mac", status: "connected" }] },
       system: { config: async () => ({ primaryHostId: "mac" }) },
@@ -239,7 +247,11 @@ async function fixture(
             (request.pluginId === "automations" || request.pluginId === "tasks") &&
             request.method === "resolveGithubLaunchIntent"
           )
-            return intent;
+            return z
+              .object({ reference: z.object({ assignmentId: z.literal(other.assignmentId) }) })
+              .safeParse(request.input).success
+              ? other
+              : intent;
 
           if (
             request.pluginId === "push-notifications" &&
@@ -380,8 +392,8 @@ async function fixture(
 
     const directory: Pick<BotSourceDirectory, "githubWatch" | "read" | "register"> = {
       githubWatch: {
-        grants: () => [grant],
-        current: (g) => !selectedCheck.revoked && g.grantId === grant.grantId,
+        grants: () => grants,
+        current: (g) => !selectedCheck.revoked && grants.some((row) => g.grantId === row.grantId),
       },
       register(adapter) {
         issuer = adapter;
@@ -411,7 +423,9 @@ async function fixture(
 
   await mountGithub(githubHost.api);
 
-  const watch = async () => {
+  const watch = async (target = intent, permission = grant) => {
+    const projectId = target.projectId;
+
     const view = watchContract.privateChecks.output.parse(
       await githubHost.harness.behavior.callRpc(
         "privateChecks",
@@ -419,7 +433,7 @@ async function fixture(
           repo,
           number: 41,
           projectId,
-          command: { kind: "watch", projectId, grantId: grant.grantId, grantRevision: 1 },
+          command: { kind: "watch", projectId, grantId: permission.grantId, grantRevision: 1 },
         },
         verified,
       ),
@@ -427,10 +441,10 @@ async function fixture(
 
     const row = view.watches[0]!;
     expect(row.hold).toBeNull();
-    intent.watchId = row.watchId;
-    intent.epoch = row.epoch;
-    intent.head = row.evidence!.head;
-    intent.revisions = row.evidence!.checks.map((check) => check.revision);
+    target.watchId = row.watchId;
+    target.epoch = row.epoch;
+    target.head = row.evidence!.head;
+    target.revisions = row.evidence!.checks.map((check) => check.revision);
   };
 
   await watch();
@@ -509,6 +523,29 @@ async function fixture(
     dispatch,
     check,
     bot,
+    async watchOtherProject() {
+      const { assignmentId, projectId } = other;
+
+      const second = {
+        ...grant,
+        grantId: "grant-b",
+        scope: { ...grant.scope, assignmentId, projectId },
+      };
+
+      grants.push(second);
+      await watch(other, second);
+      expect(other.watchId).not.toEqual(intent.watchId);
+
+      return () =>
+        githubHost.harness.behavior.callRpc(
+          "githubLaunch",
+          {
+            action: "reserve",
+            reference: { ...reference, assignmentId, requestId: "reviewed-b" },
+          },
+          caller,
+        );
+    },
     work: (kind: "private" | "work") =>
       githubHost.harness.behavior.callRpc(
         "githubLaunch",
@@ -790,6 +827,28 @@ it.each(["deleted", "settled", "stopping"])(
     } else expect(status).toEqual({ kind: "busy" });
   },
 );
+
+it("shares one head claim across two project assignments without returning the other project's receipt", async () => {
+  const f = await fixture();
+  const reserveB = await f.watchOtherProject();
+  const reached = f.pause();
+  const delayed = f.bot("reserve");
+  await reached;
+
+  try {
+    expect(await reserveB()).toMatchObject({ kind: "reserved" });
+  } finally {
+    f.resume();
+  }
+
+  expect(await delayed).toEqual({ kind: "busy" });
+  expect(
+    f.db().prepare("SELECT project_id,state FROM github_launch_claims ORDER BY project_id").all(),
+  ).toEqual([
+    { project_id: "proj", state: "declined" },
+    { project_id: "proj-b", state: "reserved" },
+  ]);
+});
 
 it.each(["bot", "auto"])("serializes concurrent claims with %s winning", async (winner) => {
   const f = await fixture();

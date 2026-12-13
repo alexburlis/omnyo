@@ -1361,6 +1361,17 @@ export interface BotSubmissionApi {
     policy: 3;
     project(projectId: string): string | null;
     source(projectId: string, id: string, revision: string): boolean;
+    questions?(
+      projectId: string,
+      home: string | null,
+    ): {
+      id: string;
+      threadId: string;
+      revision: number;
+      title: string;
+      required: boolean;
+      updatedAt: number;
+    }[];
     obligations(threadId: string): string[];
     account(scope: BotSourceScope): Promise<BotSourceEvidence>;
     available(hostId: string): boolean;
@@ -2653,7 +2664,84 @@ export interface WorkPublicationSources {
   ): Promise<void>;
 }
 
+type EvidenceContext =
+  import("./rpc-contract.js").ExperimentalPluginRpcHandlerContext;
+
+type EvidenceTarget = Pick<
+  BotSourceScope,
+  "projectId" | "profileId" | "assignmentId" | "generation"
+>;
+
+type EvidenceScope = EvidenceTarget & {
+  workspaceId: string;
+  ownerId: string;
+  assignmentRevision: number;
+  roleRevision: number;
+  audienceId: string;
+  audienceEpoch: number;
+};
+
+type WorkProof = { reference: string; expiresAt: number };
+
+type PullFact = { repo: string; number: number; head: string };
+
+type WorkFact = { title: string; observedAt: number; changedAt: number } & (
+  | { kind: "stale"; taskId: string; taskKey: string; status: string }
+  | (PullFact &
+      (
+        | { kind: "request"; reviewer: string }
+        | { kind: "unreviewed" }
+        | { kind: "deployment"; environment: string }
+      ))
+);
+
+export interface BotEvidenceOwner {
+  resolve(
+    target: EvidenceTarget,
+    ctx: EvidenceContext,
+  ): {
+    scope: EvidenceScope;
+    issuerRevision: string;
+    expiresAt: number;
+    pulls: { repo: string; number: number }[];
+  } | null;
+  verify(
+    input: {
+      target: EvidenceTarget;
+      pin: { key: string; revision: number; binding: string };
+      watchId: string;
+      head: string;
+      epoch: number;
+      revision: string;
+    },
+    ctx: EvidenceContext,
+  ): string;
+}
+
+export interface WorkEvidenceOwner {
+  verify(
+    scope: EvidenceScope,
+    proof: WorkProof,
+    ctx: EvidenceContext,
+  ):
+    | (WorkProof & {
+        facts: WorkFact[];
+        problems: ("links" | "reviews" | "deployments")[];
+        destinations: { id: string; name: string }[];
+      })
+    | null;
+  accepted(key: string): boolean;
+}
+
 export interface BotSourceDirectory {
+  readonly suggestions?: {
+    register(owner: BotEvidenceOwner): void;
+    work(): WorkEvidenceOwner | undefined;
+  };
+  readonly evidence?: {
+    register(owner: WorkEvidenceOwner): void;
+    suggestions(): BotEvidenceOwner | undefined;
+  };
   readonly workPublication?: WorkPublicationSources;
   registerWorkProfiles?(profiles: WorkPublicationSources["profiles"]): void;
   registerWorkFindings?(

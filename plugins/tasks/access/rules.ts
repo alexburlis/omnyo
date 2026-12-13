@@ -80,7 +80,10 @@ export const PUBLICATION_ACCESS = {
 
 export const SERVER_RPC_ACCESS = { ping: "open" } as const;
 
+export const BOT_EVIDENCE_ACCESS = { botEvidenceSlice: "interactive" } as const;
+
 export const ALL_RPC_ACCESS = {
+  ...BOT_EVIDENCE_ACCESS,
   ...TASKS_RPC_ACCESS,
   ...DELEGATION_RPC_ACCESS,
   ...SERVER_RPC_ACCESS,

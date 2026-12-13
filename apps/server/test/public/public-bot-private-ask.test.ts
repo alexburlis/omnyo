@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { turnScope } from "@omnyo/domain";
+import { executeAttentionCommand } from "../../src/services/interactions/thread-attention.js";
+import { threadQuestionInputSchema, turnScope } from "@omnyo/domain";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
@@ -1741,7 +1742,7 @@ it
           },
         });
 
-        const tasks = createFakePluginHost({ pluginId: "tasks", sdk });
+        let tasks = createFakePluginHost({ pluginId: "tasks", sdk });
 
         try {
           const internal = (pluginId: string) => ({
@@ -1953,12 +1954,58 @@ it
           });
           await allowEvidence("logs");
 
+          const selectedBot = { ...target, profileId: "bot-0" };
+          expect(
+            await rpc("botSuggestionTargets", { projectId }),
+          ).toContainEqual(expect.objectContaining(selectedBot));
+
+          const inbox = async (
+            work: { reference: string; expiresAt: number } | null,
+          ) =>
+            rpc("botSuggestions", { target: selectedBot, work }) as Promise<{
+              suggestions: {
+                pin: { key: string; revision: number; binding: string };
+                shareable?: boolean;
+              }[];
+              problems: string[];
+            }>;
+
+          async function suggestion(
+            work: { reference: string; expiresAt: number } | null,
+          ) {
+            const { suggestions, problems } = await inbox(work);
+            expect(suggestions).toHaveLength(1);
+
+            if (!work) expect(problems).toContain("Work");
+            const pin = suggestions[0]!.pin;
+            const input = { target: selectedBot, work, pin };
+
+            const review = (await rpc("botSuggestionAction", {
+              ...input,
+              command: work ? "publish" : "review",
+            })) as {
+              check: {
+                watchId: string;
+                head: string;
+                epoch: number;
+                revision: string;
+              };
+            };
+
+            expect(review).toMatchObject({
+              state: "review",
+              action: work ? "publish" : "investigate",
+              check: { watchId, head: sha, revision, epoch },
+            });
+
+            return { input, check: review.check };
+          }
+
           const run = async (taskId?: string) => {
             const selection = {
-              watchId,
-              epoch,
-              revision,
-              head: sha,
+              ...(taskId
+                ? { watchId, epoch, revision, head: sha }
+                : (await suggestion(null)).check),
               home: !!taskId,
               taskId,
             };
@@ -2273,16 +2320,76 @@ it
             return;
           }
 
+          const questionThread = seedThread(h.deps, { projectId });
+          const threadId = questionThread.id;
+          const native = { kind: "thread" as const, threadId };
+
+          const origin = {
+            kind: "native" as const,
+            invokingThreadId: threadId,
+          };
+
+          const question = threadQuestionInputSchema.parse({
+            prompt: "Review this change",
+            mode: "required",
+            delegable: false,
+          });
+
+          const signal = vi.spyOn(h.deps.hub, "notifyPluginSignal");
+
+          const opened = await executeAttentionCommand(
+            h.deps,
+            threadId,
+            { action: "open", questions: [question] },
+            native,
+            origin,
+          );
+
+          expect(signal).toHaveBeenCalledWith(
+            "automations",
+            "bot-suggestions-changed",
+            {},
+            expect.anything(),
+          );
+          signal.mockRestore();
+          expect(await inbox(null)).toMatchObject({
+            decisions: [
+              {
+                title: question.prompt,
+                link: "/projects/" + projectId + "/threads/" + threadId,
+              },
+            ],
+          });
+          const currentQuestion = opened.questions[0]!;
+          await executeAttentionCommand(
+            h.deps,
+            threadId,
+            {
+              action: "withdraw",
+              id: currentQuestion.id,
+              revision: currentQuestion.revision,
+            },
+            native,
+            origin,
+          );
+          expect(await inbox(null)).toMatchObject({ decisions: [] });
+          expect(await suggestion(null)).toEqual(await suggestion(null));
+          expect(turns).toHaveLength(2);
           await run();
           expect(turns).toHaveLength(3);
           expect(turns[2]).toContain("Run lint");
           expect(turns[2]).toContain("Fixture missing");
           expect(turns[2]).not.toContain("Unrelated");
           expect(turns[2]).not.toContain(selected);
-          Object.assign(tasks.api.experimental_team!, {
-            workAssignments: workAssignmentCore(h.db, () => {}),
-          });
-          await activate(tasks.api, "tasks", "plugins/tasks/server");
+
+          const activateTasks = async (api: PluginApi) => {
+            Object.assign(api.experimental_team!, {
+              workAssignments: workAssignmentCore(h.db, () => {}),
+            });
+            await activate(api, "tasks", "plugins/tasks/server");
+          };
+
+          await activateTasks(tasks.api);
 
           const plan = {
             kind: "prepare-edit",
@@ -2365,22 +2472,84 @@ it
             }>;
           };
 
-          const { taskId } = await publish({
+          const { reference, expiresAt } = (await work(
+            "botEvidenceSlice",
+            selectedBot,
+          )) as { reference: string; expiresAt: number };
+
+          const { input } = await suggestion({ reference, expiresAt });
+
+          const draft = {
             kind: "create",
-            title: "Check lint",
+            title: "Investigate acme/web #84",
             summary: null,
             owner: null,
             milestone: null,
-            proposal: "bot-0",
+            proposal: null,
             source: {
               kind: "finding",
               head: sha,
               watchId,
               epoch,
               selected: [revision],
+              suggestion: input,
             },
-          });
+          };
 
+          const reviewDraft = async (action: object) =>
+            work("workReview", {
+              projectId: created.project.id,
+              appProjectId: projectId,
+              action,
+            }) as Promise<{ request: string }>;
+
+          await expect(
+            reviewDraft({
+              ...draft,
+              source: {
+                ...draft.source,
+                suggestion: {
+                  ...input,
+                  work: { reference: "0".repeat(64), expiresAt },
+                },
+              },
+            }),
+          ).rejects.toThrow();
+          const abandoned = await reviewDraft(draft);
+          db.prepare(
+            "UPDATE bot_assignments SET state='paused' WHERE id='a'",
+          ).run();
+          await expect(
+            work("workAccept", { request: abandoned.request }),
+          ).rejects.toThrow();
+          expect(
+            tasks.api.storage.database().prepare("SELECT * FROM tasks").all(),
+          ).toEqual([]);
+          db.prepare(
+            "UPDATE bot_assignments SET state='active' WHERE id='a'",
+          ).run();
+          const first = await reviewDraft(draft);
+          const second = await reviewDraft(draft);
+
+          const accept = (request: string) =>
+            work("workAccept", { request }) as Promise<{ taskId: string }>;
+
+          const [result, repeat] = await Promise.all([
+            accept(first.request),
+            accept(second.request),
+          ]);
+
+          expect(repeat).toEqual(result);
+          const { taskId } = result;
+          expect(await work("workReceipt", { request: first.request })).toEqual(
+            { state: "complete", result },
+          );
+          expect(
+            tasks.api.storage.database().prepare("SELECT id FROM tasks").all(),
+          ).toEqual([{ id: taskId }]);
+          expect(
+            (await inbox({ reference, expiresAt })).suggestions[0]?.shareable,
+          ).toBeUndefined();
           await publish({ kind: "assign", taskId, profileId: "bot-0" });
           expect(turns).toHaveLength(4);
           expect(
@@ -2508,6 +2677,13 @@ it
           expect(await inspect()).toMatchObject({
             investigationCallbacks: [{ head: sha, historical: true }],
           });
+          tasks = await tasks.harness.lifecycle.reload(activateTasks);
+          expect(await work("workReceipt", { request: first.request })).toEqual(
+            { state: "complete", result },
+          );
+          expect(
+            tasks.api.storage.database().prepare("SELECT id FROM tasks").all(),
+          ).toEqual([{ id: taskId }]);
         } finally {
           await tasks.harness.dispose();
           await github.harness.dispose();

@@ -351,6 +351,35 @@ export function createPrivateAskRuntime(
           createHash("sha256").update(value).digest("hex") === revision
         );
       },
+      questions(projectId, home) {
+        if (!project(projectId)) return changed();
+
+        return listThreadQuestions(
+          db,
+          undefined,
+          false,
+          caller().userId,
+        ).flatMap((q) => {
+          const thread = getThread(db, q.threadId);
+
+          if (
+            thread?.projectId !== projectId ||
+            (isPrivateBotThread(db, q.threadId) && q.threadId !== home)
+          )
+            return [];
+
+          return [
+            {
+              id: q.id,
+              threadId: q.threadId,
+              title: q.question.prompt,
+              required: q.question.mode === "required",
+              revision: q.revision,
+              updatedAt: q.updatedAt,
+            },
+          ];
+        });
+      },
       obligations(threadId) {
         const thread = getThread(db, threadId);
 

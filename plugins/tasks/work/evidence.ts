@@ -375,6 +375,17 @@ export async function refreshPullRequests(
               ];
 
         store.work.replaceReviewRequests(pr.id, reviews, at);
+        store.database
+          .prepare(`INSERT INTO work_pr_review_proof(pr_id, observed, head, reviewed, complete)
+          VALUES (?,?,?,?,?) ON CONFLICT(pr_id) DO UPDATE SET observed=excluded.observed, head=excluded.head,
+          reviewed=excluded.reviewed, complete=excluded.complete`)
+          .run(
+            pr.id,
+            at,
+            result.reviewProof?.head ?? null,
+            result.reviewProof ? Number(result.reviewProof.reviewed) : null,
+            Number(result.reviewRequestsComplete),
+          );
         const bodies: string[] = [];
 
         if (
