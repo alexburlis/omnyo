@@ -189,6 +189,25 @@ export function BotsSidebar({
 
   return (
     <div className="flex flex-col gap-3 px-2 py-2" data-testid="bots-sidebar">
+      <a
+        href="/plugins/automations/automations/luna"
+        aria-current={activeSubPath === "luna" ? "page" : undefined}
+        className="flex min-h-[34px] items-center gap-2 rounded-[10px] px-2.5 text-sm text-foreground hover:bg-state-hover active:bg-state-active focus-visible:outline-2 focus-visible:outline-ring aria-[current=page]:bg-muted pointer-coarse:min-h-11"
+        onClick={(event) => {
+          const open = openIntentFromClick(event);
+
+          if (!open || !navigate.experimental_navigateToPath) return;
+          event.preventDefault();
+          navigate.experimental_navigateToPath(
+            "/plugins/automations/automations/luna",
+            { open },
+          );
+          onNavigate();
+        }}
+      >
+        <Icon name="MessageSquare" className="size-4" aria-hidden />
+        Ask Luna
+      </a>
       <section className="space-y-1 px-2">
         <h2 className="text-xs font-medium">My bots</h2>
         <button

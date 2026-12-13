@@ -1,3 +1,5 @@
+import { lunaMigration, registerLuna, type LunaPlatform } from "./luna.js";
+import { productionLuna } from "./luna-production.js";
 import {
   investigationMigration,
   investigationCallbackMigration,
@@ -89,6 +91,7 @@ export default async function plugin(api: PluginApi) {
 export async function installAutomations(
   api: PluginApi,
   createEventOwners?: BotEventOwnerFactory,
+  services: { luna?: LunaPlatform } = {},
 ) {
   const settings = api.settings.define({
     scriptHostId: {
@@ -127,6 +130,7 @@ export async function installAutomations(
     suggestionMigration,
     learningConsentMigration,
     maintenanceMigration,
+    lunaMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -164,6 +168,13 @@ export async function installAutomations(
     },
   });
 
+  const production = api.experimental_botSources?.luna
+    ? productionLuna(db, api.experimental_botSources)
+    : undefined;
+
+  const luna = services.luna ?? production?.platform;
+
+  if (luna) registerLuna(api, db, luna);
   api.experimental_botSources?.registerGrantVerifier?.(
     access.verifyForExecution,
   );

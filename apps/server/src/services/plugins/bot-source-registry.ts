@@ -1,3 +1,4 @@
+import { inspectLunaSource } from "../threads/luna-source.js";
 import { randomUUID } from "node:crypto";
 import semver from "semver";
 import type { InstalledPluginRow } from "@omnyo/db";
@@ -54,6 +55,7 @@ export type KnowledgeCore = Partial<
   };
 
 interface Registry {
+  luna?: { db: import("@omnyo/db").DbConnection; workspace: () => string };
   knowledgeCore?: KnowledgeCore;
   checkScope: BotSourceDirectory["checkScope"];
   activeGrantSession: BotSourceDirectory["activeGrantSession"];
@@ -73,6 +75,7 @@ export function createBotSourceRegistry({
   catalog,
   checkScope,
   activeGrantSession,
+  luna,
   installed,
   active,
 }: Registry) {
@@ -91,6 +94,12 @@ export function createBotSourceRegistry({
 
   const reflections = new WeakMap<object, Reflection>();
   const recalls = new WeakMap<object, Recall>();
+
+  type Projection = Parameters<
+    NonNullable<BotSourceDirectory["registerLunaSource"]>
+  >[0];
+
+  const lunaReaders = new WeakMap<object, Projection>();
   const pools = new WeakMap<object, Pool>();
 
   type Reader = {
@@ -263,7 +272,50 @@ export function createBotSourceRegistry({
         : null;
     }
 
+    let lunaReader: Projection | undefined;
+
     const directory: BotSourceDirectory = {
+      ...(trusted &&
+        luna &&
+        ["team-chat", "tasks", "canvas"].includes(row.id) && {
+          registerLunaSource(next) {
+            if (lunaReader) throw new Error("Duplicate Luna source.");
+            lunaReader = next;
+          },
+        }),
+      ...(trusted &&
+        luna &&
+        row.id === "automations" && {
+          luna: {
+            workspace: luna.workspace,
+            inspect(projectId, source, ctx) {
+              const service = currentOwner();
+
+              if (!service) return null;
+
+              return inspectLunaSource(
+                luna.db,
+                luna.workspace(),
+                projectId,
+                source,
+                ctx,
+                (id) => {
+                  const current = inspect(id, "0.0.0");
+                  const handle = active(id).handle;
+
+                  if (!currentOwner() || current.kind !== "active" || !handle)
+                    return null;
+
+                  return {
+                    artifact: current.artifact,
+                    read: lunaReaders.get(handle),
+                  };
+                },
+              );
+            },
+          },
+        }),
+
       ...(trusted &&
         row.id === "memory" &&
         knowledgeCore && {
@@ -511,6 +563,8 @@ export function createBotSourceRegistry({
         if (!trusted || !digest) return;
         source.artifact = digest;
         registrations.set(handle, { row: { ...row }, source });
+
+        if (lunaReader) lunaReaders.set(handle, lunaReader);
 
         if (pool) pools.set(handle, pool);
 

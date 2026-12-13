@@ -322,6 +322,26 @@ export const teamAttentionItemSchema = z.object({
 });
 
 export const teamChatRpcContract = defineRpcContract({
+  "luna.room": {
+    input: z.strictObject({
+      projectId: z.string().min(1),
+      channelId: z.string().min(1),
+    }),
+    output: z.strictObject({
+      channelId: z.string(),
+      projectId: z.string(),
+      joinedAt: z.number(),
+      generation: z.number(),
+      revision: z.number(),
+      references: z.array(
+        z.strictObject({
+          messageId: z.string(),
+          threadId: z.string(),
+          observedAt: z.number(),
+        }),
+      ),
+    }),
+  },
   "canvas.itemLink": {
     input: z.object({ itemId: z.string().regex(/^ci_[a-f0-9-]{36}$/u) }),
     output: z.object({

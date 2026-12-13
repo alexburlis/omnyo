@@ -195,6 +195,7 @@ function rpc(mode: () => CanvasMode): PluginRpcTestHandlers<CanvasRpcContract> {
     "project.boardProject": () => ({ projectId: "proj_1" }),
     "project.info": () => ({ name: "Test project" }),
     "project.get": outsideChatFixture,
+    "project.lunaSection": outsideChatFixture,
     "project.section.create": outsideChatFixture,
     "project.section.update": outsideChatFixture,
     "project.section.move": outsideChatFixture,

@@ -32,6 +32,8 @@ import { prepareCached } from "./stmt-cache";
 import {
   clearMemberAccess,
   currentTeamMembers,
+  readLunaRoom,
+  lunaRoomIdentity,
   reconcileMembershipAccess,
 } from "./membership";
 import { resolveCanvasItemLink } from "./canvas-links";
@@ -1192,7 +1194,26 @@ export function registerTeamChatService(args: {
     },
   });
 
+  api.experimental_botSources?.registerLunaSource?.(
+    ({ projectId, id, kind }, context) => {
+      if (kind !== "room" || !id) return null;
+      const input = { projectId, channelId: id };
+
+      const { joinedAt, generation } = lunaRoomIdentity(
+        api,
+        db,
+        input,
+        context,
+      );
+
+      return {
+        identity: JSON.stringify([projectId, id, joinedAt, generation]),
+        project: () => readLunaRoom(api, db, input, context),
+      };
+    },
+  );
   api.rpc.register(teamChatRpcContract, {
+    "luna.room": (input, context) => readLunaRoom(api, db, input, context),
     "canvas.itemLink": async (input, context) => {
       const caller = requireCaller(context.experimental_callerUser);
       ensureProfile(caller);

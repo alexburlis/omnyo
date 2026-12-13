@@ -1,4 +1,7 @@
-import type { PluginApi } from "@omnyo/plugin-sdk";
+import type {
+  PluginApi,
+  ExperimentalPluginRpcHandlerContext,
+} from "@omnyo/plugin-sdk";
 import type Database from "better-sqlite3";
 import { prepareCached } from "./stmt-cache";
 
@@ -51,6 +54,85 @@ export function clearMemberAccess(
     `UPDATE attachments SET status = 'deleted' WHERE uploader_user_id = ? AND status IN ('uploading', 'staged')
       AND (? IS NULL OR created_at <= ? OR channel_id IN (SELECT value FROM json_each(?)))`,
   ).run(userId, cutoff, cutoff, channelIds);
+}
+
+export function lunaRoomIdentity(
+  api: PluginApi,
+  db: Database.Database,
+  input: { projectId: string; channelId: string },
+  context: ExperimentalPluginRpcHandlerContext,
+) {
+  const { projectId, channelId } = input;
+  const caller = context.experimental_callerUser;
+  const human = context.experimental_humanActionContext;
+
+  if (
+    context.experimental_caller.kind !== "client" ||
+    context.callerSurface !== "app" ||
+    caller?.role !== "owner" ||
+    !human?.ownerInteractive ||
+    !human.sessionId ||
+    !(human.expiresAt > Date.now()) ||
+    context.experimental_signal.aborted
+  )
+    throw new Error("Verify your owner session to read this room.");
+
+  const member = currentTeamMembers(api)?.find(
+    (person) => person.userId === caller.userId && person.role === "owner",
+  );
+
+  if (!member) throw new Error("Room unavailable");
+
+  return db.transaction(() => {
+    const room = db
+      .prepare<
+        [string, string, string, number],
+        { joinedAt: number; revision: number }
+      >(
+        `SELECT m.joined_at AS joinedAt,c.updated_at AS revision FROM channels c
+       JOIN channel_members m ON c.id=m.channel_id
+       JOIN team_profiles p ON p.user_id=m.user_id
+       WHERE c.id=? AND c.project_id=? AND c.kind IN ('public','private')
+       AND c.archived_at IS NULL AND p.revoked_at IS NULL AND p.source='omnyo'
+       AND p.user_id=? AND p.membership_generation=?`,
+      )
+      .get(channelId, projectId, caller.userId, member.membershipGeneration);
+
+    if (!room) throw new Error("Room unavailable");
+
+    return { ...room, generation: member.membershipGeneration };
+  })();
+}
+
+export function readLunaRoom(
+  api: PluginApi,
+  db: Database.Database,
+  input: { projectId: string; channelId: string },
+  context: ExperimentalPluginRpcHandlerContext,
+) {
+  const { channelId, projectId } = input;
+
+  return db.transaction(() => {
+    const room = lunaRoomIdentity(api, db, input, context);
+
+    const messages = db
+      .prepare<[string], { id: string; body: string; observedAt: number }>(
+        `SELECT id,body,COALESCE(edited_at,created_at) AS observedAt FROM messages
+       WHERE channel_id=? AND deleted_at IS NULL AND parent_message_id IS NULL ORDER BY seq DESC LIMIT 20`,
+      )
+      .all(channelId);
+
+    const references = messages
+      .flatMap(({ id, body, observedAt }) =>
+        Array.from(
+          body.matchAll(/(?:^|\s)@thread:(thr_[\w-]{1,120})(?=$|\s|[.,!?#])/gu),
+          (match) => ({ messageId: id, threadId: match[1]!, observedAt }),
+        ),
+      )
+      .slice(0, 20);
+
+    return { channelId, projectId, ...room, references };
+  })();
 }
 
 export function currentTeamMembers(api: PluginApi) {

@@ -630,6 +630,21 @@ export function guardRpc(
 
         if (rule.kind === "read" && target) access.requireRead(actor, target);
 
+        if (method === "project.lunaSection") {
+          const human = context.experimental_humanActionContext;
+
+          if (
+            context.callerSurface !== "app" ||
+            context.experimental_callerUser?.role !== "owner" ||
+            !human?.ownerInteractive ||
+            !human.sessionId ||
+            !(human.expiresAt > Date.now()) ||
+            context.experimental_caller.kind !== "client" ||
+            context.experimental_signal.aborted
+          )
+            throw new CanvasError("Canvas not found");
+        }
+
         if ((rule.kind === "write" || rule.kind === "replay") && target)
           access.requireWrite(actor, target);
 

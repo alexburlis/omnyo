@@ -159,6 +159,14 @@ export function createBotAccess(
     JSON.stringify(["bot-access", deps.config.dataDir, localSession]),
   );
 
+  function ownerKey() {
+    const account =
+      getTeamMember(db, LOCAL_OWNER_USER_ID)?.relayUserId ??
+      LOCAL_OWNER_USER_ID;
+
+    return digest(JSON.stringify(["profile", installationKey, account]));
+  }
+
   const installation =
     (deps.config.appUrl ?? "Local Omnyo") + " · " + installationKey.slice(0, 8);
 
@@ -356,9 +364,7 @@ export function createBotAccess(
         return {
           sessionId: id,
           expiresAt,
-          ownerKey: digest(
-            JSON.stringify(["profile", installationKey, who.account]),
-          ),
+          ownerKey: ownerKey(),
           ownerInteractive: true,
           ownerAdminInteractive: tier === "admin",
         };
@@ -546,5 +552,5 @@ export function createBotAccess(
     } satisfies BotAccessState);
   }
 
-  return { handle, plugins, logout };
+  return { handle, plugins, logout, ownerKey };
 }

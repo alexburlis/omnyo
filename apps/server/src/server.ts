@@ -2084,6 +2084,7 @@ export function createApp(
 
   const pluginService = createPluginService({
     privateAskDeps: deps,
+    botWorkspace: botAccess.ownerKey,
     githubApp,
     machineEnrollments: getMachineEnrollmentService(deps),
     db: deps.db,

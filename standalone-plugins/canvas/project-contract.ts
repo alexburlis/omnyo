@@ -181,6 +181,16 @@ export const projectJournalEntrySchema = z.object({
 
 export const projectRpc = {
   "project.get": { input: projectReadSchema, output: projectCanvasSchema },
+  "project.lunaSection": {
+    input: z.strictObject({ projectId: idSchema, sectionId: idSchema }),
+    output: z.strictObject({
+      projectId: idSchema,
+      sectionId: idSchema,
+      revision: z.number().int().nonnegative(),
+      observedAt: z.number().int(),
+      links: z.array(z.strictObject({ threadId: idSchema, state: z.enum(["open", "resolved"]) })),
+    }),
+  },
   "project.section.create": {
     input: projectSectionCreateSchema,
     output: projectCanvasSchema,

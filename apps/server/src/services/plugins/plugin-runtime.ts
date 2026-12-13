@@ -534,6 +534,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   >();
 
   const botSources = createBotSourceRegistry({
+    ...(deps.botWorkspace && {
+      luna: { db: deps.db, workspace: deps.botWorkspace },
+    }),
     knowledgeCore: {
       ...createKnowledgeCore(deps.db),
       privateCheck: (key) => investigations?.privateCheck(key) ?? null,

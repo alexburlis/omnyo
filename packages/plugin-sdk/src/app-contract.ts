@@ -107,6 +107,15 @@ export interface ExperimentalAppOverlayProps {}
 
 /** Props passed to a `navPanel` component (it owns its whole route). */
 export interface PluginNavPanelProps {
+  experimental_LunaReviews?: ComponentType<{
+    links: readonly {
+      projectId: string;
+      repository: string;
+      number: number;
+      reviewer: string;
+      source: "work" | "github";
+    }[];
+  }>;
   /**
    * The route remainder after the panel root, "" at the root. The panel's
    * route is `/plugins/<pluginId>/<path>/*`, so a deep link like

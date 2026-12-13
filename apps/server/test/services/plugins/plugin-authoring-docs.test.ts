@@ -421,7 +421,7 @@ const FRONTEND_SLOT_PROP_FIELDS = {
     "tooltip",
     "useStatus",
   ],
-  navPanel: ["subPath"],
+  navPanel: ["subPath", "experimental_LunaReviews"],
   threadPanelAction: ["threadId", "params"],
   experimental_newThreadPanelAction: ["projectId", "params"],
   pendingInteraction: ["interaction", "submit", "cancel"],

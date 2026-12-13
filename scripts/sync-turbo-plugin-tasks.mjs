@@ -118,6 +118,7 @@ export function discoverWorkspacePlugins(root = repoRoot) {
         name: manifest.name,
         hasTypecheck: Boolean(manifest.scripts?.typecheck),
         hasTest,
+        prepareTest: Boolean(manifest.scripts?.["test:prepare"]),
         usesFlavors: tsconfig.includes("plugin-registry/flavors"),
         ...testDeps,
       });
@@ -165,6 +166,14 @@ export function expectedPluginTurboTasks(root = repoRoot) {
     if (plugin.hasTest) {
       const dependsOn = stateMachines ? ["@omnyo/plugin-sdk#build"] : [];
 
+      if (plugin.prepareTest) {
+        tasks[`${plugin.name}#test:prepare`] = {
+          cache: false,
+          outputs: [],
+        };
+        dependsOn.push("test:prepare");
+      }
+
       if (plugin.usesNativeModules) dependsOn.push("//#ensure-native-modules");
 
       if (plugin.usesSdkDist && !stateMachines)
@@ -196,7 +205,7 @@ export function expectedPluginTurboTasks(root = repoRoot) {
 }
 
 export function isManagedPluginTaskKey(taskKey) {
-  return /^omnyo-plugin-[^#]+#(?:typecheck|test)$/u.test(taskKey);
+  return /^omnyo-plugin-[^#]+#(?:typecheck|test|test:prepare)$/u.test(taskKey);
 }
 
 export function parseTurboJson(root = repoRoot) {

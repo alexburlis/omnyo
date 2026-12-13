@@ -74,7 +74,9 @@ const freshness = 4 * 60_000;
 
 function project(
   store: TasksApiStore,
-  access: Access,
+  access: Pick<Access, "projects"> & {
+    scope: Pick<EvidenceScope, "projectId">;
+  },
   actor: { userId: string; githubLogin: string | null },
   now: number,
 ) {
@@ -371,6 +373,51 @@ export function createWorkEvidence(
 }
 
 export function registerWorkEvidence(api: PluginApi, store: TasksApiStore) {
+  api.experimental_botSources?.registerLunaSource?.(
+    ({ projectId, kind }, ctx) => {
+      if (kind !== "work" && kind !== "github") return null;
+      const actor = resolveRpcActor(api, ctx);
+      const human = ctx.experimental_humanActionContext;
+
+      if (
+        actor.via !== "app" ||
+        actor.role !== "owner" ||
+        !human?.ownerInteractive ||
+        !("ownerKey" in human) ||
+        !human.ownerKey ||
+        ctx.experimental_signal.aborted ||
+        human.expiresAt <= Date.now()
+      )
+        return null;
+
+      const repositories = store.database
+        .prepare<[string], { repo: string }>(
+          "SELECT repo FROM work_repositories WHERE approved_by_user_id=? ORDER BY repo",
+        )
+        .all(actor.userId)
+        .map((r) => r.repo);
+
+      const projects = store.tasks
+        .listProjects()
+        .filter((p) => p.linkedAppProjectId === projectId)
+        .map(({ id }) => ({ id, repositories }));
+
+      if (!projects.length) return null;
+
+      return {
+        identity: JSON.stringify(projects),
+        project: () =>
+          store.transaction(() =>
+            project(
+              store,
+              { scope: { projectId }, projects },
+              actor,
+              Date.now(),
+            ),
+          ),
+      };
+    },
+  );
   const directory = api.experimental_botSources?.evidence;
 
   const issuer = createWorkEvidence(api, store, {

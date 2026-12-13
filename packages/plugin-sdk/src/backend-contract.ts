@@ -2914,6 +2914,38 @@ export interface BotSourceDirectory {
     register(owner: WorkEvidenceOwner): void;
     suggestions(): BotEvidenceOwner | undefined;
   };
+  /** A verified Team, Work or Canvas owner can project only its selected source for this app caller. */
+  registerLunaSource?(
+    resolve: (
+      input: { projectId: string; kind: string; id?: string },
+      ctx: import("./rpc-contract.js").ExperimentalPluginRpcHandlerContext,
+    ) => { identity: string; project(): unknown } | null,
+  ): void;
+  /** Only the verified Automations instance receives this owner-only capability. */
+  readonly luna?: {
+    workspace(): string;
+    inspect(
+      projectId: string,
+      source: {
+        kind:
+          | "jobs"
+          | "questions"
+          | "work"
+          | "github"
+          | "excerpt"
+          | "canvas"
+          | "room";
+        id?: string;
+        sequence?: number;
+      },
+      ctx: import("./rpc-contract.js").ExperimentalPluginRpcHandlerContext,
+    ): {
+      projectName: string;
+      connectionRevision: string;
+      project(): unknown;
+      link(threadId: string): { path: string; status: string } | null;
+    } | null;
+  };
   readonly maintenanceMemory?: PrivateReflection;
   readonly workPublication?: WorkPublicationSources;
   registerWorkProfiles?(profiles: WorkPublicationSources["profiles"]): void;

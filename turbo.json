@@ -738,6 +738,7 @@
       ],
       "dependsOn": [
         "@omnyo/agent-runtime#generate:test-bridges",
+        "omnyo-plugin-canvas#test:prepare",
         "//#ensure-native-modules",
         "@omnyo/plugin-build#build",
         "@omnyo/plugin-sdk#build",
@@ -760,6 +761,8 @@
         "$TURBO_ROOT$/standalone-plugins/workspace-github/**",
         "$TURBO_ROOT$/standalone-plugins/sentry/**",
         "$TURBO_ROOT$/plugins/tasks/**",
+        "$TURBO_ROOT$/plugins/team-chat/**",
+        "$TURBO_ROOT$/standalone-plugins/canvas/**",
         "$TURBO_ROOT$/plugins/provider-retry/*.ts",
         "$TURBO_ROOT$/plugins/provider-retry/src/**",
         "$TURBO_ROOT$/plugins/provider-retry/package.json",
@@ -1223,8 +1226,13 @@
         "topo"
       ]
     },
+    "omnyo-plugin-canvas#test:prepare": {
+      "cache": false,
+      "outputs": []
+    },
     "omnyo-plugin-canvas#test": {
       "dependsOn": [
+        "test:prepare",
         "//#ensure-native-modules",
         "topo"
       ],

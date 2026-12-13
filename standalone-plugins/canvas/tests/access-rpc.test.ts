@@ -8,6 +8,7 @@ import {
 import { rpcContract } from "../contract.ts";
 import manifest from "../package.json";
 import { rpcAccess, type AccessRule } from "../access-contract.ts";
+import { readLunaSection } from "../project-server.ts";
 import { projectCanvasSchema } from "../project-contract.ts";
 import plugin from "../server.ts";
 import { asMember, asOwner, team, withTeam } from "./caller.ts";
@@ -213,6 +214,7 @@ const deniedInputs = {
   "access.get": () => ({ projectId }),
   "access.set": () => ({ projectId, visibility: "team", teamLevel: "edit" }),
   "project.get": () => ({ projectId }),
+  "project.lunaSection": (test) => ({ projectId, sectionId: test.section.id }),
   "project.info": () => ({ projectId }),
   "project.journal": () => ({ projectId }),
   "project.section.create": () => ({ projectId, title: "New section" }),
@@ -330,6 +332,8 @@ function inputFor(method: string, test: Fixture) {
 }
 
 function viewerError(rule: AccessRule, method?: string) {
+  if (method === "project.lunaSection") return "Canvas not found";
+
   switch (rule.kind) {
     case "write":
     case "replay":
@@ -420,11 +424,27 @@ describe("Canvas RPC access boundary", () => {
   it("opens protected Canvas endpoints to workspace members", () => {
     expect(manifest.omnyo.multiUser).toBe(true);
   });
+  it("projects only links in the named section without joining or writing", async () => {
+    const test = await fixture();
+    const before = test.state();
+    const canvas = await test.canvas();
+    const selected = readLunaSection(canvas, test.section.id);
+    expect(selected.links.some((link) => link.threadId === "owner-chat")).toBe(true);
+    expect(selected.revision).toBe(canvas.revision);
+    expect(JSON.stringify(selected)).not.toContain(marker);
+    expect(readLunaSection(canvas, test.second.id).links).toEqual([]);
+    expect(() => readLunaSection(canvas, "missing")).toThrow("Canvas not found");
+    await expect(
+      test.call("project.lunaSection", { projectId, sectionId: test.section.id }),
+    ).rejects.toThrow("Canvas not found");
+    expect(test.state()).toEqual(before);
+  });
+
   it("enumerates all registered methods with schema-valid denial inputs", async () => {
     const test = await fixture();
     const registered = test.host.harness.registrations.rpcMethods;
     expect(registered.sort()).toEqual(Object.keys(rpcAccess).sort());
-    expect(registered).toHaveLength(66);
+    expect(registered).toHaveLength(67);
     expect([...inputsByMethod.keys()].sort()).toEqual(Object.keys(rpcContract).sort());
 
     for (const [method, definition] of Object.entries(rpcContract))

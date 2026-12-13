@@ -28,6 +28,7 @@ import type {
   AutomationRunResponse,
   AutomationsOverviewResponse,
 } from "./src/rpc-types";
+import { LunaPanel } from "./src/luna-brief";
 import { BotAccessPanel } from "./src/bot-access-review";
 import {
   PrivateAskPanel,
@@ -1234,7 +1235,10 @@ function AutomationsPageFrame({
   );
 }
 
-function AutomationsPanel({ subPath }: PluginNavPanelProps) {
+function AutomationsPanel({
+  subPath,
+  experimental_LunaReviews,
+}: PluginNavPanelProps) {
   const navigate = experimental_useAppNavigate();
   const parsedRoute = useMemo(() => parseSubPath(subPath), [subPath]);
 
@@ -1317,6 +1321,13 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
     return (
       <AutomationsPageFrame fill={false}>
         <SuggestionsPanel selectedProject={first} />
+      </AutomationsPageFrame>
+    );
+
+  if (subPath === "luna")
+    return (
+      <AutomationsPageFrame fill={false}>
+        <LunaPanel experimental_LunaReviews={experimental_LunaReviews} />
       </AutomationsPageFrame>
     );
 

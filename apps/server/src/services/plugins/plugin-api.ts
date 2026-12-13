@@ -2097,6 +2097,34 @@ export function createPluginApi(options: {
       }),
     ...(botSources && {
       experimental_botSources: {
+        ...(botSources.registerLunaSource && {
+          registerLunaSource(read) {
+            assertLive();
+
+            if (isActive())
+              throw new Error("Register Luna sources during setup.");
+            botSources.registerLunaSource!(read);
+          },
+        }),
+        ...(botSources.luna && {
+          luna: {
+            workspace: botSources.luna.workspace,
+            inspect(project, source, ctx) {
+              const caller = checkedCaller();
+
+              if (
+                caller?.surface !== "app" ||
+                caller.user?.role !== "owner" ||
+                caller.signal !== ctx.experimental_signal ||
+                caller.user.userId !== ctx.experimental_callerUser?.userId ||
+                !options.verifiedBuild?.()
+              )
+                return null;
+
+              return botSources.luna!.inspect(project, source, ctx);
+            },
+          },
+        }),
         ...(botSources.maintenanceMemory && {
           maintenanceMemory: botSources.maintenanceMemory,
         }),
