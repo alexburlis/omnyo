@@ -3073,6 +3073,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     const handle = createPluginApi({
       ...(registration.trusted && {
         teamBots,
+        teamHandoffs: teamBots?.execution?.handoffs,
         teamPoolRoute: teamBots?.execution?.poolRoute,
         botSources: registration.directory,
         privateAsk,

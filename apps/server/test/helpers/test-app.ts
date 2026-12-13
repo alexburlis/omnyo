@@ -114,6 +114,7 @@ export type TestAppHarnessConfigOverrides = Partial<ServerRuntimeConfig> & {
   workerQuestions?: ServerAppDeps["workerQuestions"];
   staticDir?: string;
   botOwnerDialog?: import("@omnyo/config/bot-owner-dialog").BotOwnerDialog;
+  teamBotExecution?: import("../../src/services/threads/team-bot-coordinator.js").TeamBotExecution;
   appUpdateService?: AppUpdateService;
   appVersionService?: AppVersionService;
   terminalAttachTimeoutMs?: number;
@@ -322,6 +323,7 @@ async function createInternalTestAppHarness(
     databaseSource,
     workerQuestions,
     botOwnerDialog,
+    teamBotExecution,
     staticDir,
     appUpdateService,
     appVersionService,
@@ -538,6 +540,7 @@ async function createInternalTestAppHarness(
     tunnelProofToken,
   } = createApp(deps, {
     botOwnerDialog: botOwnerDialog ?? null,
+    ...(teamBotExecution && { teamBotExecution }),
     ...(staticDir ? { staticDir } : {}),
   });
 

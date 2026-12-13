@@ -1,3 +1,4 @@
+import { memberHandoffs, teamHandoffMigration } from "./bot-member-handoffs.js";
 import {
   privateWorkerMigration,
   privateWorkerRepairMigration,
@@ -69,7 +70,14 @@ import { listRunningAutomationRunsByThread, migrations } from "./data.js";
 import { openAutomationEnv } from "./env-secrets.js";
 import { ingestLegacyImport } from "./legacy-import.js";
 import { pluginDataDirFromDb } from "./path.js";
-import { automationRpcContract, createRpcHandlers } from "./rpc.js";
+import {
+  automationRpcContract,
+  createRpcHandlers,
+  handoffRpcContract,
+} from "./rpc.js";
+import { createBotHandoffs, installedHandoffs } from "./bot-handoff.js";
+import { botHandoffMigration } from "./bot-handoff-store.js";
+import { handoffRequest } from "./bot-handoff-contract.js";
 import { botAccessContract } from "./bot-access-contract.js";
 import { botAccessMigration } from "./bot-access-store.js";
 import { assignmentPolicy } from "./bot-access-policy.js";
@@ -156,6 +164,8 @@ export async function installAutomations(
     teamBotGrantMigration,
     teamBotRunMigration,
     teamSlotMigration,
+    botHandoffMigration,
+    teamHandoffMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -207,8 +217,15 @@ export async function installAutomations(
       ? teamBotOwner(db, api.experimental_botSources)
       : undefined;
 
-  if (teamOwner && team?.registerBotOwner)
-    api.onDispose(team.registerBotOwner(teamOwner));
+  let protectedHandoffs = installedHandoffs(api);
+
+  const memberHost =
+    !protectedHandoffs && teamOwner && api.experimental_botSources
+      ? memberHandoffs(db, teamOwner, api.experimental_botSources)
+      : undefined;
+
+  protectedHandoffs ??= memberHost?.core;
+
   api.experimental_botSources?.registerGrantVerifier?.(
     access.verifyForExecution,
   );
@@ -300,6 +317,36 @@ export async function installAutomations(
   production?.registerJobs((scope, ctx) =>
     discoveryJobs(db, discovery.sweep.runtime, scope, ctx),
   );
+
+  const handoffs = protectedHandoffs
+    ? createBotHandoffs(db, protectedHandoffs, Date.now, () =>
+        api.realtime.publish("bot-handoffs", { kind: "changed" }),
+      )
+    : null;
+
+  if (handoffs) memberHost?.bind(handoffs);
+
+  if (teamOwner && team?.registerBotOwner)
+    api.onDispose(team.registerBotOwner(teamOwner));
+
+  if (handoffs) {
+    api.rpc.register(
+      handoffRpcContract,
+      { bot_handoff: handoffs.command },
+      { experimental_discoverable: false },
+    );
+    api.agents.registerTool({
+      name: "omnyo_bot_handoff",
+      description:
+        "Ask an approved peer about a selected excerpt. Only explicitly reviewed broadcasts can address several peers.",
+      parameters: handoffRequest,
+      async execute(input, ctx) {
+        const result = await handoffs.request(ctx.threadId, input);
+
+        return { content: [{ type: "text", text: JSON.stringify(result) }] };
+      },
+    });
+  }
 
   const bots = createBotsReader({ api, service });
   api.rpc.register(
@@ -422,13 +469,18 @@ export async function installAutomations(
     const isActiveAutomationThread =
       listRunningAutomationRunsByThread(db, context.thread.id).length > 0;
 
+    const tools = isActiveAutomationThread
+      ? ["omnyo_automation_report_problem"]
+      : context.thread.experimental_visibility === "visible" &&
+          !context.thread.parentThreadId
+        ? ["omnyo_propose_bot"]
+        : [];
+
+    if (protectedHandoffs?.eligible(context.thread.id))
+      tools.push("omnyo_bot_handoff");
+
     return {
-      tools: isActiveAutomationThread
-        ? ["omnyo_automation_report_problem"]
-        : context.thread.experimental_visibility === "visible" &&
-            !context.thread.parentThreadId
-          ? ["omnyo_propose_bot"]
-          : [],
+      tools,
       skills: [],
     };
   });
@@ -445,13 +497,27 @@ export async function installAutomations(
       isTransientTurnFailure(failure),
     );
   });
-  api.events.on("thread.idle", ({ thread }) => {
+
+  async function recoverHandoffs() {
+    try {
+      await handoffs?.recover();
+    } catch {
+      api.log.error(
+        "Bot handoff reconciliation failed. Existing receipts remain held.",
+      );
+    }
+  }
+
+  api.events.on("thread.idle", async ({ thread }) => {
     transientTurnFailures.delete(thread.id);
 
-    return closeAutomationRunForSettledThread(api, db, {
-      threadId: thread.id,
-      status: "idle",
-    });
+    await Promise.all([
+      closeAutomationRunForSettledThread(api, db, {
+        threadId: thread.id,
+        status: "idle",
+      }),
+      handoffs && recoverHandoffs(),
+    ]);
   });
   api.events.on("thread.failed", ({ thread, error }) => {
     const transientFailure = transientTurnFailures.get(thread.id) === true;
@@ -503,6 +569,8 @@ export async function installAutomations(
       const sendFailureNotices = createFailureNoticeSender(api, db);
 
       while (!signal.aborted) {
+        if (handoffs) await recoverHandoffs();
+
         try {
           serverHostId ??= (await api.sdk.system.config()).primaryHostId;
           workflows.reconcilePending();

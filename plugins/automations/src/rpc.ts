@@ -24,8 +24,13 @@ import {
   type PluginApi,
 } from "@omnyo/plugin-sdk";
 import { verifiedBotOwner } from "./bot-profile.js";
+import { handoffCommand, handoffView } from "./bot-handoff-contract.js";
 import type { BotsReader } from "./bots.js";
 import type { AutomationService } from "./service.js";
+
+export const handoffRpcContract = defineRpcContract({
+  bot_handoff: { input: handoffCommand, output: handoffView },
+});
 
 export const automationRpcContract = defineRpcContract({
   automations_overview: {

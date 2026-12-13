@@ -39,6 +39,10 @@ import {
 import { BotHome } from "./bot-home";
 import { BotSchedulePanel } from "./src/bot-schedule-panel.js";
 import { SuggestionsPanel } from "./src/bot-suggestion-inbox.js";
+import {
+  BotHandoffInteraction,
+  BotHandoffPanel,
+} from "./src/bot-handoff-panel";
 import { BotsSidebar } from "./bots-sidebar";
 import { AutomationDetailView } from "./detail-view";
 import {
@@ -1275,6 +1279,17 @@ function AutomationsPanel({
     [navigate],
   );
 
+  if (route === "handoff" && first && !second) {
+    return (
+      <AutomationsPageFrame fill={false}>
+        <Button variant="ghost" onClick={backToList}>
+          Back to Bots
+        </Button>
+        <BotHandoffPanel key={first} id={first} />
+      </AutomationsPageFrame>
+    );
+  }
+
   if (
     route === "access" &&
     first &&
@@ -1418,6 +1433,10 @@ export default definePluginApp((app) => {
       if (!(await openPrivateAsk(context)))
         toast.error("Select a unique excerpt or open Private Ask without it.");
     },
+  });
+  app.slots.pendingInteraction({
+    id: "bot-handoff",
+    component: BotHandoffInteraction,
   });
   app.slots.experimental_threadInfoSection({
     id: "schedule",

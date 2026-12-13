@@ -12,7 +12,7 @@ import type {
   TeamBotWithdrawal,
 } from "@omnyo/plugin-sdk";
 
-type Check = "ask" | "read" | "share" | "schedule" | "memory";
+type Check = TeamBotScope["operations"][number];
 
 export interface TeamBotBoundary {
   audience: string;
@@ -192,6 +192,7 @@ export function createTeamBotAccess(deps: TeamBotDependencies) {
       !grant.room ||
       grant.context !== "selected" ||
       !grant.operations.includes("ask") ||
+      !grant.operations.includes("handoff") ||
       !boundary(grant, "read")
     )
       return null;
@@ -516,6 +517,7 @@ export function createTeamBotAccess(deps: TeamBotDependencies) {
   return {
     runtime,
     wake,
+    boundary,
     authorize,
     handoffPeer,
     sweep,

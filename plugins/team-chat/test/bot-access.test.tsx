@@ -128,6 +128,27 @@ function setup(owner = false) {
       profiles: [],
       onSend: post,
       placeholder: "Room message",
+      roomMessages: [
+        {
+          id: "m1",
+          channelId: "release",
+          seq: 1,
+          parentMessageId: null,
+          broadcastToChannel: false,
+          authorUserId: "mia",
+          body: "approved line. unrelated notes.",
+          createdAt: 1,
+          editedAt: null,
+          deletedAt: null,
+          reactions: [],
+          attachments: [],
+          replyCount: 0,
+          latestReplyAt: null,
+          replyParticipantUserIds: [],
+          mentionUserIds: [],
+          mentionsChannel: false,
+        },
+      ],
     },
     {
       rpc: {
@@ -337,4 +358,54 @@ it("clears room review text and actions when the owner session expires", async (
   expect(screen.queryByText("Public line.")).toBeNull();
   expect(screen.queryByText("Post to #release")).toBeNull();
   expect(decide).not.toHaveBeenCalled();
+});
+
+it("previews the peer and sends only the purpose, selected excerpt and recipient after confirmation", async () => {
+  const { ask, data } = setup();
+  const g = data.grants[0]!;
+  g.operations.push("handoff");
+  g.context = "selected";
+  data.grants.push({
+    ...g,
+    grantId: "copy",
+    profile: {
+      ...g.profile,
+      handle: "copy",
+      assignmentId: "copy",
+      profileId: "c",
+    },
+  });
+  data.handoffs = [{ id: "proof", phase: "active" }];
+  fireEvent.click(await screen.findByText("Bot access"));
+  expect(screen.getByRole("link").getAttribute("href")).toBe(
+    "/plugins/automations/automations/handoff/proof",
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Open @reviewer · Web/ }));
+  fireEvent.change(await screen.findByLabelText(/Question for @reviewer/), {
+    target: { value: "What changed?" },
+  });
+  fireEvent.change(screen.getByLabelText(/Room source/), {
+    target: { value: "m1" },
+  });
+  fireEvent.change(screen.getByLabelText(/Exact excerpt/), {
+    target: { value: "approved line." },
+  });
+  fireEvent.click(screen.getByLabelText(/@copy/));
+  fireEvent.change(screen.getByLabelText(/Purpose for the peers/), {
+    target: { value: "Explain this line." },
+  });
+  fireEvent.click(screen.getByText("Review question"));
+  expect(screen.getByText(/The owner will see/).textContent).toContain("@copy");
+  expect(ask).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Post question to #release"));
+  await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+  expect(ask.mock.calls[0]).toMatchObject([
+    {
+      handoff: { targets: ["copy"], purpose: "Explain this line." },
+      excerpt: { text: "approved line.", messageId: "m1" },
+    },
+  ]);
+  expect(JSON.stringify(ask.mock.calls)).not.toMatch(
+    /unrelated notes|Private notes/,
+  );
 });

@@ -26,9 +26,9 @@ const profile = target.extend({
 const key = channel.extend({ grantId: id, revision });
 
 const operations = z
-  .array(z.enum(["ask", "read", "share", "schedule", "memory"]))
+  .array(z.enum(["ask", "read", "share", "schedule", "memory", "handoff"]))
   .min(1)
-  .max(5);
+  .max(6);
 
 const context = z.enum(["question", "selected"]);
 
@@ -116,6 +116,7 @@ const view = z.strictObject({
   profiles: z.array(profile),
   grants: z.array(grant),
   reviews: z.array(review),
+  handoffs: z.array(z.strictObject({ id, phase: id })).optional(),
   roomName: id,
   members: z.array(
     z.strictObject({
@@ -171,6 +172,12 @@ export const botContract = defineRpcContract({
       body: z.string().min(1).max(12000),
       fact: fact.optional(),
       runAt: z.int().positive().optional(),
+      handoff: z
+        .strictObject({
+          targets: z.array(id).min(1).max(3),
+          purpose: z.string().trim().min(1).max(512),
+        })
+        .optional(),
       excerpt: z
         .strictObject({ messageId: id, text: z.string().min(1).max(4000) })
         .nullable(),

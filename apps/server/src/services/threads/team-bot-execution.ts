@@ -175,6 +175,7 @@ export function createTeamExecution(
       return held();
 
     const digest = botDigest([
+      ...(input.parent ? [input.parent] : []),
       a,
       input.question,
       input.excerpt,
@@ -195,7 +196,12 @@ export function createTeamExecution(
 
     const signal = AbortSignal.any([
       controller.signal,
-      AbortSignal.timeout(600_000),
+      AbortSignal.timeout(
+        Math.max(
+          1,
+          Math.min(600_000, (input.parent?.deadline ?? Infinity) - Date.now()),
+        ),
+      ),
     ]);
 
     running.set(key, controller);
@@ -241,10 +247,10 @@ export function createTeamExecution(
         contextDigest: digest,
         operationDigest: botDigest([key, digest]),
         purpose: "team-ask",
-        kind: "turn",
+        kind: input.parent ? "child" : "turn",
         mode: input.scheduled ? "unattended" : "interactive",
-        parentId: null,
-        rootId: null,
+        parentId: input.parent?.id ?? null,
+        rootId: input.parent?.id ?? null,
         rule: input.scheduled ? { id: key, revision: a.grantRevision } : null,
         grants: [
           {
@@ -304,7 +310,12 @@ export function createTeamExecution(
               confinement: true,
               transcriptFence: true,
               manualQueued: false,
-              limits: input.scheduled ? { assignment: 2 } : {},
+              ...(input.parent && { teamParent: input.parent.id }),
+              limits: input.scheduled
+                ? { assignment: 2 }
+                : input.parent
+                  ? { children: 3 }
+                  : {},
             }
           : { kind: "held", reason: "Team access changed." },
       );
@@ -429,6 +440,9 @@ export function createTeamExecution(
           reason: "Review the team request.",
         }
       );
+    },
+    stop(key) {
+      running.get(key)?.abort();
     },
     submit,
     read,

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import { getProject, LOCAL_OWNER_USER_ID } from "@omnyo/db";
+import { eq } from "drizzle-orm";
+import { botReservations, getProject, LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import type {
   BotSourceDirectory,
   TeamBotAssignment,
@@ -24,8 +25,10 @@ export interface TeamBotExecution extends Pick<
   TeamBotDependencies,
   "read" | "release" | "reviewedSlot"
 > {
+  stop?(key: string): void;
   poolRoute?(id: string): import("@omnyo/plugin-sdk").ProtectedPoolRoute | null;
   jobs: NonNullable<Parameters<typeof createTeamBotRuntime>[2]>;
+  handoffs?: import("../interactions/team-handoff-port.js").TeamHandoffExecution;
   route(candidate: Candidate):
     | (NonNullable<ReturnType<TeamBotDependencies["route"]>> & {
         label: string;
@@ -34,6 +37,7 @@ export interface TeamBotExecution extends Pick<
     | null;
 
   submit(input: {
+    parent?: { id: string; deadline: number };
     operationKey: string;
     admission: {
       memberId: string;
@@ -220,6 +224,123 @@ export function createTeamBotCoordinator(
 
     owners.add(source);
 
+    if (execution?.stop) {
+      function eligible(member: string, id: string, revision: number) {
+        if (!source.live() || !owners.has(source)) return;
+
+        const g = value.grants
+          .list(member)
+          .find((g) => g.id === id && g.revision === revision);
+
+        const instance = active();
+
+        if (!g || instance !== source.instance || !instance) return;
+        const peer = instance.handoffPeer(member, id, revision);
+        const boundary = instance.boundary(g, "handoff");
+
+        if (peer && boundary) return { g, peer, boundary };
+      }
+
+      value.bindTransfers?.({
+        available(ids) {
+          if (!source.live() || !owners.has(source) || !room()) return false;
+          const available = active()?.runtime.assignments() ?? [];
+
+          return ids.every((id) =>
+            available.some((a) => a.assignmentId === id),
+          );
+        },
+        peer: (...args) => eligible(...args)?.peer ?? null,
+        selected(member, id, revision, key, excerpt) {
+          const src = eligible(member, id, revision);
+
+          if (!src || !room()?.selection?.(src.g, key, excerpt)) return null;
+
+          const root = deps.db
+            .select()
+            .from(botReservations)
+            .where(eq(botReservations.operationKey, "team/" + key))
+            .get();
+
+          if (
+            !root ||
+            root.actor !== member ||
+            root.intent.kind !== "turn" ||
+            root.intent.purpose !== "team-ask" ||
+            root.intent.audience !== src.boundary.audience ||
+            root.state.phase !== "terminal" ||
+            root.state.outcome !== "completed" ||
+            !root.startedAt ||
+            !root.deadline
+          )
+            return null;
+
+          if (execution!.read(src.boundary, key).state !== "answered")
+            return null;
+
+          return {
+            requestId: root.id,
+            startedAt: root.startedAt,
+            deadline: root.deadline,
+          };
+        },
+        result(member, id, revision, key) {
+          const target = eligible(member, id, revision);
+
+          return target
+            ? execution!.read(target.boundary, key)
+            : { state: "unknown" };
+        },
+        async start(input) {
+          const {
+            memberId,
+            grantId,
+            revision,
+            key,
+            excerpt,
+            purpose,
+            parentId,
+            deadline,
+          } = input;
+
+          const target = eligible(memberId, grantId, revision);
+
+          if (!target || !input.current()) return unavailable();
+          const { g, boundary } = target;
+          const sourceRoom = room();
+
+          if (!sourceRoom) return unavailable();
+
+          return execution!.submit({
+            operationKey: key,
+            parent: { id: parentId, deadline },
+            question: purpose,
+            excerpt,
+            boundary,
+            admission: {
+              memberId,
+              membershipGeneration: g.membershipGeneration,
+              grantId,
+              grantRevision: revision,
+              assignmentRevision: g.assignment.assignmentRevision,
+              roleRevision: g.assignment.roleRevision,
+            },
+            current: () =>
+              room() === sourceRoom &&
+              deadline > Date.now() &&
+              input.current() &&
+              isDeepStrictEqual(
+                eligible(memberId, grantId, revision)?.boundary,
+                boundary,
+              ),
+          });
+        },
+        stop(key) {
+          if (source.live() && owners.has(source)) execution!.stop!(key);
+        },
+      });
+    }
+
     return () => {
       unbind?.();
       owners.delete(source);
@@ -252,6 +373,16 @@ export function createTeamBotCoordinator(
         };
       },
       available: () => !!runtime(),
+      links(channelId, memberId) {
+        if (!runtime()) return [];
+
+        return (
+          current(owners, (entry) => !!entry.live())?.value.transfers?.links(
+            channelId,
+            memberId,
+          ) ?? []
+        );
+      },
       assignments: () => required().assignments(),
       grants: (member) =>
         required()
@@ -270,7 +401,36 @@ export function createTeamBotCoordinator(
       slots: (...args) => required().slots!(...args),
       proposeSlot: (...args) => required().proposeSlot!(...args),
       decideSlot: (...args) => required().decideSlot!(...args),
-      submit: (...args) => required().submit(...args),
+      async submit(request) {
+        const { handoff, grant, excerpt, operationKey: key } = request;
+
+        const transfers = current(owners, (entry) => !!entry.live())?.value
+          .transfers;
+
+        if (
+          handoff &&
+          (!transfers || !excerpt || !required().allows(grant, "handoff"))
+        )
+          return unavailable();
+        await required().submit(request);
+
+        if (handoff && excerpt && transfers) {
+          if (
+            !required().allows(grant, "handoff") ||
+            transfers !==
+              current(owners, (entry) => !!entry.live())?.value.transfers
+          )
+            return unavailable();
+          await transfers.request({
+            key,
+            memberId: grant.memberId,
+            grantId: grant.id,
+            revision: grant.revision,
+            excerpt,
+            ...handoff,
+          });
+        }
+      },
       result: (...args) => required().result(...args),
       releasable: (...args) => runtime()?.releasable(...args) ?? false,
     };

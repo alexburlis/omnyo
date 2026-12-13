@@ -3129,8 +3129,29 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     async invokeAgentTool({ pluginId, record, input, ctx }) {
-      const protectionScope = invokingToolScope(deps.db, ctx, record.name);
       const owner = loaded.get(pluginId);
+
+      const handoff =
+        pluginId === "automations" && record.name === "omnyo_bot_handoff";
+
+      const protectionScope = invokingToolScope(
+        deps.db,
+        ctx,
+        record.name,
+        handoff ? owner?.handle.handoffPolicy : undefined,
+      );
+
+      if (handoff && !protectionScope) {
+        return {
+          success: false,
+          contentItems: [
+            {
+              type: "inputText",
+              text: "A protected team conversation is required.",
+            },
+          ],
+        };
+      }
 
       if (owner === undefined || !owner.handle.agentTools.includes(record)) {
         return {

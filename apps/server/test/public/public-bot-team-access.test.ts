@@ -182,6 +182,8 @@ it("revalidates execution, member and room bindings across queued turns and a Te
     grant.operations = ["ask"];
     expect(peer()).toBeNull();
     grant.operations = operations;
+    expect(peer()).toBeNull();
+    grant.operations = [...operations, "handoff"];
     expect(peer()).toMatchObject({
       grantId: grant.id,
       grantRevision: grant.revision,

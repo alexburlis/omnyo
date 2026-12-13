@@ -50,6 +50,7 @@ export type BotPolicy =
       transcriptFence: boolean;
       manualQueued: boolean;
       singleUse?: string[];
+      teamParent?: string;
       limits: Partial<typeof defaults>;
     };
 
@@ -334,7 +335,10 @@ function meters(
         )
           hold("Rule daily limit reached");
 
-        if (family.filter((r) => isStart(r.intent)).length >= cap.root)
+        if (
+          i.purpose !== "team-ask" &&
+          family.filter((r) => isStart(r.intent)).length >= cap.root
+        )
           hold("Root start limit reached");
       }
 
@@ -357,15 +361,30 @@ function meters(
 
       const parent = family.find((r) => r.id === i.parentId);
 
+      const transfer =
+        i.purpose === "team-ask" &&
+        i.kind === "child" &&
+        p.teamParent === root?.id &&
+        parent === root &&
+        root?.intent.purpose === "team-ask" &&
+        root.intent.kind === "turn" &&
+        root.intent.projectId === i.projectId &&
+        root.intent.botId !== i.botId &&
+        root.intent.audience !== i.audience &&
+        root.state.phase === "terminal" &&
+        root.state.outcome === "completed";
+
       if (
         !root ||
         !parent ||
         root.actor !== actor ||
         parent.actor !== actor ||
-        root.state.phase !== "running" ||
-        parent.state.phase !== "running" ||
-        !sameLineage(root.intent, i) ||
-        !sameLineage(parent.intent, i) ||
+        (!transfer &&
+          (i.purpose === "team-ask" ||
+            root.state.phase !== "running" ||
+            parent.state.phase !== "running" ||
+            !sameLineage(root.intent, i) ||
+            !sameLineage(parent.intent, i))) ||
         !parent.deadline ||
         parent.deadline <= now ||
         i.kind === "turn" ||

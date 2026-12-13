@@ -98,7 +98,7 @@ export interface TeamBotScope {
   memberId: string;
   membershipGeneration: number;
   room: TeamBotRoom | null;
-  operations: ("ask" | "read" | "share" | "schedule" | "memory")[];
+  operations: ("ask" | "read" | "share" | "schedule" | "memory" | "handoff")[];
   context: "question" | "selected";
   expiresAt: number;
 }
@@ -118,6 +118,7 @@ export type TeamBotWithdrawal =
 
 export interface TeamBotRequest {
   fact?: TeamFact;
+  handoff?: { targets: string[]; purpose: string };
   operationKey: string;
   grant: TeamBotGrant;
   messageId: string | null;
@@ -132,6 +133,11 @@ export type TeamBotResult =
 export interface TeamBotRooms {
   current(channelId: string, memberId: string): TeamBotRoom | null;
   readable(request: TeamBotRequest): boolean;
+  selection?(
+    grant: TeamBotGrant,
+    key: string,
+    excerpt: NonNullable<TeamBotRequest["excerpt"]>,
+  ): boolean;
   invalidate(userIds: string[]): void;
 }
 
@@ -148,6 +154,10 @@ export interface TeamBotRuntime {
   ): void;
 
   available?(): boolean;
+  links?(
+    channelId: string,
+    memberId: string | null,
+  ): { id: string; phase: string }[];
   bind(rooms: TeamBotRooms): () => void;
   assignments(): TeamBotAssignment[];
   grants(memberId: string | null): TeamBotGrant[];
@@ -179,6 +189,73 @@ export interface TeamBotRuntime {
 /** Only the verified Automations instance supplies assignments and its grant ledger. */
 export interface TeamBotOwner {
   slots?: TeamSlotOwner;
+  transfers?: {
+    request(input: {
+      key: string;
+      memberId: string;
+      grantId: string;
+      revision: number;
+      excerpt: NonNullable<TeamBotRequest["excerpt"]>;
+      targets: string[];
+      purpose: string;
+    }): Promise<void>;
+    links: NonNullable<TeamBotRuntime["links"]>;
+  };
+  /** Only Core can attest the room epoch or reserve a child against the original turn. */
+  bindTransfers?(worker: {
+    available(assignmentIds: string[]): boolean;
+    peer(
+      memberId: string,
+      grantId: string,
+      revision: number,
+    ): {
+      assignmentId: string;
+      generation: number;
+      assignmentRevision: number;
+      roleRevision: number;
+      botId: string;
+      grantId: string;
+      grantRevision: number;
+      scope: {
+        workspaceId: string;
+        projectId: string;
+        principalId: string;
+        membershipGeneration: number;
+        audienceId: string;
+        room: {
+          channelId: string;
+          generation: number;
+          membershipEpoch: string;
+        };
+      };
+    } | null;
+    selected(
+      memberId: string,
+      grantId: string,
+      revision: number,
+      key: string,
+      excerpt: NonNullable<TeamBotRequest["excerpt"]>,
+    ): { requestId: string; startedAt: number; deadline: number } | null;
+    start(input: {
+      key: string;
+      parentId: string;
+      memberId: string;
+      grantId: string;
+      revision: number;
+      purpose: string;
+      excerpt: string;
+      deadline: number;
+      current(): boolean;
+    }): Promise<void>;
+    result(
+      memberId: string,
+      grantId: string,
+      revision: number,
+      key: string,
+    ): TeamBotResult;
+    stop(key: string): void;
+  }): void;
+
   /** Retain only the private answer, identity and immutable request digest. */
   runs?: {
     claim(

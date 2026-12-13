@@ -56,7 +56,21 @@ beforeAll(async () => {
   mount = memory.default;
 }, 60000);
 
+const transfers = [
+  "peer",
+  "peer-blocked",
+  "peer-blocked-source",
+  "peer-source-revoked",
+  "peer-target-revoked",
+  "peer-cancel",
+  "peer-restart",
+  "peer-offline",
+  "peer-source",
+  "broadcast",
+];
+
 const workerCases = [
+  ...transfers,
   "facts",
   "fact-change",
   "slot",
@@ -87,6 +101,7 @@ it.each([...workerCases, "room", "session", "workspace", "offline", "reload"])(
 
       ensureCoordinatorStoreId(db);
       const real = workerCases.includes(mode);
+      const transfer = transfers.includes(mode);
 
       const handles: Record<string, object> = {
         "account-pool": {},
@@ -143,7 +158,13 @@ it.each([...workerCases, "room", "session", "workspace", "offline", "reload"])(
       const bots = createFakePluginHost({ pluginId: "automations" });
       const memory = createFakePluginHost({ pluginId: "memory" });
 
-      const included = ["turn", "revoke"].includes(mode)
+      const included = [
+        "peer",
+        "broadcast",
+        "peer-cancel",
+        "turn",
+        "revoke",
+      ].includes(mode)
         ? createFakePluginHost({ pluginId: "account-pool" })
         : null;
 
@@ -333,6 +354,33 @@ it.each([...workerCases, "room", "session", "workspace", "offline", "reload"])(
         bots.harness.sdk.stub("system.config", async () => ({
           primaryHostId: "test",
         }));
+        let ownerKey = "other";
+
+        for (const api of [chat.api, bots.api]) {
+          const register = api.rpc.register;
+          api.rpc.register = (contract, handlers, options) =>
+            register(
+              contract,
+              experimental_guardRpcHandlers(handlers, (_, ctx) => {
+                if (ctx.experimental_callerUser?.role === "owner")
+                  Object.defineProperty(
+                    ctx,
+                    "experimental_humanActionContext",
+                    {
+                      get: () => ({
+                        ownerAdminInteractive: true,
+                        ownerInteractive: true,
+                        sessionId,
+                        ownerKey,
+                        expiresAt,
+                      }),
+                    },
+                  );
+              }),
+              options,
+            );
+        }
+
         await registerBots(bots.api);
         const store = bots.api.storage.database();
         store
@@ -372,25 +420,6 @@ it.each([...workerCases, "room", "session", "workspace", "offline", "reload"])(
           );
         const channel = coordinator.forChat(team.verifiedBuild);
         Object.assign(chat.api.experimental_team!, { bots: channel });
-        const register = chat.api.rpc.register;
-        let ownerKey = "other";
-        chat.api.rpc.register = (contract, handlers, options) =>
-          register(
-            contract,
-            experimental_guardRpcHandlers(handlers, (_, ctx) => {
-              if (ctx.experimental_callerUser?.role === "owner")
-                Object.defineProperty(ctx, "experimental_humanActionContext", {
-                  get: () => ({
-                    ownerAdminInteractive: true,
-                    ownerInteractive: true,
-                    sessionId,
-                    ownerKey,
-                    expiresAt,
-                  }),
-                });
-            }),
-            options,
-          );
         chat.harness.experimental_setTeamMembers([owner, ...members]);
         await registerChat(chat.api);
         expect(channel.available?.()).toBe(false);
@@ -483,6 +512,9 @@ it.each([...workerCases, "room", "session", "workspace", "offline", "reload"])(
           operations: [
             "ask",
             "read",
+            ...((transfer && mode !== "peer-blocked-source") || !real
+              ? ["handoff"]
+              : []),
             ...(mode.startsWith("fact") ? ["memory"] : []),
             ...(mode.startsWith("slot") ? ["schedule"] : []),
           ],
@@ -806,6 +838,249 @@ it.each([...workerCases, "room", "session", "workspace", "offline", "reload"])(
             ...ask,
             excerpt: { messageId: message.id, text: "approved line." },
           };
+
+          if (transfer) {
+            const targets =
+              mode === "broadcast" ? ["copy", "editor", "triage"] : ["copy"];
+
+            for (const id of targets) {
+              store
+                .prepare(
+                  "INSERT INTO bot_profiles VALUES(?,'workspace','active',1,1,?)",
+                )
+                .run(id, id);
+              store.prepare("INSERT INTO bot_roles VALUES(?,1,?)").run(
+                id,
+                JSON.stringify({
+                  name: id,
+                  handle: id,
+                  role: "private-role",
+                  playbook: "private-playbook",
+                  skills: [],
+                }),
+              );
+              store
+                .prepare(
+                  "INSERT INTO bot_assignments VALUES (?,?,?,1,1,'active',NULL,NULL,?)",
+                )
+                .run(
+                  id,
+                  id,
+                  projectId,
+                  JSON.stringify({
+                    instructions: "private-project",
+                    hostId: "host-team-owner",
+                    providerId: "codex",
+                    model: "model",
+                    reasoning: null,
+                    pinned: false,
+                    ceiling: "interactive",
+                    backgroundLimit: 0,
+                  }),
+                );
+
+              const routeRevision = channel
+                .assignments()
+                .find((t) => t.assignmentId === id)!.routeRevision;
+
+              await call("bots.grant", {
+                ...review,
+                operations:
+                  mode === "peer-blocked"
+                    ? ["ask", "read"]
+                    : ["ask", "read", "handoff"],
+                reviewId: randomUUID(),
+                target: {
+                  ...target,
+                  assignmentId: id,
+                  profileId: id,
+                  routeRevision,
+                },
+              });
+            }
+
+            const askPeer = () =>
+              call(
+                "bots.ask",
+                {
+                  ...request,
+                  handoff: { targets, purpose: "Explain the selected line." },
+                },
+                member,
+              );
+
+            if (mode.startsWith("peer-blocked")) {
+              await expect(askPeer()).rejects.toThrow();
+              expect(recorded).toEqual([]);
+
+              return;
+            }
+
+            await askPeer();
+            await askPeer();
+            expect(recorded).toHaveLength(1);
+
+            const { handoffs } = await call<{
+              handoffs: { id: string; phase: string }[];
+            }>("bots.list", { channelId });
+
+            expect(handoffs).toMatchObject([{ phase: "review" }]);
+            const id = handoffs[0]!.id;
+
+            const command = (action: string, asMember = false) =>
+              bots.harness.callRpc(
+                "bot_handoff",
+                { id, action },
+                {
+                  callerSurface: "app",
+                  experimental_callerUser: asMember
+                    ? { userId: member.userId, role: "member" }
+                    : { userId: owner.userId, role: "owner" },
+                },
+              );
+
+            await expect(command("send", true)).rejects.toThrow();
+            ownerKey = "other";
+            await expect(command("send")).rejects.toThrow();
+            ownerKey = "workspace";
+
+            if (
+              mode === "peer-source-revoked" ||
+              mode === "peer-target-revoked"
+            ) {
+              const revoked =
+                mode === "peer-source-revoked"
+                  ? grant
+                  : channel
+                      .grants("mia")
+                      .find((peer) => peer.assignment.assignmentId === "copy")!;
+
+              await call("bots.withdraw", {
+                channelId,
+                grantId: revoked.id,
+                revision: revoked.revision,
+                reason: "revoked",
+              });
+              await expect(command("send")).rejects.toThrow();
+              expect(recorded).toHaveLength(1);
+
+              return;
+            }
+
+            if (mode === "peer-offline" || mode === "peer-source") {
+              if (mode === "peer-source")
+                await call("messages.edit", {
+                  messageId: message.id,
+                  body: "changed",
+                });
+              else rows[2]!.enabled = false;
+              await expect(command("send")).rejects.toThrow();
+              expect(recorded).toHaveLength(1);
+
+              return;
+            }
+
+            if (mode === "peer-cancel") {
+              let ready!: () => void;
+
+              const entered = new Promise<void>((resolve) => {
+                ready = resolve;
+              });
+
+              let aborted = false;
+              duringSend = async (signal) => {
+                ready();
+                await new Promise<void>((resolve) =>
+                  signal.addEventListener(
+                    "abort",
+                    () => {
+                      aborted = true;
+                      resolve();
+                    },
+                    { once: true },
+                  ),
+                );
+              };
+
+              const sending = command("send");
+              await Promise.race([entered, sending]);
+              const stopping = command("stop", true);
+              await Promise.allSettled([sending, stopping]);
+              expect(aborted).toBe(true);
+              expect(
+                store.prepare("SELECT state FROM bot_team_callbacks").get(),
+              ).toEqual({ state: "revoked" });
+
+              return;
+            }
+
+            const sent = await command("send");
+            expect(sent).toMatchObject({ phase: "delivered" });
+            expect(JSON.stringify(sent)).not.toContain("Member only.");
+            expect(recorded).toHaveLength(1 + targets.length);
+
+            for (const text of recorded.slice(1))
+              expect(JSON.parse(text)).toEqual({
+                question: "Explain the selected line.",
+                selected: "approved line.",
+              });
+            expect(checked.every((id) => id === "mia")).toBe(true);
+            expect(
+              store.prepare("SELECT state FROM bot_team_callbacks").all(),
+            ).toEqual([{ state: "delivered" }]);
+            const rowsByKey = db.select().from(botReservations).all();
+            expect(
+              rowsByKey.filter(
+                (r) =>
+                  r.intent.kind === "child" &&
+                  r.intent.parentId === rowsByKey[0]!.id &&
+                  r.state.phase === "terminal",
+              ),
+            ).toHaveLength(targets.length);
+
+            if (mode === "peer-restart") {
+              unregisterOwner!();
+
+              const next = createTeamBotCoordinator(
+                h.deps,
+                () => "workspace",
+                () => "allowed",
+                undefined,
+                registry,
+              );
+
+              const dispose = next.register(
+                automations.verifiedBuild,
+                ownerBinding!,
+              );
+
+              const memberChannel = next.forChat(team.verifiedBuild);
+
+              const unbind = memberChannel.bind({
+                current: () => grant.room,
+                readable: () => false,
+                selection: (_grant, _key, excerpt) =>
+                  excerpt.text === "approved line.",
+                invalidate: () => {},
+              });
+
+              expect(JSON.stringify(await command("read", true))).toContain(
+                "Member only.",
+              );
+              await command("send");
+              unbind();
+              dispose();
+            } else {
+              expect(JSON.stringify(await command("read", true))).toContain(
+                "Member only.",
+              );
+              await command("send");
+            }
+
+            expect(recorded).toHaveLength(1 + targets.length);
+
+            return;
+          }
 
           beforeSend = async () => {
             if (mode === "source")

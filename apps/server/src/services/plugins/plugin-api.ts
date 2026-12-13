@@ -1,3 +1,7 @@
+import {
+  createTeamHandoffPort,
+  teamHandoffPolicy,
+} from "../interactions/team-handoff-port.js";
 import { BUNDLED_MARKETPLACE_NAME } from "../plugin-catalog/bundled-marketplace-paths.js";
 import { builtinPluginSource } from "./builtin-registry.js";
 import { BotLedger } from "../threads/bot-ledger.js";
@@ -339,6 +343,7 @@ type PluginSettingsListener = (
 ) => void;
 
 export interface PluginApiHandle {
+  handoffPolicy?: import("../threads/bot-ledger.js").ResolveBotPolicy;
   api: PluginApi;
   disposeHooks: Array<() => void | Promise<void>>;
 
@@ -795,6 +800,9 @@ const PLUGIN_HOST_CALL_MAX_TIMEOUT_MS = 30 * 60_000;
 
 export function createPluginApi(options: {
   teamPoolRoute?: import("../threads/team-bot-coordinator.js").TeamBotExecution["poolRoute"];
+  teamHandoffs?:
+    | import("../interactions/team-handoff-port.js").TeamHandoffExecution
+    | undefined;
   teamBots?:
     | ReturnType<
         typeof import("../threads/team-bot-coordinator.js").createTeamBotCoordinator
@@ -2479,6 +2487,14 @@ export function createPluginApi(options: {
         }),
       ...(options.teamBots &&
         pluginId === "automations" && {
+          ...(options.teamHandoffs && {
+            protectedHandoffs: createTeamHandoffPort(
+              db,
+              options.teamHandoffs,
+              options.teamBots.handoffPeer,
+              verifiedTeamBuild,
+            ),
+          }),
           registerBotOwner(owner: import("@omnyo/plugin-sdk").TeamBotOwner) {
             assertLive();
 
@@ -2575,6 +2591,15 @@ export function createPluginApi(options: {
 
   return {
     api,
+    ...(options.teamBots &&
+      pluginId === "automations" &&
+      options.teamHandoffs && {
+        handoffPolicy: teamHandoffPolicy(
+          options.teamHandoffs,
+          options.teamBots.handoffPeer,
+          verifiedTeamBuild,
+        ),
+      }),
     disposeHooks,
     installHandlers,
     settings: settingsRecord,

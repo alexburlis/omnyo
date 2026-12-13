@@ -751,6 +751,7 @@
         "$TURBO_ROOT$/plugins/*/skills/**",
         "$TURBO_ROOT$/plugins/automations/**",
         "$TURBO_ROOT$/plugins/account-pool/**",
+        "$TURBO_ROOT$/packages/provider-bridge-acp-next/src/**",
         "$TURBO_ROOT$/plugins/environment-personal-workspace/**",
         "$TURBO_ROOT$/plugins/provider-codex/src/**",
         "$TURBO_ROOT$/apps/host-daemon/src/bot-attempt.ts",

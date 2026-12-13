@@ -130,6 +130,26 @@ export function createBotHandlers({
     const dispose = runtime.bind({
       current: membership.current,
       invalidate,
+      selection(grant, key, excerpt) {
+        if (!grant.room) return false;
+        const id = grant.room.channelId;
+
+        return (
+          !!db
+            .prepare(`SELECT 1 FROM team_bot_requests r JOIN messages m ON m.id=r.question_id
+          WHERE r.id=? AND r.grant_id=? AND r.revision=? AND r.member_id=? AND m.channel_id=?
+          AND m.deleted_at IS NULL AND m.edited_at IS NULL AND r.source_id=? AND r.source_digest=?`)
+            .get(
+              key,
+              grant.id,
+              grant.revision,
+              grant.memberId,
+              id,
+              excerpt.messageId,
+              sourceDigest(excerpt),
+            ) && readable(id, excerpt.messageId, excerpt.text)
+        );
+      },
       readable({ grant, messageId, text, excerpt, operationKey }) {
         if (!grant.room || !messageId) return false;
         const id = grant.room.channelId;
@@ -186,7 +206,7 @@ export function createBotHandlers({
   function allowed(
     bots: TeamBotRuntime,
     g: TeamBotGrant,
-    action: "ask" | "share" | "read" | "memory" | "schedule",
+    action: TeamBotGrant["operations"][number],
   ) {
     return (
       g.state === "active" &&
@@ -279,6 +299,9 @@ export function createBotHandlers({
       const reviewer = owner(ctx);
       const grants = runtime.grants(reviewer ? null : user.userId);
       view.available = true;
+
+      if (runtime.links)
+        view.handoffs = runtime.links(channelId, reviewer ? null : user.userId);
       view.roomName = roomName;
       view.admin = admin;
 
@@ -405,6 +428,8 @@ export function createBotHandlers({
             operations.some((x) => x === "share" || x === "schedule"))) ||
         !operations.includes("read") ||
         (operations.includes("schedule") && !operations.includes("ask")) ||
+        (operations.includes("handoff") &&
+          (!room || context !== "selected" || !operations.includes("ask"))) ||
         new Set(operations).size !== operations.length ||
         expiresAt <= Date.now() ||
         !owner(ctx, true)
@@ -450,6 +475,34 @@ export function createBotHandlers({
     "bots.ask": async (input, ctx) => {
       const { g, bots, user } = access(ctx, input, "ask");
       const { body, excerpt, channelId, reviewId } = input;
+
+      if (input.handoff) {
+        const { targets } = input.handoff;
+
+        if (
+          !g.room ||
+          !excerpt ||
+          !allowed(bots, g, "handoff") ||
+          new Set(targets).size !== targets.length ||
+          targets.some(
+            (id) =>
+              bots
+                .grants(g.memberId)
+                .filter(
+                  (t) =>
+                    t.assignment.assignmentId === id &&
+                    t.assignment.profileId !== g.assignment.profileId &&
+                    t.assignment.projectId === g.assignment.projectId &&
+                    isDeepStrictEqual(t.room, g.room) &&
+                    allowed(bots, t, "ask") &&
+                    allowed(bots, t, "read") &&
+                    allowed(bots, t, "handoff"),
+                ).length !== 1,
+          )
+        )
+          deny();
+      }
+
       const prefix = "@bot:" + g.assignment.handle + " ";
       const text = body.slice(prefix.length);
 
@@ -520,6 +573,7 @@ export function createBotHandlers({
             ...(input.fact && { fact: input.fact }),
             grant: g,
             messageId: posted?.value.id ?? null,
+            ...(input.handoff && { handoff: input.handoff }),
             text,
             excerpt,
           };

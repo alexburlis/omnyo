@@ -202,6 +202,20 @@ export function BotPanel({
                 New grant
               </Button>
             ) : null}
+            {data.handoffs?.map(({ id, phase }) => (
+              <a
+                key={id}
+                href={
+                  "/plugins/automations/automations/handoff/" +
+                  encodeURIComponent(id)
+                }
+                className="block min-h-7 underline"
+              >
+                {phase === "review" && data.admin
+                  ? "Review bot handoff"
+                  : "Open bot handoff · " + phase}
+              </a>
+            ))}
             {data.reviews.map((r) => (
               <Button
                 variant="outline"
@@ -370,6 +384,16 @@ export function BotPanel({
             <Conversation
               key={selected.grantId}
               grant={selected}
+              peers={data.grants.filter(
+                (g) =>
+                  g.memberId === selected.memberId &&
+                  g.channelId === selected.channelId &&
+                  g.scope === "room" &&
+                  g.state === "active" &&
+                  g.profile.profileId !== selected.profile.profileId &&
+                  g.profile.project === selected.profile.project &&
+                  g.operations.includes("handoff"),
+              )}
               room={data.roomName}
               messages={messages}
               run={run}
@@ -478,6 +502,7 @@ function GrantForm({
   const [member, setMember] = useState("");
   const [room, setRoom] = useState(false);
   const [share, setShare] = useState(false);
+  const [handoff, setHandoff] = useState(false);
   const [schedule, setSchedule] = useState(false);
   const [memory, setMemory] = useState(false);
   const [selected, setSelected] = useState(false);
@@ -496,6 +521,8 @@ function GrantForm({
   if (room && schedule && ask) operations.push("schedule");
 
   if (memory) operations.push("memory");
+
+  if (room && selected && ask && handoff) operations.push("handoff");
 
   if (!picked) return <p>No assignments available. Check the bot in Bots.</p>;
 
@@ -568,6 +595,17 @@ function GrantForm({
             />{" "}
             Include selected room excerpts
           </label>
+          {selected && ask ? (
+            <label>
+              <input
+                type="checkbox"
+                checked={handoff}
+                onChange={(e) => setHandoff(e.target.checked)}
+              />{" "}
+              Allow peer handoffs for selected text. The owner must approve each
+              request.
+            </label>
+          ) : null}
           <label>
             <input
               type="checkbox"
@@ -679,6 +717,7 @@ type Draft =
       kind: "ask";
       runAt?: number;
       fact?: BotFact;
+      handoff?: { targets: string[]; purpose: string; names: string[] };
       reviewId: string;
       body: string;
       excerpt: { messageId: string; text: string } | null;
@@ -692,11 +731,13 @@ type Draft =
 
 function Conversation({
   grant: g,
+  peers,
   room,
   messages,
   run,
 }: {
   grant: BotGrant;
+  peers: BotGrant[];
   room: string;
   messages: readonly MessageSummary[];
   run: Run;
@@ -720,6 +761,19 @@ function Conversation({
 
   const memoryAllowed = g.operations.includes("memory");
   const runAt = when ? new Date(when).getTime() : undefined;
+  const [targets, setTargets] = useState<string[]>([]);
+  const [purpose, setPurpose] = useState("");
+
+  const recipients = targets.map((id) =>
+    peers.find((g) => g.profile.assignmentId === id),
+  );
+
+  const incomplete =
+    targets.length > 0 &&
+    (!purpose.trim() ||
+      recipients.some((p) => !p) ||
+      !g.operations.includes("handoff"));
+
   const [source, setSource] = useState("");
   const [excerpt, setExcerpt] = useState("");
   const [draft, setDraft] = useState<Draft>({ kind: "compose" });
@@ -1029,6 +1083,8 @@ function Conversation({
                       value={source}
                       onChange={(e) => {
                         setSource(e.target.value);
+                        setTargets([]);
+                        setPurpose("");
                         setExcerpt("");
                       }}
                     >
@@ -1060,12 +1116,51 @@ function Conversation({
                   ) : null}
                 </>
               ) : null}
+              {source && g.operations.includes("handoff") && peers.length ? (
+                <fieldset className="space-y-1">
+                  <legend>Also ask up to three peers after owner review</legend>
+                  {peers.map((p) => {
+                    const id = p.profile.assignmentId;
+                    const checked = targets.includes(id);
+
+                    return (
+                      <label key={p.grantId}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={!checked && targets.length === 3}
+                          onChange={(e) =>
+                            setTargets(
+                              e.target.checked
+                                ? [...targets, id]
+                                : targets.filter((t) => t !== id),
+                            )
+                          }
+                        />{" "}
+                        @{p.profile.handle} · {p.profile.routeLabel}
+                      </label>
+                    );
+                  })}
+                  {targets.length ? (
+                    <label>
+                      Purpose for the peers
+                      <input
+                        className={field}
+                        value={purpose}
+                        maxLength={512}
+                        onChange={(e) => setPurpose(e.target.value)}
+                      />
+                    </label>
+                  ) : null}
+                </fieldset>
+              ) : null}
               {/@bot:/iu.test(question) ? (
                 <p>Ask one bot per request.</p>
               ) : null}
               <Button
                 ref={draft.returnTo ? undefined : reviewTrigger}
                 disabled={
+                  incomplete ||
                   !question.trim() ||
                   /@bot:/iu.test(question) ||
                   !!memoryReview ||
@@ -1081,6 +1176,13 @@ function Conversation({
                     ...(selectedFact && { fact: selectedFact }),
                     reviewId: crypto.randomUUID(),
                     body: "@bot:" + g.profile.handle + " " + question,
+                    ...(targets.length && {
+                      handoff: {
+                        targets,
+                        purpose: purpose.trim(),
+                        names: recipients.map((p) => "@" + p!.profile.handle),
+                      },
+                    }),
                     excerpt: source
                       ? { messageId: source, text: excerpt }
                       : null,
@@ -1129,6 +1231,14 @@ function Conversation({
               {draft.excerpt ? (
                 <p className="whitespace-pre-wrap">{draft.excerpt.text}</p>
               ) : null}
+              {draft.handoff ? (
+                <p>
+                  The owner will see the purpose and excerpt above and can send
+                  them to {draft.handoff.names.join(", ")}. Each peer uses one
+                  included turn. Only you receive their replies. Purpose ·{" "}
+                  {draft.handoff.purpose}
+                </p>
+              ) : null}
               <Button
                 onClick={() =>
                   run(
@@ -1141,8 +1251,16 @@ function Conversation({
                         ...(draft.fact && { fact: draft.fact }),
                         reviewId: draft.reviewId,
                         excerpt: draft.excerpt,
+                        ...(draft.handoff && {
+                          handoff: {
+                            targets: draft.handoff.targets,
+                            purpose: draft.handoff.purpose,
+                          },
+                        }),
                       }),
                     () => {
+                      setTargets([]);
+                      setPurpose("");
                       setQuestion("");
                       setSource("");
                       setExcerpt("");
@@ -1150,7 +1268,9 @@ function Conversation({
                       setNotice(
                         draft.runAt
                           ? "Schedule sent for review."
-                          : "Question submitted.",
+                          : draft.handoff
+                            ? "Question submitted. Open Bot access to follow the handoff."
+                            : "Question submitted.",
                       );
                       refresh();
                     },
