@@ -23,7 +23,41 @@ const authored = (max: number) =>
       "Remove chat IDs and private links. Use a reviewed reference instead.",
     );
 
+const linearValue = z.string().trim().min(1).max(256);
+
+export const linearReview = z
+  .strictObject({
+    request: z.uuid(),
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    appProjectId: linearValue,
+    assignmentId: linearValue,
+    generation: z.int().positive(),
+    bindingRevision: linearValue,
+    organizationId: linearValue,
+    audience: linearValue,
+    issueId: linearValue,
+    account: linearValue,
+    evidence: z.strictObject({
+      identifier: z.string().regex(/^[A-Za-z0-9_]+-\d+$/),
+      url: z.url({ protocol: /^https$/, hostname: /^linear\.app$/ }),
+      team: linearValue,
+      previous: linearValue.nullable(),
+      current: linearValue,
+      assignee: linearValue,
+      actor: linearValue,
+      kind: z.enum(["created", "assigned", "entered", "mentioned"]),
+      evidenceAt: z.iso.datetime({ offset: true }),
+    }),
+  })
+  .nullable();
+
 const source = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("linear"),
+    request: z.uuid(),
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    reference: authored(240),
+  }),
   z.strictObject({ kind: z.literal("manual"), reference: authored(240) }),
   z.strictObject({
     kind: z.literal("finding"),
@@ -127,6 +161,10 @@ const choices = z.strictObject({
 export type PublicationChoices = z.infer<typeof choices>;
 
 export const publicationContract = defineRpcContract({
+  workLinear: {
+    input: z.strictObject({ request: z.uuid() }),
+    output: linearReview,
+  },
   workChoices: {
     input: z.strictObject({
       appProjectId: id,

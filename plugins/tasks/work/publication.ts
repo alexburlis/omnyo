@@ -19,6 +19,7 @@ import { tasksAudience, publishTasksSignal } from "../access/audience";
 import { publishTasksChanged, type TasksApiStore } from "../api";
 import {
   publicationContract,
+  linearReview,
   workIntent,
   workResult,
   type WorkIntent,
@@ -108,6 +109,36 @@ export function publicationHandlers(
 
   const verification = new Map<string, Promise<void>>();
 
+  async function linear(
+    request: string,
+    actor: WorkActor,
+    workspaceId: string,
+  ) {
+    const owner = () =>
+      api.experimental_botSources?.inspect("automations", "0.1.0");
+
+    const before = owner();
+
+    if (before?.kind !== "active" || before.pluginId !== "automations")
+      return null;
+
+    const value = await api.sdk.plugins.callRpc({
+      pluginId: "automations",
+      method: "botConnectors.linear.review",
+      input: { request, workspaceId, principalId: actor.userId },
+      outputSchema: linearReview,
+      signal: AbortSignal.timeout(18000),
+    });
+
+    const after = owner();
+
+    return after?.kind === "active" &&
+      after.registrationId === before.registrationId &&
+      value?.request === request
+      ? value
+      : null;
+  }
+
   async function context(
     intent: WorkIntent,
     actor: WorkActor,
@@ -121,6 +152,38 @@ export function publicationHandlers(
         verified: null,
         workspaceId,
       };
+
+    if (action.source.kind === "linear") {
+      const { request, fingerprint, reference } = action.source;
+
+      const [app, issue] = await Promise.all([
+        projectName(intent.appProjectId),
+        linear(request, actor, workspaceId),
+      ]);
+
+      if (
+        !issue ||
+        issue.appProjectId !== intent.appProjectId ||
+        issue.fingerprint !== fingerprint ||
+        reference !==
+          "Linear · " +
+            issue.evidence.identifier +
+            " · " +
+            issue.organizationId +
+            "/" +
+            issue.issueId ||
+        (action.kind !== "link" &&
+          (action.kind !== "create" ||
+            action.title !== "Triage " + issue.evidence.identifier ||
+            action.summary !== null ||
+            action.owner !== null ||
+            action.milestone !== null ||
+            action.proposal !== null))
+      )
+        stale();
+
+      return { app, verified: null, workspaceId };
+    }
 
     if (!sources)
       throw new Error(
@@ -282,8 +345,11 @@ export function publicationHandlers(
     if ("source" in action) {
       const source = action.source;
 
-      if (source.kind === "manual") {
+      if (source.kind !== "finding") {
         reference = source.reference;
+
+        if (source.kind === "linear")
+          acceptanceKey = digest(["linear", workspaceId, source.request]);
       } else {
         const target = targetFor(intent, actor, workspaceId);
 
@@ -699,6 +765,13 @@ export function publicationHandlers(
   }
 
   return {
+    async workLinear({ request }, actor, ctx) {
+      const session = sessionFor(actor, ctx);
+      const review = await linear(request, actor, session.workspaceId);
+      session.recheck();
+
+      return review;
+    },
     async workChoices({ appProjectId, projectId, taskId }, actor, ctx) {
       const session = sessionFor(actor, ctx);
 

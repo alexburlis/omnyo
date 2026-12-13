@@ -101,6 +101,7 @@ function RouteHarness({ subPath }: { subPath: string }) {
 
 interface SetupOptions {
   publication?: boolean;
+  linearAccess?: () => boolean;
   finding?: { head: string; revision: string };
   acceptPublication?: () => unknown;
   receipt?: () => unknown;
@@ -233,6 +234,32 @@ function setup(options: SetupOptions = {}) {
         name: p.name,
       })),
     }),
+    workLinear: (value: unknown) =>
+      options.linearAccess?.() === false
+        ? null
+        : {
+            request: rpcInput(value).request,
+            appProjectId: "proj_atl",
+            fingerprint: "a".repeat(64),
+            assignmentId: "a",
+            generation: 1,
+            bindingRevision: "v",
+            organizationId: "org",
+            audience: "private",
+            issueId: "issue",
+            account: "app",
+            evidence: {
+              identifier: "ATL-1",
+              url: "https://linear.app/example/issue/ATL-1",
+              team: "Atlas",
+              previous: "Doing",
+              current: "Review",
+              assignee: "Alex",
+              actor: "Mia",
+              kind: "entered",
+              evidenceAt: "2026-10-10T12:15:00Z",
+            },
+          },
     workChoices: () =>
       options.finding
         ? {
@@ -2424,3 +2451,44 @@ it.each([true, false])(
     }
   },
 );
+
+it("opens the owner’s private Linear review from the opaque connector receipt without publishing", async () => {
+  const request = "fdc592d8-25aa-4456-8009-c779040966f1";
+  let allowed = true;
+
+  const { slot } = setup({
+    linearAccess: () => allowed,
+    subPath: "work/all?linear=" + request,
+    projectScope: { projectId: "proj_atl" },
+    publication: true,
+  });
+
+  expect(await screen.findByText("Doing → Review")).toBeTruthy();
+  expect(screen.getByText(/Possible match · ATL-1/)).toBeTruthy();
+  const calls = slot.inspection.rpcCalls;
+  expect(calls.find((c) => c.method === "workLinear")?.input).toEqual({
+    request,
+  });
+  expect(
+    calls.some((c) => c.method === "workAccept" || c.method === "workReview"),
+  ).toBe(false);
+  allowed = false;
+  fireEvent.click(
+    screen.getByRole("button", { name: "Refresh Linear access" }),
+  );
+  expect(screen.queryByText("Doing → Review")).toBeNull();
+  await screen.findByText(/The issue or its access changed/);
+  expect(screen.queryByText(/Possible match · ATL-1/)).toBeNull();
+});
+
+it("does not fetch Linear evidence for members viewing a copied link", async () => {
+  const { slot } = setup({
+    subPath: "work/all?linear=fdc592d8-25aa-4456-8009-c779040966f1",
+    session: MEMBER_SESSION,
+  });
+
+  await ready(slot);
+  expect(slot.inspection.rpcCalls.some((c) => c.method === "workLinear")).toBe(
+    false,
+  );
+});

@@ -380,6 +380,12 @@ export const OFFICIAL_PLUGINS: readonly BundledPluginDefinition[] = (
       repoDir: "standalone-plugins",
     },
     {
+      name: "linear-bot",
+      pluginId: "omnyo--linear-bot",
+      defaultEnabled: true,
+      repoDir: "standalone-plugins",
+    },
+    {
       name: "smart-queues",
       pluginId: "smart-queues",
       defaultEnabled: true,

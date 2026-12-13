@@ -59,6 +59,7 @@ const OMNYO_GITHUB_AUTHOR_PLUGINS = new Set([
 ]);
 
 const OMNYO_HOME_AUTHOR_PLUGINS = new Set([
+  "linear-bot",
   "provider-acp-next",
   "tasks",
   "team-chat",

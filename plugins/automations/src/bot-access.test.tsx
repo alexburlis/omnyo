@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { LinearRulePreview } from "./connector-fields.js";
 import { AccessRequestEditor, BotAccessReview } from "./bot-access-review.js";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -937,4 +938,45 @@ it("never silently broadens a linked Sentry permission to an event rule", async 
     unattended: true,
     resourceId: "42",
   });
+});
+
+it("previews only the selected Linear triggers in the access editor before enabling", async () => {
+  const input = request();
+  input.scope.operation = "linear.events.receive";
+  input.scope.connector = {
+    installationId: "install",
+    connectionId: "inbox",
+    credentialKey: "reader",
+    actors: ["mia"],
+    events: ["entered"],
+    details: {
+      transport: "poll",
+      assigneeId: "alex",
+      statusIds: "review",
+      clientId: "client",
+    },
+  };
+  const save = vi.fn(async (value: AccessRequest) => key(value));
+  const select = vi.fn();
+
+  const { rerender } = render(
+    <AccessRequestEditor request={input} save={save} select={select} />,
+  );
+
+  expect(screen.getByLabelText("Enters a selected status")).toHaveProperty(
+    "checked",
+    true,
+  );
+  fireEvent.click(screen.getByLabelText("Issue created"));
+  fireEvent.click(screen.getByLabelText("Direct mention of the app"));
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Review request" }));
+  await waitFor(() => expect(select).toHaveBeenCalledOnce());
+  const scope = save.mock.calls[0]![0].scope;
+  expect(scope.connector?.events).toEqual(["created", "mentioned", "entered"]);
+  rerender(<LinearRulePreview scope={scope} />);
+  expect(screen.getByText(/The first sync sets a baseline/)).toBeTruthy();
+  expect(screen.getByText(/already in a selected status/)).toBeTruthy();
+  expect(screen.getByText("Enters a selected status · review")).toBeTruthy();
+  expect(screen.queryByText("Assigned to the selected user")).toBeNull();
 });

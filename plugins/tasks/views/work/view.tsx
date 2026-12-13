@@ -29,6 +29,7 @@ import {
   useWorkSummary,
 } from "./data";
 import { WorkPublication } from "./publication";
+import { LinkedLinearReview } from "./linked-linear-review";
 import { WorkDetail } from "./detail";
 import { DeploySourceDialog } from "./deploy-source-dialog";
 import {
@@ -480,6 +481,9 @@ export function WorkView({ route }: { route: WorkRoute }) {
           <>
             {sectionState("Session", viewer)}
             {sectionState("Summary", summary)}
+            {session?.currentUser.role === "owner" && route.linear && (
+              <LinkedLinearReview key={route.linear} request={route.linear} />
+            )}
             {session?.currentUser.role === "owner" && (
               <WorkPublication
                 key={route.finding}

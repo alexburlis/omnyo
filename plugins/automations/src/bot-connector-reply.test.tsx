@@ -120,6 +120,10 @@ it("reviews a connection in Bots and enables it separately without running the s
             accessView.parse(await call("bot_access_review", input)),
           bot_access_allow: async (input) =>
             accessView.parse(await call("bot_access_allow", input)),
+          bot_connector_bind: async (input) =>
+            setupContract.bot_connector_bind.output.parse(
+              await call("bot_connector_bind", input),
+            ),
           bot_connector_setup: async (input) =>
             setupContract.bot_connector_setup.output.parse(
               await call("bot_connector_setup", input),
@@ -343,4 +347,124 @@ it("keeps sample review local, separates enabling and exposes the connection gap
   expect(changes).toEqual([]);
   await click("Enable Triage");
   expect(changes).toEqual(["enablereviewed"]);
+});
+
+it("opens only the selected private Linear receipt in Work without sharing evidence in the route", async () => {
+  const host = createFakePluginHost({ pluginId: "automations" });
+
+  try {
+    const { call, key, now } = await reviewedInbox(host);
+    const pending = accessView.parse(await call("bot_access_review", key));
+
+    const review = accessView.parse(
+      await call("bot_access_allow", {
+        ...key,
+        reviewId: pending.connection!.reviewId,
+        duration: "rule",
+        expiresAt: now + 60000,
+      }),
+    );
+
+    review.pluginId = "omnyo--linear-bot";
+    review.grant!.issuer = review.pluginId;
+    const scope = review.request.scope;
+    scope.operation = "linear.events.receive";
+    scope.organizationId = "studio";
+    scope.resourceId = "web-team";
+    scope.connector = {
+      ...scope.connector!,
+      actors: ["mia"],
+      events: ["entered"],
+      details: { assigneeId: "alex", statusIds: "Review" },
+    };
+    const requestId = "fdc592d8-25aa-4456-8009-c779040966f1";
+
+    type Setup = Pick<typeof botAccessContract, "bot_access_review"> &
+      Pick<typeof setupContract, "bot_connector_setup">;
+
+    const slot = renderSlot<{ subPath: string }, Setup>(
+      { component: app.navPanels[0]!.component },
+      { subPath: "access/web/install-a/1" },
+      {
+        rpc: {
+          bot_access_review: () => review,
+          bot_connector_setup: () =>
+            setupContract.bot_connector_setup.output.parse({
+              state: "enabled",
+              version: "v".repeat(64),
+              permissions: ["linear.events.receive"],
+              since: 0,
+              messages: [
+                {
+                  requestId,
+                  replyId: null,
+                  session: "1".repeat(64),
+                  actor: "mia",
+                  source: "issue",
+                  at: 0,
+                  subject: "WEB-42 · Doing → Review",
+                  kind: "entered",
+                },
+              ],
+            }),
+        },
+      },
+    );
+
+    await screen.findByText(/Private Linear conversation · studio · web-team/);
+    expect(screen.getByText("WEB-42 · Doing → Review")).toBeTruthy();
+    expect(screen.getByText("Enters a selected status · Review")).toBeTruthy();
+    await click("Review in Work");
+    expect(slot.navigateCalls).toEqual([
+      {
+        method: "toPluginPanel",
+        path: "tasks",
+        options: { subPath: "work/all?linear=" + requestId },
+      },
+    ]);
+  } finally {
+    await host.harness.dispose();
+  }
+});
+
+it("moves only a named credential from protected settings and returns to a separate access review", async () => {
+  const host = createFakePluginHost({ pluginId: "automations" });
+
+  try {
+    const { call, key } = await reviewedInbox(host);
+    const review = accessView.parse(await call("bot_access_review", key));
+    let linked = false;
+
+    type Setup = Pick<typeof botAccessContract, "bot_access_review"> &
+      Pick<typeof setupContract, "bot_connector_bind">;
+
+    const slot = renderSlot<{ subPath: string }, Setup>(
+      { component: app.navPanels[0]!.component },
+      { subPath: "access/web/install-a/1" },
+      {
+        rpc: {
+          bot_access_review: async () =>
+            linked
+              ? review
+              : { ...review, status: "disconnected", connection: null },
+          bot_connector_bind: (input) => {
+            expect(input).toEqual({ ...key, credentialKey: "configured" });
+            linked = true;
+
+            return "saved" as const;
+          },
+        },
+      },
+    );
+
+    await click("Move protected settings to configured");
+    await screen.findByRole("button", { name: "Allow for this rule" });
+    expect(slot.inspection.rpcCalls.map((row) => row.method)).toEqual([
+      "bot_access_review",
+      "bot_connector_bind",
+      "bot_access_review",
+    ]);
+  } finally {
+    await host.harness.dispose();
+  }
 });

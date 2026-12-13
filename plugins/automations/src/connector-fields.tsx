@@ -17,10 +17,36 @@ type Spec = {
   >;
 };
 
+export const connectorSpecs: Readonly<Record<string, Spec>> = {
+  "linear.events.receive": {
+    help: "The first sync sets a baseline. Only new changes from selected senders enter your private inbox. Assignment and status changes use exact IDs.",
+    accounts: {
+      accountId: "Linear app user ID",
+      organizationId: "Linear workspace ID",
+      resourceId: "Team ID",
+    },
+    events: ["created", "assigned", "mentioned", "entered"],
+    details: {
+      clientId: { label: "OAuth client ID" },
+      assigneeId: { label: "Assignment target ID" },
+      transport: {
+        label: "Receive through",
+        options: ["poll", "webhook", "both"],
+      },
+      webhookId: { label: "Webhook ID for signed events", optional: true },
+      statusIds: {
+        label: "Status IDs for entered events, separated by commas",
+        optional: true,
+      },
+    },
+  },
+};
+
 export function connectorSpecsFor({
   scope,
 }: AccessRequest): Readonly<Record<string, Spec>> {
-  if (!scope.connector) return {};
+  if (!scope.connector || connectorSpecs[scope.operation])
+    return connectorSpecs;
   const details: Spec["details"] = {};
 
   for (const field of Object.keys(scope.connector.details) as Field[]) {
@@ -30,6 +56,7 @@ export function connectorSpecsFor({
   }
 
   return {
+    ...connectorSpecs,
     [scope.operation]: {
       help: "Review the existing filters. Changing them requires a new access review.",
       accounts: {
@@ -84,6 +111,51 @@ export function readInstallation(spec: Spec, form: FormData, revision: number) {
     unattended: true,
     audience: "private",
   };
+}
+
+const linearLabels: Record<string, string> = {
+  created: "Issue created",
+  entered: "Enters a selected status",
+  assigned: "Assigned to the selected user",
+  mentioned: "Direct mention of the app",
+};
+
+export function LinearRulePreview({
+  scope,
+}: {
+  scope: AccessRequest["scope"];
+}) {
+  const config = scope.connector;
+
+  if (scope.operation !== "linear.events.receive" || !config) return null;
+
+  return (
+    <section aria-label="Linear triggers" className="space-y-1">
+      <p>
+        Workspace {scope.organizationId} · Team {scope.resourceId} · Reading as{" "}
+        {scope.accountId}
+      </p>
+      <p>Only issues assigned to {config.details.assigneeId} qualify.</p>
+      <ul>
+        {config.events.map((event) => (
+          <li key={event}>
+            {linearLabels[event]}
+            {event === "entered" && " · " + config.details.statusIds}
+          </li>
+        ))}
+      </ul>
+      <p>
+        The first sync sets a baseline. This preview starts no work and posts
+        nothing to Linear.
+      </p>
+      {config.events.includes("entered") && (
+        <p>
+          For example, an issue already in a selected status stays quiet. Moving
+          into that status can start private triage.
+        </p>
+      )}
+    </section>
+  );
 }
 
 export function ConnectorFields({
@@ -141,7 +213,9 @@ export function ConnectorFields({
                 current?.events.includes(event) ?? spec.events.length === 1
               }
             />
-            {event}
+            {spec === connectorSpecs["linear.events.receive"]
+              ? linearLabels[event]
+              : event}
           </label>
         ))}
       </fieldset>

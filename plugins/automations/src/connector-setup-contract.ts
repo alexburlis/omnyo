@@ -30,6 +30,12 @@ const setup = z.strictObject({
 export type ConnectorSetup = z.infer<typeof setup>;
 
 export const setupContract = defineRpcContract({
+  bot_connector_bind: {
+    input: key.extend({
+      credentialKey: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    }),
+    output: z.literal("saved"),
+  },
   bot_connector_setup: {
     input: key.extend({
       command: z.discriminatedUnion("kind", [

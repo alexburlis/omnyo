@@ -23,6 +23,7 @@ export type WorkRoute = {
   filters: WorkFilters;
   itemKey: string | null;
   finding?: string;
+  linear?: string;
 };
 
 export const DEFAULT_WORK_ROUTE: WorkRoute = {
@@ -132,6 +133,11 @@ export function parseTasksRoute(rawSubPath: string): TasksRoute {
       layout: values.get("layout") === "list" ? "list" : "board",
       filters: parseWorkFilters(values),
       itemKey: values.get("item") || null,
+      ...(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+        values.get("linear") ?? "",
+      ) && {
+        linear: values.get("linear")!,
+      }),
       ...(/^[a-f0-9]{40}[.][a-f0-9]{64}$/.test(values.get("finding") ?? "") && {
         finding: values.get("finding")!,
       }),
@@ -181,6 +187,8 @@ export function tasksRouteToSubPath(route: TasksRoute): string {
           query.set(FILTER_PARAMS[key], route.filters[key].join(","));
 
       if (route.finding) query.set("finding", route.finding);
+
+      if (route.linear) query.set("linear", route.linear);
 
       if (route.itemKey) query.set("item", route.itemKey);
       const search = query.toString();

@@ -1,3 +1,4 @@
+import { LinearRulePreview } from "./connector-fields.js";
 import { useState, useEffect, useRef, useEffectEvent } from "react";
 import { useRpc, experimental_useAppNavigate } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,25 @@ export function ConnectorPanel({
   const reviewId = view.connection?.reviewId;
   const { projectId, operationId, revision } = view.request;
   const actions = view.status === "ready" && reviewId;
+  const [binding, setBinding] = useState<"idle" | "moving" | "failed">("idle");
+
+  async function bind() {
+    if (!config || binding === "moving") return;
+    setBinding("moving");
+
+    try {
+      await rpc.call("bot_connector_bind", {
+        projectId,
+        operationId,
+        revision,
+        credentialKey: config.credentialKey,
+      });
+      await refresh();
+      setBinding("idle");
+    } catch {
+      setBinding("failed");
+    }
+  }
 
   async function check(kind: "status" | "enable" | "pause" | "disconnect") {
     if (!reviewId || (kind !== "status" && state.kind !== "ready")) return;
@@ -74,6 +94,7 @@ export function ConnectorPanel({
 
   return (
     <section className="space-y-2" aria-label="Connector access">
+      <LinearRulePreview scope={view.request.scope} />
       <p>
         {config.actors.join(", ")} · {config.events.join(", ")}
       </p>
@@ -89,6 +110,30 @@ export function ConnectorPanel({
           ? "Every reply needs your approval for its exact text and audience."
           : "Matching events appear privately. Nothing posts automatically."}
       </p>
+      {view.status === "disconnected" &&
+        view.request.scope.operation !== "github.events.receive" && (
+          <div className="space-y-2">
+            <p>
+              In plugin settings, use the name {config.credentialKey} and fill
+              the protected fields. Then move them here. Access stays paused.
+            </p>
+            <Button
+              type="button"
+              className="h-auto min-h-11 max-w-full whitespace-normal"
+              disabled={binding === "moving"}
+              variant="outline"
+              onClick={() => void bind()}
+            >
+              Move protected settings to {config.credentialKey}
+            </Button>
+            {binding === "failed" && (
+              <p role="status">
+                Check the name and required fields in plugin settings. Use a new
+                name to replace an existing credential.
+              </p>
+            )}
+          </div>
+        )}
       {actions &&
         (state.kind === "loading" ? (
           <p>Checking connection…</p>
@@ -146,7 +191,30 @@ export function ConnectorPanel({
                   {m.kind} · {m.source} · {m.actor} ·{" "}
                   {new Date(m.at).toLocaleString()}
                 </p>
-                <p className="whitespace-pre-wrap">{m.subject}</p>
+                {view.request.scope.operation === "linear.events.receive" && (
+                  <p>
+                    Private Linear conversation ·{" "}
+                    {view.request.scope.organizationId} ·{" "}
+                    {view.request.scope.resourceId}
+                  </p>
+                )}
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {m.subject}
+                </p>
+                {view.request.scope.operation === "linear.events.receive" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-auto min-h-11 max-w-full whitespace-normal"
+                    onClick={() =>
+                      nav.toPluginPanel("tasks", {
+                        subPath: "work/all?linear=" + m.requestId,
+                      })
+                    }
+                  >
+                    Review in Work
+                  </Button>
+                )}
                 {m.replyId && (
                   <Button
                     type="button"

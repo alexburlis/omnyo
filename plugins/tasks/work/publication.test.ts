@@ -686,3 +686,92 @@ it("reports absent issuers while keeping manual references available", async () 
   const result = await accept(draft.request);
   expect(assignment(store, result.taskId)?.reference).toBe(source.reference);
 });
+
+it("rechecks a private Linear source under the same owner at acceptance and never duplicates Work", async () => {
+  const { api, actor, ctx, open, preview, accept, store, harness } = setup();
+  const request = "fdc592d8-25aa-4456-8009-c779040966f1";
+  const fingerprint = "1".repeat(64);
+
+  const issue = {
+    request,
+    appProjectId: "proj_one",
+    fingerprint,
+    assignmentId: "a",
+    generation: 1,
+    bindingRevision: "v",
+    organizationId: "org",
+    audience: "private",
+    issueId: "issue",
+    account: "app",
+    evidence: {
+      identifier: "WEB-42",
+      url: "https://linear.app/example/issue/WEB-42",
+      team: "web",
+      previous: "Doing",
+      current: "Review",
+      assignee: "Alex",
+      actor: "Mia",
+      kind: "entered",
+      evidenceAt: "2026-10-10T12:15:00Z",
+    },
+  };
+
+  let available = true;
+  Object.assign(api, {
+    experimental_botSources: {
+      inspect: () => ({
+        kind: "active",
+        pluginId: "automations",
+        registrationId: "reg",
+      }),
+    },
+  });
+  harness.sdk.stub(
+    "plugins.callRpc",
+    async ({
+      method,
+      input,
+      outputSchema,
+    }: {
+      method: string;
+      input: unknown;
+      outputSchema: { parse(i: unknown): unknown };
+    }) => {
+      expect(method).toBe("botConnectors.linear.review");
+      expect(input).toEqual({
+        workspaceId: "workspace",
+        principalId: OWNER.userId,
+        request,
+      });
+
+      return outputSchema.parse(available ? issue : null);
+    },
+  );
+  expect(await open().workLinear({ request }, actor, ctx)).toEqual(issue);
+  const reference = "Linear · WEB-42 · org/issue";
+
+  const change = {
+    ...action,
+    owner: null,
+    title: "Triage WEB-42",
+    source: { kind: "linear" as const, request, fingerprint, reference },
+  };
+
+  await expect(
+    preview({
+      ...change,
+      source: { ...change.source, reference: "Another issue" },
+    }),
+  ).rejects.toThrow();
+  const first = await preview(change);
+  const duplicate = await preview(change);
+  available = false;
+  await expect(accept(first.request)).rejects.toThrow();
+  expect(store.tasks.listTasks()).toEqual([]);
+  available = true;
+  const result = await accept(first.request);
+  expect(await accept(first.request)).toEqual(result);
+  expect(await accept(duplicate.request)).toEqual(result);
+  expect(store.tasks.listTasks()).toHaveLength(1);
+  expect(assignment(store, result.taskId)?.reference).toBe(reference);
+});

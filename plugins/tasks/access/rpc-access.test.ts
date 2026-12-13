@@ -148,6 +148,7 @@ function rpcInputs(seed: Awaited<ReturnType<typeof setup>>) {
 
   return {
     ping: null,
+    workLinear: { request: "fdc592d8-25aa-4456-8009-c779040966f1" },
     workChoices: { appProjectId: "proj_one", projectId: project.id },
     workReview: {
       appProjectId: "proj_one",
@@ -302,7 +303,9 @@ describe("Work access through the fake plugin host", () => {
       ...botEvidenceContract,
     };
 
-    expect(seed.harness.registrations.rpcMethods).toHaveLength(67);
+    expect([...seed.harness.registrations.rpcMethods].sort()).toEqual(
+      [...Object.keys(contracts), "ping"].sort(),
+    );
     expect([...seed.harness.registrations.rpcMethods].sort()).toEqual(
       Object.keys(ALL_RPC_ACCESS).sort(),
     );

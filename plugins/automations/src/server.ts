@@ -76,6 +76,7 @@ import {
 import { productionEvents, eventRequest } from "./bot-event-investigation.js";
 import { registerSuggestions, suggestionMigration } from "./bot-suggestions.js";
 import { productionSuggestions } from "./bot-suggestion-platform.js";
+import { linearOwners } from "./linear-owners.js";
 import { createBotsReader } from "./bots.js";
 import {
   closeAutomationRunForSettledThread,
@@ -230,11 +231,12 @@ export async function installAutomations(
     ? createConnectorRegistry(api, db, access)
     : undefined;
 
-  if (registry) {
+  if (registry && api.experimental_botSources) {
     const live = registeredConnectors(api, db, access, registry.access);
 
     const owners: ConnectorOwners = connectorOwners?.(live.access, live) ?? {
       access: live.access,
+      linear: linearOwners(api.experimental_botSources, live),
     };
 
     connectors = registerConnectorRuntime(api, db, owners);
@@ -433,6 +435,18 @@ export async function installAutomations(
 
   if (connectors) {
     const inbox = connectors;
+    const issues = inbox.issues;
+
+    if (issues)
+      api.background.service("bot-linear-sync", {
+        async start(signal) {
+          while (!signal.aborted) {
+            if (api.experimental_connectorReady?.())
+              await issues.syncApproved(signal);
+            await sleep(60000, signal);
+          }
+        },
+      });
     api.background.service("bot-connector-sweep", {
       async start(signal) {
         while (!signal.aborted) {

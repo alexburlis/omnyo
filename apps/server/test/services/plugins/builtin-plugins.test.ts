@@ -382,6 +382,7 @@ describe("builtin plugin reconciliation", () => {
       "branch-tree",
       "chat-groups",
       "decisions",
+      "linear-bot",
       "smart-queues",
       "workdesk",
     ]);
@@ -491,6 +492,38 @@ describe("builtin plugin reconciliation", () => {
       sourceKind: "path",
       enabled: true,
     });
+  });
+
+  it("installs Linear for Bots on request without Slack", async () => {
+    const linear = OFFICIAL_PLUGINS.find(
+      (entry) => entry.name === "linear-bot",
+    )!;
+
+    expect(linear).toMatchObject({
+      pluginId: "omnyo--linear-bot",
+      autoInstall: false,
+      repoDir: "standalone-plugins",
+    });
+    service = await createService({
+      db,
+      dataDir: join(workDir, "data"),
+      bundledPlugins: [
+        {
+          ...linear,
+          rootDir: resolveBuiltinPluginRootPath(linear.name, linear.repoDir),
+        },
+      ],
+    });
+    await service.start();
+    expect(service.list()).toEqual([]);
+    await expect(
+      service.install("builtin:linear-bot", { kind: "root" }),
+    ).resolves.toMatchObject({
+      id: "omnyo--linear-bot",
+      source: "builtin:linear-bot",
+    });
+    expect(await service.remove("omnyo--linear-bot")).toBe(true);
+    expect(service.list()).toEqual([]);
   });
 
   it("installs and loads a declared builtin on a fresh database", async () => {

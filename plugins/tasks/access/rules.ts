@@ -71,6 +71,7 @@ export const DELEGATION_RPC_ACCESS = {
 };
 
 export const PUBLICATION_ACCESS = {
+  workLinear: "interactive",
   workChoices: "interactive",
   workReview: "interactive",
   workAccept: "interactive",

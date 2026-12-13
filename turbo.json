@@ -1686,6 +1686,21 @@
         ".vitest-report/**"
       ]
     },
+    "omnyo-plugin-omnyo--linear-bot#typecheck": {
+      "dependsOn": [
+        "@omnyo/plugin-sdk#build:types",
+        "topo"
+      ]
+    },
+    "omnyo-plugin-omnyo--linear-bot#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "topo"
+      ],
+      "outputs": [
+        ".vitest-report/**"
+      ]
+    },
     "omnyo-plugin-omnyo--prompt-library#typecheck": {
       "dependsOn": [
         "@omnyo/plugin-sdk#build:types",

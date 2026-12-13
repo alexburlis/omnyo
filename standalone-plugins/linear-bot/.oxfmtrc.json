@@ -1,0 +1,4 @@
+{
+  "sortPackageJson": false,
+  "ignorePatterns": ["node_modules/**", "dist/**", ".bundled-runtime/**"]
+}
