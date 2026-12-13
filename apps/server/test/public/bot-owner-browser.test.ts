@@ -720,3 +720,150 @@ it.skipIf(!modulePath || !dist)(
   },
   180000,
 );
+
+it.skipIf(!modulePath || !dist)(
+  "reviews a disabled profile by keyboard in the compiled app",
+  async () => {
+    const server = await startOwnerServer();
+
+    try {
+      const installed = await server.pluginService.install(
+        "builtin:automations",
+        { kind: "root" },
+      );
+
+      expect(installed.status, installed.statusDetail ?? undefined).toBe(
+        "running",
+      );
+      const browser = await launchBrowser();
+
+      try {
+        const owner = await browser.newPage();
+        owner.setDefaultTimeout(15000);
+
+        const button = (name: string) =>
+          owner.getByRole("button", { name, exact: true });
+
+        await owner.goto(server.baseUrl + "/settings/bot-access");
+        await owner
+          .getByLabel("Local access token")
+          .fill(server.localAuthToken);
+        await button("Continue").press("Enter");
+        await button("Request access").press("Enter");
+        await owner.getByText("Trusted devices", { exact: true }).waitFor();
+        await owner.goto(
+          server.baseUrl + "/plugins/automations/automations/import",
+        );
+        await button("Import or export a profile").press("Enter");
+        await owner
+          .getByLabel("Destination project")
+          .selectOption("proj_personal");
+        await owner
+          .getByLabel("Omnyo profile package or Markdown role")
+          .setInputFiles({
+            name: "role.md",
+            mimeType: "text/markdown",
+            buffer: Buffer.from("Group reports by symptom."),
+          });
+        await owner.getByText(/Selected version/).waitFor();
+        await owner.getByLabel("Profile name", { exact: true }).fill("Reports");
+        await owner
+          .getByLabel("Handle without @", { exact: true })
+          .fill("reports-web");
+        await button("Review profile").press("Enter");
+
+        const review = owner.getByRole("heading", {
+          name: "Review disabled draft",
+        });
+
+        await review.waitFor();
+        expect(
+          await review.evaluate(
+            (el: HTMLElement) => document.activeElement === el,
+          ),
+        ).toBe(true);
+        const save = button("Save disabled draft");
+
+        const checkReview = async (label: string) => {
+          await owner.evaluate(
+            () =>
+              new Promise<void>((resolve) =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => resolve()),
+                ),
+              ),
+          );
+
+          const state = {
+            label,
+            review: await review.count(),
+            save: await save.count(),
+            initial: await button("Import or export a profile").count(),
+            minimized: await button("Resume profile review").count(),
+            correctPage: owner.url().endsWith("/automations/import"),
+          };
+
+          expect(state, JSON.stringify(state)).toMatchObject({
+            review: 1,
+            save: 1,
+            correctPage: true,
+          });
+        };
+
+        await checkReview("initial");
+        expect(
+          await owner.evaluate(() =>
+            [sessionStorage, localStorage].some((store) =>
+              Object.values(store).some((value: string) =>
+                value.includes("Group reports by symptom."),
+              ),
+            ),
+          ),
+        ).toBe(false);
+
+        for (const width of [360, 710, 1280]) {
+          await owner.setViewportSize({ width, height: 800 });
+
+          await checkReview(String(width));
+
+          for (const colorScheme of ["dark", "light"]) {
+            await owner.emulateMedia({ colorScheme });
+            await checkReview(width + " " + colorScheme);
+            await save.click({ trial: true });
+            expect(
+              await save.evaluate((el: HTMLElement) => {
+                const box = el.getBoundingClientRect();
+
+                return (
+                  box.left >= 0 &&
+                  box.right <= window.innerWidth &&
+                  el.scrollWidth <= el.clientWidth + 1
+                );
+              }),
+            ).toBe(true);
+          }
+        }
+
+        await owner.emulateMedia({ forcedColors: "active" });
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "200%";
+        });
+        await review.press("Escape");
+        await button("Resume profile review").press("Enter");
+        await review.waitFor();
+        await save.press("Enter");
+        await owner
+          .getByRole("heading", { name: "@reports-web saved · Disabled" })
+          .waitFor();
+        await owner
+          .getByText(/No permissions, learning or schedules were enabled/)
+          .waitFor();
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      await server.close();
+    }
+  },
+  180000,
+);

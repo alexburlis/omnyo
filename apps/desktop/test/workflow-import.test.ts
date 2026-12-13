@@ -1,10 +1,18 @@
-import { mkdtemp, writeFile, chmod, symlink, rm } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  chmod,
+  symlink,
+  rm,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   parseWorkflowImportLink,
   readWorkflowImportFile,
+  readOrcaRole,
   WorkflowImportQueue,
   workflowImportDestination,
 } from "../src/workflow-import.js";
@@ -81,4 +89,32 @@ describe("native workflow intake", () => {
       await rm(directory, { recursive: true });
     }
   });
+});
+
+it("opens only the selected root's SOUL.md, without following links", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "omnyo-profile-test-"));
+
+  try {
+    const root = join(directory, "chosen");
+    await mkdir(root);
+    const role = join(root, "SOUL.md");
+    const privateFile = join(directory, "private.md");
+    await writeFile(privateFile, "excluded");
+    await writeFile(join(root, ".settings"), "excluded");
+    await expect(readOrcaRole(root)).rejects.toThrow();
+    await symlink(privateFile, role);
+    await expect(readOrcaRole(root)).rejects.toThrow();
+    await rm(role);
+    await writeFile(role, "Exact role.\r\n");
+    expect(await readOrcaRole(root)).toBe("Exact role.\r\n");
+    await writeFile(role, "Changed.");
+    expect(await readOrcaRole(root)).toBe("Changed.");
+    await writeFile(role, new Uint8Array([0xff]));
+    await expect(readOrcaRole(root)).rejects.toThrow();
+    await writeFile(role, new Uint8Array(256 * 1024 + 1));
+    await expect(readOrcaRole(root)).rejects.toThrow();
+    await expect(readOrcaRole("relative")).rejects.toThrow();
+  } finally {
+    await rm(directory, { recursive: true });
+  }
 });

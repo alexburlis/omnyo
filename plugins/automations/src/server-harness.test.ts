@@ -20,6 +20,7 @@ import { botAccessContract } from "./bot-access-contract.js";
 import { profileContract } from "./bot-profile-contract.js";
 import { botHomeContract } from "./bot-home-contract.js";
 import { openSeoRpcContract } from "./openseo-contract.js";
+import { profileRpcContract } from "./profile-contract.js";
 import { workflowRpcContract } from "./workflow-contract.js";
 import { AutomationEnvStore } from "./env-secrets.js";
 import { createAutomationService } from "./service.js";
@@ -121,7 +122,7 @@ const rpcMethods = [
   ...Object.keys(sourceRpc),
   ...Object.keys(profileContract),
   ...Object.keys(botHomeContract),
-  ...Object.keys(workflowRpcContract),
+  ...Object.keys({ ...workflowRpcContract, ...profileRpcContract }),
   ...Object.keys(openSeoRpcContract),
 ].sort();
 
@@ -298,6 +299,63 @@ function signalKinds(host: FakePluginHost) {
 }
 
 describe("automations server plugin harness", () => {
+  it("keeps ordinary CLI workflow installs independent of owner-only profiles", async () => {
+    const host = await bootAutomationsPlugin();
+
+    try {
+      const payload = {
+        schemaVersion: 1,
+        revision: 1,
+        title: "CLI test",
+        description: "Plain workflow",
+        skills: [],
+        inputs: [],
+        trigger: { kind: "manual" },
+        flow: { kind: "script-requirement", description: "Supply locally" },
+      };
+
+      const review = await host.harness.runCli([
+        "workflow",
+        "inspect",
+        "--text",
+        JSON.stringify(payload),
+        "--json",
+      ]);
+
+      expect(review.exitCode).toBe(0);
+      const { reviewId, packageDigest } = JSON.parse(review.stdout ?? "");
+
+      const saved = await host.harness.runCli([
+        "workflow",
+        "import",
+        "--project",
+        PROJECT_ID,
+        "--review",
+        reviewId,
+        "--digest",
+        packageDigest,
+        "--request",
+        "plain",
+        "--json",
+      ]);
+
+      expect(saved.exitCode).toBe(0);
+      expect(JSON.parse(saved.stdout ?? "")).toMatchObject({
+        projectId: PROJECT_ID,
+        automationId: null,
+        package: payload,
+      });
+      expect(
+        host.api.storage
+          .database()
+          .prepare("SELECT * FROM profile_import_revisions")
+          .all(),
+      ).toEqual([]);
+    } finally {
+      await host.harness.dispose();
+    }
+  });
+
   afterEach(() => {
     vi.useRealTimers();
   });

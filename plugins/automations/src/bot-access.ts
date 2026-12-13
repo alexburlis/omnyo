@@ -941,6 +941,13 @@ export function createBotAccess({
 
   return {
     handlers,
+    supports(operation: string) {
+      const source = inspect(operation);
+
+      return (
+        sourceReady(source) && source.pluginId === mapping(operation)?.pluginId
+      );
+    },
     resolveJob,
     prepare,
     verifyForExecution,

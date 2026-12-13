@@ -6,6 +6,7 @@ import { registerProfiles } from "./bot-profile.js";
 import { profileMigration } from "./bot-profile-store.js";
 import {
   createWorkflowImports,
+  profileIntakeHandlers,
   workflowImportMigration,
   workflowRevisionMigration,
   workflowCliBindingMigration,
@@ -19,6 +20,9 @@ import {
   workflowRpcContract,
   type WorkflowHandlers,
 } from "./workflow-contract.js";
+import { profileWorkspace } from "./profile-workspace.js";
+import { profileRpcContract } from "./profile-contract.js";
+import { profileImportMigration } from "./profile-import.js";
 import { publishAutomationChange } from "./realtime.js";
 import type { PluginApi, PluginAgentToolResult } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -119,6 +123,7 @@ export async function installAutomations(
     botScheduleMigration,
     botEventMigration,
     suggestionMigration,
+    profileImportMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -265,14 +270,22 @@ export async function installAutomations(
     },
   };
 
-  api.rpc.register(workflowRpcContract, {
-    ...workflowHandlers,
-    workflow_bind(input, context) {
-      if (input.bindings.source) requireWorkflowSetupClient(context);
+  api.rpc.register(
+    { ...workflowRpcContract, ...profileRpcContract },
+    {
+      ...workflowHandlers,
+      ...profileIntakeHandlers(
+        db,
+        workflowHandlers.workflow_install,
+        profileWorkspace(api, access),
+      ),
+      workflow_bind(input, context) {
+        if (input.bindings.source) requireWorkflowSetupClient(context);
 
-      return workflowHandlers.workflow_bind(input);
+        return workflowHandlers.workflow_bind(input);
+      },
     },
-  });
+  );
   const openSeoHandlers = setupRpcHandlers(openSeo.handlers);
   api.rpc.register(openSeoRpcContract, openSeoHandlers, {
     experimental_discoverable: false,

@@ -10,6 +10,8 @@ import {
   createFakePluginHost,
   createCleanupStack,
 } from "@omnyo/plugin-sdk/testing";
+import { webcrypto } from "node:crypto";
+import { profileRpcContract } from "./profile-contract.js";
 import { useComposer } from "@omnyo/plugin-sdk/app";
 import { ChatBot, messageBot } from "../bot-chat.js";
 import { BotEditor } from "../bot-editor.js";
@@ -18,6 +20,7 @@ import { BotProfiles } from "../bot-profiles.js";
 import { useBotProfiles } from "../use-bot-profiles.js";
 import { useState } from "react";
 import {
+  loadPluginApp,
   renderSlot,
   installTestPluginRuntime,
 } from "@omnyo/plugin-sdk/testing/app";
@@ -132,7 +135,7 @@ async function setup(directory?: BotSourceDirectory) {
         ? { routes: [route], syncs: [] }
         : { ok: true, value: [machine] },
     );
-    sdk.stub("threads.create", effects);
+    sdk.stub("threads.spawn", effects);
   }
 
   stub();
@@ -1250,5 +1253,241 @@ it("hands a private draft from a confirmed phone to the administrator without gr
   expect(
     await h.apply({ ...command, role: { ...role, handle: "other" } }),
   ).toMatchObject({ reason: "stale" });
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+async function openImportPanel() {
+  vi.stubGlobal("crypto", webcrypto);
+  const h = await setup();
+  h.host.harness.sdk.stub("hosts.list", async () => []);
+  const app = await loadPluginApp(() => import("../app.js"));
+  renderSlot(
+    { component: app.navPanels[0]!.component },
+    { subPath: "import" },
+    {
+      pluginId: "automations",
+      projectScope: { projectId: "web" },
+      rpc: Object.fromEntries(
+        ["workflow_options", ...Object.keys(profileRpcContract)].map(
+          (method) => [
+            method,
+            (input: unknown) => h.host.harness.callRpc(method, input, admin),
+          ],
+        ),
+      ),
+    },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Import or export a profile" }),
+  );
+  const select = screen.getByLabelText("Destination project");
+  await waitFor(() =>
+    expect(select.querySelector("option[value=web]")).toBeTruthy(),
+  );
+  fireEvent.change(select, { target: { value: "web" } });
+
+  const picker = screen.getByLabelText(
+    "Omnyo profile package or Markdown role",
+  );
+
+  await waitFor(() => expect(picker.matches(":disabled")).toBe(false));
+
+  return h;
+}
+
+async function uploadRole(filename: string, text: string) {
+  const picker = screen.getByLabelText(
+    "Omnyo profile package or Markdown role",
+  );
+
+  await waitFor(() => expect(picker.matches(":disabled")).toBe(false));
+
+  const bytes = new TextEncoder().encode(text);
+  fireEvent.change(picker, {
+    target: {
+      files: [
+        {
+          name: filename,
+          size: bytes.length,
+          arrayBuffer: async () => bytes.buffer,
+        },
+      ],
+    },
+  });
+
+  await screen.findByText(/Selected version/);
+}
+
+it("saves the reviewed Markdown role through the Bots import panel without a connected host", async () => {
+  const h = await openImportPanel();
+  const role = "R".repeat(4000);
+  await uploadRole("role.md", role);
+
+  const name = "N".repeat(100);
+  fireEvent.change(screen.getByLabelText("Profile name"), {
+    target: { value: name },
+  });
+  fireEvent.change(screen.getByLabelText("Handle without @"), {
+    target: { value: "triage" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Review profile" }));
+  await screen.findByText(role);
+  expect((await h.list()).profiles).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Save disabled draft" }));
+  await screen.findByRole("heading", { name: "@triage saved · Disabled" });
+  expect((await h.list()).profiles).toMatchObject([
+    {
+      state: "draft",
+      name,
+      role,
+      assignments: [{ bindings: [], local: emptyLocal() }],
+    },
+  ]);
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+it("reopens the same package, cancels a real conflict and exports an independent disabled copy", async () => {
+  const h = await openImportPanel();
+  const button = (name: string) => screen.getByRole("button", { name });
+
+  const choose = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  const pkg = {
+    schemaVersion: 1,
+    kind: "omnyo-profile",
+    packageId: "triage",
+    revision: 7,
+    profile: {
+      name: "Reports",
+      handle: "triage",
+      role: "Review reports.",
+      capabilities: ["issues.read"],
+      skills: [
+        {
+          id: "reports.sort",
+          sha256: "ac".repeat(32),
+          version: "1.0.2",
+          required: true,
+        },
+      ],
+      schedules: [
+        {
+          id: "morning",
+          hostTarget: "local",
+          trigger: {
+            kind: "weekly",
+            weekday: 1,
+            time: "09:00",
+            timezone: "Europe/Berlin",
+          },
+        },
+      ],
+    },
+  };
+
+  const upload = (value: typeof pkg) =>
+    uploadRole("reports.omnyoprofile", JSON.stringify(value));
+
+  await upload(pkg);
+  fireEvent.click(button("Review profile"));
+  await screen.findByText(/Required skills are missing/);
+  expect(screen.getByText(/Unsupported here/)).toBeTruthy();
+  expect(screen.getByText(/Disabled · Host local/)).toBeTruthy();
+  fireEvent.click(button("Save disabled draft"));
+  await screen.findByRole("heading", { name: "@triage saved · Disabled" });
+  fireEvent.click(button("Done"));
+  await upload(pkg);
+  fireEvent.click(button("Review profile"));
+  await screen.findByRole("heading", { name: "Previously imported" });
+
+  const [first] = (await h.list()).profiles;
+  await h.ok({
+    action: "update",
+    ...target(first!),
+    role: {
+      ...role,
+      name: "Reports",
+      handle: "triage",
+      role: "Local edit",
+      playbook: "Private playbook",
+    },
+  });
+
+  const incoming = {
+    ...pkg,
+    revision: 8,
+    profile: { ...pkg.profile, role: "Incoming edit" },
+  };
+
+  fireEvent.click(button("Change destination"));
+  choose("Workspace profile", first!.profileId);
+  await upload(incoming);
+  await screen.findByText(/Selected version 8/);
+  fireEvent.click(button("Review profile"));
+  await screen.findByLabelText("Choose role");
+  expect(button("Save disabled update").matches(":disabled")).toBe(true);
+  expect(screen.getByText("Local edit")).toBeTruthy();
+  expect(screen.getByText("Incoming edit")).toBeTruthy();
+  fireEvent.click(button("Keep existing"));
+  expect((await h.list()).profiles).toMatchObject([
+    { role: "Local edit", revision: 2 },
+  ]);
+  expect(document.activeElement).toBe(button("Import or export a profile"));
+
+  fireEvent.click(button("Import or export a profile"));
+  await upload(incoming);
+  fireEvent.click(button("Review profile"));
+  await screen.findByRole("heading", { name: "Two profiles share a handle" });
+  fireEvent.click(button("Save as a new profile"));
+  choose("Handle without @", "triage-web");
+  fireEvent.click(button("Review profile"));
+  await screen.findByRole("heading", { name: "Review disabled draft" });
+  fireEvent.click(button("Save disabled draft"));
+  await screen.findByRole("heading", { name: "@triage-web saved · Disabled" });
+  fireEvent.click(button("Done"));
+  await screen.findByRole("option", { name: /Update Reports \(@triage-web\)/ });
+
+  const profiles = (await h.list()).profiles;
+  expect(profiles).toHaveLength(2);
+  const copy = profiles.find((p) => p.handle === "triage-web")!;
+  expect(copy.profileId).not.toBe(first!.profileId);
+  expect(copy).toMatchObject({
+    name: "Reports",
+    state: "draft",
+    role: "Incoming edit",
+    playbook: "",
+    assignments: [{ bindings: [], local: emptyLocal() }],
+  });
+  choose("Workspace profile", copy.profileId);
+  fireEvent.click(button("Review export of @triage-web"));
+
+  const link = await screen.findByRole("link", {
+    name: "Download reviewed profile",
+  });
+
+  const text = decodeURIComponent(link.getAttribute("href")!.split(",")[1]!);
+  expect(JSON.parse(text)).toEqual({
+    ...incoming,
+    profile: { ...incoming.profile, handle: "triage-web" },
+  });
+
+  const db = h.host.api.storage.database();
+
+  const count = (table: string) =>
+    db
+      .prepare("SELECT count(*) FROM " + table)
+      .pluck()
+      .get();
+
+  expect(
+    [
+      "profile_import_revisions",
+      "bot_assignments",
+      "bot_grants",
+      "bot_schedules",
+      "automation_runs",
+    ].map(count),
+  ).toEqual([2, 2, 0, 0, 0]);
   expect(h.effects).not.toHaveBeenCalled();
 });

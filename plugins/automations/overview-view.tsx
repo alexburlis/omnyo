@@ -121,7 +121,7 @@ const WORKFLOW_DISCOVERY = [
     label: "Import a workflow",
     icon: "PackageReceive",
     description:
-      "Review an .omnyoworkflow file or pasted JSON before installing it.",
+      "Review a workflow file or pasted JSON, or import and export bot profiles.",
     byline: "File or paste",
     subPath: "import",
   },

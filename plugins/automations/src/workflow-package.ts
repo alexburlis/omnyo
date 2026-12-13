@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-export const WORKFLOW_PACKAGE_MAX_BYTES = 256 * 1024;
+import {
+  assertJsonLimits,
+  WORKFLOW_PACKAGE_MAX_BYTES,
+} from "./workflow-package-data.js";
+
+export { WORKFLOW_PACKAGE_MAX_BYTES };
 
 export const WORKFLOW_SHARE_ID = /^[a-f0-9]{32}$/;
 
@@ -167,41 +172,7 @@ export type WorkflowCapability =
   | "write-run-artifacts"
   | "replace-script-requirement";
 
-function assertJsonLimits(source: string): void {
-  const containers: (Set<string> | null)[] = [];
-
-  for (const match of source.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\]]/gs)) {
-    const token = match[0];
-
-    if (token === "{" || token === "[") {
-      if (containers.length === 16)
-        throw new Error("Workflow package nesting exceeds 16 levels.");
-      containers.push(token === "{" ? new Set() : null);
-      continue;
-    }
-
-    if (token === "}" || token === "]") {
-      containers.pop();
-      continue;
-    }
-
-    const members = containers.at(-1);
-
-    if (!members) continue;
-    let end = match.index + token.length;
-
-    while (/[ \t\r\n]/.test(source.charAt(end))) end += 1;
-
-    if (source.charAt(end) !== ":") continue;
-    const key: string = JSON.parse(token);
-
-    if (members.has(key))
-      throw new Error("Workflow package has a duplicate JSON key.");
-    members.add(key);
-  }
-}
-
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
 
   if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
@@ -350,7 +321,11 @@ export async function inspectWorkflowPackage(bytes: Uint8Array) {
   const executionBytes = utf8.encode(
     canonical({
       schemaVersion,
-      inputs: inputs.map(({ label: _, ...definition }) => definition),
+      inputs: inputs.map((input) => {
+        const { label: _, ...definition } = input;
+
+        return definition;
+      }),
       trigger,
       flow,
       skills: skills.map(({ id, body }) => ({ id, body })),

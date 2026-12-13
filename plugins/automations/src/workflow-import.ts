@@ -9,7 +9,18 @@ import {
   workflowPackageSchema,
   type WorkflowPackageV1,
 } from "./workflow-package.js";
-import type { PluginApi } from "@omnyo/plugin-sdk";
+import type {
+  PluginApi,
+  ExperimentalPluginRpcHandlersWithContext,
+} from "@omnyo/plugin-sdk";
+import type { profileRpcContract } from "./profile-contract.js";
+import { inspectProfileSource } from "./profile-package.js";
+import {
+  authorizeProfile,
+  createProfileImports,
+  type ProfileWorkspaceProvider,
+} from "./profile-import.js";
+import type { WorkflowHandlers } from "./workflow-contract.js";
 import { z } from "zod";
 import {
   workflowSourceSnapshot,
@@ -1221,6 +1232,33 @@ export function createWorkflowImports(
         text: decoder.decode(checked.canonicalBytes),
         packageDigest: checked.packageDigest,
       };
+    },
+  };
+}
+
+export function profileIntakeHandlers(
+  db: Db,
+  installWorkflow: WorkflowHandlers["workflow_install"],
+  workspace: ProfileWorkspaceProvider,
+): ExperimentalPluginRpcHandlersWithContext<typeof profileRpcContract> {
+  const profiles = createProfileImports(db, workspace);
+
+  return {
+    async workflow_profile_inspect(input, context) {
+      authorizeProfile(context);
+      const { manifest } = await inspectProfileSource(input);
+      authorizeProfile(context);
+
+      return manifest;
+    },
+    workflow_profile_status: profiles.status,
+    workflow_profile_options: profiles.options,
+    workflow_profile_review: profiles.review,
+    workflow_profile_export: profiles.exportProfile,
+    workflow_install(input, context) {
+      return "kind" in input
+        ? profiles.install(input, context)
+        : installWorkflow(input);
     },
   };
 }
