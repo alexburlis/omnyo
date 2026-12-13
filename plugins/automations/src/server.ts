@@ -39,6 +39,9 @@ import { botAccessMigration } from "./bot-access-store.js";
 import { mapping } from "./bot-operations.js";
 import { assignmentPolicy } from "./bot-access-policy.js";
 import { createBotAccess } from "./bot-access.js";
+import { botHomeMigration, createBotHomes } from "./bot-home.js";
+import { privateHomePorts } from "./private-ask.js";
+import { botHomeContract } from "./bot-home-contract.js";
 import { createBotsReader } from "./bots.js";
 import {
   closeAutomationRunForSettledThread,
@@ -53,6 +56,10 @@ import { sleep, sweepDueAutomations, SWEEP_INTERVAL_MS } from "./sweep.js";
 import { isTransientTurnFailure } from "./turn-failure.js";
 
 export default async function plugin(api: PluginApi) {
+  return installAutomations(api);
+}
+
+export async function installAutomations(api: PluginApi) {
   const settings = api.settings.define({
     scriptHostId: {
       type: "string",
@@ -83,6 +90,7 @@ export default async function plugin(api: PluginApi) {
     openSeoMigration,
     profileMigration,
     botAccessMigration,
+    botHomeMigration,
   ]);
   const pluginDataDir = pluginDataDirFromDb(db);
   await ingestLegacyImport({ api, db, pluginDataDir });
@@ -136,6 +144,12 @@ export default async function plugin(api: PluginApi) {
   );
 
   api.rpc.register(botAccessContract, access.handlers, {
+    experimental_discoverable: false,
+  });
+
+  const homes = createBotHomes(db, privateHomePorts(db, api, access));
+
+  api.rpc.register(botHomeContract, homes.handlers, {
     experimental_discoverable: false,
   });
 

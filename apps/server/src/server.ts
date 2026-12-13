@@ -1,3 +1,4 @@
+import { isPrivateBotThread } from "@omnyo/db";
 import {
   createBotOwnerDialog,
   type BotOwnerDialog,
@@ -992,6 +993,7 @@ export function createApp(
 
   registerThreadWorkRevisions(deps.db, deps.hub);
 
+  deps.hub.setPrivateThreadResolver((id) => isPrivateBotThread(deps.db, id));
   deps.hub.setResourceAccessResolver(
     (principal, kind, id) =>
       resourceAccessAllowed(deps.db, { principal, kind, id, action: "view" }),
@@ -2081,6 +2083,7 @@ export function createApp(
   registerMachineGitProvider(deps.db, githubApp);
 
   const pluginService = createPluginService({
+    privateAskDeps: deps,
     githubApp,
     machineEnrollments: getMachineEnrollmentService(deps),
     db: deps.db,
@@ -2345,6 +2348,8 @@ export function createApp(
 
   publicApi.post("/system/bot-access", botAccess.handle);
   publicApi.use("/plugins/*", botAccess.plugins);
+  publicApi.use("/threads/:id/attention", botAccess.plugins);
+  publicApi.use("/thread-attention", botAccess.plugins);
   registerProjectRoutes(publicApi, deps);
   registerPromptHistoryRoutes(publicApi, deps);
   registerThreadSectionRoutes(publicApi, deps);

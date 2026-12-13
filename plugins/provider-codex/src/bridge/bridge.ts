@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { rejectAmbientConfinement } from "./protected-ask.js";
 import { selectedSkillMentions } from "../selected-skill-mentions.js";
 import { createHash } from "node:crypto";
 import { open, realpath } from "node:fs/promises";
@@ -693,6 +694,9 @@ interface DecodedCodexOptions {
 function decodeCodexOptions(
   options: BridgeExecutionOptions,
 ): DecodedCodexOptions {
+  rejectAmbientConfinement(options.providerOptions);
+  rejectAmbientConfinement(options);
+
   const decoded = codexProviderOptionsSchema.parse(
     options.providerOptions ?? {},
   );

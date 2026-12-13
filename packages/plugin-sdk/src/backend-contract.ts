@@ -1330,6 +1330,42 @@ export type ProtectedPoolRoute =
     };
 
 export interface BotSubmissionApi {
+  readonly privateAsk?: {
+    policy: 3;
+    project(projectId: string): string | null;
+    source(projectId: string, id: string, revision: string): boolean;
+    obligations(threadId: string): string[];
+    account(scope: BotSourceScope): Promise<BotSourceEvidence>;
+    available(hostId: string): boolean;
+    prepare(
+      request: Omit<BotIntent, "storeId" | "route">,
+      selection: {
+        threadId: string | null;
+        hostId: string;
+        model: string;
+        reasoningLevel: string;
+        recordHost(hostIdentity: string): void;
+      },
+      current: () => boolean,
+      save: (receipt: BotReceipt, result: string, placement: string) => void,
+    ): Promise<BotIntent>;
+    release(
+      intent:
+        | BotIntent
+        | (Pick<
+            BotIntent,
+            | "operationKey"
+            | "workspaceId"
+            | "projectId"
+            | "assignmentId"
+            | "generation"
+            | "audience"
+            | "contextDigest"
+          > & {
+            route: Pick<BotIntent["route"], "hostId" | "hostIdentity">;
+          }),
+    ): Promise<"unused" | "removed">;
+  };
   submit(input: {
     intent: BotIntent;
     text: string;
@@ -2504,6 +2540,26 @@ export type BotSourceReader = (
 ) => Promise<{ state: "held" } | { state: "completed"; receiptId: string }>;
 
 export interface BotSourceDirectory {
+  registerPrivatePool?(pool: {
+    review(
+      accountId: string,
+      owner: string,
+      signal: AbortSignal,
+    ): Promise<{
+      accountIdentity: string;
+      revision: number;
+      label: string;
+      upstream: string;
+      validUntil: number;
+    }>;
+    send(
+      route: Extract<ProtectedPoolRoute, { kind: "included" }>,
+      instructions: string,
+      input: string,
+      reasoning: string,
+      signal: AbortSignal,
+    ): Promise<Response>;
+  }): void;
   /** Automations verifies the stored grant and assignment again at each protected boundary. */
   registerGrantVerifier?(
     verify: (

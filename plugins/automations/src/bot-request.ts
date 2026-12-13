@@ -59,5 +59,5 @@ export function prepareBotRequest(
     return reply;
   };
 
-  return { operationKey, send, inspect };
+  return { operationKey, intent, send, inspect };
 }

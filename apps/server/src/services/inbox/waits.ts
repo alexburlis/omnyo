@@ -5,6 +5,8 @@ import semverCoerce from "semver/functions/coerce.js";
 import semverGte from "semver/functions/gte.js";
 import {
   createQueuedThreadMessageInTransaction,
+  mayReceiveThreadCallback,
+  isPrivateBotThread,
   getLatestThreadSequence,
   listActiveBackgroundTaskCountsByThreadIds,
   threadWaitConditions,
@@ -570,6 +572,11 @@ export function registerWait(
 
   return db.transaction(
     (tx) => {
+      for (const sourceId of args.chats) {
+        if (!mayReceiveThreadCallback(tx, sourceId, args.threadId))
+          invalid(`Unknown chat: ${sourceId}`);
+      }
+
       const previous = findWaitsByKey(tx, {
         threadId: args.threadId,
         key: args.key,
@@ -1033,6 +1040,16 @@ export async function dispatchWake(
 
   if (initial === null || initial.status !== "live") return false;
 
+  const mayWake = (tx: DbQueryConnection) =>
+    !isPrivateBotThread(tx, initial.threadId) &&
+    listConditions(tx, [initial.id]).every(
+      (c) =>
+        c.kind !== "chat" ||
+        (!!c.target &&
+          mayReceiveThreadCallback(tx, c.target, initial.threadId)),
+    );
+
+  if (!mayWake(deps.db)) return false;
   const thread = getInboxThread(deps.db, initial.threadId);
 
   if (
@@ -1052,6 +1069,8 @@ export async function dispatchWake(
 
   const dispatched = deps.db.transaction(
     (tx) => {
+      if (!mayWake(tx)) return false;
+
       const claimed = claimWaitStatus(tx, {
         id: initial.id,
         generation: initial.generation,
@@ -1394,6 +1413,14 @@ export function routeMarkerDelivery(
 
   return db.transaction(
     (tx) => {
+      if (
+        args.senderThreadId &&
+        !mayReceiveThreadCallback(tx, args.senderThreadId, args.targetThreadId)
+      )
+        invalid(
+          "The wait marker in this message is unknown or belongs to another chat.",
+        );
+
       const waits = findWaitsByMarker(tx, marker).filter(
         (wait) => wait.threadId === args.targetThreadId,
       );

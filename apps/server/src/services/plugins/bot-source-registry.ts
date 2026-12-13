@@ -51,6 +51,12 @@ export function createBotSourceRegistry({
   >();
 
   const verifiers = new WeakMap<object, GrantVerifier>();
+
+  type Pool = Parameters<
+    NonNullable<BotSourceDirectory["registerPrivatePool"]>
+  >[0];
+
+  const pools = new WeakMap<object, Pool>();
   const readers = new WeakMap<object, BotSourceReader>();
   const publisher = "Omnyo";
 
@@ -131,9 +137,15 @@ export function createBotSourceRegistry({
     }
 
     let reader: BotSourceReader | undefined;
+    let pool: Pool | undefined;
     let verifier: GrantVerifier | undefined;
 
     const directory: BotSourceDirectory = {
+      registerPrivatePool(next) {
+        if (!trusted || row.id !== "account-pool" || pool)
+          throw new Error("Invalid private account owner.");
+        pool = next;
+      },
       registerGrantVerifier(next) {
         if (!trusted || row.id !== "automations" || verifier)
           throw new Error("Invalid bot grant owner.");
@@ -210,6 +222,8 @@ export function createBotSourceRegistry({
         source.artifact = digest;
         registrations.set(handle, { row: { ...row }, source });
 
+        if (pool) pools.set(handle, pool);
+
         if (reader) readers.set(handle, reader);
 
         if (verifier) verifiers.set(handle, verifier);
@@ -237,5 +251,13 @@ export function createBotSourceRegistry({
     return grant;
   };
 
-  return { candidate, prepareGrant };
+  function privatePool() {
+    const handle = active("account-pool").handle;
+
+    return handle && inspect("account-pool", "0.0.0").kind === "active"
+      ? pools.get(handle)
+      : undefined;
+  }
+
+  return { candidate, prepareGrant, privatePool, inspect };
 }

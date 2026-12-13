@@ -48,12 +48,81 @@ function createHarness(dataDir: string) {
 }
 
 afterEach(async () => {
-  await Promise.all(
-    temporaryRoots.splice(0).map((root) => removeTree(root)),
-  );
+  await Promise.all(temporaryRoots.splice(0).map((root) => removeTree(root)));
 });
 
 describe("personal workspace host entry", () => {
+  it("isolates empty directories by audience and operation, verifies resume and refuses foreign or dirty work", async () => {
+    const dataDir = await createDataDir();
+    await mkdir(dataDir, { recursive: true });
+    const harness = createHarness(dataDir);
+
+    const key = {
+      operationId: "34335ba1-029b-4ce8-918e-d6cee511dcd8",
+      hostId: "host",
+      workspaceId: "workspace",
+      projectId: "project",
+      assignmentId: "a",
+      generation: 1,
+      audience: "owner",
+    };
+
+    const first = await harness.experimental_call("protectedEmpty", {
+      key,
+      previous: null,
+    });
+
+    expect((await stat(first.path)).mode & 0o777).toBe(0o700);
+    expect(
+      await harness.experimental_call("protectedEmpty", {
+        key,
+        previous: first,
+      }),
+    ).toEqual(first);
+    await expect(
+      harness.experimental_call("protectedEmpty", { key, previous: null }),
+    ).rejects.toThrow();
+    const other = { ...key, audience: "other" };
+
+    const second = await harness.experimental_call("protectedEmpty", {
+      key: other,
+      previous: null,
+    });
+
+    expect(second.path).not.toEqual(first.path);
+    await expect(
+      harness.experimental_call("protectedEmpty", {
+        key: other,
+        previous: first,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      harness.experimental_call("retireProtectedEmpty", {
+        key,
+        previous: { ...first, identity: "foreign" },
+      }),
+    ).rejects.toThrow();
+    await writeFile(join(first.path, "keep"), "unsaved");
+    await expect(
+      harness.experimental_call("retireProtectedEmpty", {
+        key,
+        previous: first,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      harness.experimental_call("removeWorkspace", {
+        path: first.path,
+        pathKey: "other",
+      }),
+    ).rejects.toThrow();
+    expect(existsSync(join(first.path, "keep"))).toBe(true);
+    await harness.experimental_call("retireProtectedEmpty", {
+      key: other,
+      previous: second,
+    });
+    expect(existsSync(second.path)).toBe(false);
+  });
+
   it("kills processes still running inside a workspace before removing it", async ({
     skip,
   }) => {

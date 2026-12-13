@@ -1,3 +1,4 @@
+import { assertRetirableThreads } from "../../services/threads/thread-read-access.js";
 import { mergeSharedThreadSearch } from "../../services/threads/shared-thread-history.js";
 import {
   readableThreadScope,
@@ -983,6 +984,7 @@ export function registerThreadBaseRoutes(
 
     const dependents = deps.db.transaction((tx) => {
       const tree = listLifecycleThreadTree(tx, thread.id);
+      assertRetirableThreads(tx, tree);
       const cutoff = payload.archivedBefore;
 
       if (

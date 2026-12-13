@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   createQueuedThreadMessageInTransaction,
+  isPrivateBotThread,
   getQueuedThreadMessage,
   getThread,
   listThreadQuestions,
@@ -94,10 +95,21 @@ function answeringIdentity(
 export function threadAttentionSnapshot(
   deps: Pick<AppDeps, "db" | "hub">,
   ownerUserId?: string,
+  privateAccess = false,
 ) {
+  const visible = ({ threadId }: { threadId: string }) =>
+    privateAccess || !isPrivateBotThread(deps.db, threadId);
+
   return {
-    questions: listThreadQuestions(deps.db, undefined, false, ownerUserId),
-    callbacks: listThreadCallbacks(deps.db, undefined, ownerUserId),
+    questions: listThreadQuestions(
+      deps.db,
+      undefined,
+      false,
+      ownerUserId,
+    ).filter(visible),
+    callbacks: listThreadCallbacks(deps.db, undefined, ownerUserId).filter(
+      visible,
+    ),
   };
 }
 
@@ -106,17 +118,57 @@ export async function executeAttentionCommand(
   threadId: string,
   command: AttentionCommand,
   actor: InboxActor,
+  authority?:
+    | { kind: "interactive"; verified: () => boolean }
+    | { kind: "native"; invokingThreadId: string },
 ): Promise<ThreadAttentionResult> {
   const thread = getThread(deps.db, threadId);
 
   if (!thread || thread.deletedAt !== null)
     throw new ApiError(404, "invalid_request", "Chat not found");
 
+  const protectedThread = isPrivateBotThread(deps.db, threadId);
+
+  const checkOwner = () => {
+    if (
+      protectedThread &&
+      (actor.kind !== "owner" ||
+        authority?.kind !== "interactive" ||
+        !authority.verified())
+    )
+      ownerOnly("Confirm with the owner in Omnyo.");
+  };
+
+  if (protectedThread) {
+    const origin =
+      authority?.kind === "native" &&
+      authority.invokingThreadId === threadId &&
+      actor.kind === "thread" &&
+      actor.threadId === threadId;
+
+    if (
+      command.action === "answer" ||
+      command.action === "answers" ||
+      command.action === "skip" ||
+      !origin
+    )
+      checkOwner();
+
+    if (
+      (command.action === "open" &&
+        command.questions.some((q) => q.delegable)) ||
+      (command.action === "update" && command.question.delegable)
+    )
+      ownerOnly("Private questions cannot be delegated.");
+  }
+
   if (thread.archivedAt !== null)
     conflict("Questions and callbacks belong to a visible, unarchived chat");
 
   if (command.action === "open") {
-    const ownerThread = resolveQuestionOwnerThread(deps, thread);
+    const ownerThread = protectedThread
+      ? null
+      : resolveQuestionOwnerThread(deps, thread);
 
     if (ownerThread !== null) {
       const delivered = await queueChildThreadQuestion(deps, {
@@ -311,6 +363,7 @@ export async function executeAttentionCommand(
           ]
         : command.answers,
       answeringIdentity(actor, command.delegation),
+      checkOwner,
     );
 
     if (resolution.retried) {
@@ -517,6 +570,7 @@ async function resolveQuestions(
   thread: { id: string; status: string },
   entries: readonly QuestionResolution[],
   answeredBy: ThreadQuestionAnsweredBy,
+  recheck: () => void,
 ): Promise<{
   questions: ThreadQuestion[];
   delivery: ThreadQuestion | null;
@@ -594,14 +648,22 @@ async function resolveQuestions(
       validateQuestionAnswer(question, resolution.answer);
   }
 
-  const execution = current.some(({ resolution }) => resolution.answer !== null)
-    ? await buildExecutionOptions(deps, {}, { threadId: thread.id })
-    : null;
+  const protectedReply = isPrivateBotThread(deps.db, thread.id);
+
+  const execution =
+    !protectedReply &&
+    current.some(({ resolution }) => resolution.answer !== null)
+      ? await buildExecutionOptions(deps, {}, { threadId: thread.id })
+      : null;
 
   const text = questionAnswerMessage(current, answeredBy);
 
   const questions = deps.db.transaction(
     (tx) => {
+      recheck();
+
+      if (protectedReply !== isPrivateBotThread(tx, thread.id))
+        conflict("Private destination changed.");
       const latest = read(tx);
       const settled: ThreadQuestion[] = [];
 
@@ -653,12 +715,12 @@ async function resolveQuestions(
           tx
             .update(threadQuestions)
             .set(
-              answer === null || queue === null
+              answer === null
                 ? { state: "skipped", updatedAt: now }
                 : {
                     state: "answered",
                     answer: JSON.stringify(answer),
-                    queuedMessageId: queue.id,
+                    queuedMessageId: queue?.id ?? null,
                     answeredBy: JSON.stringify(answeredBy),
                     updatedAt: now,
                   },
@@ -686,6 +748,7 @@ async function dispatchQuestionAnswer(
   deps: AppDeps,
   question: ThreadQuestion,
 ): Promise<void> {
+  if (isPrivateBotThread(deps.db, question.threadId)) return;
   const queuedMessageId = question.queuedMessageId;
 
   if (

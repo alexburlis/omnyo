@@ -793,6 +793,11 @@ const PLUGIN_HOST_CALL_MAX_TIMEOUT_MS = 30 * 60_000;
 
 export function createPluginApi(options: {
   botSources?: PluginApi["experimental_botSources"];
+  privateAsk?:
+    | ReturnType<
+        typeof import("../threads/private-ask.js").createPrivateAskRuntime
+      >
+    | undefined;
   verifiedBuild?: () => string | null;
   githubApp?: import("../github-app/provider.js").GitHubAppTokenProvider;
   pluginId: string;
@@ -2066,6 +2071,15 @@ export function createPluginApi(options: {
   const api: PluginApi = {
     ...(botSources && {
       experimental_botSources: {
+        registerPrivatePool(pool) {
+          assertLive();
+
+          if (isActive() || !botSources.registerPrivatePool)
+            throw new Error(
+              "Register the private account owner during initialization.",
+            );
+          botSources.registerPrivatePool(pool);
+        },
         registerGrantVerifier(verify) {
           assertLive();
 
@@ -2126,7 +2140,9 @@ export function createPluginApi(options: {
           experimental_botRoute(sessionId: string) {
             assertLive();
 
-            const route = botLedger.poolRoute(sessionId);
+            const route =
+              options.privateAsk?.route(sessionId) ??
+              botLedger.poolRoute(sessionId);
 
             if (route) verifiedRegistration("account-pool");
 
@@ -2154,7 +2170,8 @@ export function createPluginApi(options: {
                 );
               botLedger.pause(
                 requestId,
-                () => {
+                (id) => {
+                  if (options.privateAsk?.stop(id)) return;
                   throw new ApiError(
                     409,
                     "bot_policy_hold",
@@ -2165,10 +2182,19 @@ export function createPluginApi(options: {
               );
             },
           },
-          experimental_botSubmissions: closedBotSubmissions(
-            botLedger,
-            () => verifiedCaller("automations").actor,
-          ),
+          experimental_botSubmissions:
+            options.privateAsk?.bind(() => {
+              const active = checkedCaller();
+
+              if (active?.surface !== "app" || active.user?.role !== "owner")
+                throw new Error("Open private Ask from the owner app.");
+
+              return verifiedCaller("automations");
+            }) ??
+            closedBotSubmissions(
+              botLedger,
+              () => verifiedCaller("automations").actor,
+            ),
         }
       : {}),
     ...(pluginId === "omnyo--chat-importer"
@@ -2249,7 +2275,18 @@ export function createPluginApi(options: {
       getThreadOwnerUserId(threadId) {
         assertLive();
 
-        return getThread(options.db, threadId)?.ownerUserId ?? null;
+        const thread = getThread(options.db, threadId);
+
+        if (thread?.protectionDigest || thread?.protectionScopeJson) {
+          if (
+            pluginId !== "account-pool" ||
+            options.privateAsk?.route(threadId)?.kind !== "included"
+          )
+            return null;
+          verifiedRegistration("account-pool");
+        }
+
+        return thread?.ownerUserId ?? null;
       },
     },
     experimental_aiServices,

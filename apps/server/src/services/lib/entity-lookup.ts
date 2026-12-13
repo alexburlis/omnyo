@@ -1,4 +1,6 @@
 import {
+  isPrivateBotThread,
+  isPrivateEnvironment,
   getEnvironment,
   getHost,
   getNonDestroyedHost,
@@ -307,6 +309,7 @@ function requireThread(
 
   if (
     !thread ||
+    (ownerUserId !== undefined && isPrivateBotThread(db, threadId)) ||
     !matchesAccess(db, ownerUserId, "thread", threadId, thread.ownerUserId)
   ) {
     throw new ApiError(404, "thread_not_found", "Thread not found");
@@ -337,7 +340,7 @@ export function requireEnvironment(
 ): EnvironmentRow {
   const environment = getEnvironment(db, environmentId);
 
-  if (!environment) {
+  if (!environment || isPrivateEnvironment(environmentId)) {
     throw new ApiError(404, "environment_not_found", "Environment not found");
   }
 

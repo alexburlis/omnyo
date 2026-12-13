@@ -27,6 +27,8 @@
     "bot-profiles.tsx",
     "bots-sidebar.tsx",
     "use-bot-profiles.ts",
+    "bot-home.tsx",
+    "bot-home-picker.tsx",
     "automations.stories.tsx",
     "detail-view.tsx",
     "metadata.tsx",

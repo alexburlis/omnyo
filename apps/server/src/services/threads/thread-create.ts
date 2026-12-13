@@ -1,3 +1,4 @@
+import { isPrivateBotThread } from "@omnyo/db";
 import { beginInboxAdmission, endInboxAdmission } from "../inbox/admission.js";
 import { requestThreadStorageDeletion } from "./thread-lifecycle.js";
 import { seedThreadSessionOptionSelections } from "./thread-session-options.js";
@@ -483,6 +484,8 @@ function requireLiveSourceThread(
     sourceThreadId: string;
   },
 ): Thread {
+  if (isPrivateBotThread(deps.db, args.sourceThreadId))
+    throw new ApiError(400, "invalid_request", "sourceThreadId not found");
   const sourceThread = getThread(deps.db, args.sourceThreadId);
 
   if (sourceThread === null) {
@@ -900,6 +903,7 @@ export async function createThreadFromRequest(
     providerInput?: ThreadCreateServiceRequestInput["input"];
     forkSourceEnvironmentId?: string;
     acceptQueuedFirstPrompt?: AcceptQueuedFirstPrompt;
+    privateId?: string;
   } = {},
 ) {
   for (const id of [
@@ -961,6 +965,12 @@ export async function createThreadFromRequest(
 
   const hierarchyParentThreadId =
     originKind === null ? requestInput.parentThreadId : undefined;
+
+  if (
+    hierarchyParentThreadId &&
+    isPrivateBotThread(deps.db, hierarchyParentThreadId)
+  )
+    throw new ApiError(404, "thread_not_found", "Thread not found");
 
   const parentThread = hierarchyParentThreadId
     ? assertValidParentThread(deps, {
@@ -1167,8 +1177,17 @@ export async function createThreadFromRequest(
     }
   }
 
-  const resolvedEnvironment =
-    requestedEnvironment.type === "provider"
+  const isolated =
+    options.privateId &&
+    options.acceptQueuedFirstPrompt &&
+    requestedEnvironment.type === "reuse" &&
+    requestedEnvironment.environmentId === options.privateId
+      ? getEnvironment(deps.db, options.privateId)
+      : null;
+
+  const resolvedEnvironment = isolated
+    ? { type: "reuse" as const, environment: isolated }
+    : requestedEnvironment.type === "provider"
       ? null
       : resolveStableThreadRequestEnvironment(deps, {
           environment: requestedEnvironment,
@@ -1327,12 +1346,19 @@ export async function createThreadFromRequest(
     },
   );
 
-  const { environmentId, environmentIntent } =
-    await resolveThreadEnvironmentPlacement(deps, {
-      ownerUserId,
-      projectId: request.projectId,
-      requestedEnvironment: request.environment,
-    });
+  const { environmentId, environmentIntent } = isolated
+    ? {
+        environmentId: isolated.id,
+        environmentIntent: {
+          type: "reuse" as const,
+          environmentId: isolated.id,
+        },
+      }
+    : await resolveThreadEnvironmentPlacement(deps, {
+        ownerUserId,
+        projectId: request.projectId,
+        requestedEnvironment: request.environment,
+      });
 
   const placedHostId = hostIdForEnvironmentIntent(deps, environmentIntent);
 
@@ -1431,7 +1457,7 @@ export async function createThreadFromRequest(
 
     thread = getThreadSafe(deps, accepted.threadId);
 
-    if (!accepted.created) {
+    if (!accepted.created || options.privateId) {
       return thread;
     }
   }

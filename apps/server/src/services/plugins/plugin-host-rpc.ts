@@ -77,6 +77,7 @@ export async function callPluginHostRpc(
     signal?: AbortSignal;
     timeoutMs?: number;
     artifact: PluginHostArtifactSnapshot;
+    omitContributedEnvironment?: true;
   },
 ): Promise<unknown> {
   const method = args.contract[args.method];
@@ -100,10 +101,12 @@ export async function callPluginHostRpc(
     timeoutMs: timeoutMs + HOST_RPC_TRANSPORT_GRACE_MS,
     command: {
       type: "plugin.host.call",
-      contributedEnv: await resolveHostEnvironment(deps, {
-        hostId: args.hostId,
-        projectId: null,
-      }),
+      contributedEnv: args.omitContributedEnvironment
+        ? []
+        : await resolveHostEnvironment(deps, {
+            hostId: args.hostId,
+            projectId: null,
+          }),
       pluginId: args.pluginId,
       generation: args.artifact.generation,
       artifact: {

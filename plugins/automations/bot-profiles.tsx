@@ -449,7 +449,23 @@ function Directory({
               : "Active"}{" "}
           · Private · {name}
         </p>
-        <p>Ask unavailable. No background usage.</p>
+        {selected && (
+          <Button
+            className="min-h-11"
+            onClick={() =>
+              go(
+                [
+                  "home",
+                  selected.projectId,
+                  selected.assignmentId,
+                  selected.generation,
+                ].join("/"),
+              )
+            }
+          >
+            Open private home
+          </Button>
+        )}
         {status}
         {sources}
         {selected ? (

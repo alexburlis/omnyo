@@ -109,12 +109,14 @@ function setCookie(c: Context, value: string) {
   );
 }
 
+type ActionRequest = { get(key: string): unknown };
+
 const actions = new WeakMap<
-  Context,
+  ActionRequest,
   () => ExperimentalHumanActionContext | null
 >();
 
-export function humanActionContext(c: Context) {
+export function humanActionContext(c: ActionRequest) {
   return actions.get(c)?.() ?? null;
 }
 

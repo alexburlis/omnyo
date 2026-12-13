@@ -8,6 +8,7 @@ import {
   getProject,
   getThread,
   markThreadDeleted,
+  markProjectDeleted,
   markThreadStorageDeleted,
 } from "@omnyo/db";
 import { eq } from "drizzle-orm";
@@ -66,6 +67,54 @@ function waitForStorageDelete(harness: TestAppHarness, threadId: string) {
 }
 
 describe("repeated thread storage deletion", () => {
+  it("holds the whole project and lifecycle tree when a private child is acquired after preview", async () => {
+    await withTestHarness(async (h) => {
+      const { project, environment } = seedHostProject(h);
+      const args = { projectId: project.id, environmentId: environment.id };
+      const root = seedThread(h.deps, args);
+
+      const child = seedThread(h.deps, {
+        ...args,
+        lifecycleOwnerThreadId: root.id,
+      });
+
+      h.db
+        .update(threads)
+        .set({ archivedAt: 1 })
+        .where(eq(threads.projectId, project.id))
+        .run();
+      h.db.$client
+        .prepare(
+          "UPDATE threads SET protection_scope_json=?, protection_digest=? WHERE id=?",
+        )
+        .run('{"audience":"private"}', "scope", child.id);
+
+      for (const extra of [{}, { archivedBefore: Date.now() }]) {
+        const reply = await h.app.request("/api/v1/threads/" + root.id, {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ childThreadsConfirmed: true, ...extra }),
+        });
+
+        expect(reply.status).toBe(409);
+        expect(await reply.text()).toContain("retention_changed");
+      }
+
+      expect(() => beginProjectDeletion(h.deps, args)).toThrow("private");
+      expect(getProject(h.db, project.id)?.deletedAt).toBeNull();
+      markProjectDeleted(h.db, h.hub, args);
+      await expect(advanceProjectDeletion(h.deps, args)).rejects.toThrow(
+        "private",
+      );
+
+      for (const member of [root, child])
+        expect(getThread(h.db, member.id)?.deletedAt).toBeNull();
+      markThreadDeleted(h.db, h.hub, { threadId: child.id });
+      await runThreadLifecycleSweep(h.deps);
+      expect(getThread(h.db, child.id)?.storageDeletedAt).toBeNull();
+      expect(storageDeleteThreadIds(h)).toEqual([]);
+    });
+  });
   it("keeps Antigravity histories because an identity alone cannot prove exclusive use", async () => {
     await withTestHarness(async (harness) => {
       const { project, environment, host } = seedHostProject(harness);

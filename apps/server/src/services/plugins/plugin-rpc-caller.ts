@@ -16,7 +16,7 @@ export interface PluginRpcCallerCredential {
 }
 
 export type PluginRpcCallerResolution =
-  | { ok: true; caller: ExperimentalPluginRpcCaller }
+  | { ok: true; caller: ExperimentalPluginRpcCaller; invokingThreadId?: string }
   | { ok: false };
 
 export interface PluginRpcCallerRegistry {

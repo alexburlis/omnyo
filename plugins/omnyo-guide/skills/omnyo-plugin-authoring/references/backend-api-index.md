@@ -476,6 +476,9 @@ Read the installed declarations for exact current signatures.
   any of the given directories, before removing them; one process listing per
   call
 - `experimental_nativeRootsHostContract`
+- `experimental_privateAskHostContract` binds a private Codex turn to its reviewed request, deadline and verified directory. The host returns a tool-free request for Core to check before sending through Account Pooler.
+- `experimental_launchBotAttempt` checks the host and directory fence before starting a protected worker. Pass the caller's abort signal and await the worker's exit before releasing its workspace.
+- `experimental_privateWorkspaceHostContract` uses a `ProtectedDirectoryKey` to bind a private directory to its host, workspace, project, assignment, generation, audience and operation. `protectedEmpty` returns a `ProtectedDirectory` with the verified path and identity. Pass that result to `retireProtectedEmpty`, which checks ownership and refuses to remove a changed or nonempty directory.
 - `experimental_nativeRootsResolveInputSchema`
 - `experimental_nativeRootsResolveOutputSchema`
 - `experimental_readProcessIdentity` — a PID's command line and start time,

@@ -25,6 +25,7 @@ import type { ApprovalsReviewer } from "./generated/codex-app-server/schema/v2/A
 import { mapOmnyoReasoningLevelToCodex } from "./models.js";
 
 export type CodexSessionOptions = {
+  executionConfinement?: import("./bridge/protected-ask.js").ExecutionConfinement;
   model?: string;
   serviceTier?: ServiceTier;
   reasoningLevel?: ReasoningLevel;
@@ -680,7 +681,9 @@ function combineWorkspaceWriteRoots(
 export function shouldCaptureWorkspaceWriteGitRoots(
   options: CodexSessionOptions,
 ): boolean {
-  return options.permissionScope === "workspace";
+  return (
+    !options.executionConfinement && options.permissionScope === "workspace"
+  );
 }
 
 function toCodexApprovalsReviewer(
@@ -747,10 +750,28 @@ function assertCodexSandboxAllowed(
   }
 }
 
+function confinedApprovals(
+  control: CodexSandboxControl,
+): CodexApprovalSettings {
+  if (
+    control.kind !== "sandbox" ||
+    control.workspaceNetworkAccess ||
+    (control.allowedSandboxModes &&
+      !control.allowedSandboxModes.includes("read-only"))
+  )
+    throw new Error(
+      "Select an isolated Codex route with read-only permissions.",
+    );
+
+  return { approvalPolicy: "never", approvalsReviewer: "user" };
+}
+
 export function toCodexThreadPermissionSettings(
   options: CodexSessionOptions,
   control: CodexSandboxControl,
 ): CodexThreadPermissionSettings {
+  if (options.executionConfinement)
+    return { ...confinedApprovals(control), sandbox: "read-only" };
   const approvals = toCodexApprovalSettings(options);
 
   if (control.kind === "profile") {
@@ -774,6 +795,19 @@ export function toCodexThreadPermissionSettings(
 export function toCodexPermissionSettings(
   args: ToCodexPermissionSettingsArgs,
 ): CodexPermissionSettings {
+  if (args.options.executionConfinement) {
+    if (
+      args.additionalWorkspaceWriteRoots.length ||
+      args.gitWritableRoots.length
+    )
+      throw new Error("Private Ask cannot grant writable roots.");
+
+    return {
+      ...confinedApprovals(args.sandboxControl),
+      sandboxPolicy: { type: "readOnly", networkAccess: false },
+    };
+  }
+
   const approvals = toCodexApprovalSettings(args.options);
   const control = args.sandboxControl;
 
@@ -909,6 +943,16 @@ export function codexSupportsAgentsEnabled(
 export function buildCodexConfig(
   args: BuildCodexConfigArgs,
 ): { [key in string]?: JsonValue } | undefined {
+  if (args.options?.executionConfinement)
+    return {
+      "agents.enabled": false,
+      "features.multi_agent_v2": false,
+      "memories.use_memories": false,
+      "memories.generate_memories": false,
+      "features.shell_tool": false,
+      web_search: "disabled",
+      "shell_environment_policy.inherit": "none",
+    };
   const config: { [key in string]?: JsonValue } = {};
 
   for (const name of OMNYO_CONTEXT_ENV_NAMES) {

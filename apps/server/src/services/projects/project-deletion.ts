@@ -1,3 +1,5 @@
+import { assertNoPrivatePlacement } from "../environments/bot-placement.js";
+import { assertRetirableThreads } from "../threads/thread-read-access.js";
 import { purgeHistoryCacheThread } from "../threads/history-cache-writer.js";
 import {
   requestEnvironmentRemoval,
@@ -77,12 +79,14 @@ function tombstoneProjectThreadsForDeletion(
 
   const result = deps.db.transaction(
     (tx) => {
+      const threadsForDeletion = listProjectDeletionThreads(tx, args);
+      assertNoPrivatePlacement(tx, args.projectId);
+      assertRetirableThreads(tx, threadsForDeletion);
       markProjectDeleted(tx, notificationBuffer, {
         projectId: args.projectId,
       });
 
       const deletedThreads: Thread[] = [];
-      const threadsForDeletion = listProjectDeletionThreads(tx, args);
 
       for (const thread of threadsForDeletion) {
         if (thread.deletedAt === null) {
@@ -199,6 +203,9 @@ export async function advanceProjectDeletion(
   const projectThreads = listProjectDeletionThreads(deps.db, {
     projectId: args.projectId,
   });
+
+  assertNoPrivatePlacement(deps.db, args.projectId);
+  assertRetirableThreads(deps.db, projectThreads);
 
   for (const thread of projectThreads) {
     const environment = thread.environmentId

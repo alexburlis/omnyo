@@ -35,6 +35,16 @@ import { audienceForEnvironment } from "./audience.js";
 import { hostPathContains, hostPathEquals } from "./host-path-sql.js";
 import { threadHoldsWorkspaceLease } from "./plugin-thread-workspace-releases.js";
 
+export const privateEnvironmentPrefix = "env_bot_";
+
+export function isPrivateEnvironment(id: string) {
+  return id.startsWith(privateEnvironmentPrefix);
+}
+
+export const privateEnvironmentFilter = sql`substr(${environments.id},1,${privateEnvironmentPrefix.length}) = ${privateEnvironmentPrefix}`;
+
+const ordinaryEnvironment = sql`not (${privateEnvironmentFilter})`;
+
 type EnvironmentReadConnection = DbConnection | DbTransaction;
 
 type EnvironmentWriteConnection = DbConnection | DbTransaction;
@@ -201,6 +211,7 @@ export function listEnvironments(
   filters: ListEnvironmentsFilters = {},
 ) {
   const conditions = [
+    ordinaryEnvironment,
     filters.projectId === undefined
       ? undefined
       : eq(environments.projectId, filters.projectId),
@@ -328,6 +339,7 @@ export function markHostEnvironmentsLeftOnMachine(
     .where(
       and(
         eq(environments.hostId, args.hostId),
+        ordinaryEnvironment,
         or(
           ne(environments.status, "destroyed"),
           inArray(environments.teardownStatus, ["running", "failed"]),
@@ -688,7 +700,7 @@ export function getPreparingEnvironment(
     db
       .select()
       .from(environments)
-      .where(eq(environments.ownerThreadId, threadId))
+      .where(and(ordinaryEnvironment, eq(environments.ownerThreadId, threadId)))
       .get() ?? null
   );
 }
@@ -774,6 +786,7 @@ export function listProviderLifecycleEnvironments(
     .where(
       and(
         eq(environments.environmentProviderId, providerId),
+        ordinaryEnvironment,
         sql`not (${environments.ownerThreadId} is null and ${environments.teardownStatus} is 'failed' and ${environments.teardownMessage} is ${blocked.teardownMessage} and ${environments.environmentProviderPluginId} is not ${blocked.pluginId})`,
         or(
           isNull(environments.ownerThreadId),

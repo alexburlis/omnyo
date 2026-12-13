@@ -1,3 +1,4 @@
+import { isPrivateBotThread } from "@omnyo/db";
 import { listOpenFailures, updateFailure } from "../inbox/store.js";
 import { advanceEnvironmentProvisioning } from "../environments/environment-engine.js";
 import { audienceForThread, audienceForUser } from "../../ws/audience.js";
@@ -1590,6 +1591,8 @@ export function settleThreadStorageDeleteCommandResult(
     return emptyCommandResultSideEffects();
   }
 
+  if (isPrivateBotThread(args.deps.db, args.command.threadId))
+    return emptyCommandResultSideEffects();
   settleDanglingBackgroundTasksForStoppedThreadInTransaction(args.deps, {
     threadId: args.command.threadId,
   });
@@ -1663,6 +1666,7 @@ export function requestThreadStorageDeletion(
   thread: Pick<Thread, "environmentId" | "id">,
   environment: { hostId: string; id: string } | null,
 ): void {
+  if (isPrivateBotThread(deps.db, thread.id)) return;
   deps.pendingInteractions.interruptPendingInteractionsForThreadIds({
     threadIds: [thread.id],
     reason: "thread-deleted",
@@ -1724,68 +1728,70 @@ export function requestThreadStorageDeletion(
   }
 
   void withThreadStorageDeleteSlot(environment.hostId, () =>
-    runLiveHostCommand(deps, {
-      command: buildThreadStorageDeleteCommand({
-        nativeSessions: deletedThreadNativeSessions(
-          deps.db,
-          thread.id,
-          environment.hostId,
-        ),
-        environmentId: environment.id,
-        threadId: thread.id,
-      }),
-      hostId: environment.hostId,
-      timeoutMs: LIVE_DAEMON_COMMAND_TIMEOUT_MS,
-    })
-      .then(() => {
-        if (heldByRetention) {
-          deps.logger.info(
-            hostLogFields,
-            "Thread storage deletion finished after its retention receipt was removed",
-          );
-        }
-      })
-      .catch((error) => {
-        if (
-          isHostUnavailableApiError(error) &&
-          !deps.hub.hasDaemonForHost(environment.hostId)
-        ) {
-          threadStorageDeletionWaits.set(thread.id, {
-            hostId: environment.hostId,
-            kind: "host",
-          });
-          deps.logger.warn(
-            { ...hostLogFields, err: error },
-            "Thread storage deletion is waiting for its host to reconnect",
-          );
+    isPrivateBotThread(deps.db, thread.id)
+      ? Promise.resolve()
+      : runLiveHostCommand(deps, {
+          command: buildThreadStorageDeleteCommand({
+            nativeSessions: deletedThreadNativeSessions(
+              deps.db,
+              thread.id,
+              environment.hostId,
+            ),
+            environmentId: environment.id,
+            threadId: thread.id,
+          }),
+          hostId: environment.hostId,
+          timeoutMs: LIVE_DAEMON_COMMAND_TIMEOUT_MS,
+        })
+          .then(() => {
+            if (heldByRetention) {
+              deps.logger.info(
+                hostLogFields,
+                "Thread storage deletion finished after its retention receipt was removed",
+              );
+            }
+          })
+          .catch((error) => {
+            if (
+              isHostUnavailableApiError(error) &&
+              !deps.hub.hasDaemonForHost(environment.hostId)
+            ) {
+              threadStorageDeletionWaits.set(thread.id, {
+                hostId: environment.hostId,
+                kind: "host",
+              });
+              deps.logger.warn(
+                { ...hostLogFields, err: error },
+                "Thread storage deletion is waiting for its host to reconnect",
+              );
 
-          return;
-        }
+              return;
+            }
 
-        if (isThreadStorageRetentionRefusal(error)) {
-          threadStorageDeletionWaits.set(thread.id, {
-            kind: "retention",
-            retryAt: Date.now() + THREAD_STORAGE_RETENTION_RETRY_MS,
-          });
+            if (isThreadStorageRetentionRefusal(error)) {
+              threadStorageDeletionWaits.set(thread.id, {
+                kind: "retention",
+                retryAt: Date.now() + THREAD_STORAGE_RETENTION_RETRY_MS,
+              });
 
-          if (!heldByRetention) {
-            deps.logger.info(
-              {
-                ...hostLogFields,
-                retryAfterMs: THREAD_STORAGE_RETENTION_RETRY_MS,
-              },
-              "Thread storage deletion is held by a retention receipt",
+              if (!heldByRetention) {
+                deps.logger.info(
+                  {
+                    ...hostLogFields,
+                    retryAfterMs: THREAD_STORAGE_RETENTION_RETRY_MS,
+                  },
+                  "Thread storage deletion is held by a retention receipt",
+                );
+              }
+
+              return;
+            }
+
+            deps.logger.warn(
+              { err: error, threadId: thread.id },
+              "Thread storage deletion command failed",
             );
-          }
-
-          return;
-        }
-
-        deps.logger.warn(
-          { err: error, threadId: thread.id },
-          "Thread storage deletion command failed",
-        );
-      }),
+          }),
   ).finally(() => {
     inFlightThreadRpcGuard.release(thread.id, "thread.storage.delete");
   });

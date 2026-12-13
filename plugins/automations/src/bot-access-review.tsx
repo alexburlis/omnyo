@@ -320,6 +320,7 @@ export function AccessRequestEditor({
     { id: string; name: string }[] | "error" | null
   >(null);
 
+  const ask = operation === "private.ask";
   const local = operation === "memory.read";
   const listMemories = useEffectEvent(() => memories?.());
   useEffect(() => {
@@ -363,18 +364,24 @@ export function AccessRequestEditor({
             scope: {
               ...request.scope,
               operation,
-              purpose: String(values.get("purpose")),
+              purpose: ask ? "private-ask" : String(values.get("purpose")),
               hostId: String(values.get("hostId") ?? request.scope.hostId),
-              rule: rules
-                ? selectedRule
-                  ? { id: selectedRule.id, revision: selectedRule.revision }
-                  : null
-                : request.scope.rule,
+              rule: ask
+                ? null
+                : rules
+                  ? selectedRule
+                    ? { id: selectedRule.id, revision: selectedRule.revision }
+                    : null
+                  : request.scope.rule,
               accountId: local ? "workspace" : String(values.get("accountId")),
-              organizationId: local
+              organizationId: ask
+                ? "account-pool"
+                : local
+                  ? request.projectId
+                  : String(values.get("organizationId")),
+              resourceId: ask
                 ? request.projectId
-                : String(values.get("organizationId")),
-              resourceId: String(values.get("resourceId")),
+                : String(values.get("resourceId")),
             },
           });
 
@@ -408,17 +415,24 @@ export function AccessRequestEditor({
           ))}
         </select>
       </label>
-      <label className="block">
-        Purpose
-        <Input
-          name="purpose"
-          className="min-h-11"
-          defaultValue={request.scope.purpose}
-          required
-          maxLength={500}
-          pattern=".*\S.*"
-        />
-      </label>
+      {ask ? (
+        <p>
+          Private Ask uses one included Codex account for this project. Only a
+          separate Ask can start a turn.
+        </p>
+      ) : (
+        <label className="block">
+          Purpose
+          <Input
+            name="purpose"
+            className="min-h-11"
+            defaultValue={request.scope.purpose}
+            required
+            maxLength={500}
+            pattern=".*\S.*"
+          />
+        </label>
+      )}
       {hosts && hosts.length > 1 && (
         <label>
           Host
@@ -432,7 +446,7 @@ export function AccessRequestEditor({
           </select>
         </label>
       )}
-      {!!rules?.length && (
+      {!ask && !!rules?.length && (
         <label>
           Limit to a linked rule
           <select
@@ -472,11 +486,12 @@ export function AccessRequestEditor({
         <p>No project memories available.</p>
       )}
       {(["accountId", "organizationId", "resourceId"] as const)
-        .filter(
-          (field) =>
-            !local ||
-            (field === "resourceId" &&
-              !(Array.isArray(resources) && resources.length)),
+        .filter((field) =>
+          ask
+            ? field === "accountId"
+            : !local ||
+              (field === "resourceId" &&
+                !(Array.isArray(resources) && resources.length)),
         )
         .map((field) => (
           <label key={field} className="block">

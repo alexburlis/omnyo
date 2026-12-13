@@ -1,3 +1,4 @@
+import { isPrivateBotThread } from "@omnyo/db";
 import { getEnvironment, getThread, LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import type { EnvironmentRow } from "@omnyo/db";
 import type { PromptInput, Thread } from "@omnyo/domain";
@@ -18,7 +19,11 @@ function requireForkSourceThread(
 ): NonNullable<ReturnType<typeof getThread>> {
   const sourceThread = getThread(deps.db, sourceThreadId);
 
-  if (!sourceThread || sourceThread.deletedAt !== null) {
+  if (
+    !sourceThread ||
+    sourceThread.deletedAt !== null ||
+    isPrivateBotThread(deps.db, sourceThreadId)
+  ) {
     throw new ApiError(404, "thread_not_found", "Source thread not found");
   }
 

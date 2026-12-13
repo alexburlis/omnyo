@@ -92,6 +92,7 @@ import type { ProviderInstallRank } from "../providers/provider-registry.js";
 import { BUNDLED_PLUGINS } from "./builtin-registry.js";
 import { resourceAccessAllowed } from "../authz/index.js";
 import { activeBotGrantSession } from "../system/bot-access.js";
+import { createPrivateAskRuntime } from "../threads/private-ask.js";
 import { createBotSourceRegistry } from "./bot-source-registry.js";
 import { readPluginSettingsValuesSync } from "./plugin-settings.js";
 import type { PluginSecretStores } from "./plugin-secrets.js";
@@ -136,7 +137,10 @@ import type {
 } from "./plugin-service-internal.js";
 import { createKeyedLock } from "../lib/async-deduper.js";
 import { runEventLoopWork } from "../system/event-loop-work.js";
-import { abortPluginToolCallsForPlugin } from "./plugin-tool-calls.js";
+import {
+  nativeQuestionOrigin,
+  abortPluginToolCallsForPlugin,
+} from "./plugin-tool-calls.js";
 import { buildCachedPluginServer } from "./plugin-server-cache.js";
 import {
   createPluginRpcCallerRegistry,
@@ -576,6 +580,10 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     },
   });
 
+  const privateAsk = deps.privateAskDeps
+    ? createPrivateAskRuntime(deps.privateAskDeps, botSources)
+    : undefined;
+
   const devBuildProblems = new Map<
     string,
     Partial<Record<PluginDevBuildKind, string>>
@@ -724,6 +732,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     {
       user: ExperimentalPluginRpcCallerUser;
       membershipGeneration: number | null;
+      invokingThreadId?: string | undefined;
     }
   >();
 
@@ -755,7 +764,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     if (result.ok && user) resolvedDelegations.set(result.caller, user);
 
-    return result;
+    return result.ok && delegation?.invokingThreadId
+      ? { ...result, invokingThreadId: delegation.invokingThreadId }
+      : result;
   }
 
   function resolveRpcCallerUser(
@@ -3014,7 +3025,10 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     const registration = botSources.candidate(row, manifest);
 
     const handle = createPluginApi({
-      ...(registration.trusted && { botSources: registration.directory }),
+      ...(registration.trusted && {
+        botSources: registration.directory,
+        privateAsk,
+      }),
       verifiedBuild: registration.verifiedBuild,
       ...(githubApp && { githubApp }),
       pluginId: row.id,
@@ -3037,7 +3051,13 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       rpcCaller: rpcCallers.issue(row.id),
       issueSdkCaller: (user, membershipGeneration) => {
         const credential = rpcCallers.issue(row.id);
-        delegatedCallers.set(credential.token, { user, membershipGeneration });
+        delegatedCallers.set(credential.token, {
+          user,
+          membershipGeneration,
+          invokingThreadId: registration.verifiedBuild()
+            ? nativeQuestionOrigin(row.id)
+            : undefined,
+        });
 
         return {
           token: credential.token,

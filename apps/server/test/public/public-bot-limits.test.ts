@@ -774,7 +774,8 @@ describe("protected bot admission", () => {
         },
       );
 
-      expect(res.status).toBe(409);
+      expect(res.status).toBe(404);
+      expect(await res.text()).not.toContain(first.threadId!);
       const ctx = { threadId: first.threadId!, projectId: i.projectId };
       expect(() => invokingToolScope(h.db, ctx, "read")).toThrow(/unavailable/);
       expect(await sendNextQueuedMessageIfPresent(h.deps, ctx)).toBe(false);

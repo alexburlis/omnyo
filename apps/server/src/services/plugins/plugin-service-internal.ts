@@ -91,6 +91,7 @@ export interface PluginHostArtifactSnapshot {
 }
 
 export interface PluginServiceDeps {
+  privateAskDeps?: import("../../types.js").LoggedPendingInteractionWorkSessionDeps;
   githubApp?: import("../github-app/provider.js").GitHubAppIntegration;
   machineEnrollments?: MachineEnrollmentService;
   db: DbConnection;

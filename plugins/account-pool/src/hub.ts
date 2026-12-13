@@ -1049,6 +1049,30 @@ export class AccountPoolHub {
     );
   }
 
+  async privateAccount(id: string, owner: string, signal: AbortSignal) {
+    const account = await this.options.accounts.get(id);
+
+    if (
+      !this.accepting ||
+      this.options.getParentRoute() !== null ||
+      !account?.enabled ||
+      account.kind !== "oauth" ||
+      account.provider !== "codex" ||
+      !account.codexAccountId ||
+      !canUseAccount(account, owner)
+    )
+      throw new Error("Review your included Codex account.");
+    await this.verifyWorkflowAllowance(account, signal);
+
+    return {
+      accountIdentity: account.codexAccountId,
+      revision: account.createdAt,
+      label: account.label,
+      upstream: this.options.getSettings().codexUpstreamBaseUrl,
+      validUntil: this.options.now() + 60000,
+    };
+  }
+
   async workflowAccount(
     provider: PoolProvider,
     signal: AbortSignal,
@@ -2266,6 +2290,21 @@ export class AccountPoolHub {
                 403,
                 "Account Pooler authorization changed.",
               );
+
+            if (bot && bot.routeId.startsWith("private-ask/")) {
+              if (current.createdAt !== bot.accountRevision)
+                return adapter.errorResponse(403, "Account changed.");
+
+              try {
+                await this.verifyWorkflowAllowance(current, signal, secret);
+              } catch {
+                return adapter.errorResponse(
+                  403,
+                  "Verify included allowance before asking again.",
+                );
+              }
+            }
+
             const live = this.options.resolveBotRoute?.(sessionId);
 
             if (

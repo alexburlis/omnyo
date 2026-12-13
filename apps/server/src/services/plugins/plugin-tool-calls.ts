@@ -107,10 +107,27 @@ interface TrackedPluginToolCall {
   callId: string;
   toolName: string;
   controller: AbortController;
+  live(): boolean;
   detachWith(response: ToolCallResponse): void;
 }
 
 const activeCall = new AsyncLocalStorage<TrackedPluginToolCall>();
+
+export function nativeQuestionOrigin(pluginId: string) {
+  const call = activeCall.getStore();
+
+  if (
+    !call ||
+    !call.live() ||
+    call.controller.signal.aborted ||
+    pluginId !== "ask-user-question" ||
+    call.pluginId !== pluginId ||
+    call.toolName !== "AskUserQuestion"
+  )
+    return undefined;
+
+  return call.threadId;
+}
 
 function stubResponse(text: string): ToolCallResponse {
   return { success: true, contentItems: [{ type: "inputText", text }] };
@@ -155,6 +172,7 @@ export class PluginToolCallRegistry {
       callId: args.callId,
       toolName: args.toolName,
       controller,
+      live: () => this.calls.has(tracked),
       detachWith: (response) => detachWith(response),
     };
 

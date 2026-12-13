@@ -46,6 +46,7 @@ export interface PoolAccount {
   unsupported: readonly string[];
   exhaustedFor?: number;
   credits?: boolean;
+  includedAllowance?: boolean;
   catalog?: readonly string[];
   serviceTiers?: Readonly<Record<string, readonly string[]>>;
   legacySpeedTiers?: Readonly<Record<string, readonly string[]>>;
@@ -239,7 +240,21 @@ export async function createPool(
       return Response.json({
         plan_type: plans.get(account),
         ...(until === undefined || until <= time
-          ? {}
+          ? accountsByName.get(account)?.includedAllowance
+            ? {
+                account_id: account,
+                credits: { has_credits: false, unlimited: false, balance: 0 },
+                rate_limit: {
+                  allowed: true,
+                  limit_reached: false,
+                  primary_window: {
+                    used_percent: 15,
+                    reset_at: (time + WEEK) / 1000,
+                    limit_window_seconds: 604800,
+                  },
+                },
+              }
+            : {}
           : {
               rate_limit: {
                 allowed: false,

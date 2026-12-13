@@ -1,3 +1,6 @@
+import { seedThreadFixture } from "../helpers/seed.js";
+import { threadQuestionInputSchema } from "@omnyo/domain";
+import { executeAttentionCommand } from "../../src/services/interactions/thread-attention.js";
 import {
   deriveLocalCliAuthToken,
   deriveLocalSessionCookieValue,
@@ -11,7 +14,11 @@ import { createApp } from "../../src/server.js";
 import { installProjectMemory } from "../helpers/bot-memory.js";
 import { activeBotGrantSession } from "../../src/services/system/bot-access.js";
 import { LOCAL_OWNER_USER_ID } from "../../src/request-context.js";
-import { appSettingsValues, createConnection } from "@omnyo/db";
+import {
+  appSettingsValues,
+  createConnection,
+  listThreadQuestions,
+} from "@omnyo/db";
 import { botAccessStateSchema } from "@omnyo/server-contract";
 import {
   startTestServer,
@@ -111,6 +118,109 @@ const dialog = vi.fn(
 );
 
 describe("owner-only bot access", () => {
+  it("keeps a private question bound to a verified human or its originating native chat", () =>
+    withTestHarness(async (h) => {
+      const { thread } = seedThreadFixture(h);
+      const path = "/api/v1/threads/" + thread.id + "/attention";
+      h.db.$client
+        .prepare(
+          "UPDATE threads SET protection_scope_json=?,protection_digest=? WHERE id=?",
+        )
+        .run('{"audience":"private"}', "scope", thread.id);
+      const owner = client(h);
+      await owner.act(admin);
+      const native = { kind: "thread" as const, threadId: thread.id };
+      const origin = { kind: "native" as const, invokingThreadId: thread.id };
+
+      for (const mode of ["optional", "required"] as const) {
+        const question = threadQuestionInputSchema.parse({
+          prompt: "Review this",
+          mode,
+          delegable: false,
+        });
+
+        const opened = await executeAttentionCommand(
+          h.deps,
+          thread.id,
+          { action: "open", questions: [question] },
+          native,
+          origin,
+        );
+
+        const { id, revision } = opened.questions[0]!;
+        const unverified = client(h);
+        expect(
+          (await unverified.send({ action: "skip", id, revision }, path))
+            .status,
+        ).toBe(403);
+        const withdraw = { action: "withdraw" as const, id, revision };
+        expect(
+          (
+            await unverified.send(withdraw, path, {
+              "x-omnyo-caller-thread-id": thread.id,
+            })
+          ).status,
+        ).toBe(403);
+        await expect(
+          executeAttentionCommand(h.deps, thread.id, withdraw, native, {
+            ...origin,
+            invokingThreadId: "sibling",
+          }),
+        ).rejects.toThrow();
+
+        const result = await executeAttentionCommand(
+          h.deps,
+          thread.id,
+          withdraw,
+          native,
+          origin,
+        );
+
+        expect(result.questions[0]).toMatchObject({
+          state: "withdrawn",
+          answer: null,
+          queuedMessageId: null,
+        });
+        expect(
+          (await owner.send({ action: "skip", id, revision }, path)).status,
+        ).toBe(409);
+      }
+
+      const opened = await executeAttentionCommand(
+        h.deps,
+        thread.id,
+        {
+          action: "open",
+          questions: [
+            threadQuestionInputSchema.parse({
+              prompt: "Choose",
+              mode: "optional",
+            }),
+          ],
+        },
+        native,
+        origin,
+      );
+
+      const { id, revision } = opened.questions[0]!;
+
+      const answer = {
+        action: "answer",
+        id,
+        revision,
+        answer: { selected: [], freeText: "Investigate privately" },
+      };
+
+      expect((await client(h).send(answer, path)).status).toBe(403);
+      expect((await owner.send(answer, path)).status).toBe(200);
+      expect(
+        listThreadQuestions(h.db, thread.id, true).find((q) => q.id === id),
+      ).toMatchObject({
+        state: "answered",
+        answer: { freeText: "Investigate privately" },
+        queuedMessageId: null,
+      });
+    }));
   it("binds Relay web and desktop to their verified sign-ins and consumes a phone request once", () =>
     withTestHarness(async (h) => {
       const a = client(h),
@@ -682,6 +792,25 @@ it("enforces owner tiers on the installed Automations RPC and reloads a personal
     });
 
     const personal = profile.assignments[0]!;
+
+    const target = {
+      projectId: personal.projectId,
+      assignmentId: personal.assignmentId,
+      generation: personal.generation,
+    };
+
+    const home = await rpc(a, "bot_home_inspect", target);
+    expect(await home.json()).toMatchObject({
+      result: {
+        target,
+        project: expect.any(String),
+        name: "Personal brief",
+        hold: expect.stringMatching(/Enable/),
+        homeId: null,
+        requests: [],
+      },
+    });
+    expect((await rpc(client(h), "bot_home_inspect", target)).ok).toBe(false);
     const resourceId = await installProjectMemory(h);
 
     const key = {

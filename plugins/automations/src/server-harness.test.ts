@@ -16,6 +16,7 @@ import {
 import plugin from "./server.js";
 import { botAccessContract } from "./bot-access-contract.js";
 import { profileContract } from "./bot-profile-contract.js";
+import { botHomeContract } from "./bot-home-contract.js";
 import { openSeoRpcContract } from "./openseo-contract.js";
 import { workflowRpcContract } from "./workflow-contract.js";
 import { AutomationEnvStore } from "./env-secrets.js";
@@ -107,6 +108,7 @@ const rpcMethods = [
   "bots_pause",
   ...Object.keys(botAccessContract),
   ...Object.keys(profileContract),
+  ...Object.keys(botHomeContract),
   ...Object.keys(workflowRpcContract),
   ...Object.keys(openSeoRpcContract),
 ].sort();

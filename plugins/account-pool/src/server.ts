@@ -418,6 +418,60 @@ export function createAccountPoolPlugin(
     );
     registerPoolCli(api, operations, codexLogin, config, hub, telemetry);
 
+    api.experimental_botSources?.registerPrivatePool?.({
+      async review(accountId, owner, signal) {
+        if (!(await operations.isRoutingEnabled("codex")))
+          throw new Error("Enable Codex routing.");
+
+        return hub.privateAccount(accountId, owner, signal);
+      },
+      async send(route, instructions, input, reasoning, signal) {
+        if (
+          !(await operations.isRoutingEnabled("codex")) ||
+          proxyingParent() !== null ||
+          JSON.stringify(api.experimental_botRoute?.(route.sessionId)) !==
+            JSON.stringify(route)
+        )
+          throw new Error("Private Ask routing changed.");
+
+        const capability = await hubTokens.forRun({
+          hostId: route.hostId,
+          actorUserId: route.actorUserId,
+          provider: "codex",
+          sessionId: route.sessionId,
+          botRequestId: route.requestId,
+        });
+
+        return hub.handle(
+          new Request("https://hub.invalid/v1/responses", {
+            method: "POST",
+            signal,
+            headers: {
+              authorization: "Bearer " + capability,
+              "content-type": "application/json",
+              "thread-id": route.sessionId,
+            },
+            body: JSON.stringify({
+              model: route.model,
+              instructions,
+              input: [
+                {
+                  role: "user",
+                  content: [{ type: "input_text", text: input }],
+                },
+              ],
+              reasoning: { effort: reasoning },
+              tools: [],
+              store: false,
+              stream: true,
+            }),
+          }),
+          "codex",
+          "/v1/responses",
+        );
+      },
+    });
+
     const canServe = async (
       provider: PoolProvider,
       actorUserId = "local-owner",

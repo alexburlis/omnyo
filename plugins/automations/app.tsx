@@ -29,6 +29,13 @@ import type {
   AutomationsOverviewResponse,
 } from "./src/rpc-types";
 import { BotAccessPanel } from "./src/bot-access-review";
+import {
+  PrivateAskPanel,
+  PrivateStatusBanner,
+  privateAskPanel,
+  openPrivateAsk,
+} from "./bot-home-picker";
+import { BotHome } from "./bot-home";
 import { BotsSidebar } from "./bots-sidebar";
 import { AutomationDetailView } from "./detail-view";
 import {
@@ -1278,6 +1285,27 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
     );
   }
 
+  if (route === "home") {
+    const generation = Number(subPath.split("/")[3]);
+
+    if (
+      !first ||
+      !second ||
+      !Number.isSafeInteger(generation) ||
+      generation < 1
+    )
+      return <p>Assignment unavailable.</p>;
+
+    return (
+      <AutomationsPageFrame fill={false}>
+        <BotHome
+          key={subPath}
+          target={{ projectId: first, assignmentId: second, generation }}
+        />
+      </AutomationsPageFrame>
+    );
+  }
+
   if (route === "import" || (route === "copies" && second)) {
     return (
       <AutomationsPageFrame fill={false}>
@@ -1338,6 +1366,11 @@ export default definePluginApp((app) => {
     ],
     banners: [
       { id: "bot-proposal", chrome: "bare", component: ProposalBanner },
+      {
+        id: "private-ask-status",
+        chrome: "bare",
+        component: PrivateStatusBanner,
+      },
     ],
   });
   app.slots.messageAction({
@@ -1345,6 +1378,21 @@ export default definePluginApp((app) => {
     title: "Create a bot",
     icon: "Bot",
     run: messageBot,
+  });
+  app.slots.threadPanelAction({
+    id: privateAskPanel,
+    title: "Ask a bot privately",
+    icon: "Bot",
+    component: PrivateAskPanel,
+  });
+  app.slots.messageAction({
+    id: privateAskPanel,
+    title: "Ask a bot privately",
+    icon: "Bot",
+    async run(context) {
+      if (!(await openPrivateAsk(context)))
+        toast.error("Select a unique excerpt or open Private Ask without it.");
+    },
   });
   app.slots.experimental_threadInfoSection({
     id: "schedule",

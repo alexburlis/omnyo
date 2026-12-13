@@ -1,3 +1,4 @@
+import { assertRetirableThreads } from "./thread-read-access.js";
 import {
   cancelProviderEnvironmentCreation,
   refreshProviderRetirement,
@@ -167,6 +168,7 @@ function archiveThreadTrees(
   stopRunning = true,
 ): string[] {
   const threads = listArchiveCandidates(deps.db, roots);
+  assertRetirableThreads(deps.db, threads);
 
   if (
     !stopRunning &&

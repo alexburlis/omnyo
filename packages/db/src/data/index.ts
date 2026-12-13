@@ -1,4 +1,9 @@
 export {
+  isPrivateBotThread,
+  mayReceiveThreadCallback,
+} from "./bot-thread-access.js";
+
+export {
   ALL_USERS_AUDIENCE,
   OWNER_AUDIENCE,
   audienceForEnvironment,
@@ -324,6 +329,9 @@ export {
 
 export {
   getPreparingEnvironment,
+  privateEnvironmentPrefix,
+  isPrivateEnvironment,
+  privateEnvironmentFilter,
   reserveEnvironment,
   updatePreparingEnvironment,
   listProviderLifecycleEnvironments,

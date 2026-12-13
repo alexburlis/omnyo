@@ -1,0 +1,674 @@
+import { createHash } from "node:crypto";
+import { and, eq, isNull } from "drizzle-orm";
+import {
+  botReservations,
+  getEnvironment,
+  privateEnvironmentPrefix,
+  getProject,
+  getThread,
+  isPrivateBotThread,
+  listThreadQuestions,
+  getSessionById,
+  readCoordinatorStoreId,
+} from "@omnyo/db";
+import type { BotIntent, BotHostCommand } from "@omnyo/domain";
+import type { BotSubmissionApi, ProtectedPoolRoute } from "@omnyo/plugin-sdk";
+import { experimental_privateAskHostContract as contract } from "@omnyo/plugin-sdk/host";
+import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
+import { createRegisteredPrivatePlacement } from "../environments/bot-placement-host.js";
+import type { PlacementIntent } from "../environments/bot-placement.js";
+import { callPluginHostRpc } from "../plugins/plugin-host-rpc.js";
+import type { createBotSourceRegistry } from "../plugins/bot-source-registry.js";
+import { createBotSubmissions } from "./bot-submissions.js";
+import { botDigest, type ResolveBotPolicy } from "./bot-ledger.js";
+import { shapeThreadMessageResponse } from "./timeline-response-shaping.js";
+
+type Registry = ReturnType<typeof createBotSourceRegistry>;
+
+type Home = NonNullable<BotSubmissionApi["privateAsk"]>;
+
+type ActivePool = NonNullable<ReturnType<Registry["privatePool"]>>;
+
+type Account = Awaited<ReturnType<ActivePool["review"]>>;
+
+type Prepared = {
+  actor: string;
+  intent: BotIntent;
+  threadId: string | null;
+  current: () => boolean;
+  save: Parameters<Home["prepare"]>[3];
+  sessionId: string;
+  account: Account;
+  pool: ActivePool;
+  placement: PlacementIntent;
+  identity: string;
+};
+
+const denied = "Review the original account, host and private Ask access.";
+
+function changed(): never {
+  throw new Error(denied);
+}
+
+async function answer(response: Response, current: () => boolean) {
+  if (
+    !response.ok ||
+    !response.body ||
+    !response.headers.get("content-type")?.startsWith("text/event-stream")
+  ) {
+    await response.body?.cancel();
+
+    return changed();
+  }
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+
+  let buffer = "",
+    text = "",
+    length = 0;
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+
+      if (done || !current() || (length += value.length) > 2_000_000)
+        return changed();
+      const lines = (buffer + value).split("\n");
+      buffer = lines.pop()!;
+
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const event = JSON.parse(line.slice(5));
+
+        if (
+          event.type === "response.output_text.delta" &&
+          typeof event.delta === "string"
+        )
+          text += event.delta;
+
+        if (
+          event.type === "response.completed" &&
+          event.response?.status === "completed" &&
+          text.trim() &&
+          text.length <= 32768
+        )
+          return text;
+
+        if (
+          ["response.failed", "response.incomplete", "error"].includes(
+            event.type,
+          )
+        )
+          return changed();
+      }
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
+
+export function createPrivateAskRuntime(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  registry: Registry,
+) {
+  const { db, hub } = deps;
+
+  const running = new Map<
+    string,
+    { id: string; route: () => ProtectedPoolRoute | null; stop: () => void }
+  >();
+
+  function session(hostId: string) {
+    const id = hub.getDaemonSessionIdForHost(hostId);
+
+    return id ? getSessionById(db, { sessionId: id }) : null;
+  }
+
+  function launcher(hostId: string) {
+    const artifact = deps.pluginHostArtifacts.get("provider-codex");
+
+    if (
+      !artifact ||
+      hub.getDaemonPlatformForHost(hostId) !== "darwin" ||
+      registry.inspect("provider-codex", "0.1.0").kind !== "active" ||
+      registry.inspect("environment-personal-workspace", "0.0.0").kind !==
+        "active" ||
+      !registry.privatePool()
+    )
+      return null;
+
+    return artifact;
+  }
+
+  const revision = (a: Account) =>
+    botDigest([a.accountIdentity, a.revision, a.upstream]);
+
+  function bind(
+    caller: () => { userId: string; actor: string },
+  ): BotSubmissionApi {
+    const prepared = new Map<string, Prepared>();
+
+    function project(id: string) {
+      const p = getProject(db, id);
+
+      return p && p.deletedAt === null && p.ownerUserId === caller().userId
+        ? p.name
+        : null;
+    }
+
+    function check(p: Prepared) {
+      const r = p.intent.route;
+
+      return (
+        caller().actor === p.actor &&
+        p.current() &&
+        registry.privatePool() === p.pool &&
+        hub.getDaemonSessionIdForHost(r.hostId) === p.sessionId &&
+        launcher(r.hostId)?.digest === r.launcherRevision &&
+        p.account.validUntil > Date.now()
+      );
+    }
+
+    const resolve: ResolveBotPolicy = (intent, actor) => {
+      const p = prepared.get(intent.operationKey);
+
+      if (
+        !p ||
+        p.actor !== actor ||
+        botDigest(p.intent) !== botDigest(intent) ||
+        !check(p)
+      )
+        return { kind: "held", reason: denied };
+
+      const { accountId, accountRevision, routeId, allowanceId, model } =
+        intent.route;
+
+      return {
+        kind: "verified",
+        intentDigest: botDigest(intent),
+        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        unattended: false,
+        includedOnly: true,
+        allowance: {
+          accountId,
+          accountRevision,
+          accountIdentity: p.account.accountIdentity,
+          routeId,
+          allowanceId,
+          model,
+          upstream: p.account.upstream,
+          remaining: 1,
+          validUntil: p.account.validUntil,
+        },
+        confinement: true,
+        transcriptFence: true,
+        manualQueued: false,
+        limits: {},
+      };
+    };
+
+    function submissions() {
+      const { userId, actor } = caller();
+
+      return createBotSubmissions(
+        deps,
+        userId,
+        actor,
+        resolve,
+        registry.prepareGrant,
+      );
+    }
+
+    const privateAsk: Home = {
+      policy: 3,
+      project,
+      available: (host) => !!launcher(host),
+      source(projectId, id, revision) {
+        const [threadId, seq] = id.split("#msg=");
+
+        if (!threadId || !seq || !project(projectId)) return false;
+        const thread = getThread(db, threadId);
+
+        if (
+          !thread ||
+          thread.ownerUserId !== caller().userId ||
+          thread.projectId !== projectId ||
+          thread.deletedAt !== null ||
+          thread.archivedAt !== null ||
+          isPrivateBotThread(db, threadId)
+        )
+          return false;
+
+        try {
+          const { message } = shapeThreadMessageResponse(db, thread, {
+            seq: Number(seq),
+            before: 0,
+            after: 0,
+            includeClearedContextHistory: false,
+            completedTurnDisplay: "collapse",
+            maxSeq: Number.MAX_SAFE_INTEGER,
+          });
+
+          return (
+            createHash("sha256").update(message.text).digest("hex") === revision
+          );
+        } catch {
+          return false;
+        }
+      },
+      obligations(threadId) {
+        const thread = getThread(db, threadId);
+
+        if (
+          !thread ||
+          thread.ownerUserId !== caller().userId ||
+          !isPrivateBotThread(db, threadId)
+        )
+          return changed();
+
+        const open = db
+          .select({ id: botReservations.id })
+          .from(botReservations)
+          .where(
+            and(
+              eq(botReservations.threadId, threadId),
+              isNull(botReservations.settledAt),
+            ),
+          )
+          .all();
+
+        return [
+          ...open.map(() => "Private reply pending."),
+          ...listThreadQuestions(db, threadId).map(
+            () => "Answer the outstanding question.",
+          ),
+        ];
+      },
+      async account(scope) {
+        const { userId } = caller();
+        const pool = registry.privatePool();
+
+        if (
+          !pool ||
+          scope.principalId !== userId ||
+          scope.operation !== "private.ask" ||
+          scope.purpose !== "private-ask" ||
+          scope.rule ||
+          scope.unattended ||
+          scope.organizationId !== "account-pool" ||
+          scope.resourceId !== scope.projectId ||
+          !project(scope.projectId)
+        )
+          return { kind: "denied" };
+
+        try {
+          const a = await pool.review(
+            scope.accountId,
+            userId,
+            AbortSignal.timeout(15000),
+          );
+
+          if (registry.privatePool() !== pool) return { kind: "unavailable" };
+
+          return {
+            kind: "connected",
+            accountId: scope.accountId,
+            organizationId: scope.organizationId,
+            accountLabel: a.label,
+            connectionRevision: revision(a),
+            resourceId: scope.projectId,
+            resourceLabel: project(scope.projectId) ?? changed(),
+            operations: ["private.ask"],
+            validatedAt: Date.now(),
+            validUntil: a.validUntil,
+          };
+        } catch {
+          return { kind: "unavailable" };
+        }
+      },
+      async prepare(request, selection, current, save) {
+        const { userId: ownerId, actor } = caller();
+        const { threadId, hostId, model, reasoningLevel } = selection;
+
+        const {
+          workspaceId,
+          assignmentId,
+          projectId,
+          generation,
+          operationKey,
+          audience,
+        } = request;
+
+        const original = session(hostId);
+        const pool = registry.privatePool();
+        const artifact = launcher(hostId);
+        const grant = request.grants[0];
+        const storeId = readCoordinatorStoreId(db);
+
+        if (
+          !original ||
+          !pool ||
+          !artifact ||
+          !grant ||
+          !storeId ||
+          !current() ||
+          !project(projectId) ||
+          prepared.has(operationKey) ||
+          audience !== "private" ||
+          grant.issuer !== "automations" ||
+          grant.operation !== "private.ask" ||
+          grant.resourceId !== projectId ||
+          request.grants.length !== 1 ||
+          request.mode !== "interactive" ||
+          request.kind !== "turn" ||
+          request.purpose !== "private-ask" ||
+          request.attemptId !== operationKey ||
+          request.rootId ||
+          request.parentId ||
+          request.rule
+        )
+          return changed();
+
+        const account = await pool.review(
+          grant.accountId,
+          ownerId,
+          AbortSignal.timeout(15000),
+        );
+
+        if (revision(account) !== grant.connectionRevision) return changed();
+
+        const placement: PlacementIntent = {
+          ownerId,
+          threadId,
+          revision: request.contextDigest,
+          need: "empty",
+          key: {
+            workspaceId,
+            assignmentId,
+            projectId,
+            generation,
+            audience,
+            hostId,
+            operationId: operationKey,
+          },
+        };
+
+        const provider = createRegisteredPrivatePlacement(deps, () => {
+          if (
+            caller().actor !== actor ||
+            !current() ||
+            session(hostId)?.id !== original.id ||
+            launcher(hostId)?.digest !== artifact.digest
+          )
+            return changed();
+
+          return true;
+        });
+
+        selection.recordHost(original.instanceId);
+        const placed = await provider.place(placement);
+
+        if (placed.kind !== "empty") return changed();
+
+        const intent: BotIntent = {
+          ...request,
+          storeId,
+          route: {
+            hostId,
+            hostIdentity: original.instanceId,
+            environment: placed.directory.path,
+            providerId: "codex",
+            launcherRevision: artifact.digest,
+            profileId: null,
+            accountId: grant.accountId,
+            accountRevision: account.revision,
+            allowanceId: revision(account),
+            routeId: "private-ask/" + operationKey,
+            model,
+            reasoningLevel,
+            permissionMode: "accept-edits",
+            tools: [],
+            roots: [],
+            destinations: [],
+            credentialRefs: [],
+          },
+        };
+
+        prepared.set(operationKey, {
+          actor,
+          intent: structuredClone(intent),
+          threadId,
+          current,
+          save,
+          sessionId: original.id,
+          account,
+          pool,
+          placement,
+          identity: placed.directory.identity,
+        });
+
+        return intent;
+      },
+      async release(intent) {
+        const p = prepared.get(intent.operationKey);
+        const { userId: ownerId, actor } = caller();
+
+        const {
+          operationKey,
+          workspaceId,
+          assignmentId,
+          projectId,
+          generation,
+          audience,
+          route,
+        } = intent;
+
+        const { hostId, hostIdentity } = route;
+        const env = getEnvironment(db, privateEnvironmentPrefix + operationKey);
+
+        if (!env) return "unused";
+
+        if (
+          env.projectId !== projectId ||
+          env.hostId !== hostId ||
+          (p &&
+            (p.actor !== actor ||
+              p.intent.contextDigest !== intent.contextDigest ||
+              ("storeId" in intent &&
+                botDigest(p.intent) !== botDigest(intent))))
+        )
+          return changed();
+
+        const placement = createRegisteredPrivatePlacement(deps, () => {
+          if (
+            caller().actor !== actor ||
+            session(hostId)?.instanceId !== hostIdentity
+          )
+            return changed();
+
+          const row = db
+            .select()
+            .from(botReservations)
+            .where(eq(botReservations.operationKey, operationKey))
+            .get();
+
+          if (
+            row &&
+            (!("storeId" in intent) ||
+              row.state.phase !== "terminal" ||
+              row.actor !== actor ||
+              row.digest !== botDigest(intent))
+          )
+            return changed();
+
+          return true;
+        });
+
+        try {
+          if (env.status !== "destroyed")
+            await placement.retire(
+              p?.placement ?? {
+                ownerId,
+                threadId: env.ownerThreadId,
+                need: "empty",
+                revision: intent.contextDigest,
+                key: {
+                  workspaceId,
+                  assignmentId,
+                  projectId,
+                  generation,
+                  audience,
+                  hostId,
+                  operationId: operationKey,
+                },
+              },
+            );
+        } finally {
+          prepared.delete(operationKey);
+        }
+
+        return "removed";
+      },
+    };
+
+    return {
+      privateAsk,
+      reserve: async () => changed(),
+      lookupReceipt: (i) => submissions().lookupReceipt(i),
+      async submit(input) {
+        const { intent: i, threadId, text } = input;
+        const api = submissions();
+        const prior = await api.lookupReceipt(i);
+
+        if (prior) return prior;
+        const p = prepared.get(i.operationKey);
+
+        if (
+          !p ||
+          !check(p) ||
+          p.threadId !== threadId ||
+          botDigest(p.intent) !== botDigest(i)
+        )
+          return changed();
+        const accepted = await api.submit(input);
+        const id = accepted.requestId;
+        const thread = accepted.threadId ?? changed();
+        const commands: BotHostCommand[] = [];
+        const handoff = await api.handoff(id, (c) => commands.push(c));
+        const command = commands[0];
+
+        if (!command)
+          return handoff.state.phase === "waiting" ? api.cancel(id) : handoff;
+        const hostId = i.route.hostId;
+        const controller = new AbortController();
+
+        const signal = AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(Math.max(1, command.deadline - Date.now())),
+        ]);
+
+        const route = () => api.poolRoute(thread);
+
+        const current = () =>
+          !signal.aborted && check(p) && route()?.kind === "included";
+
+        running.set(thread, { id, route, stop: () => controller.abort() });
+
+        try {
+          const artifact = launcher(hostId) ?? changed();
+
+          if (!current()) return api.receive(p.sessionId, id, "unstarted");
+
+          const result = contract.preparePrivateTurn.output.parse(
+            await callPluginHostRpc(deps, {
+              pluginId: "provider-codex",
+              hostId,
+              contract,
+              artifact,
+              method: "preparePrivateTurn",
+              input: {
+                id,
+                deadline: command.deadline,
+                intent: i,
+                directory: { path: i.route.environment, identity: p.identity },
+                text,
+              },
+              omitContributedEnvironment: true,
+              signal,
+            }),
+          );
+
+          const reviewed = JSON.parse(text);
+
+          const expected = JSON.stringify({
+            question: reviewed.question,
+            evidence:
+              reviewed.excerpt === null
+                ? []
+                : [
+                    {
+                      id: "excerpt",
+                      revision: i.contextDigest,
+                      text: reviewed.excerpt,
+                    },
+                  ],
+          });
+
+          if (
+            result.id !== id ||
+            result.instructions !== reviewed.role ||
+            result.input !== expected ||
+            !current()
+          )
+            return api.receive(p.sessionId, id, "unstarted");
+          const bound = route();
+
+          if (bound?.kind !== "included" || bound.requestId !== id)
+            return changed();
+          api.receive(p.sessionId, id, "started");
+
+          const response = await p.pool.send(
+            bound,
+            result.instructions,
+            result.input,
+            i.route.reasoningLevel,
+            signal,
+          );
+
+          const textResult = await answer(response, current);
+
+          if (!current()) return changed();
+          const receipt = api.receive(p.sessionId, id, "answered");
+          p.save(
+            receipt,
+            textResult,
+            "Private empty directory. Cleanup pending.",
+          );
+
+          return api.receive(p.sessionId, id, "completed");
+        } catch {
+          return api.receive(
+            p.sessionId,
+            id,
+            controller.signal.aborted ? "stopped" : "failed",
+          );
+        } finally {
+          running.delete(thread);
+        }
+      },
+    };
+  }
+
+  return {
+    bind,
+    route: (thread: string) => running.get(thread)?.route(),
+    stop: (id: string) => {
+      const run = [...running.values()].find((r) => r.id === id);
+
+      if (!run) return false;
+      run.stop();
+
+      return true;
+    },
+  };
+}
