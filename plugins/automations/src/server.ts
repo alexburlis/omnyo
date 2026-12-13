@@ -76,6 +76,7 @@ import {
 import { productionEvents, eventRequest } from "./bot-event-investigation.js";
 import { registerSuggestions, suggestionMigration } from "./bot-suggestions.js";
 import { productionSuggestions } from "./bot-suggestion-platform.js";
+import { slackOwners } from "./slack-owners.js";
 import { createBotsReader } from "./bots.js";
 import {
   closeAutomationRunForSettledThread,
@@ -230,11 +231,12 @@ export async function installAutomations(
     ? createConnectorRegistry(api, db, access)
     : undefined;
 
-  if (registry) {
+  if (registry && api.experimental_botSources) {
     const live = registeredConnectors(api, db, access, registry.access);
 
     const owners: ConnectorOwners = connectorOwners?.(live.access, live) ?? {
       access: live.access,
+      slack: slackOwners(api.experimental_botSources, live),
     };
 
     connectors = registerConnectorRuntime(api, db, owners);

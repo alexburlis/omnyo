@@ -144,6 +144,55 @@ export function registeredConnectors(
 
   const issuers = new Map<string, Issuer>();
 
+  type Move = (
+    alias: string,
+    transport: string,
+    current: () => boolean,
+  ) => Promise<void>;
+
+  const moves = new Map<string, Move>();
+
+  function bind(kind: SourceEvent["connector"], move?: Move) {
+    if (moves.has(kind)) throw new Error("Duplicate credential owner.");
+    moves.set(
+      kind,
+      move ??
+        (async (alias, transport, current) => {
+          const pluginId = "omnyo--" + kind + "-bot";
+
+          const registration = () =>
+            api.experimental_botSources?.inspect(pluginId, "0.1.0");
+
+          const source = registration();
+
+          if (
+            !current() ||
+            source?.kind !== "active" ||
+            source.pluginId !== pluginId
+          )
+            throw new Error("Check the installed connector.");
+
+          const result = await api.sdk.plugins.callRpc({
+            pluginId,
+            method: "botConnectors.credential.bind",
+            input: { alias, transport },
+            outputSchema: setupContract.bot_connector_bind.output,
+            signal: AbortSignal.timeout(6000),
+          });
+
+          const latest = registration();
+
+          if (
+            !current() ||
+            latest?.kind !== "active" ||
+            latest.registrationId !== source.registrationId ||
+            result !== "saved"
+          )
+            throw new Error("Check the installed connector.");
+        }),
+    );
+  }
+
   const setting = (id: string) =>
     db
       .prepare<[string], Setting>(
@@ -333,6 +382,31 @@ export function registeredConnectors(
   api.rpc.register(
     setupContract,
     {
+      async bot_connector_bind({ credentialKey, ...key }, ctx) {
+        const principal = owner(ctx, now(), true);
+        const view = await grants.handlers.bot_access_review(key, ctx);
+        const { scope } = view.request;
+        const config = scope.connector;
+        const kind = scope.operation.split(".")[0]!;
+        const move = moves.get(kind);
+
+        const current = () =>
+          live() &&
+          owner(ctx, now(), true) === principal &&
+          scope.workspaceId === ctx.experimental_humanActionContext?.ownerKey;
+
+        if (
+          !current() ||
+          view.status !== "disconnected" ||
+          !move ||
+          !issuers.has(kind) ||
+          config?.credentialKey !== credentialKey
+        )
+          throw new Error("Review the current connection first.");
+        await move(credentialKey, config.details.transport ?? "", current);
+
+        return "saved" as const;
+      },
       async bot_connector_setup({ command, ...key }, ctx) {
         if (!live()) throw new Error("Connector unavailable.");
         const principal = owner(ctx, now(), true);
@@ -390,6 +464,7 @@ export function registeredConnectors(
     access,
     list,
     reserve,
+    bind,
     register(
       kind: Exclude<SourceEvent["connector"], "github">,
       resolve: Issuer,

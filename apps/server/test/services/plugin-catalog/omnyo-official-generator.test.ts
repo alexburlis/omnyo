@@ -60,6 +60,7 @@ const OMNYO_GITHUB_AUTHOR_PLUGINS = new Set([
 
 const OMNYO_HOME_AUTHOR_PLUGINS = new Set([
   "provider-acp-next",
+  "slack-bot",
   "tasks",
   "team-chat",
   "voice-mode",

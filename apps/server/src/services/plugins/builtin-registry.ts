@@ -380,6 +380,12 @@ export const OFFICIAL_PLUGINS: readonly BundledPluginDefinition[] = (
       repoDir: "standalone-plugins",
     },
     {
+      name: "slack-bot",
+      pluginId: "omnyo--slack-bot",
+      defaultEnabled: true,
+      repoDir: "standalone-plugins",
+    },
+    {
       name: "smart-queues",
       pluginId: "smart-queues",
       defaultEnabled: true,

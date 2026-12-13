@@ -67,6 +67,7 @@
     "omnyo-plugin-self-improvement": "workspace:*",
     "omnyo-plugin-sentry": "workspace:*",
     "omnyo-plugin-skill-discovery": "workspace:*",
+    "omnyo-plugin-omnyo--slack-bot": "workspace:*",
     "omnyo-plugin-smart-queues": "workspace:*",
     "omnyo-plugin-state-machines": "workspace:*",
     "omnyo-plugin-stats": "workspace:*",

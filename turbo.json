@@ -1765,6 +1765,21 @@
         ".vitest-report/**"
       ]
     },
+    "omnyo-plugin-omnyo--slack-bot#typecheck": {
+      "dependsOn": [
+        "@omnyo/plugin-sdk#build:types",
+        "topo"
+      ]
+    },
+    "omnyo-plugin-omnyo--slack-bot#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "topo"
+      ],
+      "outputs": [
+        ".vitest-report/**"
+      ]
+    },
     "omnyo-plugin-omnyo--storage-retention#typecheck": {
       "dependsOn": [
         "@omnyo/plugin-sdk#build:types",

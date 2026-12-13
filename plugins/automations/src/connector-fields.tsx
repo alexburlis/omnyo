@@ -6,6 +6,7 @@ type Config = NonNullable<AccessRequest["scope"]["connector"]>;
 type Field = keyof Config["details"];
 
 type Spec = {
+  single?: boolean;
   help: string;
   accounts: Record<"accountId" | "organizationId" | "resourceId", string>;
   events: readonly string[];
@@ -17,10 +18,38 @@ type Spec = {
   >;
 };
 
+const slack: Spec = {
+  single: true,
+  help: "Choose one DM or one channel for this installation. Use the same app, connection and credential name for related channels. Add reply access separately. Socket Mode works without a public URL.",
+  accounts: {
+    accountId: "Slack bot user ID",
+    organizationId: "Slack workspace ID",
+    resourceId: "DM or channel ID",
+  },
+  events: ["dm", "mention"],
+  details: {
+    appId: { label: "Slack app ID" },
+    enterpriseId: { label: "Enterprise ID", optional: true },
+    transport: {
+      label: "Receive through",
+      options: ["socket", "http", "overlap"],
+    },
+  },
+};
+
+export const connectorSpecs: Readonly<Record<string, Spec>> = {
+  "slack.events.receive": slack,
+  "slack.replies.send": {
+    ...slack,
+    help: "Use the same installation, account, channel and event as the incoming grant. Each exact reply still needs approval.",
+  },
+};
+
 export function connectorSpecsFor({
   scope,
 }: AccessRequest): Readonly<Record<string, Spec>> {
-  if (!scope.connector) return {};
+  if (!scope.connector || connectorSpecs[scope.operation])
+    return connectorSpecs;
   const details: Spec["details"] = {};
 
   for (const field of Object.keys(scope.connector.details) as Field[]) {
@@ -30,6 +59,7 @@ export function connectorSpecsFor({
   }
 
   return {
+    ...connectorSpecs,
     [scope.operation]: {
       help: "Review the existing filters. Changing them requires a new access review.",
       accounts: {
@@ -134,7 +164,7 @@ export function ConnectorFields({
         {spec.events.map((event) => (
           <label key={event} className="flex min-h-11 items-center gap-2">
             <input
-              type="checkbox"
+              type={spec.single ? "radio" : "checkbox"}
               name="events"
               value={event}
               defaultChecked={

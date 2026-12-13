@@ -22,6 +22,7 @@ export async function activeConnectorHost(
 ) {
   let active = true;
   let adapter: BotSourceAdapter | undefined;
+  let generation = 0;
 
   const directory: Directory = {
     activeGrantSession: (p, s) => p === "owner" && s === "session",
@@ -29,6 +30,7 @@ export async function activeConnectorHost(
     register(a) {
       if (adapter) throw new Error("Duplicate source");
       adapter = a;
+      generation++;
     },
     read: async () => ({ state: "held" }),
     checkScope: () => "allowed",
@@ -37,7 +39,7 @@ export async function activeConnectorHost(
         ? {
             kind: "active",
             pluginId: id,
-            registrationId: "reg",
+            registrationId: "reg" + generation,
             version: "1.0.0",
             artifact: "generation",
             publisher: "Omnyo",
@@ -154,6 +156,16 @@ export async function activeConnectorHost(
       return {
         inspect: () => inspect({ kind: "status" }),
         pause: () => toggle("pause", enabled.version),
+        async pauseCurrent() {
+          const current = await review();
+          const status = await inspect({ kind: "status" });
+
+          return inspect({
+            kind: "pause",
+            version: status.version,
+            reviewId: current.connection!.reviewId,
+          });
+        },
       };
     }
 
@@ -175,6 +187,10 @@ export async function activeConnectorHost(
   }
 
   function pair(peer: Host) {
+    peer.api.onDispose(() => {
+      adapter = undefined;
+    });
+
     for (const [from, to] of [
       [host, peer],
       [peer, host],

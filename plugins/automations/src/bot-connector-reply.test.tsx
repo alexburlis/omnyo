@@ -120,6 +120,10 @@ it("reviews a connection in Bots and enables it separately without running the s
             accessView.parse(await call("bot_access_review", input)),
           bot_access_allow: async (input) =>
             accessView.parse(await call("bot_access_allow", input)),
+          bot_connector_bind: async (input) =>
+            setupContract.bot_connector_bind.output.parse(
+              await call("bot_connector_bind", input),
+            ),
           bot_connector_setup: async (input) =>
             setupContract.bot_connector_setup.output.parse(
               await call("bot_connector_setup", input),
@@ -343,4 +347,152 @@ it("keeps sample review local, separates enabling and exposes the connection gap
   expect(changes).toEqual([]);
   await click("Enable Triage");
   expect(changes).toEqual(["enablereviewed"]);
+});
+
+it("moves only a named credential from protected settings and returns to a separate access review", async () => {
+  const host = createFakePluginHost({ pluginId: "automations" });
+
+  try {
+    const { call, key } = await reviewedInbox(host);
+    const review = accessView.parse(await call("bot_access_review", key));
+    let linked = false;
+
+    type Setup = Pick<typeof botAccessContract, "bot_access_review"> &
+      Pick<typeof setupContract, "bot_connector_bind">;
+
+    const slot = renderSlot<{ subPath: string }, Setup>(
+      { component: app.navPanels[0]!.component },
+      { subPath: "access/web/install-a/1" },
+      {
+        rpc: {
+          bot_access_review: async () =>
+            linked
+              ? review
+              : { ...review, status: "disconnected", connection: null },
+          bot_connector_bind: (input) => {
+            expect(input).toEqual({ ...key, credentialKey: "configured" });
+            linked = true;
+
+            return "saved" as const;
+          },
+        },
+      },
+    );
+
+    await click("Move protected settings to configured");
+    await screen.findByRole("button", { name: "Allow for this rule" });
+    expect(slot.inspection.rpcCalls.map((row) => row.method)).toEqual([
+      "bot_access_review",
+      "bot_connector_bind",
+      "bot_access_review",
+    ]);
+  } finally {
+    await host.harness.dispose();
+  }
+});
+
+it("selects just one private message from the same authorized Slack audience for editing", async () => {
+  const f = connectorFixture();
+  const db = new Database(":memory:");
+  const host = createFakePluginHost({ pluginId: "automations" });
+
+  try {
+    db.exec(f.connectorMigration);
+    f.target.slack = {
+      workspace: "Studio",
+      sender: "Mia",
+      botUserId: "UBOT",
+      audienceRevision: "a".repeat(64),
+      visibility: "public",
+    };
+    const service = f.open(db);
+    const replyId = service.seed();
+    const { call, key } = await reviewedInbox(host);
+    const { request } = accessView.parse(await call("bot_access_review", key));
+    const { intake } = f.route;
+
+    const grant = {
+      id: intake.id,
+      revision: intake.revision,
+      expiresAt: intake.expiresAt,
+      duration: "rule" as const,
+      state: "active" as const,
+      issuer: "omnyo--slack-bot",
+      version: "0.1.0",
+      accountLabel: "Bot",
+      resourceLabel: "releases",
+    };
+
+    const row = {
+      requestId: replyId,
+      session: "1".repeat(64),
+      replyId,
+      at: 0,
+      subject: "Share just this",
+      actor: f.event.actorId,
+      source: f.event.conversation,
+      kind: f.event.kind,
+    };
+
+    type Rpc = Pick<
+      typeof connectorContract,
+      "bot_reply_read" | "bot_reply_change"
+    > &
+      Pick<typeof botAccessContract, "bot_access_used_by"> &
+      Pick<typeof setupContract, "bot_connector_setup">;
+
+    const slot = renderSlot<{ subPath: string }, Rpc>(
+      { component: app.navPanels[0]!.component },
+      { subPath: "replies/" + replyId },
+      {
+        rpc: {
+          bot_reply_read: () => service.read(replyId),
+          bot_reply_change: (input) => service.change(input),
+          bot_access_used_by: () => [{ request, grant }],
+          bot_connector_setup: () =>
+            setupContract.bot_connector_setup.output.parse({
+              state: "enabled",
+              version: "v".repeat(64),
+              permissions: ["slack.events.receive"],
+              since: 0,
+              messages: [
+                row,
+                {
+                  ...row,
+                  session: "2".repeat(64),
+                  replyId: null,
+                  subject: "Other thread",
+                },
+                {
+                  ...row,
+                  replyId: null,
+                  actor: "another",
+                  subject: "Another sender",
+                },
+              ],
+            }),
+        },
+      },
+    );
+
+    await click("Open private conversation");
+    await screen.findByText("Share just this");
+    expect(screen.queryByText("Other thread")).toBeNull();
+    expect(screen.queryByText("Another sender")).toBeNull();
+    await click("Select message");
+    await click("Use selected message in draft for #releases");
+    expect(screen.getByRole("textbox")).toHaveProperty(
+      "value",
+      "Share just this",
+    );
+    expect(slot.inspection.rpcCalls.map((row) => row.method)).toEqual([
+      "bot_reply_read",
+      "bot_access_used_by",
+      "bot_connector_setup",
+    ]);
+    expect(f.calls).toEqual([]);
+  } finally {
+    db.close();
+    await host.harness.dispose();
+  }
 });

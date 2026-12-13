@@ -28,6 +28,25 @@ export function ConnectorPanel({
   const reviewId = view.connection?.reviewId;
   const { projectId, operationId, revision } = view.request;
   const actions = view.status === "ready" && reviewId;
+  const [binding, setBinding] = useState<"idle" | "moving" | "failed">("idle");
+
+  async function bind() {
+    if (!config || binding === "moving") return;
+    setBinding("moving");
+
+    try {
+      await rpc.call("bot_connector_bind", {
+        projectId,
+        operationId,
+        revision,
+        credentialKey: config.credentialKey,
+      });
+      await refresh();
+      setBinding("idle");
+    } catch {
+      setBinding("failed");
+    }
+  }
 
   async function check(kind: "status" | "enable" | "pause" | "disconnect") {
     if (!reviewId || (kind !== "status" && state.kind !== "ready")) return;
@@ -89,6 +108,30 @@ export function ConnectorPanel({
           ? "Every reply needs your approval for its exact text and audience."
           : "Matching events appear privately. Nothing posts automatically."}
       </p>
+      {view.status === "disconnected" &&
+        view.request.scope.operation !== "github.events.receive" && (
+          <div className="space-y-2">
+            <p>
+              In plugin settings, use the name {config.credentialKey} and fill
+              the protected fields. Then move them here. Access stays paused.
+            </p>
+            <Button
+              type="button"
+              className="h-auto min-h-11 max-w-full whitespace-normal"
+              disabled={binding === "moving"}
+              variant="outline"
+              onClick={() => void bind()}
+            >
+              Move protected settings to {config.credentialKey}
+            </Button>
+            {binding === "failed" && (
+              <p role="status">
+                Check the name and required fields in plugin settings. Use a new
+                name to replace an existing credential.
+              </p>
+            )}
+          </div>
+        )}
       {actions &&
         (state.kind === "loading" ? (
           <p>Checking connection…</p>

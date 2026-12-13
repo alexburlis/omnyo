@@ -201,3 +201,117 @@ it.each(["github", "slack"] as const)(
     });
   },
 );
+
+it.each([0, 1])(
+  "keeps a single outbox and the other issuers live through replacement, mask %i",
+  async (mask) => {
+    const f = connectorFixture();
+    f.event.connector = "github";
+    f.route.intake.operation = "github.events.receive";
+    const expiresAt = Date.now() + 600000;
+    f.current.validUntil = expiresAt;
+    f.event.expiresAt = expiresAt;
+    f.route.intake.expiresAt = expiresAt;
+    let ready = false;
+    const runtimes: Runtime[] = [];
+    const detach = vi.fn();
+
+    const owner: ConnectorOwners = {
+      access: f.access,
+      attach(runtime) {
+        runtimes.push(runtime);
+
+        return detach;
+      },
+    };
+
+    const directory = { inspect: () => ({ kind: "missing" }) };
+
+    if (mask & 1)
+      owner.slack = {
+        directory,
+        transport: () => null,
+        reserveSlackRequest: vi.fn(),
+      };
+
+    const attachReader = vi.fn();
+
+    const activate = async (api: PluginApi) => {
+      const storage = api.storage;
+      await installAutomations(
+        {
+          ...api,
+          experimental_connectorReady: () => ready,
+          experimental_botSources: {
+            registerReader: attachReader,
+            read: async () => ({ state: "held" }),
+            checkScope: () => "allowed",
+            activeGrantSession: () => false,
+            register: () => {
+              throw new Error("No replacement registration");
+            },
+            inspect: () => ({ kind: "missing", publisher: "fixture" }),
+          },
+          storage: {
+            ...storage,
+            migrate(db, steps) {
+              if (!steps.includes(connectorMigration))
+                return storage.migrate(db, steps);
+              expect(
+                steps.filter((s) => s === connectorMigration),
+              ).toHaveLength(1);
+              expect(steps.indexOf(profileMigration)).toBeGreaterThan(-1);
+              expect(steps.indexOf(botAccessMigration)).toBeGreaterThan(
+                steps.indexOf(profileMigration),
+              );
+              expect(steps.indexOf(connectorMigration)).toBeGreaterThan(
+                steps.indexOf(botAccessMigration),
+              );
+              storage.migrate(db, steps);
+            },
+          },
+        },
+        undefined,
+        () => owner,
+      );
+    };
+
+    const host = createFakePluginHost({ pluginId: "automations" });
+    hosts.push(host);
+    await activate(host.api);
+    expect(attachReader).toHaveBeenCalledOnce();
+    const before = runtimes[0]!;
+    const methods = host.harness.registrations.rpcMethods;
+    expect(methods.filter((m) => m === "bot_reply_read")).toHaveLength(1);
+    expect(methods.includes("botConnectors.slack.transport")).toBe(
+      Boolean(mask & 1),
+    );
+    expect(methods.includes("botConnectors.linear.transport")).toBe(
+      Boolean(mask & 2),
+    );
+    expect(
+      host.harness.registrations.httpRoutes.filter(
+        (r) => r.path === "/webhooks/:hookId",
+      ),
+    ).toHaveLength(mask & 4 ? 1 : 0);
+    expect(() => before.stage(f.event)).toThrow();
+    ready = true;
+    before.stage(f.event);
+    const [request] = before.pending();
+    expect(request).toBeTruthy();
+    const next = await host.harness.reload(activate);
+    hosts.splice(hosts.indexOf(host), 1, next);
+    expect(detach).toHaveBeenCalledOnce();
+    expect(attachReader).toHaveBeenCalledTimes(2);
+    expect(await before.dispatch(request!)).toBe("held");
+    const after = runtimes[1]!;
+    expect(after.pending()).toEqual([request]);
+    f.revoked.add("read");
+    expect(await after.dispatch(request!)).toBe("held");
+    f.revoked.clear();
+    expect(await after.dispatch(request!)).toBe("admitted");
+    expect(await after.dispatch(request!)).toBe("admitted");
+    expect(f.starts).toEqual([request]);
+    expect(f.calls).toEqual([]);
+  },
+);

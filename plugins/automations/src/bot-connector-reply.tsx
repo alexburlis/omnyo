@@ -1,4 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { SlackReplyReview } from "./slack-reply.js";
+import type { botAccessContract } from "./bot-access-contract.js";
+import type {
+  setupContract,
+  ConnectorSetup as Inbox,
+} from "./connector-setup-contract.js";
 import { useRpc } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -231,13 +237,54 @@ export function ConnectorSetupReview({
 }
 
 export function ConnectorReply({ replyId }: { replyId: string }) {
-  const rpc = useRpc<typeof connectorContract>();
+  const rpc = useRpc<
+    typeof connectorContract & typeof botAccessContract & typeof setupContract
+  >();
 
   return (
     <ReplyDetail
       key={replyId}
       replyId={replyId}
       read={() => rpc.call("bot_reply_read", { replyId })}
+      privateChat={async ({ route, source }) => {
+        const { workspaceId, accountId, organizationId, intake } = route;
+
+        const uses = await rpc.call("bot_access_used_by", {
+          workspaceId,
+          accountId,
+          organizationId,
+          pluginId: "omnyo--slack-bot",
+        });
+
+        const link = uses.find(
+          ({ grant }) =>
+            grant.id === intake.id &&
+            grant.revision === intake.revision &&
+            grant.state === "active",
+        );
+
+        if (!link || link.request.scope.operation !== "slack.events.receive")
+          return [];
+        const { projectId, operationId, revision } = link.request;
+
+        const { messages } = await rpc.call("bot_connector_setup", {
+          projectId,
+          operationId,
+          revision,
+          command: { kind: "status" },
+        });
+
+        const receipt = messages.find((m) => m.replyId === replyId);
+
+        return receipt
+          ? messages.filter(
+              (m) =>
+                m.session === receipt.session &&
+                m.actor === source.actorId &&
+                m.source === source.conversation,
+            )
+          : [];
+      }}
       change={(command) => rpc.call("bot_reply_change", command)}
     />
   );
@@ -250,16 +297,30 @@ let movingReview: { entry: unknown; review: ReviewKey } | undefined;
 type ReplyProps = {
   replyId: string;
   read: () => Promise<ReplyView>;
+  privateChat?: (view: ReplyView) => Promise<Inbox["messages"]>;
   change: (command: ReplyCommand) => Promise<ReplyView>;
 };
 
-export function ReplyDetail({ replyId, read, change }: ReplyProps) {
+export function ReplyDetail({
+  replyId,
+  read,
+  change,
+  privateChat,
+}: ReplyProps) {
   const [view, setView] = useState<ReplyView | null>(null);
   const [edit, setEdit] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [panel, setPanel] = useState<"detail" | ReviewKey | "hold">("detail");
   const [failed, setFailed] = useState(false);
   const [invalid, setInvalid] = useState(false);
+
+  const [conversation, show] = useState<{
+    version: number;
+    audienceRevision: string;
+    messages: Inbox["messages"];
+    selected?: string;
+  } | null>(null);
+
   const heading = useRef<HTMLHeadingElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -378,6 +439,141 @@ export function ReplyDetail({ replyId, read, change }: ReplyProps) {
   const body = edit ?? view.body;
   const dirty = body !== view.body;
 
+  const slack = review?.destination.slack;
+
+  if (source.connector === "slack" && phase === "draft" && review && slack) {
+    const destination = review.destination;
+    const audienceRevision = slack.audienceRevision;
+
+    const chat =
+      conversation?.version === version &&
+      conversation.audienceRevision === audienceRevision
+        ? conversation
+        : null;
+
+    const selected = chat?.messages.find((m) => m.requestId === chat.selected);
+
+    async function open(current: ReplyView) {
+      if (!privateChat || pending) return;
+      setPending(true);
+
+      try {
+        show({
+          version,
+          audienceRevision,
+          messages: await privateChat(current),
+        });
+      } catch {
+        show({ version, audienceRevision, messages: [] });
+      } finally {
+        setPending(false);
+      }
+    }
+
+    return (
+      <section className="min-w-0 space-y-3">
+        <SlackReplyReview
+          busy={pending}
+          needsSave={dirty}
+          canOpenPrivateChat={!!privateChat}
+          selectedMessage={
+            selected
+              ? { replyId, audienceRevision, text: selected.subject }
+              : undefined
+          }
+          review={{
+            replyId,
+            revision: String(version),
+            audienceRevision: slack.audienceRevision,
+            project: route.projectId,
+            workspace: slack.workspace,
+            teamId: source.workspaceId,
+            sender: slack.sender,
+            senderId: source.actorId,
+            bot: destination.sender,
+            botUserId: slack.botUserId,
+            rootTs: destination.thread,
+            channelId: source.conversation,
+            audience:
+              slack.visibility === "dm"
+                ? { visibility: "dm" }
+                : { visibility: slack.visibility, name: destination.recipient },
+            text: body,
+            delivery: {
+              state: view.revision > 1 && !dirty ? "saved" : "draft",
+            },
+          }}
+          onAction={(action) => {
+            if (
+              action.replyId !== replyId ||
+              action.revision !== String(version) ||
+              action.audienceRevision !== slack.audienceRevision
+            )
+              return;
+
+            if (action.kind === "edit") setEdit(action.text);
+            else if (action.kind === "private-chat") void open(view);
+            else if (action.kind === "save")
+              void run({ ...at, action: "save", body: action.text });
+            else if (
+              action.kind === "approve" &&
+              !dirty &&
+              action.text === view.body
+            )
+              void run({ ...at, action: "approve", digest: review.digest });
+          }}
+        />
+        {chat && (
+          <section aria-label="Private conversation" className="space-y-2">
+            {!chat.messages.length && (
+              <p role="status">
+                Conversation unavailable. Refresh access and reopen this draft.
+              </p>
+            )}
+            {chat.messages.map((m) => (
+              <article key={m.requestId} className="rounded-md border p-3">
+                <p>
+                  {m.actor} · {m.source} · {new Date(m.at).toLocaleString()}
+                </p>
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {m.subject}
+                </p>
+                <Button
+                  variant="outline"
+                  type="button"
+                  className={hit}
+                  disabled={pending || m.subject.length > 4000}
+                  aria-pressed={m.requestId === chat.selected}
+                  onClick={() => show({ ...chat, selected: m.requestId })}
+                >
+                  Select message
+                </Button>
+              </article>
+            ))}
+            <Button
+              variant="ghost"
+              type="button"
+              className={hit}
+              onClick={() => show(null)}
+            >
+              Close conversation
+            </Button>
+          </section>
+        )}
+        {!dirty && (
+          <Button
+            variant="ghost"
+            className={hit}
+            disabled={pending}
+            onClick={() => void run({ ...at, action: "stop" })}
+          >
+            Cancel delivery
+          </Button>
+        )}
+      </section>
+    );
+  }
+
   const label = reviewing
     ? "Approve this exact reply?"
     : panel === "hold"
@@ -436,6 +632,9 @@ export function ReplyDetail({ replyId, read, change }: ReplyProps) {
           )}
           {delivery.phase === "delivered" && (
             <p>Confirmed {new Date(delivery.confirmedAt).toLocaleString()}</p>
+          )}
+          {delivery.phase === "delivered" && approved?.destination.slack && (
+            <p>Slack receipt {delivery.receipt}</p>
           )}
           {(terminal || stopped) &&
             (!approved || approved.body !== view.body) && (

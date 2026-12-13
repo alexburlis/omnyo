@@ -382,6 +382,7 @@ describe("builtin plugin reconciliation", () => {
       "branch-tree",
       "chat-groups",
       "decisions",
+      "slack-bot",
       "smart-queues",
       "workdesk",
     ]);
@@ -491,6 +492,35 @@ describe("builtin plugin reconciliation", () => {
       sourceKind: "path",
       enabled: true,
     });
+  });
+
+  it("installs Slack for Bots only on request, independently of the SDK example", async () => {
+    const [slack] = OFFICIAL_PLUGINS.filter(({ name }) => name === "slack-bot");
+    expect(slack).toMatchObject({
+      pluginId: "omnyo--slack-bot",
+      autoInstall: false,
+      repoDir: "standalone-plugins",
+    });
+    service = await createService({
+      db,
+      dataDir: join(workDir, "data"),
+      bundledPlugins: [
+        {
+          ...slack!,
+          rootDir: resolveBuiltinPluginRootPath(slack!.name, slack!.repoDir),
+        },
+      ],
+    });
+    await service.start();
+    expect(service.list()).toEqual([]);
+    await expect(
+      service.install("builtin:slack-bot", { kind: "root" }),
+    ).resolves.toMatchObject({
+      id: "omnyo--slack-bot",
+      source: "builtin:slack-bot",
+    });
+    expect(await service.remove("omnyo--slack-bot")).toBe(true);
+    expect(service.list()).toEqual([]);
   });
 
   it("installs and loads a declared builtin on a fresh database", async () => {
