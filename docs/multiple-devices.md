@@ -199,12 +199,48 @@ them when it starts, when it becomes active, and every five minutes.
 Open Settings → Machines and choose Add a machine. Run the generated one-line
 installer on the computer that should execute work. On Windows, install Git for
 Windows and paste the Windows command into regular PowerShell 5.1 or later.
-Use the account that will run Omnyo. You don't need administrator rights.
+Use the account that will run Omnyo. Leave **Start before sign-in** selected
+to start the worker whenever Windows boots. Approve Windows PowerShell once
+with the same account to register the task. For setup without administrator
+approval, clear **Start before sign-in** and copy the updated command. That
+worker starts only when you sign in.
 Setup reuses Node.js 22.19 or newer with npm. If needed, it downloads and
 verifies a private copy under `%LOCALAPPDATA%\Omnyo` on x64 and ARM64.
 Your system Node.js and PATH stay unchanged.
 
-The installer enrolls a host daemon that starts at sign-in on Windows.
+Windows Task Scheduler runs the boot worker in Session 0 as the enrolling
+user with limited privileges. It uses S4U, which stores no Windows password
+and cannot use Windows credentials for network shares or access encrypted
+files. Account policy must permit batch logon. Keep User Account Control
+(UAC) enabled. If Windows grants the task administrator rights, Omnyo refuses
+to start the worker. Setup checks the task, worker
+process, server connection, command admission and automatic updates. A refused
+prompt or failed check stops setup and prints a retry command.
+
+The worker reconnects when the network returns. If the launcher crashes,
+the supervisor retries once a minute up to five times. Task Scheduler handles
+supervisor failures. Stopping the worker through `--stop` disables the task
+until `--start`. The launcher applies automatic runtime updates without
+re-registering the task. For visible browser work, open Omnyo Desktop in
+your signed-in session. Session 0 has no visible desktop. GPU availability
+still depends on the driver and the project's admission checks.
+
+Reconnecting keeps an existing startup method. To migrate a sign-in worker,
+run the command that setup prints for switching to boot startup. If your
+installer predates this option, reconnect the machine first to get the
+current installer. Use local, regular PowerShell while Omnyo is idle.
+A terminal hosted by the worker counts as active work.
+
+```powershell
+& $node $installer --enable-unattended --host-id $machineId
+& $node $installer --check-startup --host-id $machineId
+```
+
+Use the paths from setup for `$node` and `$installer` and the ID from Machines
+for `$machineId`. Migration keeps the enrollment, local
+port and runtime. It removes the sign-in entry only after the new worker
+connects. It refuses to replace an existing scheduled task.
+
 When Omnyo connect is paired, setup also configures the machine credential used to reach the server
 through the account gate. Without Omnyo connect, open the server through a
 Tailscale Serve URL before generating the installer; the loopback listener is
@@ -245,7 +281,7 @@ as an attachment for `/install/omnyo-app.tgz`, with content sniffing disabled.
 
 Each joined server gets its own daemon instance, data directory
 (`~/.omnyo-machines/<server-host>`, override with `OMNYO_DATA_DIR` when running the
-installer), local API port, and launchd/systemd service. The installer persists
+installer), local API port, and platform-specific startup entry. The installer persists
 the selected port in that data directory. Subsequent runs reuse it; pass
 `--host-daemon-port <port>` to the installer to override the selection. One machine can therefore
 serve several Omnyo servers at once, and joining never touches a full local Omnyo

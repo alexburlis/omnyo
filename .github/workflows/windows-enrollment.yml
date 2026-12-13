@@ -1,0 +1,31 @@
+name: Windows enrollment
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/windows-enrollment.yml"
+      - "apps/server/src/assets/install-machine-windows.mjs"
+      - "apps/server/src/services/machines/manual-enrollment-command.ts"
+      - "scripts/windows-startup-*.test.mjs"
+      - "scripts/windows-unattended.test.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: enrollment-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  enrollment:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: node --test --test-concurrency=1 scripts/windows-unattended.test.mjs scripts/windows-startup-supervision.test.mjs scripts/windows-startup-scheduler.test.mjs

@@ -310,11 +310,14 @@ it("leads with the short setup command the server offers", async () => {
     vi.mocked(sdk.hosts.experimental_getEnrollmentCommand).mockResolvedValue({
       command: "omnyo machine enroll test",
       windowsCommand: "irm windows-command | iex",
+      windowsSignInCommand: "irm sign-in-only | iex",
       expiresAt: Date.now() + 15 * 60_000,
       shortCommand: {
         code: "AB12-CD34",
         command: "curl -fsSL https://omnyo.example.com/m/AB12-CD34 | sh",
         windowsCommand: "irm https://omnyo.example.com/m/AB12-CD34.ps1 | iex",
+        windowsSignInCommand:
+          "irm 'https://omnyo.example.com/m/AB12-CD34.ps1?startup=sign-in' | iex",
         pageUrl: "https://omnyo.example.com/m/AB12-CD34",
         expiresAt: Date.now() + 10 * 60_000,
       },
@@ -332,5 +335,14 @@ it("leads with the short setup command the server offers", async () => {
   expect(
     screen.getByRole("button", { name: "Copy full command" }),
   ).toBeDefined();
+  fireEvent.click(screen.getByRole("radio", { name: "Windows" }));
+  const boot = screen.getByRole("checkbox", { name: "Start before sign-in" });
+  expect((boot as HTMLInputElement).checked).toBe(true);
+  expect(
+    screen.getByText("irm https://omnyo.example.com/m/AB12-CD34.ps1 | iex"),
+  ).toBeTruthy();
+  fireEvent.click(boot);
+  expect(screen.getByText(/AB12-CD34\.ps1\?startup=sign-in/u)).toBeTruthy();
+  expect(screen.queryByLabelText("Setup page")).toBeNull();
   rendered.unmount();
 });

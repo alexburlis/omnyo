@@ -105,12 +105,14 @@ export const hostEnrollmentCommandResponseSchema = z
   .object({
     command: z.string().min(1),
     windowsCommand: z.string().min(1),
+    windowsSignInCommand: z.string().min(1).optional(),
     expiresAt: z.number().int().positive(),
     shortCommand: z
       .object({
         code: z.string().min(1),
         command: z.string().min(1),
         windowsCommand: z.string().min(1),
+        windowsSignInCommand: z.string().min(1).optional(),
         pageUrl: z.string().min(1).optional(),
         expiresAt: z.number().int().positive(),
       })

@@ -53,6 +53,12 @@ const PENDING_INSTALL_TARBALL_NAME = "host-daemon-pending-install.tgz";
 
 const SERVICE_INSTALL_EXIT_CODE = 76;
 
+const UNSAFE_SESSION_EXIT_CODE = 77;
+
+const CRASH_RETRY_MS = 60_000;
+
+const CRASH_RETRY_LIMIT = 5;
+
 const RECONCILIATION_DIR_NAME = "update-reconciliations";
 
 const INSTALLER_TIMEOUT_MS = 600_000;
@@ -79,11 +85,13 @@ const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
 const USAGE = [
   "Usage:",
-  "  node install-machine-windows.mjs --bootstrap-env <NAME> [--host-daemon-port <port>]",
+  "  node install-machine-windows.mjs --bootstrap-env <NAME> [--startup-mode boot|sign-in] [--host-daemon-port <port>]",
   "  node install-machine-windows.mjs --start --host-id <id> [--data-dir <path>]",
   "  node install-machine-windows.mjs --stop --host-id <id> [--data-dir <path>]",
   "  node install-machine-windows.mjs --uninstall --host-id <id> [--data-dir <path>]",
   "  node install-machine-windows.mjs --repair-runtime --host-id <id> [--data-dir <path>]",
+  "  node install-machine-windows.mjs --enable-unattended --host-id <id> [--data-dir <path>]",
+  "  node install-machine-windows.mjs --check-startup --host-id <id> [--data-dir <path>]",
 ].join("\n");
 
 class InstallError extends Error {
@@ -92,6 +100,8 @@ class InstallError extends Error {
     this.details = details;
   }
 }
+
+class UnsafeSessionError extends InstallError {}
 
 function step(text) {
   process.stdout.write(`  > ${text}\n`);
@@ -126,6 +136,7 @@ export function parseArguments(argv) {
     dataDir: null,
     hostDaemonPort: null,
     hostId: null,
+    startupMode: null,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -144,7 +155,13 @@ export function parseArguments(argv) {
     };
 
     if (argument === "--bootstrap-env") options.bootstrapEnv = value();
-    else if (argument === "--host-daemon-port")
+    else if (argument === "--startup-mode") {
+      if (options.startupMode !== null) throw new InstallError(USAGE);
+      options.startupMode = value();
+
+      if (!["boot", "sign-in"].includes(options.startupMode))
+        throw new InstallError(USAGE);
+    } else if (argument === "--host-daemon-port")
       options.hostDaemonPort = value();
     else if (argument === "--host-id") options.hostId = value();
     else if (argument === "--data-dir") options.dataDir = value();
@@ -152,6 +169,8 @@ export function parseArguments(argv) {
       argument === "--start" ||
       argument === "--run" ||
       argument === "--stop" ||
+      argument === "--enable-unattended" ||
+      argument === "--check-startup" ||
       argument === "--uninstall" ||
       argument === "--repair-runtime"
     ) {
@@ -171,6 +190,7 @@ export function parseArguments(argv) {
   } else if (
     options.hostId === null ||
     options.bootstrapEnv !== null ||
+    options.startupMode !== null ||
     options.hostDaemonPort !== null
   ) {
     throw new InstallError(USAGE);
@@ -1166,19 +1186,8 @@ async function runLauncherOnce(dataDir, service) {
 
   if (Number.isInteger(pid) && pid > 1 && processIsRunning(pid)) {
     const commandLine = await processCommandLine(pid);
-    const entry = join(packageRoot(service.npmPrefix), "dist", "omnyo-app.js");
 
-    if (
-      !commandLine
-        .replaceAll("/", "\\")
-        .toLowerCase()
-        .includes(entry.toLowerCase()) ||
-      !commandLine.includes("host-daemon") ||
-      !new RegExp(
-        String.raw`(?:^|\s)(?:"--host-daemon-port"|--host-daemon-port)\s+(?:"${service.hostDaemonPort}"|${service.hostDaemonPort})(?=\s|$)`,
-        "u",
-      ).test(commandLine)
-    ) {
+    if (!matchesLauncher(commandLine, service)) {
       throw new InstallError(
         "The recorded launcher does not belong to this machine service.",
       );
@@ -1231,20 +1240,51 @@ async function runLauncherOnce(dataDir, service) {
   return exit;
 }
 
+export async function superviseLauncher({ launch, install, retry }) {
+  let failures = 0;
+
+  for (;;) {
+    const started = Date.now();
+    const code = await launch();
+
+    if (code === SERVICE_INSTALL_EXIT_CODE) {
+      await install();
+      continue;
+    }
+
+    if (code === 0 || !retry) return code;
+
+    if (Date.now() - started >= CRASH_RETRY_LIMIT * CRASH_RETRY_MS)
+      failures = 0;
+
+    if (failures === CRASH_RETRY_LIMIT) return code;
+    failures += 1;
+    await retry({ attempt: failures, code, delayMs: CRASH_RETRY_MS });
+  }
+}
+
 async function runDaemon(dataDir, service) {
   mkdirSync(join(dataDir, "logs"), { recursive: true });
 
-  for (;;) {
-    const code = await runLauncherOnce(dataDir, service);
-
-    if (code !== SERVICE_INSTALL_EXIT_CODE) {
-      process.exitCode = code;
-
-      return;
-    }
-
-    await installPendingRuntime(dataDir, service);
+  async function retry({ attempt, code, delayMs }) {
+    writeFileSync(
+      join(dataDir, "logs", "machine-service.log"),
+      `${new Date().toISOString()} Launcher exited with code ${code}. Retrying in one minute (${attempt}/${CRASH_RETRY_LIMIT}).\n`,
+      { flag: "a" },
+    );
+    await delay(delayMs);
+    await assertInstallationAdmission(
+      dataDir,
+      join(packageRoot(service.npmPrefix), "dist", "state-admission.mjs"),
+      true,
+    );
   }
+
+  process.exitCode = await superviseLauncher({
+    launch: () => runLauncherOnce(dataDir, service),
+    install: () => installPendingRuntime(dataDir, service),
+    retry: service.startupOwner?.mode === "boot" ? retry : null,
+  });
 }
 
 async function readManagementStatus(dataDir, service) {
@@ -1851,6 +1891,87 @@ async function repairRuntime(dataDir, service) {
   }
 }
 
+export function startupMode(previous, preference, reconnect = false) {
+  if (
+    preference != null &&
+    (reconnect || !["boot", "sign-in"].includes(preference))
+  )
+    throw new InstallError(
+      "Only a new enrollment can choose boot or sign-in startup.",
+    );
+
+  if (previous?.startupOwner && preference === "sign-in")
+    throw new InstallError(
+      "This machine already has a scheduled startup owner.",
+    );
+
+  if (
+    previous?.startupOwner ||
+    (reconnect && previous && !previous.startupPending)
+  )
+    return "preserve";
+
+  return preference ?? "boot";
+}
+
+function assertWorkerReady(service, status) {
+  if (
+    !status ||
+    status.hostId !== service.hostId ||
+    normalizeServerUrl(status.serverUrl) !==
+      normalizeServerUrl(service.serverUrl) ||
+    !status.runtimeVersion ||
+    !status.instanceId ||
+    status.automaticUpdates !== true ||
+    !repairedWorkerAdmitsCommands(status, status.runtimeVersion)
+  )
+    throw new InstallError(
+      "Could not verify this machine's connection, automatic updates and command admission.",
+    );
+}
+
+export function assertMigrationIdle(service, status) {
+  assertWorkerReady(service, status);
+  const { activity, blockers } = status.admission;
+
+  if (
+    !["idle", "current"].includes(status.update?.phase) ||
+    !Array.isArray(blockers) ||
+    blockers.length ||
+    !activity ||
+    !["commands", "runtimes", "terminals", "pluginHosts", "interactions"].every(
+      (key) => activity[key] === 0,
+    ) ||
+    Object.values(activity).some((count) => count !== 0)
+  )
+    throw new InstallError(
+      "Startup migration requires an idle worker. Close active Omnyo terminals and wait for work and updates to finish.",
+    );
+}
+
+export async function activateBootTask(transition, effects) {
+  if (transition === "migrate") await effects.checkIdle();
+  await effects.register();
+  let phase = "registered";
+
+  try {
+    if (transition === "migrate") {
+      await effects.checkIdle();
+      await effects.stopPrevious();
+      phase = "stopped";
+    }
+
+    await effects.startAndVerify();
+
+    if (transition === "migrate") await effects.retireSignIn();
+  } catch (error) {
+    await effects.removeTask();
+
+    if (phase === "stopped") await effects.restorePrevious();
+    throw error;
+  }
+}
+
 function serviceArguments(dataDir, hostId) {
   return [
     join(dataDir, INSTALLER_FILE_NAME),
@@ -1887,6 +2008,156 @@ export async function launchSupervisor(dataDir, hostId) {
   }
 }
 
+function serviceCommandLine(dataDir, hostId) {
+  if (!/^[a-zA-Z0-9_.-]+$/u.test(hostId) || /["\r\n\0]/u.test(dataDir))
+    throw new InstallError("Invalid Windows machine task arguments.");
+
+  return serviceArguments(dataDir, hostId)
+    .map((part) => `"${part}"`)
+    .join(" ");
+}
+
+export function bootOwner(dataDir) {
+  return {
+    version: 1,
+    mode: "boot",
+    nodePath: process.execPath,
+    taskPath: "\\",
+    taskName: `Omnyo-Worker-${sha256(dataDir.toLowerCase()).slice(0, 24)}`,
+  };
+}
+
+export function bootTaskXml(dataDir, hostId, sid) {
+  if (
+    !/^S-1-5-21-(?:\d+-){3}\d+$/u.test(sid) &&
+    !/^S-1-12-1-(?:\d+-){3}\d+$/u.test(sid)
+  )
+    throw new InstallError(
+      "Use a regular Windows account to set up this machine.",
+    );
+
+  const xml = (value) =>
+    value
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;");
+
+  return `<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>
+  <Principals><Principal id="Worker"><UserId>${sid}</UserId><LogonType>S4U</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
+  </Settings>
+  <Actions Context="Worker"><Exec><Command>${xml(process.execPath)}</Command><Arguments>${xml(serviceCommandLine(dataDir, hostId))}</Arguments><WorkingDirectory>${xml(dataDir)}</WorkingDirectory></Exec></Actions>
+</Task>`;
+}
+
+const windowsIdentity = `
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+$sid=$identity.User.Value
+$admin=([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+`;
+
+async function workerSid(requireBackground = false) {
+  const { stdout } = await execFileAsync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      windowsIdentity +
+        `
+if($admin -or (${requireBackground ? "$true" : "$false"} -and [Diagnostics.Process]::GetCurrentProcess().SessionId -ne 0)){exit ${UNSAFE_SESSION_EXIT_CODE}}
+[Console]::Write($sid)`,
+    ],
+    { windowsHide: true },
+  ).catch((error) => {
+    if (error.code !== UNSAFE_SESSION_EXIT_CODE)
+      throw new InstallError("Could not verify the Windows worker account.");
+    throw new UnsafeSessionError(
+      requireBackground
+        ? "The worker requires a limited Windows background session."
+        : "Run Omnyo setup from regular, non-administrator PowerShell.",
+    );
+  });
+
+  return stdout.trim();
+}
+
+export function bootRegistrationScript(dataDir, hostId, sid) {
+  const task = bootTaskXml(dataDir, hostId, sid);
+  const name = bootOwner(dataDir).taskName;
+
+  const launcher = join(dataDir, INSTALLER_FILE_NAME);
+
+  if (
+    !existsSync(launcher) ||
+    !readFileSync(launcher).equals(readFileSync(fileURLToPath(import.meta.url)))
+  )
+    throw new InstallError(
+      "The installed Windows launcher is missing or differs from setup. Reconnect this machine to refresh it before enabling boot startup.",
+    );
+
+  return `
+$ErrorActionPreference='Stop'
+${windowsIdentity}
+if(!$admin -or $sid -ne '${sid}'){exit 2}
+$tasks=[Activator]::CreateInstance([Type]::GetTypeFromProgID('Schedule.Service'))
+$tasks.Connect()
+$xml=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(task).toString("base64")}'))
+try {
+  $null=$tasks.GetFolder('\\').RegisterTask('${name}',$xml,2,$sid,$null,2,"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;$sid)")
+} catch {
+  exit ($_.Exception.GetBaseException().HResult)
+}
+exit 0`;
+}
+
+async function registerBootTask(dataDir, service) {
+  const registration = bootRegistrationScript(
+    dataDir,
+    service.hostId,
+    await workerSid(),
+  );
+
+  step(
+    "Approve Windows Task Scheduler setup once for this account. The worker runs with limited permissions.",
+  );
+
+  try {
+    await execFileAsync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `$ErrorActionPreference='Stop'; try { $p=Start-Process -FilePath "$PSHOME\\powershell.exe" -Verb RunAs -WorkingDirectory ([Environment]::SystemDirectory) -Wait -PassThru -ArgumentList '-NoProfile -NonInteractive -EncodedCommand ${Buffer.from(registration, "utf16le").toString("base64")}' } catch { $cause=$_.Exception.GetBaseException(); if($cause.NativeErrorCode -eq 1223){exit 1223}; exit ($cause.HResult) }; exit $p.ExitCode`,
+      ],
+      { windowsHide: true },
+    );
+  } catch (error) {
+    if (error.code === 1223)
+      throw new InstallError(
+        "Windows administrator approval was cancelled. No boot task was registered.",
+      );
+
+    const result = Number.isInteger(error.code)
+      ? `0x${(error.code >>> 0).toString(16).padStart(8, "0")}`
+      : "unavailable";
+
+    throw new InstallError(
+      error.code === 2
+        ? "Approve setup with the same Windows account."
+        : `Windows did not register the Omnyo boot task (result ${result}). Check account policy and existing tasks.`,
+    );
+  }
+}
+
 async function controlScheduledService(
   dataDir,
   service,
@@ -1909,10 +2180,16 @@ async function controlScheduledService(
       "Use the verified existing Windows startup owner and Node runtime.",
     );
 
-  const argumentsLine = (id) =>
-    serviceArguments(dataDir, id)
-      .map((part) => `"${part}"`)
-      .join(" ");
+  const boot = startupOwner?.mode === "boot";
+
+  if (
+    boot &&
+    (startupOwner.taskName !== bootOwner(dataDir).taskName ||
+      startupOwner.taskPath !== "\\")
+  )
+    throw new InstallError(
+      "The boot task does not belong to this machine profile.",
+    );
 
   const script = [
     "$ErrorActionPreference='Stop'",
@@ -1922,8 +2199,19 @@ async function controlScheduledService(
     "if($tasks.Count -gt 1){throw 'Conflicting machine service startup tasks'}",
     "if($tasks.Count -eq 0){[Console]::Write('false');exit 0}",
     "$task=$tasks[0]",
+    ...(boot
+      ? [
+          "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+          "$user=$task.Principal.UserId",
+          "if($user -notlike 'S-1-*'){$user=([Security.Principal.NTAccount]::new($user)).Translate([Security.Principal.SecurityIdentifier]).Value}",
+          "if($user -ne $sid -or $task.Principal.RunLevel -ne 'Limited' -or $task.Principal.LogonType -ne 'S4U' -or $task.Actions[0].WorkingDirectory -ne $env:MACHINE_SERVICE_DIR){throw 'Unexpected Windows worker identity or working directory'}",
+          "$settings=$task.Settings",
+          "if(@($task.Triggers).Count -ne 1 -or $task.Triggers[0].CimClass.CimClassName -ne 'MSFT_TaskBootTrigger' -or !$task.Triggers[0].Enabled -or !$settings.StartWhenAvailable -or $settings.ExecutionTimeLimit -ne 'PT0S' -or $settings.RestartCount -ne 999 -or $settings.RestartInterval -ne 'PT1M' -or $settings.MultipleInstances -ne 'IgnoreNew' -or $settings.DisallowStartIfOnBatteries -or $settings.StopIfGoingOnBatteries){throw 'Windows boot or recovery settings changed'}",
+          "if($env:MACHINE_SERVICE_ACTION -eq 'verify' -and $task.State -ne 'Running'){throw 'Windows boot task is not running'}",
+        ]
+      : []),
     "if($env:MACHINE_SERVICE_ACTION -eq 'rebind'){$task.Actions[0].Arguments=$env:MACHINE_SERVICE_NEXT_ARGUMENTS; Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $task.Actions | Out-Null}",
-    "if($env:MACHINE_SERVICE_ACTION -eq 'start'){Enable-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath | Out-Null; Start-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath}",
+    "if($env:MACHINE_SERVICE_ACTION -eq 'start'){if($task.State -eq 'Disabled'){Enable-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath | Out-Null}; if($task.State -ne 'Running'){Start-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath}}",
     "if($env:MACHINE_SERVICE_ACTION -eq 'stop'){Disable-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath | Out-Null; Stop-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath}",
     "if($env:MACHINE_SERVICE_ACTION -eq 'remove'){Unregister-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Confirm:$false}",
     "[Console]::Write('true')",
@@ -1937,8 +2225,9 @@ async function controlScheduledService(
       env: {
         ...process.env,
         MACHINE_SERVICE_NODE: process.execPath,
-        MACHINE_SERVICE_ARGUMENTS: argumentsLine(service.hostId),
-        MACHINE_SERVICE_NEXT_ARGUMENTS: argumentsLine(nextHostId),
+        MACHINE_SERVICE_DIR: dataDir,
+        MACHINE_SERVICE_ARGUMENTS: serviceCommandLine(dataDir, service.hostId),
+        MACHINE_SERVICE_NEXT_ARGUMENTS: serviceCommandLine(dataDir, nextHostId),
         MACHINE_SERVICE_ACTION: action,
         MACHINE_SERVICE_TASK_NAME: startupOwner?.taskName ?? "",
         MACHINE_SERVICE_TASK_PATH: startupOwner?.taskPath ?? "",
@@ -1951,6 +2240,49 @@ async function controlScheduledService(
   }
 
   return stdout.trim() === "true";
+}
+
+async function checkBootWorker(dataDir, service) {
+  await controlScheduledService(dataDir, service, "verify");
+  const pid = Number(readText(join(dataDir, PID_FILE_NAME)).trim());
+
+  if (!Number.isSafeInteger(pid) || pid <= 1)
+    throw new InstallError("The scheduled launcher has no verified process.");
+
+  const { stdout } = await execFileAsync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `
+$ErrorActionPreference='Stop'
+$child=Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}"
+$parent=Get-CimInstance Win32_Process -Filter "ProcessId = $($child.ParentProcessId)"
+if($child.SessionId -ne 0 -or $parent.SessionId -ne 0 -or $parent.ExecutablePath -ne $env:MACHINE_SERVICE_NODE -or !$parent.CommandLine.EndsWith($env:MACHINE_SERVICE_ARGUMENTS) -or !$child.CommandLine.Contains($env:MACHINE_SERVICE_ENTRY)){exit 1}
+[Console]::Write('ok')`,
+    ],
+    {
+      windowsHide: true,
+      env: {
+        ...process.env,
+        MACHINE_SERVICE_NODE: process.execPath,
+        MACHINE_SERVICE_ENTRY: join(
+          packageRoot(service.npmPrefix),
+          "dist",
+          "omnyo-app.js",
+        ),
+        MACHINE_SERVICE_ARGUMENTS: serviceCommandLine(dataDir, service.hostId),
+      },
+    },
+  );
+
+  if (stdout.trim() !== "ok")
+    throw new InstallError("Could not verify the Session 0 launcher.");
+  assertWorkerReady(service, await readManagementStatus(dataDir, service));
+  done(
+    "Verified boot startup, Session 0, connection, command admission and automatic updates",
+  );
 }
 
 async function startService(dataDir, service) {
@@ -1972,6 +2304,8 @@ async function startService(dataDir, service) {
       );
     }
 
+    if (service.startupOwner?.mode === "boot")
+      await checkBootWorker(dataDir, service);
     done("Scheduled host daemon connected");
 
     return;
@@ -1997,29 +2331,42 @@ async function startService(dataDir, service) {
   done("Host daemon connected");
 }
 
-async function stopService(dataDir, service) {
+function matchesLauncher(commandLine, service) {
+  const entry = join(packageRoot(service.npmPrefix), "dist", "omnyo-app.js");
+
+  return (
+    commandLine
+      .replaceAll("/", "\\")
+      .toLowerCase()
+      .includes(entry.toLowerCase()) &&
+    commandLine.includes("host-daemon") &&
+    new RegExp(
+      String.raw`(?:^|\s)(?:"--host-daemon-port"|--host-daemon-port)\s+(?:"${service.hostDaemonPort}"|${service.hostDaemonPort})(?=\s|$)`,
+      "u",
+    ).test(commandLine)
+  );
+}
+
+async function stopService(dataDir, service, beforeMigrationStop) {
   const pid = Number(readText(join(dataDir, PID_FILE_NAME)).trim());
   const running = Number.isInteger(pid) && pid > 1 && processIsRunning(pid);
 
   if (running) {
     const commandLine = await processCommandLine(pid);
 
-    if (
-      !commandLine.includes("host-daemon") ||
-      !new RegExp(
-        String.raw`(?:^|\s)(?:"--host-daemon-port"|--host-daemon-port)\s+(?:"${service.hostDaemonPort}"|${service.hostDaemonPort})(?=\s|$)`,
-        "u",
-      ).test(commandLine)
-    ) {
+    if (!matchesLauncher(commandLine, service)) {
       throw new InstallError(
         `Process ${pid} recorded in ${join(dataDir, PID_FILE_NAME)} is not this machine's host daemon.`,
       );
     }
 
-    await controlScheduledService(dataDir, service, "stop");
+    if (beforeMigrationStop) await beforeMigrationStop();
+    else await controlScheduledService(dataDir, service, "stop");
 
     if (processIsRunning(pid)) await stopProcessTree(pid);
   } else {
+    if (beforeMigrationStop)
+      throw new InstallError("The previous launcher exited during migration.");
     await controlScheduledService(dataDir, service, "stop");
   }
 
@@ -2049,8 +2396,7 @@ async function stopService(dataDir, service) {
   );
 }
 
-async function registerStartup(dataDir, service) {
-  if (await controlScheduledService(dataDir, service, "exists")) return;
+async function registerSignIn(dataDir, service) {
   await execFileAsync(
     "reg.exe",
     [
@@ -2077,7 +2423,7 @@ async function unregisterStartup(dataDir, service) {
   await removeSignInEntry(service);
 }
 
-async function removeSignInEntry(service) {
+async function removeSignInEntry(service, required = false) {
   await execFileAsync(
     "reg.exe",
     [
@@ -2088,7 +2434,85 @@ async function removeSignInEntry(service) {
       "/f",
     ],
     { windowsHide: true },
-  ).catch(() => undefined);
+  ).catch((error) => {
+    if (required) throw error;
+  });
+}
+
+async function verifySignInEntry(dataDir, service) {
+  const name = serviceName(service.serverUrl, service.hostId);
+
+  const command = startupCommand({
+    dataDir,
+    hostId: service.hostId,
+    nodePath: process.execPath,
+  });
+
+  const { stdout } = await execFileAsync(
+    "reg.exe",
+    ["query", RUN_KEY, "/v", name],
+    { windowsHide: true },
+  );
+
+  if (!stdout.trimEnd().endsWith(`REG_SZ    ${command}`))
+    throw new InstallError(
+      "This machine's sign-in command or Node runtime changed.",
+    );
+}
+
+async function enableUnattended(dataDir, service, transition) {
+  if (service.startupOwner?.mode === "boot") {
+    await checkBootWorker(dataDir, service);
+
+    return;
+  }
+
+  if (await controlScheduledService(dataDir, service, "exists"))
+    throw new InstallError(
+      "A scheduled task already owns this worker. Leave that task in place and verify its startup settings.",
+    );
+  const next = { ...service, startupOwner: bootOwner(dataDir) };
+  delete next.startupPending;
+  const serviceFile = join(dataDir, SERVICE_FILE_NAME);
+  let instance;
+
+  const checkIdle = async () => {
+    await verifySignInEntry(dataDir, service);
+    const current = await readManagementStatus(dataDir, service);
+    assertMigrationIdle(service, current);
+
+    if (instance && current.instanceId !== instance)
+      throw new InstallError("The running worker changed during setup.");
+    instance = current.instanceId;
+  };
+
+  await activateBootTask(transition, {
+    checkIdle,
+    register: () => registerBootTask(dataDir, service),
+    async stopPrevious() {
+      await controlScheduledService(dataDir, next, "exists");
+      await stopService(dataDir, service, checkIdle);
+    },
+    async startAndVerify() {
+      writeJsonAtomic(serviceFile, next);
+      await startService(dataDir, next);
+    },
+    async retireSignIn() {
+      await verifySignInEntry(dataDir, service);
+      await removeSignInEntry(service, true);
+    },
+    async removeTask() {
+      await controlScheduledService(dataDir, next, "stop");
+      await controlScheduledService(dataDir, next, "remove");
+
+      if (
+        readService(dataDir)?.startupOwner?.taskName ===
+        next.startupOwner.taskName
+      )
+        writeJsonAtomic(serviceFile, service);
+    },
+    restorePrevious: () => startService(dataDir, service),
+  });
 }
 
 function findInstallation(hostId, requestedDataDir) {
@@ -2168,14 +2592,53 @@ async function runLifecycle(options) {
     return;
   }
 
+  if (options.action === "run" && service.startupOwner?.mode === "boot")
+    await workerSid(true);
+
   await assertInstallationAdmission(
     dataDir,
     join(packageRoot(service.npmPrefix), "dist", "state-admission.mjs"),
     true,
   );
 
+  if (
+    service.startupPending &&
+    (options.action === "run" || options.action === "start")
+  )
+    throw new InstallError(
+      "Boot setup is incomplete. Run --enable-unattended for this machine.",
+    );
+
   if (options.action === "run") {
     await runDaemon(dataDir, service);
+
+    return;
+  }
+
+  if (
+    options.action === "enable-unattended" ||
+    options.action === "check-startup"
+  ) {
+    verifyEnrollment(dataDir, service);
+    const root = realpathSync(dataDir);
+
+    if (options.action === "enable-unattended") {
+      await enableUnattended(
+        root,
+        service,
+        service.startupPending ? "new" : "migrate",
+      );
+    } else if (service.startupOwner?.mode === "boot") {
+      await checkBootWorker(root, service);
+    } else {
+      await verifySignInEntry(root, service);
+      const status = await readManagementStatus(root, service);
+      assertWorkerReady(service, status);
+      done("Verified sign-in startup, connection and automatic updates");
+      detail(
+        `Worker activity ${JSON.stringify(status.admission.activity)}. Update phase ${status.update?.phase}.`,
+      );
+    }
 
     return;
   }
@@ -2304,6 +2767,13 @@ async function runInstall(options) {
   }
 
   const previousService = enrollmentService(dataDir, bootstrap);
+  await workerSid();
+
+  const mode = startupMode(
+    previousService,
+    options.startupMode,
+    bootstrap.reconnect,
+  );
 
   const preparedPackage = await preparePackage({
     bootstrap,
@@ -2323,13 +2793,13 @@ async function runInstall(options) {
     const npmPrefix = join(canonicalDataDir, "npm");
     const root = packageRoot(npmPrefix);
 
-    if (previousService === null) {
+    if (previousService === null && mode === "sign-in") {
       startupCommand({
         dataDir: canonicalDataDir,
         hostId: bootstrap.hostId,
         nodePath: process.execPath,
       });
-    } else {
+    } else if (previousService !== null) {
       step("Stopping the host daemon before updating it");
       await stopService(canonicalDataDir, previousService);
     }
@@ -2397,6 +2867,9 @@ async function runInstall(options) {
     }
 
     const service = {
+      ...(mode === "boot" && !previousService?.startupOwner
+        ? { startupPending: true }
+        : {}),
       ...(previousService?.startupOwner
         ? { startupOwner: previousService.startupOwner }
         : {}),
@@ -2418,9 +2891,28 @@ async function runInstall(options) {
     }
 
     step("Starting the host daemon");
-    await startService(canonicalDataDir, service);
-    await registerStartup(canonicalDataDir, service);
-    done("The host daemon starts when you sign in to Windows");
+    const bootCommand = `& ${quotePowerShell(process.execPath)} ${quotePowerShell(installerCopy)} --enable-unattended --host-id ${quotePowerShell(bootstrap.hostId)}`;
+
+    if (service.startupPending) {
+      detail(`If setup stops, retry with ${bootCommand}`);
+      await enableUnattended(canonicalDataDir, service, "new");
+    } else {
+      await startService(canonicalDataDir, service);
+
+      if (
+        !(await controlScheduledService(canonicalDataDir, service, "exists"))
+      ) {
+        await registerSignIn(canonicalDataDir, service);
+        await verifySignInEntry(canonicalDataDir, service);
+        assertWorkerReady(
+          service,
+          await readManagementStatus(canonicalDataDir, service),
+        );
+        done("The host daemon starts when you sign in to Windows");
+        detail(`To switch to boot startup later, run ${bootCommand}`);
+      }
+    }
+
     detail(
       `Omnyo CLI for this machine: & ${quotePowerShell(process.execPath)} ${quotePowerShell(join(root, "dist", "omnyo.js"))}`,
     );
@@ -2474,6 +2966,7 @@ if (isMainModule()) {
       for (const line of error.details) process.stderr.write(`     ${line}\n`);
     }
 
-    process.exitCode = 1;
+    process.exitCode =
+      error instanceof UnsafeSessionError ? UNSAFE_SESSION_EXIT_CODE : 1;
   });
 }

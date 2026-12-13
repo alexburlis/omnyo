@@ -136,6 +136,30 @@ describe("short machine setup codes", () => {
       const windowsScript = await windows.text();
       expect(windowsScript).toContain("$env:OMNYO_ENROLLMENT = ");
       expect(windowsScript).toContain(bootstrap.credential);
+      expect(first?.windowsSignInCommand).toContain(
+        "/install.ps1?startup=sign-in",
+      );
+      expect(short.windowsSignInCommand).toContain(
+        `/m/${short.code}.ps1?startup=sign-in`,
+      );
+
+      for (const [path, headers] of [
+        [`/m/${short.code}.ps1`, {}],
+        ["/install.ps1", { "X-Omnyo-Enrollment": bootstrap.credential }],
+      ] as const) {
+        for (const mode of ["boot", "sign-in"] as const) {
+          const route = mode === "boot" ? path : `${path}?startup=sign-in`;
+          const result = await harness.app.request(route, { headers });
+          expect(result.status).toBe(200);
+          const body = await result.text();
+          expect(
+            body.includes(
+              `& $omnyoNode $omnyoInstaller --bootstrap-env OMNYO_ENROLLMENT --startup-mode ${mode}\n`,
+            ),
+          ).toBe(true);
+          expect(body.includes("<BootTrigger>")).toBe(true);
+        }
+      }
 
       const enrolled = await harness.app.request("/internal/hosts/enroll", {
         method: "POST",

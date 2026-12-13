@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
@@ -27,10 +28,151 @@ async function availablePort() {
   return address.port;
 }
 
+for (const corrupt of [false, true]) {
+  test(
+    `Windows update handoff ${corrupt ? "rejects a changed archive and restarts the previous runtime" : "installs the staged package and starts the new runtime"}`,
+    { skip: process.platform !== "win32", timeout: 90_000 },
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "omnyo update "));
+
+      try {
+        const hostId = "host_update_fixture";
+        const prefix = join(root, "npm");
+        const previous = join(prefix, "node_modules", "omnyo-app", "dist");
+        const pkg = join(root, "package");
+        const starts = join(root, "starts");
+        const tarball = "host-daemon-pending-install.tgz";
+        const pending = "host-daemon-pending-install.json";
+        const bundle = join(root, tarball);
+        const version = "1.2.3";
+
+        const profile = JSON.stringify({
+          hostId,
+          npmPrefix: prefix,
+          hostDaemonPort: await availablePort(),
+          serverUrl: "https://omnyo.example.invalid",
+        });
+
+        await writeFile(join(root, "machine-service.json"), profile);
+        await mkdir(previous, { recursive: true });
+        await writeFile(
+          join(previous, "state-admission.mjs"),
+          "export function assertInstallationStateForStart() {}",
+        );
+
+        const imports = ["node-pty", "@parcel/watcher"];
+
+        for (const name of imports) {
+          const dir = join(pkg, "node_modules", name);
+          await mkdir(dir, { recursive: true });
+          await writeFile(
+            join(dir, "package.json"),
+            JSON.stringify({ name, version }),
+          );
+          await writeFile(join(dir, "index.js"), "module.exports={};");
+        }
+
+        await writeFile(
+          join(pkg, "package.json"),
+          JSON.stringify({
+            name: "omnyo-app",
+            version,
+            bundleDependencies: imports,
+            dependencies: Object.fromEntries(
+              imports.map((name) => [name, version]),
+            ),
+          }),
+        );
+        await mkdir(join(pkg, "dist"));
+        await mkdir(join(pkg, "host-daemon", "dist"), { recursive: true });
+        await writeFile(
+          join(pkg, "host-daemon", "dist", "daemon-bundle.mjs"),
+          "",
+        );
+        await writeFile(
+          join(pkg, "dist", "omnyo-app.js"),
+          `require("node:fs").appendFileSync(${JSON.stringify(starts)},"new");`,
+        );
+        execFileSync("tar.exe", ["-czf", tarball, "package"], {
+          cwd: root,
+          windowsHide: true,
+        });
+
+        const digest = createHash("sha256")
+          .update(await readFile(bundle))
+          .digest("hex");
+
+        if (corrupt) await writeFile(bundle, "changed");
+
+        const record = JSON.stringify({
+          schema: 1,
+          version,
+          tarball,
+          artifactDigest: digest,
+          requestedAt: Date.now(),
+          protocolVersion: 1,
+        });
+
+        await writeFile(
+          join(previous, "omnyo-app.js"),
+          `
+          const fs=require("node:fs"), log=${JSON.stringify(starts)};
+          if(fs.existsSync(log)) {fs.appendFileSync(log,"old");process.exit(0);}
+          fs.writeFileSync(log,"old/");
+          fs.writeFileSync(${JSON.stringify(join(root, pending))},${JSON.stringify(record)});
+          process.exit(76);`,
+        );
+
+        const output = execFileSync(
+          process.execPath,
+          [installer, "--run", "--host-id", hostId, "--data-dir", root],
+          {
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 80000,
+            env: {
+              ...process.env,
+              npm_config_offline: "true",
+              npm_config_audit: "false",
+              npm_config_cache: join(root, "cache"),
+            },
+          },
+        );
+
+        assert.equal(
+          await readFile(starts, "utf8"),
+          corrupt ? "old/old" : "old/new",
+          output,
+        );
+        assert.equal(
+          await readFile(join(root, "machine-service.json"), "utf8"),
+          profile,
+        );
+
+        for (const name of [tarball, pending])
+          await assert.rejects(readFile(join(root, name)), { code: "ENOENT" });
+        const receipt = join(root, "host-artifact.sha256");
+
+        if (corrupt)
+          await assert.rejects(readFile(receipt), { code: "ENOENT" });
+        else
+          assert.equal(
+            (await readFile(receipt, "utf8")).trim(),
+            digest,
+            output,
+          );
+      } finally {
+        await rm(root, { recursive: true, force: true, maxRetries: 5 });
+      }
+    },
+  );
+}
+
 for (const adopted of [false, true]) {
-  for (const exitCode of [0, 23]) {
+  for (const exitCode of [0, 23, 76]) {
+    const update = exitCode === 76;
     test(
-      `Windows task owner ${adopted ? "adopts" : "starts"} its launcher and preserves exit ${exitCode}`,
+      `Windows task owner ${adopted ? "adopts" : "starts"} its launcher and ${update ? "relaunches once after the update handoff" : `preserves exit ${exitCode}`}`,
       { skip: process.platform !== "win32", timeout: 15_000 },
       async () => {
         const root = await mkdtemp(join(tmpdir(), "omnyo-startup-contract-"));
@@ -41,6 +183,10 @@ for (const adopted of [false, true]) {
           const prefix = join(root, "npm");
           const dist = join(prefix, "node_modules", "omnyo-app", "dist");
           await mkdir(dist, { recursive: true });
+          await writeFile(
+            join(dist, "state-admission.mjs"),
+            "export function assertInstallationStateForStart() {}",
+          );
           const port = await availablePort();
           await writeFile(
             join(root, "machine-service.json"),
@@ -54,7 +200,10 @@ for (const adopted of [false, true]) {
           const ready = join(root, "ready");
           await writeFile(
             join(dist, "omnyo-app.js"),
-            `require('node:fs').appendFileSync(${JSON.stringify(ready)}, 'ready\\n'); setTimeout(() => process.exit(${exitCode}), ${adopted ? 5000 : 1200});`,
+            `const fs=require('node:fs'), ready=${JSON.stringify(ready)};
+            const restarted=fs.existsSync(ready);
+            fs.appendFileSync(ready, 'ready\\n');
+            setTimeout(() => process.exit(restarted ? 0 : ${exitCode}), restarted ? 50 : ${adopted ? 5000 : 1200});`,
           );
 
           if (adopted) {
@@ -106,15 +255,15 @@ for (const adopted of [false, true]) {
             child.once("exit", (code) => resolve(code));
           });
 
-          assert.equal(result, exitCode, diagnostics);
+          assert.equal(result, update ? 0 : exitCode, diagnostics);
           assert.ok(
             Date.now() - started >= 1100,
             "Task owner exited while its launcher was still alive",
           );
           assert.equal(
             await readFile(ready, "utf8"),
-            "ready\n",
-            "A second launcher was started during adoption",
+            update ? "ready\nready\n" : "ready\n",
+            "The supervisor launched the wrong number of workers",
           );
         } finally {
           if (child?.exitCode === null) child.kill();

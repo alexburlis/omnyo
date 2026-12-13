@@ -156,6 +156,7 @@ export function MachineAccessGate({
 export interface EnrollmentCommand {
   value: string;
   windowsValue: string;
+  windowsSignInCommand?: string;
   expiresAt: number;
   shortCommand: ShortEnrollmentCommand | null;
   unavailable: boolean;
@@ -165,6 +166,7 @@ export interface ShortEnrollmentCommand {
   code: string;
   command: string;
   windowsCommand: string;
+  windowsSignInCommand?: string;
   pageUrl?: string;
   expiresAt: number;
 }
@@ -255,6 +257,7 @@ export function ManualMachineSetup({
             setCommand({
               value: currentEnrollment.command,
               windowsValue: currentEnrollment.windowsCommand,
+              windowsSignInCommand: currentEnrollment.windowsSignInCommand,
               expiresAt: currentEnrollment.expiresAt,
               shortCommand: currentEnrollment.shortCommand ?? null,
               unavailable: false,
@@ -267,6 +270,7 @@ export function ManualMachineSetup({
                 : {
                     value: usedEnrollment.command,
                     windowsValue: usedEnrollment.windowsCommand,
+                    windowsSignInCommand: usedEnrollment.windowsSignInCommand,
                     expiresAt: usedEnrollment.expiresAt,
                     shortCommand: usedEnrollment.shortCommand ?? null,
                     unavailable: true,
@@ -366,6 +370,7 @@ export function ManualMachineSetupView({
       {command === null ? null : (
         <MachineLaunchCommand
           key={command.value}
+          windowsSignInCommand={command.windowsSignInCommand}
           command={command.value}
           windowsCommand={command.windowsValue}
           expiresAt={command.expiresAt}
@@ -462,6 +467,7 @@ function coarseExpiryAnnouncement(remainingMs: number): string {
 export function MachineLaunchCommand({
   command,
   windowsCommand,
+  windowsSignInCommand,
   expiresAt,
   shortCommand = null,
   unavailable = false,
@@ -469,20 +475,36 @@ export function MachineLaunchCommand({
 }: {
   command: string;
   windowsCommand: string;
+  windowsSignInCommand?: string;
   expiresAt: number;
   shortCommand?: ShortEnrollmentCommand | null;
   unavailable?: boolean;
   onRegenerate: () => void;
 }) {
   const [platform, setPlatform] = useState<MachineLaunchPlatform>("posix");
-  const fullCommand = platform === "windows" ? windowsCommand : command;
+  const [signInOnly, setSignInOnly] = useState(false);
+
+  const allowStartupChoice =
+    windowsSignInCommand !== undefined &&
+    (shortCommand === null || shortCommand.windowsSignInCommand !== undefined);
+
+  const windows = platform === "windows";
+  const useSignIn = windows && allowStartupChoice && signInOnly;
+
+  const fullCommand = useSignIn
+    ? windowsSignInCommand
+    : windows
+      ? windowsCommand
+      : command;
 
   const shownCommand =
     shortCommand === null
       ? fullCommand
-      : platform === "windows"
-        ? shortCommand.windowsCommand
-        : shortCommand.command;
+      : useSignIn
+        ? (shortCommand.windowsSignInCommand ?? fullCommand)
+        : windows
+          ? shortCommand.windowsCommand
+          : shortCommand.command;
 
   const { copied, copy } = useClipboardCopy({ text: shownCommand });
   const fullCopy = useClipboardCopy({ text: fullCommand });
@@ -512,6 +534,23 @@ export function MachineLaunchCommand({
           </span>
         ) : null}
       </div>
+      {platform === "windows" && allowStartupChoice ? (
+        <div className="space-y-1 border-b border-border px-3 py-2 text-xs">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={!signInOnly}
+              onChange={(event) => setSignInOnly(!event.target.checked)}
+            />
+            Start before sign-in
+          </label>
+          <p className="text-subtle-foreground">
+            {signInOnly
+              ? "Copy this command for setup without administrator approval. Omnyo starts when you sign in."
+              : "Approve setup once in Windows. Omnyo runs with limited permissions after each restart."}
+          </p>
+        </div>
+      ) : null}
       {shortCommand === null ? (
         <pre className="overflow-x-auto whitespace-pre-wrap break-all p-3 font-mono text-xs text-foreground">
           {shownCommand}
@@ -531,6 +570,7 @@ export function MachineLaunchCommand({
             {shownCommand}
           </pre>
           {shortCommand.pageUrl === undefined ||
+          useSignIn ||
           expired ||
           unavailable ? null : (
             <p className="px-3 pb-3 text-xs text-subtle-foreground">
