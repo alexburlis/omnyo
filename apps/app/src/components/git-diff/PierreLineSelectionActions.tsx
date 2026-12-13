@@ -35,6 +35,7 @@ interface UsePierreLineSelectionActionsArgs {
   containerRef: RefObject<HTMLElement | null>;
   enabled: boolean;
   onSelectionAddToChat?: (text: string) => void;
+  onDraftNote?: (range: SelectedLineRange) => void;
 }
 
 export interface PierreLineSelectionActions {
@@ -293,6 +294,7 @@ export function usePierreLineSelectionActions({
   containerRef,
   enabled,
   onSelectionAddToChat,
+  onDraftNote,
 }: UsePierreLineSelectionActionsArgs): PierreLineSelectionActions {
   const [activeRange, setActiveRange] = useState<SelectedLineRange | null>(
     null,
@@ -629,6 +631,11 @@ export function usePierreLineSelectionActions({
       enabled ? (
         <TimelineSelectionMenu
           selection={activeSelection}
+          onDraftNote={
+            activeRange && onDraftNote
+              ? () => onDraftNote(activeRange)
+              : undefined
+          }
           onAddToChat={
             onSelectionAddToChat === undefined
               ? undefined
@@ -639,6 +646,8 @@ export function usePierreLineSelectionActions({
       ) : null,
     [
       activeSelection,
+      activeRange,
+      onDraftNote,
       dismissSelection,
       enabled,
       handleSelectionAddToChat,

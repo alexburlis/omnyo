@@ -19,7 +19,7 @@ import type {
 } from "./types.js";
 
 const SELECTION_ACTION_BUTTON_CLASS =
-  "inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-xs text-foreground transition-colors hover:bg-surface-recessed focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring select-none max-md:pointer-coarse:min-h-7 max-md:pointer-coarse:px-2 max-md:pointer-coarse:py-1";
+  "inline-flex cursor-pointer items-center gap-1 rounded-md min-h-7 px-1.5 py-0.5 text-xs text-foreground transition-colors hover:bg-surface-recessed focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring select-none max-md:pointer-coarse:min-h-11 max-md:pointer-coarse:px-2 max-md:pointer-coarse:py-1";
 
 const SELECTION_MENU_CONTENT_CLASS = `z-50 flex w-auto origin-(--radix-popover-content-transform-origin) items-center gap-0.5 rounded-lg border bg-popover p-0.5 text-popover-foreground shadow-md outline-none data-[state=closed]:pointer-events-none ${FLOATING_POPOVER_MOTION}`;
 
@@ -34,6 +34,7 @@ interface SelectionAction {
 export interface TimelineSelectionMenuProps {
   selection: MessageProseSelection | null;
   onAddToChat?: ThreadTimelineAddToChatHandler;
+  onDraftNote?: () => void;
   pluginActions?: readonly ThreadTimelinePluginMessageAction[];
   onDismiss: () => void;
 }
@@ -117,6 +118,7 @@ function ActionButton({
 export function TimelineSelectionMenu({
   selection,
   onAddToChat,
+  onDraftNote,
   pluginActions = [],
   onDismiss,
 }: TimelineSelectionMenuProps) {
@@ -179,6 +181,15 @@ export function TimelineSelectionMenu({
               if (quote) onAddToChat(quote.text, undefined, quote.mentions);
               else onAddToChat(text);
             },
+          },
+        ]
+      : []),
+    ...(onDraftNote
+      ? [
+          {
+            icon: "MessageSquarePlus" as const,
+            label: "Draft note",
+            onSelect: onDraftNote,
           },
         ]
       : []),

@@ -41,6 +41,9 @@ import {
   type ThreadListEntry,
 } from "@omnyo/domain";
 import {
+  assertNotMachineGate,
+  assertNotThreadCaller,
+  getRequestAuthSource,
   getRequestPrincipal,
   getVerifiedCallerThreadId,
 } from "../../request-context.js";
@@ -564,12 +567,29 @@ export function registerThreadBaseRoutes(
     return context.json(resolved satisfies ResolveThreadMentionsResponse);
   });
 
-  get(routes.submissionContract, (context) =>
-    context.json(readSubmissionContract(deps)),
+  get(routes.submissionContract, (context, query) =>
+    context.json(
+      readSubmissionContract(
+        deps,
+        query?.review ? getRequestPrincipal(context) : undefined,
+      ),
+    ),
   );
 
   post(routes.submit, async (context, payload) => {
-    const ownerUserId = getRequestPrincipal(context).userId;
+    const { userId: ownerUserId, relayUserId } = getRequestPrincipal(context);
+
+    if (payload.action.kind === "thread-message" && payload.action.diffReview) {
+      assertNotMachineGate(context, "submit a reviewed batch");
+      assertNotThreadCaller(context, "submit a reviewed batch");
+
+      if (getRequestAuthSource(context) === "daemon-run")
+        throw new ApiError(
+          403,
+          "forbidden",
+          "Reviews require a signed-in user.",
+        );
+    }
 
     if (
       payload.action.kind === "new-thread" &&
@@ -579,6 +599,7 @@ export function registerThreadBaseRoutes(
     }
 
     const receipt = await acceptSubmission(deps, {
+      relayUserId: relayUserId ?? null,
       actor: requestInboxActor(context),
       ownerUserId,
       launchedByThreadId: launchingThreadId(getVerifiedCallerThreadId(context)),

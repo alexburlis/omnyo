@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
-import { act } from "react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultResolvedCodeTheme } from "@omnyo/domain";
 import { applyResolvedCodeTheme } from "@/lib/code-theme";
+import type { SelectedLineRange } from "@pierre/diffs";
+import { DiffReviewLine } from "@/components/git-diff/diff-review-selection";
 import { parseGitDiffFiles } from "@/components/git-diff/git-diff-parsing";
 import OmnyoDiff from "./OmnyoDiff";
 
@@ -14,6 +21,8 @@ interface RenderedOptions {
   disableLineNumbers: boolean;
   disableFileHeader: boolean;
   expansionLineCount?: number;
+  onLineSelectionEnd: (range: SelectedLineRange | null) => void;
+  onGutterUtilityClick: (range: SelectedLineRange) => void;
 }
 
 const pierre = vi.hoisted(() => ({
@@ -111,6 +120,37 @@ afterEach(() => {
 });
 
 describe("OmnyoDiff", () => {
+  it("preserves Add to chat beside a draft action for the exact selected side", async () => {
+    const draft = vi.fn();
+    const add = vi.fn();
+    const range: SelectedLineRange = { start: 2, end: 2, side: "deletions" };
+
+    render(
+      <DiffReviewLine.Provider value={draft}>
+        <OmnyoDiff
+          file={fixture()}
+          view="unified"
+          overflow="scroll"
+          showLineNumbers
+          fullFileContents={null}
+          onSelectionAddToChat={add}
+        />
+      </DiffReviewLine.Provider>,
+    );
+    await screen.findByTestId("pierre-file-diff");
+    act(() => pierre.lastOptions!.onLineSelectionEnd(range));
+    expect(screen.queryByText("Draft note")).toBeNull();
+    act(() => pierre.lastOptions!.onGutterUtilityClick(range));
+    expect(await screen.findByText("Add to chat")).toBeTruthy();
+    fireEvent.click(screen.getByText("Draft note"));
+    expect(draft).toHaveBeenCalledWith(range);
+    expect(add).not.toHaveBeenCalled();
+    act(() => pierre.lastOptions!.onGutterUtilityClick(range));
+    fireEvent.click(await screen.findByText("Add to chat"));
+    expect(add).toHaveBeenCalledWith(expect.stringContaining("-const b = 2;"));
+    expect(draft).toHaveBeenCalledTimes(1);
+  });
+
   it("follows the resolved code theme without any consumer watching the DOM", async () => {
     render(
       <OmnyoDiff

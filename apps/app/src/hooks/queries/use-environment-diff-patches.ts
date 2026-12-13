@@ -106,7 +106,7 @@ function dedupeOrderedPaths(args: PendingPaths): string[] {
   return ordered;
 }
 
-function chunkPaths(paths: string[]): string[][] {
+export function chunkPaths(paths: string[]): string[][] {
   const pages: string[][] = [];
 
   for (

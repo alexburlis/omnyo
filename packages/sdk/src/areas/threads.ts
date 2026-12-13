@@ -697,7 +697,7 @@ export type ThreadSubmissionSpawnArgs = ThreadSpawnArgs & {
 };
 
 export interface ThreadSubmissionsArea {
-  contract(): Promise<SubmissionContract>;
+  contract(options?: { review: true }): Promise<SubmissionContract>;
   send(args: ThreadSubmissionSendArgs): Promise<SubmissionReceipt>;
   spawn(args: ThreadSubmissionSpawnArgs): Promise<SubmissionReceipt>;
   submit(request: SubmitRequest): Promise<SubmissionReceipt>;
@@ -1315,8 +1315,12 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
   };
 
   const submissions: ThreadSubmissionsArea = {
-    async contract() {
-      return transport.readJson(transport.api.v1.submissions.contract.$get());
+    async contract(options) {
+      return transport.readJson(
+        transport.api.v1.submissions.contract.$get({
+          query: options?.review ? { review: "1" } : {},
+        }),
+      );
     },
     async send(args) {
       const { attachments, storeId, submissionId, threadId, ...message } = args;

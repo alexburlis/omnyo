@@ -380,11 +380,7 @@ export function GitDiffTabContent({
     );
   }
 
-  if (
-    diffFilesResponse.files.length === 0 ||
-    !environmentId ||
-    target === undefined
-  ) {
+  if (!environmentId || target === undefined) {
     return <GitDiffNoChangesMessage target={target} />;
   }
 
@@ -408,6 +404,8 @@ export function GitDiffTabContent({
         environmentId={environmentId}
         target={target}
         diffIdentity={diffIdentity}
+        mergeBaseRef={mergeBaseRef}
+        empty={<GitDiffNoChangesMessage target={target} />}
         files={diffFilesResponse.files}
         fileFilter={fileFilter}
         initialPatches={diffFilesResponse.initialPatches}

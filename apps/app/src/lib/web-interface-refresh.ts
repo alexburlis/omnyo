@@ -226,7 +226,11 @@ export function watchWebInterfaceRefresh({
     if (!(event.target instanceof Element)) return;
     const control = event.target.closest(EDITABLE);
 
-    if (control !== null && !control.closest("[data-promptbox]")) {
+    if (
+      control !== null &&
+      !control.closest("[data-promptbox]") &&
+      !control.hasAttribute("data-web-interface-refresh-managed")
+    ) {
       editedControls.add(control);
     }
   }
