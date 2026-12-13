@@ -275,7 +275,7 @@ export interface NewThreadComposerState {
   selectHostForNewEnvironment: (hostId: string) => void;
   setEnvironmentSelectionValue: (
     value: string,
-    providerHostId?: string | null,
+    providerHostId?: string | EnvironmentMachineSelection | null,
   ) => void;
   setProviderModelReasoning: (selection: ModelPickerSelection) => void;
   setPermissionMode: (value: PermissionMode) => void;
@@ -830,11 +830,15 @@ export function NewThreadComposer({
   const [seedOverridden, setBranchSeedOverridden] = useState(false);
 
   const [pickedProviderMachine, setPickedProviderMachine] = useState<{
+    projectId: typeof projectId;
     selectionValue: string;
     machine: EnvironmentMachineSelection;
   } | null>(null);
 
-  if (activeSeedSignature !== seedSignature) {
+  if (
+    activeSeedSignature !== seedSignature ||
+    (pickedProviderMachine && pickedProviderMachine.projectId !== projectId)
+  ) {
     setActiveSeedSignature(seedSignature);
     setBranchSeedOverridden(false);
     setPickedProviderMachine(null);
@@ -1196,7 +1200,7 @@ export function NewThreadComposer({
       setPickedProviderMachine(
         providerMachine === null
           ? null
-          : { selectionValue: value, machine: providerMachine },
+          : { projectId, selectionValue: value, machine: providerMachine },
       );
 
       if (inputs !== undefined) {
@@ -1259,7 +1263,15 @@ export function NewThreadComposer({
   const providerHostId =
     providerMachine?.type === "existing" ? providerMachine.hostId : null;
 
+  const awaitingClone =
+    providerMachine?.type === "existing" &&
+    providerMachine.clonePath !== undefined &&
+    knownHostIds.has(providerMachine.hostId) &&
+    selectedEnvironmentProvider?.requires.projectCheckout &&
+    !findLocalPathProjectSourceForHost(projectSources, providerMachine.hostId);
+
   const selectedProviderMachineUnavailable =
+    !awaitingClone &&
     providerHostId !== null &&
     !isProviderAvailableOnHost(providerHostId, selectedEnvironmentProvider?.id);
 
@@ -1329,6 +1341,7 @@ export function NewThreadComposer({
       : null;
 
   const projectCheckoutMissing =
+    !awaitingClone &&
     !isProjectless &&
     providerHostId !== null &&
     (selectedEnvironmentProvider?.requires.projectCheckout ||

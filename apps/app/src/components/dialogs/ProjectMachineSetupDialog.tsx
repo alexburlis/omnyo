@@ -25,6 +25,7 @@ import {
 } from "@/hooks/queries/host-path-queries";
 import { useHostCloneDefaultPath } from "@/hooks/queries/host-queries";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
+import { appToast } from "@/components/ui/app-toast";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
 
 export interface ProjectMachineSetupDialogTarget {
@@ -35,10 +36,9 @@ export interface ProjectMachineSetupDialogTarget {
   hostName: string;
 }
 
-export interface ProjectMachineSetupCompletion {
-  hostId: string;
-  source: ProjectSource;
-}
+export type ProjectMachineSetupCompletion =
+  | { hostId: string; source: ProjectSource }
+  | { hostId: string; clonePath: string };
 
 interface ProjectMachineSetupDialogProps {
   target: ProjectMachineSetupDialogTarget | null;
@@ -170,14 +170,28 @@ function ProjectMachineSetupDialogContent({
         }
       }
 
-      submit({
-        projectId: target.projectId,
-        request: {
-          type: "clone",
-          hostId: target.hostId,
-          ...(customClonePath !== null ? { targetPath: customClonePath } : {}),
-        },
-      });
+      if (!clonePath) return;
+      const { hostId, projectId, hostName, projectName } = target;
+      void addSource
+        .mutateAsync({
+          projectId,
+          request: { type: "clone", hostId, targetPath: clonePath },
+        })
+        .then(
+          () => appToast.success(`${projectName} is ready on ${hostName}.`),
+          (error: unknown) =>
+            appToast.error(`Couldn't clone ${projectName} on ${hostName}.`, {
+              description:
+                error instanceof OmnyoHttpError &&
+                error.code === "target_not_empty"
+                  ? "Choose an empty destination or use the existing folder."
+                  : getMutationErrorMessage({
+                      error,
+                      fallbackMessage: "Check the repository and retry setup.",
+                    }),
+            }),
+        );
+      onComplete({ hostId, clonePath });
 
       return;
     }
@@ -209,12 +223,10 @@ function ProjectMachineSetupDialogContent({
       })
     : null;
 
-  const isTargetNotEmptyError =
-    addSource.error instanceof OmnyoHttpError &&
-    addSource.error.code === "target_not_empty";
-
   const submitDisabled =
-    pending || (option === "clone" ? clonePath === null : folderPath === null);
+    pending ||
+    isEditingClonePath ||
+    (option === "clone" ? clonePath === null : folderPath === null);
 
   const cloneDestination: ReactNode = isEditingClonePath ? (
     <div className="flex items-center gap-1">
@@ -329,12 +341,6 @@ function ProjectMachineSetupDialogContent({
             disabled={pending}
           />
         ) : null}
-        {pending && option === "clone" ? (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Icon name="Spinner" className="size-4 shrink-0 animate-spin" />
-            Cloning onto {target.hostName}… This can take a while.
-          </p>
-        ) : null}
         {validationMessage ? (
           <p className="text-sm text-destructive-text">{validationMessage}</p>
         ) : null}
@@ -343,12 +349,6 @@ function ProjectMachineSetupDialogContent({
             <p className="whitespace-pre-wrap break-words text-sm text-destructive-text">
               {errorMessage}
             </p>
-            {isTargetNotEmptyError ? (
-              <p className="text-sm text-muted-foreground">
-                Pick a different destination, or use the existing-folder option
-                to point at what's already there.
-              </p>
-            ) : null}
           </div>
         ) : null}
         <DialogFooter>

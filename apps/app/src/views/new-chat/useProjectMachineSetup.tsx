@@ -47,21 +47,21 @@ export function useProjectMachineSetup({
   );
 
   const handleMachineSetupComplete = useCallback(
-    ({ hostId: setUpHostId }: ProjectMachineSetupCompletion) => {
+    (completion: ProjectMachineSetupCompletion) => {
       setMachineSetupTarget(null);
-
-      if (parsedEnvironment?.type === "provider") {
-        setEnvironmentSelectionValue(
-          encodeProviderValue(parsedEnvironment.environmentProviderId),
-          setUpHostId,
-        );
-
-        return;
-      }
-
       setEnvironmentSelectionValue(
-        encodeProviderValue(PROJECT_CHECKOUT_ENVIRONMENT_PROVIDER_ID),
-        setUpHostId,
+        encodeProviderValue(
+          parsedEnvironment?.type === "provider"
+            ? parsedEnvironment.environmentProviderId
+            : PROJECT_CHECKOUT_ENVIRONMENT_PROVIDER_ID,
+        ),
+        "clonePath" in completion
+          ? {
+              type: "existing",
+              hostId: completion.hostId,
+              clonePath: completion.clonePath,
+            }
+          : completion.hostId,
       );
     },
     [parsedEnvironment, setEnvironmentSelectionValue],

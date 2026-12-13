@@ -3,9 +3,8 @@ import { teamRoleSchema } from "./team.js";
 import { threadGroupSchema } from "./thread-groups.js";
 import {
   FILE_LIST_QUERY_MAX_LENGTH,
-  getProjectPathValidationMessage,
+  localProjectPathRequestSchema,
   gitBranchNameSchema,
-  normalizeProjectPathInput,
   projectExecutionDefaultsSchema,
   projectSchema,
   projectCustomIconSchema,
@@ -22,24 +21,6 @@ import {
   pathListIncludeQueryValueSchema,
   rejectMultipleWorkspaceSelectors,
 } from "./shared.js";
-
-const localProjectPathRequestSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .transform(normalizeProjectPathInput)
-  .superRefine((path, ctx) => {
-    const validationMessage = getProjectPathValidationMessage(path);
-
-    if (!validationMessage) {
-      return;
-    }
-
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: validationMessage,
-    });
-  });
 
 const createLocalPathProjectSourceRequestSchema = z
   .object({

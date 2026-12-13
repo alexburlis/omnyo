@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { useAtomValue } from "jotai";
+import { backgroundTerminalsAtom } from "@/components/secondary-panel/background-terminals";
 import {
   useContext,
   useEffect,
@@ -153,9 +155,11 @@ vi.mock("@/views/RootComposePanelCommandHandlers", () => ({
     onClose: () => boolean;
   }) => {
     const details = useContext(PluginDetailPanelContext);
+    const background = useAtomValue(backgroundTerminalsAtom);
 
     return (
       <button
+        data-parked={background.has("terminal-under-details")}
         data-active-detail={details?.activePluginId ?? ""}
         onClick={onClose}
       >
@@ -1203,6 +1207,49 @@ describe("PluginNewThreadComposer seeding", () => {
     });
   });
 
+  it("accepts a prompt on a machine while its checkout is still cloning", async () => {
+    const states: NewThreadComposerState[] = [];
+    const onSubmit = vi.fn();
+    render(
+      <NewThreadComposer
+        projectId="proj_2"
+        onProjectChange={() => undefined}
+        draftStorage={{ kind: "new-thread" }}
+        selectionScope="new-thread"
+        onSubmit={onSubmit}
+      >
+        {(composer) => {
+          states.push(composer);
+
+          return composer.renderPromptBox({ mentionMenuPlacement: "bottom" });
+        }}
+      </NewThreadComposer>,
+      { router: true },
+    );
+
+    const machine = {
+      type: "existing" as const,
+      hostId: "host_2",
+      clonePath: "/custom/path",
+    };
+
+    await act(async () => {
+      states
+        .at(-1)!
+        .setEnvironmentSelectionValue("provider:project-checkout", machine);
+    });
+    await act(async () => {
+      setNewThreadDraft("Start when ready");
+    });
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "proj_2",
+        environment: expect.objectContaining({ machine }),
+      }),
+    );
+  });
+
   it("uses the connected client machine for both the catalog and submission target", async () => {
     mocks.localHostProbe = true;
     vi.stubGlobal(
@@ -2097,9 +2144,10 @@ describe("PluginNewThreadComposer seeding", () => {
     });
   });
 
-  it("closes visible plugin details before an underlying terminal", async () => {
+  it("closes visible plugin details before parking the underlying terminal", async () => {
     const terminal = createTerminalFixedPanelTab({
       terminalId: "terminal-under-details",
+      target: { kind: "host_path", hostId: "host_1", cwd: "/repo" },
     });
 
     const state = createEmptyFixedPanelTabsState({ lastUsedAt: Date.now() });
@@ -2130,13 +2178,10 @@ describe("PluginNewThreadComposer seeding", () => {
     fireEvent.click(command);
     expect(mocks.closeTerminal).not.toHaveBeenCalled();
     expect(command.dataset.activeDetail).toBe("");
+    expect(command.dataset.parked).toBe("false");
     fireEvent.click(command);
-    await waitFor(() =>
-      expect(mocks.closeTerminal).toHaveBeenCalledWith({
-        mode: "force",
-        terminalId: "terminal-under-details",
-      }),
-    );
+    await waitFor(() => expect(command.dataset.parked).toBe("true"));
+    expect(mocks.closeTerminal).not.toHaveBeenCalled();
   });
 
   it("keeps a seeded fork's exact reuse selection while the sidebar bootstrap settles", async () => {

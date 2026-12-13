@@ -88,7 +88,6 @@ import {
 } from "../services/lib/entity-lookup.js";
 import {
   canonicalProjectAttachmentPath,
-  isWindowsHostPath,
   PERSONAL_PROJECT_ID,
   PROMPT_HISTORY_ENTRY_LIMIT,
   PROMPT_ATTACHMENT_MAX_BYTES,
@@ -96,7 +95,8 @@ import {
 import { toThreadListEntryResponses } from "../services/threads/thread-runtime-display.js";
 import { callHostRetryableOnlineRpc } from "../services/hosts/online-rpc.js";
 import {
-  cloneProjectSourceOnHost,
+  assertPathMatchesHostPlatform,
+  ensureProjectSourceOnHost,
   registerProjectSourceOnHost,
   projectSourceHostConflict,
 } from "../services/projects/project-source-setup.js";
@@ -412,35 +412,6 @@ function requireProjectSource(
   }
 
   return source;
-}
-
-function assertPathMatchesHostPlatform(
-  deps: Pick<AppDeps, "hub">,
-  args: { hostId: string; path: string },
-): void {
-  const platform = deps.hub.getDaemonPlatformForHost(args.hostId);
-
-  if (platform === null || platform === "unknown") {
-    return;
-  }
-
-  const isWindowsPath = isWindowsHostPath(args.path);
-
-  if (platform === "win32" && !isWindowsPath) {
-    throw new ApiError(
-      400,
-      "invalid_request",
-      "This machine uses Windows paths. Use an absolute path like C:\\Users\\me\\repo.",
-    );
-  }
-
-  if (platform !== "win32" && isWindowsPath) {
-    throw new ApiError(
-      400,
-      "invalid_request",
-      "This machine uses POSIX paths. Use an absolute path like /home/me/repo.",
-    );
-  }
 }
 
 async function inspectProjectGitRemoteBestEffort(
@@ -850,7 +821,8 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
 
     const source =
       payload.type === "clone"
-        ? await cloneProjectSourceOnHost(deps, {
+        ? await ensureProjectSourceOnHost(deps, {
+            mode: "explicit",
             ownerUserId,
             projectId,
             projectName: project.name,

@@ -105,18 +105,19 @@ describe("automatic project source setup", () => {
 
           for (const log of logs) expect(log).not.toHaveBeenCalled();
           reportEnvironmentHookProgress(harness.deps, fresh.host.id, progress);
-          expect(logs[0]).toHaveBeenCalledExactlyOnceWith(
-            "Receiving objects: 42%\n",
-          );
-          expect(logs[1]).not.toHaveBeenCalled();
+
+          for (const log of logs)
+            expect(log).toHaveBeenCalledExactlyOnceWith(
+              "Receiving objects: 42%\n",
+            );
           await reportQueuedCommandSuccess(harness, clone, {
             path: targetPath,
             gitRemoteUrl: remoteUrl,
           });
           await setup;
           reportEnvironmentHookProgress(harness.deps, fresh.host.id, progress);
-          expect(logs[0]).toHaveBeenCalledTimes(1);
-          expect(logs[1]).not.toHaveBeenCalled();
+
+          for (const log of logs) expect(log).toHaveBeenCalledTimes(1);
         } else {
           const inspect = await waitForQueuedCommand(
             harness,
