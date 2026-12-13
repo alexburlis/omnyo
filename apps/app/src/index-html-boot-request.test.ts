@@ -36,6 +36,12 @@ afterEach(() => {
 });
 
 describe("index.html startup read", () => {
+  it("declares asset CDN compatibility so relay can safely offload /assets/*", () => {
+    expect(indexHtml).toContain(
+      '<meta name="omnyo-asset-cdn-compat" content="1" />',
+    );
+  });
+
   it("starts the combined startup read before the app script and records its answer", async () => {
     const fetchSpy = vi.fn(async () => Response.json(bootResponse()));
     vi.stubGlobal("fetch", fetchSpy);

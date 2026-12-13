@@ -1045,7 +1045,7 @@ export function AppNavRail({
                       ref={destinationsRef}
                       data-testid="nav-rail-destinations"
                       data-arranging={isArranging || undefined}
-                      className="grid w-[68px] shrink-0 grid-cols-2 gap-1"
+                      className="grid w-[68px] pointer-coarse:w-[76px] shrink-0 grid-cols-2 gap-1"
                     >
                       {isArranging ? (
                         <ArrangeableRailItems

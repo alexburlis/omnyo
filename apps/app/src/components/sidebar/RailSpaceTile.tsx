@@ -230,7 +230,7 @@ export function RailSpaceTile({
                 )}
                 onClick={(event) => open(classifyOpenIntent(event))}
                 className={cn(
-                  "group/space relative z-10 h-[50px] w-[70px] shrink-0 flex-col gap-0.5 rounded-[12px] p-0 transition-colors",
+                  "group/space relative z-10 size-auto h-[50px] w-[70px] pointer-coarse:size-auto pointer-coarse:h-[50px] pointer-coarse:w-[70px] shrink-0 flex-col gap-0.5 rounded-[12px] p-0 transition-colors",
                   isShowing
                     ? "text-foreground hover:bg-transparent"
                     : cn(

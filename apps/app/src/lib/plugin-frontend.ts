@@ -1821,10 +1821,37 @@ export function getThreadBootstrapFrontendPluginIds(
   return thread.experimental_pluginData?.map((entry) => entry.pluginId) ?? [];
 }
 
+/** Resolves plugin module URLs against the app origin so CDN-hosted chunks load bundles same-origin. */
+export function resolvePluginModuleUrl(
+  url: string,
+  pageOrigin?: string,
+): string {
+  const rawOrigin =
+    pageOrigin !== undefined
+      ? pageOrigin
+      : typeof window !== "undefined"
+        ? window.location?.origin
+        : undefined;
+
+  if (
+    typeof rawOrigin !== "string" ||
+    rawOrigin.length === 0 ||
+    rawOrigin === "null"
+  ) {
+    return url;
+  }
+
+  try {
+    return new URL(url, rawOrigin).href;
+  } catch {
+    return url;
+  }
+}
+
 const browserReconcileDeps: PluginFrontendReconcileDeps = {
   fetchCandidates: () =>
     fetchFrontendCandidates(appQueryClient, { clearStartingWhenEmpty: false }),
-  importModule: (url) => import(/* @vite-ignore */ url),
+  importModule: (url) => import(/* @vite-ignore */ resolvePluginModuleUrl(url)),
   applyCss: applyPluginCss,
   preloadStylesheet: (url) =>
     preload(url, { as: "style", fetchPriority: "high" }),

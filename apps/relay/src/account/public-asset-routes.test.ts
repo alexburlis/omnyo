@@ -407,7 +407,7 @@ describe("public asset upload routes", () => {
 
     const htmlRes = await harness.publicAssets.rewriteHtmlIfMatched(
       new Response(
-        '<!doctype html><html><head><script type="module" crossorigin src="/assets/app-Live123.js"></script><script>var u=["/assets/chunk-Live123.js"];</script></head></html>',
+        '<!doctype html><html><head><meta name="omnyo-asset-cdn-compat" content="1"><script type="module" crossorigin src="/assets/app-Live123.js"></script><script>var u=["/assets/chunk-Live123.js"];</script></head></html>',
         { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
       ),
       "https://assets.relay.test",

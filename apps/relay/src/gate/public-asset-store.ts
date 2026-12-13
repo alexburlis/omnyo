@@ -35,6 +35,10 @@ const MAX_HTML_REWRITE_BYTES = 256 * 1024;
 
 const SAFE_ASSET_FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 
+/** Only rewrite shells whose client resolves dynamic plugin imports against location.origin. */
+const ASSET_CDN_COMPAT_META_RE =
+  /<meta\b(?=[^>]*\bname=["']omnyo-asset-cdn-compat["'])(?=[^>]*\bcontent=["']1["'])[^>]*>/iu;
+
 const ENTRY_SCRIPT_RE =
   /<script\b[^>]*\btype=["']module["'][^>]*\bsrc=["']\/assets\/([^"'?#]+\.js)["'][^>]*>/u;
 
@@ -259,6 +263,8 @@ function extractVerifiedAssetTargets(html: string): {
   entryAsset: string;
   requiredFiles: string[];
 } | null {
+  if (!ASSET_CDN_COMPAT_META_RE.test(html)) return null;
+
   const entryMatch = ENTRY_SCRIPT_RE.exec(html);
 
   if (entryMatch === null || entryMatch[1] === undefined) return null;
