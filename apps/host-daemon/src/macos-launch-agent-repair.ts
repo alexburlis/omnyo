@@ -20,6 +20,7 @@ import {
   defaultReadPsOutput,
   findMatchingLaunchAgent,
   OMNYO_APP_EXECUTABLE_PATTERN,
+  isMacosAppReplaced,
   parseAncestorCommands,
   resolveCandidateAppExecutable,
 } from "./macos-permissions.js";
@@ -161,6 +162,7 @@ export interface RepairMacosLaunchAgentOptions {
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
   readPsOutput?: () => string | Promise<string>;
+  isAppReplaced?: typeof isMacosAppReplaced;
   readdir?: (dirPath: string) => string[];
   readFile?: (filePath: string) => string;
   canonicalPath?: (targetPath: string) => string;
@@ -601,11 +603,19 @@ export async function repairMacosLaunchAgent(
 
   const ancestorCommands = parseAncestorCommands(pid, await readPsOutput());
 
-  const hasAppBundleAncestor = ancestorCommands.some((command) =>
+  const appAncestor = ancestorCommands.find(({ command }) =>
     OMNYO_APP_EXECUTABLE_PATTERN.test(command),
   );
 
-  if (hasAppBundleAncestor && !rewritten.changed) {
+  if (
+    appAncestor &&
+    !rewritten.changed &&
+    (!appAncestor.command.startsWith(appBundlePath + " ") ||
+      !(await (options.isAppReplaced ?? isMacosAppReplaced)(
+        appAncestor.pid,
+        appBundlePath,
+      )))
+  ) {
     return {
       status: "already_configured",
       plistPath: matchingLaunchAgent.plistPath,

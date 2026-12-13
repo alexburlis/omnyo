@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
-import { Notice } from "@omnyo/shared-ui/notice";
 import {
   StatusList,
   StatusRow,
@@ -14,7 +13,6 @@ import {
   type MacosPermissionsActionClient,
   useMacosPermissionsActions,
 } from "@/hooks/queries/macos-permissions-queries";
-import { MacosAppDragTile } from "@/components/permissions/MacosAppDragTile";
 
 export interface MacosPermissionsSectionProps {
   hostId?: string | null;
@@ -43,17 +41,18 @@ function fullDiskAccessPresentation(
     case "denied":
       return {
         tone: "warning",
-        statusLabel: "Required",
+        statusLabel: "Unavailable",
         detail:
-          "Turn on Full Disk Access for Omnyo in System Settings → Privacy & Security so agents can read protected folders.",
+          attributionStatus === "standaloneNode"
+            ? "The background service runs separately from Omnyo. It cannot use the app’s permissions."
+            : "For protected folders, turn on Omnyo under Privacy & Security → Full Disk Access. If it’s missing, use + to add Omnyo.app.",
       };
     case "unknown":
     case "notApplicable":
       return {
         tone: "pending",
         statusLabel: "Unverified",
-        detail:
-          "No protected macOS folder existed locally to verify Full Disk Access automatically.",
+        detail: "Omnyo could not verify access to protected folders.",
       };
   }
 }
@@ -66,13 +65,27 @@ function attributionPresentation(
 ): { tone: StatusTone; statusLabel: string; detail: string } {
   switch (attribution.status) {
     case "appBundle":
-      return {
-        tone: "success",
-        statusLabel: "Signed app",
-        detail:
-          "Background service launches under Omnyo.app so macOS privacy permissions inherit properly.",
-      };
     case "standaloneNode":
+      if (
+        attribution.status === "appBundle" &&
+        !attribution.plistUpdatedPendingRestart
+      ) {
+        return {
+          tone: "success",
+          statusLabel: "Signed app",
+          detail:
+            "The background service runs through Omnyo.app. Each Mac has its own permissions.",
+        };
+      }
+
+      if (!attribution.appBundleInstalled) {
+        return {
+          tone: "warning",
+          statusLabel: "App missing",
+          detail: `Install Omnyo in Applications on ${hostName}, then check again to switch the service.`,
+        };
+      }
+
       if (repairPhase === "scheduled_when_idle") {
         return {
           tone: "pending",
@@ -99,10 +112,8 @@ function attributionPresentation(
           ? "Restart required"
           : "Needs switch",
         detail: attribution.plistUpdatedPendingRestart
-          ? `The background service configuration for ${hostName} is updated; restart it to apply Omnyo.app permissions.`
-          : attribution.appBundleInstalled
-            ? "The background service runs standalone Node directly, so macOS ignores Omnyo's Full Disk Access for spawned commands."
-            : "Install Omnyo in /Applications/Omnyo.app so the background service can inherit macOS permissions.",
+          ? `Restart the service on ${hostName} to use the installed Omnyo.app.`
+          : `Run the background service through Omnyo.app on ${hostName} to use its permissions.`,
       };
     case "directProcess":
     case "notApplicable":
@@ -127,39 +138,34 @@ export function MacosPermissionsSection({
   const fdaStatus = permissions.fullDiskAccess.status;
   const attribution = permissions.launchAgentAttribution;
   const caughtIssues = permissions.caughtIssues ?? [];
+
+  const settingsLabel = isThisMachine
+    ? "Open System Settings"
+    : `Open settings on ${hostName}`;
+
   const fda = fullDiskAccessPresentation(fdaStatus, attribution.status);
 
   const {
     actionError,
     canDismissCaughtIssue,
-    canDragMacosAppBundle,
     canOpenSettingsForPermission,
     canRepairLaunchAgent,
-    canRevealMacosAppBundle,
     dismissCaughtIssue,
-    dismissMacosPermissionHelper,
     dismissing,
     openPrivacySettings,
     repairLaunchAgent,
     repairPhase,
-    revealMacosAppBundle,
-    startMacosAppBundleDrag,
+    replacedApp,
   } = useMacosPermissionsActions({
     hostId,
-    isThisMachine,
+    settingsTarget: "machine",
     fullDiskAccessStatus: fdaStatus,
     screenRecordingStatus: permissions.screenRecording?.status ?? null,
-    attributionStatus: attribution.status,
+    attribution,
     pendingWhenIdle: permissions.launchAgentRepair.pendingWhenIdle,
     onRecheck,
     hostsApi,
   });
-
-  useEffect(() => {
-    if (isThisMachine && permissions.overall === "ready") {
-      dismissMacosPermissionHelper();
-    }
-  }, [dismissMacosPermissionHelper, isThisMachine, permissions.overall]);
 
   useEffect(() => {
     if (!isThisMachine || !onRecheck) {
@@ -190,7 +196,7 @@ export function MacosPermissionsSection({
   return (
     <SettingsSection
       title="macOS permissions"
-      description="Ongoing Full Disk Access, runtime permission catcher, and LaunchAgent identity check for protected macOS folders."
+      description={`These settings apply to ${hostName}. Chats can run without Full Disk Access unless they need protected files.`}
       bodyClassName="space-y-3 border-0 bg-transparent p-0"
       action={
         onRecheck ? (
@@ -216,7 +222,11 @@ export function MacosPermissionsSection({
           tone={fda.tone}
           title="Full Disk Access"
           status={fda.statusLabel}
-          detail={fda.detail}
+          detail={
+            replacedApp
+              ? "The service is using an older copy of Omnyo. Restart it before changing permissions."
+              : fda.detail
+          }
           actions={
             canOpenSettingsForPermission("fullDiskAccess") ? (
               <Button
@@ -225,7 +235,7 @@ export function MacosPermissionsSection({
                 variant={fdaStatus === "denied" ? "default" : "outline"}
                 onClick={() => openPrivacySettings("fullDiskAccess")}
               >
-                Open System Settings
+                {settingsLabel}
               </Button>
             ) : undefined
           }
@@ -236,8 +246,6 @@ export function MacosPermissionsSection({
           status={attributionView.statusLabel}
           detail={attributionView.detail}
           actions={
-            attribution.status === "standaloneNode" &&
-            attribution.canRepairInApp &&
             canRepairLaunchAgent ? (
               <Button
                 type="button"
@@ -296,7 +304,7 @@ export function MacosPermissionsSection({
                         variant="outline"
                         onClick={() => openPrivacySettings(issue.permission)}
                       >
-                        Open System Settings
+                        {settingsLabel}
                       </Button>
                     ) : null}
                     {canDismissCaughtIssue ? (
@@ -318,64 +326,6 @@ export function MacosPermissionsSection({
             ))}
           </StatusList>
         </div>
-      ) : null}
-
-      {isThisMachine &&
-      canDragMacosAppBundle &&
-      (fdaStatus === "denied" || caughtIssues.length > 0) ? (
-        <MacosAppDragTile
-          targetLabel={
-            caughtIssues[0] !== undefined
-              ? macosPermissionDisplayLabel(caughtIssues[0].permission)
-              : "Full Disk Access"
-          }
-          onStartDrag={startMacosAppBundleDrag}
-          onRevealInFinder={
-            canRevealMacosAppBundle ? revealMacosAppBundle : undefined
-          }
-        />
-      ) : null}
-
-      {attribution.status === "standaloneNode" ? (
-        <Notice
-          tone="warning"
-          heading={
-            repairPhase === "scheduled_when_idle"
-              ? "Server restart queued."
-              : attribution.plistUpdatedPendingRestart
-                ? "Server restart needed."
-                : "Background service switch needed."
-          }
-          actions={
-            attribution.canRepairInApp && canRepairLaunchAgent ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="soft"
-                disabled={isRepairBusy}
-                onClick={() =>
-                  void repairLaunchAgent(
-                    repairPhase === "scheduled_when_idle" ? "now" : "auto",
-                  )
-                }
-              >
-                {isRepairBusy
-                  ? "Restarting…"
-                  : repairPhase === "scheduled_when_idle"
-                    ? "Restart now"
-                    : attribution.plistUpdatedPendingRestart
-                      ? "Restart now"
-                      : "Fix background service"}
-              </Button>
-            ) : undefined
-          }
-        >
-          {attribution.canRepairInApp
-            ? repairPhase === "scheduled_when_idle"
-              ? "Will automatically restart under Omnyo.app as soon as active chats go idle, or click Restart now."
-              : "Switch this macOS LaunchAgent under Omnyo.app directly from Omnyo so agents inherit Full Disk Access."
-            : "Install Omnyo in /Applications/Omnyo.app, then click Fix background service here."}
-        </Notice>
       ) : null}
 
       {actionError !== null ? (

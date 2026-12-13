@@ -1,6 +1,12 @@
 import { MachineLifecycleNoticeContent } from "@/components/machines/MachineLifecycleNotice";
-import { useMemo, useState, type ComponentProps } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import type { Host, PermissionMode } from "@omnyo/domain";
 import type { SystemMachineProvider } from "@omnyo/server-contract";
 import type { HostPlatform } from "@omnyo/host-daemon-contract";
@@ -85,6 +91,7 @@ import { formatRelativeTime } from "@/lib/relative-time";
 import { ProviderIconMark } from "@/components/settings/ProviderIconMark";
 import { getProviderIconInfo } from "@/lib/provider-icon";
 import {
+  MACOS_PERMISSIONS_HASH,
   getSettingsProjectRoutePath,
   getSettingsRoutePath,
 } from "@/lib/route-paths";
@@ -363,6 +370,30 @@ export function MachineSettingsView() {
     ? (macosPermissionsQuery.data ?? null)
     : null;
 
+  const { hash } = useLocation();
+  const permissionsSection = useRef<HTMLDivElement>(null);
+
+  const reviewPermissions = hash === MACOS_PERMISSIONS_HASH;
+
+  const permissionsUnavailable =
+    reviewPermissions &&
+    (macosPermissionsQuery.isError || !canCheckProviderStatus);
+
+  useEffect(() => {
+    if (
+      reviewPermissions &&
+      (macosPermissions?.platform === "darwin" || permissionsUnavailable)
+    ) {
+      permissionsSection.current?.focus({ preventScroll: true });
+      permissionsSection.current?.scrollIntoView?.({ block: "start" });
+    }
+  }, [
+    reviewPermissions,
+    hostId,
+    macosPermissions?.platform,
+    permissionsUnavailable,
+  ]);
+
   const macosSpotlightQuery = useHostMacosSpotlight(host?.id ?? null, {
     enabled: canCheckProviderStatus && macosPermissions?.platform === "darwin",
   });
@@ -577,20 +608,46 @@ export function MachineSettingsView() {
           />
         </SettingsSection>
 
-        {macosPermissions !== null && macosPermissions.platform === "darwin" ? (
-          <MacosPermissionsSection
-            hostId={host.id}
-            hostName={host.name}
-            isThisMachine={
-              host.id === localDaemonHostId ||
-              (localDaemonHostId === null && isPrimary)
-            }
-            permissions={macosPermissions}
-            checking={macosPermissionsQuery.isFetching}
-            onRecheck={() => {
-              void macosPermissionsQuery.refetch();
-            }}
-          />
+        {macosPermissions?.platform === "darwin" || permissionsUnavailable ? (
+          <div
+            id={MACOS_PERMISSIONS_HASH.slice(1)}
+            ref={permissionsSection}
+            tabIndex={-1}
+            className="scroll-mt-4"
+          >
+            {permissionsUnavailable ? (
+              <SettingsSection title="macOS permissions">
+                <p role="alert" className="text-sm text-muted-foreground">
+                  {canCheckProviderStatus
+                    ? `Couldn’t check permissions on ${host.name}.`
+                    : `Reconnect ${host.name} to check its permissions.`}
+                </p>
+                {canCheckProviderStatus ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={macosPermissionsQuery.isFetching}
+                    onClick={() => void macosPermissionsQuery.refetch()}
+                  >
+                    Try again
+                  </Button>
+                ) : null}
+              </SettingsSection>
+            ) : macosPermissions ? (
+              <MacosPermissionsSection
+                key={host.id}
+                hostId={host.id}
+                hostName={host.name}
+                isThisMachine={host.id === localDaemonHostId}
+                permissions={macosPermissions}
+                checking={macosPermissionsQuery.isFetching}
+                onRecheck={() => {
+                  void macosPermissionsQuery.refetch();
+                }}
+              />
+            ) : null}
+          </div>
         ) : null}
 
         {macosSpotlight !== null && macosSpotlight.platform === "darwin" ? (

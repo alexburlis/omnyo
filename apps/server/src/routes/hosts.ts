@@ -693,7 +693,10 @@ export function registerHostRoutes(
       command: { type: "host.macos_permissions" },
     });
 
-    if (result.launchAgentAttribution.status === "appBundle") {
+    if (
+      result.launchAgentAttribution.status === "appBundle" &&
+      !result.launchAgentAttribution.plistUpdatedPendingRestart
+    ) {
       clearPendingMacosLaunchAgentRepair(deps.db, hostId);
     }
 

@@ -137,12 +137,12 @@ function providerCliStatusResponse(): ProviderCliStatusResponse {
   };
 }
 
-function renderView() {
+function renderView(hash = "") {
   const { wrapper } = createQueryClientTestHarness();
 
   return render(
     <TooltipProvider>
-      <MemoryRouter initialEntries={[`/settings/machines/${HOST_ID}`]}>
+      <MemoryRouter initialEntries={[`/settings/machines/${HOST_ID}${hash}`]}>
         <Routes>
           <Route
             path="/settings/machines/:hostId"
@@ -815,6 +815,23 @@ describe("MachineSettingsView", () => {
     ).toBeDefined();
   });
 
+  it("keeps the review link actionable after a failed permissions check", async () => {
+    vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
+    vi.mocked(sdk.hosts.list).mockResolvedValue([host()]);
+    stubSupportingFetches();
+    vi.mocked(sdk.hosts.macosPermissions)
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockResolvedValue(macosPermissionsFixture({ platform: "darwin" }));
+    renderView("#macos-permissions");
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(document.activeElement?.id).toBe("macos-permissions");
+    fireEvent.click(retry);
+    expect(
+      await screen.findByText("Background service identity"),
+    ).toBeDefined();
+    expect(screen.queryByText(/Couldn’t check permissions/)).toBeNull();
+  });
+
   it("renders macOS permissions section only on darwin hosts", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([host()]);
@@ -858,11 +875,18 @@ describe("MachineSettingsView", () => {
       }),
     );
 
-    renderView();
+    renderView("#macos-permissions");
 
     expect(
       await screen.findByRole("heading", { name: "macOS permissions" }),
     ).toBeDefined();
-    expect(screen.getByText("Required")).toBeDefined();
+    expect(
+      within(document.getElementById("macos-permissions")!).getByText(
+        "Unavailable",
+      ),
+    ).toBeDefined();
+    await waitFor(() =>
+      expect(document.activeElement?.id).toBe("macos-permissions"),
+    );
   });
 });

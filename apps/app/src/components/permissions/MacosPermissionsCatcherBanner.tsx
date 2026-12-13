@@ -1,8 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { useAtom } from "jotai";
-import { atomWithStorage } from "jotai/utils";
-import { Link, useLocation } from "react-router-dom";
+import { useLayoutEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import type { Host } from "@omnyo/domain";
 import type {
   HostMacosPermissionsResponse,
@@ -12,20 +9,16 @@ import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
-  isThisMacosMachineHost,
   macosPermissionDisplayLabel,
   type MacosPermissionsActionClient,
-  useHostsMacosPermissions,
+  useHostMacosPermissions,
   useMacosPermissionsActions,
 } from "@/hooks/queries/macos-permissions-queries";
 import { useIsSidebarFramed } from "@/components/ui/sidebar.js";
 import { useHosts } from "@/hooks/queries/host-queries";
-import { hostMacosPermissionsQueryKey } from "@/hooks/queries/query-keys";
-import { useSystemConfig } from "@/hooks/queries/system-queries";
+import { useEnvironment } from "@/hooks/queries/environment-queries";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
-import { createJsonLocalStorage } from "@/lib/browser-storage";
-import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
-import { getSettingsMachineRoutePath } from "@/lib/route-paths";
+import { getMacosPermissionsRoutePath } from "@/lib/route-paths";
 import { useTeamMe } from "@/lib/team";
 
 /**
@@ -59,121 +52,31 @@ function usePublishTopBannerHeight(element: HTMLElement | null) {
   }, [element]);
 }
 
-const dismissedStaticBannerKeysAtom = atomWithStorage<string[]>(
-  "omnyo.macosPermissions.bannerDismissed",
-  [],
-  createJsonLocalStorage<string[]>(
-    (value): value is string[] =>
-      Array.isArray(value) && value.every((entry) => typeof entry === "string"),
-  ),
-  { getOnInit: true },
-);
-
-export type ActiveMacosPermissionAlert =
-  | {
-      kind: "caught";
-      host: Host;
-      permissions: HostMacosPermissionsResponse;
-      issue: MacosPermissionCaughtIssue;
-    }
-  | {
-      kind: "static";
-      host: Host;
-      permissions: HostMacosPermissionsResponse;
-      staticKey: string;
-    };
-
-export function staticMacosPermissionBannerKey(
-  hostId: string,
-  permissions: HostMacosPermissionsResponse,
-): string {
-  return JSON.stringify([
-    hostId,
-    permissions.fullDiskAccess.status,
-    permissions.launchAgentAttribution.status,
-    permissions.launchAgentAttribution.plistUpdatedPendingRestart,
-    permissions.launchAgentRepair.pendingWhenIdle,
-  ]);
+export interface ActiveMacosPermissionAlert {
+  host: Host;
+  permissions: HostMacosPermissionsResponse;
+  issue: MacosPermissionCaughtIssue;
 }
 
-export function selectActiveMacosPermissionsAlert({
-  hosts,
-  permissionsByHost,
-  dismissedStaticKeys,
-  currentPathname,
-}: {
-  hosts: readonly Host[];
-  permissionsByHost: ReadonlyMap<string, HostMacosPermissionsResponse>;
-  dismissedStaticKeys: readonly string[];
-  currentPathname?: string;
-}): ActiveMacosPermissionAlert | null {
-  for (const host of hosts) {
-    if (
-      host.type === "ephemeral" ||
-      host.lifecycle.phase !== "active" ||
-      host.status !== "connected"
-    ) {
-      continue;
-    }
+export function selectActiveMacosPermissionsAlert(
+  host: Host | undefined,
+  permissions: HostMacosPermissionsResponse | null | undefined,
+  threadId: string,
+): ActiveMacosPermissionAlert | null {
+  if (
+    !host ||
+    host.type === "ephemeral" ||
+    host.lifecycle.phase !== "active" ||
+    host.status !== "connected" ||
+    permissions?.platform !== "darwin"
+  )
+    return null;
 
-    if (currentPathname === getSettingsMachineRoutePath(host.id)) {
-      continue;
-    }
+  const issue = permissions.caughtIssues.find(
+    (entry) => entry.threadId === threadId,
+  );
 
-    const permissions = permissionsByHost.get(host.id);
-
-    if (permissions === undefined || permissions.platform !== "darwin") {
-      continue;
-    }
-
-    const topCaught = permissions.caughtIssues[0];
-
-    if (topCaught !== undefined) {
-      return {
-        kind: "caught",
-        host,
-        permissions,
-        issue: topCaught,
-      };
-    }
-  }
-
-  for (const host of hosts) {
-    if (
-      host.type === "ephemeral" ||
-      host.lifecycle.phase !== "active" ||
-      host.status !== "connected"
-    ) {
-      continue;
-    }
-
-    if (currentPathname === getSettingsMachineRoutePath(host.id)) {
-      continue;
-    }
-
-    const permissions = permissionsByHost.get(host.id);
-
-    if (
-      permissions === undefined ||
-      permissions.platform !== "darwin" ||
-      permissions.overall !== "needsAttention"
-    ) {
-      continue;
-    }
-
-    const staticKey = staticMacosPermissionBannerKey(host.id, permissions);
-
-    if (!dismissedStaticKeys.includes(staticKey)) {
-      return {
-        kind: "static",
-        host,
-        permissions,
-        staticKey,
-      };
-    }
-  }
-
-  return null;
+  return issue ? { host, permissions, issue } : null;
 }
 
 export interface MacosPermissionsCatcherBannerViewProps {
@@ -182,79 +85,7 @@ export interface MacosPermissionsCatcherBannerViewProps {
   padForTrafficLights?: boolean;
   checking?: boolean;
   onRecheck: () => void;
-  onDismissStatic: (staticKey: string) => void;
   hostsApi?: MacosPermissionsActionClient;
-}
-
-function describeStaticAlert(
-  hostName: string,
-  permissions: HostMacosPermissionsResponse,
-  repairPhase: "idle" | "submitting" | "restarting" | "scheduled_when_idle",
-): { heading: string; message: string } {
-  const fdaDenied = permissions.fullDiskAccess.status === "denied";
-  const attribution = permissions.launchAgentAttribution;
-  const activeCount = permissions.launchAgentRepair.activeThreadCount;
-
-  if (attribution.status === "standaloneNode" && fdaDenied) {
-    if (repairPhase === "scheduled_when_idle") {
-      return {
-        heading: `macOS permissions blocked on ${hostName}`,
-        message:
-          activeCount > 0
-            ? `Allow Full Disk Access in System Settings. Background service switch is queued for idle (${activeCount} active chat${activeCount === 1 ? "" : "s"}).`
-            : "Allow Full Disk Access in System Settings. Background service switch is queued for idle.",
-      };
-    }
-
-    if (repairPhase === "restarting") {
-      return {
-        heading: `macOS permissions blocked on ${hostName}`,
-        message:
-          "Allow Full Disk Access in System Settings. Reloading background service under Omnyo.app…",
-      };
-    }
-
-    return {
-      heading: `macOS permissions blocked on ${hostName}`,
-      message:
-        "Allow Full Disk Access in System Settings and switch the background service to Omnyo.app.",
-    };
-  }
-
-  if (attribution.status === "standaloneNode") {
-    if (repairPhase === "scheduled_when_idle") {
-      return {
-        heading: `Background service restart queued on ${hostName}`,
-        message:
-          activeCount > 0
-            ? `Restart will run automatically once ${activeCount} active chat${activeCount === 1 ? "" : "s"} finish.`
-            : "Waiting to restart the background service under Omnyo.app.",
-      };
-    }
-
-    if (repairPhase === "restarting") {
-      return {
-        heading: `Switching background service on ${hostName}`,
-        message:
-          "Reloading background service under Omnyo.app so agents inherit macOS permissions.",
-      };
-    }
-
-    return {
-      heading: attribution.plistUpdatedPendingRestart
-        ? `Server restart needed on ${hostName}`
-        : `Background service needs Omnyo.app on ${hostName}`,
-      message: attribution.plistUpdatedPendingRestart
-        ? "Reload the updated background service so spawned commands inherit Full Disk Access."
-        : "The background service runs standalone Node directly, so macOS ignores Omnyo's grant for agent commands.",
-    };
-  }
-
-  return {
-    heading: `Full Disk Access required on ${hostName}`,
-    message:
-      "Turn on Full Disk Access for Omnyo in System Settings → Privacy & Security so agents can read protected folders.",
-  };
 }
 
 export function MacosPermissionsCatcherBannerView({
@@ -263,59 +94,40 @@ export function MacosPermissionsCatcherBannerView({
   padForTrafficLights = false,
   checking = false,
   onRecheck,
-  onDismissStatic,
   hostsApi,
 }: MacosPermissionsCatcherBannerViewProps) {
   const [bannerElement, setBannerElement] = useState<HTMLElement | null>(null);
 
   usePublishTopBannerHeight(bannerElement);
-  const { host, permissions } = alert;
+  const { host, permissions, issue } = alert;
   const attribution = permissions.launchAgentAttribution;
-  const fdaDenied = permissions.fullDiskAccess.status === "denied";
 
   const {
     actionError,
+    canRepairLaunchAgent,
     canOpenSettingsForPermission,
     dismissCaughtIssue,
     dismissing,
+    missingApp,
     openPrivacySettings,
     repairLaunchAgent,
     repairPhase,
+    replacedApp,
   } = useMacosPermissionsActions({
     hostId: host.id,
-    isThisMachine,
+    settingsTarget: "machine",
     fullDiskAccessStatus: permissions.fullDiskAccess.status,
     screenRecordingStatus: permissions.screenRecording?.status ?? null,
-    attributionStatus: attribution.status,
+    attribution,
     pendingWhenIdle: permissions.launchAgentRepair.pendingWhenIdle,
     onRecheck,
     hostsApi,
   });
 
-  const targetPermission =
-    alert.kind === "caught" ? alert.issue.permission : "fullDiskAccess";
-
-  const showOpenSettings =
-    (alert.kind === "caught" || fdaDenied) &&
-    canOpenSettingsForPermission(targetPermission);
-
-  const showRepairButton =
-    attribution.status === "standaloneNode" && attribution.canRepairInApp;
+  const showOpenSettings = canOpenSettingsForPermission(issue.permission);
 
   const isRepairBusy =
     repairPhase === "submitting" || repairPhase === "restarting";
-
-  const copy =
-    alert.kind === "caught"
-      ? {
-          heading: `${macosPermissionDisplayLabel(alert.issue.permission)} blocked on ${host.name}`,
-          message: `${alert.issue.detail}${alert.issue.occurrenceCount > 1 ? ` (${alert.issue.occurrenceCount}×)` : ""}${
-            attribution.status === "standaloneNode"
-              ? " Switch the background service too so agents inherit permissions."
-              : ""
-          }`,
-        }
-      : describeStaticAlert(host.name, permissions, repairPhase);
 
   return (
     <aside
@@ -334,30 +146,46 @@ export function MacosPermissionsCatcherBannerView({
           className="mt-[3px] size-3.5 shrink-0 text-warning-text"
         />
         <div className="min-w-0 flex-1">
-          <span className="font-medium text-foreground">{copy.heading}.</span>{" "}
-          <span className="text-muted-foreground">{copy.message}</span>
+          <span className="font-medium text-foreground">
+            {macosPermissionDisplayLabel(issue.permission)} blocked on{" "}
+            {host.name}.
+          </span>{" "}
+          <span className="text-muted-foreground">
+            {issue.detail}
+            {issue.occurrenceCount > 1 ? ` (${issue.occurrenceCount}×)` : null}
+            {missingApp
+              ? ` Install Omnyo in Applications on ${host.name} to use its permissions.`
+              : null}
+            {repairPhase === "scheduled_when_idle"
+              ? " The background service will restart when chats finish."
+              : replacedApp
+                ? " The background service is using an older copy of Omnyo."
+                : null}
+          </span>
         </div>
       </div>
 
-      <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
+      <div className="ml-auto flex max-w-full flex-wrap items-center gap-1.5">
         {showOpenSettings ? (
           <Button
             type="button"
             size="xs"
             variant="default"
-            onClick={() => openPrivacySettings(targetPermission)}
+            onClick={() => openPrivacySettings(issue.permission)}
           >
-            Open System Settings
+            {isThisMachine
+              ? "Open System Settings"
+              : `Open settings on ${host.name}`}
           </Button>
         ) : (
           <Button asChild size="xs" variant="outline">
-            <Link to={getSettingsMachineRoutePath(host.id)}>
+            <Link to={getMacosPermissionsRoutePath(host.id)}>
               Review permissions
             </Link>
           </Button>
         )}
 
-        {showRepairButton ? (
+        {canRepairLaunchAgent ? (
           <Button
             type="button"
             size="xs"
@@ -401,13 +229,7 @@ export function MacosPermissionsCatcherBannerView({
           size="xs"
           variant="ghost"
           disabled={dismissing}
-          onClick={() => {
-            if (alert.kind === "caught") {
-              void dismissCaughtIssue(alert.issue.permission);
-            } else {
-              onDismissStatic(alert.staticKey);
-            }
-          }}
+          onClick={() => void dismissCaughtIssue(issue.permission)}
         >
           Dismiss
         </Button>
@@ -423,114 +245,43 @@ export function MacosPermissionsCatcherBannerView({
 }
 
 export function MacosPermissionsCatcherBanner({
+  threadId,
+  environmentId,
   padForTrafficLights = false,
 }: {
+  threadId: string;
+  environmentId: string;
   padForTrafficLights?: boolean;
 }) {
   const isFramed = useIsSidebarFramed();
-  const { data: teamMe, isLoading: teamMeLoading } = useTeamMe();
+  const { data: teamMe, isLoading } = useTeamMe();
+  const isOwner = teamMe?.role === "owner" || (!teamMe && !isLoading);
 
-  const isOwner =
-    !(teamMe !== undefined && teamMe.role !== "owner") &&
-    !(teamMe === undefined && teamMeLoading);
-
-  const hostsQuery = useHosts({ enabled: isOwner });
-  const hosts = hostsQuery.data ?? [];
-
-  const permissionsByHost = useHostsMacosPermissions(hosts, {
+  const { data: environment } = useEnvironment(environmentId, {
     enabled: isOwner,
   });
 
-  const { localDaemonHostId } = useHostDaemon();
-  const systemConfig = useSystemConfig();
-  const primaryHostId = systemConfig.data?.primaryHostId ?? null;
-  const location = useLocation();
-  const queryClient = useQueryClient();
+  const { data: hosts } = useHosts({ enabled: isOwner });
+  const host = hosts?.find((candidate) => candidate.id === environment?.hostId);
 
-  const [dismissedStaticKeys, setDismissedStaticKeys] = useAtom(
-    dismissedStaticBannerKeysAtom,
-  );
-
-  const [checking, setChecking] = useState(false);
-
-  const alert = isOwner
-    ? selectActiveMacosPermissionsAlert({
-        hosts,
-        permissionsByHost,
-        dismissedStaticKeys,
-        currentPathname: location.pathname,
-      })
-    : null;
-
-  const hadActiveAlertRef = useRef(false);
-
-  useEffect(() => {
-    const hasAlert = alert !== null;
-
-    if (hadActiveAlertRef.current && !hasAlert) {
-      getDesktopBrowserApi()?.dismissMacosPermissionHelper?.();
-    }
-
-    hadActiveAlertRef.current = hasAlert;
-  }, [alert]);
-
-  const activeHostId = alert?.host.id ?? null;
-
-  const triggerRecheck = () => {
-    if (activeHostId === null) {
-      return;
-    }
-
-    setChecking(true);
-    void queryClient
-      .invalidateQueries({
-        queryKey: hostMacosPermissionsQueryKey(activeHostId),
-      })
-      .finally(() => {
-        setChecking(false);
-      });
-  };
-
-  useEffect(() => {
-    if (activeHostId === null) {
-      return;
-    }
-
-    const handleFocus = () => {
-      void queryClient.invalidateQueries({
-        queryKey: hostMacosPermissionsQueryKey(activeHostId),
-      });
-    };
-
-    window.addEventListener("focus", handleFocus);
-
-    return () => {
-      window.removeEventListener("focus", handleFocus);
-    };
-  }, [activeHostId, queryClient]);
-
-  if (!isOwner || alert === null) {
-    return null;
-  }
-
-  const isThisMachine = isThisMacosMachineHost({
-    hostId: alert.host.id,
-    localDaemonHostId,
-    primaryHostId,
+  const query = useHostMacosPermissions(host?.id ?? null, {
+    enabled:
+      isOwner && host?.status === "connected" && host.type !== "ephemeral",
   });
+
+  const { localDaemonHostId } = useHostDaemon();
+  const alert = selectActiveMacosPermissionsAlert(host, query.data, threadId);
+
+  if (!isOwner || !alert) return null;
 
   return (
     <MacosPermissionsCatcherBannerView
+      key={alert.host.id}
       alert={alert}
-      isThisMachine={isThisMachine}
+      isThisMachine={alert.host.id === localDaemonHostId}
       padForTrafficLights={padForTrafficLights && !isFramed}
-      checking={checking}
-      onRecheck={triggerRecheck}
-      onDismissStatic={(staticKey) =>
-        setDismissedStaticKeys((current) =>
-          current.includes(staticKey) ? current : [...current, staticKey],
-        )
-      }
+      checking={query.isFetching}
+      onRecheck={() => void query.refetch()}
     />
   );
 }

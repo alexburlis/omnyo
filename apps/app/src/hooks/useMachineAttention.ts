@@ -9,7 +9,7 @@ import {
 } from "@/hooks/queries/macos-permissions-queries";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
 import {
-  getSettingsMachineRoutePath,
+  getMacosPermissionsRoutePath,
   getSettingsRoutePath,
 } from "@/lib/route-paths";
 
@@ -87,6 +87,7 @@ export function macosPermissionsAttentionIssue(
     "macos-permissions",
     fdaStatus,
     attribution.status,
+    attribution.appBundleInstalled,
     attribution.plistUpdatedPendingRestart,
     caughtIssues.map((issue) => [issue.permission, issue.occurrenceCount]),
   ]);
@@ -95,23 +96,26 @@ export function macosPermissionsAttentionIssue(
 
   if (topCaughtIssue !== null) {
     label = `${host.name} blocked ${macosPermissionDisplayLabel(topCaughtIssue.permission)}`;
-  } else if (attribution.status === "standaloneNode") {
-    if (attribution.plistUpdatedPendingRestart) {
-      label = `Restart ${host.name} coordinator to apply macOS permissions`;
-    } else if (fdaStatus === "denied") {
-      label = `${host.name} needs Full Disk Access and coordinator switch`;
+  } else if (
+    attribution.status === "standaloneNode" ||
+    attribution.plistUpdatedPendingRestart
+  ) {
+    if (!attribution.appBundleInstalled) {
+      label = `Install Omnyo on ${host.name} to use app permissions`;
+    } else if (attribution.plistUpdatedPendingRestart) {
+      label = `Restart the background service on ${host.name} to apply macOS permissions`;
     } else {
-      label = `${host.name} needs coordinator launch switch for macOS permissions`;
+      label = `Switch the background service on ${host.name} to Omnyo.app`;
     }
   } else {
-    label = `${host.name} needs Full Disk Access`;
+    label = `Check Full Disk Access on ${host.name}`;
   }
 
   return {
     key,
     label,
     offline: false,
-    targetPath: getSettingsMachineRoutePath(host.id),
+    targetPath: getMacosPermissionsRoutePath(host.id),
   };
 }
 

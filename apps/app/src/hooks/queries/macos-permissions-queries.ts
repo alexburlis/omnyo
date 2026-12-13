@@ -79,16 +79,14 @@ export type MacosLaunchAgentRepairPhase =
 
 export interface UseMacosPermissionsActionsArgs {
   hostId: string | null;
-  isThisMachine: boolean;
+  settingsTarget: "machine" | "localSetup";
   fullDiskAccessStatus?:
     | HostMacosPermissionsResponse["fullDiskAccess"]["status"]
     | null;
   screenRecordingStatus?:
     | NonNullable<HostMacosPermissionsResponse["screenRecording"]>["status"]
     | null;
-  attributionStatus?:
-    | HostMacosPermissionsResponse["launchAgentAttribution"]["status"]
-    | null;
+  attribution?: HostMacosPermissionsResponse["launchAgentAttribution"] | null;
   pendingWhenIdle?: boolean;
   onRecheck?: () => void;
   hostsApi?: MacosPermissionsActionClient;
@@ -98,22 +96,6 @@ export function macosPermissionDisplayLabel(
   permission: MacosPermissionKind,
 ): string {
   return PERMISSION_DISPLAY_LABELS[permission];
-}
-
-export function isThisMacosMachineHost({
-  hostId,
-  localDaemonHostId,
-  primaryHostId,
-}: {
-  hostId: string;
-  localDaemonHostId: string | null;
-  primaryHostId: string | null;
-}): boolean {
-  if (localDaemonHostId !== null) {
-    return hostId === localDaemonHostId;
-  }
-
-  return primaryHostId !== null && hostId === primaryHostId;
 }
 
 function hasMacosPermissionsApi(): boolean {
@@ -172,21 +154,9 @@ export function useHostsMacosPermissions(
   );
 
   const permissionsList = useQueries({
-    queries: connectedHosts.map((host) => ({
-      queryKey: hostMacosPermissionsQueryKey(host.id),
-      queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        try {
-          return await sdk.hosts.macosPermissions({ hostId: host.id, signal });
-        } catch {
-          return null;
-        }
-      },
-      staleTime: MACOS_PERMISSIONS_STALE_TIME_MS,
-      refetchInterval: MACOS_PERMISSIONS_REFETCH_INTERVAL_MS,
-      refetchIntervalInBackground: false,
-      refetchOnWindowFocus: true,
-      retry: false,
-    })),
+    queries: connectedHosts.map((host) =>
+      hostMacosPermissionsQueryOptions(host.id),
+    ),
     combine: combineMacosPermissionsResults,
   });
 
@@ -208,16 +178,28 @@ export function useHostsMacosPermissions(
 
 export function useMacosPermissionsActions({
   hostId,
-  isThisMachine,
+  settingsTarget,
   fullDiskAccessStatus = null,
   screenRecordingStatus = null,
-  attributionStatus = null,
+  attribution = null,
   pendingWhenIdle = false,
   onRecheck,
   hostsApi,
 }: UseMacosPermissionsActionsArgs) {
   const queryClient = useContext(QueryClientContext);
-  const desktopBrowser = getDesktopBrowserApi();
+
+  const replacedApp =
+    attribution?.status === "appBundle" &&
+    attribution.plistUpdatedPendingRestart;
+
+  const serviceCurrent = attribution?.status === "appBundle" && !replacedApp;
+
+  const missingApp =
+    attribution?.status === "standaloneNode" && !attribution.appBundleInstalled;
+
+  const desktopBrowser =
+    settingsTarget === "localSetup" ? getDesktopBrowserApi() : null;
+
   const api = hostsApi ?? sdk?.hosts;
 
   const [repairPhase, setRepairPhase] =
@@ -257,12 +239,12 @@ export function useMacosPermissionsActions({
   }, [stopPolling, stopSettingsPolling]);
 
   useEffect(() => {
-    if (attributionStatus === "appBundle") {
+    if (serviceCurrent) {
       stopPolling();
       setRepairPhase("idle");
       setActionError(null);
     }
-  }, [attributionStatus, stopPolling]);
+  }, [serviceCurrent, stopPolling]);
 
   useEffect(() => {
     const polledPermission = settingsPollPermissionRef.current;
@@ -283,30 +265,28 @@ export function useMacosPermissionsActions({
     stopSettingsPolling,
   ]);
 
-  const effectiveRepairPhase: MacosLaunchAgentRepairPhase =
-    attributionStatus === "appBundle"
-      ? "idle"
-      : repairPhase !== "idle"
-        ? repairPhase
-        : pendingWhenIdle
-          ? "scheduled_when_idle"
-          : "idle";
+  const effectiveRepairPhase: MacosLaunchAgentRepairPhase = serviceCurrent
+    ? "idle"
+    : repairPhase !== "idle"
+      ? repairPhase
+      : pendingWhenIdle
+        ? "scheduled_when_idle"
+        : "idle";
 
   const refreshHostPermissions = useCallback(() => {
-    if (hostId !== null) {
+    if (onRecheck) {
+      onRecheck();
+    } else if (hostId !== null) {
       void queryClient?.invalidateQueries({
         queryKey: hostMacosPermissionsQueryKey(hostId),
       });
     }
-
-    onRecheck?.();
   }, [hostId, onRecheck, queryClient]);
 
   const canOpenSettingsForPermission = useCallback(
     (permission: MacosPermissionKind): boolean => {
-      if (!isThisMachine) {
+      if (missingApp || (replacedApp && permission === "fullDiskAccess"))
         return false;
-      }
 
       if (desktopBrowser?.openMacosPrivacySettings !== undefined) {
         return true;
@@ -323,7 +303,7 @@ export function useMacosPermissionsActions({
         hostId !== null && typeof api?.openMacosPrivacySettings === "function"
       );
     },
-    [api, desktopBrowser, hostId, isThisMachine],
+    [api, desktopBrowser, hostId, missingApp, replacedApp],
   );
 
   const startSettingsRecoveryPoll = useCallback(
@@ -377,6 +357,12 @@ export function useMacosPermissionsActions({
         startSettingsRecoveryPoll(permission);
         void api
           .openMacosPrivacySettings({ hostId, permission })
+          .then(({ opened }) => {
+            if (!opened) {
+              stopSettingsPolling();
+              setActionError("Could not open System Settings on this Mac.");
+            }
+          })
           .catch((error) => {
             stopSettingsPolling();
             setActionError(
@@ -398,7 +384,10 @@ export function useMacosPermissionsActions({
   );
 
   const canRepairLaunchAgent =
-    hostId !== null && typeof api?.repairMacosLaunchAgent === "function";
+    attribution?.canRepairInApp === true &&
+    !missingApp &&
+    hostId !== null &&
+    typeof api?.repairMacosLaunchAgent === "function";
 
   const repairLaunchAgent = useCallback(
     async (mode: "auto" | "now" = "auto"): Promise<void> => {
@@ -460,7 +449,9 @@ export function useMacosPermissionsActions({
     hostId !== null && typeof api?.dismissMacosPermissionIssue === "function";
 
   const canDragMacosAppBundle =
-    isThisMachine && desktopBrowser?.startMacosAppBundleDrag !== undefined;
+    !replacedApp &&
+    !missingApp &&
+    desktopBrowser?.startMacosAppBundleDrag !== undefined;
 
   const startMacosAppBundleDrag = useCallback((): void => {
     if (!canDragMacosAppBundle) {
@@ -471,7 +462,7 @@ export function useMacosPermissionsActions({
   }, [canDragMacosAppBundle, desktopBrowser]);
 
   const canRevealMacosAppBundle =
-    isThisMachine && desktopBrowser?.revealMacosAppBundle !== undefined;
+    desktopBrowser?.revealMacosAppBundle !== undefined;
 
   const revealMacosAppBundle = useCallback((): void => {
     if (!canRevealMacosAppBundle) {
@@ -518,6 +509,9 @@ export function useMacosPermissionsActions({
 
   return {
     actionError,
+    serviceCurrent,
+    replacedApp,
+    missingApp,
     canDismissCaughtIssue,
     canDragMacosAppBundle,
     canOpenSettingsForPermission,

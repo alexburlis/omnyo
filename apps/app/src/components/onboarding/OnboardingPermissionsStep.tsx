@@ -117,13 +117,15 @@ export function OnboardingPermissionsStep({
     openPrivacySettings,
     repairLaunchAgent,
     repairPhase,
+    serviceCurrent,
+    replacedApp,
     revealMacosAppBundle,
     startMacosAppBundleDrag,
   } = useMacosPermissionsActions({
     hostId,
-    isThisMachine: true,
+    settingsTarget: "localSetup",
     fullDiskAccessStatus: permissions?.fullDiskAccess.status ?? null,
-    attributionStatus: attribution?.status ?? null,
+    attribution: attribution ?? null,
     pendingWhenIdle: permissions?.launchAgentRepair.pendingWhenIdle ?? false,
     onRecheck,
     hostsApi,
@@ -177,7 +179,11 @@ export function OnboardingPermissionsStep({
             tone={fdaRow.tone}
             title="Full Disk Access"
             status={fdaRow.status}
-            detail={fdaRow.detail}
+            detail={
+              replacedApp
+                ? "Restart the background service before changing permissions."
+                : fdaRow.detail
+            }
             actions={
               <div className="flex flex-wrap items-center gap-1.5">
                 {canOpenSettingsForPermission("fullDiskAccess") &&
@@ -211,10 +217,10 @@ export function OnboardingPermissionsStep({
           {attribution?.status === "standaloneNode" ||
           attribution?.status === "appBundle" ? (
             <StatusRow
-              tone={attribution.status === "appBundle" ? "success" : "warning"}
+              tone={serviceCurrent ? "success" : "warning"}
               title="Background service identity"
               status={
-                attribution.status === "appBundle"
+                serviceCurrent
                   ? "Signed app"
                   : repairPhase === "scheduled_when_idle"
                     ? "Queued for idle"
@@ -225,19 +231,17 @@ export function OnboardingPermissionsStep({
                         : "Needs switch"
               }
               detail={
-                attribution.status === "appBundle"
-                  ? "Running under Omnyo.app so agents inherit Full Disk Access."
+                serviceCurrent
+                  ? "The background service runs through Omnyo.app."
                   : repairPhase === "scheduled_when_idle"
                     ? "Background service restart is queued and will run automatically once active chats finish."
                     : attribution.plistUpdatedPendingRestart
-                      ? "Background service configuration is updated; restart it to apply Omnyo.app permissions."
+                      ? "Restart the service to use the installed Omnyo.app."
                       : attribution.appBundleInstalled
                         ? "The background service runs standalone Node directly, so macOS ignores Omnyo's grant for agent commands."
                         : "Install Omnyo in /Applications/Omnyo.app so background agents inherit Full Disk Access."
               }
               actions={
-                attribution.status === "standaloneNode" &&
-                attribution.canRepairInApp &&
                 canRepairLaunchAgent ? (
                   <Button
                     type="button"
@@ -299,7 +303,7 @@ export function OnboardingPermissionsStep({
             tone="warning"
             heading="Background service switch recommended."
             actions={
-              attribution.canRepairInApp && canRepairLaunchAgent ? (
+              canRepairLaunchAgent ? (
                 <Button
                   type="button"
                   size="xs"
