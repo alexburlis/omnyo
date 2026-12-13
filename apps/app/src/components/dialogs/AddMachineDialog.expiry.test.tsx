@@ -53,12 +53,13 @@ describe("MachineLaunchCommand", () => {
     try {
       render(
         <MachineLaunchCommand
-          allowStartupChoice
+          windowsSignInCommand="irm full-sign-in | iex"
           command={COMMAND}
           windowsCommand="irm full | iex"
           shortCommand={{
             command: "short",
             windowsCommand: "irm short | iex",
+            windowsSignInCommand: "irm short-sign-in | iex",
             code: "AB12-CD34",
             expiresAt: 60000,
           }}
@@ -68,6 +69,18 @@ describe("MachineLaunchCommand", () => {
       );
       fireEvent.click(screen.getByRole("radio", { name: "Windows" }));
       expect(screen.getByText("irm short | iex")).toBeTruthy();
+
+      for (const [name, url] of [
+        ["Copy", "short"],
+        ["Copy full command", "full"],
+      ] as const) {
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name }));
+        });
+        expect(writeText).toHaveBeenLastCalledWith(`irm ${url} | iex`);
+      }
+
+      act(() => void vi.advanceTimersByTime(3000));
       fireEvent.click(
         screen.getByRole("checkbox", { name: "Start before sign-in" }),
       );
@@ -79,11 +92,7 @@ describe("MachineLaunchCommand", () => {
         await act(async () => {
           fireEvent.click(screen.getByRole("button", { name }));
         });
-        expect(writeText).toHaveBeenLastCalledWith(
-          expect.stringContaining(
-            `$env:OMNYO_WINDOWS_STARTUP = 'sign-in'; irm ${url} | iex`,
-          ),
-        );
+        expect(writeText).toHaveBeenLastCalledWith(`irm ${url}-sign-in | iex`);
       }
 
       fireEvent.click(screen.getByRole("radio", { name: "macOS or Linux" }));

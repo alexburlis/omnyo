@@ -157,7 +157,11 @@ export function registerShortEnrollmentRoutes(
 
     return windows
       ? new Response(
-          enrolledWindowsInstallerScript(await installers.windows(), bootstrap),
+          enrolledWindowsInstallerScript(
+            await installers.windows(),
+            bootstrap,
+            context.req.query("startup"),
+          ),
           { headers: POWERSHELL_HEADERS },
         )
       : new Response(

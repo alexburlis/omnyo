@@ -116,6 +116,10 @@ export async function manualHostCommand(
   return {
     command: manualEnrollmentCommand(bootstrap),
     windowsCommand: manualEnrollmentPowerShellCommand(bootstrap),
+    windowsSignInCommand: manualEnrollmentPowerShellCommand(
+      bootstrap,
+      "sign-in",
+    ),
     expiresAt: bootstrap.expiresAt,
     ...(shortCode === null
       ? {}
@@ -129,6 +133,11 @@ export async function manualHostCommand(
             windowsCommand: shortEnrollmentPowerShellCommand(
               bootstrap.serverUrl,
               shortCode.code,
+            ),
+            windowsSignInCommand: shortEnrollmentPowerShellCommand(
+              bootstrap.serverUrl,
+              shortCode.code,
+              "sign-in",
             ),
             pageUrl: shortEnrollmentUrl(
               bootstrap.serverUrl,

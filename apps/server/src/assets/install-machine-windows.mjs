@@ -79,7 +79,7 @@ const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
 const USAGE = [
   "Usage:",
-  "  node install-machine-windows.mjs --bootstrap-env <NAME> [--host-daemon-port <port>]",
+  "  node install-machine-windows.mjs --bootstrap-env <NAME> [--startup-mode boot|sign-in] [--host-daemon-port <port>]",
   "  node install-machine-windows.mjs --start --host-id <id> [--data-dir <path>]",
   "  node install-machine-windows.mjs --stop --host-id <id> [--data-dir <path>]",
   "  node install-machine-windows.mjs --uninstall --host-id <id> [--data-dir <path>]",
@@ -128,6 +128,7 @@ export function parseArguments(argv) {
     dataDir: null,
     hostDaemonPort: null,
     hostId: null,
+    startupMode: null,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -146,7 +147,13 @@ export function parseArguments(argv) {
     };
 
     if (argument === "--bootstrap-env") options.bootstrapEnv = value();
-    else if (argument === "--host-daemon-port")
+    else if (argument === "--startup-mode") {
+      if (options.startupMode !== null) throw new InstallError(USAGE);
+      options.startupMode = value();
+
+      if (!["boot", "sign-in"].includes(options.startupMode))
+        throw new InstallError(USAGE);
+    } else if (argument === "--host-daemon-port")
       options.hostDaemonPort = value();
     else if (argument === "--host-id") options.hostId = value();
     else if (argument === "--data-dir") options.dataDir = value();
@@ -175,6 +182,7 @@ export function parseArguments(argv) {
   } else if (
     options.hostId === null ||
     options.bootstrapEnv !== null ||
+    options.startupMode !== null ||
     options.hostDaemonPort !== null
   ) {
     throw new InstallError(USAGE);
@@ -1844,10 +1852,13 @@ async function repairRuntime(dataDir, service) {
   }
 }
 
-export function startupMode(previous, preference) {
-  if (preference && preference !== "sign-in")
+export function startupMode(previous, preference, reconnect = false) {
+  if (
+    preference != null &&
+    (reconnect || !["boot", "sign-in"].includes(preference))
+  )
     throw new InstallError(
-      "Set OMNYO_WINDOWS_STARTUP to sign-in or leave it unset.",
+      "Only a new enrollment can choose boot or sign-in startup.",
     );
 
   if (previous?.startupOwner && preference === "sign-in")
@@ -1855,11 +1866,13 @@ export function startupMode(previous, preference) {
       "This machine already has a scheduled startup owner.",
     );
 
-  if (previous?.startupPending && !preference) return "boot";
+  if (
+    previous?.startupOwner ||
+    (reconnect && previous && !previous.startupPending)
+  )
+    return "preserve";
 
-  if (previous !== null && !preference) return "preserve";
-
-  return preference || "boot";
+  return preference ?? "boot";
 }
 
 function assertWorkerReady(service, status) {
@@ -2047,7 +2060,11 @@ if(!$admin -or $sid -ne '${sid}'){exit 2}
 $tasks=[Activator]::CreateInstance([Type]::GetTypeFromProgID('Schedule.Service'))
 $tasks.Connect()
 $xml=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(task).toString("base64")}'))
-$null=$tasks.GetFolder('\\').RegisterTask('${name}',$xml,2,$sid,$null,2,"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;$sid)")
+try {
+  $null=$tasks.GetFolder('\\').RegisterTask('${name}',$xml,2,$sid,$null,2,"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;$sid)")
+} catch {
+  exit ($_.Exception.GetBaseException().HResult)
+}
 exit 0`;
 
   step(
@@ -2061,15 +2078,24 @@ exit 0`;
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        `$ErrorActionPreference='Stop'; $p=Start-Process -FilePath "$PSHOME\\powershell.exe" -Verb RunAs -WorkingDirectory ([Environment]::SystemDirectory) -Wait -PassThru -ArgumentList '-NoProfile -NonInteractive -EncodedCommand ${Buffer.from(registration, "utf16le").toString("base64")}'; exit $p.ExitCode`,
+        `$ErrorActionPreference='Stop'; try { $p=Start-Process -FilePath "$PSHOME\\powershell.exe" -Verb RunAs -WorkingDirectory ([Environment]::SystemDirectory) -Wait -PassThru -ArgumentList '-NoProfile -NonInteractive -EncodedCommand ${Buffer.from(registration, "utf16le").toString("base64")}' } catch { $cause=$_.Exception.GetBaseException(); if($cause.NativeErrorCode -eq 1223){exit 1223}; exit ($cause.HResult) }; exit $p.ExitCode`,
       ],
       { windowsHide: true },
     );
   } catch (error) {
+    if (error.code === 1223)
+      throw new InstallError(
+        "Windows administrator approval was cancelled. No boot task was registered.",
+      );
+
+    const result = Number.isInteger(error.code)
+      ? `0x${(error.code >>> 0).toString(16).padStart(8, "0")}`
+      : "unavailable";
+
     throw new InstallError(
       error.code === 2
         ? "Approve setup with the same Windows account."
-        : "Windows did not register the Omnyo boot task. Check administrator consent, account policy and existing tasks.",
+        : `Windows did not register the Omnyo boot task (result ${result}). Check account policy and existing tasks.`,
     );
   }
 }
@@ -2682,8 +2708,12 @@ async function runInstall(options) {
 
   const previousService = enrollmentService(dataDir, bootstrap);
   await workerSid();
-  const mode = startupMode(previousService, process.env.OMNYO_WINDOWS_STARTUP);
-  delete process.env.OMNYO_WINDOWS_STARTUP;
+
+  const mode = startupMode(
+    previousService,
+    options.startupMode,
+    bootstrap.reconnect,
+  );
 
   const preparedPackage = await preparePackage({
     bootstrap,

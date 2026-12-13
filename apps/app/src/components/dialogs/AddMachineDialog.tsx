@@ -156,6 +156,7 @@ export function MachineAccessGate({
 export interface EnrollmentCommand {
   value: string;
   windowsValue: string;
+  windowsSignInCommand?: string;
   expiresAt: number;
   shortCommand: ShortEnrollmentCommand | null;
   unavailable: boolean;
@@ -165,6 +166,7 @@ export interface ShortEnrollmentCommand {
   code: string;
   command: string;
   windowsCommand: string;
+  windowsSignInCommand?: string;
   pageUrl?: string;
   expiresAt: number;
 }
@@ -255,6 +257,7 @@ export function ManualMachineSetup({
             setCommand({
               value: currentEnrollment.command,
               windowsValue: currentEnrollment.windowsCommand,
+              windowsSignInCommand: currentEnrollment.windowsSignInCommand,
               expiresAt: currentEnrollment.expiresAt,
               shortCommand: currentEnrollment.shortCommand ?? null,
               unavailable: false,
@@ -267,6 +270,7 @@ export function ManualMachineSetup({
                 : {
                     value: usedEnrollment.command,
                     windowsValue: usedEnrollment.windowsCommand,
+                    windowsSignInCommand: usedEnrollment.windowsSignInCommand,
                     expiresAt: usedEnrollment.expiresAt,
                     shortCommand: usedEnrollment.shortCommand ?? null,
                     unavailable: true,
@@ -366,7 +370,7 @@ export function ManualMachineSetupView({
       {command === null ? null : (
         <MachineLaunchCommand
           key={command.value}
-          allowStartupChoice
+          windowsSignInCommand={command.windowsSignInCommand}
           command={command.value}
           windowsCommand={command.windowsValue}
           expiresAt={command.expiresAt}
@@ -463,7 +467,7 @@ function coarseExpiryAnnouncement(remainingMs: number): string {
 export function MachineLaunchCommand({
   command,
   windowsCommand,
-  allowStartupChoice = false,
+  windowsSignInCommand,
   expiresAt,
   shortCommand = null,
   unavailable = false,
@@ -471,7 +475,7 @@ export function MachineLaunchCommand({
 }: {
   command: string;
   windowsCommand: string;
-  allowStartupChoice?: boolean;
+  windowsSignInCommand?: string;
   expiresAt: number;
   shortCommand?: ShortEnrollmentCommand | null;
   unavailable?: boolean;
@@ -480,20 +484,27 @@ export function MachineLaunchCommand({
   const [platform, setPlatform] = useState<MachineLaunchPlatform>("posix");
   const [signInOnly, setSignInOnly] = useState(false);
 
-  const windowsSetup = (value: string) =>
-    allowStartupChoice && signInOnly
-      ? `& { $prior = $env:OMNYO_WINDOWS_STARTUP; try { $env:OMNYO_WINDOWS_STARTUP = 'sign-in'; ${value} } finally { $env:OMNYO_WINDOWS_STARTUP = $prior } }`
-      : value;
+  const allowStartupChoice =
+    windowsSignInCommand !== undefined &&
+    (shortCommand === null || shortCommand.windowsSignInCommand !== undefined);
 
-  const fullCommand =
-    platform === "windows" ? windowsSetup(windowsCommand) : command;
+  const windows = platform === "windows";
+  const useSignIn = windows && allowStartupChoice && signInOnly;
+
+  const fullCommand = useSignIn
+    ? windowsSignInCommand
+    : windows
+      ? windowsCommand
+      : command;
 
   const shownCommand =
     shortCommand === null
       ? fullCommand
-      : platform === "windows"
-        ? windowsSetup(shortCommand.windowsCommand)
-        : shortCommand.command;
+      : useSignIn
+        ? (shortCommand.windowsSignInCommand ?? fullCommand)
+        : windows
+          ? shortCommand.windowsCommand
+          : shortCommand.command;
 
   const { copied, copy } = useClipboardCopy({ text: shownCommand });
   const fullCopy = useClipboardCopy({ text: fullCommand });
@@ -559,7 +570,7 @@ export function MachineLaunchCommand({
             {shownCommand}
           </pre>
           {shortCommand.pageUrl === undefined ||
-          (platform === "windows" && signInOnly) ||
+          useSignIn ||
           expired ||
           unavailable ? null : (
             <p className="px-3 pb-3 text-xs text-subtle-foreground">

@@ -17,10 +17,20 @@ function quotePowerShell(value: string): string {
   return "'" + value.replaceAll("'", "''") + "'";
 }
 
+type WindowsStartup = "boot" | "sign-in";
+
+function windowsSetupUrl(url: string, mode: WindowsStartup) {
+  return mode === "sign-in" ? `${url}?startup=sign-in` : url;
+}
+
 export function manualEnrollmentPowerShellCommand(
   bootstrap: EnrollmentBootstrap,
+  mode: WindowsStartup = "boot",
 ): string {
-  const installerUrl = new URL("/install.ps1", bootstrap.serverUrl).href;
+  const installerUrl = windowsSetupUrl(
+    new URL("/install.ps1", bootstrap.serverUrl).href,
+    mode,
+  );
 
   return `irm -MaximumRedirection 0 -Headers @{ 'X-Omnyo-Enrollment' = ${quotePowerShell(bootstrap.credential)} } ${quotePowerShell(installerUrl)} | iex`;
 }
@@ -58,8 +68,12 @@ export function shortEnrollmentCommand(
 export function shortEnrollmentPowerShellCommand(
   serverUrl: string,
   code: string,
+  mode: WindowsStartup = "boot",
 ): string {
-  const url = shortEnrollmentUrl(serverUrl, code, "windows");
+  const url = windowsSetupUrl(
+    shortEnrollmentUrl(serverUrl, code, "windows"),
+    mode,
+  );
 
   return `irm ${TYPEABLE_URL.test(url) ? url : quotePowerShell(url)} | iex`;
 }
@@ -125,7 +139,17 @@ function Get-OmnyoNode {
 export function enrolledWindowsInstallerScript(
   installer: string,
   bootstrap: EnrollmentBootstrap,
+  startup?: string,
 ): string {
+  if (startup !== undefined && (startup !== "sign-in" || bootstrap.reconnect))
+    return windowsInstallerFailureScript(
+      "Invalid startup option. Copy a new Windows command from Omnyo.",
+    );
+
+  const startupArgs = bootstrap.reconnect
+    ? ""
+    : ` --startup-mode ${startup ?? "boot"}`;
+
   if (/^'@/mu.test(installer)) {
     throw new Error(
       "The Windows machine installer cannot contain a line that starts with '@",
@@ -143,7 +167,7 @@ export function enrolledWindowsInstallerScript(
     installer.replace(/\r?\n$/u, ""),
     "'@, (New-Object Text.UTF8Encoding $false))",
     `$env:OMNYO_ENROLLMENT = ${quotePowerShell(JSON.stringify(bootstrap))}`,
-    "  & $omnyoNode $omnyoInstaller --bootstrap-env OMNYO_ENROLLMENT",
+    `  & $omnyoNode $omnyoInstaller --bootstrap-env OMNYO_ENROLLMENT${startupArgs}`,
     '  if ($LASTEXITCODE -ne 0) { throw "Omnyo machine setup failed with exit code $LASTEXITCODE." }',
     "} finally {",
     "  Remove-Item Env:OMNYO_ENROLLMENT -ErrorAction SilentlyContinue",

@@ -1842,6 +1842,7 @@ export function createApp(
       enrolledWindowsInstallerScript(
         await readFile(INSTALL_MACHINE_WINDOWS_SCRIPT_PATH, "utf8"),
         bootstrap,
+        context.req.query("startup"),
       ),
       { headers },
     );

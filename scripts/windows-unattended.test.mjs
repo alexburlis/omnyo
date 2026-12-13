@@ -36,11 +36,49 @@ const connected = {
 test("new machines default to boot, existing owners and no-admin choice survive reconnect", () => {
   assert.equal(installer.startupMode(null, undefined), "boot");
   assert.equal(installer.startupMode(null, "sign-in"), "sign-in");
-  assert.equal(installer.startupMode(service, undefined), "preserve");
+  assert.equal(installer.startupMode(service, undefined), "boot");
+  assert.equal(installer.startupMode(service, "boot"), "boot");
+  assert.equal(installer.startupMode(service, "sign-in"), "sign-in");
+  assert.equal(installer.startupMode(service, undefined, true), "preserve");
+  assert.equal(
+    installer.startupMode(
+      { ...service, startupPending: true },
+      undefined,
+      true,
+    ),
+    "boot",
+  );
+  assert.throws(() => installer.startupMode(service, "sign-in", true));
   const boot = { ...service, startupOwner: { mode: "boot" } };
   assert.equal(installer.startupMode(boot, undefined), "preserve");
   assert.throws(() => installer.startupMode(boot, "sign-in"));
   assert.throws(() => installer.startupMode(null, "unexpected"));
+  assert.equal(
+    installer.parseArguments([
+      "--bootstrap-env",
+      "OMNYO_ENROLLMENT",
+      "--startup-mode",
+      "boot",
+    ]).startupMode,
+    "boot",
+  );
+  assert.throws(() =>
+    installer.parseArguments([
+      "--run",
+      "--host-id",
+      "host_a",
+      "--startup-mode",
+      "boot",
+    ]),
+  );
+  assert.throws(() =>
+    installer.parseArguments([
+      "--bootstrap-env",
+      "X",
+      "--startup-mode",
+      "other",
+    ]),
+  );
   assert.equal(
     installer.parseArguments([
       "--enable-unattended",
@@ -197,6 +235,52 @@ function powershell(script, variables = {}) {
     },
   ).trim();
 }
+
+test(
+  "PowerShell passes the selected startup mode to Node without inheriting a stale choice",
+  {
+    skip: process.platform !== "win32",
+  },
+  async () => {
+    const { enrolledWindowsInstallerScript } =
+      await import("../apps/server/src/services/machines/manual-enrollment-command.ts");
+
+    const entry = new URL(
+      "../apps/server/src/assets/install-machine-windows.mjs",
+      import.meta.url,
+    );
+
+    const probe = `import { parseArguments, parseBootstrap, startupMode } from ${JSON.stringify(entry.href)};
+const options = parseArguments(process.argv.slice(2));
+const bootstrap = parseBootstrap(process.env[options.bootstrapEnv]);
+console.log(startupMode({hostId: "old"}, options.startupMode, bootstrap.reconnect));`;
+
+    for (const [mode, expected] of [
+      [undefined, "boot"],
+      ["sign-in", "sign-in"],
+      ["reconnect", "preserve"],
+    ]) {
+      const reconnect = mode === "reconnect";
+
+      const wrapper = enrolledWindowsInstallerScript(
+        probe,
+        { ...service, reconnect },
+        reconnect ? undefined : mode,
+      );
+
+      const result = powershell(
+        `
+      function Invoke-WebRequest { throw 'Unexpected download' }
+      $env:Path = (Split-Path -Parent $env:TEST_NODE) + ';' + $env:Path
+      ${wrapper}
+    `,
+        { TEST_NODE: process.execPath, OMNYO_WINDOWS_STARTUP: "sign-in" },
+      );
+
+      assert.equal(result, expected);
+    }
+  },
+);
 
 test(
   "Windows parses the actual boot definition without registering a task",
