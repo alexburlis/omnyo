@@ -16,6 +16,8 @@ import {
   applyProfile,
   readReceipt,
 } from "./bot-profile-store.js";
+import { recipePackage } from "./bot-recipes.js";
+import { inspectProfileSource } from "./profile-package.js";
 import { publishAutomationChange } from "./realtime.js";
 
 export function verifiedBotOwner(
@@ -31,8 +33,11 @@ export function verifiedBotOwner(
     ctx.callerSurface === "plugin" ||
     (admin && ctx.callerSurface !== "app") ||
     ctx.experimental_callerUser?.role !== "owner" ||
-    !session?.ownerInteractive ||
+    !ctx.experimental_callerUser.userId ||
+    !session?.sessionId ||
+    !session.ownerInteractive ||
     !session.ownerKey ||
+    !Number.isFinite(session.expiresAt) ||
     session.expiresAt <= Date.now() ||
     (admin && !session.ownerAdminInteractive)
   ) {
@@ -53,7 +58,14 @@ const reviewActions = new Set<ProfileCommand["action"]>([
   "resumeProject",
 ]);
 
+export const starterMigration =
+  "CREATE TABLE bot_profile_starters (profile_id TEXT PRIMARY KEY REFERENCES bot_profiles(id),recipe_id INTEGER NOT NULL,version INTEGER NOT NULL,package_digest TEXT NOT NULL, manifest TEXT NOT NULL);";
+
 export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
+  const origin = db.prepare<[string], { recipeId: number; version: number }>(
+    "SELECT recipe_id recipeId,version FROM bot_profile_starters WHERE profile_id=?",
+  );
+
   const registration = randomUUID();
   api.experimental_botSources?.registerWorkProfiles?.(
     (workspace, appProjectId) =>
@@ -131,7 +143,13 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
         projects: available,
         sources,
         jobs: jobs.filter((job) => allowed.has(job.projectId)),
-        profiles: listProfiles(db, ownerKey, allowed, projectId),
+        profiles: listProfiles(db, ownerKey, allowed, projectId).map(
+          (profile) => {
+            const starter = origin.get(profile.profileId);
+
+            return starter ? { ...profile, starter } : profile;
+          },
+        ),
         drafts: db
           .prepare<
             [string, number],
@@ -262,10 +280,21 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
       if (expected !== registration)
         return { ok: false, reason: "changed", profileId: null };
 
-      const [available, inventory] = await Promise.all([
+      const starter = command.action === "create" ? command.starter : undefined;
+
+      if (starter && command.action === "create" && command.proposalId)
+        return { ok: false, reason: "changed", profileId: null };
+
+      const [available, inventory, source] = await Promise.all([
         projects(),
         command.action === "bind"
           ? bots.inventory(command.assignment.projectId)
+          : null,
+        starter
+          ? inspectProfileSource({
+              kind: "package",
+              text: JSON.stringify(recipePackage(starter.recipeId)),
+            })
           : null,
       ]);
 
@@ -312,7 +341,28 @@ export function registerProfiles(api: PluginApi, db: Db, bots: BotsReader) {
 
       if (verifiedBotOwner(ctx, admin).ownerKey !== owner)
         throw new Error("Owner changed. Review again.");
-      const result = applyProfile(db, owner, requestId, command, allowed);
+
+      const result = db
+        .transaction(() => {
+          const saved = applyProfile(db, owner, requestId, command, allowed);
+
+          if (starter && source && saved.ok && saved.profileId) {
+            if (starter.version !== source.manifest.revision)
+              throw new Error("Review this starter again.");
+            db.prepare(
+              "INSERT INTO bot_profile_starters VALUES (?,?,?,?,?) ON CONFLICT(profile_id) DO NOTHING",
+            ).run(
+              saved.profileId,
+              starter.recipeId,
+              starter.version,
+              source.packageDigest,
+              source.text,
+            );
+          }
+
+          return saved;
+        })
+        .immediate();
 
       if (result.ok) publishAutomationChange(api, "", "bot-profiles-changed");
 

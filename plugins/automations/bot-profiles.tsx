@@ -14,6 +14,7 @@ import {
   type ProfileJob,
 } from "./src/bot-profile-contract.js";
 import { AssignmentAccessEditor } from "./src/bot-access-review.js";
+import { StarterExample, starterSeed } from "./src/recipe-chooser.js";
 import { useBotProfiles, useProfileChange } from "./use-bot-profiles.js";
 import {
   BotEditor,
@@ -128,10 +129,29 @@ export function ProfileUnavailable({
 export function BotProfiles({ path = "" }: { path?: string }) {
   const { projectId: scope } = experimental_useScope();
   const [route, id, project, assignmentId] = path.split("/");
-  const projectId = route === "profile" ? (project ?? null) : scope;
+
+  const projectId =
+    route === "profile"
+      ? (project ?? null)
+      : route === "new-bot" && project
+        ? project
+        : scope;
+
   const { data, error, load } = useBotProfiles(projectId);
 
   if (!data) return <ProfileUnavailable error={error} retry={load} />;
+  const start = route === "new-bot" ? (id ?? "") : null;
+
+  const seed = start
+    ? (starters.find((item) => item.id === start) ?? starterSeed(start))
+    : null;
+
+  if (start && !seed)
+    return (
+      <p role="alert">
+        This starter is unavailable. Choose a current starter in Bots.
+      </p>
+    );
 
   return (
     <Directory
@@ -142,7 +162,8 @@ export function BotProfiles({ path = "" }: { path?: string }) {
       profileId={route === "profile" ? id : undefined}
       assignmentId={assignmentId}
       returnToAccess={path.endsWith("/access")}
-      start={route === "new-bot" ? (id ?? "") : null}
+      start={start}
+      seed={seed}
     />
   );
 }
@@ -166,6 +187,7 @@ function Directory({
   assignmentId,
   returnToAccess,
   start,
+  seed,
 }: {
   data: ProfileList;
   projectId: string | null;
@@ -174,6 +196,7 @@ function Directory({
   assignmentId?: string;
   returnToAccess: boolean;
   start: string | null;
+  seed: ReturnType<typeof starterSeed>;
 }) {
   const navigate = experimental_useAppNavigate();
 
@@ -183,7 +206,7 @@ function Directory({
           kind: "editor",
           mode: {
             kind: "create",
-            seed: starters.find((item) => item.id === start) ?? {},
+            seed: seed ?? {},
           },
         }
       : { kind: "list" },
@@ -430,6 +453,12 @@ function Directory({
         <h2 ref={focus} tabIndex={-1} className="text-base font-semibold">
           {p.name} · @{p.handle}
         </h2>
+        {p.starter && (
+          <p>
+            Created from starter {p.starter.recipeId} · Version{" "}
+            {p.starter.version}
+          </p>
+        )}
         <p>{selected?.pinnedRole?.role ?? p.role}</p>
         <details>
           <summary>Role and playbook</summary>
@@ -858,7 +887,10 @@ function Directory({
               </Button>
             </div>
             {example === item.name && (
-              <p role="status">Local sample · {item.sample}</p>
+              <>
+                <p role="status">Local sample</p>
+                <StarterExample id={item.starter.recipeId} />
+              </>
             )}
           </div>
         ))}

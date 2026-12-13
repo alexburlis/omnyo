@@ -21,6 +21,7 @@ import { profileContract } from "./bot-profile-contract.js";
 import { botHomeContract } from "./bot-home-contract.js";
 import { openSeoRpcContract } from "./openseo-contract.js";
 import { profileRpcContract } from "./profile-contract.js";
+import { recipeContract } from "./recipe-rpc.js";
 import { workflowRpcContract } from "./workflow-contract.js";
 import { AutomationEnvStore } from "./env-secrets.js";
 import { createAutomationService } from "./service.js";
@@ -123,6 +124,7 @@ const rpcMethods = [
   ...Object.keys(profileContract),
   ...Object.keys(botHomeContract),
   ...Object.keys({ ...workflowRpcContract, ...profileRpcContract }),
+  ...Object.keys(recipeContract),
   ...Object.keys(openSeoRpcContract),
 ].sort();
 

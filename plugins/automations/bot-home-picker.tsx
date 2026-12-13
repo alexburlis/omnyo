@@ -27,12 +27,23 @@ async function digest(text: string) {
   ).join("");
 }
 
-export async function openPrivateAsk({
-  threadId,
-  message,
-  selectedText,
-  openPanel,
-}: PluginMessageActionContext) {
+export const reportPanel = "starter-bug";
+
+export function openPrivateAsk(context: PluginMessageActionContext) {
+  return openSelection(context, privateAskPanel);
+}
+
+export function openReport(context: PluginMessageActionContext) {
+  if (!context.selectedText?.trim() || context.selectedText.length > 2048)
+    return false;
+
+  return openSelection(context, reportPanel);
+}
+
+async function openSelection(
+  { threadId, message, selectedText, openPanel }: PluginMessageActionContext,
+  actionId: typeof privateAskPanel | typeof reportPanel,
+) {
   if (threadId !== message.threadId) return false;
 
   if (selectedText === undefined)
@@ -54,7 +65,7 @@ export async function openPrivateAsk({
   ]);
 
   return openPanel({
-    actionId: privateAskPanel,
+    actionId,
     params: {
       kind: "picked",
       threadId,
@@ -67,7 +78,9 @@ export async function openPrivateAsk({
   });
 }
 
-function picked(props: PluginThreadPanelProps): HomeSelection | undefined {
+export function picked(
+  props: PluginThreadPanelProps,
+): HomeSelection | undefined {
   const p = props.params;
 
   if (

@@ -14,6 +14,7 @@ import {
   replaceStoredProviderModelCatalog,
   nativeSessionExclusions,
   threads,
+  threadWaits,
   botReservations,
   ensureCoordinatorStoreId,
   environments,
@@ -187,6 +188,7 @@ it
           "sentry",
           "workspace-github",
           "tasks",
+          "simple-notes",
           "provider-codex",
           "account-pool",
           "environment-personal-workspace",
@@ -199,7 +201,7 @@ it
           version:
             id === "sentry"
               ? "0.3.10"
-              : id === "workspace-github"
+              : id === "workspace-github" || id === "simple-notes"
                 ? "0.2.3"
                 : "0.1.0",
           activeArtifactId: null,
@@ -315,7 +317,12 @@ it
           if (row.id === "automations") {
             harness.sdk.stub("threads.get", async () => source);
             harness.sdk.stub("threads.message", async () => ({
-              message: { messageSeq: 2, text: full },
+              message: {
+                messageSeq: 2,
+                text: full,
+                threadId: source.id,
+                createdAt: 1,
+              },
             }));
             harness.sdk.stub("projects.get", async () => ({
               id: project.id,
@@ -1529,11 +1536,52 @@ it
             statusOnly: true,
           }),
         ).toMatchObject([{ target, hasConversation: true }]);
+
+        const activeAssignments = (await rpc("bot_recipe_assignments", {
+          projectId: project.id,
+        })) as { scope: unknown }[];
+
+        expect(activeAssignments[0]?.scope).toBeDefined();
+
+        const intake = {
+          recipeId: 138,
+          version: 1,
+          scope: activeAssignments[0]!.scope,
+          operationId: "intake",
+          window: { kind: "selection", subjects: [draft.selection.digest] },
+          report: { selection: draft.selection, reporter: "Project reviewer" },
+        };
+
+        const proposal = (await rpc("bot_recipe_preview", intake)) as {
+          kind: string;
+          artifact: unknown;
+          digest: string;
+        };
+
+        expect(proposal.kind).toBe("ready");
+        expect(JSON.stringify(proposal.artifact)).toContain("Project reviewer");
+        expect(JSON.stringify(proposal.artifact)).toContain(selected);
+        expect(JSON.stringify(proposal.artifact)).not.toContain("unselected");
+        await expect(
+          rpc("bot_recipe_preview", {
+            ...intake,
+            report: {
+              ...intake.report,
+              selection: { ...draft.selection, start: 0 },
+            },
+          }),
+        ).rejects.toThrow();
         h.db
           .update(threads)
           .set({ archivedAt: Date.now() })
           .where(eq(threads.id, source.id))
           .run();
+        await expect(
+          rpc("bot_recipe_run_once", {
+            request: intake,
+            review: proposal.digest,
+          }),
+        ).rejects.toThrow();
         expect((await inspect()).requests[0]).toMatchObject({
           phase: "restricted",
           answer: null,
@@ -1563,6 +1611,67 @@ it
         const id = first.requests[0]!.threadId;
         expect(next.requests[1]!.threadId).toEqual(id);
         expect(isPrivateBotThread(h.db, id)).toBe(true);
+
+        if (scenario === "private") {
+          const reader = runtime.bind(() => ({
+            actor: "automations/owner",
+            userId: "local-owner",
+          })).privateAsk!;
+
+          const now = Date.now();
+
+          const open = seedThread(h.deps, { projectId: project.id });
+
+          for (const [key, threadId] of [
+            ["visible", open.id],
+            ["archived", source.id],
+            ["private", id],
+            ["answered", open.id],
+            ["question", open.id],
+          ] as const) {
+            h.db
+              .insert(threadWaits)
+              .values({
+                id: key,
+                threadId,
+                key,
+                generation: 1,
+                kind: "check",
+                readiness: "all",
+                createdBy: "agent",
+                status: key === "answered" ? "closed" : "live",
+                ownerAccepted: true,
+                questionId: key === "question" ? "q" : null,
+                marker: key,
+                forText: "Hidden description",
+                chainStartAt: now,
+                checkCount: 0,
+                coversReceiptIds: "[]",
+                createdAt: now,
+                updatedAt: now,
+              })
+              .run();
+          }
+
+          expect(reader.openWaits!(project.id)).toEqual([
+            {
+              id: "visible",
+              threadId: open.id,
+              generation: 1,
+              kind: "check",
+              changedAt: now,
+            },
+          ]);
+          expect(() => reader.openWaits!("elsewhere")).toThrow();
+
+          const other = runtime.bind(() => ({
+            actor: "automations/other",
+            userId: "other",
+          })).privateAsk!;
+
+          expect(() => other.openWaits!(project.id)).toThrow();
+        }
+
         expect(getThread(h.db, id)?.projectId).toBe(project.id);
         expect((await h.app.request("/api/v1/threads/" + id)).status).toBe(404);
         expect(() =>
@@ -1690,6 +1799,16 @@ it
         let comment = "Check the missing fixture";
         const mergeSha = "1".repeat(40);
         let onRead: (() => Promise<void>) | undefined;
+        const manualReview = [
+          "private",
+          "verified",
+          "publication",
+          "interrupted",
+        ].includes(scenario);
+        let reviewHead = sha;
+        let reviewFiles = 0;
+        let reviewPatch: string | undefined;
+        let beforeFiles: (() => Promise<void>) | undefined;
 
         const github = createFakePluginHost({
           pluginId: "workspace-github",
@@ -1773,17 +1892,25 @@ it
 
             if (endpoint === "repos/acme/web") return json(repo);
 
-            if (endpoint.startsWith("repos/acme/web/pulls/84/files?"))
+            if (endpoint.startsWith("repos/acme/web/pulls/84/files?")) {
+              reviewFiles++;
+              await beforeFiles?.();
+
               return json([
-                { filename: "log", patch: "@@ -0,0 +1 @@\n+broken" },
+                {
+                  filename: "log",
+                  patch: reviewPatch ?? "@@ -0,0 +1 @@\n+broken",
+                },
               ]);
+            }
 
             if (endpoint === "repos/acme/web/pulls/84")
               return json({
                 number: 84,
                 node_id: "pr",
-                head: { repo, ref: "feature", sha },
-                base: { repo },
+                head: { repo, ref: "feature", sha: reviewHead },
+                base: { repo, sha: "b".repeat(40) },
+                changed_files: 1,
                 state: merged ? "closed" : "open",
                 draft: false,
                 merged,
@@ -1856,7 +1983,19 @@ it
             if (endpoint.includes("/check-runs?"))
               return json({ total_count: 0, check_runs: [] });
 
-            if (endpoint.includes("/statuses?")) return json([]);
+            if (endpoint.includes("/statuses?"))
+              return json(
+                manualReview
+                  ? [
+                      {
+                        id: 15,
+                        context: "format",
+                        state: "success",
+                        created_at: completedAt,
+                      },
+                    ]
+                  : [],
+              );
             throw new Error("Unreviewed operation");
           },
         });
@@ -2009,20 +2148,36 @@ it
             watches: {
               watchId: string;
               epoch: number;
-              evidence: { checks: { revision: string }[] };
+              evidence: { checks: { revision: string; failure: boolean }[] };
             }[];
           };
 
-          const { watchId, epoch, evidence } = watch.watches[0]!;
-          const revision = evidence.checks[0]!.revision;
+          function selectedFailure(view: typeof watch) {
+            const checks = view.watches[0]!.evidence.checks.filter(
+              (c) => c.failure,
+            );
+
+            expect(checks).toHaveLength(1);
+
+            return checks[0]!.revision;
+          }
+
+          const { watchId, epoch } = watch.watches[0]!;
+          const revision = selectedFailure(watch);
 
           async function allowEvidence(
             kind: "diff" | "logs" | "reviews",
             background = false,
+            purpose = "private-ask",
           ) {
             const evidenceKey = {
               ...watchKey,
-              operationId: background ? "event-" + kind : kind,
+              operationId:
+                purpose === "private-pr-review"
+                  ? "manual-review"
+                  : background
+                    ? "event-" + kind
+                    : kind,
             };
 
             await rpc("bot_access_save", {
@@ -2040,7 +2195,7 @@ it
                 resourceId: "github:37:acme/web#84",
                 organizationId: "42",
                 accountId: "personal:9",
-                purpose: kind === "reviews" ? "private-review" : "private-ask",
+                purpose: kind === "reviews" ? "private-review" : purpose,
                 unattended: background,
                 rule: null,
               },
@@ -2051,17 +2206,32 @@ it
               evidenceKey,
             )) as { connection: { reviewId: string } };
 
-            const granted = (await rpc("bot_access_allow", {
+            const approval = {
               ...evidenceKey,
               reviewId: evidencePermission.connection.reviewId,
+            };
+
+            if (purpose === "private-pr-review")
+              await expect(
+                rpc("bot_access_allow", {
+                  ...approval,
+                  duration: "once",
+                  expiresAt: null,
+                }),
+              ).rejects.toThrow();
+
+            const { grant: approved } = (await rpc("bot_access_allow", {
+              ...approval,
               duration: "project",
               expiresAt: Date.now() + 3600000,
             })) as { grant: { id: string; revision: number } };
 
-            return {
-              ...evidenceKey,
-              grantId: granted.grant.id,
-              grantRevision: granted.grant.revision,
+            return async () => {
+              await rpc("bot_access_revoke", {
+                ...evidenceKey,
+                grantId: approved.id,
+                grantRevision: approved.revision,
+              });
             };
           }
 
@@ -2089,6 +2259,60 @@ it
           expect(
             await rpc("botSuggestionTargets", { projectId }),
           ).toContainEqual(expect.objectContaining(selectedBot));
+
+          const choices = await rpc("bot_recipe_assignments", { projectId });
+
+          if (!Array.isArray(choices) || !choices[0]?.scope)
+            throw new Error("Missing registered recipe assignment");
+          const recipeScope = choices[0].scope;
+          const checks = await rpc("bot_recipe_checks", { scope: recipeScope });
+
+          if (!Array.isArray(checks) || !checks[0]?.subject)
+            throw new Error("Missing authorized check");
+
+          const recipe = {
+            version: 1,
+            scope: recipeScope,
+            recipeId: 117,
+            operationId: "recipe-checks",
+            window: { kind: "selection", subjects: [checks[0].subject] },
+          };
+
+          const before = turns.length;
+          const recipePreview = await rpc("bot_recipe_preview", recipe);
+
+          if (
+            !recipePreview ||
+            typeof recipePreview !== "object" ||
+            !("digest" in recipePreview) ||
+            !("artifact" in recipePreview)
+          )
+            throw new Error("Missing recipe preview");
+
+          const reviewedRecipe = {
+            request: recipe,
+            review: recipePreview.digest,
+          };
+
+          expect(await rpc("bot_recipe_run_once", reviewedRecipe)).toEqual(
+            recipePreview.artifact,
+          );
+          expect(await rpc("bot_recipe_run_once", reviewedRecipe)).toEqual(
+            recipePreview.artifact,
+          );
+          expect(turns).toHaveLength(before);
+          await expect(
+            rpc("bot_recipe_result", {
+              ...reviewedRecipe,
+              request: {
+                ...recipe,
+                scope: {
+                  ...recipeScope,
+                  audienceEpoch: recipeScope.audienceEpoch + 1,
+                },
+              },
+            }),
+          ).rejects.toThrow();
 
           const inbox = async (
             work: { reference: string; expiresAt: number } | null,
@@ -2193,7 +2417,7 @@ it
             expect(await invoke({ kind: "status" })).toEqual(report);
           };
 
-          if (scenario !== "private" && scenario !== "review") {
+          if (!manualReview && scenario !== "review") {
             db.prepare(
               "UPDATE bot_assignments SET local=json_set(local,'$.ceiling','schedule','$.backgroundLimit',2) WHERE id='a'",
             ).run();
@@ -2357,7 +2581,7 @@ it
                   "privateInvestigation",
                   {
                     ...selection,
-                    revision: latest.watches[0]!.evidence.checks[0]!.revision,
+                    revision: selectedFailure(latest),
                     action,
                   },
                   ctx,
@@ -2542,7 +2766,7 @@ it
             ) as Promise<{ rows: Review[] }>;
 
           expect(await follow()).toEqual({ rows: [] });
-          const reviewGrant = await allowEvidence("reviews");
+          const revokeFollowup = await allowEvidence("reviews");
           expect(await follow(undefined, "other")).toEqual({ rows: [] });
           const status = async () => (await follow()).rows[0]!;
           const initial = await status();
@@ -2740,7 +2964,7 @@ it
                 .get(),
             ).toBe(2);
             onRead = async () => {
-              await rpc("bot_access_revoke", reviewGrant);
+              await revokeFollowup();
             };
 
             await expect(follow()).rejects.toThrow();
@@ -2771,6 +2995,87 @@ it
 
           expect(await edit(plan)).toMatchObject({ kind: "held" });
           await allowEvidence("diff");
+
+          const manual = {
+            ...recipe,
+            recipeId: 116,
+            operationId: "manual-review",
+          };
+
+          const previewReview = () => rpc("bot_recipe_preview", manual);
+          expect(await previewReview()).toMatchObject({
+            kind: "blocked",
+            missing: ["github.diff.read"],
+          });
+
+          const revokeReview = await allowEvidence(
+            "diff",
+            false,
+            "private-pr-review",
+          );
+
+          const startReads = reviewFiles;
+          expect(
+            await rpc("bot_recipe_preview", { ...manual, recipeId: 119 }),
+          ).toMatchObject({
+            kind: "blocked",
+            missing: ["activity", "reviews"],
+          });
+          expect(
+            await rpc("bot_recipe_preview", {
+              ...manual,
+              window: { kind: "selection", subjects: ["unverified"] },
+            }),
+          ).toMatchObject({ kind: "blocked" });
+          await expect(
+            rpc("bot_recipe_preview", {
+              ...manual,
+              scope: { ...recipeScope, projectId: "unselected" },
+            }),
+          ).rejects.toThrow();
+          expect(reviewFiles).toBe(startReads);
+          reviewHead = "c".repeat(40);
+          await expect(previewReview()).rejects.toThrow();
+          expect(reviewFiles).toBe(startReads);
+          reviewHead = sha;
+          reviewPatch =
+            "@@ -3,0 +4,5 @@\n+<<<<<<< HEAD\n+unretained line\n+=======\n+also private\n+>>>>>>> topic";
+
+          const reviewed = (await previewReview()) as {
+            digest: string;
+            artifact: unknown;
+          };
+
+          expect(JSON.stringify(reviewed.artifact)).toContain(
+            "format #15 · passed",
+          );
+          expect(JSON.stringify(reviewed.artifact)).toContain(
+            "lint #1 · failed",
+          );
+          expect(JSON.stringify(reviewed.artifact)).toContain("log:4");
+          expect(JSON.stringify(reviewed.artifact)).not.toContain(
+            "unretained line",
+          );
+          const reviewRun = { request: manual, review: reviewed.digest };
+          expect(await rpc("bot_recipe_run_once", reviewRun)).toEqual(
+            reviewed.artifact,
+          );
+          expect(await rpc("bot_recipe_run_once", reviewRun)).toEqual(
+            reviewed.artifact,
+          );
+          expect(reviewFiles).toBe(startReads + 2);
+          expect(
+            JSON.stringify(
+              db.prepare("SELECT artifact FROM recipe_artifacts").all(),
+            ),
+          ).not.toContain("unretained line");
+          beforeFiles = revokeReview;
+          await expect(previewReview()).rejects.toThrow();
+          await expect(rpc("bot_recipe_result", reviewRun)).rejects.toThrow();
+          beforeFiles = undefined;
+          reviewPatch = undefined;
+          expect(await previewReview()).toMatchObject({ kind: "blocked" });
+          expect(turns).toHaveLength(3);
 
           const approval = (await edit(plan)) as {
             edit: { decisionId: string };
@@ -2918,6 +3223,47 @@ it
           expect(
             (await inbox({ reference, expiresAt })).suggestions[0]?.shareable,
           ).toBeUndefined();
+          const workPin = await work("botEvidenceSlice", selectedBot);
+
+          if (
+            !workPin ||
+            typeof workPin !== "object" ||
+            !("reference" in workPin) ||
+            !("expiresAt" in workPin)
+          )
+            throw new Error("Missing Work proof");
+
+          const signed = {
+            reference: workPin.reference,
+            expiresAt: workPin.expiresAt,
+          };
+
+          const end = Date.now();
+
+          const briefing = {
+            version: 1,
+            scope: recipeScope,
+            work: signed,
+            operationId: "recipe-work",
+            recipeId: 128,
+            window: { kind: "period", from: end - 86400000, through: end },
+          };
+
+          const preview = await rpc("bot_recipe_preview", briefing);
+          expect(preview).toMatchObject({ kind: "ready" });
+          expect(JSON.stringify(preview)).toContain("Investigate acme/web #84");
+          expect(
+            await rpc("bot_recipe_work_inputs", {
+              scope: recipeScope,
+              work: signed,
+              recipeId: 130,
+            }),
+          ).toContainEqual(
+            expect.objectContaining({
+              label: expect.stringContaining("Investigate acme/web #84"),
+            }),
+          );
+
           await publish({ kind: "assign", taskId, profileId: "bot-0" });
           expect(turns).toHaveLength(4);
           expect(
@@ -3054,7 +3400,7 @@ it
 
           const changed = {
             ...selection,
-            revision: fresh.watches[0]!.evidence.checks[0]!.revision,
+            revision: selectedFailure(fresh),
           };
 
           expect(changed.revision).not.toBe(revision);
@@ -3095,6 +3441,231 @@ it
           expect(
             tasks.api.storage.database().prepare("SELECT id FROM tasks").all(),
           ).toEqual([{ id: taskId }]);
+          const linked = tasks.api.storage.database();
+          const mergedAt = new Date(Date.now() - 15000).toISOString();
+          const deployed = new Date(Date.now() - 5000).toISOString();
+          const dashboard = created.project.id;
+          linked
+            .prepare(`INSERT INTO work_pull_requests(id,repo,number,url,first_seen_at)
+            VALUES('launch',?,84,'https://github.com/acme/web/pull/84',?) ON CONFLICT(repo,number) DO NOTHING`)
+            .run(repo.full_name, mergedAt);
+          linked
+            .prepare(`UPDATE work_pull_requests SET repository_id=37,pr_node_id='P84',state='merged',
+              merge_commit_sha=?,merged_at=?,fetched_at=?,fetch_error=NULL WHERE repo=? AND number=84`)
+            .run(sha, mergedAt, deployed, repo.full_name);
+          linked
+            .prepare(`INSERT OR IGNORE INTO task_pull_requests(task_id,pr_id,source,thread_id,linked_by_user_id,linked_at)
+              SELECT ?,id,'manual',NULL,'local-owner',? FROM work_pull_requests WHERE repo=? AND number=84`)
+            .run(taskId, mergedAt, repo.full_name);
+          linked
+            .prepare(`INSERT OR IGNORE INTO work_repositories(repo,reason,approved_by_user_id,approved_at)
+              VALUES(?,'owner_approved','local-owner',?)`)
+            .run(repo.full_name, mergedAt);
+          linked
+            .prepare(`INSERT INTO work_deploy_sources(project_id,repo,environment,set_by_user_id,set_at,last_checked_at,source_id,revision,repository_id)
+              VALUES(?,?,'production','local-owner',?,?,'release',1,37)`)
+            .run(dashboard, repo.full_name, mergedAt, deployed);
+          linked
+            .prepare(`INSERT INTO work_bot_deploy_proofs(project_id,source_id,revision,repo,repository_id,number,pr_node_id,pr_id,merge_sha,
+              merged_at,environment,checked_at,live_at,deployment_id,deploy_sha,ancestry)
+              SELECT ?,'release',1,repo,37,number,'P84',id,merge_commit_sha,merged_at,'production',?,?,5,?,'descendant'
+              FROM work_pull_requests WHERE repo=? AND number=84`)
+            .run(dashboard, deployed, deployed, "e".repeat(40), repo.full_name);
+
+          const docs = createFakePluginHost({
+            pluginId: "simple-notes",
+            sdk: {
+              files: {
+                mkdir: async () => ({ ok: true }),
+                read: async ({ path }) => ({
+                  path,
+                  content: "Original",
+                  contentEncoding: "utf8",
+                  sizeBytes: 8,
+                  sha256: "f".repeat(64),
+                }),
+              },
+            },
+          });
+
+          try {
+            const owner = {
+              ...ctx.experimental_callerUser,
+              displayName: "Owner",
+              handle: "owner",
+              avatarUrl: null,
+              githubLogin: null,
+            };
+
+            docs.harness.experimental_setTeamMembers([owner]);
+            await activate(docs.api, "simple-notes", "plugins/docs/server");
+            let submitted = 0;
+            harness.sdk.stub(
+              "plugins.callRpc",
+              async ({ pluginId, method, input }) => {
+                expect(pluginId).toBe("simple-notes");
+
+                if (method === "proposeNote" && ++submitted === 4) {
+                  docs.harness.experimental_setTeamMembers([
+                    owner,
+                    {
+                      ...owner,
+                      userId: "second",
+                      handle: "member",
+                      role: "member",
+                    },
+                  ]);
+                }
+
+                const value = await docs.harness.callRpc(
+                  method,
+                  input,
+                  internal("automations"),
+                );
+
+                if (method === "proposeNote")
+                  throw new Error("Lost response after submission");
+
+                return value;
+              },
+            );
+
+            async function chooseLinked(recipeId: number) {
+              const { reference, expiresAt } = (await work(
+                "botEvidenceSlice",
+                selectedBot,
+              )) as { reference: string; expiresAt: number };
+
+              const args = {
+                scope: recipeScope,
+                work: { reference, expiresAt },
+                recipeId,
+              };
+
+              const choices = (await rpc("bot_recipe_work_inputs", args)) as {
+                subject: string;
+                label: string;
+              }[];
+
+              expect(choices).toHaveLength(1);
+
+              return {
+                ...args,
+                version: 1,
+                window: { kind: "selection", subjects: [choices[0]!.subject] },
+              };
+            }
+
+            const watch = {
+              ...(await chooseLinked(135)),
+              operationId: "deploy",
+            };
+
+            const view = (await rpc("bot_recipe_preview", watch)) as {
+              digest: string;
+              artifact: unknown;
+            };
+
+            expect(JSON.stringify(view.artifact)).toContain(
+              "production · " + sha + " · descendant",
+            );
+            await expect(
+              rpc("bot_recipe_preview", {
+                ...watch,
+                window: { kind: "selection", subjects: ["unlinked"] },
+              }),
+            ).resolves.toMatchObject({ kind: "blocked" });
+            linked
+              .prepare(
+                "UPDATE work_deploy_sources SET revision=revision+1 WHERE project_id=?",
+              )
+              .run(dashboard);
+            await expect(
+              rpc("bot_recipe_run_once", {
+                request: watch,
+                review: view.digest,
+              }),
+            ).rejects.toThrow();
+
+            const checkAgain = await rpc("bot_recipe_preview", {
+              ...(await chooseLinked(135)),
+              operationId: "retry",
+            });
+
+            expect(JSON.stringify(checkAgain)).toContain(
+              "unknown, no matching environment evidence",
+            );
+
+            for (const recipeId of [130, 129, 133, 130]) {
+              const before = submitted;
+
+              const document = {
+                vaultId: "personal",
+                path: "release-" + String(before) + ".md",
+              };
+
+              const request = {
+                ...(await chooseLinked(recipeId)),
+                document,
+                operationId: "docs-" + String(before),
+              };
+
+              const plan = (await rpc("bot_recipe_preview", request)) as {
+                kind: string;
+                digest: string;
+              };
+
+              expect(plan.kind).toBe("ready");
+              const selection = { request, review: plan.digest };
+              await rpc("bot_recipe_run_once", selection);
+              const exact = { ...selection, target: document };
+
+              const decision = (await rpc("bot_recipe_docs_review", exact)) as {
+                audience: string;
+                digest: string;
+                payload: { content: string };
+              };
+
+              expect(decision.audience).toContain("@owner");
+              expect(decision.payload.content).toContain("Original");
+              expect(submitted).toBe(before);
+
+              const approval = {
+                ...exact,
+                digest: decision.digest,
+                action: "approve",
+              };
+
+              expect(await rpc("bot_recipe_docs_proposal", approval)).toBe(
+                "unconfirmed",
+              );
+
+              const proposal = await docs.harness.callRpc(
+                "readProposal",
+                document,
+              );
+
+              if (before === 3) expect(proposal).toBeNull();
+              else {
+                expect(proposal).toMatchObject({
+                  content: decision.payload.content,
+                  version: 1,
+                });
+                expect(
+                  await rpc("bot_recipe_docs_proposal", {
+                    ...approval,
+                    action: "reconcile",
+                  }),
+                ).toBe("confirmed");
+              }
+
+              expect(submitted).toBe(before + 1);
+            }
+
+            expect(turns).toHaveLength(6);
+          } finally {
+            await docs.harness.dispose();
+          }
         } finally {
           await tasks.harness.dispose();
           await github.harness.dispose();

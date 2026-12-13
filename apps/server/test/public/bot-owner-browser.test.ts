@@ -867,3 +867,177 @@ it.skipIf(!modulePath || !dist)(
   },
   180000,
 );
+
+it.skipIf(!modulePath || !dist)(
+  "tries the starter catalog without project reads and saves one inactive role in the compiled app",
+  async () => {
+    const server = await startOwnerServer();
+
+    try {
+      const browser = await launchBrowser();
+
+      try {
+        const ownerContext = await browser.newContext();
+        const owner = await ownerContext.newPage();
+
+        owner.setDefaultTimeout(15000);
+        await owner.goto(server.baseUrl + "/settings/bot-access");
+        await owner
+          .getByLabel("Local access token")
+          .fill(server.localAuthToken);
+        await owner
+          .getByRole("button", { name: "Continue", exact: true })
+          .press("Enter");
+        await owner
+          .getByRole("button", { name: "Request access" })
+          .press("Enter");
+        await owner.getByText("Trusted devices", { exact: true }).waitFor();
+
+        const bots = await server.pluginService.install("builtin:automations", {
+          kind: "root",
+        });
+
+        expect(bots.status, bots.statusDetail ?? undefined).toBe("running");
+
+        const reads: string[] = [];
+        owner.on("request", (request: { url(): string }) => {
+          const path = new URL(request.url()).pathname;
+
+          if (path.includes("/rpc/bot_recipe_")) reads.push(path);
+        });
+
+        await owner.goto(
+          server.baseUrl + "/plugins/automations/automations/browse",
+        );
+        const catalog = owner.getByRole("region", { name: "Starter recipes" });
+        const select = catalog.getByRole("combobox", { name: /^Starter\b/ });
+
+        const button = (name: string) =>
+          catalog.getByRole("button", { name, exact: true });
+
+        const search = catalog.getByRole("searchbox");
+        await catalog.waitFor();
+        await select.waitFor();
+        expect(await select.locator("option").count()).toBe(24);
+
+        for (const width of [360, 710, 1280]) {
+          await owner.setViewportSize({ width, height: 800 });
+
+          for (const colorScheme of ["dark", "light"]) {
+            await owner.emulateMedia({ colorScheme });
+
+            for (let id = 116; id <= 139; id++) {
+              await select.selectOption(String(id));
+
+              if (id === 126 || id === 127) {
+                await catalog.getByText(/source is unavailable/).waitFor();
+                expect(await button("Try example").count()).toBe(0);
+                expect(
+                  await catalog
+                    .getByRole("button", {
+                      name: /Create bot|Use once|Use project data/,
+                    })
+                    .count(),
+                ).toBe(0);
+              } else {
+                const example = button("Try example");
+
+                const context =
+                  "starter " + id + " @ " + width + " " + colorScheme;
+
+                await example.click({ trial: true });
+                expect(await select.inputValue(), context).toBe(String(id));
+                await example.press("Enter");
+                await catalog
+                  .getByRole("heading", { name: "Example · local data" })
+                  .waitFor()
+                  .catch(async (error: unknown) => {
+                    throw new Error(
+                      context +
+                        " " +
+                        JSON.stringify(
+                          await owner.evaluate(() => {
+                            const el = document.querySelector(
+                              '[aria-label="Starter recipes"]',
+                            );
+
+                            return {
+                              catalog: !!el,
+                              selected: el?.querySelector("select")?.value,
+                              expanded: el
+                                ?.querySelector("[aria-expanded]")
+                                ?.getAttribute("aria-expanded"),
+                              focus: document.activeElement?.tagName,
+                              example: el?.textContent?.includes(
+                                "Example · local data",
+                              ),
+                            };
+                          }),
+                        ),
+                      { cause: error },
+                    );
+                  });
+              }
+
+              expect(
+                await catalog.evaluate(
+                  (el: HTMLElement) =>
+                    el.scrollWidth <= el.clientWidth + 1 &&
+                    el.getBoundingClientRect().right <= innerWidth + 1,
+                ),
+                "starter " + id + " @ " + width,
+              ).toBe(true);
+            }
+          }
+        }
+
+        await owner.emulateMedia({ forcedColors: "active" });
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "200%";
+        });
+        await search.fill("missing sample");
+        await catalog.getByText(/No matching starters/).waitFor();
+        await search.press("Escape");
+        expect(
+          await search.evaluate(
+            (el: HTMLElement) => el === document.activeElement,
+          ),
+        ).toBe(true);
+        await button("Project brief").press("Enter");
+        expect(await select.inputValue()).toBe("128");
+        expect(reads).toEqual([]);
+        await owner.evaluate(() => {
+          document.documentElement.style.zoom = "";
+        });
+        await owner
+          .getByLabel("Project for starter")
+          .selectOption("proj_personal");
+        await button("Use project data").press("Enter");
+        await catalog.getByText(/Enable an assignment/).waitFor();
+        expect(reads).toEqual([
+          "/api/v1/plugins/automations/rpc/bot_recipe_assignments",
+        ]);
+
+        await button("Create bot · Review disabled draft").press("Enter");
+        await owner.getByText(/Starter 128 · Version 1/).waitFor();
+        const save = owner.getByRole("button", { name: "Save inactive" });
+        await save.press("Enter");
+        await owner
+          .getByText(/Confirm the project for this private assignment/)
+          .waitFor();
+        await owner.getByRole("checkbox", { name: /Confirm/ }).check();
+        await save.press("Enter");
+        await owner.getByText(/Created from starter 128/).waitFor();
+        await owner.reload();
+        await owner.getByText(/Created from starter 128/).waitFor();
+        await owner.getByText(/Inactive · Private/).waitFor();
+        expect(reads).toHaveLength(1);
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      await server.close();
+    }
+  },
+  180000,
+);

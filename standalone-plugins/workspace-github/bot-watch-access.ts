@@ -49,9 +49,12 @@ export function targetFor(scope: WatchScope): Target {
         !scope.rule
       ) &&
       !(
-        (scope.operation === "github.diff.read" || scope.operation === "github.logs.read") &&
-        scope.purpose === "private-ask" &&
-        !scope.rule
+        !scope.rule &&
+        (((scope.operation === "github.diff.read" || scope.operation === "github.logs.read") &&
+          scope.purpose === "private-ask") ||
+          (scope.operation === "github.diff.read" &&
+            scope.purpose === "private-pr-review" &&
+            !scope.unattended))
       )) ||
     scope.audience !== "private" ||
     !scope.principalId ||

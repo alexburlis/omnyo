@@ -1361,6 +1361,13 @@ export interface BotSubmissionApi {
     policy: 3;
     project(projectId: string): string | null;
     source(projectId: string, id: string, revision: string): boolean;
+    openWaits?(projectId: string): readonly {
+      threadId: string;
+      id: string;
+      generation: number;
+      kind: string;
+      changedAt: number;
+    }[];
     questions?(
       projectId: string,
       home: string | null,
@@ -2566,6 +2573,21 @@ export interface BotSourceCall {
  * at the read boundary. Deduplicate by operationKey, including after restart. */
 export interface BotSourceAdapter {
   readonly contract: "scoped-read-v1";
+  /** Only for an explicitly selected attempt on a watched PR. Never return file contents. */
+  reviewChanges?(
+    scope: BotSourceScope,
+    connectionRevision: string,
+    selected: {
+      watchId: string;
+      epoch: number;
+      head: string;
+      revision: string;
+    },
+    recheck: () => void,
+  ): Promise<{
+    revision: string;
+    files: { file: string; line: number | null }[];
+  }>;
   /** Only on explicit owner selection. Return stable IDs and display names, never content. */
   resources?(projectId: string): readonly { id: string; name: string }[];
   describe(scope: BotSourceScope): Promise<BotSourceEvidence>;
@@ -2726,8 +2748,31 @@ export interface WorkEvidenceOwner {
     scope: EvidenceScope,
     proof: WorkProof,
     ctx: EvidenceContext,
+    purpose?: "recipe" | "briefing",
   ):
     | (WorkProof & {
+        items?: {
+          taskId: string;
+          taskKey: string;
+          title: string;
+          status: string;
+          updated: string;
+          merge?: {
+            id: string;
+            sha: string;
+            at: string;
+            repo: string;
+            number: number;
+            deployment?: {
+              environment: string;
+              proof: "exact" | "descendant";
+              sha: string;
+              at: string;
+              identity: string;
+            };
+          };
+        }[];
+
         facts: WorkFact[];
         problems: ("links" | "reviews" | "deployments")[];
         destinations: { id: string; name: string }[];

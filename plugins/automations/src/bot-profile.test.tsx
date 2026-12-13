@@ -32,6 +32,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import plugin from "./server.js";
+import { recipeCatalog, recipePackage } from "./bot-recipes.js";
 import {
   assignmentRef,
   profileContract,
@@ -1489,5 +1490,129 @@ it("reopens the same package, cancels a real conflict and exports an independent
       "automation_runs",
     ].map(count),
   ).toEqual([2, 2, 0, 0, 0]);
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+it("validates every supported starter as a portable package and rejects unavailable or changed starter provenance", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const h = await setup();
+
+  for (const entry of recipeCatalog) {
+    if (entry.unavailable) continue;
+    const payload = recipePackage(entry.id);
+    expect(
+      await h.host.harness.callRpc(
+        "workflow_profile_inspect",
+        { kind: "package", text: JSON.stringify(payload) },
+        admin,
+      ),
+    ).toEqual(payload);
+  }
+
+  const registration = (await h.list()).registration;
+  const starter = { recipeId: 138, version: 1 };
+  const draftId = "starter-handoff";
+  await h.host.harness.callRpc(
+    "bot_profile_share_draft",
+    {
+      registration,
+      draft: {
+        draftId,
+        starter,
+        role,
+        projectId: "web",
+        local: emptyLocal(),
+        proposalId: null,
+      },
+    },
+    phone,
+  );
+  const command = { ...create, starter, draftId };
+  await expect(h.apply(command, undefined, phone)).rejects.toThrow();
+
+  for (const invalid of [
+    { recipeId: 126, version: 1 },
+    { recipeId: 138, version: 2 },
+  ]) {
+    await expect(h.apply({ ...command, starter: invalid })).rejects.toThrow();
+  }
+
+  expect(
+    await h.apply({ ...command, starter: { recipeId: 116, version: 1 } }),
+  ).toMatchObject({ ok: false, reason: "changed" });
+  expect((await h.list()).profiles).toEqual([]);
+  const receipt = await h.apply(command, "accept");
+  expect(receipt.ok).toBe(true);
+  expect(await h.apply(command, "accept")).toEqual(receipt);
+  expect((await h.list()).profiles).toMatchObject([
+    { state: "draft", starter },
+  ]);
+  expect(h.effects).not.toHaveBeenCalled();
+});
+
+it("opens the registered catalog and saves a verified disabled profile with durable starter provenance", async () => {
+  const h = await setup();
+  const app = await loadPluginApp(() => import("../app.js"));
+
+  const popup = app.composerCustomizations
+    .flatMap((c) => c.experimental_popups ?? [])
+    .find((p) => p.id === "starter-recipes")!;
+
+  const slot = renderSlot(
+    popup,
+    {},
+    {
+      pluginId: "automations",
+      context: { projectId: "web", threadId: "chat" },
+      composer: {
+        text: "Keep my words",
+        scope: { kind: "thread", threadId: "chat" },
+      },
+    },
+  );
+
+  const before = structuredClone(slot.composer.draft);
+  fireEvent.click(screen.getByText("Project brief"));
+  fireEvent.click(screen.getByText("Create bot · Review disabled draft"));
+  expect(slot.navigateCalls).toMatchObject([
+    { options: { subPath: "new-bot/starter-128-v1/web" } },
+  ]);
+  expect(slot.composer.draft).toEqual(before);
+  expect((await h.list()).profiles).toEqual([]);
+  slot.unmount();
+
+  const panel = renderSlot(
+    { component: app.navPanels[0]!.component },
+    { subPath: "new-bot/starter-128-v1/web" },
+    {
+      projectScope: { projectId: "different-sidebar-project" },
+      rpc: screenRpc(h),
+    },
+  );
+
+  expect(
+    await screen.findByDisplayValue(recipePackage(128).profile.role),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Confirm/ }));
+  fireEvent.click(screen.getByText("Save inactive"));
+  await waitFor(() => expect(panel.navigateCalls.length).toBe(1));
+  await h.reload();
+  expect((await h.list()).profiles).toMatchObject([
+    {
+      state: "draft",
+      name: "Project brief",
+      starter: { recipeId: 128, version: 1 },
+      assignments: [{ bindings: [] }],
+    },
+  ]);
+  const db = h.host.api.storage.database();
+
+  for (const table of ["bot_grants", "bot_homes", "recipe_runs", "automations"])
+    expect(
+      db
+        .prepare("SELECT count(*) FROM " + table)
+        .pluck()
+        .get(),
+    ).toBe(0);
   expect(h.effects).not.toHaveBeenCalled();
 });

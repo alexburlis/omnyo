@@ -493,6 +493,9 @@ export function createBotAccess({
       if (
         (scope.operation === "github.reviews.read" &&
           input.duration !== "project") ||
+        (scope.operation === "github.diff.read" &&
+          scope.purpose === "private-pr-review" &&
+          (scope.unattended || input.duration !== "project")) ||
         (input.duration === "rule" && !scope.rule) ||
         (input.duration === "project" &&
           (scope.rule || input.expiresAt === null)) ||
@@ -841,6 +844,53 @@ export function createBotAccess({
     };
   }
 
+  function reviewAccess(watch: BotSourceScope, revision: string) {
+    const scope = {
+      ...watch,
+      operation: "github.diff.read",
+      purpose: "private-pr-review",
+      unattended: false,
+      rule: null,
+    };
+
+    const matches = store
+      .usage(scope.principalId, "workspace-github")
+      .filter(
+        (grant) =>
+          grant.state === "active" &&
+          grant.duration === "project" &&
+          grant.expiresAt !== null &&
+          grant.expiresAt > now() &&
+          grant.connectionRevision === revision &&
+          isDeepStrictEqual(scopeFor(grant.principal, grant.request), scope) &&
+          allowed(scope, "execute", grant.sessionId) === "allowed",
+      );
+
+    const grant = matches[0];
+    const source = inspect(scope.operation);
+
+    if (
+      matches.length !== 1 ||
+      !grant ||
+      !sourceReady(source) ||
+      !source.adapter.reviewChanges ||
+      source.pluginId !== grant.issuer ||
+      source.version !== grant.version ||
+      source.artifact !== grant.artifact ||
+      source.adapter.contract !== grant.contract
+    )
+      return null;
+    store.request(grant.principal, grant.request);
+
+    return {
+      scope,
+      id: grant.id,
+      revision: grant.revision,
+      registration: source.registrationId,
+      read: source.adapter.reviewChanges,
+    };
+  }
+
   function watchGrant(grant: StoredGrant) {
     const scope = scopeFor(grant.principal, grant.request);
 
@@ -953,6 +1003,7 @@ export function createBotAccess({
     verifyForExecution,
     read,
     reader,
+    reviewAccess,
     watchGrants,
     githubWatch,
   };

@@ -2,7 +2,7 @@ import {
   investigationMigration,
   investigationCallbackMigration,
 } from "@omnyo/plugin-sdk";
-import { registerProfiles } from "./bot-profile.js";
+import { registerProfiles, starterMigration } from "./bot-profile.js";
 import { profileMigration } from "./bot-profile-store.js";
 import {
   createWorkflowImports,
@@ -20,6 +20,9 @@ import {
   workflowRpcContract,
   type WorkflowHandlers,
 } from "./workflow-contract.js";
+import { recipeContract, recipeHandlers } from "./recipe-rpc.js";
+import { recipeMigration } from "./recipe-service.js";
+import { projectRecipes } from "./recipe-project.js";
 import { profileWorkspace } from "./profile-workspace.js";
 import { profileRpcContract } from "./profile-contract.js";
 import { profileImportMigration } from "./profile-import.js";
@@ -124,6 +127,8 @@ export async function installAutomations(
     botEventMigration,
     suggestionMigration,
     profileImportMigration,
+    recipeMigration,
+    starterMigration,
   ]);
 
   const pluginDataDir = pluginDataDirFromDb(db);
@@ -226,7 +231,17 @@ export async function installAutomations(
     experimental_discoverable: false,
   });
 
-  registerSuggestions(api, db, productionSuggestions(api, db, access));
+  const suggestions = productionSuggestions(api, db, access);
+  registerSuggestions(api, db, suggestions);
+  api.rpc.register(
+    recipeContract,
+    recipeHandlers(
+      db,
+      api.sdk.plugins,
+      projectRecipes(api, access, suggestions),
+    ),
+    { experimental_discoverable: false },
+  );
   const bots = createBotsReader({ api, service });
   api.rpc.register(
     automationRpcContract,

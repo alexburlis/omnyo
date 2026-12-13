@@ -111,7 +111,13 @@ function setup() {
     scope,
     issuerRevision: "v1",
     expiresAt: start + 3600000,
-    projects: [{ id: task.projectId, repositories: [repo] }],
+    projects: [
+      {
+        id: task.projectId,
+        repositories: [repo],
+        pulls: [{ repo, number: 1 }],
+      },
+    ],
   };
 
   const issuer = createWorkEvidence(api, store, {
@@ -182,6 +188,41 @@ function setup() {
 
   return { api, ctx, issuer, read, store, harness, access, task, pr, refresh };
 }
+
+it("only returns recipe merge evidence for the exact authorized pull", async () => {
+  const { store, issuer, ctx, task, pr } = setup();
+
+  const other = store.work.upsertPullRequest({
+    repo,
+    number: 2,
+    url: "https://github.com/" + repo + "/pull/2",
+  });
+
+  store.work.linkPullRequest({
+    taskId: task.id,
+    prId: other.id,
+    source: "manual",
+    threadId: null,
+    linkedByUserId: OWNER.userId,
+  });
+
+  for (const row of [pr, other]) {
+    store.database
+      .prepare(
+        "UPDATE work_pull_requests SET repository_id=37,pr_node_id=?,state='merged',merge_commit_sha=?,merged_at=?,fetched_at=? WHERE id=?",
+      )
+      .run("node-" + row.id, head, at, at, row.id);
+  }
+
+  const proof = await issuer.read(target, ctx);
+  expect(issuer.verify(scope, proof, ctx)).not.toHaveProperty("items");
+  expect(issuer.verify(scope, proof, ctx, "briefing")?.items).toEqual([
+    expect.objectContaining({
+      taskId: task.id,
+      merge: expect.objectContaining({ repo, number: 1, sha: head }),
+    }),
+  ]);
+});
 
 it("authorizes links before selecting a title and preserves the independent human archive and Undo", async () => {
   const { store, read, refresh } = setup();

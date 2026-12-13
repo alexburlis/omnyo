@@ -6,6 +6,7 @@ import {
   WorkflowIntake,
   WorkflowSetupReturn,
 } from "./workflow-panel";
+import { starterComposer, ReportPanel } from "./src/recipe-chooser.js";
 import { composerCustomization, CREATE_AUTOMATION_PROMPT } from "./composer";
 import { ThreadAutomationSchedule } from "./thread-automation-schedule";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -34,6 +35,8 @@ import {
   PrivateStatusBanner,
   privateAskPanel,
   openPrivateAsk,
+  openReport,
+  reportPanel,
 } from "./bot-home-picker";
 import { BotHome } from "./bot-home";
 import { BotSchedulePanel } from "./src/bot-schedule-panel.js";
@@ -1373,6 +1376,7 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
 }
 
 export default definePluginApp((app) => {
+  app.composer.customize(starterComposer);
   app.composer.customize({
     ...composerCustomization,
     experimental_popups: [
@@ -1406,6 +1410,23 @@ export default definePluginApp((app) => {
     async run(context) {
       if (!(await openPrivateAsk(context)))
         toast.error("Select a unique excerpt or open Private Ask without it.");
+    },
+  });
+  app.slots.threadPanelAction({
+    id: reportPanel,
+    title: "Draft a bug report",
+    icon: "Bot",
+    component: ReportPanel,
+  });
+  app.slots.messageAction({
+    id: reportPanel,
+    title: "Draft a bug report",
+    icon: "Bot",
+    async run(context) {
+      if (!(await openReport(context)))
+        toast.error(
+          "Select a unique excerpt of up to 2,048 characters in this message.",
+        );
     },
   });
   app.slots.experimental_threadInfoSection({

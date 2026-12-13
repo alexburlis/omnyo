@@ -777,6 +777,37 @@ it("requires a specific pull before saving a background check request and keeps 
   });
 });
 
+it("requires a manual PR review grant distinct from private Ask or event access", async () => {
+  const input = request();
+  const save = vi.fn(async (value: AccessRequest) => key(value));
+  render(<AccessRequestEditor request={input} save={save} select={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText("Read operation"), {
+    target: { value: "github.diff.read" },
+  });
+  fireEvent.click(
+    screen.getByLabelText("Allow this read for reviewed event rules"),
+  );
+  fireEvent.click(screen.getByLabelText("Use only for manual PR review"));
+  expect(
+    screen.queryByLabelText("Allow this read for reviewed event rules"),
+  ).toBeNull();
+
+  for (const [label, value] of [
+    ["Account ID", "personal:9"],
+    ["Organization ID", "42"],
+    ["Resource ID", "github:37:acme/web#84"],
+  ] as const)
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "Review request" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0]?.[0].scope).toMatchObject({
+    operation: "github.diff.read",
+    purpose: "private-pr-review",
+    unattended: false,
+    rule: null,
+  });
+});
+
 it.each(["github.diff.read", "github.logs.read", "github.reviews.read"])(
   "binds %s to a separate interactive investigation",
   async (operation) => {

@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, inArray, eq, isNull } from "drizzle-orm";
 import {
   botReservations,
+  threadWaits,
+  ordinaryThread,
+  threads,
   getEnvironment,
   privateEnvironmentPrefix,
   getProject,
@@ -350,6 +353,36 @@ export function createPrivateAskRuntime(
           value !== null &&
           createHash("sha256").update(value).digest("hex") === revision
         );
+      },
+      openWaits(projectId) {
+        const { userId } = caller();
+
+        if (scheduled || investigation || !project(projectId)) return changed();
+
+        return db
+          .select({
+            threadId: threadWaits.threadId,
+            id: threadWaits.id,
+            generation: threadWaits.generation,
+            kind: threadWaits.kind,
+            changedAt: threadWaits.updatedAt,
+          })
+          .from(threadWaits)
+          .innerJoin(threads, eq(threadWaits.threadId, threads.id))
+          .where(
+            and(
+              eq(threads.ownerUserId, userId),
+              eq(threads.projectId, projectId),
+              isNull(threads.deletedAt),
+              isNull(threads.archivedAt),
+              ordinaryThread(db),
+              isNull(threadWaits.questionId),
+              inArray(threadWaits.status, ["live", "evaluating"]),
+            ),
+          )
+          .orderBy(desc(threadWaits.updatedAt), threadWaits.id)
+          .limit(501)
+          .all();
       },
       questions(projectId, home) {
         if (!project(projectId)) return changed();

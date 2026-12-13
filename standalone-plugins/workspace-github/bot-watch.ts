@@ -9,7 +9,8 @@ import { z } from "zod";
 import { assertSafeChangedFiles, assertSafeDiffContent } from "./git-auto-solve.js";
 import { createReviewReads } from "./review-reads.js";
 import { isDeepStrictEqual } from "node:util";
-import { readChecks, WatchHold } from "./bot-checks.js";
+import { readReviewFiles } from "./bot-review-files.js";
+import { readChecks, revision as checkRevision, WatchHold } from "./bot-checks.js";
 import {
   targetFor,
   type Connect,
@@ -172,6 +173,54 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
       } catch (error) {
         if (error instanceof WatchHold) pause(scope, error);
         throw new WatchHold(incomplete);
+      }
+    },
+    async reviewChanges(
+      scope: WatchScope,
+      revision: string,
+      selected: { watchId: string; head: string; epoch: number; revision: string },
+      recheck: () => void,
+    ) {
+      const ensureCurrent = () => {
+        recheck();
+        const watch = reviewEvidence(scope.principalId, selected.watchId);
+
+        if (
+          !watch?.ready ||
+          watch.epoch !== selected.epoch ||
+          watch.head !== selected.head ||
+          watch.connectionRevision !== revision ||
+          !watch.attempts.some((a) => a.check.revision === selected.revision) ||
+          scope.operation !== "github.diff.read" ||
+          scope.purpose !== "private-pr-review" ||
+          scope.rule ||
+          scope.unattended ||
+          !isDeepStrictEqual(scope, {
+            ...watch.scope,
+            operation: "github.diff.read",
+            purpose: "private-pr-review",
+            unattended: false,
+            rule: null,
+          })
+        )
+          throw new WatchHold(accessHold);
+      };
+
+      ensureCurrent();
+      const connectionForReview = await connection(scope, signal);
+
+      if (connectionForReview.connectionRevision !== revision) throw new WatchHold(accessHold);
+
+      try {
+        return await readReviewFiles(
+          targetFor(scope),
+          selected.head,
+          connectionForReview.get,
+          ensureCurrent,
+        );
+      } catch (error) {
+        if (error instanceof WatchHold) pause(scope, error);
+        throw new WatchHold("Refresh the selected pull request and review access.");
       }
     },
     async read(call: WatchCall, authorize: () => void) {
@@ -534,10 +583,19 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
             ...(watch.completeAt && { observedAt: watch.completeAt }),
             publicRepository: snapshot.publicRepository === true,
             checks: w.attempts.map((a) => a.check),
-            streams: snapshot.checks.map(({ name, provider, stream }) => ({
-              name,
-              provider,
-              key: stream,
+            streams: snapshot.checks.map((check) => ({
+              name: check.name,
+              provider: check.provider,
+              key: check.stream,
+              ...(w.ready && {
+                latest: {
+                  revision: checkRevision(w.head, check),
+                  attempt: check.attempt,
+                  pending: check.pending,
+                  conclusion: check.conclusion,
+                  ...(check.completedAt && { completedAt: check.completedAt }),
+                },
+              }),
             })),
             occurrences: w.attempts.flatMap((a) =>
               a.completedAt == null

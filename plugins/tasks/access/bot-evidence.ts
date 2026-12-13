@@ -34,7 +34,8 @@ export type WorkEvidenceIssuer = (
   scope: EvidenceScope,
   proof: WorkProof,
   context: Context,
-) => WorkSlice | null;
+  purpose?: "recipe" | "briefing",
+) => (WorkSlice & { items?: Item[] }) | null;
 
 export interface WorkEvidenceAuthority {
   resolve(target: EvidenceTarget, ctx: Context): Access | null;
@@ -68,7 +69,141 @@ type Item = {
   title: string;
   status: string;
   updated: string;
+  merge?: {
+    repo: string;
+    number: number;
+    id: string;
+    sha: string;
+    at: string;
+    deployment?: {
+      environment: string;
+      proof: "exact" | "descendant";
+      sha: string;
+      at: string;
+      identity: string;
+    };
+  };
 };
+
+type BriefingRow = Item & {
+  pull: string | null;
+  pullRepo: string | null;
+  pullNumber: number | null;
+  mergeSha: string | null;
+  mergedAt: string | null;
+  environment: string | null;
+  ancestry: "exact" | "descendant" | null;
+  deploySha: string | null;
+  liveAt: string | null;
+  identity: string | null;
+};
+
+function recipeItems(store: TasksApiStore, access: Access, briefing: boolean) {
+  const items = store.database.prepare<
+    [number, string, string, string],
+    BriefingRow
+  >(
+    `WITH linked AS (
+      SELECT l.task_id, pr.id AS pull, pr.repo AS pullRepo, pr.number AS pullNumber, pr.merge_commit_sha AS mergeSha, pr.merged_at AS mergedAt,
+        d.environment,d.ancestry,d.deploy_sha AS deploySha,d.live_at AS liveAt,
+        json_array(d.source_id,d.revision,d.deployment_id) AS identity
+      FROM shared_work_prs l
+      JOIN tasks t ON t.id=l.task_id
+      JOIN work_pull_requests pr ON pr.id=l.pr_id
+      JOIN work_repositories r ON r.repo=pr.repo
+      LEFT JOIN work_current_deploys d ON d.pr_id=pr.id AND d.project_id=t.project_id
+        AND d.state='live' AND d.error IS NULL
+      WHERE ? AND l.thread_id IS NULL AND pr.fetch_error IS NULL AND pr.state='merged'
+        AND pr.repository_id IS NOT NULL AND pr.pr_node_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM json_each(?) pin
+          WHERE pr.repo=json_extract(pin.value,'$.repo')
+            AND pr.number=json_extract(pin.value,'$.number'))
+    )
+    SELECT t.id AS taskId, p.prefix || '-' || t.number AS taskKey,
+      t.title, t.status, max(t.updated_at,coalesce(l.mergedAt,''),coalesce(l.liveAt,'')) AS updated,
+      l.pull,l.pullRepo,l.pullNumber,l.mergeSha,l.mergedAt,l.environment,l.ancestry,l.deploySha,l.liveAt,l.identity
+      FROM tasks t JOIN projects p ON t.project_id=p.id
+      LEFT JOIN linked l ON l.task_id=t.id
+      WHERE p.id=? AND p.linked_app_project_id=? AND t.status<>'canceled'
+      ORDER BY updated DESC,t.id,l.pull LIMIT 501`,
+  );
+
+  const now = Date.now();
+  const sha = /^[a-f0-9]{40}$/u;
+
+  const rows = access.projects.flatMap(({ id, pulls }) =>
+    items.all(
+      Number(briefing),
+      JSON.stringify(pulls ?? []),
+      id,
+      access.scope.projectId,
+    ),
+  );
+
+  return rows
+    .sort(
+      (a, b) =>
+        b.updated.localeCompare(a.updated) || a.taskId.localeCompare(b.taskId),
+    )
+    .slice(0, 501)
+    .map((row): Item => {
+      const {
+        taskId,
+        taskKey,
+        title,
+        status,
+        updated,
+        pull,
+        mergeSha,
+        mergedAt,
+        liveAt,
+        environment,
+        ancestry,
+        deploySha,
+        identity,
+      } = row;
+
+      const item: Item = { taskId, taskKey, title, status, updated };
+
+      if (
+        pull &&
+        row.pullRepo &&
+        row.pullNumber &&
+        mergeSha &&
+        sha.test(mergeSha) &&
+        mergedAt &&
+        Date.parse(mergedAt) <= now
+      ) {
+        item.merge = {
+          id: pull,
+          sha: mergeSha,
+          at: mergedAt,
+          repo: row.pullRepo,
+          number: row.pullNumber,
+        };
+
+        if (
+          environment &&
+          liveAt &&
+          ancestry &&
+          deploySha &&
+          sha.test(deploySha) &&
+          identity &&
+          Date.parse(mergedAt) < Date.parse(liveAt) &&
+          Date.parse(liveAt) <= now
+        )
+          item.merge.deployment = {
+            identity,
+            environment,
+            proof: ancestry,
+            sha: deploySha,
+            at: liveAt,
+          };
+      }
+
+      return item;
+    });
+}
 
 const freshness = 4 * 60_000;
 
@@ -333,13 +468,21 @@ export function createWorkEvidence(
     return { ...data, reference, expiresAt };
   }
 
-  const verify: WorkEvidenceIssuer = (scope, proof, ctx) => {
-    const current = binding(scope, ctx).access.scope;
+  const verify: WorkEvidenceIssuer = (scope, proof, ctx, purpose) => {
+    const { access } = binding(scope, ctx);
+    const current = access.scope;
 
     for (const field of Object.keys(current) as (keyof EvidenceScope)[])
       if (current[field] !== scope[field]) deny();
 
-    return issue(scope, ctx, proof);
+    const slice = issue(scope, ctx, proof);
+
+    if (!purpose || slice.problems.includes("links")) return slice;
+
+    return {
+      ...slice,
+      items: recipeItems(store, access, purpose === "briefing"),
+    };
   };
 
   return {

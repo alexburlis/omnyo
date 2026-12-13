@@ -141,6 +141,11 @@ export type RuleWatch = InvestigationWatch & {
   streams: {
     name: string;
     provider: InvestigationCheck["provider"];
+    /** Present only on a complete, currently reviewed watch. */
+    latest?: Pick<
+      InvestigationCheck,
+      "revision" | "attempt" | "pending" | "conclusion"
+    > & { completedAt?: number };
     key: string;
   }[];
   occurrences: { revision: string; key: string; completedAt: number }[];

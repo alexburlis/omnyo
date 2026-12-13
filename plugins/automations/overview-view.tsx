@@ -59,6 +59,7 @@ import {
   AutomationActionsMenu,
   buildAutomationActionItems,
 } from "./actions-menu.js";
+import { StarterCatalog } from "./src/recipe-chooser.js";
 import { WorkflowCopies, WorkflowGraphs } from "./workflow-panel";
 
 const AUTOMATION_STATUS_FILTER_OPTIONS = [
@@ -913,6 +914,7 @@ export function AutomationOverviewView({
         </ResourceCollectionViewport>
       ) : activeMode === "browse" ? (
         <ResourceCollectionViewport contentClassName="space-y-6">
+          <StarterCatalog />
           <WorkflowDiscovery />
           <section
             aria-labelledby="automations-template-discovery"

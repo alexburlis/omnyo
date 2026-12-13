@@ -11,7 +11,7 @@ export const homeTarget = z.strictObject({
 
 export type HomeTarget = z.infer<typeof homeTarget>;
 
-const selection = z.strictObject({
+export const selection = z.strictObject({
   kind: z.literal("picked"),
   threadId: id,
   messageId: id,

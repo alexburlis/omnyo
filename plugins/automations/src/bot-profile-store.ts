@@ -302,15 +302,25 @@ export function applyProfile(
         return failure("stale");
 
       if (cmd.action === "create") {
-        if (
-          cmd.draftId &&
-          !db
-            .prepare(
-              "SELECT 1 FROM bot_profile_drafts WHERE owner=? AND id=? AND project_id=? AND expires_at>? AND accepted_by IS NULL",
+        if (cmd.draftId) {
+          const handoff = db
+            .prepare<[string, string, string, number], { draft: string }>(
+              "SELECT draft FROM bot_profile_drafts WHERE owner=? AND id=? AND project_id=? AND expires_at>? AND accepted_by IS NULL",
             )
-            .get(owner, cmd.draftId, cmd.projectId, now)
-        )
-          return failure("stale");
+            .get(owner, cmd.draftId, cmd.projectId, now);
+
+          if (!handoff) return failure("stale");
+
+          const original = profileContract.bot_profile_open_draft.output.parse(
+            JSON.parse(handoff.draft),
+          );
+
+          if (
+            original.starter?.recipeId !== cmd.starter?.recipeId ||
+            original.starter?.version !== cmd.starter?.version
+          )
+            return failure("changed");
+        }
 
         if (
           cmd.proposalId &&

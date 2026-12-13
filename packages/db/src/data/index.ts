@@ -1,5 +1,6 @@
 export {
   isPrivateBotThread,
+  ordinaryThread,
   mayReceiveThreadCallback,
 } from "./bot-thread-access.js";
 

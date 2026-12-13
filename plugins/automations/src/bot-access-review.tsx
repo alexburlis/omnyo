@@ -333,6 +333,11 @@ export function AccessRequestEditor({
   const investigation =
     operation === "github.diff.read" || operation === "github.logs.read";
 
+  const [reviewOnly, setReviewOnly] = useState(
+    request.scope.purpose === "private-pr-review",
+  );
+
+  const privateReview = operation === "github.diff.read" && reviewOnly;
   const local = operation === "memory.read";
   const listMemories = useEffectEvent(() => memories?.());
   useEffect(() => {
@@ -368,12 +373,14 @@ export function AccessRequestEditor({
           input ||
           (ask && values.has("scheduledAsk")) ||
           ((investigation || operation === "sentry.issues.summary") &&
+            !privateReview &&
             values.has("eventRead")) ||
           (operation === "github.checks.read" &&
             values.has("backgroundChecks"));
 
         if (
-          (reviewing && !pullTarget(String(values.get("resourceId")))) ||
+          ((reviewing || privateReview) &&
+            !pullTarget(String(values.get("resourceId")))) ||
           (operation === "github.checks.read" &&
             unattended &&
             !watchTarget({
@@ -424,9 +431,11 @@ export function AccessRequestEditor({
                 ? "source-read"
                 : reviewing
                   ? "private-review"
-                  : ask || investigation
-                    ? "private-ask"
-                    : String(values.get("purpose")),
+                  : privateReview
+                    ? "private-pr-review"
+                    : ask || investigation
+                      ? "private-ask"
+                      : String(values.get("purpose")),
               hostId: String(values.get("hostId") ?? request.scope.hostId),
               rule:
                 ask ||
@@ -471,6 +480,7 @@ export function AccessRequestEditor({
           required
           onChange={(event) => {
             const next = event.target.value;
+            setReviewOnly(false);
             setOperation(next);
             setResources(null);
           }}
@@ -512,6 +522,12 @@ export function AccessRequestEditor({
           Read comments and merge status when you open private follow-up. Use
           the same account, organization and pull request as your check watch.
           This cannot start work or post replies.
+        </p>
+      ) : privateReview ? (
+        <p>
+          Review the changed paths on one watched pull request for unresolved
+          merge markers. Save only file names, line references and findings. Use
+          the same account, organization and resource ID as the watch.
         </p>
       ) : investigation ? (
         <p>
@@ -571,19 +587,31 @@ export function AccessRequestEditor({
           Enter the numeric Sentry project ID as the resource.
         </p>
       )}
-      {(investigation || operation === "sentry.issues.summary") && (
+      {operation === "github.diff.read" && (
         <label className="flex min-h-11 items-center gap-2">
           <input
             type="checkbox"
-            key={operation}
-            name="eventRead"
-            defaultChecked={
-              request.scope.operation === operation && request.scope.unattended
-            }
+            checked={privateReview}
+            onChange={(event) => setReviewOnly(event.currentTarget.checked)}
           />
-          Allow this read for reviewed event rules
+          Use only for manual PR review
         </label>
       )}
+      {!privateReview &&
+        (investigation || operation === "sentry.issues.summary") && (
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              key={operation}
+              name="eventRead"
+              defaultChecked={
+                request.scope.operation === operation &&
+                request.scope.unattended
+              }
+            />
+            Allow this read for reviewed event rules
+          </label>
+        )}
       {operation === "github.checks.read" && (
         <div>
           <label className="flex min-h-11 items-center gap-2">
@@ -897,7 +925,12 @@ export function BotAccessReview({
             <p className="font-medium">
               {mapping(scope.operation)?.label ?? scope.operation}
             </p>
-            <p>{scope.purpose}</p>
+            <p>
+              {scope.operation === "github.diff.read" &&
+              scope.purpose === "private-pr-review"
+                ? "Manual PR review only. Check the selected diff for unresolved merge markers. Keep file names, line references and findings private."
+                : scope.purpose}
+            </p>
             <p>
               {view.request.required
                 ? "Required"
@@ -992,7 +1025,11 @@ export function BotAccessReview({
             {status === "review" && connection && (
               <>
                 {!scope.unattended &&
-                  scope.operation !== "github.reviews.read" && (
+                  scope.operation !== "github.reviews.read" &&
+                  !(
+                    scope.operation === "github.diff.read" &&
+                    scope.purpose === "private-pr-review"
+                  ) && (
                     <Button
                       className={control}
                       disabled={busy}

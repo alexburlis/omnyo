@@ -21,30 +21,23 @@ import {
 } from "./src/bot-profile-contract.js";
 import { mapping } from "./src/bot-operation-catalog.js";
 import { useProfileChange } from "./use-bot-profiles.js";
+import { starterIds } from "./src/bot-recipes.js";
+import { starterDraft } from "./src/recipe-chooser.js";
 import { PERSONAL_PROJECT_ID } from "./lib/format-schedule.js";
 
-export const starters = [
-  {
-    id: "reviewer",
-    name: "Reviewer",
-    role: "Review a change and explain the most important risk.",
-    sample: "A sample check failed because its test fixture was missing.",
-  },
-  {
-    id: "project-brief",
-    name: "Project brief",
-    role: "Summarize progress and decisions that need my attention.",
-    sample: "Two sample milestones are complete. One decision needs an owner.",
-  },
-  {
-    id: "triage",
-    name: "Triage",
-    role: "Group incoming issues and suggest a next step.",
-    sample: "Three sample reports describe one sign-in error.",
-  },
-];
+export const starters = Object.entries(starterIds).map(([name, recipeId]) => {
+  const { role, version } = starterDraft(recipeId);
+
+  return {
+    id: name.toLowerCase().replaceAll(" ", "-"),
+    name,
+    role,
+    starter: { recipeId, version },
+  };
+});
 
 export type Seed = {
+  starter?: Handoff["starter"];
   name?: string;
   role?: string;
   excerpt?: string;
@@ -234,6 +227,7 @@ export function BotEditor({
   );
 
   const profile = mode.kind === "create" ? null : mode.profile;
+  const starter = seed.handoff?.starter ?? seed.starter;
   const name = profile?.name ?? proposal?.name ?? seed.name ?? "";
 
   const projects = data.projects.filter(
@@ -257,6 +251,7 @@ export function BotEditor({
     seed.handoff?.draftId,
     proposal?.proposalId,
     seed.name,
+    ...(starter ? [starter.recipeId, starter.version] : []),
     initialProject,
   ]);
 
@@ -333,6 +328,9 @@ export function BotEditor({
     if (!localOnly) {
       if (!draft.role.name.trim()) invalid.name = "Enter a name.";
 
+      if (draft.role.name.trim().length > 100)
+        invalid.name = "Use up to 100 characters for the name.";
+
       if (!draft.role.handle.match(/^[a-z0-9_-]{1,40}$/u))
         invalid.handle =
           "Use 1–40 lowercase letters, digits, hyphens or underscores.";
@@ -377,6 +375,7 @@ export function BotEditor({
     if (mode.kind === "create")
       command = {
         action: "create",
+        ...(starter ? { starter } : {}),
         role: draft.role,
         local: draft.local,
         projectId: draft.projectId,
@@ -420,6 +419,7 @@ export function BotEditor({
           registration: data.registration,
           draft: {
             draftId: draft.key,
+            ...(starter ? { starter } : {}),
             projectId: command.projectId,
             role: command.role,
             local: command.local,
@@ -493,6 +493,12 @@ export function BotEditor({
               ? "Project instructions"
               : "Edit shared role"}
       </h2>
+      {starter && (
+        <p>
+          Starter {starter.recipeId} · Version {starter.version} · Inactive.
+          Review access separately.
+        </p>
+      )}
       <fieldset
         disabled={change.blocked || handoff === "sending"}
         className="min-w-0 space-y-3"

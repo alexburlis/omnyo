@@ -1,5 +1,6 @@
 import type { PluginRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { recipeCatalog } from "./bot-recipes.js";
 import { proposedReads } from "./bot-operations.js";
 import { botListItemSchema, botSourceKindSchema } from "./rpc-types.js";
 
@@ -69,7 +70,21 @@ const assignment = ref.extend({
   bindings: z.array(binding),
 });
 
+const starterIdentity = z.strictObject({
+  recipeId: revision,
+  version: revision,
+});
+
+const starter = starterIdentity
+  .refine(({ recipeId, version }) =>
+    recipeCatalog.some(
+      (r) => r.id === recipeId && r.version === version && !r.unavailable,
+    ),
+  )
+  .optional();
+
 const profile = roleSchema.extend({
+  starter: starterIdentity.optional(),
   profileId: id,
   revision,
   roleRevision: revision,
@@ -90,6 +105,7 @@ const job = botListItemSchema.extend({
 const project = z.strictObject({ id, name: z.string(), hosts: z.array(id) });
 
 const draft = z.strictObject({
+  starter,
   draftId: id,
   projectId: id,
   role: roleSchema,
@@ -119,6 +135,7 @@ const list = z.strictObject({
 const command = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("create"),
+    starter,
     role: roleSchema,
     projectId: id,
     local: localSchema,
