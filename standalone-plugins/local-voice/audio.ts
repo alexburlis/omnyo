@@ -8,6 +8,8 @@ const run = promisify(execFile);
 
 const sampleRate = 16_000;
 
+const ieeeFloatSubformat = Buffer.from("0300000000001000800000aa00389b71", "hex");
+
 const webmMagic = [0x1a, 0x45, 0xdf, 0xa3];
 
 const webmContainers = new Set([0x18538067, 0x1654ae6b, 0xae, 0xe1, 0x1f43b675, 0xa0]);
@@ -91,8 +93,19 @@ function measureWav(bytes: Buffer, diagnostics: AudioDiagnostics): void {
     if (end > bytes.length) throw new Error("truncated_wav");
 
     if (kind === "fmt ") {
-      if (length < 16 || bytes.readUInt16LE(start) !== 3 || bytes.readUInt16LE(start + 14) !== 32)
-        throw new Error("unsupported_wav");
+      if (length < 16 || bytes.readUInt16LE(start + 14) !== 32) throw new Error("unsupported_wav");
+
+      const format = bytes.readUInt16LE(start);
+
+      const extensibleFloat =
+        format === 0xfffe &&
+        length >= 40 &&
+        bytes.readUInt16LE(start + 16) >= 22 &&
+        bytes.readUInt16LE(start + 16) <= length - 18 &&
+        bytes.readUInt16LE(start + 18) === 32 &&
+        bytes.subarray(start + 24, start + 40).equals(ieeeFloatSubformat);
+
+      if (format !== 3 && !extensibleFloat) throw new Error("unsupported_wav");
       channels = bytes.readUInt16LE(start + 2);
       rate = bytes.readUInt32LE(start + 4);
     } else if (kind === "data") data = bytes.subarray(start, end);
