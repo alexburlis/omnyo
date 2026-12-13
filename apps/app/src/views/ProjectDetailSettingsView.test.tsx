@@ -24,6 +24,7 @@ import { ProjectDetailSettingsView } from "./ProjectDetailSettingsView";
 
 vi.mock("@/lib/sdk", () => ({
   sdk: {
+    environments: { list: vi.fn(), repositories: vi.fn() },
     hosts: {
       cloneDefaultPath: vi.fn(),
       list: vi.fn(),
@@ -177,6 +178,23 @@ afterEach(() => {
 });
 
 describe("ProjectDetailSettingsView", () => {
+  it("only requests this project's ready checkouts when the repository group opens", async () => {
+    vi.mocked(sdk.environments.list).mockResolvedValue([]);
+    stubSidebarBootstrapFetch([
+      { hostId: primaryHost.id, path: "/repos/primary" },
+    ]);
+    renderView();
+    const heading = await screen.findByText("Coordinate repositories");
+    expect(sdk.environments.list).not.toHaveBeenCalled();
+    fireEvent.click(heading);
+    await screen.findByText(
+      "Open a project checkout before adding repositories.",
+    );
+    expect(sdk.environments.list).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: "proj_omnyo", status: "ready" }),
+    );
+    expect(sdk.environments.repositories).not.toHaveBeenCalled();
+  });
   it("keeps checkout counts in sync with the show-all machine toggle", async () => {
     const sandbox = host({
       id: "host_sandbox",

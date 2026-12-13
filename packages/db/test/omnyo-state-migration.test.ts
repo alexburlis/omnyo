@@ -344,6 +344,8 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         "native_thread_imports",
         "plugin_thread_workspace_releases",
         "protected_native_sessions",
+        "environment_repo_members",
+        "project_repo_members",
         "submission_receipts",
         "team_members",
         "thread_comments",
@@ -424,6 +426,16 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         name: "native_thread_imports_source_idx",
         type: "index",
         tableName: "native_thread_imports",
+      },
+      {
+        name: "repo_member_checkout_idx",
+        type: "index",
+        tableName: "environment_repo_members",
+      },
+      {
+        name: "repo_member_path_idx",
+        type: "index",
+        tableName: "environment_repo_members",
       },
       {
         name: "resource_grants_resource_idx",

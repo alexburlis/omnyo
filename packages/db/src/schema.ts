@@ -587,6 +587,62 @@ export const environments = sqliteTable(
   ],
 );
 
+export const projectRepoMembers = sqliteTable(
+  "project_repo_members",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    hostId: text("host_id").notNull(),
+    id: text("id").notNull(),
+    label: text("label").notNull(),
+    source: text("source").notNull(),
+    remote: text("remote").notNull(),
+    base: text("base").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.hostId, t.id] })],
+);
+
+export const environmentRepoMembers = sqliteTable(
+  "environment_repo_members",
+  {
+    environmentId: text("environment_id").notNull(),
+    id: text("id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    hostId: text("host_id").notNull(),
+    checkoutId: text("checkout_id"),
+    path: text("path").notNull(),
+    branch: text("branch").notNull(),
+    pin: text("pin").notNull(),
+    sourceIdentity: text("source_identity").notNull(),
+    ownership: text("ownership").$type<"adopt" | "create">().notNull(),
+    state: text("state")
+      .$type<
+        | "planned"
+        | "creating"
+        | "ready"
+        | "failed"
+        | "uncertain"
+        | "retiring"
+        | "retired"
+      >()
+      .notNull(),
+    receipt: text("receipt"),
+    error: text("error"),
+    revision: integer("revision").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.environmentId, t.id] }),
+    uniqueIndex("repo_member_checkout_idx").on(t.checkoutId),
+    uniqueIndex("repo_member_path_idx")
+      .on(t.hostId, t.path)
+      .where(sql`${t.state} <> 'retired'`),
+  ],
+);
+
 export const threads = sqliteTable(
   "threads",
   {

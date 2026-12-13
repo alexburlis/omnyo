@@ -16,6 +16,7 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Pill } from "@omnyo/shared-ui/pill";
 import { ResourceOverflowMenu } from "@omnyo/shared-ui/resource-list";
+import { ProjectRepositories } from "@/components/project/ProjectRepositories";
 import { ProjectPathDialog } from "@/components/dialogs/ProjectPathDialog";
 import {
   ProjectDeleteDialog,
@@ -476,6 +477,7 @@ export function ProjectDetailSettingsView() {
               })}
             </SettingsRowList>
           )}
+          <ProjectRepositories key={project.id} projectId={project.id} />
           {hiddenMachineCount > 0 ? (
             <ShowMoreToggle
               expanded={showAllMachines}

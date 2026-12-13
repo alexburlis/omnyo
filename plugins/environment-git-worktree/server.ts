@@ -12,6 +12,7 @@ import type {
 import { reportHostProgress } from "omnyo-environment-provider-host/progress";
 import { z } from "zod";
 import {
+  repositoryRequestSchema,
   discoveredWorktreeSchema,
   storageSharingResultSchema,
   storageWorktreeSchema,
@@ -399,6 +400,18 @@ export default async function worktreePlugin(api: PluginApi): Promise<void> {
     requires: { gitCheckout: true },
     inputs: worktreeInputsSchema,
     policy: { pathKeys: "per-attempt" },
+    async experimental_repository({ hostId, request, signal }) {
+      const result = await host.call(
+        "repository",
+        repositoryRequestSchema.parse(request),
+        { hostId, signal, timeoutMs: CREATE_TIMEOUT_MS },
+      );
+
+      if (result.kind === "ready" || result.kind === "removed")
+        invalidateWorktreeCaches(hostId);
+
+      return result;
+    },
     experimental_existingPath: (inputs) =>
       "kind" in inputs ? inputs.path : null,
     async create(context) {

@@ -12,6 +12,8 @@ import {
   updateEnvironmentRequestSchema,
 } from "@omnyo/server-contract";
 import type {
+  RepositoryAction,
+  RepositoryReport,
   CommitActionResponse,
   EnvironmentArchiveThreadsResponse,
   EnvironmentCapabilities,
@@ -223,6 +225,9 @@ export interface EnvironmentsArea {
     },
   ): Promise<import("@omnyo/server-contract").ContentSearchResponse>;
   paths(args: EnvironmentPathsArgs): Promise<EnvironmentPathsResult>;
+  repositories(
+    input: EnvironmentGetArgs & { request: RepositoryAction },
+  ): Promise<RepositoryReport>;
   status(args: EnvironmentStatusArgs): Promise<EnvironmentStatusResult>;
   update(args: EnvironmentUpdateArgs): Promise<EnvironmentUpdateResult>;
 }
@@ -542,6 +547,14 @@ export function createEnvironmentsArea(
             param: { id: input.environmentId },
             query: environmentPathsQuery(input),
           },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async repositories(input) {
+      return transport.readJson(
+        transport.api.v1.environments[":id"].repositories.$post(
+          { param: { id: input.environmentId }, json: input.request },
           ...signalRequestArgs(input.signal),
         ),
       );

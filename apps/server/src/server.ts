@@ -95,6 +95,7 @@ import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import type { ServerAppDeps } from "./types.js";
 import { ApiError, createServerErrorHandler } from "./errors.js";
+import { registerRepositoryMemberRoutes } from "./routes/repository-members.js";
 import { registerEnvironmentRoutes } from "./routes/environments.js";
 import { registerGrantRoutes } from "./routes/grants.js";
 import { registerFileRoutes } from "./routes/files.js";
@@ -2361,6 +2362,7 @@ export function createApp(
   registerTerminalRoutes(publicApi, deps);
   registerPreviewRoutes(publicApi, deps);
   registerEnvironmentRoutes(publicApi, deps);
+  registerRepositoryMemberRoutes(publicApi, deps);
 
   let routeDepsRef: ServerAppDeps | null = null;
 

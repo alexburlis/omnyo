@@ -15,6 +15,7 @@ import { PERSONAL_PROJECT_ID, type Host, type HostType } from "@omnyo/domain";
 import type { DbConnection } from "@omnyo/db";
 import type { NotificationHub } from "../../ws/hub.js";
 import { ApiError } from "../../errors.js";
+import { assertMemberPlacement } from "../environments/repository-placement.js";
 import {
   resourceAccessAllowed,
   type EntityAccess,
@@ -378,8 +379,10 @@ export function requireReadyEnvironment(
   db: DbConnection,
   environmentId: string,
   ownerUserId?: EntityAccess,
+  purpose: "workspace" | "repository-management" = "workspace",
 ): EnvironmentRow & { path: string; status: "ready" } {
   const environment = requireEnvironment(db, environmentId, ownerUserId);
+  assertMemberPlacement(db, environment, purpose);
 
   if (environment.status !== "ready" || !environment.path) {
     throwEnvironmentNotReady(environment);

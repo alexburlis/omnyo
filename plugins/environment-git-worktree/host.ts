@@ -22,6 +22,7 @@ import {
   resolveWorktreeTargetPath,
 } from "./host/paths.js";
 import {
+  repositoryOperation,
   createWorktree,
   listAdoptableWorktrees,
   removeWorktree,
@@ -92,6 +93,13 @@ export function createWorktreeHostEntry() {
     contract: worktreeHostContract,
     experimental_signals: worktreeHostSignals,
     handlers: {
+      repository(input, context) {
+        return repositoryOperation(
+          input,
+          context.experimental_paths.dataDir,
+          context.signal,
+        );
+      },
       cancelStorageSharing({ operationId }) {
         const operation = sharing.get(operationId);
 
