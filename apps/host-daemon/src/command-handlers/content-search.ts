@@ -171,7 +171,17 @@ async function gitExcludes(root: string, files: string[], deadline: number) {
   return new Set(result.stdout.split("\0"));
 }
 
+function rootIdentity(root: string) {
+  const stat = lstatSync(root, { bigint: true });
+
+  if (!stat.isDirectory())
+    throw new Error("Search requires a workspace directory");
+
+  return [stat.dev, stat.ino, stat.birthtimeNs].join("/");
+}
+
 export class ContentIndex {
+  private readonly identity: string;
   private readonly root: string;
   private readonly results = emptyPage("complete");
   private readonly hits: Hit[] = [];
@@ -184,12 +194,30 @@ export class ContentIndex {
     private readonly excluded: string[],
     private readonly options: ContentSearchOptions,
   ) {
-    if (
-      !path.isAbsolute(source) ||
-      !lstatSync(path.resolve(source)).isDirectory()
-    )
-      throw new Error("Search requires a workspace directory");
+    if (!path.isAbsolute(source))
+      throw new Error("Search requires an absolute path");
     this.root = realpathSync(source);
+    const requested = path.resolve(source);
+
+    const systemAlias =
+      process.platform === "darwin" &&
+      /^\/(?:var|tmp|etc)\//u.test(requested) &&
+      this.root === "/private" + requested;
+
+    if (!systemAlias && path.relative(requested, this.root) !== "")
+      throw new Error("Select the original workspace directory.");
+    this.identity = rootIdentity(requested);
+  }
+
+  private sameRoot() {
+    try {
+      return (
+        realpathSync(this.source) === this.root &&
+        rootIdentity(path.resolve(this.source)) === this.identity
+      );
+    } catch {
+      return false;
+    }
   }
 
   private limit(reason: ContentSearchPage["reason"]) {
@@ -335,6 +363,8 @@ export class ContentIndex {
           : 1,
     );
 
+    if (!this.sameRoot()) throw new Error("Search directory changed");
+
     return this.page(0);
   }
 
@@ -422,6 +452,8 @@ export class ContentIndex {
   async resolve(
     operation: ContentSearchOperation,
   ): Promise<ContentSearchResult> {
+    if (!this.sameRoot()) return { kind: "changed" };
+
     if (operation.kind === "page") return this.page(operation.offset);
 
     if (operation.kind !== "open") return { kind: "expired" };
@@ -431,11 +463,6 @@ export class ContentIndex {
     const file = hit.match.path;
 
     try {
-      if (
-        !lstatSync(path.resolve(this.source)).isDirectory() ||
-        realpathSync(this.source) !== this.root
-      )
-        return { kind: "changed" };
       const parts = file.split("/");
       const filters: FolderRules[] = [];
       this.bytes = 0;
@@ -454,7 +481,11 @@ export class ContentIndex {
         return { kind: "changed" };
       const data = read(this.root, file, MAX_FILE);
 
-      if (typeof data !== "string" && data.identity === hit.identity)
+      if (
+        typeof data !== "string" &&
+        data.identity === hit.identity &&
+        this.sameRoot()
+      )
         return { kind: "match", match: hit.match };
     } catch {
       return { kind: "changed" };

@@ -147,6 +147,30 @@ describe("workspace contents", () => {
       await fs.rm(sibling, { recursive: true, force: true });
     }
   });
+  it("rejects a root reached through a symlink and expires pages after a checkout replacement", async () => {
+    await fs.mkdir(file("private/nested"), { recursive: true });
+    await fs.writeFile(file("private/nested/secret.ts"), "a.b");
+    await fs.symlink(file("private"), file("alias"), "junction");
+    expect(
+      await searchContents({ ...command(), path: file("alias/nested") }),
+    ).toEqual({ kind: "failed" });
+
+    const selected = file("checkout");
+    await fs.mkdir(selected);
+    await fs.writeFile(file("checkout/main.ts"), "a.b");
+    const job = { ...command(), path: selected };
+    expect(await searchContents(job)).toMatchObject({ kind: "page", total: 1 });
+    await fs.rename(selected, file("retained"));
+    await fs.mkdir(selected);
+
+    for (const operation of [
+      { kind: "page", offset: 0 },
+      { kind: "open", index: 0 },
+    ] as const)
+      expect(await searchContents({ ...job, operation })).toEqual({
+        kind: "changed",
+      });
+  });
   it("caps excerpts and returns a stable page without another scan", async () => {
     await fs.writeFile(file("many"), "😀".repeat(300) + "a.b".repeat(520));
     const job = command();
