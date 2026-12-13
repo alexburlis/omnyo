@@ -71,7 +71,11 @@ function ReviewList({
     (item) => !projectId || item.projectId === projectId,
   );
 
-  if (!items.length && !review.issues.length) return null;
+  const skipped = (review.skipped ?? []).filter(
+    (item) => !projectId || item.projectId === projectId,
+  );
+
+  if (!items.length && !review.issues.length && !skipped.length) return null;
 
   return (
     <section
@@ -95,6 +99,18 @@ function ReviewList({
         {review.issues.map((issue, index) => (
           <li key={`issue-${index}`} className="wt-error">
             {issue}
+          </li>
+        ))}
+        {skipped.map((item, index) => (
+          <li key={`skip-${index}`} className="text-muted-foreground">
+            {projects.find((project) => project.id === item.projectId)?.name ??
+              item.projectId}
+            {" · "}
+            {item.repo}
+            {" · "}
+            {item.reason === "submodule"
+              ? "Skipped because this checkout is a Git submodule."
+              : "Excluded from Workspace GitHub."}
           </li>
         ))}
       </ul>

@@ -3,6 +3,7 @@ import { lstat } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { childEnvironment, hasPositiveCheckRollup, runMarker } from "../git-auto-solve.js";
 import { GitHubAppAccess, githubAppProvider, type GitHubAppTokenProvider } from "../github-app.js";
+import { branchListArgs, gitRetentionArgs } from "../git-retention.js";
 
 const command = vi.fn<(typeof import("../git-auto-solve.js"))["execute"]>();
 
@@ -273,6 +274,31 @@ it("does not infer a personal fallback when the trusted provider is absent", asy
 
   expect(await app.status()).toMatchObject({ connected: false, personalFallbackAllowed: false });
   await expect(app.read(["api", "repos/sample/repo"], runId)).rejects.toThrow("not authorized");
+});
+
+it("uses the narrow read operation only for fixed retention queries", async () => {
+  const credentials = provider();
+  const app = new GitHubAppAccess(credentials, command);
+  command.mockResolvedValue({ exitCode: 0, output: "{}" });
+  const args = gitRetentionArgs("sample/repo");
+  await app.readGh(args, runId);
+  const refs = branchListArgs("sample/repo");
+  await app.readGh(refs, runId);
+  await expect(app.readGh(branchListArgs("sample/.."), runId)).rejects.toThrow();
+  await expect(app.readGh([...refs, "-f", "extra=yes"], runId)).rejects.toThrow();
+  await app.readGh(
+    args.map((a) => (a.startsWith("query=") ? a + " " : a)),
+    runId,
+  );
+  expect(credentials.issue.mock.calls.map(([r]) => r)).toEqual([
+    { repository: "sample/repo", operation: "git-retention-read", runId },
+    { repository: "sample/repo", operation: "git-retention-read", runId },
+    { repository: "sample/repo", operation: "discovery", runId },
+  ]);
+  await expect(app.readGh(gitRetentionArgs("sample/other"), runId)).rejects.toThrow(
+    "not authorized",
+  );
+  expect(command).toHaveBeenCalledTimes(3);
 });
 
 describe("App merge gates", () => {

@@ -102,7 +102,7 @@ function fixture() {
   };
 
   const entries = [entry];
-  const github = vi.fn(async () => proof);
+  const github = vi.fn(async (): Promise<unknown> => proof);
 
   const { api, harness } = createFakePluginHost({
     pluginId: "omnyo--storage-retention",
@@ -340,24 +340,93 @@ it.each(["unavailable evidence", "wrong repository", "changed primary host"])(
   },
 );
 
-it("does not verify or remove a repository that belongs to multiple projects", async () => {
+it("includes the GitHub reads in the evidence freshness limit", async () => {
   const f = fixture();
   await f.enable();
-  const [entry] = f.entries;
-  f.entries.push({ ...entry, projectId: "proj_other" });
+  const clock = vi.spyOn(Date, "now");
+  onTestFinished(() => {
+    clock.mockRestore();
+  });
+  f.github.mockImplementationOnce(async () => {
+    clock.mockReturnValue(Date.now() + 60_001);
 
+    return proof;
+  });
   await f.run();
-
-  expect(f.github).not.toHaveBeenCalled();
+  await expect(f.review()).resolves.toMatchObject({
+    issues: [expect.stringContaining("too long")],
+  });
   expect(f.inspection.experimental_hostRpcCalls).toMatchObject([
     { method: "inventory" },
   ]);
-  await expect(f.review()).resolves.toMatchObject({
-    issues: expect.arrayContaining([
-      expect.stringContaining("multiple projects"),
-    ]),
-  });
 });
+
+it("reports missing GitHub App access without attempting cleanup", async () => {
+  const f = fixture();
+  await f.enable();
+  f.github.mockResolvedValueOnce({ repo: githubRepo, blocked: "app-access" });
+  await f.run();
+  await expect(f.review()).resolves.toMatchObject({
+    items: [],
+    issues: [expect.stringContaining("GitHub App")],
+  });
+  expect(f.inspection.experimental_hostRpcCalls).toMatchObject([
+    { method: "inventory" },
+  ]);
+});
+
+it("distinguishes exclusions from failed checks", async () => {
+  const f = fixture();
+  await f.enable();
+  f.github.mockResolvedValueOnce({ repo: githubRepo, blocked: "excluded" });
+  await f.run();
+  await expect(f.review()).resolves.toMatchObject({
+    skipped: [{ projectId, repo: githubRepo, reason: "excluded" }],
+    issues: [],
+  });
+  expect(f.inspection.experimental_hostRpcCalls).toMatchObject([
+    { method: "inventory" },
+  ]);
+});
+
+it("keeps submodules visible without treating them as standalone cleanup targets", async () => {
+  const f = fixture();
+  await f.enable();
+  Object.assign(f.entries[0].repo, { submodule: true });
+  await f.run();
+  expect(f.github).not.toHaveBeenCalled();
+  await expect(f.review()).resolves.toMatchObject({
+    skipped: [{ projectId, repo: githubRepo, reason: "submodule" }],
+    issues: [],
+  });
+  expect(f.inspection.experimental_hostRpcCalls).toMatchObject([
+    { method: "inventory" },
+  ]);
+});
+
+it.each(["duplicate entry", "shared checkout"])(
+  "does not verify or remove a repository that belongs to multiple projects (%s)",
+  async (conflict) => {
+    const f = fixture();
+    await f.enable();
+    const [entry] = f.entries;
+
+    if (conflict === "shared checkout") Object.assign(entry, { shared: true });
+    else f.entries.push({ ...entry, projectId: "proj_other" });
+
+    await f.run();
+
+    expect(f.github).not.toHaveBeenCalled();
+    expect(f.inspection.experimental_hostRpcCalls).toMatchObject([
+      { method: "inventory" },
+    ]);
+    await expect(f.review()).resolves.toMatchObject({
+      issues: expect.arrayContaining([
+        expect.stringContaining("multiple projects"),
+      ]),
+    });
+  },
+);
 
 it("discards the pending cleanup when the owner opts out during verification", async () => {
   const f = fixture();

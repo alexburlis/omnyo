@@ -97,6 +97,16 @@ export const mergeEvidence = z.object({
 
 export type Evidence = z.infer<typeof mergeEvidence>;
 
+export const verificationResult = z.union([
+  z
+    .object({
+      repo: z.string().min(1),
+      blocked: z.enum(["excluded", "app-access"]),
+    })
+    .strict(),
+  mergeEvidence.strict(),
+]);
+
 export const verifiedCandidate = z
   .object({
     projectId: z.string().min(1),

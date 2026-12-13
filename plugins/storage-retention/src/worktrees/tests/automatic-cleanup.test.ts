@@ -13,7 +13,7 @@ import { it, expect, onTestFinished } from "vitest";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
 import host from "../../host.js";
 import { cleanIntegrated } from "../automatic-cleanup.js";
-import { githubOrigin } from "../git.js";
+import { githubOrigin, inspectRepo } from "../git.js";
 import type { Candidate } from "../retention-policy.js";
 
 async function setup(squash = true) {
@@ -77,7 +77,7 @@ async function setup(squash = true) {
     },
   };
 
-  return { root, repo, folder, git, topic, head, merge, candidate };
+  return { root, repo, folder, git, topic, head, merge, candidate, run };
 }
 
 const idle = async () => ({ kind: "idle" }) as const;
@@ -98,6 +98,27 @@ for (const squash of [true, false]) {
   });
 }
 
+it("rechecks the primary checkout if it became a submodule after verification", async () => {
+  const { root, repo, folder, candidate, run, git, head, merge } =
+    await setup();
+
+  expect((await inspectRepo(repo, [])).submodule).toBeFalsy();
+  run(root, "init", "-b", "main");
+  run(
+    root,
+    "update-index",
+    "--add",
+    "--cacheinfo",
+    "160000," + merge + ",repo",
+  );
+  expect((await inspectRepo(folder, [])).submodule).toBe(true);
+  const result = await cleanIntegrated(candidate, [], new Set(), idle);
+  expect(result.removed).toEqual([]);
+  expect(result.skipped).toHaveLength(2);
+  expect(git("rev-parse", "feat/topic")).toBe(head);
+  await access(folder);
+});
+
 it("rechecks ownership on the host even when inventory selected only one of two projects", async () => {
   const { candidate, repo, folder, git, head } = await setup();
   git("worktree", "remove", "--", folder);
@@ -113,23 +134,37 @@ it("rechecks ownership on the host even when inventory selected only one of two 
   const harness = experimental_createHostEntryHarness(host);
   onTestFinished(() => harness.experimental_dispose());
 
+  const inventory = (projects: (typeof project)[]) =>
+    harness.experimental_call("inventory", {
+      request: null,
+      metadata: { hostId, projects, chatTargets: [], environments: [] },
+    });
+
   const clean = (projects: (typeof project)[]) =>
     harness.experimental_call("cleanIntegrated", {
       request: { ...candidate, folder: null },
       metadata: { hostId, projects, chatTargets: [], environments: [] },
     });
 
-  await expect(clean([project, { ...project, id: "other" }])).rejects.toThrow(
-    /multiple projects/,
-  );
+  const overlap = [project, { ...project, id: "other" }];
+  await expect(inventory(overlap)).resolves.toMatchObject({
+    entries: [{ path: repo, projectId: project.id, shared: true }],
+  });
+  await expect(clean(overlap)).rejects.toThrow(/multiple projects/);
   expect(git("rev-parse", "feat/topic")).toEqual(head);
   git("worktree", "add", "--detach", folder, "main");
-  await expect(
-    clean([
-      project,
-      { ...project, id: "sibling", sources: [{ hostId, path: folder }] },
+
+  const linked = [
+    project,
+    { ...project, id: "sibling", sources: [{ hostId, path: folder }] },
+  ];
+
+  await expect(inventory(linked)).resolves.toMatchObject({
+    entries: expect.arrayContaining([
+      expect.objectContaining({ path: repo, shared: true }),
     ]),
-  ).rejects.toThrow(/multiple projects/);
+  });
+  await expect(clean(linked)).rejects.toThrow(/multiple projects/);
   expect(git("rev-parse", "feat/topic")).toEqual(head);
   await expect(clean([project])).resolves.toMatchObject({
     removed: [{ kind: "branch", target: "feat/topic" }],

@@ -19,7 +19,7 @@ const mergedAt = "2026-10-10T00:00:00Z";
 
 const defaultHead = "c".repeat(40);
 
-async function fixture() {
+async function fixture(connectedRepos?: string[]) {
   const merged = {
     branch: "done",
     base: "main",
@@ -65,6 +65,10 @@ async function fixture() {
   };
 
   const state = {
+    refs: [
+      { name: "main", commit: { sha: defaultHead }, protected: true },
+      { name: "live", commit: { sha: head }, protected: false },
+    ],
     offline: false,
     environmentOnly: false,
     afterReadOffline: false,
@@ -111,7 +115,22 @@ async function fixture() {
 
       if (call.method !== "gh" || call.hostId !== "primary")
         throw new Error(`Unexpected host call: ${call.method}`);
-      queries.push(discoveryContract.gh.input.parse(call.input).args);
+      const { args } = discoveryContract.gh.input.parse(call.input);
+
+      if (args[1] !== "graphql") {
+        expect(args).toEqual([
+          "api",
+          "repos/acme/widgets/branches?per_page=100",
+          "--hostname",
+          "github.com",
+          "--paginate",
+          "--slurp",
+        ]);
+
+        return { stdout: JSON.stringify([state.refs]) };
+      }
+
+      queries.push(args);
 
       if (state.afterReadOffline) state.offline = true;
 
@@ -120,6 +139,23 @@ async function fixture() {
   });
 
   onTestFinished(() => harness.lifecycle.dispose());
+
+  if (connectedRepos) {
+    Object.defineProperty(api.server, "experimental_githubApp", {
+      value: {
+        status: async () => ({
+          connected: true,
+          repositories: connectedRepos,
+          appSlug: "test",
+          personalFallbackAllowed: false,
+        }),
+        issue: async () => {
+          throw new Error("Unapproved repository requested");
+        },
+      },
+    });
+  }
+
   await plugin(api);
 
   return {
@@ -170,6 +206,41 @@ it("returns fresh repository-bound evidence for local cleanup without modifying 
   }
 });
 
+it("keeps live refs covered by a ruleset or moved since the PR read", async () => {
+  const { read, state } = await fixture();
+  state.refs[1].protected = true;
+  await expect(read()).resolves.toMatchObject({ merged: [{ branch: "done" }] });
+  state.refs[1].protected = false;
+  state.refs[1].commit.sha = merge;
+  await expect(read()).resolves.toMatchObject({ merged: [{ branch: "done" }] });
+  state.refs[0].commit.sha = merge;
+  await expect(read()).rejects.toThrow("Branch list changed");
+});
+
+it("keeps all merges for a reused branch out of cleanup when the live tip disappears", async () => {
+  const { read, state, repository } = await fixture();
+  const deleted = repository.merged.nodes[0];
+  repository.merged.nodes.push({ ...deleted, number: 50, branch: "live" });
+  state.refs.pop();
+  await expect(read()).resolves.toMatchObject({ merged: [{ branch: "done" }] });
+});
+
+it("rechecks removed heads even when GraphQL reported no live merged branches", async () => {
+  const { read, state, repository } = await fixture();
+  repository.merged.nodes.length = 1;
+  state.refs.push({ name: "done", commit: { sha: head }, protected: false });
+  await expect(read()).resolves.toMatchObject({ merged: [] });
+});
+
+it("refuses ambiguous branch protection responses", async () => {
+  const { read, state } = await fixture();
+  state.refs.push(state.refs[1]);
+  await expect(read()).rejects.toThrow("Branch list changed");
+  state.refs.pop();
+  Reflect.deleteProperty(state.refs[1], "protected");
+  await expect(read()).rejects.toThrow();
+});
+
 it("requires a live origin before and after the query, including personal environment sources", async () => {
   const { read, state, queries } = await fixture();
   state.environmentOnly = true;
@@ -200,7 +271,13 @@ it("refuses other callers, projects, extras, offline snapshots and excluded repo
   state.offline = false;
   await rpc.callRpc("repositorySettings", { refresh: true });
   await rpc.callRpc("setRepoExcluded", { repo: request.repo, excluded: true });
-  await expect(read()).rejects.toThrow("enabled origin");
+  await expect(read()).resolves.toEqual({ repo: request.repo, blocked: "excluded" });
+  expect(queries).toHaveLength(0);
+});
+
+it("identifies denied repositories without trying a personal credential", async () => {
+  const { read, queries } = await fixture(["acme/other"]);
+  await expect(read()).resolves.toEqual({ repo: request.repo, blocked: "app-access" });
   expect(queries).toHaveLength(0);
 });
 

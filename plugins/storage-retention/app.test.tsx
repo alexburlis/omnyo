@@ -1081,6 +1081,34 @@ it("keeps project exceptions separate from inherited cleanup and global branch p
   });
 });
 
+it("explains intentional skips without displaying a failed check", async () => {
+  const { slot } = fixture("worktrees", {
+    gitReview: {
+      checkedAt: "2026-12-11T00:00:00Z",
+      items: [],
+      issues: [],
+      skipped: [
+        {
+          projectId: "proj_fixture",
+          repo: "owner/dependency",
+          reason: "submodule",
+        },
+        {
+          projectId: "proj_fixture",
+          repo: "owner/excluded",
+          reason: "excluded",
+        },
+      ],
+    },
+  });
+
+  const page = within(slot.container);
+  const review = await page.findByRole("region", { name: "Cleanup review" });
+  expect(review.textContent).toContain("Git submodule");
+  expect(review.textContent).toContain("Excluded from Workspace GitHub");
+  expect(page.queryByText("Check failed")).toBeNull();
+});
+
 it("opens the worktree review and refreshes settings and review items together after a scan", async () => {
   const { slot, getGitReview, getGitRetention, setGitRetention } = fixture(
     "worktrees",
