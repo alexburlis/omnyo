@@ -757,6 +757,7 @@
         "$TURBO_ROOT$/plugins/memory/**",
         "$TURBO_ROOT$/standalone-plugins/state-machines/**",
         "$TURBO_ROOT$/standalone-plugins/workspace-github/**",
+        "$TURBO_ROOT$/standalone-plugins/sentry/**",
         "$TURBO_ROOT$/plugins/tasks/**",
         "$TURBO_ROOT$/plugins/provider-retry/*.ts",
         "$TURBO_ROOT$/plugins/provider-retry/src/**",
@@ -1174,6 +1175,10 @@
       ],
       "inputs": [
         "$TURBO_ROOT$/standalone-plugins/state-machines/src/**",
+        "$TURBO_ROOT$/standalone-plugins/state-machines/tests/bot-wait-fixture.ts",
+        "$TURBO_ROOT$/standalone-plugins/state-machines/tests/runtime-fixtures.ts",
+        "$TURBO_ROOT$/standalone-plugins/state-machines/templates/**",
+        "$TURBO_ROOT$/plugins/wait-sources/**",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ],
@@ -2185,13 +2190,38 @@
       ]
     },
     "omnyo-plugin-state-machines#typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/plugins/automations/src/bot-event-contract.ts",
+        "$TURBO_ROOT$/plugins/automations/src/bot-event-fixture.ts",
+        "$TURBO_ROOT$/plugins/automations/src/bot-events.ts",
+        "$TURBO_ROOT$/plugins/automations/src/data.ts",
+        "$TURBO_ROOT$/plugins/automations/src/ids.ts",
+        "$TURBO_ROOT$/plugins/automations/src/limits.ts",
+        "$TURBO_ROOT$/plugins/automations/src/rpc-types.ts",
+        "$TURBO_ROOT$/standalone-plugins/sentry/src/workflow-webhook.ts",
+        "$TURBO_ROOT$/standalone-plugins/sentry/src/state-machine.ts"
+      ],
       "dependsOn": [
         "@omnyo/plugin-sdk#build:types",
         "topo"
       ]
     },
     "omnyo-plugin-state-machines#test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/plugins/automations/src/bot-event-contract.ts",
+        "$TURBO_ROOT$/plugins/automations/src/bot-event-fixture.ts",
+        "$TURBO_ROOT$/plugins/automations/src/bot-events.ts",
+        "$TURBO_ROOT$/plugins/automations/src/data.ts",
+        "$TURBO_ROOT$/plugins/automations/src/ids.ts",
+        "$TURBO_ROOT$/plugins/automations/src/limits.ts",
+        "$TURBO_ROOT$/plugins/automations/src/rpc-types.ts",
+        "$TURBO_ROOT$/standalone-plugins/sentry/src/workflow-webhook.ts",
+        "$TURBO_ROOT$/standalone-plugins/sentry/src/state-machine.ts"
+      ],
       "dependsOn": [
+        "@omnyo/plugin-sdk#build",
         "//#ensure-native-modules",
         "topo"
       ],

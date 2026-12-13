@@ -21,6 +21,8 @@ import { createHash, randomUUID } from "node:crypto";
 export const scheduleDigest = (payload: object) =>
   createHash("sha256").update(JSON.stringify(payload)).digest("hex");
 
+type CheckSlot = Pick<Slot, "id" | "automationId" | "review">;
+
 export type ScheduleEffect = { slot: Slot; verify: () => void };
 
 export type ScheduleReceipt = {
@@ -55,6 +57,11 @@ export interface ScheduleOwners {
   canRead(ownerId: string, review: ScheduleReview): boolean;
   canManage(ownerId: string, review: ScheduleReview): boolean;
   closedReceipt(slot: Slot): Promise<ScheduleReceipt | null>;
+  readCondition?(
+    slot: CheckSlot,
+    verify: () => void,
+    id: string,
+  ): Promise<Uint8Array>;
   readInput(effect: ScheduleEffect, inputId: string): Promise<Uint8Array>;
   submit(effect: ScheduleEffect): Promise<ScheduleReceipt>;
   lookup(effect: ScheduleEffect): Promise<ScheduleReceipt | null>;
@@ -113,7 +120,7 @@ function grantRef(g: StoredGrant) {
 }
 
 function requestFor(
-  slot: Slot,
+  slot: CheckSlot,
   g: StoredGrant,
   key: string,
   digest: string,
@@ -397,7 +404,7 @@ export function protectedScheduleOwners(
     };
   }
 
-  function live({ slot, verify }: ScheduleEffect) {
+  function live({ slot, verify }: { slot: CheckSlot; verify: () => void }) {
     verify();
     const { access: a, draft } = slot.review;
 
@@ -405,7 +412,7 @@ export function protectedScheduleOwners(
   }
 
   function selected(
-    effect: ScheduleEffect,
+    effect: { slot: CheckSlot; verify: () => void },
     core: Background,
     g: StoredGrant,
     inputId: string,
@@ -436,6 +443,17 @@ export function protectedScheduleOwners(
       },
       model && reasoningLevel ? { ...model, reasoningLevel } : undefined,
     );
+  }
+
+  async function readCheckInput(
+    effect: { slot: CheckSlot; verify: () => void },
+    id: string,
+  ) {
+    const { input, core } = live(effect);
+
+    if (!input || input.request.scope.resourceId !== id) return changed();
+
+    return Buffer.from(selected(effect, core, input, id, 0));
   }
 
   async function release(
@@ -783,13 +801,10 @@ export function protectedScheduleOwners(
         )
       );
     },
-    async readInput(effect, id) {
-      const { input, core } = live(effect);
-
-      if (!input || input.request.scope.resourceId !== id) return changed();
-
-      return Buffer.from(selected(effect, core, input, id, 0));
+    async readCondition(slot, verify, id) {
+      return readCheckInput({ slot, verify }, id);
     },
+    readInput: readCheckInput,
     submit: (effect) =>
       turn(effect, effect.slot.id, effect.slot.review.summary),
     lookup: (effect) => reconcile(effect, effect.slot.id),

@@ -55,6 +55,12 @@ import { createBotAccess } from "./bot-access.js";
 import { botHomeMigration, createBotHomes } from "./bot-home.js";
 import { privateHomePorts } from "./private-ask.js";
 import { botHomeContract } from "./bot-home-contract.js";
+import {
+  botEventMigration,
+  registerBotEvents,
+  type BotEventOwnerFactory,
+} from "./bot-events.js";
+import { productionEvents, eventRequest } from "./bot-event-investigation.js";
 import { createBotsReader } from "./bots.js";
 import {
   closeAutomationRunForSettledThread,
@@ -72,7 +78,10 @@ export default async function plugin(api: PluginApi) {
   return installAutomations(api);
 }
 
-export async function installAutomations(api: PluginApi) {
+export async function installAutomations(
+  api: PluginApi,
+  createEventOwners?: BotEventOwnerFactory,
+) {
   const settings = api.settings.define({
     scriptHostId: {
       type: "string",
@@ -92,6 +101,7 @@ export async function installAutomations(api: PluginApi) {
   const scriptHostRouting = createScriptHostRouting(api, configuredHost);
 
   const db = api.storage.database();
+
   api.storage.migrate(db, [
     ...migrations,
     workflowImportMigration,
@@ -105,7 +115,9 @@ export async function installAutomations(api: PluginApi) {
     investigationMigration("automations"),
     investigationCallbackMigration,
     botScheduleMigration,
+    botEventMigration,
   ]);
+
   const pluginDataDir = pluginDataDirFromDb(db);
   await ingestLegacyImport({ api, db, pluginDataDir });
 
@@ -181,8 +193,17 @@ export async function installAutomations(api: PluginApi) {
     workflows,
   });
 
+  const events = registerBotEvents(
+    api,
+    db,
+    createEventOwners ?? productionEvents(db, api, access, botSchedules),
+    botSchedules.runCondition,
+  );
+
   const homes = createBotHomes(db, {
-    ...privateHomePorts(db, api, access),
+    ...privateHomePorts(db, api, access, (id) =>
+      eventRequest(events.currentAttempt(id)),
+    ),
     scheduledReplies: botSchedules.scheduledReplies,
   });
 
@@ -357,6 +378,22 @@ export async function installAutomations(api: PluginApi) {
   api.events.on("thread.deleted", ({ thread }) => {
     transientTurnFailures.delete(thread.id);
     disableAutomationsForDeletedThreadEvent(api, db, thread.id);
+  });
+
+  api.background.service("bot-event-sweep", {
+    async start(signal) {
+      while (!signal.aborted) {
+        try {
+          await events.sweep();
+        } catch {
+          api.log.error(
+            "Bot event reconciliation failed. Check the saved rules.",
+          );
+        }
+
+        await sleep(SWEEP_INTERVAL_MS, signal);
+      }
+    },
   });
 
   api.background.service("automation-sweep", {

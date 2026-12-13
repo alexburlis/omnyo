@@ -31,6 +31,48 @@ export class WorkflowWebhook {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS workflow_webhooks(id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, project_id TEXT NOT NULL, created_at INTEGER NOT NULL, processed_at INTEGER)",
     );
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS workflow_request_ids(id TEXT PRIMARY KEY, digest TEXT NOT NULL)",
+    );
+  }
+
+  // A signed project wake only invalidates a read. No issue identity or
+  // revision comes from the inbound payload.
+  projectWake(projectId: string) {
+    const row = this.db
+      .prepare(
+        "SELECT digest FROM workflow_webhooks WHERE project_id=? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(projectId);
+
+    return row ? z.object({ digest: z.string() }).parse(row).digest : null;
+  }
+
+  registerBotWake() {
+    this.api.rpc.register(
+      {
+        bot_project_wake: {
+          input: z.strictObject({ projectId: z.string().regex(/^\d+$/u) }),
+          output: z.string().nullable(),
+        },
+      },
+      {
+        bot_project_wake: ({ projectId }, context) => {
+          const caller = context.experimental_caller;
+
+          if (
+            caller.kind !== "plugin" ||
+            caller.pluginId !== "automations" ||
+            context.callerSurface !== "plugin" ||
+            context.experimental_callerUser
+          )
+            throw new Error("Project wakes require the Automations service.");
+
+          return this.projectWake(projectId);
+        },
+      },
+      { experimental_discoverable: false },
+    );
   }
 
   async receive(request: Request): Promise<Response> {
@@ -85,14 +127,28 @@ export class WorkflowWebhook {
     const parsed = eventSchema.safeParse(payload);
 
     if (!parsed.success) return new Response("Event has no issue", { status: 200 });
-    this.db
-      .prepare("INSERT OR IGNORE INTO workflow_webhooks VALUES(?,?,?,?,NULL)")
-      .run(
-        requestId,
-        createHash("sha256").update(bytes).digest("hex"),
-        parsed.data.data.issue.project.id,
-        Date.now(),
-      );
+    const digest = createHash("sha256").update(bytes).digest("hex");
+
+    const conflict = this.db
+      .transaction(() => {
+        // Two deliveries may share a body. Bind both IDs while draining the body only once.
+        const existing = this.db
+          .prepare(
+            "SELECT digest FROM workflow_webhooks WHERE id=? UNION ALL SELECT digest FROM workflow_request_ids WHERE id=?",
+          )
+          .get(requestId, requestId);
+
+        if (existing) return z.object({ digest: z.string() }).parse(existing).digest !== digest;
+        this.db.prepare("INSERT INTO workflow_request_ids VALUES(?,?)").run(requestId, digest);
+        this.db
+          .prepare("INSERT OR IGNORE INTO workflow_webhooks VALUES(?,?,?,?,NULL)")
+          .run(requestId, digest, parsed.data.data.issue.project.id, Date.now());
+
+        return false;
+      })
+      .immediate();
+
+    if (conflict) return new Response("Request identity conflict", { status: 409 });
     void this.drain().catch(() =>
       this.api.log.warn("Sentry webhook intake failed; the event remains queued"),
     );

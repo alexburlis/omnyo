@@ -40,7 +40,13 @@ const pullSchema = z.object({
   base: z.object({ repo: repository }),
 });
 
-const result = z.object({ id, head_sha: sha, status: name, conclusion: name.nullable() });
+const result = z.object({
+  completed_at: time.nullish(),
+  id,
+  head_sha: sha,
+  status: name,
+  conclusion: name.nullable(),
+});
 
 const workflow = result.extend({
   workflow_id: id,
@@ -67,6 +73,7 @@ export type Target = { repo: string; number: number; repositoryId: number };
 export type GitHubGet = (path: string) => Promise<z.infer<ReturnType<typeof z.json>>>;
 
 export type Check = {
+  completedAt?: number;
   name: string;
   attempt: number;
   provider: "actions" | "check" | "status";
@@ -91,7 +98,7 @@ export type Snapshot = {
 
 export function revision(head: string, check: Check) {
   return createHash("sha256")
-    .update(JSON.stringify([head, check]))
+    .update(JSON.stringify([head, { ...check, completedAt: undefined }]))
     .digest("hex");
 }
 
@@ -187,6 +194,7 @@ async function actions(get: GitHubGet, target: Target, pull: Snapshot) {
           order: run.run_number,
           runId: run.id,
           ...outcome(entry),
+          ...(entry.completed_at != null && { completedAt: entry.completed_at }),
           url: `https://github.com/${target.repo}/actions/runs/${run.id}/job/${entry.id}`,
         });
       }
@@ -267,6 +275,7 @@ export async function readChecks(target: Target, get: GitHubGet): Promise<Snapsh
       order: item.started_at ?? 0,
       runId: item.check_suite.id,
       ...outcome(item),
+      ...(item.completed_at != null && { completedAt: item.completed_at }),
       url: `https://github.com/${target.repo}/runs/${item.id}`,
     });
   }
@@ -291,6 +300,7 @@ export async function readChecks(target: Target, get: GitHubGet): Promise<Snapsh
       id: item.id,
       attempt: item.id,
       order: item.created_at,
+      completedAt: item.created_at,
       runId: item.id,
       pending: item.state === "pending",
       conclusion: item.state,

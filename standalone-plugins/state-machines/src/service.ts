@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { waitDecision, type WaitDecision, type WaitRequest } from "./bot-wait.js";
 import type Database from "better-sqlite3";
 import {
   createGithubAutoSolveDraft,
@@ -1202,6 +1203,198 @@ export class StateMachineService {
       payloadSchema: {},
     }));
   }
+
+  async botChoices({ principal, projectId }: { principal: string; projectId: string }) {
+    const rows = z
+      .array(idRowSchema)
+      .parse(
+        this.query(
+          "SELECT id FROM sm_instances WHERE project_id=? AND lifecycle='running' AND json_extract(document,'$.principal.userId')=? ORDER BY id",
+        ).all(projectId, principal),
+      );
+
+    const choices = [];
+
+    for (const row of rows) {
+      const instance = this.instance(row.id);
+      const { instanceId, versionId, entryId, homeThreadId: threadId } = instance;
+
+      if (
+        !threadId ||
+        instance.phase !== "waiting" ||
+        (await this.adapter.homeThreadProblem({
+          principal: instance.principal,
+          projectId,
+          threadId,
+        }))
+      )
+        continue;
+      const state = this.state(instance);
+
+      if (state.kind !== "wait") continue;
+
+      for (const { eventType, subscriptionId, epoch, everyMs } of this.subscriptions(
+        instanceId,
+        entryId,
+      )) {
+        if (
+          everyMs !== null ||
+          eventType.startsWith("person.") ||
+          eventType === "timer" ||
+          !state.triggers.some(
+            (t) =>
+              t.kind === "event" && t.eventType === eventType && Object.keys(t.filter).length === 0,
+          ) ||
+          this.query("SELECT 1 FROM sm_bot_waits WHERE subscription_id=? AND epoch=?").get(
+            subscriptionId,
+            epoch,
+          )
+        )
+          continue;
+        choices.push({
+          instanceId,
+          versionId,
+          entryId,
+          threadId,
+          eventType,
+          subscriptionId,
+          epoch,
+        });
+      }
+    }
+
+    return choices;
+  }
+  // A bot consumes only the scoped wait result. Never signal the general graph or
+  // start its next command with the authority of an event rule.
+  async botWait({ binding, event }: WaitRequest): Promise<WaitDecision> {
+    if (binding.eventType.startsWith("person.") || binding.eventType === "timer")
+      fail("VALIDATION_FAILED", "Bot events cannot supply a person or timer signal.");
+
+    const key = [binding.subscriptionId, binding.epoch];
+    const intent = hash(binding);
+
+    const read = () => {
+      const stored = this.query(
+        "SELECT intent,document FROM sm_bot_waits WHERE subscription_id=? AND epoch=?",
+      ).get(...key);
+
+      if (!stored) return null;
+      const record = z.object({ intent: z.string(), document: z.string() }).parse(stored);
+
+      if (record.intent !== intent)
+        fail("EVENT_ID_CONFLICT", "The wait already belongs to another rule.");
+      const prior = waitDecision.parse(JSON.parse(record.document));
+
+      if (
+        prior.kind === "accepted" &&
+        event.kind === "accept" &&
+        prior.receiptId === event.receiptId &&
+        prior.digest !== event.digest
+      )
+        fail("EVENT_ID_CONFLICT", "The accepted event changed.");
+
+      return prior;
+    };
+
+    const prior = this.tx(read);
+
+    if (prior && prior.kind !== "pending") return prior;
+    const instance = this.instance(binding.instanceId);
+
+    if (
+      !prior &&
+      !this.subscriptions(binding.instanceId, binding.entryId).some(
+        (item) =>
+          item.subscriptionId === binding.subscriptionId &&
+          item.eventType === binding.eventType &&
+          item.epoch === binding.epoch &&
+          item.everyMs === null,
+      )
+    )
+      fail("STALE_SUBSCRIPTION", "The reviewed wait no longer exists.");
+
+    if (
+      instance.principal.userId !== binding.principal ||
+      instance.projectId !== binding.projectId ||
+      instance.versionId !== binding.versionId ||
+      instance.homeThreadId !== binding.threadId
+    )
+      fail("SCOPE_MISMATCH", "The wait requires the reviewed owner, version and home chat.");
+
+    if (
+      event.kind === "accept" &&
+      (await this.adapter.homeThreadProblem({
+        principal: instance.principal,
+        projectId: instance.projectId,
+        threadId: binding.threadId,
+      }))
+    )
+      fail("CAPABILITY_UNAVAILABLE", "The wait's home chat is unavailable.");
+
+    return this.tx(() => {
+      // Acquire the write lock before sampling the coordinator clock.
+      this.query(
+        "INSERT OR IGNORE INTO sm_bot_waits(subscription_id,epoch,intent,document) VALUES(?,?,?,?)",
+      ).run(...key, intent, JSON.stringify({ kind: "pending" }));
+      const current = read();
+
+      if (current && current.kind !== "pending") return current;
+      const active = this.instance(binding.instanceId);
+
+      const subscription = this.subscriptions(binding.instanceId, binding.entryId).find(
+        (item) => item.subscriptionId === binding.subscriptionId,
+      );
+
+      const at = this.clock();
+      let next: WaitDecision;
+
+      if (
+        event.kind === "close" ||
+        active.entryId !== binding.entryId ||
+        active.principal.userId !== binding.principal ||
+        active.homeThreadId !== binding.threadId ||
+        active.versionId !== binding.versionId ||
+        active.projectId !== binding.projectId ||
+        !subscription ||
+        subscription.epoch !== binding.epoch ||
+        subscription.eventType !== binding.eventType ||
+        subscription.everyMs !== null ||
+        !["running", "paused"].includes(active.lifecycle)
+      ) {
+        next = { kind: "closed", at };
+      } else if (at >= binding.deadline) {
+        next = { kind: "expired", at };
+      } else if (event.kind === "accept") {
+        if (active.lifecycle !== "running" || active.phase !== "waiting")
+          fail("CAPABILITY_UNAVAILABLE", "The machine is not waiting.");
+        const state = this.state(active);
+
+        if (
+          state.kind !== "wait" ||
+          !state.triggers.some(
+            (trigger) =>
+              trigger.kind === "event" &&
+              trigger.eventType === binding.eventType &&
+              Object.entries(trigger.filter).every(
+                ([key, value]) =>
+                  (key === "kind" || key === "receiptId" || key === "digest") &&
+                  event[key] === value,
+              ),
+          )
+        )
+          fail("VALIDATION_FAILED", "The event does not match the reviewed machine filter.");
+        next = { kind: "accepted", at, receiptId: event.receiptId, digest: event.digest };
+      } else return { kind: "pending" } as const;
+      this.query("UPDATE sm_bot_waits SET document=? WHERE subscription_id=? AND epoch=?").run(
+        JSON.stringify(next),
+        ...key,
+      );
+
+      return next;
+    });
+  }
+
   signalInstance(
     input: {
       instanceId: string;

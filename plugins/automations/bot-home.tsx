@@ -10,6 +10,7 @@ import type {
 } from "./src/bot-home-contract.js";
 
 import { CREATE_AUTOMATION_PROMPT } from "./composer.js";
+import { BotEventRules } from "./src/bot-event-rule.js";
 import { BotSchedulePanel } from "./src/bot-schedule-panel.js";
 
 const tabs = ["Ask", "Activity", "Knowledge", "Files", "Access"] as const;
@@ -474,6 +475,9 @@ function PrivateHome({ target, selection, sourceThreadId }: Props) {
                   </details>
                 ))}
               </>
+            )}
+            {section === "Activity" && (
+              <BotEventRules key={JSON.stringify(target)} target={target} />
             )}
             {(section === "Activity" || section === "Ask") && (
               <BotSchedulePanel

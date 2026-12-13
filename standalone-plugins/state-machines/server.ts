@@ -1,5 +1,6 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
+import { registerBotWait } from "./src/bot-wait.js";
 import { createStateMachineService } from "./src/service.js";
 import {
   createOmnyoStateMachineAdapter,
@@ -51,6 +52,8 @@ export default async function plugin(api: PluginApi) {
       changed();
     },
   });
+
+  registerBotWait(api, service);
 
   const questions = new HomeQuestions(api.ui, api.log, service, Date.now, (threadId) =>
     ensureHomeThreadActive(api, threadId),

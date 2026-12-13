@@ -29,6 +29,44 @@ export async function preparePrivateTurn(
     identity: directory.identity,
   };
 
+  function reviewedInvestigation() {
+    const rule = intent.rule;
+    const investigation = scope.investigation;
+
+    if (
+      !rule ||
+      !investigation ||
+      !/^event-[a-f0-9]{64}$/u.test(rule.id) ||
+      investigation.intentDigest !== intent.contextDigest ||
+      !z.uuid().safeParse(intent.operationKey).success ||
+      intent.destination !== intent.operationKey ||
+      intent.audience !== "private" ||
+      intent.rootId ||
+      intent.parentId
+    )
+      return false;
+    const [ask, ...sources] = intent.grants;
+
+    if (
+      ask?.issuer !== "automations" ||
+      ask.operation !== "private.ask" ||
+      ask.resourceId !== intent.projectId ||
+      sources.some((g) => g.issuer !== "workspace-github")
+    )
+      return false;
+
+    if (
+      investigation.kind === "approved-edit" &&
+      sources.pop()?.operation !== "github.diff.read"
+    )
+      return false;
+
+    return (
+      !sources.length ||
+      (sources.length === 1 && sources[0]?.operation === "github.logs.read")
+    );
+  }
+
   function verify(): true {
     signal.throwIfAborted();
 
@@ -40,7 +78,8 @@ export async function preparePrivateTurn(
           excerpt !== null)) ||
       intent.purpose !== "private-ask" ||
       (intent.mode === "unattended" &&
-        (!intent.rule || !!scope.investigation)) ||
+        (!intent.rule ||
+          (!!scope.investigation && !reviewedInvestigation()))) ||
       intent.kind !== "turn" ||
       intent.attemptId !== intent.operationKey ||
       route.providerId !== "codex" ||

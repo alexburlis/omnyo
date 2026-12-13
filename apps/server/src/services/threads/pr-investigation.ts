@@ -357,15 +357,43 @@ export function createInvestigationOwner(
     }
   }
 
-  async function start(context: HumanContext, request: Investigation) {
+  function start(context: HumanContext, request: Investigation) {
+    return admit(request, { kind: "manual", context });
+  }
+
+  async function admit(
+    request: Investigation,
+    approval:
+      | { kind: "manual"; context: HumanContext }
+      | { kind: "rule"; current: () => boolean },
+  ) {
     const intent = investigation.parse(request);
     const ref = intent.reference;
-    human(context, intent);
+    const context = approval.kind === "manual" ? approval.context : undefined;
+
+    function authorized() {
+      if (approval.kind === "manual") {
+        human(approval.context, intent);
+
+        return true;
+      }
+
+      return (
+        ref.kind === "private" &&
+        intent.destination.kind === "detail" &&
+        intent.destination.id === ref.requestId &&
+        intent.audience === "private" &&
+        approval.current()
+      );
+    }
+
+    if (!authorized()) return changed;
     const operationId = key(ref);
     const intentDigest = hash(intent);
 
     if (!(await allowed(intent))) return changed;
-    human(context, intent);
+
+    if (!authorized()) return changed;
     db.prepare(`INSERT INTO ${table}(operation_id, intent, digest, decision_id, state)
       VALUES (?,?,?,?,?) ON CONFLICT(operation_id) DO NOTHING`).run(
       operationId,
@@ -381,7 +409,7 @@ export function createInvestigationOwner(
     const state = attempt.state;
 
     if (state.phase !== "pending" && state.phase !== "reserved")
-      return inspect(context, ref);
+      return context ? inspect(context, ref) : reconcile(ref);
 
     const claim =
       state.phase === "reserved"
@@ -430,12 +458,16 @@ export function createInvestigationOwner(
 
     if (dispatched === "verified-nonstart") return abandon();
     const result = await reconcile(ref);
-    human(context, intent);
+
+    if (!authorized()) return restricted;
 
     return result;
 
     async function stillApproved() {
-      return (await allowed(intent)) && ownerSession(context, intent);
+      return (
+        (await allowed(intent)) &&
+        (context ? ownerSession(context, intent) : authorized())
+      );
     }
 
     async function abandon() {
@@ -568,6 +600,8 @@ export function createInvestigationOwner(
   return {
     read,
     start,
+    startRule: (i: Investigation, current: () => boolean) =>
+      admit(i, { kind: "rule", current }),
     inspect,
     recoverReceipts,
     reconcile,

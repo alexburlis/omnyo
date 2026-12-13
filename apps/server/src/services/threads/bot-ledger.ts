@@ -55,7 +55,7 @@ export type BotPolicy =
 
 export type ResolveBotPolicy = (intent: BotIntent, actor: string) => BotPolicy;
 
-const defaults = {
+export const defaults = {
   assignment: 2,
   workspace: 6,
   bot: 6,

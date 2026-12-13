@@ -857,3 +857,45 @@ it.each(["private.ask", "schedule.input"])(
     });
   },
 );
+
+it("never silently broadens a linked Sentry permission to an event rule", async () => {
+  const input = request();
+  const save = vi.fn(async (value: AccessRequest) => key(value));
+  const select = vi.fn();
+  render(
+    <AccessRequestEditor
+      rules={[{ id: "job", name: "Daily", revision: 1 }]}
+      request={input}
+      save={save}
+      select={select}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Read operation"), {
+    target: { value: "sentry.issues.summary" },
+  });
+
+  for (const [label, value] of [
+    ["Account ID", "acme"],
+    ["Organization ID", "acme"],
+    ["Resource ID", "42"],
+  ] as const) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+
+  const rule = screen.getByRole("combobox", { name: "Limit to a linked rule" });
+  fireEvent.change(rule, { target: { value: "job" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /event rules/ }));
+  const review = screen.getByRole("button", { name: "Review request" });
+  fireEvent.click(review);
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.getByRole("status").textContent).toMatch(/linked schedule/);
+  fireEvent.change(rule, { target: { value: "" } });
+  fireEvent.click(review);
+  await waitFor(() => expect(select).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0]?.[0].scope).toMatchObject({
+    operation: "sentry.issues.summary",
+    rule: null,
+    unattended: true,
+    resourceId: "42",
+  });
+});

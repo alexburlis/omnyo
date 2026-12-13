@@ -112,6 +112,7 @@ export async function executeInvestigation(
   verify: () => Promise<void>,
   bind: (worker: string) => void,
   context: {
+    rule?: { id: string; revision: number };
     caller: () => { userId: string; actor: string };
     current: () => boolean;
     watch: InvestigationWatch;
@@ -336,7 +337,7 @@ export async function executeInvestigation(
     },
   };
 
-  const core = runtime.bind(context.caller, hooks);
+  const core = runtime.bind(context.caller, hooks, undefined, !!context.rule);
   const home = core.privateAsk ?? hold();
 
   const intent = await home.prepare(
@@ -359,8 +360,8 @@ export async function executeInvestigation(
       executionConfinement,
       purpose: "private-ask",
       kind: "turn",
-      mode: "interactive",
-      rule: null,
+      mode: context.rule ? "unattended" : "interactive",
+      rule: context.rule ?? null,
       parentId: null,
       rootId: null,
       grants: access.grants,

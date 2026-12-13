@@ -499,6 +499,32 @@ export function createPrWatches({ db, access, connect, changed, signal, now = Da
   };
 
   const investigations: InvestigationIssuer = {
+    watches(owner) {
+      return store.active().flatMap((watch) => {
+        if (watch.grant.scope.principalId !== owner) return [];
+        const w = reviewEvidence(owner, watch.id);
+        const snapshot = store.snapshot(watch.id, watch.head);
+
+        if (!w || !snapshot) return [];
+
+        return [
+          {
+            ...w,
+            checks: w.attempts.map((a) => a.check),
+            streams: snapshot.checks.map(({ name, provider, stream }) => ({
+              name,
+              provider,
+              key: stream,
+            })),
+            occurrences: w.attempts.flatMap((a) =>
+              a.completedAt == null
+                ? []
+                : [{ revision: a.check.revision, key: a.sourceStream, completedAt: a.completedAt }],
+            ),
+          },
+        ];
+      });
+    },
     inspect(owner, id) {
       const w = reviewEvidence(owner, id);
 

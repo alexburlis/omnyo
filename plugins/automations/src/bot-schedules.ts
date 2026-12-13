@@ -1443,7 +1443,58 @@ export function createBotSchedules(options: Options) {
     });
   }
 
-  return { handlers, graphHandlers, due, recover, manual, scheduledReplies };
+  function conditionReview(id: string) {
+    const rule = readRule(db, id);
+
+    if (
+      rule?.phase !== "active" ||
+      !rule.review.check ||
+      !rule.review.access.inputGrant
+    )
+      throw new Error("Select an active reviewed check with a read grant.");
+    live(rule.review, id);
+
+    return rule.review;
+  }
+
+  async function runCondition(receipt: string, id: string, verify: () => void) {
+    const review = conditionReview(id);
+    const check = review.check!;
+
+    const current = () => {
+      verify();
+
+      if (conditionReview(id).revision !== review.revision)
+        throw new Error("The reviewed condition changed.");
+    };
+
+    current();
+    const owner = owners();
+
+    if (!owner.readCondition)
+      throw new Error("The confined reader is unavailable.");
+
+    const input = await owner.readCondition(
+      { id: receipt, automationId: id, review },
+      current,
+      check.inputId,
+    );
+
+    const result = await host.execute(check, input, current);
+
+    return result === "unmet" ? ("false" as const) : result;
+  }
+
+  return {
+    handlers,
+    graphHandlers,
+    due,
+    recover,
+    manual,
+    scheduledReplies,
+    conditionReview,
+    runCondition,
+  };
 }
 
 export type BotSchedules = ReturnType<typeof createBotSchedules>;

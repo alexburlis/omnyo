@@ -364,6 +364,8 @@ export function AccessRequestEditor({
         const unattended =
           input ||
           (ask && values.has("scheduledAsk")) ||
+          ((investigation || operation === "sentry.issues.summary") &&
+            values.has("eventRead")) ||
           (operation === "github.checks.read" &&
             values.has("backgroundChecks"));
 
@@ -393,6 +395,18 @@ export function AccessRequestEditor({
           (rule) => rule.id === values.get("rule"),
         );
 
+        if (
+          operation === "sentry.issues.summary" &&
+          unattended &&
+          selectedRule
+        ) {
+          setMessage(
+            "A linked schedule cannot authorize an event rule. Choose This request to review event access.",
+          );
+
+          return;
+        }
+
         setBusy(true);
 
         try {
@@ -409,7 +423,10 @@ export function AccessRequestEditor({
                   : String(values.get("purpose")),
               hostId: String(values.get("hostId") ?? request.scope.hostId),
               rule:
-                ask || investigation || input
+                ask ||
+                investigation ||
+                input ||
+                (operation === "sentry.issues.summary" && unattended)
                   ? null
                   : rules
                     ? selectedRule
@@ -476,7 +493,7 @@ export function AccessRequestEditor({
                 request.scope.unattended
               }
             />
-            Scheduled questions and reviewed excerpts only
+            Scheduled questions, reviewed excerpts and event investigations
           </label>
           <p>
             Leave unchecked for interactive questions and private
@@ -533,6 +550,25 @@ export function AccessRequestEditor({
               </option>
             ))}
           </select>
+        </label>
+      )}
+      {operation === "sentry.issues.summary" && (
+        <p>
+          Use your Sentry organization slug for the account and organization.
+          Enter the numeric Sentry project ID as the resource.
+        </p>
+      )}
+      {(investigation || operation === "sentry.issues.summary") && (
+        <label className="flex min-h-11 items-center gap-2">
+          <input
+            type="checkbox"
+            key={operation}
+            name="eventRead"
+            defaultChecked={
+              request.scope.operation === operation && request.scope.unattended
+            }
+          />
+          Allow this read for reviewed event rules
         </label>
       )}
       {operation === "github.checks.read" && (
@@ -873,7 +909,7 @@ export function BotAccessReview({
               Host · {scope.hostId} ·{" "}
               {scope.unattended
                 ? scope.operation === "private.ask"
-                  ? "Scheduled model calls · Included account only"
+                  ? "Scheduled and event model calls · Included account only"
                   : "Background reads"
                 : "Interactive only"}
             </p>

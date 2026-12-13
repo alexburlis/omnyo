@@ -308,7 +308,13 @@ export function createPrivateAskRuntime(
               if (
                 !scope.unattended ||
                 !scope.rule ||
-                scope.operation !== "private.ask"
+                (scope.operation !== "private.ask" &&
+                  !(
+                    investigation &&
+                    ["github.logs.read", "github.diff.read"].includes(
+                      scope.operation,
+                    )
+                  ))
               )
                 return changed();
 

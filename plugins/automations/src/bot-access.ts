@@ -684,6 +684,7 @@ export function createBotAccess({
             guard();
             issued = true;
           },
+          guard,
         );
 
         if (!issued) changed();

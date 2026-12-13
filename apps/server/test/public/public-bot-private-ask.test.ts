@@ -2,7 +2,7 @@ import { availableModelFixture } from "../helpers/available-models.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { turnScope } from "@omnyo/domain";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
@@ -79,6 +79,13 @@ it
   .runIf(process.platform === "darwin")
   .each([
     "private",
+    "sentry",
+    "stale",
+    "new-attempt",
+    "reassigned",
+    "events",
+    "manual-first",
+    "rule-first",
     "scheduled",
     "check",
     "placement",
@@ -174,6 +181,7 @@ it
 
         const ids = [
           "automations",
+          "sentry",
           "workspace-github",
           "tasks",
           "provider-codex",
@@ -185,7 +193,12 @@ it
           id,
           sourceKind: "builtin" as const,
           sourceBuiltinName: id,
-          version: id === "workspace-github" ? "0.2.3" : "0.1.0",
+          version:
+            id === "sentry"
+              ? "0.3.10"
+              : id === "workspace-github"
+                ? "0.2.3"
+                : "0.1.0",
           activeArtifactId: null,
           installedAt: 1,
           enabled: true,
@@ -326,7 +339,10 @@ it
               ...api,
               experimental_botSources: registration.directory,
               experimental_botSubmissions: core,
-              experimental_investigations: port(row.id, api),
+              experimental_investigations: port(row.id, {
+                ...api,
+                experimental_botSources: registration.directory,
+              }),
             });
           }
 
@@ -383,6 +399,12 @@ it
 
         const rpc = (method: string, input: unknown) =>
           harness.callRpc(method, input, ctx);
+
+        async function runEventSweep() {
+          const service = harness.behavior.runService("bot-event-sweep");
+          service.controller.abort();
+          await service.done;
+        }
 
         const inspect = () => rpc("bot_home_inspect", target) as Promise<View>;
 
@@ -465,6 +487,220 @@ it
 
         expect((await inspect()).hold).toBeNull();
 
+        if (scenario === "sentry") {
+          const sentry = createFakePluginHost({ pluginId: "sentry" });
+
+          try {
+            const row = rows.find((r) => r.id === "sentry")!;
+            const registered = registry.candidate(row, row);
+
+            const load = (name: string) =>
+              new URL(
+                "../../../../standalone-plugins/sentry/src/" + name + ".ts",
+                import.meta.url,
+              ).pathname;
+
+            const { registerBotIssues } = await vi.importActual<{
+              registerBotIssues: (
+                api: PluginApi,
+                settings: () => Promise<{
+                  apiToken: string;
+                  apiOrigin: string;
+                }>,
+                transport: typeof fetch,
+              ) => void;
+            }>(load("bot-issues"));
+
+            const { WorkflowWebhook } = await vi.importActual<{
+              WorkflowWebhook: new (
+                api: PluginApi,
+                secret: () => Promise<string>,
+                scan: () => Promise<void>,
+              ) => {
+                registerBotWake(): void;
+                receive(r: Request): Promise<Response>;
+                drain(): Promise<void>;
+              };
+            }>(load("workflow-webhook"));
+
+            const receiver = new WorkflowWebhook(
+              sentry.api,
+              async () => "fixture",
+              async () => {},
+            );
+
+            receiver.registerBotWake();
+            let scans = 0;
+            registerBotIssues(
+              { ...sentry.api, experimental_botSources: registered.directory },
+              async () => ({
+                apiOrigin: "https://sentry.io",
+                apiToken: "fixture",
+              }),
+              async (raw) => {
+                const url = new URL(String(raw));
+
+                if (url.pathname === "/api/0/organizations/acme/projects/")
+                  return Response.json([
+                    { id: "42", slug: "web", name: "Web" },
+                  ]);
+                expect(url.pathname).toBe("/api/0/organizations/acme/issues/");
+                expect(url.searchParams.get("project")).toBe("42");
+                expect(url.searchParams.get("query")).toBe("is:unresolved");
+                scans++;
+
+                if (scans === 1) return Response.json([{ id: "incomplete" }]);
+                const lastSeen = new Date().toISOString();
+
+                return Response.json([
+                  {
+                    id: "71",
+                    project: { id: "42" },
+                    shortId: "WEB-1",
+                    level: "error",
+                    status: "unresolved",
+                    firstSeen: lastSeen,
+                    lastSeen,
+                    title: "not included",
+                  },
+                ]);
+              },
+            );
+            registered.bind(row, row.id + "-build");
+            harness.sdk.stub(
+              "plugins.callRpc",
+              async ({ pluginId, method, input }) => {
+                expect(pluginId).toBe("sentry");
+
+                return sentry.harness.callRpc(method, input, {
+                  callerSurface: "plugin",
+                  experimental_caller: {
+                    kind: "plugin",
+                    pluginId: "automations",
+                  },
+                  experimental_callerUser: null,
+                });
+              },
+            );
+            db.prepare(
+              "UPDATE bot_assignments SET local=json_set(local,'$.ceiling','schedule','$.backgroundLimit',2) WHERE id='a'",
+            ).run();
+            const accessKey = { ...key, operationId: "sentry-scan" };
+            await rpc("bot_access_save", {
+              ...accessKey,
+              required: true,
+              scope: {
+                profileId: "bot-0",
+                workspaceId: "workspace",
+                assignmentId: "a",
+                generation: 1,
+                assignmentRevision: 1,
+                audience: "private",
+                hostId: host.id,
+                operation: "sentry.issues.summary",
+                resourceId: "42",
+                accountId: "acme",
+                organizationId: "acme",
+                purpose: "source-read",
+                unattended: true,
+                rule: null,
+              },
+            });
+
+            const permission = (await rpc("bot_access_review", accessKey)) as {
+              connection: { reviewId: string };
+            };
+
+            await rpc("bot_access_allow", {
+              ...accessKey,
+              reviewId: permission.connection.reviewId,
+              duration: "project",
+              expiresAt: Date.now() + 3600000,
+            });
+
+            const {
+              sources: [selectedSource],
+            } = (await rpc("bot_event_sources", target)) as {
+              sources: { target: object }[];
+            };
+
+            const rule = selectedSource!.target;
+
+            const preview = (await rpc("bot_event_rule", {
+              ...rule,
+              command: { kind: "view" },
+            })) as { choices: { level: string; digest: string | null }[] };
+
+            const digest = preview.choices.find(
+              (c) => c.level === "notify",
+            )!.digest;
+
+            expect(digest).toBeTruthy();
+            await rpc("bot_event_rule", {
+              ...rule,
+              command: { kind: "enable", level: "notify", revision: 0, digest },
+            });
+
+            const wake = async (id: string) => {
+              const body = JSON.stringify({
+                action: "created",
+                data: { issue: { id, project: { id: 42 } } },
+              });
+
+              const result = await receiver.receive(
+                new Request("http://localhost/webhook", {
+                  method: "POST",
+                  body,
+                  headers: {
+                    "request-id": "wake",
+                    "sentry-hook-signature": createHmac("sha256", "fixture")
+                      .update(body)
+                      .digest("hex"),
+                  },
+                }),
+              );
+
+              await receiver.drain();
+
+              return result.status;
+            };
+
+            const records = db.prepare(
+              "SELECT phase,json_extract(event,'$.issueId') issue FROM bot_event_receipts",
+            );
+
+            expect(await wake("99")).toBe(202);
+            expect(records.all()).toEqual([]);
+
+            const scanState = () =>
+              db
+                .prepare(
+                  "SELECT state FROM bot_grant_calls WHERE operation_key LIKE '%:%' ORDER BY rowid",
+                )
+                .pluck()
+                .all();
+
+            await runEventSweep();
+            expect(scanState()).toEqual(["reserved"]);
+            expect(records.all()).toEqual([]);
+            await runEventSweep();
+            expect(scanState()).toEqual(["cancelled"]);
+            expect(records.all()).toEqual([]);
+            await runEventSweep();
+            expect(records.all()).toEqual([{ phase: "done", issue: "71" }]);
+            expect(scanState()).toEqual(["cancelled", "completed"]);
+            expect(await wake("99")).toBe(202);
+            expect(await wake("100")).toBe(409);
+            expect(scans).toBe(2);
+            expect(turns).toEqual([]);
+            expect(records.all()).toHaveLength(1);
+
+            return;
+          } finally {
+            await sentry.harness.lifecycle.dispose();
+          }
+        }
+
         const draft = {
           target,
           operationKey: randomUUID(),
@@ -485,7 +721,17 @@ it
         const ask = (input: unknown) =>
           rpc("bot_home_ask", input) as Promise<View>;
 
-        if (scenario !== "private") {
+        if (
+          ![
+            "private",
+            "stale",
+            "new-attempt",
+            "reassigned",
+            "events",
+            "manual-first",
+            "rule-first",
+          ].includes(scenario)
+        ) {
           const local = new Date(
             Date.now() + (scenario === "expired" ? 180000 : 65000),
           )
@@ -1356,6 +1602,7 @@ it
         investigating = true;
 
         let attempt = 1;
+        let completedAt = new Date(Date.now() - 10000).toISOString();
         const projectId = project.id;
 
         const repo = {
@@ -1448,6 +1695,7 @@ it
                 jobs: [
                   {
                     id: attempt,
+                    completed_at: completedAt,
                     run_id: 14,
                     run_attempt: attempt,
                     head_sha: sha,
@@ -1466,7 +1714,9 @@ it
 
             if (
               endpoint.includes("/check-runs/91/annotations?") ||
-              endpoint.includes("/check-runs/92/annotations?")
+              endpoint.includes("/check-runs/92/annotations?") ||
+              endpoint.includes("/check-runs/93/annotations?") ||
+              endpoint.includes("/check-runs/94/annotations?")
             )
               return json([
                 {
@@ -1640,8 +1890,15 @@ it
           const { watchId, epoch, evidence } = watch.watches[0]!;
           const revision = evidence.checks[0]!.revision;
 
-          async function allowEvidence(kind: "diff" | "logs") {
-            const evidenceKey = { ...watchKey, operationId: kind };
+          async function allowEvidence(
+            kind: "diff" | "logs",
+            background = false,
+          ) {
+            const evidenceKey = {
+              ...watchKey,
+              operationId: background ? "event-" + kind : kind,
+            };
+
             await rpc("bot_access_save", {
               ...evidenceKey,
               required: true,
@@ -1658,7 +1915,7 @@ it
                 organizationId: "42",
                 accountId: "personal:9",
                 purpose: "private-ask",
-                unattended: false,
+                unattended: background,
                 rule: null,
               },
             });
@@ -1757,6 +2014,264 @@ it
             expect(await invoke(decision)).toEqual(report);
             expect(await invoke({ kind: "status" })).toEqual(report);
           };
+
+          if (scenario !== "private") {
+            db.prepare(
+              "UPDATE bot_assignments SET local=json_set(local,'$.ceiling','schedule','$.backgroundLimit',2) WHERE id='a'",
+            ).run();
+            const background = { ...key, operationId: "event-ask" };
+            await rpc("bot_access_save", {
+              ...background,
+              required: true,
+              scope: {
+                profileId: "bot-0",
+                workspaceId: "workspace",
+                assignmentId: "a",
+                generation: 1,
+                assignmentRevision: 1,
+                audience: "private",
+                hostId: host.id,
+                operation: "private.ask",
+                resourceId: projectId,
+                accountId: "account",
+                organizationId: "account-pool",
+                purpose: "private-ask",
+                unattended: true,
+                rule: null,
+              },
+            });
+
+            const permission = (await rpc("bot_access_review", background)) as {
+              connection: { reviewId: string };
+            };
+
+            const model = (await rpc("bot_access_allow", {
+              ...background,
+              reviewId: permission.connection.reviewId,
+              duration: "project",
+              expiresAt: Date.now() + 3600000,
+            })) as { grant: { id: string; revision: number } };
+
+            await allowEvidence("logs", true);
+            await allowEvidence("diff", true);
+
+            const { sources: list } = (await rpc(
+              "bot_event_sources",
+              target,
+            )) as {
+              sources: {
+                target: typeof target & { triggerId: string };
+              }[];
+            };
+
+            expect(list).toHaveLength(1);
+            const rule = list[0]!.target;
+
+            const options = {
+              edit: {
+                file: "log",
+                test: [
+                  "/bin/dash",
+                  "-c",
+                  'read -r line < log && test "$line" = fixed',
+                ],
+              },
+            };
+
+            const review = (command: object) =>
+              rpc("bot_event_rule", { ...rule, command, options }) as Promise<{
+                revision: number;
+                choices: {
+                  level: string;
+                  digest: string | null;
+                  reason: string | null;
+                }[];
+                status: string;
+              }>;
+
+            const enable = async (level: string) => {
+              const v = await review({ kind: "view" });
+              const choice = v.choices.find((c) => c.level === level)!;
+              expect(choice.reason).toBeNull();
+              expect(choice.digest).toBeTruthy();
+              await review({
+                kind: "enable",
+                level,
+                digest: choice.digest,
+                revision: v.revision,
+              });
+            };
+
+            const next = async () => {
+              attempt++;
+              await new Promise((resolve) => setTimeout(resolve, 5));
+              completedAt = new Date().toISOString();
+
+              return github.harness.callRpc(
+                "privateChecks",
+                {
+                  repo: repo.full_name,
+                  number: 84,
+                  projectId,
+                  command: { kind: "refresh", watchId },
+                },
+                ctx,
+              ) as Promise<typeof watch>;
+            };
+
+            const receipts = db.prepare(
+              "SELECT phase,detail,effect FROM bot_event_receipts ORDER BY seq",
+            );
+
+            const sweep = async (n: number) => {
+              await runEventSweep();
+              expect(receipts.all()).toMatchObject(
+                Array.from({ length: n }, () => ({ phase: "done" })),
+              );
+            };
+
+            await enable("notify");
+            await next();
+            await sweep(1);
+            expect(turns).toHaveLength(2);
+            await enable("investigate");
+            const latest = await next();
+
+            if (["stale", "new-attempt", "reassigned"].includes(scenario)) {
+              beforePlacementAck = async () => {
+                beforePlacementAck = undefined;
+
+                if (scenario === "new-attempt") {
+                  await next();
+
+                  return;
+                }
+
+                if (scenario === "reassigned") {
+                  db.prepare(
+                    "UPDATE bot_assignments SET generation=generation+1 WHERE id='a'",
+                  ).run();
+
+                  return;
+                }
+
+                await rpc("bot_access_revoke", {
+                  ...background,
+                  grantId: model.grant.id,
+                  grantRevision: model.grant.revision,
+                });
+              };
+
+              await runEventSweep();
+              expect(receipts.all()).toMatchObject([
+                { phase: "done" },
+                { phase: expect.stringMatching(/held|failed/) },
+              ]);
+
+              expect(turns).toHaveLength(2);
+
+              return;
+            }
+
+            if (scenario !== "events") {
+              const invoke = (action: object) =>
+                github.harness.callRpc(
+                  "privateInvestigation",
+                  {
+                    ...selection,
+                    revision: latest.watches[0]!.evidence.checks[0]!.revision,
+                    action,
+                  },
+                  ctx,
+                );
+
+              const manual = (await invoke({ kind: "review" })) as {
+                review: { decisionId: string };
+              };
+
+              const start = () =>
+                invoke({
+                  kind: "diagnose",
+                  decisionId: manual.review.decisionId,
+                });
+
+              let loser: unknown;
+              beforePlacementAck = async () => {
+                beforePlacementAck = undefined;
+
+                if (scenario === "manual-first") await sweep(2);
+                else loser = await start();
+              };
+
+              if (scenario === "manual-first") {
+                expect(await start()).toMatchObject({ kind: "report" });
+                expect((await review({ kind: "view" })).status).toMatch(
+                  /existing/,
+                );
+              } else {
+                await sweep(2);
+                expect(loser).toMatchObject({ kind: "held" });
+              }
+
+              expect(turns).toHaveLength(3);
+              expect(
+                github.api.storage
+                  .database()
+                  .prepare("SELECT state FROM github_launch_claims")
+                  .pluck()
+                  .all()
+                  .sort(),
+              ).toEqual(["declined", "settled"]);
+
+              return;
+            }
+
+            await sweep(2);
+            expect(turns).toHaveLength(3);
+            expect((await review({ kind: "view" })).status).toContain(
+              "lint failed",
+            );
+            fixing = true;
+            await enable("fix");
+            await next();
+            await sweep(3);
+            expect(turns).toHaveLength(4);
+
+            const effect = JSON.parse(
+              (receipts.all()[2] as { effect: string }).effect,
+            );
+
+            expect(effect.kind).toBe("patch");
+
+            const content = await readFile(
+              join(effect.retained, effect.patchDigest + ".patch"),
+              "utf8",
+            );
+
+            expect(hash(content)).toBe(effect.patchDigest);
+            expect(content).toContain("+fixed");
+            expect(await readFile(join(root, "log"), "utf8")).toBe("broken\n");
+            expect(git("status", "--porcelain")).toBe("");
+            expect(
+              h.db
+                .select()
+                .from(botReservations)
+                .all()
+                .filter(
+                  (r) =>
+                    r.intent.mode === "unattended" && r.intent.kind === "turn",
+                ),
+            ).toHaveLength(2);
+            expect(
+              github.api.storage
+                .database()
+                .prepare("SELECT state FROM github_launch_claims")
+                .pluck()
+                .all(),
+            ).toEqual(["settled", "settled"]);
+
+            return;
+          }
 
           await run();
           expect(turns).toHaveLength(3);

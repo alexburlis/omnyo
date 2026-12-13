@@ -283,6 +283,22 @@ function barrier() {
 }
 
 describe("private pull request investigation", () => {
+  it("never substitutes a rule for a Work decision or a different private destination", async () => {
+    const f = fixture();
+
+    for (const work of [true, false]) {
+      const input = request(work);
+      input.audience = "private";
+
+      if (!work) input.destination = { kind: "detail", id: "other" };
+      expect(await f.owner(work).startRule(input, () => true)).toMatchObject({
+        kind: "held",
+      });
+    }
+
+    expect(f.claimed).toEqual([]);
+    expect(f.charges).toEqual([]);
+  });
   it.each([false, true])(
     "binds dispatch and results to the initiating workspace (work=%s)",
     async (work) => {

@@ -132,6 +132,43 @@ export interface InvestigationWatch {
   checks: InvestigationCheck[];
 }
 
+export type RuleWatch = InvestigationWatch & {
+  watchId: string;
+  node: string;
+  complete: boolean;
+  streams: {
+    name: string;
+    provider: InvestigationCheck["provider"];
+    key: string;
+  }[];
+  occurrences: { revision: string; key: string; completedAt: number }[];
+};
+
+export type InvestigationRule = {
+  id: string;
+  revision: number;
+  requestId: string;
+  ownerId: string;
+  watchId: string;
+  head: string;
+  epoch: number;
+  check: string;
+  expires: number;
+  edit: { file: string; test: string[] } | null;
+};
+
+export type RuleResult =
+  | { kind: "held" | "failed"; reason: string }
+  | { kind: "active" | "follow" }
+  | { kind: "report"; reportId: string; summary: string }
+  | {
+      kind: "patch";
+      patchDigest: string;
+      testReceipt: string;
+      retained: string;
+    }
+  | { kind: "unknown" };
+
 export type InvestigationAccess = {
   role: string;
   roleRevision: number;
@@ -139,6 +176,7 @@ export type InvestigationAccess = {
   model: string;
   reasoning: string;
   name: string;
+  grantSession?: string;
   grants: BotIntent["grants"];
   home: string | null;
 };
@@ -146,11 +184,13 @@ export type InvestigationAccess = {
 export type InvestigationOwner =
   | {
       kind: "automations";
+      event?(requestId: string): InvestigationRule | null;
       access(
         scope: BotSourceScope,
         edit: boolean,
         logs: boolean,
         connectionRevision: string,
+        background?: boolean,
       ): InvestigationAccess | null;
       consume(grants: BotIntent["grants"]): void;
       readable(grants: BotIntent["grants"], scope: BotSourceScope): boolean;
@@ -176,6 +216,7 @@ export type InvestigationOwner =
     };
 
 export type InvestigationIssuer = {
+  watches?(owner: string): RuleWatch[];
   inspect(owner: string, watch: string): InvestigationWatch | null;
   verify(
     owner: string,
@@ -204,6 +245,18 @@ export type InvestigationUpdate = {
 };
 
 export interface InvestigationApi {
+  watches?(owner: string): RuleWatch[];
+  eventAccess?(
+    watch: RuleWatch,
+    edit: boolean,
+    logs: boolean,
+  ): {
+    access: InvestigationAccess;
+    hostIdentity: string;
+    assignment: number;
+    workspace: number;
+  } | null;
+  runEvent?(requestId: string, lookup: boolean): Promise<RuleResult>;
   callbacks(thread: string): InvestigationUpdate[];
   registerOwner(db: Database.Database, registration: InvestigationOwner): void;
   registerIssuer(issuer: InvestigationIssuer): void;

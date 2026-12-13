@@ -191,7 +191,7 @@ export function createWatchStore(db: Database.Database) {
         const key = revision(latest.head, item);
         const row = lookup.get(w.id, latest.head, key);
 
-        if (!row || row.checkJson !== JSON.stringify(item)) throw new WatchHold();
+        if (!row || revision(latest.head, JSON.parse(row.checkJson)) !== key) throw new WatchHold();
 
         if (row.dismissed) return [];
         const { id, provider, name, runId, attempt, conclusion, url } = item;
@@ -203,6 +203,8 @@ export function createWatchStore(db: Database.Database) {
         return [
           {
             observedAt: row.observedAt,
+            completedAt: item.completedAt,
+            sourceStream: item.stream,
             check: {
               stream,
               id,

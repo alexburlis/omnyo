@@ -24,6 +24,10 @@ export function privateHomePorts(
   db: Db,
   api: PluginApi,
   access: ReturnType<typeof createBotAccess>,
+  event?: Extract<
+    import("@omnyo/plugin-sdk").InvestigationOwner,
+    { kind: "automations" }
+  >["event"],
 ): HomePorts {
   const core = api.experimental_botSubmissions;
   const home = core?.privateAsk?.policy === 3 ? core.privateAsk : undefined;
@@ -59,7 +63,12 @@ export function privateHomePorts(
       },
     });
 
-  function binding(ownerId: string, target: HomeTarget, workspaceId: string) {
+  function binding(
+    ownerId: string,
+    target: HomeTarget,
+    workspaceId: string,
+    background = false,
+  ) {
     const { projectId, assignmentId, generation } = target;
     const projects = new Set([projectId]);
     const profiles = listProfiles(db, workspaceId, projects, projectId);
@@ -89,7 +98,8 @@ export function privateHomePorts(
         s.profileId === profile.profileId &&
         s.workspaceId === workspaceId &&
         s.audience === "private" &&
-        !s.unattended &&
+        s.unattended === background &&
+        (!background || (g.duration === "project" && g.expiresAt !== null)) &&
         !s.rule &&
         (!local.hostId || s.hostId === local.hostId) &&
         g.state === "active" &&
@@ -105,7 +115,8 @@ export function privateHomePorts(
 
   api.experimental_investigations?.registerOwner(db, {
     kind: "automations",
-    access(s, edit, logs, connectionRevision) {
+    ...(event && { event }),
+    access(s, edit, logs, connectionRevision, background = false) {
       const { principalId, workspaceId, assignmentId, projectId, generation } =
         s;
 
@@ -113,6 +124,7 @@ export function privateHomePorts(
         principalId,
         { assignmentId, projectId, generation },
         workspaceId,
+        background,
       );
 
       if (
@@ -156,7 +168,9 @@ export function privateHomePorts(
               x.workspaceId === workspaceId &&
               x.hostId === hostId &&
               x.purpose === "private-ask" &&
-              !x.unattended &&
+              x.unattended === background &&
+              (!background ||
+                (g.duration === "project" && g.expiresAt !== null)) &&
               !x.rule &&
               g.request.projectId === projectId
             );
@@ -182,6 +196,7 @@ export function privateHomePorts(
         );
 
       return {
+        ...(background && { grantSession: grant.sessionId }),
         role: [role.role, role.playbook, local.instructions]
           .filter(Boolean)
           .join("\n\n"),

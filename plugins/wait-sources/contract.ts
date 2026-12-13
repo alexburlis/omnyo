@@ -36,6 +36,48 @@ export type CommandRun = z.infer<typeof commandRunSchema>;
 
 export type GitContainsResult = z.infer<typeof gitContainsSchema>;
 
+const grant = z.strictObject({
+  id: z.string().min(1).max(256),
+  revision: z.int().positive(),
+});
+
+export const promotedCondition = z.strictObject({
+  receipt: z.string().regex(/^[0-9a-f]{64}$/u),
+  expires: z.int().positive(),
+  condition: z.discriminatedUnion("family", [
+    z.strictObject({
+      family: z.enum(["host", "file", "http"]),
+      target: z.string().min(1).max(400),
+      revision: z.int().positive(),
+      grant,
+    }),
+    z.strictObject({
+      family: z.literal("command"),
+      target: z.string().min(1).max(256),
+      revision: z.int().positive(),
+      grant,
+      scriptDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+      hostId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u),
+    }),
+  ]),
+});
+
+export type PromotedCondition = z.infer<typeof promotedCondition>;
+
+export const conditionResult = z.enum([
+  "met",
+  "false",
+  "failed",
+  "expired",
+  "unavailable",
+]);
+
+export type ConditionResult = z.infer<typeof conditionResult>;
+
+export const conditionRpc = defineRpcContract({
+  bot_condition: { input: promotedCondition, output: conditionResult },
+});
+
 export const waitSourcesHostContract = defineRpcContract({
   stat: {
     input: z.object({ path: z.string().min(1) }).strict(),

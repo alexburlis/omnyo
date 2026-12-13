@@ -12,10 +12,12 @@ import {
 
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  makeHostResponse,
   createTempDirTracker,
   createFakePluginHost,
 } from "@omnyo/plugin-sdk/testing";
@@ -1166,5 +1168,111 @@ test("imported schedule reuses its exact graph admission and blocks a changed gr
   } finally {
     await state.harness.dispose();
     await host.harness.dispose();
+  }
+});
+
+test("Wait Sources gates the pinned check with live access and never reaches the regular shell", async () => {
+  const f = await setup("script");
+  await f.confirm();
+  const review = f.service.conditionReview(f.id);
+
+  const request = {
+    receipt: "a".repeat(64),
+    expires: Date.now() + 60000,
+    condition: {
+      family: "command",
+      target: f.id,
+      scriptDigest: review.check!.scriptDigest,
+      hostId: "host",
+      revision: review.access.ruleRevision,
+      grant: review.access.inputGrant,
+    },
+  };
+
+  const ordinary = vi.fn(() => {
+    throw new Error("Unrestricted host path");
+  });
+
+  const ws = createFakePluginHost({
+    pluginId: "omnyo--wait-sources",
+    experimental_callHostRpc: ordinary,
+    sdk: {
+      hosts: {
+        get: async ({ hostId }) =>
+          makeHostResponse({ id: hostId, status: "connected" }),
+      },
+    },
+  });
+
+  const { createWaitSourcesPlugin } = await vi.importActual<{
+    createWaitSourcesPlugin: () => (api: typeof ws.api) => Promise<void>;
+  }>(new URL("../../wait-sources/server.ts", import.meta.url).pathname);
+
+  let granted = true;
+  const execute = vi.spyOn(f.host, "execute");
+  f.owners.readCondition = async (_slot, verify, id) => {
+    expect(id).toBe("selected");
+    verify();
+
+    return Buffer.from("changed");
+  };
+
+  ws.harness.sdk.stub("plugins.callRpc", async ({ method, input }) => {
+    const current = isDeepStrictEqual(request, input) && granted;
+
+    if (method === "bot_condition_current") return current;
+
+    if (!current || method !== "bot_condition_run")
+      throw new Error("Review changed");
+
+    return f.service.runCondition(request.receipt, f.id, () => {
+      if (!granted) throw new Error("Grant revoked");
+    });
+  });
+
+  try {
+    await createWaitSourcesPlugin()(ws.api);
+
+    const run = (hostId = "host") =>
+      ws.harness.behavior.callRpc(
+        "bot_condition",
+        { ...request, condition: { ...request.condition, hostId } },
+        {
+          callerSurface: "plugin",
+          experimental_caller: { kind: "plugin", pluginId: "automations" },
+          experimental_callerUser: null,
+        },
+      );
+
+    expect(await run("unsupported")).toBe("unavailable");
+    expect(execute).not.toHaveBeenCalled();
+    expect(await run()).toBe("met");
+    expect(execute).toHaveBeenCalledOnce();
+    const effect = join(f.dir, "unexpected");
+
+    for (const changed of [
+      "echo x > " + effect,
+      "curl http://127.0.0.1",
+      "sh -c 'omnyo run'",
+      "/usr/bin/grep -Fq -- 'other'",
+    ]) {
+      writeFileSync(f.script, changed);
+      expect(await run()).toBe("unavailable");
+    }
+
+    writeFileSync(f.script, "/usr/bin/grep -Fq -- 'changed'");
+    f.owners.readCondition = async () => {
+      granted = false;
+
+      return Buffer.from("changed");
+    };
+
+    expect(await run()).toBe("unavailable");
+    expect(existsSync(effect)).toBe(false);
+    expect(ordinary).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(scheduleView(f.db, f.id).runs).toHaveLength(0);
+  } finally {
+    await ws.harness.lifecycle.dispose();
   }
 });

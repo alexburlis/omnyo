@@ -2563,6 +2563,7 @@ export interface BotSourceAdapter {
   read(
     call: BotSourceCall,
     authorize: () => void,
+    recheck?: () => void,
   ): Promise<{ receiptId: string }>;
   cancel(call: BotSourceCall): Promise<void>;
   reconcile(

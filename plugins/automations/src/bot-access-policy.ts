@@ -39,7 +39,12 @@ export function assignmentPolicy(db: Db): BotAccessPolicy {
             local.ceiling === "schedule" &&
             !scope.rule &&
             (scope.operation === "private.ask" ||
-              scope.operation === "schedule.input")
+              [
+                "schedule.input",
+                "github.logs.read",
+                "github.diff.read",
+                "sentry.issues.summary",
+              ].includes(scope.operation))
           )) ||
         current.profileState === "paused" ||
         current.state !== "active" ||

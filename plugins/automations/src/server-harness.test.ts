@@ -14,6 +14,7 @@ import {
   type FakePluginHost,
 } from "@omnyo/plugin-sdk/testing";
 import plugin from "./server.js";
+import { conditionRpc, eventRpc, sourceRpc } from "./bot-event-contract.js";
 import { botAccessContract } from "./bot-access-contract.js";
 import { profileContract } from "./bot-profile-contract.js";
 import { botHomeContract } from "./bot-home-contract.js";
@@ -113,6 +114,9 @@ const rpcMethods = [
   "bots_list",
   "bots_pause",
   ...Object.keys(botAccessContract),
+  ...Object.keys(conditionRpc),
+  ...Object.keys(eventRpc),
+  ...Object.keys(sourceRpc),
   ...Object.keys(profileContract),
   ...Object.keys(botHomeContract),
   ...Object.keys(workflowRpcContract),
@@ -303,7 +307,7 @@ describe("automations server plugin harness", () => {
     expect(harness.registrations.cli?.name).toBe("automation");
     expect(
       harness.registrations.services.map((service) => service.name),
-    ).toEqual(["automation-sweep"]);
+    ).toEqual(["bot-event-sweep", "automation-sweep"]);
     expect(harness.registrations.threadEventHandlers).toMatchObject({
       "thread.idle": 1,
       "thread.failed": 1,

@@ -135,30 +135,56 @@ export function expectedPluginTurboTasks(root = repoRoot) {
       ? ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/plugin-registry/flavors/**"]
       : null;
 
+    const stateMachines = plugin.name === "omnyo-plugin-state-machines";
+
+    const eventInputs = stateMachines
+      ? {
+          inputs: [
+            "$TURBO_DEFAULT$",
+            "$TURBO_ROOT$/plugins/automations/src/bot-event-contract.ts",
+            "$TURBO_ROOT$/plugins/automations/src/bot-event-fixture.ts",
+            "$TURBO_ROOT$/plugins/automations/src/bot-events.ts",
+            "$TURBO_ROOT$/plugins/automations/src/data.ts",
+            "$TURBO_ROOT$/plugins/automations/src/ids.ts",
+            "$TURBO_ROOT$/plugins/automations/src/limits.ts",
+            "$TURBO_ROOT$/plugins/automations/src/rpc-types.ts",
+            "$TURBO_ROOT$/standalone-plugins/sentry/src/workflow-webhook.ts",
+            "$TURBO_ROOT$/standalone-plugins/sentry/src/state-machine.ts",
+          ],
+        }
+      : {};
+
     if (plugin.hasTypecheck) {
       tasks[`${plugin.name}#typecheck`] = {
+        ...eventInputs,
         dependsOn: ["@omnyo/plugin-sdk#build:types", "topo"],
         ...(flavorInputs ? { inputs: flavorInputs } : {}),
       };
     }
 
     if (plugin.hasTest) {
-      const dependsOn = [];
+      const dependsOn = stateMachines ? ["@omnyo/plugin-sdk#build"] : [];
 
       if (plugin.usesNativeModules) dependsOn.push("//#ensure-native-modules");
 
-      if (plugin.usesSdkDist) dependsOn.push("@omnyo/plugin-sdk#build");
+      if (plugin.usesSdkDist && !stateMachines)
+        dependsOn.push("@omnyo/plugin-sdk#build");
       dependsOn.push("topo");
 
       const inputs =
         plugin.name === "omnyo-plugin-automations"
           ? [
               "$TURBO_ROOT$/standalone-plugins/state-machines/src/**",
+              "$TURBO_ROOT$/standalone-plugins/state-machines/tests/bot-wait-fixture.ts",
+              "$TURBO_ROOT$/standalone-plugins/state-machines/tests/runtime-fixtures.ts",
+              "$TURBO_ROOT$/standalone-plugins/state-machines/templates/**",
+              "$TURBO_ROOT$/plugins/wait-sources/**",
               ...(flavorInputs ?? ["$TURBO_DEFAULT$"]),
             ]
           : flavorInputs;
 
       tasks[`${plugin.name}#test`] = {
+        ...eventInputs,
         dependsOn,
         ...(inputs ? { inputs } : {}),
         outputs: [".vitest-report/**"],

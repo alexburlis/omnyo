@@ -4,6 +4,8 @@ import type Database from "better-sqlite3";
 import type {
   ExperimentalPluginRpcHandlerContext as Context,
   InvestigationApi,
+  InvestigationRule,
+  RuleResult,
   InvestigationUpdate,
   InvestigationOwner,
   InvestigationIssuer,
@@ -26,6 +28,7 @@ import {
   type Source,
   type LiveEvidence,
 } from "./pr-investigation-contract.js";
+import { defaults } from "./bot-ledger.js";
 import { tables, ownerSession } from "./pr-investigation.js";
 import { createInvestigationReceipts } from "./pr-investigation-receipts.js";
 import {
@@ -56,6 +59,7 @@ type Registration = {
 type Caller = () => { userId: string; actor: string };
 
 type Decision = {
+  rule?: InvestigationRule;
   intent: Investigation;
   grants: InvestigationAccess["grants"];
   name: string;
@@ -261,6 +265,7 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
               i.confinement.kind === "approved-edit",
               i.checks[0]?.provider !== "status",
               w.connectionRevision,
+              !!saved.rule,
             )
           : null;
 
@@ -280,7 +285,11 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
         confined: !!identity && i.provider === "codex",
         authorityRevision: a ? authority(w, a, task) : "",
         active:
-          !!a && w.ready && saved.approved === 1 && saved.expires > Date.now(),
+          !!a &&
+          w.ready &&
+          (!saved.rule || sameRule(saved.rule)) &&
+          saved.approved === 1 &&
+          saved.expires > Date.now(),
         canRead,
         destination,
         withinLimits: i.limits.starts === 1,
@@ -336,6 +345,7 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
         const issuer = original.issuer;
         const w = issuer.inspect(i.ownerId, i.watchId) ?? hold();
         const profile = access("automations");
+        const rule = decision(i.decisionId).rule;
 
         const a =
           profile.access(
@@ -343,11 +353,13 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
             i.confinement.kind === "approved-edit",
             i.checks[0]?.provider !== "status",
             w.connectionRevision,
+            !!rule,
           ) ?? hold();
 
         const current = () =>
-          !!context &&
-          ownerSession(context, i) &&
+          (rule
+            ? !context && sameRule(rule)
+            : !!context && ownerSession(context, i)) &&
           original === github() &&
           registered(key).owner === owner &&
           eligible(i, inspect(i));
@@ -362,7 +374,34 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
               recheck,
               bind,
               {
-                caller: original.caller,
+                ...(rule && {
+                  rule: { id: "event-" + rule.id, revision: rule.revision },
+                }),
+                caller: rule
+                  ? () => {
+                      if (
+                        !current() ||
+                        !a.grantSession ||
+                        !api.experimental_botSources?.activeGrantSession(
+                          i.ownerId,
+                          a.grantSession,
+                        )
+                      )
+                        hold();
+
+                      return {
+                        userId: i.ownerId,
+                        actor: JSON.stringify([
+                          "automations",
+                          "event",
+                          i.ownerId,
+                          a.grantSession,
+                          rule.id,
+                          rule.revision,
+                        ]),
+                      };
+                    }
+                  : original.caller,
                 access: a,
                 watch: w,
                 current,
@@ -427,101 +466,30 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
     return { db: store, owner, access: plugin, live, inspect };
   }
 
-  async function review(
-    input: InvestigationAction,
-    ctx: Context,
-  ): Promise<InvestigationView> {
-    if (!ownerSession(ctx)) hold();
-    const { watchId, head, epoch, revision, taskId, action } = input;
-    const { issuer, caller } = github();
-    const ownerId = caller().userId;
-    const w = issuer.inspect(ownerId, watchId) ?? hold();
-    const s = w.scope;
-    const workspaceId = s.workspaceId;
+  function sameRule(rule: InvestigationRule) {
+    const current = access("automations").event?.(rule.requestId);
 
-    if (!ownerSession(ctx, { ownerId, workspaceId })) hold();
+    return !!current && hash(current) === hash(rule);
+  }
+
+  async function prepare(
+    input: InvestigationAction,
+    w: InvestigationWatch,
+    ctx?: Context,
+    rule?: InvestigationRule,
+  ) {
+    const { watchId, head, epoch, revision, taskId, action } = input;
+    const s = w.scope;
+
+    const ownerId = s.principalId,
+      workspaceId = s.workspaceId;
+
+    const { issuer } = github();
     const profile = access("automations");
     const key = taskId ? "tasks" : "automations";
     const table = tables[key];
-    const r = registered(key);
-    const { owner, db: store } = r;
-
-    const previous = store
-      .prepare<[string, string, string, string, string], { intent: string }>(
-        "SELECT intent FROM " +
-          table +
-          " WHERE json_extract(intent,'$.watchId')=? AND json_extract(intent,'$.head')=? AND json_extract(intent,'$.checks[0].revision')=? AND json_extract(intent,'$.ownerId')=? AND coalesce(json_extract(intent,'$.reference.taskId'),'')=? ORDER BY rowid DESC LIMIT 1",
-      )
-      .get(watchId, head, revision, ownerId, taskId ?? "");
-
-    const prior = previous && investigation.parse(JSON.parse(previous.intent));
+    const store = registered(key).db;
     const edit = action.kind === "prepare-edit";
-
-    if (action.kind === "status" && !prior)
-      return held("No private result is recorded for this selection.");
-
-    if (action.kind === "diagnose" || action.kind === "fix") {
-      const row =
-        store
-          .prepare<[string], ReviewRow>(
-            "SELECT * FROM " + table + "_reviews WHERE decision_id=?",
-          )
-          .get(action.decisionId) ?? hold();
-
-      const i = investigation.parse(JSON.parse(row.intent).intent);
-
-      if (
-        !ownerSession(ctx, i) ||
-        i.head !== head ||
-        i.epoch !== epoch ||
-        i.watchId !== watchId ||
-        i.checks[0]?.revision !== revision ||
-        (i.reference.kind === "work" ? i.reference.taskId : undefined) !==
-          taskId ||
-        (i.destination.kind === "home") !== !!input.home ||
-        (action.kind === "fix") !== (i.confinement.kind === "approved-edit")
-      )
-        hold();
-
-      if (!row.approved) {
-        if (row.expires <= Date.now()) hold();
-
-        try {
-          await issuer.verify(ownerId, watchId, head, epoch, [revision]);
-        } catch {
-          return held(
-            "The selected failure could not be verified. No investigation started.",
-          );
-        }
-
-        if (!ownerSession(ctx, i)) hold();
-        store
-          .prepare(
-            "UPDATE " + table + "_reviews SET approved=1 WHERE decision_id=?",
-          )
-          .run(i.decisionId);
-      }
-
-      return present(i, await owner.start(ctx, i));
-    }
-
-    if (prior) {
-      const result = await owner.inspect(ctx, prior.reference);
-
-      if (action.kind !== "retry" && !edit) return present(prior, result);
-
-      if (result.kind !== "delivered" && result.kind !== "busy")
-        return present(prior, result);
-
-      if (
-        edit &&
-        (result.kind !== "delivered" ||
-          result.historical ||
-          result.result?.kind !== "report" ||
-          result.outcome !== "completed")
-      )
-        hold();
-    } else if (edit) hold();
 
     if (!w.ready || w.head !== head || w.epoch !== epoch)
       return held("This check is no longer current.");
@@ -539,6 +507,7 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
       edit,
       selected.provider !== "status",
       w.connectionRevision,
+      !!rule,
     );
 
     if (!a)
@@ -554,7 +523,8 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
         "Cannot verify read-only access. Reconnect the reviewed Mac and included Codex account.",
       );
 
-    if (edit) await issuer.verify(ownerId, watchId, head, epoch, [revision]);
+    if (edit && !rule)
+      await issuer.verify(ownerId, watchId, head, epoch, [revision]);
     const project = getProject(db, s.projectId) ?? hold();
 
     if (project.ownerUserId !== ownerId || project.deletedAt !== null) hold();
@@ -563,7 +533,7 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
       return held(
         "Open a verified private home first or choose private details.",
       );
-    const requestId = randomUUID();
+    const requestId = rule?.requestId ?? randomUUID();
     const decisionId = randomUUID();
 
     const confinement = await (async (): Promise<
@@ -571,13 +541,15 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
     > => {
       if (action.kind !== "prepare-edit")
         return { kind: "read-only", checkout: null, tests: [] };
+
+      if (rule && !sameRule(rule)) hold();
       const plan = editPlan(deps, w, requestId, action.file);
 
       const planned = await hostCall(
         deps,
         "planPrivateEdit",
         plan,
-        ctx.experimental_signal,
+        ctx?.experimental_signal,
       );
 
       return {
@@ -593,6 +565,8 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
 
     const slices = await Promise.all(
       kinds.map(async (kind) => {
+        if (rule && !sameRule(rule)) hold();
+
         const text = await issuer.read(
           ownerId,
           watchId,
@@ -650,10 +624,18 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
         : { kind: "detail", id: requestId },
     });
 
-    if (!ownerSession(ctx, i)) hold();
+    if (rule) {
+      if (
+        !sameRule(rule) ||
+        rule.ownerId !== ownerId ||
+        rule.expires <= Date.now()
+      )
+        hold();
+    } else if (!ctx || !ownerSession(ctx, i)) hold();
 
     const saved: Decision = {
       intent: i,
+      ...(rule && { rule }),
       grants: a.grants,
       name: a.name,
       project: project.name,
@@ -663,9 +645,226 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
       .prepare(
         "INSERT INTO " +
           table +
-          "_reviews(decision_id,intent,expires) VALUES (?,?,?)",
+          "_reviews(decision_id,intent,expires,approved) VALUES (?,?,?,?)",
       )
-      .run(decisionId, JSON.stringify(saved), Date.now() + 600000);
+      .run(
+        decisionId,
+        JSON.stringify(saved),
+        rule?.expires ?? Date.now() + 600000,
+        rule ? 1 : 0,
+      );
+
+    return { saved, selected };
+  }
+
+  async function runEvent(
+    requestId: string,
+    lookup: boolean,
+  ): Promise<RuleResult> {
+    const { owner, db: store } = registered("automations");
+
+    const previous = store
+      .prepare<[string], { intent: string }>(
+        "SELECT intent FROM bot_pr_investigations_reviews WHERE json_extract(intent,'$.rule.requestId')=?",
+      )
+      .get(requestId);
+
+    let saved: Decision;
+
+    if (previous) saved = JSON.parse(previous.intent);
+    else {
+      const rule = access("automations").event?.(requestId);
+
+      if (!rule || lookup)
+        return {
+          kind: "held",
+          reason: "No submission recorded. Review a new event.",
+        };
+      const { watchId, head, epoch, check, ownerId, edit } = rule;
+      const issuer = github().issuer;
+      await issuer.verify(ownerId, watchId, head, epoch, [check]);
+
+      if (!sameRule(rule))
+        return { kind: "held", reason: "The rule or check changed." };
+      const watch = issuer.inspect(ownerId, watchId) ?? hold();
+
+      const built = await prepare(
+        {
+          watchId,
+          head,
+          epoch,
+          revision: check,
+          action: edit ? { kind: "prepare-edit", ...edit } : { kind: "review" },
+        },
+        watch,
+        undefined,
+        rule,
+      );
+
+      if ("kind" in built) return built.kind === "held" ? built : hold();
+      saved = built.saved;
+    }
+
+    const i = investigation.parse(saved.intent);
+    const rule = saved.rule ?? hold();
+
+    if (
+      i.reference.kind !== "private" ||
+      i.reference.requestId !== requestId ||
+      rule.requestId !== requestId
+    )
+      hold();
+    const current = () => sameRule(rule);
+
+    const existing = store
+      .prepare("SELECT 1 FROM bot_pr_investigations WHERE decision_id=?")
+      .get(i.decisionId);
+
+    const result = existing
+      ? await owner.reconcile(i.reference)
+      : await owner.startRule(i, current);
+
+    if (result.kind === "busy" || result.kind === "follow")
+      return { kind: "follow" };
+
+    if (result.kind === "running") return { kind: "active" };
+
+    if (result.kind === "held") {
+      if (
+        store
+          .prepare(
+            "SELECT 1 FROM bot_pr_investigations WHERE decision_id=? AND json_extract(state,'$.phase') NOT IN ('declined','delivered')",
+          )
+          .get(i.decisionId)
+      )
+        return { kind: "unknown" };
+
+      return result;
+    }
+
+    const value = result.result;
+
+    if (!value || result.outcome !== "completed")
+      return {
+        kind: "failed",
+        reason:
+          value?.kind === "patch"
+            ? "The local test did not pass. Inspect the retained patch in private details."
+            : "Private investigation " + result.outcome + ".",
+      };
+
+    return value.kind === "patch"
+      ? {
+          kind: "patch",
+          patchDigest: value.diffDigest,
+          testReceipt: hash(value.tests),
+          retained: value.retained,
+        }
+      : { kind: "report", reportId: requestId, summary: value.observed };
+  }
+
+  async function review(
+    input: InvestigationAction,
+    ctx: Context,
+  ): Promise<InvestigationView> {
+    if (!ownerSession(ctx)) hold();
+    const { watchId, head, epoch, revision, taskId, action } = input;
+    const { issuer, caller } = github();
+    const ownerId = caller().userId;
+    const w = issuer.inspect(ownerId, watchId) ?? hold();
+    const s = w.scope;
+    const workspaceId = s.workspaceId;
+
+    if (!ownerSession(ctx, { ownerId, workspaceId })) hold();
+    const key = taskId ? "tasks" : "automations";
+    const table = tables[key];
+    const r = registered(key);
+    const { owner, db: store } = r;
+
+    const previous = store
+      .prepare<[string, string, string, string, string], { intent: string }>(
+        "SELECT intent FROM " +
+          table +
+          " WHERE json_extract(intent,'$.watchId')=? AND json_extract(intent,'$.head')=? AND json_extract(intent,'$.checks[0].revision')=? AND json_extract(intent,'$.ownerId')=? AND coalesce(json_extract(intent,'$.reference.taskId'),'')=? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(watchId, head, revision, ownerId, taskId ?? "");
+
+    const prior = previous && investigation.parse(JSON.parse(previous.intent));
+    const edit = action.kind === "prepare-edit";
+
+    if (action.kind === "status" && !prior)
+      return held("No private result is recorded for this selection.");
+
+    if (action.kind === "diagnose" || action.kind === "fix") {
+      const row =
+        store
+          .prepare<[string], ReviewRow>(
+            "SELECT * FROM " + table + "_reviews WHERE decision_id=?",
+          )
+          .get(action.decisionId) ?? hold();
+
+      if (JSON.parse(row.intent).rule) hold();
+      const i = investigation.parse(JSON.parse(row.intent).intent);
+
+      if (
+        !ownerSession(ctx, i) ||
+        i.head !== head ||
+        i.epoch !== epoch ||
+        i.watchId !== watchId ||
+        i.checks[0]?.revision !== revision ||
+        (i.reference.kind === "work" ? i.reference.taskId : undefined) !==
+          taskId ||
+        (i.destination.kind === "home") !== !!input.home ||
+        (action.kind === "fix") !== (i.confinement.kind === "approved-edit")
+      )
+        hold();
+
+      if (!row.approved) {
+        if (row.expires <= Date.now()) hold();
+
+        try {
+          await issuer.verify(ownerId, watchId, head, epoch, [revision]);
+        } catch {
+          return held(
+            "The selected failure could not be verified. No investigation started.",
+          );
+        }
+
+        if (!ownerSession(ctx, i)) hold();
+        store
+          .prepare(
+            "UPDATE " + table + "_reviews SET approved=1 WHERE decision_id=?",
+          )
+          .run(i.decisionId);
+      }
+
+      return present(i, await owner.start(ctx, i));
+    }
+
+    if (prior) {
+      const result = await owner.inspect(ctx, prior.reference);
+
+      if (action.kind !== "retry" && !edit) return present(prior, result);
+
+      if (result.kind !== "delivered" && result.kind !== "busy")
+        return present(prior, result);
+
+      if (
+        edit &&
+        (result.kind !== "delivered" ||
+          result.historical ||
+          result.result?.kind !== "report" ||
+          result.outcome !== "completed")
+      )
+        hold();
+    } else if (edit) hold();
+
+    const built = await prepare(input, w, ctx);
+
+    if ("kind" in built) return built;
+    const { saved, selected } = built;
+    const i = saved.intent;
+    const { confinement } = i;
 
     if (confinement.kind === "approved-edit" && prior) {
       const report = present(prior, await owner.inspect(ctx, prior.reference));
@@ -757,6 +956,44 @@ export function createInvestigationService(deps: Deps, runtime: Runtime) {
       activate: (fn: () => void) => void,
     ): InvestigationApi {
       return {
+        ...(id === "automations" && {
+          watches(owner: string) {
+            live();
+
+            return github().issuer.watches?.(owner) ?? hold();
+          },
+          eventAccess(
+            w: import("@omnyo/plugin-sdk").RuleWatch,
+            edit: boolean,
+            logs: boolean,
+          ) {
+            live();
+
+            const a = access("automations").access(
+              w.scope,
+              edit,
+              logs,
+              w.connectionRevision,
+              true,
+            );
+
+            const identity = runtime.hostIdentity(w.scope.hostId);
+
+            if (!a || !identity || !a.grantSession) return null;
+
+            return {
+              access: a,
+              hostIdentity: identity,
+              assignment: defaults.assignment,
+              workspace: defaults.workspace,
+            };
+          },
+          async runEvent(requestId: string, lookup: boolean) {
+            live();
+
+            return runEvent(requestId, lookup);
+          },
+        }),
         callbacks(thread) {
           if (id !== "automations" || !source) return [];
           const user = caller().userId;
