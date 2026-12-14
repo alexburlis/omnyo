@@ -47,7 +47,15 @@ function remoteSyncStatus(
       "Login sync is configured, but Omnyo could not save the sync result.",
     );
 
-  return { ...status, lastRun };
+  if (status.paused)
+    throw new Error("Login sync is paused. Review the browser settings.");
+
+  return {
+    source: status.source,
+    running: status.running,
+    nextRunAt: status.nextRunAt,
+    lastRun,
+  };
 }
 
 interface InstanceEntry {
@@ -236,6 +244,7 @@ export function createDesktopBrowserBroker(args: {
         browserImport: args.browserImport,
         session: () => args.manager.session(),
         statePath: cookieSyncHost.statePath(),
+        ...(cookieSyncHost.vault ? { vault: cookieSyncHost.vault } : {}),
         ...(cookieSyncHost.log ? { log: cookieSyncHost.log } : {}),
       })
     : null;

@@ -130,6 +130,7 @@ export async function storeCookies(
   session: CookieWriteSession,
   cookies: readonly ImportedCookie[],
   log?: CreateBrowserImportServiceArgs["log"],
+  allowWrite?: (cookie: ImportedCookie) => Promise<boolean>,
 ): Promise<CookieStoreReport> {
   const report: CookieStoreReport = {
     flushFailed: false,
@@ -145,6 +146,8 @@ export async function storeCookies(
       report.expired += 1;
       continue;
     }
+
+    if (allowWrite && !(await allowWrite(cookie))) continue;
 
     try {
       await session.cookies.set({

@@ -14,7 +14,16 @@ import {
   storeCookies,
   type BrowserImportService,
 } from "./browser-import.js";
-import { bareHost, type ImportedCookie } from "./cookie-database.js";
+import { bareHost } from "./cookie-database.js";
+import {
+  type ComparisonVault,
+  cookieKey,
+  comparison,
+  localDecision,
+  owner,
+  restoreComparisons,
+  sealComparisons,
+} from "./cookie-protection.js";
 
 export const COOKIE_SYNC_STATE_FILE = "browser-cookie-sync.json";
 
@@ -22,13 +31,18 @@ const ACTIVITY_REFRESH_AFTER_MS = 2 * 60 * 1000;
 
 const cookieKeySchema = z.tuple([z.string(), z.string(), z.string()]);
 
-const stateSchema = z
+const legacyState = z
   .object({
     version: z.literal(1),
     source: desktopBrowserCookieSyncSourceSchema.nullable(),
     syncedCookieKeys: z.array(z.string()),
   })
   .strict();
+
+const stateSchema = legacyState.extend({
+  version: z.literal(2),
+  sealed: z.string().optional(),
+});
 
 type DesktopBrowserCookieSyncRun = NonNullable<
   DesktopBrowserCookieSyncStatus["lastRun"]
@@ -37,7 +51,7 @@ type DesktopBrowserCookieSyncRun = NonNullable<
 type CookieSyncState = z.infer<typeof stateSchema>;
 
 export type CookieSyncSession = {
-  cookies: Pick<Session["cookies"], "set" | "flushStore" | "remove">;
+  cookies: Pick<Session["cookies"], "get" | "set" | "flushStore" | "remove">;
 };
 
 export interface BrowserCookieSync {
@@ -54,22 +68,9 @@ export interface CreateBrowserCookieSyncArgs {
   browserImport: Pick<BrowserImportService, "readCookies">;
   session: () => CookieSyncSession;
   statePath: string;
+  vault?: ComparisonVault;
   now?: () => number;
   log?: (message: string, details?: Record<string, unknown>) => void;
-}
-
-function cookieHost(cookie: ImportedCookie): string {
-  if (cookie.domain !== undefined) return cookie.domain;
-
-  try {
-    return new URL(cookie.url).hostname;
-  } catch {
-    return cookie.url;
-  }
-}
-
-function cookieKey(cookie: ImportedCookie): string {
-  return JSON.stringify([cookieHost(cookie), cookie.path, cookie.name]);
 }
 
 function parseCookieKey(key: string) {
@@ -96,7 +97,7 @@ function isMissingFile(error: unknown): boolean {
 
 async function readState(path: string): Promise<CookieSyncState> {
   const empty: CookieSyncState = {
-    version: 1,
+    version: 2,
     source: null,
     syncedCookieKeys: [],
   };
@@ -110,7 +111,9 @@ async function readState(path: string): Promise<CookieSyncState> {
     throw error;
   }
 
-  return stateSchema.parse(JSON.parse(text));
+  const parsed = z.union([legacyState, stateSchema]).parse(JSON.parse(text));
+
+  return { ...parsed, version: 2 };
 }
 
 async function writeState(path: string, state: CookieSyncState) {
@@ -135,11 +138,15 @@ export function createBrowserCookieSync(
   const now = args.now ?? Date.now;
 
   let state: CookieSyncState = {
-    version: 1,
+    version: 2,
     source: null,
     syncedCookieKeys: [],
   };
 
+  let proofs = new Map<string, string>();
+  let conflicts = 0;
+  let lastCompleteAt: number | undefined;
+  let readiness: "unavailable" | "paused" | "ready" = "unavailable";
   let lastRun: DesktopBrowserCookieSyncRun | null = null;
   let inFlight: Promise<DesktopBrowserCookieSyncRun> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -155,7 +162,7 @@ export function createBrowserCookieSync(
   function schedule() {
     unschedule();
 
-    if (stopped || state.source === null) return;
+    if (stopped || readiness !== "ready" || state.source === null) return;
     nextRunAt = now() + DESKTOP_BROWSER_COOKIE_SYNC_INTERVAL_MS;
     timer = setTimeout(() => {
       timer = null;
@@ -170,6 +177,9 @@ export function createBrowserCookieSync(
       running: inFlight !== null,
       lastRun,
       nextRunAt,
+      ...(readiness === "paused" ? { paused: true } : {}),
+      ...(lastCompleteAt !== undefined ? { lastCompleteAt } : {}),
+      ...(lastRun?.ok && conflicts > 0 ? { conflicts } : {}),
     };
   }
 
@@ -188,31 +198,117 @@ export function createBrowserCookieSync(
       isLiveCookie(cookie, nowSeconds),
     );
 
-    const report = await storeCookies(session, live, args.log);
+    const previous = new Set(state.syncedCookieKeys);
     const liveKeys = new Set(live.map(cookieKey));
     const unreadableHosts = new Set(outcome.read.undecryptableHosts);
-    const nextKeys = new Set(report.written.map(cookieKey));
+    const nextKeys = new Set([...previous, ...liveKeys]);
+    const nextProofs = new Map(proofs);
+    const protectedKeys = new Set<string>();
+
+    if (nextKeys.size !== previous.size) {
+      const checkpoint = { ...state, syncedCookieKeys: [...nextKeys] };
+
+      try {
+        await writeState(args.statePath, checkpoint);
+      } catch {
+        return { ok: false, at, reason: "storageFailed" };
+      }
+
+      state = checkpoint;
+    }
+
     let removed = 0;
     let removalFailures = 0;
-    let storageFailed = report.flushFailed;
+    let storageFailed = false;
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
 
-    for (const key of state.syncedCookieKeys) {
-      if (nextKeys.has(key)) continue;
+    for (const item of live) {
+      const key = cookieKey(item);
+
+      if (seen.has(key)) duplicates.add(key);
+      seen.add(key);
+    }
+
+    function protect(key: string) {
+      protectedKeys.add(key);
+      nextProofs.delete(key);
+    }
+
+    const report = await storeCookies(session, live, args.log, async (item) => {
+      const key = cookieKey(item);
+
+      if (stopped || duplicates.has(key)) {
+        protect(key);
+
+        return false;
+      }
+
+      try {
+        const candidates = await session.cookies.get({
+          name: item.name,
+          domain: bareHost(item.domain ?? new URL(item.url).hostname),
+        });
+
+        const decision = localDecision(key, previous, proofs, candidates, item);
+
+        if (decision === "protect") protect(key);
+
+        return decision === "allow" && !stopped;
+      } catch {
+        storageFailed = true;
+
+        return false;
+      }
+    });
+
+    storageFailed ||= report.flushFailed;
+
+    for (const entry of report.written) {
+      const key = cookieKey(entry);
+
+      if (!protectedKeys.has(key) && !report.flushFailed)
+        nextProofs.set(key, comparison(entry));
+      else nextProofs.delete(key);
+    }
+
+    for (const key of previous) {
+      if (liveKeys.has(key)) continue;
       const target = parseCookieKey(key);
 
-      if (target === null) continue;
+      if (
+        target === null ||
+        unreadableHosts.has(target.host) ||
+        !proofs.has(key)
+      )
+        continue;
 
-      if (liveKeys.has(key) || unreadableHosts.has(target.host)) {
-        nextKeys.add(key);
+      try {
+        const candidates = await session.cookies.get({
+          url: target.url,
+          name: target.name,
+        });
+
+        if (
+          localDecision(key, previous, proofs, candidates, null) !== "allow"
+        ) {
+          protect(key);
+          continue;
+        }
+      } catch {
+        storageFailed = true;
         continue;
       }
+
+      if (stopped) break;
 
       try {
         await session.cookies.remove(target.url, target.name);
         removed += 1;
+        nextKeys.delete(key);
+        nextProofs.delete(key);
       } catch {
         removalFailures += 1;
-        nextKeys.add(key);
       }
     }
 
@@ -224,9 +320,14 @@ export function createBrowserCookieSync(
       }
     }
 
-    state = { ...state, syncedCookieKeys: [...nextKeys] };
+    conflicts = protectedKeys.size;
+    proofs = nextProofs;
+    state = { version: 2, source, syncedCookieKeys: [...nextKeys] };
 
     try {
+      const sealed = await sealComparisons(args.vault, source, proofs);
+
+      if (sealed) state.sealed = sealed;
       await writeState(args.statePath, state);
     } catch {
       storageFailed = true;
@@ -239,7 +340,8 @@ export function createBrowserCookieSync(
       (outcome.read.cookies.length - live.length) +
       report.expired +
       report.rejected.length +
-      removalFailures;
+      removalFailures +
+      conflicts;
 
     args.log?.("Browser cookie sync finished", {
       sourceId: source.sourceId,
@@ -270,6 +372,8 @@ export function createBrowserCookieSync(
       .then((run) => {
         lastRun = run;
 
+        if (run.ok && run.skipped === 0) lastCompleteAt = run.at;
+
         if (!run.ok)
           args.log?.("Browser cookie sync failed", {
             sourceId: source.sourceId,
@@ -288,22 +392,34 @@ export function createBrowserCookieSync(
     return current;
   }
 
-  const loaded = readState(args.statePath).then(
-    (value) => {
-      state = value;
-      void trigger();
-
-      return true;
-    },
-    () => {
+  async function loadSettings(start: boolean) {
+    try {
+      state = await readState(args.statePath);
+      proofs = await restoreComparisons(args.vault, state.source, state.sealed);
+      readiness = !start && state.source !== null ? "paused" : "ready";
+    } catch {
       args.log?.("Browser cookie sync settings could not be read");
 
-      return false;
-    },
-  );
+      return;
+    }
 
-  async function requireSettings() {
-    if (!(await loaded))
+    if (start) void trigger();
+  }
+
+  const loaded = loadSettings(true);
+  let recovery: Promise<void> | null = null;
+
+  async function requireSettings(retry = false) {
+    await loaded;
+
+    if (retry && readiness === "unavailable") {
+      recovery ??= loadSettings(false).finally(() => {
+        recovery = null;
+      });
+      await recovery;
+    }
+
+    if (readiness === "unavailable")
       throw new Error(
         "Could not read login sync settings. Existing settings have been preserved.",
       );
@@ -315,7 +431,11 @@ export function createBrowserCookieSync(
     await requireSettings();
     await inFlight;
     unschedule();
-    const next = { ...state, source };
+    const changed = owner(state.source) !== owner(source);
+
+    const next: CookieSyncState = changed
+      ? { version: 2, source, syncedCookieKeys: state.syncedCookieKeys }
+      : { ...state, source };
 
     try {
       await writeState(args.statePath, next);
@@ -327,6 +447,13 @@ export function createBrowserCookieSync(
     }
 
     state = next;
+
+    if (changed) {
+      proofs.clear();
+      lastCompleteAt = undefined;
+    }
+
+    readiness = "ready";
     lastRun = null;
 
     if (source !== null) await trigger();
@@ -336,7 +463,7 @@ export function createBrowserCookieSync(
 
   return {
     async status() {
-      await requireSettings();
+      await requireSettings(true);
 
       return snapshot();
     },
@@ -363,13 +490,14 @@ export function createBrowserCookieSync(
 
       if (state.source === null)
         throw new Error("Browser cookie sync is off; enable it first");
+      readiness = "ready";
       await trigger();
 
       return snapshot();
     },
     noteBrowserActivity() {
-      void loaded.then((ready) => {
-        if (!ready || pendingChange !== null) return;
+      void loaded.then(() => {
+        if (readiness !== "ready" || pendingChange !== null) return;
 
         if (
           state.source !== null &&

@@ -12,6 +12,9 @@ import {
 
 export const omnyoDesktopBrowserCookieSyncStatusSchema =
   desktopBrowserCookieSyncStatusSchema.extend({
+    conflicts: z.number().int().nonnegative().optional(),
+    lastCompleteAt: z.number().int().nonnegative().optional(),
+    paused: z.boolean().optional(),
     lastRun: desktopBrowserCookieSyncRunSchema
       .or(
         z
