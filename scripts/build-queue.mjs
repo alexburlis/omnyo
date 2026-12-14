@@ -22,6 +22,8 @@ import {
   resolveGitDirsSync,
 } from "./lib/build-cache.mjs";
 
+import { withBuildReservation } from "../plugins/storage-retention/src/storage-pressure.mjs";
+
 const execFileAsync = promisify(execFile);
 
 const PRIORITY_RANK = {
@@ -441,9 +443,20 @@ function resolveScopeOption(opts, priority, cwd, label) {
  */
 export async function withBuildQueue(options, fn) {
   const opts = typeof options === "function" ? {} : (options ?? {});
-  const callback = typeof options === "function" ? options : fn;
+  const task = typeof options === "function" ? options : fn;
 
-  if (typeof callback !== "function") {
+  const callback = (ticket) =>
+    withBuildReservation(
+      resolve(opts.cwd ?? process.cwd()),
+      opts.vmInstall,
+      () => {
+        opts.signal?.throwIfAborted();
+
+        return task(ticket);
+      },
+    );
+
+  if (typeof task !== "function") {
     throw new Error("withBuildQueue requires a callback function.");
   }
 
@@ -484,7 +497,9 @@ export async function withBuildQueue(options, fn) {
       lockState.owner?.ticketId === heldTicketId &&
       (await isRecordAlive(lockState.owner))
     ) {
-      return callback({
+      const nested = opts.vmInstall ? callback : task;
+
+      return nested({
         ticketId: heldTicketId,
         queueDir,
         reentrant: true,
@@ -695,6 +710,7 @@ function parseCliArgs(argv) {
   let pollMs = 150;
   let status = false;
   let json = false;
+  let vmInstall = false;
   let help = false;
   let commandArgs = [];
 
@@ -719,6 +735,8 @@ function parseCliArgs(argv) {
       json = true;
     } else if (arg === "--no-supersede") {
       supersedeScope = null;
+    } else if (arg === "--vm-install") {
+      vmInstall = true;
     } else if (arg === "--no-preempt") {
       preemptible = false;
     } else if (arg === "--label" || arg.startsWith("--label=")) {
@@ -782,6 +800,7 @@ function parseCliArgs(argv) {
     status,
     json,
     help,
+    vmInstall,
     commandArgs,
   };
 }
@@ -810,7 +829,9 @@ async function runCli() {
   const parsed = parseCliArgs(process.argv.slice(2));
 
   if (parsed.help) {
-    process.stdout.write(`${usage}\n`);
+    process.stdout.write(
+      `${usage}\nUse --vm-install to reserve temporary VM installation space under the local pressure policy.\n`,
+    );
 
     return;
   }
@@ -897,6 +918,7 @@ async function runCli() {
       {
         label,
         priority: parsed.priority,
+        vmInstall: parsed.vmInstall,
         supersedeScope: parsed.supersedeScope,
         preemptible: parsed.preemptible,
         timeoutMs: parsed.timeoutMs,

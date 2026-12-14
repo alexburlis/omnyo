@@ -149,6 +149,7 @@ async function fixture(
     homeDirectory,
     now: () => clock,
     inspectProcesses: async () => ({ kind: "idle" }),
+    volumeIdentity: async () => null,
     fault: options.fault,
   });
 
@@ -311,6 +312,7 @@ async function fixture(
       | "keep-until-released" = "keep-until-released",
     threadId = OWNER,
     requestKey = "fixture",
+    role: "verification" | "build" = "verification",
   ) {
     const state = await service.owner(
       {
@@ -319,7 +321,7 @@ async function fixture(
           disposition,
           requestKey,
           storage: {
-            role: "verification",
+            role,
             budgetBytes: 1024 ** 2,
             minimumFreeBytes: 1024 ** 2,
             restoreInputs: [],
@@ -1079,6 +1081,47 @@ it("skips terminal tickets and rotates fairly past a full batch of held owners",
   await f.service.reconcile();
   expect(f.factReads).toContain("thr_fixture_211");
   expect(f.factReads).not.toContain("thr_fixture_0");
+});
+
+it("reaches released disposable builds beyond the batch without skipping review or the restore window", async () => {
+  const f = await fixture();
+
+  const build = await f.release(
+    await f.allocate("disposable-when-owner-ends", OWNER, "build", "build"),
+  );
+
+  const busy = Array.from({ length: 105 }, (_, i): ManagedAllocation => ({
+    ...build,
+    id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+    ownerThreadId: OTHER,
+    phase: "kept",
+    grant: null,
+  }));
+
+  f.threads.set(OTHER, { ...f.threads.get(OTHER)!, queuedMessageCount: 1 });
+  f.overrideList([...busy, build]);
+  await f.service.reconcile();
+  expect((await f.native.managedList())[0]?.phase).toBe("proposed");
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 100000,
+  });
+  await f.host.api.storage.kv.set("managed-cleanup.reconcile-cursor.v1", null);
+  await f.service.reconcile();
+  const quarantined = (await f.native.managedList())[0]!;
+  expect(quarantined.phase).toBe("quarantined");
+  expect(
+    await f.host.api.storage.kv.get("managed-cleanup.reconcile-cursor.v1"),
+  ).toBe(`${HOST}/${busy[98]!.id}`);
+  f.overrideList([...busy, quarantined]);
+  f.setClock(1000 + MANAGED_HOLDING_MS - 1);
+  await f.service.reconcile();
+  expect((await f.native.managedList())[0]?.phase).toBe("quarantined");
+  f.setClock(1000 + MANAGED_HOLDING_MS);
+  await f.host.api.storage.kv.set("managed-cleanup.reconcile-cursor.v1", null);
+  await f.service.reconcile();
+  expect((await f.native.managedList())[0]?.phase).toBe("removed");
 });
 
 it("revokes an unarchived owner's quarantined grant beyond a full unrelated held batch", async () => {

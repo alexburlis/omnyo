@@ -1263,10 +1263,34 @@ export function createManagedService(
 
     const start = next < 0 ? 0 : next;
 
-    const selected = [
+    const rotation = [
       ...candidates.slice(start),
       ...candidates.slice(0, start),
-    ].slice(0, LIMIT);
+    ];
+
+    const priority = new Set(
+      rotation
+        .slice(1)
+        .filter(
+          (item) =>
+            item.disposition === "disposable-when-owner-ends" &&
+            item.storage?.role === "build" &&
+            item.grant !== null &&
+            item.hold === null &&
+            ((item.phase === "proposed" &&
+              state.policy.mode === "owner-approved") ||
+              item.phase === "approved" ||
+              (item.phase === "quarantined" &&
+                state.policy.automaticExpiry &&
+                item.purgeEligibleAt !== null &&
+                item.purgeEligibleAt <= now())),
+        )
+        .slice(0, 8),
+    );
+
+    const selected = rotation.filter((item) => !priority.has(item));
+    selected.splice(1, 0, ...priority);
+    selected.length = Math.min(selected.length, LIMIT);
 
     const results = new Map<string, ManagedAllocation>();
     let lastKey: string | null = null;
@@ -1284,6 +1308,11 @@ export function createManagedService(
       }
 
       lastKey = `${initial.hostId}/${initial.id}`;
+
+      if (priority.has(initial)) {
+        const first = rotation[0]!;
+        lastKey = `${first.hostId}/${first.id}`;
+      }
 
       let item =
         initial.hold?.code === "coordinator-hold"

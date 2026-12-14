@@ -55,8 +55,9 @@ owner unarchive invalidate prior removal approval. Restore and changed data cann
 reuse the same owner-end permission. A fresh native release or a genuinely new
 authoritative owner end is required.
 
-The storage role is `build`, `verification`, `render`, `source-snapshot`, or
-`temporary`. Each restore input records an immutable `reference` and `sha256`.
+Use `vm-install` for VM setup, including guests on another disk. Use `build`
+for disposable build outputs. Other roles are `verification`, `render`,
+`source-snapshot`, and `temporary`. Each restore input records an immutable `reference` and `sha256`.
 An explicit empty list means the producer declares no restore inputs. Admission
 measures the destination before the allocation request is written. This budget
 is not an operating-system quota. Inspection holds an exceeded budget and never
@@ -64,6 +65,12 @@ evicts files. Use native `budget-extend` with the exact allocation fields, a
 larger `budgetBytes`, and a reason before more production. The extension checks
 space and revokes prior removal approval. Legacy allocations without a storage
 declaration stay protected without an inferred budget or grant.
+
+With `~/.omnyo/storage-pressure.json` configured, the host accounts for
+outstanding managed budgets and concurrent queued jobs. VM installs reserve
+additional host temporary space. Pass `--vm-install` to the build queue for
+a VM command. A refusal leaves running jobs alone. Wait for closeout and check
+free space before retrying. Never shrink a budget to bypass a refusal.
 
 Native `release` also requires `closeout` with an `outcome` of `success`, `failure`,
 or `cancelled`, plus `retainedOutputs`. Each keeper names its absolute `path`,
