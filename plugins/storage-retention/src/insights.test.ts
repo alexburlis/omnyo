@@ -97,3 +97,67 @@ it("only measures fixed cache locations and refuses linked targets", async () =>
   });
   expect(await fs.readFile(file, "utf8")).toBe("owned by npm");
 });
+
+it("keeps the original timestamp and valid per-cache samples through ordinary and failed scans", () => {
+  let history = appendSample(undefined, "root", 10000, sample(0));
+  history = appendSample(history, "root", 10000, {
+    ...sample(hour),
+    caches: null,
+  });
+  history = appendSample(history, "root", 10000, {
+    ...sample(2 * hour),
+    caches: [{ name: "npm", allocatedBytes: null, error: "timeout" }],
+  });
+
+  const report = insights(
+    appendSample(history, "root", 10000, sample(3 * hour)),
+    names,
+  );
+
+  expect(report.changes.map((c) => [c.since, c.cacheGrowth])).toEqual([
+    [2 * hour, []],
+    [0, [{ name: "npm", delta: 12 }]],
+  ]);
+});
+
+it("retains separate successful baselines when only one cache can be read", () => {
+  const ok = (name: string, allocatedBytes: number) => ({
+    name,
+    allocatedBytes,
+    error: null,
+  });
+
+  const failed = (name: string) => ({
+    name,
+    allocatedBytes: null,
+    error: "held",
+  });
+
+  const first = appendSample(undefined, "root", 10000, {
+    ...sample(0),
+    caches: [ok("npm", 2), failed("pnpm")],
+  });
+
+  const next = appendSample(first, "root", 10000, {
+    ...sample(hour),
+    caches: [failed("npm"), ok("pnpm", 4)],
+  });
+
+  const ordinary = appendSample(next, "root", 10000, {
+    ...sample(2 * hour),
+    caches: null,
+  });
+
+  const current = appendSample(ordinary, "root", 10000, {
+    ...sample(3 * hour),
+    caches: [ok("npm", 7), ok("pnpm", 10)],
+  });
+
+  expect(
+    insights(current, names).changes.map((c) => [c.since, c.cacheGrowth]),
+  ).toEqual([
+    [2 * hour, []],
+    [hour, [{ name: "pnpm", delta: 6 }]],
+    [0, [{ name: "npm", delta: 5 }]],
+  ]);
+});

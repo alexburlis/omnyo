@@ -1081,8 +1081,16 @@ export function createStorage(
     return host({ hostId });
   }
 
-  async function startScan(hostId: string, includeCaches = false) {
+  const reconcileAfterScan = new Set<string>();
+
+  async function startScan(
+    hostId: string,
+    includeCaches = false,
+    reconcile = false,
+  ) {
     await requireHost(hostId, true);
+
+    if (reconcile) reconcileAfterScan.add(hostId);
 
     if (scans.get(hostId)?.state === "scanning") {
       if (includeCaches)
@@ -1282,7 +1290,8 @@ export function createStorage(
       } finally {
         if (scanRemovals.get(hostId) === removal) scanRemovals.delete(hostId);
 
-        if (completed) void cleanDevelopmentStorage(hostId);
+        if (reconcileAfterScan.delete(hostId) && completed)
+          void cleanDevelopmentStorage(hostId);
       }
     });
   }
@@ -1804,7 +1813,7 @@ export function createStorage(
           pendingDevelopmentCleanups.delete(next);
 
           try {
-            if (read(next) === null) await startScan(next);
+            if (read(next) === null) await startScan(next, false, true);
             else await removeMissingDevelopment(next, await acquire(next));
           } catch (error) {
             if (!lifecycle.signal.aborted)
@@ -1863,7 +1872,7 @@ export function createStorage(
   async function reconcileHostDevelopmentStorage(hostId: string) {
     try {
       if (lifecycle.signal.aborted || !(await devCleanupEnabled())) return;
-      await startScan(hostId);
+      await startScan(hostId, false, true);
     } catch (error) {
       if (!lifecycle.signal.aborted)
         api.log.warn(
@@ -1881,7 +1890,7 @@ export function createStorage(
 
     return trackJob(async () => {
       try {
-        if (await devCleanupEnabled()) await scanAll();
+        if (await devCleanupEnabled()) await scanAll(true);
       } catch (error) {
         if (!lifecycle.signal.aborted)
           api.log.warn(
@@ -1893,16 +1902,13 @@ export function createStorage(
     });
   }
 
-  async function scanAll() {
+  async function scanAll(reconcile = false) {
     lifecycle.signal.throwIfAborted();
     const machines = await api.sdk.hosts.list({ type: "persistent" });
 
     for (const machine of machines)
-      if (
-        machine.status === "connected" &&
-        scans.get(machine.id)?.state !== "scanning"
-      )
-        await startScan(machine.id);
+      if (machine.status === "connected")
+        await startScan(machine.id, false, reconcile);
 
     return hosts();
   }

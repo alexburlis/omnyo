@@ -282,3 +282,8 @@ threads without a unique location in the saved machine scans remain queued and
 recheck the inventory hourly without warning on every thread event. Scan the
 relevant machine to make its storage discoverable; manual clearing still reports
 an unresolved location rather than guessing a machine.
+
+Manual scans, including developer cache scans, only measure storage. Scheduled
+and checkout-triggered reconciliation own development cleanup. Growth reports
+retain the latest successful measurement for each cache in each six-hour
+window and show its actual timestamp.

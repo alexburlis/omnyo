@@ -49,10 +49,24 @@ export function appendSample(
 
   const windows = new Map<number, Sample>();
 
-  for (const sample of prior)
-    windows.set(Math.floor(sample.at / (6 * hour)), sample);
+  const cacheWindows = new Map<string, Sample>();
 
-  return { root, capacity, samples: [...windows.values(), current] };
+  for (const sample of prior) {
+    const window = Math.floor(sample.at / (6 * hour));
+    windows.set(window, sample);
+
+    for (const cache of sample.caches ?? [])
+      if (cache.allocatedBytes !== null)
+        cacheWindows.set(window + "/" + cache.name, sample);
+  }
+
+  const retained = new Set([...windows.values(), ...cacheWindows.values()]);
+
+  return {
+    root,
+    capacity,
+    samples: [...prior.filter((s) => retained.has(s)), current],
+  };
 }
 
 export const insightsSchema = z.object({
@@ -82,6 +96,25 @@ export function insights(
 
   if (last) baselines.add(last);
 
+  const newestFirst = [...previous].reverse();
+
+  for (const cache of current.caches ?? []) {
+    if (cache.allocatedBytes === null) continue;
+
+    const valid = newestFirst.filter((s) =>
+      s.caches?.some((c) => c.name === cache.name && c.allocatedBytes !== null),
+    );
+
+    if (valid[0]) baselines.add(valid[0]);
+
+    for (const target of [day, 7 * day]) {
+      const match = valid.find((s) => current.at - s.at >= target);
+
+      if (match && current.at - match.at <= target + 6 * hour)
+        baselines.add(match);
+    }
+  }
+
   for (const target of [day, 7 * day]) {
     const baseline = [...previous]
       .reverse()
@@ -94,47 +127,49 @@ export function insights(
   return {
     lowSpace: history.capacity > 0 && current.free < history.capacity / 10,
     caches: current.caches,
-    changes: [...baselines].map((base) => {
-      const before = new Map(base.projects);
+    changes: [...baselines]
+      .sort((a, b) => b.at - a.at)
+      .map((base) => {
+        const before = new Map(base.projects);
 
-      const caches = new Map(
-        base.caches?.map((c) => [c.name, c.allocatedBytes]),
-      );
+        const caches = new Map(
+          base.caches?.map((c) => [c.name, c.allocatedBytes]),
+        );
 
-      return {
-        since: base.at,
-        freeDelta: current.free - base.free,
-        threadDelta:
-          base.threads === null || current.threads === null
-            ? null
-            : current.threads - base.threads,
-        projects: (current.projects ?? [])
-          .flatMap(([id, bytes]) => {
-            const name = names.get(id);
+        return {
+          since: base.at,
+          freeDelta: current.free - base.free,
+          threadDelta:
+            base.threads === null || current.threads === null
+              ? null
+              : current.threads - base.threads,
+          projects: (current.projects ?? [])
+            .flatMap(([id, bytes]) => {
+              const name = names.get(id);
 
-            if (!name || !base.projects) return [];
+              if (!name || !base.projects) return [];
 
-            const delta = bytes - (before.get(id) ?? 0);
+              const delta = bytes - (before.get(id) ?? 0);
 
-            return delta > 0 ? [{ id, name, delta }] : [];
-          })
-          .sort((a, b) => b.delta - a.delta)
-          .slice(0, 5),
-        cacheGrowth: (current.caches ?? [])
-          .flatMap((cache) => {
-            const prev = caches.get(cache.name);
+              return delta > 0 ? [{ id, name, delta }] : [];
+            })
+            .sort((a, b) => b.delta - a.delta)
+            .slice(0, 5),
+          cacheGrowth: (current.caches ?? [])
+            .flatMap((cache) => {
+              const prev = caches.get(cache.name);
 
-            if (
-              prev == null ||
-              cache.allocatedBytes === null ||
-              cache.allocatedBytes <= prev
-            )
-              return [];
+              if (
+                prev == null ||
+                cache.allocatedBytes === null ||
+                cache.allocatedBytes <= prev
+              )
+                return [];
 
-            return [{ name: cache.name, delta: cache.allocatedBytes - prev }];
-          })
-          .sort((a, b) => b.delta - a.delta),
-      };
-    }),
+              return [{ name: cache.name, delta: cache.allocatedBytes - prev }];
+            })
+            .sort((a, b) => b.delta - a.delta),
+        };
+      }),
   };
 }

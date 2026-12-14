@@ -756,6 +756,7 @@ it("rescans only the machine that reconnected when development cleanup is on", a
   const fakeHome = await directory();
   const machineIds = ["host_a", "host_b", "host_c"];
   const scannedHostIds: string[] = [];
+  const inspections: string[] = [];
 
   const subscriptions = new Set<Parameters<PluginApi["sdk"]["subscribe"]>[0]>();
 
@@ -766,7 +767,13 @@ it("rescans only the machine that reconnected when development cleanup is on", a
       hostId: string;
       method: string;
     }) => {
-      if (call.method === "homeDirectory") return fakeHome;
+      if (call.method === "homeDirectory") {
+        inspections.push(call.hostId);
+
+        return fakeHome;
+      }
+
+      if (call.method === "inspectCaches") return [];
 
       if (call.method === "capacity") {
         scannedHostIds.push(call.hostId);
@@ -828,6 +835,18 @@ it("rescans only the machine that reconnected when development cleanup is on", a
       });
 
   await expect.poll(() => scannedHostIds).toEqual(["host_b"]);
+  await expect
+    .poll(() => inspections.filter((id) => id === "host_b").length)
+    .toBe(4);
+  inspections.length = 0;
+  await host.harness.callRpc("scanHost", {
+    hostId: "host_b",
+    includeCaches: true,
+  });
+  await expect
+    .poll(async () => (await readHostState(host, "host_b")).scan.state)
+    .toBe("idle");
+  expect(inspections).toEqual(["host_b"]);
 });
 
 it("deletes only large files from archived threads on scanned online machines, keeping small files, pinned and live threads", async () => {
