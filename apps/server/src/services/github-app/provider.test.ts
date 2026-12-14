@@ -202,6 +202,87 @@ describe("workspace GitHub App custody", () => {
     expect(store.audit).not.toHaveBeenCalled();
   });
 
+  it("accepts only live, ordered wakes for the built-in GitHub plugin and rechecks the account", async () => {
+    const store = storage();
+
+    const credential = () =>
+      JSON.stringify({
+        serverId: "s",
+        baseUrl: "https://omnyo.link",
+        credential: random(),
+      });
+
+    store.credential.mockResolvedValue(credential());
+
+    const cursor = {
+      after: 2,
+      highWater: 4,
+      streamId: "7:501:" + "a".repeat(32),
+      scopeId: "b".repeat(64),
+    };
+
+    const page = {
+      ...cursor,
+      nextCursor: 4,
+      verifiedUntil: Date.now() + 30_000,
+      reconcileRequired: false,
+      events: [
+        {
+          sequence: 3,
+          event: "issue_comment",
+          action: "edited",
+          repository: "sample/repo",
+          number: 3,
+          commentId: 9,
+        },
+      ],
+    };
+
+    const response = () => {
+      const { after: _after, ...body } = page;
+
+      return Response.json(body);
+    };
+
+    const transport = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input));
+        expect(init?.method).toBe("GET");
+        expect(url.pathname).toBe("/api/v1/github-app/events");
+        expect(url.searchParams.get("after")).toBe("2");
+
+        return response();
+      },
+    );
+
+    const integration = createIntegration(store, transport as typeof fetch);
+    expect(
+      integration.forPlugin("tasks", "builtin:tasks")?.events,
+    ).toBeUndefined();
+
+    const reader = integration.forPlugin(
+      "workspace-github",
+      "builtin:workspace-github",
+    )!;
+
+    expect(await reader.events!(cursor)).toMatchObject({
+      nextCursor: 4,
+      events: [{ commentId: 9 }],
+    });
+    page.events[0]!.sequence = 2;
+    await expect(reader.events!(cursor)).rejects.toThrow();
+    page.events[0]!.sequence = 3;
+    page.verifiedUntil = Date.now() - 1;
+    await expect(reader.events!(cursor)).rejects.toThrow();
+    page.verifiedUntil = Date.now() + 30_000;
+    transport.mockImplementationOnce(async () => {
+      store.credential.mockResolvedValue(credential());
+
+      return response();
+    });
+    await expect(reader.events!(cursor)).rejects.toThrow("changed");
+  });
+
   it("seals a custom RSA key outside the server archive and pins the repository identity", async () => {
     const dir = await mkdtemp(join(tmpdir(), "omnyo-github-vault-"));
     dirs.push(dir);

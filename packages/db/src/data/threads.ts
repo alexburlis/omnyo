@@ -1,3 +1,4 @@
+import { ordinaryThread } from "./bot-thread-access.js";
 import {
   getSqliteClient,
   prepareCachedQuery,
@@ -587,6 +588,7 @@ export function listThreadMentionRowsByIds(
     .innerJoin(projects, eq(projects.id, threads.projectId))
     .where(
       and(
+        ordinaryThread(db),
         inArray(threads.id, [...threadIds]),
         isNull(threads.deletedAt),
         isNull(projects.deletedAt),
@@ -1487,6 +1489,7 @@ function listThreadSearchMatchRows(
       WHERE threads.deleted_at IS NULL
         AND threads.visibility = 'visible'
         AND threads.plugin_home = 0
+        AND ${ordinaryThread(db)}
         ${args.ownerUserId !== undefined ? sql`AND threads.owner_user_id = ${args.ownerUserId}` : sql``}
         AND EXISTS (SELECT 1 FROM projects WHERE projects.id = threads.project_id AND projects.deleted_at IS NULL)
         ${everyTokenThreadFilter}
@@ -1845,7 +1848,16 @@ function prepareCountThreadsTotal(
     ? base.leftJoin(environments, eq(environments.id, threads.environmentId))
     : base;
 
-  return joined.where(countThreadsFilters(shape)).prepare();
+  return joined
+    .where(
+      and(
+        shape.includeHidden && !shape.hasOwnerUserId
+          ? undefined
+          : ordinaryThread(db),
+        countThreadsFilters(shape),
+      ),
+    )
+    .prepare();
 }
 
 function prepareCountThreadsGroups(
@@ -1871,7 +1883,14 @@ function prepareCountThreadsGroups(
       : base;
 
   return joined
-    .where(countThreadsFilters(shape))
+    .where(
+      and(
+        shape.includeHidden && !shape.hasOwnerUserId
+          ? undefined
+          : ordinaryThread(db),
+        countThreadsFilters(shape),
+      ),
+    )
     .groupBy(groupColumn)
     .prepare();
 }
@@ -2036,7 +2055,14 @@ function prepareThreadsWithPendingInteractionState(
   shape: ListThreadsShape,
 ) {
   let query = threadWithPendingInteractionBaseQuery(db)
-    .where(and(...buildListThreadsFilters(shape)))
+    .where(
+      and(
+        shape.includeHidden && !shape.hasOwnerUserId
+          ? undefined
+          : ordinaryThread(db),
+        ...buildListThreadsFilters(shape),
+      ),
+    )
     .orderBy(...buildListThreadsOrderBy(shape))
     .$dynamic();
 
@@ -2108,6 +2134,7 @@ export function hasActiveThreadAttention(
     .where(
       activeThreads(
         listedThread(),
+        ordinaryThread(db),
         ownerUserId !== undefined
           ? eq(threads.ownerUserId, ownerUserId)
           : undefined,
@@ -2129,7 +2156,9 @@ export function listThreadsWithPendingInteractionStateForProjects(
   }
 
   const rows = threadWithPendingInteractionBaseQuery(db)
-    .where(and(...buildListThreadsForProjectsFilters(options)))
+    .where(
+      and(ordinaryThread(db), ...buildListThreadsForProjectsFilters(options)),
+    )
     .orderBy(...buildListThreadsOrderBy(listThreadsShape(options)))
     .all();
 

@@ -80,8 +80,15 @@ describe("task thread lifecycle", () => {
     await registerLifecycle(fixture.api, fixture.store);
     expect(fixture.harness.sdk.callsTo("threads.get")).toEqual([]);
     expect(
-      fixture.store.tasks.getTaskThread(fixture.taskThreadId)?.liveStatus,
-    ).toBe("completed");
+      fixture.store.database
+        .prepare("SELECT live_status FROM task_threads WHERE id=?")
+        .get(fixture.taskThreadId),
+    ).toEqual({ live_status: "completed" });
+    expect(
+      fixture.store.tasks.getTaskThread(fixture.taskThreadId),
+    ).toBeUndefined();
+    expect(fixture.store.tasks.listComments(fixture.taskId)).toEqual([]);
+    expect(fixture.harness.realtimeSignals).toEqual([]);
     await fixture.harness.dispose();
   });
 

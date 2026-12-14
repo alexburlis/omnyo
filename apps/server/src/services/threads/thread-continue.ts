@@ -1,3 +1,4 @@
+import { assertOrdinaryThread } from "./bot-guard.js";
 import { OWNER_ACTOR, type InboxActor } from "../inbox/actor.js";
 import { assertInteractiveOnlyProviderAllowed } from "./interactive-only-provider.js";
 import {
@@ -300,6 +301,7 @@ function queuedRecoveryMessage(
       return `Automatic recovery is waiting while ${wait.hostName} is Away.`;
     case "interaction":
       return "Automatic recovery is waiting for your reply.";
+    case "bot-policy":
     case "plugin":
       return `Automatic recovery is held: ${wait.reason}`;
     case "server-update":
@@ -334,6 +336,7 @@ export async function continueThread(
   threadId: string,
   request: { now?: boolean; model?: string; actor?: InboxActor } = {},
 ): Promise<ThreadContinueResponse> {
+  assertOrdinaryThread(deps.db, threadId);
   const actor = request.actor ?? OWNER_ACTOR;
   const thread = getThread(deps.db, threadId);
 

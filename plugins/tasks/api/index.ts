@@ -85,10 +85,22 @@ export interface TasksApiStore {
 
 export function createStore(
   api: PluginApi,
-  options: { now?: () => Date } = {},
+  options: Parameters<typeof createTasksStore>[1] = {},
 ): TasksApiStore {
   const database = api.storage.database();
-  const tasks = createTasksStore(database, options);
+
+  const tasks = createTasksStore(database, {
+    ...options,
+    visible(id) {
+      const team = api.experimental_team;
+
+      return (
+        team != null &&
+        team.getThreadOwnerUserId(id) !== null &&
+        team.workAssignments?.canShareThread(id) !== false
+      );
+    },
+  });
 
   return {
     database,
@@ -174,7 +186,7 @@ export function createStore(
             LEFT JOIN tasks t
               ON t.project_id = p.id
               AND t.parent_task_id IS NULL
-            LEFT JOIN task_threads tt ON tt.task_id = t.id
+            LEFT JOIN shared_work_threads tt ON tt.task_id = t.id
             GROUP BY p.id
             ORDER BY p.name COLLATE NOCASE, p.id
           `,
@@ -663,21 +675,21 @@ async function listTaskPullRequests(
 
   const pullRequests = [...byUrl.values()].map((pullRequest) => ({
     ...pullRequest,
-    threadIds: [...pullRequest.threadIds].sort(
-      (left, right) => orderByThread(left) - orderByThread(right),
-    ),
+    threadIds: [...pullRequest.threadIds]
+      .filter(store.tasks.canShare)
+      .sort((left, right) => orderByThread(left) - orderByThread(right)),
   }));
 
   return {
-    pullRequests: pullRequests.sort((left, right) =>
-      right.updatedAt.localeCompare(left.updatedAt),
-    ),
+    pullRequests: pullRequests
+      .filter((pr) => pr.threadIds.length > 0)
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
     stored: store.work
       .listPullRequestsForTasks([taskId])
       .map(({ pr }) => workPullRequestView(store, pr)),
-    unavailableThreadIds: [...unavailable].sort(
-      (left, right) => orderByThread(left) - orderByThread(right),
-    ),
+    unavailableThreadIds: [...unavailable]
+      .filter(store.tasks.canShare)
+      .sort((left, right) => orderByThread(left) - orderByThread(right)),
   };
 }
 
@@ -1155,27 +1167,31 @@ export function registerHandlers(api: PluginApi, store: TasksApiStore) {
       const providerBadges = await resolveProviderBadges(api, threadInfo);
 
       return {
-        comments: comments.map((comment) => {
-          const info =
-            comment.kind === "agent" && comment.threadId !== null
-              ? threadInfo.get(comment.threadId)
-              : undefined;
+        comments: comments
+          .filter(
+            (c) => c.threadId === null || store.tasks.canShare(c.threadId),
+          )
+          .map((comment) => {
+            const info =
+              comment.kind === "agent" && comment.threadId !== null
+                ? threadInfo.get(comment.threadId)
+                : undefined;
 
-          return {
-            ...comment,
-            threadTitle: info?.title ?? null,
-            provider:
-              info === undefined
-                ? null
-                : (providerBadges.get(info.providerId) ?? {
-                    id: info.providerId,
-                    name: info.providerId,
-                    logoUrl: null,
-                    icon: null,
-                    strings: { iconTint: null },
-                  }),
-          };
-        }),
+            return {
+              ...comment,
+              threadTitle: info?.title ?? null,
+              provider:
+                info === undefined
+                  ? null
+                  : (providerBadges.get(info.providerId) ?? {
+                      id: info.providerId,
+                      name: info.providerId,
+                      logoUrl: null,
+                      icon: null,
+                      strings: { iconTint: null },
+                    }),
+            };
+          }),
       };
     },
     listAttachments(input) {
@@ -1302,6 +1318,7 @@ export function registerHandlers(api: PluginApi, store: TasksApiStore) {
 
       return {
         threads: threads
+          .filter((thread) => store.tasks.canShare(thread.id))
           .sort((left, right) => right.updatedAt - left.updatedAt)
           .slice(0, limit)
           .map((thread) => ({

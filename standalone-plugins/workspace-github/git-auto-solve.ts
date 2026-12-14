@@ -1,5 +1,8 @@
-import { spawn } from "node:child_process";
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { promisify } from "node:util";
+import { constants } from "node:fs";
+import { open, lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { experimental_killProcessesWithCwdUnder } from "@omnyo/plugin-sdk/host";
 import { z } from "zod";
@@ -77,6 +80,29 @@ export function resolvePrTitle(
   return fallbackTitle.slice(0, 190);
 }
 
+export function publicationPayload(
+  input: {
+    branch: string;
+    baseBranch: string;
+    title: string;
+    body: string;
+    draft: boolean;
+    allowWorkflowEdits: boolean;
+  },
+  files: string[],
+  subject: string,
+) {
+  const { body, draft } = applyLargeDiffGuard(files, input.draft, input.body);
+
+  return {
+    head: input.branch,
+    base: input.baseBranch,
+    title: resolvePrTitle(input.title, subject, input.allowWorkflowEdits),
+    body,
+    draft,
+  };
+}
+
 export function assertSafeChangedFiles(files: readonly string[]): void {
   for (const name of files) {
     if (
@@ -145,6 +171,7 @@ export function childEnvironment(platform: NodeJS.Platform = process.platform): 
     GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
     GIT_ATTR_NOSYSTEM: "1",
     GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_NO_LAZY_FETCH: "1",
   };
 
   for (const key of ["PATH", "TMPDIR", "LANG", "LC_ALL", "SystemRoot", "PATHEXT"]) {
@@ -374,6 +401,124 @@ async function resolveDefaultBaseBranch(
   if (head.exitCode === 0 && head.output.trim()) return head.output.trim();
 
   return "main";
+}
+
+async function inspectTogether<T extends readonly unknown[]>(reads: readonly [...T]) {
+  const outcomes = await Promise.allSettled(reads);
+
+  for (const entry of outcomes) if (entry.status === "rejected") throw entry.reason;
+
+  return Promise.all(reads);
+}
+
+export async function inspectEditSource(
+  source: string,
+  repository: string,
+  head: string,
+  signal: AbortSignal,
+) {
+  const [top, remote, actual] = await inspectTogether([
+    runGit(source, ["rev-parse", "--show-toplevel"], signal),
+    runGit(source, ["remote", "get-url", "origin"], signal),
+    runGit(source, ["rev-parse", "--verify", shaSchema.parse(head) + "^{commit}"], signal),
+  ]);
+
+  if (
+    (await realpath(source)) !== source ||
+    top !== source ||
+    githubRepoFromRemote(remote)?.toLowerCase() !== repository.toLowerCase() ||
+    actual !== head
+  )
+    throw new Error("The project checkout must have the verified pull request head.");
+}
+
+export async function placeEditCheckout(
+  source: string,
+  path: string,
+  head: string,
+  signal: AbortSignal,
+) {
+  await runGit(
+    source,
+    ["worktree", "add", "--no-checkout", "--detach", path, shaSchema.parse(head)],
+    signal,
+  );
+  const filters = await disabledFilterArgs(path, signal);
+  await runGit(path, [...filters, "read-tree", "--reset", "-u", head], signal);
+}
+
+// Placement owns provisioning and cleanup. Never switch or reset an existing checkout here.
+export async function prepareInvestigationHead(
+  input: {
+    sourcePath: string;
+    path: string;
+    identity: string;
+    placementId: string;
+    repository: string;
+    head: string;
+    setup: never[];
+  },
+  signal?: AbortSignal,
+) {
+  const { sourcePath, path, head, identity, placementId } = input;
+  shaSchema.parse(head);
+
+  const [source, root, entry] = await Promise.all([
+    realpath(sourcePath),
+    realpath(path),
+    lstat(path, { bigint: true }),
+  ]);
+
+  if (
+    input.setup.length ||
+    source === root ||
+    root !== path ||
+    !entry.isDirectory() ||
+    !placementId ||
+    [entry.dev, entry.ino, entry.birthtimeNs].join("-") !== identity
+  )
+    throw new Error("Review the isolated checkout and setup.");
+
+  const common = async (directory: string) =>
+    realpath(
+      resolve(directory, await runGit(directory, ["rev-parse", "--git-common-dir"], signal)),
+    );
+
+  const [sourceCommon, targetCommon, gitDir, top, remote, actual, filters] = await inspectTogether([
+    common(source),
+    common(root),
+    runGit(root, ["rev-parse", "--absolute-git-dir"], signal).then((value) => realpath(value)),
+    runGit(root, ["rev-parse", "--show-toplevel"], signal).then((value) => realpath(value)),
+    runGit(root, ["remote", "get-url", "origin"], signal),
+    runGit(root, ["rev-parse", "--verify", "HEAD^{commit}"], signal),
+    disabledFilterArgs(root, signal),
+  ]);
+
+  if (
+    sourceCommon !== targetCommon ||
+    gitDir === targetCommon ||
+    top !== root ||
+    githubRepoFromRemote(remote)?.toLowerCase() !== input.repository.toLowerCase() ||
+    actual !== head
+  )
+    throw new Error("The checkout does not match the reviewed pull request.");
+
+  const status = await runGit(
+    root,
+    [
+      ...filters,
+      "--no-optional-locks",
+      "status",
+      "--porcelain",
+      "--untracked-files=all",
+      "--ignored",
+    ],
+    signal,
+  );
+
+  if (status) throw new Error("Preserve local changes and review a clean checkout.");
+
+  return { path, head, identity, placementId };
 }
 
 export async function prepareWorktree(input: {
@@ -689,4 +834,128 @@ export async function cleanupWorktree(input: {
   }
 
   return { removed: true, preservedSha };
+}
+
+type PatchSource = {
+  path: string;
+  head: string;
+  files: string[];
+  privateDirectory: string;
+};
+
+async function requirePrivateDirectory(privateDirectory: string) {
+  const entry = await lstat(privateDirectory);
+
+  if (
+    !entry.isDirectory() ||
+    entry.mode & 0o077 ||
+    entry.uid !== process.getuid?.() ||
+    (await realpath(privateDirectory)) !== privateDirectory
+  )
+    throw new Error("Review patch retention and checkout identity.");
+}
+
+export async function readInvestigationPatch(privateDirectory: string, diffDigest: string) {
+  if (!/^[a-f0-9]{64}$/u.test(diffDigest)) throw new Error("Invalid patch digest.");
+  await requirePrivateDirectory(privateDirectory);
+
+  const file = await open(
+    resolve(privateDirectory, diffDigest + ".patch"),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+
+  try {
+    const stat = await file.stat();
+
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      stat.mode & 0o077 ||
+      stat.uid !== process.getuid?.() ||
+      stat.size < 1 ||
+      stat.size > 4 * 1024 * 1024
+    )
+      throw new Error("Retained patch unavailable.");
+    const bytes = await file.readFile();
+
+    if (createHash("sha256").update(bytes).digest("hex") !== diffDigest)
+      throw new Error("The retained patch changed.");
+
+    return bytes.toString("utf8");
+  } finally {
+    await file.close();
+  }
+}
+
+// Use a throwaway index and object directory. Keep both the shared index and object store unchanged.
+export async function captureInvestigationPatch(input: PatchSource) {
+  const { path, head, files, privateDirectory } = input;
+  shaSchema.parse(head);
+  await requirePrivateDirectory(privateDirectory);
+
+  if (
+    (await realpath(path)) !== path ||
+    privateDirectory === path ||
+    privateDirectory.startsWith(path + "/") ||
+    (await runGit(path, ["rev-parse", "HEAD"])) !== head
+  )
+    throw new Error("Review patch retention and checkout identity.");
+
+  const objects = await realpath(
+    resolve(path, await runGit(path, ["rev-parse", "--git-path", "objects"])),
+  );
+
+  const filters = await disabledFilterArgs(path);
+  const scratch = await mkdtemp(resolve(privateDirectory, "index-"));
+
+  try {
+    const env = {
+      ...childEnvironment(),
+      GIT_INDEX_FILE: resolve(scratch, "index"),
+      GIT_OBJECT_DIRECTORY: scratch,
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects),
+      GIT_NO_LAZY_FETCH: "1",
+    };
+
+    const git = async (...argv: string[]) => {
+      const { stdout } = await promisify(execFile)("git", safeGitArgs([...filters, ...argv]), {
+        cwd: path,
+        env,
+        maxBuffer: 4 * 1024 * 1024,
+        timeout: 15000,
+        encoding: "utf8",
+      });
+
+      return stdout;
+    };
+
+    await git("read-tree", head);
+    await git("add", "--all", "--", ".");
+    const tree = shaSchema.parse((await git("write-tree")).trim());
+    const diff = ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color"];
+    const names = (await git(...diff, "--name-only", "-z", head, tree)).split("\0").filter(Boolean);
+
+    if (!names.length || names.some((name) => !files.includes(name)))
+      throw new Error("The changes do not match the reviewed files.");
+    assertSafeChangedFiles(names);
+    const patch = await git(...diff, "--binary", head, tree);
+    assertSafeDiffContent(patch);
+
+    if (patch.includes("\uFFFD")) throw new Error("Cannot verify the patch encoding.");
+    const diffDigest = createHash("sha256").update(patch).digest("hex");
+    const target = resolve(privateDirectory, diffDigest + ".patch");
+    await writeFile(target, patch, { mode: 0o600, flag: "wx", flush: true }).catch(
+      async (error: NodeJS.ErrnoException) => {
+        if (
+          error.code !== "EEXIST" ||
+          (await readInvestigationPatch(privateDirectory, diffDigest)) !== patch
+        )
+          throw error;
+      },
+    );
+
+    return { kind: "patch" as const, tree, diffDigest, files: names };
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 }

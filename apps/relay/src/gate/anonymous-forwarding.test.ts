@@ -158,6 +158,52 @@ function firstHandler(
 }
 
 describe("anonymous path classification", () => {
+  it.each([
+    "/api/v1/plugins/omnyo--slack-bot/http/events",
+    "/api/v1/plugins/omnyo--linear-bot/http/webhook",
+    "/api/v1/plugins/automations/http/webhooks/build_4-A",
+  ])("forwards only bounded canonical POSTs to %s", async (path) => {
+    const request = { host: OWNER_HOST, path, method: "POST" };
+    const body = "signed\n bytes";
+
+    const response = await send(h.port, {
+      ...request,
+      body,
+      headers: { "webhook-signature": "fixture" },
+    });
+
+    expect(JSON.parse(response.body)).toMatchObject({
+      body,
+      path,
+      grant: "anonymous",
+      headers: { "webhook-signature": "fixture" },
+    });
+    expect(
+      (await send(h.port, { ...request, body: "a".repeat(65537) })).status,
+    ).toBe(413);
+    expect((await send(h.port, { ...request, method: "GET" })).status).toBe(
+      401,
+    );
+
+    for (const invalid of [
+      path + "/",
+      path + "/x",
+      path + ".",
+      path.replace("http/", "http/%61"),
+      path + "%2Fmore",
+      "/api/v1/plugins/slack-bot/http/events",
+      "/api/v1/plugins/linear-bot/http/webhook",
+      "/api/v1/plugins/automations/http/webhooks/" + "x".repeat(129),
+    ])
+      expect((await send(h.port, { ...request, path: invalid })).status).toBe(
+        401,
+      );
+
+    for (let i = 2; i < RELAY_RATE_LIMITS.webhookPerIp.limit; i++)
+      await h.deps.rateLimits.webhookPerIp.limit({ key: "198.51.100.7" });
+    expect((await send(h.port, request)).status).toBe(429);
+    expect(anonymousForwards()).toHaveLength(1);
+  });
   it("applies the existing anonymous request limit before forwarding a Sentry webhook", async () => {
     const request = {
       host: OWNER_HOST,

@@ -5,7 +5,13 @@ import type {
   PluginEventSourceFiring,
   PluginEventSourceProblem,
 } from "@omnyo/plugin-sdk";
-import { COMMAND_TIMEOUT_MS, waitSourcesHostContract } from "./contract.js";
+import { z } from "zod";
+import {
+  conditionRpc,
+  conditionResult,
+  COMMAND_TIMEOUT_MS,
+  waitSourcesHostContract,
+} from "./contract.js";
 import {
   commandOutcome,
   describeHttp,
@@ -62,7 +68,11 @@ async function bounded<T, R>(
   return results;
 }
 
-async function readCapped(response: Response, max: number): Promise<string> {
+async function readCapped(
+  response: Response,
+  max: number,
+  complete = false,
+): Promise<string> {
   const reader = response.body?.getReader();
 
   if (reader === undefined) return "";
@@ -71,18 +81,24 @@ async function readCapped(response: Response, max: number): Promise<string> {
   let text = "";
   let size = 0;
 
-  while (size < max) {
+  while (complete || size < max) {
     const { done, value } = await reader.read();
 
     if (done) break;
 
     size += value.byteLength;
+
+    if (complete && size > max) {
+      await reader.cancel();
+      throw new Error("The response exceeds the read limit.");
+    }
+
     text += decoder.decode(value, { stream: true });
   }
 
   await reader.cancel();
 
-  return text;
+  return complete ? text + decoder.decode() : text;
 }
 
 function validator<T>(parse: (target: string) => Parsed<T>) {
@@ -156,6 +172,7 @@ export function createWaitSourcesPlugin(
     async function checkHttp(
       target: string,
       signal: AbortSignal,
+      current?: () => Promise<boolean>,
     ): Promise<Outcome | null> {
       const parsed = parseHttpTarget(target);
 
@@ -169,10 +186,13 @@ export function createWaitSourcesPlugin(
         try {
           resolved = await lookup(hostName);
         } catch (error) {
-          if (signal.aborted) throw error;
+          if (signal.aborted || current) throw error;
 
           return null;
         }
+
+        if (current && !resolved.length)
+          throw new Error("The read target is unavailable.");
 
         if (resolved.some((entry) => isBlockedIpAddress(entry.address))) {
           return {
@@ -184,6 +204,9 @@ export function createWaitSourcesPlugin(
       }
 
       try {
+        if (current && !(await current()))
+          throw new Error("The condition changed.");
+
         const response = await fetch(parsed.value.url, {
           redirect: "error",
           signal: AbortSignal.any([
@@ -196,7 +219,7 @@ export function createWaitSourcesPlugin(
         const body =
           parsed.value.text === null
             ? ""
-            : await readCapped(response, HTTP_BODY_MAX);
+            : await readCapped(response, HTTP_BODY_MAX, !!current);
 
         if (parsed.value.text === null) await response.body?.cancel();
 
@@ -204,11 +227,117 @@ export function createWaitSourcesPlugin(
 
         return result === null ? null : { target, result };
       } catch (error) {
-        if (signal.aborted) throw error;
+        if (signal.aborted || current) throw error;
 
         return null;
       }
     }
+
+    api.rpc.register(
+      conditionRpc,
+      {
+        async bot_condition(request, ctx) {
+          const caller = ctx.experimental_caller;
+
+          if (
+            caller.kind !== "plugin" ||
+            caller.pluginId !== "automations" ||
+            ctx.callerSurface !== "plugin" ||
+            ctx.experimental_callerUser
+          )
+            throw new Error("A condition requires the Automations service.");
+          const { condition, expires } = request;
+          const signal = ctx.experimental_signal;
+
+          const current = async () => {
+            const authorized = await api.sdk.plugins.callRpc({
+              pluginId: "automations",
+              method: "bot_condition_current",
+              input: request,
+              outputSchema: z.boolean(),
+              signal,
+            });
+
+            return authorized && Date.now() < expires;
+          };
+
+          try {
+            if (Date.now() >= expires) return "expired";
+
+            if (!(await current())) return "unavailable";
+
+            if (condition.family === "http") {
+              const outcome = await checkHttp(
+                condition.target,
+                signal,
+                current,
+              );
+
+              if (Date.now() >= expires) return "expired";
+
+              return outcome === null
+                ? "false"
+                : "problem" in outcome
+                  ? "failed"
+                  : "met";
+            }
+
+            if (condition.family === "host") {
+              if (!/^[A-Za-z0-9_-]{1,64}$/u.test(condition.target))
+                return "failed";
+              const state = await machines(signal)(condition.target);
+
+              return state === "unknown"
+                ? "unavailable"
+                : state === "connected"
+                  ? "met"
+                  : "false";
+            }
+
+            const parsed =
+              condition.family === "file"
+                ? parseFileTarget(condition.target)
+                : null;
+
+            if (parsed && !parsed.ok) return "failed";
+
+            const hostId =
+              condition.family === "command"
+                ? condition.hostId
+                : parsed?.value.hostId;
+
+            if (!hostId || (await machines(signal)(hostId)) !== "connected")
+              return "unavailable";
+
+            if (!(await current())) return "unavailable";
+
+            if (condition.family === "command")
+              return await api.sdk.plugins.callRpc({
+                pluginId: "automations",
+                method: "bot_condition_run",
+                input: request,
+                outputSchema: conditionResult,
+                signal,
+              });
+
+            if (!parsed) return "failed";
+
+            const facts = await host.call(
+              "stat",
+              { path: parsed.value.value },
+              { hostId, signal, timeoutMs: 15000 },
+            );
+
+            return fileResult(parsed.value, facts) === null ? "false" : "met";
+          } catch (error) {
+            if (signal.aborted) throw error;
+
+            return Date.now() >= expires ? "expired" : "unavailable";
+          }
+        },
+      },
+      { experimental_discoverable: false },
+    );
 
     api.experimental_eventSources.register({
       family: "http",

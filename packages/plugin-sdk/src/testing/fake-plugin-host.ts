@@ -439,6 +439,8 @@ export interface FakePluginBehaviorDrivers {
       experimental_caller?: ExperimentalPluginRpcCaller;
       callerSurface?: ExperimentalPluginCallerSurface;
       experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
+      experimental_humanActionContext?: ExperimentalPluginRpcHandlerContext["experimental_humanActionContext"];
+      experimental_maintenanceCaller?: ExperimentalPluginRpcHandlerContext["experimental_maintenanceCaller"];
       signal?: AbortSignal;
     },
   ): Promise<unknown>;
@@ -449,6 +451,8 @@ export interface FakePluginBehaviorDrivers {
       experimental_caller?: ExperimentalPluginRpcCaller;
       callerSurface?: ExperimentalPluginCallerSurface;
       experimental_callerUser?: ExperimentalPluginRpcCallerUser | null;
+      experimental_humanActionContext?: ExperimentalPluginRpcHandlerContext["experimental_humanActionContext"];
+      experimental_maintenanceCaller?: ExperimentalPluginRpcHandlerContext["experimental_maintenanceCaller"];
       signal?: AbortSignal;
       schema?: { parse(value: unknown): T };
     },
@@ -1805,6 +1809,11 @@ function createFakePluginHostInternal(
 
         return persistentState.teamMembers.map((member) => ({ ...member }));
       },
+      threadKind(threadId) {
+        assertLive();
+
+        return this.getThreadOwnerUserId(threadId) === null ? null : "ordinary";
+      },
       getThreadOwnerUserId(threadId) {
         assertLive();
 
@@ -2159,6 +2168,14 @@ function createFakePluginHostInternal(
         result = await record.handler(validatedInput as never, {
           experimental_caller: options.experimental_caller ?? {
             kind: "client",
+          },
+          get experimental_maintenanceCaller() {
+            return options.experimental_maintenanceCaller ?? null;
+          },
+          get experimental_humanActionContext() {
+            return options.experimental_caller?.kind === "plugin"
+              ? null
+              : options.experimental_humanActionContext;
           },
           experimental_callerUser: options.experimental_callerUser ?? null,
           callerSurface:

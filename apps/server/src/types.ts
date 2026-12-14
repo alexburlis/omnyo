@@ -47,6 +47,7 @@ export interface ServerRuntimeConfig {
 }
 
 export interface AppDeps {
+  workerQuestions?: import("./services/interactions/bot-worker-questions.js").WorkerQuestions;
   commandCatalogs: ProjectCommandCatalogs;
   commandMetadata: ServerCommandMetadata;
   config: ServerRuntimeConfig;

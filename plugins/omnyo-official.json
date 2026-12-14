@@ -243,6 +243,10 @@
     "category": "tasks-and-workflows",
     "screenshots": []
   },
+  "slack-bot": {
+    "category": "tasks-and-workflows",
+    "screenshots": []
+  },
   "smart-queues": {
     "category": "tasks-and-workflows",
     "screenshots": []
@@ -257,6 +261,10 @@
   },
   "leftover-processes": {
     "category": "utilities",
+    "screenshots": []
+  },
+  "linear-bot": {
+    "category": "tasks-and-workflows",
     "screenshots": []
   },
   "local-voice": {

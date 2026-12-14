@@ -1,4 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { and, eq, ne } from "drizzle-orm";
+import {
+  environmentRepoMembers as members,
+  projectRepoMembers as sources,
+} from "@omnyo/db";
+import {
+  assertPublicWorkspaceRoots,
+  workspaceRootsOverlap,
+} from "./public-workspace-roots.js";
 import {
   CONTENT_SEARCH_TTL_MS,
   type ContentSearchOperation,
@@ -14,8 +23,45 @@ import { callHostOnlineRpc } from "../hosts/online-rpc.js";
 import { ApiError } from "../../errors.js";
 
 interface Target {
+  id?: string;
   hostId: string;
   path: string;
+}
+
+function searchableRoot(deps: AppDeps, target: Target) {
+  const { id, hostId, path } = target;
+  assertPublicWorkspaceRoots(deps, hostId, [path]);
+
+  const checkouts = deps.db
+    .select({
+      parent: members.environmentId,
+      checkout: members.checkoutId,
+      path: members.path,
+      source: sources.source,
+    })
+    .from(members)
+    .leftJoin(sources, eq(members.id, sources.id))
+    .where(and(eq(members.hostId, hostId), ne(members.state, "retired")))
+    .all();
+
+  for (const member of checkouts) {
+    if (member.checkout === id && member.path === path) continue;
+
+    if (
+      member.parent === id ||
+      workspaceRootsOverlap(deps, hostId, path, member.path) ||
+      (member.source &&
+        member.source !== path &&
+        workspaceRootsOverlap(deps, hostId, path, member.source))
+    )
+      throw new ApiError(
+        409,
+        "invalid_request",
+        "Select a verified repository before searching.",
+      );
+  }
+
+  return target;
 }
 
 interface Binding extends Target {
@@ -82,7 +128,16 @@ export async function workspaceContentSearch(
   byServer.set(deps.hub, jobs);
   const { operation } = request;
   const previous = jobs.get(key);
-  const { path, hostId } = resolve();
+  let target: Target;
+
+  try {
+    target = searchableRoot(deps, resolve());
+  } catch (error) {
+    if (previous) dispose(deps, previous);
+    throw error;
+  }
+
+  const { path, hostId } = target;
 
   const reply = (result: ContentSearchResult) => ({
     root: path,
@@ -152,7 +207,7 @@ export async function workspaceContentSearch(
     const result = await send(deps, job, operation);
 
     if (job.cancelled) return reply({ kind: "cancelled" });
-    const current = resolve();
+    const current = searchableRoot(deps, resolve());
 
     if (
       current.hostId !== hostId ||

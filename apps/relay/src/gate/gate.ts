@@ -27,6 +27,7 @@ import {
   type VisitorGrant,
 } from "../contracts.js";
 import { clientAddressKey } from "../net/client-ip.js";
+import { signedPluginWebhook } from "@omnyo/server-contract/signed-plugin-webhooks";
 import { readBoundedRequestBody } from "../net/http-helpers.js";
 import { BEARER_REJECTED_ACTION } from "../prune.js";
 import { tunnelOfflineResponse } from "../tunnel/offline.js";
@@ -212,7 +213,7 @@ const PREVIEW_CAPABILITY_PATH = /^\/preview-content\/[^/]+\/[^/]+(?:\/.*)?$/u;
 
 const MACHINE_API_PATH = /^\/(?:internal(?:\/.*)?|api\/v1(?:\/.*)?)$/u;
 
-export const SENTRY_WEBHOOK_MAX_BYTES = 1024 * 1024;
+export { SENTRY_WEBHOOK_MAX_BYTES } from "@omnyo/server-contract/signed-plugin-webhooks";
 
 const FAILED_BEARER_BLOCK_MS = 60_000;
 
@@ -2276,11 +2277,9 @@ export function createGate(options: GateOptions): Gate {
 
     const method = request.method;
 
-    if (
-      target === null &&
-      method === "POST" &&
-      pathname === "/api/v1/plugins/sentry/http/webhook"
-    ) {
+    const webhook = signedPluginWebhook(method, pathname);
+
+    if (target === null && webhook) {
       if (
         !(await rateLimits.webhookPerIp.limit({ key: meta.clientIp })).success
       )
@@ -2295,10 +2294,7 @@ export function createGate(options: GateOptions): Gate {
 
       if (budget.spent()) return budgetSpentResponse("preview_budget_reached");
 
-      const upload = await readBoundedRequestBody(
-        request,
-        SENTRY_WEBHOOK_MAX_BYTES,
-      );
+      const upload = await readBoundedRequestBody(request, webhook.maxBytes);
 
       if (!upload.ok) {
         if (upload.bytesRead > 0) budget.add(upload.bytesRead);

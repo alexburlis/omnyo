@@ -67,6 +67,21 @@ describe("bundled plugin task graph", () => {
     ).not.toContain("omnyo-app/package.json");
   });
 
+  it("stages the current Canvas codec before loading the registered Luna sources", () => {
+    const server = turbo.tasks["@omnyo/server#test"];
+    expect(server.dependsOn).toContain("omnyo-plugin-canvas#test:prepare");
+    expect(turbo.tasks["omnyo-plugin-canvas#test:prepare"].cache).toBe(false);
+    expect(turbo.tasks["omnyo-plugin-canvas#test"].dependsOn).toContain(
+      "test:prepare",
+    );
+    expect(server.inputs).toEqual(
+      expect.arrayContaining([
+        "$TURBO_ROOT$/plugins/team-chat/**",
+        "$TURBO_ROOT$/standalone-plugins/canvas/**",
+      ]),
+    );
+  });
+
   it("keeps every workspace plugin typecheck and test task in sync with turbo.json", () => {
     const actual = Object.fromEntries(
       Object.entries(turbo.tasks)

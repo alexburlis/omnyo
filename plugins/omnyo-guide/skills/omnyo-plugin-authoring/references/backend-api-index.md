@@ -16,6 +16,10 @@ Read the installed declarations for exact current signatures.
 - `experimental_cliJsonOption`
 - `experimental_cliOutput`
 - `experimental_withCliError`
+- `experimental_getHttpHumanActionContext` reads the current
+  `ExperimentalHumanActionContext` through `OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY`.
+  It returns null without a resolver. Recheck after asynchronous work and
+  verify approval for the specific action separately.
 - `experimental_requirePluginCaller`
 - `experimental_guardRpcHandlers`
 - `experimental_errorMessage`
@@ -116,8 +120,67 @@ Read the installed declarations for exact current signatures.
 - `PluginEnvironments` — `api.experimental_environments`: `register` +
   `recheck` (see backend-events.md, environment providers)
 - `PluginServerAccess` — `api.experimental_serverAccess.register`
+- `InvestigationApi` — Core limits `api.experimental_investigations` to the verified Automations, Tasks and Workspace GitHub plugins. `InvestigationOwner` binds private or Work attempts to the assignment. `InvestigationIssuer` verifies the selected `InvestigationCheck` against its `InvestigationWatch`. Core checks `InvestigationAccess` and the interactive owner before accepting an `InvestigationAction` and returning a private `InvestigationView`. Owners append `investigationMigration` to their stores. The `investigationView` schema validates the response. Automations applies `investigationCallbackMigration` and checks access again before showing an `InvestigationUpdate` in the private home.
+- `RuleWatch` lists check streams, completed attempts and whether coverage is complete. `InvestigationRule` ties an approved event to its owner, watch, head, check, expiry and optional file and test. Use `InvestigationApi.runEvent` with the original request ID and `lookup` set to `true` to recover a `RuleResult`. An unknown outcome keeps the request on hold.
+- `BotSubmissionApi` — Core reserves `api.experimental_botSubmissions` for verified Automations callers. Private Ask uses the protected, included route. Unverified routes stay closed. `lookupReceipt` checks the caller and original intent.
+- `api.experimental_botRuns` lets the owner inspect usage and request a pause in Automations. A stop request stays pending until the host confirms it.
+- `ProtectedPoolRoute` — Account Pooler checks `api.experimental_botRoute` for the authenticated session before routing and sending a model request. A hold prevents forwarding.
+- `api.experimental_nativeExclusions` supplies Chat Importer with the current reader's exclusions for a specific host. An unavailable check blocks discovery and import.
+- Core derives the read-only `PluginAgentToolContext.protectionScope` from the invoking thread. Ordinary threads receive `null`. Plugins cannot use this field to grant access.
+- `TeamFactHead`, `TeamFact`, `TeamFactChange` and `TeamFacts` support explicit member knowledge through the verified Memory owner. Only a selected fact reaches a question.
+- `TeamQuestionSlot` binds a public room question to one future review. `TeamSlotOwner` uses the existing Automations clock and receipt store.
+- `TeamBotOwner` supplies assignments and grants through `api.experimental_team.registerBotOwner` in verified Automations only.
+- `TeamBotRuntime` is available only to the trusted Team Chat instance through
+  `api.experimental_team.bots`. Its `TeamBotRooms` binding verifies membership
+  and selected messages. Use the member's current `membershipGeneration`,
+  including zero, and the `TeamBotRoom` join epoch.
+- `TeamBotScope` binds a member and optional room to a `TeamBotAssignment`,
+  allowed operations, context and expiry. A `TeamBotGrant` records that scope
+  and its revision. A `TeamBotWithdrawal` fences the affected grants.
+- `TeamBotRequest` carries the authorized question and optional selected excerpt.
+  `TeamBotResult` returns the current state or a revisioned private answer.
 - `ExperimentalPluginTeamApi` — `api.experimental_team`: `listMembers` returns active synced workspace team members
+- `WorkPublicationSources` lets the active Tasks plugin review a `WorkPublicationTarget`.
+  Automations provides active project profiles. Workspace GitHub verifies selected
+  check attempts and provides only public links. These reads cannot launch a worker.
+- `WorkAssignmentCore` is available only to the active Tasks plugin through
+  `api.experimental_team.workAssignments`. It validates each `WorkAttemptBinding`
+  before binding a thread and again before an action. A `WorkTransfer` identifies
+  the task, generation and transfer being reserved, fenced or activated.
+  Before closing a linked task, Tasks calls `reviewHolds` to check for open
+  questions, approvals and waits. Shared Work details omit private thread IDs.
+- Workspace GitHub needs a separate `github.reviews.read` grant for review
+  comments. `reviewWorkers` offers only eligible read-only workers for the
+  watched commit. `reviewWork` checks the current assignment. For a private
+  watch without a linked task, `reviewDeployment` checks the source revision
+  and verified merge before returning deployment evidence.
 - `ExperimentalPluginTeamMember` — `{ userId, githubLogin, displayName, handle, avatarUrl, role }` row returned by `api.experimental_team.listMembers`
+- `PrivateWorkers` connects the active Automations worker registry to Workflows
+  and Side Chat through `api.experimental_botSources.workers`. Side Chat uses
+  `PrivateSelectionCore` to submit the exact reviewed span or look up its receipt.
+- `WorkerReader` identifies the authenticated caller. A `WorkerScope` pins the
+  project, origin and `WorkerAssignment`. `WorkerCore` checks the
+  `ReviewedWorkerStep` and `WorkerReview` before accepting a `WorkerRequest`.
+- `WorkerLookup` distinguishes an absent request from an uncertain outcome.
+  Reuse the original `WorkerReceipt` and its pending `WorkerWait` on retries.
+- `BotSourceDirectory` — `api.experimental_botSources` lets an eligible source
+  plugin register one `BotSourceAdapter` for scoped reads. The current Automations
+  owner can inspect a `BotSourceRegistration`, check the grant session and
+  register a `BotSourceReader`. Only the active issuer can request its own read.
+  The bundled Memory issuer uses `knowledge` for current assignments, protected
+  thread identity and exact message selections. Automations supplies assignment
+  revisions and creation consent through `registerReader`. Core checks project access
+  on each read. Memory registers private recall and verified checks through
+  `knowledge.registerPrivateRecall`. Each turn uses the active registration.
+  Workspace GitHub uses `githubWatch` to list and recheck private pull request
+  grants. Each refresh still needs a scoped read. A watch cannot start a worker.
+- `BotEvidenceOwner` checks the current assignment and authorized sources for a private suggestion. `WorkEvidenceOwner` verifies a Work reference in the same scope and checks whether Work already accepted the decision.
+- `BotSourceScope` identifies the assignment, audience, account, resource,
+  operation and rule. Return `BotSourceEvidence` with the connection status
+  and expiry. Keep credentials and read results in the source plugin.
+- `BotSourceCall` binds a read to a reviewed grant and connection revision.
+  Recheck access and call `authorize` at the read boundary. Deduplicate by
+  `operationKey` across restarts. Reconcile an interrupted read before retrying.
 - `PluginEventSources` — `api.experimental_eventSources.register` (see
   backend-event-sources.md)
 - `PluginEventSourceDeclaration` — family, label, key format, examples,
@@ -374,7 +437,17 @@ Read the installed declarations for exact current signatures.
 - `ThreadChatProps`
 - `UrlLinkProps`
 
+## Caller and view context
+
+- `experimental_getHttpHumanActionContext` reads the request's `ExperimentalHumanActionContext` using `OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY`.
+- `experimental_useViewStateSlot` returns an `ExperimentalViewStateSlot` for the current plugin view. `experimental_useWindowOpenItems` returns `ExperimentalWindowOpenItems` for the current window.
+- `ExperimentalAppOpenIntent` describes what to open. `ExperimentalPageBreadcrumb` describes a link in page navigation.
+- `ExperimentalProjectSidebarRowState` and `ExperimentalProjectSidebarSummaryBadge` describe the project sidebar row and its summary.
+- `PluginRequestError` carries a request error ID and reason.
+
 ## MCP elicitation
+
+- `experimental_createMcpUrlElicitationCoordinator` creates a `McpUrlElicitationCoordinator`. Use `experimental_canonicalMcpUrlElicitationKey` for request identity. `McpUrlElicitationDispatchArgs`, `McpUrlElicitationDecision` and `McpUrlElicitationShortCircuitReason` describe dispatch, the decision and why a request stopped early.
 
 - `McpFormField`, `McpFormContent`, and `McpFormValidation` describe form
   fields, submitted answers, and validation results.
@@ -447,6 +520,10 @@ Read the installed declarations for exact current signatures.
   any of the given directories, before removing them; one process listing per
   call
 - `experimental_nativeRootsHostContract`
+- `experimental_privateAskHostContract` binds a private Codex turn to its reviewed request, deadline and verified directory. The host returns a tool-free request for Core to check before sending through Account Pooler.
+- `experimental_launchBotAttempt` checks the host and directory fence before starting a protected worker. Pass the caller's abort signal and await the worker's exit before releasing its workspace.
+- `experimental_investigationHostContract` checks a project source and head, prepares an isolated checkout and applies a reviewed local edit. It returns patch and test evidence without publishing.
+- `experimental_privateWorkspaceHostContract` uses a `ProtectedDirectoryKey` to bind a private directory to its host, workspace, project, assignment, generation, audience and operation. `protectedEmpty` returns a `ProtectedDirectory` with the verified path and identity. Pass that result to `retireProtectedEmpty`, which checks ownership and refuses to remove a changed or nonempty directory.
 - `experimental_nativeRootsResolveInputSchema`
 - `experimental_nativeRootsResolveOutputSchema`
 - `experimental_readProcessIdentity` — a PID's command line and start time,

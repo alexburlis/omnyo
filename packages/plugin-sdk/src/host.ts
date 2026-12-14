@@ -38,6 +38,16 @@ export {
   type ExperimentalVendorPluginRootsArgs,
 } from "./vendor-plugin-roots.js";
 
+export { launchBotAttempt as experimental_launchBotAttempt } from "@omnyo/process-utils/bot-attempt";
+
+export {
+  experimental_privateAskHostContract,
+  experimental_investigationHostContract,
+  experimental_privateWorkspaceHostContract,
+  type ProtectedDirectoryKey,
+  type ProtectedDirectory,
+} from "./private-workspace-contract.js";
+
 export { experimental_killProcessesWithCwdUnder } from "./kill-processes.js";
 
 export {

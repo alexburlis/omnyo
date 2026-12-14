@@ -1,3 +1,5 @@
+export * from "./bot-submission.js";
+
 export * from "./context-snapshot.js";
 
 export * from "./claude-profile.js";

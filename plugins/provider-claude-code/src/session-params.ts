@@ -158,6 +158,33 @@ function buildInternalSessionParams(
   };
 }
 
+// INVARIANT: Ambient Claude sessions can restore a different permission mode on ExitPlanMode.
+function requireOrdinarySession(options: ClaudeCanonicalExecutionOptions) {
+  if (
+    "executionConfinement" in options ||
+    (options.providerOptions &&
+      "executionConfinement" in options.providerOptions)
+  )
+    throw new Error("Use an isolated investigation session.");
+}
+
+export function investigationClaudeOptions(model: string) {
+  return {
+    model,
+    permissionMode: "plan" as const,
+    allowedTools: [],
+    tools: [],
+    disallowedTools: ["ExitPlanMode", "Agent", "Bash", "Edit", "Write"],
+    settingSources: [],
+    mcpServers: {},
+    strictMcpConfig: true,
+    persistSession: false,
+    allowDangerouslySkipPermissions: false,
+    maxTurns: 1,
+    env: {},
+  };
+}
+
 const claudeProviderOptionsSchema = z
   .object({
     claudeCodePermissionMode: z.literal("plan").optional(),
@@ -195,6 +222,8 @@ interface BuildClaudeSessionParamsArgs {
 export function buildClaudeSessionParams(
   args: BuildClaudeSessionParamsArgs,
 ): Record<string, unknown> {
+  requireOrdinarySession(args.options);
+
   const providerOptions = claudeProviderOptionsSchema.parse(
     args.options.providerOptions ?? {},
   );
@@ -249,6 +278,8 @@ interface BuildClaudeTurnParamsArgs {
 export function buildClaudeTurnParams(
   args: BuildClaudeTurnParamsArgs,
 ): Record<string, unknown> {
+  requireOrdinarySession(args.options);
+
   const providerOptions = claudeProviderOptionsSchema.parse(
     args.options.providerOptions ?? {},
   );

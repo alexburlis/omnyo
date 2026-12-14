@@ -282,6 +282,34 @@ export const TEAM_CHAT_MIGRATIONS: string[] = [
     PRIMARY KEY (message_id, user_id)
   )`,
   `ALTER TABLE team_profiles ADD COLUMN membership_generation INTEGER`,
+  `ALTER TABLE channels ADD COLUMN bot_generation INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE channel_members ADD COLUMN bot_epoch TEXT`,
+  `UPDATE channel_members SET bot_epoch=lower(hex(randomblob(16)))`,
+  `CREATE TRIGGER bot_join_epoch AFTER INSERT ON channel_members BEGIN
+    UPDATE channel_members SET bot_epoch=lower(hex(randomblob(16)))
+      WHERE channel_id=NEW.channel_id AND user_id=NEW.user_id;
+  END`,
+  `CREATE TABLE team_bot_withdrawals (
+    id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, generation INTEGER NOT NULL,
+    member_id TEXT, epoch TEXT, requested_at INTEGER NOT NULL,
+    phase TEXT NOT NULL CHECK(phase IN ('prepared','detached','done'))
+  )`,
+  `CREATE INDEX team_bot_pending ON team_bot_withdrawals(channel_id,member_id) WHERE phase='prepared'`,
+  `ALTER TABLE messages ADD COLUMN bot_handle TEXT`,
+  `CREATE TABLE team_bot_requests (
+    id TEXT PRIMARY KEY, member_id TEXT NOT NULL, review_id TEXT NOT NULL,
+    grant_id TEXT NOT NULL, revision INTEGER NOT NULL, digest TEXT NOT NULL,
+    question_id TEXT UNIQUE REFERENCES messages(id),
+    source_id TEXT REFERENCES messages(id), source_digest TEXT,
+    UNIQUE (member_id,review_id)
+  )`,
+  `CREATE INDEX team_bot_history ON team_bot_requests(grant_id,revision,member_id)`,
+  `CREATE TABLE team_bot_replies (
+    request_id TEXT PRIMARY KEY REFERENCES team_bot_requests(id),
+    answer_revision TEXT NOT NULL, excerpt TEXT NOT NULL, review_id TEXT NOT NULL UNIQUE,
+    state TEXT NOT NULL CHECK(state IN ('pending','declined','posted')),
+    message_id TEXT UNIQUE REFERENCES messages(id), decided_by TEXT, decided_at INTEGER
+  )`,
 ];
 
 export function openTeamChatDatabase(api: PluginApi): Database.Database {

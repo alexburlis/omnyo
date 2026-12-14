@@ -70,12 +70,25 @@ export const DELEGATION_RPC_ACCESS = {
   [Method in keyof typeof delegationRpcContract]: AccessRule;
 };
 
+export const PUBLICATION_ACCESS = {
+  workLinear: "interactive",
+  workChoices: "interactive",
+  workReview: "interactive",
+  workAccept: "interactive",
+  workResume: "interactive",
+  workReceipt: "interactive",
+} as const;
+
 export const SERVER_RPC_ACCESS = { ping: "open" } as const;
 
+export const BOT_EVIDENCE_ACCESS = { botEvidenceSlice: "interactive" } as const;
+
 export const ALL_RPC_ACCESS = {
+  ...BOT_EVIDENCE_ACCESS,
   ...TASKS_RPC_ACCESS,
   ...DELEGATION_RPC_ACCESS,
   ...SERVER_RPC_ACCESS,
+  ...PUBLICATION_ACCESS,
 } as const;
 
 export const OWNER_ACTIONS: Readonly<Record<string, string>> = {

@@ -6,6 +6,14 @@ Read the installed declarations for exact current signatures.
 
 ## `@omnyo/plugin-sdk/provider-bridge`
 
+Use `experimental_createMcpUrlElicitationCoordinator` to coordinate concurrent
+URL prompts. `McpUrlElicitationCoordinator` accepts
+`McpUrlElicitationDispatchArgs` with a scope key, server, URL and callbacks.
+`experimental_canonicalMcpUrlElicitationKey` identifies equivalent requests.
+Classify the response with `McpUrlElicitationDecision`. A
+`McpUrlElicitationShortCircuitReason` explains when a previous decline or the
+acceptance limit prevents a new prompt.
+
 Context breakdowns are optional snapshots on `contextWindow` deltas:
 
 - `contextSnapshotSchema` validates capture time, provider session/turn identity,

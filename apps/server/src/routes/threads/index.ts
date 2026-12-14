@@ -17,7 +17,8 @@ export function registerThreadRoutes(
   app: Hono,
   deps: AppDeps,
   maintenance: Pick<ServerMaintenance, "getRuntimeId">,
-  plugins?: Pick<PluginService, "readThreadBootstrap">,
+  plugins?: Pick<PluginService, "readThreadBootstrap"> &
+    Partial<Pick<PluginService, "resolveRpcCaller">>,
 ): void {
   registerThreadCommentRoutes(app, deps);
   registerThreadContinueRoutes(app, deps);
@@ -26,7 +27,7 @@ export function registerThreadRoutes(
   registerThreadDataRoutes(app, deps, maintenance);
   registerThreadInteractionRoutes(app, deps);
   registerThreadTabRoutes(app, deps);
-  registerThreadAttentionRoutes(app, deps);
+  registerThreadAttentionRoutes(app, deps, plugins?.resolveRpcCaller);
   registerThreadWorkRoutes(app, deps);
   registerThreadCommandProofRoutes(app, deps);
 }

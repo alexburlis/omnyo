@@ -202,6 +202,9 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   /** Legacy Settings window only: hands an app route back to the main window. */
   openApplicationRoute?(path: string): void;
   browser: OmnyoDesktopBrowserApi;
+  readOrcaRole?(
+    selectionId?: string,
+  ): Promise<{ selectionId: string; text: string } | null>;
   takeWorkflowImport?(): Promise<WorkflowImportReference | null>;
   onWorkflowImport?(listener: () => void): () => void;
   getServerChoices?(): Promise<OmnyoDesktopServerChoice[]>;

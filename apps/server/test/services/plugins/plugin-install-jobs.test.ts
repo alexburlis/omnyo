@@ -3,7 +3,6 @@ import {
   pluginInstallJobListResponseSchema,
   pluginInstallJobStartResponseSchema,
   type InstalledPlugin,
-  type PluginInstallJob,
 } from "@omnyo/server-contract";
 import {
   commitInstall,
@@ -224,16 +223,31 @@ describe("plugin install routes", () => {
         await response.json(),
       );
 
-      let listed: PluginInstallJob | undefined;
-      await vi.waitFor(async () => {
-        const list = await h.app.request(`${BASE}/api/v1/plugins/install-jobs`);
-        listed = pluginInstallJobListResponseSchema
-          .parse(await list.json())
-          .jobs.find((candidate) => candidate.id === job.id);
-        expect(listed?.state).toBe("succeeded");
+      const listed = await vi.waitUntil(
+        async () => {
+          const list = await h.app.request(
+            `${BASE}/api/v1/plugins/install-jobs`,
+          );
+
+          const current = pluginInstallJobListResponseSchema
+            .parse(await list.json())
+            .jobs.find((candidate) => candidate.id === job.id);
+
+          return current &&
+            ["succeeded", "failed", "cancelled"].includes(current.state)
+            ? current
+            : undefined;
+        },
+        { timeout: 10_000 },
+      );
+
+      expect(listed).toMatchObject({
+        state: "succeeded",
+        plugin: { id: "keep-awake" },
       });
-      expect(listed).toMatchObject({ plugin: { id: "keep-awake" } });
-      expect(notify).toHaveBeenCalledWith(["plugin-install-jobs-changed"]);
+      expect(notify).toHaveBeenCalledWith(["plugin-install-jobs-changed"], {
+        kind: "owner",
+      });
     });
   });
 

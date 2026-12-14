@@ -1,7 +1,14 @@
-import { randomUUID } from "node:crypto";
+import { checkWorkAttempt } from "../threads/work-assignments.js";
+import {
+  workerQuestionAccess,
+  visibleQuestion,
+  questionId,
+  type QuestionAuthority,
+} from "./bot-worker-questions.js";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   createQueuedThreadMessageInTransaction,
+  isPrivateBotThread,
   getQueuedThreadMessage,
   getThread,
   listThreadQuestions,
@@ -92,12 +99,31 @@ function answeringIdentity(
 }
 
 export function threadAttentionSnapshot(
-  deps: Pick<AppDeps, "db" | "hub">,
+  deps: Pick<AppDeps, "db" | "hub" | "workerQuestions">,
   ownerUserId?: string,
+  privateAccess = false,
 ) {
+  const visible = ({ threadId }: { threadId: string }) => {
+    const binding = deps.workerQuestions?.binding(threadId);
+
+    return binding
+      ? privateAccess && binding.current
+      : privateAccess || !isPrivateBotThread(deps.db, threadId);
+  };
+
   return {
-    questions: listThreadQuestions(deps.db, undefined, false, ownerUserId),
-    callbacks: listThreadCallbacks(deps.db, undefined, ownerUserId),
+    questions: listThreadQuestions(
+      deps.db,
+      undefined,
+      false,
+      ownerUserId,
+    ).filter(
+      (q) =>
+        visible(q) && visibleQuestion(deps.workerQuestions, q.threadId, q.id),
+    ),
+    callbacks: listThreadCallbacks(deps.db, undefined, ownerUserId).filter(
+      visible,
+    ),
   };
 }
 
@@ -106,17 +132,73 @@ export async function executeAttentionCommand(
   threadId: string,
   command: AttentionCommand,
   actor: InboxActor,
+  authority?: QuestionAuthority,
 ): Promise<ThreadAttentionResult> {
   const thread = getThread(deps.db, threadId);
 
   if (!thread || thread.deletedAt !== null)
     throw new ApiError(404, "invalid_request", "Chat not found");
 
+  const worker = workerQuestionAccess(
+    deps.workerQuestions,
+    threadId,
+    command,
+    actor,
+    authority,
+  );
+
+  const resolvedQuestionViews = (questions: readonly ThreadQuestion[]) => {
+    if (!worker?.owner.confirmDelivery) return [...questions];
+    const ids = new Set(questions.map((q) => q.id));
+
+    return listThreadQuestions(deps.db, threadId, true).filter((q) =>
+      ids.has(q.id),
+    );
+  };
+
+  const protectedThread = isPrivateBotThread(deps.db, threadId);
+
+  const checkOwner = () => {
+    if (
+      protectedThread &&
+      (actor.kind !== "owner" ||
+        authority?.kind !== "interactive" ||
+        !authority.verified())
+    )
+      ownerOnly("Confirm with the owner in Omnyo.");
+  };
+
+  if (protectedThread) {
+    const origin =
+      authority?.kind === "native" &&
+      authority.invokingThreadId === threadId &&
+      actor.kind === "thread" &&
+      actor.threadId === threadId;
+
+    if (
+      command.action === "answer" ||
+      command.action === "answers" ||
+      command.action === "skip" ||
+      !origin
+    )
+      checkOwner();
+
+    if (
+      (command.action === "open" &&
+        command.questions.some((q) => q.delegable)) ||
+      (command.action === "update" && command.question.delegable)
+    )
+      ownerOnly("Private questions cannot be delegated.");
+  }
+
   if (thread.archivedAt !== null)
     conflict("Questions and callbacks belong to a visible, unarchived chat");
 
   if (command.action === "open") {
-    const ownerThread = resolveQuestionOwnerThread(deps, thread);
+    const ownerThread =
+      worker || protectedThread
+        ? null
+        : resolveQuestionOwnerThread(deps, thread);
 
     if (ownerThread !== null) {
       const delivered = await queueChildThreadQuestion(deps, {
@@ -166,6 +248,8 @@ export async function executeAttentionCommand(
 
     changedQuestions = deps.db.transaction(
       (tx) => {
+        worker?.check();
+
         const open = tx
           .select()
           .from(threadQuestions)
@@ -218,7 +302,8 @@ export async function executeAttentionCommand(
             tx
               .insert(threadQuestions)
               .values({
-                id: `question_${randomUUID()}`,
+                id: questionId(threadId, worker?.fence),
+                workBinding: checkWorkAttempt(deps.db, threadId, tx),
                 threadId,
                 revision: 1,
                 question: JSON.stringify(question),
@@ -311,14 +396,19 @@ export async function executeAttentionCommand(
           ]
         : command.answers,
       answeringIdentity(actor, command.delegation),
+      () => {
+        checkOwner();
+        worker?.check();
+      },
+      worker,
     );
 
     if (resolution.retried) {
       if (resolution.delivery !== null)
-        await dispatchQuestionAnswer(deps, resolution.delivery);
+        await dispatchQuestionAnswer(deps, resolution.delivery, worker);
 
       return {
-        questions: resolution.questions,
+        questions: resolvedQuestionViews(resolution.questions),
         callbacks: listThreadCallbacks(deps.db, threadId),
         cleared: false,
         callbackMarker: null,
@@ -351,6 +441,9 @@ export async function executeAttentionCommand(
 
     if (current.state !== "open")
       conflict(`The question is already ${current.state}`);
+
+    if (worker?.owner.confirmDelivery && current.queuedMessageId)
+      conflict("The worker has an answer awaiting confirmation.");
 
     if (
       command.action === "update" &&
@@ -398,42 +491,51 @@ export async function executeAttentionCommand(
       });
     }
 
+    worker?.check();
+
     const identity = and(
       eq(threadQuestions.id, current.id),
       eq(threadQuestions.revision, command.revision),
       eq(threadQuestions.state, "open"),
     );
 
-    const updated =
-      command.action === "update"
-        ? deps.db
-            .update(threadQuestions)
-            .set({
-              question: JSON.stringify(command.question),
-              key: command.question.key,
-              mode: command.question.mode,
-              ...(alreadyObsolete ? { state: "withdrawn" } : {}),
-              revision: current.revision + 1,
-              updatedAt: Date.now(),
-            })
-            .where(identity)
-            .returning()
-            .get()
-        : deps.db
-            .update(threadQuestions)
-            .set({
-              state: command.action === "skip" ? "skipped" : "withdrawn",
-              updatedAt: Date.now(),
-            })
-            .where(identity)
-            .returning()
-            .get();
+    const updated = deps.db.transaction(
+      (tx) => {
+        checkWorkAttempt(deps.db, threadId, tx, [current.id]);
+
+        return command.action === "update"
+          ? tx
+              .update(threadQuestions)
+              .set({
+                question: JSON.stringify(command.question),
+                key: command.question.key,
+                mode: command.question.mode,
+                ...(alreadyObsolete ? { state: "withdrawn" } : {}),
+                revision: current.revision + 1,
+                updatedAt: Date.now(),
+              })
+              .where(identity)
+              .returning()
+              .get()
+          : tx
+              .update(threadQuestions)
+              .set({
+                state: command.action === "skip" ? "skipped" : "withdrawn",
+                updatedAt: Date.now(),
+              })
+              .where(identity)
+              .returning()
+              .get();
+      },
+      { behavior: "immediate" },
+    );
 
     if (!updated) conflict("Question changed during submission");
     changedQuestions = [toThreadQuestion(updated)];
   }
 
   notifyThreadAttentionChanged(deps, threadId);
+  worker?.owner.changed?.(threadId);
 
   if (delivery !== null) {
     const accepted = delivery;
@@ -447,11 +549,16 @@ export async function executeAttentionCommand(
           }),
         { behavior: "immediate" },
       );
-    await dispatchQuestionAnswer(deps, accepted);
+    await dispatchQuestionAnswer(deps, accepted, worker);
+
+    if (worker?.owner.confirmDelivery)
+      notifyThreadAttentionChanged(deps, threadId);
   }
 
   return {
-    questions: changedQuestions,
+    questions: resolvedQuestionViews(changedQuestions).filter((q) =>
+      visibleQuestion(deps.workerQuestions, threadId, q.id),
+    ),
     callbacks: listThreadCallbacks(deps.db, threadId),
     cleared,
     callbackMarker,
@@ -473,7 +580,8 @@ function matchesResolution(
 
   return resolution.answer === null
     ? question.state === "skipped"
-    : question.state === "answered" &&
+    : (question.state === "answered" ||
+        (question.state === "open" && question.queuedMessageId !== null)) &&
         JSON.stringify(question.answer) === JSON.stringify(resolution.answer);
 }
 
@@ -507,7 +615,8 @@ function firstDelivery(
   return (
     questions.find(
       (question) =>
-        question.state === "answered" && question.queuedMessageId !== null,
+        (question.state === "answered" || question.state === "open") &&
+        question.queuedMessageId !== null,
     ) ?? null
   );
 }
@@ -517,6 +626,8 @@ async function resolveQuestions(
   thread: { id: string; status: string },
   entries: readonly QuestionResolution[],
   answeredBy: ThreadQuestionAnsweredBy,
+  recheck: () => void,
+  worker: ReturnType<typeof workerQuestionAccess>,
 ): Promise<{
   questions: ThreadQuestion[];
   delivery: ThreadQuestion | null;
@@ -583,25 +694,58 @@ async function resolveQuestions(
   ) {
     const questions = current.map(({ question }) => question);
 
-    return { questions, delivery: firstDelivery(questions), retried: true };
+    return deps.db.transaction(
+      (tx) => {
+        recheck();
+        checkWorkAttempt(
+          deps.db,
+          thread.id,
+          tx,
+          resolutions.map((r) => r.id),
+        );
+
+        return { questions, delivery: firstDelivery(questions), retried: true };
+      },
+      { behavior: "immediate" },
+    );
   }
 
   for (const { question, resolution } of current) {
     if (question.state !== "open")
       conflict(`The question is already ${question.state}`);
 
+    if (worker?.owner.confirmDelivery && question.queuedMessageId)
+      conflict("The worker has an answer awaiting confirmation.");
+
     if (resolution.answer !== null)
       validateQuestionAnswer(question, resolution.answer);
   }
 
-  const execution = current.some(({ resolution }) => resolution.answer !== null)
-    ? await buildExecutionOptions(deps, {}, { threadId: thread.id })
-    : null;
+  const protectedReply = isPrivateBotThread(deps.db, thread.id);
+
+  const hasAnswer = current.some(
+    ({ resolution }) => resolution.answer !== null,
+  );
+
+  const execution =
+    !protectedReply && !worker && hasAnswer
+      ? await buildExecutionOptions(deps, {}, { threadId: thread.id })
+      : null;
 
   const text = questionAnswerMessage(current, answeredBy);
 
   const questions = deps.db.transaction(
     (tx) => {
+      recheck();
+
+      if (protectedReply !== isPrivateBotThread(tx, thread.id))
+        conflict("Private destination changed.");
+      checkWorkAttempt(
+        deps.db,
+        thread.id,
+        tx,
+        resolutions.map((r) => r.id),
+      );
       const latest = read(tx);
       const settled: ThreadQuestion[] = [];
 
@@ -622,30 +766,42 @@ async function resolveQuestions(
         conflict("Question changed during submission; reload and retry");
 
       const queue =
-        execution === null
-          ? null
-          : createQueuedThreadMessageInTransaction(tx, {
+        worker && hasAnswer
+          ? worker.owner.enqueue(tx, {
               threadId: thread.id,
-              content: [{ type: "text", text, mentions: [] }],
-              model: execution.model,
-              reasoningLevel: execution.reasoningLevel,
-              permissionMode: execution.permissionMode,
-              serviceTier: execution.serviceTier,
-              waitingOn:
-                thread.status === "stopping"
-                  ? { kind: "stopping" }
-                  : { kind: "thread-busy" },
-              sendAt: null,
-              payload: { kind: "inline" },
-              systemNotice:
-                answeredBy.kind === "plugin"
-                  ? messageSourceNotice(
-                      { kind: "plugin", pluginId: answeredBy.pluginId },
-                      null,
-                    )
-                  : null,
-            });
+              fence: worker.fence,
+              text,
+              questions: resolutions.map(({ id, revision }) => ({
+                id,
+                revision,
+              })),
+            })
+          : execution === null
+            ? null
+            : createQueuedThreadMessageInTransaction(tx, {
+                threadId: thread.id,
+                content: [{ type: "text", text, mentions: [] }],
+                model: execution.model,
+                reasoningLevel: execution.reasoningLevel,
+                permissionMode: execution.permissionMode,
+                serviceTier: execution.serviceTier,
+                waitingOn:
+                  thread.status === "stopping"
+                    ? { kind: "stopping" }
+                    : { kind: "thread-busy" },
+                sendAt: null,
+                payload: { kind: "inline" },
+                systemNotice:
+                  answeredBy.kind === "plugin"
+                    ? messageSourceNotice(
+                        { kind: "plugin", pluginId: answeredBy.pluginId },
+                        null,
+                      )
+                    : null,
+              });
 
+      if (worker && hasAnswer && (!queue?.id || queue.threadId !== thread.id))
+        conflict("Worker answer destination changed.");
       const now = Date.now();
 
       return resolutions.map(({ id, answer }) =>
@@ -653,12 +809,12 @@ async function resolveQuestions(
           tx
             .update(threadQuestions)
             .set(
-              answer === null || queue === null
+              answer === null
                 ? { state: "skipped", updatedAt: now }
                 : {
-                    state: "answered",
+                    state: worker?.owner.confirmDelivery ? "open" : "answered",
                     answer: JSON.stringify(answer),
-                    queuedMessageId: queue.id,
+                    queuedMessageId: queue?.id ?? null,
                     answeredBy: JSON.stringify(answeredBy),
                     updatedAt: now,
                   },
@@ -672,7 +828,7 @@ async function resolveQuestions(
     { behavior: "immediate" },
   );
 
-  if (execution !== null)
+  if (execution !== null || (worker && hasAnswer))
     deps.hub.notifyThread(
       thread.id,
       ["queue-changed"],
@@ -685,14 +841,33 @@ async function resolveQuestions(
 async function dispatchQuestionAnswer(
   deps: AppDeps,
   question: ThreadQuestion,
+  worker: ReturnType<typeof workerQuestionAccess>,
 ): Promise<void> {
   const queuedMessageId = question.queuedMessageId;
 
-  if (
-    queuedMessageId === null ||
-    getQueuedThreadMessage(deps.db, queuedMessageId) === null
-  )
-    return;
+  if (!queuedMessageId) return;
+  checkWorkAttempt(deps.db, question.threadId, deps.db, [question.id]);
+
+  if (worker) {
+    worker.check();
+    const queued = getQueuedThreadMessage(deps.db, queuedMessageId);
+
+    if (!queued || (queued.claimedAt !== null && !worker.owner.confirmDelivery))
+      return;
+
+    if (queued.threadId !== question.threadId)
+      conflict("Worker answer destination changed.");
+
+    return worker.owner.dispatch(
+      question.threadId,
+      queuedMessageId,
+      worker.fence,
+    );
+  }
+
+  if (isPrivateBotThread(deps.db, question.threadId)) return;
+
+  if (getQueuedThreadMessage(deps.db, queuedMessageId) === null) return;
 
   try {
     await sendQueuedMessageNow(deps, {

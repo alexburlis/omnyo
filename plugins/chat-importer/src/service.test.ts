@@ -308,6 +308,38 @@ describe("ProjectPlanner", () => {
 });
 
 describe("buildPreview", () => {
+  it("omits unavailable chats before counting, planning projects or reporting diagnostics", () => {
+    const scan = scanOf([
+      summary({
+        title: "hidden title",
+        cwd: "/hidden/location",
+        firstPrompt: "hidden prompt",
+      }),
+    ]);
+
+    const preview = buildPreview({
+      hostId: "host-1",
+      hosts: [],
+      days: 2,
+      nowMs: NOW,
+      projects: [],
+      claims: claimIndex({ codex: [], "claude-code": [] }),
+      isVisible: () => false,
+      scan: {
+        ...scan,
+        dropped: [
+          { providerId: "claude-code", reason: "unreadable", count: 1 },
+        ],
+      },
+    });
+
+    expect(preview.chats).toEqual([]);
+    expect(preview.newProjects).toEqual([]);
+    expect(preview.counts.found).toBe(0);
+    expect(preview.dropped).toEqual([]);
+    expect(JSON.stringify(preview)).not.toContain("hidden");
+  });
+
   it("sorts by last message, counts by provider and lists only ready rows' projects", () => {
     const scan: ScanOutput = {
       roots: context.roots,
@@ -337,6 +369,7 @@ describe("buildPreview", () => {
     };
 
     const preview = buildPreview({
+      isVisible: () => true,
       hostId: "host-1",
       hosts: [{ id: "host-1", name: "Mac", connected: true }],
       days: 2,
@@ -393,6 +426,7 @@ describe("buildPreview", () => {
 describe("copies of Omnyo chats", () => {
   it("files a fork of a claimed session under the Omnyo chat that claims it", () => {
     const preview = buildPreview({
+      isVisible: () => true,
       hostId: "host-1",
       hosts: [],
       days: 2,
@@ -467,6 +501,7 @@ describe("copies of Omnyo chats", () => {
 describe("symlinked project folders", () => {
   it("matches a chat in the real folder to a project added through a symlink", () => {
     const preview = buildPreview({
+      isVisible: () => true,
       hostId: "host-1",
       hosts: [],
       days: 2,

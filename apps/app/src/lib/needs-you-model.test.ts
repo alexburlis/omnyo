@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   countNeedsYou,
   reconcileNeedsYouReviews,
+  lunaReviewLinks,
   type NeedsYouRow,
 } from "./needs-you-model";
 
@@ -28,6 +29,38 @@ function review(
 }
 
 describe("Needs you review ownership", () => {
+  it("only opens a visible owner review in Luna through the reconciled project and issuer", () => {
+    const work = { ...review("work"), projectId: "one" };
+    const github = { ...review("github"), projectId: "two" };
+
+    const links = [
+      { projectId: "one", ...work.experimental_review! },
+      { projectId: "two", ...github.experimental_review! },
+    ];
+
+    const visible = (rows: NeedsYouRow[], scope = links) =>
+      lunaReviewLinks(reconcileNeedsYouReviews(rows), scope);
+
+    const active = visible([github, work]);
+    expect(active).toHaveLength(1);
+    expect(JSON.stringify(active)).not.toContain("work review");
+    active[0]!.open();
+    expect(work.open).toHaveBeenCalledOnce();
+    expect(github.open).not.toHaveBeenCalled();
+    expect(
+      visible([
+        github,
+        {
+          ...work,
+          experimental_review: { ...work.experimental_review!, archived: true },
+        },
+      ]),
+    ).toEqual([]);
+    expect(visible([work, github])).toHaveLength(1);
+    expect(visible([work, github], [links[1]!])).toEqual([]);
+    expect(visible([github], [links[0]!])).toEqual([]);
+    expect(visible([{ ...work, projectId: null }])).toEqual([]);
+  });
   it.each([true, false])(
     "prefers Work regardless of source order (%s)",
     (workFirst) => {
@@ -46,6 +79,35 @@ describe("Needs you review ownership", () => {
         bySpace: { work: 1, tools: 0 },
       });
       expect(rows).toEqual(workFirst ? [work, github] : [github, work]);
+    },
+  );
+
+  it.each([true, false])(
+    "does not compare first observation to an archived GitHub update (%s)",
+    (workFirst) => {
+      const archived = { ...review("github", { archived: true }), since: 20 };
+      const observed = review("work");
+
+      const decision = {
+        ...observed,
+        kind: "action" as const,
+        experimental_review: undefined,
+      };
+
+      const failure = {
+        ...observed,
+        kind: "failed" as const,
+        experimental_review: undefined,
+      };
+
+      expect(
+        reconcileNeedsYouReviews([
+          ...(workFirst ? [observed, archived] : [archived, observed]),
+          decision,
+          failure,
+        ]),
+      ).toEqual([observed, decision, failure]);
+      expect(observed.open).not.toHaveBeenCalled();
     },
   );
 

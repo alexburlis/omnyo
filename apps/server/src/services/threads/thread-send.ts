@@ -1,4 +1,8 @@
+import { assertOrdinaryThread } from "./bot-guard.js";
+import { checkWorkAttempt } from "./work-assignments.js";
+import { writerBusy } from "../terminals/native-writer.js";
 import {
+  nativeWriterHeld,
   getEnvironment,
   getThread,
   requireThreadLifecycleEventApplied,
@@ -467,6 +471,9 @@ function appendAndQueueSendThreadMessageInTransaction({
 
   const request = db.transaction(
     (tx) => {
+      assertOrdinaryThread(tx, thread.id);
+
+      if (nativeWriterHeld(tx, [thread.id], true)) writerBusy();
       assertThreadHostAcceptsWork(tx, thread, undefined, hub);
       beforeAppendInTransaction?.({
         kind: "turn",
@@ -553,6 +560,10 @@ export async function sendThreadMessage(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: SendThreadMessageArgs,
 ): Promise<void> {
+  assertOrdinaryThread(deps.db, args.thread.id);
+
+  if (nativeWriterHeld(deps.db, [args.thread.id], true)) writerBusy();
+
   if (isStandaloneBuiltinClearCommand(args.payload.input)) {
     const beforeAppendInTransaction = args.beforeAppendInTransaction;
     await clearThreadContext(deps, {
@@ -867,6 +878,8 @@ async function sendThreadMessageWithoutContextClear(
         }
       : await prepareReadyThreadTurnCommand(deps, commandArgs);
 
+    checkWorkAttempt(deps.db, thread.id);
+
     const queuedRequest = appendAndQueueSendThreadMessageInTransaction({
       ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),
       beforeAppendInTransaction: (acceptance) => {
@@ -986,6 +999,8 @@ async function sendThreadMessageWithoutContextClear(
     preparedCommand,
     requestId,
   });
+
+  checkWorkAttempt(deps.db, thread.id);
 
   const queuedRequest = appendAndQueueSendThreadMessageInTransaction({
     ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),

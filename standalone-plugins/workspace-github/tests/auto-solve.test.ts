@@ -12,6 +12,63 @@ import {
 import { discoveryContract } from "../host-contract.js";
 import plugin from "../server.js";
 
+function machineCall(
+  harness: ReturnType<typeof createFakePluginHost>["harness"],
+  method: string,
+  input: GithubAutoSolveInvocation,
+) {
+  return harness.behavior.callRpc(method, input, {
+    experimental_caller: { kind: "plugin", pluginId: "state-machines" },
+  });
+}
+
+function defaultBranchRead(input: z.infer<ReturnType<typeof z.json>>, runId: number, sha: string) {
+  const path = discoveryContract.gh.input.parse(input).args[1];
+  const repository = { id: 711, full_name: "acme/target" };
+
+  if (path === "repos/acme/target")
+    return { stdout: JSON.stringify({ ...repository, default_branch: "main" }) };
+
+  if (path === `repos/acme/target/actions/runs/${runId}`)
+    return {
+      stdout: JSON.stringify({
+        id: runId,
+        repository,
+        head_repository: repository,
+        head_sha: sha,
+        head_branch: "main",
+        event: "push",
+        status: "completed",
+        conclusion: "failure",
+        pull_requests: [],
+      }),
+    };
+  throw new Error("Unexpected default branch lookup.");
+}
+
+async function startPermission(
+  harness: ReturnType<typeof createFakePluginHost>["harness"],
+  raw: z.infer<ReturnType<typeof z.json>>,
+  instanceId: string,
+) {
+  const input = z
+    .object({
+      machineId: z.string(),
+      versionId: z.string(),
+      requestId: z.string(),
+      environmentId: z.string(),
+      home: z.json(),
+      context: z.json(),
+    })
+    .parse(raw);
+
+  await harness.behavior.callRpc(
+    "autoSolveClaimStart",
+    { ...input, projectId: "proj_target", instanceId },
+    { experimental_caller: { kind: "plugin", pluginId: "state-machines" } },
+  );
+}
+
 const summaryPayloadSchema = z.object({
   result: z.object({
     payload: z.object({
@@ -285,7 +342,7 @@ it("skips already-fixed and dependabot CI runs, selects active default-branch fa
   try {
     await plugin(api);
 
-    const first = await harness.behavior.callRpc("autoSolveStart", baseInvocation("check-events"));
+    const first = await machineCall(harness, "autoSolveStart", baseInvocation("check-events"));
 
     expect(first).toMatchObject({
       status: "quiescent",
@@ -309,7 +366,7 @@ it("skips already-fixed and dependabot CI runs, selects active default-branch fa
     expect(summary).toContain("CI (Node 22)");
     expect(summary).toContain("Lint");
 
-    const second = await harness.behavior.callRpc("autoSolveStart", baseInvocation("check-events"));
+    const second = await machineCall(harness, "autoSolveStart", baseInvocation("check-events"));
     expect(second).toMatchObject({
       status: "quiescent",
       result: { type: "result", outcome: "no-events" },
@@ -402,7 +459,8 @@ it("supports customizable non-CI notifications with issue and comment hydration"
   try {
     await plugin(api);
 
-    const res = await harness.behavior.callRpc(
+    const res = await machineCall(
+      harness,
       "autoSolveStart",
       baseInvocation("check-events", { triggers: "ci_activity, mention" }),
     );
@@ -506,6 +564,8 @@ it("dispatches single-event auto-solve inside targetProjectId and propagates ciS
             }
 
             if (request.method === "sm_instance_start") {
+              await startPermission(harness, z.json().parse(request.input), "ins_target_1");
+
               return { ok: true, value: { instanceId: "ins_target_1" } };
             }
 
@@ -533,6 +593,8 @@ it("dispatches single-event auto-solve inside targetProjectId and propagates ciS
     },
     experimental_callHostRpc: async (call) => {
       hostCalls.push({ method: call.method, input: call.input });
+
+      if (call.method === "gh") return defaultBranchRead(z.json().parse(call.input), 99, "sha1");
 
       if (call.method === "authStatus") return { state: "ready", error: null };
 
@@ -562,7 +624,8 @@ it("dispatches single-event auto-solve inside targetProjectId and propagates ciS
   try {
     await plugin(api);
 
-    const dispatched = await harness.behavior.callRpc(
+    const dispatched = await machineCall(
+      harness,
       "autoSolveStart",
       baseInvocation("dispatch-project", {
         runId: "ghrun_w1",
@@ -606,7 +669,8 @@ it("dispatches single-event auto-solve inside targetProjectId and propagates ciS
       },
     });
 
-    const prRes = await harness.behavior.callRpc(
+    const prRes = await machineCall(
+      harness,
       "autoSolveStart",
       baseInvocation("create-pr", {
         runId: "ghas_child1",
@@ -658,7 +722,8 @@ it("dispatches single-event auto-solve inside targetProjectId and propagates ciS
     expect(publishInput.body).toContain("Warning — CI Configuration Change");
     expect(publishInput.body).toContain("Pin action SHAs");
 
-    const mergeDenied = await harness.behavior.callRpc(
+    const mergeDenied = await machineCall(
+      harness,
       "autoSolveAuthorize",
       baseInvocation("merge-pr", {
         deliveryMode: "pr-auto-merge",
@@ -670,7 +735,8 @@ it("dispatches single-event auto-solve inside targetProjectId and propagates ciS
 
     expect(mergeDenied).toEqual({ allowed: false });
 
-    const cleanupRes = await harness.behavior.callRpc(
+    const cleanupRes = await machineCall(
+      harness,
       "autoSolveStart",
       baseInvocation("cleanup", {
         runId: "ghas_child1",
@@ -717,11 +783,12 @@ it("evaluates autoSolveAuthorize policy without calling authStatus even when gh 
     await plugin(api);
 
     expect(
-      await harness.behavior.callRpc("autoSolveAuthorize", baseInvocation("check-events")),
+      await machineCall(harness, "autoSolveAuthorize", baseInvocation("check-events")),
     ).toEqual({ allowed: true });
 
     expect(
-      await harness.behavior.callRpc(
+      await machineCall(
+        harness,
         "autoSolveAuthorize",
         baseInvocation("create-pr", { githubRepository: "acme/target" }),
       ),
@@ -732,14 +799,16 @@ it("evaluates autoSolveAuthorize policy without calling authStatus even when gh 
     });
 
     expect(
-      await harness.behavior.callRpc(
+      await machineCall(
+        harness,
         "autoSolveAuthorize",
         baseInvocation("create-pr", { deliveryMode: "local", githubRepository: "acme/target" }),
       ),
     ).toEqual({ allowed: false });
 
     expect(
-      await harness.behavior.callRpc(
+      await machineCall(
+        harness,
         "autoSolveAuthorize",
         baseInvocation("merge-pr", {
           deliveryMode: "pr-auto-merge",
@@ -884,7 +953,7 @@ it("skips a new headSha CI failure when an open bot PR already targets the base 
   try {
     await plugin(api);
 
-    const res = await harness.behavior.callRpc("autoSolveStart", baseInvocation("check-events"));
+    const res = await machineCall(harness, "autoSolveStart", baseInvocation("check-events"));
 
     expect(res).toMatchObject({
       status: "quiescent",
@@ -992,6 +1061,8 @@ it("parses { path, display, isHash } inspect context and dedups same CI stream a
           }
 
           if (request.method === "sm_instance_start") {
+            await startPermission(harness, z.json().parse(request.input), "ins_new_1");
+
             return { ok: true, value: { instanceId: "ins_new_1" } };
           }
 
@@ -1018,13 +1089,17 @@ it("parses { path, display, isHash } inspect context and dedups same CI stream a
         },
       },
     },
-    experimental_callHostRpc: async () => ({ repos: [], problems: [] }),
+    experimental_callHostRpc: async (call) =>
+      call.method === "gh"
+        ? defaultBranchRead(z.json().parse(call.input), 700, "sha_a")
+        : { repos: [], problems: [] },
   });
 
   try {
     await plugin(api);
 
-    const first = await harness.behavior.callRpc(
+    const first = await machineCall(
+      harness,
       "autoSolveStart",
       baseInvocation("dispatch-project", {
         runId: "ghrun_first",
@@ -1059,7 +1134,8 @@ it("parses { path, display, isHash } inspect context and dedups same CI stream a
 
     runningInspectKey = "ci:acme/target:77:main:sha_a";
 
-    const second = await harness.behavior.callRpc(
+    const second = await machineCall(
+      harness,
       "autoSolveStart",
       baseInvocation("dispatch-project", {
         runId: "ghrun_second",
@@ -1096,6 +1172,25 @@ it("uses repository APIs for company CI and never falls back to personal notific
 
   const { api, harness } = createFakePluginHost({
     sdk: {
+      plugins: {
+        callRpc: async (request) => {
+          if (request.method !== "sm_instance_inspect")
+            throw new Error("Unexpected machine request");
+
+          return {
+            ok: true,
+            value: {
+              instanceId: "ins_watcher",
+              homeThreadId: "home",
+              stateId: "prepare-worktree",
+              lifecycle: "running",
+              steps: [],
+              unknownOutcomes: [],
+              context: [{ path: "runId", display: JSON.stringify("ghas_company") }],
+            },
+          };
+        },
+      },
       projects: {
         list: async () => [
           {
@@ -1153,6 +1248,8 @@ it("uses repository APIs for company CI and never falls back to personal notific
     vi.fn(async (url: string) => {
       endpoints.push(url);
 
+      if (url.includes("/issues/10")) return Response.json({ number: 10 });
+
       if (url.includes("/git/ref/heads/"))
         return Response.json({ object: { sha: "a".repeat(40) } });
 
@@ -1168,16 +1265,35 @@ it("uses repository APIs for company CI and never falls back to personal notific
     await plugin(api);
     await harness.behavior.setSettings({ connection: "app" });
     expect(
-      await harness.behavior.callRpc("autoSolveStart", baseInvocation("check-events")),
+      await machineCall(harness, "autoSolveStart", baseInvocation("check-events")),
     ).toMatchObject({ result: { outcome: "no-events" } });
     expect(endpoints.some((endpoint) => endpoint.includes("actions/runs"))).toBe(true);
     expect(endpoints.some((endpoint) => endpoint.includes("notifications"))).toBe(false);
     expect(hostCalls).not.toContain("gh");
+    api.storage
+      .database()
+      .prepare("INSERT INTO github_auto_attempts VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(
+        "ghas_company",
+        "ins_watcher",
+        "proj_omnyo",
+        "acme/app",
+        "notif:acme/app:10:today",
+        "today",
+        "active",
+        "{}",
+        "today",
+        "today",
+      );
     expect(
-      await harness.behavior.callRpc(
+      await machineCall(
+        harness,
         "autoSolveStart",
         baseInvocation("prepare-worktree", {
           runId: "ghas_company",
+          eventKey: "notif:acme/app:10:today",
+          eventKind: "notification",
+          eventUrl: "https://github.com/acme/app/issues/10",
           githubRepository: "acme/app",
           targetHostId: "mac",
           targetRepoPath: "/work/app",
@@ -1185,7 +1301,8 @@ it("uses repository APIs for company CI and never falls back to personal notific
       ),
     ).toMatchObject({ result: { outcome: "ready", payload: { baseSha: "a".repeat(40) } } });
     expect(
-      await harness.behavior.callRpc(
+      await machineCall(
+        harness,
         "autoSolveStart",
         baseInvocation("check-events", { githubConnection: "personal" }),
       ),
@@ -1369,7 +1486,7 @@ it("reconciles stale active attempts against State Machines lifecycle while keep
       now,
     );
 
-    const res = await harness.behavior.callRpc("autoSolveStart", baseInvocation("check-events"));
+    const res = await machineCall(harness, "autoSolveStart", baseInvocation("check-events"));
 
     expect(res).toMatchObject({
       status: "quiescent",
@@ -1557,7 +1674,7 @@ it("ignores cooldownCiStreams for closed PRs while keeping open PR cooldown and 
       now,
     );
 
-    const found = await harness.behavior.callRpc("autoSolveStart", baseInvocation("check-events"));
+    const found = await machineCall(harness, "autoSolveStart", baseInvocation("check-events"));
 
     expect(found).toMatchObject({
       status: "quiescent",
@@ -1575,7 +1692,8 @@ it("ignores cooldownCiStreams for closed PRs while keeping open PR cooldown and 
       .object({ result: z.object({ payload: z.object({ runId: z.string() }) }) })
       .parse(found).result.payload.runId;
 
-    const cancelled = await harness.behavior.callRpc(
+    const cancelled = await machineCall(
+      harness,
       "autoSolveCancel",
       baseInvocation("cleanup", { runId }),
     );
@@ -1593,15 +1711,59 @@ it("ignores cooldownCiStreams for closed PRs while keeping open PR cooldown and 
     expect(JSON.parse(cancelledRow.payload)).toMatchObject({ lastOutcome: "cancelled" });
 
     // Second check-events still skips workflow 30 because PR #9 is open.
-    const next = await harness.behavior.callRpc(
-      "autoSolveStart",
-      baseInvocation("check-events", {}),
-    );
+    const next = await machineCall(harness, "autoSolveStart", baseInvocation("check-events", {}));
 
     expect(next).toMatchObject({
       status: "quiescent",
       result: { type: "result", outcome: "no-events" },
     });
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+it("rejects manual controls and fabricated launch requests before reading the machine", async () => {
+  const { api, harness } = createFakePluginHost({
+    sdk: {
+      hosts: { list: async () => [{ id: "mac", name: "Mac", status: "connected" }] },
+      system: { config: async () => ({ primaryHostId: "mac" }) },
+      plugins: { getSettings: async () => ({ ok: true, schema: {}, values: {} }) },
+    },
+    experimental_callHostRpc: async (call) => {
+      if (call.method === "authStatus") return { state: "ready", error: null };
+
+      throw new Error("Unexpected host call");
+    },
+  });
+
+  try {
+    await plugin(api);
+    const other = { experimental_callerUser: { userId: "another", role: "member" as const } };
+    await expect(
+      harness.behavior.callRpc("autoSolveCheckNow", { instanceId: "watcher" }, other),
+    ).rejects.toThrow("workflow owner");
+    await expect(
+      harness.behavior.callRpc("autoSolveCancel", baseInvocation("cleanup"), other),
+    ).rejects.toThrow("workflow owner");
+
+    const unverified = {
+      callerSurface: "app" as const,
+      experimental_callerUser: { userId: "local-owner", role: "owner" as const },
+    };
+
+    await expect(
+      harness.behavior.callRpc("autoSolveCheckNow", { instanceId: "watcher" }, unverified),
+    ).rejects.toThrow("workflow owner");
+    await expect(
+      harness.behavior.callRpc("autoSolveCancel", baseInvocation("cleanup"), unverified),
+    ).rejects.toThrow("workflow owner");
+    await expect(
+      harness.behavior.callRpc("githubLaunch", {
+        action: "reserve",
+        reference: { kind: "private", assignmentId: "a", generation: 1, requestId: "b" },
+      }),
+    ).rejects.toThrow("protected investigation");
+    expect(api.storage.database().prepare("SELECT * FROM github_launch_claims").all()).toEqual([]);
   } finally {
     await harness.lifecycle.dispose();
   }

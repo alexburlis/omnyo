@@ -7,6 +7,7 @@ import { defaultDiscoveryIntervalMs, discoveryIntervalSchema, SentryRunner } fro
 import { isActiveRun } from "./src/run-state";
 import { SentryAutoSolve } from "./src/auto-solve";
 import { SentryWorkflow } from "./src/workflow";
+import { registerBotIssues } from "./src/bot-issues";
 import { WorkflowWebhook } from "./src/workflow-webhook";
 import { workflowWorkerResultSchema } from "./src/workflow-contract";
 import { registerSentryCli } from "./src/cli";
@@ -90,6 +91,8 @@ export function createSentryPlugin(fetchSentry: typeof fetch = fetch) {
       scanWorkflow,
     );
 
+    webhook.registerBotWake();
+    registerBotIssues(api, () => settings.get(), transport);
     api.http.route("POST", "/webhook", (context) => webhook.receive(context.req.raw), {
       auth: "none",
     });

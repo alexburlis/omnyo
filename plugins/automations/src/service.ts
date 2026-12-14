@@ -5,6 +5,8 @@ import { z } from "zod";
 import type { ScriptHostRouting } from "./script-host.js";
 import {
   createAutomation,
+  reviewedAction,
+  requireStandalone,
   createManualRun,
   decodeAutomationRow,
   deleteAutomation,
@@ -716,6 +718,7 @@ export function createAutomationService(args: {
   env: AutomationEnvStore;
   pluginDataDir: string;
   scriptHostRouting?: ScriptHostRouting;
+  botSchedules?: import("./bot-schedules.js").BotSchedules;
   workflows?: ReturnType<typeof createWorkflowDispatch>;
 }): AutomationService {
   const { api, db, env, pluginDataDir, scriptHostRouting } = args;
@@ -868,6 +871,7 @@ export function createAutomationService(args: {
     },
 
     async update(input) {
+      requireStandalone(db, input.automationId);
       const project = await requireProjectAvailable(api, input.projectId);
       const current = requireProjectAutomation(db, input);
       const currentAutomation = decodeAutomationRow(current, env).automation;
@@ -1138,6 +1142,17 @@ export function createAutomationService(args: {
 
     async run(input) {
       const automation = requireProjectAutomation(db, input);
+
+      if (reviewedAction(db, automation.id) !== null) {
+        if (!args.botSchedules)
+          throw new Error("Protected schedule owner unavailable.");
+
+        return {
+          run: toAutomationRunResponse(
+            await args.botSchedules.manual(automation.id, input.idempotencyKey),
+          ),
+        };
+      }
 
       const { execution } = requireCanonicalAutomationForWrite(
         pluginDataDir,

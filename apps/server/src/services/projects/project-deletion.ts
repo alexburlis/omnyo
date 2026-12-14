@@ -1,3 +1,6 @@
+import { assertNoPrivatePlacement } from "../environments/bot-placement.js";
+import { assertRetirableThreads } from "../threads/thread-read-access.js";
+import { writerBusy } from "../terminals/native-writer.js";
 import { purgeHistoryCacheThread } from "../threads/history-cache-writer.js";
 import {
   requestEnvironmentRemoval,
@@ -6,6 +9,7 @@ import {
 import { cancelAbandonedProviderCreations } from "../threads/thread-environment-providers.js";
 import { eq, isNotNull, inArray } from "drizzle-orm";
 import {
+  nativeWriterHeld,
   deleteProject,
   getProject,
   getEnvironment,
@@ -77,12 +81,22 @@ function tombstoneProjectThreadsForDeletion(
 
   const result = deps.db.transaction(
     (tx) => {
+      const threadsForDeletion = listProjectDeletionThreads(tx, args);
+      assertNoPrivatePlacement(tx, args.projectId);
+      assertRetirableThreads(tx, threadsForDeletion);
       markProjectDeleted(tx, notificationBuffer, {
         projectId: args.projectId,
       });
 
       const deletedThreads: Thread[] = [];
-      const threadsForDeletion = listProjectDeletionThreads(tx, args);
+
+      if (
+        nativeWriterHeld(
+          tx,
+          threadsForDeletion.map((t) => t.id),
+        )
+      )
+        writerBusy();
 
       for (const thread of threadsForDeletion) {
         if (thread.deletedAt === null) {
@@ -196,9 +210,7 @@ export async function advanceProjectDeletion(
     projectEnvironments.map((environment) => [environment.id, environment]),
   );
 
-  const projectThreads = listProjectDeletionThreads(deps.db, {
-    projectId: args.projectId,
-  });
+  const { projectThreads } = tombstoneProjectThreadsForDeletion(deps, args);
 
   for (const thread of projectThreads) {
     const environment = thread.environmentId
@@ -206,16 +218,10 @@ export async function advanceProjectDeletion(
         getEnvironment(deps.db, thread.environmentId))
       : null;
 
-    if (thread.deletedAt === null) {
-      const deletedThread = markThreadDeleted(deps.db, deps.hub, {
-        threadId: thread.id,
-      });
-
-      if (deletedThread) emitPluginThreadDeleted(deletedThread);
-    }
-
     await purgeHistoryCacheThread(deps.db, thread.id);
-    cancelAbandonedProviderCreations(deps, thread.id);
+
+    if (thread.deletedAt !== null)
+      cancelAbandonedProviderCreations(deps, thread.id);
     deps.terminalSessions.closeDeletedThreadTerminals({ threadId: thread.id });
     requestUnfinishedThreadStorageDeletion(deps, thread, environment);
   }

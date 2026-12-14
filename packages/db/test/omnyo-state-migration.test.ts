@@ -333,10 +333,19 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
     ).toEqual(
       [
         "audit_events",
+        "bot_investigation_completions",
+        "bot_investigation_effects",
+        "bot_pauses",
+        "bot_reservations",
+        "bot_windows",
         "resource_grants",
         "coordinator_store",
         "dispatched_queued_thread_messages",
         "native_thread_imports",
+        "plugin_thread_workspace_releases",
+        "protected_native_sessions",
+        "environment_repo_members",
+        "project_repo_members",
         "submission_receipts",
         "team_members",
         "thread_comments",
@@ -344,6 +353,9 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         "user_preferences",
         "user_ui_preferences",
         "workspace_settings",
+        "bot_assignment_fences",
+        "work_attempt_threads",
+        "work_handoffs",
         ...inboxTables,
       ].sort(),
     );
@@ -370,6 +382,41 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         tableName: "audit_events",
       },
       {
+        name: "bot_investigation_pending",
+        type: "index",
+        tableName: "bot_investigation_effects",
+      },
+      {
+        name: "bot_investigation_settlement_unique",
+        type: "index",
+        tableName: "bot_investigation_completions",
+      },
+      {
+        name: "bot_investigation_worker_unique",
+        type: "index",
+        tableName: "bot_investigation_completions",
+      },
+      {
+        name: "bot_reservations_operation_key_unique",
+        type: "index",
+        tableName: "bot_reservations",
+      },
+      {
+        name: "bot_reservations_queued_message_id_unique",
+        type: "index",
+        tableName: "bot_reservations",
+      },
+      {
+        name: "bot_thread_idx",
+        type: "index",
+        tableName: "bot_reservations",
+      },
+      {
+        name: "bot_usage_idx",
+        type: "index",
+        tableName: "bot_reservations",
+      },
+      {
         name: "dispatched_queued_thread_messages_dispatched_at_idx",
         type: "index",
         tableName: "dispatched_queued_thread_messages",
@@ -379,6 +426,16 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         name: "native_thread_imports_source_idx",
         type: "index",
         tableName: "native_thread_imports",
+      },
+      {
+        name: "repo_member_checkout_idx",
+        type: "index",
+        tableName: "environment_repo_members",
+      },
+      {
+        name: "repo_member_path_idx",
+        type: "index",
+        tableName: "environment_repo_members",
       },
       {
         name: "resource_grants_resource_idx",
@@ -422,6 +479,16 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
       },
       { name: "threads_group_idx", type: "index", tableName: "threads" },
       { name: "threads_launched_by_idx", type: "index", tableName: "threads" },
+      {
+        name: "work_attempt_task",
+        type: "index",
+        tableName: "work_attempt_threads",
+      },
+      {
+        name: "work_handoff_thread",
+        type: "index",
+        tableName: "work_handoffs",
+      },
     ]);
     expect(sqlite.pragma("integrity_check")).toEqual([
       { integrity_check: "ok" },

@@ -55,6 +55,8 @@ import {
 import type { ResolvedWorktreeBaseBranch } from "./base-branch.js";
 import { setupOutputCleanup } from "./setup-outputs.js";
 
+export { repositoryOperation } from "./repository-member.js";
+
 export type BranchMode = "reset" | "reuse-existing";
 
 interface CreateWorktreeArgs {

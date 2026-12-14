@@ -1,4 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
+import { signedPluginWebhook } from "@omnyo/server-contract/signed-plugin-webhooks";
+import { bodyLimit } from "hono/body-limit";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import {
   APP_SURFACE_API,
@@ -614,18 +616,7 @@ export function getGateAuthKind(
   return value === "machine" || value === "session" ? value : "anonymous";
 }
 
-function gateAnonymousRequestPermitted(
-  method: string,
-  path: string,
-  rawPath: string,
-): boolean {
-  if (
-    method === "POST" &&
-    path === "/api/v1/plugins/sentry/http/webhook" &&
-    rawPath === path
-  )
-    return true;
-
+function gateAnonymousRequestPermitted(method: string, path: string): boolean {
   return (
     GATE_ANONYMOUS_METHODS.has(method) &&
     (GATE_ANONYMOUS_INSTALLER_PATHS.has(path) ||
@@ -638,13 +629,19 @@ export const guardAnonymousGateRequests: MiddlewareHandler = async (
   context,
   next,
 ) => {
+  const { method, path } = context.req;
+  const webhook = signedPluginWebhook(method, path);
+
+  if (webhook) {
+    if (new URL(context.req.url).pathname !== path)
+      throw new ApiError(404, "not_found", "Not found");
+
+    return bodyLimit({ maxSize: webhook.maxBytes })(context, next);
+  }
+
   if (
     getGateAuthKind(context) === "anonymous" &&
-    !gateAnonymousRequestPermitted(
-      context.req.method,
-      context.req.path,
-      new URL(context.req.url).pathname,
-    )
+    !gateAnonymousRequestPermitted(method, path)
   )
     throw new ApiError(404, "not_found", "Not found");
 

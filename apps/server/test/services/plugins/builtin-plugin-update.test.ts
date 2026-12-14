@@ -565,7 +565,9 @@ it("preserves disabled builtins and user-installed plugin sources during public 
 it("defers a public builtin update while a plugin caller is active", async () => {
   const f = await fixture();
   const id = "omnyo--fixture";
-  const { bundledCandidate } = f.candidate();
+  const candidate = files("1.0.0");
+  candidate["dist/server.js"] = files("same-version patch")["dist/server.js"];
+  const { bundledCandidate } = f.candidate(candidate);
   const handler = f.service.getRpcHandler(id, "version");
 
   if (handler.outcome !== "found") throw new Error("Version RPC missing");
@@ -593,7 +595,117 @@ it("defers a public builtin update while a plugin caller is active", async () =>
   expect(await f.service.applyPublicBuiltinUpdate(id, bundledCandidate)).toBe(
     "updated",
   );
-  expect(await version(f.service)).toEqual({ ok: true, result: "1.0.1" });
+
+  const queued = await f.service.invokeRpcHandler(
+    handler.owner,
+    "version",
+    handler.value,
+    null,
+    { kind: "client" },
+    null,
+  );
+
+  expect(queued.ok).toBe(false);
+  expect(await version(f.service)).toEqual({
+    ok: true,
+    result: "same-version patch",
+  });
+  const restarted = await f.restart();
+  expect(await version(restarted)).toEqual({
+    ok: true,
+    result: "same-version patch",
+  });
+});
+
+it("does not reopen an unconfirmed reply across deferred, rolled back and successful public updates", async () => {
+  const { connectorFixture } = await import(
+    new URL(
+      "../../../../../plugins/automations/src/bot-connector-fixture.ts",
+      import.meta.url,
+    ).href
+  );
+
+  const receipts = connectorFixture();
+  const f = await fixture();
+  const id = "omnyo--fixture";
+
+  const loaded = () => {
+    const handler = f.service.getRpcHandler(id, "version");
+
+    if (handler.outcome !== "found") throw new Error("Missing version handler");
+
+    return handler;
+  };
+
+  const handler = loaded();
+  const initial = receipts.attach(handler.owner.handle.api);
+  const replyId = initial.seed();
+  const draft = await initial.read(replyId);
+  const digest = draft.review.digest;
+
+  const approved = await initial.change({
+    action: "approve",
+    replyId,
+    version: draft.version,
+    digest,
+  });
+
+  const held = await initial.change({
+    action: "send",
+    replyId,
+    version: approved.version,
+    digest,
+  });
+
+  expect(held.delivery.phase).toBe("uncertain");
+  const pending = createDeferredPromise<string>();
+
+  const call = f.service.invokeRpcHandler(
+    handler.owner,
+    "version",
+    { ...handler.value, handler: () => pending.promise },
+    null,
+    { kind: "client" },
+    null,
+  );
+
+  const update = f.candidate(files("1.0.2")).bundledCandidate;
+
+  try {
+    expect(await f.service.applyPublicBuiltinUpdate(id, update)).toBe(
+      "deferred",
+    );
+    expect(await initial.read(replyId)).toEqual(held);
+  } finally {
+    pending.resolve("1.0.0");
+  }
+
+  await call;
+
+  const failed = f.candidate(
+    files(
+      "1.0.1",
+      "export default function plugin() { throw new Error('failed activation'); }",
+    ),
+  );
+
+  await expect(
+    f.service.applyPublicBuiltinUpdate(id, failed.bundledCandidate),
+  ).rejects.toThrow("was rolled back");
+  const restored = receipts.attach(loaded().owner.handle.api);
+  expect(await restored.read(replyId)).toEqual(held);
+  expect(await f.service.applyPublicBuiltinUpdate(id, update)).toBe("updated");
+  const after = receipts.attach(loaded().owner.handle.api);
+  await expect(
+    after.change({
+      action: "send",
+      replyId,
+      version: approved.version,
+      digest,
+    }),
+  ).rejects.toThrow();
+  expect(await after.read(replyId)).toEqual(held);
+  expect(receipts.calls).toHaveLength(1);
 });
 
 it("rolls back a public builtin candidate whose activation fails", async () => {

@@ -10,7 +10,72 @@ import { compileDraft } from "../src/definition/draft.js";
 import { validateDefinition } from "../src/definition/validate.js";
 import type { ActionInvocation } from "../src/runtime/adapter.js";
 import { createGithubAutoSolveDraft, createGithubWatcherDraft } from "../templates/index.js";
-import { setup, signal } from "./runtime-fixtures.js";
+import { ControlledAdapter, setup as runtime, signal } from "./runtime-fixtures.js";
+
+it("obtains one launch permission before a preloaded Auto Solve home, even after losing its reply", async () => {
+  class LosingHome extends ControlledAdapter {
+    requests = new Set<string>();
+    async claimGithubStart(input: { requestId: string }) {
+      if (this.requests.has(input.requestId)) throw new Error("Launch held");
+      this.requests.add(input.requestId);
+
+      return { runId: "ghas_direct" };
+    }
+    override async createHomeThread(input: Parameters<ControlledAdapter["createHomeThread"]>[0]) {
+      await super.createHomeThread(input);
+
+      return Promise.reject(new Error("lost home reply"));
+    }
+  }
+
+  const adapter = new LosingHome();
+  const f = setup(undefined, adapter);
+
+  const { machineId } = f.service.createMachine({
+    projectId: "project",
+    name: "Auto Solve",
+    template: "github-auto-solve",
+    environmentId: "environment",
+    defaultExecution: DEFAULT_EXECUTION,
+    requestId: "create",
+    initialContext: {
+      runMode: "single-event",
+      eventKey: "notif:org/repo:90:today",
+      githubRepository: "org/repo",
+    },
+  });
+
+  const { versionId } = f.service.publishVersion({
+    machineId,
+    expectedRevision: 0,
+    requestId: "publish",
+  });
+
+  const start = {
+    machineId,
+    versionId,
+    environmentId: "environment",
+    home: { kind: "new", title: null } as const,
+    requestId: "repeat",
+  };
+
+  await expect(f.service.startInstance(start)).rejects.toThrow("lost home reply");
+  const reopened = setup(f.database, adapter);
+  await expect(reopened.service.startInstance(start)).rejects.toThrow("Launch held");
+  expect(adapter.homes).toHaveLength(1);
+  expect(reopened.service.listInstances({ machineId })).toHaveLength(0);
+  f.database.close();
+});
+
+function setup(database?: Parameters<typeof runtime>[0], adapter?: ControlledAdapter) {
+  class GithubAdapter extends ControlledAdapter {
+    async claimGithubStart() {
+      return { runId: "ghas_flow" };
+    }
+  }
+
+  return runtime(database, adapter ?? new GithubAdapter());
+}
 
 const hosts: FakePluginHost[] = [];
 

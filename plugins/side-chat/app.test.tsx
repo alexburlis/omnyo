@@ -117,7 +117,7 @@ describe("reply-in-side-chat message action", () => {
       );
 
       const body = JSON.parse(
-        String((fetchMock.mock.calls[0]?.[1] as RequestInit).body),
+        String((fetchMock.mock.calls[0]![1] as RequestInit).body),
       );
 
       expect(body).toEqual({
@@ -332,5 +332,44 @@ describe("SideChatPanel", () => {
     expect(slot.getByRole("alert").textContent).toContain(
       "missing its thread reference",
     );
+  });
+});
+
+it("previews the protected excerpt without mounting a fork, then renders only its result", async () => {
+  const resolve = vi.fn(async ({ question }: { question?: string }) => ({
+    operationKey: "selection",
+    recipient: "Reviewer",
+    destination: "Private home",
+    excerpt: "one selected line",
+    status: question ? "complete" : "preview",
+    result: question ? "Verified response" : null,
+  }));
+
+  const slot = renderSlot(
+    app.threadPanelActions[0]!,
+    { threadId: "origin", params: { selectionKey: "selection" } },
+    {
+      rpc: {
+        privateSelection: (input) => resolve(input as { question?: string }),
+      },
+    },
+  );
+
+  await waitFor(() => expect(slot.getByText("one selected line")).toBeTruthy());
+  expect(slot.queryByTestId("omnyo-thread-chat")).toBeNull();
+  const input = slot.getByLabelText("Private question");
+  fireEvent.change(input, { target: { value: "What failed?" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(resolve).toHaveBeenCalledTimes(1);
+  fireEvent.click(slot.getByText("Minimize"));
+  fireEvent.click(slot.getByText("Resume private question"));
+  expect(
+    (slot.getByLabelText("Private question") as HTMLTextAreaElement).value,
+  ).toBe("What failed?");
+  fireEvent.click(slot.getByText("Send private question"));
+  await waitFor(() => expect(slot.getByText("Verified response")).toBeTruthy());
+  expect(resolve.mock.calls.at(-1)?.[0]).toEqual({
+    operationKey: "selection",
+    question: "What failed?",
   });
 });

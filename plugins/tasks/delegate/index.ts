@@ -355,6 +355,8 @@ export function handlers(api: PluginApi, store: TasksApiStore) {
 
       const environment = await presetSpawnEnvironment(api, preset);
 
+      store.tasks.requireOrdinary(task.id);
+
       const thread = await api.sdk.threads
         .spawn({
           projectId: linkedAppProjectId,
@@ -432,7 +434,15 @@ export function handlers(api: PluginApi, store: TasksApiStore) {
       _actor: WorkActor,
     ) {
       const task = requireTask(store.tasks, input.taskId);
+      store.tasks.requireOrdinary(task.id);
+
+      if (!store.tasks.canShare(input.threadId))
+        throw new Error("This chat is unavailable to Work.");
       const thread = await api.sdk.threads.get({ threadId: input.threadId });
+
+      if (thread.id !== input.threadId || thread.deletedAt != null)
+        throw new Error("This chat is unavailable to Work.");
+      store.tasks.requireOrdinary(task.id);
 
       const title = truncateToWidth(
         thread.title ?? thread.titleFallback ?? delegatedThreadTitle(task),
@@ -460,6 +470,9 @@ export function handlers(api: PluginApi, store: TasksApiStore) {
       actor: WorkActor,
     ) {
       const task = requireTask(store.tasks, input.taskId);
+
+      if (!store.tasks.canShare(input.threadId))
+        throw new Error("This chat is unavailable to Work.");
 
       const taskThread = store.tasks.getTaskThreadByThreadId(
         task.id,

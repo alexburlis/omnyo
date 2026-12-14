@@ -1,3 +1,8 @@
+import { experimental_useAppNavigate, useRpc } from "@omnyo/plugin-sdk/app";
+import type {
+  publicationContract,
+  PublicationChoices,
+} from "../../shared/publication";
 import { useState, type ReactNode } from "react";
 import { experimental_ProviderIcon as ProviderIcon } from "@omnyo/plugin-sdk/app";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -55,6 +60,78 @@ export interface WorkDetailProps {
   onRefresh?: () => void | Promise<void>;
   onApproveRepository?: (repo: string) => void | Promise<void>;
   activity?: ReactNode;
+}
+
+function PrivateChecks({ detail }: { detail: WorkItemDetail }) {
+  const rpc = useRpc<typeof publicationContract>();
+  const nav = experimental_useAppNavigate();
+
+  const [state, set] = useState<
+    | { kind: "closed" | "checking" | "held" }
+    | { kind: "ready"; choices: PublicationChoices["findings"] }
+  >({ kind: "closed" });
+
+  async function review() {
+    if (!detail.appProjectId) return;
+    set({ kind: "checking" });
+
+    try {
+      const data = await rpc.call("workChoices", {
+        taskId: detail.id,
+        projectId: detail.projectId,
+        appProjectId: detail.appProjectId,
+      });
+
+      const choices = data?.findings.filter((f) => f.pull);
+      set(choices?.length ? { kind: "ready", choices } : { kind: "held" });
+    } catch {
+      set({ kind: "held" });
+    }
+  }
+
+  return (
+    <div className="space-y-1">
+      <Button
+        variant="outline"
+        className="h-auto min-h-7 text-xs pointer-coarse:min-h-11"
+        disabled={state.kind === "checking"}
+        onClick={review}
+      >
+        Investigate privately
+      </Button>
+      <p role="status">
+        {state.kind === "held"
+          ? "No current shared failure could be verified. Check the assignment and private pull request watch."
+          : state.kind === "checking"
+            ? "Checking the shared references…"
+            : ""}
+      </p>
+      {state.kind === "ready" &&
+        state.choices.map(
+          ({ watchId, head, pull }) =>
+            pull && (
+              <Button
+                key={watchId}
+                variant="outline"
+                className="h-auto min-h-7 max-w-full whitespace-normal text-xs [overflow-wrap:anywhere] pointer-coarse:min-h-11"
+                onClick={() =>
+                  nav.toPluginPanel("workspace-github", {
+                    subPath:
+                      "pulls/" +
+                      pull.repo +
+                      "/" +
+                      pull.number +
+                      "/work/" +
+                      encodeURIComponent(detail.id),
+                  })
+                }
+              >
+                Review {pull.repo} #{pull.number} · {head}
+              </Button>
+            ),
+        )}
+    </div>
+  );
 }
 
 export function WorkDetail({
@@ -202,6 +279,44 @@ export function WorkDetail({
             </span>
           ) : null}
         </div>
+        {detail.responsibility && (
+          <div className="mt-2 space-y-1 break-words text-xs">
+            <p>
+              Responsible ·{" "}
+              {detail.responsibility.bot ??
+                detail.responsibility.human ??
+                "Unassigned"}
+            </p>
+            {detail.responsibility.proposal && (
+              <p>Proposed bot · {detail.responsibility.proposal}</p>
+            )}
+            {detail.responsibility.pending && (
+              <p>Transfer pending. Worker actions are on hold.</p>
+            )}
+            {session.currentUser.role === "owner" &&
+              detail.appProjectId &&
+              detail.responsibility.bot &&
+              !detail.responsibility.pending && (
+                <PrivateChecks key={detail.id} detail={detail} />
+              )}
+            <details>
+              <summary className="cursor-pointer py-2">Shared changes</summary>
+              {detail.responsibility.history.map((entry, i) => (
+                <div key={i} className="mt-2">
+                  <p>
+                    {entry.actor} · {entry.action} ·{" "}
+                    {new Date(entry.at).toLocaleString()}
+                  </p>
+                  {entry.fields.map((f) => (
+                    <p key={f.label} className="whitespace-pre-wrap">
+                      {f.label} · {f.after}
+                    </p>
+                  ))}
+                </div>
+              ))}
+            </details>
+          </div>
+        )}
         <div className="mt-2 flex items-center gap-2 text-xs">
           <span className="text-muted-foreground" aria-hidden="true">
             <WorkGlyph name="milestone" className="size-3.5" />
@@ -234,6 +349,113 @@ export function WorkDetail({
             </SelectContent>
           </Select>
         </div>
+        <section
+          aria-label="Delivery evidence"
+          className="mt-4 space-y-1 text-xs leading-5 [overflow-wrap:anywhere]"
+        >
+          <p>
+            Work · {detail.status.replaceAll("_", " ")} ·{" "}
+            {detail.statusChangedAt ?? detail.updatedAt}
+          </p>
+          {detail.pullRequests
+            .filter((pr) => pr.access === "approved")
+            .map((pr) => (
+              <div key={pr.url}>
+                <Button
+                  className="h-auto min-h-7 max-w-full whitespace-normal text-left pointer-coarse:min-h-11"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => onReviewPr(pr.url)}
+                >
+                  {pr.repo} #{pr.number} · Review ·{" "}
+                  {pr.reviewDecision ?? "Unknown"} ·{" "}
+                  {pr.fetchedAt ?? "Not checked"}
+                </Button>
+                {pr.reviewSummary && (
+                  <p>
+                    {pr.reviewSummary.submitted?.length ?? "Unknown"} recent
+                    reviews · {pr.reviewSummary.unresolved?.length ?? "Unknown"}{" "}
+                    unresolved threads
+                    {!pr.reviewSummary.threadsComplete ? " (partial)" : ""}
+                    {!pr.reviewSummary.requestsComplete
+                      ? " · Partial reviewer list"
+                      : ""}
+                  </p>
+                )}
+                {pr.state === "merged" && (
+                  <p>
+                    Merge · {pr.mergedAt ?? "Time unknown"}{" "}
+                    {pr.mergeCommitSha && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        className="min-h-7 pointer-coarse:min-h-11"
+                        aria-label={`Open merge commit ${pr.mergeCommitSha} for ${pr.repo} #${pr.number}`}
+                        onClick={() =>
+                          onReviewPr(
+                            `https://github.com/${pr.repo}/commit/${pr.mergeCommitSha}`,
+                          )
+                        }
+                      >
+                        {pr.mergeCommitSha.slice(0, 12)}
+                      </Button>
+                    )}
+                  </p>
+                )}
+                {pr.state === "merged" &&
+                  !detail.deploymentHistory?.some(
+                    (row) =>
+                      row.status === "verified" &&
+                      row.repo === pr.repo &&
+                      row.number === pr.number,
+                  ) && (
+                    <p>
+                      Deployment unknown ·{" "}
+                      {detail.deploySource?.repo.toLowerCase() ===
+                      pr.repo.toLowerCase()
+                        ? (detail.deploySourceIssue ??
+                          `No verified deployment to ${detail.deploySource.environment}. Refresh the source.`)
+                        : "No matching deployment source."}
+                    </p>
+                  )}
+              </div>
+            ))}
+          {detail.outstandingReviews?.map((item) => (
+            <p key={item.id}>
+              {item.label}{" "}
+              {item.threadId && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="min-h-7 pointer-coarse:min-h-11"
+                  onClick={() => onOpenChat(item.threadId!)}
+                >
+                  Open {item.label}
+                </Button>
+              )}
+            </p>
+          ))}
+          {detail.deploymentHistory?.map((row, index) => (
+            <p key={index}>
+              {row.status === "historical" ? "Previous deployment" : "Deployed"}{" "}
+              · {row.environment} · {row.deployedAt} · {row.ancestry} ·{" "}
+              {row.repo} #{row.number}
+              <Button
+                size="xs"
+                variant="ghost"
+                className="min-h-7 pointer-coarse:min-h-11"
+                aria-label={`Open deployed commit ${row.deploySha} for ${row.repo} #${row.number} deployment ${row.deploymentId}`}
+                onClick={() =>
+                  onReviewPr(
+                    `https://github.com/${row.repo}/commit/${row.deploySha}`,
+                  )
+                }
+              >
+                {row.deploySha.slice(0, 12)}
+              </Button>
+            </p>
+          ))}
+        </section>
         <WorkLifecycleTrack
           steps={WORK_LIFECYCLE_STEPS}
           currentIndex={detail.lifecycleIndex}

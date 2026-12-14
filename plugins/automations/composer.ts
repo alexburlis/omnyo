@@ -38,6 +38,14 @@ export const composerCustomization: ComposerCustomization = {
   id: "create-automation",
   plusMenu: [
     {
+      id: "new-bot",
+      label: "Create a bot",
+      icon: "Bot",
+      run: ({ composer }) => {
+        composer.experimental_openPopup("review-bot");
+      },
+    },
+    {
       id: "automation",
       label: "Automation",
       icon: "Repeat",

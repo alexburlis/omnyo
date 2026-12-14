@@ -1,10 +1,28 @@
-import { getThread, type DbConnection } from "@omnyo/db";
+import { ApiError } from "../../errors.js";
+import {
+  getThread,
+  isPrivateBotThread,
+  type DbQueryConnection,
+  type DbConnection,
+} from "@omnyo/db";
 import type { Thread, ThreadListEntry } from "@omnyo/domain";
 import type { RequestPrincipal } from "../../request-context.js";
 import {
   listGrantedResourceIds,
   resourceAccessAllowed,
 } from "../authz/index.js";
+
+export function assertRetirableThreads(
+  db: DbQueryConnection,
+  tree: readonly { id: string }[],
+) {
+  if (tree.some((thread) => isPrivateBotThread(db, thread.id)))
+    throw new ApiError(
+      409,
+      "retention_changed",
+      "Review private replies, workspaces and retained files before cleanup.",
+    );
+}
 
 export function readableThreadScope(
   db: DbConnection,

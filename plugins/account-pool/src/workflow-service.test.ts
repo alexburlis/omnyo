@@ -75,6 +75,41 @@ describe("workflow provider routing", () => {
     expect(account).not.toHaveBeenCalled();
     expect(harness.inspection.experimental_hostRpcCalls).toHaveLength(1);
   });
+  it("refuses disabled pool routing for pinned maintenance without reaching native login", async () => {
+    const { harness } = setup(false);
+
+    const maintenance = {
+      route: "pool",
+      accountId: crypto.randomUUID(),
+      accountRevision: "a".repeat(64),
+      purpose: "ranking",
+      slotId: "slot",
+      attemptId: input.attemptId,
+      manifestDigest: "b".repeat(64),
+      promptDigest: "c".repeat(64),
+    };
+
+    expect(
+      await harness.callRpc(
+        "workflowModelCapabilities",
+        {
+          model: input.model,
+          hostId: input.hostId,
+          providerId: "codex",
+          maintenance,
+        },
+        principal,
+      ),
+    ).toMatchObject({ available: false });
+    expect(
+      await harness.callRpc(
+        "workflowModelComplete",
+        { ...input, maintenance },
+        principal,
+      ),
+    ).toMatchObject({ ok: false });
+    expect(harness.inspection.experimental_hostRpcCalls).toHaveLength(0);
+  });
   it("uses native on a fresh installation with no configured accounts despite default-enabled pool routing", async () => {
     const { harness, account } = setup(true, false);
     expect(
