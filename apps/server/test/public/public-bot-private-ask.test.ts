@@ -8,6 +8,7 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { Hono } from "hono";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import {
   turnScope,
   threadQuestionInputSchema,
@@ -61,18 +62,6 @@ import { withTestHarness } from "../helpers/test-app.js";
 
 const path = (file: string) =>
   new URL("../../../../plugins/" + file + ".ts", import.meta.url).pathname;
-
-const ctx = {
-  experimental_callerUser: { userId: "local-owner", role: "owner" as const },
-  callerSurface: "app" as const,
-  experimental_humanActionContext: {
-    sessionId: "owner",
-    ownerKey: "workspace",
-    ownerInteractive: true as const,
-    ownerAdminInteractive: true,
-    expiresAt: Date.now() + 600000,
-  },
-};
 
 type View = {
   homeId: string | null;
@@ -140,6 +129,21 @@ it
   "enforces %s Ask access through the registered host and included account",
   (scenario) =>
     withTestHarness(async (h) => {
+      const ctx = {
+        experimental_callerUser: {
+          userId: "local-owner",
+          role: "owner" as const,
+        },
+        callerSurface: "app" as const,
+        experimental_humanActionContext: {
+          sessionId: "owner",
+          ownerKey: "workspace",
+          ownerInteractive: true as const,
+          ownerAdminInteractive: true,
+          expiresAt: Date.now() + 600000,
+        },
+      };
+
       const { host, session } = seedHostSession(h.deps);
 
       const root = join(await realpath(h.deps.config.dataDir), "web");
@@ -2550,14 +2554,24 @@ it
                 { kind: "native", invokingThreadId: id },
               );
 
-            let opened: Awaited<ReturnType<typeof command>> | undefined;
+            const opened =
+              createDeferredPromise<Awaited<ReturnType<typeof command>>>();
+
             openSelectionQuestion = async (id) => {
-              opened = await command(id);
+              opened.resolve(await command(id));
             };
 
             const sending = send();
-            await vi.waitFor(() => expect(opened?.questions).toHaveLength(1));
-            const question = opened!.questions[0]!;
+
+            const { questions } = await Promise.race([
+              opened.promise,
+              sending.then(() => {
+                throw new Error("Selection finished before opening a question");
+              }),
+            ]);
+
+            expect(questions).toHaveLength(1);
+            const question = questions[0]!;
             const id = question.threadId;
             expect(h.deps.workerQuestions.binding(id)?.current).toBe(true);
 
