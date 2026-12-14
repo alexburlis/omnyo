@@ -148,6 +148,56 @@ If the instance's dev server is running (fresh daemon lock), the row asks
 "Stop and remove?" first; confirming stops that instance's launcher and
 removes it. The CLI's `--yes` covers that confirmation.
 
+## Prevent new work from exhausting disk space
+
+The optional per-user file `~/.omnyo/storage-pressure.json` enables reservations
+for new managed scratch and jobs that use the Omnyo build queue. It applies to
+processes that share a home directory. Enable it before starting jobs. Work
+already running when you enable it has no reservation.
+
+This example keeps 50 GB free on each affected device, estimates 10 GB of
+writes per queue job, and budgets another 12 GB for each VM installation.
+
+```json
+{
+  "minimumFreeBytes": 50000000000,
+  "buildExpectedBytes": 10000000000,
+  "vmInstallationBytes": 12000000000,
+  "swapHeadroomBytes": 4000000000
+}
+```
+
+All four fields are required. Use positive whole bytes. Set `swapHeadroomBytes`
+to zero to disable the memory check and swap allowance. Otherwise each job
+reserves that amount on the home device. On macOS new jobs also require a
+normal memory pressure reading.
+
+Use the `vm-install` scratch role or pass `--vm-install` before the queue's
+`--` separator. The VM allowance applies to the host temporary directory
+even when the guest disk is elsewhere. Include guest writes in the destination
+budget. Omnyo cannot intercept unrelated VM launches or OS writes.
+
+Each admission checks available space against all participating jobs on the
+same device plus the largest applicable free-space floor. The full estimate
+remains reserved as bytes are written, so admission can be conservative.
+The queue releases its reservation on completion or error. Managed scratch
+holds it through closeout and outstanding consumer use. Estimates and
+reservations never grant permission to delete files or stop processes.
+
+The local SQLite ledger at `~/.omnyo/storage-reservations.sqlite` serializes
+claims across processes. After a crash, admission reclaims a queue reservation
+only when the runner and any recorded child and process group are gone.
+An uncertain launch or managed allocation stays reserved for reconciliation.
+When pressure checks are enabled, the strongest byte limits in the home
+and configured data directories apply, including the legacy admission policy.
+The queue reserves before requesting cancellation and checks again at launch.
+Avoid disabling the policy during active jobs.
+
+Scheduled reconciliation gives released disposable builds up to eight early
+slots after the first regular item. The normal cursor still advances. Existing
+review settings, idle checks, quarantine limits and seven-day restore period
+apply. Only approved automatic expiry can purge files without a manual action.
+
 ## Worktrees & Branches
 
 Use the Worktrees & Branches section of the Storage & retention dashboard to

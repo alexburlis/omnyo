@@ -40,6 +40,7 @@ export const managedStorageSchema = z
       "verification",
       "render",
       "source-snapshot",
+      "vm-install",
       "temporary",
     ]),
     budgetBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),

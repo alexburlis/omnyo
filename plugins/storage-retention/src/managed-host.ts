@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { finishReservation, reserveStorage } from "./storage-pressure.mjs";
 import { experimental_assertStorageAdmission as assertStorageAdmission } from "@omnyo/plugin-sdk/host";
 import {
   MANAGED_HOLDING_MS,
@@ -498,6 +499,12 @@ export function createManagedHost(options: ManagedHostOptions) {
       path.join(manifestsRoot, `${manifest.id}.json`),
       manifest,
     );
+
+    if (
+      manifest.phase.kind === "quarantined" ||
+      manifest.phase.kind === "removed"
+    )
+      await finishReservation(home, manifest.id);
   }
 
   function serialize<T>(action: () => Promise<T>): Promise<T> {
@@ -982,48 +989,61 @@ export function createManagedHost(options: ManagedHostOptions) {
       });
       signal?.throwIfAborted();
       const id = randomUUID();
-      await atomicWrite(requestFile, {
+
+      const rollback = await reserveStorage(
+        home,
         id,
-        ownerThreadId: input.ownerThreadId,
-        requestKey: input.requestKey,
-      });
-      signal?.throwIfAborted();
-      const owner = path.join(rootFor(installation), input.ownerThreadId);
-      await fs.mkdir(owner, { recursive: true, mode: 0o700 });
-      const ownerIdentity = await directoryIdentity(owner);
-      const container = path.join(owner, id);
-      await fs.mkdir(container, { mode: 0o700 });
-      await fs.mkdir(path.join(container, "payload"), { mode: 0o700 });
-      await options.fault?.("after-allocation-payload", id);
-      signal?.throwIfAborted();
+        rootFor(installation),
+        input.storage,
+      );
 
-      const manifest: Manifest = {
-        version: 1,
-        id,
-        hostId: input.hostId,
-        ownerThreadId: input.ownerThreadId,
-        projectId: input.projectId,
-        requestKey: input.requestKey,
-        purpose: input.purpose,
-        disposition: input.disposition,
-        storage: input.storage,
-        closeout: null,
-        createdAt: now(),
-        revision: 1,
-        ownerIdentity,
-        payloadIdentity: await directoryIdentity(
-          path.join(container, "payload"),
-        ),
-        containerIdentity: await directoryIdentity(container),
-        phase: { kind: "allocated", capture: null },
-        reason: null,
-        hold: platformHold(),
-        consumers: [],
-      };
+      try {
+        await atomicWrite(requestFile, {
+          id,
+          ownerThreadId: input.ownerThreadId,
+          requestKey: input.requestKey,
+        });
+        signal?.throwIfAborted();
+        const owner = path.join(rootFor(installation), input.ownerThreadId);
+        await fs.mkdir(owner, { recursive: true, mode: 0o700 });
+        const ownerIdentity = await directoryIdentity(owner);
+        const container = path.join(owner, id);
+        await fs.mkdir(container, { mode: 0o700 });
+        await fs.mkdir(path.join(container, "payload"), { mode: 0o700 });
+        await options.fault?.("after-allocation-payload", id);
+        signal?.throwIfAborted();
 
-      await save(manifest);
+        const manifest: Manifest = {
+          version: 1,
+          id,
+          hostId: input.hostId,
+          ownerThreadId: input.ownerThreadId,
+          projectId: input.projectId,
+          requestKey: input.requestKey,
+          purpose: input.purpose,
+          disposition: input.disposition,
+          storage: input.storage,
+          closeout: null,
+          createdAt: now(),
+          revision: 1,
+          ownerIdentity,
+          payloadIdentity: await directoryIdentity(
+            path.join(container, "payload"),
+          ),
+          containerIdentity: await directoryIdentity(container),
+          phase: { kind: "allocated", capture: null },
+          reason: null,
+          hold: platformHold(),
+          consumers: [],
+        };
 
-      return project(manifest, installation);
+        await save(manifest);
+
+        return project(manifest, installation);
+      } catch (error) {
+        await rollback?.();
+        throw error;
+      }
     });
   }
 
@@ -1257,7 +1277,34 @@ export function createManagedHost(options: ManagedHostOptions) {
 
       manifest.revision++;
       manifest.hold = platformHold();
-      await save(manifest);
+
+      const beginsWork =
+        decision.action === "budget-extend" ||
+        decision.action === "reuse" ||
+        decision.action === "consumer-register";
+
+      const rollback =
+        beginsWork && manifest.storage
+          ? await reserveStorage(
+              home,
+              manifest.id,
+              rootFor(installation),
+              manifest.storage,
+            )
+          : null;
+
+      try {
+        await save(manifest);
+      } catch (error) {
+        await rollback?.();
+        throw error;
+      }
+
+      if (
+        phaseAuthority(manifest).grant !== null &&
+        manifest.consumers.every((c) => c.releasedAt !== null)
+      )
+        await finishReservation(home, manifest.id);
 
       return project(manifest, installation);
     });

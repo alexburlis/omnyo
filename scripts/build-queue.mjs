@@ -23,6 +23,11 @@ import {
   resolveGitDirsSync,
 } from "./lib/build-cache.mjs";
 
+import {
+  withBuildReservation,
+  reserveBuild,
+} from "../plugins/storage-retention/src/storage-pressure.mjs";
+
 const execFileAsync = promisify(execFile);
 
 const PRIORITY_RANK = {
@@ -443,9 +448,23 @@ function resolveScopeOption(opts, priority, cwd, label) {
  */
 export async function withBuildQueue(options, fn) {
   const opts = typeof options === "function" ? {} : (options ?? {});
-  const callback = typeof options === "function" ? options : fn;
+  const task = typeof options === "function" ? options : fn;
 
-  if (typeof callback !== "function") {
+  const claimId = randomUUID();
+
+  const callback = (ticket) =>
+    withBuildReservation(
+      resolve(opts.cwd ?? process.cwd()),
+      opts.vmInstall,
+      (trackChild) => {
+        opts.signal?.throwIfAborted();
+
+        return task(ticket, trackChild);
+      },
+      claimId,
+    );
+
+  if (typeof task !== "function") {
     throw new Error("withBuildQueue requires a callback function.");
   }
 
@@ -488,7 +507,9 @@ export async function withBuildQueue(options, fn) {
       lockState.owner?.ticketId === heldTicketId &&
       (await isRecordAlive(lockState.owner))
     ) {
-      return callback({
+      const nested = opts.vmInstall ? callback : task;
+
+      return nested({
         ticketId: heldTicketId,
         queueDir,
         reentrant: true,
@@ -542,6 +563,16 @@ export async function withBuildQueue(options, fn) {
 
   const waitStart = Date.now();
   const signaledTickets = new Set();
+  let releasePreemption;
+
+  async function reserveBeforeCancel() {
+    opts.signal?.throwIfAborted();
+
+    if (!releasePreemption)
+      releasePreemption = await reserveBuild(cwd, opts.vmInstall, claimId);
+    opts.signal?.throwIfAborted();
+  }
+
   let announced = false;
   let acquired = false;
   const previousHeld = process.env.OMNYO_BUILD_QUEUE_HELD;
@@ -555,6 +586,7 @@ export async function withBuildQueue(options, fn) {
           !signaledTickets.has(entry.record.ticketId) &&
           isOlderSameScopeTicket(entry.record, record)
         ) {
+          await reserveBeforeCancel();
           signaledTickets.add(entry.record.ticketId);
           await requestCancel(queueDir, entry.record, record, {
             signalOwner: false,
@@ -589,6 +621,7 @@ export async function withBuildQueue(options, fn) {
         !signaledTickets.has(lockState.owner.ticketId) &&
         shouldPreemptOwner(record, lockState.owner)
       ) {
+        await reserveBeforeCancel();
         signaledTickets.add(lockState.owner.ticketId);
         await requestCancel(queueDir, lockState.owner, record, {
           signalOwner: true,
@@ -688,6 +721,8 @@ export async function withBuildQueue(options, fn) {
         );
       }
     }
+
+    await releasePreemption?.();
   }
 }
 
@@ -723,6 +758,7 @@ function parseCliArgs(argv) {
   let pollMs = 150;
   let status = false;
   let json = false;
+  let vmInstall = false;
   let help = false;
   let commandArgs = [];
 
@@ -749,6 +785,8 @@ function parseCliArgs(argv) {
       json = true;
     } else if (arg === "--no-supersede") {
       supersedeScope = null;
+    } else if (arg === "--vm-install") {
+      vmInstall = true;
     } else if (arg === "--no-preempt") {
       preemptible = false;
     } else if (arg === "--label" || arg.startsWith("--label=")) {
@@ -813,6 +851,7 @@ function parseCliArgs(argv) {
     status,
     json,
     help,
+    vmInstall,
     commandArgs,
   };
 }
@@ -841,7 +880,9 @@ async function runCli() {
   const parsed = parseCliArgs(process.argv.slice(2));
 
   if (parsed.help) {
-    process.stdout.write(`${usage}\n`);
+    process.stdout.write(
+      `${usage}\nUse --vm-install to reserve temporary VM installation space under the local pressure policy.\n`,
+    );
 
     return;
   }
@@ -929,6 +970,7 @@ async function runCli() {
         label,
         build: parsed.build || isBuildCommand(parsed.commandArgs),
         priority: parsed.priority,
+        vmInstall: parsed.vmInstall,
         supersedeScope: parsed.supersedeScope,
         preemptible: parsed.preemptible,
         timeoutMs: parsed.timeoutMs,
@@ -941,8 +983,11 @@ async function runCli() {
           ticketMeta.queueDir = queueDir;
         },
       },
-      () =>
-        new Promise((resolvePromise, rejectPromise) => {
+      async (_, trackChild) => {
+        await trackChild?.(0);
+        controller.signal.throwIfAborted();
+
+        return new Promise((resolvePromise, rejectPromise) => {
           const [executable, ...commandArgs] = parsed.commandArgs;
 
           const child = spawn(executable, commandArgs, {
@@ -953,6 +998,13 @@ async function runCli() {
 
           activeChild = child;
 
+          const tracked = child.pid
+            ? trackChild?.(child.pid).then(
+                () => null,
+                (error) => error,
+              )
+            : null;
+
           child.once("error", rejectPromise);
           child.once("close", (code, signal) => {
             if (escalationTimer) {
@@ -961,9 +1013,15 @@ async function runCli() {
             }
 
             activeChild = null;
-            resolvePromise({ code, signal });
+
+            if (tracked)
+              void tracked.then((error) =>
+                error ? rejectPromise(error) : resolvePromise({ code, signal }),
+              );
+            else resolvePromise({ code, signal });
           });
-        }),
+        });
+      },
     );
   } catch (error) {
     if (error instanceof BuildQueueSupersededError) {

@@ -1,0 +1,18 @@
+export function reserveStorage(
+  home: string,
+  job: string,
+  directory: string,
+  storage: { role: string; budgetBytes: number; minimumFreeBytes: number },
+): Promise<null | (() => Promise<void>)>;
+export function finishReservation(home: string, job: string): Promise<void>;
+export function withBuildReservation<T>(
+  cwd: string,
+  vmInstall: boolean,
+  run: (trackChild?: (pid: number) => Promise<void>) => Promise<T>,
+  job?: string,
+): Promise<T>;
+export function reserveBuild(
+  cwd: string,
+  vmInstall: boolean | undefined,
+  job: string,
+): Promise<null | (() => Promise<void>)>;

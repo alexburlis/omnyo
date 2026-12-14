@@ -36,6 +36,6 @@ export function registerManagedAgent(api: PluginApi, service: ManagedService) {
     tools: ["ManagedScratch"],
     skills: ["storage-retention"],
     instructions:
-      "Use ManagedScratch for fresh disposable intermediates with a stable request key, disposition, role, finite byte budget, free-space reserve and immutable restore-input references. Existing directories cannot be enrolled. Admission is not an OS quota. Stop production at the budget and request a native extension. Register consuming chats. After consumers stop, copy keepers outside the allocation and release with the success, failure or cancellation outcome, keeper paths and removal conditions. Release removes nothing; the storage-retention skill explains review and the seven-day restore period.",
+      "Use ManagedScratch for fresh disposable intermediates with a stable request key, disposition, role, finite byte budget, free-space reserve and immutable restore-input references. Declare vm-install for VM installation so the host can reserve temporary extraction space. Existing directories cannot be enrolled. Admission is not an OS quota. Stop production at the budget and request a native extension. Register consuming chats. After consumers stop, copy keepers outside the allocation and release with the success, failure or cancellation outcome, keeper paths and removal conditions. Release removes nothing; the storage-retention skill explains review and the seven-day restore period.",
   }));
 }
