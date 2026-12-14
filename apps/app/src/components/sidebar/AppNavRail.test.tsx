@@ -2112,4 +2112,27 @@ describe("space Open beside", () => {
     expect(railMenu.textContent).toContain("Customize rail");
     expect(railMenu.textContent).toContain("Plugins");
   });
+
+  it("keeps space tiles 70x50 and widens the tool grid on coarse-pointer mobile viewports", () => {
+    renderRail("/", { isCompactViewport: true });
+
+    const agentsTile = document.querySelector<HTMLButtonElement>(
+      '[data-rail-space="agents"]',
+    );
+
+    expect(agentsTile).not.toBeNull();
+    const tileClasses = agentsTile!.className.split(/\s+/);
+    expect(tileClasses).not.toContain("pointer-coarse:size-9");
+    expect(tileClasses).toContain("h-[50px]");
+    expect(tileClasses).toContain("w-[70px]");
+    expect(tileClasses).toContain("pointer-coarse:h-[50px]");
+    expect(tileClasses).toContain("pointer-coarse:w-[70px]");
+
+    const destinationsClasses = screen
+      .getByTestId("nav-rail-destinations")
+      .className.split(/\s+/);
+
+    expect(destinationsClasses).toContain("w-[68px]");
+    expect(destinationsClasses).toContain("pointer-coarse:w-[76px]");
+  });
 });

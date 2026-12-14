@@ -174,6 +174,7 @@ describe("public asset store", () => {
     const rawHtml = [
       "<!doctype html>",
       "<html><head>",
+      '<meta name="omnyo-asset-cdn-compat" content="1">',
       '<link rel="stylesheet" crossorigin href="/assets/style-Ef56Gh78.css">',
       '<script type="importmap">{"imports":{"/assets/SettingsModal.js":"/assets/SettingsModal-Ab12Cd34.js"}}</script>',
       '<script type="application/json" id="omnyo-prefetch-manifest">{"files":["/assets/split-Ij90Kl12.js"],"splits":{"settings":[0]}}</script>',
@@ -240,6 +241,7 @@ describe("public asset store", () => {
 
     const mismatchedHtml = [
       "<!doctype html><html><head>",
+      '<meta name="omnyo-asset-cdn-compat" content="1">',
       '<script type="importmap">{"imports":{"/assets/Other.js":"/assets/Other-9999.js"}}</script>',
       '<script type="module" crossorigin src="/assets/app-DnWw9ZkS.js"></script>',
       "</head><body></body></html>",
@@ -261,6 +263,42 @@ describe("public asset store", () => {
     expect(await untouched.text()).toBe(mismatchedHtml);
   });
 
+  it("passes HTML through untouched when the shell lacks the asset CDN compatibility marker", async () => {
+    const dataDir = makeTempDir("omnyo-pub-compat-data-");
+    const bundleDir = makeTempDir("omnyo-pub-compat-bundle-");
+
+    writeBundle(bundleDir, {
+      entryAsset: "app-DnWw9ZkS.js",
+      files: ["app-DnWw9ZkS.js"],
+    });
+
+    const store = createPublicAssetStore({ bundleDir, dataDir });
+
+    const legacyHtml = [
+      "<!doctype html><html><head>",
+      '<script type="module" crossorigin src="/assets/app-DnWw9ZkS.js"></script>',
+      "</head><body></body></html>",
+    ].join("");
+
+    const untouched = await store.rewriteHtmlIfMatched(
+      new Response(legacyHtml, {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          etag: '"legacy-etag"',
+        },
+      }),
+      "https://assets.omnyo.link",
+    );
+
+    expect(untouched.headers.get("x-omnyo-asset-cdn")).toBeNull();
+    expect(untouched.headers.get("etag")).toBe('"legacy-etag"');
+
+    const body = await untouched.text();
+    expect(body).toBe(legacyHtml);
+    expect(body).toContain('src="/assets/app-DnWw9ZkS.js"');
+  });
+
   it("verifies inline script /assets/ references before rewriting HTML", async () => {
     const dataDir = makeTempDir("omnyo-pub-inline-data-");
     const bundleDir = makeTempDir("omnyo-pub-inline-bundle-");
@@ -274,6 +312,7 @@ describe("public asset store", () => {
 
     const validInlineHtml = [
       "<!doctype html><html><head>",
+      '<meta name="omnyo-asset-cdn-compat" content="1">',
       '<script type="module" crossorigin src="/assets/app-Entry123.js"></script>',
       '<script>(function(){const urls=["/assets/startup-workspace-Ab12.js"];})()</script>',
       "</head><body></body></html>",
@@ -294,6 +333,7 @@ describe("public asset store", () => {
 
     const missingInlineHtml = [
       "<!doctype html><html><head>",
+      '<meta name="omnyo-asset-cdn-compat" content="1">',
       '<script type="module" crossorigin src="/assets/app-Entry123.js"></script>',
       '<script>(function(){const urls=["/assets/startup-thread-Missing99.js"];})()</script>',
       "</head><body></body></html>",
@@ -426,7 +466,7 @@ describe("public asset store", () => {
 
     const htmlRes = await store.rewriteHtmlIfMatched(
       new Response(
-        '<!doctype html><html><head><script type="module" crossorigin src="/assets/app-U1.js"></script></head></html>',
+        '<!doctype html><html><head><meta name="omnyo-asset-cdn-compat" content="1"><script type="module" crossorigin src="/assets/app-U1.js"></script></head></html>',
         { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
       ),
       "https://assets.omnyo.link",

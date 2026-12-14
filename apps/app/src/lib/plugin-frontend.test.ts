@@ -10,6 +10,7 @@ import {
   createPluginFrontendPageLifecycle,
   installPluginRuntime,
   loadOneBundle,
+  resolvePluginModuleUrl,
   type PluginFrontendCandidate,
 } from "./plugin-frontend";
 import { pluginSdkAppImplementation } from "./plugin-sdk-app-impl";
@@ -240,5 +241,48 @@ describe("createPluginFrontendPageLifecycle", () => {
     const deps = createDeps();
     createPluginFrontendPageLifecycle(deps).onPageShow({ persisted: false });
     expect(deps.restore).not.toHaveBeenCalled();
+  });
+});
+
+describe("resolvePluginModuleUrl", () => {
+  it("resolves root-relative plugin bundle paths against the app origin", () => {
+    expect(
+      resolvePluginModuleUrl(
+        "/api/v1/plugin-app-assets/52d702cd159eb260/app.js",
+        "https://alexb.omnyo.link",
+      ),
+    ).toBe(
+      "https://alexb.omnyo.link/api/v1/plugin-app-assets/52d702cd159eb260/app.js",
+    );
+
+    expect(
+      resolvePluginModuleUrl(
+        "/api/v1/plugin-app-assets/52d702cd159eb260/app.js?omnyo_retry=1",
+        "https://alexb.omnyo.link",
+      ),
+    ).toBe(
+      "https://alexb.omnyo.link/api/v1/plugin-app-assets/52d702cd159eb260/app.js?omnyo_retry=1",
+    );
+  });
+
+  it("preserves already-absolute URLs unchanged", () => {
+    expect(
+      resolvePluginModuleUrl(
+        "https://alexb.omnyo.link/api/v1/plugin-app-assets/52d702cd159eb260/app.js",
+        "https://other.omnyo.link",
+      ),
+    ).toBe(
+      "https://alexb.omnyo.link/api/v1/plugin-app-assets/52d702cd159eb260/app.js",
+    );
+  });
+
+  it("falls back to the raw URL when the origin is missing or invalid", () => {
+    const relativeUrl = "/api/v1/plugin-app-assets/52d702cd159eb260/app.js";
+
+    expect(resolvePluginModuleUrl(relativeUrl, "null")).toBe(relativeUrl);
+    expect(resolvePluginModuleUrl(relativeUrl, "")).toBe(relativeUrl);
+    expect(resolvePluginModuleUrl(relativeUrl, "not-a-valid-origin")).toBe(
+      relativeUrl,
+    );
   });
 });
