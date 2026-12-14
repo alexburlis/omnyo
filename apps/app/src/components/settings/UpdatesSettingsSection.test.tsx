@@ -1716,7 +1716,7 @@ describe("UpdatesSettingsSection", () => {
     const dialog = await screen.findByRole("dialog");
     expect(
       within(dialog).getByText(
-        "1 running chat pauses now and resumes automatically after Omnyo updates.",
+        "1 chat pauses now and resumes automatically after restart.",
       ),
     ).toBeDefined();
     fireEvent.click(

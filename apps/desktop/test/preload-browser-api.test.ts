@@ -657,6 +657,28 @@ describe("desktop preload browser API", () => {
     });
   });
 
+  it("keeps a download notification newer than a pending initial read", async () => {
+    const snapshot = api.getInfo();
+    emitIpcPayload({
+      channel: OMNYO_DESKTOP_INFO_CHANGED_CHANNEL,
+      payload: {
+        lastCheckedAt: null,
+        latestVersion: "1.0.363",
+        pendingVersion: "1.0.363",
+        platform: "macos",
+        updateImpact: "desktop-only",
+        updateAvailable: true,
+        updateDownloaded: true,
+        version: "1.0.362",
+      },
+    });
+    await expect(snapshot).resolves.toMatchObject({
+      updateDownloaded: true,
+      updateImpact: "desktop-only",
+    });
+    expect(api.updateDownloaded).toBe(true);
+  });
+
   it("routes the log viewer request to main and mirrors its availability", async () => {
     await api.openServerDaemonLogs?.();
     expect(electronMock.invokeCalls).toContain(

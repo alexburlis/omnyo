@@ -2,7 +2,7 @@ import { StoryCard, StoryRow } from "../../../.ladle/story-card";
 import { AppToastContent } from "@/components/ui/app-toast";
 import {
   DESKTOP_RELAUNCH_FAILED_TITLE,
-  DESKTOP_UPDATE_READY_TITLE,
+  desktopUpdateTitle,
   desktopUpdatePromptOptions,
 } from "./DesktopUpdatePromptHost";
 
@@ -10,7 +10,7 @@ export default {
   title: "app-update/Desktop update prompt",
 };
 
-const ready = desktopUpdatePromptOptions("0.46.20", {
+const ready = desktopUpdatePromptOptions("desktop-only", {
   onLater: () => {},
   onRelaunch: () => {},
 });
@@ -20,13 +20,13 @@ export function States() {
     <StoryCard labelWidth="190px" className="max-w-3xl">
       <StoryRow
         label="update downloaded"
-        hint="Relaunch installs now; Later leaves it to the idle background install"
+        hint="Later keeps the update in the sidebar"
       >
         <AppToastContent
           action={ready.action}
           cancel={ready.cancel}
           description={ready.description}
-          title={DESKTOP_UPDATE_READY_TITLE}
+          title={desktopUpdateTitle("0.46.20")}
           tone="message"
         />
       </StoryRow>

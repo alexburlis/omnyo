@@ -231,7 +231,11 @@ function applyDesktopWindowStatePayload(
 
 async function invokeDesktopInfo(channel: string): Promise<OmnyoDesktopInfo> {
   try {
+    const before = currentInfo;
     const payload: unknown = await ipcRenderer.invoke(channel);
+
+    if (channel === OMNYO_DESKTOP_GET_INFO_CHANNEL && currentInfo !== before)
+      return currentInfo;
 
     return applyDesktopInfoPayload(payload) ?? currentInfo;
   } catch {
