@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { lstatSync, realpathSync, statfsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, lstat, mkdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const fields = [
@@ -13,11 +13,14 @@ const fields = [
   "swapHeadroomBytes",
 ];
 
-async function policy(home) {
-  const file = join(home, ".omnyo", "storage-pressure.json");
+async function readPolicy(file, keys) {
   let raw;
 
   try {
+    const st = await lstat(file);
+
+    if (!st.isFile() || st.size > 4096)
+      throw new Error("Expected a small regular storage policy file.");
     raw = await readFile(file, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") return null;
@@ -28,20 +31,68 @@ async function policy(home) {
 
   if (
     !value ||
-    fields.some(
+    keys.some(
       (key) =>
         !Number.isSafeInteger(value[key]) ||
         value[key] < (key === "swapHeadroomBytes" ? 0 : 1),
     ) ||
-    Object.keys(value).some((key) => !fields.includes(key))
+    (keys !== fields &&
+      !Number.isSafeInteger(
+        value.minimumFreeBytes + value.buildExpectedBytes,
+      )) ||
+    Object.keys(value).some((key) => !keys.includes(key))
   )
     throw new Error(
-      "Invalid storage-pressure.json. Supply positive integer byte counts for " +
-        fields.join(", ") +
-        ". Swap headroom may be zero.",
+      "Invalid " +
+        (keys === fields ? "storage-pressure.json" : "storage-admission.json") +
+        ". Check byte counts for " +
+        keys.join(", "),
     );
 
   return value;
+}
+
+async function policy(home) {
+  const primary = join(home, ".omnyo");
+  const configured = process.env.OMNYO_DATA_DIR?.trim();
+
+  if (configured === "") throw new Error("OMNYO_DATA_DIR must not be empty");
+
+  const data = configured
+    ? resolve(configured.replace(/^~(?=[/\\]|$)/, () => home))
+    : primary;
+
+  const dirs = [...new Set([primary, data])];
+
+  const result = {
+    minimumFreeBytes: 0,
+    buildExpectedBytes: 0,
+    vmInstallationBytes: 0,
+    swapHeadroomBytes: 0,
+  };
+
+  for (const dir of dirs) {
+    const config = await readPolicy(join(dir, "storage-pressure.json"), fields);
+
+    if (config)
+      for (const key of fields)
+        result[key] = Math.max(result[key], config[key]);
+  }
+
+  if (!result.minimumFreeBytes) return null;
+
+  for (const dir of dirs) {
+    const legacy = await readPolicy(
+      join(dir, "storage-admission.json"),
+      fields.slice(0, 2),
+    );
+
+    if (legacy)
+      for (const key of fields.slice(0, 2))
+        result[key] = Math.max(result[key], legacy[key]);
+  }
+
+  return result;
 }
 
 function pressure(reason) {
@@ -106,6 +157,7 @@ function measure(directory) {
 
 async function transaction(home, run) {
   const { DatabaseSync } = await import("node:sqlite");
+  await mkdir(join(home, ".omnyo"), { recursive: true, mode: 0o700 });
 
   const db = new DatabaseSync(
     join(home, ".omnyo", "storage-reservations.sqlite"),
@@ -117,13 +169,44 @@ async function transaction(home, run) {
       CREATE TABLE IF NOT EXISTS claims(
         job TEXT NOT NULL, token TEXT NOT NULL, directory TEXT NOT NULL,
         bytes INTEGER NOT NULL CHECK(bytes>0), floor INTEGER NOT NULL CHECK(floor>=0)
-      ) STRICT;`);
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS runners(job TEXT PRIMARY KEY,pid INTEGER NOT NULL, child INTEGER) STRICT;`);
     const result = run(db);
     db.exec("COMMIT");
 
     return result;
   } finally {
     db.close();
+  }
+}
+
+function absent(pid) {
+  if (!Number.isSafeInteger(pid) || pid === 0) return false;
+
+  try {
+    process.kill(pid, 0);
+
+    return false;
+  } catch (error) {
+    return error.code === "ESRCH";
+  }
+}
+
+function releaseJob(db, job) {
+  db.prepare("DELETE FROM claims WHERE job=?").run(job);
+  db.prepare("DELETE FROM runners WHERE job=?").run(job);
+}
+
+function recoverExited(db) {
+  for (const { job, pid, child } of db.prepare("SELECT * FROM runners").all()) {
+    if (!absent(pid)) continue;
+
+    if (
+      child !== null &&
+      (!absent(child) || (process.platform !== "win32" && !absent(-child)))
+    )
+      continue;
+    releaseJob(db, job);
   }
 }
 
@@ -135,9 +218,7 @@ export async function finishReservation(home, job) {
     throw error;
   }
 
-  await transaction(home, (db) =>
-    db.prepare("DELETE FROM claims WHERE job=?").run(job),
-  );
+  await transaction(home, (db) => releaseJob(db, job));
 }
 
 export function checkMemoryPressure(level) {
@@ -187,6 +268,13 @@ export async function reserveStorage(home, job, directory, storage) {
   const token = randomUUID();
 
   const previous = await transaction(home, (db) => {
+    recoverExited(db);
+
+    if (storage.transient)
+      db.prepare("INSERT OR IGNORE INTO runners(job,pid) VALUES (?,?)").run(
+        job,
+        process.pid,
+      );
     const prior = db.prepare("SELECT * FROM claims WHERE job=?").all(job);
     const active = db.prepare("SELECT * FROM claims WHERE job<>?").all(job);
     checkCapacity(active, claims, measure);
@@ -206,6 +294,8 @@ export async function reserveStorage(home, job, directory, storage) {
         .run(job, token);
 
       if (removed.changes) {
+        if (!previous.length)
+          db.prepare("DELETE FROM runners WHERE job=?").run(job);
         const add = db.prepare("INSERT INTO claims VALUES(?,?,?,?,?)");
 
         for (const row of previous)
@@ -214,14 +304,31 @@ export async function reserveStorage(home, job, directory, storage) {
     });
 }
 
-export async function withBuildReservation(cwd, vmInstall, run) {
-  const release = await reserveStorage(homedir(), randomUUID(), cwd, {
+export function reserveBuild(cwd, vmInstall, job) {
+  return reserveStorage(homedir(), job, cwd, {
     role: vmInstall ? "vm-install" : "build",
     minimumFreeBytes: 0,
+    transient: true,
   });
+}
+
+export async function withBuildReservation(
+  cwd,
+  vmInstall,
+  run,
+  job = randomUUID(),
+) {
+  const release = await reserveBuild(cwd, vmInstall, job);
 
   try {
-    return await run();
+    const trackChild = release
+      ? async (pid) =>
+          transaction(homedir(), (db) =>
+            db.prepare("UPDATE runners SET child=? WHERE job=?").run(pid, job),
+          )
+      : undefined;
+
+    return await run(trackChild);
   } finally {
     await release?.();
   }

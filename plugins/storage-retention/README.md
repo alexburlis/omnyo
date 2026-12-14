@@ -146,8 +146,12 @@ holds it through closeout and outstanding consumer use. Estimates and
 reservations never grant permission to delete files or stop processes.
 
 The local SQLite ledger at `~/.omnyo/storage-reservations.sqlite` serializes
-claims across processes. If a process disappears before closeout, its claim
-can remain held. Verify the owner and any child processes before recovery.
+claims across processes. After a crash, admission reclaims a queue reservation
+only when the runner and any recorded child and process group are gone.
+An uncertain launch or managed allocation stays reserved for reconciliation.
+When pressure checks are enabled, the strongest byte limits in the home
+and configured data directories apply, including the legacy admission policy.
+The queue reserves before requesting cancellation and checks again at launch.
 Avoid disabling the policy during active jobs.
 
 Scheduled reconciliation gives released disposable builds up to eight early

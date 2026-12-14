@@ -8,5 +8,11 @@ export function finishReservation(home: string, job: string): Promise<void>;
 export function withBuildReservation<T>(
   cwd: string,
   vmInstall: boolean,
-  run: () => Promise<T>,
+  run: (trackChild?: (pid: number) => Promise<void>) => Promise<T>,
+  job?: string,
 ): Promise<T>;
+export function reserveBuild(
+  cwd: string,
+  vmInstall: boolean | undefined,
+  job: string,
+): Promise<null | (() => Promise<void>)>;

@@ -22,7 +22,10 @@ import {
   resolveGitDirsSync,
 } from "./lib/build-cache.mjs";
 
-import { withBuildReservation } from "../plugins/storage-retention/src/storage-pressure.mjs";
+import {
+  withBuildReservation,
+  reserveBuild,
+} from "../plugins/storage-retention/src/storage-pressure.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -445,15 +448,18 @@ export async function withBuildQueue(options, fn) {
   const opts = typeof options === "function" ? {} : (options ?? {});
   const task = typeof options === "function" ? options : fn;
 
+  const claimId = randomUUID();
+
   const callback = (ticket) =>
     withBuildReservation(
       resolve(opts.cwd ?? process.cwd()),
       opts.vmInstall,
-      () => {
+      (trackChild) => {
         opts.signal?.throwIfAborted();
 
-        return task(ticket);
+        return task(ticket, trackChild);
       },
+      claimId,
     );
 
   if (typeof task !== "function") {
@@ -553,6 +559,16 @@ export async function withBuildQueue(options, fn) {
 
   const waitStart = Date.now();
   const signaledTickets = new Set();
+  let releasePreemption;
+
+  async function reserveBeforeCancel() {
+    opts.signal?.throwIfAborted();
+
+    if (!releasePreemption)
+      releasePreemption = await reserveBuild(cwd, opts.vmInstall, claimId);
+    opts.signal?.throwIfAborted();
+  }
+
   let announced = false;
   let acquired = false;
   const previousHeld = process.env.OMNYO_BUILD_QUEUE_HELD;
@@ -566,6 +582,7 @@ export async function withBuildQueue(options, fn) {
           !signaledTickets.has(entry.record.ticketId) &&
           isOlderSameScopeTicket(entry.record, record)
         ) {
+          await reserveBeforeCancel();
           signaledTickets.add(entry.record.ticketId);
           await requestCancel(queueDir, entry.record, record, {
             signalOwner: false,
@@ -600,6 +617,7 @@ export async function withBuildQueue(options, fn) {
         !signaledTickets.has(lockState.owner.ticketId) &&
         shouldPreemptOwner(record, lockState.owner)
       ) {
+        await reserveBeforeCancel();
         signaledTickets.add(lockState.owner.ticketId);
         await requestCancel(queueDir, lockState.owner, record, {
           signalOwner: true,
@@ -698,6 +716,8 @@ export async function withBuildQueue(options, fn) {
         );
       }
     }
+
+    await releasePreemption?.();
   }
 }
 
@@ -931,8 +951,11 @@ async function runCli() {
           ticketMeta.queueDir = queueDir;
         },
       },
-      () =>
-        new Promise((resolvePromise, rejectPromise) => {
+      async (_, trackChild) => {
+        await trackChild?.(0);
+        controller.signal.throwIfAborted();
+
+        return new Promise((resolvePromise, rejectPromise) => {
           const [executable, ...commandArgs] = parsed.commandArgs;
 
           const child = spawn(executable, commandArgs, {
@@ -943,6 +966,13 @@ async function runCli() {
 
           activeChild = child;
 
+          const tracked = child.pid
+            ? trackChild?.(child.pid).then(
+                () => null,
+                (error) => error,
+              )
+            : null;
+
           child.once("error", rejectPromise);
           child.once("close", (code, signal) => {
             if (escalationTimer) {
@@ -951,9 +981,15 @@ async function runCli() {
             }
 
             activeChild = null;
-            resolvePromise({ code, signal });
+
+            if (tracked)
+              void tracked.then((error) =>
+                error ? rejectPromise(error) : resolvePromise({ code, signal }),
+              );
+            else resolvePromise({ code, signal });
           });
-        }),
+        });
+      },
     );
   } catch (error) {
     if (error instanceof BuildQueueSupersededError) {

@@ -86,25 +86,7 @@ test("independent processes cannot both claim the same free space", async (t) =>
 test("queued commands share claims with scratch, reserve VM staging and release after failure", async (t) => {
   const { home, bytes } = await fixture(t);
 
-  const env = {
-    ...process.env,
-    HOME: home,
-    USERPROFILE: home,
-    TMPDIR: home,
-    TEMP: home,
-    TMP: home,
-    OMNYO_BUILD_QUEUE_DIR: join(home, "queue"),
-  };
-
-  delete env.OMNYO_BUILD_QUEUE_BYPASS;
-  delete env.OMNYO_BUILD_QUEUE_HELD;
-
-  const queued = (args, code = "console.log('started')") =>
-    run(
-      process.execPath,
-      [queue, ...args, "--", process.execPath, "-e", code],
-      { cwd: home, env },
-    );
+  const { queued } = isolatedQueue(home);
 
   const release = await reserveStorage(home, "scratch", home, {
     role: "verification",
@@ -163,4 +145,147 @@ test("macOS admission requires normal memory pressure", () => {
     assert.throws(() => checkMemoryPressure(level), {
       code: "STORAGE_PRESSURE",
     });
+});
+
+function isolatedQueue(home) {
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    TMPDIR: home,
+    TEMP: home,
+    TMP: home,
+    OMNYO_DATA_DIR: join(home, ".omnyo"),
+    OMNYO_BUILD_QUEUE_DIR: join(home, "queue"),
+  };
+
+  delete env.OMNYO_BUILD_QUEUE_BYPASS;
+  delete env.OMNYO_BUILD_QUEUE_HELD;
+
+  const queued = (args, code = "console.log('started')") =>
+    run(
+      process.execPath,
+      [queue, ...args, "--", process.execPath, "-e", code],
+      { cwd: home, env },
+    );
+
+  return { env, queued };
+}
+
+test("legacy floor and estimate cover simultaneous reservations and VM staging", async (t) => {
+  const { home, file } = await fixture(t);
+  const { queued, env } = isolatedQueue(home);
+  const { bavail, bsize } = await statfs(home);
+  const pct = (n) => Math.floor((bavail * bsize * n) / 100);
+  const legacy = join(env.OMNYO_DATA_DIR, "storage-admission.json");
+  await writeFile(
+    legacy,
+    JSON.stringify({ minimumFreeBytes: pct(60), buildExpectedBytes: 1 }),
+  );
+  await writeFile(
+    file,
+    JSON.stringify({
+      minimumFreeBytes: 1,
+      buildExpectedBytes: pct(10),
+      vmInstallationBytes: pct(85),
+      swapHeadroomBytes: 0,
+    }),
+  );
+
+  const release = await reserveStorage(home, "active", home, {
+    role: "verification",
+    budgetBytes: pct(35),
+    minimumFreeBytes: 0,
+  });
+
+  await assert.rejects(queued([]), { stdout: "", stderr: /Storage pressure/ });
+  await release();
+  await assert.rejects(queued(["--vm-install"]), {
+    stdout: "",
+    stderr: /Storage pressure/,
+  });
+  assert.equal((await queued([])).stdout.trim(), "started");
+  await writeFile(
+    legacy,
+    JSON.stringify({ minimumFreeBytes: pct(60), buildExpectedBytes: pct(45) }),
+  );
+  await assert.rejects(queued([]), { stdout: "", stderr: /Storage pressure/ });
+});
+
+test("exited queue runners recover without expiring durable claims", async (t) => {
+  const { home } = await fixture(t);
+  const { env, queued } = isolatedQueue(home);
+
+  const { stdout } = await run(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+ import {withBuildReservation} from ${JSON.stringify(moduleUrl.href)};
+ void withBuildReservation(process.cwd(),false,()=>{console.log("admitted");return new Promise(()=>{});});
+ `,
+    ],
+    { env, cwd: home },
+  );
+
+  assert.equal(stdout.trim(), "admitted");
+  assert.equal((await queued([])).stdout.trim(), "started");
+});
+
+test("rejected release cannot preempt an active queue owner", async (t) => {
+  const { home } = await fixture(t);
+  const { queued } = isolatedQueue(home);
+
+  const owner = queued(
+    [],
+    "console.log('ready');setTimeout(()=>console.log('done'),1200)",
+  );
+
+  await new Promise((ok, fail) => {
+    owner.child.stdout.once("data", ok);
+    owner.then(() => fail(new Error("owner already finished")), fail);
+  });
+
+  try {
+    await assert.rejects(queued(["--priority", "release", "--vm-install"]), {
+      stdout: "",
+      stderr: /Storage pressure/,
+    });
+  } finally {
+    assert.match((await owner).stdout, /done/);
+  }
+});
+
+test("exited queue owner does not free a live or uncertain child reservation", async (t) => {
+  const { home } = await fixture(t);
+  const { env, queued } = isolatedQueue(home);
+
+  for (const child of [process.pid, 0]) {
+    const job = "runner-" + child;
+
+    const { stdout } = await run(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+ import {withBuildReservation} from ${JSON.stringify(moduleUrl.href)};
+ void withBuildReservation(process.cwd(),false,async track=>{
+ await track(${child});
+ console.log("admitted");
+ return new Promise(()=>{});
+ },${JSON.stringify(job)});
+ `,
+      ],
+      { env, cwd: home },
+    );
+
+    assert.equal(stdout.trim(), "admitted");
+    await assert.rejects(queued([]), {
+      stdout: "",
+      stderr: /Storage pressure/,
+    });
+    await finishReservation(home, job);
+  }
 });
