@@ -203,6 +203,7 @@ export function renderMacosPermissionGuidanceHtml({
   accent = null,
   hasAppBundle = true,
   worker = false,
+  watchingAccess = false,
 }: {
   pane: OmnyoDesktopMacosPrivacyPane;
   displayName?: string;
@@ -210,15 +211,18 @@ export function renderMacosPermissionGuidanceHtml({
   accent?: OmnyoDesktopWindowState["systemAccent"];
   hasAppBundle?: boolean;
   worker?: boolean;
+  watchingAccess?: boolean;
 }): string {
   const meta = MACOS_PRIVACY_PANE_META[pane];
   const safeName = escapeHtmlText(displayName);
   const safePaneLabel = escapeHtmlText(meta.label);
 
   const safeSubtitle = escapeHtmlText(
-    worker
-      ? "Drag Omnyo into the list, then turn it on. If it’s already listed, just turn it on."
-      : meta.subtitle,
+    worker && watchingAccess
+      ? "Drag Omnyo into the list if needed, then turn it on. Setup continues automatically."
+      : worker
+        ? "Drag Omnyo into the list, then turn it on. If it’s already listed, just turn it on."
+        : meta.subtitle,
   );
 
   const iconMarkup = iconDataUrl.startsWith("data:image/")
@@ -490,7 +494,7 @@ export function renderMacosPermissionGuidanceHtml({
       ${
         hasAppBundle
           ? `<div class="${worker ? "panel-actions" : "finder-row"}">
-            ${worker ? '<button type="button" class="check-btn" data-action="check">Check access</button>' : ""}
+            ${worker && !watchingAccess ? '<button type="button" class="check-btn" data-action="check">Check access</button>' : ""}
             <button type="button" class="finder-btn" data-action="reveal">Show in Finder</button>
           </div>`
           : ""
@@ -522,11 +526,13 @@ export function createMacosPermissionGuidanceController({
   preloadPath,
   iconPath,
   onWorkerPanelClosed,
+  watchingAccess = false,
   logWarning,
 }: {
   preloadPath: string;
   iconPath: string;
   onWorkerPanelClosed?: (result: WorkerPanelResult) => void;
+  watchingAccess?: boolean;
   logWarning?: (message: string) => void;
 }): MacosPermissionGuidanceController {
   let guidanceWindow: BrowserWindow | null = null;
@@ -676,6 +682,7 @@ export function createMacosPermissionGuidanceController({
       accent: readSystemAccent(),
       hasAppBundle: bundle !== null,
       worker: !!onWorkerPanelClosed,
+      watchingAccess,
     });
 
     const showPanel = (target: BrowserWindow) =>

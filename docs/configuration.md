@@ -2614,8 +2614,10 @@ minutes. It installs updates when idle. Update the native Worker app separately.
 Full Disk Access is optional. For protected folders, choose **Open Settings**.
 With Full Desktop, drag Omnyo into Full Disk Access and turn it on. With
 Worker only, turn on **Omnyo Worker**. If it’s missing, click **+** and choose
-`/Applications/OmnyoWorker.app`. Choose **Check access** to test a background
-task. For [existing command-line installations](../apps/macos-worker/README.md),
+`/Applications/OmnyoWorker.app`. Setup continues automatically when a background
+task can open a protected folder. You can skip this step. If an older version
+shows **Check access**, click it after enabling access.
+For [existing command-line installations](../apps/macos-worker/README.md),
 keep the current pairing. Macs that use the desktop app retain their own setup.
 
 Review any Spotlight exclusions on that Mac. Excluded folders

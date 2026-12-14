@@ -10,7 +10,10 @@ import {
   verifyWorkerApp,
   type MacInstallMode,
 } from "./macos-worker-app.js";
-import { standaloneBundle } from "./macos-permissions.js";
+import {
+  resolveFullDiskAccessStatus,
+  standaloneBundle,
+} from "./macos-permissions.js";
 import { openMacosPrivacySettings } from "./macos-launch-agent-repair.js";
 import {
   inspectMacosSpotlight,
@@ -23,6 +26,10 @@ export const workerChoiceScript = `on run argv
   if (count of argv) is 1 then
     display dialog (item 1 of argv) with title "Set up Omnyo" buttons {"Done"} default button 1 giving up after 120
     return "done"
+  end if
+  if (count of argv) is 2 then
+    display dialog (item 1 of argv) with title "Full Disk Access" buttons {(item 2 of argv)} giving up after 600
+    return "skip"
   end if
   try
     set resultBox to display dialog (item 1 of argv) with title "Set up Omnyo" buttons {(item 2 of argv), (item 3 of argv)} giving up after 600
@@ -121,21 +128,107 @@ export async function verifyWorkerChild(dataDir: string) {
   );
 }
 
+function probeAccess(mode: "once" | "watch") {
+  return run(
+    process.execPath,
+    [
+      "-e",
+      `
+      const fs = require("node:fs");
+      const library = require("node:path").join(require("node:os").homedir(), "Library");
+      const owner = process.ppid;
+      const deadline = Date.now() + 600_000;
+      function check() {
+        for (const folder of ["Mail", "Messages", "Safari"]) {
+          try {
+            fs.opendirSync(require("node:path").join(library,folder)).closeSync();
+            console.log("accessible");
+            return;
+          } catch (error) {
+            if (error.code !== "ENOENT") break;
+          }
+        }
+        if (process.argv[1] === "watch" && process.ppid === owner && Date.now() < deadline)
+          setTimeout(check, 750);
+      }
+      check();
+      `,
+      mode,
+    ],
+    { timeout: mode === "once" ? 10_000 : 610_000 },
+  );
+}
+
+async function hasAccess() {
+  const { stdout } = await probeAccess("once");
+
+  return stdout.trim() === "accessible";
+}
+
+async function watchAccess(prompt: ReturnType<typeof probeAccess>) {
+  const watcher = probeAccess("watch");
+
+  const result = await Promise.race([
+    prompt.then(
+      ({ stdout }) => ({ kind: "prompt" as const, stdout }),
+      () => ({ kind: "unavailable" as const }),
+    ),
+    watcher.then(
+      ({ stdout }) => ({
+        kind:
+          stdout.trim() === "accessible"
+            ? ("accessible" as const)
+            : ("unverified" as const),
+      }),
+      () => ({ kind: "unverified" as const }),
+    ),
+  ]);
+
+  const remaining =
+    result.kind === "prompt" || result.kind === "unavailable"
+      ? watcher
+      : prompt;
+
+  remaining.child.kill();
+  await Promise.allSettled([remaining]);
+
+  return result;
+}
+
+async function guideWithSettings(message: string) {
+  await openMacosPrivacySettings({ permission: "fullDiskAccess" });
+
+  if (!consoleActive()) return "skipped";
+
+  const result = await watchAccess(
+    run(
+      "/usr/bin/osascript",
+      [
+        "-e",
+        workerChoiceScript,
+        message + " Setup continues automatically.",
+        "Skip",
+      ],
+      { timeout: 620_000 },
+    ),
+  );
+
+  if (result.kind === "prompt") return "skipped";
+
+  return result.kind === "unavailable" ? "unverified" : result.kind;
+}
+
 async function requestWorkerAccess() {
   await verifyWorkerApp();
 
-  if (!consoleActive()) return "skip";
+  if (!consoleActive()) return "skipped";
+
+  if (await hasAccess()) return "accessible";
 
   if (bundle === standaloneBundle) {
-    await openMacosPrivacySettings({ permission: "fullDiskAccess" });
-
-    return (await ask(
+    return guideWithSettings(
       "Turn on Omnyo Worker under Full Disk Access. If it’s missing, click + and choose /Applications/OmnyoWorker.app.",
-      "Later",
-      "Check access",
-    ))
-      ? "check"
-      : "skip";
+    );
   }
 
   let profile: string | undefined;
@@ -159,31 +252,40 @@ async function requestWorkerAccess() {
     profile = await mkdtemp(join(tmpdir(), "omnyo-worker-panel-"));
     const { HOME, USER, LOGNAME, TMPDIR, LANG } = process.env;
 
-    const { stdout } = await run(
-      executable,
-      ["--omnyo-worker-full-disk-access", `--user-data-dir=${profile}`],
-      {
-        timeout: 620_000,
-        env: {
-          HOME,
-          USER,
-          LOGNAME,
-          TMPDIR,
-          LANG,
-          PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    const result = await watchAccess(
+      run(
+        executable,
+        [
+          "--omnyo-worker-full-disk-access",
+          `--user-data-dir=${profile}`,
+          "--omnyo-watch-full-disk-access",
+        ],
+        {
+          timeout: 620_000,
+          env: {
+            HOME,
+            USER,
+            LOGNAME,
+            TMPDIR,
+            LANG,
+            PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+          },
         },
-      },
+      ),
     );
 
-    const replies = stdout
+    if (result.kind !== "prompt") return result.kind;
+
+    const replies = result.stdout
       .split(/\r?\n/u)
       .filter((line) => line.startsWith("omnyo-worker-panel:"));
 
     if (replies.length !== 1) return "unavailable";
 
-    if (replies[0] === "omnyo-worker-panel:check") return "check";
+    if (replies[0] === "omnyo-worker-panel:check")
+      return (await hasAccess()) ? "accessible" : "unverified";
 
-    if (replies[0] === "omnyo-worker-panel:skip") return "skip";
+    if (replies[0] === "omnyo-worker-panel:skip") return "skipped";
 
     return "unavailable";
   } catch {
@@ -201,18 +303,20 @@ async function guideWithFinder() {
       "Show in Finder",
     ))
   )
-    return false;
+    return "skipped";
   await run("/usr/bin/open", ["-R", bundle]);
-  await openMacosPrivacySettings({ permission: "fullDiskAccess" });
 
-  return ask(
+  return guideWithSettings(
     "Drag Omnyo from Finder into Full Disk Access and turn it on.",
-    "Later",
-    "Check access",
   );
 }
 
 export async function guideProtectedFolders() {
+  if (!consoleActive()) return "skipped";
+
+  if (resolveFullDiskAccessStatus() === "granted" && (await hasAccess()))
+    return "accessible";
+
   if (
     !(await ask(
       "Normal projects can work without Full Disk Access. Grant it only if you trust agents on this Mac to read and change protected data, including mail and messages.",
@@ -224,33 +328,7 @@ export async function guideProtectedFolders() {
 
   const choice = await requestWorkerAccess();
 
-  if (
-    choice === "skip" ||
-    (choice === "unavailable" && !(await guideWithFinder()))
-  )
-    return "skipped";
-
-  const { stdout } = await run(
-    process.execPath,
-    [
-      "-e",
-      `
-    const fs = require("node:fs");
-    for (const folder of ["Mail", "Messages", "Safari"]) {
-      try {
-        fs.opendirSync(require("node:path").join(require("node:os").homedir(),"Library",folder)).closeSync();
-        console.log("accessible");
-        break;
-      } catch (error) { if (error.code !== "ENOENT") break; }
-    }
-  `,
-    ],
-    { timeout: 10_000 },
-  );
-
-  if (stdout.trim() === "accessible") return "accessible";
-
-  return "unverified";
+  return choice === "unavailable" ? guideWithFinder() : choice;
 }
 
 export const workerSpotlightScript = `on run argv

@@ -494,3 +494,16 @@ describe("createMacosPermissionGuidanceController", () => {
     );
   });
 });
+
+it("removes the manual check when setup monitors access and retains Skip and Finder", () => {
+  const html = renderMacosPermissionGuidanceHtml({
+    pane: "fullDiskAccess",
+    worker: true,
+    watchingAccess: true,
+  });
+
+  expect(html).not.toContain('data-action="check"');
+  expect(html).toContain("automatically");
+  expect(html).toContain('data-action="dismiss"');
+  expect(html).toContain('data-action="reveal"');
+});
