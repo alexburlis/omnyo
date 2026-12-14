@@ -17,6 +17,7 @@ import {
 } from "./developer-storage.js";
 import { randomUUID } from "node:crypto";
 import { hostStorageContract } from "./host-contract.js";
+import { inspectCaches } from "./cache-inventory.js";
 import { measureDiskUsage } from "./disk-usage.js";
 import { isFsErrorWithCode } from "./fs-errors.js";
 import { removeTrashInBackground } from "./trash.js";
@@ -156,6 +157,8 @@ export default experimental_defineHostEntry({
       removeDeveloperEntries(input, context.signal, () =>
         context.experimental_retainWorker(),
       ),
+    inspectCaches: (_, context) =>
+      inspectCaches(os.homedir(), process.platform, context.signal),
     homeDirectory: () => os.homedir(),
     measure: (input, context) =>
       measureDiskUsage(input, undefined, context.signal),

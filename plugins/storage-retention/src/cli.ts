@@ -321,6 +321,11 @@ export function registerCli(
             "Read cached machine usage; --rescan starts a background scan, rerun to see results",
           options: {
             machine: MACHINE,
+            caches: {
+              type: "boolean",
+              description:
+                "Include read-only cache measurements with --rescan --machine",
+            },
             rescan: {
               type: "boolean",
               description:
@@ -329,9 +334,18 @@ export function registerCli(
           },
           run: (input) =>
             output(async () => {
+              if (
+                input.options.caches &&
+                (!input.options.machine || !input.options.rescan)
+              )
+                throw new Error("Use --caches with --rescan and --machine.");
+
               if (input.options.rescan)
                 return input.options.machine
-                  ? storage.scanHost({ hostId: input.options.machine })
+                  ? storage.scanHost({
+                      hostId: input.options.machine,
+                      includeCaches: input.options.caches,
+                    })
                   : storage.scanAll();
 
               return input.options.machine

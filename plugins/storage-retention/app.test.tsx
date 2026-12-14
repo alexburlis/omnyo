@@ -38,6 +38,39 @@ const cleanupOff: GitRetention = {
   projects: [],
 };
 
+it("reports pressure, growth and cache scope without granting cleanup", async () => {
+  const { slot, hosts } = fixture();
+  const page = within(slot.container);
+  hosts[0].report!.insights = {
+    lowSpace: true,
+    changes: [
+      {
+        since: 1,
+        freeDelta: -100,
+        threadDelta: 200,
+        projects: [{ id: "test", name: "Example", delta: 200 }],
+        cacheGrowth: [],
+      },
+    ],
+    caches: [{ name: "npm downloads", allocatedBytes: 1024, error: null }],
+  };
+  await act(async () => {
+    await slot.emitRealtime("changed", null);
+  });
+  expect(await page.findByText(/Less than 10% free/)).toBeTruthy();
+  expect(page.getByText(/Example · \+200 B/)).toBeTruthy();
+  expect(page.getByText(/npm downloads · 1 KB allocated/)).toBeTruthy();
+  fireEvent.click(
+    page.getByRole("button", { name: "Rescan with developer caches" }),
+  );
+  await waitFor(() =>
+    expect(slot.rpcCalls).toContainEqual({
+      method: "scanHost",
+      input: { hostId: "host_test", includeCaches: true },
+    }),
+  );
+});
+
 function fixture(
   subPath = "host_test",
   options: {
@@ -734,6 +767,10 @@ it("shows scan progress immediately and waits for the updated report before toas
   );
   const page = within(slot.container);
   fireEvent.click(await page.findByRole("button", { name: "Rescan machine" }));
+  expect(slot.rpcCalls).toContainEqual({
+    method: "scanHost",
+    input: { hostId: "host_test" },
+  });
   const button = page.getByRole("button", { name: "Scanning…" });
   expect(button.hasAttribute("disabled")).toBe(true);
   expect(button.querySelector(".animate-spin")).not.toBeNull();
@@ -781,9 +818,17 @@ it("aggregates nearby instance deletions and starts a fresh toast after the wind
     stoppedProcessCount: 0,
   });
   const page = within(slot.container);
-  fireEvent.click(
-    await page.findByRole("button", { name: "Remove instance: first" }),
-  );
+
+  const first = await page.findByRole("button", {
+    name: "Remove instance: first",
+  });
+
+  const second = page.getByRole("button", { name: "Remove instance: second" });
+  const later = page.getByRole("button", { name: "Remove instance: later" });
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+
+  fireEvent.click(first);
   await waitFor(() =>
     expect(
       document.querySelector('[data-sonner-toast][data-type="success"]')
@@ -795,18 +840,17 @@ it("aggregates nearby instance deletions and starts a fresh toast after the wind
     '[data-sonner-toast][data-type="success"]',
   );
 
-  fireEvent.click(
-    page.getByRole("button", { name: "Remove instance: second" }),
-  );
+  clock.mockReturnValue(now + 1000);
+  fireEvent.click(second);
   await waitFor(() =>
     expect(firstToast?.textContent).toContain("2 instances deleted"),
   );
-  expect(firstToast?.textContent).toContain("200 B freed");
+  expect(firstToast?.textContent).toContain("200 B cleared");
   expect(
     document.querySelectorAll('[data-sonner-toast][data-type="success"]'),
   ).toHaveLength(1);
-  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6000);
-  fireEvent.click(page.getByRole("button", { name: "Remove instance: later" }));
+  clock.mockReturnValue(now + 7000);
+  fireEvent.click(later);
   await waitFor(() =>
     expect(
       document.querySelectorAll('[data-sonner-toast][data-type="success"]'),
@@ -857,7 +901,7 @@ it("aggregates background completions across cleanup types while keeping failure
   expect(
     document.querySelector('[data-sonner-toast][data-type="success"]')
       ?.textContent,
-  ).toContain("600 B freed");
+  ).toContain("600 B cleared");
   expect(
     document.querySelectorAll('[data-sonner-toast][data-type="success"]'),
   ).toHaveLength(1);

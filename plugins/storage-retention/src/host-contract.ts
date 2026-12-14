@@ -1,3 +1,4 @@
+import { cacheReportSchema } from "./insights.js";
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { managedHostContract } from "./managed-contract.js";
@@ -128,6 +129,7 @@ export const hostStorageContract = defineRpcContract({
       stoppedProcessCount: z.number().int().nonnegative(),
     }),
   },
+  inspectCaches: { input: z.null(), output: cacheReportSchema },
   homeDirectory: { input: z.null(), output: z.string().min(1) },
   discardLargeFiles: {
     input: z

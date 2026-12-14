@@ -222,6 +222,13 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
       (failure) => hostId === null || failure.hostId === hostId,
     ) ?? [];
 
+  const holds = new Map<string, number>();
+
+  for (const item of items)
+    if (item.hold)
+      holds.set(item.hold.code, (holds.get(item.hold.code) ?? 0) + 1);
+  const ready = items.filter(canPurge).length;
+
   const quarantinedBytes = items
     .filter((item) => item.phase === "quarantined")
     .reduce((total, item) => total + (item.snapshot?.logicalBytes ?? 0), 0);
@@ -463,6 +470,33 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                   logical bytes.
                 </p>
               </div>
+              {(holds.size > 0 || ready > 0) && (
+                <div className="space-y-1 text-xs text-muted-foreground">
+                  <p className="font-medium text-foreground">Cleanup health</p>
+                  {[...holds]
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([code, count]) => (
+                      <p key={code}>
+                        {code === "path-missing"
+                          ? "Missing allocation path"
+                          : code.replaceAll("-", " ")}{" "}
+                        · {count} held
+                      </p>
+                    ))}
+                  {ready > 0 && (
+                    <p>
+                      {ready} eligible for permanent removal after the restore
+                      period
+                    </p>
+                  )}
+                  {holds.size > 0 && (
+                    <p>
+                      Held snapshots can include files that are no longer on
+                      disk.
+                    </p>
+                  )}
+                </div>
+              )}
               {failures.map((failure) => (
                 <p
                   role="alert"

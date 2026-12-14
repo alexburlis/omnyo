@@ -1,3 +1,4 @@
+import { insightsSchema } from "./insights.js";
 import { z } from "zod";
 
 export const HOST_STORAGE_LARGEST_THREADS_LIMIT = 20;
@@ -79,6 +80,7 @@ export const developerStorageSchema = developerStorageScanSchema.extend({
 });
 
 export const hostStorageReportSchema = z.object({
+  insights: insightsSchema.optional(),
   hostId: z.string(),
   scannedAt: z.number(),
   disk: z
@@ -143,6 +145,7 @@ export const largeFileCleanupStatusSchema = z.discriminatedUnion("state", [
   z.object({ state: z.enum(["queued", "running"]), startedAt: z.number() }),
   z.object({
     state: z.literal("completed"),
+    freeSpaceDelta: z.number().nullable().optional(),
     clearedFiles: byteCountSchema,
     clearedBytes: byteCountSchema,
   }),
@@ -162,6 +165,7 @@ export const archivedFileCleanupStatusSchema = z.discriminatedUnion("state", [
   }),
   z.object({
     state: z.literal("completed"),
+    freeSpaceDelta: z.number().nullable().optional(),
     clearedThreads: byteCountSchema,
     clearedBytes: byteCountSchema,
   }),
