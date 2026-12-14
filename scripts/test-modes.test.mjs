@@ -19,24 +19,21 @@ const source = dirname(fileURLToPath(import.meta.url));
 async function fixture(t, outcome = "passed") {
   const root = await mkdtemp(join(tmpdir(), "omnyo-test-mode-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await mkdir(join(root, "scripts/lib"), { recursive: true });
   await mkdir(join(root, "bin"));
-  const admission = "packages/process-utils/src/storage-admission.mjs";
-  await mkdir(dirname(join(root, admission)), { recursive: true });
-  await copyFile(join(source, "..", admission), join(root, admission));
   await mkdir(join(root, "packages/example/test"), { recursive: true });
-  await copyFile(
-    join(source, "test-modes.mjs"),
-    join(root, "scripts/test-modes.mjs"),
-  );
-  await copyFile(
-    join(source, "build-queue.mjs"),
-    join(root, "scripts/build-queue.mjs"),
-  );
-  await copyFile(
-    join(source, "lib/build-cache.mjs"),
-    join(root, "scripts/lib/build-cache.mjs"),
-  );
+
+  for (const file of [
+    "scripts/test-modes.mjs",
+    "scripts/build-queue.mjs",
+    "scripts/lib/build-cache.mjs",
+    "packages/process-utils/src/storage-admission.mjs",
+    "plugins/storage-retention/src/storage-pressure.mjs",
+  ]) {
+    const target = join(root, file);
+    await mkdir(dirname(target), { recursive: true });
+    await copyFile(join(source, "..", file), target);
+  }
+
   await writeFile(
     join(root, "package.json"),
     JSON.stringify({ name: "fixture" }),
