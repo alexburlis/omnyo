@@ -68,6 +68,7 @@ function fixture() {
     label,
     before,
     after,
+    executable,
     pid: "456",
     active: false,
   };
@@ -86,7 +87,9 @@ function fixture() {
     consoleActive: vi.fn(() => true),
     installedApp: vi.fn(async () => true),
     installWorkerApp: vi.fn(async () => {}),
-    confirmSetup: vi.fn(async () => true),
+    confirmSetup: vi.fn(
+      async (): Promise<"worker" | "desktop" | null> => "desktop",
+    ),
     guideProtectedFolders: vi.fn(async () => "skipped" as const),
     guideSpotlight: vi.fn(async () => "skipped" as const),
     showSetupProblem: vi.fn(async () => {}),
@@ -182,7 +185,7 @@ it("wraps exactly one existing worker, retaining every pairing argument and refu
   ).toThrow(/More than one/);
 });
 
-it("consumes a local handoff once, respects command line only and ignores a different pairing", async () => {
+it("consumes a local handoff once, respects dismissal and ignores a different pairing", async () => {
   const { profile, deps, effects } = fixture();
   const request = join(dir, "macos-setup-request.json");
   await writeFile(
@@ -190,12 +193,13 @@ it("consumes a local handoff once, respects command line only and ignores a diff
     JSON.stringify({ hostId: profile.hostId, serverUrl: profile.serverUrl }),
     { mode: 0o600 },
   );
-  effects.confirmSetup.mockResolvedValue(false);
+  effects.confirmSetup.mockResolvedValue(null);
   const worker = await workerSetup(profile, deps, effects);
   worker.connected();
   worker.connected();
   await vi.waitFor(() => expect(worker.phase()).toBe("limited"));
   expect(effects.confirmSetup).toHaveBeenCalledOnce();
+  expect(effects.installedApp).not.toHaveBeenCalled();
   expect(effects.installWorkerApp).not.toHaveBeenCalled();
   expect(effects.startWorkerSwitch).not.toHaveBeenCalled();
   await expect(readFile(request)).rejects.toMatchObject({ code: "ENOENT" });
@@ -219,7 +223,7 @@ it("waits through busy and re-checks idle admission, then confirms the same work
   worker.request();
   worker.request();
   await vi.waitFor(() => expect(worker.phase()).toBe("waitingForIdle"));
-  expect(effects.installWorkerApp).toHaveBeenCalledOnce();
+  expect(effects.installWorkerApp).toHaveBeenCalledWith("desktop");
   expect(effects.inspectWorkerService).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(5000);
   await vi.waitFor(() =>
@@ -393,3 +397,90 @@ launchctl() {
     expect(await readFile(join(dir, "original"), "utf8")).toBe(plan.before);
   },
 );
+
+it("moves the old Desktop service to Worker only and back without changing its enrollment", () => {
+  const { profile, plan, args, prefix } = fixture();
+
+  const supervisor = join(
+    prefix,
+    "lib/node_modules/omnyo-app/dist/launchd-supervisor.mjs",
+  );
+
+  const legacy = plan.after.replace(
+    supervisor,
+    join(dir, "bin/launchd-supervisor.mjs"),
+  );
+
+  const worker = prepareWorkerSwitch(
+    profile,
+    legacy,
+    prefix,
+    args[0]!,
+    "worker",
+  );
+
+  expect(worker.programArguments).toEqual([
+    "/Applications/OmnyoWorker.app/Contents/MacOS/Omnyo",
+    supervisor,
+    "--",
+    ...args,
+  ]);
+  expect(worker.content).not.toContain("ELECTRON_RUN_AS_NODE");
+  expect(worker.content).toContain("dev.omnyo.worker");
+
+  const desktop = prepareWorkerSwitch(
+    profile,
+    worker.content,
+    prefix,
+    args[0]!,
+    "desktop",
+  );
+
+  expect(desktop.programArguments).toEqual([
+    executable,
+    supervisor,
+    "--",
+    ...args,
+  ]);
+  expect(desktop.content).not.toContain("dev.omnyo.worker");
+  expect(desktop.content).toContain("ELECTRON_RUN_AS_NODE");
+  expect(() =>
+    prepareWorkerSwitch(
+      profile,
+      legacy.replace(dir + "/bin/", "/other/bin/"),
+      prefix,
+      args[0]!,
+      "worker",
+    ),
+  ).toThrow();
+  expect(() =>
+    prepareWorkerSwitch(
+      profile,
+      worker.content.replace("dev.omnyo.worker", "other"),
+      prefix,
+      args[0]!,
+      "desktop",
+    ),
+  ).toThrow();
+});
+
+it("retains the Worker only choice across a busy restart", async () => {
+  const { profile, deps, effects } = fixture();
+  effects.confirmSetup.mockResolvedValue("worker");
+  effects.installedApp.mockResolvedValue(false);
+  deps.serverMove.tryAcquireRuntimeUpdateHold.mockReturnValueOnce(false);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const setup = await workerSetup(profile, deps, effects);
+  setup.request();
+  await vi.waitFor(() => expect(setup.phase()).toBe("waitingForIdle"));
+  expect(effects.installWorkerApp).toHaveBeenCalledWith("worker");
+  vi.clearAllTimers();
+  const resumed = await workerSetup(profile, deps, effects);
+  resumed.connected();
+  await vi.waitFor(() =>
+    expect(effects.startWorkerSwitch).toHaveBeenCalledOnce(),
+  );
+  await effects.startWorkerSwitch.mock.results[0]?.value;
+  expect(effects.inspectWorkerService).toHaveBeenCalledWith(profile, "worker");
+  expect(effects.confirmSetup).toHaveBeenCalledOnce();
+});

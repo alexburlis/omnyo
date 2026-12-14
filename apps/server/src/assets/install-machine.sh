@@ -1122,8 +1122,17 @@ if [ -n "$app_runtime_npm_prefix" ]; then
   fi
 fi
 
+# Interactive owners choose an app after connection. Never preselect Worker
+# or make a Desktop install depend on the Worker download.
+interactive_mac=no
+if [ "$platform" = darwin ] && [ "$adopt" = no ] && [ -t 1 ] &&
+   [ -z "${SSH_CONNECTION:-}${SSH_TTY:-}${SSH_CLIENT:-}" ] &&
+   [ "${OMNYO_MACOS_SETUP:-auto}" != cli ] &&
+   [ "$(/usr/bin/stat -f %u /dev/console 2>/dev/null || true)" = "$(id -u)" ]; then
+  interactive_mac=yes
+fi
 macos_worker_bundle=
-if [ "$platform" = darwin ] && [ "$adopt" = no ] && [ "$reconnect" = no ] &&
+if [ "$interactive_mac" = no ] && [ "$platform" = darwin ] && [ "$adopt" = no ] && [ "$reconnect" = no ] &&
    [ -z "$installed_host_id" ] && [ "${OMNYO_INSTALL_SKIP_SERVICE:-0}" != 1 ] &&
    [ "${OMNYO_MACOS_SETUP:-auto}" != cli ] && [ "${OMNYO_MACOS_APP_BUNDLE+set}" != set ] &&
    [ "${data_dir%/*}" = "$HOME/.omnyo-machines" ]; then
@@ -1339,9 +1348,7 @@ EOF
   # stdin belongs to the piped installer. The connected user agent owns the
   # dialog. No prompts during adoption, remote installation or unattended use.
   guide_mac=no
-  if [ "$adopt" = no ] && [ -t 1 ] && [ -z "${SSH_CONNECTION:-}${SSH_TTY:-}${SSH_CLIENT:-}" ] &&
-     { [ "$macos_app_bundle" = /Applications/Omnyo.app ] || [ -n "$macos_worker_bundle" ]; } && [ "${OMNYO_MACOS_SETUP:-auto}" != cli ] &&
-     [ "$(/usr/bin/stat -f %u /dev/console 2>/dev/null || true)" = "$(id -u)" ]; then
+  if [ "$interactive_mac" = yes ] && [ "$macos_app_bundle" = /Applications/Omnyo.app ]; then
     if node -e '
       const [dir, hostId, serverUrl] = process.argv.slice(1);
       require("node:fs").writeFileSync(dir + "/macos-setup-request.json",
@@ -1372,7 +1379,7 @@ EOF
     detail "Omnyo Worker is installed. The service runs in command-line mode until you confirm the switch on this Mac."
   fi
   if [ "$guide_mac" = yes ]; then
-    detail "Continue in the setup window on this Mac to check the background service and choose access."
+    detail "Choose Worker only or Full Desktop in the setup window on this Mac."
   else
     detail "Limited setup. macOS permissions have not been checked."
   fi

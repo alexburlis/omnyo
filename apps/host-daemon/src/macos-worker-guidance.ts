@@ -4,7 +4,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { bundle, executable, verifyWorkerApp } from "./macos-worker-app.js";
+import {
+  bundle,
+  executable,
+  verifyWorkerApp,
+  type MacInstallMode,
+} from "./macos-worker-app.js";
 import { standaloneBundle } from "./macos-permissions.js";
 import { openMacosPrivacySettings } from "./macos-launch-agent-repair.js";
 import {
@@ -19,7 +24,11 @@ export const workerChoiceScript = `on run argv
     display dialog (item 1 of argv) with title "Set up Omnyo" buttons {"Done"} default button 1 giving up after 120
     return "done"
   end if
-  set resultBox to display dialog (item 1 of argv) with title "Set up Omnyo" buttons {(item 2 of argv), (item 3 of argv)} default button 1 giving up after 600
+  try
+    set resultBox to display dialog (item 1 of argv) with title "Set up Omnyo" buttons {(item 2 of argv), (item 3 of argv)} giving up after 600
+  on error number -128
+    return "skip"
+  end try
   if gave up of resultBox then return "skip"
   return button returned of resultBox
 end run`;
@@ -31,27 +40,40 @@ export function consoleActive() {
   );
 }
 
-async function ask(message: string, skip: string, next: string) {
+async function choose(message: string, first: string, second: string) {
   if (!consoleActive())
     throw new Error("Open setup in the signed-in user session");
 
   const { stdout } = await run(
     "/usr/bin/osascript",
-    ["-e", workerChoiceScript, message, skip, next],
+    ["-e", workerChoiceScript, message, first, second],
     { timeout: 620_000 },
   );
 
-  return stdout.trim() === next;
+  return stdout.trim();
 }
 
-export async function confirmSetup(serverUrl: string, installed: boolean) {
-  const app = bundle === standaloneBundle ? "Omnyo Worker" : "Omnyo";
+async function ask(message: string, skip: string, next: string) {
+  return (await choose(message, skip, next)) === next;
+}
 
-  return ask(
-    `${hostname()} is connected to ${new URL(serverUrl).origin}.\n\n${installed ? `Omnyo will check the installed ${app} app` : `Omnyo will download the signed ${app} app and install it in Applications`} and switch this Mac’s background service when it’s idle. Your pairing and work stay in place.\n\nAgents can use any access already granted to ${app}. You can choose additional folder access and Spotlight exclusions separately.`,
-    "Command line only",
-    installed ? "Set up this Mac" : "Install and set up",
+export async function confirmSetup(
+  serverUrl: string,
+): Promise<MacInstallMode | null> {
+  const worker = "Worker only";
+  const desktop = "Full Desktop";
+
+  const choice = await choose(
+    `${hostname()} is paired with ${new URL(serverUrl).origin}.\n\nWorker only runs jobs in the background. Check status in Terminal. No chat window.\n\nFull Desktop also lets you manage chats on this Mac.\n\nBoth keep your pairing. Setup installs the selected app if needed and uses its existing permissions when the Mac is idle.`,
+    worker,
+    desktop,
   );
+
+  if (choice === worker) return "worker";
+
+  if (choice === desktop) return "desktop";
+
+  return null;
 }
 
 async function inform(message: string) {
@@ -67,7 +89,11 @@ export async function showSetupProblem(message: string) {
   );
 }
 
-export async function showSetupResult(folders: string, spotlight: string) {
+export async function showSetupResult(
+  folders: string,
+  spotlight: string,
+  hostId: string,
+) {
   const access =
     folders === "accessible"
       ? "A background task could open a protected folder."
@@ -83,7 +109,7 @@ export async function showSetupResult(folders: string, spotlight: string) {
         : "Review the folders in Spotlight Privacy. Omnyo couldn’t verify them.";
 
   await inform(
-    `This Mac is paired and the Omnyo background service is running. You can close this window.\n\n${access}\n\n${search}`,
+    `This Mac is paired and the Omnyo background service is running. ${bundle === standaloneBundle ? `To verify the worker in Terminal, run\n${executable} status ${hostId}` : "Open Omnyo in Applications to manage chats."}\n\n${access}\n\n${search}`,
   );
 }
 

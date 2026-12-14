@@ -2586,17 +2586,22 @@ Without an explicit directory, lifecycle commands locate the unique matching hos
 
 #### Finish setup on a paired Mac
 
-On macOS 13 or later (Intel or Apple silicon), the **Add machine** command
-installs the signed, notarized Omnyo Worker in `/Applications/OmnyoWorker.app`
-before pairing a new standard profile. Use the official Node.js distribution.
-The installer needs write access to Applications on first install. It verifies
-an existing Worker in place. You don’t need the desktop app. For command-line
-installation only, run `export OMNYO_MACOS_SETUP=cli` before pasting the command.
+Paste the **Add machine** command in Terminal on the Mac. Once paired, choose
+one of two installations on that Mac.
 
-The service starts in command-line mode. On an interactive local install,
-confirm the switch on the Mac to let agents use permissions already granted
-to Omnyo Worker. Choose **Command line only** to keep the current service.
-SSH and unattended installs skip the window. To resume, choose
+- **Worker only** runs jobs in the background without a chat window. Check
+  status in Terminal with `/Applications/OmnyoWorker.app/Contents/MacOS/Omnyo status <host-id>`. The signed Omnyo Worker requires
+  macOS 13 or later and official Node.js on Intel or Apple silicon.
+- **Full Desktop** also lets you manage chats in Omnyo on this Mac. The
+  automatic Desktop download requires Apple silicon.
+
+Setup verifies the selected app or installs it in Applications. Agents can use
+permissions already granted to that app. Switching keeps your pairing and
+leaves existing apps installed. Dismissing setup keeps the current service.
+
+SSH and unattended installs preinstall Worker without showing a window.
+To skip that download, run `export OMNYO_MACOS_SETUP=cli` before the command.
+To choose again, use
 **Machines → your Mac → Finish setup** or run `omnyo machine setup <id-or-name>`
 from an owner CLI. The prompt appears on the paired Mac.
 
@@ -2606,8 +2611,9 @@ unchanged configuration. Check Login Items & Extensions if macOS blocks it.
 The daemon checks for signed runtime updates on connection and every five
 minutes. It installs updates when idle. Update the native Worker app separately.
 
-Full Disk Access is optional. For protected folders, choose **Open Settings**
-and turn on **Omnyo Worker**. If it’s missing, click **+** and choose
+Full Disk Access is optional. For protected folders, choose **Open Settings**.
+With Full Desktop, drag Omnyo into Full Disk Access and turn it on. With
+Worker only, turn on **Omnyo Worker**. If it’s missing, click **+** and choose
 `/Applications/OmnyoWorker.app`. Choose **Check access** to test a background
 task. For [existing command-line installations](../apps/macos-worker/README.md),
 keep the current pairing. Macs that use the desktop app retain their own setup.

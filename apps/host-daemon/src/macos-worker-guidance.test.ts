@@ -1,6 +1,9 @@
 import { existsSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { guideProtectedFolders } from "./macos-worker-guidance.js";
+import {
+  confirmSetup,
+  guideProtectedFolders,
+} from "./macos-worker-guidance.js";
 import { executable, verifyWorkerApp } from "./macos-worker-app.js";
 
 const run = vi.hoisted(() => vi.fn());
@@ -128,3 +131,20 @@ it("does not launch a replaced app or prompt to add it through Finder", async ()
   await expect(guideProtectedFolders()).rejects.toThrow("Wrong signature");
   expect(run).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ["Worker only", "worker"],
+  ["Full Desktop", "desktop"],
+  ["skip", null],
+  ["", null],
+] as const)(
+  "maps only an explicit installation choice (%s)",
+  async (choice, mode) => {
+    run.mockReset().mockResolvedValueOnce({ stdout: choice + "\n" });
+    expect(await confirmSetup("https://work.example")).toBe(mode);
+    expect(run.mock.calls[0]?.[1].slice(-2)).toEqual([
+      "Worker only",
+      "Full Desktop",
+    ]);
+  },
+);
