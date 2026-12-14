@@ -1,12 +1,10 @@
 import { useEffect, useReducer, useRef } from "react";
-import type {
-  OmnyoDesktopApi,
-  OmnyoDesktopBrowserApi,
-} from "@omnyo/desktop-contract";
 import {
-  DESKTOP_BROWSER_IMPORT_FAILURE_COPY,
-  type DesktopBrowserCookieSyncStatus,
-} from "@omnyo/host-daemon-contract";
+  COOKIE_SYNC_FAILURE_COPY,
+  type OmnyoDesktopApi,
+  type OmnyoDesktopBrowserApi,
+  type OmnyoDesktopBrowserCookieSyncStatus,
+} from "@omnyo/desktop-contract";
 import {
   recommendedCandidate,
   sourceKey,
@@ -60,7 +58,7 @@ type OnboardingBrowserStepState =
       kind: "ready";
       candidates: SyncCandidate[];
       recommended: SyncCandidate | null;
-      syncing: DesktopBrowserCookieSyncStatus["source"];
+      syncing: OmnyoDesktopBrowserCookieSyncStatus["source"];
       chosenKey: string | null;
       activity: OnboardingBrowserActivity;
     };
@@ -70,7 +68,7 @@ type OnboardingBrowserStepAction =
       type: "loaded";
       candidates: SyncCandidate[];
       recommended: SyncCandidate | null;
-      syncing: DesktopBrowserCookieSyncStatus["source"];
+      syncing: OmnyoDesktopBrowserCookieSyncStatus["source"];
     }
   | { type: "load-failed" }
   | { type: "select-source"; key: string }
@@ -280,7 +278,7 @@ export function OnboardingBrowserStep({
         if (status.lastRun?.ok === false) {
           dispatch({
             type: "connect-failed",
-            message: DESKTOP_BROWSER_IMPORT_FAILURE_COPY[status.lastRun.reason],
+            message: COOKIE_SYNC_FAILURE_COPY[status.lastRun.reason],
           });
 
           return;

@@ -1,3 +1,4 @@
+import type { OmnyoDesktopBrowserCookieSyncStatus as DesktopBrowserCookieSyncStatus } from "@omnyo/desktop-contract";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -6,9 +7,7 @@ import { z } from "zod";
 import {
   DESKTOP_BROWSER_COOKIE_SYNC_INTERVAL_MS,
   desktopBrowserCookieSyncSourceSchema,
-  type DesktopBrowserCookieSyncRun,
   type DesktopBrowserCookieSyncSource,
-  type DesktopBrowserCookieSyncStatus,
 } from "@omnyo/host-daemon-contract";
 import {
   isLiveCookie,
@@ -30,6 +29,10 @@ const stateSchema = z
     syncedCookieKeys: z.array(z.string()),
   })
   .strict();
+
+type DesktopBrowserCookieSyncRun = NonNullable<
+  DesktopBrowserCookieSyncStatus["lastRun"]
+>;
 
 type CookieSyncState = z.infer<typeof stateSchema>;
 
@@ -91,10 +94,7 @@ function isMissingFile(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-async function readState(
-  path: string,
-  log: CreateBrowserCookieSyncArgs["log"],
-): Promise<CookieSyncState> {
+async function readState(path: string): Promise<CookieSyncState> {
   const empty: CookieSyncState = {
     version: 1,
     source: null,
@@ -110,13 +110,7 @@ async function readState(
     throw error;
   }
 
-  try {
-    return stateSchema.parse(JSON.parse(text));
-  } catch {
-    log?.("Browser cookie sync state was unreadable; sync is off");
-
-    return empty;
-  }
+  return stateSchema.parse(JSON.parse(text));
 }
 
 async function writeState(path: string, state: CookieSyncState) {
@@ -200,6 +194,7 @@ export function createBrowserCookieSync(
     const nextKeys = new Set(report.written.map(cookieKey));
     let removed = 0;
     let removalFailures = 0;
+    let storageFailed = report.flushFailed;
 
     for (const key of state.syncedCookieKeys) {
       if (nextKeys.has(key)) continue;
@@ -225,17 +220,26 @@ export function createBrowserCookieSync(
       try {
         await session.cookies.flushStore();
       } catch {
-        args.log?.("Synced cookie removals could not be flushed to disk");
+        storageFailed = true;
       }
     }
 
     state = { ...state, syncedCookieKeys: [...nextKeys] };
-    await writeState(args.statePath, state);
+
+    try {
+      await writeState(args.statePath, state);
+    } catch {
+      storageFailed = true;
+    }
+
+    if (storageFailed) return { ok: false, at, reason: "storageFailed" };
 
     const skipped =
       outcome.read.undecryptable +
       (outcome.read.cookies.length - live.length) +
-      report.rejected.length;
+      report.expired +
+      report.rejected.length +
+      removalFailures;
 
     args.log?.("Browser cookie sync finished", {
       sourceId: source.sourceId,
@@ -256,10 +260,9 @@ export function createBrowserCookieSync(
     if (source === null || stopped) return null;
 
     const current = sync(source)
-      .catch((error: unknown): DesktopBrowserCookieSyncRun => {
+      .catch((): DesktopBrowserCookieSyncRun => {
         args.log?.("Browser cookie sync could not finish", {
           sourceId: source.sourceId,
-          error: error instanceof Error ? error.message : String(error),
         });
 
         return { ok: false, at: now(), reason: "readFailed" };
@@ -285,39 +288,78 @@ export function createBrowserCookieSync(
     return current;
   }
 
-  const loaded = readState(args.statePath, args.log)
-    .then((value) => {
+  const loaded = readState(args.statePath).then(
+    (value) => {
       state = value;
       void trigger();
-    })
-    .catch(() => {
-      args.log?.("Browser cookie sync state could not be read; sync is off");
-    });
+
+      return true;
+    },
+    () => {
+      args.log?.("Browser cookie sync settings could not be read");
+
+      return false;
+    },
+  );
+
+  async function requireSettings() {
+    if (!(await loaded))
+      throw new Error(
+        "Could not read login sync settings. Existing settings have been preserved.",
+      );
+  }
+
+  let pendingChange: Promise<DesktopBrowserCookieSyncStatus> | null = null;
+
+  async function saveSelection(source: DesktopBrowserCookieSyncSource | null) {
+    await requireSettings();
+    await inFlight;
+    unschedule();
+    const next = { ...state, source };
+
+    try {
+      await writeState(args.statePath, next);
+    } catch {
+      schedule();
+      throw new Error(
+        "Could not save login sync settings. The previous selection is unchanged.",
+      );
+    }
+
+    state = next;
+    lastRun = null;
+
+    if (source !== null) await trigger();
+
+    return snapshot();
+  }
 
   return {
     async status() {
-      await loaded;
+      await requireSettings();
 
       return snapshot();
     },
-    async configure(source) {
-      await loaded;
-      await inFlight;
-      state = { ...state, source };
-      await writeState(args.statePath, state);
+    configure(source) {
+      const save = () => saveSelection(source);
+      const previous = pendingChange ?? Promise.resolve();
 
-      if (source === null) {
-        unschedule();
+      const result = previous.then(save, save).finally(() => {
+        if (pendingChange === result) pendingChange = null;
+      });
 
-        return snapshot();
-      }
+      pendingChange = result;
 
-      await trigger();
-
-      return snapshot();
+      return result;
     },
     async run() {
-      await loaded;
+      await requireSettings();
+
+      if (pendingChange !== null) {
+        const saved = await pendingChange;
+
+        if (saved.source !== null) return saved;
+      }
 
       if (state.source === null)
         throw new Error("Browser cookie sync is off; enable it first");
@@ -326,7 +368,9 @@ export function createBrowserCookieSync(
       return snapshot();
     },
     noteBrowserActivity() {
-      void loaded.then(() => {
+      void loaded.then((ready) => {
+        if (!ready || pendingChange !== null) return;
+
         if (
           state.source !== null &&
           (lastRun === null || now() - lastRun.at > ACTIVITY_REFRESH_AFTER_MS)

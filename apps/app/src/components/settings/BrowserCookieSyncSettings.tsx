@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
-import type { OmnyoDesktopBrowserApi } from "@omnyo/desktop-contract";
+import { useEffect, useRef, useState } from "react";
 import {
-  DESKTOP_BROWSER_IMPORT_FAILURE_COPY,
+  COOKIE_SYNC_FAILURE_COPY,
+  type OmnyoDesktopBrowserCookieSyncStatus as DesktopBrowserCookieSyncStatus,
+  type OmnyoDesktopBrowserApi,
+} from "@omnyo/desktop-contract";
+import {
   type DesktopBrowserCookieSyncSource,
-  type DesktopBrowserCookieSyncStatus,
   type DesktopBrowserImportSource,
 } from "@omnyo/host-daemon-contract";
 import { Button } from "@omnyo/shared-ui/button";
@@ -57,12 +59,15 @@ function lastRunText(status: DesktopBrowserCookieSyncStatus, now: number) {
   if (run === null) return "Not synced yet";
   const when = formatRelativeTime({ timestamp: run.at, now });
 
-  if (!run.ok)
-    return `Failed ${when}: ${DESKTOP_BROWSER_IMPORT_FAILURE_COPY[run.reason]}`;
+  if (!run.ok) return `Failed ${when}: ${COOKIE_SYNC_FAILURE_COPY[run.reason]}`;
 
-  return `Synced ${when} · ${formatCookieCount(run.imported)}${
-    run.removed > 0 ? `, ${run.removed} removed` : ""
-  }`;
+  const counts = [formatCookieCount(run.imported)];
+
+  if (run.removed > 0) counts.push(`${run.removed} removed`);
+
+  if (run.skipped > 0) counts.push(`${run.skipped} skipped`);
+
+  return `${run.skipped > 0 ? "Partial sync" : "Synced"} ${when} · ${counts.join(", ")}`;
 }
 
 export function BrowserCookieSyncSettings({
@@ -81,6 +86,8 @@ export function BrowserCookieSyncSettings({
 
   const [picking, setPicking] = useState(false);
   const [syncPending, setSyncPending] = useState(false);
+  const operation = useRef<symbol | "action" | null>(null);
+  const [readError, setReadError] = useState<CookieSyncError | null>(null);
   const [error, setError] = useState<CookieSyncError | null>(null);
 
   useEffect(() => {
@@ -90,19 +97,27 @@ export function BrowserCookieSyncSettings({
     let active = true;
 
     const refresh = () => {
+      if (operation.current !== null) return;
+      const request = Symbol();
+      operation.current = request;
       readStatus()
         .then((next) => {
-          if (active) setStatus(next);
+          if (!active || operation.current !== request) return;
+          setReadError(null);
+          setStatus(next);
         })
         .catch((cause: unknown) => {
-          if (active)
-            setError({
+          if (active && operation.current === request)
+            setReadError({
               headline: "Couldn't read the login sync status.",
               detail: formatErrorForDisplay(
                 cause,
                 "No error message returned.",
               ),
             });
+        })
+        .finally(() => {
+          if (operation.current === request) operation.current = null;
         });
     };
 
@@ -111,9 +126,23 @@ export function BrowserCookieSyncSettings({
 
     return () => {
       active = false;
+
+      if (operation.current !== "action") operation.current = null;
       clearInterval(timer);
     };
   }, [desktopBrowser]);
+
+  const beginAction = () => {
+    operation.current = "action";
+    setSyncPending(true);
+    setReadError(null);
+    setError(null);
+  };
+
+  const endAction = () => {
+    operation.current = null;
+    setSyncPending(false);
+  };
 
   const configure = (source: DesktopBrowserCookieSyncSource | null) => {
     const configureSync = desktopBrowser.configureCookieSync;
@@ -121,7 +150,7 @@ export function BrowserCookieSyncSettings({
     if (!configureSync || status === null) return;
     const previousStatus = status;
     const previousPicking = picking;
-    setError(null);
+    beginAction();
     setPicking(false);
     setStatus({
       ...previousStatus,
@@ -140,15 +169,15 @@ export function BrowserCookieSyncSettings({
           headline: "Couldn't update login sync.",
           detail: formatErrorForDisplay(cause, "No error message returned."),
         });
-      });
+      })
+      .finally(endAction);
   };
 
   const runSync = () => {
     const triggerSync = desktopBrowser.runCookieSync;
 
     if (!triggerSync) return;
-    setSyncPending(true);
-    setError(null);
+    beginAction();
     triggerSync()
       .then((next) => {
         setStatus(next);
@@ -159,16 +188,21 @@ export function BrowserCookieSyncSettings({
           detail: formatErrorForDisplay(cause, "No error message returned."),
         }),
       )
-      .finally(() => setSyncPending(false));
+      .finally(endAction);
   };
 
   if (sourceList === null) return null;
 
   if (!desktopBrowser.cookieSyncStatus || status === null)
-    return error ? <CookieSyncErrorBanner error={error} /> : null;
+    return readError ? <CookieSyncErrorBanner error={readError} /> : null;
 
   const { sources, recommended } = sourceList;
   const enabled = status.source !== null;
+
+  const warning =
+    status.lastRun !== null &&
+    (!status.lastRun.ok || status.lastRun.skipped > 0);
+
   const candidates = syncCandidates(sources);
   const defaultBrowser = recommendedCandidate(candidates, recommended);
 
@@ -176,10 +210,15 @@ export function BrowserCookieSyncSettings({
     <div className="space-y-3" data-testid="browser-cookie-sync">
       <SettingsWithControl
         label="Keep logins synced"
-        description="Refreshes Omnyo's logins from one browser profile every 15 minutes. Cookies stay on this device."
+        description={
+          enabled
+            ? "Checks every 15 minutes. Turning sync off keeps previously imported cookies."
+            : "Sync is off in this installation. Agents can use sites you connect."
+        }
       >
         <Switch
           aria-label="Keep logins synced"
+          disabled={syncPending}
           checked={enabled || picking}
           onCheckedChange={(checked) => {
             if (checked) setPicking(true);
@@ -192,11 +231,11 @@ export function BrowserCookieSyncSettings({
         <SettingsRow>
           <p className="min-w-0 flex-1 text-xs text-subtle-foreground">
             {defaultBrowser.browserName} · {defaultBrowser.profileName} is your
-            default browser. If macOS asks, choose Always Allow.
+            default browser.
           </p>
           <Button
             size="sm"
-            disabled={!desktopBrowser.configureCookieSync}
+            disabled={syncPending || !desktopBrowser.configureCookieSync}
             onClick={() => configure(defaultBrowser.source)}
           >
             Connect {defaultBrowser.browserName}
@@ -211,7 +250,8 @@ export function BrowserCookieSyncSettings({
         ) : (
           <ChoiceDropdownSetting
             label="Sync from"
-            description="Omnyo's browser mirrors this profile's logins."
+            disabled={syncPending}
+            description="Agents can use signed-in sites. Some sites may still ask you to sign in."
             triggerAriaLabel="Sync from"
             options={candidates.map((candidate) => ({
               key: candidate.key,
@@ -243,7 +283,7 @@ export function BrowserCookieSyncSettings({
         <SettingsRow>
           <p
             className={
-              status.lastRun?.ok === false
+              warning
                 ? "min-w-0 flex-1 text-xs text-warning-text"
                 : "min-w-0 flex-1 truncate text-xs text-subtle-foreground"
             }
@@ -262,6 +302,7 @@ export function BrowserCookieSyncSettings({
           </Button>
         </SettingsRow>
       ) : null}
+      {readError ? <CookieSyncErrorBanner error={readError} /> : null}
       {error ? <CookieSyncErrorBanner error={error} /> : null}
     </div>
   );

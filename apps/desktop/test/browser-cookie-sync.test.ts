@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -70,6 +70,182 @@ afterEach(async () => {
 });
 
 describe("browser cookie sync", () => {
+  it("preserves unreadable settings and reports a safe error instead of off", async () => {
+    await writeFile(statePath, "broken fixture");
+    const readCookies = sourceReturning([]);
+
+    const sync = createBrowserCookieSync({
+      browserImport: { readCookies },
+      session: createJar,
+      statePath,
+    });
+
+    await expect(sync.status()).rejects.toThrow(
+      "Could not read login sync settings",
+    );
+    await expect(sync.configure(null)).rejects.toThrow(
+      "Could not read login sync settings",
+    );
+    expect(await readFile(statePath, "utf8")).toBe("broken fixture");
+    expect(readCookies).not.toHaveBeenCalled();
+    sync.stop();
+  });
+
+  it("publishes only saved choices and accepts a later change after a failure", async () => {
+    const readCookies = sourceReturning([]);
+
+    const sync = createBrowserCookieSync({
+      browserImport: { readCookies },
+      session: createJar,
+      statePath,
+    });
+
+    await sync.status();
+    await mkdir(statePath);
+    await expect(sync.configure(DIA)).rejects.toThrow(
+      "Could not save login sync settings",
+    );
+    expect(await sync.status()).toMatchObject({
+      source: null,
+      nextRunAt: null,
+    });
+    expect(readCookies).not.toHaveBeenCalled();
+    await rm(statePath, { recursive: true });
+    await sync.configure(DIA);
+    expect(await sync.status()).toMatchObject({ source: DIA });
+    sync.stop();
+  });
+
+  it("shares the pending choice's result with a concurrent manual request", async () => {
+    const readCookies = sourceReturning([]);
+
+    const sync = createBrowserCookieSync({
+      browserImport: { readCookies },
+      session: createJar,
+      statePath,
+    });
+
+    await sync.status();
+
+    const [configured, requested] = await Promise.all([
+      sync.configure(DIA),
+      sync.run(),
+    ]);
+
+    expect(requested).toEqual(configured);
+    expect(readCookies).toHaveBeenCalledOnce();
+    sync.stop();
+  });
+
+  it("keeps a saved choice visible when a flush fails and lets the user disable it", async () => {
+    const jar = createJar();
+    jar.cookies.flushStore.mockRejectedValueOnce(new Error("private fixture"));
+
+    const sync = createBrowserCookieSync({
+      browserImport: {
+        readCookies: sourceReturning([cookie("example.test", "a")]),
+      },
+      session: () => jar,
+      statePath,
+    });
+
+    const status = await sync.configure(DIA);
+    expect(status).toMatchObject({
+      source: DIA,
+      lastRun: { ok: false, reason: "storageFailed" },
+    });
+    expect(JSON.stringify(status)).not.toContain("private fixture");
+    expect(await sync.configure(null)).toMatchObject({
+      source: null,
+      lastRun: null,
+      nextRunAt: null,
+    });
+    sync.stop();
+  });
+
+  it("reports a background bookkeeping failure after a successful settings save", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const sync = createBrowserCookieSync({
+      browserImport: { readCookies: sourceReturning([]) },
+      session: createJar,
+      statePath,
+    });
+
+    await sync.configure(DIA);
+    await rm(statePath);
+    await mkdir(statePath);
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    await vi.waitFor(async () =>
+      expect(await sync.status()).toMatchObject({
+        source: DIA,
+        lastRun: { ok: false, reason: "storageFailed" },
+      }),
+    );
+    await rm(statePath, { recursive: true });
+    expect(await sync.configure(null)).toMatchObject({
+      source: null,
+      nextRunAt: null,
+    });
+    sync.stop();
+  });
+
+  it("applies simultaneous choices in order and keeps the final choice after restart", async () => {
+    const args = {
+      browserImport: { readCookies: sourceReturning([]) },
+      session: createJar,
+      statePath,
+    };
+
+    const sync = createBrowserCookieSync(args);
+
+    const [enabled, disabled] = await Promise.all([
+      sync.configure(DIA),
+      sync.configure(null),
+    ]);
+
+    expect(enabled.source).toEqual(DIA);
+    expect(disabled).toMatchObject({
+      source: null,
+      lastRun: null,
+      nextRunAt: null,
+    });
+    sync.stop();
+    const restarted = createBrowserCookieSync(args);
+    expect(await restarted.status()).toMatchObject({
+      source: null,
+      lastRun: null,
+      nextRunAt: null,
+    });
+    restarted.stop();
+  });
+
+  it("counts failed removals as skipped and flags removal flush failures", async () => {
+    const jar = createJar();
+
+    const sync = createBrowserCookieSync({
+      browserImport: {
+        readCookies: sourceReturning([cookie("example.test", "a")], []),
+      },
+      session: () => jar,
+      statePath,
+    });
+
+    await sync.configure(DIA);
+    jar.cookies.remove.mockRejectedValueOnce(new Error("fixture"));
+    expect((await sync.run()).lastRun).toMatchObject({
+      ok: true,
+      skipped: 1,
+      removed: 0,
+    });
+    jar.cookies.flushStore.mockRejectedValueOnce(new Error("fixture"));
+    expect((await sync.run()).lastRun).toMatchObject({
+      ok: false,
+      reason: "storageFailed",
+    });
+    sync.stop();
+  });
+
   it("imports, then removes only previously synced cookies the source dropped", async () => {
     const jar = createJar();
 

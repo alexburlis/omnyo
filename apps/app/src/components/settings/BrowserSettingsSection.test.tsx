@@ -429,6 +429,151 @@ describe("BrowserCookieSyncSettings status", () => {
     expect(within(alert).getByText("keychain denied")).toBeDefined();
   });
 
+  it.each([0, 3])(
+    "shows a partial result with %i imported cookies",
+    async (imported) => {
+      const cookieSyncStatus = vi.fn(async () => ({
+        source: {
+          sourceId: "chrome" as const,
+          sourceProfileDirectory: "Profile 1",
+        },
+        running: false,
+        nextRunAt: null,
+        lastRun: {
+          ok: true as const,
+          at: Date.now(),
+          imported,
+          removed: 1,
+          skipped: 2,
+        },
+      }));
+
+      render(
+        <BrowserSettingsSectionContent
+          desktopBrowser={makeDesktopBrowser({ cookieSyncStatus })}
+        />,
+      );
+      expect(
+        await screen.findByText(
+          `Partial sync just now · ${imported} cookies, 1 removed, 2 skipped`,
+        ),
+      ).toBeDefined();
+    },
+  );
+
+  it("keeps the switch available after a storage failure", async () => {
+    const cookieSyncStatus = vi.fn(async () => ({
+      source: {
+        sourceId: "chrome" as const,
+        sourceProfileDirectory: "Profile 1",
+      },
+      running: false,
+      nextRunAt: null,
+      lastRun: {
+        ok: false as const,
+        at: Date.now(),
+        reason: "storageFailed" as const,
+      },
+    }));
+
+    const configureCookieSync = vi.fn(async () => ({
+      source: null,
+      running: false,
+      nextRunAt: null,
+      lastRun: null,
+    }));
+
+    render(
+      <BrowserSettingsSectionContent
+        desktopBrowser={makeDesktopBrowser({
+          cookieSyncStatus,
+          configureCookieSync,
+        })}
+      />,
+    );
+    expect(
+      await screen.findByText(/could not save the sync result/i),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole("switch", { name: "Keep logins synced" }));
+    expect(configureCookieSync).toHaveBeenCalledWith(null);
+  });
+
+  it("clears a transient status error on the next successful poll", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+
+    const cookieSyncStatus = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockResolvedValue({
+        source: null,
+        running: false,
+        lastRun: null,
+        nextRunAt: null,
+      });
+
+    render(
+      <BrowserSettingsSectionContent
+        desktopBrowser={makeDesktopBrowser({ cookieSyncStatus })}
+      />,
+    );
+
+    await screen.findByRole("alert");
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(/Sync is off in this installation/u)).toBeDefined();
+  });
+
+  it("ignores an earlier poll finishing after the user disabled sync", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+
+    const on = {
+      source: {
+        sourceId: "chrome" as const,
+        sourceProfileDirectory: "Profile 1",
+      },
+      running: false,
+      nextRunAt: null,
+      lastRun: null,
+    };
+
+    let finish = () => {};
+
+    const pending = new Promise<typeof on>((resolve) => {
+      finish = () => resolve(on);
+    });
+
+    const cookieSyncStatus = vi
+      .fn()
+      .mockResolvedValueOnce(on)
+      .mockReturnValue(pending);
+
+    const configureCookieSync = vi.fn(async () => ({ ...on, source: null }));
+    render(
+      <BrowserSettingsSectionContent
+        desktopBrowser={makeDesktopBrowser({
+          cookieSyncStatus,
+          configureCookieSync,
+        })}
+      />,
+    );
+
+    const toggle = await screen.findByRole("switch", {
+      name: "Keep logins synced",
+    });
+
+    act(() => vi.advanceTimersByTime(30_000));
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    await act(async () => {
+      finish();
+    });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+  });
+
   it("shows a background sync that finishes while the section stays open", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 

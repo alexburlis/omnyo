@@ -2,11 +2,38 @@ import { z } from "zod";
 import {
   desktopBrowserImportSelectionSchema,
   type DesktopBrowserCookieSyncSource,
-  type DesktopBrowserCookieSyncStatus,
+  desktopBrowserCookieSyncStatusSchema,
+  desktopBrowserCookieSyncRunSchema,
+  DESKTOP_BROWSER_IMPORT_FAILURE_COPY,
   type DesktopBrowserImportOutcome,
   type DesktopBrowserImportSelection,
   type DesktopBrowserImportSource,
 } from "@omnyo/host-daemon-contract";
+
+export const omnyoDesktopBrowserCookieSyncStatusSchema =
+  desktopBrowserCookieSyncStatusSchema.extend({
+    lastRun: desktopBrowserCookieSyncRunSchema
+      .or(
+        z
+          .object({
+            ok: z.literal(false),
+            at: z.number().int().nonnegative(),
+            reason: z.literal("storageFailed"),
+          })
+          .strict(),
+      )
+      .nullable(),
+  });
+
+export type OmnyoDesktopBrowserCookieSyncStatus = z.infer<
+  typeof omnyoDesktopBrowserCookieSyncStatusSchema
+>;
+
+export const COOKIE_SYNC_FAILURE_COPY = {
+  ...DESKTOP_BROWSER_IMPORT_FAILURE_COPY,
+  storageFailed:
+    "Omnyo could not save the sync result. Check available disk space and try again.",
+};
 
 export const OMNYO_DESKTOP_BROWSER_MAX_URL_LENGTH = 4096;
 
@@ -421,11 +448,11 @@ export interface OmnyoDesktopBrowserApi {
   startMacosSpotlightFoldersDrag?(paths: readonly string[]): void;
   revealMacosAppBundle?(): void;
   dismissMacosPermissionHelper?(): void;
-  cookieSyncStatus?(): Promise<DesktopBrowserCookieSyncStatus>;
+  cookieSyncStatus?(): Promise<OmnyoDesktopBrowserCookieSyncStatus>;
   configureCookieSync?(
     source: DesktopBrowserCookieSyncSource | null,
-  ): Promise<DesktopBrowserCookieSyncStatus>;
-  runCookieSync?(): Promise<DesktopBrowserCookieSyncStatus>;
+  ): Promise<OmnyoDesktopBrowserCookieSyncStatus>;
+  runCookieSync?(): Promise<OmnyoDesktopBrowserCookieSyncStatus>;
   getTarget?(): Promise<OmnyoDesktopBrowserTarget | null>;
   getControl?(tabId: string): Promise<OmnyoDesktopBrowserControlState | null>;
   releaseControl?(tabId: string): void;

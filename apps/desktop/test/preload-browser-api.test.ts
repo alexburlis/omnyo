@@ -206,6 +206,25 @@ describe("desktop preload browser API", () => {
     api = await loadPreload();
   }, 30_000);
 
+  it("accepts a failed storage result without discarding the saved selection", async () => {
+    const status = {
+      source: { sourceId: "chrome", sourceProfileDirectory: "Default" },
+      lastRun: { ok: false, at: 1, reason: "storageFailed" },
+      running: false,
+      nextRunAt: null,
+    };
+
+    const invoke = vi
+      .spyOn(electronMock.ipcRenderer, "invoke")
+      .mockResolvedValue(status);
+
+    try {
+      await expect(api.browser.cookieSyncStatus?.()).resolves.toEqual(status);
+    } finally {
+      invoke.mockRestore();
+    }
+  });
+
   it("validates server updates and unsubscribes while sending only opaque selection IDs", async () => {
     expect(await api.getServerChoices?.()).toEqual([
       { id: "builtin", name: "Local", active: true },

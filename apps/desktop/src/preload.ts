@@ -5,6 +5,7 @@ import {
   OMNYO_DESKTOP_SHOW_CONTEXT_MENU_CHANNEL,
   omnyoDesktopInstallUpdateOptionsSchema,
   type OmnyoDesktopInstallUpdateOptions,
+  omnyoDesktopBrowserCookieSyncStatusSchema,
   omnyoDesktopBrowserEvaluateResultSchema,
   omnyoDesktopBrowserFindResultSchema,
   omnyoDesktopBrowserOpenTabRequestSchema,
@@ -47,7 +48,6 @@ import {
   WORKFLOW_IMPORT_READY_CHANNEL,
 } from "./workflow-import-ipc.js";
 import {
-  desktopBrowserCookieSyncStatusSchema,
   desktopBrowserImportOutcomeSchema,
   desktopBrowserImportSelectionSchema,
   desktopBrowserImportSourceSchema,
@@ -492,18 +492,18 @@ const omnyoBrowserApi: OmnyoDesktopBrowserApi = {
   cookieSyncStatus: () =>
     invokeParsed(
       OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_STATUS_CHANNEL,
-      desktopBrowserCookieSyncStatusSchema,
+      omnyoDesktopBrowserCookieSyncStatusSchema,
     ),
   configureCookieSync: (source) =>
     invokeParsed(
       OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_CONFIGURE_CHANNEL,
-      desktopBrowserCookieSyncStatusSchema,
+      omnyoDesktopBrowserCookieSyncStatusSchema,
       source,
     ),
   runCookieSync: () =>
     invokeParsed(
       OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_RUN_CHANNEL,
-      desktopBrowserCookieSyncStatusSchema,
+      omnyoDesktopBrowserCookieSyncStatusSchema,
     ),
   openFullDiskAccessSettings: sendChannel(
     OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
