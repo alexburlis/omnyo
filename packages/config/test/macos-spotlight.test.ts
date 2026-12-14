@@ -44,7 +44,7 @@ it.skipIf(process.platform !== "darwin")(
     const [file, args] = run.mock.calls[0]!;
     expect(file).toBe("/usr/bin/osascript");
     expect(args[1]).toContain(
-      'do shell script "/usr/bin/plutil -extract Exclusions json -o - /System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist"',
+      'do shell script "/usr/bin/mdutil -P /System/Volumes/Data | /usr/bin/plutil -extract Exclusions json -o - -"',
     );
     expect(args[1]).not.toContain("/Users");
   },

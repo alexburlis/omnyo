@@ -7,9 +7,7 @@ export const SPOTLIGHT_VOLUME_CONFIGURATION_PLIST =
 const run = promisify(execFile);
 
 const readExclusions =
-  'do shell script "/usr/bin/plutil -extract Exclusions json -o - ' +
-  SPOTLIGHT_VOLUME_CONFIGURATION_PLIST +
-  '" with administrator privileges with prompt "Omnyo wants to read Spotlight’s Search Privacy list once to check the selected folders."';
+  'do shell script "/usr/bin/mdutil -P /System/Volumes/Data | /usr/bin/plutil -extract Exclusions json -o - -" with administrator privileges with prompt "Omnyo wants to read Spotlight’s Search Privacy list once to check the selected folders."';
 
 export function parseSpotlightExclusions(json: string): string[] | null {
   const values: unknown = JSON.parse(json);
