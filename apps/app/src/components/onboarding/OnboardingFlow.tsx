@@ -1884,7 +1884,6 @@ export function OnboardingFlow({
 
   const primaryHost = usePrimaryHost();
   const hostId = primaryHost?.id ?? null;
-  useHostDiscoveredRepos(hostId);
 
   const macosPermissionsQuery = useHostMacosPermissions(hostId, {
     enabled: primaryHost?.status === "connected" && hostId !== null,
