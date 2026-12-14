@@ -33,6 +33,10 @@ const CONSUMED_END_KEY = "managed-cleanup.consumed-owner-end.v1:";
 
 const LIMIT = 100;
 
+const RECONCILE_MS = 20_000;
+
+const START_WINDOW_MS = RECONCILE_MS - 5_000;
+
 const endsSchema = z.record(
   z.string(),
   z
@@ -1142,6 +1146,19 @@ export function createManagedService(
             )),
       );
 
+      if (
+        found === undefined &&
+        !state.allocations.some((entry) => entry.id === parsed.id) &&
+        state.failures.some(
+          (failure) =>
+            failure.message === "offline" ||
+            failure.message === "inventory-unavailable",
+        )
+      )
+        throw new Error(
+          "Host inventory is incomplete. Ownership cannot be verified for this allocation.",
+        );
+
       if (found === undefined)
         throw new Error("This chat does not own or consume the allocation.");
       const item = await read(found.hostId, found.id, signal);
@@ -1249,7 +1266,8 @@ export function createManagedService(
     signal?: AbortSignal,
   ): Promise<ManagedState> {
     const callerSignal = operationSignal(signal);
-    const deadline = AbortSignal.timeout(20_000);
+    const startUntil = performance.now() + START_WINDOW_MS;
+    const deadline = AbortSignal.timeout(RECONCILE_MS);
     const boundedSignal = AbortSignal.any([callerSignal, deadline]);
     const state = await collect(boundedSignal, false);
     const inventoryFailures = [...state.failures];
@@ -1294,6 +1312,7 @@ export function createManagedService(
         break;
       }
 
+      if (lastKey !== null && performance.now() >= startUntil) break;
       lastKey = `${initial.hostId}/${initial.id}`;
 
       let item =
@@ -1333,11 +1352,17 @@ export function createManagedService(
             (item.phase === "quarantined" && item.reviewedAt === null)) &&
           item.grant !== null &&
           state.policy.mode === "owner-approved"
-        )
+        ) {
           item = await worker.call("managedReview", exact(item), {
             hostId: item.hostId,
             signal: boundedSignal,
           });
+
+          if (item.hold !== null) {
+            results.set(item.id, item);
+            continue;
+          }
+        }
 
         if (item.phase === "approved")
           item =

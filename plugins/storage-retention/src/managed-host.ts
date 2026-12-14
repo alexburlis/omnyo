@@ -614,6 +614,12 @@ export function createManagedHost(options: ManagedHostOptions) {
   }
 
   function hold(manifest: Manifest, error: unknown) {
+    if (hasCode(error, "ENOENT"))
+      error = new Held(
+        "path-missing",
+        "A required allocation path is missing. The recorded snapshot is preserved pending inspection.",
+      );
+
     manifest.hold = {
       code: error instanceof Held ? error.code : "inspection-failed",
       message:
@@ -1274,11 +1280,28 @@ export function createManagedHost(options: ManagedHostOptions) {
 
       if (authority.grant === null)
         throw new Error("Review cannot replace a missing native owner grant.");
-      const observed = await fresh(manifest, installation, signal);
-      assertDeclaration(manifest, observed);
+      let observed: Capture;
 
-      if (observed.snapshot.digest !== manifest.phase.capture.snapshot.digest)
-        throw new Error("The allocation changed; its release must be renewed.");
+      try {
+        observed = await fresh(manifest, installation, signal);
+        assertDeclaration(manifest, observed);
+
+        if (observed.snapshot.digest !== manifest.phase.capture.snapshot.digest)
+          throw new Held(
+            "snapshot-changed",
+            "The allocation changed; its release must be renewed.",
+          );
+      } catch (error) {
+        signal?.throwIfAborted();
+
+        if (!(error instanceof Held) && !hasCode(error, "ENOENT")) throw error;
+        hold(manifest, error);
+        await save(manifest);
+
+        return project(manifest, installation);
+      }
+
+      signal?.throwIfAborted();
 
       const reviewed = {
         kind: "granted",

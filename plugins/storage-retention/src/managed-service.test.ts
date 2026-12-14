@@ -149,6 +149,7 @@ async function fixture(
     homeDirectory,
     now: () => clock,
     inspectProcesses: async () => ({ kind: "idle" }),
+    volumeIdentity: async () => null,
     fault: options.fault,
   });
 
@@ -1775,4 +1776,73 @@ it("resolves an interrupted rename before checking active owner admission and pe
   await expect(fs.stat(recovered.path)).rejects.toMatchObject({
     code: "ENOENT",
   });
+});
+
+it("holds a missing proposal without spending its approval or failing unrelated work", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 100000,
+  });
+  const missing = await f.release(await f.allocate());
+
+  const other = await f.release(
+    await f.allocate("keep-until-released", OWNER, "other"),
+  );
+
+  const moved = missing.path + "-moved";
+  await fs.rename(missing.path, moved);
+  const state = await f.service.reconcile();
+  expect(state.failures).toEqual([]);
+  expect(state.allocations.find((x) => x.id === missing.id)).toMatchObject({
+    phase: "proposed",
+    reviewedAt: null,
+    grant: missing.grant,
+    snapshot: missing.snapshot,
+    hold: { code: "path-missing" },
+  });
+  expect(state.allocations.find((x) => x.id === other.id)?.phase).toBe(
+    "quarantined",
+  );
+  await expect(fs.stat(missing.path)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(fs.stat(moved)).resolves.toBeDefined();
+  f.restart();
+  expect(
+    (await f.service.state()).allocations.find((x) => x.id === missing.id)?.hold
+      ?.code,
+  ).toBe("path-missing");
+});
+
+it("yields between records before the hard deadline and resumes at the next allocation", async () => {
+  const f = await fixture();
+  const first = await f.allocate();
+  const second = await f.allocate("keep-until-released", OWNER, "second");
+  const items = [first, second].sort((a, b) => a.id.localeCompare(b.id));
+  f.factReads.length = 0;
+
+  const timer = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => (f.factReads.length ? 18_000 : 0));
+
+  try {
+    expect((await f.service.reconcile()).failures).toEqual([]);
+    expect(
+      await f.host.api.storage.kv.get("managed-cleanup.reconcile-cursor.v1"),
+    ).toBe(`${HOST}/${items[0]!.id}`);
+    f.factReads.length = 0;
+    expect((await f.service.reconcile()).failures).toEqual([]);
+    expect(
+      await f.host.api.storage.kv.get("managed-cleanup.reconcile-cursor.v1"),
+    ).toBe(`${HOST}/${items[1]!.id}`);
+  } finally {
+    timer.mockRestore();
+  }
+});
+
+it("reports incomplete inventory instead of denying the native owner identity", async () => {
+  const f = await fixture();
+  const item = await f.allocate();
+  f.offline();
+  await expect(f.inspect(item)).rejects.toThrow("inventory");
 });
