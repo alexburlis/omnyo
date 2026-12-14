@@ -975,6 +975,14 @@ test("rejects ambiguous GitHub state before any upload", async () => {
 test("wait releases the queue and resumes without another build or submission", async () => {
   const effects = createEffects();
   const original = effects.exec;
+  const queue = effects.withQueue;
+  const admissions = [];
+  effects.withQueue = (run, { build }) => {
+    admissions.push(build);
+
+    return queue(run);
+  };
+
   effects.exec = (action, opts) => {
     if (action.argv.includes("wait")) {
       assert.deepEqual(
@@ -992,6 +1000,7 @@ test("wait releases the queue and resumes without another build or submission", 
   effects.exec = original;
   effects.files.delete("/repo/apps/desktop/release/" + zip);
   await run(["--resume"], effects);
+  assert.deepEqual(admissions, [true, false]);
   assert.ok(
     !effects.calls.some(
       (call) => call.includes("submit") || call.includes("desktop:build"),

@@ -1,12 +1,17 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { afterEach, expect, it } from "vitest";
-import { assertStorageAdmission } from "../src/storage-admission.mjs";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  assertStorageAdmission,
+  assertScratchStorageAdmission,
+} from "../src/storage-admission.mjs";
 
 const roots: string[] = [];
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
+
   for (const root of roots.splice(0)) {
     await fs.rm(root, { recursive: true });
     await expect(fs.stat(root)).rejects.toMatchObject({ code: "ENOENT" });
@@ -86,4 +91,50 @@ it("refuses symbolic destinations and invalid budgets without following them", a
       }),
     ).rejects.toThrow("finite positive");
   expect(await fs.readdir(physical)).toEqual([]);
+});
+
+it("takes the higher scratch reserve, rereads local policy and leaves runtime admission available", async () => {
+  const root = await fixture();
+  vi.stubEnv("OMNYO_DATA_DIR", root);
+
+  const request = {
+    directory: root,
+    expectedBytes: 512,
+    minimumFreeBytes: 100,
+  };
+
+  const file = path.join(root, "storage-admission.json");
+
+  const save = (minimumFreeBytes: number) =>
+    fs.writeFile(
+      file,
+      JSON.stringify({ minimumFreeBytes, buildExpectedBytes: 1024 }),
+    );
+
+  expect((await assertScratchStorageAdmission(request)).requiredBytes).toBe(
+    612,
+  );
+  await save(2048);
+  expect(await assertScratchStorageAdmission(request)).toMatchObject({
+    minimumFreeBytes: 2048,
+    requiredBytes: 2560,
+  });
+  expect(
+    (
+      await assertScratchStorageAdmission({
+        ...request,
+        minimumFreeBytes: 4096,
+      })
+    ).requiredBytes,
+  ).toBe(4608);
+
+  await save(Number.MAX_SAFE_INTEGER - 1024);
+  await expect(assertScratchStorageAdmission(request)).rejects.toThrow(
+    "No allocation was created",
+  );
+  expect((await assertStorageAdmission(request)).requiredBytes).toBe(612);
+  await save(-1);
+  await expect(assertScratchStorageAdmission(request)).rejects.toThrow(
+    "storage-admission.json",
+  );
 });

@@ -1035,33 +1035,69 @@ export function createManagedHost(options: ManagedHostOptions) {
   async function list(_input: null = null, signal?: AbortSignal) {
     const installation = await initialize();
     const result: ManagedAllocation[] = [];
-    const started = Date.now();
-    let bytes = 0;
+    const deadline = Date.now() + 15_000;
     const directory = await fs.opendir(manifestsRoot);
+    const page: string[] = [];
+    let bytes = 0;
 
-    for await (const entry of directory) {
+    function checkBudget(pageDeadline: number) {
       signal?.throwIfAborted();
 
-      if (!entry.name.endsWith(".json")) continue;
-
-      if (result.length >= 2000 || Date.now() - started > 2000)
+      if (Date.now() > pageDeadline)
         throw new Error(
           "The complete allocation list exceeded its metadata bound; no partial list is returned. Individual allocation inspection remains available.",
         );
-
-      const allocation = project(
-        await load(entry.name.slice(0, -5)),
-        installation,
-      );
-
-      bytes += Buffer.byteLength(JSON.stringify(allocation));
-
-      if (bytes > 4 * 1024 * 1024)
-        throw new Error(
-          "The complete allocation list exceeded its response bound; no partial list is returned. Individual allocation inspection remains available.",
-        );
-      result.push(allocation);
     }
+
+    async function readPage() {
+      const pageDeadline = Math.min(deadline, Date.now() + 2000);
+
+      for (let offset = 0; offset < page.length; offset += 4) {
+        checkBudget(pageDeadline);
+
+        const batch = await Promise.all(
+          page.slice(offset, offset + 4).map(async (id) => {
+            const manifest = await load(id);
+
+            if (manifest.id !== id)
+              throw new Error("The allocation manifest identity changed.");
+
+            return project(manifest, installation);
+          }),
+        );
+
+        for (const allocation of batch) {
+          bytes += Buffer.byteLength(JSON.stringify(allocation));
+
+          if (bytes > 4 * 1024 * 1024)
+            throw new Error(
+              "The complete allocation list exceeded its response bound; no partial list is returned. Individual allocation inspection remains available.",
+            );
+          result.push(allocation);
+        }
+
+        checkBudget(pageDeadline);
+      }
+
+      page.length = 0;
+    }
+
+    for await (const entry of directory) {
+      checkBudget(deadline);
+
+      if (!entry.name.endsWith(".json")) continue;
+
+      if (result.length + page.length >= 2000)
+        throw new Error(
+          "The complete allocation list exceeded its metadata bound.",
+        );
+      page.push(entry.name.slice(0, -5));
+
+      if (page.length === 32) await readPage();
+    }
+
+    await readPage();
+    checkBudget(deadline);
 
     return result.sort(
       (left, right) =>

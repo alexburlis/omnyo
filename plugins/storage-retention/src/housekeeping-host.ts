@@ -53,12 +53,27 @@ const localStages = [
   "periodic",
   "verified-extracts",
   "cold-cache",
+  "developer-cache",
   ...independentLocalStages,
 ];
 
-const scheduledLocalStages = localStages.filter(
-  (name) => name !== "cold-cache",
-);
+async function scheduledLocalStages(bindings: HousekeepingBindings) {
+  const policy = await fs.readFile(bindings.policy.path);
+
+  if (
+    createHash("sha256").update(policy).digest("hex") !== bindings.policy.sha256
+  )
+    throw new AdapterAdmissionError("The registered cleanup policy changed.");
+
+  const enabled = policy
+    .toString("utf8")
+    .split(/\r?\n/u)
+    .includes("# omnyo:developer-cache-v1");
+
+  return localStages.filter(
+    (name) => name !== "cold-cache" && (name !== "developer-cache" || enabled),
+  );
+}
 
 const engineResultSchema = z.object({
   schema: z.literal(1),
@@ -423,7 +438,7 @@ export function createHousekeepingHost(options: {
       );
   }
 
-  function engineArgs(
+  async function engineArgs(
     registration: HousekeepingRegistration,
     operation: "run" | "status",
     run: HousekeepingRun,
@@ -450,7 +465,9 @@ export function createHousekeepingHost(options: {
       "--expected-bindings",
       registration.bindingsDigest,
       ...(operation === "run"
-        ? scheduledLocalStages.flatMap((name) => ["--stage", name])
+        ? (await scheduledLocalStages(registration.bindings)).flatMap(
+            (name) => ["--stage", name],
+          )
         : []),
       ...(registration.bindings.namedPolicies["docker-kasten"] === undefined
         ? []
@@ -554,7 +571,7 @@ export function createHousekeepingHost(options: {
       JSON.parse(
         await execute(
           registration.bindings.runtime.path,
-          engineArgs(registration, operation, run),
+          await engineArgs(registration, operation, run),
         ),
       ),
     );
@@ -921,7 +938,7 @@ export function createHousekeepingHost(options: {
           revision,
           bindings: current,
           bindingsDigest: housekeepingDigest(current),
-          stages: scheduledLocalStages,
+          stages: await scheduledLocalStages(current),
           previewDigest: housekeepingDigest({ revision, bindings: current }),
         };
 

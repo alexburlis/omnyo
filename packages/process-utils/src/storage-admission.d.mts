@@ -13,3 +13,9 @@ export type StorageAdmission = StorageAdmissionRequest & {
 export function assertStorageAdmission(
   request: StorageAdmissionRequest,
 ): Promise<StorageAdmission>;
+
+export function assertScratchStorageAdmission(
+  request: StorageAdmissionRequest,
+): Promise<StorageAdmission>;
+
+export function assertBuildStorageAdmission(directory: string): Promise<void>;

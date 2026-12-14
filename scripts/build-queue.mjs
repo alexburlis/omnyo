@@ -14,9 +14,10 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { assertBuildStorageAdmission } from "../packages/process-utils/src/storage-admission.mjs";
 import {
   resolveGitCommonCacheDir,
   resolveGitDirsSync,
@@ -35,9 +36,10 @@ const STALE_CANCEL_MS = 60_000;
 
 const SIGNAL_KILL_ESCALATION_MS = 1500;
 
-const usage = `Usage: node scripts/build-queue.mjs [--label NAME] [--priority release|normal] [--supersede SCOPE|auto] [--no-supersede] [--no-preempt] [--timeout-ms N] [--poll-ms N] [--status] [--json] [--] <command> [args...]
+const usage = `Usage: node scripts/build-queue.mjs [--build] [--label NAME] [--priority release|normal] [--supersede SCOPE|auto] [--no-supersede] [--no-preempt] [--timeout-ms N] [--poll-ms N] [--status] [--json] [--] <command> [args...]
 
-Serializes heavy Omnyo builds, installs, typechecks, and test runs into a single FIFO queue per repository.`;
+Serializes heavy Omnyo builds, installs, typechecks, and test runs into a single FIFO queue per repository.
+Use --build to apply the local disk reserve to a custom build command.`;
 
 /**
  * Error thrown when a queued or active build job is aborted because a superseding job entered the queue.
@@ -447,6 +449,10 @@ export async function withBuildQueue(options, fn) {
     throw new Error("withBuildQueue requires a callback function.");
   }
 
+  const cwd = resolve(opts.cwd ?? process.cwd());
+
+  if (opts.build) await assertBuildStorageAdmission(cwd);
+
   if (process.env.OMNYO_BUILD_QUEUE_BYPASS === "1") {
     return callback({
       ticketId: null,
@@ -455,8 +461,6 @@ export async function withBuildQueue(options, fn) {
       waitedMs: 0,
     });
   }
-
-  const cwd = resolve(opts.cwd ?? process.cwd());
 
   const queueDir = opts.queueDir
     ? resolve(opts.queueDir)
@@ -655,6 +659,7 @@ export async function withBuildQueue(options, fn) {
       );
     }
 
+    if (opts.build) await assertBuildStorageAdmission(cwd);
     process.env.OMNYO_BUILD_QUEUE_HELD = ticketId;
 
     return await callback({
@@ -686,7 +691,30 @@ export async function withBuildQueue(options, fn) {
   }
 }
 
+function isBuildCommand([command, ...args]) {
+  const tool = basename(command).replace(/\.(?:cmd|exe)$/iu, "");
+
+  if (tool === "electron-builder") return true;
+
+  if (tool === "xcodebuild")
+    return args.includes("archive") || args.includes("build");
+
+  if (!["pnpm", "npm", "yarn", "turbo"].includes(tool)) return false;
+
+  while (["--filter", "-F", "--dir", "-C"].includes(args[0])) args.splice(0, 2);
+
+  if (args[0] === "exec")
+    return args.length > 1 && isBuildCommand(args.slice(1));
+
+  if (args[0] === "run") args.shift();
+
+  return /^(?:install|i|(?:desktop:)?build(?::.*)?|package(?::.*)?)$/u.test(
+    args[0],
+  );
+}
+
 function parseCliArgs(argv) {
+  let build = false;
   let label = "";
   let priority = "normal";
   let supersedeScope;
@@ -713,6 +741,8 @@ function parseCliArgs(argv) {
 
     if (arg === "-h" || arg === "--help") {
       help = true;
+    } else if (arg === "--build") {
+      build = true;
     } else if (arg === "--status") {
       status = true;
     } else if (arg === "--json") {
@@ -773,6 +803,7 @@ function parseCliArgs(argv) {
   }
 
   return {
+    build,
     label,
     priority,
     supersedeScope,
@@ -896,6 +927,7 @@ async function runCli() {
     exitResult = await withBuildQueue(
       {
         label,
+        build: parsed.build || isBuildCommand(parsed.commandArgs),
         priority: parsed.priority,
         supersedeScope: parsed.supersedeScope,
         preemptible: parsed.preemptible,

@@ -175,6 +175,16 @@ function held(item: ManagedAllocation, message: string): ManagedAllocation {
   };
 }
 
+function inventoryHold(
+  item: ManagedAllocation,
+  failures: ManagedState["failures"],
+) {
+  return held(
+    item,
+    `The quarantine budget cannot be confirmed. Host inventory: ${failures.map((failure) => `${failure.hostId} (${failure.message})`).join(", ")}. Reconnect or restore inventory access; the same approval will be checked again.`,
+  );
+}
+
 export function createManagedService(
   api: PluginApi,
   now: () => number = Date.now,
@@ -780,16 +790,16 @@ export function createManagedService(
         const state = await collect(signal, false);
 
         if (state.failures.length > 0)
-          return held(
-            item,
-            `The quarantine budget cannot be confirmed. Host inventory: ${state.failures.map((failure) => `${failure.hostId} (${failure.message})`).join(", ")}. Reconnect or restore inventory access; the same approval will be checked again.`,
-          );
+          return inventoryHold(item, state.failures);
 
         const used = state.allocations
           .filter((entry) =>
-            ["quarantined", "purge-intent", "restore-intent"].includes(
-              entry.phase,
-            ),
+            [
+              "quarantine-intent",
+              "quarantined",
+              "purge-intent",
+              "restore-intent",
+            ].includes(entry.phase),
           )
           .reduce(
             (total, entry) => total + (entry.snapshot?.logicalBytes ?? 0),
@@ -1242,6 +1252,7 @@ export function createManagedService(
     const deadline = AbortSignal.timeout(20_000);
     const boundedSignal = AbortSignal.any([callerSignal, deadline]);
     const state = await collect(boundedSignal, false);
+    const inventoryFailures = [...state.failures];
 
     const candidates = state.allocations
       .filter((item) => item.phase !== "removed")
@@ -1329,7 +1340,10 @@ export function createManagedService(
           });
 
         if (item.phase === "approved")
-          item = await perform(item, "quarantine", state.policy, boundedSignal);
+          item =
+            inventoryFailures.length > 0
+              ? inventoryHold(item, inventoryFailures)
+              : await perform(item, "quarantine", state.policy, boundedSignal);
 
         if (
           item.phase === "quarantined" &&

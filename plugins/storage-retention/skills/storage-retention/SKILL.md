@@ -123,9 +123,13 @@ nor the panel can shorten this period. Quarantined and removed sizes are logical
 bytes. A quarantine rename does not free SSD space, and removed logical bytes do
 not measure physical space reclaimed.
 
-`managedState(null)` lists manifests without a payload scan. A host list exceeding
-2,000 tickets, 4 MiB, or two seconds fails visibly instead of returning a partial
-list. Exact-ID administrative inspect remains available. `managedRequest` accepts
+`managedState(null)` lists manifests without scanning payloads. Each host reads
+pages of up to 32 manifests under one namespace lock. Each page has two seconds.
+The full inventory has 15 seconds and can return up to 2,000 tickets and 4 MiB.
+A host that exceeds any limit reports a failure and returns no partial list.
+Missing host inventories block new quarantine moves because the budget covers
+all registered hosts. Housekeeping marks incomplete reconciliation as held.
+Exact-ID administrative inspect remains available. `managedRequest` accepts
 the same administrative actions through plugin RPC. Inspect performs a bounded
 fresh check. The panel refreshes on managed-change events. Reconciliation visits
 up to 100 allocations per pass within 20 seconds, using a durable rotating cursor.

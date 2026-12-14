@@ -897,6 +897,22 @@ it.each(["offline", "inventory-unavailable"])(
   },
 );
 
+it("holds an approved batch on a missing inventory without repeating a full host scan", async () => {
+  const f = await fixture();
+  const item = await f.release(await f.allocate());
+  await f.peer(false);
+  await f.service.request({ action: "review", ...adminExact(item) });
+  f.calls.length = 0;
+  const result = await f.service.reconcile();
+  expect(f.calls.filter((name) => name === "managedList")).toHaveLength(1);
+  expect(f.calls).not.toContain("managedTransition");
+  expect(result.allocations[0]?.hold?.message).toContain("host_peer (offline)");
+  expect(result.failures).toContainEqual({
+    hostId: "host_peer",
+    message: "offline",
+  });
+});
+
 it("resumes the same approval after reconnect with fresh owner and global capacity checks", async () => {
   const f = await fixture();
   const allocated = await f.allocate();
@@ -919,6 +935,32 @@ it("resumes the same approval after reconnect with fresh owner and global capaci
   expect(f.factReads).toContain(OWNER);
   expect(state.failures).toEqual([]);
   expect((await f.service.state()).failures).toEqual([]);
+});
+
+it("reserves shared capacity for an interrupted quarantine until the host reconciles it", async () => {
+  const f = await fixture();
+  const allocated = await f.allocate();
+  await fs.writeFile(path.join(allocated.path, "output.txt"), "fixture");
+  const item = await f.release(allocated);
+  await f.peer(true, [
+    {
+      ...item,
+      id: "00000000-0000-4000-8000-000000000001",
+      hostId: "host_peer",
+      phase: "quarantine-intent",
+      snapshot: { ...item.snapshot!, logicalBytes: 10 * 1024 ** 3 },
+    },
+  ]);
+
+  const result = await f.service.request({
+    action: "review",
+    ...adminExact(item),
+  });
+
+  expect(result.allocations[0]?.phase).toBe("approved");
+  expect(result.allocations[0]?.hold?.message).toContain("budget is full");
+  expect(f.calls).not.toContain("managedTransition");
+  await expect(fs.stat(item.path)).resolves.toBeDefined();
 });
 
 it("keeps the same approval held when reconnect reveals a full shared budget", async () => {

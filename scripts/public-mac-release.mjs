@@ -1062,11 +1062,12 @@ export function defaultOutputDirectory(
   return join(tempDir, "omnyo-public-mac-release", version);
 }
 
-export function withReleaseQueue(root, label, work) {
+export function withReleaseQueue(root, label, work, { build = false } = {}) {
   return withBuildQueue(
     {
       cwd: root,
       label,
+      build,
       priority: "release",
       preemptible: false,
       supersedeScope: null,
@@ -1189,34 +1190,40 @@ export async function runRelease({
     effects.log(step.id + " completed in " + timings[step.id] + " ms");
   };
 
-  const queued = (batch) =>
-    effects.withQueue(async () => {
-      const [head, status] = await Promise.all([
-        effects.git(["rev-parse", "HEAD"]),
-        effects.git(["status", "--porcelain"]),
-      ]);
+  const queued = (batch) => {
+    const build = batch[0].id === "build-runtime";
 
-      if (head.trim() !== identity.sourceCommit || status.trim())
-        throw new Error("Release checkout changed during preparation");
+    return effects.withQueue(
+      async () => {
+        const [head, status] = await Promise.all([
+          effects.git(["rev-parse", "HEAD"]),
+          effects.git(["status", "--porcelain"]),
+        ]);
 
-      if (batch[0].id === "build-runtime") {
-        if (expectedCommit) await requirePublicMain(effects, expectedCommit);
+        if (head.trim() !== identity.sourceCommit || status.trim())
+          throw new Error("Release checkout changed during preparation");
 
-        if ((await effects.listDirectory(outputDirectory)).length > 0)
-          throw new Error(
-            "Output directory " +
-              outputDirectory +
-              " is not empty; choose another with --output-dir",
-          );
-        await effects.makeDirectory(outputDirectory);
-      }
+        if (build) {
+          if (expectedCommit) await requirePublicMain(effects, expectedCommit);
 
-      for (const step of batch) {
-        if (step.phase === "ready")
-          await Promise.all([beforePromotion?.(identity), executeStep(step)]);
-        else await executeStep(step);
-      }
-    });
+          if ((await effects.listDirectory(outputDirectory)).length > 0)
+            throw new Error(
+              "Output directory " +
+                outputDirectory +
+                " is not empty; choose another with --output-dir",
+            );
+          await effects.makeDirectory(outputDirectory);
+        }
+
+        for (const step of batch) {
+          if (step.phase === "ready")
+            await Promise.all([beforePromotion?.(identity), executeStep(step)]);
+          else await executeStep(step);
+        }
+      },
+      { build },
+    );
+  };
 
   const waitIndex = steps.findIndex((step) => step.id === "wait");
 
@@ -1345,7 +1352,8 @@ export function createRealEffects({ root, env = process.env }) {
     git: (args) => runGit(root, args),
     realpath,
     rename,
-    withQueue: (work) => withReleaseQueue(root, "public:mac-release", work),
+    withQueue: (work, options) =>
+      withReleaseQueue(root, "public:mac-release", work, options),
     releaseAssets: (repo) => readReleaseAssets(root, repo),
     readText: (path) => readFile(path, "utf8"),
     writeText: (path, text) =>
