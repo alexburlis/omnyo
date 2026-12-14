@@ -129,6 +129,7 @@ export interface RewriteLaunchAgentPlistArgs {
   plistContent: string;
   appExecutable: string;
   supervisorPath: string;
+  nativeBundleIdentifier?: string;
 }
 
 export interface RewrittenLaunchAgentPlist {
@@ -340,6 +341,7 @@ export function rewriteLaunchAgentPlistForOmnyoApp({
   plistContent,
   appExecutable,
   supervisorPath,
+  nativeBundleIdentifier,
 }: RewriteLaunchAgentPlistArgs): RewrittenLaunchAgentPlist {
   const labelMatch = LABEL_PATTERN.exec(plistContent);
 
@@ -397,6 +399,25 @@ export function rewriteLaunchAgentPlistForOmnyoApp({
     updatedContent = updatedContent.replace(PROGRAM_ARGS_PATTERN, () =>
       formatProgramArgumentsBlock(indent, nextArgs),
     );
+  }
+
+  if (nativeBundleIdentifier) {
+    if (argsChanged) {
+      if (/<key>\s*AssociatedBundleIdentifiers\s*<\/key>/u.test(plistContent))
+        throw new Error("A different app already owns this LaunchAgent");
+      updatedContent = updatedContent.replace(
+        PROGRAM_ARGS_PATTERN,
+        (args) =>
+          `${args}\n${indent}<key>AssociatedBundleIdentifiers</key><string>${escapeXml(nativeBundleIdentifier)}</string>`,
+      );
+    }
+
+    return {
+      changed: argsChanged,
+      content: updatedContent,
+      label,
+      programArguments: nextArgs,
+    };
   }
 
   const envResult = ensureElectronRunAsNodeEnv(updatedContent);

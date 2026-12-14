@@ -1122,6 +1122,26 @@ if [ -n "$app_runtime_npm_prefix" ]; then
   fi
 fi
 
+macos_worker_bundle=
+if [ "$platform" = darwin ] && [ "$adopt" = no ] && [ "$reconnect" = no ] &&
+   [ -z "$installed_host_id" ] && [ "${OMNYO_INSTALL_SKIP_SERVICE:-0}" != 1 ] &&
+   [ "${OMNYO_MACOS_SETUP:-auto}" != cli ] && [ "${OMNYO_MACOS_APP_BUNDLE+set}" != set ] &&
+   [ "${data_dir%/*}" = "$HOME/.omnyo-machines" ]; then
+  active_step "Checking the signed Omnyo Worker for macOS"
+  # Use the verified runtime. Keep the one-time pairing out of this process.
+  if ! node --input-type=module -e '
+    import { pathToFileURL } from "node:url";
+    const daemon = await import(pathToFileURL(process.argv[1] + "/host-daemon/dist/daemon-bundle.mjs"));
+    await daemon.installStandaloneWorker();
+  ' "$app_runtime_root"; then
+    fail_step "Could not install or verify Omnyo Worker. Pairing has not started."
+    detail "Check macOS 13 or later, official Node.js and access to /Applications. For command-line mode, run export OMNYO_MACOS_SETUP=cli before retrying." >&2
+    exit 1
+  fi
+  macos_worker_bundle=/Applications/OmnyoWorker.app
+  complete_step "Verified Omnyo Worker in Applications"
+fi
+
 cli="${app_runtime%/*}/omnyo"
 if [ ! -x "$cli" ]; then
   fail_step "The installed build does not provide the machine enrollment CLI."
@@ -1239,6 +1259,8 @@ if [ "$platform" = darwin ]; then
   escaped_data_dir=$(xml_escape "$data_dir")
   if [ "${OMNYO_MACOS_APP_BUNDLE+set}" = set ]; then
     macos_app_bundle=$OMNYO_MACOS_APP_BUNDLE
+  elif [ -n "$macos_worker_bundle" ]; then
+    macos_app_bundle=$macos_worker_bundle
   else
     macos_app_bundle="/Applications/Omnyo.app"
   fi
@@ -1274,6 +1296,10 @@ if [ "$platform" = darwin ]; then
   else
     program_arguments_xml="    <string>$escaped_node_bin</string>"
     extra_env_xml=""
+    if [ -n "$macos_worker_bundle" ]; then
+      extra_env_xml="    <key>OMNYO_MACOS_APP_BUNDLE</key><string>$macos_worker_bundle</string>
+"
+    fi
   fi
   if [ -e "$service_file" ] || [ -L "$service_file" ]; then
     fail_step "The machine service already has an owner. Keep its pairing and choose Finish setup in Machines."
@@ -1314,7 +1340,7 @@ EOF
   # dialog. No prompts during adoption, remote installation or unattended use.
   guide_mac=no
   if [ "$adopt" = no ] && [ -t 1 ] && [ -z "${SSH_CONNECTION:-}${SSH_TTY:-}${SSH_CLIENT:-}" ] &&
-     [ "$macos_app_bundle" = /Applications/Omnyo.app ] && [ "${OMNYO_MACOS_SETUP:-auto}" != cli ] &&
+     { [ "$macos_app_bundle" = /Applications/Omnyo.app ] || [ -n "$macos_worker_bundle" ]; } && [ "${OMNYO_MACOS_SETUP:-auto}" != cli ] &&
      [ "$(/usr/bin/stat -f %u /dev/console 2>/dev/null || true)" = "$(id -u)" ]; then
     if node -e '
       const [dir, hostId, serverUrl] = process.argv.slice(1);
@@ -1342,6 +1368,9 @@ EOF
   complete_step "Installed and started the launch agent"
   printf '\n'
   log "$(green "●")" "$(bold "Omnyo machine connected")"
+  if [ -n "$macos_worker_bundle" ]; then
+    detail "Omnyo Worker is installed. The service runs in command-line mode until you confirm the switch on this Mac."
+  fi
   if [ "$guide_mac" = yes ]; then
     detail "Continue in the setup window on this Mac to check the background service and choose access."
   else

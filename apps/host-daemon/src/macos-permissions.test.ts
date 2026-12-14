@@ -274,6 +274,46 @@ describe("inspectMacosPermissions", () => {
     });
   });
 
+  it.each([false, true])(
+    "uses the paired Worker identity even when the shell omits the service environment (attached %s)",
+    async (attached) => {
+      const dataDir = "/Users/test/.omnyo-machines/server";
+      const app = "/Applications/OmnyoWorker.app/Contents/MacOS/Omnyo";
+      const node = "/opt/bin/node";
+
+      const plist = attached
+        ? hostDaemonPlist(dataDir, [app, "supervisor", "--", node])
+        : hostDaemonPlist(dataDir, [node]).replace(
+            "<key>OMNYO_DATA_DIR</key>",
+            "<key>OMNYO_MACOS_APP_BUNDLE</key><string>/Applications/OmnyoWorker.app</string><key>OMNYO_DATA_DIR</key>",
+          );
+
+      const result = await inspectMacosPermissions({
+        platform: "darwin",
+        pid: 6109,
+        homeDir: "/Users/test",
+        dataDir,
+        env: {},
+        canonicalPath: (path) => path,
+        isExecutable: (path) => path === app,
+        probePath: () => "granted",
+        probeScreenRecording: () => "granted",
+        readPsOutput: () =>
+          attached
+            ? ` 6100 1 ${app} supervisor -- ${node}\n 6109 6100 ${node} daemon.js`
+            : ` 6109 1 ${node} daemon.js`,
+        readdir: () => ["app.omnyo.host-daemon.example.plist"],
+        readFile: () => plist,
+      });
+
+      expect(result.launchAgentAttribution).toMatchObject({
+        status: attached ? "appBundle" : "standaloneNode",
+        appBundlePath: app,
+        appBundleInstalled: true,
+      });
+    },
+  );
+
   it("detects OMNYO_DATA_DIR LaunchAgents and plistUpdatedPendingRestart when plist was already rewritten", async () => {
     const homeDir = "/Users/alex";
     const dataDir = "/Users/alex/.omnyo-machines/main";

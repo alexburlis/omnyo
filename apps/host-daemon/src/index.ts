@@ -27,6 +27,8 @@ import {
 } from "@omnyo/process-utils/error-reporting";
 import { hasMachineSuspensionMarker } from "./suspension-marker.js";
 
+export { installStandaloneWorker } from "./macos-worker-app.js";
+
 interface ReportStartupFailureArgs {
   diagnosticsLogsDir: string;
   error: unknown;
