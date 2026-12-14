@@ -1,5 +1,8 @@
 import { cliCommand, type PluginCliResult } from "@omnyo/plugin-sdk";
-import { managedAdminRequestSchema } from "./managed-contract.js";
+import {
+  budgetScopeFields,
+  managedAdminRequestSchema,
+} from "./managed-contract.js";
 import type { ManagedService } from "./managed-service.js";
 
 async function output(run: () => Promise<unknown>): Promise<PluginCliResult> {
@@ -202,7 +205,9 @@ export function managedCliCommands(service: ManagedService) {
               options["automatic-expiry"] === undefined
                 ? state.policy.automaticExpiry
                 : options["automatic-expiry"] === "true",
-            budgetScope: options["budget-scope"] ?? state.policy.budgetScope,
+            ...budgetScopeFields(
+              options["budget-scope"] ?? state.policy.budgetScope,
+            ),
             quarantineBudgetBytes:
               options["budget-bytes"] ?? state.policy.quarantineBudgetBytes,
           };

@@ -5,6 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Notice } from "@/components/ui/notice";
 import { Switch } from "@/components/ui/switch";
 import {
+  budgetScopeFields,
   MANAGED_HOLDING_MS,
   type ManagedAdminRequest,
   type ManagedAllocation,
@@ -45,7 +46,7 @@ function bytes(value: number) {
 function policyDraft(policy: ManagedPolicy): ManagedPolicyDraft {
   return {
     mode: policy.mode,
-    budgetScope: policy.budgetScope,
+    ...budgetScopeFields(policy.budgetScope),
     automaticExpiry: policy.automaticExpiry,
     quarantineBudgetBytes: policy.quarantineBudgetBytes,
   };

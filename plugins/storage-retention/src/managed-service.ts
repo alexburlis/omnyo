@@ -7,6 +7,7 @@ import {
   managedAdminRequestSchema,
   managedHostContract,
   managedOwnerRequestSchema,
+  budgetScopeFields,
   managedPolicySchema,
   managedHoldSchema,
   type ManagedAllocation,
@@ -953,7 +954,9 @@ export function createManagedService(
 
         const next: ManagedPolicy = {
           ...parsed.policy,
-          budgetScope: parsed.policy.budgetScope ?? state.policy.budgetScope,
+          ...budgetScopeFields(
+            parsed.policy.budgetScope ?? state.policy.budgetScope,
+          ),
           revision: state.policy.revision + 1,
           expiryEnabledAt: parsed.policy.automaticExpiry
             ? state.policy.automaticExpiry

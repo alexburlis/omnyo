@@ -107,6 +107,10 @@ export type ManagedPolicyDraft = z.infer<typeof managedPolicyDraftSchema>;
 
 export type ManagedPolicy = z.infer<typeof managedPolicySchema>;
 
+export function budgetScopeFields(scope: ManagedPolicy["budgetScope"]) {
+  return scope === undefined ? {} : { budgetScope: scope };
+}
+
 export const managedSnapshotSchema = z
   .object({
     digest: z.string().regex(/^[0-9a-f]{64}$/),
