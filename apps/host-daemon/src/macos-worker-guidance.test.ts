@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   confirmSetup,
   guideProtectedFolders,
+  guideSpotlight,
+  workerSpotlightScript,
 } from "./macos-worker-guidance.js";
 import { executable, verifyWorkerApp } from "./macos-worker-app.js";
 
@@ -334,3 +336,76 @@ it.runIf(process.platform === "darwin")(
   },
   20000,
 );
+
+const { inspect, openPrivacy } = vi.hoisted(() => ({
+  inspect: vi.fn(),
+  openPrivacy: vi.fn(),
+}));
+
+vi.mock("./macos-spotlight.js", () => ({
+  inspectMacosSpotlight: inspect,
+  openMacosSpotlightSettings: openPrivacy,
+}));
+
+const workerFolder = "~/.omnyo-machines/server";
+
+function spotlightSnapshot(excluded = false) {
+  return {
+    exclusionsReadable: true,
+    indexingState: "enabled",
+    recommendedFolders: [
+      { category: "code", label: "~/projects" },
+      { category: "omnyo", label: "~/Documents" },
+      { category: "caches", label: "~/.npm" },
+      { category: "omnyo", label: workerFolder },
+    ].map((row) => ({
+      ...row,
+      excluded,
+      path: row.label.replace("~", "/Users/test"),
+    })),
+  };
+}
+
+it("preselects only the worker profile and honors Skip before opening Settings", async () => {
+  run.mockReset().mockResolvedValueOnce({ stdout: "" });
+  inspect.mockResolvedValue(spotlightSnapshot());
+  expect(await guideSpotlight("dir")).toBe("skipped");
+  expect(run).toHaveBeenCalledExactlyOnceWith(
+    "/usr/bin/osascript",
+    ["-e", workerSpotlightScript, "1", workerFolder, "~/.npm"],
+    expect.anything(),
+  );
+  expect(openPrivacy).not.toHaveBeenCalled();
+});
+
+it("only reveals chosen folders and verifies a live exclusion automatically", async () => {
+  vi.useFakeTimers();
+
+  try {
+    inspect
+      .mockResolvedValueOnce(spotlightSnapshot())
+      .mockResolvedValueOnce(spotlightSnapshot(true));
+    let finish!: () => void;
+
+    const prompt = new Promise((resolve) => {
+      finish = () => resolve({ stdout: "Later" });
+    });
+
+    run
+      .mockReset()
+      .mockResolvedValueOnce({ stdout: workerFolder })
+      .mockResolvedValueOnce({})
+      .mockReturnValueOnce(Object.assign(prompt, { child: { kill: finish } }));
+    const review = guideSpotlight("dir");
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(await review).toBe("verified");
+    expect(run).toHaveBeenCalledWith("/usr/bin/open", [
+      "-R",
+      "/Users/test/.omnyo-machines/server",
+    ]);
+    expect(openPrivacy).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});

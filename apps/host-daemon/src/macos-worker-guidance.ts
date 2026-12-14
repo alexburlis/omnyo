@@ -1,3 +1,4 @@
+import { spotlightChoices, spotlightVerified } from "@omnyo/domain";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -332,7 +333,11 @@ export async function guideProtectedFolders() {
 }
 
 export const workerSpotlightScript = `on run argv
-  set selectedFolders to choose from list argv with title "Spotlight Privacy" with prompt "Choose folders to hide from Spotlight search. You’ll add them in System Settings. Leave your source folders searchable unless you want to hide them." OK button name "Review in Settings" cancel button name "Skip" with multiple selections allowed
+  set recommendedCount to (item 1 of argv) as integer
+  set folderList to items 2 thru -1 of argv
+  set preselected to {}
+  if recommendedCount > 0 then set preselected to items 1 thru recommendedCount of folderList
+  set selectedFolders to choose from list folderList with title "Reduce Spotlight indexing" with prompt "Omnyo writes logs, databases and caches as you work. Choose folders to exclude in Search Privacy. Their contents won’t appear in Spotlight. Only Omnyo folders are preselected." default items preselected OK button name "Open Settings" cancel button name "Skip" with multiple selections allowed and empty selection allowed
   if selectedFolders is false then return ""
   set AppleScript's text item delimiters to linefeed
   return selectedFolders as text
@@ -342,20 +347,19 @@ export async function guideSpotlight(dataDir: string) {
   if (!consoleActive()) return "skipped";
   const snapshot = await inspectMacosSpotlight({ dataDir });
 
-  const choices = snapshot.recommendedFolders
-    .filter(
-      (folder) =>
-        (!snapshot.exclusionsReadable || !folder.excluded) &&
-        !/[\n\r]/u.test(folder.path),
-    )
-    .map(({ category, path }) => ({ label: `${category} — ${path}`, path }));
+  if (snapshot.indexingState === "disabled") return "skipped";
+  const choices = spotlightChoices(snapshot);
 
-  if (!choices.length)
-    return snapshot.exclusionsReadable ? "skipped" : "unverified";
+  if (!choices.length || !consoleActive()) return "skipped";
 
   const { stdout } = await run(
     "/usr/bin/osascript",
-    ["-e", workerSpotlightScript, ...choices.map(({ label }) => label)],
+    [
+      "-e",
+      workerSpotlightScript,
+      String(choices.filter((c) => c.recommended).length),
+      ...choices.map(({ label }) => label),
+    ],
     { timeout: 600_000 },
   );
 
@@ -365,29 +369,65 @@ export async function guideSpotlight(dataDir: string) {
     .filter(({ label }) => selected.has(label))
     .map(({ path }) => path);
 
-  if (!paths.length) return "skipped";
+  if (!paths.length || !consoleActive()) return "skipped";
   await run("/usr/bin/open", ["-R", ...paths]);
   await openMacosSpotlightSettings();
 
-  if (
-    !(await ask(
-      "Open Search Privacy or Spotlight Privacy. Drag the selected folders from Finder into the list, then click Done. Omnyo won’t change indexing or rebuild your index.",
+  const instructions =
+    "Drag the selected folders from Finder into Search Privacy in Spotlight settings, then click Done.";
+
+  if (!snapshot.exclusionsReadable) {
+    await inform(
+      instructions +
+        " Omnyo can’t read the privacy list. Check the folders in System Settings.",
+    );
+
+    return "unverified";
+  }
+
+  const prompt = run(
+    "/usr/bin/osascript",
+    [
+      "-e",
+      workerChoiceScript,
+      instructions + " Omnyo will check automatically.",
       "Later",
-      "Check folders",
-    ))
-  )
-    return "skipped";
-  const live = await inspectMacosSpotlight({ dataDir });
+      "Continue",
+    ],
+    { timeout: 620_000 },
+  );
 
-  if (
-    live.exclusionsReadable &&
-    paths.every((path) =>
-      live.recommendedFolders.some(
-        (folder) => folder.path === path && folder.excluded,
-      ),
-    )
-  )
-    return "verified";
+  let timer: NodeJS.Timeout | undefined;
+  let closed = false;
 
-  return "unverified";
+  const check = async () =>
+    spotlightVerified(await inspectMacosSpotlight({ dataDir }), paths);
+
+  const automatic = new Promise<"verified">((resolve, reject) => {
+    const poll = () => {
+      timer = setTimeout(() => {
+        void check().then((verified) => {
+          if (verified) resolve("verified");
+          else if (!closed) poll();
+        }, reject);
+      }, 3000);
+    };
+
+    poll();
+  });
+
+  try {
+    const result = await Promise.race([automatic, prompt]);
+
+    if (result === "verified") return result;
+
+    if (result.stdout.trim() !== "Continue") return "skipped";
+
+    return (await check()) ? "verified" : "unverified";
+  } finally {
+    closed = true;
+    clearTimeout(timer);
+    prompt.child.kill();
+    await Promise.allSettled([prompt]);
+  }
 }

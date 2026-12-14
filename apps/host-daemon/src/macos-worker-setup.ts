@@ -362,7 +362,14 @@ export async function workerSetup(
 
         return advance(step);
       case "spotlight": {
-        const spotlight = await effects.guideSpotlight(dataDir);
+        const spotlight = await effects.guideSpotlight(dataDir).catch(() => {
+          deps.warn(
+            "Could not finish optional Spotlight setup. Review exclusions in System Settings.",
+          );
+
+          return "unverified";
+        });
+
         await save({ phase: "complete", folders: current.folders, spotlight });
         void effects
           .showSetupResult(current.folders, spotlight, hostId)
@@ -419,8 +426,7 @@ export async function workerSetup(
 
   return {
     phase: () =>
-      step.phase === "complete" &&
-      (step.folders === "unverified" || step.spotlight === "unverified")
+      step.phase === "complete" && step.folders === "unverified"
         ? "unverified"
         : step.phase,
     connected: resume,

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
 import { parseWorkerMacRelease, executable } from "./macos-worker-app.js";
+import { createServerSpotlightOffer } from "./macos-server-spotlight.js";
 import { workerSetup } from "./macos-worker-setup.js";
 import {
   workerChoiceScript,
@@ -248,8 +249,16 @@ it("waits through busy and re-checks idle admission, then confirms the same work
     before: plan.after,
     active: true,
   });
+  effects.guideSpotlight.mockRejectedValueOnce(
+    new Error("Optional dialog unavailable"),
+  );
   switched.connected();
   await vi.waitFor(() => expect(switched.phase()).toBe("complete"));
+  expect(effects.showSetupResult).toHaveBeenCalledWith(
+    "skipped",
+    "unverified",
+    profile.hostId,
+  );
   expect(effects.confirmSetup).toHaveBeenCalledOnce();
   expect(effects.verifyWorkerChild).toHaveBeenCalledOnce();
   expect(effects.guideProtectedFolders).toHaveBeenCalledOnce();
@@ -484,3 +493,56 @@ it("retains the Worker only choice across a busy restart", async () => {
   expect(effects.inspectWorkerService).toHaveBeenCalledWith(profile, "worker");
   expect(effects.confirmSetup).toHaveBeenCalledOnce();
 });
+
+it.runIf(!!process.getuid?.())(
+  "defers a server offer until local login and remembers Skip across restarts",
+  async () => {
+    vi.useFakeTimers();
+
+    try {
+      const { profile, effects, deps } = fixture();
+      const args = { ...profile, ...deps, fresh: true, remote: true };
+      const offer = createServerSpotlightOffer(args, effects);
+      await offer();
+      expect(effects.guideSpotlight).not.toHaveBeenCalled();
+      effects.consoleActive.mockReturnValue(false);
+      await offer();
+      expect(effects.guideSpotlight).not.toHaveBeenCalled();
+      effects.consoleActive.mockReturnValue(true);
+      await Promise.all([offer(), offer()]);
+      expect(effects.guideSpotlight).toHaveBeenCalledExactlyOnceWith(dir);
+      await createServerSpotlightOffer(
+        { ...args, fresh: false, remote: false },
+        effects,
+      )();
+      expect(effects.guideSpotlight).toHaveBeenCalledOnce();
+      expect(deps.warn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.runIf(!!process.getuid?.())(
+  "resumes a pending standalone offer after restart but never prompts existing installations on upgrade",
+  async () => {
+    const { profile, effects, deps } = fixture();
+    const args = { ...profile, ...deps, fresh: false, remote: false };
+    await createServerSpotlightOffer(args, effects)();
+    expect(effects.guideSpotlight).not.toHaveBeenCalled();
+    effects.consoleActive.mockReturnValue(false);
+    vi.useFakeTimers();
+
+    try {
+      await createServerSpotlightOffer({ ...args, fresh: true }, effects)();
+      expect(effects.guideSpotlight).not.toHaveBeenCalled();
+      effects.consoleActive.mockReturnValue(true);
+      await createServerSpotlightOffer({ ...args, hostId: "other" }, effects)();
+      expect(effects.guideSpotlight).not.toHaveBeenCalled();
+      await createServerSpotlightOffer(args, effects)();
+      expect(effects.guideSpotlight).toHaveBeenCalledExactlyOnceWith(dir);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

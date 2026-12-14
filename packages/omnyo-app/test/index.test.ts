@@ -26,6 +26,7 @@ import {
   assertOmnyoHostArtifacts,
   completeFullStackSupervision,
   createDaemonEnv,
+  serverSpotlightMode,
   createHostEnrollKeyRequestBody,
   createServerEnv,
   createHostDaemonJoinEnv,
@@ -2219,6 +2220,26 @@ describe("omnyo-app launcher", () => {
     } finally {
       rmSync(packageRoot, { recursive: true, force: true });
     }
+  });
+
+  it("only starts native Spotlight setup for packaged standalone Mac servers", () => {
+    const args = {
+      platform: "darwin",
+      packaged: true,
+      env: {},
+      fresh: true,
+    } as const;
+
+    expect(serverSpotlightMode(args)).toBe("offer");
+    expect(serverSpotlightMode({ ...args, fresh: false })).toBe("resume");
+    expect(serverSpotlightMode({ ...args, platform: "linux" })).toBeUndefined();
+    expect(serverSpotlightMode({ ...args, packaged: false })).toBeUndefined();
+    expect(
+      serverSpotlightMode({ ...args, env: { OMNYO_APP_SURFACE: "desktop" } }),
+    ).toBeUndefined();
+    expect(
+      serverSpotlightMode({ ...args, env: { OMNYO_MACOS_SETUP: "cli" } }),
+    ).toBeUndefined();
   });
 
   it("keeps the desktop app surface the desktop shell passes to the server", () => {

@@ -1774,6 +1774,7 @@ fi
 
         if (mode === "interactive") {
           expect(result.stdout).toContain("Choose Worker only or Full Desktop");
+          expect(result.stdout).toContain("review Spotlight exclusions");
           expect(
             existsSync(join(fixture.dataDir, "macos-setup-request.json")),
           ).toBe(true);

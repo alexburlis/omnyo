@@ -1380,8 +1380,10 @@ EOF
   fi
   if [ "$guide_mac" = yes ]; then
     detail "Choose Worker only or Full Desktop in the setup window on this Mac."
+    detail "You can review Spotlight exclusions separately from Full Disk Access or skip either step."
   else
     detail "Limited setup. macOS permissions have not been checked."
+    detail "Finish setup on this Mac to review permissions and optional Spotlight exclusions."
   fi
   detail "To resume, choose Machines → this Mac → Finish setup. Keep your existing pairing."
   detail "From an owner CLI connected to this server: omnyo machine setup $host_id"

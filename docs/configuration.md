@@ -2620,9 +2620,29 @@ shows **Check access**, click it after enabling access.
 For [existing command-line installations](../apps/macos-worker/README.md),
 keep the current pairing. Macs that use the desktop app retain their own setup.
 
-Review any Spotlight exclusions on that Mac. Excluded folders
-disappear from Spotlight search. Setup never changes indexing or requests an
-administrator password.
+### Reduce Spotlight indexing on a Mac
+
+Spotlight review is optional and separate from Full Disk Access. Desktop
+offers **Review folders** during onboarding. Paired Macs offer the same
+choice during **Finish setup**, including in Worker only mode. A newly
+installed standalone server offers it after the local worker connects. If
+nobody is signed in, the server waits for a local session. Set
+`OMNYO_MACOS_SETUP=cli` to suppress the setup dialogs.
+
+Only standard Omnyo folders are preselected. Check the list before continuing.
+Everything inside an excluded folder disappears from Spotlight search, including
+any worktrees or files you keep there. Agent folders and package caches are
+optional. You can skip the review without changing Spotlight.
+
+Open **System Settings → Spotlight → Search Privacy**. Drag the selected
+folders from Desktop or Finder into the list and click **Done**. Omnyo checks
+the result when macOS allows it to read the list. Otherwise, check the list
+yourself. To include a folder in search again, remove it from Search Privacy.
+
+On macOS, Omnyo gives new thumbnail cache directories, plugin and installer
+artifact caches, and temporary skill staging directories a `.noindex` suffix.
+This applies even if you skip the review. Omnyo leaves existing directories,
+project paths and system indexing settings in place.
 
 ### Machine environment
 

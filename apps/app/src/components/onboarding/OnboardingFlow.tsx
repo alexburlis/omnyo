@@ -37,7 +37,7 @@ import {
   usePrimaryHost,
 } from "@/hooks/queries/host-queries";
 import { useHostMacosPermissions } from "@/hooks/queries/macos-permissions-queries";
-import { useHostMacosSpotlight } from "@/hooks/queries/macos-spotlight-queries";
+import { OnboardingSpotlightStep } from "./OnboardingSpotlightStep";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { terminalOutputTailQueryKey } from "@/hooks/queries/query-keys";
@@ -1896,19 +1896,6 @@ export function OnboardingFlow({
     void refetchMacosPermissions();
   }, [refetchMacosPermissions]);
 
-  const macosSpotlightQuery = useHostMacosSpotlight(hostId, {
-    enabled:
-      primaryHost?.status === "connected" &&
-      hostId !== null &&
-      macosPermissionsQuery.data?.platform === "darwin",
-  });
-
-  const { refetch: refetchMacosSpotlight } = macosSpotlightQuery;
-
-  const handleRecheckMacosSpotlight = useCallback(() => {
-    void refetchMacosSpotlight();
-  }, [refetchMacosSpotlight]);
-
   const agentStatesQuery = useSystemProviderStates({
     enabled: hostId !== null,
     poll: false,
@@ -2071,6 +2058,7 @@ export function OnboardingFlow({
   const compact = useMediaQuery("(max-width: 640px)");
   const showStage = useMediaQuery("(min-width: 1100px)");
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
+  const { localHostId } = useHostDaemon();
   const [browserLogins] = useState(() => browserLoginApi(desktopInfo));
   const windowState = { isFullScreen: useDesktopIsFullScreen() };
 
@@ -2094,6 +2082,7 @@ export function OnboardingFlow({
       : pluginList.some((plugin) => plugin.id === TEAM_CHAT_PLUGIN_ID);
 
   const steps = onboardingSteps({
+    macosSpotlight: desktopInfo?.platform === "macos",
     macosPermissions:
       desktopInfo?.platform === "macos" ||
       macosPermissionsQuery.data?.platform === "darwin",
@@ -2156,9 +2145,17 @@ export function OnboardingFlow({
             permissions={macosPermissionsQuery.data ?? null}
             checking={macosPermissionsQuery.isFetching}
             onRecheck={handleRecheckMacosPermissions}
-            spotlight={macosSpotlightQuery.data ?? null}
-            spotlightChecking={macosSpotlightQuery.isFetching}
-            onRecheckSpotlight={handleRecheckMacosSpotlight}
+            onBack={goTo(-1)}
+            onContinue={advance("completed")}
+            onSkip={advance("skipped")}
+          />
+        );
+      case "spotlight":
+        return (
+          <OnboardingSpotlightStep
+            key={localHostId}
+            chrome={chrome}
+            hostId={localHostId}
             onBack={goTo(-1)}
             onContinue={advance("completed")}
             onSkip={advance("skipped")}
