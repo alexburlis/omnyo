@@ -97,8 +97,13 @@ it("drags only chosen local folders and stops refreshing on verification", () =>
     "/Users/test/.omnyo",
     "/Users/test/.npm",
   ]);
-  fireEvent.dragStart(screen.getByTestId("macos-spotlight-drag-tile"));
-  expect(drag).toHaveBeenCalledWith(["/Users/test/.omnyo", "/Users/test/.npm"]);
+  expect(screen.queryByTestId("macos-spotlight-drag-tile")).toBeNull();
+  click("Show drag helper");
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(open).toHaveBeenLastCalledWith([
+    "/Users/test/.omnyo",
+    "/Users/test/.npm",
+  ]);
   vi.advanceTimersByTime(3100);
   expect(refetch).toHaveBeenCalledOnce();
   query.mockReturnValue(status(true, true));
@@ -116,8 +121,7 @@ it("never treats a saved list as live verification", () => {
   render(<OnboardingSpotlightStep {...props} />);
   click("Review folders");
   click("Open System Settings");
-  fireEvent.dragStart(screen.getByTestId("macos-spotlight-drag-tile"));
-  expect(drag).toHaveBeenCalledWith(["/Users/test/.omnyo"]);
+  expect(open).toHaveBeenCalledWith(["/Users/test/.omnyo"]);
   expect(screen.getByText(/one-time read/)).toBeTruthy();
   expect(verify).not.toHaveBeenCalled();
   click("Continue");
@@ -131,6 +135,7 @@ it("recovers from an initially unreadable list after returning from Settings", (
   click("Review folders");
   click("Open System Settings");
   window.dispatchEvent(new Event("focus"));
+  expect(dismiss).toHaveBeenCalledOnce();
   expect(refetch).toHaveBeenCalledOnce();
   query.mockReturnValue(status(true, true));
   view.rerender(<OnboardingSpotlightStep {...props} />);

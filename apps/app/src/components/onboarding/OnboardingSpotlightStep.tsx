@@ -76,7 +76,13 @@ export function OnboardingSpotlightStep({
   useEffect(() => {
     if (review.phase !== "settings" || verified) return;
 
-    return () => dismissHelper?.();
+    const dismiss = () => dismissHelper?.();
+    window.addEventListener("focus", dismiss);
+
+    return () => {
+      window.removeEventListener("focus", dismiss);
+      dismiss();
+    };
   }, [review.phase, verified, dismissHelper]);
 
   const message = disabled
@@ -213,7 +219,17 @@ export function OnboardingSpotlightStep({
               {actions.actionState.status === "failed" && (
                 <p role="alert">Open Spotlight in System Settings to finish.</p>
               )}
-              {actions.canDragSpotlightFolders ? (
+              {actions.canOpenSpotlightSettings &&
+              actions.canDragSpotlightFolders ? (
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    void actions.openSpotlightSettings(review.paths)
+                  }
+                >
+                  Show drag helper
+                </Button>
+              ) : actions.canDragSpotlightFolders ? (
                 <MacosSpotlightDragTile
                   folderPaths={review.paths}
                   onStartDrag={actions.startSpotlightFoldersDrag}

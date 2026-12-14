@@ -502,7 +502,7 @@ export function renderMacosPermissionGuidanceHtml({
       </svg>
     </div>
     <div class="copy">
-      <div class="title">${worker ? safePaneLabel : `Drag ${safeName} into ${safePaneLabel}`}</div>
+      <div class="title">${worker || pane === "spotlight" ? safePaneLabel : `Drag ${safeName} into ${safePaneLabel}`}</div>
       <div class="subtitle">${safeSubtitle}</div>
       ${
         hasAppBundle && pane !== "spotlight"

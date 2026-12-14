@@ -475,7 +475,8 @@ describe("createMacosPermissionGuidanceController", () => {
     controller.openSpotlightSettings(["/tmp", "/Applications"]);
     const panel = electronTestState.instances.at(-1)!;
     const html = decodeURIComponent(String(panel.loadURL.mock.calls[0]?.[0]));
-    expect(html).toContain("Drag 2 folders into Search Privacy");
+    expect(html).toContain('<div class="title">Search Privacy</div>');
+    expect(html).toContain('<div class="tile-name">2 folders</div>');
     expect(html).not.toContain("Show in Finder");
     expect(panel.setAlwaysOnTop).toHaveBeenCalledWith(true, "floating");
     const startDrag = vi.fn();
