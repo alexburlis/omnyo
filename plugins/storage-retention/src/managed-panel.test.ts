@@ -321,6 +321,29 @@ it("permits confirmed per-item purge after the fixed floor with automatic expiry
   );
 });
 
+it("preserves the machine budget scope in a policy preview", async () => {
+  const { page, open, request, state, setState } = fixture();
+  setState({ ...state, policy: { ...state.policy, budgetScope: "machine" } });
+  await open();
+  fireEvent.click(
+    page.getByRole("switch", {
+      name: "Automatically remove quarantined files",
+    }),
+  );
+  fireEvent.click(page.getByRole("button", { name: "Preview policy change" }));
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith({
+      action: "policy-preview",
+      policy: {
+        mode: "review",
+        automaticExpiry: true,
+        budgetScope: "machine",
+        quarantineBudgetBytes: defaultManagedPolicy.quarantineBudgetBytes,
+      },
+    }),
+  );
+});
+
 it("retains a failed managed-policy draft and retries the preview-bound revision without changing thread retention", async () => {
   const { page, open, request, state, slot } = fixture();
 
