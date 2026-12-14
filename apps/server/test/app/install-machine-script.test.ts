@@ -25,6 +25,8 @@ import {
 } from "@omnyo/host-daemon-contract/host-artifact-signature";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { enrolledInstallerScript } from "../../src/services/machines/manual-enrollment-command.js";
+
 const SCRIPT_PATH = new URL(
   "../../src/assets/install-machine.sh",
   import.meta.url,
@@ -323,13 +325,50 @@ chmod +x "$prefix/bin/omnyo-app"
 cp "${runtimeTemplatePath}" "$prefix/bin/omnyo"
 chmod +x "$prefix/bin/omnyo"
 mkdir -p "$prefix/lib/node_modules/omnyo-app/host-daemon/dist"
-printf '%s\n' 'fixture' >"$prefix/lib/node_modules/omnyo-app/host-daemon/dist/daemon-bundle.mjs"
+cat >"$prefix/lib/node_modules/omnyo-app/host-daemon/dist/daemon-bundle.mjs" <<'DAEMON'
+import { writeFileSync } from 'node:fs';
+export function installStandaloneWorker() {
+  if (process.env.OMNYO_ENROLLMENT) throw new Error('Enrollment leaked to installer');
+  writeFileSync(process.env.HOME + '/worker-install', 'called');
+  if (process.env.FAKE_INVALID_WORKER) throw new Error('Invalid signature');
+}
+DAEMON
 for module in node-pty @parcel/watcher; do
   mkdir -p "$prefix/lib/node_modules/omnyo-app/node_modules/$module"
   if [ -z "$FAKE_NPM_SKIP_NATIVE_MODULES" ]; then
     printf '%s\n' 'module.exports = {};' >"$prefix/lib/node_modules/omnyo-app/node_modules/$module/index.js"
   fi
 done
+`,
+  );
+}
+
+function writeMacLaunchctl(fixture: Fixture) {
+  writeExecutable(join(fixture.binDir, "uname"), "#!/bin/sh\necho Darwin\n");
+  writeExecutable(
+    join(fixture.binDir, "launchctl"),
+    `#!/bin/sh
+printf '%s\n' "$*" >>"${join(fixture.dataDir, "launchctl.log")}"
+if [ "$1" = bootout ] && [ -f "${join(fixture.dataDir, "service-daemon.pid")}" ]; then
+  service_pid=$(sed -n '1p' "${join(fixture.dataDir, "service-daemon.pid")}")
+  kill "$service_pid" 2>/dev/null || true
+  attempts=0
+  while kill -0 "$service_pid" 2>/dev/null && [ "$attempts" -lt 100 ]; do
+    attempts=$((attempts + 1))
+    sleep 0.01
+  done
+  rm -f "${join(fixture.dataDir, "service-daemon.pid")}"
+fi
+if [ "$1" = bootstrap ]; then
+  port=$(sed -n '1p' "${join(fixture.dataDir, "host-daemon-port")}")
+  OMNYO_DATA_DIR="${fixture.dataDir}" "${join(fixture.dataDir, "npm/bin/omnyo-app")}" host-daemon --host-daemon-port "$port" --server-url https://coordinator.example >/dev/null 2>&1 &
+  echo $! >"${join(fixture.dataDir, "service-daemon.pid")}"
+  printf 'start\n' >>"${join(fixture.dataDir, "launchctl-starts.log")}"
+fi
+if [ "$1" = kickstart ]; then
+  printf '%s\n' 'unexpected kickstart' >&2
+  exit 70
+fi
 `,
   );
 }
@@ -1669,37 +1708,78 @@ fi
     }
   });
 
+  it.each(["default", "cli", "invalid"])(
+    "pasted Mac enrollment installs Worker before pairing (%s)",
+    (mode) => {
+      const fixture = createFixture();
+      fixture.dataDir = join(
+        fixture.homeDir,
+        ".omnyo-machines/coordinator.example",
+      );
+      mkdirSync(fixture.dataDir, { recursive: true });
+      writeServerInstallTools(fixture, 200);
+      writeMacLaunchctl(fixture);
+      const pid = join(fixture.dataDir, "service-daemon.pid");
+
+      const result = spawnSync("sh", [], {
+        encoding: "utf8",
+        input: enrolledInstallerScript(
+          readFileSync(SCRIPT_PATH, "utf8"),
+          JSON.parse(bootstrapBundle()),
+        ),
+        env: createScriptEnv(fixture, {
+          OMNYO_DATA_DIR: undefined,
+          OMNYO_MACOS_APP_BUNDLE: undefined,
+          OMNYO_MACOS_SETUP: mode === "cli" ? "cli" : undefined,
+          FAKE_INVALID_WORKER: mode === "invalid" ? "1" : undefined,
+        }),
+      });
+
+      try {
+        expect(
+          existsSync(join(fixture.homeDir, "worker-install")),
+          result.stderr,
+        ).toBe(mode !== "cli");
+
+        if (mode === "invalid") {
+          expect(result.status).toBe(1);
+          expect(result.stderr).toContain("Omnyo Worker");
+          expect(existsSync(join(fixture.dataDir, "enrollment-argv"))).toBe(
+            false,
+          );
+          expect(existsSync(pid)).toBe(false);
+
+          return;
+        }
+
+        expect(result.status, result.stderr).toBe(0);
+
+        const plist = readFileSync(
+          join(
+            fixture.homeDir,
+            "Library/LaunchAgents/app.omnyo.host-daemon.coordinator-example-host-test.plist",
+          ),
+          "utf8",
+        );
+
+        expect(plist.includes("/Applications/OmnyoWorker.app")).toBe(
+          mode === "default",
+        );
+        expect(plist).toContain("<string>--auto-update</string>");
+        expect(plist).not.toContain("Contents/MacOS/Omnyo");
+        expect(plist).not.toContain("ELECTRON_RUN_AS_NODE");
+      } finally {
+        if (existsSync(pid))
+          spawnSync("kill", [readFileSync(pid, "utf8").trim()]);
+      }
+    },
+  );
+
   it("starts one fresh macOS agent and refuses to replace its existing owner", () => {
     const fixture = createFixture();
     writeJoinedState(fixture);
     writeServerInstallTools(fixture, 200);
-    writeExecutable(join(fixture.binDir, "uname"), "#!/bin/sh\necho Darwin\n");
-    writeExecutable(
-      join(fixture.binDir, "launchctl"),
-      `#!/bin/sh
-printf '%s\n' "$*" >>"${join(fixture.dataDir, "launchctl.log")}"
-if [ "$1" = bootout ] && [ -f "${join(fixture.dataDir, "service-daemon.pid")}" ]; then
-  service_pid=$(sed -n '1p' "${join(fixture.dataDir, "service-daemon.pid")}")
-  kill "$service_pid" 2>/dev/null || true
-  attempts=0
-  while kill -0 "$service_pid" 2>/dev/null && [ "$attempts" -lt 100 ]; do
-    attempts=$((attempts + 1))
-    sleep 0.01
-  done
-  rm -f "${join(fixture.dataDir, "service-daemon.pid")}"
-fi
-if [ "$1" = bootstrap ]; then
-  port=$(sed -n '1p' "${join(fixture.dataDir, "host-daemon-port")}")
-  OMNYO_DATA_DIR="${fixture.dataDir}" "${join(fixture.dataDir, "npm/bin/omnyo-app")}" host-daemon --host-daemon-port "$port" --server-url https://coordinator.example >/dev/null 2>&1 &
-  echo $! >"${join(fixture.dataDir, "service-daemon.pid")}"
-  printf 'start\n' >>"${join(fixture.dataDir, "launchctl-starts.log")}"
-fi
-if [ "$1" = kickstart ]; then
-  printf '%s\n' 'unexpected kickstart' >&2
-  exit 70
-fi
-`,
-    );
+    writeMacLaunchctl(fixture);
 
     const firstResult = runScript([...BOOTSTRAP_ARGS], fixture);
     const secondResult = runScript(BOOTSTRAP_ARGS, fixture);

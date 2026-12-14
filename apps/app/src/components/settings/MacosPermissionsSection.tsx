@@ -25,9 +25,18 @@ export interface MacosPermissionsSectionProps {
   hostsApi?: MacosPermissionsActionClient;
 }
 
+function usesWorker(
+  attribution: HostMacosPermissionsResponse["launchAgentAttribution"],
+) {
+  return (
+    attribution.appBundlePath ===
+    "/Applications/OmnyoWorker.app/Contents/MacOS/Omnyo"
+  );
+}
+
 function fullDiskAccessPresentation(
   status: HostMacosPermissionsResponse["fullDiskAccess"]["status"],
-  attributionStatus: HostMacosPermissionsResponse["launchAgentAttribution"]["status"],
+  attribution: HostMacosPermissionsResponse["launchAgentAttribution"],
 ): { tone: StatusTone; statusLabel: string; detail: string } {
   switch (status) {
     case "granted":
@@ -35,7 +44,7 @@ function fullDiskAccessPresentation(
         tone: "success",
         statusLabel: "Granted",
         detail:
-          attributionStatus === "standaloneNode"
+          attribution.status === "standaloneNode"
             ? "Granted to this process, though child agent processes still need the LaunchAgent switch."
             : "Omnyo can access protected macOS folders without extra prompts.",
       };
@@ -44,9 +53,11 @@ function fullDiskAccessPresentation(
         tone: "warning",
         statusLabel: "Unavailable",
         detail:
-          attributionStatus === "standaloneNode"
+          attribution.status === "standaloneNode"
             ? "The background service runs separately from Omnyo. It cannot use the app’s permissions."
-            : "For protected folders, turn on Omnyo under Privacy & Security → Full Disk Access. If it’s missing, use + to add Omnyo.app.",
+            : usesWorker(attribution)
+              ? "In Privacy & Security → Full Disk Access, turn on Omnyo Worker. If it’s missing, click + and choose /Applications/OmnyoWorker.app."
+              : "For protected folders, turn on Omnyo under Privacy & Security → Full Disk Access. If it’s missing, use + to add Omnyo.app.",
       };
     case "unknown":
     case "notApplicable":
@@ -64,6 +75,8 @@ function attributionPresentation(
   repairPhase: "idle" | "submitting" | "restarting" | "scheduled_when_idle",
   activeThreadCount: number,
 ): { tone: StatusTone; statusLabel: string; detail: string } {
+  const app = usesWorker(attribution) ? "Omnyo Worker" : "Omnyo.app";
+
   switch (attribution.status) {
     case "appBundle":
     case "standaloneNode":
@@ -74,8 +87,7 @@ function attributionPresentation(
         return {
           tone: "success",
           statusLabel: "Signed app",
-          detail:
-            "The background service runs through Omnyo.app. Each Mac has its own permissions.",
+          detail: `The background service runs through ${app}. Each Mac has its own permissions.`,
         };
       }
 
@@ -94,7 +106,7 @@ function attributionPresentation(
           detail:
             activeThreadCount > 0
               ? `Restart is queued and will run automatically once ${activeThreadCount} active chat${activeThreadCount === 1 ? "" : "s"} finish.`
-              : `Waiting to reload the ${hostName} background service under Omnyo.app.`,
+              : `Waiting to reload the ${hostName} background service under ${app}.`,
         };
       }
 
@@ -102,8 +114,7 @@ function attributionPresentation(
         return {
           tone: "pending",
           statusLabel: "Restarting…",
-          detail:
-            "Reloading the background service under Omnyo.app and waiting for reconnection.",
+          detail: `Reloading the background service under ${app} and waiting for reconnection.`,
         };
       }
 
@@ -113,8 +124,8 @@ function attributionPresentation(
           ? "Restart required"
           : "Needs switch",
         detail: attribution.plistUpdatedPendingRestart
-          ? `Restart the service on ${hostName} to use the installed Omnyo.app.`
-          : `Run the background service through Omnyo.app on ${hostName} to use its permissions.`,
+          ? `Restart the service on ${hostName} to use the installed ${app}.`
+          : `Run the background service through ${app} on ${hostName} to use its permissions.`,
       };
     case "directProcess":
     case "notApplicable":
@@ -156,7 +167,7 @@ export function MacosPermissionsSection({
           detail:
             "Full Disk Access lets agents read and change protected folders. Ordinary projects can work without it.",
         }
-      : fullDiskAccessPresentation(fdaStatus, attribution.status);
+      : fullDiskAccessPresentation(fdaStatus, attribution);
 
   const {
     actionError,
@@ -292,7 +303,9 @@ export function MacosPermissionsSection({
           status={attributionView.statusLabel}
           detail={
             guide && (attribution.status === "standaloneNode" || replacedApp)
-              ? "Use Mac setup to switch this service to the signed Omnyo app when the Mac is idle."
+              ? usesWorker(attribution)
+                ? "Choose Finish setup to switch this service to Omnyo Worker when the Mac is idle."
+                : "Use Mac setup to switch this service to the signed Omnyo app when the Mac is idle."
               : attributionView.detail
           }
           actions={

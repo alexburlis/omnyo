@@ -5,6 +5,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { bundle, executable, verifyWorkerApp } from "./macos-worker-app.js";
+import { standaloneBundle } from "./macos-permissions.js";
 import { openMacosPrivacySettings } from "./macos-launch-agent-repair.js";
 import {
   inspectMacosSpotlight,
@@ -44,8 +45,10 @@ async function ask(message: string, skip: string, next: string) {
 }
 
 export async function confirmSetup(serverUrl: string, installed: boolean) {
+  const app = bundle === standaloneBundle ? "Omnyo Worker" : "Omnyo";
+
   return ask(
-    `${hostname()} is connected to ${new URL(serverUrl).origin}.\n\n${installed ? "Omnyo will check the installed app" : "Omnyo will download the signed Mac app and install it in Applications"} and switch this Mac’s background service when it’s idle. Your pairing and work stay in place.\n\nAgents can use any access already granted to Omnyo. You can choose additional folder access and Spotlight exclusions separately.`,
+    `${hostname()} is connected to ${new URL(serverUrl).origin}.\n\n${installed ? `Omnyo will check the installed ${app} app` : `Omnyo will download the signed ${app} app and install it in Applications`} and switch this Mac’s background service when it’s idle. Your pairing and work stay in place.\n\nAgents can use any access already granted to ${app}. You can choose additional folder access and Spotlight exclusions separately.`,
     "Command line only",
     installed ? "Set up this Mac" : "Install and set up",
   );
@@ -92,10 +95,23 @@ export async function verifyWorkerChild(dataDir: string) {
   );
 }
 
-async function requestWorkerDragPanel() {
+async function requestWorkerAccess() {
   await verifyWorkerApp();
 
   if (!consoleActive()) return "skip";
+
+  if (bundle === standaloneBundle) {
+    await openMacosPrivacySettings({ permission: "fullDiskAccess" });
+
+    return (await ask(
+      "Turn on Omnyo Worker under Full Disk Access. If it’s missing, click + and choose /Applications/OmnyoWorker.app.",
+      "Later",
+      "Check access",
+    ))
+      ? "check"
+      : "skip";
+  }
+
   let profile: string | undefined;
 
   try {
@@ -180,7 +196,7 @@ export async function guideProtectedFolders() {
   )
     return "skipped";
 
-  const choice = await requestWorkerDragPanel();
+  const choice = await requestWorkerAccess();
 
   if (
     choice === "skip" ||

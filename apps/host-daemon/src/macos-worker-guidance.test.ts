@@ -20,7 +20,9 @@ vi.mock("node:fs", async (original) => ({
 }));
 
 vi.mock("./macos-worker-app.js", () => ({
-  bundle: "/Applications/Omnyo.app",
+  get bundle() {
+    return process.env.OMNYO_MACOS_APP_BUNDLE ?? "/Applications/Omnyo.app";
+  },
   executable: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
   verifyWorkerApp: vi.fn(async () => "digest"),
 }));
@@ -30,7 +32,36 @@ beforeEach(() => {
   run.mockResolvedValueOnce({ stdout: "Open Settings" });
 });
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllEnvs();
+});
+
+it("opens Full Disk Access for Worker without launching a desktop panel", async () => {
+  vi.stubEnv("OMNYO_MACOS_APP_BUNDLE", "/Applications/OmnyoWorker.app");
+  const platform = process.platform;
+  Object.defineProperty(process, "platform", { value: "darwin" });
+
+  try {
+    run
+      .mockResolvedValueOnce({ stdout: "" })
+      .mockResolvedValueOnce({ stdout: "Check access" })
+      .mockResolvedValueOnce({ stdout: "accessible" });
+    expect(await guideProtectedFolders()).toBe("accessible");
+    expect(run.mock.calls.map(([file]) => file)).toEqual([
+      "/usr/bin/osascript",
+      "open",
+      "/usr/bin/osascript",
+      process.execPath,
+    ]);
+    expect(run.mock.calls[1]?.[1][0]).toContain("Privacy_AllFiles");
+    expect(run.mock.calls[2]?.[1].join(" ")).toContain(
+      "/Applications/OmnyoWorker.app",
+    );
+  } finally {
+    Object.defineProperty(process, "platform", { value: platform });
+  }
+});
 
 it.each([
   ["check", "accessible", "accessible"],

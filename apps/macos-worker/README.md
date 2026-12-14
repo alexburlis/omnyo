@@ -4,7 +4,15 @@ Omnyo Worker gives a machine its own entry in macOS Full Disk Access. It runs in
 
 ## Set up the worker
 
-You need macOS 13 or later, an Intel or Apple silicon Mac, and an Omnyo machine enrolled under your macOS user account with the official Node.js distribution. If this Mac is new, use **Machines → Add machine** on your controlling device and follow the terminal instructions on the worker Mac. For command-line enrollment, run `export OMNYO_MACOS_SETUP=cli OMNYO_MACOS_APP_BUNDLE=''` in that shell before the enrollment command and close that shell afterward. If it is already connected, keep the existing enrollment.
+You need macOS 13 or later, an Intel or Apple silicon Mac, and the official Node.js distribution. Run setup under your own macOS account.
+
+For a new Mac, choose **Machines → Add machine** on your controlling device and paste the command into Terminal on the worker Mac. The installer verifies and installs Omnyo Worker in Applications before pairing. Confirm the service switch on that Mac when prompted. Until you confirm, the service stays in command-line mode. For an SSH install, choose **Machines → your Mac → Finish setup** to open the prompt on that Mac. You can skip Full Disk Access.
+
+To install only the command-line service, run `export OMNYO_MACOS_SETUP=cli` in that shell before pasting the command. Close the shell afterward.
+
+## Attach to an existing machine or use an older installer
+
+If the Mac is already paired, keep that enrollment. If the signed app is already in Applications, start at step 3.
 
 1. Download [Omnyo Worker 1.0.0](https://github.com/alexburlis/omnyo/releases/tag/macos-worker-v1.0.0) and its checksum. To check the download, run `shasum -a 256 -c OmnyoWorker-1.0.0-macOS-universal.zip.sha256` in the download folder.
 2. Unzip the download. Move `OmnyoWorker.app` to `/Applications` and keep that filename.

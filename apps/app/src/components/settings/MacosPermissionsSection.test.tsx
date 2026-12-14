@@ -105,6 +105,31 @@ describe("MacosPermissionsSection", () => {
     expect(repairMacosLaunchAgent).not.toHaveBeenCalled();
   });
 
+  it("names the standalone Worker instead of directing a paired Mac to the desktop app", () => {
+    const path = "/Applications/OmnyoWorker.app/Contents/MacOS/Omnyo";
+
+    const permissions = makePermissions({
+      workerSetup: "complete",
+      fullDiskAccess: { status: "denied" },
+      launchAgentAttribution: {
+        ...makePermissions().launchAgentAttribution,
+        currentProgram: path,
+        appBundlePath: path,
+      },
+    });
+
+    render(
+      <MacosPermissionsSection
+        hostId="host_air"
+        hostName="MacBook Air"
+        isThisMachine={false}
+        permissions={permissions}
+      />,
+    );
+    expect(screen.getByText(/runs through Omnyo Worker/u)).toBeTruthy();
+    expect(screen.queryByText(/Omnyo\.app/u)).toBeNull();
+  });
+
   it("renders granted status and signed app attribution without warnings", () => {
     render(
       <MacosPermissionsSection

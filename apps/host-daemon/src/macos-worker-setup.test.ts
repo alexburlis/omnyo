@@ -103,6 +103,48 @@ function fixture() {
   return { profile, plan, args, prefix, deps, effects };
 }
 
+it("switches the paired Mac to the native Worker without Electron or losing automatic updates", async () => {
+  const { profile, plan, args, prefix } = fixture();
+  const worker = "/Applications/OmnyoWorker.app";
+
+  const before = plan.before.replace(
+    "<key>OMNYO_DATA_DIR</key>",
+    `<key>OMNYO_MACOS_APP_BUNDLE</key><string>${worker}</string><key>OMNYO_DATA_DIR</key>`,
+  );
+
+  vi.stubEnv("OMNYO_MACOS_APP_BUNDLE", worker);
+  vi.resetModules();
+
+  try {
+    const { prepareWorkerSwitch: prepare } =
+      await import("./macos-worker-service.js");
+
+    const apply = (content: string) =>
+      prepare(profile, content, prefix, args[0]!);
+
+    const next = apply(before);
+    expect(next.programArguments).toEqual([
+      `${worker}/Contents/MacOS/Omnyo`,
+      join(prefix, "lib/node_modules/omnyo-app/dist/launchd-supervisor.mjs"),
+      "--",
+      ...args,
+    ]);
+    expect(next.content).toContain(
+      "<key>AssociatedBundleIdentifiers</key><string>dev.omnyo.worker</string>",
+    );
+    expect(next.content).not.toContain("ELECTRON_RUN_AS_NODE");
+    expect(apply(next.content).changed).toBe(false);
+    expect(() =>
+      apply(before.replace(worker, "/Applications/Other.app")),
+    ).toThrow();
+    expect(() => apply(before.replace("--auto-update", "--other"))).toThrow();
+    expect(() => apply(plan.before)).toThrow();
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
+
 it("wraps exactly one existing worker, retaining every pairing argument and refusing another owner", () => {
   const { profile, plan, args, prefix } = fixture();
   const next = prepareWorkerSwitch(profile, plan.after, prefix, args[0]!);
@@ -334,6 +376,7 @@ launchctl() {
           workerDigest(plan.before),
           workerDigest(plan.after),
           plan.pid,
+          executable,
         ],
         { stdio: "pipe", timeout: 5000 },
       );

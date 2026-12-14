@@ -17,8 +17,14 @@ import {
   defaultReadFile,
   findMatchingLaunchAgent,
   isMacosAppReplaced,
+  standaloneBundle,
 } from "./macos-permissions.js";
-import { executable, verifyWorkerApp } from "./macos-worker-app.js";
+import {
+  bundle,
+  executable,
+  standaloneIdentifier,
+  verifyWorkerApp,
+} from "./macos-worker-app.js";
 import { parseLaunchdPlist } from "./server-move/service-definition.js";
 import { defaultDetachedProcessSpawner } from "./server-move/service-manager.js";
 
@@ -58,6 +64,7 @@ export function prepareWorkerSwitch(
   const env = parsed?.environment;
   const args = parsed?.programArguments;
   const wrapped = args?.[0] === executable;
+  const native = bundle === standaloneBundle;
 
   const expected = [
     ...(wrapped ? [executable, supervisor, "--"] : []),
@@ -78,12 +85,15 @@ export function prepareWorkerSwitch(
     parsed.unitName !== label ||
     env.OMNYO_DATA_DIR !== profile.dataDir ||
     env.OMNYO_APP_NPM_PREFIX !== prefix ||
+    (env.OMNYO_MACOS_APP_BUNDLE !== undefined &&
+      env.OMNYO_MACOS_APP_BUNDLE !== standaloneBundle) ||
+    (native && !wrapped && env.OMNYO_MACOS_APP_BUNDLE !== standaloneBundle) ||
     Object.keys(env).some(
       (key) =>
         ![
           "OMNYO_DATA_DIR",
           "OMNYO_APP_NPM_PREFIX",
-          "ELECTRON_RUN_AS_NODE",
+          native ? "OMNYO_MACOS_APP_BUNDLE" : "ELECTRON_RUN_AS_NODE",
         ].includes(key),
     ) ||
     JSON.stringify(args) !== JSON.stringify(expected) ||
@@ -98,6 +108,7 @@ export function prepareWorkerSwitch(
     plistContent: content,
     appExecutable: executable,
     supervisorPath: supervisor,
+    ...(native && { nativeBundleIdentifier: standaloneIdentifier }),
   });
 }
 
@@ -136,12 +147,16 @@ export async function inspectWorkerService(profile: WorkerProfile) {
     verifyWorkerApp(),
   ]);
 
-  if (
-    identity.hostDaemonProtocolVersion !== HOST_DAEMON_PROTOCOL_VERSION ||
+  if (identity.hostDaemonProtocolVersion !== HOST_DAEMON_PROTOCOL_VERSION)
+    throw new Error("Incompatible worker runtime");
+
+  if (signedSupervisor.kind === "native") {
+    await run(executable, ["status", profile.hostId], { timeout: 30_000 });
+  } else if (
     !identity.files.some(
       (f) =>
         f.path === "dist/launchd-supervisor.mjs" &&
-        f.sha256 === signedSupervisor,
+        f.sha256 === signedSupervisor.sha256,
     )
   )
     throw new Error("Missing verified worker supervisor");
@@ -225,7 +240,7 @@ fi
 mkdir "$dir/decision" || exit 0
 matches "$plist" "$new" && matches "$dir/original" "$old" || exit 1
 if launchctl print "$target" >/dev/null 2>&1; then
-  launchctl print "$target" | grep -Eq '^[[:space:]]*program = /Applications/Omnyo\.app/Contents/MacOS/Omnyo$' || exit 1
+  [ "$(launchctl print "$target" | sed -n 's/^[[:space:]]*program = //p')" = "$8" ] || exit 1
   launchctl bootout "$target"
 fi
 replace "$new" original "$old"
@@ -256,6 +271,7 @@ export async function startWorkerSwitch(
       workerDigest(plan.before),
       workerDigest(plan.after),
       plan.pid,
+      executable,
     ],
     env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
     logPath: join(dir, "restart.log"),

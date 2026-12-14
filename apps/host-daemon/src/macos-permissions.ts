@@ -50,6 +50,10 @@ export interface InspectMacosPermissionsOptions {
 
 const DEFAULT_MACOS_APP_BUNDLE = "/Applications/Omnyo.app";
 
+export const standaloneBundle = "/Applications/OmnyoWorker.app";
+
+const standaloneExecutable = join(standaloneBundle, "Contents/MacOS/Omnyo");
+
 const SCREEN_RECORDING_PREFLIGHT_JXA = [
   'ObjC.import("CoreGraphics");',
   'ObjC.bindFunction("CGPreflightScreenCaptureAccess", ["bool", []]);',
@@ -67,6 +71,7 @@ export interface MatchedLaunchAgent {
   plistPath: string;
   label: string;
   programArguments: string[];
+  standaloneWorker?: boolean;
 }
 
 export function defaultCanonicalPath(targetPath: string): string {
@@ -362,6 +367,9 @@ export function findMatchingLaunchAgent({
       plistPath,
       label: parsed.unitName,
       programArguments: parsed.programArguments,
+      standaloneWorker:
+        parsed.environment.OMNYO_MACOS_APP_BUNDLE === standaloneBundle ||
+        parsed.programArguments[0] === standaloneExecutable,
     };
 
     if (!requireUnique) return match;
@@ -463,7 +471,10 @@ export async function inspectMacosPermissions(
     canonicalPath,
   });
 
-  const candidateAppExecutable = resolveCandidateAppExecutable(env);
+  const candidateAppExecutable = matchingLaunchAgent?.standaloneWorker
+    ? standaloneExecutable
+    : resolveCandidateAppExecutable(env);
+
   const appBundleInstalled = isExecutable(candidateAppExecutable);
   const appBundlePath = appBundleInstalled ? candidateAppExecutable : null;
 
