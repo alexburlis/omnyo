@@ -378,6 +378,21 @@ it("preselects only the worker profile and honors Skip before opening Settings",
   expect(openPrivacy).not.toHaveBeenCalled();
 });
 
+it("offers the one-time check on an unreadable Mac without requiring approval", async () => {
+  inspect.mockResolvedValue({
+    ...spotlightSnapshot(),
+    exclusionsReadable: false,
+  });
+  run
+    .mockReset()
+    .mockResolvedValueOnce({ stdout: workerFolder })
+    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ stdout: "Continue without checking" });
+  expect(await guideSpotlight("dir")).toBe("unverified");
+  expect(run).toHaveBeenCalledTimes(3);
+  expect(run.mock.calls.at(-1)?.[1]).toContain("Verify");
+});
+
 it("only reveals chosen folders and verifies a live exclusion automatically", async () => {
   vi.useFakeTimers();
 

@@ -59,6 +59,7 @@ import {
   hostCloneDefaultPathQuerySchema,
   hostDirectoryQuerySchema,
   hostListQuerySchema,
+  hostMacosSpotlightQuerySchema,
   hostMacosDismissPermissionRequestSchema,
   hostMacosLaunchAgentRepairRequestSchema,
   hostMacosOpenPrivacySettingsRequestSchema,
@@ -301,6 +302,7 @@ export const hostsRoutes = {
   ),
   macosSpotlight: getRoute(
     "/hosts/:id/macos-spotlight",
+    optionalQueryRequest(hostMacosSpotlightQuerySchema),
     jsonResponse<HostMacosSpotlightResponse>(),
   ),
   applyMacosSpotlight: postRoute(

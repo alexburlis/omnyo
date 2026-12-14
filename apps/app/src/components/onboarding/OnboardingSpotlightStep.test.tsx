@@ -4,10 +4,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ONBOARDING_STEPS } from "./onboarding-model";
 import { OnboardingSpotlightStep } from "./OnboardingSpotlightStep";
 
-const { query, open, drag } = vi.hoisted(() => ({
+const { query, open, drag, dismiss, verify } = vi.hoisted(() => ({
   query: vi.fn(),
   open: vi.fn(),
   drag: vi.fn(),
+  dismiss: vi.fn(),
+  verify: vi.fn(),
 }));
 
 vi.mock("@/hooks/queries/macos-spotlight-queries", () => ({
@@ -17,6 +19,8 @@ vi.mock("@/hooks/queries/macos-spotlight-queries", () => ({
     canOpenSpotlightSettings: true,
     canDragSpotlightFolders: true,
     openSpotlightSettings: open,
+    dismissHelper: dismiss,
+    verifySpotlight: verify,
     startSpotlightFoldersDrag: drag,
   }),
 }));
@@ -82,14 +86,17 @@ it("drags only chosen local folders and stops refreshing on verification", () =>
   vi.useFakeTimers();
   query.mockReturnValue(status());
   const view = render(<OnboardingSpotlightStep {...props} />);
-  expect(query).toHaveBeenCalledWith("this-mac");
+  expect(query).toHaveBeenCalledWith("this-mac", { onboarding: true });
   click("Review folders");
   expect(screen.getAllByRole("checkbox")).toHaveLength(2);
   const optional = screen.getByRole("checkbox", { name: "~/.npm" });
   expect(optional.getAttribute("aria-checked")).toBe("false");
   fireEvent.click(optional);
   click("Open System Settings");
-  expect(open).toHaveBeenCalledOnce();
+  expect(open).toHaveBeenCalledExactlyOnceWith([
+    "/Users/test/.omnyo",
+    "/Users/test/.npm",
+  ]);
   fireEvent.dragStart(screen.getByTestId("macos-spotlight-drag-tile"));
   expect(drag).toHaveBeenCalledWith(["/Users/test/.omnyo", "/Users/test/.npm"]);
   vi.advanceTimersByTime(3100);
@@ -97,6 +104,7 @@ it("drags only chosen local folders and stops refreshing on verification", () =>
   query.mockReturnValue(status(true, true));
   view.rerender(<OnboardingSpotlightStep {...props} />);
   expect(screen.getByText(/excludes all selected/)).toBeTruthy();
+  expect(dismiss).toHaveBeenCalledOnce();
   vi.advanceTimersByTime(6000);
   expect(refetch).toHaveBeenCalledOnce();
   click("Continue");
@@ -110,9 +118,47 @@ it("never treats a saved list as live verification", () => {
   click("Open System Settings");
   fireEvent.dragStart(screen.getByTestId("macos-spotlight-drag-tile"));
   expect(drag).toHaveBeenCalledWith(["/Users/test/.omnyo"]);
-  expect(screen.getByText(/can’t read the privacy list/)).toBeTruthy();
+  expect(screen.getByText(/one-time read/)).toBeTruthy();
+  expect(verify).not.toHaveBeenCalled();
   click("Continue");
   expect(props.onContinue).toHaveBeenCalledOnce();
+});
+
+it("recovers from an initially unreadable list after returning from Settings", () => {
+  vi.useFakeTimers();
+  query.mockReturnValue(status(false));
+  const view = render(<OnboardingSpotlightStep {...props} />);
+  click("Review folders");
+  click("Open System Settings");
+  window.dispatchEvent(new Event("focus"));
+  expect(refetch).toHaveBeenCalledOnce();
+  query.mockReturnValue(status(true, true));
+  view.rerender(<OnboardingSpotlightStep {...props} />);
+  expect(screen.getByText(/excludes all selected/)).toBeTruthy();
+  vi.advanceTimersByTime(6000);
+  expect(refetch).toHaveBeenCalledOnce();
+});
+
+it("requests a single check only on explicit approval and never verifies partial results", async () => {
+  verify
+    .mockResolvedValueOnce("cancelled")
+    .mockResolvedValueOnce("missing")
+    .mockResolvedValueOnce("verified");
+  query.mockReturnValue(status(false));
+  render(<OnboardingSpotlightStep {...props} />);
+  click("Review folders");
+  click("Open System Settings");
+  window.dispatchEvent(new Event("focus"));
+  expect(verify).not.toHaveBeenCalled();
+  const button = "Verify with administrator approval";
+  click(button);
+  expect(await screen.findByText(/Check cancelled/)).toBeTruthy();
+  click(button);
+  expect(await screen.findByText(/Some folders are missing/)).toBeTruthy();
+  click(button);
+  expect(await screen.findByText(/excludes all selected/)).toBeTruthy();
+  expect(verify).toHaveBeenCalledWith(["/Users/test/.omnyo"]);
+  expect(verify).toHaveBeenCalledTimes(3);
 });
 
 it("leaves disabled indexing alone", () => {

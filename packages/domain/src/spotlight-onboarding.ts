@@ -10,25 +10,33 @@ interface SpotlightStatus {
   recommendedFolders: readonly SpotlightFolder[];
 }
 
+export function spotlightRecommendation(label: string, category: string) {
+  const recommended =
+    category === "omnyo" &&
+    /^~\/(?:\.omnyo(?:-dev|-machines\/[^/]+)?|Library\/Application Support\/(?:Omnyo(?: Private)?|omnyo-private-releases|omnyo-project-actions|dev\.omnyo\.desktop))$/u.test(
+      label,
+    );
+
+  if (
+    !recommended &&
+    !/^~\/(?:\.agents|\.codex|\.claude|\.gemini|\.cache|\.npm|\.pnpm-store|\.yarn|\.gradle|Library\/Developer\/Xcode\/DerivedData)$/u.test(
+      label,
+    )
+  )
+    return null;
+
+  return recommended;
+}
+
 export function spotlightChoices(status: SpotlightStatus) {
   return status.recommendedFolders
     .flatMap(({ path, label, category, excluded }) => {
       if ((status.exclusionsReadable && excluded) || /[\r\n\0]/u.test(path))
         return [];
 
-      const recommended =
-        category === "omnyo" &&
-        /^~\/(?:\.omnyo(?:-dev|-machines\/[^/]+)?|Library\/Application Support\/(?:Omnyo(?: Private)?|omnyo-private-releases|omnyo-project-actions|dev\.omnyo\.desktop))$/u.test(
-          label,
-        );
+      const recommended = spotlightRecommendation(label, category);
 
-      if (
-        !recommended &&
-        !/^~\/(?:\.agents|\.codex|\.claude|\.gemini|\.cache|\.npm|\.pnpm-store|\.yarn|\.gradle|Library\/Developer\/Xcode\/DerivedData)$/u.test(
-          label,
-        )
-      )
-        return [];
+      if (recommended === null) return [];
 
       return [{ path, label, recommended }];
     })

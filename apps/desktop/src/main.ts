@@ -87,6 +87,8 @@ import {
   APP_SURFACE_DESKTOP,
   APP_SURFACE_ENV_NAME,
 } from "@omnyo/config/app-surface";
+import { verifySpotlightWithAdmin } from "@omnyo/config/macos-spotlight";
+import { spotlightRecommendation } from "@omnyo/domain";
 import { formatProcessExit } from "@omnyo/config/child-process-exit";
 import { resolveProdDataDir } from "@omnyo/config/runtime";
 import { isLoopbackServerUrl } from "@omnyo/config/local-auth";
@@ -339,6 +341,7 @@ import {
   OMNYO_DESKTOP_BROWSER_IMPORT_COOKIES_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_VERIFY_MACOS_SPOTLIGHT_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_MACOS_SPOTLIGHT_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,
   OMNYO_DESKTOP_BROWSER_START_MACOS_SPOTLIGHT_DRAG_CHANNEL,
@@ -4645,10 +4648,40 @@ async function runDesktopApp(): Promise<void> {
       macosPermissionGuidance?.startAppBundleDrag(event.sender);
     },
   );
+  trustedApplicationIpc.handle(
+    OMNYO_DESKTOP_BROWSER_VERIFY_MACOS_SPOTLIGHT_CHANNEL,
+    (event, payload: unknown) => {
+      const parsed = omnyoDesktopMacosSpotlightDragSchema.safeParse(payload);
+
+      if (!parsed.success || !event.sender.isFocused()) return "unavailable";
+      const home = homedir();
+
+      const allowed = parsed.data.paths.every(
+        (path) =>
+          path.startsWith(home + "/") &&
+          path === resolve(path) &&
+          spotlightRecommendation("~" + path.slice(home.length), "omnyo") !==
+            null,
+      );
+
+      return allowed
+        ? verifySpotlightWithAdmin(parsed.data.paths)
+        : "unavailable";
+    },
+  );
   trustedApplicationIpc.on(
     OMNYO_DESKTOP_BROWSER_OPEN_MACOS_SPOTLIGHT_SETTINGS_CHANNEL,
-    () => {
-      macosPermissionGuidance?.openSpotlightSettings();
+    (_event, payload: unknown) => {
+      if (payload === undefined) {
+        macosPermissionGuidance?.openSpotlightSettings();
+
+        return;
+      }
+
+      const parsed = omnyoDesktopMacosSpotlightDragSchema.safeParse(payload);
+
+      if (parsed.success)
+        macosPermissionGuidance?.openSpotlightSettings(parsed.data.paths);
     },
   );
   trustedApplicationIpc.on(

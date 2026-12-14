@@ -2129,7 +2129,12 @@ export const hostDaemonCommandRegistry = {
   ),
   "host.macos_spotlight": onlineRpc(
     "host.macos_spotlight",
-    z.object({ type: z.literal("host.macos_spotlight") }).strict(),
+    z
+      .object({
+        type: z.literal("host.macos_spotlight"),
+        onboarding: z.literal(true).optional(),
+      })
+      .strict(),
     macosSpotlightStatusSchema,
     true,
   ),

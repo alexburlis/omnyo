@@ -1,3 +1,4 @@
+import { verifySpotlightWithAdmin } from "@omnyo/config/macos-spotlight";
 import { spotlightChoices, spotlightVerified } from "@omnyo/domain";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
@@ -345,7 +346,7 @@ end run`;
 
 export async function guideSpotlight(dataDir: string) {
   if (!consoleActive()) return "skipped";
-  const snapshot = await inspectMacosSpotlight({ dataDir });
+  const snapshot = await inspectMacosSpotlight({ dataDir, onboarding: true });
 
   if (snapshot.indexingState === "disabled") return "skipped";
   const choices = spotlightChoices(snapshot);
@@ -377,12 +378,23 @@ export async function guideSpotlight(dataDir: string) {
     "Drag the selected folders from Finder into Search Privacy in Spotlight settings, then click Done.";
 
   if (!snapshot.exclusionsReadable) {
-    await inform(
+    const verify = await ask(
       instructions +
-        " Omnyo can’t read the privacy list. Check the folders in System Settings.",
+        " To check the saved list once, choose Verify and approve the macOS administrator prompt.",
+      "Continue without checking",
+      "Verify",
     );
 
-    return "unverified";
+    if (!verify || !consoleActive()) return "unverified";
+    const current = await inspectMacosSpotlight({ dataDir, onboarding: true });
+
+    if (spotlightVerified(current, paths)) return "verified";
+
+    if (current.exclusionsReadable || !consoleActive()) return "unverified";
+
+    return (await verifySpotlightWithAdmin(paths)) === "verified"
+      ? "verified"
+      : "unverified";
   }
 
   const prompt = run(
@@ -401,7 +413,10 @@ export async function guideSpotlight(dataDir: string) {
   let closed = false;
 
   const check = async () =>
-    spotlightVerified(await inspectMacosSpotlight({ dataDir }), paths);
+    spotlightVerified(
+      await inspectMacosSpotlight({ dataDir, onboarding: true }),
+      paths,
+    );
 
   const automatic = new Promise<"verified">((resolve, reject) => {
     const poll = () => {

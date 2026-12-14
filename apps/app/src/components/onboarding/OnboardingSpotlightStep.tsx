@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { spotlightChoices, spotlightVerified } from "@omnyo/domain";
+import type { SpotlightVerification } from "@omnyo/desktop-contract";
+import { Button } from "@omnyo/shared-ui/button";
 import { Checkbox } from "@omnyo/shared-ui/checkbox";
 import { MacosSpotlightDragTile } from "@/components/settings/MacosSpotlightSection";
 import {
@@ -17,6 +19,7 @@ type Review =
     }
   | {
       phase: "settings";
+      check: "idle" | "checking" | SpotlightVerification;
       choices: ReturnType<typeof spotlightChoices>;
       paths: string[];
     };
@@ -34,7 +37,10 @@ export function OnboardingSpotlightStep({
   onContinue: () => void;
   onSkip: () => void;
 }) {
-  const { data, isFetching, isError, refetch } = useHostMacosSpotlight(hostId);
+  const { data, isFetching, isError, refetch } = useHostMacosSpotlight(hostId, {
+    onboarding: true,
+  });
+
   const actions = useMacosSpotlightActions({ hostId });
   const [review, setReview] = useState<Review>({ phase: "intro" });
   const choices = data ? spotlightChoices(data) : [];
@@ -42,13 +48,13 @@ export function OnboardingSpotlightStep({
 
   const verified =
     review.phase === "settings" &&
-    !!data &&
-    !isError &&
-    spotlightVerified(data, review.paths);
+    (data?.exclusionsReadable && !isError
+      ? spotlightVerified(data, review.paths)
+      : review.check === "verified");
 
   const watch =
     review.phase === "settings" &&
-    data?.exclusionsReadable &&
+    review.check !== "checking" &&
     !verified &&
     !disabled;
 
@@ -66,6 +72,13 @@ export function OnboardingSpotlightStep({
     };
   }, [watch, refetch]);
 
+  const { dismissHelper } = actions;
+  useEffect(() => {
+    if (review.phase !== "settings" || verified) return;
+
+    return () => dismissHelper?.();
+  }, [review.phase, verified, dismissHelper]);
+
   const message = disabled
     ? "Spotlight indexing is off. You can leave it off."
     : !hostId
@@ -82,6 +95,25 @@ export function OnboardingSpotlightStep({
     review.phase === "settings" ||
     (review.phase === "intro" && message !== null && !isFetching);
 
+  async function verifyOnce() {
+    if (
+      review.phase !== "settings" ||
+      review.check === "checking" ||
+      !actions.verifySpotlight
+    )
+      return;
+    const pending = { ...review, check: "checking" as const };
+    setReview(pending);
+
+    const check = await actions
+      .verifySpotlight(review.paths)
+      .catch(() => "unavailable" as const);
+
+    setReview((current) =>
+      current === pending ? { ...pending, check } : current,
+    );
+  }
+
   function next() {
     if (done) return onContinue();
 
@@ -92,10 +124,10 @@ export function OnboardingSpotlightStep({
         paths: choices.filter((c) => c.recommended).map((c) => c.path),
       });
     } else if (review.phase === "choose") {
-      setReview({ ...review, phase: "settings" });
+      setReview({ ...review, phase: "settings", check: "idle" });
 
       if (actions.canOpenSpotlightSettings)
-        void actions.openSpotlightSettings();
+        void actions.openSpotlightSettings(review.paths);
     }
   }
 
@@ -125,7 +157,12 @@ export function OnboardingSpotlightStep({
       onBack={() => {
         if (review.phase === "intro") onBack();
         else if (review.phase === "choose") setReview({ phase: "intro" });
-        else setReview({ ...review, phase: "choose" });
+        else
+          setReview({
+            choices: review.choices,
+            paths: review.paths,
+            phase: "choose",
+          });
       }}
       footerNote="Optional. You can change exclusions in System Settings → Spotlight → Search Privacy."
     >
@@ -194,8 +231,27 @@ export function OnboardingSpotlightStep({
               <p role="status" className="text-muted-foreground">
                 {data?.exclusionsReadable && !isError
                   ? "Click Done in Search Privacy. Omnyo checks when you return."
-                  : "Omnyo can’t read the privacy list. Check the folders in System Settings before continuing."}
+                  : review.check === "checking"
+                    ? "Checking Search Privacy…"
+                    : review.check === "missing"
+                      ? "Some folders are missing. Check the list and click Done."
+                      : review.check === "cancelled"
+                        ? "Check cancelled. You can continue without verifying."
+                        : review.check === "unavailable"
+                          ? "Couldn’t verify the folders. Check Search Privacy before continuing."
+                          : actions.verifySpotlight
+                            ? "After clicking Done, you can approve a one-time read of Search Privacy or continue without checking."
+                            : "Omnyo can’t read the privacy list. Check the folders in System Settings before continuing."}
               </p>
+              {actions.verifySpotlight && !data?.exclusionsReadable && (
+                <Button
+                  variant="outline"
+                  disabled={review.check === "checking"}
+                  onClick={() => void verifyOnce()}
+                >
+                  Verify with administrator approval
+                </Button>
+              )}
             </>
           )}
         </div>

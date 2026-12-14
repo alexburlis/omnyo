@@ -229,7 +229,9 @@ export interface HostsArea {
   dismissMacosPermissionIssue(
     args: HostMacosDismissPermissionArgs,
   ): Promise<HostMacosDismissPermissionResponse>;
-  macosSpotlight(args: HostGetArgs): Promise<HostMacosSpotlightResponse>;
+  macosSpotlight(
+    args: HostGetArgs & { onboarding?: boolean },
+  ): Promise<HostMacosSpotlightResponse>;
   applyMacosSpotlight(
     args: HostMacosSpotlightApplyArgs,
   ): Promise<HostMacosSpotlightApplyResponse>;
@@ -545,7 +547,12 @@ export function createHostsArea(args: CreateSdkAreaArgs): HostsArea {
     async macosSpotlight(input) {
       return transport.readJson(
         transport.api.v1.hosts[":id"]["macos-spotlight"].$get(
-          { param: { id: input.hostId } },
+          {
+            param: { id: input.hostId },
+            ...(input.onboarding
+              ? { query: { onboarding: "true" as const } }
+              : {}),
+          },
           ...signalRequestArgs(input.signal),
         ),
       );
