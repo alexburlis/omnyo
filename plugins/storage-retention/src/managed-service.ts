@@ -791,12 +791,28 @@ export function createManagedService(
       }
 
       if (action === "quarantine") {
-        const state = await collect(signal, false);
+        let inventory: ManagedAllocation[];
 
-        if (state.failures.length > 0)
-          return inventoryHold(item, state.failures);
+        if (current.budgetScope === "machine") {
+          inventory = await worker.call("managedList", null, {
+            hostId: item.hostId,
+            signal,
+          });
 
-        const used = state.allocations
+          if (
+            !inventory.some((entry) => entry.id === item.id) ||
+            inventory.some((entry) => entry.hostId !== item.hostId)
+          )
+            return held(item, "Machine quarantine inventory is incomplete.");
+        } else {
+          const state = await collect(signal, false);
+
+          if (state.failures.length > 0)
+            return inventoryHold(item, state.failures);
+          inventory = state.allocations;
+        }
+
+        const used = inventory
           .filter((entry) =>
             [
               "quarantine-intent",
@@ -937,6 +953,7 @@ export function createManagedService(
 
         const next: ManagedPolicy = {
           ...parsed.policy,
+          budgetScope: parsed.policy.budgetScope ?? state.policy.budgetScope,
           revision: state.policy.revision + 1,
           expiryEnabledAt: parsed.policy.automaticExpiry
             ? state.policy.automaticExpiry
@@ -1366,6 +1383,7 @@ export function createManagedService(
 
         if (item.phase === "approved")
           item =
+            state.policy.budgetScope !== "machine" &&
             inventoryFailures.length > 0
               ? inventoryHold(item, inventoryFailures)
               : await perform(item, "quarantine", state.policy, boundedSignal);

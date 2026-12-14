@@ -1846,3 +1846,29 @@ it("reports incomplete inventory instead of denying the native owner identity", 
   f.offline();
   await expect(f.inspect(item)).rejects.toThrow("inventory");
 });
+
+it("enforces the full local budget independently of offline peers only after explicit selection", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 5,
+    budgetScope: "machine",
+  });
+  await f.peer(false);
+
+  for (const key of ["one", "two"]) {
+    const item = await f.allocate("keep-until-released", OWNER, key);
+    await fs.writeFile(path.join(item.path, "output"), "12345");
+    await f.release(item);
+    const state = await f.service.reconcile();
+    const result = state.allocations.find((x) => x.id === item.id)!;
+    expect(state.failures).toContainEqual({
+      hostId: "host_peer",
+      message: "offline",
+    });
+    expect(result.phase).toBe(key === "one" ? "quarantined" : "approved");
+
+    if (key === "two") expect(result.hold?.message).toContain("budget is full");
+  }
+});

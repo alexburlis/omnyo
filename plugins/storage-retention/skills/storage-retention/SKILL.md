@@ -330,3 +330,10 @@ or `completed` with `result` (the kind and the existing synchronous result field
 Duplicate pending requests with the same parameters return the same id. Callers
 must still confirm `stopRunning: true`; a non-stopping job reports running entries
 in its result so the UI can ask for confirmation.
+
+The quarantine budget defaults to a shared limit. Preview
+`omnyo storage managed-policy --budget-scope machine` to apply the full limit
+separately on each machine. This can increase total storage across machines.
+Confirm the exact preview before saving. An offline peer still appears in
+diagnostics and no longer blocks admission on a machine with complete local
+inventory. Use `--budget-scope shared` to require all inventories again.
