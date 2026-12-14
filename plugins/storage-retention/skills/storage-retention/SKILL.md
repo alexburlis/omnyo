@@ -16,6 +16,16 @@ row as proof that a native session should be removed.
 Managed policy changes require a preview and confirmation.
 All commands return JSON. Use the owning server's normal SDK/plugin RPC transport.
 
+## Explain disk growth
+
+Use `omnyo storage usage --machine HOST_ID --rescan --caches` for an explicit
+read-only scan of default developer cache locations. Read
+`omnyo storage usage --machine HOST_ID` after the scan finishes. Report the
+comparison dates and distinguish project thread growth from whole-volume
+free space changes. Treat cache sizes as inventory only. Check active jobs,
+open handles, ownership and recovery inputs before proposing any action.
+A low-space warning or a held manifest grants no deletion authority.
+
 ## Managed scratch
 
 Use the native `ManagedScratch` tool to allocate a new empty payload. The tool

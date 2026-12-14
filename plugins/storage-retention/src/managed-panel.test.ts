@@ -108,6 +108,20 @@ function fixture(
   };
 }
 
+it("counts held paths separately from eligible quarantine", async () => {
+  const { open, page } = fixture([
+    allocation({
+      hold: { code: "path-missing", message: "Path unavailable", at: 1 },
+    }),
+    quarantine({ id: "7151bd23-133d-41d4-b4bf-fd6618687750" }),
+  ]);
+
+  await open();
+
+  expect(page.getByText("Missing allocation path · 1 held")).toBeTruthy();
+  expect(page.getByText(/1 eligible for permanent removal/)).toBeTruthy();
+});
+
 function exact(item: ManagedAllocation) {
   return {
     hostId: item.hostId,

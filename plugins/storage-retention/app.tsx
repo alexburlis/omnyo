@@ -192,7 +192,7 @@ function useStorageSuccessToast(): NotifySuccess {
           ...(batch.removedInstances === null ? [...batch.titles] : []),
           ...(batch.freedBytes === null
             ? []
-            : [`${bytes(batch.freedBytes)} freed`]),
+            : [`${bytes(batch.freedBytes)} cleared`]),
         ].join(" · "),
       },
     );
@@ -366,7 +366,7 @@ function StoragePanel(props: PluginNavPanelProps) {
 
           if (job.state === "completed")
             notifySuccess(feedback.completed, {
-              description: `${machine} · ${"message" in job ? job.message : `${bytes(job.clearedBytes)} freed`}`,
+              description: `${machine} · ${"message" in job ? job.message : `${bytes(job.clearedBytes)} cleared · ${job.freeSpaceDelta == null ? "free space change unavailable" : signedBytes(job.freeSpaceDelta) + " free space"}`}`,
               freedBytes: "clearedBytes" in job ? job.clearedBytes : null,
               removedInstances: null,
             });
@@ -610,7 +610,11 @@ function StoragePage({
     return executeTrackedAction(
       feedback.id ?? `scan:${hostId ?? "all"}`,
       feedback,
-      async () => success?.(await work()) || feedback.description,
+      async () => {
+        const result = await work();
+
+        return success?.(result) || feedback.description;
+      },
     );
   }
 
@@ -1146,6 +1150,22 @@ function StoragePage({
                           Scanned {ago(report.scannedAt)}
                         </p>
                         {scanNotice}
+                        <StorageInsights report={report} />
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={scanning || offline || !detail}
+                          onClick={() =>
+                            void perform(() =>
+                              rpc.call("scanHost", {
+                                hostId,
+                                includeCaches: true,
+                              }),
+                            )
+                          }
+                        >
+                          Rescan with developer caches
+                        </Button>
                       </div>
                     </section>
                     <ProjectWorktrees report={report} />
@@ -2251,6 +2271,82 @@ function RetentionField({
         </div>
       )}
     </div>
+  );
+}
+
+function signedBytes(delta: number) {
+  return (delta > 0 ? "+" : delta < 0 ? "−" : "") + bytes(Math.abs(delta));
+}
+
+function StorageInsights({
+  report,
+}: {
+  report: NonNullable<HostReport["report"]>;
+}) {
+  const info = report.insights;
+
+  if (!info) return null;
+
+  return (
+    <>
+      {info.lowSpace && (
+        <p role="status" className="font-medium text-foreground">
+          Less than 10% free at scan time. Check available space before a large
+          build.
+        </p>
+      )}
+      {info.changes.map((change) => (
+        <details key={change.since} className="py-1">
+          <summary className="cursor-pointer">
+            Since {new Date(change.since).toLocaleString()} ·{" "}
+            {signedBytes(change.freeDelta)} free space
+          </summary>
+          <p>
+            Thread storage{" "}
+            {change.threadDelta === null
+              ? "unavailable"
+              : signedBytes(change.threadDelta)}
+          </p>
+          {change.projects.length > 0 && (
+            <p className="mt-1 font-medium text-foreground">
+              Largest increases in project thread files
+            </p>
+          )}
+          {change.projects.map((project) => (
+            <p key={project.id} className="break-words">
+              {project.name} · {signedBytes(project.delta)}
+            </p>
+          ))}
+          {change.cacheGrowth.map((row) => (
+            <p key={row.name}>
+              {row.name} · {signedBytes(row.delta)}
+            </p>
+          ))}
+        </details>
+      ))}
+      {info.caches && (
+        <details className="py-1" open>
+          <summary className="cursor-pointer font-medium text-foreground">
+            Developer caches · read only
+          </summary>
+          <p>
+            Default locations only. Shared files and active jobs can reduce what
+            you can recover.
+          </p>
+          {info.caches.length === 0 && (
+            <p>No cache folders found in the checked locations.</p>
+          )}
+          {info.caches.map((row) => (
+            <p key={row.name}>
+              {row.name} ·{" "}
+              {row.allocatedBytes === null
+                ? row.error
+                : bytes(row.allocatedBytes) + " allocated"}
+            </p>
+          ))}
+        </details>
+      )}
+    </>
   );
 }
 

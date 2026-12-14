@@ -70,7 +70,10 @@ export const storageRpc = defineRpcContract({
   },
   hosts: { input: z.null(), output: hostStorageListResponseSchema },
   host: { input: machineInput, output: hostStorageResponseSchema },
-  scanHost: { input: machineInput, output: hostStorageResponseSchema },
+  scanHost: {
+    input: machineInput.extend({ includeCaches: z.boolean().optional() }),
+    output: hostStorageResponseSchema,
+  },
   scanAll: { input: z.null(), output: hostStorageListResponseSchema },
   removeOrphans: {
     input: machineInput,

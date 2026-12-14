@@ -404,6 +404,7 @@ it.each([
           .toEqual({
             state: "completed",
             clearedThreads: 100,
+            freeSpaceDelta: 0,
             clearedBytes: 1000,
           });
         expect((await status()).report?.threadsWithStorageCount).toBe(1);
@@ -433,7 +434,12 @@ it.each([
       });
       await expect
         .poll(async () => (await status()).archivedFileCleanup)
-        .toEqual({ state: "completed", clearedThreads: 1, clearedBytes: 10 });
+        .toEqual({
+          state: "completed",
+          clearedThreads: 1,
+          clearedBytes: 10,
+          freeSpaceDelta: 0,
+        });
       expect((await status()).report?.archivedFiles.threadCount).toBe(0);
     } finally {
       gate.pending?.resolve();
@@ -750,6 +756,7 @@ it("rescans only the machine that reconnected when development cleanup is on", a
   const fakeHome = await directory();
   const machineIds = ["host_a", "host_b", "host_c"];
   const scannedHostIds: string[] = [];
+  const inspections: string[] = [];
 
   const subscriptions = new Set<Parameters<PluginApi["sdk"]["subscribe"]>[0]>();
 
@@ -760,7 +767,13 @@ it("rescans only the machine that reconnected when development cleanup is on", a
       hostId: string;
       method: string;
     }) => {
-      if (call.method === "homeDirectory") return fakeHome;
+      if (call.method === "homeDirectory") {
+        inspections.push(call.hostId);
+
+        return fakeHome;
+      }
+
+      if (call.method === "inspectCaches") return [];
 
       if (call.method === "capacity") {
         scannedHostIds.push(call.hostId);
@@ -768,9 +781,9 @@ it("rescans only the machine that reconnected when development cleanup is on", a
         return { totalBytes: 10000, freeBytes: 5000 };
       }
 
-      if (call.method === "measure") return [];
+      if (call.method === "measure") return { targets: [], largeFiles: [] };
 
-      if (call.method === "inspectDeveloperEntries") return [];
+      if (call.method === "inspectDeveloperEntries") return { entries: [] };
       throw new Error("Unexpected host method");
     },
     sdk: {
@@ -822,6 +835,18 @@ it("rescans only the machine that reconnected when development cleanup is on", a
       });
 
   await expect.poll(() => scannedHostIds).toEqual(["host_b"]);
+  await expect
+    .poll(() => inspections.filter((id) => id === "host_b").length)
+    .toBe(4);
+  inspections.length = 0;
+  await host.harness.callRpc("scanHost", {
+    hostId: "host_b",
+    includeCaches: true,
+  });
+  await expect
+    .poll(async () => (await readHostState(host, "host_b")).scan.state)
+    .toBe("idle");
+  expect(inspections).toEqual(["host_b"]);
 });
 
 it("deletes only large files from archived threads on scanned online machines, keeping small files, pinned and live threads", async () => {
@@ -916,7 +941,12 @@ it("deletes only large files from archived threads on scanned online machines, k
   pendingCleanup!.resolve();
   await expect
     .poll(async () => (await readHostState(host)).largeFileCleanup)
-    .toEqual({ state: "completed", clearedFiles: 1, clearedBytes: large });
+    .toEqual({
+      state: "completed",
+      clearedFiles: 1,
+      clearedBytes: large,
+      freeSpaceDelta: expect.any(Number),
+    });
   pendingCleanup = null;
   await host.harness.callRpc("startClearLargeFiles", { hostId: null });
   expect(pendingCleanup).toBeNull();
@@ -924,6 +954,7 @@ it("deletes only large files from archived threads on scanned online machines, k
     state: "completed",
     clearedFiles: 1,
     clearedBytes: large,
+    freeSpaceDelta: expect.any(Number),
   });
   expect(
     await host.harness.callRpc("clearLargeFiles", { hostId: null }),
@@ -1106,6 +1137,9 @@ it("keeps cleanup available during a scan and leaves cleared storage out of its 
   let gate: Promise<void> | null = null;
   let release = () => {};
 
+  let cacheCalls = 0;
+  let free = 5000;
+
   const host = createStorageTestHost({
     pluginId: "storage-retention",
     experimental_hostEntry: true,
@@ -1113,7 +1147,13 @@ it("keeps cleanup available during a scan and leaves cleared storage out of its 
       if (call.method === "homeDirectory") return "/missing-home";
 
       if (call.method === "capacity")
-        return { totalBytes: 10000, freeBytes: 5000 };
+        return { totalBytes: 10000, freeBytes: free };
+
+      if (call.method === "inspectCaches") {
+        cacheCalls++;
+
+        return [{ name: "npm downloads", allocatedBytes: 111, error: null }];
+      }
 
       if (call.method === "measure") {
         await gate;
@@ -1135,8 +1175,11 @@ it("keeps cleanup available during a scan and leaves cleared storage out of its 
         };
       }
 
-      if (call.method === "discardLargeFiles")
+      if (call.method === "discardLargeFiles") {
+        free -= 50;
+
         return { removed: [{ name: "thr_old", sizeBytes: 600, count: 1 }] };
+      }
 
       if (call.method === "discard")
         return {
@@ -1176,20 +1219,33 @@ it("keeps cleanup available during a scan and leaves cleared storage out of its 
     gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await host.harness.callRpc("scanHost", { hostId: "host_test" });
+    expect(cacheCalls).toBe(0);
+    await host.harness.callRpc("scanHost", {
+      hostId: "host_test",
+      includeCaches: true,
+    });
     expect((await status()).scan.state).toBe("scanning");
     await host.harness.callRpc("startClearLargeFiles", {
       hostId: "host_test",
     });
     await expect
       .poll(async () => (await status()).largeFileCleanup)
-      .toEqual({ state: "completed", clearedFiles: 1, clearedBytes: 600 });
+      .toEqual({
+        state: "completed",
+        clearedFiles: 1,
+        clearedBytes: 600,
+        freeSpaceDelta: -50,
+      });
     await host.harness.callRpc("clearThread", { threadId: "thr_live" });
     expect((await status()).scan.state).toBe("scanning");
     release();
     await expect.poll(async () => (await status()).scan.state).toBe("idle");
     expect((await status()).report).toMatchObject({
       threadsWithStorageCount: 1,
+      insights: {
+        caches: [{ name: "npm downloads", allocatedBytes: 111 }],
+        changes: [{ threadDelta: -1600 }],
+      },
       archivedLargeFiles: { threadCount: 0, fileCount: 0, bytes: 0 },
       largestThreads: [{ threadId: "thr_old", sizeBytes: 400 }],
     });

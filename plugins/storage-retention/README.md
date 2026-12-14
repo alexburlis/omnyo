@@ -49,6 +49,34 @@ idle owners and consumers, and a complete unchanged tree. It preserves payloads
 and revokes previous cleanup permission and snapshots. In-flight or quarantined
 allocations cannot be reanchored. A changed preview must be inspected again.
 
+## Reading a machine scan
+
+Use **Rescan with developer caches** on one machine or run
+`omnyo storage usage --machine HOST_ID --rescan --caches`. Read the result
+with `omnyo storage usage --machine HOST_ID` after the scan finishes. Regular
+scans skip these caches. The optional scan measures default npm, pnpm and
+Gradle cache locations and, on macOS, React Native and Xcode compiler caches.
+Custom locations may be missing. Each reader has a four-second deadline and
+a 100,000-entry limit. An incomplete result shows an error. Cache sizes
+describe allocated space and never authorize cleanup. Shared blocks, links
+and live consumers can reduce what you could recover.
+
+Each successful scan updates a small history in the machine's existing scan
+record. The next scan drops samples older than eight days. The report compares
+the last scan with its predecessor and with readings taken 24–30 hours and
+7 days to 7 days 6 hours earlier, when available. It shows the actual dates,
+changes in available disk space, growth in project thread files and increases
+in caches measured both times. It does not attribute unrelated disk writes
+to a project. A change to the storage root or total volume size starts a new
+history. No new timer runs. Below 10% available space the report suggests
+checking capacity before a large build.
+
+For background cleanup of archived thread files and large files, compare
+the bytes cleared with the observed change in available space. Concurrent
+writes, delayed removal and snapshots can make these differ. A failed
+capacity reading leaves the change unknown. Managed cleanup groups holds
+by reason. A recorded snapshot can outlive its payload.
+
 ## Housekeeping
 
 The Housekeeping section shows durable maintenance runs and their per-stage
@@ -265,3 +293,8 @@ threads without a unique location in the saved machine scans remain queued and
 recheck the inventory hourly without warning on every thread event. Scan the
 relevant machine to make its storage discoverable; manual clearing still reports
 an unresolved location rather than guessing a machine.
+
+Manual scans, including developer cache scans, only measure storage. Scheduled
+and checkout-triggered reconciliation own development cleanup. Growth reports
+retain the latest successful measurement for each cache in each six-hour
+window and show its actual timestamp.

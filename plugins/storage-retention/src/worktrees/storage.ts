@@ -97,7 +97,7 @@ function scanAllocatedFolder(nativeRequire: NodeJS.Require) {
       const directory = directories.pop()!;
       const directoryStat = lstatSync(directory);
 
-      if (!directoryStat.isDirectory())
+      if (!directoryStat.isDirectory() || directoryStat.dev !== root.dev)
         throw new Error("Folder changed during storage scan");
       const directoryBytes = directoryStat.blocks * 512;
 

@@ -1,3 +1,4 @@
+import { appendSample, historySchema, insights } from "./insights.js";
 import { randomUUID } from "node:crypto";
 import {
   developerStorageRoot,
@@ -51,6 +52,7 @@ type Project = Awaited<
 >[number];
 
 const cachedScanSchema = z.object({
+  history: historySchema.optional(),
   scannedAt: z.number(),
   developerStorage: developerStorageScanSchema.nullable().default(null),
   disk: diskCapacitySchema.nullable().default(null),
@@ -786,6 +788,9 @@ export function createStorage(
       hostId,
       scannedAt: scan.scannedAt,
       disk: scan.disk,
+      insights: scan.history
+        ? insights(scan.history, new Map(projects.map((p) => [p.id, p.name])))
+        : undefined,
       activeThreadBytes: sum(
         owned.filter((entry) => entry.thread.archivedAt === null),
       ),
@@ -1064,16 +1069,37 @@ export function createStorage(
     return [...found.values()];
   }
 
-  async function scanHost({ hostId }: { hostId: string }) {
-    await startScan(hostId);
+  async function scanHost({
+    hostId,
+    includeCaches,
+  }: {
+    hostId: string;
+    includeCaches?: boolean;
+  }) {
+    await startScan(hostId, includeCaches);
 
     return host({ hostId });
   }
 
-  async function startScan(hostId: string) {
+  const reconcileAfterScan = new Set<string>();
+
+  async function startScan(
+    hostId: string,
+    includeCaches = false,
+    reconcile = false,
+  ) {
     await requireHost(hostId, true);
 
-    if (scans.get(hostId)?.state === "scanning") return;
+    if (reconcile) reconcileAfterScan.add(hostId);
+
+    if (scans.get(hostId)?.state === "scanning") {
+      if (includeCaches)
+        throw new Error(
+          "Wait for the current scan to finish before including developer caches.",
+        );
+
+      return;
+    }
 
     const removal: Removal = {
       entries: new Set(),
@@ -1098,16 +1124,12 @@ export function createStorage(
 
         const environments = await readLeftoverEnvironments(allEnvironments);
 
-        const homeDirectory = await worker.call("homeDirectory", null, {
-          hostId,
-          signal: lifecycle.signal,
-        });
+        const options = { hostId, signal: lifecycle.signal };
 
-        const disk = await worker.call(
-          "capacity",
-          { path: rootPath },
-          { hostId, signal: lifecycle.signal },
-        );
+        const [homeDirectory, disk] = await Promise.all([
+          worker.call("homeDirectory", null, options),
+          worker.call("capacity", { path: rootPath }, options),
+        ]);
 
         const measured = new Map<string, MeasuredTarget>();
 
@@ -1172,12 +1194,32 @@ export function createStorage(
 
         const root = measured.get(rootPath);
 
-        const developerStorage = await measureDeveloperStorage(
-          hostId,
-          homeDirectory,
-          allEnvironments,
-          projects,
-        );
+        const rows =
+          root?.outcome === "measured"
+            ? root.children?.filter((entry) => isStorageEntry(entry.name))
+            : null;
+
+        const [developerStorage, caches, owners] = await Promise.all([
+          measureDeveloperStorage(
+            hostId,
+            homeDirectory,
+            allEnvironments,
+            projects,
+          ),
+          includeCaches
+            ? worker.call("inspectCaches", null, {
+                ...options,
+                timeoutMs: 15000,
+              })
+            : null,
+          readThreadsById(
+            api,
+            rows?.filter((row) => !row.empty).map((row) => row.name) ?? [],
+            lifecycle.signal,
+          ),
+        ]);
+
+        lifecycle.signal.throwIfAborted();
 
         scans.delete(hostId);
 
@@ -1189,12 +1231,7 @@ export function createStorage(
             name,
             ...total,
           })),
-          entries:
-            root?.outcome === "measured"
-              ? (root.children ?? []).filter((entry) =>
-                  isStorageEntry(entry.name),
-                )
-              : [],
+          entries: rows ?? [],
           worktrees: environments.flatMap((env) => {
             const entry =
               env.path === null ? undefined : measured.get(env.path);
@@ -1212,7 +1249,34 @@ export function createStorage(
           externalWorktrees: externals,
         };
 
-        store(hostId, withoutRemoved(scan, removal));
+        const result = withoutRemoved(scan, removal);
+        const sizes = new Map<string, number>();
+
+        for (const entry of result.entries) {
+          const owner = owners.get(entry.name);
+
+          if (owner)
+            sizes.set(
+              owner.projectId,
+              (sizes.get(owner.projectId) ?? 0) + entry.sizeBytes,
+            );
+        }
+
+        result.history = appendSample(
+          read(hostId)?.history,
+          rootPath,
+          disk.totalBytes,
+          {
+            at: scan.scannedAt,
+            free: disk.freeBytes,
+            caches,
+            threads: rows
+              ? result.entries.reduce((sum, e) => sum + e.sizeBytes, 0)
+              : null,
+            projects: rows ? [...sizes] : null,
+          },
+        );
+        store(hostId, result);
         completed = true;
       } catch (error) {
         if (!lifecycle.signal.aborted) {
@@ -1226,7 +1290,8 @@ export function createStorage(
       } finally {
         if (scanRemovals.get(hostId) === removal) scanRemovals.delete(hostId);
 
-        if (completed) void cleanDevelopmentStorage(hostId);
+        if (reconcileAfterScan.delete(hostId) && completed)
+          void cleanDevelopmentStorage(hostId);
       }
     });
   }
@@ -1323,74 +1388,113 @@ export function createStorage(
     }
   }
 
-  async function clearLargeFilesOn(
-    hostId: string,
-    reserved: (() => void) | null = null,
-  ) {
-    const release = reserved ?? (await acquire(hostId));
+  async function clearLargeFilesOn(hostId: string) {
+    await requireHost(hostId, true);
+    const cached = read(hostId);
 
-    try {
-      await requireHost(hostId, true);
-      const cached = read(hostId);
+    if (!cached)
+      throw new Error("Scan the machine before clearing large files");
+    const rootPath = await storageRoot(hostId);
+    const names = cached.largeFiles.map((entry) => entry.name);
+    let fileCount = 0;
+    let bytes = 0;
 
-      if (!cached)
-        throw new Error("Scan the machine before clearing large files");
-      const rootPath = await storageRoot(hostId);
-      const names = cached.largeFiles.map((entry) => entry.name);
-      let fileCount = 0;
-      let bytes = 0;
+    for (let offset = 0; offset < names.length; offset += 100) {
+      lifecycle.signal.throwIfAborted();
+      const candidates = names.slice(offset, offset + 100);
 
-      for (let offset = 0; offset < names.length; offset += 100) {
-        lifecycle.signal.throwIfAborted();
-        const candidates = names.slice(offset, offset + 100);
+      const [byId, workspaces] = await Promise.all([
+        readThreadsById(api, candidates, lifecycle.signal),
+        workspaceEntries(hostId, rootPath),
+      ]);
 
-        const [byId, workspaces] = await Promise.all([
-          readThreadsById(api, candidates, lifecycle.signal),
-          workspaceEntries(hostId, rootPath),
-        ]);
+      const batch = candidates.filter((name) => {
+        const thread = byId.get(name);
 
-        const batch = candidates.filter((name) => {
-          const thread = byId.get(name);
-
-          return (
-            thread !== undefined &&
-            clearableArchived(thread) &&
-            workspaces(name) === undefined
-          );
-        });
-
-        if (batch.length === 0) continue;
-
-        const { removed } = await worker.call(
-          "discardLargeFiles",
-          {
-            rootPath,
-            names: batch,
-            minBytes: LARGE_FILE_MIN_BYTES,
-          },
-          { hostId, timeoutMs: 30 * 60_000, signal: lifecycle.signal },
+        return (
+          thread !== undefined &&
+          clearableArchived(thread) &&
+          workspaces(name) === undefined
         );
+      });
 
-        forget(hostId, {
-          largeFiles: new Set(removed.map((entry) => entry.name)),
-        });
+      if (batch.length === 0) continue;
 
-        for (const entry of removed) {
-          fileCount += entry.count;
-          bytes += entry.sizeBytes;
-        }
+      const { removed } = await worker.call(
+        "discardLargeFiles",
+        {
+          rootPath,
+          names: batch,
+          minBytes: LARGE_FILE_MIN_BYTES,
+        },
+        { hostId, timeoutMs: 30 * 60_000, signal: lifecycle.signal },
+      );
+
+      forget(hostId, {
+        largeFiles: new Set(removed.map((entry) => entry.name)),
+      });
+
+      for (const entry of removed) {
+        fileCount += entry.count;
+        bytes += entry.sizeBytes;
       }
-
-      return { fileCount, bytes };
-    } finally {
-      release();
     }
+
+    return { fileCount, bytes };
   }
 
   async function clearArchivedFiles({ hostId }: { hostId: string }) {
     await requireHost(hostId, true);
 
-    return clearArchivedFilesOn(hostId, await acquire(hostId), null);
+    const release = await acquire(hostId);
+
+    try {
+      return await clearArchivedFilesOn(hostId, null);
+    } finally {
+      release();
+    }
+  }
+
+  async function observeCleanup<T>(
+    hostId: string,
+    release: () => void,
+    work: () => Promise<T>,
+  ) {
+    async function capacity() {
+      try {
+        const path = await storageRoot(hostId);
+
+        const disk = await worker.call(
+          "capacity",
+          { path },
+          { hostId, signal: lifecycle.signal, timeoutMs: 3000 },
+        );
+
+        return { path, ...disk };
+      } catch {
+        return null;
+      }
+    }
+
+    try {
+      const before = await capacity();
+
+      const result = await work();
+
+      const after = before ? await capacity() : null;
+
+      const freeSpaceDelta =
+        before &&
+        after &&
+        before.path === after.path &&
+        before.totalBytes === after.totalBytes
+          ? after.freeBytes - before.freeBytes
+          : null;
+
+      return { result, freeSpaceDelta };
+    } finally {
+      release();
+    }
   }
 
   async function startClearArchivedFiles({ hostId }: { hostId: string }) {
@@ -1421,21 +1525,26 @@ export function createStorage(
         });
         changed();
 
-        const result = await clearArchivedFilesOn(
+        const { result, freeSpaceDelta } = await observeCleanup(
           hostId,
           release,
-          (count, bytes) => {
-            clearedThreads = count;
-            clearedBytes = bytes;
-            archivedFileCleanups.set(hostId, {
-              state: "running",
-              clearedThreads,
-              clearedBytes,
-            });
-          },
+          () =>
+            clearArchivedFilesOn(hostId, (count, bytes) => {
+              clearedThreads = count;
+              clearedBytes = bytes;
+              archivedFileCleanups.set(hostId, {
+                state: "running",
+                clearedThreads,
+                clearedBytes,
+              });
+            }),
         );
 
-        archivedFileCleanups.set(hostId, { state: "completed", ...result });
+        archivedFileCleanups.set(hostId, {
+          state: "completed",
+          ...result,
+          freeSpaceDelta,
+        });
       } catch (error) {
         if (!lifecycle.signal.aborted)
           archivedFileCleanups.set(hostId, {
@@ -1454,29 +1563,22 @@ export function createStorage(
 
   async function clearArchivedFilesOn(
     hostId: string,
-    release: () => void,
     progress: ((count: number, bytes: number) => void) | null,
   ) {
-    try {
-      const cached = read(hostId);
+    const cached = read(hostId);
 
-      if (!cached)
-        throw new Error(
-          "Scan the machine before clearing archived thread files",
-        );
+    if (!cached)
+      throw new Error("Scan the machine before clearing archived thread files");
 
-      const removed = await discard(
-        hostId,
-        await storageRoot(hostId),
-        cached.entries,
-        progress,
-        "archived",
-      );
+    const removed = await discard(
+      hostId,
+      await storageRoot(hostId),
+      cached.entries,
+      progress,
+      "archived",
+    );
 
-      return { clearedThreads: removed.count, clearedBytes: removed.bytes };
-    } finally {
-      release();
-    }
+    return { clearedThreads: removed.count, clearedBytes: removed.bytes };
   }
 
   async function removeDevInstances(
@@ -1637,9 +1739,16 @@ export function createStorage(
             startedAt: Date.now(),
           });
           changed();
-          const result = await clearLargeFilesOn(target, release);
+
+          const { result, freeSpaceDelta } = await observeCleanup(
+            target,
+            release,
+            () => clearLargeFilesOn(target),
+          );
+
           largeFileCleanups.set(target, {
             state: "completed",
+            freeSpaceDelta,
             clearedFiles: result.fileCount,
             clearedBytes: result.bytes,
           });
@@ -1667,7 +1776,8 @@ export function createStorage(
     let clearedBytes = 0;
 
     for (const target of targets) {
-      const cleared = await clearLargeFilesOn(target);
+      const release = await acquire(target);
+      const cleared = await clearLargeFilesOn(target).finally(release);
       clearedFiles += cleared.fileCount;
       clearedBytes += cleared.bytes;
     }
@@ -1703,7 +1813,7 @@ export function createStorage(
           pendingDevelopmentCleanups.delete(next);
 
           try {
-            if (read(next) === null) await startScan(next);
+            if (read(next) === null) await startScan(next, false, true);
             else await removeMissingDevelopment(next, await acquire(next));
           } catch (error) {
             if (!lifecycle.signal.aborted)
@@ -1762,7 +1872,7 @@ export function createStorage(
   async function reconcileHostDevelopmentStorage(hostId: string) {
     try {
       if (lifecycle.signal.aborted || !(await devCleanupEnabled())) return;
-      await startScan(hostId);
+      await startScan(hostId, false, true);
     } catch (error) {
       if (!lifecycle.signal.aborted)
         api.log.warn(
@@ -1780,7 +1890,7 @@ export function createStorage(
 
     return trackJob(async () => {
       try {
-        if (await devCleanupEnabled()) await scanAll();
+        if (await devCleanupEnabled()) await scanAll(true);
       } catch (error) {
         if (!lifecycle.signal.aborted)
           api.log.warn(
@@ -1792,16 +1902,13 @@ export function createStorage(
     });
   }
 
-  async function scanAll() {
+  async function scanAll(reconcile = false) {
     lifecycle.signal.throwIfAborted();
     const machines = await api.sdk.hosts.list({ type: "persistent" });
 
     for (const machine of machines)
-      if (
-        machine.status === "connected" &&
-        scans.get(machine.id)?.state !== "scanning"
-      )
-        await startScan(machine.id);
+      if (machine.status === "connected")
+        await startScan(machine.id, false, reconcile);
 
     return hosts();
   }
