@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import { canSend, transition, type Note, type PickerState } from "../picker-state";
+import { canSend, reviewAction, transition, type Note, type PickerState } from "../picker-state";
 import { destination, prepareBatch } from "../submission";
+import { serializeDraft } from "../draft";
 import { selectionSvg } from "../screenshot";
 
 const sampleSelection = {
@@ -197,7 +198,7 @@ test("a failed upload prevents partial submission", async () => {
         throw new Error("offline");
       },
     }),
-    /offline/,
+    /screenshot #1/,
   );
 });
 
@@ -223,4 +224,97 @@ test("the image source freezes visible content without fields, private markup or
   );
   const editable = doc.createElement("textarea");
   assert.throws(() => selectionSvg(editable), /Private/);
+});
+
+test("a long review points to the exact missing comment and failed screenshot before sending", async () => {
+  const notes: Note[] = Array.from({ length: 22 }, (_, index) => ({
+    ...sampleDraft,
+    id: 100 + index * 2,
+    comment: index === 12 ? "   " : `Change ${index + 1}`,
+    screenshot: index === 20 ? { kind: "failed" } : sampleDraft.screenshot,
+  }));
+
+  const review: PickerState = { kind: "editing", notes, active: notes[21].id };
+  assert.deepEqual(reviewAction(review.notes), { kind: "comment", number: 13, id: notes[12].id });
+  assert.equal(transition(review, { type: "send" }), review);
+  const updated = transition(review, { type: "comment", id: notes[12].id, text: "Filled" });
+  assert.deepEqual(reviewAction(updated.notes), { kind: "failed", number: 21, id: notes[20].id });
+  assert.equal(transition(updated, { type: "send" }), updated);
+  const ready = transition(updated, { type: "exclude", id: notes[20].id });
+  assert.deepEqual(reviewAction(ready.notes), { kind: "send" });
+  const sending = transition(ready, { type: "send" });
+  assert.equal(sending.kind, "sending");
+  assert.equal(sending.notes.length, notes.length);
+  assert.equal(sending.notes[20].comment, "Change 21");
+
+  const request = await prepareBatch(sending.notes, route, {
+    save: async ({ capturedAt }) => ({ id: "snap", capturedAt }),
+    upload: async ({ clientFile }) => ({ type: "localImage", path: clientFile.name }),
+  });
+
+  assert.equal(request.input.filter((part) => part.type === "localImage").length, 21);
+  const first = request.input[0];
+  assert(first?.type === "text");
+  assert.deepEqual(
+    first.text.split("\n").slice(0, 22),
+    notes.map((note, i) => `${i + 1}. ${i === 12 ? "Filled" : note.comment}`),
+  );
+});
+
+test("capture and pending comment actions track row numbers after removal", () => {
+  const waiting = transition(batch, { type: "comment", id: 2, text: "Align" });
+  assert.deepEqual(reviewAction(waiting.notes), { kind: "capturing", number: 2, id: 2 });
+  const remaining = transition(waiting, { type: "remove", id: 1 });
+  assert.deepEqual(reviewAction(remaining.notes), { kind: "capturing", number: 1, id: 2 });
+  assert.deepEqual(reviewAction([]), { kind: "empty" });
+});
+
+test("draft export preserves unsent comments, click snapshots and screenshot states without live elements", () => {
+  const review = transition(batch, { type: "capture", id: 2, result: { kind: "failed" } });
+  const draft = JSON.parse(serializeDraft(review, route.config));
+  assert.deepEqual(draft, {
+    version: 1,
+    kind: "editing",
+    active: 2,
+    config: route.config,
+    notes: [
+      {
+        id: 1,
+        comment: sampleDraft.comment,
+        snapshot: sampleDraft.snapshot,
+        screenshot: sampleDraft.screenshot,
+      },
+      { id: 2, comment: "", snapshot: second.snapshot, screenshot: { kind: "failed" } },
+    ],
+  });
+  assert.equal(transition(review, { type: "send" }), review);
+});
+
+test("a failed batch drains in-flight work and identifies the broken screenshot", async () => {
+  let active = 0;
+  let peak = 0;
+  let started = 0;
+  const notes = Array.from({ length: 22 }, (_, i) => ({ ...sampleDraft, id: i + 1 }));
+  await assert.rejects(
+    prepareBatch(notes, route, {
+      save: async (snapshot) => {
+        active++;
+        peak = Math.max(peak, active);
+        started++;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        active--;
+
+        return { id: "snap", capturedAt: snapshot.capturedAt };
+      },
+      upload: async ({ clientFile }) => {
+        if (clientFile.name === "customizer-2.png") throw new Error("offline");
+
+        return { type: "localImage", path: clientFile.name };
+      },
+    }),
+    /screenshot #2/,
+  );
+  assert.equal(active, 0);
+  assert(peak > 1 && peak <= 4);
+  assert(started < notes.length);
 });

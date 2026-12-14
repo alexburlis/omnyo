@@ -29,7 +29,14 @@ import {
   type DefaultsState,
   type SaveStatus,
 } from "./defaults-state";
-import { canSend, transition, type Note, type PickerState } from "./picker-state";
+import {
+  reviewAction,
+  transition,
+  type Note,
+  type PickerState,
+  type ReviewAction,
+} from "./picker-state";
+import { downloadDraft } from "./draft";
 import {
   captureSelection,
   classifyCustomizerRoute,
@@ -44,7 +51,7 @@ import {
   type RuntimeDiagnosticsCollector,
 } from "./snapshot";
 import { captureScreenshot } from "./screenshot";
-import { destination, prepareBatch } from "./submission";
+import { destination, PreparationError, prepareBatch } from "./submission";
 import "./app.css";
 
 const icon = "self-improvement/improve";
@@ -521,6 +528,25 @@ function NoteEditor({ note, disabled }: { note: Note; disabled: boolean }) {
   );
 }
 
+function ReviewFeedback({ action, active }: { action: ReviewAction; active: number }) {
+  if (action.kind === "empty" || action.kind === "send") return null;
+
+  return (
+    <div role="status" className="flex items-center justify-between gap-2 text-xs">
+      {action.kind === "comment"
+        ? `Add a comment to change #${action.number}.`
+        : action.kind === "failed"
+          ? `Screenshot #${action.number} failed.`
+          : `Capturing screenshot #${action.number}…`}
+      {action.id !== active && (
+        <Button size="xs" variant="soft" onClick={() => dispatch({ type: "edit", id: action.id })}>
+          Go to #{action.number}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function Review({
   picker,
   defaults,
@@ -534,11 +560,12 @@ function Review({
   const rpc = useRpc<typeof rpcContract>();
   const navigate = experimental_useAppNavigate();
   const { notes } = picker;
+  const action = reviewAction(notes);
   const busy = picker.kind === "sending";
   const route = defaults.kind === "loaded" ? destination(defaults.config, defaults.targets) : null;
 
   async function send() {
-    if (!route || state !== picker || busy || !canSend(notes)) return;
+    if (!route || state !== picker || busy || action.kind !== "send") return;
     dispatch({ type: "send" });
     let thread: Awaited<ReturnType<typeof sdk.threads.spawn>>;
 
@@ -549,9 +576,10 @@ function Review({
       });
 
       thread = await sdk.threads.spawn(request);
-    } catch {
+    } catch (error) {
       dispatch({ type: "failed" });
-      toast.error("Couldn’t start a chat. Your comments are still here.");
+      const reason = error instanceof PreparationError ? error.message : "Couldn’t start a chat.";
+      toast.error(`${reason} Your comments are still here.`);
 
       return;
     }
@@ -596,9 +624,7 @@ function Review({
                     <span className="block truncate font-medium">{name}</span>
                     {!active && (
                       <span className="block truncate text-xs text-muted-foreground">
-                        {note.screenshot.kind === "failed"
-                          ? "Review screenshot"
-                          : note.comment.trim() || "Add a comment"}
+                        {note.comment.trim() || "Add a comment"}
                       </span>
                     )}
                   </span>
@@ -642,6 +668,7 @@ function Review({
           </Button>
         </div>
       )}
+      <ReviewFeedback action={action} active={picker.active} />
       <div className="flex items-center justify-between gap-2">
         <Button
           variant="ghost"
@@ -651,7 +678,7 @@ function Review({
         >
           <Icon name="Plus" aria-hidden className="size-4" /> Pick next
         </Button>
-        <Button size="sm" disabled={!route || busy || !canSend(notes)} onClick={send}>
+        <Button size="sm" disabled={!route || busy || action.kind !== "send"} onClick={send}>
           {busy ? "Sending…" : notes.length === 1 ? "Send change" : `Send ${notes.length} changes`}
         </Button>
       </div>
@@ -706,6 +733,23 @@ function Overlay() {
               onClick={() => dispatch({ type: "edit", id: notes[notes.length - 1].id })}
             >
               Review ({notes.length})
+            </Button>
+          )}
+          {notes.length > 0 && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7"
+              aria-label="Download draft with comments, screenshots and diagnostics"
+              onClick={() => {
+                try {
+                  downloadDraft(picker, defaults.kind === "loaded" ? defaults.config : null);
+                } catch {
+                  toast.error("Couldn’t download the draft. Keep this window open.");
+                }
+              }}
+            >
+              <Icon name="Download" aria-hidden className="size-4" />
             </Button>
           )}
           <Button

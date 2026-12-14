@@ -19,6 +19,53 @@ type Services = {
   }) => Promise<{ type: string; path: string }>;
 };
 
+export class PreparationError extends Error {}
+
+async function uploadScreenshot(
+  shot: Note["screenshot"],
+  number: number,
+  projectId: string,
+  upload: Services["upload"],
+) {
+  if (shot.kind !== "ready") return null;
+  const bytes = Uint8Array.from(atob(shot.url.split(",")[1]), (c) => c.charCodeAt(0));
+
+  const image = await upload({
+    projectId,
+    clientFile: new File([bytes], `customizer-${number}.png`, { type: "image/png" }),
+  });
+
+  if (image.type !== "localImage" || !image.path) throw new Error("Screenshot upload failed.");
+
+  return image.path;
+}
+
+async function prepareChange(note: Note, number: number, projectId: string, services: Services) {
+  const [saved, image] = await Promise.allSettled([
+    services.save(note.snapshot),
+    uploadScreenshot(note.screenshot, number, projectId, services.upload),
+  ]);
+
+  if (saved.status === "rejected") {
+    throw new PreparationError(`Couldn’t save the snapshot for change #${number}.`, {
+      cause: saved.reason,
+    });
+  }
+
+  if (image.status === "rejected") {
+    throw new PreparationError(`Couldn’t upload screenshot #${number}.`, { cause: image.reason });
+  }
+
+  return {
+    comment: note.comment,
+    selection: note.snapshot.selection,
+    snapshot: saved.value,
+    imagePath: image.value,
+  };
+}
+
+const CHANGES_IN_FLIGHT = 4;
+
 export async function prepareBatch(
   notes: Note[],
   { target, config }: Destination,
@@ -26,35 +73,21 @@ export async function prepareBatch(
 ) {
   if (!canSend(notes)) throw new Error("Finish reviewing your changes.");
 
-  const parts = await Promise.all(
-    notes.map(async (note, index) => {
-      const { snapshot, screenshot } = note;
-      const number = index + 1;
+  const parts: Parameters<typeof batchInput>[0] = [];
 
-      const [saved, image] = await Promise.all([
-        services.save(snapshot),
-        screenshot.kind === "ready"
-          ? services.upload({
-              projectId: target.projectId,
-              clientFile: new File(
-                [Uint8Array.from(atob(screenshot.url.split(",")[1]), (c) => c.charCodeAt(0))],
-                `customizer-${number}.png`,
-                { type: "image/png" },
-              ),
-            })
-          : null,
-      ]);
+  // Drain a failed group before unlocking the draft for edits or a retry.
+  for (let start = 0; start < notes.length; start += CHANGES_IN_FLIGHT) {
+    const group = notes.slice(start, start + CHANGES_IN_FLIGHT);
 
-      if (image && image.type !== "localImage") throw new Error("Screenshot upload failed.");
+    const results = await Promise.allSettled(
+      group.map((note, i) => prepareChange(note, start + i + 1, target.projectId, services)),
+    );
 
-      return {
-        comment: note.comment,
-        selection: snapshot.selection,
-        snapshot: saved,
-        imagePath: image?.path ?? null,
-      };
-    }),
-  );
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+      parts.push(result.value);
+    }
+  }
 
   return {
     projectId: target.projectId,
