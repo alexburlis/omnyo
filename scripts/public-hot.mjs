@@ -459,7 +459,12 @@ async function main() {
   const out = await realpath(resolve(values.out));
   requireOutsideCheckout(out);
   await withBuildQueue(
-    { label: "public-hot", cwd: root, preemptible: !values.publish },
+    {
+      label: "public-hot",
+      cwd: root,
+      build: Boolean(values.prepare),
+      preemptible: !values.publish,
+    },
     async () => {
       await requireMain(commit);
       await requirePublicHotDesktopBaseline(root, baseCommit);

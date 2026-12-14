@@ -150,6 +150,12 @@ export function managedCliCommands(service: ManagedService) {
           description:
             "Enable or disable automatic purge after a fresh seven-day holding period",
         },
+        "budget-scope": {
+          type: "enum",
+          values: ["shared", "machine"],
+          description:
+            "Apply the quarantine budget across all machines or separately on each machine",
+        },
         "budget-bytes": {
           type: "integer",
           min: 1,
@@ -185,6 +191,7 @@ export function managedCliCommands(service: ManagedService) {
           const changed =
             options.mode !== undefined ||
             options["automatic-expiry"] !== undefined ||
+            options["budget-scope"] !== undefined ||
             options["budget-bytes"] !== undefined;
 
           if (!changed && !options.save) return state;
@@ -195,6 +202,7 @@ export function managedCliCommands(service: ManagedService) {
               options["automatic-expiry"] === undefined
                 ? state.policy.automaticExpiry
                 : options["automatic-expiry"] === "true",
+            budgetScope: options["budget-scope"] ?? state.policy.budgetScope,
             quarantineBudgetBytes:
               options["budget-bytes"] ?? state.policy.quarantineBudgetBytes,
           };

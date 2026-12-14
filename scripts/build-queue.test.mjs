@@ -603,3 +603,37 @@ test("dead owner lock and dead queued tickets are automatically reaped", async (
   assert.equal(finalStatus.owner, null);
   assert.deepEqual(finalStatus.waiting, []);
 });
+
+test("a local reserve blocks builds before launch and leaves checks available", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-reserve-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queueDir = join(root, "queue");
+  const env = { OMNYO_DATA_DIR: root };
+  await writeFile(
+    join(root, "storage-admission.json"),
+    JSON.stringify({
+      minimumFreeBytes: Number.MAX_SAFE_INTEGER - 1024,
+      buildExpectedBytes: 1024,
+    }),
+  );
+  const marker = [process.execPath, "-e", "console.log('ran')"];
+
+  for (const [options, command] of [
+    [["--build"], marker],
+    [[], [join(root, "turbo"), "run", "build"]],
+    [[], [join(root, "pnpm"), "install"]],
+    [
+      [],
+      [join(root, "pnpm"), "--filter", "desktop", "run", "desktop:build:win"],
+    ],
+  ]) {
+    const result = await runQueued(queueDir, options, command, env);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Storage admission needs 9007199254740991/u);
+    assert.equal(result.stdout, "");
+  }
+
+  const check = await runQueued(queueDir, ["--label", "build"], marker, env);
+  assert.equal(check.code, 0, check.stderr);
+  assert.equal(check.stdout.trim(), "ran");
+});

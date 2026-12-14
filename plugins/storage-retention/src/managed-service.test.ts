@@ -149,6 +149,7 @@ async function fixture(
     homeDirectory,
     now: () => clock,
     inspectProcesses: async () => ({ kind: "idle" }),
+    volumeIdentity: async () => null,
     fault: options.fault,
   });
 
@@ -897,6 +898,22 @@ it.each(["offline", "inventory-unavailable"])(
   },
 );
 
+it("holds an approved batch on a missing inventory without repeating a full host scan", async () => {
+  const f = await fixture();
+  const item = await f.release(await f.allocate());
+  await f.peer(false);
+  await f.service.request({ action: "review", ...adminExact(item) });
+  f.calls.length = 0;
+  const result = await f.service.reconcile();
+  expect(f.calls.filter((name) => name === "managedList")).toHaveLength(1);
+  expect(f.calls).not.toContain("managedTransition");
+  expect(result.allocations[0]?.hold?.message).toContain("host_peer (offline)");
+  expect(result.failures).toContainEqual({
+    hostId: "host_peer",
+    message: "offline",
+  });
+});
+
 it("resumes the same approval after reconnect with fresh owner and global capacity checks", async () => {
   const f = await fixture();
   const allocated = await f.allocate();
@@ -919,6 +936,32 @@ it("resumes the same approval after reconnect with fresh owner and global capaci
   expect(f.factReads).toContain(OWNER);
   expect(state.failures).toEqual([]);
   expect((await f.service.state()).failures).toEqual([]);
+});
+
+it("reserves shared capacity for an interrupted quarantine until the host reconciles it", async () => {
+  const f = await fixture();
+  const allocated = await f.allocate();
+  await fs.writeFile(path.join(allocated.path, "output.txt"), "fixture");
+  const item = await f.release(allocated);
+  await f.peer(true, [
+    {
+      ...item,
+      id: "00000000-0000-4000-8000-000000000001",
+      hostId: "host_peer",
+      phase: "quarantine-intent",
+      snapshot: { ...item.snapshot!, logicalBytes: 10 * 1024 ** 3 },
+    },
+  ]);
+
+  const result = await f.service.request({
+    action: "review",
+    ...adminExact(item),
+  });
+
+  expect(result.allocations[0]?.phase).toBe("approved");
+  expect(result.allocations[0]?.hold?.message).toContain("budget is full");
+  expect(f.calls).not.toContain("managedTransition");
+  await expect(fs.stat(item.path)).resolves.toBeDefined();
 });
 
 it("keeps the same approval held when reconnect reveals a full shared budget", async () => {
@@ -1733,4 +1776,99 @@ it("resolves an interrupted rename before checking active owner admission and pe
   await expect(fs.stat(recovered.path)).rejects.toMatchObject({
     code: "ENOENT",
   });
+});
+
+it("holds a missing proposal without spending its approval or failing unrelated work", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 100000,
+  });
+  const missing = await f.release(await f.allocate());
+
+  const other = await f.release(
+    await f.allocate("keep-until-released", OWNER, "other"),
+  );
+
+  const moved = missing.path + "-moved";
+  await fs.rename(missing.path, moved);
+  const state = await f.service.reconcile();
+  expect(state.failures).toEqual([]);
+  expect(state.allocations.find((x) => x.id === missing.id)).toMatchObject({
+    phase: "proposed",
+    reviewedAt: null,
+    grant: missing.grant,
+    snapshot: missing.snapshot,
+    hold: { code: "path-missing" },
+  });
+  expect(state.allocations.find((x) => x.id === other.id)?.phase).toBe(
+    "quarantined",
+  );
+  await expect(fs.stat(missing.path)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(fs.stat(moved)).resolves.toBeDefined();
+  f.restart();
+  expect(
+    (await f.service.state()).allocations.find((x) => x.id === missing.id)?.hold
+      ?.code,
+  ).toBe("path-missing");
+});
+
+it("yields between records before the hard deadline and resumes at the next allocation", async () => {
+  const f = await fixture();
+  const first = await f.allocate();
+  const second = await f.allocate("keep-until-released", OWNER, "second");
+  const items = [first, second].sort((a, b) => a.id.localeCompare(b.id));
+  f.factReads.length = 0;
+
+  const timer = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => (f.factReads.length ? 18_000 : 0));
+
+  try {
+    expect((await f.service.reconcile()).failures).toEqual([]);
+    expect(
+      await f.host.api.storage.kv.get("managed-cleanup.reconcile-cursor.v1"),
+    ).toBe(`${HOST}/${items[0]!.id}`);
+    f.factReads.length = 0;
+    expect((await f.service.reconcile()).failures).toEqual([]);
+    expect(
+      await f.host.api.storage.kv.get("managed-cleanup.reconcile-cursor.v1"),
+    ).toBe(`${HOST}/${items[1]!.id}`);
+  } finally {
+    timer.mockRestore();
+  }
+});
+
+it("reports incomplete inventory instead of denying the native owner identity", async () => {
+  const f = await fixture();
+  const item = await f.allocate();
+  f.offline();
+  await expect(f.inspect(item)).rejects.toThrow("inventory");
+});
+
+it("enforces the full local budget independently of offline peers only after explicit selection", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 5,
+    budgetScope: "machine",
+  });
+  await f.peer(false);
+
+  for (const key of ["one", "two"]) {
+    const item = await f.allocate("keep-until-released", OWNER, key);
+    await fs.writeFile(path.join(item.path, "output"), "12345");
+    await f.release(item);
+    const state = await f.service.reconcile();
+    const result = state.allocations.find((x) => x.id === item.id)!;
+    expect(state.failures).toContainEqual({
+      hostId: "host_peer",
+      message: "offline",
+    });
+    expect(result.phase).toBe(key === "one" ? "quarantined" : "approved");
+
+    if (key === "two") expect(result.hold?.message).toContain("budget is full");
+  }
 });

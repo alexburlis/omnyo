@@ -161,12 +161,15 @@ it("requires policy preview compare-and-set and accepts only exact bounded purge
           "managed-policy",
           "--automatic-expiry",
           "true",
+          "--budget-scope",
+          "machine",
         ])
       ).exitCode,
     ).toBe(0);
     expect(f.requests[0]).toEqual({
       action: "policy-preview",
       policy: {
+        budgetScope: "machine",
         mode: "review",
         automaticExpiry: true,
         quarantineBudgetBytes: defaultManagedPolicy.quarantineBudgetBytes,

@@ -470,6 +470,7 @@ it.runIf(process.platform === "darwin")(
     expect(preview.stages).toContain("docker-kasten");
     expect(preview.stages).toContain("runtime-discovery");
     expect(preview.stages).not.toContain("cold-cache");
+    expect(preview.stages).not.toContain("developer-cache");
     await fs.appendFile(policyPath, "changed = true\n");
     await expect(
       native.adapterAdopt({
@@ -492,7 +493,10 @@ it.runIf(process.platform === "darwin")(
       retainWorker: () => ({ dispose() {} }),
     });
 
+    await fs.appendFile(source.policyPath, "\n# omnyo:developer-cache-v1\n");
     const preview = await native.adapterPreview(source);
+    expect(preview.stages).toContain("developer-cache");
+    expect(preview.stages).not.toContain("cold-cache");
     expect(Object.keys(preview.bindings.helpers)).toHaveLength(17);
     expect(Object.keys(preview.bindings.configuration)).toEqual([
       "review-policy.toml",

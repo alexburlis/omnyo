@@ -21,6 +21,9 @@ async function fixture(t, outcome = "passed") {
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, "scripts/lib"), { recursive: true });
   await mkdir(join(root, "bin"));
+  const admission = "packages/process-utils/src/storage-admission.mjs";
+  await mkdir(dirname(join(root, admission)), { recursive: true });
+  await copyFile(join(source, "..", admission), join(root, admission));
   await mkdir(join(root, "packages/example/test"), { recursive: true });
   await copyFile(
     join(source, "test-modes.mjs"),

@@ -85,6 +85,7 @@ export const managedPolicySchema = z
     automaticExpiry: z.boolean(),
     expiryEnabledAt: z.number().nonnegative().nullable(),
     quarantineBudgetBytes: z.number().int().positive(),
+    budgetScope: z.enum(["shared", "machine"]).optional(),
   })
   .strict();
 

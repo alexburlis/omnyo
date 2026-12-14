@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { MANAGED_HOLDING_MS } from "./managed-contract.js";
@@ -37,6 +38,60 @@ describe("managed allocation conservation", () => {
           path.join(fixture.options.dataDir, "managed-cleanup", "requests"),
         ),
       ).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("collects multiple bounded manifest pages without publishing partial inventory", async () => {
+    const fixture = await managedFixture();
+
+    try {
+      const first = await fixture.allocate();
+
+      const directory = path.join(
+        fixture.options.dataDir,
+        "managed-cleanup",
+        "allocations",
+      );
+
+      const manifest = JSON.parse(
+        await fs.readFile(path.join(directory, `${first.id}.json`), "utf8"),
+      );
+
+      const ids = Array.from({ length: 64 }, () => randomUUID());
+      await Promise.all(
+        ids.map((id) =>
+          fs.writeFile(
+            path.join(directory, `${id}.json`),
+            JSON.stringify({ ...manifest, id }),
+          ),
+        ),
+      );
+
+      const reads = vi.spyOn(fs, "readFile");
+
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockImplementation(() => reads.mock.calls.length * 50);
+
+      try {
+        const items = await fixture.host.managedList();
+        expect(items.map((entry) => entry.id).sort()).toEqual(
+          [first.id, ...ids].sort(),
+        );
+        expect(clock()).toBeGreaterThan(2000);
+        clock.mockImplementation(() => reads.mock.calls.length * 600);
+        await expect(fixture.host.managedList()).rejects.toThrow(
+          "metadata bound",
+        );
+      } finally {
+        clock.mockRestore();
+        reads.mockRestore();
+      }
+
+      await fs.writeFile(path.join(directory, `${first.id}.json`), "{");
+      await expect(fixture.host.managedList()).rejects.toThrow();
     } finally {
       await fixture.cleanup();
     }

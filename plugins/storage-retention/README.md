@@ -24,9 +24,20 @@ CLI histories and Antigravity conversations. A conversation ID alone cannot
 establish exclusive use. If the host is offline or cleanup fails,
 Omnyo retains the deletion record and retries before purging history.
 
-The v1 Mac adapter now skips its mixed cold-cache stage. It also targeted
-archived chats and provider history without a deletion record. Other stages
-still run within their budgets. Existing receipts remain readable.
+The Mac adapter skips the old mixed cold-cache stage because it included
+archived chats and provider history. An administrator can adopt an adapter
+that supports the separate `developer-cache` stage by adding the exact line
+`# omnyo:developer-cache-v1` to its policy before preview and adoption.
+Check that the stage appears in the preview. The helper must restrict this
+stage to rebuildable developer caches. Existing receipts remain readable.
+
+The optional `storage-admission.json` in the local Omnyo data directory
+sets two positive integer byte counts. `minimumFreeBytes` is the minimum
+headroom after a managed scratch allocation or a queued build on that volume.
+`buildExpectedBytes` estimates build space. Larger job-specific reserves
+still apply. Use `--build` before the queue separator for custom build commands.
+Admission checks available space at the start. Concurrent writers can still
+consume it. Status, cleanup, and recovery remain available.
 
 Managed scratch records the volume UUID and directory inode on macOS, so a device
 number change after remount does not change its identity. Existing records without

@@ -614,6 +614,12 @@ export function createManagedHost(options: ManagedHostOptions) {
   }
 
   function hold(manifest: Manifest, error: unknown) {
+    if (hasCode(error, "ENOENT"))
+      error = new Held(
+        "path-missing",
+        "A required allocation path is missing. The recorded snapshot is preserved pending inspection.",
+      );
+
     manifest.hold = {
       code: error instanceof Held ? error.code : "inspection-failed",
       message:
@@ -1035,33 +1041,69 @@ export function createManagedHost(options: ManagedHostOptions) {
   async function list(_input: null = null, signal?: AbortSignal) {
     const installation = await initialize();
     const result: ManagedAllocation[] = [];
-    const started = Date.now();
-    let bytes = 0;
+    const deadline = Date.now() + 15_000;
     const directory = await fs.opendir(manifestsRoot);
+    const page: string[] = [];
+    let bytes = 0;
 
-    for await (const entry of directory) {
+    function checkBudget(pageDeadline: number) {
       signal?.throwIfAborted();
 
-      if (!entry.name.endsWith(".json")) continue;
-
-      if (result.length >= 2000 || Date.now() - started > 2000)
+      if (Date.now() > pageDeadline)
         throw new Error(
           "The complete allocation list exceeded its metadata bound; no partial list is returned. Individual allocation inspection remains available.",
         );
-
-      const allocation = project(
-        await load(entry.name.slice(0, -5)),
-        installation,
-      );
-
-      bytes += Buffer.byteLength(JSON.stringify(allocation));
-
-      if (bytes > 4 * 1024 * 1024)
-        throw new Error(
-          "The complete allocation list exceeded its response bound; no partial list is returned. Individual allocation inspection remains available.",
-        );
-      result.push(allocation);
     }
+
+    async function readPage() {
+      const pageDeadline = Math.min(deadline, Date.now() + 2000);
+
+      for (let offset = 0; offset < page.length; offset += 4) {
+        checkBudget(pageDeadline);
+
+        const batch = await Promise.all(
+          page.slice(offset, offset + 4).map(async (id) => {
+            const manifest = await load(id);
+
+            if (manifest.id !== id)
+              throw new Error("The allocation manifest identity changed.");
+
+            return project(manifest, installation);
+          }),
+        );
+
+        for (const allocation of batch) {
+          bytes += Buffer.byteLength(JSON.stringify(allocation));
+
+          if (bytes > 4 * 1024 * 1024)
+            throw new Error(
+              "The complete allocation list exceeded its response bound; no partial list is returned. Individual allocation inspection remains available.",
+            );
+          result.push(allocation);
+        }
+
+        checkBudget(pageDeadline);
+      }
+
+      page.length = 0;
+    }
+
+    for await (const entry of directory) {
+      checkBudget(deadline);
+
+      if (!entry.name.endsWith(".json")) continue;
+
+      if (result.length + page.length >= 2000)
+        throw new Error(
+          "The complete allocation list exceeded its metadata bound.",
+        );
+      page.push(entry.name.slice(0, -5));
+
+      if (page.length === 32) await readPage();
+    }
+
+    await readPage();
+    checkBudget(deadline);
 
     return result.sort(
       (left, right) =>
@@ -1238,11 +1280,28 @@ export function createManagedHost(options: ManagedHostOptions) {
 
       if (authority.grant === null)
         throw new Error("Review cannot replace a missing native owner grant.");
-      const observed = await fresh(manifest, installation, signal);
-      assertDeclaration(manifest, observed);
+      let observed: Capture;
 
-      if (observed.snapshot.digest !== manifest.phase.capture.snapshot.digest)
-        throw new Error("The allocation changed; its release must be renewed.");
+      try {
+        observed = await fresh(manifest, installation, signal);
+        assertDeclaration(manifest, observed);
+
+        if (observed.snapshot.digest !== manifest.phase.capture.snapshot.digest)
+          throw new Held(
+            "snapshot-changed",
+            "The allocation changed; its release must be renewed.",
+          );
+      } catch (error) {
+        signal?.throwIfAborted();
+
+        if (!(error instanceof Held) && !hasCode(error, "ENOENT")) throw error;
+        hold(manifest, error);
+        await save(manifest);
+
+        return project(manifest, installation);
+      }
+
+      signal?.throwIfAborted();
 
       const reviewed = {
         kind: "granted",

@@ -3,6 +3,7 @@ import {
   hasHousekeepingBudget,
 } from "./housekeeping-budget.js";
 import { randomUUID } from "node:crypto";
+import type { ManagedState } from "./managed-contract.js";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
@@ -42,7 +43,10 @@ function stage(
 
 export function createHousekeepingService(
   api: PluginApi,
-  options: { reconcileManaged: () => Promise<unknown>; now?: () => number },
+  options: {
+    reconcileManaged: () => Promise<Pick<ManagedState, "failures">>;
+    now?: () => number;
+  },
 ) {
   const worker = api.hosts.experimental_client({
     contract: housekeepingHostContract,
@@ -212,8 +216,17 @@ export function createHousekeepingService(
               "Managed scratch is inspected through its existing managed status. Preview does not reconcile or remove it.",
             );
           else {
-            await options.reconcileManaged();
-            outcome = stage(name, "complete");
+            const { failures } = await options.reconcileManaged();
+            outcome =
+              failures.length === 0
+                ? stage(name, "complete")
+                : stage(
+                    name,
+                    "held",
+                    `Managed reconciliation reported ${failures.length} ${failures.length === 1 ? "failure" : "failures"}. Check managed inventory and host availability.`,
+                    null,
+                    null,
+                  );
           }
         } else {
           const otherOwner = (await records()).some(

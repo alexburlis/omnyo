@@ -37,6 +37,7 @@ async function fixture(
     loseTempReceipt?: boolean;
     slowCachePreview?: boolean;
     slowManaged?: boolean;
+    managedFailures?: { hostId: string; message: string }[];
     lostStartResponse?: boolean;
     gated?: boolean;
     legacyPrune?: boolean;
@@ -227,13 +228,17 @@ async function fixture(
 
   await host.api.storage.kv.set("managed-cleanup.policy.v1", settings);
 
+  const reconcileManaged = async () => {
+    managed++;
+
+    if (options.slowManaged) clock += 20_000;
+
+    return { failures: options.managedFailures ?? [] };
+  };
+
   let service = createHousekeepingService(host.api, {
     now: () => clock,
-    reconcileManaged: async () => {
-      managed++;
-
-      if (options.slowManaged) clock += 20_000;
-    },
+    reconcileManaged,
   });
 
   return {
@@ -258,11 +263,7 @@ async function fixture(
       const replacement = await host.harness.reload((api) => {
         service = createHousekeepingService(api, {
           now: () => clock,
-          reconcileManaged: async () => {
-            managed++;
-
-            if (options.slowManaged) clock += 20_000;
-          },
+          reconcileManaged,
         });
       });
 
@@ -342,6 +343,31 @@ it("coalesces simultaneous starts and recovers a lost response with the original
   expect(await f.host.api.storage.kv.get("managed-cleanup.policy.v1")).toEqual(
     f.settings,
   );
+});
+
+it("reports an incomplete global managed inventory as held without leaking host details", async () => {
+  const f = await fixture({
+    managedFailures: [
+      { hostId: "host_test", message: "inventory-unavailable" },
+      { hostId: "host_peer", message: "Private host details" },
+    ],
+  });
+
+  await f.service.run({
+    hostId: "host_test",
+    budget: { ...defaultHousekeepingBudget },
+  });
+  await f.closed;
+  const run = (await f.service.status()).hosts[0]?.lastRun;
+  expect(run?.state).toBe("held");
+  const stage = run?.stages.find((entry) => entry.name === "managed-scratch");
+  expect(stage).toMatchObject({
+    state: "held",
+    items: null,
+    bytes: null,
+    reason: expect.stringContaining("2 failures"),
+  });
+  expect(JSON.stringify(stage)).not.toContain("Private host details");
 });
 
 it("preview never removes or registers external policy and uses the supported bounded prune path", async () => {

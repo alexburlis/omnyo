@@ -45,6 +45,7 @@ function bytes(value: number) {
 function policyDraft(policy: ManagedPolicy): ManagedPolicyDraft {
   return {
     mode: policy.mode,
+    budgetScope: policy.budgetScope,
     automaticExpiry: policy.automaticExpiry,
     quarantineBudgetBytes: policy.quarantineBudgetBytes,
   };
@@ -412,6 +413,7 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                   >
                     <span className="block text-sm font-medium">
                       Quarantine budget (GiB)
+                      {draft.budgetScope === "machine" ? " per machine" : ""}
                     </span>
                     <span className="block text-xs text-muted-foreground">
                       A full quarantine holds new cleanup; it never evicts
