@@ -119,6 +119,7 @@ async function fixture(
   let peerConnected = true;
   let peerAllocations: ManagedAllocation[] = [];
   let inventoryFailure = false;
+  let localListFailure = false;
   const unavailable = new Set<string>();
   const factReads: string[] = [];
   let listed: ManagedAllocation[] | null = null;
@@ -149,6 +150,7 @@ async function fixture(
     homeDirectory,
     now: () => clock,
     inspectProcesses: async () => ({ kind: "idle" }),
+    volumeIdentity: async () => null,
     fault: options.fault,
   });
 
@@ -179,7 +181,15 @@ async function fixture(
             return peerAllocations;
           }
 
-          return listed ?? native.managedList();
+          if (localListFailure && call.input === null)
+            throw new Error("Full list exceeded its metadata bound.");
+
+          return (
+            listed ??
+            native.managedList(
+              managedHostContract.managedList.input.parse(call.input),
+            )
+          );
         case "managedOwnerDecision": {
           const input = managedHostContract.managedOwnerDecision.input.parse(
             call.input,
@@ -423,6 +433,9 @@ async function fixture(
         HOST,
         "host_peer",
       ]);
+    },
+    failLocalList(failed = true) {
+      localListFailure = failed;
     },
     failInventory() {
       inventoryFailure = true;
@@ -871,6 +884,29 @@ it("rejects stale snapshots and cancellation before mutation, and exposes offlin
   const state = await f.service.state();
   expect(state.failures[0]?.message).toContain("offline");
   expect(state.allocations).toEqual([]);
+});
+
+it("keeps owner operations scoped when the machine inventory is too large", async () => {
+  const f = await fixture();
+  const item = await f.allocate();
+  f.failLocalList();
+  expect((await f.service.reconcile()).failures).toContainEqual({
+    hostId: HOST,
+    message: "inventory-unavailable",
+  });
+  await expect(f.inspect(item, OTHER)).rejects.toThrow(
+    "does not own or consume",
+  );
+  expect((await f.release(item)).phase).toBe("proposed");
+  f.failLocalList(false);
+  expect((await f.service.state()).failures).toEqual([]);
+});
+
+it("distinguishes an unavailable machine from a confirmed ownership mismatch", async () => {
+  const f = await fixture();
+  const item = await f.allocate();
+  f.offline();
+  await expect(f.inspect(item)).rejects.toThrow("inventory is unavailable");
 });
 
 it.each(["offline", "inventory-unavailable"])(

@@ -12,6 +12,39 @@ import {
 } from "./managed-test-fixture.js";
 
 describe("managed allocation conservation", () => {
+  it("looks up one allocation without reading unrelated broken records or refreshing snapshots", async () => {
+    const fixture = await managedFixture();
+
+    try {
+      const item = await fixture.allocate();
+      const brokenId = "88c98341-9005-455f-b4f3-7819571354f6";
+      await fs.writeFile(
+        path.join(
+          fixture.options.dataDir,
+          "managed-cleanup",
+          "allocations",
+          brokenId + ".json",
+        ),
+        "{",
+      );
+      await expect(fixture.host.managedList()).rejects.toThrow();
+      expect(await fixture.host.managedList({ id: item.id })).toEqual([item]);
+      expect(
+        await fixture.host.managedList({
+          id: "e968d561-2277-4a75-96bf-48c0f855f751",
+        }),
+      ).toEqual([]);
+      await expect(
+        fixture.host.managedList({ id: brokenId }),
+      ).rejects.toThrow();
+      await expect(
+        fixture.host.managedList({ id: "../installation" }),
+      ).rejects.toThrow();
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   it("refuses real filesystem overcommit before reserving an allocation", async () => {
     const fixture = await managedFixture();
 

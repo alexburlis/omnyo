@@ -462,6 +462,7 @@ export function createManagedService(
   async function collect(
     signal: AbortSignal = disposal.signal,
     includePreviousFailures = true,
+    lookup: { id: string } | null = null,
   ): Promise<ManagedState> {
     active(signal);
 
@@ -492,7 +493,7 @@ export function createManagedService(
             return { hostId, items: [], error: "offline" };
 
           try {
-            const items = await worker.call("managedList", null, {
+            const items = await worker.call("managedList", lookup, {
               hostId,
               signal,
             });
@@ -523,7 +524,12 @@ export function createManagedService(
 
     const mergedFailures = [
       ...failures,
-      ...(includePreviousFailures ? previous.failures : []),
+      ...(includePreviousFailures
+        ? previous.failures.filter(
+            ({ message }) =>
+              message !== "offline" && message !== "inventory-unavailable",
+          )
+        : []),
     ];
 
     return {
@@ -1080,7 +1086,11 @@ export function createManagedService(
       if (thread.id !== ctx.threadId || thread.projectId !== ctx.projectId)
         throw new Error("The native owner context does not match the chat.");
       await observeOwner(thread, workHold(thread, thread.work) === null);
-      const state = await collect(signal);
+
+      const state =
+        "id" in parsed
+          ? await collect(signal, false, { id: parsed.id })
+          : await collect(signal);
 
       if (parsed.action === "list")
         return {
@@ -1123,18 +1133,30 @@ export function createManagedService(
         return { ...state, allocations: [item] };
       }
 
-      const found = state.allocations.find(
-        (item) =>
-          item.id === parsed.id &&
-          (item.ownerThreadId === ctx.threadId ||
-            item.consumers.some(
-              (consumer) => consumer.threadId === ctx.threadId,
-            )),
-      );
+      const participates = (item: ManagedAllocation) =>
+        item.id === parsed.id &&
+        (item.ownerThreadId === ctx.threadId ||
+          item.consumers.some(
+            (consumer) => consumer.threadId === ctx.threadId,
+          ));
 
-      if (found === undefined)
+      const found = state.allocations.find(participates);
+
+      if (found === undefined) {
+        if (
+          state.failures.length > 0 &&
+          !state.allocations.some((item) => item.id === parsed.id)
+        )
+          throw new Error(
+            "Allocation inventory is unavailable on one or more machines. Ownership could not be verified.",
+          );
         throw new Error("This chat does not own or consume the allocation.");
+      }
+
       const item = await read(found.hostId, found.id, signal);
+
+      if (!participates(item))
+        throw new Error("This chat does not own or consume the allocation.");
 
       if (parsed.action === "inspect") return { ...state, allocations: [item] };
 

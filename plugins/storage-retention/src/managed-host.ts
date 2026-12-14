@@ -1032,36 +1032,62 @@ export function createManagedHost(options: ManagedHostOptions) {
     });
   }
 
-  async function list(_input: null = null, signal?: AbortSignal) {
+  async function list(input: { id: string } | null, signal?: AbortSignal) {
     const installation = await initialize();
+    signal?.throwIfAborted();
+
+    if (input !== null) {
+      try {
+        return [project(await load(input.id), installation)];
+      } catch (error) {
+        if (hasCode(error, "ENOENT")) return [];
+        throw error;
+      }
+    }
+
     const result: ManagedAllocation[] = [];
     const started = Date.now();
     let bytes = 0;
     const directory = await fs.opendir(manifestsRoot);
+    const batch: string[] = [];
 
-    for await (const entry of directory) {
+    function checkBounds() {
       signal?.throwIfAborted();
 
-      if (!entry.name.endsWith(".json")) continue;
-
-      if (result.length >= 2000 || Date.now() - started > 2000)
+      if (result.length + batch.length > 2000 || Date.now() - started > 10_000)
         throw new Error(
           "The complete allocation list exceeded its metadata bound; no partial list is returned. Individual allocation inspection remains available.",
         );
+    }
 
-      const allocation = project(
-        await load(entry.name.slice(0, -5)),
-        installation,
+    async function flush() {
+      const items = await Promise.all(
+        batch.map(async (id) => project(await load(id), installation)),
       );
 
-      bytes += Buffer.byteLength(JSON.stringify(allocation));
+      checkBounds();
 
-      if (bytes > 4 * 1024 * 1024)
-        throw new Error(
-          "The complete allocation list exceeded its response bound; no partial list is returned. Individual allocation inspection remains available.",
-        );
-      result.push(allocation);
+      for (const allocation of items) {
+        bytes += Buffer.byteLength(JSON.stringify(allocation));
+
+        if (bytes > 4 * 1024 * 1024)
+          throw new Error(
+            "The complete allocation list exceeded its response bound; no partial list is returned. Individual allocation inspection remains available.",
+          );
+        result.push(allocation);
+      }
+
+      batch.length = 0;
     }
+
+    for await (const entry of directory) {
+      if (entry.name.endsWith(".json")) batch.push(entry.name.slice(0, -5));
+      checkBounds();
+
+      if (batch.length === 4) await flush();
+    }
+
+    if (batch.length) await flush();
 
     return result.sort(
       (left, right) =>
@@ -1870,8 +1896,8 @@ export function createManagedHost(options: ManagedHostOptions) {
     managedReanchor: reanchor,
     managedAllocate: allocate,
     managedInspect: inspect,
-    managedList: (_input: null = null, signal?: AbortSignal) =>
-      serialize(() => list(_input, signal)),
+    managedList: (input: { id: string } | null = null, signal?: AbortSignal) =>
+      serialize(() => list(input, signal)),
     managedOwnerDecision: ownerDecision,
     managedReview: review,
     managedTransition: transition,
