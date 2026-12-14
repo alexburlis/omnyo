@@ -1,6 +1,7 @@
 import { inspectProfileSource } from "./profile-package.js";
 import golden from "../workflow-fixtures/weekly-content-feed.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
+import { assertJsonLimits } from "./workflow-package-data.js";
 import { inspectWorkflowPackage } from "./workflow-package.js";
 
 const pkg = {
@@ -97,6 +98,27 @@ describe("portable workflow package", () => {
     await expect(inspect(input)).rejects.toThrow();
   });
 
+  it("preserves quoted text and literal backslashes in package values", async () => {
+    const value = 'Read "draft" from C:\\notes\\{weekly}[0].';
+
+    const result = await inspect({
+      ...pkg,
+      inputs: [{ ...pkg.inputs[0], default: value }],
+    });
+
+    expect(result.package.inputs[0]?.default).toBe(value);
+  });
+
+  it("accepts 16 JSON levels and rejects a 17th", () => {
+    const text =
+      '{"entries":' + "[".repeat(15) + '"draft"' + "]".repeat(15) + "}";
+
+    expect(() => assertJsonLimits(text)).not.toThrow();
+    expect(() => assertJsonLimits("[" + text + "]")).toThrow(
+      "nesting exceeds 16 levels",
+    );
+  });
+
   it("rejects duplicate escaped JSON keys before canonicalization", async () => {
     const text = JSON.stringify(pkg).replace(
       '"revision":1',
@@ -147,6 +169,16 @@ const portable = (value: unknown) =>
   inspectProfileSource({ kind: "package", text: JSON.stringify(value) });
 
 describe("portable profiles", () => {
+  it("preserves profile IDs with hyphens, dots and colons", async () => {
+    const packageId = "triage--:ops._read-";
+    const result = await portable({ ...envelope, packageId });
+
+    expect(result.manifest.packageId).toBe(packageId);
+    await expect(
+      portable({ ...envelope, packageId: "triage:" }),
+    ).rejects.toThrow();
+  });
+
   it("pins components independently and leaves v1 strict", async () => {
     const first = await portable(envelope);
     const again = await portable(JSON.parse(first.text));

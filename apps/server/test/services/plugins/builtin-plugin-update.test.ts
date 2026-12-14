@@ -47,12 +47,22 @@ afterEach(async () => {
   for (const dispose of disposers.splice(0).reverse()) await dispose();
 });
 
-function files(
-  version: string,
-  source = `export default function plugin(api) {
+const builtinAppSources = {
+  "1.0.0": 'export default function app() { return "1.0.0"; }',
+  "1.0.1": 'export default function app() { return "1.0.1"; }',
+  "1.0.2": 'export default function app() { return "1.0.2"; }',
+};
+
+function builtinServerSource(version: string): string {
+  return `export default function plugin(api) {
     const schema = { "~standard": { version: 1, vendor: "fixture", validate: value => ({ value }) } };
     api.rpc.register({ version: { input: schema, output: schema } }, { version: () => ${JSON.stringify(version)} });
-  }`,
+  }`;
+}
+
+function files(
+  version: keyof typeof builtinAppSources,
+  source = builtinServerSource(version),
   engines = {},
 ) {
   return {
@@ -70,7 +80,7 @@ function files(
       },
     }),
     "dist/server.js": source,
-    "dist/app.js": `export default function app() { return ${JSON.stringify(version)}; }`,
+    "dist/app.js": builtinAppSources[version],
     "dist/server.meta.json": JSON.stringify({
       artifactFormatVersion: 2,
       sdkPackage: PLUGIN_SDK_PACKAGE_NAME,
@@ -437,7 +447,10 @@ it("replaces a public overlay with packaged bytes when the compiled runtime chan
   const id = "omnyo--fixture";
   const { bundledCandidate } = f.candidate();
 
-  async function expectLoadedPackage(service: PluginService, version: string) {
+  async function expectLoadedPackage(
+    service: PluginService,
+    version: keyof typeof builtinAppSources,
+  ) {
     const handler = service.getRpcHandler(id, "version");
 
     if (handler.outcome !== "found") throw new Error("Version RPC missing");
@@ -566,7 +579,7 @@ it("defers a public builtin update while a plugin caller is active", async () =>
   const f = await fixture();
   const id = "omnyo--fixture";
   const candidate = files("1.0.0");
-  candidate["dist/server.js"] = files("same-version patch")["dist/server.js"];
+  candidate["dist/server.js"] = builtinServerSource("same-version patch");
   const { bundledCandidate } = f.candidate(candidate);
   const handler = f.service.getRpcHandler(id, "version");
 

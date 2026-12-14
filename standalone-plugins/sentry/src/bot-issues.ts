@@ -1,9 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { PluginApi, BotSourceScope, BotSourceCall } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { SentryClient } from "./intake";
 
-const digest = (data: BotSourceCall | [string, string]) =>
+const digest = (data: BotSourceCall) =>
   createHash("sha256").update(JSON.stringify(data)).digest("hex");
 
 const issue = z.strictObject({
@@ -36,7 +36,11 @@ export function registerBotIssues(
 
     return {
       client: new SentryClient(apiOrigin, apiToken, transport),
-      revision: digest([apiOrigin, apiToken]),
+      // Bind receipts to the configured connection without serializing the token.
+      revision: createHmac("sha256", apiToken)
+        .update("omnyo:sentry:bot-issues:v1:")
+        .update(apiOrigin)
+        .digest("hex"),
     };
   }
 

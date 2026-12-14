@@ -956,12 +956,15 @@ it
 
             receiver.registerBotWake();
             let scans = 0;
+
+            const connection = {
+              apiOrigin: "https://sentry.io",
+              apiToken: "fixture",
+            };
+
             registerBotIssues(
               { ...sentry.api, experimental_botSources: registered.directory },
-              async () => ({
-                apiOrigin: "https://sentry.io",
-                apiToken: "fixture",
-              }),
+              async () => connection,
               async (raw) => {
                 const url = new URL(String(raw));
 
@@ -992,19 +995,28 @@ it
               },
             );
             registered.bind(row, row.id + "-build");
+            let receipt: unknown;
+
+            const sentryRpc = (method: string, input: unknown) =>
+              sentry.harness.callRpc(method, input, {
+                callerSurface: "plugin",
+                experimental_caller: {
+                  kind: "plugin",
+                  pluginId: "automations",
+                },
+                experimental_callerUser: null,
+              });
+
+            const readReceipt = () => sentryRpc("bot_issue_receipt", receipt);
+
             harness.sdk.stub(
               "plugins.callRpc",
               async ({ pluginId, method, input }) => {
                 expect(pluginId).toBe("sentry");
 
-                return sentry.harness.callRpc(method, input, {
-                  callerSurface: "plugin",
-                  experimental_caller: {
-                    kind: "plugin",
-                    pluginId: "automations",
-                  },
-                  experimental_callerUser: null,
-                });
+                if (method === "bot_issue_receipt") receipt = input;
+
+                return sentryRpc(method, input);
               },
             );
             db.prepare(
@@ -1119,6 +1131,13 @@ it
             expect(scans).toBe(2);
             expect(turns).toEqual([]);
             expect(records.all()).toHaveLength(1);
+            await expect(readReceipt()).resolves.toMatchObject([{ id: "71" }]);
+            connection.apiOrigin = "https://de.sentry.io";
+            await expect(readReceipt()).rejects.toThrow("current issue scan");
+            connection.apiOrigin = "https://sentry.io";
+            connection.apiToken = "rotated-fixture";
+            await expect(readReceipt()).rejects.toThrow("current issue scan");
+            expect(scans).toBe(2);
 
             return;
           } finally {

@@ -3,8 +3,8 @@ export const WORKFLOW_PACKAGE_MAX_BYTES = 256 * 1024;
 export function assertJsonLimits(source: string): void {
   const containers: (Set<string> | null)[] = [];
 
-  for (const match of source.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]]/gs)) {
-    const token = match[0];
+  for (let index = 0; index < source.length; index += 1) {
+    const token = source[index];
 
     if (token === "{" || token === "[") {
       if (containers.length === 16)
@@ -18,15 +18,23 @@ export function assertJsonLimits(source: string): void {
       continue;
     }
 
+    if (token !== '"') continue;
+    const start = index;
+    index += 1;
+
+    while (index < source.length && source[index] !== '"')
+      index += source[index] === "\\" ? 2 : 1;
+
+    if (index >= source.length) break;
     const members = containers.at(-1);
 
     if (!members) continue;
-    let end = match.index + token.length;
+    const end = index + 1;
 
-    while (/[ \t\r\n]/.test(source.charAt(end))) end += 1;
+    while (/[ \t\r\n]/.test(source.charAt(index + 1))) index += 1;
 
-    if (source.charAt(end) !== ":") continue;
-    const key: string = JSON.parse(token);
+    if (source[index + 1] !== ":") continue;
+    const key: string = JSON.parse(source.slice(start, end));
 
     if (members.has(key))
       throw new Error("Workflow package has a duplicate JSON key.");

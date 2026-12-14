@@ -226,6 +226,17 @@ function fixture() {
 }
 
 describe("Linear private intake", () => {
+  it("keeps a separate cursor for each OAuth client across restarts", async () => {
+    const f = fixture();
+    expect((await f.sync()).state).toBe("baseline");
+    f.access({ ...binding, oauthClientId: "second-app" });
+    expect((await f.sync()).state).toBe("baseline");
+    f.restart();
+    f.access(binding);
+    expect((await f.sync()).state).toBe("unchanged");
+    expect(f.observed).toEqual([]);
+  });
+
   it("baselines once, ignores unchanged edits, and reconciles a verified move across both routes after restart", async () => {
     const f = fixture();
     expect((await f.sync()).state).toBe("baseline");

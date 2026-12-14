@@ -20,7 +20,7 @@ const hash = z.string().regex(/^[a-f0-9]{64}$/);
 
 const id = z
   .string()
-  .regex(/^[a-z][a-z0-9_-]*(?:[.:-][a-z0-9_-]+)*$/)
+  .regex(/^[a-z][a-z0-9_-]*(?:[.:][a-z0-9_-]+)*$/)
   .max(128);
 
 const distinct = (ids: string[]) => new Set(ids).size === ids.length;

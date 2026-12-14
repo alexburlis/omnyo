@@ -112,8 +112,10 @@ export function active(config: Installation | null, now: number): config is Inst
   return config !== null && config.enabledAt <= now && config.expiresAt > now;
 }
 
+// This local SQLite key contains public identifiers only. Keep the OAuth
+// client ID distinct from the user ID when resuming an installation.
 export function scope(config: Installation) {
-  return digest(
+  return JSON.stringify([
     config.installationId,
     config.organizationId,
     config.connectionId,
@@ -125,5 +127,5 @@ export function scope(config: Installation) {
     config.audience,
     config.bindingRevision,
     config.projectId,
-  );
+  ]);
 }

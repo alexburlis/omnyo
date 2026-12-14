@@ -66,6 +66,9 @@ async function git(cwd: string, args: string[]): Promise<string> {
   return (await run("git", args, { cwd })).stdout.trim();
 }
 
+const updateFixtureSource = `import { version } from "./package.json";
+export default function plugin(api: any) { api.log.info(version); }`;
+
 async function commitPlugin(
   repo: string,
   version: string,
@@ -87,11 +90,7 @@ async function commitPlugin(
       },
     }),
   );
-  await writeFile(
-    join(repo, "server.ts"),
-    serverSource ??
-      `export default function plugin(api: any) { api.log.info(${JSON.stringify(version)}); }`,
-  );
+  await writeFile(join(repo, "server.ts"), serverSource ?? updateFixtureSource);
   await git(repo, ["add", "-A"]);
   await git(repo, ["commit", "-qm", version]);
 
@@ -1509,8 +1508,7 @@ describe("plugin update service and routes", () => {
       );
       await writeFile(
         join(nestedRoot, "server.ts"),
-        serverSource ??
-          `export default function plugin(api: any) { api.log.info(${JSON.stringify(version)}); }`,
+        serverSource ?? updateFixtureSource,
       );
       await git(repo, ["add", "-A"]);
       await git(repo, ["commit", "-qm", `nested ${version}`]);
