@@ -490,9 +490,11 @@ it("supports customizable non-CI notifications with issue and comment hydration"
 it("dispatches single-event auto-solve inside targetProjectId and propagates ciSuggestions & draft warning on PR creation", async () => {
   const smCalls: { method: string; input: unknown }[] = [];
   const hostCalls: { method: string; input: unknown }[] = [];
+  let cleanupCalls = 0;
 
   const { api, harness } = createFakePluginHost({
     sdk: {
+      subscribe: () => () => {},
       projects: {
         list: async () => [
           {
@@ -504,6 +506,7 @@ it("dispatches single-event auto-solve inside targetProjectId and propagates ciS
       },
       hosts: { list: async () => [{ id: "mac", name: "Mac", status: "connected" }] },
       system: { config: async () => ({ primaryHostId: "mac" }) },
+      threads: { list: async () => [] },
       environments: {
         list: async () => [
           {
@@ -614,6 +617,8 @@ it("dispatches single-event auto-solve inside targetProjectId and propagates ciS
       }
 
       if (call.method === "autoSolveCleanupWorktree") {
+        if (cleanupCalls++ === 0) throw new Error("Host timed out during removal");
+
         return { removed: true, preservedSha: "b".repeat(40) };
       }
 
@@ -668,6 +673,26 @@ it("dispatches single-event auto-solve inside targetProjectId and propagates ciS
         eventKey: "ci:acme/target:1:main:sha1",
       },
     });
+
+    const db = api.storage.database();
+    const now = new Date().toISOString();
+    db.prepare("INSERT INTO github_auto_attempts VALUES (?,?,?,?,?,?,?,?,?,?)").run(
+      "ghas_child1",
+      "ins_watcher",
+      "proj_omnyo",
+      "acme/target",
+      "ci:acme/target:1:main:sha1",
+      now.slice(0, 10),
+      "active",
+      JSON.stringify({
+        worktreePath: "/tmp/wt_target",
+        branch: "github/auto-target-1",
+        baseSha: "a".repeat(40),
+        cleanupOwner: { hostId: "mac", sourcePath: "/work/target" },
+      }),
+      now,
+      now,
+    );
 
     const prRes = await machineCall(
       harness,
@@ -735,26 +760,52 @@ it("dispatches single-event auto-solve inside targetProjectId and propagates ciS
 
     expect(mergeDenied).toEqual({ allowed: false });
 
-    const cleanupRes = await machineCall(
-      harness,
-      "autoSolveStart",
-      baseInvocation("cleanup", {
-        runId: "ghas_child1",
-        githubRepository: "acme/target",
-        targetHostId: "mac",
-        targetRepoPath: "/work/target",
-        worktreePath: "/tmp/wt_target",
-        branch: "github/auto-target-1",
-        lastOutcome: "pr-created",
-        prUrl: "https://github.com/acme/target/pull/12",
-      }),
-    );
+    const cleanupContext = {
+      runId: "ghas_child1",
+      githubRepository: "acme/target",
+      targetHostId: "mac",
+      targetRepoPath: "/work/target",
+      worktreePath: "/tmp/wt_target",
+      branch: "github/auto-target-1",
+      lastOutcome: "pr-created",
+      prUrl: "https://github.com/acme/target/pull/12",
+    };
 
-    expect(cleanupRes).toMatchObject({
+    const cleanup = (context = cleanupContext) =>
+      machineCall(harness, "autoSolveStart", baseInvocation("cleanup", context));
+
+    const attempt = () =>
+      z
+        .object({ state: z.string(), payload: z.string() })
+        .parse(
+          db
+            .prepare("SELECT state,payload FROM github_auto_attempts WHERE id=?")
+            .get("ghas_child1"),
+        );
+
+    expect(await cleanup({ ...cleanupContext, worktreePath: "/tmp/foreign" })).toMatchObject({
+      result: { type: "failed" },
+    });
+    expect(cleanupCalls).toBe(0);
+    expect(await cleanup()).toMatchObject({
+      result: {
+        type: "failed",
+        payload: { reason: expect.stringContaining("Host timed out during removal") },
+      },
+    });
+    expect(attempt().state).toBe("completed");
+    expect(JSON.parse(attempt().payload)).toMatchObject({ teardown: { status: "pending" } });
+    expect(await cleanup()).toMatchObject({
       status: "quiescent",
       result: { type: "result", outcome: "cleaned" },
     });
-    expect(hostCalls.some((item) => item.method === "autoSolveCleanupWorktree")).toBe(true);
+    expect(JSON.parse(attempt().payload)).toMatchObject({
+      teardown: {
+        status: "removed",
+        preservedSha: "b".repeat(40),
+      },
+    });
+    expect(cleanupCalls).toBe(2);
   } finally {
     await harness.lifecycle.dispose();
   }

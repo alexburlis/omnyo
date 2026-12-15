@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
-  killProcessesWithCwdUnder,
+  inspectDirectoryProcesses,
   resolveContainedPath,
 } from "@omnyo/process-utils";
 import {
@@ -83,9 +83,32 @@ export async function removeThreadStorage(args: {
     );
   }
 
+  const before = await fs.lstat(storagePath);
   await requireUnretained();
-  await killProcessesWithCwdUnder({ directories: [storagePath] });
+
+  if ((await inspectDirectoryProcesses(storagePath)).kind !== "idle")
+    throw new ExpectedCommandDispatchError(
+      "command_failed",
+      "Thread storage may still be in use",
+    );
   await requireUnretained();
+  const currentPath = await resolveThreadStoragePath(args);
+
+  if (currentPath === null) return;
+  const after = await fs.lstat(currentPath);
+
+  if (
+    currentPath !== storagePath ||
+    !before.isDirectory() ||
+    !after.isDirectory() ||
+    before.dev !== after.dev ||
+    before.ino !== after.ino ||
+    before.ctimeMs !== after.ctimeMs
+  )
+    throw new ExpectedCommandDispatchError(
+      "command_failed",
+      "Thread storage directory changed during cleanup",
+    );
   await fs.rm(storagePath, {
     recursive: true,
     force: args.missingDirectory === "ignore",

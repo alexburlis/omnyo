@@ -273,6 +273,23 @@ export function createService(api: PluginApi) {
     return false;
   }
 
+  async function handoffExpiryToken(rootId: string, ids: Set<string>) {
+    const { handoffDeletion } = await api.sdk.threads.childSummary({
+      threadId: rootId,
+    });
+
+    if (
+      !handoffDeletion ||
+      handoffDeletion.incomplete !== false ||
+      handoffDeletion.blockedReason ||
+      handoffDeletion.memberIds.length !== ids.size ||
+      !handoffDeletion.memberIds.every((id) => ids.has(id))
+    )
+      return undefined;
+
+    return handoffDeletion.expiryToken;
+  }
+
   async function candidates(policy: Policy, sweepCache?: SweepInspectionCache) {
     const now = Date.now();
     const threads = await readThreads(api);
@@ -317,6 +334,12 @@ export function createService(api: PluginApi) {
       }
 
       try {
+        if (
+          group.handoff &&
+          !(await handoffExpiryToken(group.rootId, new Set(group.memberIds)))
+        )
+          continue;
+
         if (!(await retainsStorage(group.memberIds, cache))) {
           uninspectableRoots.delete(group.rootId);
           deletions.push(group);
@@ -414,6 +437,25 @@ export function createService(api: PluginApi) {
 
             if (fresh === undefined) continue;
 
+            let handoffToken: string | undefined;
+
+            if (action === "delete") {
+              const ids = new Set(fresh.memberIds);
+
+              if (
+                candidate.handoff !== fresh.handoff ||
+                candidate.memberIds.length !== ids.size ||
+                !candidate.memberIds.every((id) => ids.has(id))
+              )
+                continue;
+
+              if (fresh.handoff) {
+                handoffToken = await handoffExpiryToken(fresh.rootId, ids);
+
+                if (!handoffToken) continue;
+              }
+            }
+
             if (
               action === "delete" &&
               (await retainsStorage(fresh.memberIds, sweepCache))
@@ -436,6 +478,7 @@ export function createService(api: PluginApi) {
               )
                 break;
               await api.sdk.threads.delete({
+                ...(handoffToken && { handoffToken }),
                 archivedBefore: Date.now() - current.deleteAfterDays * 86400000,
                 threadId: candidate.rootId,
                 childThreadsConfirmed: true,

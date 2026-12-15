@@ -84,6 +84,54 @@ function thread(
 }
 
 describe("retention eligibility", () => {
+  it.each([null, "missing"])(
+    "keeps a handoff without a live source (%s) and its lifecycle owner out of expiry",
+    (sourceThreadId) => {
+      const owner = thread("owner", { archivedAt: DAY });
+
+      const target = thread("target", {
+        archivedAt: DAY,
+        originKind: "handoff",
+        sourceThreadId,
+        lifecycleOwnerThreadId: owner.id,
+      });
+
+      const policy = { archiveAfterDays: null, deleteAfterDays: 2 };
+
+      expect(selectCandidates([owner, target], policy, NOW).delete).toEqual([]);
+      target.lifecycleOwnerThreadId = null;
+      expect(selectCandidates([target], policy, NOW).delete).toEqual([]);
+    },
+  );
+
+  it("expires completed handoffs together only when every segment is eligible, independent of forks", () => {
+    const source = thread("source", { archivedAt: DAY });
+
+    const next = thread("next", {
+      originKind: "handoff",
+      sourceThreadId: source.id,
+    });
+
+    const fork = thread("fork", {
+      originKind: "fork",
+      sourceThreadId: source.id,
+    });
+
+    const groups = () =>
+      selectCandidates(
+        [source, next, fork],
+        { archiveAfterDays: null, deleteAfterDays: 2 },
+        NOW,
+      ).delete;
+
+    expect(groups()).toEqual([]);
+    next.archivedAt = DAY;
+    expect(groups()).toMatchObject([
+      { memberIds: ["source", "next"], handoff: true },
+    ]);
+    source.pinnedAt = DAY;
+    expect(groups()).toEqual([]);
+  });
   it("keeps a whole archive group when a child, hidden source, or lifecycle dependent is recent, pinned or shelved", () => {
     for (const relationship of [
       "parentThreadId",
@@ -188,6 +236,87 @@ describe("retention eligibility", () => {
 });
 
 describe("retention plugin", () => {
+  it.each(["complete", "changed", "incomplete", "lost proof"])(
+    "rechecks the exact handoff set before expiry (%s)",
+    async (state) => {
+      let reads = 0;
+      const sourceId = state === "changed" ? "thr_other" : "thr_source";
+      const remove = vi.fn(async () => ({ ok: true as const }));
+
+      const host = retentionHost({
+        pluginId: "storage-retention",
+        sdk: {
+          threads: {
+            list: async () => [
+              makeThreadResponse({ id: "thr_source", archivedAt: 1 }),
+              makeThreadResponse({
+                id: "thr_next",
+                originKind: "handoff",
+                sourceThreadId: "thr_source",
+                archivedAt: 1,
+              }),
+            ],
+            childSummary: async () => {
+              reads++;
+
+              const incomplete =
+                state === "incomplete" ||
+                (state === "lost proof" && reads === 3);
+
+              return {
+                nonDeletedChildCount: 0,
+                unarchivedDescendantCount: 0,
+                handoffDeletion: {
+                  incomplete,
+                  token: "manual",
+                  ...(!incomplete && { expiryToken: "expiry" }),
+                  members: [
+                    {
+                      id: "thr_next",
+                      providerId: "claude-code",
+                      dependent: false,
+                    },
+                    { id: sourceId, providerId: "codex", dependent: false },
+                  ],
+                  memberIds: ["thr_next", sourceId],
+                  providers: ["codex", "claude-code"],
+                },
+              };
+            },
+            delete: remove,
+          },
+        },
+      });
+
+      try {
+        plugin(host.api);
+        await host.harness.callRpc("configure", {
+          archiveAfterDays: null,
+          deleteAfterDays: 2,
+        });
+        expect(
+          await host.harness.callRpc("preview", {
+            archiveAfterDays: null,
+            deleteAfterDays: 2,
+          }),
+        ).toMatchObject({
+          deleteCount: state === "changed" || state === "incomplete" ? 0 : 2,
+        });
+        await host.harness.runSchedule("retention");
+
+        if (state !== "complete") expect(remove).not.toHaveBeenCalled();
+        else
+          expect(remove).toHaveBeenCalledWith(
+            expect.objectContaining({
+              handoffToken: "expiry",
+              threadId: "thr_source",
+            }),
+          );
+      } finally {
+        await host.harness.dispose();
+      }
+    },
+  );
   it("defaults to no automatic archive or deletion, previews without mutation, and requires CLI confirmation", async () => {
     const host = retentionHost({
       pluginId: "storage-retention",

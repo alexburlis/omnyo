@@ -102,13 +102,10 @@ interface ArchiveThreadActionRequest {
 }
 
 interface DeleteThreadActionRequest {
+  handoffToken?: string | undefined;
   childThreadsConfirmed: boolean;
   closeDialog: () => void;
   thread: Thread;
-}
-
-interface ThreadActionContext {
-  childThreadCount: number;
 }
 
 interface ThreadExit {
@@ -152,16 +149,6 @@ interface PendingThreadShelve {
 const UNDO_TOAST_DURATION_MS = 10_000;
 
 const INSTANT_TOAST_CLASS_NAME = "omnyo-instant-toast";
-
-function deleteDialogTarget(
-  thread: Thread,
-  childThreadCount: number,
-  childSummaryLoaded = false,
-): ThreadDeleteDialogTarget {
-  return childThreadCount > 0
-    ? { thread, childThreadCount, childSummaryLoaded }
-    : { thread, childSummaryLoaded };
-}
 
 function captureSplitExitSnapshot(store: ReturnType<typeof useStore>) {
   const previousLayout = store.get(splitLayoutAtom);
@@ -334,37 +321,50 @@ export function ThreadActionsProvider({
     [closeRenameDialog, queryClient, recordRename, updateMutateAsync],
   );
 
-  const loadThreadActionContext = useCallback(
-    async (
-      thread: Thread,
-      signal: AbortSignal,
-    ): Promise<ThreadActionContext | null> => {
-      try {
-        const childSummary = await sdk.threads.childSummary({
-          signal,
-          threadId: thread.id,
-        });
-
-        if (signal.aborted) return null;
-
-        return {
-          childThreadCount: childSummary?.nonDeletedChildCount ?? 0,
-        };
-      } catch {
-        return null;
-      }
-    },
-    [],
-  );
-
-  const claimThreadActionContextAbortController =
-    useCallback((): AbortController => {
+  const openDeletionPreview = useCallback(
+    (thread: Thread, cachedCount: number, minimumCount = 0) => {
       threadActionContextAbortRef.current?.abort();
       const controller = new AbortController();
       threadActionContextAbortRef.current = controller;
+      openDeleteDialog({
+        thread,
+        childSummaryState: "loading",
+        ...(cachedCount > 0 && { childThreadCount: cachedCount }),
+      });
 
-      return controller;
-    }, []);
+      const update = (target: ThreadDeleteDialogTarget) => {
+        if (
+          controller.signal.aborted ||
+          threadActionContextAbortRef.current !== controller
+        )
+          return;
+        threadActionContextAbortRef.current = null;
+        setDeleteDialogTarget((current) =>
+          current?.thread.id === thread.id ? target : current,
+        );
+      };
+
+      void sdk.threads
+        .childSummary({ signal: controller.signal, threadId: thread.id })
+        .then(
+          ({ nonDeletedChildCount, handoffDeletion }) => {
+            const childThreadCount = Math.max(
+              minimumCount,
+              nonDeletedChildCount,
+            );
+
+            update({
+              thread,
+              childSummaryState: "ready",
+              ...(childThreadCount > 0 && { childThreadCount }),
+              ...(handoffDeletion && { handoffDeletion }),
+            });
+          },
+          () => update({ thread, childSummaryState: "failed" }),
+        );
+    },
+    [openDeleteDialog, setDeleteDialogTarget],
+  );
 
   const beginThreadExit = useCallback(
     (thread: ThreadRef): ThreadExit => {
@@ -426,6 +426,7 @@ export function ThreadActionsProvider({
   const performDelete = useCallback(
     ({
       childThreadsConfirmed,
+      handoffToken,
       closeDialog,
       thread,
     }: DeleteThreadActionRequest) => {
@@ -436,6 +437,7 @@ export function ThreadActionsProvider({
       void deleteMutateAsync({
         id: thread.id,
         childThreadsConfirmed,
+        ...(handoffToken && { handoffToken }),
         onOptimistic: exit.leave,
       }).then(
         () => {
@@ -451,27 +453,7 @@ export function ThreadActionsProvider({
             error instanceof OmnyoHttpError &&
             error.code === "child_threads_confirmation_required"
           ) {
-            openDeleteDialog(deleteDialogTarget(thread, 1, true));
-            const controller = claimThreadActionContextAbortController();
-            void loadThreadActionContext(thread, controller.signal).then(
-              (context) => {
-                if (controller.signal.aborted || context === null) return;
-
-                if (threadActionContextAbortRef.current === controller) {
-                  threadActionContextAbortRef.current = null;
-                }
-
-                setDeleteDialogTarget((current) =>
-                  current?.thread.id === thread.id
-                    ? deleteDialogTarget(
-                        current.thread,
-                        Math.max(1, context.childThreadCount),
-                        true,
-                      )
-                    : current,
-                );
-              },
-            );
+            openDeletionPreview(thread, 1, 1);
 
             return;
           }
@@ -483,14 +465,7 @@ export function ThreadActionsProvider({
         },
       );
     },
-    [
-      beginThreadExit,
-      claimThreadActionContextAbortController,
-      deleteMutateAsync,
-      loadThreadActionContext,
-      openDeleteDialog,
-      setDeleteDialogTarget,
-    ],
+    [beginThreadExit, deleteMutateAsync, openDeletionPreview],
   );
 
   const requestDelete = useCallback(
@@ -500,43 +475,22 @@ export function ThreadActionsProvider({
         thread.id,
       );
 
-      openDeleteDialog(deleteDialogTarget(thread, childThreadCount));
-      const controller = claimThreadActionContextAbortController();
-
-      void loadThreadActionContext(thread, controller.signal).then(
-        (context) => {
-          if (controller.signal.aborted || context === null) return;
-
-          if (threadActionContextAbortRef.current === controller) {
-            threadActionContextAbortRef.current = null;
-          }
-
-          setDeleteDialogTarget((current) =>
-            current?.thread.id === thread.id
-              ? deleteDialogTarget(
-                  current.thread,
-                  context.childThreadCount,
-                  true,
-                )
-              : current,
-          );
-        },
-      );
+      openDeletionPreview(thread, childThreadCount);
     },
-    [
-      claimThreadActionContextAbortController,
-      loadThreadActionContext,
-      openDeleteDialog,
-      queryClient,
-      setDeleteDialogTarget,
-    ],
+    [openDeletionPreview, queryClient],
   );
 
   const confirmDelete = useCallback(
     (target: ThreadDeleteDialogTarget) => {
+      if (
+        target.childSummaryState !== "ready" ||
+        (target.handoffDeletion && !target.handoffDeletion.token)
+      )
+        return;
       performDelete({
         childThreadsConfirmed: (target.childThreadCount ?? 0) > 0,
         closeDialog: closeDeleteDialog,
+        handoffToken: target.handoffDeletion?.token,
         thread: target.thread,
       });
     },

@@ -16,7 +16,7 @@ import {
   runThreadStorageOrphanSweep,
   THREAD_STORAGE_ORPHAN_SWEEP_CADENCE_MS,
 } from "../threads/thread-storage-orphans.js";
-import { and, eq, isNull, isNotNull, inArray } from "drizzle-orm";
+import { and, eq, isNull, inArray, sql } from "drizzle-orm";
 import { sweepMachineLifecycles } from "../machines/provider-orchestration.js";
 import {
   CLOSED_SESSION_ROW_RETENTION_MS,
@@ -58,6 +58,7 @@ import {
   hasLiveThreadStartInFlight,
   requestThreadStopForCurrentState,
   requestThreadStorageDeletion,
+  prunePendingDeletedContent,
   stopRunsWhoseTurnNeverStarted,
 } from "../threads/thread-lifecycle.js";
 import {
@@ -93,6 +94,24 @@ const DATABASE_MAINTENANCE_CHECK_INTERVAL_MS = 60 * 60_000;
 const DATABASE_INCREMENTAL_VACUUM_CHUNK_PAGES = 64;
 
 const DELETED_THREAD_HISTORY_PURGE_BUDGET_MS = 200;
+
+const DELETED_THREAD_MAX_ATTEMPTS = 64;
+
+interface DeletedThreadKey {
+  deletedAt: number;
+  rowId: number;
+}
+
+interface DeletedThreadCandidate extends DeletedThreadKey {
+  id: string;
+  environmentId: string | null;
+  storageDeletedAt: number | null;
+}
+
+const deletedThreadCursors = new WeakMap<
+  DbConnection,
+  { after: DeletedThreadKey; through: DeletedThreadKey }
+>();
 
 const COMPLETED_EVENT_OUTPUT_MIGRATION_MAX_ADVANCES_PER_SWEEP = 64;
 
@@ -469,30 +488,50 @@ async function runThreadTeardownSweeps(
     );
   }
 
-  const deletedThreads = deps.db
-    .select({
-      environmentId: threads.environmentId,
-      id: threads.id,
-      storageDeletedAt: threads.storageDeletedAt,
-    })
-    .from(threads)
-    .where(isNotNull(threads.deletedAt))
-    .all();
+  const startedAt = performance.now();
+  const cursor = deletedThreadCursors.get(deps.db);
 
-  const purgeStartedAt = performance.now();
-  let purged = 0;
+  const through =
+    cursor?.through ??
+    deps.db.get<DeletedThreadKey>(sql`
+    SELECT deleted_at AS deletedAt, rowid AS rowId
+    FROM threads INDEXED BY threads_deleted_cleanup_idx
+    WHERE deleted_at IS NOT NULL
+    ORDER BY deleted_at DESC, rowid DESC LIMIT 1
+  `);
 
-  for (const thread of deletedThreads) {
+  if (!through) return;
+  const after = cursor?.after;
+
+  const page = deps.db.all<DeletedThreadCandidate>(sql`
+    SELECT id, environment_id AS environmentId, storage_deleted_at AS storageDeletedAt,
+      deleted_at AS deletedAt, rowid AS rowId
+    FROM threads INDEXED BY threads_deleted_cleanup_idx
+    WHERE deleted_at IS NOT NULL
+      ${after ? sql`AND (deleted_at, rowid) > (${after.deletedAt}, ${after.rowId})` : sql.empty()}
+      AND (deleted_at, rowid) <= (${through.deletedAt}, ${through.rowId})
+    ORDER BY deleted_at, rowid
+    LIMIT ${DELETED_THREAD_MAX_ATTEMPTS + 1}
+  `);
+
+  let attempts = 0;
+
+  for (const thread of page) {
+    if (
+      attempts >= DELETED_THREAD_MAX_ATTEMPTS ||
+      (attempts > 0 &&
+        performance.now() - startedAt >= DELETED_THREAD_HISTORY_PURGE_BUDGET_MS)
+    )
+      return;
+
+    attempts++;
+    deletedThreadCursors.set(deps.db, {
+      after: { deletedAt: thread.deletedAt, rowId: thread.rowId },
+      through,
+    });
     deps.terminalSessions.closeDeletedThreadTerminals({ threadId: thread.id });
 
     if (thread.storageDeletedAt !== null) {
-      if (
-        purged > 0 &&
-        performance.now() - purgeStartedAt >=
-          DELETED_THREAD_HISTORY_PURGE_BUDGET_MS
-      )
-        continue;
-      purged += 1;
       await purgeHistoryCacheThread(deps.db, thread.id);
       finalizeStoppedThread(deps, { threadId: thread.id });
       continue;
@@ -503,7 +542,10 @@ async function runThreadTeardownSweeps(
       : null;
 
     requestThreadStorageDeletion(deps, thread, environment);
+    await prunePendingDeletedContent(deps.db, thread.id);
   }
+
+  deletedThreadCursors.delete(deps.db);
 }
 
 async function runThreadProvisioningOrphanCleanupSweep(

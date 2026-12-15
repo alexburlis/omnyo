@@ -1,6 +1,6 @@
 import { posix as path } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { markThreadDeleted } from "@omnyo/db";
+import { markThreadDeleted, threads } from "@omnyo/db";
 import type { HostDaemonOnlineRpcRequestMessage } from "@omnyo/host-daemon-contract";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -76,7 +76,11 @@ describe("thread storage orphan cleanup", () => {
         await removeOrphanedThreadStorage(harness.deps, args);
         expect(responder.requests.map((request) => request.command)).toEqual([
           { type: "host.browse_directory", path: rootPath },
-          { type: "host.delete_thread_storage", threadId: first },
+          {
+            type: "host.delete_thread_storage",
+            threadId: first,
+            processPolicy: "wait-for-idle",
+          },
         ]);
 
         const replacement = seedSession(harness.deps, host.id, {
@@ -109,7 +113,11 @@ describe("thread storage orphan cleanup", () => {
           await removeOrphanedThreadStorage(harness.deps, args);
           expect(next.requests.map((request) => request.command)).toEqual([
             { type: "host.browse_directory", path: rootPath },
-            { type: "host.delete_thread_storage", threadId: fresh },
+            {
+              type: "host.delete_thread_storage",
+              threadId: fresh,
+              processPolicy: "wait-for-idle",
+            },
           ]);
         } finally {
           next.unregister();
@@ -460,6 +468,160 @@ describe("thread storage orphan cleanup", () => {
     });
   });
 
+  it("rechecks a busy orphan on a later pass without looping or retrying retained files", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps);
+      const rootPath = path.join(session.dataDir, "thread-storage");
+      const busy = orphanedThreadIdAt(1);
+      const kept = orphanedThreadIdAt(2);
+      const removable = orphanedThreadIdAt(3);
+      let stillBusy = true;
+      const attempted: string[] = [];
+
+      const responder = registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle: ({ command }) => {
+          if (command.type === "host.browse_directory")
+            return {
+              ok: true,
+              result: {
+                directory: rootPath,
+                parent: session.dataDir,
+                entries: [busy, kept, removable].map((name) => ({
+                  kind: "directory" as const,
+                  name,
+                  path: path.join(rootPath, name),
+                })),
+              },
+            };
+
+          if (command.type !== "host.delete_thread_storage")
+            throw new Error("Unexpected host command");
+          expect(command.processPolicy).toBe("wait-for-idle");
+          attempted.push(command.threadId);
+
+          if (
+            (stillBusy && command.threadId === busy) ||
+            command.threadId === kept
+          )
+            return {
+              ok: false,
+              errorCode: "command_failed",
+              errorMessage:
+                command.threadId === busy
+                  ? "Thread storage may still be in use"
+                  : "Thread storage has a retention receipt",
+            };
+
+          return { ok: true, result: { ok: true } };
+        },
+      });
+
+      const args = {
+        hostId: host.id,
+        limits: THREAD_STORAGE_ORPHAN_PASS_LIMITS,
+      };
+
+      try {
+        await removeOrphanedThreadStorage(harness.deps, args);
+        expect(attempted).toEqual([busy, kept, removable]);
+
+        await removeOrphanedThreadStorage(harness.deps, args);
+        expect(attempted).toEqual([busy, kept, removable, busy]);
+
+        stillBusy = false;
+        await removeOrphanedThreadStorage(harness.deps, args);
+        expect(attempted).toEqual([busy, kept, removable, busy, busy]);
+        expect(
+          responder.requests.filter(
+            ({ command }) => command.type === "host.browse_directory",
+          ),
+        ).toHaveLength(1);
+      } finally {
+        responder.unregister();
+      }
+    });
+  });
+
+  it("skips a previously listed orphan if its chat has since been restored", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps);
+
+      const { project } = seedProjectWithSource(harness.deps, {
+        hostId: host.id,
+      });
+
+      const rootPath = path.join(session.dataDir, "thread-storage");
+      const first = orphanedThreadIdAt(1);
+      const restored = orphanedThreadIdAt(2);
+      const remaining = orphanedThreadIdAt(3);
+
+      const responder = registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle: ({ command }) => {
+          if (command.type !== "host.browse_directory")
+            return { ok: true, result: { ok: true } };
+
+          return {
+            ok: true,
+            result: {
+              directory: rootPath,
+              parent: session.dataDir,
+              entries: [first, restored, remaining].map((name) => ({
+                kind: "directory" as const,
+                name,
+                path: path.join(rootPath, name),
+              })),
+            },
+          };
+        },
+      });
+
+      try {
+        await removeOrphanedThreadStorage(harness.deps, {
+          hostId: host.id,
+          limits: { ...THREAD_STORAGE_ORPHAN_PASS_LIMITS, maxRemovals: 1 },
+        });
+        const now = Date.now();
+        harness.db
+          .insert(threads)
+          .values({
+            id: restored,
+            projectId: project.id,
+            providerId: "codex",
+            status: "idle",
+            createdAt: now,
+            updatedAt: now,
+            latestAttentionAt: now,
+          })
+          .run();
+
+        await removeOrphanedThreadStorage(harness.deps, {
+          hostId: host.id,
+          limits: THREAD_STORAGE_ORPHAN_PASS_LIMITS,
+        });
+
+        expect(responder.requests.map(({ command }) => command)).toEqual([
+          { type: "host.browse_directory", path: rootPath },
+          {
+            type: "host.delete_thread_storage",
+            threadId: first,
+            processPolicy: "wait-for-idle",
+          },
+          {
+            type: "host.delete_thread_storage",
+            threadId: remaining,
+            processPolicy: "wait-for-idle",
+          },
+        ]);
+      } finally {
+        responder.unregister();
+      }
+    });
+  });
+
   it("parks the session's queue when a removal times out instead of starting more deletions", async () => {
     await withTestHarness(async (harness) => {
       const { host, session } = seedHostSession(harness.deps);
@@ -590,10 +752,11 @@ describe("thread storage orphan cleanup", () => {
           }
 
           if (request.command.type === "host.delete_thread_storage") {
-            expect(Object.keys(request.command).sort()).toEqual([
-              "threadId",
-              "type",
-            ]);
+            expect(request.command).toEqual({
+              type: "host.delete_thread_storage",
+              threadId: request.command.threadId,
+              processPolicy: "wait-for-idle",
+            });
             removedPaths.push(path.join(rootPath, request.command.threadId));
 
             return { ok: true, result: { ok: true } };

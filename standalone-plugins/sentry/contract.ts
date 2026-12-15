@@ -469,7 +469,9 @@ export const hostContract = defineRpcContract({
         sourcePath: z.string().min(1),
         path: z.string().min(1),
         branch: z.string().min(1),
-        forceDiscard: z.boolean().default(false),
+        runId: z.string().regex(/^asrun_[a-f0-9]{32}$/u),
+        baseSha: sha,
+        protectedPaths: z.array(z.string().min(1)).max(5000),
       })
       .strict(),
     output: z.object({ removed: z.literal(true), preservedSha: sha.nullable() }).strict(),

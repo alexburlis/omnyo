@@ -1,13 +1,14 @@
-import { createReadStream } from "node:fs";
+import { createReadStream, type Stats } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { finished, pipeline } from "node:stream/promises";
 import { createZstdDecompress } from "node:zlib";
-import {
-  execPortableFile,
-  inspectDirectoryProcesses,
-} from "@omnyo/process-utils";
+import { execPortableFile } from "@omnyo/process-utils";
+import { checkedPath, requireIdle } from "./native-session-path.js";
+import { removeAntigravitySessions } from "./antigravity-session-removal.js";
+import { resolveCodexHome } from "@omnyo/config/codex-home";
 import { z } from "zod";
 import { claudeSessionRoot } from "./claude-profiles.js";
 import type { CommandOf } from "./command-dispatch-support.js";
@@ -15,29 +16,6 @@ import type { CommandOf } from "./command-dispatch-support.js";
 type Sessions = NonNullable<
   CommandOf<"thread.storage.delete">["nativeSessions"]
 >;
-
-async function checkedPath(target: string, directory = false) {
-  const stat = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-
-  if (!stat) return null;
-
-  if (
-    (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1) ||
-    (await fs.realpath(target)) !== target
-  ) {
-    throw new Error("Unsafe native session path");
-  }
-
-  return stat;
-}
-
-async function requireIdle(target: string) {
-  if ((await inspectDirectoryProcesses(target)).kind !== "idle")
-    throw new Error("Native session may still be in use");
-}
 
 async function verifyTranscript(file: string, id: string) {
   const stream = createReadStream(file);
@@ -72,80 +50,171 @@ async function verifyTranscript(file: string, id: string) {
   return owned;
 }
 
-async function removeClaudeSession(root: string, id: string) {
+function sameIdentity(before: Stats, after: Stats | null) {
+  return (
+    after !== null &&
+    before.dev === after.dev &&
+    before.ino === after.ino &&
+    before.ctimeMs === after.ctimeMs &&
+    before.mtimeMs === after.mtimeMs &&
+    before.size === after.size
+  );
+}
+
+async function inspectClaudeSession(root: string, id: string) {
   const projects = path.join(root, "projects");
-
-  if (!(await checkedPath(projects, true))) return;
-  const matches: string[] = [];
-
-  for (const project of await fs.readdir(projects, { withFileTypes: true })) {
-    if (!project.isDirectory()) continue;
-    const base = path.join(projects, project.name, id);
-
-    if (await checkedPath(base + ".jsonl")) matches.push(base);
-  }
-
-  if (matches.length > 1) throw new Error("Ambiguous Claude transcript");
-  const base = matches[0];
-
-  if (!base) return;
-  const file = base + ".jsonl";
-  const before = await checkedPath(file);
-
-  if (!before) return;
-
-  if (!(await verifyTranscript(file, id))) return "preserved";
+  const matches: Array<{ file: string; stat: Stats }> = [];
 
   const targets = [
-    base,
-    path.join(root, "session-env", id),
-    path.join(root, "file-history", id),
-    path.join(root, "tasks", id),
-    path.join(root, "debug", id + ".txt"),
+    { path: path.join(root, "session-env", id), directory: true },
+    { path: path.join(root, "file-history", id), directory: true },
+    { path: path.join(root, "tasks", id), directory: true },
+    { path: path.join(root, "debug", id + ".txt"), directory: false },
   ];
 
-  const removable = [];
+  if (await checkedPath(projects, true)) {
+    for (const project of await fs.readdir(projects, { withFileTypes: true })) {
+      if (!project.isDirectory()) continue;
+      const base = path.join(projects, project.name, id);
+      const file = base + ".jsonl";
+      const stat = await checkedPath(file);
 
-  for (const target of targets) {
-    const directory = !target.endsWith(".txt");
-
-    if (await checkedPath(target, directory)) {
-      await requireIdle(target);
-      removable.push({ target, directory });
+      if (stat) matches.push({ file, stat });
+      targets.push({ path: base, directory: true });
     }
   }
 
-  await requireIdle(file);
-  const after = await checkedPath(file);
+  if (matches.length > 1) throw new Error("Ambiguous Claude transcript");
+  const transcript = matches[0];
+  const removable = [];
 
-  if (
-    !after ||
-    after.dev !== before.dev ||
-    after.ino !== before.ino ||
-    after.ctimeMs !== before.ctimeMs
-  )
-    throw new Error("Claude transcript changed during cleanup");
+  for (const target of targets) {
+    const stat = await checkedPath(target.path, target.directory);
 
-  for (const { target, directory } of removable) {
-    if (await checkedPath(target, directory))
-      await fs.rm(target, { recursive: directory });
+    if (!stat) continue;
+
+    if (
+      !transcript ||
+      (target.path.startsWith(projects + path.sep) &&
+        target.path + ".jsonl" !== transcript.file)
+    )
+      throw new Error("Claude companions remain without a matching transcript");
+
+    removable.push({ ...target, stat });
   }
 
+  return { transcript, removable };
+}
+
+async function removeClaudeSession(root: string, id: string) {
+  const { transcript, removable } = await inspectClaudeSession(root, id);
+
+  if (!transcript) return;
+  const { file, stat } = transcript;
+
+  if (!(await verifyTranscript(file, id))) return "preserved";
+
+  async function requireOriginalTranscript() {
+    if (!sameIdentity(stat, await checkedPath(file)))
+      throw new Error("Claude transcript changed during cleanup");
+  }
+
+  async function requireOriginalCompanion(target: (typeof removable)[number]) {
+    if (
+      !sameIdentity(
+        target.stat,
+        await checkedPath(target.path, target.directory),
+      )
+    )
+      throw new Error("Claude companion changed during cleanup");
+  }
+
+  for (const target of removable) await requireIdle(target.path);
+  await requireIdle(file);
+  await requireOriginalTranscript();
+
+  for (const target of removable) await requireOriginalCompanion(target);
+
+  for (const target of removable) {
+    await requireIdle(target.path);
+    await requireOriginalTranscript();
+    await requireOriginalCompanion(target);
+    await fs.rm(target.path, { recursive: target.directory });
+  }
+
+  await requireIdle(file);
+  const remaining = await inspectClaudeSession(root, id);
+
+  if (remaining.removable.length > 0)
+    throw new Error("Claude companions remain after cleanup");
+
+  if (
+    remaining.transcript?.file !== file ||
+    !sameIdentity(stat, remaining.transcript.stat)
+  )
+    throw new Error("Claude transcript changed during cleanup");
+  await requireOriginalTranscript();
   await fs.unlink(file);
 }
 
+async function requireCompleteRolloutFrame(file: string) {
+  const handle = await fs.open(file, "r");
+
+  try {
+    const { size } = await handle.stat();
+    const header = Buffer.alloc(5);
+
+    async function read(offset: number, count: number) {
+      if ((await handle.read(header, 0, count, offset)).bytesRead !== count)
+        throw new Error("Cannot verify Codex session origin");
+    }
+
+    await read(0, 5);
+
+    if (header.readUInt32LE(0) !== 0xfd2fb528)
+      throw new Error("Cannot verify Codex session origin");
+    const flags = header.readUInt8(4);
+    const single = (flags & 32) !== 0;
+    const dict = flags & 3;
+    const content = flags >>> 6;
+
+    let pos =
+      5 +
+      (single ? 0 : 1) +
+      (dict === 0 ? 0 : 1 << (dict - 1)) +
+      (content === 0 ? Number(single) : 1 << content);
+
+    for (let i = 0; i < 100_000; i++) {
+      await read(pos, 3);
+      const block = header.readUIntLE(0, 3);
+      const type = (block >>> 1) & 3;
+
+      if (type === 3) break;
+      pos += 3 + (type === 1 ? 1 : block >>> 3);
+
+      if (block & 1) {
+        if (pos + (flags & 4 ? 4 : 0) === size) return;
+        break;
+      }
+    }
+
+    throw new Error("Cannot verify Codex session origin");
+  } finally {
+    await handle.close();
+  }
+}
+
 async function verifyCodexOrigin(file: string, id: string) {
+  if (file.endsWith(".zst")) await requireCompleteRolloutFrame(file);
   const stream = createReadStream(file);
+  const decoder = file.endsWith(".zst") ? createZstdDecompress() : null;
+  const input = decoder ?? stream;
+  const complete = decoder ? pipeline(stream, decoder) : finished(stream);
 
-  const input = file.endsWith(".zst")
-    ? stream.pipe(createZstdDecompress())
-    : stream;
-
-  const onError = () => input.destroy(new Error("Cannot read Codex rollout"));
-
-  if (input !== stream) stream.on("error", onError);
+  void complete.catch(() => undefined);
   const lines = createInterface({ input, crlfDelay: Infinity });
   let owned = false;
+  let foreign = false;
 
   try {
     for await (const line of lines) {
@@ -156,10 +225,13 @@ async function verifyCodexOrigin(file: string, id: string) {
         payload?: { id?: string; originator?: string; source?: string };
       };
 
-      if (typeof row.type !== "string") return false;
+      if (typeof row.type !== "string") {
+        foreign = true;
+        continue;
+      }
 
       if (row.type !== "session_meta") {
-        if (!owned) return false;
+        if (!owned) foreign = true;
         continue;
       }
 
@@ -170,24 +242,188 @@ async function verifyCodexOrigin(file: string, id: string) {
         (meta.originator !== "omnyo" && meta.originator !== "bb") ||
         (meta.source !== undefined && meta.source !== "vscode")
       )
-        return false;
-      owned = true;
+        foreign = true;
+      else owned = true;
     }
+
+    await complete;
+
+    return owned && !foreign;
   } catch {
     throw new Error("Cannot verify Codex session origin");
   } finally {
     lines.close();
     input.destroy();
     stream.destroy();
+    await complete.catch(() => undefined);
+  }
+}
+
+async function checkedSqlite(file: string) {
+  const stat = await checkedPath(file);
+
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    if ((await checkedPath(file + suffix)) && !stat)
+      throw new Error("Codex retained database sidecars without a database");
   }
 
-  return owned;
+  return stat;
+}
+
+const CODEX_PROJECTION_TABLES = [
+  "thread_turns",
+  "thread_items",
+  "thread_history_projection_state",
+  "thread_realtime_items",
+] as const;
+
+async function hasCodexProjection(root: string, id: string) {
+  const file = path.join(root, "thread_history_1.sqlite");
+
+  if (!(await checkedSqlite(file))) return false;
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(file, { readOnly: true });
+
+  try {
+    const tables = new Set(
+      db
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        .all()
+        .map(({ name }) => name),
+    );
+
+    if (!tables.has("thread_items"))
+      throw new Error("Cannot verify the Codex history projection schema");
+
+    return CODEX_PROJECTION_TABLES.some(
+      (table) =>
+        tables.has(table) &&
+        db
+          .prepare("SELECT 1 FROM " + table + " WHERE thread_id = ? LIMIT 1")
+          .get(id) !== undefined,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+async function hasCodexJsonlIndexEntry(
+  file: string,
+  key: "id" | "session_id",
+  id: string,
+) {
+  const before = await checkedPath(file);
+
+  if (!before) return false;
+
+  if (before.size > 32 * 1024 * 1024)
+    throw new Error("Codex session index exceeded the inspection bound");
+
+  const stream = createReadStream(file);
+  const lines = createInterface({ input: stream, crlfDelay: Infinity });
+  let found = false;
+
+  try {
+    for await (const line of lines) {
+      if (!line.trim()) continue;
+      const value = (JSON.parse(line) as Record<string, unknown> | null)?.[key];
+
+      if (typeof value !== "string")
+        throw new Error("Unexpected Codex session index record");
+
+      if (value.toLowerCase() === id.toLowerCase()) {
+        found = true;
+        break;
+      }
+    }
+  } catch {
+    throw new Error("Cannot verify Codex session index");
+  } finally {
+    lines.close();
+    stream.destroy();
+  }
+
+  if (!sameIdentity(before, await checkedPath(file)))
+    throw new Error("Codex session index changed during verification");
+
+  return found;
+}
+
+function isCodexRollout(name: string, id: string) {
+  return (
+    name.startsWith("rollout-") &&
+    [".jsonl", ".jsonl.zst"].some((extension) =>
+      name.endsWith("-" + id + extension),
+    )
+  );
+}
+
+async function hasUnindexedCodexRollout(root: string, id: string) {
+  const pending = ["sessions", "archived_sessions"].map((name) => ({
+    dir: path.join(root, name),
+    depth: 0,
+  }));
+
+  const deadline = performance.now() + 5_000;
+  let inspected = 0;
+  const canonicalId = id.toLowerCase();
+
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+
+    if (!(await checkedPath(current.dir, true))) continue;
+
+    for await (const entry of await fs.opendir(current.dir)) {
+      if (++inspected > 100_000 || performance.now() > deadline)
+        throw new Error(
+          "Codex rollout inventory exceeded the inspection bound",
+        );
+
+      if (isCodexRollout(entry.name.toLowerCase(), canonicalId)) return true;
+
+      if (entry.isSymbolicLink())
+        throw new Error("Unverified link in Codex rollouts");
+
+      if (entry.isDirectory()) {
+        if (current.depth >= 5)
+          throw new Error("Unexpected Codex rollout directory layout");
+        pending.push({
+          dir: path.join(current.dir, entry.name),
+          depth: current.depth + 1,
+        });
+      }
+    }
+  }
+
+  return false;
+}
+
+async function requireNoCodexResidue(root: string, id: string) {
+  if (await hasCodexProjection(root, id))
+    throw new Error("Codex retained the session in its history projection");
+
+  if (
+    (await hasCodexJsonlIndexEntry(
+      path.join(root, "session_index.jsonl"),
+      "id",
+      id,
+    )) ||
+    (await hasCodexJsonlIndexEntry(
+      path.join(root, "history.jsonl"),
+      "session_id",
+      id,
+    )) ||
+    (await hasUnindexedCodexRollout(root, id))
+  )
+    throw new Error(
+      "Codex retained session files or history without an index entry",
+    );
 }
 
 export async function codexRolloutPaths(root: string, id: string) {
   const state = path.join(root, "state_5.sqlite");
 
-  if (!(await checkedPath(state)))
+  if (!(await checkedSqlite(state)))
     throw new Error("Missing Codex session index");
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(state, { readOnly: true });
@@ -244,7 +480,12 @@ async function verifyCodexRollout(root: string, id: string) {
   if (!paths || paths === "preserved") return paths;
   const before = await codexRollout(paths);
 
-  if (!before) throw new Error("Missing Codex rollout");
+  if (!before) {
+    if (await hasCodexProjection(root, id))
+      throw new Error("Missing Codex rollout with retained history projection");
+
+    throw new Error("Missing Codex rollout");
+  }
 
   if (!(await verifyCodexOrigin(before.file, id))) return "preserved" as const;
   await requireIdle(before.file);
@@ -257,9 +498,7 @@ async function verifyCodexRollout(root: string, id: string) {
   if (
     !after ||
     after.file !== before.file ||
-    after.stat.dev !== before.stat.dev ||
-    after.stat.ino !== before.stat.ino ||
-    after.stat.ctimeMs !== before.stat.ctimeMs ||
+    !sameIdentity(before.stat, after.stat) ||
     current?.[0] !== paths[0]
   )
     throw new Error("Codex rollout changed during cleanup");
@@ -272,14 +511,25 @@ export async function removeNativeSessions(
   dataDir: string,
   home = os.homedir(),
   env = process.env,
+  threadId?: string,
 ) {
-  let preserved = 0;
+  if (sessions.providerId === "acp-antigravity") {
+    return removeAntigravitySessions({
+      sessions,
+      dataDir,
+      home,
+      env,
+      threadId,
+    });
+  }
 
-  async function runCodex(id: string) {
+  const preservedSessionIds: string[] = [];
+
+  async function runCodex(root: string, id: string) {
     try {
       await execPortableFile("codex", ["delete", "--force", id], {
         cwd: home,
-        env,
+        env: { ...env, CODEX_HOME: root },
         maxBuffer: 64 * 1024,
         timeout: 15_000,
       });
@@ -300,20 +550,26 @@ export async function removeNativeSessions(
         (await removeClaudeSession(root || path.join(home, ".claude"), id)) ===
         "preserved"
       )
-        preserved++;
+        preservedSessionIds.push(id);
     } else if (sessions.providerId === "codex") {
-      const root = env.CODEX_HOME || path.join(home, ".codex");
+      const root = resolveCodexHome(home, env);
+
+      if (!path.isAbsolute(root))
+        throw new Error("Cannot verify a relative Codex home");
 
       const paths = await verifyCodexRollout(root, id);
 
-      if (!paths) continue;
-
-      if (paths === "preserved") {
-        preserved++;
+      if (!paths) {
+        await requireNoCodexResidue(root, id);
         continue;
       }
 
-      await runCodex(id);
+      if (paths === "preserved") {
+        preservedSessionIds.push(id);
+        continue;
+      }
+
+      await runCodex(root, id);
 
       const [indexed, remaining] = await Promise.all([
         codexRolloutPaths(root, id),
@@ -322,8 +578,18 @@ export async function removeNativeSessions(
 
       if (indexed || remaining)
         throw new Error("Codex retained the deleted session");
+
+      await requireNoCodexResidue(root, id);
+    } else {
+      throw new Error(
+        "Native session cleanup is unsupported for this provider",
+      );
     }
   }
 
-  return { preserved };
+  const preserved = preservedSessionIds.length;
+
+  return sessions.sessionIds.length > 1 && preserved > 0
+    ? { preserved, preservedSessionIds }
+    : { preserved };
 }

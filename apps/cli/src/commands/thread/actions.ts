@@ -90,6 +90,8 @@ interface ThreadPlacementCommandOptions {
 }
 
 interface ThreadDeleteCommandOptions {
+  preview?: boolean;
+  confirmHandoffs?: string;
   confirmChildThreads?: boolean;
   yes?: boolean;
   json?: boolean;
@@ -599,6 +601,14 @@ export function registerActionsCommands(
   parent
     .command("delete <id>")
     .description("Delete a thread permanently")
+    .option(
+      "--preview",
+      "Show affected handoffs and their confirmation token without deleting",
+    )
+    .option(
+      "--confirm-handoffs <token>",
+      "Confirm the linked chats shown by --preview",
+    )
     .option("--yes", "Skip the confirmation prompt")
     .option(
       "--confirm-child-threads",
@@ -610,6 +620,49 @@ export function registerActionsCommands(
         const sdk = createCliOmnyoSdk(getUrl());
 
         try {
+          if (opts.preview) {
+            const { handoffDeletion, nonDeletedChildCount } =
+              await sdk.threads.childSummary({ threadId: id });
+
+            const preview = {
+              threadId: id,
+              nonDeletedChildCount,
+              memberIds: handoffDeletion?.memberIds ?? [id],
+              providers: handoffDeletion?.providers,
+              members: handoffDeletion?.members,
+              incomplete: handoffDeletion?.incomplete,
+              blockedReason: handoffDeletion?.blockedReason,
+              handoffToken: handoffDeletion?.token,
+            };
+
+            if (!outputJson(opts, preview)) {
+              console.log(
+                `Thread ${id} has ${nonDeletedChildCount} child threads.`,
+              );
+
+              if (handoffDeletion) {
+                if (handoffDeletion.incomplete) {
+                  console.log(
+                    "Omnyo couldn’t verify a handoff. Automatic deletion is paused. Chats outside this list will stay.",
+                  );
+                }
+
+                for (const member of handoffDeletion.members)
+                  console.log(
+                    `  ${member.providerId} ${member.id}${member.dependent ? " (dependent chat)" : ""}`,
+                  );
+
+                if (handoffDeletion.token)
+                  console.log(
+                    `Confirm only the listed chats with --confirm-handoffs ${handoffDeletion.token}${nonDeletedChildCount > 0 ? " --confirm-child-threads" : ""}`,
+                  );
+                else console.log(handoffDeletion.blockedReason);
+              }
+            }
+
+            return;
+          }
+
           const thread = await sdk.threads.get({ threadId: id });
 
           if (!opts.yes) {
@@ -626,6 +679,7 @@ export function registerActionsCommands(
 
           await sdk.threads.delete({
             threadId: id,
+            ...(opts.confirmHandoffs && { handoffToken: opts.confirmHandoffs }),
             childThreadsConfirmed: opts.confirmChildThreads === true,
           });
         } catch (err: unknown) {

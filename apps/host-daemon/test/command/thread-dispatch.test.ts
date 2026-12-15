@@ -1236,7 +1236,32 @@ describe("thread command dispatch", () => {
     expect(harness.runtimeState.stoppedThreadId).toBeUndefined();
   });
 
-  it("stops the runtime and deletes only the requested thread storage", async () => {
+  it("defers storage cleanup without interrupting an active turn", async () => {
+    const harness = createHarness();
+    await harness.manager.ensureEnvironment({
+      environmentId: "env-1",
+      workspacePath: "/tmp/env-1",
+    });
+    harness.threadControls.setActiveTurn("thread-1", "turn-1");
+    const threadStorageRootPath = await makeTempDir("omnyo-deferred-delete-");
+    const storage = path.join(threadStorageRootPath, "thread-1");
+    await fs.mkdir(storage);
+    await expect(
+      dispatchCommand(
+        {
+          type: "thread.storage.delete",
+          environmentId: "env-1",
+          threadId: "thread-1",
+          processPolicy: "wait-for-idle",
+        },
+        harness.dispatchOptions({ threadStorageRootPath }),
+      ),
+    ).rejects.toThrow("active turn");
+    expect(harness.runtimeState.stoppedThreadId).toBeUndefined();
+    expect((await fs.stat(storage)).isDirectory()).toBe(true);
+  });
+
+  it("defers legacy storage cleanup until idle and deletes only the requested storage", async () => {
     const threadStorageRootPath = await makeTempDir(
       "omnyo-thread-storage-delete-",
     );
@@ -1257,7 +1282,21 @@ describe("thread command dispatch", () => {
       }),
       harness.dispatchOptions({ threadStorageRootPath }),
     );
-
+    await expect(
+      dispatchCommand(
+        {
+          type: "thread.storage.delete",
+          environmentId: "env-1",
+          threadId: "thread-delete",
+        },
+        harness.dispatchOptions({ threadStorageRootPath }),
+      ),
+    ).rejects.toThrow("active turn");
+    expect(harness.runtimeState.stoppedThreadId).toBeUndefined();
+    await expect(
+      fs.readFile(path.join(storagePath, "artifact.txt"), "utf8"),
+    ).resolves.toBe("delete me");
+    harness.threadControls.endActiveTurn("thread-delete");
     await expect(
       dispatchCommand(
         {

@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
 import { hostContract } from "../contract";
 import entry from "../host";
+import { GitHost } from "../src/git-host";
 import { SentryRunner } from "../src/runner";
 import { SentryStore } from "../src/store";
 import { incident, route } from "./fixtures";
@@ -229,54 +230,70 @@ describe("owned worktree teardown preserves source independently of verification
     expect(f.persisted().preservedSha ?? null).toBeNull();
   });
 
-  it("autoSolveCleanupWorktree removes a clean committed worktree with ignored node_modules while preserving the branch", async () => {
+  it("retires a clean owned checkout and verifies an already completed removal", async () => {
     const f = await fixture();
-    await writeFile(join(f.path, ".gitignore"), "ignored.txt\nnode_modules/\n");
-    git(f.path, "add", ".gitignore");
-    git(f.path, "commit", "-m", "ignore node_modules");
-    const ignoredHead = git(f.path, "rev-parse", "HEAD");
-    await mkdir(join(f.path, "node_modules/pkg"), { recursive: true });
-    await writeFile(join(f.path, "node_modules/pkg/index.js"), "module.exports = 1;\n");
-    await writeFile(join(f.path, "ignored.txt"), "ignored build artifact\n");
-    git(f.path, "check-ignore", "ignored.txt");
-    git(f.path, "check-ignore", "node_modules/pkg/index.js");
+    const host = new GitHost();
+    const retire = () => host.autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha);
 
-    const native = experimental_createHostEntryHarness(entry, {
-      experimental_paths: { dataDir: f.root, tempDir: f.root },
-    });
-
-    cleanup.push(() => native.experimental_dispose());
-
-    const res = await native.experimental_call("autoSolveCleanupWorktree", {
-      sourcePath: f.source,
-      path: f.path,
-      branch: f.branch,
-      forceDiscard: false,
-    });
-
-    expect(res).toEqual({ removed: true, preservedSha: ignoredHead });
+    await expect(retire()).resolves.toEqual({ removed: true, preservedSha: f.head });
     await expect(access(f.path)).rejects.toThrow();
-    expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(ignoredHead);
+    expect(git(f.source, "worktree", "list", "--porcelain")).not.toContain(
+      (await realpath(f.root)) + "/worktree",
+    );
+    expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(f.head);
+    await expect(retire()).resolves.toEqual({ removed: true, preservedSha: f.head });
   });
 
-  it("autoSolveCleanupWorktree still refuses uncommitted tracked or untracked changes when forceDiscard is false", async () => {
+  it.each(["ignored.txt", "untracked.txt", "source.txt"])(
+    "holds %s without losing its contents",
+    async (name) => {
+      const f = await fixture();
+      const file = join(f.path, name);
+      await writeFile(file, "unpreserved keeper\n");
+
+      await expect(
+        new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha),
+      ).rejects.toThrow("uncommitted, untracked or ignored content");
+      expect(await readFile(file, "utf8")).toBe("unpreserved keeper\n");
+      expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(f.head);
+    },
+  );
+
+  it("holds an absent checkout with a stale registration", async () => {
     const f = await fixture();
-    await writeFile(join(f.path, "untracked.txt"), "unsaved fix\n");
-
-    const native = experimental_createHostEntryHarness(entry, {
-      experimental_paths: { dataDir: f.root, tempDir: f.root },
-    });
-
-    cleanup.push(() => native.experimental_dispose());
+    await rm(f.path, { recursive: true });
 
     await expect(
-      native.experimental_call("autoSolveCleanupWorktree", {
-        sourcePath: f.source,
-        path: f.path,
-        branch: f.branch,
-        forceDiscard: false,
-      }),
-    ).rejects.toThrow("uncommitted or untracked");
-    await access(join(f.path, "untracked.txt"));
+      new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha),
+    ).rejects.toThrow("registration");
+    expect(git(f.source, "worktree", "list", "--porcelain")).toContain(
+      (await realpath(f.root)) + "/worktree",
+    );
+  });
+
+  it("holds a live process without stopping it", async () => {
+    const f = await fixture();
+
+    const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      cwd: f.path,
+      stdio: "ignore",
+    });
+
+    const exited = new Promise<void>((resolve) => worker.once("close", () => resolve()));
+    cleanup.push(async () => {
+      worker.kill();
+      await exited;
+    });
+    await new Promise<void>((resolve, reject) => {
+      worker.once("spawn", resolve);
+      worker.once("error", reject);
+    });
+
+    await expect(
+      new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha),
+    ).rejects.toThrow("process");
+    expect(worker.exitCode).toBeNull();
+    expect(worker.signalCode).toBeNull();
+    expect(git(f.path, "rev-parse", "HEAD")).toBe(f.head);
   });
 });

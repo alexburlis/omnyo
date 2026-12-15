@@ -1,9 +1,12 @@
+import { purgeDeletedThreadContent } from "./deleted-thread-content.js";
+import { captureNativeCleanupHolds } from "./native-cleanup.js";
 import { ordinaryThread } from "./bot-thread-access.js";
 import {
   getSqliteClient,
   prepareCachedQuery,
   prepareCachedQueryVariant,
 } from "../connection.js";
+import { advanceThreadUnarchiveRevision } from "./thread-work.js";
 import { markThreadPruningPolicyWork } from "./thread-pruning-work.js";
 import { threadHoldsWorkspaceLease } from "./plugin-thread-workspace-releases.js";
 import { copyProjectAttachmentOwnership } from "./project-attachments.js";
@@ -3101,17 +3104,54 @@ export function getThreadStartupContext(
 
 export function purgeThreadHistoryChunk(
   db: ThreadWriteConnection,
-  args: { threadId: string; limit: number },
+  args: { threadId: string; limit: number; preserveIdentities?: boolean },
 ): boolean {
+  const row = db
+    .select({
+      deletedAt: threads.deletedAt,
+      status: threads.status,
+      storageDeletedAt: threads.storageDeletedAt,
+    })
+    .from(threads)
+    .where(eq(threads.id, args.threadId))
+    .get();
+
+  if (!row) return true;
+  const deleting = row.deletedAt !== null;
+
+  if (
+    deleting &&
+    row.storageDeletedAt === null &&
+    row.status !== "idle" &&
+    row.status !== "error"
+  )
+    return false;
+
   if (
     db
       .select({ id: threads.id })
       .from(threads)
-      .where(eq(threads.lifecycleOwnerThreadId, args.threadId))
+      .where(
+        and(
+          eq(threads.lifecycleOwnerThreadId, args.threadId),
+          deleting
+            ? or(
+                isNull(threads.deletedAt),
+                and(
+                  isNull(threads.storageDeletedAt),
+                  sql`${threads.status} NOT IN ('idle', 'error')`,
+                ),
+              )
+            : undefined,
+        ),
+      )
       .limit(1)
       .get()
   )
-    return true;
+    return !deleting;
+
+  if (deleting && row.storageDeletedAt !== null)
+    captureNativeCleanupHolds(db, args.threadId, "draining");
 
   const deletedSegments = db.run(sql`
     DELETE FROM thread_search_segments
@@ -3130,12 +3170,18 @@ export function purgeThreadHistoryChunk(
       SELECT rowid
       FROM events INDEXED BY events_thread_sequence_idx
       WHERE thread_id = ${args.threadId}
+      ${args.preserveIdentities ? sql`AND type != 'thread/identity'` : sql.empty()}
       ORDER BY sequence DESC
       LIMIT ${args.limit}
     )
   `).changes;
 
-  return deletedSegments < args.limit && deletedEvents < args.limit;
+  const historyDrained =
+    deletedSegments < args.limit && deletedEvents < args.limit;
+
+  return deleting
+    ? purgeDeletedThreadContent(db, args.threadId, args.limit, historyDrained)
+    : historyDrained;
 }
 
 export function deleteThread(
@@ -3335,20 +3381,26 @@ export function markThreadDeleted(
   notifier: DbNotifier,
   args: MarkThreadDeletedArgs,
 ) {
-  const updated = db
-    .update(threads)
-    .set({
-      deletedAt: args.deletedAt ?? Date.now(),
-      updatedAt: Date.now(),
-    })
-    .where(
-      and(
-        inArray(threads.id, lifecycleThreadTreeIdsForThread(args.threadId)),
-        isNull(threads.deletedAt),
-      ),
-    )
-    .returning()
-    .all();
+  const updated = db.transaction((tx) => {
+    const marked = tx
+      .update(threads)
+      .set({
+        deletedAt: args.deletedAt ?? Date.now(),
+        updatedAt: Date.now(),
+      })
+      .where(
+        and(
+          inArray(threads.id, lifecycleThreadTreeIdsForThread(args.threadId)),
+          isNull(threads.deletedAt),
+        ),
+      )
+      .returning()
+      .all();
+
+    for (const thread of marked) captureNativeCleanupHolds(tx, thread.id);
+
+    return marked;
+  });
 
   for (const thread of updated) {
     const threadAudience = audienceForThread(db, thread.id);
@@ -3376,7 +3428,7 @@ export function markThreadStorageDeleted(
   return (
     db
       .update(threads)
-      .set({ storageDeletedAt: Date.now() })
+      .set({ storageDeletedAt: Date.now(), storageRetention: null })
       .where(eq(threads.id, args.threadId))
       .returning()
       .get() ?? null
@@ -3484,8 +3536,10 @@ export function unarchiveThread(
         .returning()
         .get();
 
-      if (unarchived)
+      if (unarchived) {
+        advanceThreadUnarchiveRevision(tx, unarchived.id);
         markThreadPruningPolicyWork(tx, [unarchived.id], "rate-limits");
+      }
 
       return unarchived;
     },

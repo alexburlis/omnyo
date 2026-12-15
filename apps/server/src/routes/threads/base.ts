@@ -1,3 +1,7 @@
+import {
+  deletionGroup,
+  confirmDeletionGroup,
+} from "../../services/threads/handoff-deletion.js";
 import { assertRetirableThreads } from "../../services/threads/thread-read-access.js";
 import { writerBusy } from "../../services/terminals/native-writer.js";
 import { terminalContinuation } from "../../services/terminals/terminal-continuation.js";
@@ -29,7 +33,6 @@ import {
   listThreadMentionRowsByIds,
   listThreadsWithPendingInteractionState,
   markThreadDeleted,
-  listLifecycleThreadTree,
   listNativeSessionClaims,
   listPluginThreadMetadata,
   listThreadAncestors,
@@ -757,7 +760,16 @@ export function registerThreadBaseRoutes(
       getRequestPrincipal(context).userId,
     );
 
-    return context.json(getThreadChildSummary(thread));
+    const { preview } = deletionGroup(
+      deps.db,
+      thread.id,
+      getRequestPrincipal(context).userId,
+    );
+
+    return context.json({
+      ...getThreadChildSummary(thread),
+      ...(preview && { handoffDeletion: preview }),
+    });
   });
 
   patch(routes.update, async (context, payload) => {
@@ -1019,7 +1031,13 @@ export function registerThreadBaseRoutes(
     });
 
     const dependents = deps.db.transaction((tx) => {
-      const tree = listLifecycleThreadTree(tx, thread.id);
+      const tree = confirmDeletionGroup(
+        tx,
+        thread.id,
+        getRequestPrincipal(context).userId,
+        payload,
+      );
+
       assertRetirableThreads(tx, tree);
       const cutoff = payload.archivedBefore;
 
@@ -1059,7 +1077,16 @@ export function registerThreadBaseRoutes(
         writerBusy();
       }
 
-      markThreadDeleted(tx, deps.hub, { threadId: thread.id });
+      const ids = new Set(tree.map((t) => t.id));
+
+      for (const member of tree) {
+        if (
+          member.lifecycleOwnerThreadId &&
+          ids.has(member.lifecycleOwnerThreadId)
+        )
+          continue;
+        markThreadDeleted(tx, deps.hub, { threadId: member.id });
+      }
 
       return tree;
     });

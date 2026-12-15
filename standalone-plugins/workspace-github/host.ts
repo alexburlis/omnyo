@@ -1,5 +1,5 @@
 import { execFile, spawn, type ExecFileException } from "node:child_process";
-import { lstat, mkdir, readFile, readdir } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { experimental_defineHostEntry, type ExperimentalHostRpcContext } from "@omnyo/plugin-sdk";
 import {
@@ -399,8 +399,18 @@ export default experimental_defineHostEntry({
     autoSolveMergePr(input, context) {
       return mergePr({ ...input, signal: requestSignal(context) });
     },
-    autoSolveCleanupWorktree(input, context) {
-      return cleanupWorktree({ ...input, signal: requestSignal(context) });
+    async autoSolveCleanupWorktree(input, context) {
+      const root = join(await realpath(context.experimental_paths.dataDir), "worktrees");
+
+      if (!(await lstat(root)).isDirectory() || (await realpath(root)) !== root)
+        throw new Error("The owned GitHub worktree root cannot be verified");
+      const canonical = join(root, input.runId);
+      const reported = resolve(context.experimental_paths.dataDir, "worktrees", input.runId);
+
+      if (input.path !== canonical && input.path !== reported)
+        throw new Error("The requested worktree is outside this GitHub attempt");
+
+      return cleanupWorktree({ ...input, path: canonical, signal: requestSignal(context) });
     },
   },
 });
