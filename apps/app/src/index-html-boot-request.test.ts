@@ -3,6 +3,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { searchPluginCatalog } from "./hooks/queries/plugin-catalog-queries";
+import { createBootReads } from "./lib/boot-reads";
 import { readInlinePageBoot } from "./lib/app-boot";
 
 const indexHtml = readFileSync(
@@ -28,6 +30,7 @@ function bootResponse() {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
   Reflect.deleteProperty(window, "__omnyoTakeRouteRead");
@@ -106,6 +109,139 @@ describe("index.html startup read", () => {
         new URL("/api/v1/server/runtime", location.origin),
       ),
     ).toBeNull();
+  });
+
+  it.each(["/plugins", "/Plugins/"])(
+    "starts the identity read independently of boot at %s",
+    async (path) => {
+      history.replaceState(null, "", path);
+
+      const fetchSpy = vi.fn(async (_url: string) =>
+        Response.json(bootResponse()),
+      );
+
+      vi.stubGlobal("fetch", fetchSpy);
+      new Function(bootScript())();
+
+      expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([
+        "/api/v1/team/me",
+        expect.stringContaining(
+          "/api/v1/boot?parts=systemConfig,uiPreferences",
+        ),
+      ]);
+      expect(fetchSpy.mock.calls[1]?.[0]).not.toContain("sidebarBootstrap");
+      const url = new URL("/api/v1/team/me", location.origin);
+      expect((await window.__omnyoTakeRouteRead?.(url))?.ok).toBe(true);
+      expect(window.__omnyoTakeRouteRead?.(url)).toBeNull();
+    },
+  );
+
+  it("lets the sidebar load on demand even while the Plugins boot response is pending", () => {
+    history.replaceState(null, "", "/plugins");
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => {}));
+    new Function(bootScript())();
+    const page = readInlinePageBoot(Reflect.get(window, "__omnyoBootV1"));
+
+    const reads = createBootReads({
+      origin: location.origin,
+      page,
+      requestBoot: vi.fn(),
+    });
+
+    const network = vi.fn();
+    expect(
+      reads.serve("/api/v1/sidebar-bootstrap", undefined, network),
+    ).toBeNull();
+    expect(
+      reads.serve("/api/v1/system/config", undefined, network),
+    ).toBeInstanceOf(Promise);
+  });
+
+  it("hands an owner catalog read to the real SDK once and keeps team data readable", async () => {
+    history.replaceState(null, "", "/plugins");
+    const catalogUrl = "/api/v1/plugin-catalog/search?q=";
+
+    const fetchSpy = vi.fn(async (url: string) => {
+      if (url === "/api/v1/team/me") return Response.json({ role: "owner" });
+
+      if (url.startsWith("/api/v1/plugin-catalog/search")) {
+        return Response.json({ results: [], categories: [], collections: [] });
+      }
+
+      return Response.json(bootResponse());
+    });
+
+    vi.stubGlobal("fetch", fetchSpy);
+    new Function(bootScript())();
+
+    const reads = () =>
+      fetchSpy.mock.calls.filter(([url]) => url === catalogUrl);
+
+    await vi.waitFor(() => expect(reads()).toHaveLength(1));
+
+    const team = new URL("/api/v1/team/me", location.origin);
+    expect(await (await window.__omnyoTakeRouteRead?.(team))?.json()).toEqual({
+      role: "owner",
+    });
+    await searchPluginCatalog(fetch, "other");
+    await expect(searchPluginCatalog(fetch, "")).resolves.toMatchObject({
+      entries: [],
+    });
+    expect(reads()).toHaveLength(1);
+    await searchPluginCatalog(fetch, "");
+    expect(reads()).toHaveLength(2);
+  });
+
+  it.each([
+    "claimed",
+    "left",
+    "hidden",
+    "member",
+    "failure",
+    "malformed",
+    "expired",
+  ])("skips early catalog reads when identity is %s", async (scenario) => {
+    history.replaceState(null, "", "/plugins");
+
+    const fetchSpy = vi.fn(async (url: string) => {
+      if (url !== "/api/v1/team/me") return Response.json(bootResponse());
+
+      if (scenario === "malformed") return new Response("invalid");
+
+      return Response.json(
+        { role: scenario === "member" ? "member" : "owner" },
+        {
+          status: scenario === "failure" ? 403 : 200,
+        },
+      );
+    });
+
+    vi.stubGlobal("fetch", fetchSpy);
+    new Function(bootScript())();
+
+    if (scenario === "expired")
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 20001);
+
+    if (scenario === "left") history.replaceState(null, "", "/");
+
+    if (scenario === "hidden") window.dispatchEvent(new Event("pagehide"));
+    const team = new URL("/api/v1/team/me", location.origin);
+
+    if (scenario === "claimed")
+      expect(window.__omnyoTakeRouteRead?.(team)).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchSpy.mock.calls.map(([url]) => url)).not.toContain(
+      "/api/v1/plugin-catalog/search?q=",
+    );
+  });
+
+  it("does not start catalog reads for details", () => {
+    history.replaceState(null, "", "/plugins/github");
+    const fetchSpy = vi.fn(async () => Response.json(bootResponse()));
+    vi.stubGlobal("fetch", fetchSpy);
+    new Function(bootScript())();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(window.__omnyoTakeRouteRead).toBeUndefined();
   });
 
   it("names the phone app surface inside the native shell", () => {

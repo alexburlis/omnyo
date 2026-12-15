@@ -2,6 +2,7 @@ import { LazyPluginsOverview } from "@/components/plugin/PluginsOverviewSplit";
 import { LazyPluginPanelRightPanelHost } from "@/components/plugin/PluginPanelRightPanelHostSplit";
 import { pluginCatalogSearchQueryOptions } from "@/hooks/queries/plugin-catalog-queries";
 import { pluginListQueryOptions } from "@/hooks/queries/plugin-settings-queries";
+import { teamMeQueryOptions } from "@/lib/team";
 import { appQueryClient } from "@/lib/app-query-client";
 import { warmPluginCss } from "@/lib/plugin-css";
 import { SplitWorkspaceRoute } from "@/views/SplitWorkspaceRouteSplit";
@@ -36,9 +37,44 @@ export function preloadPluginPanelIntent(pluginId: string): void {
   warmPluginCss(pluginId);
 }
 
+export function preloadPluginsRouteModules() {
+  return Promise.all([
+    LazyPluginsView.preload(),
+    LazyPluginsOverview.preload(),
+  ]);
+}
+
+export async function preloadInitialPluginCatalog() {
+  const path = window.location.pathname;
+  const team = teamMeQueryOptions();
+  let departed = false;
+
+  const onPageHide = () => {
+    departed = true;
+  };
+
+  window.addEventListener("pagehide", onPageHide, { once: true });
+
+  try {
+    await appQueryClient.prefetchQuery(team);
+  } finally {
+    window.removeEventListener("pagehide", onPageHide);
+  }
+
+  const state = appQueryClient.getQueryState(team.queryKey);
+
+  if (
+    !departed &&
+    window.location.pathname === path &&
+    state?.status === "success" &&
+    state.data?.role === "owner"
+  ) {
+    await appQueryClient.prefetchQuery(pluginCatalogSearchQueryOptions(""));
+  }
+}
+
 export function preloadPluginsRouteIntent(pluginId?: string): void {
-  void LazyPluginsView.preload();
-  void LazyPluginsOverview.preload();
+  void preloadPluginsRouteModules();
   void appQueryClient
     .prefetchQuery(pluginListQueryOptions({ enabled: true }))
     .catch(() => {});

@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginCatalogSearchEntry } from "@/hooks/queries/plugin-catalog-queries";
@@ -138,14 +139,16 @@ function renderPage(
   );
   const { wrapper } = createQueryClientTestHarness();
   render(
-    <MemoryRouter initialEntries={[initialEntry]}>
-      <PluginAuthorPage
-        authorKey="12:acme-plugins:github:patlee"
-        onInstall={() => undefined}
-        onOpenPlugin={onOpenPlugin}
-      />
-      <LocationProbe />
-    </MemoryRouter>,
+    <TooltipProvider>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <PluginAuthorPage
+          authorKey="12:acme-plugins:github:patlee"
+          onInstall={() => undefined}
+          onOpenPlugin={onOpenPlugin}
+        />
+        <LocationProbe />
+      </MemoryRouter>
+    </TooltipProvider>,
     { wrapper },
   );
 

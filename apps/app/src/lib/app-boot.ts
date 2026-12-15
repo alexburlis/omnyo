@@ -41,6 +41,7 @@ export function readInlinePageBoot(source: unknown): PageBoot | null {
   const version: unknown = Reflect.get(source, "version");
   const startedAt: unknown = Reflect.get(source, "startedAt");
   const promise: unknown = Reflect.get(source, "promise");
+  const requestedParts: unknown = Reflect.get(source, "requestedParts");
 
   if (
     version !== 1 ||
@@ -58,6 +59,9 @@ export function readInlinePageBoot(source: unknown): PageBoot | null {
   return {
     startedAt,
     settled: Reflect.get(source, "settled") === true,
+    ...(typeof requestedParts === "string"
+      ? { requestedParts: new Set(requestedParts.split(",")) }
+      : {}),
     outcome,
   };
 }

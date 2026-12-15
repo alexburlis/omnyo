@@ -13,7 +13,11 @@ import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { StrictMode } from "react";
 import { appToast } from "@/components/ui/app-toast";
-import { pluginCatalogSearchQueryKey } from "@/hooks/queries/query-keys";
+import {
+  pluginCatalogSearchQueryKey,
+  pluginInstallJobsQueryKey,
+  pluginListQueryKey,
+} from "@/hooks/queries/query-keys";
 import type {
   PluginCatalogSearchData,
   PluginCatalogSearchEntry,
@@ -126,7 +130,7 @@ function renderBrowse(
   onOpenPlugin = vi.fn(),
 ) {
   stubCatalog(data);
-  const { wrapper } = createQueryClientTestHarness();
+  const { wrapper, queryClient } = createQueryClientTestHarness();
   render(
     <TooltipProvider>
       <MemoryRouter initialEntries={[initialEntry]}>
@@ -141,7 +145,7 @@ function renderBrowse(
     { wrapper },
   );
 
-  return { onInstall, onOpenPlugin };
+  return { onInstall, onOpenPlugin, queryClient };
 }
 
 function cardOrder(): string[] {
@@ -225,7 +229,7 @@ describe("BrowsePluginsTab", () => {
       ],
     });
 
-    await screen.findByRole("heading", { name: "New & notable" });
+    await screen.findByRole("heading", { name: "Tasks & Workflows" });
 
     const labels = [
       ...document.querySelectorAll("[data-testid='plugin-browse-shelves'] h2"),
@@ -239,6 +243,96 @@ describe("BrowsePluginsTab", () => {
     ]);
     expect(screen.getAllByText("Memory")).toHaveLength(2);
     expect(screen.queryByText("Omnyo Official plugins")).toBeNull();
+  });
+
+  it("keeps the first card mounted and opens a card from the last shelf", async () => {
+    const entries = Array.from({ length: 8 }, (_, index) => ({
+      ...MEMORY_ENTRY,
+      pluginId: `plugin-${index}`,
+      entryId: `plugin-${index}`,
+      displayName: `Plugin ${index}`,
+      categoryId: `category-${index}`,
+      category: `Category ${index}`,
+    }));
+
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      frames.push(callback),
+    );
+    const { onOpenPlugin } = renderBrowse({ entries, collections: [] });
+
+    const first = await screen.findByRole("button", {
+      name: "Open Plugin 0 details",
+    });
+
+    await act(async () => {});
+    expect(cardOrder()).toEqual([
+      "Open Plugin 0 details",
+      "Open Plugin 1 details",
+      "Open Plugin 2 details",
+    ]);
+
+    await act(async () => {
+      for (const callback of frames.splice(0)) callback(performance.now());
+    });
+
+    const last = await screen.findByRole("button", {
+      name: "Open Plugin 7 details",
+    });
+
+    expect(screen.getByRole("button", { name: "Open Plugin 0 details" })).toBe(
+      first,
+    );
+    expect(cardOrder()).toEqual(
+      entries.map((entry) => `Open ${entry.displayName} details`),
+    );
+    fireEvent.click(last);
+    expect(onOpenPlugin).toHaveBeenCalledWith("plugin-7", last);
+  });
+
+  it("shares live card data across shelves and matches jobs by marketplace", async () => {
+    const { queryClient } = renderBrowse({
+      entries: [
+        MEMORY_ENTRY,
+        {
+          ...SECURITY_ENTRY,
+          entryId: MEMORY_ENTRY.entryId,
+          marketplace: "other",
+        },
+        TASKS_ENTRY,
+      ],
+      collections: [],
+    });
+
+    await screen.findByRole("button", { name: "Open Tasks details" });
+
+    const job = {
+      id: "job-1",
+      target: {
+        kind: "catalog",
+        entryId: "memory",
+        marketplace: "omnyo-official",
+      },
+      displayName: "Memory",
+      state: "running",
+    };
+
+    const key = pluginInstallJobsQueryKey();
+    queryClient.setQueryData(key, [job]);
+    await screen.findByRole("button", { name: "Cancel installing Memory" });
+    expect(
+      screen.getByRole("button", { name: "Install Security" }),
+    ).toBeTruthy();
+    queryClient.setQueryData(key, [{ ...job, state: "cancelling" }]);
+    await screen.findByRole("button", { name: "Cancelling Memory install" });
+    queryClient.setQueryData(key, []);
+    await screen.findByRole("button", { name: "Install Memory" });
+    const cache = queryClient.getQueryCache();
+    expect(
+      cache.find({ queryKey: pluginListQueryKey(true) })?.getObserversCount(),
+    ).toBe(1);
+
+    expect(cache.find({ queryKey: key })?.getObserversCount()).toBe(2);
   });
 
   it("keeps the shelves mounted while a search is active", async () => {
@@ -659,7 +753,9 @@ describe("BrowsePluginsTab", () => {
     render(
       <TooltipProvider>
         <StrictMode>
-          <MemoryRouter initialEntries={["/plugins?category=memory-and-context"]}>
+          <MemoryRouter
+            initialEntries={["/plugins?category=memory-and-context"]}
+          >
             <BrowsePluginsTab
               onInstall={() => undefined}
               onOpenPlugin={() => undefined}

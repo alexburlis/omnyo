@@ -137,6 +137,11 @@ import { settingsRoutePaths } from "./components/settings/settings-route";
 import { ThreadTimelineLoadingSkeleton } from "./components/thread/timeline/ThreadTimelineLoadingSkeleton";
 import { trackCriticalLoad, whenCriticalLoadsSettled } from "./lib/split-load";
 import { useTeamMe } from "./lib/team";
+import {
+  preloadInitialPluginCatalog,
+  preloadPluginsRouteIntent,
+  preloadPluginsRouteModules,
+} from "./lib/route-intent-preload";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { markStartupChatRendered } from "./lib/startup-settled";
 
@@ -172,6 +177,11 @@ const NativeShellRoute = defineSplit({
 if (typeof window !== "undefined") {
   if (matchPath(NATIVE_SHELL_ROUTE_PATH, window.location.pathname) !== null) {
     void trackCriticalLoad(NativeShellRoute.preload());
+  }
+
+  if (matchPath(PLUGINS_ROUTE_PATH, window.location.pathname) !== null) {
+    void trackCriticalLoad(preloadPluginsRouteModules());
+    void preloadInitialPluginCatalog();
   }
 
   const settingsLoad = preloadSettingsRoute(window.location);
@@ -795,6 +805,12 @@ function PluginsRoute() {
   const { pluginId } = useParams<{ pluginId?: string }>();
   const { search } = useLocation();
   const teamMe = useTeamMe().data;
+
+  useEffect(() => {
+    if (pluginId === undefined && teamMe?.role === "owner") {
+      preloadPluginsRouteIntent();
+    }
+  }, [pluginId, teamMe?.role]);
 
   if (teamMe !== undefined && teamMe.role !== "owner") {
     return <Navigate to={getSettingsRoutePath("machines")} replace />;
