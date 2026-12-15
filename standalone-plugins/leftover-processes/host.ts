@@ -1,3 +1,5 @@
+import { nativeDevices } from "./device-runtime";
+import { deviceGroups, inventory, protectedPids } from "./device-inventory";
 import { summarizeUsage } from "./usage";
 import { cpus, hostname } from "node:os";
 import { readGpuPercent, systemCpuPercent, systemMemory } from "./system-usage";
@@ -217,6 +219,8 @@ async function scan(
 
   const rows = joinProcessRows(lineage, tags, executables, commands);
 
+  const guards = deviceGroups(rows);
+
   const classified = classifyProcesses(
     mode === "usage" ? withAcpUsageOwners(rows, proxyThreads, dataDir, unverifiedPids) : rows,
     {
@@ -224,16 +228,16 @@ async function scan(
       selfPid: process.pid,
       unverifiedPids,
     },
-  );
+  ).filter((p) => mode === "usage" || !guards.protectedIds.has(p.pid));
 
   const workloadPids = classified.flatMap((row) => (row.role === "workload" ? [row.pid] : []));
 
   const { footprints, memoryFailure } =
     mode === "cleanup"
-      ? await readFootprints(workloadPids, signal)
+      ? await readFootprints([...workloadPids, ...[...guards.groups.values()].flat()], signal)
       : { footprints: new Map<number, number>(), memoryFailure: null };
 
-  return {
+  const result: ScanResult = {
     supported: true,
     processes: withMemory(classified, footprints),
     memoryFailure,
@@ -241,6 +245,10 @@ async function scan(
       (pid) => `Process ${pid} and its descendants are held because ownership tags conflict.`,
     ),
   };
+
+  if (mode === "cleanup") result.inventory = inventory(rows, footprints);
+
+  return result;
 }
 
 async function cpuSample(signal: AbortSignal) {
@@ -348,6 +356,16 @@ async function verifyIdentity(identity: ProcessIdentity, signal: AbortSignal): P
   if (identity.pid <= 1 || identity.pid === process.pid || identity.pid === process.ppid)
     return { kind: "refused", detail: "protected process" };
 
+  const rows: { pid: number; ppid: number; details: { comm: string } }[] = [];
+  await readLines(PS, ["-axww", ...columns("pid", "ppid", "comm")], signal, (line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+
+    if (match?.[3])
+      rows.push({ pid: Number(match[1]), ppid: Number(match[2]), details: { comm: match[3] } });
+  });
+
+  if (!rows.length || protectedPids(rows).has(identity.pid))
+    return { kind: "refused", detail: "device protection" };
   const current = (await readIdentities([identity.pid], signal)).get(identity.pid);
 
   if (current === undefined || current.exited) return { kind: "gone" };
@@ -464,6 +482,14 @@ async function stopProcesses(
 export default experimental_defineHostEntry({
   contract: hostContract,
   handlers: {
+    deviceOff: (input, c) =>
+      nativeDevices(c.experimental_paths.dataDir, requestSignal(c)).off(input),
+    deviceStart: (input, c) =>
+      nativeDevices(c.experimental_paths.dataDir, requestSignal(c)).start(input),
+    deviceCheck: (input, c) =>
+      nativeDevices(c.experimental_paths.dataDir, requestSignal(c)).check(input),
+    deviceStop: (input, c) =>
+      nativeDevices(c.experimental_paths.dataDir, requestSignal(c)).stop(input),
     cuaInspect: ({ config }, context) => inspectCuaRuntime(config, requestSignal(context)),
     cuaStop: (input, context) => stopCuaRuntime(input, requestSignal(context)),
     cuaReconcile: ({ vm }, context) => reconcileCuaRuntime(vm, requestSignal(context)),

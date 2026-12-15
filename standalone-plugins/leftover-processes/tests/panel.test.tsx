@@ -285,6 +285,31 @@ describe("the panel", () => {
     expect(await screen.findByText("Kept running")).toBeTruthy();
   });
 
+  it("keeps an unowned emulator visible", async () => {
+    mountPanel({
+      list: () =>
+        listOf([
+          host([], {
+            inventory: {
+              failures: [],
+              devices: [
+                {
+                  backend: "android",
+                  pid: 42,
+                  startedAt: "start",
+                  memoryBytes: 12,
+                  source: "rss",
+                  members: [42],
+                },
+              ],
+            },
+          }),
+        ]),
+      history: () => ({ entries: [] }),
+    });
+    expect(await screen.findByText(/Android emulator/)).toBeTruthy();
+    expect(screen.queryByText("Nothing left running.")).toBeNull();
+  });
   it("says when nothing is left running", async () => {
     mountPanel({ list: () => listOf([]), history: () => ({ entries: [] }) });
 

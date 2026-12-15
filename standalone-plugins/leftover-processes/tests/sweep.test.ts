@@ -118,7 +118,14 @@ async function hostRpc<Input>(world: World, hostId: string, method: string, inpu
 
     if (scan instanceof Error) throw scan;
 
-    return Array.isArray(scan) ? { supported: true, processes: scan, memoryFailure: null } : scan;
+    return Array.isArray(scan)
+      ? {
+          supported: true,
+          inventory: { devices: [], failures: [] },
+          processes: scan,
+          memoryFailure: null,
+        }
+      : scan;
   }
 
   const request = hostContract.stop.input.parse(input);
@@ -697,6 +704,7 @@ describe("machines", () => {
     const { owner } = setupWorld({
       processes: {
         supported: true,
+        inventory: { devices: [], failures: [] },
         processes: [workload({ pid: 92, memorySource: "rss" })],
         memoryFailure: "top timed out",
       },
@@ -992,6 +1000,7 @@ describe("CLI", () => {
     const { world, leftover } = worldWithOneLeftover();
     world.scans.set("host_mac", {
       supported: true,
+      inventory: { devices: [], failures: [] },
       processes: [leftover],
       memoryFailure: null,
       scanFailures: ["Process 201 and its descendants are held because ownership tags conflict."],
@@ -1133,4 +1142,31 @@ describe("CLI", () => {
     expect((await cli(owner, "help")).stdout).toContain("Usage:");
     expect((await cli(owner, "stop", "abc")).exitCode).toBe(1);
   });
+});
+
+it("retains devices without a chat in a complete snapshot", async () => {
+  const { owner, world } = setupWorld({
+    processes: {
+      supported: true,
+      processes: [],
+      memoryFailure: null,
+      inventory: {
+        failures: [],
+        devices: [
+          {
+            backend: "android",
+            pid: 42,
+            startedAt: "start",
+            memoryBytes: 12,
+            source: "rss",
+            members: [42],
+          },
+        ],
+      },
+    },
+  });
+
+  await scheduled(owner);
+  expect((await list(owner)).hosts[0]?.inventory?.devices).toHaveLength(1);
+  expect(world.stops).toEqual([]);
 });

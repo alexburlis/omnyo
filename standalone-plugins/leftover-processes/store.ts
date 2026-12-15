@@ -1,3 +1,4 @@
+import { createDeviceStore, DEVICE_MIGRATIONS } from "./device-store";
 import { createCuaStore, CUA_MIGRATIONS } from "./cua-store";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import type { z } from "zod";
@@ -26,6 +27,7 @@ const MIGRATIONS = [
   "CREATE TABLE snapshots (host_id TEXT PRIMARY KEY, value TEXT NOT NULL)",
   "CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT NOT NULL)",
   ...CUA_MIGRATIONS,
+  ...DEVICE_MIGRATIONS,
 ];
 
 function parseStored<T>(schema: z.ZodType<T>, value: string): T | null {
@@ -125,6 +127,7 @@ export function createStore(storage: PluginApi["storage"]) {
 
   return {
     cua: createCuaStore(db),
+    devices: createDeviceStore(db),
     installedAt(now: number): number {
       insertMetaOnce.run(INSTALLED_AT_KEY, String(now));
 
