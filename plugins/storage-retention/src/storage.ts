@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { appendSample, historySchema, insights } from "./insights.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -1081,6 +1082,8 @@ export function createStorage(
     return host({ hostId });
   }
 
+  const trackScan = AsyncLocalStorage.bind(trackJob);
+
   const reconcileAfterScan = new Set<string>();
 
   async function startScan(
@@ -1112,7 +1115,7 @@ export function createStorage(
     scans.set(hostId, { state: "scanning", startedAt: Date.now() });
     changed();
 
-    trackJob(async () => {
+    trackScan(async () => {
       let completed = false;
 
       try {

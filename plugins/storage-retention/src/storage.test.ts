@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
@@ -750,6 +751,171 @@ it("reads only the threads a report needs: non-empty storage entries by id and t
       leftoverWorktrees: ["env_free"],
     });
   expect([...requestedThreadIds]).toEqual(["thr_kept"]);
+});
+
+it.each(["cli", "rpc", "all"])(
+  "finishes a %s storage scan after the caller returns",
+  async (entry) => {
+    const scope = new AsyncLocalStorage<{ ended: boolean }>();
+    const caller = { ended: false };
+    let finish!: () => void;
+
+    const measurement = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+
+    const machine = {
+      ...makeHostResponse({ id: "host_test", status: "connected" }),
+      threadStorageRootPath: "/storage",
+    };
+
+    const thread = makeThreadResponse({ id: "thr_scan", status: "idle" });
+    const admission = vi.fn(() => scope.getStore());
+    const caches = vi.fn(() => []);
+
+    const owners = vi.fn(async () => {
+      if (scope.getStore()?.ended)
+        throw new Error("Caller-scoped SDK invocation has ended");
+
+      return [thread];
+    });
+
+    const host = createStorageTestHost({
+      pluginId: "storage-retention",
+      experimental_hostEntry: true,
+      experimental_callHostRpc: async ({ method }) => {
+        if (method === "homeDirectory") return "/missing-home";
+
+        if (method === "capacity")
+          return { totalBytes: 10000, freeBytes: 5000 };
+
+        if (method === "inspectCaches") return caches();
+
+        if (method === "inspectDeveloperEntries") return { entries: [] };
+
+        if (method === "measure") {
+          await measurement;
+
+          return {
+            targets: [
+              {
+                outcome: "measured",
+                path: "/storage",
+                sizeBytes: 123,
+                children: [{ name: thread.id, sizeBytes: 123, empty: false }],
+              },
+            ],
+            largeFiles: [],
+          };
+        }
+
+        throw new Error(`Unexpected host method ${method}`);
+      },
+      sdk: {
+        hosts: {
+          get: async () => {
+            admission();
+
+            return machine;
+          },
+          list: async () => [machine],
+        },
+        projects: { list: async () => [] },
+        environments: { list: async () => [] },
+        threads: { list: owners },
+      },
+    });
+
+    plugin(host.api);
+
+    try {
+      await scope.run(caller, async () => {
+        if (entry === "cli") {
+          const result = await host.harness.behavior.runCli([
+            "usage",
+            "--machine",
+            machine.id,
+            "--rescan",
+            "--caches",
+          ]);
+
+          expect(result.exitCode).toBe(0);
+        } else if (entry === "all") {
+          await host.harness.callRpc("scanAll", null);
+        } else {
+          await host.harness.callRpc("scanHost", {
+            hostId: machine.id,
+            includeCaches: true,
+          });
+        }
+      });
+      expect(admission.mock.results[0]?.value).toBe(caller);
+      expect((await readHostState(host)).scan.state).toBe("scanning");
+    } finally {
+      caller.ended = true;
+      finish();
+    }
+
+    await expect
+      .poll(async () => (await readHostState(host)).scan.state)
+      .not.toBe("scanning");
+    const result = await readHostState(host);
+    expect(result.scan).toEqual({ state: "idle" });
+    expect(result.report?.activeThreadBytes).toBe(123);
+    expect(owners).toHaveBeenCalled();
+    expect(caches).toHaveBeenCalledTimes(entry === "all" ? 0 : 1);
+  },
+);
+
+it("keeps a manual worktree rescan alive after its RPC returns", async () => {
+  const scope = new AsyncLocalStorage<{ ended: boolean }>();
+  const caller = { ended: false };
+  let finish!: () => void;
+
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+
+  const host = createStorageTestHost({
+    pluginId: "storage-retention",
+    experimental_hostEntry: true,
+    sdk: {
+      system: {
+        config: async () => {
+          await gate;
+
+          return makeSystemConfig({ primaryHostId: "host_test" });
+        },
+      },
+      projects: {
+        list: async () => {
+          if (scope.getStore()?.ended)
+            throw new Error("Caller-scoped SDK invocation has ended");
+
+          return [];
+        },
+      },
+      environments: { list: async () => [] },
+      threads: { list: async () => [] },
+    },
+  });
+
+  plugin(host.api);
+
+  try {
+    await scope.run(caller, () => host.harness.callRpc("rescan", null));
+  } finally {
+    caller.ended = true;
+    finish();
+  }
+
+  await expect
+    .poll(() => host.harness.callRpc("savedScan", null))
+    .toMatchObject({
+      scanning: false,
+      lastError: null,
+      snapshot: expect.objectContaining({ entries: [] }),
+    });
 });
 
 it("rescans only the machine that reconnected when development cleanup is on", async () => {
