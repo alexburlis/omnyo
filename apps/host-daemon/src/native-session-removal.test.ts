@@ -72,6 +72,66 @@ it("removes the exact Claude SDK transcript and companions, preserving CLI sibli
   expect((await fs.stat(sibling)).isDirectory()).toBe(true);
 });
 
+it.each(["replacement", "recreated", "new", "busy"] as const)(
+  "holds Claude cleanup when a companion is %s during the first removal",
+  async (change) => {
+    const base = await transcript(id);
+    const root = path.join(home, ".claude");
+    const first = path.join(root, "session-env", id);
+
+    const late =
+      change === "new"
+        ? path.join(root, "tasks", id)
+        : change === "recreated"
+          ? first
+          : base;
+
+    await fs.mkdir(first, { recursive: true });
+
+    const remove = fs.rm;
+
+    const spy = vi
+      .spyOn(fs, "rm")
+      .mockImplementationOnce(async (target, options) => {
+        expect(target).toBe(first);
+        await remove(target, options);
+
+        if (change === "busy") {
+          vi.mocked(inspectDirectoryProcesses).mockImplementation(
+            async (file) =>
+              file === base
+                ? { kind: "busy", message: "in use" }
+                : { kind: "idle" },
+          );
+
+          return;
+        }
+
+        if (change === "replacement") await fs.rename(base, base + "-original");
+        await fs.mkdir(late, { recursive: true });
+        await fs.writeFile(path.join(late, "marker"), "new work");
+      });
+
+    try {
+      await expect(clean("claude-code")).rejects.toThrow(
+        change === "busy" ? "in use" : "Claude companion",
+      );
+      await expect(fs.stat(base + ".jsonl")).resolves.toBeDefined();
+
+      if (change === "busy")
+        await expect(
+          fs.stat(path.join(base, "subagents")),
+        ).resolves.toBeDefined();
+      else
+        await expect(
+          fs.readFile(path.join(late, "marker"), "utf8"),
+        ).resolves.toBe("new work");
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);
+
 it("refuses a busy or mixed-owner transcript and unsafe paths", async () => {
   const base = await transcript(id);
   vi.mocked(inspectDirectoryProcesses).mockResolvedValueOnce({

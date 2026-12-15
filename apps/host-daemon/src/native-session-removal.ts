@@ -85,7 +85,7 @@ function sameIdentity(before: Stats, after: Stats | null) {
   );
 }
 
-async function removeClaudeSession(root: string, id: string) {
+async function inspectClaudeSession(root: string, id: string) {
   const projects = path.join(root, "projects");
   const matches: Array<{ file: string; stat: Stats }> = [];
 
@@ -127,18 +127,23 @@ async function removeClaudeSession(root: string, id: string) {
     removable.push({ ...target, stat });
   }
 
+  return { transcript, removable };
+}
+
+async function removeClaudeSession(root: string, id: string) {
+  const { transcript, removable } = await inspectClaudeSession(root, id);
+
   if (!transcript) return;
   const { file, stat } = transcript;
 
   if (!(await verifyTranscript(file, id))) return "preserved";
 
-  for (const target of removable) await requireIdle(target.path);
-  await requireIdle(file);
+  async function requireOriginalTranscript() {
+    if (!sameIdentity(stat, await checkedPath(file)))
+      throw new Error("Claude transcript changed during cleanup");
+  }
 
-  if (!sameIdentity(stat, await checkedPath(file)))
-    throw new Error("Claude transcript changed during cleanup");
-
-  for (const target of removable) {
+  async function requireOriginalCompanion(target: (typeof removable)[number]) {
     if (
       !sameIdentity(
         target.stat,
@@ -148,11 +153,31 @@ async function removeClaudeSession(root: string, id: string) {
       throw new Error("Claude companion changed during cleanup");
   }
 
-  for (const target of removable)
-    await fs.rm(target.path, { recursive: target.directory });
+  for (const target of removable) await requireIdle(target.path);
+  await requireIdle(file);
+  await requireOriginalTranscript();
 
-  if (!sameIdentity(stat, await checkedPath(file)))
+  for (const target of removable) await requireOriginalCompanion(target);
+
+  for (const target of removable) {
+    await requireIdle(target.path);
+    await requireOriginalTranscript();
+    await requireOriginalCompanion(target);
+    await fs.rm(target.path, { recursive: target.directory });
+  }
+
+  await requireIdle(file);
+  const remaining = await inspectClaudeSession(root, id);
+
+  if (remaining.removable.length > 0)
+    throw new Error("Claude companions remain after cleanup");
+
+  if (
+    remaining.transcript?.file !== file ||
+    !sameIdentity(stat, remaining.transcript.stat)
+  )
     throw new Error("Claude transcript changed during cleanup");
+  await requireOriginalTranscript();
   await fs.unlink(file);
 }
 

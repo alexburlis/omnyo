@@ -1639,6 +1639,7 @@ export function settleThreadStorageDeleteCommandResult(
   }
 
   settleNativeCleanupHolds(args.deps.db, {
+    kind: "acknowledged",
     threadId: args.command.threadId,
     hostId: args.execution.hostId,
     requested,
@@ -1727,7 +1728,6 @@ export function requestThreadStorageDeletion(
     (host !== null && host.destroyedAt !== null)
   ) {
     threadStorageDeletionWaits.delete(thread.id);
-    markThreadStorageDeleted(deps.db, { threadId: thread.id });
     finalizeStoppedThread(deps, { threadId: thread.id });
 
     return;
@@ -3578,11 +3578,31 @@ export function finalizeStoppedThreadInTransaction(
 
     clearThreadProvisionSchedule(finalizedThread.id);
 
-    if (
-      finalizedThread.environmentId !== null &&
-      finalizedThread.storageDeletedAt === null
-    )
-      return;
+    if (finalizedThread.storageDeletedAt === null) {
+      const { id: threadId, environmentId } = finalizedThread;
+
+      if (storageDeletionHeld(deps.db, threadId)) return;
+
+      if (environmentId === null) {
+        settleNativeCleanupHolds(deps.db, {
+          kind: "unverified-location",
+          threadId,
+        });
+      } else {
+        const environment = getEnvironment(deps.db, environmentId);
+        const host = environment ? getHost(deps.db, environment.hostId) : null;
+
+        if (!host || host.destroyedAt === null) return;
+
+        settleNativeCleanupHolds(deps.db, {
+          kind: "host-destroyed",
+          hostId: host.id,
+          threadId,
+        });
+      }
+
+      markThreadStorageDeleted(deps.db, { threadId });
+    }
 
     if (providerEnvironmentHasPendingWork(deps.db, finalizedThread.id)) return;
 

@@ -6,6 +6,7 @@ import {
   releaseNativeWriter,
   type NativeWriterClaim,
   unarchiveThread,
+  updateHost,
   threads,
   deletedThreadNativeSessions,
   nativeCleanupHolds,
@@ -24,7 +25,10 @@ import {
   beginProjectDeletion,
 } from "../../src/services/projects/project-deletion.js";
 import { runThreadLifecycleSweep } from "../../src/services/system/periodic-sweeps.js";
-import { reconcileDaemonReportedThreads } from "../../src/services/threads/thread-lifecycle.js";
+import {
+  finalizeStoppedThread,
+  reconcileDaemonReportedThreads,
+} from "../../src/services/threads/thread-lifecycle.js";
 import {
   listQueuedCommands,
   reportQueuedCommandError,
@@ -196,6 +200,89 @@ describe("repeated thread storage deletion", () => {
       expect(JSON.stringify(holds())).not.toContain("secret marker");
     });
   });
+  it.each([
+    { target: "destroyed host", reason: "host-destroyed" },
+    { target: "detached environment", reason: "unverified-location" },
+    { target: "detached stop result", reason: "unverified-location" },
+  ] as const)(
+    "retains unresolved native holds after finalizing storage for a $target",
+    async ({ target, reason }) => {
+      await withTestHarness(async (h) => {
+        const { project, environment, host } = seedHostProject(h);
+
+        const thread = seedThread(h.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+          status: "idle",
+        });
+
+        const sessionId = "550e8400-e29b-41d4-a716-4466554400ab";
+        const unlocated = "550e8400-e29b-41d4-a716-4466554400ac";
+
+        seedThreadIdentity(h.deps, {
+          threadId: thread.id,
+          environmentId: environment.id,
+          providerThreadId: sessionId,
+        });
+        seedThreadIdentity(h.deps, {
+          threadId: thread.id,
+          environmentId: null,
+          providerThreadId: unlocated,
+        });
+        markThreadDeleted(h.db, h.hub, { threadId: thread.id });
+
+        const holds = () =>
+          h.db
+            .select({
+              hostId: nativeCleanupHolds.hostId,
+              sessionId: nativeCleanupHolds.sessionId,
+              reason: nativeCleanupHolds.reason,
+            })
+            .from(nativeCleanupHolds)
+            .where(eq(nativeCleanupHolds.threadId, thread.id))
+            .orderBy(nativeCleanupHolds.sessionId)
+            .all();
+
+        const unknown = {
+          hostId: "",
+          sessionId: unlocated,
+          reason: "unverified-location",
+        };
+
+        expect(holds()).toEqual([
+          { hostId: host.id, sessionId, reason: "pending" },
+          unknown,
+        ]);
+
+        if (target === "destroyed host") {
+          updateHost(h.db, h.hub, host.id, {
+            phase: "destroyed",
+            destroyedAt: Date.now(),
+          });
+        } else {
+          h.db
+            .update(threads)
+            .set({ environmentId: null })
+            .where(eq(threads.id, thread.id))
+            .run();
+        }
+
+        if (target === "detached stop result") {
+          finalizeStoppedThread(h.deps, { threadId: thread.id });
+        } else {
+          await runThreadLifecycleSweep(h.deps);
+        }
+
+        expect(getThread(h.db, thread.id)).toBeNull();
+        await runThreadLifecycleSweep(h.deps);
+        expect(storageDeleteThreadIds(h)).toEqual([]);
+        expect(holds()).toEqual([
+          { hostId: host.id, sessionId, reason },
+          unknown,
+        ]);
+      });
+    },
+  );
   it("keeps retained sessions and case-aliased identities out of native cleanup", async () => {
     await withTestHarness(async (h) => {
       const { project, environment, host } = seedHostProject(h);

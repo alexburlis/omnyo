@@ -74,28 +74,58 @@ export function captureNativeCleanupHolds(
   }
 }
 
+interface NativeCleanupAcknowledgement {
+  kind: "acknowledged";
+  threadId: string;
+  hostId: string;
+  requested?:
+    | {
+        providerId: string;
+        sessionIds: readonly string[];
+        claudeProfileId?: string;
+      }
+    | undefined;
+  result?:
+    | {
+        preserved: number;
+        preservedSessionIds?: readonly string[] | undefined;
+      }
+    | undefined;
+}
+
 export function settleNativeCleanupHolds(
   db: DbQueryConnection,
-  args: {
-    threadId: string;
-    hostId: string;
-    requested?:
-      | {
-          providerId: string;
-          sessionIds: readonly string[];
-          claudeProfileId?: string;
-        }
-      | undefined;
-    result?:
-      | {
-          preserved: number;
-          preservedSessionIds?: readonly string[] | undefined;
-        }
-      | undefined;
-  },
+  args:
+    | NativeCleanupAcknowledgement
+    | { kind: "host-destroyed"; threadId: string; hostId: string }
+    | { kind: "unverified-location"; threadId: string },
 ) {
   captureNativeCleanupHolds(db, args.threadId);
 
+  const pending = and(
+    eq(nativeCleanupHolds.threadId, args.threadId),
+    eq(nativeCleanupHolds.reason, "pending"),
+  );
+
+  if (args.kind === "acknowledged") {
+    settleAcknowledgedSessions(db, args);
+  } else if (args.kind === "host-destroyed") {
+    db.update(nativeCleanupHolds)
+      .set({ reason: "host-destroyed" })
+      .where(and(pending, eq(nativeCleanupHolds.hostId, args.hostId)))
+      .run();
+  }
+
+  db.update(nativeCleanupHolds)
+    .set({ reason: "unverified-location" })
+    .where(pending)
+    .run();
+}
+
+function settleAcknowledgedSessions(
+  db: DbQueryConnection,
+  args: NativeCleanupAcknowledgement,
+) {
   const scope = and(
     eq(nativeCleanupHolds.threadId, args.threadId),
     eq(nativeCleanupHolds.hostId, args.hostId),
@@ -145,14 +175,4 @@ export function settleNativeCleanupHolds(
 
     db.update(nativeCleanupHolds).set({ reason }).where(target).run();
   }
-
-  db.update(nativeCleanupHolds)
-    .set({ reason: "unverified-location" })
-    .where(
-      and(
-        eq(nativeCleanupHolds.threadId, args.threadId),
-        eq(nativeCleanupHolds.reason, "pending"),
-      ),
-    )
-    .run();
 }

@@ -1357,6 +1357,7 @@ export const nativeCleanupHolds = sqliteTable(
       enum: [
         "pending",
         "unsupported-provider",
+        "host-destroyed",
         "unverified-location",
         "not-exclusive",
         "preserved",
