@@ -271,7 +271,10 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
             headers,
           ),
           [`/api/v1/environments/${hostB.environment.id}/status`, { headers }],
-          [`/api/v1/environments/${hostB.environment.id}/diff`, { headers }],
+          [
+            `/api/v1/environments/${hostB.environment.id}/diff?target=uncommitted`,
+            { headers },
+          ],
           jsonPost(
             `/api/v1/previews/${previewB.id}/restart`,
             { requestId: "req_restart_1" },
