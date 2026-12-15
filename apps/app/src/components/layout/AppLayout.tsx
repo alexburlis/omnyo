@@ -126,7 +126,6 @@ import { shouldShowFaviconAttentionDot } from "./faviconAttentionDot";
 import { AppShellFrame } from "./AppShellFrame";
 import type { ActivePluginPageSidebar } from "./AppLayoutSidebar";
 
-import { NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH } from "@/components/sidebar/navRailWidth";
 import {
   hasOpenModal,
   useAppCommandHandler,
@@ -297,7 +296,6 @@ function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
   return (
     <SidebarProvider
       width={`${sidebarLiveWidth ?? sidebarWidth}px`}
-      collapsedRailWidth={NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH}
       framed={framed}
       data-testid="app-layout-root"
       defaultOpenMobile={launchesIntoInbox}

@@ -13,9 +13,10 @@ change a title.
 Choose **Chats by state** in Settings → Interface → Sidebar. Each project then
 lists its chats in sections:
 
-- **Needs you** first, led by running chats asking you
-- **Running**, **Pinned**, **Failed**, **Blocked**, **Waiting**, **Open**,
-  **External** and **Ready to archive**
+- **Needs you** first: one card at a time, questions before failed chats
+- **Working**
+- **Pinned**
+- **Open**, with waiting chats and then finished ones at the end
 - a folded **Shelf** last
 
 Sub-chats and handoffs stay with their source chat. A running chat's dot counts
@@ -35,9 +36,10 @@ to rename or ungroup it.
 ## Inbox
 
 Inbox cards show each chat's Question, Result, Returned, Problem, Runs or
-Chain. Waiting lists show what needs you and what returns on its own. Click
-a header count to filter by needs you, running, finished or waiting. Answer
-on the card. Running rows show the current step and todo progress. Hover a row
+Chain. Waiting lists show what returns on its own.
+
+**Needs you** shows one chat at a time with the reason it waits. Choose **Reply**
+or **Retry**, or **Next** to see the following one. Working rows show the current step and todo progress. Hover a row
 or tap its ring for details and actions. Click a card to open its chat.
 
 | Key          | Action                                                 |
@@ -50,7 +52,7 @@ or tap its ring for details and actions. Click a card to open its chat.
 | 1–9          | Pick from the open menu, or answer a question's choice |
 | Z            | Undo the last move                                     |
 
-The Inbox groups cards by chat state. Needs you and Finished show the reason,
+The Inbox groups chats into Needs you, Working, Open and Shelf,
 and Waiting counts replies since you last wrote to or moved the chat. Omnyo
 hides empty sections by default and remembers which sections you fold. Drag
 headings to reorder them. Right-click a heading or use **Inbox sections** in
@@ -68,7 +70,7 @@ Hover over the Task Manager icon for compact CPU, GPU and RAM graphs and usage b
 ## What's running now
 
 A card at the foot of the sidebar shows what is running now; click it to open
-the Inbox's Running list. While you type, an **On you** note appears when your
+the Inbox's Working list. While you type, an **On you** note appears when your
 draft looks like the answer another chat is waiting for, with a button to send
 it there instead or open that chat.
 

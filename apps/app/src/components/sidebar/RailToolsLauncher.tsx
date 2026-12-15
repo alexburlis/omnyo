@@ -62,6 +62,8 @@ interface RailToolsLauncherProps {
   buttonRef?: React.Ref<HTMLButtonElement>;
   arranging?: boolean;
   triggerClassName?: string;
+  /** Names the button under its icon, as the phone tab bar does. */
+  showCaption?: boolean;
 }
 
 const DOTS = Array.from({ length: 9 }, (_, index) => index);
@@ -79,6 +81,7 @@ export function RailToolsLauncher({
   buttonRef,
   arranging = false,
   triggerClassName,
+  showCaption = false,
 }: RailToolsLauncherProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -257,7 +260,7 @@ export function RailToolsLauncher({
                       size="icon"
                       variant="ghost"
                       tabIndex={-1}
-                      aria-label={`Pin ${tool.label} to rail`}
+                      aria-label={`Pin ${tool.label}`}
                       aria-pressed={isPinned}
                       className={cn(
                         "mr-1 size-7 text-muted-foreground",
@@ -286,7 +289,7 @@ export function RailToolsLauncher({
                   openBesideDisabled={disabled}
                   openBesideLabel={openBesideLabel}
                   onOpenBeside={() => openTool(tool, true)}
-                  togglePinLabel={isPinned ? "Unpin from rail" : "Pin to rail"}
+                  togglePinLabel={isPinned ? "Unpin" : "Pin"}
                   onTogglePin={() => togglePin(tool)}
                 />
               </ContextMenuContent>
@@ -300,7 +303,7 @@ export function RailToolsLauncher({
     <Popover open={open} onOpenChange={changeOpen}>
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <span className="flex">
+          <span className="flex min-w-0">
             <Tooltip>
               <TooltipTrigger asChild>
                 <PopoverTrigger asChild>
@@ -313,7 +316,10 @@ export function RailToolsLauncher({
                     aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
                     aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
                     className={cn(
-                      "relative size-7 shrink-0 rounded-md text-(--chrome-foreground) data-[state=open]:bg-state-active",
+                      "relative shrink-0 text-(--chrome-foreground) data-[state=open]:bg-state-active",
+                      showCaption
+                        ? "h-12 w-full flex-col gap-[3px] rounded-xl p-0 pointer-coarse:h-12 pointer-coarse:w-full"
+                        : "size-7 rounded-md",
                       triggerClassName,
                       arranging && "omnyo-rail-wiggle",
                     )}
@@ -322,20 +328,41 @@ export function RailToolsLauncher({
                     <span
                       aria-hidden="true"
                       data-rail-badge-face=""
-                      className="grid grid-cols-3 gap-[2px]"
+                      className={cn(
+                        "grid gap-[2px]",
+                        showCaption
+                          ? "size-[22px] grid-cols-[repeat(3,4px)] place-content-center"
+                          : "grid-cols-3",
+                      )}
                     >
                       {DOTS.map((dot) => (
                         <span
                           key={dot}
-                          className="size-[3px] rounded-full bg-current"
+                          className={cn(
+                            "rounded-full bg-current",
+                            showCaption ? "size-1" : "size-[3px]",
+                          )}
                         />
                       ))}
                     </span>
-                    <RailBadge kind="tool" badge={triggerBadge} />
+                    {showCaption ? (
+                      <span className="text-[11px] leading-[13px] font-medium">
+                        Tools
+                      </span>
+                    ) : null}
+                    <RailBadge
+                      kind="tool"
+                      badge={triggerBadge}
+                      className={
+                        showCaption
+                          ? "top-1 right-auto left-[calc(50%+8px)]"
+                          : undefined
+                      }
+                    />
                   </Button>
                 </PopoverTrigger>
               </TooltipTrigger>
-              <TooltipContent side="right">
+              <TooltipContent side={showCaption ? "top" : "bottom"}>
                 Tools{badgeLabel ? ` · ${badgeLabel}` : ""}
                 {shortcut ? ` ${shortcut.label}` : ""}
               </TooltipContent>
@@ -354,14 +381,14 @@ export function RailToolsLauncher({
           <ContextMenuSeparator />
           <ContextMenuItem onSelect={onCustomize}>
             <Icon name="SlidersHorizontal" aria-hidden="true" />
-            Customize rail
+            Customize apps
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
       <PopoverContent
-        side="right"
+        side="bottom"
         align="end"
-        sideOffset={12}
+        sideOffset={8}
         autoFocusRef={inputRef}
         aria-label="Tools"
         mobileTitle="Tools"
@@ -399,7 +426,7 @@ export function RailToolsLauncher({
           aria-label="Tools"
           className="min-h-0 max-h-72 overflow-y-auto overscroll-contain"
         >
-          {renderGroup("On the rail", railTools)}
+          {renderGroup("Pinned", railTools)}
           {renderGroup("More tools", moreTools)}
         </div>
         {matchingTools.length === 0 ? (
@@ -427,7 +454,7 @@ export function RailToolsLauncher({
               onCustomize();
             }}
           >
-            Customize rail
+            Customize apps
           </Button>
         </div>
         <p className="px-2 text-xs text-subtle-foreground pointer-coarse:hidden">

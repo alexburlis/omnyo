@@ -38,17 +38,15 @@ const RESERVE_CLASSES = [
 ];
 
 function renderHeaderReserve({
-  collapsedRailWidth,
   isCompactViewport = false,
   open = false,
 }: {
-  collapsedRailWidth?: string;
   isCompactViewport?: boolean;
   open?: boolean;
 }): string[] {
   render(
     <CompactViewportOverrideProvider isCompactViewport={isCompactViewport}>
-      <SidebarProvider open={open} collapsedRailWidth={collapsedRailWidth}>
+      <SidebarProvider open={open}>
         <AppPageHeader />
       </SidebarProvider>
     </CompactViewportOverrideProvider>,
@@ -79,17 +77,7 @@ describe("AppPageHeader window top-left reserve", () => {
     expect(screen.getByRole("button", { name: "Forward" })).toBeDefined();
   });
 
-  it("reserves nothing beside a collapsed rail, which keeps the trigger", () => {
-    expect(renderHeaderReserve({ collapsedRailWidth: "52px" })).toEqual([]);
-  });
-
-  it("reserves nothing beside a collapsed rail on macOS, where the title bar hosts the lights", () => {
-    window.omnyoDesktop = createOmnyoDesktopApi(macosDesktopInfo);
-
-    expect(renderHeaderReserve({ collapsedRailWidth: "52px" })).toEqual([]);
-  });
-
-  it("keeps the full macOS reserve when no rail stays behind", () => {
+  it("clears the macOS window controls while the sidebar is hidden", () => {
     window.omnyoDesktop = createOmnyoDesktopApi(macosDesktopInfo);
 
     expect(renderHeaderReserve({})).toEqual([
@@ -97,10 +85,9 @@ describe("AppPageHeader window top-left reserve", () => {
     ]);
   });
 
-  it("still reserves the trigger slot on compact viewports with the rail experiment on", () => {
+  it("still reserves the trigger slot on compact viewports", () => {
     expect(
       renderHeaderReserve({
-        collapsedRailWidth: "52px",
         isCompactViewport: true,
         open: true,
       }),
@@ -108,9 +95,7 @@ describe("AppPageHeader window top-left reserve", () => {
   });
 
   it("reserves nothing while the sidebar is showing", () => {
-    expect(
-      renderHeaderReserve({ collapsedRailWidth: "52px", open: true }),
-    ).toEqual([]);
+    expect(renderHeaderReserve({ open: true })).toEqual([]);
   });
 });
 

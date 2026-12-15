@@ -1,4 +1,3 @@
-import { RowStateGlyph } from "./components/row-state.tsx";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -29,10 +28,12 @@ import { ChatGroupRow } from "./components/chat-group-row.tsx";
 import { useInlineTitleEdit } from "./components/title-edit.tsx";
 import { useShelfDrag, type ShelfRowDrag } from "./components/shelf-drag.ts";
 import { ContinuationMark } from "./components/continuation-mark.tsx";
-import { InboxFeed, openFromClick, ShelfMore } from "./components/feed.tsx";
+import { AttentionDeck, DeckAction } from "./components/attention-deck.tsx";
+import { FocusComposer, InboxFeed, openFromClick, ShelfMore } from "./components/feed.tsx";
+import { deckIndex, nextDeckPlace, type DeckPlace } from "./lib/attention-deck.ts";
 import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
-import { RowAgeSlot, RowRail, SubChatToggle } from "./components/row-rail.tsx";
+import { RowRail, RowTrailing, SubChatToggle } from "./components/row-rail.tsx";
 import { OnYouChip } from "./components/on-you-chip.tsx";
 import { DOT_LABEL, StateDot, nodeDot, rootDot, type DotKind } from "./components/state-dot.tsx";
 import { InboxSectionSettings } from "./components/inbox-settings.tsx";
@@ -40,7 +41,7 @@ import {
   defaultInboxSectionFolded,
   inboxSectionFoldKey,
   inboxSectionFolded,
-  type InboxSectionKey,
+  type InboxFoldKey,
 } from "./lib/inbox-order.ts";
 import { InboxViewMenu } from "./components/inbox-view-menu.tsx";
 import { TagSettings } from "./components/tag-settings.tsx";
@@ -137,7 +138,14 @@ interface SectionItem {
   more: boolean;
   folded: boolean;
   collapsed: boolean;
-  failedThreadIds?: readonly string[];
+  position: string | null;
+  failedThreadIds: readonly string[];
+}
+
+interface ChatDeck {
+  before: readonly ChatNode[];
+  after: readonly ChatNode[];
+  next: DeckPlace | null;
 }
 
 interface ChatItem {
@@ -149,6 +157,7 @@ interface ChatItem {
   section: ProjectSectionKey;
   shelfList: string | null;
   folder: string | null;
+  deck: ChatDeck | null;
 }
 
 interface GroupItem {
@@ -439,9 +448,7 @@ const ChatRow = memo(function ChatRow({
             });
           }}
         >
-          <RowStateGlyph scoped={scoped} failed={node.state === "failed"}>
-            <StateDot kind={dot} label={label} agents={childCount} />
-          </RowStateGlyph>
+          {scoped ? null : <StateDot kind={dot} label={label} agents={childCount} />}
           {!scoped && (asking || node.state !== "run") && hasFamilyActivity(node) ? (
             <StateDot kind="run" label="Working" agents={childCount} />
           ) : null}
@@ -463,7 +470,9 @@ const ChatRow = memo(function ChatRow({
             ) : null}
             <ThreadUsage usage={usage} threadId={thread.id} status={thread.status} />
           </span>
-          {isRenaming ? null : <RowAgeSlot at={threadActivityAt(thread)} verb="Last activity" />}
+          {isRenaming ? null : (
+            <RowTrailing mark={scoped && !shelved ? dot : null} at={threadActivityAt(thread)} />
+          )}
           <ContinuationMark node={node} />
           {thread.isPinned && section !== "pinned" ? (
             <Icon name="Pin" className="ct-pin size-3" data-ct-trailing="" aria-label="Pinned" />
@@ -651,6 +660,10 @@ function ChatList(props: PluginThreadListProps) {
   );
 
   const [inspectTarget, setInspectTarget] = useState<string | null>(null);
+  const [composerFor, setComposerFor] = useState<string | null>(null);
+  const [deckPlace, setDeckPlace] = useState<DeckPlace | null>(null);
+  const [deckActive, setDeckActive] = useState<string | null>(null);
+  const endReply = useCallback(() => setComposerFor(null), []);
 
   const visible = useMemo(
     () => threads.filter((thread) => !thread.isHidden && !thread.isArchived),
@@ -706,6 +719,18 @@ function ChatList(props: PluginThreadListProps) {
     [scopeProjectId, scopedRoots, tree],
   );
 
+  if (effectiveActiveThreadId !== deckActive) {
+    setDeckActive(effectiveActiveThreadId);
+
+    const index =
+      scopedGroup?.sections
+        .find((section) => section.key === "need")
+        ?.entries.findIndex((entry) => entry.node.thread.id === effectiveActiveThreadId) ?? -1;
+
+    if (effectiveActiveThreadId !== null && index >= 0)
+      setDeckPlace({ key: effectiveActiveThreadId, index });
+  }
+
   const scopedName =
     scopeProjectId === null ? null : (projectNames.get(scopeProjectId) ?? UNKNOWN_PROJECT);
 
@@ -721,12 +746,12 @@ function ChatList(props: PluginThreadListProps) {
   }, []);
 
   const isInboxSectionFolded = useCallback(
-    (key: InboxSectionKey) => inboxSectionFolded(folds, key),
+    (key: InboxFoldKey) => inboxSectionFolded(folds, key),
     [folds],
   );
 
   const toggleInboxSection = useCallback(
-    (key: InboxSectionKey) => toggleFold(inboxSectionFoldKey(key), defaultInboxSectionFolded(key)),
+    (key: InboxFoldKey) => toggleFold(inboxSectionFoldKey(key), defaultInboxSectionFolded(key)),
     [toggleFold],
   );
 
@@ -788,6 +813,7 @@ function ChatList(props: PluginThreadListProps) {
       section: ProjectSectionKey,
       shelfList: string | null,
       folder: string | null,
+      deck: ChatDeck | null = null,
     ) => {
       const thread = byId.get(node.thread.id);
 
@@ -802,6 +828,7 @@ function ChatList(props: PluginThreadListProps) {
         section,
         shelfList,
         folder,
+        deck,
       });
 
       if (expanded.has(thread.id))
@@ -819,15 +846,22 @@ function ChatList(props: PluginThreadListProps) {
       const more = pages !== null && pages.hasNextPage;
 
       const failedThreadIds =
-        section.key === "failed"
-          ? section.rows.flatMap((row) =>
-              row.kind === "chat"
-                ? [row.entry.node.thread.id]
-                : row.members.map((member) => member.node.thread.id),
-            )
-          : undefined;
+        section.key === "need"
+          ? section.rows
+              .flatMap((row) => (row.kind === "chat" ? [row.entry] : row.members))
+              .filter((entry) => rootAttention(entry.node).state === "failed")
+              .map((entry) => entry.node.thread.id)
+          : [];
 
-      const sectionRow: Extract<Item, { kind: "section" }> = {
+      const decked =
+        section.key === "need" && scopedGroup !== null
+          ? section.rows.flatMap((row) => (row.kind === "chat" ? [row.entry.node] : []))
+          : [];
+
+      const deckKeys = decked.map((node) => node.thread.id);
+      const deckAt = deckIndex(deckKeys, deckPlace);
+
+      result.push({
         kind: "section",
         key,
         section: section.key,
@@ -836,18 +870,22 @@ function ChatList(props: PluginThreadListProps) {
         more,
         folded: section.folded,
         collapsed,
-      };
-
-      if (failedThreadIds !== undefined) {
-        sectionRow.failedThreadIds = failedThreadIds;
-      }
-
-      result.push(sectionRow);
+        position: !collapsed && decked.length > 1 ? `${deckAt + 1} of ${decked.length}` : null,
+        failedThreadIds,
+      });
 
       if (collapsed) return;
 
+      if (decked.length > 0)
+        appendNode(decked[deckAt], 0, section.key, null, null, {
+          before: decked.slice(0, deckAt),
+          after: decked.slice(deckAt + 1),
+          next: decked.length > 1 ? nextDeckPlace(deckKeys, deckAt) : null,
+        });
+
       for (const row of section.rows) {
         if (row.kind === "chat") {
+          if (decked.length > 0) continue;
           appendEntry(row.entry, section.key, key);
           continue;
         }
@@ -948,6 +986,7 @@ function ChatList(props: PluginThreadListProps) {
     isFolded,
     shelfPages,
     chatGroups,
+    deckPlace,
   ]);
 
   const shelfDrag = useShelfDrag(
@@ -965,8 +1004,7 @@ function ChatList(props: PluginThreadListProps) {
   );
 
   const getItemKey = useCallback((index: number) => items[index].key, [items]);
-  const showToolbar = scope === null || view === "inbox";
-  const [pulseSlot, setPulseSlot] = useState<HTMLDivElement | null>(null);
+  const showToolbar = scope === null;
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [toolbarHeight, setToolbarHeight] = useState(0);
 
@@ -1007,6 +1045,8 @@ function ChatList(props: PluginThreadListProps) {
       if (item.kind === "group") return 30;
 
       if (item.kind === "more") return 24;
+
+      if (item.kind === "chat" && item.deck !== null) return 150;
 
       return item.kind === "chat" &&
         rowSummary(item.node, item.thread.experimental_subtitle) !== null
@@ -1137,8 +1177,89 @@ function ChatList(props: PluginThreadListProps) {
     [items, view],
   );
 
+  const chatRow = (item: ChatItem) => {
+    const row = (
+      <ChatRow
+        item={item}
+        usage={usage}
+        tag={tagOf(item.thread.id)}
+        tags={tags}
+        onTag={setTag}
+        active={item.thread.id === effectiveActiveThreadId}
+        openInPane={item.thread.id !== effectiveActiveThreadId && openThreadIds.has(item.thread.id)}
+        compact={props.isCompactViewport}
+        scoped={scopeProjectId !== null}
+        expanded={expanded.has(item.thread.id)}
+        onRetry={retryOne}
+        onToggle={toggleSubchats}
+        onNavigate={onNavigate}
+        onHint={startHint}
+        onHintEnd={endHint}
+        shelfDrag={shelfDrag.stateOf(item.thread.id)}
+        onShelfPointerDown={shelfDrag.begin}
+      />
+    );
+
+    if (item.deck === null) return row;
+    const { deck, node, thread } = item;
+    const failed = rootAttention(node).state === "failed";
+    const { next } = deck;
+
+    const threadsOf = (nodes: readonly ChatNode[]) =>
+      nodes.map((other) => ({ threadId: other.thread.id, projectId: other.thread.projectId }));
+
+    return (
+      <AttentionDeck
+        projectId={thread.projectId}
+        projectName={projectNames.get(thread.projectId) ?? null}
+        failed={failed}
+        at={threadActivityAt(thread)}
+        before={threadsOf(deck.before)}
+        after={threadsOf(deck.after)}
+        reason={
+          rowSummary(node, thread.experimental_subtitle) === null ? rowLine(node).reason : null
+        }
+        action={
+          failed ? (
+            <DeckAction
+              label="Retry"
+              icon="RotateCcw"
+              primary
+              description={`Retry ${thread.displayTitle}`}
+              onClick={() => retryOne(thread.id)}
+            />
+          ) : (
+            <DeckAction
+              label="Reply"
+              icon="MessageSquare"
+              primary
+              description={`Reply to ${thread.displayTitle}`}
+              onClick={() => {
+                navigate.toThread(thread.id, chatTapOptions());
+                onNavigate();
+                setComposerFor(thread.id);
+              }}
+            />
+          )
+        }
+        onOpen={(event) =>
+          openFromClick(event, (_split, openIntent) => {
+            navigate.toThread(thread.id, chatTapOptions(openIntent));
+            onNavigate();
+          })
+        }
+        onNext={() => setDeckPlace(next)}
+      >
+        {row}
+      </AttentionDeck>
+    );
+  };
+
   return (
     <div className="ct-shell" role="navigation" aria-label={listLabel}>
+      {composerFor === null ? null : (
+        <FocusComposer key={composerFor} threadId={composerFor} onDone={endReply} />
+      )}
       <InboxViewMenu disabled={view !== "inbox" || props.isCompactViewport}>
         <ChatSelection
           scope={JSON.stringify([scopeKey, view])}
@@ -1154,8 +1275,7 @@ function ChatList(props: PluginThreadListProps) {
         >
           {showToolbar ? (
             <div ref={toolbarRef} className="ct-toolbar">
-              {scope === null ? <ViewToggle view={view} onChange={changeView} /> : null}
-              {view === "inbox" ? <div ref={setPulseSlot} className="ct-pulse-slot" /> : null}
+              <ViewToggle view={view} onChange={changeView} />
             </div>
           ) : null}
           {tagState.failed ? (
@@ -1182,8 +1302,6 @@ function ChatList(props: PluginThreadListProps) {
           ) : view === "inbox" ? (
             <InboxFeed
               list={scrollRef}
-              scopeKey={scopeKey ?? view}
-              pulseSlot={pulseSlot}
               threads={threads}
               byId={byId}
               projectNames={projectNames}
@@ -1249,28 +1367,7 @@ function ChatList(props: PluginThreadListProps) {
                         onNavigate={onNavigate}
                       />
                     ) : item.kind === "chat" ? (
-                      <ChatRow
-                        item={item}
-                        usage={usage}
-                        tag={tagOf(item.thread.id)}
-                        tags={tags}
-                        onTag={setTag}
-                        active={item.thread.id === effectiveActiveThreadId}
-                        openInPane={
-                          item.thread.id !== effectiveActiveThreadId &&
-                          openThreadIds.has(item.thread.id)
-                        }
-                        compact={props.isCompactViewport}
-                        scoped={scopeProjectId !== null}
-                        expanded={expanded.has(item.thread.id)}
-                        onRetry={retryOne}
-                        onToggle={toggleSubchats}
-                        onNavigate={onNavigate}
-                        onHint={startHint}
-                        onHintEnd={endHint}
-                        shelfDrag={shelfDrag.stateOf(item.thread.id)}
-                        onShelfPointerDown={shelfDrag.begin}
-                      />
+                      chatRow(item)
                     ) : item.kind === "group" ? (
                       <ChatGroupRow
                         groupId={item.groupId}
@@ -1330,25 +1427,19 @@ function ChatList(props: PluginThreadListProps) {
                             aria-hidden
                             className="ct-section-fold size-3"
                           />
-                          <span
-                            className="flex-1 min-w-3 h-px bg-[color-mix(in_oklab,var(--border)_80%,transparent)]"
-                            aria-hidden
-                          />
                           <span className="ct-count">
-                            {item.count}
+                            {item.position ?? item.count}
                             {item.more ? "+" : ""}
                           </span>
                         </button>
-                        {item.section === "failed" &&
-                        item.failedThreadIds !== undefined &&
-                        item.failedThreadIds.length > 0 ? (
+                        {item.failedThreadIds.length > 1 ? (
                           <button
                             type="button"
                             className="ct-section-action"
                             aria-label="Retry all failed chats"
-                            onClick={() => void retryMany(item.failedThreadIds ?? [])}
+                            onClick={() => void retryMany(item.failedThreadIds)}
                           >
-                            Retry all
+                            Retry {item.failedThreadIds.length} failed
                           </button>
                         ) : null}
                       </div>

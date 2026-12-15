@@ -1,44 +1,37 @@
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { RowStateGlyph } from "../../../../../standalone-plugins/chat-topics/components/row-state";
+// @vitest-environment jsdom
 
-describe("scoped Agents row glyphs", () => {
-  it.each([
-    "need",
-    "run",
-    "que",
-    "blk",
-    "done",
-    "idle",
-    "stop",
-    "ext",
-  ] as const)("leaves %s to its section header", (kind) => {
-    expect(
-      renderToStaticMarkup(
-        <RowStateGlyph scoped failed={false}>
-          <span data-dot={kind}>State</span>
-        </RowStateGlyph>,
-      ),
-    ).toBe("");
-  });
-  it("keeps the failed exclamation red and accessible", () => {
-    const html = renderToStaticMarkup(
-      <RowStateGlyph scoped failed>
-        <span>State</span>
-      </RowStateGlyph>,
-    );
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { RowTrailing } from "../../../../../standalone-plugins/chat-topics/components/row-rail";
 
-    expect(html).toContain('aria-label="Failed"');
-    expect(html).toContain("text-destructive-text");
-    expect(html).toContain(">!</span>");
-  });
-  it("keeps the existing state glyph in All projects", () => {
-    expect(
-      renderToStaticMarkup(
-        <RowStateGlyph scoped={false} failed={false}>
-          <span data-dot="run">Working</span>
-        </RowStateGlyph>,
-      ),
-    ).toContain('data-dot="run"');
-  });
+vi.mock("@omnyo/plugin-sdk/app", () => ({
+  experimental_Icon: ({ name }: { name: string }) => <svg data-icon={name} />,
+}));
+
+const AT = Date.UTC(2026, 0, 1);
+
+afterEach(cleanup);
+
+describe("Agents row trailing edge", () => {
+  it.each(["need", "run", "blk", "failed", "stop"] as const)(
+    "shows the %s mark in place of the age",
+    (mark) => {
+      const html = render(<RowTrailing mark={mark} at={AT} />).container
+        .innerHTML;
+
+      expect(html).toContain(`data-dot="${mark}"`);
+      expect(html).not.toContain("<time");
+    },
+  );
+
+  it.each([null, "idle", "done", "que", "ext"] as const)(
+    "shows the age when the state is %s",
+    (mark) => {
+      const html = render(<RowTrailing mark={mark} at={AT} />).container
+        .innerHTML;
+
+      expect(html).toContain("<time");
+      expect(html).not.toContain("data-dot");
+    },
+  );
 });

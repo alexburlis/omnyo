@@ -36,9 +36,13 @@ describe("row trailing controls", () => {
     const chatRow = app.slice(app.indexOf("const ChatRow"), app.indexOf("function ViewToggle"));
     const chatLink = chatRow.slice(chatRow.indexOf("<a"), chatRow.indexOf("</a>"));
 
-    assert.match(chatLink, /<RowAgeSlot[\s\S]*<ContinuationMark/u, "ChatRow places age inside <a>");
-    assert.match(chatLink, /<RowAgeSlot[\s\S]*Pin/u, "ChatRow places age before Pin");
-    assert.match(chatLink, /<RowAgeSlot[\s\S]*<kbd/u, "ChatRow places age before kbd");
+    assert.match(
+      chatLink,
+      /<(?:RowAgeSlot|RowTrailing)[\s\S]*<ContinuationMark/u,
+      "ChatRow places age inside <a>",
+    );
+    assert.match(chatLink, /<RowTrailing[\s\S]*Pin/u, "ChatRow places age before Pin");
+    assert.match(chatLink, /<RowTrailing[\s\S]*<kbd/u, "ChatRow places age before kbd");
 
     const feed = read("components/feed.tsx");
 
@@ -52,10 +56,14 @@ describe("row trailing controls", () => {
       const linkEnd = name === "function KidRow" ? "</a>" : "</ItemLink>";
       const link = fn.slice(fn.indexOf(linkStart), fn.indexOf(linkEnd));
 
-      assert.match(link, /<RowAgeSlot[\s\S]*<ContinuationMark/u, `${name} places age inside link`);
+      assert.match(
+        link,
+        /<(?:RowAgeSlot|RowTrailing)[\s\S]*<ContinuationMark/u,
+        `${name} places age inside link`,
+      );
 
       if (name === "function FeedRow")
-        assert.match(link, /<RowAgeSlot[\s\S]*<WaitChip/u, "FeedRow places age before WaitChip");
+        assert.match(link, /<RowTrailing[\s\S]*<WaitChip/u, "FeedRow places age before WaitChip");
     }
 
     const css = read("app.css");
@@ -127,10 +135,7 @@ describe("row trailing controls", () => {
     );
   });
 
-  it("keeps pressed pulse cells and checked task toggle distinct on hover", () => {
-    const css = read("app.css");
-    assert.match(css, /\.ctf-pulse-cell\[aria-pressed="true"\]:hover:not\(:disabled\)/u);
-
+  it("keeps the checked task toggle distinct on hover", () => {
     const taskCss = read("task-manager.css");
     assert.match(taskCss, /\.ct-task-toggle \{[^}]*width: 28px;[^}]*height: 28px;/u);
     assert.doesNotMatch(

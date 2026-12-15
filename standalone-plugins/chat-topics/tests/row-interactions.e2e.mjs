@@ -1830,10 +1830,9 @@ try {
       "  human",
       "  active",
       "  callback",
+      "error",
       "section:Pinned",
       "pinned",
-      "section:Blocked",
-      "error",
     ]);
     assert.equal(await folder.locator("[data-chat-selection-id]").count(), 0);
     assert.equal(await folderButton.getAttribute("aria-label"), "Release, 3 chats");
@@ -1902,7 +1901,7 @@ try {
     await link("human").press("Meta+a");
     assert.deepEqual(
       await fixtureState(() => globalThis.__rowInteractions.selectionWrites.at(-1)),
-      ["human", "active", "callback", "pinned", "error"],
+      ["human", "active", "callback", "error", "pinned"],
     );
     await page.evaluate(() => globalThis.__rowInteractions.unmount());
     await page.waitForFunction(
@@ -1924,8 +1923,8 @@ try {
     assert.deepEqual((await listOrder()).slice(0, 4), [
       "section:Needs you",
       "human",
-      "section:Running",
-      "active",
+      "error",
+      "section:Working",
     ]);
     checks.push("Ungroup asks Omnyo to remove the group and its chats return to their sections");
 
@@ -2111,11 +2110,9 @@ try {
       await page
         .locator("[data-feed-section]")
         .evaluateAll((items) => items.map((item) => item.dataset.feedSection)),
-      ["inbox", "finished", "run", "waiting"],
-      "Sections with chats show in order and the empty Ready to archive and Shelf stay out",
+      ["inbox", "run", "finished", "waiting"],
+      "Groups with chats show in order and the empty Ready to archive and Shelf stay out",
     );
-    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-    await toggle.click();
     await waiting.locator('[data-feed-row="callback"]').waitFor();
     assert.equal(await toggle.getAttribute("aria-expanded"), "true");
     const title = page.locator('[data-feed-row="human"] .ctf-title').first();
@@ -2522,7 +2519,7 @@ try {
     assert.equal(
       await page.locator('.ct-section[data-section="run"]').getAttribute("aria-expanded"),
       "true",
-      "Project Running starts expanded",
+      "Project Working starts expanded",
     );
     await row("active").waitFor({ state: "visible" });
     await setScope({ kind: "inbox" }, null);
@@ -2532,13 +2529,13 @@ try {
     assert.equal(
       await running.getAttribute("aria-expanded"),
       "true",
-      "Running starts open alongside the other sections",
+      "Working starts open alongside the other groups",
     );
     const regular = page.locator('[data-feed-section="inbox"]');
     await regular.waitFor();
     assert.equal(await page.getByRole("button", { name: "Inbox", exact: true }).count(), 0);
     await page.locator('[data-feed-section="run"] [data-feed-row="active"]').waitFor();
-    assert.equal(await regular.isVisible(), true, "Running opens alongside ordinary sections");
+    assert.equal(await regular.isVisible(), true, "Working opens alongside the other groups");
     await page.locator('[data-feed-section="inbox"] [data-feed-row="human"]').waitFor();
 
     const motionKeys = await page
@@ -2555,7 +2552,7 @@ try {
     await running.click();
     assert.equal(await running.getAttribute("aria-expanded"), "true");
     await page.locator('[data-feed-section="run"] [data-feed-row="active"]').waitFor();
-    checks.push("Running starts open and can fold and open again alongside ordinary sections");
+    checks.push("Working starts open and can fold and open again alongside the other groups");
 
     if (runningOnly) await finishRun();
   }
@@ -2603,19 +2600,18 @@ try {
           ]),
         ),
       [
-        ["Needs you", "1", "true"],
-        ["Running", "2", "true"],
+        ["Needs you", "2", "true"],
+        ["Working", "2", "true"],
         ["Pinned", "1", "true"],
-        ["Blocked", "1", "true"],
       ],
     );
     assert.deepEqual(
       await page
         .locator("[data-sidebar-thread-id]")
         .evaluateAll((links) => links.map((link) => link.dataset.sidebarThreadId)),
-      ["human", "active", "callback", "pinned", "error"],
+      ["human", "error", "active", "callback", "pinned"],
     );
-    checks.push("state sections in order, newest created first inside each");
+    checks.push("groups in order, most urgent first inside each");
 
     assert.equal(await page.locator(".ct-row-meta, .ct-row-meta-text").count(), 0);
 
@@ -2981,9 +2977,9 @@ try {
     }, work("failed"));
     await frame();
 
-    const readToggle = page.locator('.ct-section[data-section="read"][aria-expanded="false"]');
+    const openToggle = page.locator('.ct-section[data-section="open"][aria-expanded="false"]');
 
-    if ((await readToggle.count()) > 0) await readToggle.click();
+    if ((await openToggle.count()) > 0) await openToggle.click();
 
     await row("human").locator(".ct-kids").click();
     await row("extra-0").waitFor();
@@ -3157,67 +3153,6 @@ try {
     );
 
     if ((await waitingFold.count()) > 0) await waitingFold.click();
-
-    const pulse = page.locator(".ctf-pulse");
-    await pulse.waitFor();
-
-    const pulseChrome = await pulse.evaluate((node) => {
-      const style = getComputedStyle(node);
-
-      return {
-        bg: style.backgroundColor,
-        borderTop: style.borderTopStyle,
-        borderBottom: style.borderBottomStyle,
-        shadow: style.boxShadow,
-      };
-    });
-
-    assert.deepEqual(
-      pulseChrome,
-      {
-        bg: "rgba(0, 0, 0, 0)",
-        borderTop: "none",
-        borderBottom: "none",
-        shadow: "none",
-      },
-      "stats strip is flattened without card-inside-card chrome",
-    );
-    const pulseCell = pulse.locator(".ctf-pulse-cell:not(:disabled)").first();
-    await page.mouse.move(1000, 700);
-    await frame();
-    const pulseRest = await togglePaint(pulseCell);
-    await pulseCell.hover();
-    await frame();
-    const pulseHoverOff = await togglePaint(pulseCell);
-    assert.notEqual(pulseHoverOff.bg, pulseRest.bg, "stats strip cell shows hover surface");
-    await pulseCell.click();
-    assert.equal(await pulseCell.getAttribute("aria-pressed"), "true");
-    await page.mouse.move(1000, 700);
-    await frame();
-    const pulsePressedRest = await togglePaint(pulseCell);
-    assert.notEqual(
-      pulsePressedRest.bg,
-      pulseHoverOff.bg,
-      "pressed stats strip cell stays distinct from unpressed hover",
-    );
-    await pulseCell.hover();
-    await frame();
-    const pulsePressedHover = await togglePaint(pulseCell);
-    assert.notEqual(
-      pulsePressedHover.bg,
-      pulseHoverOff.bg,
-      "hovering pressed stats strip cell never dims to 6% hover surface",
-    );
-    assert.notEqual(
-      pulsePressedHover.bg,
-      pulseRest.bg,
-      "hovering pressed stats strip cell stays highlighted",
-    );
-    await pulseCell.click();
-    assert.equal(await pulseCell.getAttribute("aria-pressed"), "false");
-    await page.mouse.move(1000, 700);
-    await frame();
-    checks.push("Inbox stats strip is flattened and keeps pressed cell contrast on hover");
 
     await assertAgeRowHoverGeometry(
       "inbox-plain",

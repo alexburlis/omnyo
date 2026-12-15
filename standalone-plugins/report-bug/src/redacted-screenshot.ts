@@ -52,7 +52,8 @@ const TITLE_AND_NAV_REDACTION_SELECTOR = [
   '[data-testid="command-palette"] [role="option"]',
   '[data-testid="plugin-panel-title-bar-title"]',
   '[data-testid="sidebar-project-title"]',
-  '[data-testid="nav-rail-projects"]',
+  "[data-feed-row]",
+  "[data-attention-deck]",
 ].join(", ");
 
 const CHAT_AND_CONTENT_REDACTION_SELECTOR = [

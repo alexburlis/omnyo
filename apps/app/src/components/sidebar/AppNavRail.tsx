@@ -1,13 +1,9 @@
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 import {
-  forwardRef,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
 } from "react";
 import {
   RAIL_JUMP_APP_COMMAND_IDS,
@@ -16,7 +12,7 @@ import {
 import { DndContext, type DragEndEvent } from "@dnd-kit/core";
 import {
   SortableContext,
-  verticalListSortingStrategy,
+  horizontalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAtom, useAtomValue, useStore } from "jotai";
@@ -39,14 +35,7 @@ import {
   PopoverContent,
 } from "@omnyo/shared-ui/popover";
 import { useSidebarSortable } from "@omnyo/shared-ui/sortable-motion";
-import { usePrefersReducedMotion } from "@omnyo/shared-ui/motion";
 import { useSidebarReorderDnd } from "@omnyo/shared-ui/use-sidebar-reorder-dnd";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@omnyo/shared-ui/tooltip";
-import { AccountContextMenu } from "@/components/layout/AccountContextMenu";
 import {
   classifyOpenIntent,
   type OpenIntent,
@@ -54,39 +43,18 @@ import {
   useOptimisticPathname,
 } from "@/components/ui/app-route-anchor.js";
 import {
-  useIsSidebarFramed,
   useSidebarActions,
   useSidebarDesktopOpen,
 } from "@/components/ui/sidebar.js";
-import { AppCommandShortcutPill } from "@/components/commands/AppCommandShortcutHint";
-import {
-  useAppCommandShortcut,
-  useIndexedAppCommandHandlers,
-} from "@/components/commands/AppCommandProvider";
-import {
-  CHROME_ROW_HEIGHT_CLASS,
-  getOmnyoDesktopInfo,
-  MACOS_WINDOW_DRAG_CLASS,
-  shouldUseMacosDesktopChrome,
-} from "@/lib/omnyo-desktop";
+import { useIndexedAppCommandHandlers } from "@/components/commands/AppCommandProvider";
 import {
   getPluginPanelRoutePluginId,
   getRootComposeRoutePath,
-  getSettingsRoutePath,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
-import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
 import { usePluginNavPanelChrome } from "@/lib/plugin-nav-panel-chrome";
-import {
-  FRAMED_RAIL_BOTTOM_SPACING_CLASS,
-  NAV_RAIL_WIDTH_CLASS,
-} from "./navRailWidth";
 import { useProjectRailCatalog } from "./project-rail-catalog";
-import { useRailFolderDrop } from "./useRailFolderDrop";
-import { useReportBug } from "./AccountCard";
-import { RailAccountButton } from "./RailAccountButton";
-import { useUpdateAttention } from "./accountAttention";
 import {
   useSidebarScope,
   useSetSidebarScope,
@@ -124,9 +92,6 @@ import {
   sidebarNavigationItemCommandProps,
   type SidebarNavigationItem,
 } from "./sidebarNavigationItems";
-import { appCommandTarget } from "@/lib/app-command-targets";
-import { PROJECT_LIST_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/sidebar-row-classes";
-import { getSettingsRouteIntent } from "@/views/settings-view-split";
 import {
   composeEventHandlers,
   getPluginPanelRouteIntent,
@@ -139,6 +104,7 @@ import { railHiddenSpacesAtom } from "@/components/plugin/pluginNavSidebarAtoms"
 import { RailToolContextMenuItems } from "./rail-context-menus";
 import { RailSpaceTile } from "./RailSpaceTile";
 import { RailBadge } from "./RailBadge";
+import { RAIL_BUTTON_CLASS, RailButton } from "./RailButton";
 import {
   aggregateRailBadges,
   railAttentionBadge,
@@ -154,50 +120,9 @@ export interface NavRailCustomizeState {
   onOpenChange: (isOpen: boolean) => void;
 }
 
-const RAIL_ICON_CLASS = "size-(--omnyo-sidebar-control-icon-size)";
-
-const RAIL_MENU_SIDE_OFFSET = 12;
-
-const RAIL_BUTTON_CLASS = cn(
-  "size-(--omnyo-sidebar-control-size) shrink-0 rounded-[10px] p-0 text-(--chrome-foreground) ring-sidebar-ring",
-  "hover:bg-state-hover hover:text-sidebar-foreground focus-visible:ring-2",
-  "aria-[current=page]:bg-state-active aria-[current=page]:text-foreground aria-[current=page]:shadow-[inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_10%,transparent),inset_0_1px_0_var(--material-highlight)]",
-  "data-[state=open]:bg-state-active data-[state=open]:text-sidebar-foreground",
-  "[&_[data-icon-root]]:size-(--omnyo-sidebar-control-icon-size)",
-);
-
-interface RailButtonProps extends Omit<
-  ComponentProps<typeof Button>,
-  "aria-label" | "aria-current"
-> {
-  label: string;
-  active?: boolean;
-  children: ReactNode;
-}
-
-const RailButton = forwardRef<HTMLButtonElement, RailButtonProps>(
-  ({ label, active = false, className, children, ...props }, ref) => (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          ref={ref}
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={label}
-          aria-current={active ? "page" : undefined}
-          className={cn(RAIL_BUTTON_CLASS, className)}
-          {...props}
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="right">{label}</TooltipContent>
-    </Tooltip>
-  ),
-);
-
-RailButton.displayName = "RailButton";
+/** One box for every icon-only control in the strip, so they share a pitch. */
+const STRIP_BUTTON_CLASS =
+  "h-[30px] w-7 pointer-coarse:size-9 rounded-[9px] [&_[data-icon-root]]:size-4 pointer-coarse:[&_[data-icon-root]]:size-[18px]";
 
 export function PrimaryPluginNavUnreadDot() {
   const entries = usePluginNavPanelChrome();
@@ -250,6 +175,7 @@ function RailItem({
       <ContextMenuTrigger asChild>
         <span className="flex" data-nav-rail-item={item.id}>
           <RailButton
+            tooltipSide="bottom"
             label={[item.label, railBadgeLabel(badge)]
               .filter(Boolean)
               .join(" · ")}
@@ -259,7 +185,8 @@ function RailItem({
             aria-keyshortcuts={item.shortcut?.ariaKeyShortcuts}
             {...sidebarNavigationItemCommandProps(item)}
             className={cn(
-              "relative size-8 rounded-[9px] [&_[data-icon-root]]:size-4",
+              "relative",
+              STRIP_BUTTON_CLASS,
               item.isLoading && "opacity-60",
             )}
             {...split.splitProps}
@@ -282,7 +209,7 @@ function RailItem({
           >
             <span
               data-rail-badge-face
-              className="flex size-7 items-center justify-center"
+              className="flex size-[26px] items-center justify-center"
             >
               <SidebarNavigationIcon icon={item.icon} className="size-4" />
             </span>
@@ -306,7 +233,7 @@ function RailItem({
           onViewDetails={
             isPluginItem ? () => actions.openDetails(item.id) : undefined
           }
-          togglePinLabel="Unpin from rail"
+          togglePinLabel="Unpin"
           onTogglePin={onUnpin}
           onCustomize={onCustomize}
           disablePending={disablePending}
@@ -329,7 +256,7 @@ function RailItem({
 
 const RAIL_WIGGLE_PHASES_MS = [0, -90, -40, -130] as const;
 
-const RAIL_REORDER_KEY_SHORTCUTS = "Alt+ArrowUp Alt+ArrowDown";
+const RAIL_REORDER_KEY_SHORTCUTS = "Alt+ArrowLeft Alt+ArrowRight";
 
 function ArrangeableRailItem({
   item,
@@ -370,21 +297,22 @@ function ArrangeableRailItem({
         onKeyDown={(event) => {
           if (!event.altKey) return;
 
-          if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();
-            onMove(event.key === "ArrowUp" ? -1 : 1);
+            onMove(event.key === "ArrowLeft" ? -1 : 1);
           }
         }}
         data-dragging={dragBindings.isDragging || undefined}
         className={cn(
           RAIL_BUTTON_CLASS,
-          "size-8 rounded-[9px] [&_[data-icon-root]]:size-4 omnyo-rail-wiggle cursor-grab touch-none text-sidebar-foreground active:cursor-grabbing data-dragging:bg-state-active",
+          STRIP_BUTTON_CLASS,
+          "omnyo-rail-wiggle cursor-grab touch-none text-sidebar-foreground active:cursor-grabbing data-dragging:bg-state-active",
         )}
         style={{
           animationDelay: `${RAIL_WIGGLE_PHASES_MS[index % RAIL_WIGGLE_PHASES_MS.length]}ms`,
         }}
       >
-        <SidebarNavigationIcon icon={item.icon} className={RAIL_ICON_CLASS} />
+        <SidebarNavigationIcon icon={item.icon} className="size-4" />
       </Button>
     </span>
   );
@@ -415,7 +343,7 @@ function ArrangeableRailItems({
     <DndContext {...dndContextProps}>
       <SortableContext
         items={railOrder.map((item) => item.id)}
-        strategy={verticalListSortingStrategy}
+        strategy={horizontalListSortingStrategy}
       >
         {railOrder.map((item, index) => (
           <ArrangeableRailItem
@@ -434,23 +362,21 @@ function ArrangeableRailItems({
   );
 }
 
+/**
+ * The app strip: one row under the window controls on desktop, the tab bar at
+ * the foot of the drawer on phones.
+ */
 export function AppNavRail({
   isAppMode,
   customize,
-  isSettingsActive = false,
-  settingsToggleRoutePath = SETTINGS_ROUTE_PATH,
 }: {
   isAppMode: boolean;
   customize: NavRailCustomizeState;
-  isSettingsActive?: boolean;
-  settingsToggleRoutePath?: string;
 }) {
   const { items, activeItemId, actions } = useSidebarNavigation();
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const customizeAfterMenuCloseRef = useRef(false);
   const trackRef = useRef<HTMLDivElement>(null);
-  const trayRef = useRef<HTMLDivElement>(null);
-  const footerRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLElement>(null);
   const destinationsRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
@@ -461,10 +387,6 @@ export function AppNavRail({
   const optimisticPathname = useOptimisticPathname();
   const currentPathname = optimisticPathname ?? location.pathname;
   const isChatOnlyMember = useIsChatOnlyMember();
-  const reportBug = useReportBug();
-
-  const [desktopInfo] = useState(getOmnyoDesktopInfo);
-  const isFramed = useIsSidebarFramed();
   const isCompactViewport = useIsCompactViewport();
 
   const isSidebarOpen = useSidebarDesktopOpen();
@@ -478,7 +400,6 @@ export function AppNavRail({
   const setSidebarScope = useSetSidebarScope();
   const locationProject = useLocationProject();
   const navPanelChrome = usePluginNavPanelChrome();
-  const folderDrop = useRailFolderDrop(!isChatOnlyMember);
 
   const [hiddenSpaces, setHiddenSpaces] = useAtom(railHiddenSpacesAtom);
   const { badges, observers } = useRailPluginBadges(navPanelChrome);
@@ -508,19 +429,6 @@ export function AppNavRail({
   const toolsById = new Map(toolItems.map((item) => [item.id, item]));
   const pinned = pinnedKeys.flatMap((id) => toolsById.get(id) ?? []);
 
-  const visibleCount = useRailToolFold({
-    railRef,
-    trayRef,
-    footerRef,
-    totalPinned: pinned.length,
-  });
-
-  const visible = pinned.slice(0, isCompactViewport ? 0 : visibleCount);
-
-  const foldedBadge = aggregateRailBadges(
-    pinned.slice(visible.length).flatMap((item) => badges.get(item.id) ?? []),
-  );
-
   /** Agents is the all-projects view; an open project lights its own tile. */
   const isHomeActive =
     sidebarSpaceForPath(currentPathname) === "agents" &&
@@ -534,9 +442,6 @@ export function AppNavRail({
       : `${location.pathname}${location.search}${location.hash}`;
 
   const isArranging = customize.isOpen && !isCompactViewport;
-
-  const reservesChromeRow =
-    !isCompactViewport && shouldUseMacosDesktopChrome(desktopInfo);
 
   const isThreadListShowing = isCompactViewport || isSidebarOpen;
   const navigateTo = routeNavigation?.navigate ?? navigate;
@@ -775,48 +680,19 @@ export function AppNavRail({
     ? lastShownSpace
     : (spaces[0]?.id ?? null);
 
-  const shownSpaceIndex =
-    shownSpace === null
-      ? -1
-      : spaces.findIndex((space) => space.id === shownSpace);
+  const visibleCount = useRailToolFold({
+    stripRef: railRef,
+    appsRef: trackRef,
+    launcherRef: moreButtonRef,
+    appsKey: `${spaces.map((space) => space.id).join()}:${shownSpace}`,
+    totalPinned: pinned.length,
+  });
 
-  const scopeKey =
-    sidebarScope.kind === "inbox"
-      ? "inbox"
-      : `project:${sidebarScope.projectId}`;
+  const visible = pinned.slice(0, isCompactViewport ? 0 : visibleCount);
 
-  const committedScopeKeyRef = useRef<string | null>(null);
-  const committedSpaceIndexRef = useRef<number>(-1);
-  const isThumbAnimatedRef = useRef(false);
-
-  const prefersReducedMotion = usePrefersReducedMotion();
-
-  const isSameScope = committedScopeKeyRef.current === scopeKey;
-
-  const isSpaceSwitch =
-    isSameScope &&
-    committedSpaceIndexRef.current !== -1 &&
-    committedSpaceIndexRef.current !== shownSpaceIndex;
-
-  const shouldAnimateThumb =
-    !prefersReducedMotion &&
-    isSameScope &&
-    (isSpaceSwitch || isThumbAnimatedRef.current);
-
-  useLayoutEffect(() => {
-    if (committedScopeKeyRef.current !== scopeKey) {
-      committedScopeKeyRef.current = scopeKey;
-      committedSpaceIndexRef.current = shownSpaceIndex;
-      isThumbAnimatedRef.current = false;
-
-      return;
-    }
-
-    if (committedSpaceIndexRef.current !== shownSpaceIndex) {
-      committedSpaceIndexRef.current = shownSpaceIndex;
-      isThumbAnimatedRef.current = true;
-    }
-  }, [scopeKey, shownSpaceIndex]);
+  const foldedBadge = aggregateRailBadges(
+    pinned.slice(visible.length).flatMap((item) => badges.get(item.id) ?? []),
+  );
 
   const openInPaneNumbersBySpace = useMemo(() => {
     const map = new Map<SidebarSpace, number[]>();
@@ -938,40 +814,19 @@ export function AppNavRail({
       >
         <div
           data-testid="app-nav-rail"
-          onDragOver={folderDrop.onDragOver}
-          onDrop={folderDrop.onDrop}
           className={cn(
-            "relative z-10 flex min-h-0 flex-col [--omnyo-rail-caption-size:11px]",
-            isCompactViewport ? "w-full" : cn("flex-1", NAV_RAIL_WIDTH_CLASS),
-            isFramed
-              ? "[--omnyo-rail-surface:var(--window-backdrop)]"
-              : "[--omnyo-rail-surface:var(--canvas)]",
-            !isCompactViewport &&
-              !isFramed &&
-              "-mt-[env(safe-area-inset-top)] pt-[env(safe-area-inset-top)] shadow-[inset_-0.5px_0_0_var(--material-line)] group-data-[collapsible=rail]:shadow-none",
+            "relative z-10 shrink-0 [--omnyo-rail-surface:var(--window-backdrop)]",
+            isCompactViewport ? "w-full px-1.5 pt-0.5" : "px-2.5 pb-2",
           )}
         >
           {observers}
-          {reservesChromeRow ? (
-            <div
-              aria-hidden="true"
-              className={cn(
-                CHROME_ROW_HEIGHT_CLASS,
-                "shrink-0",
-                MACOS_WINDOW_DRAG_CLASS,
-              )}
-            />
-          ) : null}
           <nav
             ref={railRef}
             aria-label="Primary navigation"
             className={cn(
-              "flex min-h-0 flex-1 items-center",
-              isCompactViewport
-                ? "gap-1 border-b border-border-seam p-1.5 max-[360px]:gap-0 max-[360px]:px-0.5"
-                : "flex-col overflow-y-auto [scrollbar-width:none]",
-              isFramed ? FRAMED_RAIL_BOTTOM_SPACING_CLASS : "md:pb-1.75",
-              !isCompactViewport && !reservesChromeRow && "pt-2",
+              "flex min-w-0 items-center",
+              !isCompactViewport &&
+                "gap-[2px] rounded-xl bg-(--rail-track) p-[3px]",
             )}
           >
             <Popover
@@ -982,35 +837,19 @@ export function AppNavRail({
                 ref={trackRef}
                 role="tablist"
                 aria-label="Apps"
-                aria-orientation={isCompactViewport ? "horizontal" : "vertical"}
-                data-on-fill=""
+                aria-orientation="horizontal"
+                data-on-fill={isCompactViewport ? undefined : ""}
                 onKeyDown={handleTrackKeyDown}
+                style={
+                  isCompactViewport ? { flexGrow: spaces.length } : undefined
+                }
                 className={cn(
-                  "relative gap-[2px] rounded-[14px] bg-(--rail-track) p-[3px]",
+                  "min-w-0",
                   isCompactViewport
-                    ? "grid min-w-0 flex-1 auto-cols-fr grid-flow-col max-[360px]:gap-0"
-                    : "flex w-16 shrink-0 flex-col",
-                  "shadow-[inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_8%,transparent),inset_0_1px_2px_color-mix(in_oklab,var(--ink)_6%,transparent)]",
+                    ? "grid basis-0 auto-cols-fr grid-flow-col"
+                    : "flex items-center gap-[2px]",
                 )}
               >
-                {!isCompactViewport && shownSpaceIndex >= 0 ? (
-                  <div
-                    aria-hidden="true"
-                    data-testid="rail-track-thumb"
-                    data-thumb-animated={shouldAnimateThumb ? "true" : "false"}
-                    className={cn(
-                      "pointer-events-none absolute top-[3px] left-[3px] h-[50px] right-[3px] rounded-[11px] bg-(--rail-thumb)",
-                      "shadow-[var(--rail-thumb-shadow),inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_8%,transparent)]",
-                      "dark:shadow-[var(--rail-thumb-shadow),inset_0_1px_0_var(--material-highlight)]",
-                    )}
-                    style={{
-                      transform: `translateY(${String(shownSpaceIndex * 52)}px)`,
-                      transition: shouldAnimateThumb
-                        ? "transform var(--motion-duration-base) var(--motion-ease-smooth)"
-                        : "none",
-                    }}
-                  />
-                ) : null}
                 {spaces.map((space) => (
                   <RailSpaceTile
                     key={space.id}
@@ -1044,10 +883,11 @@ export function AppNavRail({
               </div>
               {isChatOnlyMember ? null : (
                 <div
-                  ref={trayRef}
                   className={cn(
-                    "flex shrink-0 justify-center",
-                    !isCompactViewport && "mt-2.5 w-full",
+                    "flex",
+                    isCompactViewport
+                      ? "min-w-0 flex-1 basis-0"
+                      : "ml-auto shrink-0",
                   )}
                 >
                   <PopoverAnchor asChild>
@@ -1055,11 +895,10 @@ export function AppNavRail({
                       ref={destinationsRef}
                       data-testid="nav-rail-destinations"
                       data-arranging={isArranging || undefined}
-                      className={
-                        isCompactViewport
-                          ? "flex"
-                          : "grid w-16 shrink-0 grid-cols-2 gap-y-1"
-                      }
+                      className={cn(
+                        "flex items-center gap-[2px]",
+                        isCompactViewport && "w-full [&>*]:flex-1",
+                      )}
                     >
                       {isArranging ? (
                         <ArrangeableRailItems
@@ -1083,10 +922,9 @@ export function AppNavRail({
                         pinnedKeys={pinnedKeys}
                         badges={badges}
                         triggerBadge={foldedBadge}
+                        showCaption={isCompactViewport}
                         triggerClassName={
-                          isCompactViewport
-                            ? "size-11 rounded-xl"
-                            : "size-8 rounded-[9px]"
+                          isCompactViewport ? undefined : STRIP_BUTTON_CLASS
                         }
                         scopeLabel={
                           sidebarScope.kind === "inbox"
@@ -1119,11 +957,11 @@ export function AppNavRail({
                     </div>
                   </PopoverAnchor>
                   <PopoverContent
-                    side="right"
+                    side="bottom"
                     align="end"
-                    sideOffset={RAIL_MENU_SIDE_OFFSET}
-                    aria-label="Customize rail"
-                    mobileTitle="Customize rail"
+                    sideOffset={8}
+                    aria-label="Customize apps"
+                    mobileTitle="Customize apps"
                     data-testid="nav-rail-customize"
                     className="flex max-h-(--radix-popover-content-available-height) flex-col p-1.5 md:w-60"
                     onInteractOutside={(event) => {
@@ -1168,39 +1006,11 @@ export function AppNavRail({
                   </PopoverContent>
                 </div>
               )}
-              {!isCompactViewport ? (
-                <div
-                  ref={footerRef}
-                  data-testid="nav-rail-foot"
-                  className="mt-auto flex w-full shrink-0 flex-col items-center gap-1 pt-2"
-                >
-                  {!isChatOnlyMember && (
-                    <div className="flex w-16 flex-wrap items-center justify-center">
-                      <PluginSidebarFooterCards placement="feedback" />
-                      {reportBug && (
-                        <RailButton
-                          label="Report a bug"
-                          className="size-8"
-                          onClick={reportBug}
-                        >
-                          <Icon name="Bug" aria-hidden />
-                        </RailButton>
-                      )}
-                      <RailMachinesButton />
-                    </div>
-                  )}
-                  <PluginSidebarFooterCards placement="rail" />
-                  <RailAccountButton
-                    isSettingsActive={isSettingsActive}
-                    settingsToggleRoutePath={settingsToggleRoutePath}
-                  />
-                </div>
-              ) : null}
             </Popover>
           </nav>
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent size="compact" aria-label="Navigation rail options">
+      <ContextMenuContent size="compact" aria-label="App strip options">
         {!isChatOnlyMember ? (
           <>
             <ContextMenuItem
@@ -1215,7 +1025,7 @@ export function AppNavRail({
             </ContextMenuItem>
             <ContextMenuItem onSelect={() => customize.onOpenChange(true)}>
               <Icon name="SlidersHorizontal" aria-hidden="true" />
-              Customize rail
+              Customize apps
             </ContextMenuItem>
             <ContextMenuItem
               onSelect={() =>
@@ -1234,167 +1044,6 @@ export function AppNavRail({
           <Icon name="Settings" aria-hidden="true" />
           Settings
         </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
-  );
-}
-
-export function NavRailSettingsButton({
-  isSettingsActive,
-  settingsToggleRoutePath,
-}: {
-  isSettingsActive: boolean;
-  settingsToggleRoutePath: string;
-}) {
-  const navigate = useNavigate();
-  const settingsShortcut = useAppCommandShortcut("settings.open");
-
-  return (
-    <AccountContextMenu
-      isSettingsActive={isSettingsActive}
-      settingsToggleRoutePath={settingsToggleRoutePath}
-    >
-      <span className="flex">
-        <RailButton
-          label={
-            settingsShortcut
-              ? `Settings (${settingsShortcut.label})`
-              : "Settings"
-          }
-          active={isSettingsActive}
-          aria-pressed={isSettingsActive}
-          className="h-8 max-md:pointer-coarse:h-9"
-          {...appCommandTarget("settings.open")}
-          aria-keyshortcuts={settingsShortcut?.ariaKeyshortcuts}
-          {...getSettingsRouteIntent(settingsToggleRoutePath)}
-          onClick={() => void navigate(settingsToggleRoutePath)}
-        >
-          <Icon name="Settings" aria-hidden="true" />
-        </RailButton>
-      </span>
-    </AccountContextMenu>
-  );
-}
-
-/** Opens Settings → Machines; amber when a machine is offline or needs attention. */
-function RailMachinesButton() {
-  const navigate = useNavigate();
-
-  const {
-    machineAttention,
-    desktopUpdateReady,
-    omnyoUpdateAvailable,
-    staleProviders,
-  } = useUpdateAttention();
-
-  const hasAttention = machineAttention.label !== null;
-
-  return (
-    <>
-      {(desktopUpdateReady ||
-        omnyoUpdateAvailable ||
-        staleProviders.length > 0) && (
-        <RailButton
-          label="View updates"
-          className="size-8 text-attention-text"
-          onClick={() => void navigate(getSettingsRoutePath("updates"))}
-        >
-          <Icon name="Download" aria-hidden />
-        </RailButton>
-      )}
-      <RailButton
-        label={machineAttention.label ?? "Machines"}
-        data-testid="rail-machines-button"
-        className="relative size-8"
-        onClick={() => {
-          machineAttention.acknowledge();
-          void navigate(
-            machineAttention.targetPath ?? getSettingsRoutePath("machines"),
-          );
-        }}
-      >
-        <Icon
-          name="Laptop"
-          aria-hidden="true"
-          className={hasAttention ? "text-attention-text" : undefined}
-        />
-        {hasAttention ? (
-          <span
-            aria-hidden="true"
-            data-testid="rail-machines-dot"
-            className="pointer-events-none absolute top-1 right-1 size-[7px] rounded-full bg-attention ring-2 ring-(--omnyo-rail-surface)"
-          />
-        ) : null}
-      </RailButton>
-    </>
-  );
-}
-
-export function NavRailNewThreadButton() {
-  const { items, actions, isShortcutModifierHeld } = useSidebarNavigation();
-  const split = useSidebarNavigationSplit(NEW_THREAD_NAVIGATION_ITEM_ID);
-  const openBesideLabel = useOpenBesideLabel();
-
-  const item = items.find(
-    (candidate) => candidate.action.kind === "new-thread",
-  );
-
-  if (item === undefined) return null;
-  const shortcut = isShortcutModifierHeld ? item.shortcut : null;
-
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className={cn(PROJECT_LIST_ACTION_BUTTON_CLASS, "w-auto flex-1")}
-          disabled={item.isDisabled}
-          {...appCommandTarget("thread.new")}
-          aria-keyshortcuts={item.shortcut?.ariaKeyShortcuts}
-          aria-label={
-            item.shortcut ? `${item.label} (${item.shortcut.label})` : undefined
-          }
-          {...split.splitProps}
-          onClick={(event) => {
-            const open = classifyOpenIntent(event);
-
-            if (open === null) return;
-
-            actions.activate(item.id, {
-              open,
-              openInSplit: open === "beside",
-            });
-          }}
-        >
-          <SidebarNavigationIcon icon={item.icon} />
-          <span className="min-w-0 flex-1 truncate text-left">
-            {item.label}
-          </span>
-          {shortcut ? <AppCommandShortcutPill shortcut={shortcut} /> : null}
-        </Button>
-      </ContextMenuTrigger>
-      <ContextMenuContent
-        size="compact"
-        aria-label={truncateMenuLabel(`${item.label} options`)}
-      >
-        <ContextMenuItem
-          disabled={item.isDisabled}
-          onSelect={() => actions.activate(item.id, { openInSplit: false })}
-        >
-          <Icon name="MessageSquarePlus" aria-hidden="true" />
-          {item.label}
-        </ContextMenuItem>
-        {split.isAvailable ? (
-          <ContextMenuItem
-            disabled={item.isDisabled}
-            onSelect={() => actions.activate(item.id, { openInSplit: true })}
-          >
-            <Icon name="Columns2" aria-hidden="true" />
-            {openBesideLabel}
-          </ContextMenuItem>
-        ) : null}
       </ContextMenuContent>
     </ContextMenu>
   );

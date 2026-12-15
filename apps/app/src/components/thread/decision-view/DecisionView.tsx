@@ -28,10 +28,7 @@ import {
   useAppQuestionFormController,
 } from "@/components/ui/question-form";
 import { WindowTopRowControls } from "@/components/layout/WindowTopRowControls";
-import {
-  useOptionalIsSidebarShowing,
-  useSidebarKeepsCollapsedRail,
-} from "@/components/ui/sidebar.js";
+import { useOptionalIsSidebarShowing } from "@/components/ui/sidebar.js";
 import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
 import { useElementWidth } from "@/hooks/useElementWidth";
 import {
@@ -314,7 +311,6 @@ function DecisionHeader({
   onMinimize: () => void;
 }) {
   const isSidebarShowing = useOptionalIsSidebarShowing() ?? true;
-  const sidebarKeepsCollapsedRail = useSidebarKeepsCollapsedRail();
   const isCompactViewport = useIsCompactViewport();
   const pane = useOptionalPaneContext();
   const ownsWindowTopLeft = pane?.ownsWindowTopLeft ?? true;
@@ -333,10 +329,9 @@ function DecisionHeader({
 
   const windowTopLeftReserveClassName =
     ownsWindowTopLeft && (isCompactViewport || !isSidebarShowing)
-      ? !sidebarKeepsCollapsedRail &&
-        (reserveMacosTrafficLights
-          ? MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
-          : isCompactViewport && BROWSER_COLLAPSED_HEADER_RESERVE_CLASS)
+      ? reserveMacosTrafficLights
+        ? MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
+        : isCompactViewport && BROWSER_COLLAPSED_HEADER_RESERVE_CLASS
       : false;
 
   return (

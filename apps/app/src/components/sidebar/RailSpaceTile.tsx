@@ -181,6 +181,10 @@ export function RailSpaceTile({
 
   const isOpenInAnotherPane = openInPaneNumbers.length > 0;
 
+  /** Desktop names only the open app; the tab bar names every app. */
+  const showsLabel = isCompactViewport || isShowing;
+  const badgeSitsInline = isShowing && !isCompactViewport;
+
   const open = (openIntent: OpenIntent | null) => {
     if (openIntent === null || item?.isDisabled || item?.isLoading) return;
 
@@ -195,7 +199,17 @@ export function RailSpaceTile({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <span role="none" className="relative flex min-w-0">
+        <span
+          role="none"
+          className={cn(
+            "relative flex",
+            isCompactViewport
+              ? "min-w-0"
+              : isShowing
+                ? "shrink-0"
+                : "w-7 min-w-6 shrink pointer-coarse:w-9",
+          )}
+        >
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -230,13 +244,16 @@ export function RailSpaceTile({
                 )}
                 onClick={(event) => open(classifyOpenIntent(event))}
                 className={cn(
-                  "group/space relative z-10 size-auto h-[50px] w-full pointer-coarse:size-auto pointer-coarse:h-[50px] pointer-coarse:w-full shrink-0 flex-col gap-1 rounded-[11px] p-0 transition-colors",
+                  "group/space relative size-auto shrink-0 p-0 transition-colors pointer-coarse:size-auto",
+                  isCompactViewport
+                    ? "h-12 w-full flex-col gap-[3px] rounded-xl pointer-coarse:h-12 pointer-coarse:w-full [&_[data-icon-root]]:size-[22px] pointer-coarse:[&_[data-icon-root]]:size-[22px]"
+                    : "h-[30px] rounded-[9px] pointer-coarse:h-9",
+                  !isCompactViewport &&
+                    (showsLabel
+                      ? "gap-1 bg-(--rail-thumb) px-2 shadow-(--rail-thumb-shadow) hover:bg-(--rail-thumb)"
+                      : "w-full"),
                   isShowing
-                    ? cn(
-                        "text-foreground hover:bg-transparent",
-                        isCompactViewport &&
-                          "bg-(--rail-thumb) shadow-(--rail-thumb-shadow)",
-                      )
+                    ? "text-foreground"
                     : cn(
                         "text-(--chrome-foreground) hover:bg-state-hover hover:text-foreground",
                         isOpenInAnotherPane &&
@@ -247,35 +264,42 @@ export function RailSpaceTile({
                 )}
               >
                 <span
-                  data-rail-badge-face
-                  className={cn(
-                    "relative flex items-center justify-center",
-                    isShowing &&
-                      "[&_[data-icon-root]]:[fill:color-mix(in_oklab,var(--ink)_18%,transparent)]",
-                  )}
+                  data-rail-badge-face={badgeSitsInline ? undefined : ""}
+                  className="relative flex shrink-0 items-center justify-center"
                 >
-                  <Icon
-                    name={spaceIconName(id)}
-                    className="size-[21px]"
-                    aria-hidden="true"
-                  />
+                  <Icon name={spaceIconName(id)} aria-hidden="true" />
                 </span>
-                <span
-                  className={cn(
-                    "max-w-full truncate px-1 text-(length:--omnyo-rail-caption-size) leading-none max-[360px]:px-0.5",
-                    isShowing ? "font-semibold" : "font-medium",
-                  )}
-                >
-                  {label}
-                </span>
+                {showsLabel ? (
+                  <span
+                    data-rail-space-label=""
+                    className={cn(
+                      "max-w-full min-w-0 truncate",
+                      isCompactViewport
+                        ? "px-0.5 text-[11px] leading-[13px]"
+                        : "text-[13px] leading-none",
+                      isShowing ? "font-[650]" : "font-medium",
+                    )}
+                  >
+                    {label}
+                  </span>
+                ) : null}
                 <RailBadge
                   kind="space"
                   badge={badge}
-                  className="top-[4px] right-auto left-[calc(50%+6px)] h-[15px] min-w-[15px]"
+                  className={cn(
+                    "h-[15px] min-w-[15px]",
+                    isCompactViewport
+                      ? "top-px right-auto left-[calc(50%+5px)]"
+                      : badgeSitsInline
+                        ? "static shrink-0 ring-0"
+                        : "-top-0.5 -right-0.5",
+                  )}
                 />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="right">{tooltipText}</TooltipContent>
+            <TooltipContent side={isCompactViewport ? "top" : "bottom"}>
+              {tooltipText}
+            </TooltipContent>
           </Tooltip>
         </span>
       </ContextMenuTrigger>

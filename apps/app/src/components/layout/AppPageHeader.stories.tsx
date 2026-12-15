@@ -15,11 +15,7 @@ function HeaderExample({ compact = false }: { compact?: boolean }) {
   return (
     <TooltipProvider>
       <CompactViewportOverrideProvider isCompactViewport={compact}>
-        <SidebarProvider
-          open
-          collapsedRailWidth="56px"
-          className="h-64 min-h-0"
-        >
+        <SidebarProvider open className="h-64 min-h-0">
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-background">
             <AppPageHeader
               dense

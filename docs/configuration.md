@@ -1001,7 +1001,7 @@ bindings in the browser and desktop app; browsers may still reserve some chords
 before Omnyo receives them.
 
 `Mod` means Command on macOS and Control on Windows/Linux. `rail.jump.1…9`
-switch the left project rail in displayed order: Inbox first, then visible
+switch the project list in displayed order: Inbox first, then visible
 projects, including Personal. Hidden projects are skipped unless the selected
 hidden project's tile is temporarily shown. Reordering the rail changes the
 numbered destinations immediately. Desktop uses `Mod+1…9`; web uses
@@ -1659,11 +1659,11 @@ client wrote first, so a stale window cannot silently clobber a newer value.
 | `sidebar.sectionOrder`               | Legacy import source: section id list for **By project**                                                         |
 | `sidebar.manualSectionOrder`         | Legacy import source: section id list for **Custom**                                                             |
 | `sidebar.machineSectionOrder`        | Legacy import source: section id list for **By machine**                                                         |
-| `sidebar.hiddenGroups`               | Projects hidden in the project rail (`project:<id>`); also a legacy import source for the Thread list plugin     |
+| `sidebar.hiddenGroups`               | Projects hidden in the project list (`project:<id>`); also a legacy import source for the Thread list plugin     |
 | `sidebar.footerOrder`                | Footer action order                                                                                              |
 | `sidebar.hiddenFooterItems`          | Footer actions moved into More, plus `pinned:<key>` built-in actions added to the footer                         |
-| `sidebar.pluginPanelOrder`           | Rail destination order                                                                                           |
-| `sidebar.visiblePluginPanels`        | Rail destinations shown, or `null` for every destination                                                         |
+| `sidebar.pluginPanelOrder`           | Pinned tool order                                                                                                |
+| `sidebar.visiblePluginPanels`        | Destinations shown, or `null` for every destination                                                              |
 | `sidebar.threadListProvider`         | Plugin key or `__automatic__` (default)                                                                          |
 | `infoPanel.collapsedSections`        | Collapsed thread Info panel sections (`commits`, `uncommittedChanges`, `childThreads`, `forks`, `threadStorage`) |
 | `modelPicker.favorites`              | Ordered favorite provider, model, reasoning, and tier objects ([Model picker](#model-picker))                    |
@@ -1673,7 +1673,7 @@ client wrote first, so a stale window cannot silently clobber a newer value.
 The sidebar thread list belongs to the bundled Chat Topics plugin
 (`chat-topics/topics`), which stores its Inbox section layout and topic tags
 through its own RPCs. `sidebar.hiddenGroups` only hides projects in the project
-rail; legacy `sidebar.*` layout keys remain accepted in the schema for
+list; legacy `sidebar.*` layout keys remain accepted in the schema for
 backward compatibility.
 
 The sidebar thread list defaults to `__automatic__`: the first installed thread list
@@ -1685,25 +1685,28 @@ Use `omnyo settings ui reset sidebar.threadListProvider` to restore Automatic, o
 `omnyo settings ui set sidebar.threadListProvider <plugin-id>/<slot-id>` to select
 another plugin. The SDK exposes the same setting through `uiPreferences`.
 
-A vertical rail of destinations sits on the left edge of the sidebar on every
-screen size. Home is at the top and returns to the last thread; the visible
-destinations (Plugins, Skills, and plugin panels) follow; More holds hidden
-destinations and Customize rail; Settings is at the bottom. Customize rail
-makes the destination icons wiggle: drag them (or press Alt+Up/Down) to reorder,
-and switch destinations on or off in the popover beside them. New chat sits in
-the sidebar header and cannot be hidden. The list beside the rail swaps between the thread list,
-Plugins, Skills, and Settings, and collapsing the sidebar hides that list and
-leaves the rail. `sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels`
-order and show or hide rail destinations.
+The sidebar is one column. On desktop it starts with the window controls, then
+the app strip: Chats, Bots, Team, Work and Canvas, your pinned tools, and Tools,
+which lists every other destination. The open app shows its name; the others show
+an icon and a tooltip. When space runs out, pinned tools fold into Tools. Below
+the strip, the project row switches projects and holds Search and New chat. The
+list for the open app fills the middle, and the footer holds your account,
+usage, updates, machines and Settings. Hiding the sidebar hides the whole column.
 
-In the macOS desktop app, wide windows add a title bar holding the window
-controls, Back and Forward, and the sidebar toggle. It shares the rail's
-background, and the sidebar and page sit in a card below it. On narrow windows
-and phones the rail sits inside the drawer: Home, Plugins, Skills, and Settings
-swap the list beside it and leave the drawer open, and a plugin page closes it.
+Right-click the strip and choose Customize apps to show or hide Team and Canvas
+and to pin tools. While it is open, pinned tools wiggle: drag them, or press
+Alt+Left/Right, to reorder. New chat cannot be hidden.
+`sidebar.pluginPanelOrder` and `sidebar.visiblePluginPanels` seed the pinned
+tools and their order.
+
+On narrow windows and phones the sidebar is a drawer. The project name is its
+title, beside updates, the ⋯ menu and your account, which holds Settings, usage
+and resources. Search and New chat sit at the bottom, above a tab bar that names
+every app and ends with Tools. Switching apps keeps the drawer open.
 
 The bundled Chat Topics sidebar organizes Inbox cards by status (`Needs you`,
-`Failed`, `Finished`, `Ready to archive`, `Running`, `Waiting`, `Shelf`) and
+`Working`, `Open`, `Shelf`; Failed joins Needs you, and Finished, Waiting and
+Ready to archive join Open) and
 groups project threads by topic/status with active/archived toggles and search.
 Plugin sidebar replacements own their rendering.
 

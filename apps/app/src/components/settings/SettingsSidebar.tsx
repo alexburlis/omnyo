@@ -73,6 +73,7 @@ export function SettingsSidebarContent({
       onResizeMouseDown={onResizeMouseDown}
       onResetSidebarWidth={onResetSidebarWidth}
       testIdPrefix={testIdPrefix}
+      title="Settings"
     >
       {!isCompactViewport && !showsPhone ? <SettingsAccountHeader /> : null}
       <VersionOverview className="mx-1 mt-1" />

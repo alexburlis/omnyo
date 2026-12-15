@@ -1316,10 +1316,6 @@ const SidebarWidthContext = React.createContext<string>(SIDEBAR_WIDTH);
 
 const SidebarShowingContext = React.createContext<boolean | null>(null);
 
-const SidebarCollapsedRailWidthContext = React.createContext<string | null>(
-  null,
-);
-
 function useRequiredSidebarSlice<T>(
   context: React.Context<T | null>,
   hookName: string,
@@ -1402,10 +1398,6 @@ function useIsSidebarFramed(): boolean {
   return React.useContext(SidebarFramedContext);
 }
 
-function useSidebarKeepsCollapsedRail(): boolean {
-  return React.useContext(SidebarCollapsedRailWidthContext) !== null;
-}
-
 function useCloseMobileSidebar() {
   return useSidebarActions().closeMobileSidebar;
 }
@@ -1418,7 +1410,6 @@ const SidebarProvider = React.forwardRef<
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
     width?: string;
-    collapsedRailWidth?: string;
     framed?: boolean;
     instantTransition?: boolean;
   }
@@ -1430,7 +1421,6 @@ const SidebarProvider = React.forwardRef<
       open: openProp,
       onOpenChange: setOpenProp,
       width = SIDEBAR_WIDTH,
-      collapsedRailWidth,
       framed = false,
       instantTransition = false,
       className,
@@ -1441,10 +1431,6 @@ const SidebarProvider = React.forwardRef<
     ref,
   ) => {
     const isCompactViewport = useIsCompactViewport();
-
-    const desktopCollapsedRailWidth = isCompactViewport
-      ? null
-      : (collapsedRailWidth ?? null);
 
     const isFramed = framed && !isCompactViewport;
     const [openMobile, setOpenMobile] = React.useState(defaultOpenMobile);
@@ -1993,34 +1979,30 @@ const SidebarProvider = React.forwardRef<
                 >
                   <SidebarShowingContext.Provider value={isSidebarShowing}>
                     <SidebarWidthContext.Provider value={width}>
-                      <SidebarCollapsedRailWidthContext.Provider
-                        value={desktopCollapsedRailWidth}
-                      >
-                        <SidebarFramedContext.Provider value={isFramed}>
-                          {}
-                          <div
-                            data-framed={isFramed ? "" : undefined}
-                            data-sidebar-instant={
-                              instantTransition ? "" : undefined
-                            }
-                            style={
-                              {
-                                ...sidebarMobileWidthStyle,
-                                ...style,
-                              } as React.CSSProperties
-                            }
-                            className={cn(
-                              "group/sidebar-wrapper flex h-full min-h-0 w-full max-md:overflow-clip",
-                              isFramed ? SIDEBAR_FRAME_CLASS : undefined,
-                              className,
-                            )}
-                            ref={ref}
-                            {...props}
-                          >
-                            {children}
-                          </div>
-                        </SidebarFramedContext.Provider>
-                      </SidebarCollapsedRailWidthContext.Provider>
+                      <SidebarFramedContext.Provider value={isFramed}>
+                        {}
+                        <div
+                          data-framed={isFramed ? "" : undefined}
+                          data-sidebar-instant={
+                            instantTransition ? "" : undefined
+                          }
+                          style={
+                            {
+                              ...sidebarMobileWidthStyle,
+                              ...style,
+                            } as React.CSSProperties
+                          }
+                          className={cn(
+                            "group/sidebar-wrapper flex h-full min-h-0 w-full max-md:overflow-clip",
+                            isFramed ? SIDEBAR_FRAME_CLASS : undefined,
+                            className,
+                          )}
+                          ref={ref}
+                          {...props}
+                        >
+                          {children}
+                        </div>
+                      </SidebarFramedContext.Provider>
                     </SidebarWidthContext.Provider>
                   </SidebarShowingContext.Provider>
                 </SidebarMobileRenderStateContext.Provider>
@@ -2058,16 +2040,7 @@ const Sidebar = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(
 
     const width = React.useContext(SidebarWidthContext);
 
-    const collapsedRailWidth = React.useContext(
-      SidebarCollapsedRailWidthContext,
-    );
-
-    const widthStyle = {
-      "--sidebar-width": width,
-      ...(collapsedRailWidth === null
-        ? {}
-        : { "--sidebar-rail-width": collapsedRailWidth }),
-    } as React.CSSProperties;
+    const widthStyle = { "--sidebar-width": width } as React.CSSProperties;
 
     const handleOpenMobileChange = React.useCallback(
       (nextOpen: boolean) => {
@@ -2128,13 +2101,7 @@ const Sidebar = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(
         ref={ref}
         className="group peer text-sidebar-foreground"
         data-state={state}
-        data-collapsible={
-          state === "collapsed"
-            ? collapsedRailWidth === null
-              ? "offcanvas"
-              : "rail"
-            : ""
-        }
+        data-collapsible={state === "collapsed" ? "offcanvas" : ""}
         data-variant="sidebar"
         data-side="left"
       >
@@ -2145,7 +2112,6 @@ const Sidebar = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(
           className={cn(
             "relative hidden h-full w-(--sidebar-width) bg-transparent md:block",
             "group-data-[collapsible=offcanvas]:w-0",
-            "group-data-[collapsible=rail]:w-(--sidebar-rail-width)",
           )}
         />
         <div
@@ -2153,7 +2119,6 @@ const Sidebar = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(
           className={cn(
             "fixed inset-y-0 left-0 z-10 flex h-(--omnyo-shell-height) w-(--sidebar-width) translate-x-0 select-none flex-col bg-(--material-chrome) text-sidebar-foreground [transition:translate_var(--motion-duration-sidebar)_var(--motion-ease-smooth),width_0s_linear_0s,visibility_0s_linear_0s] motion-reduce:transition-none! group-data-[sidebar-instant]/sidebar-wrapper:transition-none!",
             "group-data-[collapsible=offcanvas]:invisible group-data-[collapsible=offcanvas]:-translate-x-full group-data-[collapsible=offcanvas]:[transition:translate_var(--motion-duration-sidebar)_var(--motion-ease-smooth),width_0s_linear_0s,visibility_0s_linear_var(--motion-duration-sidebar)]",
-            "group-data-[collapsible=rail]:w-(--sidebar-rail-width) group-data-[collapsible=rail]:[transition:translate_var(--motion-duration-sidebar)_var(--motion-ease-smooth),width_0s_linear_var(--motion-duration-sidebar),visibility_0s_linear_0s]",
             "border-(--material-line) group-data-[side=left]:border-r-[0.5px]",
             SIDEBAR_FRAMED_PANEL_CLASS,
             className,
@@ -2174,53 +2139,6 @@ const Sidebar = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(
 );
 
 Sidebar.displayName = "Sidebar";
-
-const SidebarCollapsibleBody = React.forwardRef<
-  HTMLDivElement,
-  React.ComponentProps<"div"> & { contentInFlow?: boolean }
->(({ className, children, contentInFlow = false, ...props }, ref) => {
-  const open = useSidebarDesktopOpen();
-  const width = React.useContext(SidebarWidthContext);
-  const collapsedRailWidth = React.useContext(SidebarCollapsedRailWidthContext);
-  const isFramed = useIsSidebarFramed();
-
-  return (
-    <div
-      ref={ref}
-      data-sidebar="collapsible-body"
-      inert={collapsedRailWidth !== null && !open ? true : undefined}
-      className={cn(
-        "relative min-w-0 flex-1 [transition:visibility_0s_linear_0s] group-data-[sidebar-instant]/sidebar-wrapper:transition-none!",
-        "group-data-[collapsible=rail]:invisible group-data-[collapsible=rail]:[transition:visibility_0s_linear_var(--motion-duration-sidebar)]",
-        isFramed
-          ? [
-              "bg-background border-r border-r-(--card-edge) rounded-tl-2xl rounded-bl-2xl [clip-path:inset(0_-6px_0_0_round_1rem_0_0_1rem)]",
-              SIDEBAR_FRAMED_CARD_EDGE_CLASS,
-            ]
-          : "[clip-path:inset(0_-6px_0_0)]",
-        className,
-      )}
-      {...props}
-    >
-      <div
-        className={cn(
-          "flex translate-x-0 [transition:translate_var(--motion-duration-sidebar)_var(--motion-ease-smooth)] motion-reduce:transition-none! group-data-[sidebar-instant]/sidebar-wrapper:transition-none! group-data-[collapsible=rail]:-translate-x-full group-data-[collapsible=rail]:bg-(--omnyo-sidebar-shield)",
-          contentInFlow ? "relative h-full" : "absolute inset-y-0 right-0",
-        )}
-        style={{
-          width:
-            collapsedRailWidth === null
-              ? "100%"
-              : `calc(${width} - ${collapsedRailWidth})`,
-        }}
-      >
-        {children}
-      </div>
-    </div>
-  );
-});
-
-SidebarCollapsibleBody.displayName = "SidebarCollapsibleBody";
 
 interface SidebarMobilePanelProps extends React.ComponentProps<"div"> {
   open: boolean;
@@ -3036,12 +2954,10 @@ const SidebarInset = React.forwardRef<
         "data-[panel-shelf=full]:-translate-x-full",
         "max-md:motion-safe:data-[sidebar-shelf]:will-change-[translate,scale]",
         isFramed && [
-          "overflow-clip rounded-tr-2xl rounded-br-2xl border-r",
+          "overflow-clip rounded-2xl border-r",
           SIDEBAR_FRAMED_CARD_EDGE_CLASS,
         ],
-        isFramed &&
-          !open &&
-          "rounded-tl-2xl rounded-bl-2xl [transition:border-top-left-radius_0s_linear_var(--motion-duration-sidebar),border-bottom-left-radius_0s_linear_var(--motion-duration-sidebar)]",
+        isFramed && !open && "ml-(--omnyo-window-frame-lip)",
         className,
       )}
       {...props}
@@ -3145,7 +3061,6 @@ SidebarMenuButton.displayName = "SidebarMenuButton";
 
 export {
   Sidebar,
-  SidebarCollapsibleBody,
   SidebarContent,
   SidebarInset,
   SidebarMenu,
@@ -3163,6 +3078,5 @@ export {
   useOptionalSidebarActions,
   useSidebarActions,
   useSidebarDesktopOpen,
-  useSidebarKeepsCollapsedRail,
   useSidebarWidth,
 };

@@ -1,6 +1,9 @@
 import {
   PERSONAL_PROJECT_ID,
+  projectThreadWork,
   type Host,
+  type InboxEntry,
+  type InboxSnapshot,
   type ProjectSource,
 } from "@omnyo/domain";
 import type {
@@ -74,6 +77,54 @@ const CHAT_STATE_OVERRIDES: Record<
   }),
 };
 
+/** The server's reading of each chat, which project scope groups by. */
+function storyWork(id: string, state: ChatState) {
+  const failed = state === "failed-read" || state === "failed-unread";
+
+  return projectThreadWork({
+    revision: `story-${id}`,
+    basis: "story",
+    activity:
+      state === "running"
+        ? [
+            {
+              id: `${id}:turn`,
+              kind: "turn",
+              label: "Running the checks",
+              phase: "running",
+              actor: { kind: "agent", id: null, label: "Agent" },
+            },
+          ]
+        : [],
+    requiredInput:
+      state === "needs-you"
+        ? [
+            {
+              id: `question_${id}`,
+              label: "Asks which of two approaches to take",
+              kind: "question",
+            },
+          ]
+        : [],
+    optionalInput: [],
+    failures: failed
+      ? [
+          {
+            code: "run-failed",
+            text: "The last run stopped early",
+            sourceId: null,
+          },
+        ]
+      : [],
+    waits: [],
+    coverageComplete: true,
+    unknownReason: null,
+    assessment: null,
+    postponement: null,
+    closed: false,
+  });
+}
+
 interface ChatSpec {
   id: string;
   title: string;
@@ -97,6 +148,9 @@ function chat(projectId: string, spec: ChatSpec) {
     lastMessageAt: attentionAt,
     createdAt: attentionAt - 90 * MINUTE_MS,
     updatedAt: attentionAt,
+    ...(spec.state === "quiet" || spec.state === "unread"
+      ? {}
+      : { work: storyWork(spec.id, spec.state) }),
     ...CHAT_STATE_OVERRIDES[spec.state](attentionAt),
   });
 }
@@ -552,6 +606,149 @@ export const SHELL_STORY_NAVIGATION: SidebarBootstrapResponse = {
     ),
   },
 };
+
+const INBOX_STATE: Record<
+  ChatState,
+  Pick<InboxEntry, "state" | "view"> & { reason: string }
+> = {
+  quiet: { state: "finished", view: "inbox", reason: "Finished the change" },
+  unread: { state: "finished", view: "inbox", reason: "Finished the change" },
+  running: { state: "working", view: "running", reason: "Running the checks" },
+  queued: { state: "waiting", view: "waiting", reason: "Waiting for its turn" },
+  "needs-you": {
+    state: "needs-you",
+    view: "inbox",
+    reason: "Asks which of two approaches to take",
+  },
+  "failed-read": {
+    state: "failed",
+    view: "inbox",
+    reason: "The last run stopped early",
+  },
+  "failed-unread": {
+    state: "failed",
+    view: "inbox",
+    reason: "The last run stopped early",
+  },
+};
+
+function storyInboxEntry(projectId: string, spec: ChatSpec): InboxEntry {
+  const { state, view, reason } = INBOX_STATE[spec.state];
+  const since = STORY_NOW - spec.minutesAgo * MINUTE_MS;
+  const failed = state === "failed";
+
+  return {
+    threadId: spec.id,
+    projectId,
+    title: spec.title,
+    shelved: false,
+    automationId: null,
+    state,
+    view,
+    reason: {
+      kind: failed ? "failure" : state === "needs-you" ? "question" : "recap",
+      text: reason,
+      threadId: spec.id,
+    },
+    recap: null,
+    archiveReady: false,
+    optionalQuestion: null,
+    pendingResults: 0,
+    card:
+      view !== "inbox"
+        ? null
+        : {
+            kind: failed
+              ? "problem"
+              : state === "needs-you"
+                ? "question"
+                : "result",
+            causes: [],
+            primary: failed
+              ? {
+                  kind: "resume",
+                  targetThreadId: spec.id,
+                  targetTitle: spec.title,
+                }
+              : state === "needs-you"
+                ? { kind: "answer" }
+                : { kind: "ok", thenWaits: null },
+            actions: ["archive", "wait", "reply", "shelf"],
+            questionIds: state === "needs-you" ? [`question_${spec.id}`] : [],
+            questionMode: null,
+            questionFrom: null,
+            snoozedQuestionUntil: null,
+            stillOnYou: null,
+            notAssessed: null,
+            failure: failed
+              ? {
+                  threadId: spec.id,
+                  reason,
+                  queuedCount: 0,
+                  scheduledCount: 0,
+                }
+              : null,
+            since,
+          },
+    waiting:
+      view !== "waiting"
+        ? null
+        : {
+            group: "comes-back",
+            kind: "check",
+            reason,
+            waitId: null,
+            returnAt: null,
+            checkAt: STORY_NOW + 20 * MINUTE_MS,
+            checkCount: 0,
+            checking: false,
+            guaranteed: true,
+            behind: null,
+            retry: null,
+            questionId: null,
+          },
+    running: view === "running" ? { label: reason, progress: null } : null,
+    runs: null,
+    incident: null,
+    sortAt: since,
+    latch: `latch_${spec.id}`,
+  };
+}
+
+function storyInboxSnapshot(): InboxSnapshot {
+  const entries = [
+    ...SHELL_PROJECT_SPECS.flatMap((project) =>
+      project.chats
+        .filter((spec) => spec.parentThreadId === undefined)
+        .map((spec) => storyInboxEntry(project.id, spec)),
+    ),
+    ...PERSONAL_CHATS.map((spec) => storyInboxEntry(PERSONAL_PROJECT_ID, spec)),
+  ].sort((a, b) => b.sortAt - a.sortAt);
+
+  const inView = (view: InboxEntry["view"]) =>
+    entries.filter((entry) => entry.view === view);
+
+  return {
+    revision: "story",
+    generatedAt: STORY_NOW,
+    inbox: inView("inbox"),
+    waiting: inView("waiting"),
+    running: inView("running"),
+    shelf: [],
+    counts: {
+      needsYou: entries.filter((entry) => entry.state === "needs-you").length,
+      inbox: inView("inbox").length,
+      questions: 0,
+      running: inView("running").length,
+      waiting: inView("waiting").length,
+      onYou: [],
+      nextBackAt: null,
+    },
+    lastMove: null,
+  };
+}
+
+export const SHELL_STORY_INBOX = storyInboxSnapshot();
 
 export const SHELL_STORY_PROJECT_IDS: readonly string[] = [
   ...SHELL_PROJECT_SPECS.map((spec) => spec.id),

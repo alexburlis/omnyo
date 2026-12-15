@@ -1,9 +1,7 @@
 import { Activity, useState, type MouseEvent as ReactMouseEvent } from "react";
-import {
-  AppNavRail,
-  NavRailSettingsButton,
-} from "@/components/sidebar/AppNavRail";
+import { AppNavRail } from "@/components/sidebar/AppNavRail";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
+import { SidebarHeaderActionsProvider } from "@/components/sidebar/SidebarHeaderActions";
 import { SidebarFooterStateProvider } from "@/components/sidebar/SidebarFooterState";
 import { SettingsSidebar } from "@/components/settings/SettingsSidebar";
 import { ResourceSidebar } from "@/components/tools/ResourceSidebar";
@@ -199,19 +197,11 @@ export function AppLayoutSidebar({
         isResizing={isResizing}
         isBodyHidden={renderedMode !== "app" || showingPluginSidebar}
         renderRail={(customize) => (
-          <AppNavRail
-            isAppMode={mode === "app"}
-            customize={customize}
-            isSettingsActive={mode === "settings"}
-            settingsToggleRoutePath={settingsToggleRoutePath}
-          />
+          <AppNavRail isAppMode={mode === "app"} customize={customize} />
         )}
-        railFooter={
-          <NavRailSettingsButton
-            isSettingsActive={mode === "settings"}
-            settingsToggleRoutePath={settingsToggleRoutePath}
-          />
-        }
+        isAppMode={mode === "app"}
+        isSettingsActive={mode === "settings"}
+        settingsToggleRoutePath={settingsToggleRoutePath}
         alternateBody={
           renderedMode === "settings" ? (
             <SettingsSidebar
@@ -262,7 +252,9 @@ export function AppLayoutSidebar({
                     data-cached-list-key={entry.key}
                     style={{ display: "none" }}
                   >
-                    {body}
+                    <SidebarHeaderActionsProvider value={null}>
+                      {body}
+                    </SidebarHeaderActionsProvider>
                   </div>
                 );
               })}

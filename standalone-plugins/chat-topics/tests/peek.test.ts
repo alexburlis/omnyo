@@ -52,7 +52,7 @@ describe("peek card", () => {
   it("shows now, next and capped progress for a running chat", () => {
     const model = peekModel(running(), "running", PLACE, glance(), 2_000);
 
-    assert.equal(model.state, "Running");
+    assert.equal(model.state, "Working");
     assert.deepEqual(model.meta, ["Omnyo", "Mac Pro"]);
     assert.deepEqual(model.lines, [
       { label: "Now", text: "Building the sidebar" },

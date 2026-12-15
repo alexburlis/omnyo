@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import {
-  assertRailReadingsLayout,
-  measureRailReadings,
-} from "./readings-layout.mjs";
+import { assertColumnLayout, measureColumn } from "./column-layout.mjs";
 
 async function bundle(directory, id, name, icon) {
   const js = await readFile(join(directory, "app.js"));
@@ -392,17 +389,18 @@ export async function runSidebarRailProof(page, evidenceDirectory, fixture) {
       await page.setViewportSize(viewport);
       await page.goto(initialUrl, { waitUntil: "domcontentloaded" });
       await showSidebar();
-      const footer = sidebar.locator('[data-sidebar="footer"]').first();
-      await footer.waitFor({ state: "visible" });
+      const compact = viewport.width < 768;
 
-      const settings = sidebar.getByRole("button", {
-        name: /^Settings(?:$| \()/u,
-      });
+      const foot = page.getByTestId(
+        compact ? "sidebar-bottom-rail" : "sidebar-footer-bar",
+      );
 
+      await foot.waitFor({ state: "visible" });
+      const body = page.getByTestId("app-sidebar-body");
       const measurements = [];
 
       for (const height of [24, 180, 24]) {
-        await footer.evaluate((element, nextHeight) => {
+        await body.evaluate((element, nextHeight) => {
           let child = element.querySelector(
             '[data-rail-layout-fixture="height"]',
           );
@@ -410,8 +408,8 @@ export async function runSidebarRailProof(page, evidenceDirectory, fixture) {
           if (child === null) {
             child = document.createElement("div");
             child.setAttribute("data-rail-layout-fixture", "height");
-            child.textContent = "Synthetic footer height fixture";
-            element.prepend(child);
+            child.textContent = "Synthetic plugin card height fixture";
+            element.append(child);
           }
 
           child.style.height = `${nextHeight}px`;
@@ -423,38 +421,25 @@ export async function runSidebarRailProof(page, evidenceDirectory, fixture) {
               requestAnimationFrame(() => requestAnimationFrame(resolveFrame)),
             ),
         );
-        const button = await settings.boundingBox();
-        const row = await page.getByTestId("sidebar-footer-row").boundingBox();
-        assert.ok(button && row);
-        measurements.push({
-          height,
-          bottomGap: row.y + row.height - button.y - button.height,
-        });
+        const column = await measureColumn(page);
+        assertColumnLayout(column, { compact });
+        measurements.push({ height, column });
       }
 
-      report.measurements.push({ viewport, settings: measurements });
-      const gaps = measurements.map((item) => item.bottomGap);
+      report.measurements.push({ viewport, column: measurements });
+      const tops = measurements.map((item) => item.column.foot.y);
       assert.ok(
-        Math.max(...gaps) - Math.min(...gaps) <= 1.5,
-        "Settings moves away from the bottom when a footer plugin grows",
+        Math.max(...tops) - Math.min(...tops) <= 1.5,
+        "The foot of the sidebar moves when a plugin card above it grows",
       );
-      await footer
+      await body
         .locator('[data-rail-layout-fixture="height"]')
         .evaluate((element) => element.remove());
       report.checks.push(
-        `${viewport.width}px: Settings stays bottom aligned across three footer heights`,
+        `${viewport.width}px: the foot stays in place across three plugin card heights`,
       );
 
       if (fixture) {
-        await rail.getByRole("meter").waitFor();
-        await rail
-          .getByRole("region", { name: "Account usage" })
-          .getByRole("img")
-          .first()
-          .waitFor();
-        const readings = await measureRailReadings(page);
-        report.measurements.push({ viewport, readings });
-        assertRailReadingsLayout(readings);
         await openPanel("Usage");
         const usage = page.locator("[data-account-usage-panel]");
         await usage.getByRole("img").first().waitFor({ state: "visible" });
@@ -475,7 +460,7 @@ export async function runSidebarRailProof(page, evidenceDirectory, fixture) {
         );
         assert.equal(await page.locator("[data-resources-sidebar]").count(), 0);
         report.checks.push(
-          `${viewport.width}px: Usage rail destination retains weekly bars and account details`,
+          `${viewport.width}px: Usage destination retains weekly bars and account details`,
         );
         await page.screenshot({
           path: join(evidence, `usage-${viewport.width}.png`),
@@ -489,7 +474,7 @@ export async function runSidebarRailProof(page, evidenceDirectory, fixture) {
         );
         assert.equal(await sidebar.locator(".resources-sidebar").count(), 0);
         report.checks.push(
-          `${viewport.width}px: Resources rail destination retains dashboard counts`,
+          `${viewport.width}px: Resources destination retains dashboard counts`,
         );
       }
 
@@ -501,7 +486,7 @@ export async function runSidebarRailProof(page, evidenceDirectory, fixture) {
       );
       await showSidebar();
       await page.screenshot({
-        path: join(evidence, `rail-${viewport.width}.png`),
+        path: join(evidence, `sidebar-${viewport.width}.png`),
       });
     }
 

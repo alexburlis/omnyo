@@ -20,7 +20,7 @@ const styles = installed ? null : await readFile(resolve("dist/app.css"), "utf8"
 
 const READ_POSTS = new Set(["/api/v1/threads/plugin-metadata", "/api/v1/files/list"]);
 
-const SECTION_ORDER = ["inbox", "failed", "finished", "ready", "run", "waiting", "shelf"];
+const GROUP_ORDER = ["need", "run", "open", "shelf"];
 
 const result = { origin, installed, at: new Date().toISOString(), checks: [], blocked: {} };
 
@@ -231,34 +231,33 @@ try {
     );
   };
 
-  const shownSections = () =>
+  const shownGroups = () =>
     feed
-      .locator("[data-feed-section]")
-      .evaluateAll((sections) => sections.map((section) => section.dataset.feedSection));
+      .locator("[data-feed-group]")
+      .evaluateAll((groups) => groups.map((group) => group.dataset.feedGroup));
 
-  const filledSections = SECTION_ORDER.filter((key) => key !== "shelf" && key !== "failed");
+  const filledGroups = GROUP_ORDER.filter((key) => key !== "shelf");
 
   await card(need).waitFor();
   assert.deepEqual(
-    await shownSections(),
-    filledSections,
-    "The Agents list shows Needs you, Finished, Ready to archive, Running and Waiting in order and leaves the empty Shelf out",
+    await shownGroups(),
+    filledGroups,
+    "The Agents list shows Needs you, Working and Open in order and leaves the empty Shelf out",
   );
-  result.checks.push("Sections with chats show in the default order; empty sections stay out");
+  result.checks.push("Groups with chats show in the default order; empty groups stay out");
 
   const running$ = feed.locator("[data-feed-running]");
 
-  assert.equal(await running$.getAttribute("aria-expanded"), "true", "Running starts open");
+  assert.equal(await running$.getAttribute("aria-expanded"), "true", "Working starts open");
   await card(running).waitFor();
-  result.checks.push("Running starts open");
+  result.checks.push("Working starts open");
 
-  for (const key of ["finished", "ready", "waiting"]) {
+  for (const key of ["ready", "waiting"]) {
     const toggle = feed.locator(`[data-feed-section="${key}"] .ctf-shelf-toggle`);
-    assert.equal(await toggle.getAttribute("aria-expanded"), "false", `${key} starts folded`);
-    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true", `${key} starts open`);
   }
 
-  result.checks.push("Finished, Ready to archive and Waiting start folded and expand on demand");
+  result.checks.push("Finished, Ready to archive and Waiting start open inside Open");
   assert.deepEqual(
     {
       need: await sectionOf(need),
@@ -351,13 +350,9 @@ try {
   result.checks.push("Right-click Wait opens the existing date and On you choices");
 
   await rightClickEmptySpace();
-  const showEmpty = viewMenu.getByRole("menuitemcheckbox", { name: "Show empty sections" });
+  const showEmpty = viewMenu.getByRole("menuitemcheckbox", { name: "Show empty groups" });
 
-  assert.equal(
-    await showEmpty.getAttribute("aria-checked"),
-    "false",
-    "Empty sections start hidden",
-  );
+  assert.equal(await showEmpty.getAttribute("aria-checked"), "false", "Empty groups start hidden");
   assert.equal(
     await viewMenu
       .getByRole("menuitemcheckbox", { name: "Needs you" })
@@ -368,41 +363,35 @@ try {
   await page.screenshot({ path: `${evidence}/view-menu.png` });
   await showEmpty.click();
   await viewMenu.waitFor({ state: "detached" });
-  await feed.locator('[data-feed-section="shelf"]').waitFor();
-  assert.deepEqual(
-    await shownSections(),
-    SECTION_ORDER,
-    "Show empty sections adds the empty Shelf",
-  );
+  await feed.locator('[data-feed-group="shelf"]').waitFor();
+  assert.deepEqual(await shownGroups(), GROUP_ORDER, "Show empty groups adds the empty Shelf");
 
   await rightClickEmptySpace();
   await viewMenu.getByRole("menuitemcheckbox", { name: "Waiting" }).click();
   await feed.locator('[data-feed-section="waiting"]').waitFor({ state: "detached" });
 
   await rightClickEmptySpace();
-  await viewMenu.getByRole("menuitemcheckbox", { name: "Running" }).click();
+  await viewMenu.getByRole("menuitemcheckbox", { name: "Working" }).click();
   await feed.locator('[data-feed-section="run"]').waitFor({ state: "detached" });
   await card(finished).locator("[data-feed-item]").focus();
   await page.keyboard.press("Escape");
 
-  await feed
-    .locator('[data-feed-section="finished"] .ctf-heading-label')
-    .click({ button: "right" });
+  await feed.locator('[data-group-heading="open"] .ctf-heading-label').click({ button: "right" });
   await viewMenu.waitFor();
   await viewMenu.getByRole("menuitem", { name: "Reset to default" }).click();
-  await feed.locator('[data-feed-section="shelf"]').waitFor({ state: "detached" });
+  await feed.locator('[data-feed-group="shelf"]').waitFor({ state: "detached" });
   assert.deepEqual(
-    await shownSections(),
-    filledSections,
-    "Reset to default restores the default sections",
+    await shownGroups(),
+    filledGroups,
+    "Reset to default restores the default groups",
   );
   assert.equal(
     await running$.getAttribute("aria-expanded"),
     "true",
-    "Escape while Running is hidden leaves Running open",
+    "Escape while Working is hidden leaves Working open",
   );
   result.checks.push(
-    "Right-clicking empty space or a heading opens the Inbox view menu, which shows empty sections, hides a section and resets; a chat keeps its own menu",
+    "Right-clicking empty space or a heading opens the Inbox view menu, which shows empty groups, hides a section and resets; a chat keeps its own menu",
   );
 
   const rects = () =>

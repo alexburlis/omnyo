@@ -66,7 +66,7 @@ export function RailAccountButton({
                     aria-label={`${account.data.displayName} account`}
                     aria-expanded={open}
                     className={cn(
-                      "relative flex size-9 shrink-0 items-center justify-center rounded-full transition-colors",
+                      "relative flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full transition-colors",
                       "hover:bg-state-hover",
                       FOCUS_RING_CLASS,
                     )}
@@ -103,17 +103,23 @@ export function RailAccountButton({
                         />
                       ) : null}
                     </span>
+                    <span
+                      data-redact-bug-report=""
+                      className="hidden max-w-28 truncate pr-2 text-[13px] font-medium text-foreground @[25rem]/app-footer:block"
+                    >
+                      {account.data.displayName}
+                    </span>
                   </button>
                 </PopoverTrigger>
               </TooltipTrigger>
-              <TooltipContent side="right">{tooltipLabel}</TooltipContent>
+              <TooltipContent side="top">{tooltipLabel}</TooltipContent>
             </Tooltip>
           </span>
         </AccountContextMenu>
         <PopoverContent
-          side="right"
-          align="end"
-          sideOffset={12}
+          side="top"
+          align="start"
+          sideOffset={8}
           aria-label={`${account.data.displayName} account`}
           data-testid="account-card"
           className="w-[300px] p-0"

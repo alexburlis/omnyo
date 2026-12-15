@@ -2,8 +2,10 @@ import { useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { age, createdLabel } from "../lib/feed.ts";
+import type { RowMark } from "../lib/inbox.ts";
 import { subchatAriaLabel, subchatHint } from "../lib/subchat-label.ts";
 import { useHint } from "./hint.tsx";
+import type { DotKind } from "./state-dot.tsx";
 
 const MINUTE = 60_000;
 
@@ -156,6 +158,40 @@ export function RowAgeSlot({ at, verb }: { at: number; verb: string }) {
   return (
     <span className="ct-age-slot">
       <RowAge at={at} verb={verb} />
+    </span>
+  );
+}
+
+function RowMarkGlyph({ mark }: { mark: RowMark | DotKind }) {
+  switch (mark) {
+    case "run":
+      return (
+        <svg className="ctf-row-mark-spin" viewBox="0 0 10 10" aria-hidden>
+          <path d="M5 1.2A3.8 3.8 0 1 1 1.2 5" />
+        </svg>
+      );
+    case "failed":
+      return <Icon name="AlertCircle" className="size-[15px]" aria-hidden />;
+    default:
+      return null;
+  }
+}
+
+const TRAILING_MARKS: ReadonlySet<RowMark | DotKind> = new Set([
+  "need",
+  "failed",
+  "blk",
+  "run",
+  "stop",
+]);
+
+export function RowTrailing({ mark, at }: { mark: RowMark | DotKind | null; at: number }) {
+  if (mark === null || !TRAILING_MARKS.has(mark))
+    return <RowAgeSlot at={at} verb="Last activity" />;
+
+  return (
+    <span className="ctf-row-mark" data-dot={mark} aria-hidden>
+      <RowMarkGlyph mark={mark} />
     </span>
   );
 }
