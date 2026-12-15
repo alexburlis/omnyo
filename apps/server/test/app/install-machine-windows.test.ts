@@ -711,6 +711,7 @@ describe("Windows machine installer", () => {
   it("verifies the Ed25519 release signature during initial Windows installation via response headers or /install/version fallback", async () => {
     const { preparePackage } = await loadInstaller();
     const key = releaseKey();
+
     const artifact = createPackageTarball({
       name: "omnyo-app",
       version: "1.2.3",
@@ -816,6 +817,7 @@ describe("Windows machine installer", () => {
     const { preparePackage } = await loadInstaller();
     const trusted = releaseKey();
     const attacker = releaseKey();
+
     const artifact = createPackageTarball({
       name: "omnyo-app",
       version: "1.2.3",

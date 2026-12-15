@@ -1411,6 +1411,7 @@ export function createApp(
                 );
               }
             }
+
             const allowedHostIds =
               host.destroyedAt === null
                 ? new Set([host.id])

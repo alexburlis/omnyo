@@ -486,6 +486,7 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
       ownerUserId,
       "create file previews",
     );
+
     const rootPath = requireAbsoluteHostRoot(payload.rootPath);
     const now = Date.now();
 
