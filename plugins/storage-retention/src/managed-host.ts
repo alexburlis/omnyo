@@ -486,11 +486,16 @@ export function createManagedHost(options: ManagedHostOptions) {
   async function load(id: string) {
     managedIdSchema.parse(id);
 
-    return manifestSchema.parse(
+    const manifest = manifestSchema.parse(
       JSON.parse(
         await fs.readFile(path.join(manifestsRoot, `${id}.json`), "utf8"),
       ),
     );
+
+    if (manifest.id !== id)
+      throw new Error("The allocation manifest identity changed.");
+
+    return manifest;
   }
 
   async function save(manifest: Manifest) {
@@ -1106,8 +1111,22 @@ export function createManagedHost(options: ManagedHostOptions) {
     });
   }
 
-  async function list(_input: null = null, signal?: AbortSignal) {
+  async function list(input: { id: string } | null, signal?: AbortSignal) {
     const installation = await initialize();
+    signal?.throwIfAborted();
+
+    if (input !== null) {
+      try {
+        const manifest = await load(input.id);
+        signal?.throwIfAborted();
+
+        return [project(manifest, installation)];
+      } catch (error) {
+        if (hasCode(error, "ENOENT")) return [];
+        throw error;
+      }
+    }
+
     const result: ManagedAllocation[] = [];
     const deadline = Date.now() + 15_000;
     const directory = await fs.opendir(manifestsRoot);
@@ -1130,14 +1149,9 @@ export function createManagedHost(options: ManagedHostOptions) {
         checkBudget(pageDeadline);
 
         const batch = await Promise.all(
-          page.slice(offset, offset + 4).map(async (id) => {
-            const manifest = await load(id);
-
-            if (manifest.id !== id)
-              throw new Error("The allocation manifest identity changed.");
-
-            return project(manifest, installation);
-          }),
+          page
+            .slice(offset, offset + 4)
+            .map(async (id) => project(await load(id), installation)),
         );
 
         for (const allocation of batch) {
@@ -2022,8 +2036,8 @@ export function createManagedHost(options: ManagedHostOptions) {
     managedReanchor: reanchor,
     managedAllocate: allocate,
     managedInspect: inspect,
-    managedList: (_input: null = null, signal?: AbortSignal) =>
-      serialize(() => list(_input, signal)),
+    managedList: (input: { id: string } | null = null, signal?: AbortSignal) =>
+      serialize(() => list(input, signal)),
     managedOwnerDecision: ownerDecision,
     managedReview: review,
     managedTransition: transition,

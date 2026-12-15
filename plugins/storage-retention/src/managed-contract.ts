@@ -425,7 +425,10 @@ export const managedHostContract = defineRpcContract({
     input: z.object({ id: managedIdSchema }).strict(),
     output: managedAllocationSchema,
   },
-  managedList: { input: z.null(), output: z.array(managedAllocationSchema) },
+  managedList: {
+    input: z.object({ id: managedIdSchema }).strict().nullable(),
+    output: z.array(managedAllocationSchema),
+  },
   managedOwnerDecision: {
     input: managedHostDecisionSchema,
     output: managedAllocationSchema,
