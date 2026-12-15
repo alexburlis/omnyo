@@ -58,6 +58,7 @@ import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppDeps } from "../types.js";
 import {
+  assertHostAllowedForCaller,
   assertNotMachineGate,
   getRequestPrincipal,
   isWorkspaceOwner,
@@ -450,14 +451,13 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     const principal = getRequestPrincipal(context);
     const ownerUserId = principal.userId;
 
-    const project =
-      isWorkspaceOwner(principal)
-        ? requirePublicProject(deps.db, context.req.param("id"), ownerUserId)
-        : requirePublicStandardProject(
-            deps.db,
-            context.req.param("id"),
-            ownerUserId,
-          );
+    const project = isWorkspaceOwner(principal)
+      ? requirePublicProject(deps.db, context.req.param("id"), ownerUserId)
+      : requirePublicStandardProject(
+          deps.db,
+          context.req.param("id"),
+          ownerUserId,
+        );
 
     await deleteMachineEnvironmentVariable(deps.db, payload.name, project.id);
     deps.hub.notifySystem(
@@ -477,14 +477,13 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     const principal = getRequestPrincipal(context);
     const ownerUserId = principal.userId;
 
-    const project =
-      isWorkspaceOwner(principal)
-        ? requirePublicProject(deps.db, context.req.param("id"), ownerUserId)
-        : requirePublicStandardProject(
-            deps.db,
-            context.req.param("id"),
-            ownerUserId,
-          );
+    const project = isWorkspaceOwner(principal)
+      ? requirePublicProject(deps.db, context.req.param("id"), ownerUserId)
+      : requirePublicStandardProject(
+          deps.db,
+          context.req.param("id"),
+          ownerUserId,
+        );
 
     await setMachineEnvironmentVariable(
       deps.db,
@@ -509,14 +508,13 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     const principal = getRequestPrincipal(context);
     const ownerUserId = principal.userId;
 
-    const project =
-      isWorkspaceOwner(principal)
-        ? requirePublicProject(deps.db, context.req.param("id"), ownerUserId)
-        : requirePublicStandardProject(
-            deps.db,
-            context.req.param("id"),
-            ownerUserId,
-          );
+    const project = isWorkspaceOwner(principal)
+      ? requirePublicProject(deps.db, context.req.param("id"), ownerUserId)
+      : requirePublicStandardProject(
+          deps.db,
+          context.req.param("id"),
+          ownerUserId,
+        );
 
     await replaceMachineEnvironment(deps.db, deps.vault, payload, project.id);
     deps.hub.notifySystem(
@@ -620,6 +618,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     const ownerUserId = getRequestPrincipal(context).userId;
 
     if (source.type === "local_path") {
+      assertHostAllowedForCaller(context, source.hostId, "create projects");
       requireNonDestroyedHostWithStatus(deps, source.hostId, ownerUserId);
       assertUsableHostId(deps, { hostId: source.hostId, ownerUserId });
       assertPathMatchesHostPlatform(deps, source);
@@ -803,6 +802,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       ownerUserId,
     );
 
+    assertHostAllowedForCaller(context, payload.hostId, "add project sources");
     requireNonDestroyedHostWithStatus(deps, payload.hostId, ownerUserId);
     assertUsableHostId(deps, { hostId: payload.hostId, ownerUserId });
 
@@ -967,6 +967,8 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       ownerUserId,
     });
 
+    assertHostAllowedForCaller(context, target.hostId, "list project files");
+
     const result = await callHostRetryableOnlineRpc(deps, {
       hostId: target.hostId,
       timeoutMs: COMMAND_TIMEOUT_MS,
@@ -998,11 +1000,19 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
         resolve: () => {
           requirePublicProject(deps.db, projectId, userId);
 
-          return resolveProjectWorkspaceTarget(deps, {
+          const target = resolveProjectWorkspaceTarget(deps, {
             projectId,
             hostId: payload.hostId,
             ownerUserId: userId,
           });
+
+          assertHostAllowedForCaller(
+            context,
+            target.hostId,
+            "search project files",
+          );
+
+          return target;
         },
       }),
     );
@@ -1021,6 +1031,8 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       hostId: query.hostId,
       ownerUserId,
     });
+
+    assertHostAllowedForCaller(context, target.hostId, "list project paths");
 
     const inclusion = parsePathKindInclusion({
       includeFiles: query.includeFiles,

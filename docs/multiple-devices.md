@@ -265,11 +265,24 @@ web app or server. When the server provides no package, the installer stops; it
 never reuses an `omnyo-app` on PATH or consults the npm registry. Version strings cannot
 distinguish unpublished builds, so the route also publishes a SHA-256 digest.
 The installer verifies that digest and uses a conditional request on later runs
-to skip an identical installed artifact. The package route is public like
+to skip an identical installed artifact. On Windows, initial installation also
+verifies the artifact's Ed25519 release signature against the pinned Omnyo
+release keys before extracting or installing the package (set
+`OMNYO_ALLOW_UNSIGNED_HOST_ARTIFACT=1` only when enrolling against an unsigned
+local development server). The package route is public like
 `/install.sh`: `omnyo-app` is public software, and exposing an unpublished build
 slightly early through a paired tunnel is an accepted tradeoff. npm installs
 the package into the machine's Omnyo data directory, not its system-wide global
 prefix, so enrollment needs neither `sudo` nor a PATH change.
+
+Enrolled execution machines and thread callers are scoped to their own host by
+default for file, terminal, environment, preview, and host RPC routes, and
+remote machine credentials cannot spawn new threads on other machines. Interactive
+owner sessions and paired mobile/desktop UI clients remain unrestricted, and
+cross-thread messaging (`omnyo thread tell`) continues to work across hosts. To
+explicitly allow a specific host's threads or machine credential to target other
+machines, list its host ID in `OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS` on the
+coordinator server.
 
 The relay gate consumes platform authentication cookies without forwarding
 them to tunnels, including public installer requests and port shares. Tenant

@@ -74,6 +74,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { extname, join, resolve, sep } from "node:path";
+import { and, eq } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { INBOX_CALLER_THREAD_HEADER } from "@omnyo/domain";
 import {
@@ -84,6 +85,7 @@ import {
   getTeamMember,
   getTeamMemberRemoval,
   getThread,
+  hosts,
 } from "@omnyo/db";
 import { terminalWebSocketQuerySchema } from "@omnyo/server-contract";
 import {
@@ -157,6 +159,7 @@ import {
   LOCAL_AUTH_TOKEN_HEADER,
 } from "@omnyo/config/local-auth";
 import {
+  assertHostAllowedForCaller,
   captureTrustedRemoteAddress,
   getGateAuthKind,
   getGateMachineId,
@@ -177,6 +180,7 @@ import {
   LOCAL_OWNER_USER_ID,
   markStrippedCallerHeaders,
   requireOwnerRole,
+  setCallerHostScope,
   setRequestAuthSource,
   setRequestPrincipal,
   verifyLocalAuthToken,
@@ -184,6 +188,11 @@ import {
   verifyTunnelProof,
   type RequestPrincipal,
 } from "./request-context.js";
+import {
+  isCrossHostCallerOptedIn,
+  runWithCallerHostScope,
+  type CallerHostScope,
+} from "./services/hosts/caller-host-scope.js";
 import { setAuthenticatedCallerSurface } from "./caller-surface.js";
 import { PLUGIN_RPC_CALLER_HEADER } from "./services/plugins/plugin-rpc-caller.js";
 import { runWithInboxActorVerification } from "./services/inbox/actor.js";
@@ -1118,6 +1127,8 @@ export function createApp(
     if (signal.aborted) await context.res.body?.cancel(signal.reason);
   });
   app.use("*", async (context, next) => {
+    let callerHostScope: CallerHostScope | undefined;
+
     if (
       context.req.header("x-omnyo-run-id") !== undefined ||
       context.req.header("x-omnyo-run-principal-id") !== undefined
@@ -1197,6 +1208,8 @@ export function createApp(
           stripThread: false,
           stripAutomation: true,
         });
+        const gateMachineId = getGateMachineId(context);
+        const { userId } = getRequestPrincipal(context);
         const threadId = context.req.header(INBOX_CALLER_THREAD_HEADER)?.trim();
 
         if (threadId) {
@@ -1209,9 +1222,6 @@ export function createApp(
           const host = environment?.hostId
             ? getHost(deps.db, environment.hostId)
             : undefined;
-
-          const gateMachineId = getGateMachineId(context);
-          const { userId } = getRequestPrincipal(context);
 
           if (
             thread == null ||
@@ -1226,6 +1236,49 @@ export function createApp(
               "invalid_thread_caller",
               "Thread caller identity does not match authenticated machine and user",
             );
+          }
+
+          const allowedHostIds =
+            host.destroyedAt === null ? new Set([host.id]) : new Set<string>();
+
+          if (
+            !isCrossHostCallerOptedIn(
+              allowedHostIds,
+              deps.config.crossHostAllowedCallerHosts,
+            )
+          ) {
+            callerHostScope = { source: "machine", allowedHostIds };
+          }
+        } else if (gateMachineId !== null) {
+          const machineHosts = deps.db
+            .select({ id: hosts.id, destroyedAt: hosts.destroyedAt })
+            .from(hosts)
+            .where(
+              and(
+                eq(hosts.ownerUserId, userId),
+                eq(hosts.connectMachineId, gateMachineId),
+              ),
+            )
+            .all();
+
+          if (machineHosts.length > 0) {
+            const activeHostIds = new Set(
+              machineHosts
+                .filter((row) => row.destroyedAt === null)
+                .map((row) => row.id),
+            );
+
+            if (
+              !isCrossHostCallerOptedIn(
+                activeHostIds,
+                deps.config.crossHostAllowedCallerHosts,
+              )
+            ) {
+              callerHostScope = {
+                source: "machine",
+                allowedHostIds: activeHostIds,
+              };
+            }
           }
         }
       } else {
@@ -1263,6 +1316,32 @@ export function createApp(
           ? "app"
           : "cli",
       );
+
+      const localCallerThreadId = context.req
+        .header(INBOX_CALLER_THREAD_HEADER)
+        ?.trim();
+
+      if (localCallerThreadId) {
+        const callerThread = getThread(deps.db, localCallerThreadId);
+
+        const callerEnvironment = callerThread?.environmentId
+          ? getEnvironment(deps.db, callerThread.environmentId)
+          : undefined;
+
+        const allowedHostIds =
+          callerEnvironment?.hostId !== undefined
+            ? new Set([callerEnvironment.hostId])
+            : new Set<string>();
+
+        if (
+          !isCrossHostCallerOptedIn(
+            allowedHostIds,
+            deps.config.crossHostAllowedCallerHosts,
+          )
+        ) {
+          callerHostScope = { source: "thread", allowedHostIds };
+        }
+      }
     } else {
       const authorization = context.req.header("authorization");
       const reqPath = context.req.path;
@@ -1332,6 +1411,20 @@ export function createApp(
                 );
               }
             }
+
+            const allowedHostIds =
+              host.destroyedAt === null
+                ? new Set([host.id])
+                : new Set<string>();
+
+            if (
+              !isCrossHostCallerOptedIn(
+                allowedHostIds,
+                deps.config.crossHostAllowedCallerHosts,
+              )
+            ) {
+              callerHostScope = { source: "machine", allowedHostIds };
+            }
           }
         }
       }
@@ -1356,9 +1449,17 @@ export function createApp(
           "Invalid plugin caller credential",
         );
       setAuthenticatedCallerSurface(context, "plugin");
+
+      if (callerHostScope?.source === "thread") {
+        callerHostScope = undefined;
+      }
     }
 
-    return next();
+    setCallerHostScope(context, callerHostScope);
+
+    return callerHostScope !== undefined
+      ? runWithCallerHostScope(callerHostScope, () => next())
+      : next();
   });
   app.use("*", guardAnonymousGateRequests);
   app.use("*", async (context, next) => {
@@ -2637,10 +2738,16 @@ export function createApp(
       assertBrowserWebSocketAllowed(context);
       const terminalId = z.string().parse(context.req.param("terminalId"));
 
-      deps.terminalSessions.getTerminal({
+      const terminal = deps.terminalSessions.getTerminal({
         ownerUserId: getRequestPrincipal(context).userId,
         terminalId,
       });
+
+      assertHostAllowedForCaller(
+        context,
+        terminal.hostId,
+        "attach to terminals",
+      );
 
       const query = terminalWebSocketQuerySchema.safeParse({
         outputAcks: context.req.query("outputAcks"),

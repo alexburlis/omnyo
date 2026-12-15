@@ -19,6 +19,11 @@ import {
 import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
 import type { Context, MiddlewareHandler } from "hono";
 import { ApiError } from "./errors.js";
+import {
+  assertHostAllowedForScope,
+  type CallerHostScope,
+  type CallerHostScopeSource,
+} from "./services/hosts/caller-host-scope.js";
 
 export const TRUSTED_REMOTE_ADDRESS_CONTEXT_KEY = "omnyoTrustedRemoteAddress";
 
@@ -47,6 +52,8 @@ export const OMNYO_STRIP_THREAD_CALLER_CONTEXT_KEY =
 
 export const OMNYO_STRIP_AUTOMATION_CALLER_CONTEXT_KEY =
   "omnyoStripAutomationCallerHeader";
+
+export const OMNYO_CALLER_HOST_SCOPE_CONTEXT_KEY = "omnyoCallerHostScope";
 
 const GATE_AUTH_HEADER_NAME = "x-omnyo-gate-auth";
 
@@ -88,6 +95,7 @@ declare module "hono" {
     [OMNYO_AUTH_SOURCE_CONTEXT_KEY]: RequestAuthSource | undefined;
     [OMNYO_STRIP_THREAD_CALLER_CONTEXT_KEY]: boolean | undefined;
     [OMNYO_STRIP_AUTOMATION_CALLER_CONTEXT_KEY]: boolean | undefined;
+    [OMNYO_CALLER_HOST_SCOPE_CONTEXT_KEY]: CallerHostScope | undefined;
   }
 }
 
@@ -115,6 +123,46 @@ export function getRequestAuthSource(
   const source = context.get(OMNYO_AUTH_SOURCE_CONTEXT_KEY);
 
   return typeof source === "string" ? (source as RequestAuthSource) : undefined;
+}
+
+export function setCallerHostScope(
+  context: Context,
+  scope: CallerHostScope | undefined,
+): void {
+  context.set(OMNYO_CALLER_HOST_SCOPE_CONTEXT_KEY as never, scope as never);
+}
+
+export function getCallerHostScope(
+  context: CallerUserContextReader,
+): CallerHostScope | undefined {
+  const scope = context.get(OMNYO_CALLER_HOST_SCOPE_CONTEXT_KEY);
+
+  if (
+    scope !== null &&
+    typeof scope === "object" &&
+    "source" in scope &&
+    "allowedHostIds" in scope &&
+    (scope.source === "machine" || scope.source === "thread") &&
+    scope.allowedHostIds instanceof Set
+  ) {
+    return scope as CallerHostScope;
+  }
+
+  return undefined;
+}
+
+export function assertHostAllowedForCaller(
+  context: CallerUserContextReader,
+  targetHostId: string,
+  action: string,
+  options?: { sources?: readonly CallerHostScopeSource[] },
+): void {
+  assertHostAllowedForScope(
+    getCallerHostScope(context),
+    targetHostId,
+    action,
+    options,
+  );
 }
 
 export function isRequestPrincipal(value: unknown): value is RequestPrincipal {
