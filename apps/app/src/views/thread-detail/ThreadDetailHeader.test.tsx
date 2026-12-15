@@ -10,7 +10,10 @@ import {
 } from "@testing-library/react";
 import type { ReactNode, Ref } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ThreadDetailHeader } from "./ThreadDetailHeader";
+import {
+  ThreadComposerDetails,
+  ThreadDetailHeader,
+} from "./ThreadDetailHeader";
 import { PANE_MENU_GROUP } from "./thread-header-menu-items";
 import { PaneContext, type PaneContextValue } from "./PaneContext";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
@@ -225,14 +228,10 @@ describe("ThreadDetailHeader", () => {
       render(
         <TooltipProvider delayDuration={0}>
           <PaneContext.Provider value={PANE_CONTEXT}>
-            <ThreadDetailHeader
-              actionsMenu={null}
+            <ThreadComposerDetails
               checkout={checkout}
               environmentLabel={environmentLabel}
-              isSecondaryPanelOpen={false}
-              onToggleSecondaryPanel={vi.fn()}
               threadId={THREAD_ID}
-              threadTitle="Meta line"
             />
           </PaneContext.Provider>
         </TooltipProvider>,
@@ -240,9 +239,9 @@ describe("ThreadDetailHeader", () => {
     }
 
     function openDetails() {
-      fireEvent.click(screen.getByTestId("thread-header-context"));
+      fireEvent.click(screen.getByTestId("thread-composer-context"));
 
-      const meta = screen.getByTestId("thread-header-meta");
+      const meta = screen.getByTestId("thread-composer-meta");
 
       return [...meta.querySelectorAll("dt")].map((term) => [
         term.textContent,
@@ -254,10 +253,10 @@ describe("ThreadDetailHeader", () => {
       seedThread();
       renderHeader({ checkout: branchCheckout, environmentLabel: "Worktree" });
 
-      const chip = screen.getByTestId("thread-header-context");
+      const chip = screen.getByTestId("thread-composer-context");
       expect(chip.textContent).toBe("omnyo/footer-move");
       expect(chip.querySelector('[data-icon="GitBranch"]')).not.toBeNull();
-      expect(screen.queryByTestId("thread-header-meta")).toBeNull();
+      expect(screen.queryByTestId("thread-composer-meta")).toBeNull();
 
       const rows = openDetails();
 
@@ -274,7 +273,7 @@ describe("ThreadDetailHeader", () => {
       seedThread();
       renderHeader({});
 
-      const chip = screen.getByTestId("thread-header-context");
+      const chip = screen.getByTestId("thread-composer-context");
       expect(chip.textContent).toBe("Mac Studio");
       expect(chip.querySelector('[data-icon="Laptop"]')).not.toBeNull();
       expect(openDetails().map(([label]) => label)).toEqual([
@@ -317,7 +316,9 @@ describe("ThreadDetailHeader", () => {
 
       expect(openDetails()[0]).toEqual(["Checkout", "detached HEAD"]);
       expect(
-        within(screen.getByTestId("thread-header-meta")).queryByRole("button"),
+        within(screen.getByTestId("thread-composer-meta")).queryByRole(
+          "button",
+        ),
       ).toBeNull();
     });
   });
@@ -1496,8 +1497,14 @@ it("names a split chat's own project rather than the sidebar's open project", ()
   );
   expect(document.querySelector("[data-pane-scope-chip]")).toBeNull();
   expect(screen.queryByText("Other project")).toBeNull();
-  expect(screen.queryByTestId("thread-header-meta")).toBeNull();
+  expect(screen.queryByTestId("thread-composer-meta")).toBeNull();
   expect(screen.getByRole("img", { name: "Scoped project" })).toBeDefined();
+  expect(
+    screen
+      .getByText("Scoped project")
+      .compareDocumentPosition(screen.getByTestId("thread-header-title")) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 it("shows the thread visibility chip only for a shared chat in a team workspace", () => {

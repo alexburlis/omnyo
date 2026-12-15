@@ -19,6 +19,7 @@ import {
   untilPhrase,
 } from "../lib/format.ts";
 import {
+  ProviderGauges,
   creditsLeft,
   readGroup,
   remainingTone,
@@ -1176,6 +1177,7 @@ function DetailGroup({
 }
 
 export function FooterUsage({
+  rail = false,
   snapshot,
   status,
   failure,
@@ -1187,6 +1189,7 @@ export function FooterUsage({
   resetCreditsRevision,
   signIn,
 }: {
+  rail?: boolean;
   snapshot: Snapshot | null;
   status: string | null;
   failure: string | null;
@@ -1248,13 +1251,25 @@ export function FooterUsage({
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={`${summary}. Show usage details`}
+          aria-label={
+            rail
+              ? `Account usage. ${summary}. Show usage details`
+              : `${summary}. Show usage details`
+          }
+          onFocus={(event) => {
+            if (
+              rail &&
+              event.currentTarget.matches(":focus-visible") &&
+              !details.open
+            )
+              details.onOpenChange(true);
+          }}
           onClick={details.onTriggerClick}
           onPointerEnter={details.enter}
           onPointerLeave={details.leave}
-          className={`flex h-6 min-w-0 cursor-pointer items-center gap-3 overflow-hidden rounded-md border-0 bg-transparent px-2 text-left text-xs leading-none font-medium tabular-nums hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring data-[state=open]:bg-state-active ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`}
+          className={`flex min-w-0 cursor-pointer items-center rounded-md border-0 bg-transparent text-left text-xs leading-none font-medium tabular-nums hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring data-[state=open]:bg-state-active ${rail ? "w-16 flex-col gap-1 px-1 py-1.5" : "h-6 gap-3 overflow-hidden px-2"} ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`}
         >
-          {status === "Loading" ? (
+          {status === "Loading" && !rail ? (
             <span role="status" className="sr-only">
               {status}
             </span>
@@ -1264,10 +1279,23 @@ export function FooterUsage({
               aria-label={status}
               className="text-xs leading-none whitespace-nowrap text-subtle-foreground"
             >
-              {status === "Unavailable" ? "Usage unavailable" : status}
+              {status === "Unavailable"
+                ? rail
+                  ? "No data"
+                  : "Usage unavailable"
+                : status}
             </span>
           ) : null}
-          {shown.length > 0 ? (
+          {rail ? (
+            shown.map((group) => (
+              <ProviderGauges
+                key={group.providerId}
+                group={group}
+                now={now}
+                provider={providerFor(group.providerId)}
+              />
+            ))
+          ) : shown.length > 0 ? (
             <span data-usage-layout="rings" className="flex items-center gap-3">
               {shown.map((group) => (
                 <ProviderRing
@@ -1282,7 +1310,7 @@ export function FooterUsage({
         </button>
       </PopoverTrigger>
       <PopoverContent
-        side="top"
+        side={rail ? "right" : "top"}
         align="end"
         sideOffset={8}
         aria-label="Account usage details"

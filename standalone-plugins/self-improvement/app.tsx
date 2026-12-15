@@ -96,16 +96,20 @@ function SidebarAction() {
     <Button
       data-self-improvement=""
       variant="ghost"
-      size="sm"
-      className="self-improvement-action"
+      size="icon"
+      className="self-improvement-action relative size-8 pointer-coarse:size-10"
       aria-label="Customize Omnyo"
       aria-pressed={picker.kind !== "idle"}
       onClick={toggle}
       disabled={picker.kind === "sending"}
     >
-      <Icon name={icon} className="size-4" aria-hidden /> Customize Omnyo
+      <span title="Customize Omnyo" className="grid size-full place-items-center">
+        <Icon name={icon} className="size-4" aria-hidden />
+      </span>
       {picker.notes.length > 0 && (
-        <span className="ml-auto text-muted-foreground">{picker.notes.length}</span>
+        <span className="absolute -top-0.5 -right-0.5 rounded-full bg-primary px-1 text-[10px] text-primary-foreground">
+          {picker.notes.length}
+        </span>
       )}
     </Button>
   );
@@ -717,6 +721,7 @@ function Overlay() {
       ))}
       <section
         aria-label="Omnyo Customizer"
+        data-omnyo-portaled-overlay=""
         className="self-improvement-panel"
         data-above={above}
         data-picking={picking}

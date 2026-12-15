@@ -1562,7 +1562,12 @@ try {
         0,
         "a mother never offers its child’s wait action",
       );
+    assert.equal(await parent.locator('[data-chat-continuation="latest"]').count(), 0);
     await parent.locator(":scope > .ctf-row-surface > .ctf-row-main .ct-kids").click();
+    assert.equal(
+      await parent.locator("[data-continuation-divider]").first().textContent(),
+      "Earlier chats (1)",
+    );
     const earlier = parent.locator('[data-feed-row="callback"]');
     await earlier.waitFor();
     await earlier.hover();
@@ -2109,8 +2114,25 @@ try {
       ["inbox", "finished", "run", "waiting"],
       "Sections with chats show in order and the empty Ready to archive and Shelf stay out",
     );
-    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    await toggle.click();
     await waiting.locator('[data-feed-row="callback"]').waitFor();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    const title = page.locator('[data-feed-row="human"] .ctf-title').first();
+    await title.dblclick();
+    assert.equal(await page.locator("[data-sidebar-rename-editor]").count(), 0);
+    await title.evaluate((node) => {
+      node.click();
+      const comment = document.createElement("textarea");
+      comment.id = "fixture-comment";
+      document.body.append(comment);
+      comment.focus();
+    });
+    await frame();
+    await page.keyboard.type("keep this comment");
+    assert.equal(await page.locator("#fixture-comment").inputValue(), "keep this comment");
+    assert.equal(await page.evaluate(() => globalThis.__rowInteractions.active), "human");
+    await page.locator("#fixture-comment").evaluate((node) => node.remove());
     const timeline = waiting.locator(".ctf-timeline");
 
     const track = await timeline.evaluate((element) => {
@@ -2119,21 +2141,41 @@ try {
 
       return {
         x: rect.left + parseFloat(line.left),
-        height: parseFloat(line.height),
+        height: parseFloat(line.height) + parseFloat(line.top),
         rowsHeight: rect.height,
       };
     });
 
     assert.equal(track.height, track.rowsHeight, "one track spans all waiting groups");
 
-    const tip = page.locator(".ct-tip");
+    const connector = await timeline.evaluate((element) => {
+      const curve = getComputedStyle(element, "::after");
+
+      const chevron = element.parentElement
+        .querySelector(".ctf-shelf-chevron")
+        .getBoundingClientRect();
+
+      const bounds = element.getBoundingClientRect();
+      const start = bounds.left + parseFloat(curve.left);
+
+      return {
+        start,
+        center: chevron.left + chevron.width / 2,
+        end: start + parseFloat(curve.width),
+      };
+    });
+
+    assert.ok(Math.abs(connector.center - connector.start) < 1);
+    assert.ok(Math.abs(connector.end - track.x) < 1);
+
+    const tip = page.locator("[data-peek] .ctf-peek-line").filter({ hasText: "Deploy result" });
     await waiting
       .locator('[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main .ctf-title')
       .hover();
     await tip.waitFor({ timeout: 2000 });
     assert.match(
       await tip.textContent(),
-      /^Deploy result/u,
+      /Deploy result/u,
       "hovering a waiting chat names what it waits for",
     );
     await page.mouse.move(1200, 700);
@@ -2406,7 +2448,7 @@ try {
 
     const measured = await Promise.all(projectRows.map(([, locator]) => geometry(locator)));
     assert.ok(
-      measured.some((sample) => sample.continuation !== null) &&
+      measured.every((sample) => sample.continuation === null) &&
         measured.some((sample) => sample.kids !== null) &&
         measured.some((sample) => sample.continuation === null && sample.kids === null),
       `projects fixture covers continuation, sub-chat and plain rows: ${JSON.stringify(measured)}`,
@@ -2948,8 +2990,8 @@ try {
 
     await assertAgeRowHoverGeometry("projects-plain", row("extra-1"), { plain: true });
     await assertAgeRowHoverGeometry("projects-failed", row("error"), { retry: true });
-    await assertAgeRowHoverGeometry("projects-continuation", row("active"), {
-      trailingSelector: ".ct-continuation",
+    await assertAgeRowHoverGeometry("projects-history", row("active"), {
+      trailingSelector: ".ct-kids",
     });
     await assertAgeRowHoverGeometry("projects-pin", row("extra-0"), {
       trailingSelector: ".ct-pin",

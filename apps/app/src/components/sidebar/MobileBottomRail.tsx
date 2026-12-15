@@ -1,11 +1,9 @@
 import type { ReactNode } from "react";
-import { cn } from "@omnyo/shared-ui/lib/utils";
 import { FooterStatusLine } from "@/components/plugin/FooterStatusLine";
 import {
   PluginFooterSidebarCards,
   PluginSidebarFooterCards,
 } from "@/components/plugin/PluginSidebarFooterCards";
-import { NAV_RAIL_WIDTH_CLASS } from "./navRailWidth";
 
 export function MobileBottomRail({
   settings,
@@ -17,18 +15,14 @@ export function MobileBottomRail({
   return (
     <div
       data-testid="sidebar-bottom-rail"
-      className="@container/app-footer col-span-2 -mb-[var(--omnyo-effective-safe-bottom,env(safe-area-inset-bottom))] flex flex-col border-t border-(--material-drawer-border,var(--border-seam)) bg-surface-recessed pb-[var(--omnyo-effective-safe-bottom,env(safe-area-inset-bottom))] text-xs text-muted-foreground select-none"
+      className="@container/app-footer -mb-[var(--omnyo-effective-safe-bottom,env(safe-area-inset-bottom))] flex flex-col border-t border-(--material-drawer-border,var(--border-seam)) bg-surface-recessed pb-[var(--omnyo-effective-safe-bottom,env(safe-area-inset-bottom))] text-xs text-muted-foreground select-none"
     >
       <div className="flex items-stretch">
-        <div
-          className={cn(
-            "flex h-9 shrink-0 items-center justify-center pt-0.5",
-            NAV_RAIL_WIDTH_CLASS,
-          )}
-        >
+        <div className="flex h-11 shrink-0 items-center px-1">
+          <PluginSidebarFooterCards placement="feedback" />
           {settings}
         </div>
-        <div className="flex h-9 min-w-0 flex-1 items-center gap-1 pr-1 pt-0.5">
+        <div className="flex h-11 min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-1 [scrollbar-width:none]">
           <FooterStatusLine fadePx={12}>
             <div className="flex h-full items-center gap-1.5 pl-0.5 empty:hidden">
               <PluginSidebarFooterCards placement="status" />

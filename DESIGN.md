@@ -306,9 +306,9 @@ web, Windows and Linux, shared right-click menus keep their HTML rendering.
 
 ## Window chrome
 
-- Desktop windows put the work on one card without a bottom status bar. The list column, the content column and the inspector share `--canvas` and are divided by 1 px `--card-edge` lines. The card has a 16 px radius and sits under the top chrome band to 8 px short of the window's bottom and trailing edges.
+- Desktop windows put the work on one card without a bottom status bar. The list column, the content column and the inspector share `--canvas` and are divided by 1 px `--card-edge` lines. The card has a 16 px radius and sits 8 px inside the window’s top, bottom and trailing edges.
 - The title bar and the navigation rail sit on `--window-backdrop`, which is darker than the card in both modes (about 1.1:1). On macOS the backdrop is native vibrancy (`vibrancy: "sidebar"`, `visualEffectState: "followWindow"`) under a translucent `--window-backdrop` tint; the page root, body and ambient layer are transparent. Never set an opaque window background colour on macOS, and never imitate the material with CSS `backdrop-filter`. Web, Windows and Linux paint the backdrop opaque.
-- Desktop macOS places the traffic lights at `{ x: 18, y: 24 }` in a 56 px top chrome row (`pl-[84px]`). The left column's top row holds the sidebar toggle, unified Back/Forward (50-entry window snapshot history) and the Needs-you bell pill (`/needs-you`). When the sidebar is collapsed, those controls sit in the leading edge of the leftmost pane's 48 px header (`WindowTopRowControls`).
+- Desktop macOS reserves the top of the rail for the traffic lights. The top of the list aligns with the chat pane and contains the sidebar toggle and unified Back/Forward history. When the sidebar is collapsed, those controls sit in the leading edge of the leftmost pane's 48 px header (`WindowTopRowControls`).
 - Tabs belong to individual panes rather than the window. `PaneTabStrip` replaces the pane header's center when a pane holds two or more tabs, keeping the active tab readable and folding trailing inactive tabs into a `+N` overflow menu with a 20-entry closed-tab reopen stack (`pane.tab.*`). One tab shows no strip. Pane headers carry no focus ring or highlight; when two or more panes are open, unfocused panes mute their title and dim their body.
 - The owner's avatar sits in `RailAccountButton` at the foot of the navigation rail: clicking opens the Account Card popover (with profile, status, account menu and Settings shortcut) while `⌘,` opens Settings in the current window on every platform (Settings never opens a separate window; the rail's Settings button, Back and `Esc` return to the app); right-clicking Settings opens the quick account and Settings context menu. The Settings sidebar begins with the account name, connection and Team link. Its dot shows this window's connection to the Omnyo server: filled green when connected, an amber arc while connecting, and a grey dash when the server can't be reached. There is no away state.
 - Radii: the card, composer, raised cards, dialogs, and timeline/thinking boxes 16 px; popovers, menus, alerts, and the docked working tab 12 px; sidebar rows and rail tiles 10 px; title-bar buttons, menu items, and segmented tracks 8 px; buttons, inputs, and inline controls 6 px; keycaps, inline badges, and checkboxes 4 px.
@@ -317,7 +317,7 @@ web, Windows and Linux, shared right-click menus keep their HTML rendering.
 
 ### Chat pane
 
-- Chat and plugin-page titles, metadata and actions sit in a 48 px header inside the card. Chat and plugin panes share one header grammar: a 16 px glyph, a 13.5 px semibold title, then 28 px icon buttons with no separators.
+- Chat and plugin-page titles and actions sit in a 48 px header. Single-tab chats show the project before the editable title. Branch and chat details share the composer with Git changes. Chats without a composer keep details in the header.
 - The chat header ends with the companion toolbar, plugin actions, Open in (logo and chevron as one pill), Archive, one ⋯ menu, Close pane in a split, and the inspector toggle. The ⋯ menu lists the thread actions and ends with the pane actions (New tab, New chat beside, Close other tabs, Close pane). Plugin panes keep a pane ⋯ menu and Close. Narrow panes fold Open in and Archive into the ⋯ menu and hide companion chips before the title shrinks.
 - Headers have no split button. Splitting is drag and drop of any row, tile or pane onto the content, `⌘ Click`, or **Open beside** in a context menu.
 - The transcript, inline asks and composer follow the owner's chat width and share a left edge.
@@ -339,9 +339,10 @@ icons, which need 3:1.
 
 ### Rail
 
-- The left navigation rail is `5.25rem` (`84 px`) wide (`--omnyo-nav-rail-width`) with a segmented `76 px` track (`--rail-track`) and sliding `50 px × 70 px` active thumb (`--rail-thumb`, `--rail-thumb-shadow`). It holds four zones in order: scope selector (All projects / Inbox + project well with `+N` overflow and Add), Apps (`Agents`, `Bots`, `Team`, `Work`, `Canvas`), pinned Tools (folding into the Tools launcher from the end when height is tight), and footer (`RailRunningIndicator` orb + "Running now" popover, plus `RailAccountButton` for Account Card and Settings).
-- `Agents` is the primary all-threads workspace; `Bots` groups Automations, State Machines and Sentry behind one sidebar (`bots_list`) and app destination; installed plugins supply `Team`, `Work` and `Canvas`. Captions are 10 px with a fine pointer and 11 px with a coarse pointer.
-- The project well holds visible projects in saved order, `+N` for hidden projects, and Add. A project tile scopes the list and opens that project's last active thread (or new-chat composer); Inbox is lit only while no project is scoped, and clicking it returns to all projects. Fades appear at an edge while tiles sit beyond it.
+- The desktop rail is `4.5rem` (72 px) wide. Apps occupy a 64 px track with a sliding 50 px tall selection. Pinned tools fold into Tools as space runs out. The foot holds feedback shortcuts, machines, available updates, usage and the account menu.
+- The compact drawer puts apps in one horizontal strip next to Tools. Feedback, settings and status stay at the bottom.
+- `Agents` is the primary all-threads workspace; `Bots` groups Automations, State Machines and Sentry behind one sidebar (`bots_list`) and app destination; installed plugins supply `Team`, `Work` and `Canvas`. App captions are 11 px.
+- The list header switches between All projects and individual projects.
 - GitHub, Sentry and Workflows are the default pinned tools when available; Tools lets users search and pin remaining tools. A mark signals work waiting on the owner: an app or tool shows an amber count (red when an item failed), and a project shows an amber or red dot.
 - On macOS, `⌘1` to `⌘9` select the first nine projects, `⌥⌘1` to `⌥⌘5` open apps, and `⇧⌘L` opens Tools.
 

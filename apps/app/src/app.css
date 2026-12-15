@@ -56,8 +56,7 @@
     --omnyo-sidebar-rail-padding: 8px;
     --omnyo-sidebar-control-size: 28px;
     --omnyo-sidebar-control-icon-size: 16px;
-    --omnyo-rail-item-pitch: 2rem; /* 1.75rem tool button + 0.25rem gap */
-    --omnyo-nav-rail-width: 5.25rem;
+    --omnyo-nav-rail-width: 4.5rem;
   }
 
   @media (width < 48rem) and (pointer: coarse) {
@@ -1277,12 +1276,6 @@
 
 .omnyo-working-tab[data-activity="thinking"] .omnyo-working-orb-ring {
   animation-duration: 1.8s;
-}
-
-html[data-window-vibrancy]
-  [data-testid="rail-running-indicator"]
-  :is(.omnyo-working-orb-ring, .omnyo-working-orb-core) {
-  animation: none;
 }
 
 @keyframes omnyo-composer-glow-in {

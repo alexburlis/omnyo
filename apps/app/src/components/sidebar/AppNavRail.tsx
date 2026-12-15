@@ -84,7 +84,7 @@ import {
 } from "./navRailWidth";
 import { useProjectRailCatalog } from "./project-rail-catalog";
 import { useRailFolderDrop } from "./useRailFolderDrop";
-import { RailRunningIndicator } from "./RailRunningIndicator";
+import { useReportBug } from "./AccountCard";
 import { RailAccountButton } from "./RailAccountButton";
 import { useUpdateAttention } from "./accountAttention";
 import {
@@ -451,7 +451,7 @@ export function AppNavRail({
   const trackRef = useRef<HTMLDivElement>(null);
   const trayRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef<HTMLDivElement>(null);
-  const railRef = useRef<HTMLDivElement>(null);
+  const railRef = useRef<HTMLElement>(null);
   const destinationsRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
@@ -461,6 +461,7 @@ export function AppNavRail({
   const optimisticPathname = useOptimisticPathname();
   const currentPathname = optimisticPathname ?? location.pathname;
   const isChatOnlyMember = useIsChatOnlyMember();
+  const reportBug = useReportBug();
 
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const isFramed = useIsSidebarFramed();
@@ -514,10 +515,10 @@ export function AppNavRail({
     totalPinned: pinned.length,
   });
 
-  const visible = pinned.slice(0, visibleCount);
+  const visible = pinned.slice(0, isCompactViewport ? 0 : visibleCount);
 
   const foldedBadge = aggregateRailBadges(
-    pinned.slice(visibleCount).flatMap((item) => badges.get(item.id) ?? []),
+    pinned.slice(visible.length).flatMap((item) => badges.get(item.id) ?? []),
   );
 
   /** Agents is the all-projects view; an open project lights its own tile. */
@@ -535,7 +536,7 @@ export function AppNavRail({
   const isArranging = customize.isOpen && !isCompactViewport;
 
   const reservesChromeRow =
-    !isFramed && shouldUseMacosDesktopChrome(desktopInfo);
+    !isCompactViewport && shouldUseMacosDesktopChrome(desktopInfo);
 
   const isThreadListShowing = isCompactViewport || isSidebarOpen;
   const navigateTo = routeNavigation?.navigate ?? navigate;
@@ -936,17 +937,17 @@ export function AppNavRail({
         }
       >
         <div
-          ref={railRef}
           data-testid="app-nav-rail"
           onDragOver={folderDrop.onDragOver}
           onDrop={folderDrop.onDrop}
           className={cn(
-            "relative z-10 flex min-h-0 flex-1 flex-col [--omnyo-rail-caption-size:10px] pointer-coarse:[--omnyo-rail-caption-size:11px]",
-            NAV_RAIL_WIDTH_CLASS,
+            "relative z-10 flex min-h-0 flex-col [--omnyo-rail-caption-size:11px]",
+            isCompactViewport ? "w-full" : cn("flex-1", NAV_RAIL_WIDTH_CLASS),
             isFramed
               ? "[--omnyo-rail-surface:var(--window-backdrop)]"
               : "[--omnyo-rail-surface:var(--canvas)]",
-            !isFramed &&
+            !isCompactViewport &&
+              !isFramed &&
               "-mt-[env(safe-area-inset-top)] pt-[env(safe-area-inset-top)] shadow-[inset_-0.5px_0_0_var(--material-line)] group-data-[collapsible=rail]:shadow-none",
           )}
         >
@@ -962,11 +963,15 @@ export function AppNavRail({
             />
           ) : null}
           <nav
+            ref={railRef}
             aria-label="Primary navigation"
             className={cn(
-              "flex min-h-0 flex-1 flex-col items-center pb-2",
+              "flex min-h-0 flex-1 items-center",
+              isCompactViewport
+                ? "gap-1 border-b border-border-seam p-1.5 max-[360px]:gap-0 max-[360px]:px-0.5"
+                : "flex-col overflow-y-auto [scrollbar-width:none]",
               isFramed ? FRAMED_RAIL_BOTTOM_SPACING_CLASS : "md:pb-1.75",
-              !reservesChromeRow && !isFramed && "pt-2 max-md:pt-3",
+              !isCompactViewport && !reservesChromeRow && "pt-2",
             )}
           >
             <Popover
@@ -977,22 +982,24 @@ export function AppNavRail({
                 ref={trackRef}
                 role="tablist"
                 aria-label="Apps"
-                aria-orientation="vertical"
+                aria-orientation={isCompactViewport ? "horizontal" : "vertical"}
                 data-on-fill=""
                 onKeyDown={handleTrackKeyDown}
                 className={cn(
-                  "relative flex w-[76px] shrink-0 flex-col gap-[2px] rounded-[15px] bg-(--rail-track) p-[3px]",
+                  "relative gap-[2px] rounded-[14px] bg-(--rail-track) p-[3px]",
+                  isCompactViewport
+                    ? "grid min-w-0 flex-1 auto-cols-fr grid-flow-col max-[360px]:gap-0"
+                    : "flex w-16 shrink-0 flex-col",
                   "shadow-[inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_8%,transparent),inset_0_1px_2px_color-mix(in_oklab,var(--ink)_6%,transparent)]",
-                  isFramed ? "-mt-0.75" : "mt-1",
                 )}
               >
-                {shownSpaceIndex >= 0 ? (
+                {!isCompactViewport && shownSpaceIndex >= 0 ? (
                   <div
                     aria-hidden="true"
                     data-testid="rail-track-thumb"
                     data-thumb-animated={shouldAnimateThumb ? "true" : "false"}
                     className={cn(
-                      "pointer-events-none absolute top-[3px] left-[3px] h-[50px] w-[70px] rounded-[12px] bg-(--rail-thumb)",
+                      "pointer-events-none absolute top-[3px] left-[3px] h-[50px] right-[3px] rounded-[11px] bg-(--rail-thumb)",
                       "shadow-[var(--rail-thumb-shadow),inset_0_0_0_0.5px_color-mix(in_oklab,var(--ink)_8%,transparent)]",
                       "dark:shadow-[var(--rail-thumb-shadow),inset_0_1px_0_var(--material-highlight)]",
                     )}
@@ -1038,14 +1045,21 @@ export function AppNavRail({
               {isChatOnlyMember ? null : (
                 <div
                   ref={trayRef}
-                  className="mt-2.5 flex w-full shrink-0 justify-center"
+                  className={cn(
+                    "flex shrink-0 justify-center",
+                    !isCompactViewport && "mt-2.5 w-full",
+                  )}
                 >
                   <PopoverAnchor asChild>
                     <div
                       ref={destinationsRef}
                       data-testid="nav-rail-destinations"
                       data-arranging={isArranging || undefined}
-                      className="grid w-[68px] pointer-coarse:w-[76px] shrink-0 grid-cols-2 gap-1"
+                      className={
+                        isCompactViewport
+                          ? "flex"
+                          : "grid w-16 shrink-0 grid-cols-2 gap-y-1"
+                      }
                     >
                       {isArranging ? (
                         <ArrangeableRailItems
@@ -1069,7 +1083,11 @@ export function AppNavRail({
                         pinnedKeys={pinnedKeys}
                         badges={badges}
                         triggerBadge={foldedBadge}
-                        triggerClassName="size-8 rounded-[9px]"
+                        triggerClassName={
+                          isCompactViewport
+                            ? "size-11 rounded-xl"
+                            : "size-8 rounded-[9px]"
+                        }
                         scopeLabel={
                           sidebarScope.kind === "inbox"
                             ? "All projects"
@@ -1150,23 +1168,32 @@ export function AppNavRail({
                   </PopoverContent>
                 </div>
               )}
-              {!isCompactViewport || !isChatOnlyMember ? (
+              {!isCompactViewport ? (
                 <div
                   ref={footerRef}
                   data-testid="nav-rail-foot"
-                  className="mt-auto flex flex-col items-center gap-1.5 pt-2"
+                  className="mt-auto flex w-full shrink-0 flex-col items-center gap-1 pt-2"
                 >
-                  {isChatOnlyMember ? null : <RailRunningIndicator />}
-                  {!isCompactViewport ? (
-                    <>
-                      {isChatOnlyMember ? null : <RailMachinesButton />}
-                      <PluginSidebarFooterCards placement="rail" />
-                      <RailAccountButton
-                        isSettingsActive={isSettingsActive}
-                        settingsToggleRoutePath={settingsToggleRoutePath}
-                      />
-                    </>
-                  ) : null}
+                  {!isChatOnlyMember && (
+                    <div className="flex w-16 flex-wrap items-center justify-center">
+                      <PluginSidebarFooterCards placement="feedback" />
+                      {reportBug && (
+                        <RailButton
+                          label="Report a bug"
+                          className="size-8"
+                          onClick={reportBug}
+                        >
+                          <Icon name="Bug" aria-hidden />
+                        </RailButton>
+                      )}
+                      <RailMachinesButton />
+                    </div>
+                  )}
+                  <PluginSidebarFooterCards placement="rail" />
+                  <RailAccountButton
+                    isSettingsActive={isSettingsActive}
+                    settingsToggleRoutePath={settingsToggleRoutePath}
+                  />
                 </div>
               ) : null}
             </Popover>
@@ -1252,34 +1279,54 @@ export function NavRailSettingsButton({
 /** Opens Settings → Machines; amber when a machine is offline or needs attention. */
 function RailMachinesButton() {
   const navigate = useNavigate();
-  const { machineAttention } = useUpdateAttention();
+
+  const {
+    machineAttention,
+    desktopUpdateReady,
+    omnyoUpdateAvailable,
+    staleProviders,
+  } = useUpdateAttention();
+
   const hasAttention = machineAttention.label !== null;
 
   return (
-    <RailButton
-      label={machineAttention.label ?? "Machines"}
-      data-testid="rail-machines-button"
-      className="relative"
-      onClick={() => {
-        machineAttention.acknowledge();
-        void navigate(
-          machineAttention.targetPath ?? getSettingsRoutePath("machines"),
-        );
-      }}
-    >
-      <Icon
-        name="Laptop"
-        aria-hidden="true"
-        className={hasAttention ? "text-attention-text" : undefined}
-      />
-      {hasAttention ? (
-        <span
+    <>
+      {(desktopUpdateReady ||
+        omnyoUpdateAvailable ||
+        staleProviders.length > 0) && (
+        <RailButton
+          label="View updates"
+          className="size-8 text-attention-text"
+          onClick={() => void navigate(getSettingsRoutePath("updates"))}
+        >
+          <Icon name="Download" aria-hidden />
+        </RailButton>
+      )}
+      <RailButton
+        label={machineAttention.label ?? "Machines"}
+        data-testid="rail-machines-button"
+        className="relative size-8"
+        onClick={() => {
+          machineAttention.acknowledge();
+          void navigate(
+            machineAttention.targetPath ?? getSettingsRoutePath("machines"),
+          );
+        }}
+      >
+        <Icon
+          name="Laptop"
           aria-hidden="true"
-          data-testid="rail-machines-dot"
-          className="pointer-events-none absolute top-1 right-1 size-[7px] rounded-full bg-attention ring-2 ring-(--omnyo-rail-surface)"
+          className={hasAttention ? "text-attention-text" : undefined}
         />
-      ) : null}
-    </RailButton>
+        {hasAttention ? (
+          <span
+            aria-hidden="true"
+            data-testid="rail-machines-dot"
+            className="pointer-events-none absolute top-1 right-1 size-[7px] rounded-full bg-attention ring-2 ring-(--omnyo-rail-surface)"
+          />
+        ) : null}
+      </RailButton>
+    </>
   );
 }
 

@@ -3,8 +3,6 @@ html[data-self-improvement-picking] :not([data-self-improvement], [data-self-imp
 }
 .self-improvement-action {
   flex-shrink: 0;
-  justify-content: flex-start;
-  margin: 4px 8px 8px;
   color: var(--sidebar-foreground);
 }
 .self-improvement-action[aria-pressed="true"] {

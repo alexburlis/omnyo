@@ -1,4 +1,5 @@
 import { type RefObject, useEffect, useState } from "react";
+import { BROWSER_VIEW_BOUNDS_SYNC_EVENT } from "@/lib/browser-view-bounds-sync";
 
 const PORTALED_OVERLAY_SELECTOR = "[data-omnyo-portaled-overlay]";
 
@@ -20,7 +21,11 @@ function rectsIntersect(a: DOMRect, b: DOMRect): boolean {
 function listOccludingOverlays(): HTMLElement[] {
   return [
     ...document.querySelectorAll<HTMLElement>(PORTALED_OVERLAY_SELECTOR),
-  ].filter((overlay) => overlay.querySelector('[role="tooltip"]') === null);
+  ].filter(
+    (overlay) =>
+      overlay.matches('[role="dialog"]') ||
+      overlay.querySelector('[role="tooltip"]') === null,
+  );
 }
 
 function isOccluded(element: HTMLElement, overlays: HTMLElement[]): boolean {
@@ -89,15 +94,22 @@ export function useIsBrowserViewOccluded(
     };
 
     const resizeObserver = new ResizeObserver(check);
+
+    if (contentRef.current) resizeObserver.observe(contentRef.current);
     const mutationObserver = new MutationObserver(scheduleChecks);
     mutationObserver.observe(document.body, { childList: true });
     window.addEventListener("resize", scheduleChecks);
+    window.addEventListener(BROWSER_VIEW_BOUNDS_SYNC_EVENT, scheduleChecks);
     check();
 
     return () => {
       mutationObserver.disconnect();
       resizeObserver.disconnect();
       window.removeEventListener("resize", scheduleChecks);
+      window.removeEventListener(
+        BROWSER_VIEW_BOUNDS_SYNC_EVENT,
+        scheduleChecks,
+      );
 
       for (const frame of frames) cancelAnimationFrame(frame);
 

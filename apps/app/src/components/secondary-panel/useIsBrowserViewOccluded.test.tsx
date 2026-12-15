@@ -3,6 +3,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { dispatchBrowserViewBoundsSync } from "@/lib/browser-view-bounds-sync";
 import { useIsBrowserViewOccluded } from "./useIsBrowserViewOccluded";
 
 function placeAt(
@@ -76,6 +77,39 @@ describe("useIsBrowserViewOccluded", () => {
     await flushChecks();
     expect(result.current).toBe(true);
 
+    portal.remove();
+    await flushChecks();
+    expect(result.current).toBe(false);
+  });
+
+  it("detects the browser moving behind a previously clear overlay", async () => {
+    vi.useFakeTimers();
+    const content = document.createElement("div");
+    document.body.append(content);
+    const ref = { current: content };
+    placeAt(content, { left: 600, top: 0, width: 300, height: 500 });
+    mountOverlay({ left: 300, top: 0, width: 280, height: 200 });
+    const { result } = renderHook(() => useIsBrowserViewOccluded(ref, true));
+    await flushChecks();
+    expect(result.current).toBe(false);
+    placeAt(content, { left: 400, top: 0, width: 300, height: 500 });
+    dispatchBrowserViewBoundsSync();
+    await flushChecks();
+    expect(result.current).toBe(true);
+  });
+
+  it("keeps a dialog above the browser even when it contains a tooltip", async () => {
+    vi.useFakeTimers();
+    const { result } = renderWithContent();
+
+    const portal = mountOverlay(
+      { left: 500, top: 10, width: 280, height: 240 },
+      "tooltip",
+    );
+
+    portal.firstElementChild?.setAttribute("role", "dialog");
+    await flushChecks();
+    expect(result.current).toBe(true);
     portal.remove();
     await flushChecks();
     expect(result.current).toBe(false);

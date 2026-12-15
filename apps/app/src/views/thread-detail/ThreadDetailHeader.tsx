@@ -96,8 +96,7 @@ export interface ThreadDetailHeaderActionsMenuArgs {
 
 interface ThreadDetailHeaderProps {
   actionsMenu: ((args: ThreadDetailHeaderActionsMenuArgs) => ReactNode) | null;
-  checkout?: WorkspaceCheckoutDisplay;
-  environmentLabel?: string;
+  details?: ReactNode;
   isSecondaryPanelOpen: boolean;
   onClosePane?: () => void;
   onToggleSecondaryPanel: () => void;
@@ -109,8 +108,7 @@ interface ThreadDetailHeaderProps {
 
 export function ThreadDetailHeader({
   actionsMenu,
-  checkout,
-  environmentLabel,
+  details,
   isSecondaryPanelOpen,
   onClosePane,
   onToggleSecondaryPanel,
@@ -255,6 +253,8 @@ export function ThreadDetailHeader({
     </div>
   );
 
+  const Heading = !isSplitPane || isFocused ? "h1" : "h2";
+
   const threadHeaderContextMenu = (
     <ContextMenu>
       <ContextMenuTrigger
@@ -273,60 +273,31 @@ export function ThreadDetailHeader({
           className={cn(
             "relative min-w-0",
             !isSplitPaneHeader &&
-              !isCompactViewport &&
               !isEditing &&
               "flex flex-1 items-center gap-1",
             isSplitPaneHeader &&
               "-my-1 -ml-2 flex items-center rounded-md px-2 py-1 transition-colors",
           )}
         >
-          {!isSplitPane || isFocused ? (
-            <h1
-              data-testid="thread-header-title"
-              className={cn(
-                "relative min-w-0 transition-colors",
-                isCompactViewport
-                  ? "text-sm font-normal"
-                  : "text-[13.5px] font-semibold",
-                !isEditing && !isCompactViewport && "shrink truncate",
-                isEditing && "overflow-visible",
-                isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
-                usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-                beginPaneDrag && !isEditing && "touch-none select-none",
-              )}
-              onDoubleClick={handleTitleDoubleClick}
-              onPointerDown={beginPaneDrag ? handleTitlePointerDown : undefined}
-            >
-              {isEditing ? editor : <ThreadTitle title={threadTitle} />}
-            </h1>
-          ) : (
-            <h2
-              data-testid="thread-header-title"
-              className={cn(
-                "relative min-w-0 transition-colors",
-                isCompactViewport
-                  ? "text-sm font-normal"
-                  : "text-[13.5px] font-semibold",
-                !isEditing && !isCompactViewport && "shrink truncate",
-                isEditing && "overflow-visible",
-                isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
-                usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-                beginPaneDrag && !isEditing && "touch-none select-none",
-              )}
-              onDoubleClick={handleTitleDoubleClick}
-              onPointerDown={beginPaneDrag ? handleTitlePointerDown : undefined}
-            >
-              {isEditing ? editor : <ThreadTitle title={threadTitle} />}
-            </h2>
-          )}
-          {isSplitPaneHeader || isCompactViewport || isEditing ? null : (
-            <ThreadHeaderContext
-              checkout={checkout}
-              environmentLabel={environmentLabel}
-              threadId={threadId}
-              usesDesktopChrome={usesDesktopChrome}
-            />
-          )}
+          <Heading
+            data-testid="thread-header-title"
+            className={cn(
+              "relative min-w-0 transition-colors",
+              isCompactViewport
+                ? "text-sm font-normal"
+                : "text-[13.5px] font-semibold",
+              !isEditing && "shrink truncate",
+              isEditing && "overflow-visible",
+              isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
+              usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
+              beginPaneDrag && !isEditing && "touch-none select-none",
+            )}
+            onDoubleClick={handleTitleDoubleClick}
+            onPointerDown={beginPaneDrag ? handleTitlePointerDown : undefined}
+          >
+            {isEditing ? editor : <ThreadTitle title={threadTitle} />}
+          </Heading>
+          {!isEditing && details}
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent
@@ -374,7 +345,7 @@ export function ThreadDetailHeader({
     <PaneTabStrip />
   ) : (
     <>
-      {isCompactViewport ? null : (
+      {isEditing ? null : (
         <span className="contents @max-[12rem]/page-header:hidden">
           <ThreadProjectGlyph threadId={threadId} />
         </span>
@@ -468,7 +439,18 @@ function ThreadProjectGlyph({ threadId }: { threadId: string }) {
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <span className="inline-flex">{glyph}</span>
+        <span
+          className="inline-flex min-w-0 max-w-[36%] items-center gap-1.5 text-xs text-muted-foreground"
+          title={project.name}
+        >
+          <span className="hidden shrink-0 @sm/page-header:inline-flex">
+            {glyph}
+          </span>
+          <span className="truncate">{project.name}</span>
+          <span aria-hidden="true" className="text-subtle-foreground">
+            /
+          </span>
+        </span>
       </ContextMenuTrigger>
       <ContextMenuContent
         size="default"
@@ -523,19 +505,17 @@ export function formatThreadCreatedAt(createdAt: number, now: number): string {
     : CREATED_OLDER_FORMAT.format(createdAt);
 }
 
-interface ThreadHeaderContextProps {
+interface ThreadComposerDetailsProps {
   checkout: WorkspaceCheckoutDisplay | undefined;
   environmentLabel: string | undefined;
   threadId: string;
-  usesDesktopChrome: boolean;
 }
 
-function ThreadHeaderContext({
+export function ThreadComposerDetails({
   checkout,
   environmentLabel,
   threadId,
-  usesDesktopChrome,
-}: ThreadHeaderContextProps) {
+}: ThreadComposerDetailsProps) {
   const { data: thread } = useThread(threadId);
   const { data: environment } = useEnvironment(thread?.environmentId);
   const { data: hosts } = useHosts();
@@ -574,19 +554,16 @@ function ThreadHeaderContext({
       <PopoverTrigger asChild>
         <button
           type="button"
-          data-testid="thread-header-context"
+          data-testid="thread-composer-context"
           aria-label={`${summary.text}, chat details`}
-          className={cn(
-            "inline-flex h-6 max-w-48 min-w-0 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs text-subtle-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-state-hover aria-expanded:text-foreground",
-            usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-          )}
+          className="inline-flex h-7 max-w-48 min-w-8 shrink cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs text-subtle-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-state-hover aria-expanded:text-foreground"
         >
           <Icon
             name={summary.icon}
             className="size-3.5 shrink-0"
             aria-hidden="true"
           />
-          <span className="hidden truncate @[560px]/page-header:inline">
+          <span title={summary.text} className="truncate">
             {summary.text}
           </span>
         </button>
@@ -598,7 +575,7 @@ function ThreadHeaderContext({
         className="w-64 p-1.5"
       >
         <dl
-          data-testid="thread-header-meta"
+          data-testid="thread-composer-meta"
           className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 text-xs"
         >
           {rows.map((row) => (

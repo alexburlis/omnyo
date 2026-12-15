@@ -15,6 +15,7 @@ export type SidebarFooterCardPlacement =
   | "rail"
   | "footer"
   | "status"
+  | "feedback"
   | "avatar";
 
 const PluginSidebarFooterCard = memo(function PluginSidebarFooterCard({
@@ -50,11 +51,16 @@ function isSidebarFilterCard(slot: ExperimentalSidebarFooterCardSlot): boolean {
   return slot.pluginId === "chat-topics" && slot.id === "tag-filter";
 }
 
+function isFeedbackCard(slot: ExperimentalSidebarFooterCardSlot): boolean {
+  return slot.pluginId === "self-improvement" && slot.id === "select";
+}
+
 function otherCards(
   cards: readonly ExperimentalSidebarFooterCardSlot[],
 ): ExperimentalSidebarFooterCardSlot[] {
   return cards.filter(
     (slot) =>
+      !isFeedbackCard(slot) &&
       !isUsageCard(slot) &&
       !isResourcesCard(slot) &&
       !isSidebarFilterCard(slot),
@@ -68,6 +74,8 @@ function cardsForPlacement(
   switch (placement) {
     case "sidebar":
       return otherCards(cards);
+    case "feedback":
+      return cards.filter(isFeedbackCard);
     case "rail":
     case "avatar":
       return cards.filter(isUsageCard);
@@ -80,6 +88,7 @@ function cardsForPlacement(
 
 const PLACEMENT_CLASS: Record<SidebarFooterCardPlacement, string> = {
   sidebar: "contents",
+  feedback: "contents",
   rail: "flex w-full flex-col items-center",
   footer: "flex h-full shrink-0 items-center gap-4",
   status: "flex h-full items-center gap-2.5",
@@ -88,6 +97,7 @@ const PLACEMENT_CLASS: Record<SidebarFooterCardPlacement, string> = {
 
 const GROUP_LABEL: Record<SidebarFooterCardPlacement, string | undefined> = {
   sidebar: undefined,
+  feedback: undefined,
   rail: undefined,
   footer: "Live resources",
   status: "Live usage and resources",
@@ -118,7 +128,11 @@ export function PluginSidebarFooterCards({
   if (cards.length === 0) return null;
 
   const cardPlacement: CardPlacement =
-    placement === "status" ? "footer" : placement;
+    placement === "status"
+      ? "footer"
+      : placement === "feedback"
+        ? "rail"
+        : placement;
 
   const groupLabel = GROUP_LABEL[placement];
   const divides = groupLabel !== undefined;
