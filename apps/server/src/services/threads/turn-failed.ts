@@ -1,5 +1,6 @@
 import {
   getLastStoredTurnRequestEvent,
+  getLatestCompletedThreadContextClearSequence,
   getLatestStoredRateLimitsEvent,
   getLatestStoredThreadEventOfTypes,
   getThread,
@@ -28,7 +29,9 @@ import {
   type TurnRequestEventData,
 } from "@omnyo/domain";
 import type { PluginTurnFailedEvent } from "@omnyo/plugin-sdk";
+import { sql } from "drizzle-orm";
 import { z } from "zod";
+import { latestContextCompactionSequence } from "./maintenance-run.js";
 import { parseStoredTurnRequestEvent } from "./thread-events.js";
 
 const providerErrorDataSchema = z.object({
@@ -81,7 +84,7 @@ function transientCommandErrorInfo(
   };
 }
 
-function parseRowData(row: StoredThreadEventDataRow): unknown {
+function parseRowData(row: Pick<StoredThreadEventDataRow, "data">): unknown {
   try {
     return JSON.parse(row.data);
   } catch {
@@ -231,6 +234,106 @@ export function wasFailedTurnInputAccepted(
       afterSequence: args.failed.requestSequence,
     }).length > 0
   );
+}
+
+export const CODEX_RELAY_IMAGE_OVERFLOW = "codex_relay_image_overflow";
+
+const relayBodyLimit =
+  /omnyo relay: tunnel client aborted: request body (?:size|buffer) limit exceeded\b/iu;
+
+function relayOverflowInfo(
+  db: DbQueryConnection,
+  threadId: string,
+  failed: FailedTurnRecord,
+  row: StoredThreadEventDataRow,
+  error: z.infer<typeof providerErrorDataSchema>,
+): (ProviderErrorInfo & { providerCode: string }) | null {
+  const turnId = row.turnId;
+
+  if (turnId === null || error.willRetry === true) return null;
+
+  if (
+    error.errorInfo &&
+    ![
+      "unknown",
+      "connection-failed",
+      "stream-disconnected",
+      "too-many-failed-attempts",
+      "internal",
+      "bad-request",
+    ].includes(error.errorInfo.category)
+  )
+    return null;
+  const detail = error.detail ?? error.message;
+  const status = error.errorInfo?.httpStatusCode;
+
+  if (status != null && status !== 413 && status !== 502) return null;
+
+  const generic =
+    detail.trim() ===
+    "stream disconnected before completion: error sending request";
+
+  if (!generic && !relayBodyLimit.test(detail)) return null;
+
+  const accepted = listStoredTurnInputAcceptedRowsByClientRequestIds(db, {
+    threadId,
+    clientRequestIds: [failed.request.requestId],
+    afterSequence: failed.requestSequence,
+  }).find((event) => event.turnId === turnId);
+
+  if (!accepted || getThread(db, threadId)?.providerId !== "codex") return null;
+
+  let httpStatusCode = status ?? null;
+
+  if (generic) {
+    const previous = db.get<{ data: string }>(sql`
+      SELECT data FROM events INDEXED BY events_thread_type_sequence_idx
+      WHERE thread_id = ${threadId} AND type = 'provider/error' AND turn_id = ${turnId}
+        AND sequence > ${accepted.sequence} AND sequence < ${row.sequence}
+      ORDER BY sequence DESC LIMIT 1
+    `);
+
+    if (!previous) return null;
+
+    const reconnect = providerErrorDataSchema.safeParse(
+      parseRowData(previous),
+    ).data;
+
+    if (
+      reconnect?.willRetry !== true ||
+      !relayBodyLimit.test(reconnect.detail ?? reconnect.message)
+    )
+      return null;
+    httpStatusCode = reconnect.errorInfo?.httpStatusCode ?? null;
+
+    if (httpStatusCode !== 502 && httpStatusCode !== 413) return null;
+  }
+
+  const cleared =
+    getLatestCompletedThreadContextClearSequence(db, { threadId }) ?? 0;
+
+  const boundary =
+    latestContextCompactionSequence(db, { threadId, afterSequence: cleared }) ??
+    cleared;
+
+  const image = db.get(sql`
+    SELECT 1 FROM events WHERE thread_id = ${threadId}
+      AND sequence > ${boundary} AND sequence < ${row.sequence}
+      AND parent_tool_call_id IS NULL
+      AND ((type = 'item/completed' AND item_kind = 'imageView') OR
+        (type = 'client/turn/requested' AND EXISTS (
+          SELECT 1 FROM json_each(events.data, '$.input') WHERE json_extract(value, '$.type') IN ('image','localImage')
+        )))
+    LIMIT 1
+  `);
+
+  return {
+    category: "bad-request",
+    providerCode: image
+      ? CODEX_RELAY_IMAGE_OVERFLOW
+      : "codex_relay_request_too_large",
+    httpStatusCode,
+  };
 }
 
 function doorRejectionErrorInfo(
@@ -429,6 +532,19 @@ export function resolveFailedTurnDetails(
     };
   }
 
+  const overflow =
+    failed &&
+    providerError &&
+    providerData &&
+    relayOverflowInfo(db, threadId, failed, providerError, providerData);
+
+  if (overflow)
+    return {
+      message: "The Codex request exceeded the relay’s size limit.",
+      code: overflow.providerCode,
+      ...overflow,
+    };
+
   const providerText =
     providerData?.detail?.trim() || providerData?.message?.trim() || null;
 
@@ -569,11 +685,16 @@ export function buildTurnFailedEvent(
     failed,
   });
 
-  const providerErrorInfo: ProviderErrorInfo | null =
+  const error =
     providerError === null
-      ? null
-      : (providerErrorDataSchema.safeParse(parseRowData(providerError)).data
-          ?.errorInfo ?? null);
+      ? undefined
+      : providerErrorDataSchema.safeParse(parseRowData(providerError)).data;
+
+  const providerErrorInfo =
+    (providerError &&
+      error &&
+      relayOverflowInfo(db, threadId, failed, providerError, error)) ??
+    error?.errorInfo;
 
   return {
     threadId,

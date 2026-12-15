@@ -9,6 +9,7 @@ import {
 import { z } from "zod";
 import {
   getLatestMaintenanceRequest,
+  latestContextCompactionSequence,
   readAutoCompactionMetadata,
   writeAutoCompactionMetadata,
   type AutoCompactionOutcome,
@@ -179,7 +180,28 @@ export function recordMaintenanceRunEnd(
     now: number;
   },
 ): AutoCompactionOutcome {
-  const { state, reason } = maintenanceOutcomeState(db, args);
+  const metadata = readAutoCompactionMetadata(db, args.threadId);
+  const basis = metadata.basisSnapshot;
+  let { state, reason } = maintenanceOutcomeState(db, args);
+
+  if (
+    state === "done" &&
+    basis?.requestSequence === args.request.sequence &&
+    basis.retryQueuedMessageId
+  ) {
+    const confirmed =
+      args.request.turnId !== null &&
+      latestContextCompactionSequence(db, {
+        threadId: args.threadId,
+        afterSequence: args.request.sequence,
+        turnId: args.request.turnId,
+      }) !== null;
+
+    if (!confirmed) {
+      state = "failed";
+      reason = "Codex did not confirm compaction.";
+    }
+  }
 
   const lastOutcome: AutoCompactionOutcome = {
     requestSequence: args.request.sequence,
@@ -190,7 +212,7 @@ export function recordMaintenanceRunEnd(
   };
 
   writeAutoCompactionMetadata(db, args.threadId, {
-    ...readAutoCompactionMetadata(db, args.threadId),
+    ...metadata,
     lastOutcome,
   });
 

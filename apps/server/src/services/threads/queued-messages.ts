@@ -669,6 +669,7 @@ async function sendClaimedQueuedMessageForThread(
     args.sendNow &&
     args.mode !== "steer" &&
     outcome.kind === "queued" &&
+    outcome.started !== "compaction" &&
     outcome.entry.waitingOn?.kind !== "stopping"
   ) {
     throw new ApiError(
