@@ -678,8 +678,11 @@ test("Administrator Protection gate path, XML, C# source, and registration scrip
   assert.match(gateCs, /S-1-5-114/);
   assert.match(gateCs, /DETACHED_PROCESS/);
   assert.match(gateCs, /JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE/);
+  assert.match(gateCs, /CreateProcessW/);
+  assert.match(gateCs, /--limited/);
   assert.match(gateCs, /--self-test/);
   assert.match(gateCs, /--attest/);
+  assert.match(gateCs, /\(ushort\)Marshal\.ReadInt16/);
   assert.ok(gateCs.includes(Buffer.from(sid, "utf8").toString("base64")));
 
   const registration = installer.bootRegistrationScript(
@@ -700,7 +703,8 @@ test("Administrator Protection gate path, XML, C# source, and registration scrip
   assert.match(registration, /RegisterTask\(\$name,\$xml,18,\$owner/);
   assert.match(registration, /GRGXSD/);
   assert.match(registration, /csc\.exe/);
-  assert.match(registration, /O:BAD:P\(A;OICI;FA;;;SY\)\(A;OICI;FA;;;BA\)/);
+  assert.match(registration, /SetSecurityDescriptorSddlForm\(\$sddl,\$part\)/);
+  assert.match(registration, /O:BAD:PAI\$aces/);
   assert.throws(() =>
     installer.bootRegistrationScript(root, service.hostId, sid, {
       adminProtection: true,
@@ -766,6 +770,38 @@ test(
     }).trim();
 
     assert.equal(selfTestOut, "self-test ok");
+
+    const sessionId = Number(
+      powershell("[Diagnostics.Process]::GetCurrentProcess().SessionId"),
+    );
+
+    if (sessionId !== 0) {
+      const limitedRun = spawnSync(exePath, ["--limited"], {
+        windowsHide: true,
+      });
+
+      assert.equal(limitedRun.status, 77);
+    }
+
+    const aclProbe = powershell(
+      `
+    $dir=Join-Path $env:TEST_ROOT 'acl-check'
+    $null=[IO.Directory]::CreateDirectory($dir)
+    $aces="(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;$env:TEST_SID)"
+    $part=[Security.AccessControl.AccessControlSections]::Access
+    $acl=New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm("D:P$aces",$part)
+    [IO.Directory]::SetAccessControl($dir,$acl)
+    $actual=[IO.Directory]::GetAccessControl($dir).GetSecurityDescriptorSddlForm($part)
+    $reset=New-Object Security.AccessControl.DirectorySecurity
+    $reset.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;$env:TEST_SID)",$part)
+    [IO.Directory]::SetAccessControl($dir,$reset)
+    if($actual -cnotin @("D:P$aces","D:PAI$aces")){throw "Unexpected SDDL: $actual"}
+    Write-Output 'ok'`,
+      { TEST_ROOT: root, TEST_SID: currentSid },
+    );
+
+    assert.equal(aclProbe, "ok");
 
     const gatePath = installer.bootGatePath(
       installer.bootOwner(root).taskName,

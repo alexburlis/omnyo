@@ -2069,7 +2069,9 @@ async function isAdminProtectionEnabled() {
 
 export function bootGatePath(
   taskName,
-  programFiles = process.env.ProgramFiles || "C:\\Program Files",
+  programFiles = process.env.ProgramW6432 ||
+    process.env.ProgramFiles ||
+    "C:\\Program Files",
 ) {
   if (!TASK_NAME_PATTERN.test(taskName))
     throw new InstallError("Invalid Windows machine task name.");
@@ -2097,6 +2099,8 @@ export function bootGateSource({ sid, nodePath, dataDir, hostId }) {
   return [
     "using System;",
     "using System.ComponentModel;",
+    "using System.IO;",
+    "using System.Reflection;",
     "using System.Runtime.InteropServices;",
     "using System.Security.AccessControl;",
     "using System.Security.Principal;",
@@ -2270,6 +2274,13 @@ export function bootGateSource({ sid, nodePath, dataDir, hostId }) {
     '    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
     "    private static extern bool CreateProcessAsUserW(",
     "        IntPtr token, string applicationName, StringBuilder commandLine,",
+    "        IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles,",
+    "        uint creationFlags, IntPtr environment, string currentDirectory,",
+    "        ref STARTUPINFO startupInfo, out PROCESS_INFORMATION processInfo);",
+    "",
+    '    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]',
+    "    private static extern bool CreateProcessW(",
+    "        string applicationName, StringBuilder commandLine,",
     "        IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles,",
     "        uint creationFlags, IntPtr environment, string currentDirectory,",
     "        ref STARTUPINFO startupInfo, out PROCESS_INFORMATION processInfo);",
@@ -2470,7 +2481,7 @@ export function bootGateSource({ sid, nodePath, dataDir, hostId }) {
     "            TOKEN_DEFAULT_DACL td = (TOKEN_DEFAULT_DACL)Marshal.PtrToStructure(daclBuf, typeof(TOKEN_DEFAULT_DACL));",
     "            if (td.DefaultDacl == IntPtr.Zero)",
     '                throw new InvalidOperationException("Missing TokenDefaultDacl.");',
-    "            byte[] rawAcl = new byte[Marshal.ReadInt16(td.DefaultDacl, 2)];",
+    "            byte[] rawAcl = new byte[(ushort)Marshal.ReadInt16(td.DefaultDacl, 2)];",
     "            Marshal.Copy(td.DefaultDacl, rawAcl, 0, rawAcl.Length);",
     "            RawAcl acl = new RawAcl(rawAcl, 0);",
     "            bool hasWorkerFull = false;",
@@ -2488,6 +2499,54 @@ export function bootGateSource({ sid, nodePath, dataDir, hostId }) {
     "        finally { Marshal.FreeHGlobal(daclBuf); }",
     "    }",
     "",
+    "    private static int RunInJob(IntPtr token, string exe, string args, string dir, bool useAsUser, Action onResumed)",
+    "    {",
+    "        IntPtr job = CreateJobObjectW(IntPtr.Zero, null);",
+    "        if (job == IntPtr.Zero) return 79;",
+    "        try",
+    "        {",
+    "            var ext = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();",
+    "            ext.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;",
+    "            int extSize = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));",
+    "            IntPtr extBuf = Marshal.AllocHGlobal(extSize);",
+    "            try",
+    "            {",
+    "                Marshal.StructureToPtr(ext, extBuf, false);",
+    "                if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, extBuf, (uint)extSize))",
+    "                    return 80;",
+    "            }",
+    "            finally { Marshal.FreeHGlobal(extBuf); }",
+    "",
+    "            var si = new STARTUPINFO();",
+    "            si.cb = Marshal.SizeOf(typeof(STARTUPINFO));",
+    '            si.lpDesktop = "";',
+    '            var cmd = new StringBuilder(string.IsNullOrEmpty(args) ? "\\"" + exe + "\\"" : "\\"" + exe + "\\" " + args);',
+    "            PROCESS_INFORMATION pi;",
+    "            bool started = useAsUser",
+    "                ? CreateProcessAsUserW(token, exe, cmd, IntPtr.Zero, IntPtr.Zero, false, DETACHED_PROCESS | CREATE_SUSPENDED, IntPtr.Zero, dir, ref si, out pi)",
+    "                : CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, DETACHED_PROCESS | CREATE_SUSPENDED, IntPtr.Zero, dir, ref si, out pi);",
+    "            if (!started) return Marshal.GetLastWin32Error();",
+    "",
+    "            try",
+    "            {",
+    "                if (!AssignProcessToJobObject(job, pi.hProcess)) { TerminateProcess(pi.hProcess, 81); return 81; }",
+    "                if (ResumeThread(pi.hThread) == 0xFFFFFFFF) { TerminateProcess(pi.hProcess, 82); return 82; }",
+    "                CloseHandle(pi.hThread); pi.hThread = IntPtr.Zero;",
+    "                if (onResumed != null) onResumed();",
+    "                WaitForSingleObject(pi.hProcess, INFINITE);",
+    "                uint exitCode;",
+    "                if (!GetExitCodeProcess(pi.hProcess, out exitCode)) return 83;",
+    "                return unchecked((int)exitCode);",
+    "            }",
+    "            finally",
+    "            {",
+    "                if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);",
+    "                if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);",
+    "            }",
+    "        }",
+    "        finally { CloseHandle(job); }",
+    "    }",
+    "",
     "    public static int Main(string[] args)",
     "    {",
     "        try",
@@ -2498,13 +2557,15 @@ export function bootGateSource({ sid, nodePath, dataDir, hostId }) {
     "",
     '            bool selfTest = args.Length == 1 && args[0] == "--self-test";',
     '            bool attest = args.Length == 1 && args[0] == "--attest";',
-    "            if (!selfTest && !attest && args.Length != 0)",
+    '            bool limited = args.Length == 1 && args[0] == "--limited";',
+    "            if (!selfTest && !attest && !limited && args.Length != 0)",
     "                return 2;",
     "",
     "            IntPtr token;",
-    "            if (!OpenProcessToken(GetCurrentProcess(),",
-    "                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID,",
-    "                out token))",
+    "            uint access = (attest || limited)",
+    "                ? TOKEN_QUERY",
+    "                : (TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID);",
+    "            if (!OpenProcessToken(GetCurrentProcess(), access, out token))",
     "                return 78;",
     "",
     "            try",
@@ -2514,6 +2575,13 @@ export function bootGateSource({ sid, nodePath, dataDir, hostId }) {
     "                    VerifyReducedToken(token, true);",
     `                    Console.WriteLine("${GATE_ATTEST_MARKER}");`,
     "                    return 0;",
+    "                }",
+    "",
+    "                if (limited)",
+    "                {",
+    "                    VerifyReducedToken(token, true);",
+    "                    CloseHandle(token); token = IntPtr.Zero;",
+    "                    return RunInJob(IntPtr.Zero, TargetExe, TargetArgs, TargetDir, false, null);",
     "                }",
     "",
     "                IntPtr reduced = BuildReducedToken(token);",
@@ -2526,52 +2594,15 @@ export function bootGateSource({ sid, nodePath, dataDir, hostId }) {
     "                        return 0;",
     "                    }",
     "",
-    "                    IntPtr job = CreateJobObjectW(IntPtr.Zero, null);",
-    "                    if (job == IntPtr.Zero) return 79;",
-    "                    try",
+    "                    string selfExe = Assembly.GetExecutingAssembly().Location;",
+    "                    if (string.IsNullOrEmpty(selfExe) || !File.Exists(selfExe))",
+    "                        return 85;",
+    "",
+    '                    return RunInJob(reduced, selfExe, "--limited", Path.GetDirectoryName(selfExe), true, () =>',
     "                    {",
-    "                        var ext = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();",
-    "                        ext.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;",
-    "                        int extSize = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));",
-    "                        IntPtr extBuf = Marshal.AllocHGlobal(extSize);",
-    "                        try",
-    "                        {",
-    "                            Marshal.StructureToPtr(ext, extBuf, false);",
-    "                            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, extBuf, (uint)extSize))",
-    "                                return 80;",
-    "                        }",
-    "                        finally { Marshal.FreeHGlobal(extBuf); }",
-    "",
-    "                        var si = new STARTUPINFO();",
-    "                        si.cb = Marshal.SizeOf(typeof(STARTUPINFO));",
-    '                        si.lpDesktop = "";',
-    '                        var cmd = new StringBuilder("\\"" + TargetExe + "\\" " + TargetArgs);',
-    "                        PROCESS_INFORMATION pi;",
-    "                        if (!CreateProcessAsUserW(",
-    "                            reduced, TargetExe, cmd, IntPtr.Zero, IntPtr.Zero, false,",
-    "                            DETACHED_PROCESS | CREATE_SUSPENDED,",
-    "                            IntPtr.Zero, TargetDir, ref si, out pi))",
-    "                            return Marshal.GetLastWin32Error();",
-    "",
-    "                        try",
-    "                        {",
-    "                            if (!AssignProcessToJobObject(job, pi.hProcess)) { TerminateProcess(pi.hProcess, 81); return 81; }",
-    "                            if (ResumeThread(pi.hThread) == 0xFFFFFFFF) { TerminateProcess(pi.hProcess, 82); return 82; }",
-    "                            CloseHandle(pi.hThread); pi.hThread = IntPtr.Zero;",
-    "                            CloseHandle(reduced); reduced = IntPtr.Zero;",
-    "                            CloseHandle(token); token = IntPtr.Zero;",
-    "                            WaitForSingleObject(pi.hProcess, INFINITE);",
-    "                            uint exitCode;",
-    "                            if (!GetExitCodeProcess(pi.hProcess, out exitCode)) return 83;",
-    "                            return unchecked((int)exitCode);",
-    "                        }",
-    "                        finally",
-    "                        {",
-    "                            if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);",
-    "                            if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);",
-    "                        }",
-    "                    }",
-    "                    finally { CloseHandle(job); }",
+    "                        if (reduced != IntPtr.Zero) { CloseHandle(reduced); reduced = IntPtr.Zero; }",
+    "                        if (token != IntPtr.Zero) { CloseHandle(token); token = IntPtr.Zero; }",
+    "                    });",
     "                }",
     "                finally { if (reduced != IntPtr.Zero) CloseHandle(reduced); }",
     "            }",
@@ -2773,12 +2804,14 @@ try {
       if($dir -eq $gateDir){$createdGate=$true}
     }
   }
-  $sddl="O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;$workerSid)"
-  $acl=New-Object Security.AccessControl.DirectorySecurity
-  $acl.SetSecurityDescriptorSddlForm($sddl)
-  [IO.Directory]::SetAccessControl($gateDir,$acl)
+  $aces="(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;$workerSid)"
+  $sddl="O:BAD:P$aces"
   $part=[Security.AccessControl.AccessControlSections]'Owner,Access'
-  if([IO.Directory]::GetAccessControl($gateDir).GetSecurityDescriptorSddlForm($part) -cne $sddl){exit 94}
+  $acl=New-Object Security.AccessControl.DirectorySecurity
+  $acl.SetSecurityDescriptorSddlForm($sddl,$part)
+  [IO.Directory]::SetAccessControl($gateDir,$acl)
+  $actualSddl=[IO.Directory]::GetAccessControl($gateDir).GetSecurityDescriptorSddlForm($part)
+  if($actualSddl -cnotin @("O:BAD:P$aces","O:BAD:PAI$aces")){exit 94}
   $cs=Join-Path $gateDir 'OmnyoWorkerGate.cs'
   foreach($f in @($cs,$gateExe)){
     if([IO.File]::Exists($f)){
@@ -3171,7 +3204,7 @@ async function checkBootWorker(dataDir, service) {
 
   const gateCheck = service.startupOwner?.gatePath
     ? `$grandparent=Get-CimInstance Win32_Process -Filter "ProcessId = $($parent.ParentProcessId)"
-if(!$grandparent -or $grandparent.SessionId -ne 0 -or $grandparent.ExecutablePath -ine $env:MACHINE_SERVICE_GATE){exit 1}`
+if(!$grandparent -or $grandparent.SessionId -ne 0 -or $grandparent.ExecutablePath -ine $env:MACHINE_SERVICE_GATE -or !$grandparent.CommandLine.TrimEnd().EndsWith('--limited')){exit 1}`
     : "";
 
   const { stdout } = await execFileAsync(
