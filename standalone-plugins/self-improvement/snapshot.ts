@@ -648,6 +648,25 @@ function enforceByteBudget(payload: SnapshotPayload): SnapshotPayload {
     },
   };
 
+  if (measure(current) <= MAX_SNAPSHOT_BYTES) return current;
+
+  // Attribute counts and URL lengths are unbounded, even on a single element.
+  current = {
+    ...current,
+    ancestors: [],
+    subtree: { ...current.subtree, siblings: [] },
+    element: { ...current.element, attributes: {}, computedStyle: {} },
+    meta: {
+      ...current.meta,
+      url: { ...current.meta.url, search: "", hash: "" },
+      document: { ...current.meta.document, htmlDataAttributes: {} },
+    },
+  };
+
+  if (measure(current) > MAX_SNAPSHOT_BYTES) {
+    throw new Error("This selection is too large. Pick a smaller element.");
+  }
+
   return current;
 }
 

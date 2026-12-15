@@ -34,14 +34,36 @@ type Event =
   | { type: "sent" }
   | { type: "failed" };
 
+export type ReviewAction =
+  | { kind: "empty" }
+  | { kind: "send" }
+  | { kind: "comment" | "capturing" | "failed"; id: number; number: number };
+
+export function reviewAction(notes: Note[]): ReviewAction {
+  if (!notes.length) return { kind: "empty" };
+
+  for (const [index, { id, comment, screenshot }] of notes.entries()) {
+    const number = index + 1;
+
+    if (!comment.trim()) return { kind: "comment", id, number };
+
+    switch (screenshot.kind) {
+      case "failed":
+      case "capturing":
+        return { kind: screenshot.kind, id, number };
+      case "ready":
+      case "excluded":
+        break;
+      default:
+        return assertNever(screenshot);
+    }
+  }
+
+  return { kind: "send" };
+}
+
 export function canSend(notes: Note[]) {
-  return (
-    notes.length > 0 &&
-    notes.every(
-      ({ comment, screenshot }) =>
-        comment.trim() && (screenshot.kind === "ready" || screenshot.kind === "excluded"),
-    )
-  );
+  return reviewAction(notes).kind === "send";
 }
 
 function resume(notes: Note[]): PickerState {

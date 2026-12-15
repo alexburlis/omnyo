@@ -193,3 +193,16 @@ test("captureReactComponentStack extracts component names and dev source without
   ]);
   assert.doesNotMatch(JSON.stringify(frames), /never-leak-this/);
 });
+
+test("large element attributes cannot exceed the click snapshot budget", () => {
+  const dom = makeDom("<button>Control</button>");
+  const target = dom.window.document.querySelector("button");
+  assert(target);
+
+  for (let i = 0; i < 350; i++) target.setAttribute(`data-key-${i}`, "例".repeat(300));
+  const snapshot = captureClickSnapshot(target, captureSelection(target, "/", null));
+  assert.equal(snapshot.truncated, true);
+  assert.equal(snapshot.selection.name, "Control");
+  assert(Buffer.byteLength(JSON.stringify(snapshot)) <= 200_000);
+  snapshotPayloadSchema.parse(snapshot);
+});
