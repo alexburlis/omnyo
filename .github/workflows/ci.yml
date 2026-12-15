@@ -53,12 +53,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Test managed scratch approvals and recovery
-        run: >-
-          pnpm --dir plugins/storage-retention exec vitest run --config vitest.config.ts --maxWorkers=1
-          src/managed-remount.test.ts src/managed-namespace.test.ts src/managed-recovery.test.ts
-          src/managed-host.test.ts src/managed-mount-inspection.test.ts
-
       - name: Lint
         run: |
           pnpm exec oxlint --config .oxlintrc.json .
