@@ -234,7 +234,10 @@ function rewindProtectedSubmissions(db: DbConnection): void {
 }
 
 export function rewindRepositoryMembers(db: DbConnection): void {
+  dropIndexes(db, ["thread_moves_root_idx"]);
+  dropColumnsIfPresent(db, "threads", ["storage_retention_retry_at"]);
   dropTables(db, [
+    "thread_handoffs",
     "native_cleanup_holds",
     "environment_repo_members",
     "project_repo_members",

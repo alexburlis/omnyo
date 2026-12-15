@@ -1,5 +1,6 @@
+import { eq } from "drizzle-orm";
 import { setTimeout as sleep } from "node:timers/promises";
-import { getThread, markThreadDeleted } from "@omnyo/db";
+import { getThread, markThreadDeleted, threads } from "@omnyo/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runThreadLifecycleSweep } from "../../src/services/system/periodic-sweeps.js";
 import { THREAD_STORAGE_RETENTION_RETRY_MS } from "../../src/services/threads/thread-lifecycle.js";
@@ -88,6 +89,39 @@ async function sweep(harness: TestAppHarness, times = 1) {
 }
 
 describe("thread storage deletion refused by a retention receipt", () => {
+  it("keeps a persisted receipt across restart and an offline retry", async () => {
+    await withTestHarness(async (harness) => {
+      const host = seedHost(harness.deps, { id: "host_retained_offline" });
+
+      const { project } = seedProjectWithSource(harness.deps, {
+        hostId: host.id,
+      });
+
+      const environment = seedEnvironment(harness.deps, {
+        projectId: project.id,
+        hostId: host.id,
+      });
+
+      const thread = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+      });
+
+      markThreadDeleted(harness.db, harness.hub, { threadId: thread.id });
+
+      harness.db
+        .update(threads)
+        .set({ storageRetentionRetryAt: 1 })
+        .where(eq(threads.id, thread.id))
+        .run();
+      await sweep(harness, SWEEPS_WITHIN_BACKOFF);
+
+      const retained = getThread(harness.db, thread.id);
+      expect(retained?.title).toBe(thread.title);
+      expect(retained?.storageRetentionRetryAt).toBeGreaterThan(Date.now());
+      expect(retained?.storageDeletedAt).toBeNull();
+    });
+  });
   it("logs the hold once and retries only after the backoff until the receipt is gone", async () => {
     await withTestHarness(async (harness) => {
       const seeded = seedDeletedThread(harness, "host_storage_retained");
@@ -109,6 +143,9 @@ describe("thread storage deletion refused by a retention receipt", () => {
       await sweep(harness, SWEEPS_WITHIN_BACKOFF);
 
       expect(seeded.attempts()).toBe(1);
+      expect(
+        getThread(harness.db, seeded.thread.id)?.storageRetentionRetryAt,
+      ).toBeGreaterThan(Date.now());
       expect(
         seeded.infos("Thread storage deletion is held by a retention receipt"),
       ).toBe(1);

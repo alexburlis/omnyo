@@ -1188,6 +1188,41 @@ it("does not allow a legacy storage command decoder to drop the idle requirement
   );
 });
 
+it("requires host launch proof for Antigravity and keeps unrelated Gemini stores out", () => {
+  const sessionId = "44ebed1a-83e4-4401-92cf-4042efbcf84d";
+
+  const nativeSessions = {
+    providerId: "acp-antigravity",
+    sessionIds: [sessionId],
+    requireLaunchReceipt: true,
+  };
+
+  const command = {
+    type: "thread.storage.delete",
+    threadId: "t",
+    environmentId: "e",
+    processPolicy: "wait-for-idle",
+    nativeSessions,
+  };
+
+  expect(hostDaemonCommandSchema.parse(command)).toMatchObject(command);
+
+  for (const invalid of [
+    { requireLaunchReceipt: false },
+    { requireLaunchReceipt: undefined },
+    { providerId: "acp-gemini" },
+    { claudeProfileId: sessionId },
+    { sessionIds: ["../../escape"] },
+  ]) {
+    expect(
+      hostDaemonCommandSchema.safeParse({
+        ...command,
+        nativeSessions: { ...nativeSessions, ...invalid },
+      }).success,
+    ).toBe(false);
+  }
+});
+
 const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
   "hostDaemonCommandSchema.processPolicy":
     "Deferred cleanup requires an idle thread. Older requests lack the policy.",

@@ -90,6 +90,8 @@ interface ThreadPlacementCommandOptions {
 }
 
 interface ThreadDeleteCommandOptions {
+  preview?: boolean;
+  confirmHandoffs?: string;
   confirmChildThreads?: boolean;
   yes?: boolean;
   json?: boolean;
@@ -599,6 +601,14 @@ export function registerActionsCommands(
   parent
     .command("delete <id>")
     .description("Delete a thread permanently")
+    .option(
+      "--preview",
+      "Show affected handoffs and their confirmation token without deleting",
+    )
+    .option(
+      "--confirm-handoffs <token>",
+      "Confirm the linked chats shown by --preview",
+    )
     .option("--yes", "Skip the confirmation prompt")
     .option(
       "--confirm-child-threads",
@@ -610,6 +620,32 @@ export function registerActionsCommands(
         const sdk = createCliOmnyoSdk(getUrl());
 
         try {
+          if (opts.preview) {
+            const { handoffDeletion, nonDeletedChildCount } =
+              await sdk.threads.childSummary({ threadId: id });
+
+            const preview = {
+              threadId: id,
+              nonDeletedChildCount,
+              memberIds: handoffDeletion?.memberIds ?? [id],
+              providers: handoffDeletion?.providers,
+              handoffToken: handoffDeletion?.token,
+            };
+
+            if (!outputJson(opts, preview)) {
+              console.log(
+                `Thread ${id} has ${nonDeletedChildCount} child threads.`,
+              );
+
+              if (handoffDeletion)
+                console.log(
+                  `Linked chats (${handoffDeletion.providers.join(", ")}) include ${handoffDeletion.memberIds.join(", ")}. Confirm with --confirm-handoffs ${handoffDeletion.token}`,
+                );
+            }
+
+            return;
+          }
+
           const thread = await sdk.threads.get({ threadId: id });
 
           if (!opts.yes) {
@@ -626,6 +662,7 @@ export function registerActionsCommands(
 
           await sdk.threads.delete({
             threadId: id,
+            ...(opts.confirmHandoffs && { handoffToken: opts.confirmHandoffs }),
             childThreadsConfirmed: opts.confirmChildThreads === true,
           });
         } catch (err: unknown) {

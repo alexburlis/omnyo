@@ -3,6 +3,7 @@ import {
   getThread,
   hosts,
   listQueuedThreadMessages,
+  readStoredThreadWork,
   queuedThreadMessages,
   threadFailures,
   threadPluginMetadata,
@@ -579,6 +580,10 @@ describe("inbox scenarios on the real server", () => {
         (await ownerRequest(world, "/inbox/undo", { moveId })).status,
       ).toBe(200);
       const restored = await entry(world, root);
+      expect(
+        readStoredThreadWork(world.harness.db, [root.id]).get(root.id)
+          ?.unarchiveRevision,
+      ).toBe(1);
       expect(restored.view).toBe("inbox");
       expect(restored.card?.kind).toBe("problem");
       expect(failuresOf(world, root).at(-1)?.state).toBe("actionable");

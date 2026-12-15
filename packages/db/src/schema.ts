@@ -710,6 +710,7 @@ export const threads = sqliteTable(
     shelfSortKey: text("shelf_sort_key"),
     deletedAt: integer("deleted_at"),
     storageDeletedAt: integer("storage_deleted_at"),
+    storageRetentionRetryAt: integer("storage_retention_retry_at"),
     lastReadAt: integer("last_read_at"),
     latestAttentionAt: integer("latest_attention_at").notNull(),
     lastMessageAt: integer("last_message_at"),
@@ -1344,6 +1345,19 @@ export const botReservations = sqliteTable(
   ],
 );
 
+export const threadHandoffs = sqliteTable(
+  "thread_handoffs",
+  {
+    targetThreadId: text("target_thread_id")
+      .primaryKey()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    sourceThreadId: text("source_thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+  },
+  (t) => [index("thread_handoffs_source_idx").on(t.sourceThreadId)],
+);
+
 export const nativeCleanupHolds = sqliteTable(
   "native_cleanup_holds",
   {
@@ -1725,7 +1739,10 @@ export const threadMoves = sqliteTable(
     createdAt: integer("created_at").notNull(),
     undoneAt: integer("undone_at"),
   },
-  (table) => [index("thread_moves_created_idx").on(table.createdAt)],
+  (table) => [
+    index("thread_moves_created_idx").on(table.createdAt),
+    index("thread_moves_root_idx").on(table.rootThreadId),
+  ],
 );
 
 export const threadFailures = sqliteTable(

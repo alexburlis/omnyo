@@ -4,6 +4,7 @@ import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { eq } from "drizzle-orm";
 import {
   archiveThread,
+  unarchiveThread,
   createPendingInteraction,
   createQueuedThreadMessage,
   getThread,
@@ -149,6 +150,32 @@ const activeSignals: ThreadWorkContribution = {
 };
 
 describe("shared thread work API", () => {
+  it("exposes a producer epoch stable through completion but invalidated by new input and reopen", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+      const epoch = async () => (await read(harness, thread.id)).producerEpoch;
+      seedConversationEvent(harness, thread.id, 1, "client/turn/requested");
+      seedConversationEvent(harness, thread.id, 2, "turn/started");
+      const active = await epoch();
+      expect(active).toMatch(/^[a-f0-9]{64}$/);
+      seedStoredEvent(harness.deps, {
+        threadId: thread.id,
+        sequence: 3,
+        type: "turn/completed",
+        scope: turnScope("turn-1"),
+        data: { status: "completed" },
+      });
+      expect(await epoch()).toBe(active);
+      archiveThread(harness.db, harness.hub, thread.id);
+      unarchiveThread(harness.db, harness.hub, thread.id);
+      const resumed = await epoch();
+      expect(resumed).toBeDefined();
+      expect(resumed).not.toBe(active);
+      seedConversationEvent(harness, thread.id, 4, "client/turn/requested");
+      expect(await epoch()).not.toBe(resumed);
+    });
+  });
+
   it("clears required input after a permission is answered while its acknowledgement is pending", async () => {
     await withTestHarness(async (harness) => {
       const { thread } = seedThreadFixture(harness, {

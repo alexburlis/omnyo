@@ -542,7 +542,7 @@ async function runThreadTeardownSweeps(
       : null;
 
     requestThreadStorageDeletion(deps, thread, environment);
-    prunePendingDeletedContent(deps.db, thread.id);
+    await prunePendingDeletedContent(deps.db, thread.id);
   }
 
   deletedThreadCursors.delete(deps.db);

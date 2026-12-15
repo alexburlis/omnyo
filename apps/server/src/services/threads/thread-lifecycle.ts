@@ -1,3 +1,4 @@
+import { purgeHistoryCacheThread } from "./history-cache-writer.js";
 import { isPrivateBotThread } from "@omnyo/db";
 import { listOpenFailures, updateFailure } from "../inbox/store.js";
 import { advanceEnvironmentProvisioning } from "../environments/environment-engine.js";
@@ -1590,7 +1591,28 @@ function settleStoppedThreadUpdateWork(
 }
 
 function storageDeletionHeld(db: DbQueryConnection, threadId: string) {
-  return isPrivateBotThread(db, threadId) || nativeWriterHeld(db, [threadId]);
+  return (
+    isPrivateBotThread(db, threadId) ||
+    nativeWriterHeld(db, [threadId]) ||
+    Boolean(
+      db.get(sql`
+      SELECT 1 FROM native_cleanup_holds h
+      JOIN native_cleanup_holds prior ON prior.session_id=h.session_id AND prior.host_id=h.host_id
+        AND prior.provider_id=h.provider_id AND prior.rowid<h.rowid
+      JOIN events e ON e.thread_id=prior.thread_id AND e.type='thread/identity'
+        AND lower(e.provider_thread_id)=h.session_id
+      WHERE h.thread_id=${threadId} AND prior.thread_id!=h.thread_id AND h.reason='pending'
+      LIMIT 1`),
+    ) ||
+    Boolean(
+      db.get(sql`
+      SELECT 1 FROM queued_thread_messages
+      WHERE thread_id = ${threadId}
+        AND (claimed_at IS NOT NULL OR claim_token IS NOT NULL)
+      LIMIT 1
+    `),
+    )
+  );
 }
 
 export function settleThreadStorageDeleteCommandResult(
@@ -1620,7 +1642,12 @@ export function settleThreadStorageDeleteCommandResult(
       (!cleanup || cleanup.preserved > requested.sessionIds.length)) ||
     (expected &&
       (expected.providerId !== requested?.providerId ||
-        expected.claudeProfileId !== requested.claudeProfileId ||
+        ("claudeProfileId" in expected
+          ? expected.claudeProfileId
+          : undefined) !==
+          ("claudeProfileId" in requested
+            ? requested.claudeProfileId
+            : undefined) ||
         expected.sessionIds.some((id) => !requested.sessionIds.includes(id))))
   ) {
     args.deps.logger.warn(
@@ -1663,9 +1690,10 @@ const THREAD_STORAGE_RETENTION_RECEIPT_MESSAGE =
 
 export const THREAD_STORAGE_RETENTION_RETRY_MS = 60 * 60 * 1000;
 
-type ThreadStorageDeletionWait =
-  | { hostId: string; kind: "host" }
-  | { kind: "retention"; retryAt: number };
+interface ThreadStorageDeletionWait {
+  hostId: string;
+  phase: "pending" | "purging" | "drained";
+}
 
 const threadStorageDeletionWaits = new Map<string, ThreadStorageDeletionWait>();
 
@@ -1677,35 +1705,42 @@ function isThreadStorageRetentionRefusal(error: unknown): boolean {
   );
 }
 
-export function prunePendingDeletedContent(db: DbConnection, threadId: string) {
-  if (threadStorageDeletionWaits.get(threadId)?.kind !== "host") return false;
+export async function prunePendingDeletedContent(
+  db: DbConnection,
+  threadId: string,
+) {
+  const wait = threadStorageDeletionWaits.get(threadId);
 
-  const pending = db.get(sql`SELECT 1 WHERE
-    EXISTS (SELECT 1 FROM events WHERE thread_id=${threadId} AND type!='thread/identity')
-    OR EXISTS (SELECT 1 FROM thread_search_segments WHERE thread_id=${threadId})`);
+  if (!wait || wait.phase === "drained") return;
 
-  if (!pending) return false;
-
-  return db.transaction((tx) => {
+  const complete = db.transaction((tx) => {
     const row = getThread(tx, threadId);
 
     if (
       !row ||
       row.deletedAt === null ||
       row.storageDeletedAt !== null ||
+      row.storageRetentionRetryAt !== null ||
+      row.environmentId === null ||
+      getEnvironment(tx, row.environmentId)?.hostId !== wait.hostId ||
       (row.status !== "idle" && row.status !== "error") ||
       storageDeletionHeld(tx, threadId) ||
       providerEnvironmentHasPendingWork(tx, threadId)
     )
-      return false;
-    purgeThreadHistoryChunk(tx, {
+      return null;
+
+    return purgeThreadHistoryChunk(tx, {
       threadId,
       limit: DELETED_THREAD_HISTORY_CHUNK_ROWS,
       preserveIdentities: true,
     });
-
-    return true;
   });
+
+  if (complete === null) return;
+
+  if (wait.phase === "pending") await purgeHistoryCacheThread(db, threadId);
+
+  wait.phase = complete ? "drained" : "purging";
 }
 
 export function requestThreadStorageDeletion(
@@ -1714,6 +1749,11 @@ export function requestThreadStorageDeletion(
   environment: { hostId: string; id: string } | null,
 ): void {
   if (storageDeletionHeld(deps.db, thread.id)) return;
+  const retryAt = getThread(deps.db, thread.id)?.storageRetentionRetryAt;
+  const heldByRetention = retryAt != null;
+
+  if (heldByRetention && Date.now() < retryAt) return;
+
   deps.pendingInteractions.interruptPendingInteractionsForThreadIds({
     threadIds: [thread.id],
     reason: "thread-deleted",
@@ -1750,7 +1790,7 @@ export function requestThreadStorageDeletion(
 
   const wait = threadStorageDeletionWaits.get(thread.id);
 
-  if (wait?.kind === "host" && wait.hostId === environment.hostId) {
+  if (wait?.hostId === environment.hostId) {
     if (!deps.hub.hasDaemonForHost(environment.hostId)) {
       return;
     }
@@ -1760,12 +1800,6 @@ export function requestThreadStorageDeletion(
       "Thread storage deletion resumed after its host reconnected",
     );
   }
-
-  if (wait?.kind === "retention" && Date.now() < wait.retryAt) {
-    return;
-  }
-
-  const heldByRetention = wait?.kind === "retention";
 
   threadStorageDeletionWaits.delete(thread.id);
 
@@ -1798,13 +1832,32 @@ export function requestThreadStorageDeletion(
         }
       })
       .catch((error) => {
+        const refused = isThreadStorageRetentionRefusal(error);
+
+        if (refused || heldByRetention) {
+          deps.db
+            .update(threads)
+            .set({
+              storageRetentionRetryAt:
+                Date.now() + THREAD_STORAGE_RETENTION_RETRY_MS,
+            })
+            .where(
+              and(
+                eq(threads.id, thread.id),
+                isNotNull(threads.deletedAt),
+                isNull(threads.storageDeletedAt),
+              ),
+            )
+            .run();
+        }
+
         if (
           isHostUnavailableApiError(error) &&
           !deps.hub.hasDaemonForHost(environment.hostId)
         ) {
           threadStorageDeletionWaits.set(thread.id, {
             hostId: environment.hostId,
-            kind: "host",
+            phase: "pending",
           });
           deps.logger.warn(
             { ...hostLogFields, err: error },
@@ -1814,12 +1867,7 @@ export function requestThreadStorageDeletion(
           return;
         }
 
-        if (isThreadStorageRetentionRefusal(error)) {
-          threadStorageDeletionWaits.set(thread.id, {
-            kind: "retention",
-            retryAt: Date.now() + THREAD_STORAGE_RETENTION_RETRY_MS,
-          });
-
+        if (refused) {
           if (!heldByRetention) {
             deps.logger.info(
               {
@@ -3578,10 +3626,11 @@ export function finalizeStoppedThreadInTransaction(
 
     clearThreadProvisionSchedule(finalizedThread.id);
 
-    if (finalizedThread.storageDeletedAt === null) {
-      const { id: threadId, environmentId } = finalizedThread;
+    if (storageDeletionHeld(deps.db, finalizedThread.id)) return;
 
-      if (storageDeletionHeld(deps.db, threadId)) return;
+    if (finalizedThread.storageDeletedAt === null) {
+      if (finalizedThread.storageRetentionRetryAt !== null) return;
+      const { id: threadId, environmentId } = finalizedThread;
 
       if (environmentId === null) {
         settleNativeCleanupHolds(deps.db, {

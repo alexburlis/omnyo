@@ -517,6 +517,46 @@ describe("omnyo thread action command output", () => {
     });
   });
 
+  it("previews linked chats without deleting and forwards only the confirmed handoff token", async () => {
+    const del = vi.fn(async () => ({ ok: true }));
+
+    const summary = vi.fn(async () => ({
+      nonDeletedChildCount: 0,
+      unarchivedDescendantCount: 0,
+      handoffDeletion: {
+        token: "exact",
+        expiryToken: "expiry",
+        memberIds: ["first", "second"],
+        providers: ["codex", "claude-code"],
+      },
+    }));
+
+    stubServerApi({
+      "v1.threads.:id.child-summary.$get": summary,
+      "v1.threads.:id.$get": vi.fn(async () =>
+        fixtures.makeThread({
+          id: "first",
+          providerId: "codex",
+          projectId: "proj-1",
+        }),
+      ),
+      "v1.threads.:id.$delete": del,
+    });
+    await runCommand(
+      ["thread", "delete", "first", "--preview", "--json"],
+      register,
+    );
+    expect(summary).toHaveBeenCalledOnce();
+    expect(del).not.toHaveBeenCalled();
+    await runCommand(
+      ["thread", "delete", "first", "--yes", "--confirm-handoffs", "exact"],
+      register,
+    );
+    expect(del).toHaveBeenCalledWith({
+      param: { id: "first" },
+      json: { handoffToken: "exact", childThreadsConfirmed: false },
+    });
+  });
   it("omnyo thread delete forwards explicit child-thread confirmation", async () => {
     const thread: domain.Thread = fixtures.makeThread({
       id: "thread-delete-children",

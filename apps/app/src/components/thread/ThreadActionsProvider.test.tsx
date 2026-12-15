@@ -72,6 +72,7 @@ vi.mock("react-router-dom", async (importOriginal) => {
 
 vi.mock("@/components/ui/app-route-anchor", () => ({
   useRouteNavigate: () => mocks.navigate,
+  useOptionalRouteNavigation: () => null,
   useImmediateRouteNavigate: () => mocks.navigate,
 }));
 
@@ -912,6 +913,38 @@ describe("ThreadActionsProvider instant archive feedback", () => {
 });
 
 describe("ThreadActionsProvider delete and rename dialogs", () => {
+  it("uses the reviewed linked conversation token only after confirmation", async () => {
+    const { parent } = seedArchiveFamily();
+
+    const handoffDeletion = {
+      token: "manual",
+      expiryToken: "expiry",
+      memberIds: [parent.id, "other"],
+      providers: ["codex", "claude-code"],
+    };
+
+    vi.mocked(sdk.threads.childSummary).mockResolvedValueOnce({
+      nonDeletedChildCount: 0,
+      unarchivedDescendantCount: 0,
+      handoffDeletion,
+    });
+    renderProvider(<DeleteButton thread={parent} />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await vi.waitFor(() =>
+      expect(mocks.deleteDialog?.target?.handoffDeletion).toEqual(
+        handoffDeletion,
+      ),
+    );
+    expect(mocks.mutation).not.toHaveBeenCalled();
+    const dialog = mocks.deleteDialog;
+
+    if (!dialog?.target) throw new Error("Missing handoff preview");
+    mocks.mutation.mockResolvedValueOnce({ ok: true });
+    await act(async () => dialog.onDelete(dialog.target!));
+    expect(mocks.mutation).toHaveBeenCalledWith(
+      expect.objectContaining({ handoffToken: "manual" }),
+    );
+  });
   it("opens the delete dialog from the cache, refines it and leaves the chat on confirm", async () => {
     const { parent } = seedArchiveFamily();
     const originalRoute = `/projects/${parent.projectId}/threads/${parent.id}`;

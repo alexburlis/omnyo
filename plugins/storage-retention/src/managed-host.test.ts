@@ -241,6 +241,89 @@ describe("managed allocation conservation", () => {
       await fixture.cleanup();
     }
   });
+  it("binds initial consumers and keepers to the retry key and protects a replaced keeper", async () => {
+    const fixture = await managedFixture();
+
+    try {
+      const keeper = path.join(fixture.root, "proof");
+
+      const declaration = {
+        hostId: TEST_HOST,
+        ownerThreadId: TEST_OWNER,
+        projectId: null,
+        requestKey: "with-outputs",
+        purpose: "Bound producer",
+        disposition: "disposable-when-owner-ends" as const,
+        storage: {
+          ...TEST_STORAGE,
+          expectedOutputs: [keeper],
+          consumerThreadIds: ["thr_consumer"],
+        },
+      };
+
+      const first = await fixture.host.managedAllocate(declaration);
+      expect(first.consumers).toEqual([
+        { threadId: "thr_consumer", releasedAt: null },
+      ]);
+      const retry = await fixture.host.managedAllocate(declaration);
+      expect(retry.id).toBe(first.id);
+      await expect(
+        fixture.host.managedAllocate({
+          ...declaration,
+          storage: { ...declaration.storage, expectedOutputs: [] },
+        }),
+      ).rejects.toThrow("declaration changed");
+      const inspected = await fixture.host.managedInspect({ id: first.id });
+      const base = { ...managedExact(inspected), actorThreadId: TEST_OWNER };
+      await expect(
+        fixture.host.managedOwnerDecision({
+          ...base,
+          decision: { action: "owner-ended" },
+        }),
+      ).rejects.toThrow("explicit producer closeout");
+      await expect(
+        fixture.host.managedOwnerDecision({
+          ...base,
+          decision: {
+            action: "release",
+            reason: "Done",
+            closeout: TEST_CLOSEOUT,
+          },
+        }),
+      ).rejects.toThrow("declared retained output");
+      await fs.writeFile(keeper, "saved");
+
+      const proposed = await fixture.host.managedOwnerDecision({
+        ...base,
+        decision: {
+          action: "release",
+          reason: "Done",
+          closeout: {
+            outcome: "success",
+            retainedOutputs: [
+              {
+                path: keeper,
+                reason: "Evidence",
+                removalCondition: "Review ends",
+              },
+            ],
+          },
+        },
+      });
+
+      await expect(fixture.host.managedAllocate(declaration)).rejects.toThrow(
+        "closed or changed",
+      );
+      await fs.writeFile(keeper, "different output");
+      expect(
+        (await fixture.host.managedReview(managedExact(proposed))).hold?.code,
+      ).toBe("keeper-changed");
+      expect(await fixture.host.managedList()).toHaveLength(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   it("keeps active allocation intent through repeated inspect and producer-write cycles", async () => {
     const fixture = await managedFixture();
 

@@ -7,6 +7,8 @@ import {
   managedAdminRequestSchema,
   managedHostContract,
   managedOwnerRequestSchema,
+  managedCloseoutSchema,
+  managedProducerProofSchema,
   budgetScopeFields,
   managedPolicySchema,
   managedHoldSchema,
@@ -33,6 +35,20 @@ const PARTICIPANTS_KEY = "managed-cleanup.participants.v1";
 const CONSUMED_END_KEY = "managed-cleanup.consumed-owner-end.v1:";
 
 const OWNER_END_INTENT_KEY = "managed-cleanup.owner-end-intent.v1:";
+
+const PRODUCER_INTENT_KEY = "managed-cleanup.producer-intent.v1:";
+
+const producerIntentSchema = z
+  .object({
+    producer: managedProducerProofSchema,
+    epoch: z.string().regex(/^[0-9a-f]{64}$/),
+    snapshotDigest: z.string().regex(/^[0-9a-f]{64}$/),
+    reason: z.string().min(1).max(1000),
+    closeout: managedCloseoutSchema,
+  })
+  .strict();
+
+type ProducerIntent = z.infer<typeof producerIntentSchema>;
 
 const OPEN_DISPOSABLE_KEY = "managed-cleanup.open-disposable.v1:";
 
@@ -74,6 +90,7 @@ const endTokenSchema = z
 const ownerEndIntentSchema = z
   .object({
     token: endTokenSchema,
+    replacesProducer: z.string().optional(),
     ownerBinding: z.string(),
     revision: z.number().int().positive(),
     snapshotDigest: z.string(),
@@ -135,6 +152,24 @@ function openBinding(item: ManagedAllocation) {
 
 function ownerBinding(item: ManagedAllocation) {
   return digest([item.hostId, item.projectId, item.ownerThreadId, item.id]);
+}
+
+function producerBinding(
+  item: ManagedAllocation,
+  revision: number,
+  epoch: string,
+  sequence: number,
+  decision: Pick<ManagedAllocation, "reason" | "closeout">,
+) {
+  return digest([
+    ownerBinding(item),
+    item.createdAt,
+    revision,
+    epoch,
+    sequence,
+    decision.reason,
+    decision.closeout,
+  ]);
 }
 
 function sameEnd(left: EndToken, right: EndToken) {
@@ -217,7 +252,11 @@ function workHold(thread: Thread, work: Work | null) {
   if (thread.activeBackgroundAgentCount !== 0)
     return "The chat has background agents.";
 
-  if (work === null) return "The chat's current work is unknown.";
+  if (work === null || work.primary.reason.code === "unverified-work")
+    return "The chat's current work is unknown.";
+
+  if (work.primary.label === "blocked")
+    return "The chat has an unresolved blocker.";
 
   if (work.activity.length > 0) return "The chat has active work or producers.";
 
@@ -263,6 +302,7 @@ export function createManagedService(
   let pendingState: Promise<ManagedState> | null = null;
   const pendingUnarchives = new Map<string, number>();
   const pendingOwnerDecisions = new Map<string, number>();
+  const wakeOnIdle = new Set<string>();
 
   const freshNativeGrants = new Map<
     string,
@@ -479,6 +519,7 @@ export function createManagedService(
         message,
         ended: thread.archivedAt !== null || thread.deletedAt !== null,
         end: currentEnd(thread, proof),
+        producerEpoch: work.producerEpoch,
         thread,
       };
     } catch (error) {
@@ -651,6 +692,12 @@ export function createManagedService(
       );
   }
 
+  async function acknowledgedSequence(id: string) {
+    return z
+      .record(z.string(), z.number())
+      .parse((await api.storage.kv.get(UNARCHIVE_ACKS_KEY)) ?? {})[id];
+  }
+
   async function acknowledgeUnarchive(
     item: ManagedAllocation,
     sequence: number,
@@ -680,6 +727,9 @@ export function createManagedService(
   ) {
     await consumeOwnerEnd(item, intent.token);
     await acknowledgeUnarchive(item, intent.token.unarchiveSequence);
+
+    if (intent.token.kind === "deleted")
+      await api.storage.kv.delete(PRODUCER_INTENT_KEY + item.id);
     await api.storage.kv.delete(OPEN_DISPOSABLE_KEY + item.id);
     await api.storage.kv.delete(OWNER_END_INTENT_KEY + item.id);
 
@@ -720,7 +770,11 @@ export function createManagedService(
     if (
       !matchesOwnerEndIntent(observed, intent) ||
       observed.revision !== intent.revision ||
-      observed.grant !== null
+      (intent.replacesProducer === undefined
+        ? observed.grant !== null
+        : intent.token.kind !== "deleted" ||
+          observed.grant?.kind !== "native-release" ||
+          observed.grant.producer?.binding !== intent.replacesProducer)
     ) {
       const current =
         observed.grant?.kind === "owner-ended"
@@ -766,6 +820,51 @@ export function createManagedService(
       throw new Error("The host did not confirm the exact owner-end decision.");
 
     return settleOwnerEnd(granted, intent);
+  }
+
+  async function submitProducerRelease(
+    item: ManagedAllocation,
+    intent: ProducerIntent,
+    signal?: AbortSignal,
+  ) {
+    active(signal);
+
+    const updated = await worker.call(
+      "managedOwnerDecision",
+      {
+        ...exact(item),
+        actorThreadId: item.ownerThreadId,
+        decision: {
+          action: "release",
+          reason: intent.reason,
+          closeout: intent.closeout,
+          producer: intent.producer,
+        },
+      },
+      { hostId: item.hostId, signal },
+    );
+
+    if (
+      ownerBinding(updated) !== ownerBinding(item) ||
+      updated.revision !== intent.producer.revision + 1 ||
+      updated.grant?.kind !== "native-release" ||
+      updated.grant.producer?.binding !== intent.producer.binding ||
+      updated.grant.producer.revision !== intent.producer.revision ||
+      updated.reason !== intent.reason ||
+      digest(updated.closeout) !== digest(intent.closeout)
+    )
+      throw new Error("The host did not confirm the exact producer closeout.");
+
+    return updated;
+  }
+
+  async function settleProducerRelease(
+    item: ManagedAllocation,
+    sequence: number,
+  ) {
+    await acknowledgeUnarchive(item, sequence);
+    await api.storage.kv.delete(PRODUCER_INTENT_KEY + item.id);
+    wakeOnIdle.add(item.ownerThreadId);
   }
 
   async function advance(item: ManagedAllocation, signal?: AbortSignal) {
@@ -822,14 +921,171 @@ export function createManagedService(
         consumed = intent.token;
     }
 
+    const pendingRelease = producerIntentSchema
+      .nullish()
+      .parse(await api.storage.kv.get(PRODUCER_INTENT_KEY + item.id));
+
+    const epoch = owner.producerEpoch;
+
+    if (pendingRelease || item.grant?.producer) {
+      if (
+        token?.kind === "deleted" &&
+        owner.message === null &&
+        (owner.thread === null || sameOwner) &&
+        (consumed === null || newerEnd(token, consumed)) &&
+        item.disposition === "disposable-when-owner-ends" &&
+        item.storage !== null &&
+        !item.storage.expectedOutputs?.length &&
+        item.snapshot !== null
+      ) {
+        const producer = item.grant?.producer;
+
+        const confirmed =
+          producer !== undefined &&
+          item.grant?.kind === "native-release" &&
+          item.revision > producer.revision &&
+          item.closeout !== null &&
+          (item.phase === "proposed" ||
+            item.phase === "approved" ||
+            item.phase === "quarantined") &&
+          (pendingRelease
+            ? pendingRelease.producer.binding === producer.binding &&
+              producerBinding(
+                item,
+                producer.revision,
+                pendingRelease.epoch,
+                sequence,
+                item,
+              ) === producer.binding
+            : (await acknowledgedSequence(item.id)) === sequence);
+
+        const interrupted =
+          pendingRelease &&
+          item.phase === "allocated" &&
+          item.grant === null &&
+          item.revision === pendingRelease.producer.revision &&
+          item.snapshot.digest === pendingRelease.snapshotDigest &&
+          pendingRelease.closeout.retainedOutputs.length === 0 &&
+          pendingRelease.producer.binding ===
+            producerBinding(
+              item,
+              item.revision,
+              pendingRelease.epoch,
+              sequence,
+              pendingRelease,
+            );
+
+        if (confirmed || interrupted) {
+          if (item.consumers.some((consumer) => consumer.releasedAt === null)) {
+            const message = await admission(item, signal, token);
+
+            if (message !== null) return held(item, message);
+          }
+
+          const prepared: OwnerEndIntent = {
+            token,
+            ownerBinding: ownerBinding(item),
+            revision: item.revision,
+            snapshotDigest: item.snapshot.digest,
+            ...(producer ? { replacesProducer: producer.binding } : {}),
+          };
+
+          active(signal);
+          await api.storage.kv.set(OWNER_END_INTENT_KEY + item.id, prepared);
+
+          return recoverOwnerEnd(item, prepared, signal);
+        }
+      }
+
+      if (!sameOwner || !epoch)
+        return held(
+          item,
+          "The producer's current work generation is unavailable. The allocation remains protected.",
+        );
+
+      if (
+        pendingUnarchives.has(item.ownerThreadId) ||
+        pendingOwnerDecisions.has(`${item.ownerThreadId}/${item.id}`)
+      )
+        return held(item, "The native owner is revising its cleanup decision.");
+
+      if (pendingRelease) {
+        const { producer } = pendingRelease;
+
+        const matches =
+          producer.binding ===
+          producerBinding(
+            item,
+            producer.revision,
+            epoch,
+            sequence,
+            pendingRelease,
+          );
+
+        if (
+          matches &&
+          item.revision === producer.revision &&
+          item.snapshot?.digest === pendingRelease.snapshotDigest
+        ) {
+          item = await read(item.hostId, item.id, signal);
+
+          if (item.hold !== null) return item;
+
+          if (
+            item.revision === producer.revision &&
+            item.snapshot?.digest === pendingRelease.snapshotDigest
+          )
+            item = await submitProducerRelease(item, pendingRelease, signal);
+        }
+
+        if (
+          matches &&
+          item.revision > producer.revision &&
+          item.grant?.producer?.binding === producer.binding &&
+          item.grant.producer.revision === producer.revision
+        )
+          await settleProducerRelease(item, sequence);
+        else {
+          await api.storage.kv.delete(PRODUCER_INTENT_KEY + item.id);
+
+          if (item.grant?.kind === "native-release")
+            item = await revokeGrant(item, signal);
+
+          return held(
+            item,
+            "The producer or its allocation changed during closeout. A fresh native release is required.",
+          );
+        }
+      }
+
+      const producer = item.grant?.producer;
+
+      if (
+        !producer ||
+        item.grant?.kind !== "native-release" ||
+        item.revision <= producer.revision ||
+        producer.binding !==
+          producerBinding(item, producer.revision, epoch, sequence, item)
+      ) {
+        if (item.grant !== null) item = await revokeGrant(item, signal);
+
+        return held(
+          item,
+          "The producer's generation changed. A fresh native release is required.",
+        );
+      }
+
+      if (
+        owner.message !== null &&
+        (item.phase === "proposed" || item.phase === "approved")
+      )
+        wakeOnIdle.add(item.ownerThreadId);
+    }
+
     let unproven = false;
 
     if (item.grant !== null) {
-      const acknowledged = z
-        .record(z.string(), z.number())
-        .parse((await api.storage.kv.get(UNARCHIVE_ACKS_KEY)) ?? {});
-
-      if (acknowledged[item.id] !== sequence) {
+      if ((await acknowledgedSequence(item.id)) !== sequence) {
         freshNativeGrants.delete(item.id);
         item = await worker.call(
           "managedOwnerDecision",
@@ -845,6 +1101,7 @@ export function createManagedService(
 
     if (
       item.grant !== null &&
+      !item.grant.producer &&
       !freshlyAccepted(item) &&
       !(token !== null && consumed !== null && sameEnd(token, consumed))
     ) {
@@ -950,6 +1207,11 @@ export function createManagedService(
         }
       }
 
+      if (item.storage?.expectedOutputs?.length)
+        return held(
+          item,
+          "Declared output keepers require explicit producer closeout.",
+        );
       const message = await admission(item, signal, token);
 
       if (message !== null) return held(item, message);
@@ -1347,9 +1609,8 @@ export function createManagedService(
     const signal = operationSignal(ctx.signal);
     let clearPending: (() => void) | null = null;
 
-    if (parsed.action === "release") forgetFreshNative(ctx.threadId, parsed.id);
-
     if (
+      parsed.action === "release" ||
       parsed.action === "keep" ||
       parsed.action === "reuse" ||
       parsed.action === "budget-extend" ||
@@ -1395,6 +1656,21 @@ export function createManagedService(
             "The owner's resolved host is unavailable. No allocation was created.",
           );
         const hostId = thread.host.id;
+        const consumers = parsed.storage.consumerThreadIds ?? [];
+        await Promise.all(
+          consumers.map(async (threadId) => {
+            const consumer = await api.sdk.threads.get({ threadId, signal });
+
+            if (
+              threadId === ctx.threadId ||
+              consumer.id !== threadId ||
+              consumer.deletedAt !== null
+            )
+              throw new Error(
+                "Every declared consumer must be a different live chat.",
+              );
+          }),
+        );
         active(signal);
         await rememberHost(hostId);
 
@@ -1413,6 +1689,8 @@ export function createManagedService(
         );
 
         await rememberParticipant(ctx.threadId);
+
+        for (const consumer of consumers) await rememberParticipant(consumer);
         api.realtime.publish("managed-changed", null);
 
         return { ...state, allocations: [item] };
@@ -1448,8 +1726,7 @@ export function createManagedService(
 
       if (
         item.ownerThreadId !== ctx.threadId &&
-        parsed.action !== "consumer-release" &&
-        parsed.action !== "consumer-register"
+        parsed.action !== "consumer-release"
       )
         throw new Error(
           "Only the native owner can make this usefulness decision.",
@@ -1499,19 +1776,75 @@ export function createManagedService(
 
       active(signal);
 
-      const updated = await worker.call(
-        "managedOwnerDecision",
-        { ...exact(item), actorThreadId: ctx.threadId, decision },
-        { hostId: item.hostId, signal },
-      );
-
       const proof = (await ends())[ctx.threadId];
+      const sequence = unarchiveSequence(proof);
+      let updated: ManagedAllocation;
+
+      const epoch =
+        parsed.action === "release"
+          ? (
+              thread.work ??
+              (await api.sdk.threads.experimental_work({
+                threadId: ctx.threadId,
+                signal,
+              }))
+            ).producerEpoch
+          : undefined;
+
+      if (
+        parsed.action === "release" &&
+        epoch &&
+        thread.archivedAt === null &&
+        thread.deletedAt === null &&
+        item.snapshot !== null
+      ) {
+        if (
+          !("host" in thread) ||
+          thread.host?.id !== item.hostId ||
+          thread.projectId !== item.projectId ||
+          pendingUnarchives.has(ctx.threadId)
+        )
+          throw new Error(
+            "The producer's owner or host changed. Inspect the allocation again.",
+          );
+
+        const intent: ProducerIntent = {
+          epoch,
+          producer: {
+            revision: item.revision,
+            binding: producerBinding(
+              item,
+              item.revision,
+              epoch,
+              sequence,
+              parsed,
+            ),
+          },
+          reason: parsed.reason,
+          closeout: parsed.closeout,
+          snapshotDigest: item.snapshot.digest,
+        };
+
+        await api.storage.kv.set(PRODUCER_INTENT_KEY + item.id, intent);
+        updated = await submitProducerRelease(item, intent, signal);
+        await settleProducerRelease(updated, sequence);
+      } else {
+        if (parsed.action !== "consumer-release")
+          await api.storage.kv.delete(PRODUCER_INTENT_KEY + item.id);
+        active(signal);
+        updated = await worker.call(
+          "managedOwnerDecision",
+          { ...exact(item), actorThreadId: ctx.threadId, decision },
+          { hostId: item.hostId, signal },
+        );
+      }
 
       if (parsed.action === "consumer-register")
         await rememberParticipant(parsed.consumerThreadId);
 
-      if (parsed.action === "release") {
-        await acknowledgeUnarchive(updated, unarchiveSequence(proof));
+      if (parsed.action === "release" && !updated.grant?.producer) {
+        wakeOnIdle.add(updated.ownerThreadId);
+        await acknowledgeUnarchive(updated, sequence);
         const token = currentEnd(thread, proof);
 
         if (token !== null) {
@@ -1545,6 +1878,7 @@ export function createManagedService(
 
   async function reconcileUnlocked(
     signal?: AbortSignal,
+    idleOwner?: string,
   ): Promise<ManagedState> {
     const callerSignal = operationSignal(signal);
     const startUntil = performance.now() + START_WINDOW_MS;
@@ -1554,7 +1888,14 @@ export function createManagedService(
     const inventoryFailures = [...state.failures];
 
     const candidates = state.allocations
-      .filter((item) => item.phase !== "removed")
+      .filter(
+        (item) =>
+          item.phase !== "removed" &&
+          (idleOwner === undefined ||
+            (item.ownerThreadId === idleOwner &&
+              item.grant?.kind === "native-release" &&
+              (item.phase === "proposed" || item.phase === "approved"))),
+      )
       .sort((a, b) =>
         `${a.hostId}/${a.id}`.localeCompare(`${b.hostId}/${b.id}`),
       );
@@ -1739,7 +2080,8 @@ export function createManagedService(
       }
     }
 
-    if (lastKey !== null) await api.storage.kv.set(CURSOR_KEY, lastKey);
+    if (idleOwner === undefined && lastKey !== null)
+      await api.storage.kv.set(CURSOR_KEY, lastKey);
 
     return {
       ...state,
@@ -1750,9 +2092,32 @@ export function createManagedService(
   }
 
   async function lifecycle(
-    event: "thread.archived" | "thread.deleted" | "thread.unarchived",
+    event:
+      | "thread.archived"
+      | "thread.deleted"
+      | "thread.unarchived"
+      | "thread.idle",
     thread: Thread,
   ) {
+    if (event === "thread.idle")
+      return serial(async () => {
+        active();
+
+        if (!wakeOnIdle.delete(thread.id))
+          return {
+            policy: await policy(),
+            allocations: [],
+            failures: [],
+            preview: null,
+          };
+        const state = await reconcileUnlocked(disposal.signal, thread.id);
+        await rememberOutcome(state, true);
+        api.realtime.publish("managed-changed", null);
+
+        return state;
+      });
+    wakeOnIdle.delete(thread.id);
+
     if (event === "thread.unarchived") forgetFreshNative(thread.id);
 
     const clearPending =

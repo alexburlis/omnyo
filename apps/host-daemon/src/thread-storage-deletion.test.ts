@@ -16,6 +16,54 @@ import { RuntimeManager } from "./runtime-manager.js";
 import { CommandRouter } from "./command-router.js";
 import { IsolatedFilesystemMutator } from "./workspace-read-client.js";
 
+it("completes Omnyo storage deletion while retaining an Antigravity ID without a local launch receipt", async () => {
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "omnyo-agy-hold-")),
+  );
+
+  const threadStorageRootPath = path.join(root, "thread-storage");
+  const threadId = "thr_no_receipt";
+  const storage = path.join(threadStorageRootPath, threadId);
+  const sessionId = "702f3c6b-09b5-48ac-bde9-36e5fe721b09";
+
+  try {
+    await fs.mkdir(storage, { recursive: true });
+
+    const options = makeDispatchOptions({
+      dataDir: root,
+      runtimeManager: new RuntimeManager(),
+      threadStorageRootPath,
+    });
+
+    const result = await dispatchCommand(
+      {
+        type: "thread.storage.delete",
+        threadId,
+        environmentId: "env_no_receipt",
+        processPolicy: "wait-for-idle",
+        nativeSessions: {
+          providerId: "acp-antigravity",
+          requireLaunchReceipt: true,
+          sessionIds: [sessionId],
+        },
+      },
+      options,
+    );
+
+    expect(result).toMatchObject({
+      nativeSessionCleanup: {
+        preserved: 1,
+        preservedSessionIds: [sessionId],
+        antigravityHolds: [{ sessionId, reason: "unverified-location" }],
+        antigravityRemovedSessionIds: [],
+      },
+    });
+    await expect(fs.stat(storage)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 it.for(["thread deletion", "orphan removal"] as const)(
   "%s protects busy nested storage and leaves neighboring processes running",
   async (cleanup, { skip }) => {

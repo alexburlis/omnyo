@@ -414,6 +414,32 @@ export function createService(api: PluginApi) {
 
             if (fresh === undefined) continue;
 
+            let handoffToken: string | undefined;
+
+            if (action === "delete") {
+              const ids = new Set(fresh.memberIds);
+
+              if (
+                candidate.memberIds.length !== ids.size ||
+                !candidate.memberIds.every((id) => ids.has(id))
+              )
+                continue;
+
+              if (fresh.handoff) {
+                const { handoffDeletion } = await api.sdk.threads.childSummary({
+                  threadId: fresh.rootId,
+                });
+
+                if (
+                  !handoffDeletion ||
+                  handoffDeletion.memberIds.length !== ids.size ||
+                  !handoffDeletion.memberIds.every((id) => ids.has(id))
+                )
+                  continue;
+                handoffToken = handoffDeletion.expiryToken;
+              }
+            }
+
             if (
               action === "delete" &&
               (await retainsStorage(fresh.memberIds, sweepCache))
@@ -436,6 +462,7 @@ export function createService(api: PluginApi) {
               )
                 break;
               await api.sdk.threads.delete({
+                ...(handoffToken && { handoffToken }),
                 archivedBefore: Date.now() - current.deleteAfterDays * 86400000,
                 threadId: candidate.rootId,
                 childThreadsConfirmed: true,

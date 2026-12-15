@@ -472,12 +472,22 @@ const threadStorageDeleteCommandSchema = hostDaemonThreadTargetSchema.extend({
   processPolicy: z.literal("wait-for-idle").optional(),
 
   nativeSessions: z
-    .object({
-      providerId: z.enum(["codex", "claude-code"]),
-      sessionIds: z.array(z.uuid()).min(1),
-      claudeProfileId: z.uuid().optional(),
-    })
-    .strict()
+    .union([
+      z
+        .object({
+          providerId: z.enum(["codex", "claude-code"]),
+          sessionIds: z.array(z.uuid()).min(1),
+          claudeProfileId: z.uuid().optional(),
+        })
+        .strict(),
+      z
+        .object({
+          providerId: z.literal("acp-antigravity"),
+          sessionIds: z.array(z.uuid()).min(1),
+          requireLaunchReceipt: z.literal(true),
+        })
+        .strict(),
+    ])
     .optional(),
 });
 
@@ -1945,6 +1955,23 @@ export const hostDaemonCommandRegistry = {
         .object({
           preserved: z.number().int().nonnegative(),
           preservedSessionIds: z.array(z.uuid()).optional(),
+          antigravityRemovedSessionIds: z.array(z.uuid()).optional(),
+          antigravityHolds: z
+            .array(
+              z
+                .object({
+                  sessionId: z.uuid(),
+                  reason: z.enum([
+                    "unverified-location",
+                    "unsupported-provider",
+                    "preserved",
+                    "unconfirmed",
+                    "not-exclusive",
+                  ]),
+                })
+                .strict(),
+            )
+            .optional(),
         })
         .optional(),
     }),

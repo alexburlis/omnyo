@@ -102,12 +102,14 @@ interface ArchiveThreadActionRequest {
 }
 
 interface DeleteThreadActionRequest {
+  handoffToken?: string | undefined;
   childThreadsConfirmed: boolean;
   closeDialog: () => void;
   thread: Thread;
 }
 
 interface ThreadActionContext {
+  handoffDeletion?: ThreadDeleteDialogTarget["handoffDeletion"];
   childThreadCount: number;
 }
 
@@ -157,10 +159,14 @@ function deleteDialogTarget(
   thread: Thread,
   childThreadCount: number,
   childSummaryLoaded = false,
+  handoffDeletion?: ThreadDeleteDialogTarget["handoffDeletion"],
 ): ThreadDeleteDialogTarget {
-  return childThreadCount > 0
-    ? { thread, childThreadCount, childSummaryLoaded }
-    : { thread, childSummaryLoaded };
+  return {
+    thread,
+    childSummaryLoaded,
+    ...(handoffDeletion && { handoffDeletion }),
+    ...(childThreadCount > 0 && { childThreadCount }),
+  };
 }
 
 function captureSplitExitSnapshot(store: ReturnType<typeof useStore>) {
@@ -349,6 +355,7 @@ export function ThreadActionsProvider({
 
         return {
           childThreadCount: childSummary?.nonDeletedChildCount ?? 0,
+          handoffDeletion: childSummary?.handoffDeletion,
         };
       } catch {
         return null;
@@ -426,6 +433,7 @@ export function ThreadActionsProvider({
   const performDelete = useCallback(
     ({
       childThreadsConfirmed,
+      handoffToken,
       closeDialog,
       thread,
     }: DeleteThreadActionRequest) => {
@@ -436,6 +444,7 @@ export function ThreadActionsProvider({
       void deleteMutateAsync({
         id: thread.id,
         childThreadsConfirmed,
+        ...(handoffToken && { handoffToken }),
         onOptimistic: exit.leave,
       }).then(
         () => {
@@ -467,6 +476,7 @@ export function ThreadActionsProvider({
                         current.thread,
                         Math.max(1, context.childThreadCount),
                         true,
+                        context.handoffDeletion,
                       )
                     : current,
                 );
@@ -517,6 +527,7 @@ export function ThreadActionsProvider({
                   current.thread,
                   context.childThreadCount,
                   true,
+                  context.handoffDeletion,
                 )
               : current,
           );
@@ -537,6 +548,7 @@ export function ThreadActionsProvider({
       performDelete({
         childThreadsConfirmed: (target.childThreadCount ?? 0) > 0,
         closeDialog: closeDeleteDialog,
+        handoffToken: target.handoffDeletion?.token,
         thread: target.thread,
       });
     },

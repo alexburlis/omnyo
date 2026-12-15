@@ -9,6 +9,7 @@ export interface ThreadDeleteDialogTarget {
   thread: Thread;
   childSummaryLoaded: boolean;
   childThreadCount?: number;
+  handoffDeletion?: { token: string; memberIds: string[]; providers: string[] };
 }
 
 interface ThreadDeleteDialogProps {
@@ -58,7 +59,15 @@ export function ThreadDeleteDialogContent({
       title={`Delete ${label}?`}
       description={
         <>
-          {target.childThreadCount ? (
+          {target.handoffDeletion ? (
+            <>
+              This deletes all{" "}
+              <span className="font-semibold">
+                {target.handoffDeletion.memberIds.length} linked chats
+              </span>{" "}
+              across {target.handoffDeletion.providers.join(", ")}.{" "}
+            </>
+          ) : target.childThreadCount ? (
             <>
               Its{" "}
               <span className="font-semibold">

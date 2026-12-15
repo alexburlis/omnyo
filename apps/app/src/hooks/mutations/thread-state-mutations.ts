@@ -68,6 +68,7 @@ export class ArchiveThreadConfirmationRequired extends Error {
 }
 
 interface DeleteThreadMutationRequest {
+  handoffToken?: string;
   id: string;
   childThreadsConfirmed: boolean;
   onOptimistic?: () => void;
@@ -461,8 +462,13 @@ export function useDeleteThread(options?: { showErrorToast?: boolean }) {
     mutationFn: async ({
       childThreadsConfirmed,
       id,
+      handoffToken,
     }: DeleteThreadMutationRequest) => {
-      await sdk.threads.delete({ childThreadsConfirmed, threadId: id });
+      await sdk.threads.delete({
+        childThreadsConfirmed,
+        threadId: id,
+        ...(handoffToken && { handoffToken }),
+      });
     },
     onMutate: ({ id, onOptimistic }): DeleteThreadTransaction => {
       onOptimistic?.();

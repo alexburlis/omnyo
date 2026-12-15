@@ -5,10 +5,9 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { finished, pipeline } from "node:stream/promises";
 import { createZstdDecompress } from "node:zlib";
-import {
-  execPortableFile,
-  inspectDirectoryProcesses,
-} from "@omnyo/process-utils";
+import { execPortableFile } from "@omnyo/process-utils";
+import { checkedPath, requireIdle } from "./native-session-path.js";
+import { removeAntigravitySessions } from "./antigravity-session-removal.js";
 import { resolveCodexHome } from "@omnyo/config/codex-home";
 import { z } from "zod";
 import { claudeSessionRoot } from "./claude-profiles.js";
@@ -17,29 +16,6 @@ import type { CommandOf } from "./command-dispatch-support.js";
 type Sessions = NonNullable<
   CommandOf<"thread.storage.delete">["nativeSessions"]
 >;
-
-async function checkedPath(target: string, directory = false) {
-  const stat = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-
-  if (!stat) return null;
-
-  if (
-    (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1) ||
-    (await fs.realpath(target)) !== target
-  ) {
-    throw new Error("Unsafe native session path");
-  }
-
-  return stat;
-}
-
-async function requireIdle(target: string) {
-  if ((await inspectDirectoryProcesses(target)).kind !== "idle")
-    throw new Error("Native session may still be in use");
-}
 
 async function verifyTranscript(file: string, id: string) {
   const stream = createReadStream(file);
@@ -535,7 +511,18 @@ export async function removeNativeSessions(
   dataDir: string,
   home = os.homedir(),
   env = process.env,
+  threadId?: string,
 ) {
+  if (sessions.providerId === "acp-antigravity") {
+    return removeAntigravitySessions({
+      sessions,
+      dataDir,
+      home,
+      env,
+      threadId,
+    });
+  }
+
   const preservedSessionIds: string[] = [];
 
   async function runCodex(root: string, id: string) {

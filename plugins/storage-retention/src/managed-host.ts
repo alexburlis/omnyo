@@ -176,6 +176,7 @@ const manifestSchema = z
     disposition: managedDispositionSchema,
     storage: managedStorageSchema.nullable().default(null),
     closeout: managedCloseoutSchema.nullable().default(null),
+    keeperDigest: z.string().optional(),
     createdAt: z.number(),
     revision: z.number().int().positive(),
     payloadIdentity: identitySchema,
@@ -991,6 +992,7 @@ export function createManagedHost(options: ManagedHostOptions) {
           id: managedIdSchema,
           ownerThreadId: managedThreadIdSchema,
           requestKey: z.string(),
+          requestDigest: z.string().optional(),
         })
         .strict();
 
@@ -1004,6 +1006,16 @@ export function createManagedHost(options: ManagedHostOptions) {
         if (!hasCode(error, "ENOENT")) throw error;
       }
 
+      const consumers = input.storage.consumerThreadIds ?? [];
+
+      if (
+        consumers.includes(input.ownerThreadId) ||
+        new Set(consumers).size !== consumers.length
+      )
+        throw new Error(
+          "Initial consumers must be unique chats other than the owner.",
+        );
+
       if (reservation) {
         if (
           reservation.ownerThreadId !== input.ownerThreadId ||
@@ -1012,7 +1024,31 @@ export function createManagedHost(options: ManagedHostOptions) {
           throw new Error("The durable allocation request binding changed.");
 
         try {
-          return project(await load(reservation.id), installation);
+          const manifest = await load(reservation.id);
+
+          const requestDigest =
+            reservation.requestDigest ??
+            digest({
+              hostId: manifest.hostId,
+              ownerThreadId: manifest.ownerThreadId,
+              projectId: manifest.projectId,
+              requestKey: manifest.requestKey,
+              purpose: manifest.purpose,
+              disposition: manifest.disposition,
+              storage: manifest.storage,
+            });
+
+          if (requestDigest !== digest(input))
+            throw new Error(
+              "The producer declaration changed. Inspect the existing allocation before retrying.",
+            );
+
+          if (manifest.phase.kind !== "allocated" || manifest.closeout !== null)
+            throw new Error(
+              "This producer has closed or changed its allocation. Inspect it and explicitly request reuse before writing.",
+            );
+
+          return project(manifest, installation);
         } catch (error) {
           if (hasCode(error, "ENOENT"))
             throw new Error(
@@ -1050,6 +1086,7 @@ export function createManagedHost(options: ManagedHostOptions) {
           id,
           ownerThreadId: input.ownerThreadId,
           requestKey: input.requestKey,
+          requestDigest: digest(input),
         });
         signal?.throwIfAborted();
         const owner = path.join(rootFor(installation), input.ownerThreadId);
@@ -1082,7 +1119,10 @@ export function createManagedHost(options: ManagedHostOptions) {
           phase: { kind: "allocated", capture: null },
           reason: null,
           hold: platformHold(),
-          consumers: [],
+          consumers: consumers.map((threadId) => ({
+            threadId,
+            releasedAt: null,
+          })),
         };
 
         await save(manifest);
@@ -1177,6 +1217,66 @@ export function createManagedHost(options: ManagedHostOptions) {
       (left, right) =>
         left.createdAt - right.createdAt || left.id.localeCompare(right.id),
     );
+  }
+
+  async function keeperDigest(
+    manifest: Manifest,
+    installation: Installation,
+    closeout: ManagedAllocation["closeout"],
+  ) {
+    const outputs = closeout?.retainedOutputs ?? [];
+
+    if (
+      manifest.storage?.expectedOutputs?.some(
+        (expected) => !outputs.some(({ path }) => path === expected),
+      )
+    )
+      throw new Held(
+        "keeper-missing",
+        "The producer must account for every declared retained output.",
+      );
+    const container = paths(manifest, installation).container;
+    const identities = [];
+
+    for (const output of outputs) {
+      if (
+        path.resolve(output.path) !== output.path ||
+        output.path === container ||
+        output.path.startsWith(`${container}${path.sep}`) ||
+        (await fs.realpath(output.path)) !== output.path
+      )
+        throw new Held(
+          "keeper-unsafe",
+          "Retained outputs must already live outside the disposable allocation.",
+        );
+      const keeper = await fs.lstat(output.path, { bigint: true });
+
+      if (!keeper.isFile() && !keeper.isDirectory())
+        throw new Held(
+          "keeper-unsafe",
+          "A retained output must be an existing physical file or directory.",
+        );
+      identities.push([
+        output.path,
+        keeper.ino.toString(),
+        keeper.ctimeNs.toString(),
+        keeper.size.toString(),
+      ]);
+    }
+
+    return digest(identities);
+  }
+
+  async function assertKeepers(manifest: Manifest, installation: Installation) {
+    if (
+      manifest.keeperDigest !== undefined &&
+      manifest.keeperDigest !==
+        (await keeperDigest(manifest, installation, manifest.closeout))
+    )
+      throw new Held(
+        "keeper-changed",
+        "A retained output changed after release. A fresh producer closeout is required.",
+      );
   }
 
   async function ownerDecision(raw: ManagedHostDecision, signal?: AbortSignal) {
@@ -1274,27 +1374,23 @@ export function createManagedHost(options: ManagedHostOptions) {
         assertDeclaration(manifest, observed);
 
         if (decision.action === "release") {
-          const container = paths(manifest, installation).container;
-
-          for (const output of decision.closeout.retainedOutputs) {
-            if (
-              path.resolve(output.path) !== output.path ||
-              output.path === container ||
-              output.path.startsWith(`${container}${path.sep}`) ||
-              (await fs.realpath(output.path)) !== output.path
-            )
-              throw new Error(
-                "Retained outputs must already live outside the disposable allocation.",
-              );
-            const keeper = await fs.lstat(output.path);
-
-            if (!keeper.isFile() && !keeper.isDirectory())
-              throw new Error(
-                "A retained output must be an existing physical file or directory.",
-              );
-          }
-
+          if (
+            decision.producer &&
+            decision.producer.revision !== input.revision
+          )
+            throw new Error(
+              "The producer closeout belongs to a different allocation revision.",
+            );
+          manifest.keeperDigest = await keeperDigest(
+            manifest,
+            installation,
+            decision.closeout,
+          );
           manifest.closeout = decision.closeout;
+        } else if (manifest.storage?.expectedOutputs?.length) {
+          throw new Error(
+            "Declared output keepers require explicit producer closeout.",
+          );
         }
 
         if (!matchesStoredCapture(manifest, observed))
@@ -1306,6 +1402,9 @@ export function createManagedHost(options: ManagedHostOptions) {
           kind:
             decision.action === "release" ? "native-release" : "owner-ended",
           at: now(),
+          ...(decision.action === "release" && decision.producer
+            ? { producer: decision.producer }
+            : {}),
         } satisfies z.infer<typeof managedGrantSchema>;
 
         if (manifest.phase.kind === "quarantined")
@@ -1378,6 +1477,7 @@ export function createManagedHost(options: ManagedHostOptions) {
       try {
         observed = await fresh(manifest, installation, signal);
         assertDeclaration(manifest, observed);
+        await assertKeepers(manifest, installation);
 
         if (!matchesStoredCapture(manifest, observed))
           throw new Held(
@@ -1544,6 +1644,7 @@ export function createManagedHost(options: ManagedHostOptions) {
               "Physical cleanup requires a current native owner grant and administrative review.",
             );
           await assertIdle(currentPath(manifest, installation), signal);
+          await assertKeepers(manifest, installation);
 
           if (input.action === "quarantine") {
             if (manifest.phase.kind !== "approved")

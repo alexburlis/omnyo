@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import type { DbQueryConnection } from "../connection.js";
 import {
   threads,
@@ -54,6 +54,16 @@ export function captureNativeCleanupHolds(
     const knownLocation =
       hostId !== null && (!binding || binding.hostId === hostId);
 
+    const id = canonicalNativeId(sessionId);
+
+    const imported = db.get(sql`SELECT 1 FROM native_thread_imports
+      WHERE host_id=${hostId} AND provider_id=${providerId} AND lower(source_provider_thread_id)=${id} LIMIT 1`);
+
+    const shared =
+      db.get(sql`SELECT 1 FROM events e JOIN threads t ON t.id=e.thread_id
+      WHERE e.type='thread/identity' AND lower(e.provider_thread_id)=${id}
+        AND t.deleted_at IS NULL LIMIT 1`);
+
     db.insert(nativeCleanupHolds)
       .values({
         threadId,
@@ -65,9 +75,11 @@ export function captureNativeCleanupHolds(
         deletedAt,
         reason: !knownLocation
           ? "unverified-location"
-          : providerId === "acp-antigravity"
-            ? "unsupported-provider"
-            : "pending",
+          : imported
+            ? "preserved"
+            : shared
+              ? "not-exclusive"
+              : "pending",
       })
       .onConflictDoNothing()
       .run();
@@ -82,12 +94,25 @@ interface NativeCleanupAcknowledgement {
     | {
         providerId: string;
         sessionIds: readonly string[];
-        claudeProfileId?: string;
+        claudeProfileId?: string | undefined;
+        requireLaunchReceipt?: boolean | undefined;
       }
     | undefined;
   result?:
     | {
         preserved: number;
+        antigravityRemovedSessionIds?: readonly string[] | undefined;
+        antigravityHolds?:
+          | readonly {
+              sessionId: string;
+              reason:
+                | "unverified-location"
+                | "unsupported-provider"
+                | "preserved"
+                | "unconfirmed"
+                | "not-exclusive";
+            }[]
+          | undefined;
         preservedSessionIds?: readonly string[] | undefined;
       }
     | undefined;
@@ -145,8 +170,27 @@ function settleAcknowledgedSessions(
   )
     for (const id of ids) kept.add(id);
 
+  const holds = args.result?.antigravityHolds ?? [];
+
+  const reasons = new Map(
+    holds.map((row) => [canonicalNativeId(row.sessionId), row.reason]),
+  );
+
+  const removed = args.result?.antigravityRemovedSessionIds ?? [];
+  const confirmed = new Set(removed.map(canonicalNativeId));
+
   const exact =
     args.result !== undefined &&
+    (args.result.preservedSessionIds === undefined ||
+      kept.size === args.result.preservedSessionIds.length) &&
+    (args.requested?.providerId !== "acp-antigravity" ||
+      (args.requested.requireLaunchReceipt === true &&
+        reasons.size === holds.length &&
+        reasons.size === kept.size &&
+        [...reasons.keys()].every((id) => kept.has(id)) &&
+        confirmed.size === removed.length &&
+        confirmed.size + kept.size === ids.size &&
+        [...confirmed].every((id) => ids.has(id) && !kept.has(id)))) &&
     kept.size === args.result.preserved &&
     [...kept].every((id) => ids.has(id));
 
@@ -164,13 +208,18 @@ function settleAcknowledgedSessions(
 
     if (requested && exact && !kept.has(row.sessionId)) {
       db.delete(nativeCleanupHolds).where(target).run();
+      db.run(sql`DELETE FROM native_cleanup_holds WHERE reason='not-exclusive' AND host_id=${row.hostId}
+        AND session_id=${row.sessionId} AND provider_id=${row.providerId} AND owner_user_id=${row.ownerUserId}
+        AND profile_id IS ${row.profileId} AND NOT EXISTS (SELECT 1 FROM threads WHERE id=native_cleanup_holds.thread_id)`);
       continue;
     }
 
     const reason = !requested
       ? "not-exclusive"
       : exact
-        ? "preserved"
+        ? row.providerId === "acp-antigravity"
+          ? (reasons.get(row.sessionId) ?? "unconfirmed")
+          : "preserved"
         : "unconfirmed";
 
     db.update(nativeCleanupHolds).set({ reason }).where(target).run();

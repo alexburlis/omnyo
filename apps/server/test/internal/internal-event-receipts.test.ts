@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import {
   events as storedEvents,
   listEvents,
+  markThreadDeleted,
   readDaemonEventReceiptIndex,
 } from "@omnyo/db";
 import { threadScope, turnScope } from "@omnyo/domain";
@@ -18,7 +19,7 @@ import { EVENTS_THROUGH_WAIT_MS } from "../../src/services/hosts/event-receipt-w
 import { internalAuthHeaders } from "../helpers/commands.js";
 import { readJson } from "../helpers/json.js";
 import { createCommandApprovalPayload } from "../helpers/pending-interactions.js";
-import { seedThreadFixture } from "../helpers/seed.js";
+import { seedThread, seedThreadFixture } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 
 function systemError(
@@ -151,6 +152,53 @@ async function postApproval(
 }
 
 describe("daemon event receipts", () => {
+  it.each(["live", "indexed", "retained"])(
+    "drops %s writes to stopped deleted chats without shifting adjacent receipts",
+    async (delivery) => {
+      await withTestHarness(async (harness) => {
+        const { host, session, thread, project, environment } =
+          seedThreadFixture(harness);
+
+        const live = seedThread(harness.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+        });
+
+        markThreadDeleted(harness.db, harness.hub, { threadId: thread.id });
+
+        const response = await postEvents(harness, {
+          events: [
+            systemError(thread.id, "late deleted content"),
+            systemError(live.id, "keep this"),
+          ],
+          sessionId: session.id,
+          ...(delivery === "live" ? {} : { firstEventIndex: 1 }),
+          ...(delivery === "retained"
+            ? { sourceInstanceId: "previous-instance" }
+            : {}),
+        });
+
+        expect(response.status).toBe(200);
+        expect(await readJson(response)).toMatchObject({
+          acceptedEvents: [{ threadId: live.id, eventIndex: 1 }],
+          rejectedEvents: [],
+        });
+        expect(storedSystemErrors(harness, thread.id)).toEqual([]);
+        expect(storedSystemErrors(harness, live.id)).toEqual(["keep this"]);
+
+        if (delivery !== "live")
+          expect(
+            readDaemonEventReceiptIndex(harness.db, {
+              hostId: host.id,
+              instanceId:
+                delivery === "retained"
+                  ? "previous-instance"
+                  : session.instanceId,
+            }),
+          ).toBe(2);
+      });
+    },
+  );
   it("stores an unindexed batch twice, as protocol 244 daemons send it", () =>
     withTestHarness(async (harness) => {
       const { session, thread } = seedThreadFixture(harness, {

@@ -27,11 +27,7 @@ const membersMigration = journal.entries.find((entry) =>
 it("adds repository members without changing existing conversations, exclusions or pending work", () => {
   withDb(createConnection(":memory:"), (db) => {
     migrate(db);
-    rewindRepositoryMembers(db);
     const sql = db.$client;
-    sql
-      .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")
-      .run(membersMigration);
 
     const make = () =>
       createThread(db, noopNotifier, {
@@ -42,6 +38,10 @@ it("adds repository members without changing existing conversations, exclusions 
 
     const ordinary = make();
     const privateThread = make();
+    rewindRepositoryMembers(db);
+    sql
+      .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")
+      .run(membersMigration);
     sql
       .prepare("UPDATE threads SET protection_digest = 'reserved' WHERE id=?")
       .run(privateThread.id);

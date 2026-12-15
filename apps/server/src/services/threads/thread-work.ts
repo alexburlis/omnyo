@@ -1260,6 +1260,15 @@ export function buildThreadWorkSummaries(
       ...(evidence.interactiveOnly ? [true] : []),
     ]);
     const work = projectThreadWork(evidence);
+
+    if (saved && !saved.corrupt && source.deletedAt === null)
+      work.producerEpoch = digest([
+        source.id,
+        saved.unarchiveRevision,
+        saved.historyRewriteRevision,
+        saved.conversation.lastInput,
+        saved.conversation.lastStarted,
+      ]);
     result.set(
       source.id,
       own === null

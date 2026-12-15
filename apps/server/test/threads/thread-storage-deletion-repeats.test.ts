@@ -18,6 +18,7 @@ import {
   markProjectDeleted,
   markThreadStorageDeleted,
 } from "@omnyo/db";
+import { completeThreadHandoff } from "../../src/services/threads/thread-create-helpers.js";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
@@ -126,7 +127,127 @@ describe("repeated thread storage deletion", () => {
       expect(storageDeleteThreadIds(h)).toEqual([]);
     });
   });
-  it("keeps Antigravity histories because an identity alone cannot prove exclusive use", async () => {
+  it.each(["manual", "expiry"])(
+    "binds %s deletion to the reviewed Codex, Claude and Antigravity handoffs",
+    async (mode) => {
+      await withTestHarness(async (h) => {
+        const { project, environment } = seedHostProject(h);
+        const args = { projectId: project.id, environmentId: environment.id };
+        const root = seedThread(h.deps, args);
+
+        const link = (sourceThreadId: string, providerId: string) => {
+          const member = seedThread(h.deps, {
+            ...args,
+            sourceThreadId,
+            originKind: "handoff",
+            providerId,
+          });
+
+          completeThreadHandoff(h.deps, member);
+
+          return member;
+        };
+
+        const next = link(root.id, "claude-code");
+
+        const fork = seedThread(h.deps, {
+          ...args,
+          sourceThreadId: root.id,
+          originKind: "fork",
+        });
+
+        const path =
+          "/api/v1/threads/" + (mode === "manual" ? next.id : root.id);
+
+        const preview = async () => {
+          const response = await h.app.request(path + "/child-summary");
+          expect(response.status).toBe(200);
+
+          const body = (await response.json()) as {
+            handoffDeletion: {
+              token: string;
+              expiryToken: string;
+              memberIds: string[];
+            };
+          };
+
+          expect(body.handoffDeletion).toBeDefined();
+
+          return body.handoffDeletion;
+        };
+
+        const remove = (handoffToken?: string) =>
+          h.app.request(path, {
+            method: "DELETE",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              childThreadsConfirmed: true,
+              handoffToken,
+              ...(mode === "expiry" && { archivedBefore: 100 }),
+            }),
+          });
+
+        const token = async () => {
+          const p = await preview();
+
+          return mode === "expiry" ? p.expiryToken : p.token;
+        };
+
+        const old = await token();
+        const last = link(next.id, "acp-antigravity");
+        expect((await remove()).status).toBe(409);
+        expect((await remove(old)).status).toBe(409);
+        expect((await preview()).memberIds).toEqual(
+          [root.id, next.id, last.id].sort(),
+        );
+
+        if (mode === "expiry") {
+          h.db
+            .update(threads)
+            .set({ archivedAt: 1 })
+            .where(eq(threads.id, root.id))
+            .run();
+          expect((await remove(await token())).status).toBe(409);
+          h.db
+            .update(threads)
+            .set({ archivedAt: 1 })
+            .where(eq(threads.projectId, project.id))
+            .run();
+        }
+
+        const wrong = await preview();
+        expect(
+          (await remove(mode === "manual" ? wrong.expiryToken : wrong.token))
+            .status,
+        ).toBe(409);
+        const beforeIdentity = await token();
+        seedThreadIdentity(h.deps, {
+          threadId: root.id,
+          environmentId: environment.id,
+          providerThreadId: "550e8400-e29b-41d4-a716-446655440000",
+        });
+        expect((await remove(beforeIdentity)).status).toBe(409);
+        h.db
+          .update(threads)
+          .set({ status: "active" })
+          .where(eq(threads.id, last.id))
+          .run();
+        expect((await remove(await token())).status).toBe(409);
+        expect(storageDeleteThreadIds(h)).toEqual([]);
+        h.db
+          .update(threads)
+          .set({ status: "idle" })
+          .where(eq(threads.id, last.id))
+          .run();
+        expect((await remove(await token())).status).toBe(200);
+        expect(storageDeleteThreadIds(h)).toEqual(
+          [root.id, next.id, last.id].sort(),
+        );
+        expect(getThread(h.db, fork.id)?.deletedAt).toBeNull();
+      });
+    },
+  );
+  it("requires a launch receipt for exclusive Antigravity cleanup and rejects a late writer", async () => {
     await withTestHarness(async (harness) => {
       const { project, environment, host } = seedHostProject(harness);
 
@@ -148,7 +269,27 @@ describe("repeated thread storage deletion", () => {
       markThreadDeleted(harness.db, harness.hub, { threadId: thread.id });
       expect(
         deletedThreadNativeSessions(harness.db, thread.id, host.id),
-      ).toBeUndefined();
+      ).toEqual({
+        providerId: "acp-antigravity",
+        sessionIds: ["550e8400-e29b-41d4-a716-446655440000"],
+        requireLaunchReceipt: true,
+      });
+      expect(
+        compareNativeWriter(harness.db, null, {
+          ...nextWriterOperation(null),
+          hostId: host.id,
+          providerId: "acp-antigravity",
+          sourceProviderThreadId: "550E8400-E29B-41D4-A716-446655440000",
+          threadId: thread.id,
+          ownerUserId: thread.ownerUserId,
+          environmentId: environment.id,
+          profileId: null,
+          cwd: environment.path!,
+          phase: "chat",
+          requestId: "late",
+          turnId: null,
+        }),
+      ).toBe(false);
     });
   });
   it("keeps only an unresolved native obligation after an unsupported provider chat is purged", async () => {
@@ -182,13 +323,20 @@ describe("repeated thread storage deletion", () => {
           .all();
 
       expect(holds()).toMatchObject([
-        { hostId: host.id, sessionId, reason: "unsupported-provider" },
+        { hostId: host.id, sessionId, reason: "pending" },
       ]);
       await runThreadLifecycleSweep(h.deps);
       const request = await waitForStorageDelete(h, thread.id);
-      expect(request.command).not.toHaveProperty("nativeSessions");
+      expect(request.command).toMatchObject({
+        nativeSessions: { requireLaunchReceipt: true, sessionIds: [sessionId] },
+      });
       await reportQueuedCommandSuccess(h, request, {
         providerCheckpointId: null,
+        nativeSessionCleanup: {
+          preserved: 1,
+          preservedSessionIds: [sessionId],
+          antigravityHolds: [{ sessionId, reason: "unsupported-provider" }],
+        },
       });
       expect(getThread(h.db, thread.id)).toBeNull();
       expect(
@@ -200,6 +348,53 @@ describe("repeated thread storage deletion", () => {
       expect(JSON.stringify(holds())).not.toContain("secret marker");
     });
   });
+  it.each(["confirmed", "absent", "wrong", "duplicate"])(
+    "settles only exact Antigravity removals (%s)",
+    async (proof) => {
+      await withTestHarness(async (h) => {
+        const { project, environment } = seedHostProject(h);
+
+        const thread = seedThread(h.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+          providerId: "acp-antigravity",
+        });
+
+        const id = "550e8400-e29b-41d4-a716-446655440000";
+        seedThreadIdentity(h.deps, {
+          threadId: thread.id,
+          environmentId: environment.id,
+          providerThreadId: id,
+        });
+        markThreadDeleted(h.db, h.hub, { threadId: thread.id });
+        await runThreadLifecycleSweep(h.deps);
+        const request = await waitForStorageDelete(h, thread.id);
+
+        const ids =
+          proof === "duplicate"
+            ? [id, id]
+            : proof === "wrong"
+              ? ["550e8400-e29b-41d4-a716-446655440001"]
+              : proof === "confirmed"
+                ? [id]
+                : [];
+
+        await reportQueuedCommandSuccess(h, request, {
+          providerCheckpointId: null,
+          nativeSessionCleanup: {
+            preserved: 0,
+            antigravityRemovedSessionIds: ids,
+          },
+        });
+        expect(
+          h.db
+            .select({ reason: nativeCleanupHolds.reason })
+            .from(nativeCleanupHolds)
+            .all(),
+        ).toEqual(proof === "confirmed" ? [] : [{ reason: "unconfirmed" }]);
+      });
+    },
+  );
   it.each([
     { target: "destroyed host", reason: "host-destroyed" },
     { target: "detached environment", reason: "unverified-location" },
@@ -283,6 +478,59 @@ describe("repeated thread storage deletion", () => {
       });
     },
   );
+  it("serializes concurrent deletion of a shared session and lets only the final owner request erasure", async () => {
+    await withTestHarness(async (h) => {
+      const { project, environment, host } = seedHostProject(h);
+      const args = { projectId: project.id, environmentId: environment.id };
+      const first = seedThread(h.deps, args);
+      const last = seedThread(h.deps, args);
+      const id = "550e8400-e29b-41d4-a716-446655440000";
+
+      for (const t of [first, last])
+        seedThreadIdentity(h.deps, {
+          threadId: t.id,
+          environmentId: environment.id,
+          providerThreadId: id,
+        });
+      markThreadDeleted(h.db, h.hub, { threadId: first.id });
+
+      const claim: NativeWriterClaim = {
+        ...nextWriterOperation(null),
+        hostId: host.id,
+        providerId: "codex",
+        sourceProviderThreadId: id,
+        threadId: last.id,
+        ownerUserId: last.ownerUserId,
+        environmentId: environment.id,
+        profileId: null,
+        cwd: environment.path!,
+        phase: "chat",
+        requestId: "sibling",
+        turnId: null,
+      };
+
+      expect(compareNativeWriter(h.db, null, claim)).toBe(true);
+      expect(releaseNativeWriter(h.db, claim)).toBe(true);
+      markThreadDeleted(h.db, h.hub, { threadId: last.id });
+      await runThreadLifecycleSweep(h.deps);
+      const initial = await waitForStorageDelete(h, first.id);
+      expect(initial.command).not.toHaveProperty("nativeSessions");
+      expect(storageDeleteThreadIds(h)).toEqual([first.id]);
+      await reportQueuedCommandSuccess(h, initial, {
+        providerCheckpointId: null,
+      });
+      await runThreadLifecycleSweep(h.deps);
+      const final = await waitForStorageDelete(h, last.id);
+      expect(final.command).toMatchObject({
+        nativeSessions: { providerId: "codex", sessionIds: [id] },
+      });
+      await reportQueuedCommandSuccess(h, final, {
+        providerCheckpointId: null,
+        nativeSessionCleanup: { preserved: 0 },
+      });
+      expect(h.db.select().from(nativeCleanupHolds).all()).toEqual([]);
+    });
+  });
   it("keeps retained sessions and case-aliased identities out of native cleanup", async () => {
     await withTestHarness(async (h) => {
       const { project, environment, host } = seedHostProject(h);
