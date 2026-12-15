@@ -254,6 +254,8 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
           jsonPost(
             "/api/v1/terminals",
             {
+              cols: 120,
+              rows: 32,
               target: {
                 kind: "host_path",
                 hostId: hostB.host.id,
@@ -272,7 +274,7 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
           [`/api/v1/environments/${hostB.environment.id}/diff`, { headers }],
           jsonPost(
             `/api/v1/previews/${previewB.id}/restart`,
-            { requestId: "req_1" },
+            { requestId: "req_restart_1" },
             headers,
           ),
           jsonPost(
