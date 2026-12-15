@@ -1708,8 +1708,8 @@ fi
     }
   });
 
-  it.each(["default", "cli", "invalid"])(
-    "pasted Mac enrollment installs Worker before pairing (%s)",
+  it.each(["default", "cli", "invalid", "interactive"])(
+    "preinstalls Worker only for unattended default Mac enrollment (%s)",
     (mode) => {
       const fixture = createFixture();
       fixture.dataDir = join(
@@ -1724,12 +1724,22 @@ fi
       const result = spawnSync("sh", [], {
         encoding: "utf8",
         input: enrolledInstallerScript(
-          readFileSync(SCRIPT_PATH, "utf8"),
+          mode === "interactive"
+            ? readFileSync(SCRIPT_PATH, "utf8")
+                .replace(
+                  '[ "$adopt" = no ] && [ -t 1 ]',
+                  '[ "$adopt" = no ] && true',
+                )
+                .replace("/usr/bin/stat -f %u /dev/console", "id -u")
+            : readFileSync(SCRIPT_PATH, "utf8"),
           JSON.parse(bootstrapBundle()),
         ),
         env: createScriptEnv(fixture, {
           OMNYO_DATA_DIR: undefined,
           OMNYO_MACOS_APP_BUNDLE: undefined,
+          SSH_CLIENT: undefined,
+          SSH_CONNECTION: undefined,
+          SSH_TTY: undefined,
           OMNYO_MACOS_SETUP: mode === "cli" ? "cli" : undefined,
           FAKE_INVALID_WORKER: mode === "invalid" ? "1" : undefined,
         }),
@@ -1739,7 +1749,7 @@ fi
         expect(
           existsSync(join(fixture.homeDir, "worker-install")),
           result.stderr,
-        ).toBe(mode !== "cli");
+        ).toBe(mode === "default" || mode === "invalid");
 
         if (mode === "invalid") {
           expect(result.status).toBe(1);
@@ -1761,6 +1771,14 @@ fi
           ),
           "utf8",
         );
+
+        if (mode === "interactive") {
+          expect(result.stdout).toContain("Choose Worker only or Full Desktop");
+          expect(result.stdout).toContain("review Spotlight exclusions");
+          expect(
+            existsSync(join(fixture.dataDir, "macos-setup-request.json")),
+          ).toBe(true);
+        }
 
         expect(plist.includes("/Applications/OmnyoWorker.app")).toBe(
           mode === "default",

@@ -51,6 +51,13 @@ export const hostDependencyNames = Object.freeze([
 
 const daemonFiles = HOST_DAEMON_ARTIFACT_FILES;
 
+async function finishStaging(copies) {
+  const results = await Promise.allSettled(copies);
+  const failure = results.find((result) => result.status === "rejected");
+
+  if (failure) throw failure.reason;
+}
+
 export async function buildHostArtifact({ packageRoot, protocolVersion }) {
   z.number().int().positive().parse(protocolVersion);
 
@@ -84,7 +91,7 @@ export async function buildHostArtifact({ packageRoot, protocolVersion }) {
     await mkdir(join(stage, "dist"), { recursive: true });
     await mkdir(join(stage, "host-daemon/dist"), { recursive: true });
 
-    await Promise.all([
+    await finishStaging([
       copyPrivateSdkArtifact(
         join(packageRoot, "dist", "plugin-sdk"),
         join(stage, "dist", "plugin-sdk"),
@@ -106,7 +113,7 @@ export async function buildHostArtifact({ packageRoot, protocolVersion }) {
         );
         await chmod(target, 0o755);
       }),
-      Promise.all(
+      finishStaging(
         daemonFiles.map((name) =>
           copyFile(
             join(packageRoot, "host-daemon/dist", name),

@@ -60,6 +60,7 @@ describe("onboardingSteps", () => {
     expect(
       onboardingSteps({
         macosPermissions: true,
+        macosSpotlight: true,
         browserLogins: false,
         chatImporterEnabled: false,
         automationsEnabled: false,
@@ -67,6 +68,7 @@ describe("onboardingSteps", () => {
     ).toEqual([
       "agent",
       "permissions",
+      "spotlight",
       "projects",
       "plugins",
       "skills",

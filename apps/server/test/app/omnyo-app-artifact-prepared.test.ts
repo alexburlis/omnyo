@@ -72,6 +72,7 @@ async function fixture() {
         pino: "9.6.0",
         "pino-pretty": "13.0.0",
         "pino-roll": "4.0.0",
+        sharp: "0.35.5",
       },
       engines: { node: ">=22.19.0" },
       os: ["darwin", "linux", "win32"],
@@ -85,6 +86,7 @@ async function fixture() {
     "omnyo.js",
     "omnyo-host-daemon.js",
     "machine-state.mjs",
+    "launchd-supervisor.mjs",
     "state-admission.mjs",
   ])
     await writeFile(join(root, "dist", name), "#!/usr/bin/env node\n");

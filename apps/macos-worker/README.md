@@ -6,7 +6,7 @@ Omnyo Worker gives a machine its own entry in macOS Full Disk Access. It runs in
 
 You need macOS 13 or later, an Intel or Apple silicon Mac, and the official Node.js distribution. Run setup under your own macOS account.
 
-For a new Mac, choose **Machines → Add machine** on your controlling device and paste the command into Terminal on the worker Mac. The installer verifies and installs Omnyo Worker in Applications before pairing. Confirm the service switch on that Mac when prompted. Until you confirm, the service stays in command-line mode. For an SSH install, choose **Machines → your Mac → Finish setup** to open the prompt on that Mac. You can skip Full Disk Access.
+Choose **Machines → Add machine** on your controlling device and paste the command into Terminal on the Mac. Choose **Worker only** to run jobs in the background and check status in Terminal without a chat window. Choose **Full Desktop** to manage chats on this Mac too. Both choices keep your pairing and let you review Full Disk Access and Spotlight. For an SSH install or an existing pairing, choose **Machines → your Mac → Finish setup** to open the prompt on that Mac.
 
 To install only the command-line service, run `export OMNYO_MACOS_SETUP=cli` in that shell before pasting the command. Close the shell afterward.
 

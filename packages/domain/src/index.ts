@@ -195,3 +195,5 @@ export * from "./gemini-model-names.js";
 export * from "./team-role.js";
 
 export * from "./app-menu-layout.js";
+
+export * from "./spotlight-onboarding.js";

@@ -46,6 +46,7 @@ export const initialUsageConsent = {
 export const usageOnboardingStepSchema = z.enum([
   "agent",
   "permissions",
+  "spotlight",
   "projects",
   "chats",
   "browser",

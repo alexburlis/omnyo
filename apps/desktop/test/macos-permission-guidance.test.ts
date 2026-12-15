@@ -466,6 +466,39 @@ describe("createMacosPermissionGuidanceController", () => {
     },
   );
 
+  it("keeps the selected folders in a separate floating drag panel", () => {
+    const controller = createMacosPermissionGuidanceController({
+      preloadPath: "/tmp/preload.js",
+      iconPath: "/tmp/icon.png",
+    });
+
+    controller.openSpotlightSettings(["/tmp", "/Applications"]);
+    const panel = electronTestState.instances.at(-1)!;
+    const html = decodeURIComponent(String(panel.loadURL.mock.calls[0]?.[0]));
+    expect(html).toContain('<div class="title">Search Privacy</div>');
+    expect(html).toContain('<div class="tile-name">2 folders</div>');
+    expect(html).not.toContain("Show in Finder");
+    expect(panel.setAlwaysOnTop).toHaveBeenCalledWith(true, "floating");
+    const startDrag = vi.fn();
+
+    const handlers = electronTestState.ipcHandlers.get(
+      OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL,
+    )!;
+
+    for (const handle of handlers) handle({ sender: { id: -1, startDrag } });
+    expect(startDrag).not.toHaveBeenCalled();
+
+    for (const handle of handlers)
+      handle({ sender: { id: panel.webContents.id, startDrag } });
+    expect(startDrag).toHaveBeenCalledWith(
+      expect.objectContaining({ files: ["/tmp", "/Applications"] }),
+    );
+    controller.openSpotlightSettings(["/Applications"]);
+    expect(panel.close).toHaveBeenCalledOnce();
+    controller.dismiss();
+    expect(handlers.size).toBe(0);
+  });
+
   it("filters and deduplicates Spotlight drag folder paths and opens Spotlight settings", () => {
     expect(
       resolveMacosSpotlightDragPaths(
@@ -493,4 +526,17 @@ describe("createMacosPermissionGuidanceController", () => {
       MACOS_SPOTLIGHT_SETTINGS_URL,
     );
   });
+});
+
+it("removes the manual check when setup monitors access and retains Skip and Finder", () => {
+  const html = renderMacosPermissionGuidanceHtml({
+    pane: "fullDiskAccess",
+    worker: true,
+    watchingAccess: true,
+  });
+
+  expect(html).not.toContain('data-action="check"');
+  expect(html).toContain("automatically");
+  expect(html).toContain('data-action="dismiss"');
+  expect(html).toContain('data-action="reveal"');
 });

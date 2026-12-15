@@ -1,3 +1,4 @@
+import { pluginHostArtifactCacheDir } from "../../src/plugin-host-artifact-cache.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { AgentRuntimeOptions } from "@omnyo/agent-runtime";
@@ -368,9 +369,7 @@ describe("thread command dispatch", () => {
     );
 
     const artifactPath = path.join(
-      dataDir,
-      "plugin-host-artifacts",
-      "provider-echo",
+      pluginHostArtifactCacheDir(dataDir, "provider-echo"),
       sha256,
       "host.mjs",
     );
@@ -430,9 +429,7 @@ describe("thread command dispatch", () => {
         kind: "artifact" as const,
         digest: sha256,
         artifactPath: path.join(
-          dataDir,
-          "plugin-host-artifacts",
-          "provider-echo",
+          pluginHostArtifactCacheDir(dataDir, "provider-echo"),
           sha256,
           "host.mjs",
         ),
@@ -543,9 +540,7 @@ describe("thread command dispatch", () => {
         kind: "artifact" as const,
         digest: sha256,
         artifactPath: path.join(
-          dataDir,
-          "plugin-host-artifacts",
-          "provider-echo",
+          pluginHostArtifactCacheDir(dataDir, "provider-echo"),
           sha256,
           "host.mjs",
         ),

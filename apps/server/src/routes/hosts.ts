@@ -796,7 +796,7 @@ export function registerHostRoutes(
     return context.json({ dismissed });
   });
 
-  get(routes.macosSpotlight, async (context) => {
+  get(routes.macosSpotlight, async (context, query) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const hostId = context.req.param("id");
     assertUsableHostId(deps, { hostId, ownerUserId });
@@ -804,7 +804,10 @@ export function registerHostRoutes(
     const result = await callHostRetryableOnlineRpc(deps, {
       hostId,
       timeoutMs: COMMAND_TIMEOUT_MS,
-      command: { type: "host.macos_spotlight" },
+      command: {
+        type: "host.macos_spotlight",
+        ...(query?.onboarding === "true" ? { onboarding: true as const } : {}),
+      },
     });
 
     return context.json(result);

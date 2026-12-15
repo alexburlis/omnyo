@@ -6,7 +6,10 @@ import { resolveDataDirSkillsRootPath } from "@omnyo/config/skill-storage-paths"
 import type { AgentRuntimeSkillRoot } from "@omnyo/agent-runtime";
 import type { HostDaemonInjectedSkillSource } from "@omnyo/host-daemon-contract";
 import type { HostDaemonSkillTree } from "@omnyo/host-daemon-contract";
-import { isPathWithinDirectory } from "@omnyo/process-utils";
+import {
+  generatedDirectoryName,
+  isPathWithinDirectory,
+} from "@omnyo/process-utils";
 import { SKILL_FILE_NAME } from "./command-discovery.js";
 import { isFsErrorWithCode } from "./fs-errors.js";
 import { runInSerialLane } from "./serial-lane.js";
@@ -718,7 +721,9 @@ async function writeStageRoot(args: WriteStageRootArgs): Promise<string> {
 
   const tempRootPath = path.join(
     stagingRootPath,
-    `.tmp-${args.catalogHash}-${process.pid}-${Date.now()}-${randomUUID()}`,
+    generatedDirectoryName(
+      `.tmp-${args.catalogHash}-${process.pid}-${Date.now()}-${randomUUID()}`,
+    ),
   );
 
   try {
@@ -1013,7 +1018,9 @@ async function writeFetchedTreeToStore(args: {
 
   const tempRootPath = path.join(
     storeRootPath,
-    `.tmp-${args.treeHash}-${process.pid}-${Date.now()}-${randomUUID()}`,
+    generatedDirectoryName(
+      `.tmp-${args.treeHash}-${process.pid}-${Date.now()}-${randomUUID()}`,
+    ),
   );
 
   const contentRootPath = path.join(tempRootPath, STORE_CONTENT_DIR);

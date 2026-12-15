@@ -1,5 +1,5 @@
 import { access } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 interface ResolveContainedPathArgs {
   rootPath: string;
@@ -46,4 +46,20 @@ export async function pathExists(targetPath: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function generatedDirectoryName(
+  name: string,
+  platform = process.platform,
+) {
+  return platform === "darwin" ? name + ".noindex" : name;
+}
+
+export function generatedCacheDirectory(
+  root: string,
+  platform = process.platform,
+) {
+  return platform === "darwin"
+    ? join(root, generatedDirectoryName("generated", platform))
+    : root;
 }

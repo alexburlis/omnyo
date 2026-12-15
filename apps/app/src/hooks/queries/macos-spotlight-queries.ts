@@ -55,13 +55,22 @@ function hasMacosSpotlightApi(): boolean {
 export function hostMacosSpotlightQueryOptions(
   hostId: string | null,
   enabled = true,
+  onboarding = false,
 ) {
   const canQuery = enabled && hostId !== null && hasMacosSpotlightApi();
 
   return queryOptions<HostMacosSpotlightResponse | null>({
-    queryKey: hostMacosSpotlightQueryKey(hostId),
+    queryKey: onboarding
+      ? [...hostMacosSpotlightQueryKey(hostId), "onboarding"]
+      : hostMacosSpotlightQueryKey(hostId),
+    ...(onboarding ? { refetchOnMount: "always" as const } : {}),
     queryFn: canQuery
-      ? ({ signal }) => sdk.hosts.macosSpotlight({ hostId, signal })
+      ? ({ signal }) =>
+          sdk.hosts.macosSpotlight({
+            hostId,
+            signal,
+            ...(onboarding ? { onboarding } : {}),
+          })
       : skipToken,
     staleTime: MACOS_SPOTLIGHT_STALE_TIME_MS,
     refetchOnWindowFocus: false,
@@ -71,9 +80,15 @@ export function hostMacosSpotlightQueryOptions(
 
 export function useHostMacosSpotlight(
   hostId: string | null,
-  options?: QueryOptions,
+  options?: QueryOptions & { onboarding?: boolean },
 ) {
-  return useQuery(hostMacosSpotlightQueryOptions(hostId, options?.enabled));
+  return useQuery(
+    hostMacosSpotlightQueryOptions(
+      hostId,
+      options?.enabled,
+      options?.onboarding,
+    ),
+  );
 }
 
 export function useMacosSpotlightActions({
@@ -199,32 +214,36 @@ export function useMacosSpotlightActions({
     [api, hostId, refreshSpotlight],
   );
 
-  const openSpotlightSettings = useCallback(async (): Promise<void> => {
-    if (desktopBrowser?.openMacosSpotlightSettings !== undefined) {
-      desktopBrowser.openMacosSpotlightSettings();
+  const openSpotlightSettings = useCallback(
+    async (paths?: string[]): Promise<void> => {
+      if (desktopBrowser?.openMacosSpotlightSettings !== undefined) {
+        if (paths?.length) desktopBrowser.openMacosSpotlightSettings({ paths });
+        else desktopBrowser.openMacosSpotlightSettings();
 
-      return;
-    }
+        return;
+      }
 
-    if (
-      hostId === null ||
-      typeof api?.openMacosSpotlightSettings !== "function"
-    ) {
-      return;
-    }
+      if (
+        hostId === null ||
+        typeof api?.openMacosSpotlightSettings !== "function"
+      ) {
+        return;
+      }
 
-    try {
-      await api.openMacosSpotlightSettings({ hostId });
-    } catch (error) {
-      setActionState({
-        status: "failed",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Could not open Spotlight settings.",
-      });
-    }
-  }, [api, desktopBrowser, hostId]);
+      try {
+        await api.openMacosSpotlightSettings({ hostId });
+      } catch (error) {
+        setActionState({
+          status: "failed",
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not open Spotlight settings.",
+        });
+      }
+    },
+    [api, desktopBrowser, hostId],
+  );
 
   const startSpotlightFoldersDrag = useCallback(
     (paths: readonly string[]): void => {
@@ -245,6 +264,8 @@ export function useMacosSpotlightActions({
     canOpenSpotlightSettings,
     canRestore,
     openSpotlightSettings,
+    verifySpotlight: desktopBrowser?.verifyMacosSpotlight,
+    dismissHelper: desktopBrowser?.dismissMacosPermissionHelper,
     restoreBackup,
     startSpotlightFoldersDrag,
   };

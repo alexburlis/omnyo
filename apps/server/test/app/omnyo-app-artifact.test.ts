@@ -151,6 +151,9 @@ describe.each(MODES)("omnyo-app artifact service (%s)", (mode) => {
       });
 
       const artifact = await service.getArtifact();
+      expect(artifact.path.includes("generated.noindex")).toBe(
+        process.platform === "darwin",
+      );
       await expect(service.getVersion()).resolves.toBe("1.2.3-test");
 
       const listing = (

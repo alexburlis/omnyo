@@ -15,6 +15,7 @@ import { OnboardingFlow } from "./OnboardingFlow";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  useHostDiscoveredRepos: vi.fn(() => ({ data: undefined })),
   role: "owner",
   setPluginEnabled: vi.fn(),
   createInviteMutateAsync: vi.fn(),
@@ -111,11 +112,18 @@ vi.mock("@/hooks/queries/host-queries", () => ({
     data: [{ id: "host_1", name: "Mac", status: "connected" }],
   }),
   usePrimaryHost: () => ({ id: "host_1", name: "Mac", status: "connected" }),
-  useHostDiscoveredRepos: () => ({ data: undefined }),
+  useHostDiscoveredRepos: mocks.useHostDiscoveredRepos,
 }));
 
 vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
   useSidebarNavigation: () => ({ data: { projects: [] } }),
+}));
+
+vi.mock("@/hooks/useHostDaemon", () => ({
+  useHostDaemon: () => ({
+    localHostId: "host_1",
+    isLocalDaemonHost: () => true,
+  }),
 }));
 
 vi.mock("@/hooks/useDesktopIsFullScreen", () => ({
@@ -126,6 +134,7 @@ vi.mock("@/lib/omnyo-desktop", () => ({
   MACOS_APP_REGION_NO_DRAG_CLASS: "",
   MACOS_WINDOW_DRAG_CLASS: "",
   getOmnyoDesktopInfo: () => null,
+  getDesktopBrowserApi: () => undefined,
   shouldReserveMacosTrafficLights: () => false,
 }));
 
@@ -208,6 +217,18 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+
+it("keeps repository discovery out of Spotlight review", () => {
+  const { wrapper } = createQueryClientTestHarness();
+
+  render(
+    <OnboardingFlow initialStep="spotlight" entry="replay" onClose={vi.fn()} />,
+    { wrapper },
+  );
+
+  expect(screen.getByText("Reduce Spotlight indexing")).toBeTruthy();
+  expect(mocks.useHostDiscoveredRepos).not.toHaveBeenCalled();
 });
 
 describe("OnboardingFlow Git cleanup", () => {

@@ -336,6 +336,10 @@ export const hostProviderCliInstallEventSchema = providerCliInstallEventSchema;
 
 export type HostProviderCliInstallEvent = ProviderCliInstallEvent;
 
+export const hostMacosSpotlightQuerySchema = z.object({
+  onboarding: z.literal("true").optional(),
+});
+
 export const hostListQuerySchema = z.object({
   includeCreating: z.enum(["true", "false"]).optional(),
   type: hostTypeSchema.optional(),

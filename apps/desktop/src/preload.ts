@@ -6,6 +6,7 @@ import {
   omnyoDesktopInstallUpdateOptionsSchema,
   type OmnyoDesktopInstallUpdateOptions,
   omnyoDesktopBrowserCookieSyncStatusSchema,
+  spotlightVerificationSchema,
   omnyoDesktopBrowserEvaluateResultSchema,
   omnyoDesktopBrowserFindResultSchema,
   omnyoDesktopBrowserOpenTabRequestSchema,
@@ -99,6 +100,7 @@ import {
   OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_RUN_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
+  OMNYO_DESKTOP_BROWSER_VERIFY_MACOS_SPOTLIGHT_CHANNEL,
   OMNYO_DESKTOP_BROWSER_OPEN_MACOS_SPOTLIGHT_SETTINGS_CHANNEL,
   OMNYO_DESKTOP_BROWSER_START_MACOS_APP_DRAG_CHANNEL,
   OMNYO_DESKTOP_BROWSER_START_MACOS_SPOTLIGHT_DRAG_CHANNEL,
@@ -516,6 +518,15 @@ const omnyoBrowserApi: OmnyoDesktopBrowserApi = {
   openMacosPrivacySettings: sendChannel(
     OMNYO_DESKTOP_BROWSER_OPEN_MACOS_PRIVACY_SETTINGS_CHANNEL,
   ),
+  verifyMacosSpotlight: async (paths) => {
+    if (!navigator.userActivation.isActive) return "unavailable";
+
+    return invokeParsed(
+      OMNYO_DESKTOP_BROWSER_VERIFY_MACOS_SPOTLIGHT_CHANNEL,
+      spotlightVerificationSchema,
+      { paths: [...paths] },
+    );
+  },
   openMacosSpotlightSettings: sendChannel(
     OMNYO_DESKTOP_BROWSER_OPEN_MACOS_SPOTLIGHT_SETTINGS_CHANNEL,
   ),
