@@ -275,6 +275,7 @@ type ExpectedEnvironmentsKey =
   | "mergePullRequest"
   | "paths"
   | "pullRequest"
+  | "repositories"
   | "status"
   | "update";
 
