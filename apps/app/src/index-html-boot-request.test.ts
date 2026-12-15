@@ -157,6 +157,44 @@ describe("index.html startup read", () => {
     ).toBeInstanceOf(Promise);
   });
 
+  it.each([
+    [200, "1", true],
+    [200, "0", false],
+    [200, "unknown", false],
+    [403, "1", false],
+  ] as const)(
+    "uses the catalog preload hint without cloning identity (%i, %s)",
+    async (status, hint, expected) => {
+      history.replaceState(null, "", "/plugins");
+
+      const team = Response.json(
+        { role: "owner" },
+        {
+          status,
+          headers: { "x-omnyo-preload-catalog": hint },
+        },
+      );
+
+      const clone = vi.spyOn(team, "clone");
+
+      const fetchSpy = vi.fn(async (url: string) =>
+        url === "/api/v1/team/me" ? team : Response.json(bootResponse()),
+      );
+
+      vi.stubGlobal("fetch", fetchSpy);
+      new Function(bootScript())();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(clone).not.toHaveBeenCalled();
+      const search = "/api/v1/plugin-catalog/search?q=";
+      expect(
+        fetchSpy.mock.calls.filter(([url]) => url === search),
+      ).toHaveLength(expected ? 1 : 0);
+      const url = new URL("/api/v1/team/me", location.origin);
+      expect(await window.__omnyoTakeRouteRead?.(url)).toBe(team);
+      expect(team.bodyUsed).toBe(false);
+    },
+  );
+
   it("hands an owner catalog read to the real SDK once and keeps team data readable", async () => {
     history.replaceState(null, "", "/plugins");
     const catalogUrl = "/api/v1/plugin-catalog/search?q=";

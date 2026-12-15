@@ -1500,7 +1500,7 @@ export function PromptBoxInternal({
   };
 
   const isPointerCoarse = usePointerCoarse();
-  const isIPadOSWebKitDevice = useMemo(isIPadOSWebKit, []);
+  const isIPadOSWebKitDevice = useMemo(() => isIPadOSWebKit(), []);
   const editorEnterKeyHint = isPointerCoarse ? "enter" : "send";
   const formRef = useRef<HTMLFormElement>(null);
   const typeaheadMenuRef = useRef<HTMLDivElement>(null);
@@ -1977,16 +1977,15 @@ export function PromptBoxInternal({
     ],
   );
 
-  const initialEditorContent = useMemo(
-    () =>
-      promptEditorContentFromValue({ text: value, mentions: mentionRanges }),
-    // oxlint-disable-next-line react/exhaustive-deps -- value/mentionRanges are read once per editor instance on purpose (see above).
-    [],
-  );
+  const [initialDraft] = useState(() => {
+    const draft = { text: value, mentions: mentionRanges };
+
+    return { draft, content: promptEditorContentFromValue(draft) };
+  });
 
   const editor = usePersistentTipTapEditor({
     extensions: editorExtensions,
-    content: initialEditorContent,
+    content: initialDraft.content,
     editorProps: {
       attributes: {
         "aria-label": effectivePlaceholder,
@@ -2638,31 +2637,42 @@ export function PromptBoxInternal({
       mentions: mentionRanges,
     };
 
-    if (
-      lastSyncedEditorRef.current === editor &&
-      arePromptEditorValuesEqual(lastSyncedEditorValueRef.current, nextValue)
-    ) {
-      return;
-    }
+    const sameEditor = lastSyncedEditorRef.current === editor;
+
+    const changed = !arePromptEditorValuesEqual(
+      sameEditor ? lastSyncedEditorValueRef.current : initialDraft.draft,
+      nextValue,
+    );
+
+    if (sameEditor && !changed) return;
 
     dismissedTriggerRef.current = null;
     triggerKeyRef.current = "";
 
-    try {
-      skipEditorChangeRef.current = true;
-      cancelPromptThreadLinkPaste(editor);
-      editor.commands.setContent(promptEditorContentFromValue(nextValue));
-      lastSyncedEditorValueRef.current = nextValue;
-      lastSyncedEditorRef.current = editor;
-    } finally {
-      skipEditorChangeRef.current = false;
+    if (changed) {
+      try {
+        skipEditorChangeRef.current = true;
+        cancelPromptThreadLinkPaste(editor);
+        editor.commands.setContent(promptEditorContentFromValue(nextValue));
+      } finally {
+        skipEditorChangeRef.current = false;
+      }
+    } else {
+      const end = TextSelection.atEnd(editor.state.doc);
+
+      if (!editor.state.selection.eq(end)) {
+        editor.view.dispatch(editor.state.tr.setSelection(end));
+      }
     }
 
+    lastSyncedEditorValueRef.current = nextValue;
+    lastSyncedEditorRef.current = editor;
     syncTriggerState(editor);
     scheduleRevealEditorSelection();
   }, [
     dismissedTriggerRef,
     editor,
+    initialDraft,
     mentionRanges,
     scheduleRevealEditorSelection,
     syncTriggerState,

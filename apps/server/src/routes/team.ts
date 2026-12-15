@@ -985,7 +985,11 @@ export function registerTeamRoutes(
       }
     }
 
-    return context.json(buildTeamMeResponse(deps, plugins, principal, paired));
+    const me = buildTeamMeResponse(deps, plugins, principal, paired);
+
+    context.header("x-omnyo-preload-catalog", me.role === "owner" ? "1" : "0");
+
+    return context.json(me);
   });
 
   put(routes.updateMe, async (context, payload) => {

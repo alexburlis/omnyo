@@ -103,6 +103,7 @@ describe("team routes & Milestone A default-deny", () => {
 
       const me = await request("team/me");
       expect(me.status).toBe(200);
+      expect(me.headers.get("x-omnyo-preload-catalog")).toBe("0");
       expect(await me.json()).toMatchObject({
         userId: "usr_admin",
         role: "admin",
@@ -210,6 +211,7 @@ describe("team routes & Milestone A default-deny", () => {
     await withTestHarness(async (harness) => {
       const me = await harness.app.request("/api/v1/team/me");
       expect(me.status).toBe(200);
+      expect(me.headers.get("x-omnyo-preload-catalog")).toBe("1");
       await expect(me.json()).resolves.toMatchObject({
         userId: LOCAL_OWNER_USER_ID,
         role: "owner",
@@ -231,6 +233,7 @@ describe("team routes & Milestone A default-deny", () => {
       });
 
       expect(memberMe.status).toBe(200);
+      expect(memberMe.headers.get("x-omnyo-preload-catalog")).toBe("0");
       await expect(memberMe.json()).resolves.toMatchObject({
         userId: "usr_member_alice",
         role: "member",

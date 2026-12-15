@@ -83,16 +83,19 @@
             reads
               .get(teamKey)
               .then(function (response) {
-                if (response.ok && reads.has(teamKey))
-                  return response.clone().json();
+                if (!response.ok || !reads.has(teamKey)) return false;
+                var hint = response.headers.get("x-omnyo-preload-catalog");
+                if (hint !== null) return hint === "1";
+                // Older coordinators only provide the role in the body.
+                return response
+                  .clone()
+                  .json()
+                  .then(function (team) {
+                    return team && team.role === "owner";
+                  });
               })
-              .then(function (team) {
-                if (
-                  team &&
-                  team.role === "owner" &&
-                  reads.has(teamKey) &&
-                  routeIsCurrent()
-                )
+              .then(function (preload) {
+                if (preload && reads.has(teamKey) && routeIsCurrent())
                   startRead("/api/v1/plugin-catalog/search?q=");
               })
               .catch(function () {});

@@ -123,11 +123,16 @@ export function AfterThreadReadPaint({
 
     preload();
 
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setPainted(true));
+    let task: number | undefined;
+
+    const frame = requestAnimationFrame(() => {
+      task = window.setTimeout(() => setPainted(true), 0);
     });
 
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(task);
+    };
   }, [painted, preload, revealed]);
 
   return painted ? children : fallback;

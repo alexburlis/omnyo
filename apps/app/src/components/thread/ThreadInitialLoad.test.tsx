@@ -246,8 +246,9 @@ describe("ThreadInitialLoad", () => {
     });
     expect(screen.queryByText("Mounted editor")).toBeNull();
     expect(preload).toHaveBeenCalledOnce();
+
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(16);
+      await vi.advanceTimersByTimeAsync(1);
     });
     expect(
       getComputedStyle(screen.getByText("Mounted editor")).visibility,
