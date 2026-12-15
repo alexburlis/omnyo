@@ -8,6 +8,9 @@ const fixture = vi.hoisted(() => ({
   targetLink: false,
   missing: false,
   unreadable: false,
+  processState: "idle" as "idle" | "busy" | "unknown",
+  replaceDuringInspection: false,
+  inode: 1,
   calls: [] as string[],
 }));
 
@@ -33,6 +36,9 @@ vi.mock("node:fs/promises", () => ({
             ? fixture.rootLink
             : fixture.targetLink,
         isDirectory: () => true,
+        dev: 1,
+        ino: fixture.inode,
+        ctimeMs: 1,
       };
     }),
     realpath: vi.fn(async (value: string) => value),
@@ -44,6 +50,15 @@ vi.mock("node:fs/promises", () => ({
 
 vi.mock("@omnyo/process-utils", async (original) => ({
   ...(await original<typeof import("@omnyo/process-utils")>()),
+  inspectDirectoryProcesses: vi.fn(async () => {
+    fixture.calls.push("inspect");
+
+    if (fixture.lateReceipt) fixture.receipt = true;
+
+    if (fixture.replaceDuringInspection) fixture.inode++;
+
+    return { kind: fixture.processState };
+  }),
   killProcessesWithCwdUnder: vi.fn(async () => {
     fixture.calls.push("kill");
 
@@ -59,6 +74,9 @@ beforeEach(() => {
     targetLink: false,
     missing: false,
     unreadable: false,
+    processState: "idle",
+    replaceDuringInspection: false,
+    inode: 1,
     calls: [],
   });
 });
@@ -66,14 +84,14 @@ beforeEach(() => {
 const args = { rootPath: "/fixture/thread-storage", threadId: "thr_fixture" };
 
 it.each(["ignore", "error"] as const)(
-  "checks receipt on both sides of termination with %s missing behavior",
+  "checks receipt before and after idle inspection with %s missing behavior",
   async (missingDirectory) => {
     await removeThreadStorage({ ...args, missingDirectory });
-    expect(fixture.calls).toEqual(["receipt", "kill", "receipt", "remove"]);
+    expect(fixture.calls).toEqual(["receipt", "inspect", "receipt", "remove"]);
   },
 );
 
-it("refuses an existing receipt before termination", async () => {
+it("refuses an existing receipt before idle inspection", async () => {
   fixture.receipt = true;
   await expect(
     removeThreadStorage({ ...args, missingDirectory: "ignore" }),
@@ -84,16 +102,16 @@ it("refuses an existing receipt before termination", async () => {
   expect(fixture.calls).toEqual(["receipt"]);
 });
 
-it("refuses a receipt created while processes terminate", async () => {
+it("refuses a receipt created during inspection", async () => {
   fixture.lateReceipt = true;
   await expect(
     removeThreadStorage({ ...args, missingDirectory: "error" }),
   ).rejects.toMatchObject({ code: "command_failed" });
-  expect(fixture.calls).toEqual(["receipt", "kill", "receipt"]);
+  expect(fixture.calls).toEqual(["receipt", "inspect", "receipt"]);
 });
 
 it.each(["rootLink", "targetLink"] as const)(
-  "rejects %s before termination",
+  "rejects %s before idle inspection",
   async (kind) => {
     fixture[kind] = true;
     await expect(
@@ -130,4 +148,50 @@ it("propagates unreadable receipt errors without terminating processes", async (
     removeThreadStorage({ ...args, missingDirectory: "ignore" }),
   ).rejects.toMatchObject({ code: "EACCES" });
   expect(fixture.calls).toEqual(["receipt"]);
+});
+
+const deferred = {
+  ...args,
+  missingDirectory: "ignore",
+} as const;
+
+it.each(["busy", "unknown"] as const)(
+  "holds %s deferred storage without terminating a process",
+  async (kind) => {
+    fixture.processState = kind;
+    await expect(removeThreadStorage(deferred)).rejects.toMatchObject({
+      code: "command_failed",
+      message: "Thread storage may still be in use",
+    });
+    expect(fixture.calls).toEqual(["receipt", "inspect"]);
+  },
+);
+
+it("checks for a late receipt after inspecting deferred storage", async () => {
+  fixture.lateReceipt = true;
+  await expect(removeThreadStorage(deferred)).rejects.toMatchObject({
+    code: "command_failed",
+    message: "Thread storage has a retention receipt",
+  });
+  expect(fixture.calls).toEqual(["receipt", "inspect", "receipt"]);
+});
+
+it("defers a target replaced during process inspection", async () => {
+  fixture.replaceDuringInspection = true;
+  await expect(removeThreadStorage(deferred)).rejects.toMatchObject({
+    code: "command_failed",
+    message: "Thread storage directory changed during cleanup",
+  });
+  expect(fixture.calls).toEqual(["receipt", "inspect", "receipt"]);
+});
+
+it("retries deferred storage after the target becomes idle", async () => {
+  fixture.processState = "busy";
+  await expect(removeThreadStorage(deferred)).rejects.toThrow(
+    "still be in use",
+  );
+  fixture.processState = "idle";
+  fixture.calls.length = 0;
+  await expect(removeThreadStorage(deferred)).resolves.toBeUndefined();
+  expect(fixture.calls).toEqual(["receipt", "inspect", "receipt", "remove"]);
 });

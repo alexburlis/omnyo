@@ -4,6 +4,8 @@ import type { DbTransaction } from "../../src/connection.js";
 import { noopNotifier } from "../../src/notifier.js";
 import { threads } from "../../src/schema.js";
 import {
+  archiveThread,
+  unarchiveThread,
   applyThreadLifecycleEvent,
   applyThreadLifecycleEventInTransaction,
   createThread,
@@ -12,6 +14,7 @@ import {
   requireThreadLifecycleEventApplied,
   ThreadLifecycleEventNotAppliedError,
 } from "../../src/data/threads.js";
+import { readStoredThreadWork } from "../../src/data/thread-work.js";
 import { createProject } from "../../src/data/projects.js";
 import { upsertHost } from "../../src/data/hosts.js";
 import { withWriteAfterFirstRead } from "../helpers/interleave.js";
@@ -31,6 +34,35 @@ function setup() {
 
   return { db, host, project };
 }
+
+it("records exactly one work generation per real unarchive even with identical timestamps", () => {
+  const { db, project } = setup();
+
+  const thread = createThread(db, noopNotifier, {
+    projectId: project.id,
+    providerId: "codex",
+    status: "idle",
+  });
+
+  const current = () => readStoredThreadWork(db, [thread.id]).get(thread.id);
+  vi.useFakeTimers();
+
+  try {
+    expect(current()?.unarchiveRevision).toBe(0);
+
+    for (const revision of [1, 2]) {
+      archiveThread(db, noopNotifier, thread.id);
+      unarchiveThread(db, noopNotifier, thread.id);
+      unarchiveThread(db, noopNotifier, thread.id);
+      expect(current()).toMatchObject({
+        unarchiveRevision: revision,
+        corrupt: false,
+      });
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe("applyThreadLifecycleEvent", () => {
   it("applies a legal event and persists the row", () => {

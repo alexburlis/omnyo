@@ -269,7 +269,9 @@ export const discoveryContract = defineRpcContract({
         sourcePath: z.string().min(1),
         path: z.string().min(1),
         branch: z.string().min(1),
-        forceDiscard: z.boolean(),
+        runId: z.string().regex(/^(?:ghas|ghrun)_[A-Za-z0-9_-]+$/u),
+        baseSha: z.string().regex(/^[a-f0-9]{40}$/u),
+        protectedPaths: z.array(z.string().min(1)).max(5000),
       })
       .strict(),
     output: z.object({ removed: z.literal(true), preservedSha: z.string().nullable() }).strict(),

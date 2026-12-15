@@ -18,9 +18,11 @@ export type RetentionThread = Pick<
   | "updatedAt"
   | "status"
   | "environmentId"
->;
+> &
+  Partial<Pick<Thread, "originKind">>;
 
 interface Candidate {
+  handoff?: boolean;
   rootId: string;
   memberIds: string[];
   oldestAt: number;
@@ -49,6 +51,16 @@ export function selectCandidates(
 
   for (const thread of live) {
     link(deleteEdges, thread.lifecycleOwnerThreadId, thread);
+
+    if (thread.originKind === "handoff" && thread.sourceThreadId) {
+      const source = byId.get(thread.sourceThreadId);
+
+      if (source) {
+        link(deleteEdges, source.id, thread);
+        link(deleteEdges, thread.id, source);
+      }
+    }
+
     link(archiveEdges, thread.lifecycleOwnerThreadId, thread);
     link(archiveEdges, thread.parentThreadId, thread);
 
@@ -78,6 +90,7 @@ export function selectCandidates(
 
   const archive: Candidate[] = [];
   const deletion: Candidate[] = [];
+  const considered = new Set<string>();
 
   const active = (id: string | null) =>
     id !== null && byId.has(id) && byId.get(id)!.archivedAt === null;
@@ -122,7 +135,10 @@ export function selectCandidates(
     }
 
     if (policy.deleteAfterDays !== null && root.archivedAt !== null) {
+      if (considered.has(root.id)) continue;
       const group = members(root, deleteEdges);
+
+      for (const row of group) considered.add(row.id);
       const cutoff = now - policy.deleteAfterDays * 86400000;
 
       if (
@@ -137,6 +153,9 @@ export function selectCandidates(
         )
       ) {
         deletion.push({
+          ...(group.some(
+            (row) => row.originKind === "handoff" && row.sourceThreadId,
+          ) && { handoff: true }),
           rootId: root.id,
           memberIds: group.map((thread) => thread.id),
           oldestAt: group.reduce(

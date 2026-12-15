@@ -147,6 +147,11 @@ const threadWorkPrimarySchema = z.object({
 });
 
 export const threadWorkSummarySchema = z.object({
+  /** Stable through completion of the current turn. Invalidated by new work or reopening. */
+  producerEpoch: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
   revision: z.string(),
   basis: z.string(),
   interactiveOnly: z.literal(true).optional(),

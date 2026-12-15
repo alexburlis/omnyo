@@ -1,3 +1,4 @@
+import { beginAntigravityLaunch } from "../antigravity-session-removal.js";
 import { removeNativeSessions } from "../native-session-removal.js";
 import { removeThreadStorage } from "../thread-storage-removal.js";
 import fs from "node:fs/promises";
@@ -78,6 +79,7 @@ export async function deleteThreadStorage(
       options.dataDir,
       undefined,
       { ...process.env, ...options.runtimeManager.getShellEnv() },
+      command.threadId,
     );
   }
 }
@@ -308,6 +310,34 @@ export async function startThread(
       options,
     );
 
+    const ownershipUnavailable = () => {
+      options.logger.warn(
+        { threadId: command.threadId },
+        "Antigravity launch ownership unavailable. Native cleanup will be held.",
+      );
+    };
+
+    const record =
+      command.providerId === "acp-antigravity" &&
+      !command.fork &&
+      !command.executionContext &&
+      !options.sharedRun &&
+      !entry.runtime.hasThread(command.threadId)
+        ? await beginAntigravityLaunch({
+            dataDir: options.dataDir,
+            threadId: command.threadId,
+            bridgeLaunch: {
+              pluginId: bridgeLaunch.pluginId,
+              providerOptions: {
+                ...bridgeLaunch.providerOptions,
+                ...command.options.providerOptions,
+              },
+            },
+            env: { ...process.env, ...options.runtimeManager.getShellEnv() },
+            contributedEnv: command.contributedEnv,
+          }).catch(ownershipUnavailable)
+        : undefined;
+
     const result = await entry.runtime.startThread({
       bridgeLaunch,
       skillRoots: entry.skillRoots,
@@ -324,6 +354,9 @@ export async function startThread(
       instructionMode: command.instructionMode,
       ...(command.fork ? { fork: command.fork } : {}),
     });
+
+    if (record)
+      await record(result.providerThreadId).catch(ownershipUnavailable);
 
     return result;
   } catch (error) {

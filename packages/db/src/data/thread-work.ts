@@ -8,7 +8,7 @@ import {
   type ThreadWorkSignals,
   type ThreadWorkAssessment,
 } from "@omnyo/domain";
-import type { DbConnection } from "../connection.js";
+import type { DbConnection, DbQueryConnection } from "../connection.js";
 import { threadPluginMetadata } from "../schema.js";
 import {
   getThreadConversationSequences,
@@ -24,6 +24,8 @@ const coreNamespace = "omnyo-core-work";
 const revisionKey = "obligationRevision";
 
 const historyRewriteKey = "historyRewriteRevision";
+
+const unarchiveKey = "unarchiveRevision";
 
 const signalsKey = "experimental_work_signals";
 
@@ -57,6 +59,7 @@ function storedObservation(
 export interface StoredThreadWork {
   obligationRevision: number;
   historyRewriteRevision: number;
+  unarchiveRevision: number;
   conversation: ThreadConversationSequences;
   signals: Array<{
     version: number;
@@ -82,6 +85,7 @@ export function readStoredThreadWork(
       {
         obligationRevision: 0,
         historyRewriteRevision: 0,
+        unarchiveRevision: 0,
         conversation: { lastInput: 0, lastStarted: 0, lastCompleted: 0 },
         signals: [],
         assessments: [],
@@ -130,6 +134,16 @@ export function readStoredThreadWork(
           state.obligationRevision = revision;
         else state.corrupt = true;
 
+        const reopened = metadata[unarchiveKey];
+
+        if (
+          typeof reopened === "number" &&
+          Number.isSafeInteger(reopened) &&
+          reopened > 0
+        )
+          state.unarchiveRevision = reopened;
+        else if (reopened !== undefined) state.corrupt = true;
+
         const rewrites = metadata[historyRewriteKey];
 
         if (typeof rewrites === "number" && Number.isSafeInteger(rewrites))
@@ -166,6 +180,40 @@ export function readStoredThreadWork(
   }
 
   return result;
+}
+
+export function advanceThreadUnarchiveRevision(
+  tx: DbQueryConnection,
+  threadId: string,
+): void {
+  const { metadata, corrupt } = getThreadPluginMetadata(
+    tx,
+    threadId,
+    coreNamespace,
+  );
+
+  const prior = metadata[unarchiveKey];
+
+  if (
+    corrupt ||
+    (prior !== undefined &&
+      (typeof prior !== "number" || !Number.isSafeInteger(prior) || prior <= 0))
+  )
+    return;
+
+  const metadataJson = JSON.stringify({
+    [revisionKey]: 0,
+    ...metadata,
+    [unarchiveKey]: (prior ?? 0) + 1,
+  });
+
+  tx.insert(threadPluginMetadata)
+    .values({ threadId, pluginId: coreNamespace, metadataJson })
+    .onConflictDoUpdate({
+      target: [threadPluginMetadata.threadId, threadPluginMetadata.pluginId],
+      set: { metadataJson },
+    })
+    .run();
 }
 
 function advanceCoreRevision(

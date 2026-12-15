@@ -74,12 +74,18 @@ describe("managed process and bounded filesystem inspection", () => {
       child.kill();
       await closed;
       child = null;
-      const after = await inspectManagedProcesses(allocation.path);
-      expect(after.kind).toBe(
-        process.platform === "darwin" || process.platform === "linux"
-          ? "idle"
-          : "unknown",
-      );
+
+      if (process.platform === "darwin" || process.platform === "linux") {
+        await expect
+          .poll(() => inspectManagedProcesses(allocation.path), {
+            timeout: 3000,
+          })
+          .toEqual({ kind: "idle" });
+      } else {
+        expect((await inspectManagedProcesses(allocation.path)).kind).toBe(
+          "unknown",
+        );
+      }
     } finally {
       if (child) {
         const closed = once(child, "close");

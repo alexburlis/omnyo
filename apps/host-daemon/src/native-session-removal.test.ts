@@ -72,6 +72,66 @@ it("removes the exact Claude SDK transcript and companions, preserving CLI sibli
   expect((await fs.stat(sibling)).isDirectory()).toBe(true);
 });
 
+it.each(["replacement", "recreated", "new", "busy"] as const)(
+  "holds Claude cleanup when a companion is %s during the first removal",
+  async (change) => {
+    const base = await transcript(id);
+    const root = path.join(home, ".claude");
+    const first = path.join(root, "session-env", id);
+
+    const late =
+      change === "new"
+        ? path.join(root, "tasks", id)
+        : change === "recreated"
+          ? first
+          : base;
+
+    await fs.mkdir(first, { recursive: true });
+
+    const remove = fs.rm;
+
+    const spy = vi
+      .spyOn(fs, "rm")
+      .mockImplementationOnce(async (target, options) => {
+        expect(target).toBe(first);
+        await remove(target, options);
+
+        if (change === "busy") {
+          vi.mocked(inspectDirectoryProcesses).mockImplementation(
+            async (file) =>
+              file === base
+                ? { kind: "busy", message: "in use" }
+                : { kind: "idle" },
+          );
+
+          return;
+        }
+
+        if (change === "replacement") await fs.rename(base, base + "-original");
+        await fs.mkdir(late, { recursive: true });
+        await fs.writeFile(path.join(late, "marker"), "new work");
+      });
+
+    try {
+      await expect(clean("claude-code")).rejects.toThrow(
+        change === "busy" ? "in use" : "Claude companion",
+      );
+      await expect(fs.stat(base + ".jsonl")).resolves.toBeDefined();
+
+      if (change === "busy")
+        await expect(
+          fs.stat(path.join(base, "subagents")),
+        ).resolves.toBeDefined();
+      else
+        await expect(
+          fs.readFile(path.join(late, "marker"), "utf8"),
+        ).resolves.toBe("new work");
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);
+
 it("refuses a busy or mixed-owner transcript and unsafe paths", async () => {
   const base = await transcript(id);
   vi.mocked(inspectDirectoryProcesses).mockResolvedValueOnce({
@@ -353,6 +413,206 @@ it.each([false, true])(
       });
       await expect(clean("codex")).resolves.toEqual({ preserved: 0 });
       expect(execute).toHaveBeenCalledTimes(1);
+    } finally {
+      db.close();
+    }
+  },
+);
+
+it("holds Claude companions without a primary transcript and retries safely", async () => {
+  const base = await transcript(id);
+  const claudeRoot = path.join(home, ".claude");
+  const sidecar = path.join(claudeRoot, "file-history", id);
+  const orphanedSubagent = path.join(base, "subagents", "agent-1.jsonl");
+  await fs.mkdir(sidecar, { recursive: true });
+  await fs.writeFile(orphanedSubagent, "preserve");
+  await fs.unlink(base + ".jsonl");
+
+  await expect(clean("claude-code")).rejects.toThrow("matching transcript");
+  await expect(fs.readFile(orphanedSubagent, "utf8")).resolves.toBe("preserve");
+  await expect(fs.stat(sidecar)).resolves.toBeDefined();
+  expect(execute).not.toHaveBeenCalled();
+
+  await transcript(id);
+  await expect(clean("claude-code")).resolves.toEqual({ preserved: 0 });
+  await expect(fs.stat(base)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(fs.stat(sidecar)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("recognizes Claude companion-only residue even without a projects directory", async () => {
+  const base = path.join(home, ".claude", "tasks", id);
+  await fs.mkdir(base, { recursive: true });
+
+  await expect(clean("claude-code")).rejects.toThrow("matching transcript");
+  await expect(fs.stat(base)).resolves.toBeDefined();
+});
+
+it("does not use a transcript from another project to remove Claude companions", async () => {
+  const base = await transcript(id);
+  const otherProject = path.join(path.dirname(path.dirname(base)), "other", id);
+  await fs.mkdir(otherProject, { recursive: true });
+
+  await expect(clean("claude-code")).rejects.toThrow("matching transcript");
+  await expect(fs.stat(otherProject)).resolves.toBeDefined();
+  await expect(fs.stat(base + ".jsonl")).resolves.toBeDefined();
+});
+
+function projection(root: string) {
+  const db = new DatabaseSync(path.join(root, "thread_history_1.sqlite"));
+  db.exec(
+    "CREATE TABLE thread_items(thread_id TEXT PRIMARY KEY, item_json TEXT)",
+  );
+  const insert = db.prepare("INSERT INTO thread_items VALUES(?, ?)");
+  insert.run(id, "owned");
+  insert.run(other, "keep");
+
+  return db;
+}
+
+it("holds a missing indexed Codex rollout with surviving projected history", async () => {
+  const { db, plain } = await codexPair();
+  const history = projection(path.dirname(path.dirname(plain)));
+
+  try {
+    await expect(clean("codex")).rejects.toThrow("retained history projection");
+    expect(execute).not.toHaveBeenCalled();
+    expect(
+      history.prepare("SELECT COUNT(*) AS count FROM thread_items").get(),
+    ).toMatchObject({ count: 2 });
+    expect(
+      db.prepare("SELECT id FROM threads WHERE id = ?").get(id),
+    ).toMatchObject({ id });
+  } finally {
+    history.close();
+    db.close();
+  }
+});
+
+it("requires Codex to clear its projection before acknowledging native deletion", async () => {
+  const { db, plain, compressed, header } = await codexPair();
+  const history = projection(path.dirname(path.dirname(plain)));
+
+  try {
+    await fs.writeFile(compressed, header(id, "omnyo"));
+    execute.mockImplementationOnce(async () => {
+      db.prepare("DELETE FROM threads WHERE id = ?").run(id);
+      await fs.unlink(compressed);
+
+      return { stdout: "", stderr: "" };
+    });
+
+    await expect(clean("codex")).rejects.toThrow("history projection");
+    await expect(clean("codex")).rejects.toThrow("history projection");
+    expect(execute).toHaveBeenCalledTimes(1);
+
+    history.prepare("DELETE FROM thread_items WHERE thread_id = ?").run(id);
+    await expect(clean("codex")).resolves.toEqual({ preserved: 0 });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(
+      history.prepare("SELECT thread_id, item_json FROM thread_items").all(),
+    ).toEqual([{ thread_id: other, item_json: "keep" }]);
+  } finally {
+    history.close();
+    db.close();
+  }
+});
+
+it("does not interpret a relative Codex home against the worker's directory", async () => {
+  await expect(
+    removeNativeSessions(
+      { providerId: "codex", sessionIds: [id] },
+      home,
+      home,
+      { ...env, CODEX_HOME: "relative" },
+    ),
+  ).rejects.toThrow("relative Codex home");
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("uses the same custom Codex home for exact verification and its CLI operation", async () => {
+  const root = path.join(home, "custom-root");
+  const folder = path.join(root, "sessions");
+  const rollout = path.join(folder, "rollout-" + id + ".jsonl");
+
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(
+    rollout,
+    JSON.stringify({
+      type: "session_meta",
+      payload: { id, originator: "omnyo" },
+    }) + "\n",
+  );
+  const db = new DatabaseSync(path.join(root, "state_5.sqlite"));
+
+  try {
+    db.exec(
+      "CREATE TABLE threads(id TEXT PRIMARY KEY, source TEXT, rollout_path TEXT)",
+    );
+    db.prepare("INSERT INTO threads VALUES(?, 'vscode', ?)").run(id, rollout);
+    execute.mockImplementationOnce(async () => {
+      await fs.unlink(rollout);
+      db.prepare("DELETE FROM threads WHERE id = ?").run(id);
+
+      return { stdout: "", stderr: "" };
+    });
+
+    await expect(
+      removeNativeSessions(
+        { providerId: "codex", sessionIds: [id] },
+        home,
+        home,
+        { ...env, CODEX_HOME: " " + root + " " },
+      ),
+    ).resolves.toEqual({ preserved: 0 });
+    expect(execute).toHaveBeenCalledWith(
+      "codex",
+      ["delete", "--force", id],
+      expect.objectContaining({ env: { ...env, CODEX_HOME: root } }),
+    );
+  } finally {
+    db.close();
+  }
+});
+
+it.each(["rollout", "session index", "prompt history"] as const)(
+  "holds residual Codex %s when there is no state index row",
+  async (kind) => {
+    const { db, plain, header } = await codexPair();
+    const root = path.dirname(path.dirname(plain));
+
+    try {
+      db.prepare("DELETE FROM threads WHERE id = ?").run(id);
+
+      const file =
+        kind === "rollout"
+          ? path.join(
+              root,
+              "archived_sessions",
+              "rollout-2026-01-01-" + id + ".jsonl.zst",
+            )
+          : path.join(
+              root,
+              kind === "session index"
+                ? "session_index.jsonl"
+                : "history.jsonl",
+            );
+
+      await fs.mkdir(path.dirname(file), { recursive: true });
+
+      const contents =
+        kind === "rollout"
+          ? header(id, "omnyo")
+          : JSON.stringify({
+              [kind === "session index" ? "id" : "session_id"]: id,
+            }) + "\n";
+
+      await fs.writeFile(file, contents);
+
+      await expect(clean("codex")).rejects.toThrow(
+        "retained session files or history",
+      );
+      expect(execute).not.toHaveBeenCalled();
+      await expect(fs.readFile(file)).resolves.toEqual(Buffer.from(contents));
     } finally {
       db.close();
     }

@@ -9,6 +9,8 @@ import { performance } from "node:perf_hooks";
 import { describe, expect, it, vi } from "vitest";
 import { runThreadLifecycleSweep } from "../../src/services/system/periodic-sweeps.js";
 import {
+  seedEnvironment,
+  seedHost,
   seedHostSession,
   seedProjectWithSource,
   seedThread,
@@ -94,6 +96,100 @@ describe("deleted thread history purge", () => {
     });
   });
 
+  it("charges blocked offline attempts and resumes at the next deleted chat even with equal timestamps", async () => {
+    await withTestHarness(async (h) => {
+      const host = seedHost(h.deps, { id: "host_offline_budget" });
+      const { project } = seedProjectWithSource(h.deps, { hostId: host.id });
+
+      const env = seedEnvironment(h.deps, {
+        projectId: project.id,
+        hostId: host.id,
+      });
+
+      const deleted = (["active", "active", "idle"] as const).map((status) => {
+        const thread = seedThread(h.deps, {
+          projectId: project.id,
+          environmentId: env.id,
+          status,
+        });
+
+        seedHistory(h, thread.id, 1);
+        markThreadDeleted(h.db, h.hub, { threadId: thread.id, deletedAt: 123 });
+
+        return thread.id;
+      });
+
+      const warnings = vi.spyOn(h.deps.logger, "warn");
+
+      const visits = vi.spyOn(
+        h.deps.terminalSessions,
+        "closeDeletedThreadTerminals",
+      );
+
+      await runThreadLifecycleSweep(h.deps);
+      await expect
+        .poll(
+          () =>
+            warnings.mock.calls.filter(
+              ([, message]) =>
+                message ===
+                "Thread storage deletion is waiting for its host to reconnect",
+            ).length,
+        )
+        .toBe(3);
+      visits.mockClear();
+      let clock = 0;
+
+      const now = vi.spyOn(performance, "now").mockImplementation(() => {
+        clock += 1000;
+
+        return clock;
+      });
+
+      try {
+        for (let pass = 0; pass < 4; pass++) {
+          await runThreadLifecycleSweep(h.deps);
+          expect(eventCount(h, deleted[2]!)).toBe(pass < 2 ? 1 : 0);
+          expect(visits).toHaveBeenCalledTimes(pass + 1);
+          expect(visits).toHaveBeenLastCalledWith({
+            threadId: deleted[pass % 3],
+          });
+        }
+      } finally {
+        now.mockRestore();
+      }
+
+      expect(eventCount(h, deleted[0]!)).toBe(1);
+      expect(eventCount(h, deleted[1]!)).toBe(1);
+    });
+  });
+  it("caps teardown attempts even when the clock is stationary and continues after the cursor row is removed", async () => {
+    await withTestHarness(async (h) => {
+      const { host } = seedHostSession(h.deps);
+      const { project } = seedProjectWithSource(h.deps, { hostId: host.id });
+
+      const ids = Array.from({ length: 66 }, () => {
+        const t = seedThread(h.deps, { projectId: project.id });
+        markThreadDeleted(h.db, h.hub, { threadId: t.id, deletedAt: 123 });
+        markThreadStorageDeleted(h.db, { threadId: t.id });
+
+        return t.id;
+      });
+
+      const now = vi.spyOn(performance, "now").mockReturnValue(0);
+
+      try {
+        await runThreadLifecycleSweep(h.deps);
+        expect(ids.filter((id) => getThread(h.db, id) !== null)).toEqual(
+          ids.slice(64),
+        );
+        await runThreadLifecycleSweep(h.deps);
+        expect(ids.every((id) => getThread(h.db, id) === null)).toBe(true);
+      } finally {
+        now.mockRestore();
+      }
+    });
+  });
   it("stops purging deleted histories once a sweep spends its time budget", async () => {
     await withTestHarness(async (harness) => {
       const { host } = seedHostSession(harness.deps);

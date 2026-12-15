@@ -2,6 +2,8 @@ import {
   canonicalNativeId,
   isNativeUuid,
   nativeWriter,
+  nativeDeletionPending,
+  nativeTerminalHeld,
 } from "./native-thread-writers.js";
 import { createHash } from "node:crypto";
 import {
@@ -226,7 +228,10 @@ export function insertNativeThreadImportInTransaction(
 ): void {
   const writer = nativeWriter(tx, args.source);
 
-  if (writer && writer.phase !== "available")
+  if (
+    (writer && writer.phase !== "available") ||
+    nativeDeletionPending(tx, args.source)
+  )
     throw new NativeSessionUnavailableError();
 
   const target = tx
@@ -480,6 +485,7 @@ export function deletedThreadNativeSessions(
     .select({
       providerId: threads.providerId,
       profile: threads.claudeProfileBinding,
+      ownerUserId: threads.ownerUserId,
     })
     .from(threads)
     .innerJoin(environments, eq(threads.environmentId, environments.id))
@@ -496,7 +502,14 @@ export function deletedThreadNativeSessions(
   if (!thread) return;
   const { providerId, profile } = thread;
 
-  if (providerId !== "codex" && providerId !== "claude-code") return;
+  if (
+    providerId !== "codex" &&
+    providerId !== "claude-code" &&
+    providerId !== "acp-antigravity"
+  )
+    return;
+
+  if (nativeTerminalHeld(db, [threadId])) return;
 
   if (profile && profile.hostId !== hostId) return;
 
@@ -543,11 +556,32 @@ export function deletedThreadNativeSessions(
       .where(sourceKeyWhere({ hostId, providerId, sourceProviderThreadId: id }))
       .get();
 
-    if (!shared && !imported && !isProtectedNativeSession(db, providerId, id))
+    const held = db.get(sql`SELECT 1 FROM native_cleanup_holds
+      WHERE session_id=${id} AND provider_id=${providerId} AND host_id=${hostId}
+        AND (owner_user_id!=${thread.ownerUserId} OR profile_id IS NOT ${profile?.profileId ?? null}
+          OR (thread_id=${threadId} AND reason!='pending')
+          OR (thread_id!=${threadId} AND reason!='not-exclusive')) LIMIT 1`);
+
+    const writer = nativeWriter(db, {
+      hostId,
+      providerId,
+      sourceProviderThreadId: id,
+    });
+
+    if (
+      !shared &&
+      !held &&
+      !imported &&
+      (!writer || writer.phase === "available") &&
+      !isProtectedNativeSession(db, providerId, id)
+    )
       sessionIds.push(id);
   }
 
   if (sessionIds.length === 0) return;
+
+  if (providerId === "acp-antigravity")
+    return { providerId, sessionIds, requireLaunchReceipt: true } as const;
 
   return {
     providerId,

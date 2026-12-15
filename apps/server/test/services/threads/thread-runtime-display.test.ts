@@ -241,6 +241,7 @@ function createThreadListEntry(
     modelOverride: null,
     reasoningLevelOverride: null,
     storageDeletedAt: null,
+    storageRetention: null,
     statusChangedAt: args.thread.updatedAt,
     shelfSortKey: null,
     environmentBranchName: null,

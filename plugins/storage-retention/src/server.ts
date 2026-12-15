@@ -91,6 +91,7 @@ export default function plugin(api: PluginApi) {
     "thread.archived",
     "thread.deleted",
     "thread.unarchived",
+    "thread.idle",
   ] as const)
     api.events.on(event, async ({ thread }) => {
       await managed.lifecycle(event, thread);

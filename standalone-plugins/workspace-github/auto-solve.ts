@@ -106,6 +106,11 @@ const markReadSchema = z.enum(["never", "on-pr", "on-handled"]);
 
 const onFailureSchema = z.enum(["skip-and-continue", "pause-for-review"]);
 
+const teardownSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("pending"), checkedAt: z.string(), reason: z.string().nullable() }),
+  z.object({ status: z.literal("removed"), preservedSha: z.string() }),
+]);
+
 const attemptPayloadSchema = z
   .object({
     eventKey: z.string().default(""),
@@ -116,6 +121,8 @@ const attemptPayloadSchema = z
     branch: z.string().default(""),
     baseBranch: z.string().default(""),
     baseSha: z.string().default(""),
+    cleanupOwner: z.object({ hostId: idSchema, sourcePath: z.string().min(1) }).optional(),
+    teardown: teardownSchema.optional(),
     classification: z.string().default(""),
     ciSuggestions: z.string().default(""),
     lastOutcome: z.string().default(""),
@@ -125,6 +132,15 @@ const attemptPayloadSchema = z
     dispatchedHomeThreadId: z.string().default(""),
   })
   .passthrough();
+
+const cleanupRowSchema = z.object({
+  id: z.string(),
+  repo: z.string(),
+  state: z.enum(["active", "completed", "skipped", "failed", "cancelled"]),
+  payload: z.string(),
+});
+
+type CleanupRow = z.infer<typeof cleanupRowSchema>;
 
 const notificationSchema = z.object({
   id: z.string(),
@@ -507,6 +523,7 @@ export interface GithubAutoSolveDeps {
 
 export class GithubAutoSolve {
   readonly launches: LaunchCoordinator;
+  private readonly teardownInFlight = new Map<string, Promise<string | null>>();
   constructor(private readonly deps: GithubAutoSolveDeps) {
     this.launches = new LaunchCoordinator(
       deps.db,
@@ -711,10 +728,29 @@ export class GithubAutoSolve {
     if (parsed.instance_id !== invocation.instanceId || parsed.operation !== invocation.operation)
       throw new Error("Auto Solve attempt belongs to another step.");
 
-    return {
-      observation: githubWorkflowObservationSchema.parse(JSON.parse(parsed.payload)),
-      log: parsed.log,
-    };
+    const observation = githubWorkflowObservationSchema.parse(JSON.parse(parsed.payload));
+    const runId = stringField.parse(invocation.context.runId);
+
+    if (
+      invocation.operation === "cleanup" &&
+      runId &&
+      observation.result?.type === "result" &&
+      observation.result.outcome === "cleaned"
+    ) {
+      const owned = this.deps.db
+        .prepare(
+          "SELECT id,repo,state,payload FROM github_auto_attempts WHERE id=? AND instance_id=? AND project_id=?",
+        )
+        .get(runId, invocation.instanceId, invocation.projectId);
+
+      if (!owned) return null;
+      const attempt = attemptPayloadSchema.parse(JSON.parse(cleanupRowSchema.parse(owned).payload));
+
+      if ((attempt.worktreePath || attempt.branch) && attempt.teardown?.status !== "removed")
+        return null;
+    }
+
+    return { observation, log: parsed.log };
   }
 
   async start(invocation: GithubAutoSolveInvocation): Promise<GithubObservation> {
@@ -2193,8 +2229,18 @@ export class GithubAutoSolve {
     );
 
     if (receipt.worktreePath) {
-      if (receipt.worktreePath !== wtPath.path || receipt.branch !== branch || !receipt.baseSha)
-        return stepFailed("The original Auto Solve checkout changed. Review the run.");
+      if (
+        receipt.worktreePath !== wtPath.path ||
+        receipt.branch !== branch ||
+        !receipt.baseSha ||
+        receipt.lastOutcome === "preparing-checkout" ||
+        (receipt.cleanupOwner &&
+          (receipt.cleanupOwner.hostId !== hostId ||
+            receipt.cleanupOwner.sourcePath !== targetRepoPath))
+      )
+        return stepFailed(
+          "The original Auto Solve checkout changed or its creation is unconfirmed. Review the run.",
+        );
 
       return stepResult("ready", {
         worktreePath: receipt.worktreePath,
@@ -2244,6 +2290,15 @@ export class GithubAutoSolve {
     };
 
     if (expectedBaseSha) request.expectedBaseSha = expectedBaseSha;
+
+    this.updateAttempt(runId, "active", {
+      worktreePath: wtPath.path,
+      branch,
+      baseBranch: resolvedBaseBranch,
+      baseSha: expectedBaseSha ?? "",
+      cleanupOwner: { hostId, sourcePath: targetRepoPath },
+      lastOutcome: "preparing-checkout",
+    });
 
     const prepared = await this.deps.discoveryHost.call("autoSolvePrepareWorktree", request, {
       hostId,
@@ -2551,59 +2606,241 @@ export class GithubAutoSolve {
     return stepResult("triaged");
   }
 
+  private async protectedWorktreePaths(hostId: string, branch: string, signal: AbortSignal) {
+    const paths = new Set<string>();
+    const environments = new Set<string>();
+    const sdk = this.deps.api.sdk;
+
+    for (let offset = 0; ; offset += 100) {
+      signal.throwIfAborted();
+      const page = await sdk.environments.list({ hostId, limit: 100, offset, signal });
+
+      for (const environment of page) {
+        if (environments.has(environment.id)) throw new Error("Workspace lease inventory changed");
+        environments.add(environment.id);
+
+        if (environment.path) paths.add(environment.path);
+      }
+
+      if (page.length < 100) break;
+    }
+
+    for (const archived of [false, true]) {
+      const threads = new Set<string>();
+
+      for (let offset = 0; ; offset += 200) {
+        signal.throwIfAborted();
+
+        const page = await sdk.threads.list({
+          archived,
+          includeHidden: true,
+          experimental_workspaceLeaseOnly: !archived,
+          limit: 200,
+          offset,
+          signal,
+        });
+
+        for (const thread of page) {
+          if (threads.has(thread.id)) throw new Error("Chat lease inventory changed");
+          threads.add(thread.id);
+
+          if (
+            thread.environmentHostId !== hostId ||
+            (archived && !thread.pinnedAt && !thread.shelvedAt)
+          )
+            continue;
+
+          if (thread.environmentBranchName === branch)
+            throw new Error("An Omnyo chat still uses this checkout's branch");
+
+          if (thread.environmentPath) paths.add(thread.environmentPath);
+        }
+
+        if (page.length < 200) break;
+      }
+    }
+
+    return [...paths];
+  }
+
+  private recordTeardown(id: string, teardown: z.infer<typeof teardownSchema>) {
+    this.deps.db
+      .prepare(
+        "UPDATE github_auto_attempts SET payload=json_set(payload,'$.teardown',json(?)) WHERE id=?",
+      )
+      .run(JSON.stringify(teardown), id);
+  }
+
+  private settleCleanup(runId: string, signal?: AbortSignal): Promise<string | null> {
+    const current = this.teardownInFlight.get(runId);
+
+    if (current) return current;
+
+    const pending = this.removeOwnedCheckout(runId, signal).finally(() => {
+      this.teardownInFlight.delete(runId);
+    });
+
+    this.teardownInFlight.set(runId, pending);
+
+    return pending;
+  }
+
+  private async removeOwnedCheckout(runId: string, limit?: AbortSignal): Promise<string | null> {
+    const row = cleanupRowSchema.parse(
+      this.deps.db
+        .prepare("SELECT id,repo,state,payload FROM github_auto_attempts WHERE id=?")
+        .get(runId),
+    );
+
+    if (row.state === "active") return "The solve attempt is still active";
+    const payload = attemptPayloadSchema.parse(JSON.parse(row.payload));
+
+    if (payload.teardown?.status === "removed" || (!payload.worktreePath && !payload.branch))
+      return null;
+
+    const checkedAt = new Date().toISOString();
+    this.recordTeardown(runId, {
+      status: "pending",
+      reason: payload.teardown?.reason ?? null,
+      checkedAt,
+    });
+
+    try {
+      if (!payload.cleanupOwner || !payload.baseSha || !payload.worktreePath || !payload.branch)
+        throw new Error("The recorded checkout ownership or base commit could not be verified");
+
+      const controller = new AbortController();
+      const signals = [controller.signal, AbortSignal.timeout(20_000)];
+
+      if (limit) signals.push(limit);
+      const signal = AbortSignal.any(signals);
+      const sdk = this.deps.api.sdk;
+      const cancel = () => controller.abort(new Error("Workspace leases changed during cleanup"));
+      const unsubscribe = sdk.subscribe({ event: "environment:changed", callback: cancel });
+      const unsubscribeThreads = sdk.subscribe({ event: "thread:changed", callback: cancel });
+
+      try {
+        const { hostId, sourcePath } = payload.cleanupOwner;
+        const protectedPaths = await this.protectedWorktreePaths(hostId, payload.branch, signal);
+
+        const receipt = await this.deps.discoveryHost.call(
+          "autoSolveCleanupWorktree",
+          {
+            runId,
+            sourcePath,
+            path: payload.worktreePath,
+            branch: payload.branch,
+            baseSha: payload.baseSha,
+            protectedPaths,
+          },
+          { hostId, signal, timeoutMs: 20_000 },
+        );
+
+        if (!receipt.preservedSha) throw new Error("The host did not verify branch preservation");
+
+        this.recordTeardown(runId, { status: "removed", preservedSha: receipt.preservedSha });
+
+        return null;
+      } finally {
+        unsubscribeThreads();
+        unsubscribe();
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message.slice(0, 400) : "Unknown host failure";
+
+      if (reason !== payload.teardown?.reason)
+        this.deps.api.log.warn("GitHub worktree cleanup pending for " + runId + ": " + reason);
+      this.recordTeardown(runId, { status: "pending", reason, checkedAt });
+
+      return reason;
+    }
+  }
+
+  async reconcileCleanup(signal: AbortSignal): Promise<void> {
+    const rows = z.array(z.object({ id: z.string() })).parse(
+      this.deps.db
+        .prepare(
+          `SELECT id FROM github_auto_attempts WHERE state <> 'active'
+       AND (NULLIF(json_extract(payload,'$.worktreePath'),'') IS NOT NULL
+         OR NULLIF(json_extract(payload,'$.branch'),'') IS NOT NULL)
+       AND COALESCE(json_extract(payload,'$.teardown.status'),'pending') = 'pending'
+       ORDER BY COALESCE(json_extract(payload,'$.teardown.checkedAt'),''),id LIMIT 2`,
+        )
+        .all(),
+    );
+
+    for (const row of rows) {
+      if (signal.aborted) return;
+      await this.settleCleanup(row.id, signal);
+    }
+  }
+
   private async runCleanup(
     invocation: GithubAutoSolveInvocation,
     logs: string[],
   ): Promise<GithubObservation> {
     const runId = stringField.parse(invocation.context.runId);
-    const githubRepository = stringField.parse(invocation.context.githubRepository);
-    const targetHostId = stringField.parse(invocation.context.targetHostId);
-    let targetRepoPath = stringField.parse(invocation.context.targetRepoPath);
-    const worktreePath = stringField.parse(invocation.context.worktreePath);
+    const path = stringField.parse(invocation.context.worktreePath);
     const branch = stringField.parse(invocation.context.branch);
-    const lastOutcome = stringField.parse(invocation.context.lastOutcome);
-    const prUrl = stringField.parse(invocation.context.prUrl);
+    const repo = stringField.parse(invocation.context.githubRepository);
+    const hostId = stringField.parse(invocation.context.targetHostId);
+    const sourcePath = stringField.parse(invocation.context.targetRepoPath);
 
-    const succeeded = ["fixed", "pr-created", "merged", "reported", "already-fixed"].includes(
-      lastOutcome,
+    if (!runId)
+      return path || branch
+        ? stepFailed("Cleanup requires an owned attempt")
+        : stepResult("cleaned");
+
+    const record = this.deps.db
+      .prepare(
+        "SELECT id,repo,state,payload FROM github_auto_attempts WHERE id=? AND instance_id=? AND project_id=?",
+      )
+      .get(runId, invocation.instanceId, invocation.projectId);
+
+    if (!record) return stepFailed("The workflow does not own this cleanup attempt");
+    const row: CleanupRow = cleanupRowSchema.parse(record);
+    const payload = attemptPayloadSchema.parse(JSON.parse(row.payload));
+
+    if (
+      (path && path !== payload.worktreePath) ||
+      (branch && branch !== payload.branch) ||
+      (repo && repo.toLowerCase() !== row.repo.toLowerCase()) ||
+      (payload.cleanupOwner &&
+        ((hostId && hostId !== payload.cleanupOwner.hostId) ||
+          (sourcePath && sourcePath !== payload.cleanupOwner.sourcePath)))
+    )
+      return stepFailed("The cleanup target differs from the owned attempt");
+
+    if (row.state === "active") {
+      const lastOutcome = stringField.parse(invocation.context.lastOutcome);
+
+      const succeeded = ["fixed", "pr-created", "merged", "reported", "already-fixed"].includes(
+        lastOutcome,
+      );
+
+      const skipped = ["transient-flake", "not-actionable", "cannot-fix", "skipped"].includes(
+        lastOutcome,
+      );
+
+      this.updateAttempt(runId, succeeded ? "completed" : skipped ? "skipped" : "failed", {
+        lastOutcome,
+        prUrl: stringField.parse(invocation.context.prUrl),
+      });
+    }
+
+    const reason = await this.settleCleanup(runId);
+
+    if (reason !== null) {
+      logs.push("Worktree cleanup is pending: " + reason);
+
+      return stepFailed("Worktree cleanup is pending: " + reason);
+    }
+
+    logs.push(
+      payload.worktreePath
+        ? "Verified worktree cleanup and retained branch."
+        : "Nothing to clean up.",
     );
-
-    const skipped = ["transient-flake", "not-actionable", "cannot-fix", "skipped"].includes(
-      lastOutcome,
-    );
-
-    const finalState = succeeded ? "completed" : skipped ? "skipped" : "failed";
-
-    if (runId) {
-      this.updateAttempt(runId, finalState, { lastOutcome, prUrl });
-    }
-
-    if (!targetRepoPath && githubRepository) {
-      const resolved = await this.resolveRepoLocation(githubRepository);
-
-      if (resolved) targetRepoPath = resolved.path;
-    }
-
-    if (worktreePath && branch && targetRepoPath) {
-      try {
-        const hostId = await this.resolveHostId(targetHostId || undefined);
-        await this.deps.discoveryHost.call(
-          "autoSolveCleanupWorktree",
-          {
-            sourcePath: targetRepoPath,
-            path: worktreePath,
-            branch,
-            forceDiscard: !succeeded,
-          },
-          { hostId, timeoutMs: 60_000 },
-        );
-        logs.push(`Cleaned up worktree ${worktreePath} (state=${finalState}).`);
-      } catch (error) {
-        logs.push(`Cleanup warning: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    } else {
-      logs.push("Nothing to clean up.");
-    }
 
     return stepResult("cleaned");
   }
