@@ -212,7 +212,12 @@ Windows Task Scheduler runs the boot worker in Session 0 as the enrolling
 user with limited privileges. It uses S4U, which stores no Windows password
 and cannot use Windows credentials for network shares or access encrypted
 files. Account policy must permit batch logon. Keep User Account Control
-(UAC) enabled. If Windows grants the task administrator rights, Omnyo refuses
+(UAC) enabled. On Windows 11 with **Administrator Protection** enabled
+(`TypeOfAdminApprovalMode = 2`), setup installs a read-only Session 0 gate
+under `%ProgramFiles%\Omnyo\Workers\` and asks once for the worker account's
+local Windows password (verified once for S4U and never saved) so the worker
+drops to a Medium non-admin token with a valid `TokenDefaultDacl` for the
+worker account. If Windows grants the task administrator rights, Omnyo refuses
 to start the worker. Setup checks the task, worker
 process, server connection, command admission and automatic updates. A refused
 prompt or failed check stops setup and prints a retry command.
