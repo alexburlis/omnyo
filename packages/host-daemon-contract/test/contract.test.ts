@@ -1232,6 +1232,8 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "Thread storage cleanup includes native provider sessions only when explicitly selected.",
   "hostDaemonCommandSchema.nativeSessions.claudeProfileId":
     "Only a native Claude session associated with a specific profile needs a profile identifier.",
+  "hostDaemonOnlineRpcCommandSchema.onboarding":
+    "Only Spotlight checks during onboarding use the setup path. Regular status requests omit this flag.",
   "hostDaemonCommandSchema.executionContext":
     "Shared starts require a verified actor and daemon session. Personal starts omit the run context.",
   "hostDaemonCommandSchema.resumeContext.executionContext":
@@ -2794,6 +2796,17 @@ describe("host-daemon command schemas", () => {
         sourceType: "project",
       }),
     ).toThrow();
+  });
+
+  it("accepts only an explicit opt-in for Spotlight onboarding", () => {
+    const schema = hostDaemonOnlineRpcCommandSchema;
+    const status = { type: "host.macos_spotlight" };
+    expect(schema.parse(status)).toEqual(status);
+    const setup = { ...status, onboarding: true };
+    expect(schema.parse(setup)).toEqual(setup);
+    expect(schema.safeParse({ ...status, onboarding: false }).success).toBe(
+      false,
+    );
   });
 
   it("keeps contract optional fields on an explicit allowlist", () => {

@@ -101,6 +101,14 @@ describe("MacosPermissionsSection", () => {
       />,
     );
     expect(screen.getByText("Waiting for idle")).toBeTruthy();
+    view.rerender(
+      <MacosPermissionsSection
+        {...props}
+        permissions={{ ...worker, workerSetup: "limited" }}
+      />,
+    );
+    expect(screen.getByText("Setup paused")).toBeTruthy();
+    expect(screen.queryByText("Command line only")).toBeNull();
     expect(screen.queryByText("Restart now")).toBeNull();
     expect(repairMacosLaunchAgent).not.toHaveBeenCalled();
   });

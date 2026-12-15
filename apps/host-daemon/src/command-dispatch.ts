@@ -831,8 +831,9 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
           permission: command.permission,
           env: options.runtimeManager.getShellEnv(),
         }),
-  "host.macos_spotlight": async (_command, options) =>
+  "host.macos_spotlight": async (command, options) =>
     inspectMacosSpotlight({
+      onboarding: command.onboarding === true,
       dataDir: options.dataDir,
       env: options.runtimeManager.getShellEnv(),
     }),

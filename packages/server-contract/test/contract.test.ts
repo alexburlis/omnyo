@@ -197,8 +197,11 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      "A command row carries an output preview only when its output was truncated and the full text may still be fetchable, and a row is marked contentDeferred only when its expandable content was left out to be loaded on expand; absence means the row's fields hold the whole content. A user conversation row carries maintenance only when core, not the owner, requested the turn as a maintenance run such as compacting an idle chat before its prompt cache expires; absence means an ordinary turn.",
+      "A command row carries an output preview only when its output was truncated and the full text may still be fetchable, and a row is marked contentDeferred only when its expandable content was left out to be loaded on expand; absence means the row's fields hold the whole content. A user conversation row carries maintenance only when core, not the owner, requested the turn as a maintenance run such as compacting an idle chat before its prompt cache expires; absence means an ordinary turn. System error rows include errorCode only when the error has a display code.",
     fields: [
+      "threadTimelineResponseSchema.delta.upsertRows.errorCode",
+      "threadTimelineResponseSchema.rows.errorCode",
+      "threadTimelineResponseSchema.timelinePage.olderRowUpdates.errorCode",
       "threadTimelineResponseSchema.delta.upsertRows.maintenance",
       "threadTimelineResponseSchema.rows.maintenance",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates.maintenance",
@@ -290,10 +293,12 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      "Composed environment providers choose their declared machine provider; concrete providers require an explicit machine selection. Older clients omit machineChoice, so the server treats a named host or machine as an explicit choice and records machinePinned at the creation boundary.",
+      "Composed environment providers choose their declared machine provider; concrete providers require an explicit machine selection. Older clients omit machineChoice, so the server treats a named host or machine as an explicit choice and records machinePinned at the creation boundary. An existing machine needs clonePath only when the caller provides a destination for a new clone.",
     fields: [
       "createThreadRequestSchema.environment.machine",
       "forkThreadRequestSchema.environment.machine",
+      "createThreadRequestSchema.environment.machine.clonePath",
+      "forkThreadRequestSchema.environment.machine.clonePath",
       "createThreadRequestSchema.environment.machineChoice",
       "forkThreadRequestSchema.environment.machineChoice",
     ],
@@ -551,6 +556,7 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
           "sourceThreadId",
           "threadIds",
           "unsectioned",
+          "workspaceLeaseOnly",
         ],
       ),
     ],

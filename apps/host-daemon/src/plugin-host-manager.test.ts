@@ -1,3 +1,4 @@
+import { pluginHostArtifactCacheDir } from "./plugin-host-artifact-cache.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdtemp,
@@ -938,9 +939,9 @@ describe("PluginHostManager", () => {
     }
 
     const latestDigest = createHash("sha256").update(sources[2]).digest("hex");
-    await expect(
-      readdir(join(dataDir, "plugin-host-artifacts", "fixture")),
-    ).resolves.toEqual([latestDigest]);
+    const cache = pluginHostArtifactCacheDir(dataDir, "fixture");
+    expect(cache.endsWith(".noindex")).toBe(process.platform === "darwin");
+    await expect(readdir(cache)).resolves.toEqual([latestDigest]);
   });
 
   it("evicts an idle worker and starts it again without reporting a crash", async () => {

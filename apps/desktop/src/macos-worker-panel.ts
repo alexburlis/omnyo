@@ -32,6 +32,7 @@ async function openWorkerPanel() {
     preloadPath: join(root, "dist", "macos-permission-guidance-preload.cjs"),
     iconPath: join(root, "assets", "icon.png"),
     onWorkerPanelClosed: finish,
+    watchingAccess: app.commandLine.hasSwitch("omnyo-watch-full-disk-access"),
   });
 
   controller.openSettingsWithGuidance("fullDiskAccess");

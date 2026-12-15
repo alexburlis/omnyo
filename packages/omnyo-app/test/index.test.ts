@@ -17,7 +17,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { waitForProcessExit } from "@omnyo/config/child-process-exit";
 import { resolvePortFromEnv } from "@omnyo/config/runtime";
@@ -26,6 +26,7 @@ import {
   assertOmnyoHostArtifacts,
   completeFullStackSupervision,
   createDaemonEnv,
+  serverSpotlightMode,
   createHostEnrollKeyRequestBody,
   createServerEnv,
   createHostDaemonJoinEnv,
@@ -629,6 +630,14 @@ async function withServerUrlEnv<T>(
     }
   }
 }
+
+beforeEach(() => {
+  vi.stubEnv("OMNYO_SERVER_URL", undefined);
+
+  return () => {
+    vi.unstubAllEnvs();
+  };
+});
 
 describe("omnyo-app launcher", () => {
   it("waits for the expected host daemon identity and connection", async () => {
@@ -2219,6 +2228,26 @@ describe("omnyo-app launcher", () => {
     } finally {
       rmSync(packageRoot, { recursive: true, force: true });
     }
+  });
+
+  it("only starts native Spotlight setup for packaged standalone Mac servers", () => {
+    const args = {
+      platform: "darwin",
+      packaged: true,
+      env: {},
+      fresh: true,
+    } as const;
+
+    expect(serverSpotlightMode(args)).toBe("offer");
+    expect(serverSpotlightMode({ ...args, fresh: false })).toBe("resume");
+    expect(serverSpotlightMode({ ...args, platform: "linux" })).toBeUndefined();
+    expect(serverSpotlightMode({ ...args, packaged: false })).toBeUndefined();
+    expect(
+      serverSpotlightMode({ ...args, env: { OMNYO_APP_SURFACE: "desktop" } }),
+    ).toBeUndefined();
+    expect(
+      serverSpotlightMode({ ...args, env: { OMNYO_MACOS_SETUP: "cli" } }),
+    ).toBeUndefined();
   });
 
   it("keeps the desktop app surface the desktop shell passes to the server", () => {

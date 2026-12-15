@@ -129,6 +129,11 @@
       "types": "./src/omnyo-state-admission.ts",
       "default": "./src/omnyo-state-admission.ts"
     },
+    "./macos-spotlight": {
+      "source": "./src/macos-spotlight.ts",
+      "types": "./src/macos-spotlight.ts",
+      "default": "./src/macos-spotlight.ts"
+    },
     "./app-install": {
       "source": "./src/app-install.ts",
       "types": "./src/app-install.ts",

@@ -1,3 +1,4 @@
+import { generatedCacheDirectory } from "@omnyo/process-utils";
 import {
   readRuntimeIdentity,
   verifyRuntimeIdentity,
@@ -90,7 +91,7 @@ async function packageSizeBytes(root: string): Promise<number> {
 export function createFullOmnyoAppArtifactService(
   args: CreateFullOmnyoAppArtifactServiceArgs,
 ): FullOmnyoAppArtifactService {
-  const cacheDir = join(args.dataDir, "install-cache");
+  const cacheDir = generatedCacheDirectory(join(args.dataDir, "install-cache"));
   let artifactPromise: Promise<FullOmnyoAppArtifact> | undefined;
 
   let packageSize:

@@ -144,6 +144,9 @@ const electronMock = vi.hoisted(() => {
           return Promise.resolve(desktopWindowState);
         }
 
+        if (channel === "omnyo-desktop:browser:verify-macos-spotlight")
+          return Promise.resolve("verified");
+
         return Promise.resolve(desktopInfo);
       },
       on(channel: string, listener: IpcRendererListener): void {
@@ -258,6 +261,26 @@ describe("desktop preload browser API", () => {
     });
   });
 
+  it("requires a user gesture for read-only Spotlight verification", async () => {
+    const userActivation = { isActive: false };
+    vi.stubGlobal("navigator", { userActivation });
+
+    try {
+      expect(await api.browser.verifyMacosSpotlight?.(["/tmp"])).toBe(
+        "unavailable",
+      );
+      const channel = "omnyo-desktop:browser:verify-macos-spotlight";
+      expect(electronMock.invokeCalls).not.toContain(channel);
+      userActivation.isActive = true;
+      expect(await api.browser.verifyMacosSpotlight?.(["/tmp"])).toBe(
+        "verified",
+      );
+      expect(electronMock.invokeCalls).toContain(channel);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("exposes only the typed browser commands and forwards them over fixed channels", async () => {
     const attachRequest = {
       threadId: "thread-1",
@@ -335,6 +358,7 @@ describe("desktop preload browser API", () => {
       "startMacosSpotlightFoldersDrag",
       "stop",
       "stopFindInPage",
+      "verifyMacosSpotlight",
     ]);
     expect(api.browser).not.toHaveProperty("send");
     expect(api.browser).not.toHaveProperty("invoke");

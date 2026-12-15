@@ -186,9 +186,11 @@ export function defaultIsExecutable(filePath: string): boolean {
   }
 }
 
-function resolveFullDiskAccessStatus(
-  homeDir: string,
-  probePath: (targetPath: string) => FullDiskAccessPathProbeResult,
+export function resolveFullDiskAccessStatus(
+  homeDir = homedir(),
+  probePath: (
+    targetPath: string,
+  ) => FullDiskAccessPathProbeResult = defaultProbePath,
 ): MacosFullDiskAccessStatus {
   const probeTargets = [
     "/Library/Application Support/com.apple.TCC/TCC.db",

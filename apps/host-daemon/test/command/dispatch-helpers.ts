@@ -1,3 +1,4 @@
+import { pluginHostArtifactCacheDir } from "../../src/plugin-host-artifact-cache.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -657,9 +658,7 @@ export function dispatchTestRuntimeBridgeLaunch(
       kind: "artifact",
       digest: DISPATCH_TEST_ARTIFACT_DIGEST,
       artifactPath: path.join(
-        dataDir,
-        "plugin-host-artifacts",
-        "provider-pi",
+        pluginHostArtifactCacheDir(dataDir, "provider-pi"),
         DISPATCH_TEST_ARTIFACT_DIGEST,
         "host.mjs",
       ),

@@ -196,6 +196,19 @@ export function computeMacosGuidanceBounds({
   };
 }
 
+type GuidancePane = OmnyoDesktopMacosPrivacyPane | "spotlight";
+
+function guidanceMeta(pane: GuidancePane) {
+  return pane === "spotlight"
+    ? {
+        url: MACOS_SPOTLIGHT_SETTINGS_URL,
+        label: "Search Privacy",
+        subtitle:
+          "In Spotlight, open Search Privacy. Drop the folders into the list, then click Done.",
+      }
+    : MACOS_PRIVACY_PANE_META[pane];
+}
+
 export function renderMacosPermissionGuidanceHtml({
   pane,
   displayName = "Omnyo",
@@ -203,22 +216,26 @@ export function renderMacosPermissionGuidanceHtml({
   accent = null,
   hasAppBundle = true,
   worker = false,
+  watchingAccess = false,
 }: {
-  pane: OmnyoDesktopMacosPrivacyPane;
+  pane: GuidancePane;
   displayName?: string;
   iconDataUrl?: string;
   accent?: OmnyoDesktopWindowState["systemAccent"];
   hasAppBundle?: boolean;
   worker?: boolean;
+  watchingAccess?: boolean;
 }): string {
-  const meta = MACOS_PRIVACY_PANE_META[pane];
+  const meta = guidanceMeta(pane);
   const safeName = escapeHtmlText(displayName);
   const safePaneLabel = escapeHtmlText(meta.label);
 
   const safeSubtitle = escapeHtmlText(
-    worker
-      ? "Drag Omnyo into the list, then turn it on. If it’s already listed, just turn it on."
-      : meta.subtitle,
+    worker && watchingAccess
+      ? "Drag Omnyo into the list if needed, then turn it on. Setup continues automatically."
+      : worker
+        ? "Drag Omnyo into the list, then turn it on. If it’s already listed, just turn it on."
+        : meta.subtitle,
   );
 
   const iconMarkup = iconDataUrl.startsWith("data:image/")
@@ -230,7 +247,7 @@ export function renderMacosPermissionGuidanceHtml({
         ${iconMarkup}
         <div class="tile-meta">
           <div class="tile-name">${safeName}</div>
-          <div class="tile-hint">Drag this app</div>
+          <div class="tile-hint">${pane === "spotlight" ? "Drag to the list" : "Drag this app"}</div>
         </div>
         <svg class="grip" width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
           <line x1="1" y1="2" x2="9" y2="2" />
@@ -485,12 +502,12 @@ export function renderMacosPermissionGuidanceHtml({
       </svg>
     </div>
     <div class="copy">
-      <div class="title">${worker ? safePaneLabel : `Drag ${safeName} into ${safePaneLabel}`}</div>
+      <div class="title">${worker || pane === "spotlight" ? safePaneLabel : `Drag ${safeName} into ${safePaneLabel}`}</div>
       <div class="subtitle">${safeSubtitle}</div>
       ${
-        hasAppBundle
+        hasAppBundle && pane !== "spotlight"
           ? `<div class="${worker ? "panel-actions" : "finder-row"}">
-            ${worker ? '<button type="button" class="check-btn" data-action="check">Check access</button>' : ""}
+            ${worker && !watchingAccess ? '<button type="button" class="check-btn" data-action="check">Check access</button>' : ""}
             <button type="button" class="finder-btn" data-action="reveal">Show in Finder</button>
           </div>`
           : ""
@@ -505,7 +522,7 @@ export function renderMacosPermissionGuidanceHtml({
 
 export interface MacosPermissionGuidanceController {
   openSettingsWithGuidance(pane: OmnyoDesktopMacosPrivacyPane): void;
-  openSpotlightSettings(): boolean;
+  openSpotlightSettings(paths?: readonly string[]): boolean;
   startAppBundleDrag(sender: WebContents): boolean;
   startSpotlightFoldersDrag(
     sender: WebContents,
@@ -522,14 +539,17 @@ export function createMacosPermissionGuidanceController({
   preloadPath,
   iconPath,
   onWorkerPanelClosed,
+  watchingAccess = false,
   logWarning,
 }: {
   preloadPath: string;
   iconPath: string;
   onWorkerPanelClosed?: (result: WorkerPanelResult) => void;
+  watchingAccess?: boolean;
   logWarning?: (message: string) => void;
 }): MacosPermissionGuidanceController {
   let guidanceWindow: BrowserWindow | null = null;
+  let panelPane: GuidancePane | null = null;
   let cleanupListeners: (() => void) | null = null;
 
   function loadDragIcon(): { image: NativeImage; dataUrl: string } {
@@ -582,12 +602,16 @@ export function createMacosPermissionGuidanceController({
     }
   }
 
-  function openSpotlightSettings(): boolean {
+  function openSpotlightSettings(paths?: readonly string[]): boolean {
     if (process.platform !== "darwin") {
       return false;
     }
 
-    void shell.openExternal(MACOS_SPOTLIGHT_SETTINGS_URL);
+    if (paths?.length) {
+      openSettingsWithGuidance("spotlight", paths);
+    } else {
+      void shell.openExternal(MACOS_SPOTLIGHT_SETTINGS_URL);
+    }
 
     return true;
   }
@@ -659,14 +683,26 @@ export function createMacosPermissionGuidanceController({
     win.setBounds(bounds);
   }
 
-  function openSettingsWithGuidance(pane: OmnyoDesktopMacosPrivacyPane): void {
+  function openSettingsWithGuidance(
+    pane: GuidancePane,
+    paths?: readonly string[],
+  ): void {
     if (process.platform !== "darwin") {
       return;
     }
 
-    const meta = MACOS_PRIVACY_PANE_META[pane];
+    const meta = guidanceMeta(pane);
 
-    const bundle = resolveMacosAppBundleForDrag();
+    if (pane === "spotlight" || panelPane !== pane) dismiss();
+    panelPane = pane;
+
+    const bundle = paths
+      ? {
+          displayName:
+            paths.length === 1 ? "1 folder" : `${paths.length} folders`,
+        }
+      : resolveMacosAppBundleForDrag();
+
     const { dataUrl } = loadDragIcon();
 
     const html = renderMacosPermissionGuidanceHtml({
@@ -676,6 +712,7 @@ export function createMacosPermissionGuidanceController({
       accent: readSystemAccent(),
       hasAppBundle: bundle !== null,
       worker: !!onWorkerPanelClosed,
+      watchingAccess,
     });
 
     const showPanel = (target: BrowserWindow) =>
@@ -702,6 +739,13 @@ export function createMacosPermissionGuidanceController({
 
     const win = new BrowserWindow({
       ...bounds,
+      ...(paths
+        ? {
+            x: display.workArea.x + 12,
+            y:
+              display.workArea.y + display.workArea.height - bounds.height - 12,
+          }
+        : {}),
       type: "panel",
       frame: false,
       transparent: true,
@@ -753,7 +797,10 @@ export function createMacosPermissionGuidanceController({
         return;
       }
 
-      if (!startAppBundleDrag(event.sender) && onWorkerPanelClosed) failed();
+      if (paths) {
+        if (!startSpotlightFoldersDrag(event.sender, paths)) failed();
+      } else if (!startAppBundleDrag(event.sender) && onWorkerPanelClosed)
+        failed();
     };
 
     const handleReveal = (event: IpcMainEvent) => {
@@ -761,7 +808,7 @@ export function createMacosPermissionGuidanceController({
         return;
       }
 
-      revealAppBundle();
+      if (!paths) revealAppBundle();
     };
 
     const handleDismiss = (event: IpcMainEvent, action?: unknown) => {
@@ -814,7 +861,14 @@ export function createMacosPermissionGuidanceController({
     win.once("ready-to-show", showOnce);
     win.webContents.once("did-finish-load", showOnce);
 
+    const timeout = paths
+      ? setTimeout(() => {
+          if (guidanceWindow === win) dismiss();
+        }, 120_000)
+      : undefined;
+
     win.on("closed", () => {
+      clearTimeout(timeout);
       removeListeners();
 
       if (cleanupListeners === removeListeners) {

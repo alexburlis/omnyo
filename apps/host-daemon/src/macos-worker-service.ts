@@ -20,8 +20,10 @@ import {
   standaloneBundle,
 } from "./macos-permissions.js";
 import {
-  bundle,
-  executable,
+  bundleForMode,
+  currentMode,
+  executableForMode,
+  type MacInstallMode,
   standaloneIdentifier,
   verifyWorkerApp,
 } from "./macos-worker-app.js";
@@ -52,6 +54,7 @@ export function prepareWorkerSwitch(
   content: string,
   prefix: string,
   node: string,
+  mode: MacInstallMode = currentMode,
 ) {
   const label = labelFor(profile);
   const parsed = parseLaunchdPlist(content);
@@ -63,11 +66,30 @@ export function prepareWorkerSwitch(
 
   const env = parsed?.environment;
   const args = parsed?.programArguments;
-  const wrapped = args?.[0] === executable;
-  const native = bundle === standaloneBundle;
+  const source = args?.[0];
+
+  const wrapped =
+    source === executableForMode("desktop") ||
+    source === executableForMode("worker");
+
+  const native =
+    source === executableForMode("worker") ||
+    (!wrapped && currentMode === "worker");
+
+  const legacySupervisor = join(profile.dataDir, "bin/launchd-supervisor.mjs");
+
+  const existingSupervisor =
+    args?.[1] === legacySupervisor ? legacySupervisor : supervisor;
+
+  const associated = /<key>\s*AssociatedBundleIdentifiers\s*<\/key>/u.test(
+    content,
+  );
+
+  const workerAssociation =
+    /<key>AssociatedBundleIdentifiers<\/key>\s*<string>dev\.omnyo\.worker<\/string>/u;
 
   const expected = [
-    ...(wrapped ? [executable, supervisor, "--"] : []),
+    ...(wrapped ? [source, existingSupervisor, "--"] : []),
     node,
     join(prefix, "bin/omnyo-app"),
     "host-daemon",
@@ -83,6 +105,9 @@ export function prepareWorkerSwitch(
     !args ||
     !env ||
     parsed.unitName !== label ||
+    (associated && (!wrapped || !native || !workerAssociation.test(content))) ||
+    (wrapped && !native && env.ELECTRON_RUN_AS_NODE !== "1") ||
+    (!wrapped && env.ELECTRON_RUN_AS_NODE !== undefined) ||
     env.OMNYO_DATA_DIR !== profile.dataDir ||
     env.OMNYO_APP_NPM_PREFIX !== prefix ||
     (env.OMNYO_MACOS_APP_BUNDLE !== undefined &&
@@ -104,15 +129,47 @@ export function prepareWorkerSwitch(
   )
     throw new Error("Unrecognized worker service");
 
-  return rewriteLaunchAgentPlistForOmnyoApp({
-    plistContent: content,
-    appExecutable: executable,
-    supervisorPath: supervisor,
-    ...(native && { nativeBundleIdentifier: standaloneIdentifier }),
+  let plistContent = content;
+
+  if (mode === "worker") {
+    plistContent = content.replace(
+      /<key>ELECTRON_RUN_AS_NODE<\/key>\s*<string>1<\/string>/u,
+      "",
+    );
+
+    if (/<key>\s*ELECTRON_RUN_AS_NODE\s*<\/key>/u.test(plistContent))
+      throw new Error("Unrecognized Electron service");
+  } else {
+    plistContent = content
+      .replace(workerAssociation, "")
+      .replace(
+        /<key>OMNYO_MACOS_APP_BUNDLE<\/key>\s*<string>\/Applications\/OmnyoWorker\.app<\/string>/u,
+        "",
+      );
+
+    if (
+      /<key>\s*(?:AssociatedBundleIdentifiers|OMNYO_MACOS_APP_BUNDLE)\s*<\/key>/u.test(
+        plistContent,
+      )
+    )
+      throw new Error("Unrecognized worker ownership");
+  }
+
+  const plan = rewriteLaunchAgentPlistForOmnyoApp({
+    plistContent,
+    appExecutable: executableForMode(mode),
+    supervisorPath:
+      mode === "worker" && native && wrapped ? existingSupervisor : supervisor,
+    ...(mode === "worker" && { nativeBundleIdentifier: standaloneIdentifier }),
   });
+
+  return { ...plan, changed: plan.content !== content, source };
 }
 
-export async function inspectWorkerService(profile: WorkerProfile) {
+export async function inspectWorkerService(
+  profile: WorkerProfile,
+  mode: MacInstallMode,
+) {
   const label = labelFor(profile);
   const prefix = join(await realpath(profile.dataDir), "npm");
   const root = join(prefix, "lib/node_modules/omnyo-app");
@@ -138,20 +195,30 @@ export async function inspectWorkerService(profile: WorkerProfile) {
   )
     throw new Error("Worker login item ownership changed");
   const before = await readFile(path, "utf8");
-  const plan = prepareWorkerSwitch(profile, before, prefix, process.execPath);
+  const executable = executableForMode(mode);
+
+  const plan = prepareWorkerSwitch(
+    profile,
+    before,
+    prefix,
+    process.execPath,
+    mode,
+  );
+
   const target = `gui/${profile.uid}/${label}`;
 
   const [identity, service, signedSupervisor] = await Promise.all([
     verifyWorkerRuntimeIdentity(root, await readRuntimeIdentity(root)),
     run("/bin/launchctl", ["print", target], { timeout: 5000 }),
-    verifyWorkerApp(),
+    verifyWorkerApp(bundleForMode(mode)),
   ]);
 
   if (identity.hostDaemonProtocolVersion !== HOST_DAEMON_PROTOCOL_VERSION)
     throw new Error("Incompatible worker runtime");
 
   if (signedSupervisor.kind === "native") {
-    await run(executable, ["status", profile.hostId], { timeout: 30_000 });
+    if (plan.source !== executableForMode("desktop"))
+      await run(executable, ["status", profile.hostId], { timeout: 30_000 });
   } else if (
     !identity.files.some(
       (f) =>
@@ -185,10 +252,7 @@ export async function inspectWorkerService(profile: WorkerProfile) {
     cursor = parents.get(cursor)?.parent ?? "0";
   const current = parents.get(pid)?.executable;
 
-  if (
-    cursor !== pid ||
-    (current !== process.execPath && current !== executable)
-  )
+  if (cursor !== pid || !current || current !== plan.source)
     throw new Error("Running service belongs to a different process");
 
   return {
@@ -196,6 +260,7 @@ export async function inspectWorkerService(profile: WorkerProfile) {
     label,
     before,
     after: plan.content,
+    executable,
     pid,
     active:
       !plan.changed &&
@@ -271,7 +336,7 @@ export async function startWorkerSwitch(
       workerDigest(plan.before),
       workerDigest(plan.after),
       plan.pid,
-      executable,
+      plan.executable,
     ],
     env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
     logPath: join(dir, "restart.log"),
