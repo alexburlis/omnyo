@@ -102,6 +102,31 @@ const unexpected: ProviderErrorInfo = {
 };
 
 describe("terminal provider diagnostics", () => {
+  it("classifies an otherwise unknown HTTP 404 from the inbox sweep", async () => {
+    const capture = vi
+      .spyOn(reporting, "captureProcessError")
+      .mockImplementation(() => {});
+
+    await withTestHarness(async (harness) => {
+      seedFailure(harness, {
+        category: "unknown",
+        providerCode: "NOT_FOUND",
+        httpStatusCode: 404,
+      });
+      captureDueProviderFailures(harness.db);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(capture.mock.calls[0]?.[1]?.diagnostic).toMatchObject({
+        operation: "provider-request",
+        failureClass: "upstream-rejected",
+        failureCode: "provider_not_found",
+        providerCategory: "not_found",
+        status: 404,
+        outcome: "terminal",
+        retryable: false,
+      });
+    });
+  });
+
   it("excludes the retired Claude pool response while reporting other conflicts", async () => {
     const capture = vi
       .spyOn(reporting, "captureProcessError")
