@@ -1,11 +1,17 @@
 import { eq } from "drizzle-orm";
 import { createTerminalSession, hosts } from "@omnyo/db";
 import { INBOX_CALLER_THREAD_HEADER } from "@omnyo/domain";
-import type { HostDaemonOnlineRpcRequestMessage } from "@omnyo/host-daemon-contract";
+import type {
+  HostDaemonOnlineRpcRequestMessage,
+  HostDaemonOnlineRpcResult,
+} from "@omnyo/host-daemon-contract";
 import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
 import { describe, expect, it } from "vitest";
 import { registerPreview } from "../../src/services/previews/managed-previews.js";
-import { registerHostRpcResponder } from "../helpers/host-rpc.js";
+import {
+  registerHostRpcResponder,
+  type HostRpcHandlerResult,
+} from "../helpers/host-rpc.js";
 import { readJson } from "../helpers/json.js";
 import { seedPrimaryHost, seedThreadFixture } from "../helpers/seed.js";
 import {
@@ -14,7 +20,7 @@ import {
   type TestAppHarness,
 } from "../helpers/test-app.js";
 
-const READ_RESULT = {
+const READ_RESULT: HostDaemonOnlineRpcResult<"host.read_file"> = {
   path: "/notes/secret.txt",
   content: "ok",
   contentEncoding: "utf8",
@@ -22,13 +28,13 @@ const READ_RESULT = {
   modifiedAtMs: 1234,
   sha256: "b".repeat(64),
   sizeBytes: 2,
-} as const;
+};
 
-const DIRECTORY_RESULT = {
+const DIRECTORY_RESULT: HostDaemonOnlineRpcResult<"host.browse_directory"> = {
   directory: "/notes",
   parent: "/",
   entries: [],
-} as const;
+};
 
 function jsonPost(
   path: string,
@@ -79,18 +85,24 @@ function setupTwoHosts(harness: TestAppHarness) {
   const handleRpc = (
     bucket: HostDaemonOnlineRpcRequestMessage["command"][],
   ) => ({
-    handle: ({ command }: HostDaemonOnlineRpcRequestMessage) => {
+    handle: ({
+      command,
+    }: HostDaemonOnlineRpcRequestMessage): HostRpcHandlerResult => {
       bucket.push(command);
 
       if (command.type === "host.read_file") {
-        return { ok: true as const, result: READ_RESULT };
+        return { ok: true, result: READ_RESULT };
       }
 
       if (command.type === "host.browse_directory") {
-        return { ok: true as const, result: DIRECTORY_RESULT };
+        return { ok: true, result: DIRECTORY_RESULT };
       }
 
-      return { ok: true as const, result: { ok: true } };
+      return {
+        ok: false,
+        errorCode: "unexpected_rpc",
+        errorMessage: `Unexpected RPC ${command.type}`,
+      };
     },
   });
 
