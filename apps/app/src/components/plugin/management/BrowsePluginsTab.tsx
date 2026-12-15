@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { prefersReducedMotion } from "@omnyo/shared-ui/motion";
+import { finishInitialCatalogFrame } from "@/lib/initial-catalog-frame";
 import { appToast } from "@/components/ui/app-toast";
 import { OmnyoLogo } from "@/components/ui/omnyo-logo";
 import { OpenPluginGuideButton } from "./OpenPluginGuideButton";
@@ -374,9 +375,14 @@ function BrowseShelves({
   const deferShelves = !showAllShelves && shelves.length > INITIAL_SHELF_COUNT;
 
   useEffect(() => {
-    if (!deferShelves) return;
+    if (!deferShelves) {
+      finishInitialCatalogFrame();
+
+      return;
+    }
 
     const frame = requestAnimationFrame(() => {
+      finishInitialCatalogFrame();
       setShowAllShelves(true);
     });
 

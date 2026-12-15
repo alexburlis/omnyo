@@ -12,6 +12,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { StrictMode } from "react";
+import {
+  afterInitialCatalogFrame,
+  beginInitialCatalogFrame,
+} from "@/lib/initial-catalog-frame";
 import { appToast } from "@/components/ui/app-toast";
 import {
   pluginCatalogSearchQueryKey,
@@ -272,9 +276,15 @@ describe("BrowsePluginsTab", () => {
       "Open Plugin 2 details",
     ]);
 
+    beginInitialCatalogFrame();
+    const read = vi.fn(async () => {});
+    const pending = afterInitialCatalogFrame(read);
+    expect(read).not.toHaveBeenCalled();
     await act(async () => {
       for (const callback of frames.splice(0)) callback(performance.now());
     });
+    expect(read).toHaveBeenCalledOnce();
+    await pending;
 
     const last = await screen.findByRole("button", {
       name: "Open Plugin 7 details",

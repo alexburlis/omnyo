@@ -143,6 +143,7 @@ import {
   preloadPluginsRouteModules,
 } from "./lib/route-intent-preload";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { beginInitialCatalogFrame } from "./lib/initial-catalog-frame";
 import { markStartupChatRendered } from "./lib/startup-settled";
 
 function OwnerOnlyGlobalHosts() {
@@ -180,6 +181,7 @@ if (typeof window !== "undefined") {
   }
 
   if (matchPath(PLUGINS_ROUTE_PATH, window.location.pathname) !== null) {
+    if (window.location.search === "") beginInitialCatalogFrame();
     void trackCriticalLoad(preloadPluginsRouteModules());
     void preloadInitialPluginCatalog();
   }
