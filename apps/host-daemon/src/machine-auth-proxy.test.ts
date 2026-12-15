@@ -926,6 +926,69 @@ describe("startMachineAuthProxy", () => {
     await expect(response.text()).resolves.toBe("created");
   });
 
+  it("forwards the first cold chunk before the caller finishes uploading", async () => {
+    const first = codexHistory("session");
+    const body = Buffer.from(first.bytes);
+    let start!: () => void;
+
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+
+    const port = await listen(
+      http.createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk: Buffer) => {
+          chunks.push(chunk);
+          start();
+        });
+        request.on("end", () => {
+          response
+            .writeHead(Buffer.concat(chunks).equals(body) ? 200 : 400, {
+              [HISTORY_HEADER]: historyAck(first),
+            })
+            .end();
+        });
+      }),
+    );
+
+    const proxy = await startMachineAuthProxy({
+      serverHeaders: {},
+      serverUrl: "http://127.0.0.1:" + port,
+    });
+
+    proxies.push(proxy);
+
+    const req = http.request(proxy.serverUrl + responsesPath, {
+      method: "POST",
+      headers: {
+        "x-omnyo-account-pool-token": "test-session",
+        "content-type": "application/json",
+        "content-length": body.length,
+      },
+    });
+
+    const completed = once(req, "response");
+    req.write(body.subarray(0, 4096));
+
+    const timer = setTimeout(
+      () => req.destroy(new Error("first chunk stalled")),
+      1500,
+    );
+
+    try {
+      const [[response]] = await Promise.all([
+        completed,
+        started.then(() => req.end(body.subarray(4096))),
+      ]);
+
+      response.resume();
+      expect(response.statusCode).toBe(200);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   it("reuses acknowledged Codex history and sends the original body once after a cache miss", async () => {
     let cached: HistoryEntry | undefined;
     const received: HistoryEntry[] = [];
@@ -988,7 +1051,7 @@ describe("startMachineAuthProxy", () => {
       "x-omnyo-connect-machine": "bbcm_machine",
     });
     expect(delta?.headers["content-encoding"]).toBeUndefined();
-    expect(delta?.body.length).toBeLessThan(second.bytes.length / 2);
+    expect(delta?.body.length).toBeLessThan(256);
     expect(retry?.headers["content-encoding"]).toBe("identity");
     expect(retry?.body).toEqual(Buffer.from(third.bytes));
   });

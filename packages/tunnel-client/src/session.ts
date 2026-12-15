@@ -801,6 +801,20 @@ export class TunnelSession {
 
     if (this.options.tunnel.readyState !== NodeWebSocket.OPEN) return;
 
+    // INVARIANT: The waiting queue is smaller than one legal WebSocket frame.
+    if (
+      this.highQueue.length === 0 &&
+      this.controlQueue.length === 0 &&
+      (this.options.tunnel.bufferedAmount ?? 0) <
+        WS_SEND_BUFFER_HIGH_WATER_BYTES
+    ) {
+      this.sendRaw(data, byteLength, options?.compress ?? true);
+
+      if (this.bulkQueues.size > 0) this.flushOutbound();
+
+      return;
+    }
+
     if (
       streamId !== null &&
       options?.isCloseStream !== true &&
@@ -1477,11 +1491,7 @@ export class TunnelSession {
         return;
       }
 
-      const payload = isBinary
-        ? new Uint8Array(data)
-        : new Uint8Array(Buffer.from(data.toString()));
-
-      if (payload.byteLength > MAX_WS_DATA_BYTES) {
+      if (data.byteLength > MAX_WS_DATA_BYTES) {
         this.forgetWsStream(frame.streamId, stream);
         safeCloseWs(socket, MESSAGE_TOO_BIG_CODE, "message too big");
         this.send({
@@ -1498,7 +1508,7 @@ export class TunnelSession {
         type: "ws-data",
         streamId: frame.streamId,
         isBinary,
-        data: payload,
+        data,
       });
 
       if (

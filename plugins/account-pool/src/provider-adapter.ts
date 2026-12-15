@@ -12,6 +12,7 @@ import {
   parseRetryAfterMilliseconds,
   retryAfterMilliseconds,
 } from "./quota.js";
+import type { CodexMeasurement } from "./request-body.js";
 import type { AccountStore, QuotaStore } from "./store.js";
 
 const OAUTH_REFRESH_TIMEOUT_MS = 15_000;
@@ -112,6 +113,7 @@ export interface ProviderAdapter {
     family: ModelFamily;
     model: string | null;
     serviceTier: string | null;
+    measurement?: CodexMeasurement | null;
     affinityId: string | null;
     parentAffinityId: string | null;
   };

@@ -11,6 +11,7 @@ import {
   HISTORY_HEADER,
   HISTORY_MISS,
   HISTORY_OFFER,
+  HISTORY_PACKED,
   HISTORY_ROUTE,
   RESPONSES_ROUTE,
 } from "./history.js";
@@ -7399,7 +7400,22 @@ it.each(["identity", "zstd"])(
     expect(corrupt.headers.get(HISTORY_HEADER)).toBe(HISTORY_MISS);
     expect(received).toHaveLength(1);
 
-    const valid = await send(HISTORY_ROUTE, patch, encodingHeaders);
+    const packedHeaders = {
+      ...encodingHeaders,
+      [HISTORY_HEADER]: HISTORY_PACKED,
+    };
+
+    const invalidPacked = await send(HISTORY_ROUTE, patch, packedHeaders);
+    expect(invalidPacked.status).toBe(409);
+    expect(invalidPacked.headers.get(HISTORY_HEADER)).toBe(HISTORY_MISS);
+    expect(received).toHaveLength(1);
+
+    const valid = await send(
+      HISTORY_ROUTE,
+      zstdCompressSync(patch),
+      packedHeaders,
+    );
+
     expect(valid.status).toBe(200);
     expect(valid.headers.get(HISTORY_HEADER)).toBe(historyAck(warm));
     expect(await valid.text()).toBe("event: done\ndata: {}\n\n");

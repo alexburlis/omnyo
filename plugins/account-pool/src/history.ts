@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
-import { zstdCompress, zstdDecompress } from "node:zlib";
+import { constants, zstdCompress, zstdDecompress } from "node:zlib";
 
 const compress = promisify(zstdCompress);
 
@@ -14,7 +14,9 @@ export const HISTORY_HEADER = "x-omnyo-history";
 
 export const HISTORY_ENCODING_HEADER = "x-omnyo-history-encoding";
 
-export const HISTORY_OFFER = "offer-v1";
+export const HISTORY_OFFER = "offer-v2";
+
+export const HISTORY_PACKED = "patch-zstd-v2";
 
 export const HISTORY_MISS = "miss-v1";
 
@@ -25,6 +27,11 @@ export const MAX_HISTORY_PATCH_BYTES = 16 * 1024 * 1024;
 const ZSTD_LIMITS = {
   maxOutputLength: MAX_HISTORY_BYTES,
   chunkSize: 256 * 1024,
+};
+
+const FAST_ZSTD = {
+  ...ZSTD_LIMITS,
+  params: { [constants.ZSTD_c_compressionLevel]: 1 },
 };
 
 const CACHE_BYTES = 64 * 1024 * 1024;
@@ -83,14 +90,14 @@ export async function historyToWire(
   if (encoding?.toLowerCase() !== "zstd") return entry.bytes;
 
   try {
-    return await compress(entry.bytes, ZSTD_LIMITS);
+    return await compress(entry.bytes, FAST_ZSTD);
   } catch {
     return null;
   }
 }
 
 export function historyAck(entry: HistoryEntry): string {
-  return "ack-v1=" + entry.digest;
+  return "ack-v2=" + entry.digest;
 }
 
 export class HistoryCache {
@@ -99,6 +106,9 @@ export class HistoryCache {
     { entry: HistoryEntry; timer: NodeJS.Timeout }
   >();
   private size = 0;
+
+  /** Reserve time between insertion, receiving the ACK and the next upload. */
+  constructor(private readonly side: "sender" | "receiver" = "receiver") {}
 
   get(key: string): HistoryEntry | undefined {
     return this.entries.get(key)?.entry;
@@ -118,7 +128,10 @@ export class HistoryCache {
       this.delete(oldest.value);
     }
 
-    const timer = setTimeout(() => this.delete(key), CACHE_TTL_MS).unref();
+    const lifetime =
+      this.side === "sender" ? CACHE_TTL_MS - 20_000 : CACHE_TTL_MS;
+
+    const timer = setTimeout(() => this.delete(key), lifetime).unref();
     this.entries.set(key, { entry, timer });
     this.size += entry.bytes.byteLength;
   }
@@ -188,7 +201,11 @@ export function encodeHistory(
 
   for (const anchor of [4096, 64 * 1024, 128 * 1024, 256 * 1024]) {
     if (anchor + 64 > previous.length) break;
-    const at = window.indexOf(previous.subarray(anchor, anchor + 64));
+    const sample = previous.subarray(anchor, anchor + 64);
+
+    const at = window.subarray(anchor, anchor + 64).equals(sample)
+      ? anchor
+      : window.indexOf(sample);
 
     if (at < 0) continue;
     const left = matchingBytes(previous, next, anchor, at, true);
@@ -254,4 +271,45 @@ export function decodeHistory(
   return restored.digest === data.toString("hex", 44, HEADER_BYTES)
     ? restored
     : null;
+}
+
+export interface HistoryPatch {
+  body: Buffer;
+  compressed: boolean;
+}
+
+/** Decoded patch literals include base64 even on a Zstd request. */
+export async function packHistory(patch: Buffer): Promise<HistoryPatch> {
+  if (patch.length >= 1024) {
+    try {
+      const body = await compress(patch, FAST_ZSTD);
+
+      if (body.length < patch.length) return { body, compressed: true };
+    } catch {
+      // INVARIANT: The uncompressed patch already fits the route limit.
+    }
+  }
+
+  return { body: patch, compressed: false };
+}
+
+export async function unpackHistory(
+  base: HistoryEntry | undefined,
+  body: Uint8Array,
+  compressed: boolean,
+): Promise<HistoryEntry | null> {
+  if (!base || body.byteLength > MAX_HISTORY_PATCH_BYTES) return null;
+
+  if (!compressed) return decodeHistory(base, body);
+
+  try {
+    const patch = await decompress(body, {
+      ...ZSTD_LIMITS,
+      maxOutputLength: MAX_HISTORY_PATCH_BYTES,
+    });
+
+    return decodeHistory(base, patch);
+  } catch {
+    return null;
+  }
 }

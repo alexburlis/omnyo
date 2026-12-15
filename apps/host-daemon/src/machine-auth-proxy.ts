@@ -12,6 +12,9 @@ import { SHARED_PROVIDER_BASE_PATH } from "@omnyo/host-daemon-contract";
 import {
   eligibleHistorySize,
   encodeHistory,
+  packHistory,
+  HISTORY_PACKED,
+  type HistoryPatch,
   HistoryCache,
   historyAck,
   historyFromWire,
@@ -213,17 +216,47 @@ async function bufferedRequestBody(
   return Buffer.concat(chunks, size);
 }
 
-interface HistoryUpload {
-  scope: string;
-  entry: HistoryEntry;
-  patch: Buffer | null;
+type HistoryUpload =
+  | {
+      kind: "seed";
+      scope: string;
+      length: number;
+      entry?: Promise<HistoryEntry | null>;
+    }
+  | {
+      kind: "buffered";
+      scope: string;
+      entry: HistoryEntry;
+      patch: HistoryPatch | null;
+    };
+
+/** Observe the first upload under pipe() backpressure and seed only a complete body. */
+function captureSeed(
+  request: IncomingMessage,
+  seed: Extract<HistoryUpload, { kind: "seed" }>,
+): void {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  request.on("data", (chunk: Buffer) => {
+    size += chunk.length;
+
+    if (size <= seed.length) chunks.push(chunk);
+  });
+  request.once("end", () => {
+    if (request.complete && size === seed.length)
+      seed.entry = historyFromWire(
+        Buffer.concat(chunks, size),
+        request.headers["content-encoding"],
+      );
+    chunks.length = 0;
+  });
 }
 
 async function prepareHistory(
   request: IncomingMessage,
   state: ProxyHistory,
   response: ServerResponse,
-): Promise<{ body: Buffer; history?: HistoryUpload } | undefined> {
+): Promise<{ body?: Buffer; history?: HistoryUpload } | undefined> {
   const token = request.headers["x-omnyo-account-pool-token"];
   const encoding = request.headers["content-encoding"];
   const normalizedEncoding = encoding?.trim().toLowerCase();
@@ -247,21 +280,28 @@ async function prepareHistory(
 
   state.uploads.add(response);
   response.once("close", () => state.uploads.delete(response));
+  const scope = historyScope(token, encoding);
+
+  if (!state.cache.get(scope))
+    return { history: { kind: "seed", scope, length } };
+
   const body = await bufferedRequestBody(request, length);
 
   if (body.length !== length) throw new Error("Incomplete request body");
-  const scope = historyScope(token, encoding);
   const entry = await historyFromWire(body, encoding);
 
   if (!entry) return { body };
+
   const base = state.cache.get(scope);
+  const patch = base ? encodeHistory(base, entry, body.length) : null;
 
   return {
     body,
     history: {
+      kind: "buffered",
       scope,
       entry,
-      patch: base ? encodeHistory(base, entry, body.length) : null,
+      patch: patch ? await packHistory(patch) : null,
     },
   };
 }
@@ -345,7 +385,7 @@ function openUpstreamRequest(
   target: URL,
   serverHeaders: Record<string, string>,
   run?: RunAuthorization,
-  history?: { patch: Buffer | null },
+  history?: { patch: HistoryPatch | null },
 ): http.ClientRequest {
   const requestFn = target.protocol === "https:" ? https.request : http.request;
 
@@ -367,14 +407,17 @@ function openUpstreamRequest(
 
   const patch = history?.patch;
 
-  if (history !== undefined) headers[HISTORY_HEADER] = HISTORY_OFFER;
+  if (history !== undefined)
+    headers[HISTORY_HEADER] = patch?.compressed
+      ? HISTORY_PACKED
+      : HISTORY_OFFER;
 
   if (patch) {
     const encoding = headers["content-encoding"];
     delete headers["content-encoding"];
 
     if (encoding !== undefined) headers[HISTORY_ENCODING_HEADER] = encoding;
-    headers["content-length"] = String(patch.length);
+    headers["content-length"] = String(patch.body.length);
   }
 
   return requestFn({
@@ -496,7 +539,8 @@ async function proxyRequest(args: {
     attempt: number,
     phase: "full" | "patch" | "fallback",
   ): void => {
-    const patch = phase === "patch" ? (history?.patch ?? null) : null;
+    const patch =
+      phase === "patch" && history?.kind === "buffered" ? history.patch : null;
 
     if (args.response.destroyed) return;
 
@@ -518,7 +562,7 @@ async function proxyRequest(args: {
     );
 
     upstream = current;
-    current.once("response", (upstreamResponse) => {
+    current.once("response", async (upstreamResponse) => {
       const status = upstreamResponse.statusCode ?? 502;
       const headers = upstreamResponse.headers;
       const marker = headers[HISTORY_HEADER];
@@ -535,12 +579,19 @@ async function proxyRequest(args: {
       }
 
       if (history !== undefined && cache !== undefined) {
-        if (
-          status >= 200 &&
-          status < 300 &&
-          marker === historyAck(history.entry)
-        )
-          cache.set(history.scope, history.entry);
+        const entry =
+          status >= 200 && status < 300 && marker !== undefined
+            ? await history.entry
+            : null;
+
+        if (args.response.destroyed || upstream !== current) {
+          upstreamResponse.destroy();
+
+          return;
+        }
+
+        if (entry && marker === historyAck(entry))
+          cache.set(history.scope, entry);
         else cache.delete(history.scope);
 
         if (patch !== null && status === 409 && marker === HISTORY_MISS) {
@@ -590,13 +641,16 @@ async function proxyRequest(args: {
       ) {
         current.destroy();
         args.response.writeHead(403).end();
-      } else if (patch !== null) current.end(patch);
+      } else if (patch !== null) current.end(patch.body);
       else if (bufferedBody !== undefined) current.end(bufferedBody);
-      else args.request.pipe(current);
+      else {
+        if (history?.kind === "seed") captureSeed(args.request, history);
+        args.request.pipe(current);
+      }
     });
   };
 
-  forward(1, history?.patch ? "patch" : "full");
+  forward(1, history?.kind === "buffered" && history.patch ? "patch" : "full");
 }
 
 function proxyUpgrade(args: {
@@ -741,7 +795,10 @@ export async function startMachineAuthProxy(
 
   const history =
     run === undefined
-      ? { cache: new HistoryCache(), uploads: new Set<ServerResponse>() }
+      ? {
+          cache: new HistoryCache("sender"),
+          uploads: new Set<ServerResponse>(),
+        }
       : undefined;
 
   const server = http.createServer(

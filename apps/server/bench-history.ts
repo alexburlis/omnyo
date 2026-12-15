@@ -6,12 +6,28 @@ import { cpus, loadavg } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import Database from "better-sqlite3";
+import { WebSocket } from "ws";
+import { TunnelSession } from "@omnyo/tunnel-client";
+import { PROTOCOL_VERSION } from "@omnyo/tunnel-client/contract";
+import { createTunnelRegistry } from "../relay/src/tunnel/registry.js";
+import { openRelayDatabase } from "../relay/src/db.js";
+import { DEFAULT_MAX_BUFFERED_MB } from "../relay/src/config.js";
+import { sourceMigrationDirectories } from "../relay/src/migrations.js";
+import {
+  startTunnelHarness,
+  HARNESS_ROUTING_KEY_HEADER,
+  HARNESS_OWNER_HEADER,
+} from "../relay/test/tunnel-harness.js";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import {
   HISTORY_ROUTE,
   RESPONSES_ROUTE,
 } from "../../plugins/account-pool/src/history.js";
 import { startMachineAuthProxy } from "../host-daemon/src/machine-auth-proxy.js";
+import {
+  PoolTelemetry,
+  TELEMETRY_MIGRATION,
+} from "../../plugins/account-pool/src/telemetry.js";
 import { accountPoolConfigSchema } from "../../plugins/account-pool/src/contracts.js";
 import { createHub } from "../../plugins/account-pool/src/hub.js";
 import { HUB_TOKEN_HEADER } from "../../plugins/account-pool/src/parent-pool.js";
@@ -22,6 +38,8 @@ import {
   QUOTA_MIGRATIONS,
   QuotaStore,
 } from "../../plugins/account-pool/src/store.js";
+
+const relay = process.argv.includes("--relay");
 
 const mbps = Number(process.argv[2] ?? 0);
 
@@ -34,6 +52,10 @@ const { api, harness } = createFakePluginHost({ pluginId: "account-pool" });
 const db = new Database(":memory:");
 
 for (const migration of QUOTA_MIGRATIONS) db.exec(migration);
+
+db.exec(TELEMETRY_MIGRATION);
+
+const telemetry = new PoolTelemetry(db);
 
 const accounts = new AccountStore(api.storage.kv, api.experimental_secrets);
 
@@ -72,6 +94,7 @@ let forceMiss = false;
 function receiver() {
   return createHub({
     accounts,
+    telemetry,
     hubTokens,
     quotas: new QuotaStore(db),
     affinity: new PoolAffinityStore(db),
@@ -147,10 +170,58 @@ const address = server.address();
 
 assert(address && typeof address !== "string");
 
-const proxy = await startMachineAuthProxy({
-  serverHeaders: {},
-  serverUrl: "http://127.0.0.1:" + address.port,
-});
+async function loopbackRelay(origin: string) {
+  const database = openRelayDatabase(":memory:", sourceMigrationDirectories());
+
+  const registry = createTunnelRegistry({
+    database,
+    log: { info() {}, warn: console.warn, error: console.error },
+    maxBufferedBytes: DEFAULT_MAX_BUFFERED_MB * 1024 * 1024,
+  });
+
+  const bridge = await startTunnelHarness(registry);
+  const serverUrl = "http://127.0.0.1:" + bridge.port;
+  const serverHeaders = { [HARNESS_ROUTING_KEY_HEADER]: "fixture" };
+
+  const tunnel = new WebSocket(
+    "ws://127.0.0.1:" + bridge.port + "/__tunnel?v=" + PROTOCOL_VERSION,
+    {
+      headers: { ...serverHeaders, [HARNESS_OWNER_HEADER]: "server:fixture" },
+      perMessageDeflate: false,
+    },
+  );
+
+  await once(tunnel, "open");
+
+  const session = new TunnelSession({
+    tunnel,
+    log: { warn: console.warn },
+    resolveOrigin: () => ({
+      kind: "ok",
+      resolved: { origin, publicOrigin: serverUrl },
+    }),
+  });
+
+  session.start();
+
+  return {
+    serverUrl,
+    serverHeaders,
+    async close() {
+      registry.closeAll(1001, "done");
+      await bridge.close();
+      database.close();
+    },
+  };
+}
+
+const origin = "http://127.0.0.1:" + address.port;
+
+const bridge = relay ? await loopbackRelay(origin) : undefined;
+
+const proxy = await startMachineAuthProxy(
+  bridge ?? { serverHeaders: {}, serverUrl: origin },
+);
 
 function image(bytes: number) {
   return (
@@ -193,6 +264,7 @@ console.log(
     cores: cpus().length,
     load: loadavg(),
     mbps,
+    relay,
   }),
 );
 
@@ -261,9 +333,17 @@ try {
     }
   }
 
-  console.log(JSON.stringify({ load: loadavg(), completed: true }));
+  const measurements = db
+    .prepare("SELECT count(*) as count FROM pool_measurements")
+    .get();
+
+  assert.deepEqual(measurements, { count: 96 });
+  console.log(
+    JSON.stringify({ load: loadavg(), completed: true, measurements }),
+  );
 } finally {
   await proxy.close();
+  await bridge?.close();
   server.close();
   stop.abort();
   await Promise.all(running);

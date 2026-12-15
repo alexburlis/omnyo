@@ -8,6 +8,10 @@ import {
 } from "@omnyo/plugin-sdk/provider-usage";
 import { z } from "zod";
 import type { AccountQuota } from "./contracts.js";
+import {
+  codexMeasurementSchema as requestSchema,
+  type CodexMeasurement,
+} from "./request-body.js";
 
 export const telemetryReportSchema = experimental_telemetryReportSchema;
 
@@ -43,12 +47,6 @@ const terminalSchema = z.object({
       })
       .nullish(),
   }),
-});
-
-const requestSchema = z.object({
-  model: z.string().max(200),
-  service_tier: z.string().max(80).optional(),
-  reasoning: z.object({ effort: z.string().max(80).optional() }).optional(),
 });
 
 const resultSchema = z.object({
@@ -149,18 +147,31 @@ export class PoolTelemetry {
     account: string,
     body: Uint8Array,
     headers: Headers,
+    parsed?: CodexMeasurement | null,
   ): { wrap: (response: Response) => Response; failed: () => void } | null {
-    let metadata: z.infer<typeof requestSchema>;
+    const encoding = headers.get("content-encoding");
+
+    // INVARIANT: Reuse normalized routing metadata only for identical wire semantics.
+    const reuse =
+      parsed !== undefined &&
+      (encoding === null || encoding === "identity" || encoding === "zstd");
+
+    if (reuse && parsed === null) return null;
+    let metadata: CodexMeasurement;
 
     try {
       metadata = requestSchema.parse(
-        JSON.parse(
-          new TextDecoder().decode(
-            headers.get("content-encoding") === "zstd"
-              ? zstdDecompressSync(body, { maxOutputLength: 64 * 1024 * 1024 })
-              : body,
-          ),
-        ),
+        reuse
+          ? parsed
+          : JSON.parse(
+              new TextDecoder().decode(
+                encoding === "zstd"
+                  ? zstdDecompressSync(body, {
+                      maxOutputLength: 64 * 1024 * 1024,
+                    })
+                  : body,
+              ),
+            ),
       );
     } catch {
       return null;

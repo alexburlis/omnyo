@@ -1,5 +1,6 @@
 import {
-  decodeHistory,
+  unpackHistory,
+  HISTORY_PACKED,
   HISTORY_ENCODING_HEADER,
   HISTORY_HEADER,
   HISTORY_MISS,
@@ -39,7 +40,10 @@ import {
   readHubHeaderV1,
 } from "./parent-pool.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { codexRejectionRequestDiagnostic } from "./request-body.js";
+import {
+  codexRejectionRequestDiagnostic,
+  type CodexMeasurement,
+} from "./request-body.js";
 import {
   isHostUnreachableTransportError,
   observeUpstreamResponse,
@@ -634,7 +638,7 @@ export class AccountPoolHub {
         : null;
 
     const stopped = this.stopped.signal;
-    let body: Uint8Array;
+    let wire: Uint8Array | Promise<Uint8Array | null>;
     let entry: HistoryEntry | null;
     let dispatch = request;
 
@@ -648,7 +652,13 @@ export class AccountPoolHub {
       );
 
       entry =
-        patch === null ? null : decodeHistory(this.history.get(scope), patch);
+        patch === null
+          ? null
+          : await unpackHistory(
+              this.history.get(scope),
+              patch,
+              request.headers.get(HISTORY_HEADER) === HISTORY_PACKED,
+            );
 
       if (entry === null) return historyMiss();
 
@@ -669,20 +679,29 @@ export class AccountPoolHub {
         headers,
         signal: request.signal,
       });
-      const restored = await historyToWire(entry, encoding);
-
-      if (!restored) return historyMiss();
-      body = restored;
+      wire = historyToWire(entry, encoding);
     } else {
-      body = new Uint8Array(await request.arrayBuffer());
+      wire = new Uint8Array(await request.arrayBuffer());
       entry =
         scope === null
           ? null
           : await historyFromWire(
-              body,
+              wire,
               request.headers.get("content-encoding"),
             );
     }
+
+    let parsed: ReturnType<ProviderAdapter["parseRequest"]> | undefined;
+
+    if (entry) {
+      const headers = new Headers(dispatch.headers);
+      headers.delete("content-encoding");
+      parsed = adapter.parseRequest(entry.bytes, headers);
+    }
+
+    const body = await wire;
+
+    if (!body) return historyMiss();
 
     const response = await this.forward(
       dispatch,
@@ -695,7 +714,7 @@ export class AccountPoolHub {
       identity.sessionId,
       identity.purpose === "model-list",
       bot ?? undefined,
-      entry?.bytes,
+      parsed,
     );
 
     if (scope !== null && response.ok && !stopped.aborted && entry !== null) {
@@ -2156,7 +2175,7 @@ export class AccountPoolHub {
     sessionId: string,
     isModelList = false,
     bot?: IncludedRoute,
-    decodedBody?: Uint8Array,
+    parsedHistory?: ReturnType<ProviderAdapter["parseRequest"]>,
   ): Promise<Response> {
     const signal = AbortSignal.any([request.signal, this.stopped.signal]);
 
@@ -2195,12 +2214,7 @@ export class AccountPoolHub {
         .map((account) => account.id),
     );
 
-    const parseHeaders = decodedBody
-      ? new Headers(request.headers)
-      : request.headers;
-
-    if (decodedBody) parseHeaders.delete("content-encoding");
-    const parsed = adapter.parseRequest(decodedBody ?? body, parseHeaders);
+    const parsed = parsedHistory ?? adapter.parseRequest(body, request.headers);
     const family = parsed.family;
 
     const model =
@@ -2539,6 +2553,7 @@ export class AccountPoolHub {
               selected.account,
               secret,
               adapter,
+              parsed.measurement,
             );
           } catch (error) {
             if (pacing !== null) {
@@ -3497,6 +3512,7 @@ export class AccountPoolHub {
     account: Account,
     secret: AccountSecret,
     adapter: ProviderAdapter,
+    metadata?: CodexMeasurement | null,
   ): Promise<UpstreamResult> {
     this.increment(account.id);
 
@@ -3506,12 +3522,21 @@ export class AccountPoolHub {
 
     const measurement =
       adapter.provider === "codex" && request.method === "POST"
-        ? this.options.telemetry?.start(account.id, body, request.headers)
+        ? this.options.telemetry?.start(
+            account.id,
+            body,
+            request.headers,
+            metadata,
+          )
         : null;
 
     try {
-      const upstreamBody = new ArrayBuffer(body.byteLength);
-      new Uint8Array(upstreamBody).set(body);
+      const upstreamBody =
+        body.buffer instanceof ArrayBuffer &&
+        body.byteOffset === 0 &&
+        body.byteLength === body.buffer.byteLength
+          ? body.buffer
+          : new Uint8Array(body).buffer;
 
       const url = adapter.upstreamUrl(
         request,
@@ -4305,7 +4330,11 @@ function codexHistoryScope(request: Request, routePath: string): string | null {
   if (
     (routePath !== RESPONSES_ROUTE && routePath !== HISTORY_ROUTE) ||
     request.method !== "POST" ||
-    request.headers.get(HISTORY_HEADER) !== HISTORY_OFFER ||
+    (request.headers.get(HISTORY_HEADER) !== HISTORY_OFFER &&
+      !(
+        routePath === HISTORY_ROUTE &&
+        request.headers.get(HISTORY_HEADER) === HISTORY_PACKED
+      )) ||
     request.headers
       .get("content-type")
       ?.split(";", 1)[0]

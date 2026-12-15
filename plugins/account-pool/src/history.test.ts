@@ -6,6 +6,9 @@ import {
   decodeHistory,
   eligibleHistorySize,
   encodeHistory,
+  packHistory,
+  unpackHistory,
+  MAX_HISTORY_PATCH_BYTES,
   HistoryCache,
   historyEntry,
   historyFromWire,
@@ -70,7 +73,10 @@ test("reuses an image-heavy turn across the old 16 MiB boundary in both encoding
     expect(entry).not.toBeNull();
     const patch = encodeHistory(base, entry!)!;
     expect(patch.length).toBeLessThan(2 * 1024 * 1024);
-    const restored = decodeHistory(base, patch)!;
+    const packed = await packHistory(patch);
+    expect(packed.compressed).toBe(true);
+    expect(packed.body.length).toBeLessThan(1_250_000);
+    const restored = (await unpackHistory(base, packed.body, true))!;
     expect(current.equals(restored.bytes)).toBe(true);
     const cache = new HistoryCache();
     cache.set("large", restored);
@@ -168,4 +174,55 @@ test("evicts oldest bodies by byte budget before reaching the session limit", ()
   expect(cache.get("0")).toBeUndefined();
   expect(cache.get("1")).toBe(entry);
   cache.clear();
+});
+
+test("packs new base64 and text losslessly and refuses oversized or invalid compressed patches", async () => {
+  const base = historyEntry(Buffer.from(history));
+
+  const current = historyEntry(
+    Buffer.from(history + randomBytes(256 * 1024).toString("base64")),
+  );
+
+  const raw = encodeHistory(base, current)!;
+  const packed = await packHistory(raw);
+  expect(packed.compressed).toBe(true);
+  expect(packed.body.length).toBeLessThan(0.8 * raw.length);
+  const restored = await unpackHistory(base, packed.body, true);
+  expect(restored?.digest).toBe(current.digest);
+  expect(Buffer.from(restored!.bytes).equals(current.bytes)).toBe(true);
+  expect(await unpackHistory(undefined, packed.body, true)).toBeNull();
+  expect(
+    await unpackHistory(base, packed.body.subarray(0, 43), true),
+  ).toBeNull();
+  expect(
+    await unpackHistory(
+      base,
+      zstdCompressSync(Buffer.alloc(MAX_HISTORY_PATCH_BYTES + 1)),
+      true,
+    ),
+  ).toBeNull();
+  const tiny = encodeHistory(base, historyEntry(Buffer.from(history + "ok")))!;
+  expect(await packHistory(tiny)).toEqual({ compressed: false, body: tiny });
+  const noise = randomBytes(32768);
+  expect(await packHistory(noise)).toEqual({ compressed: false, body: noise });
+});
+
+test("retires the sender's history before a receiver expires it", () => {
+  vi.useFakeTimers();
+  const sender = new HistoryCache("sender");
+  const receiver = new HistoryCache();
+
+  try {
+    const entry = historyEntry(Buffer.from(history));
+    receiver.set("key", entry);
+    vi.advanceTimersByTime(8_000);
+    sender.set("key", entry);
+    vi.advanceTimersByTime(285_000);
+    expect(receiver.get("key")).toBe(entry);
+    expect(sender.get("key")).toBeUndefined();
+  } finally {
+    sender.clear();
+    receiver.clear();
+    vi.useRealTimers();
+  }
 });
