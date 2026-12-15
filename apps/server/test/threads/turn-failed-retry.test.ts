@@ -22,7 +22,18 @@ import {
   threadFailures,
   threads,
 } from "@omnyo/db";
-import { turnScope } from "@omnyo/domain";
+import {
+  createStandaloneBuiltinCompactCommandInput,
+  turnScope,
+} from "@omnyo/domain";
+import {
+  endTurn,
+  ownerSend,
+  postDaemonEvents,
+  seedChat,
+  seedInboxWorld,
+  startSubmittedTurn,
+} from "../inbox/inbox-driver.js";
 import type { ThreadQueuedMessage } from "@omnyo/domain";
 import type { PluginHookName } from "@omnyo/plugin-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -34,6 +45,10 @@ import {
 import { setPluginThreadEventEmitter } from "../../src/services/plugins/plugin-thread-events.js";
 import { toThreadListEntryResponses } from "../../src/services/threads/thread-runtime-display.js";
 import { applyLoggedThreadLifecycleEvent } from "../../src/services/threads/lifecycle-outcome.js";
+import {
+  continueThread,
+  getThreadContinueState,
+} from "../../src/services/threads/thread-continue.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { clearQueuedMessageWait } from "../../src/services/threads/queue-waits.js";
 import { setServerUpdateDraining } from "../../src/services/system/server-update-drain.js";
@@ -643,6 +658,249 @@ describe("the turn.failed announcement", () => {
       ]);
     });
   });
+});
+
+describe("Codex image history retry", () => {
+  it.each([
+    "confirmed",
+    "failed",
+    "unconfirmed",
+    "stopped",
+    "scheduled",
+    "early",
+    "no-image",
+    "stale-image",
+    "unrelated",
+  ] as const)(
+    "releases the original retry only after compaction (%s)",
+    async (outcome) => {
+      await withTestHarness(async (harness) => {
+        const world = seedInboxWorld(harness, "host-image-retry");
+        const { id: threadId } = seedChat(world);
+        await ownerSend(world, threadId, "Compare screenshots");
+        const turn = await startSubmittedTurn(world, threadId);
+
+        const base = {
+          threadId,
+          providerThreadId: `provider-${threadId}`,
+          scope: turnScope(turn.turnId),
+        };
+
+        const legacy = outcome !== "scheduled" && outcome !== "early";
+
+        const detail = legacy
+          ? "omnyo relay: tunnel client aborted: request body buffer limit exceeded"
+          : "omnyo relay: tunnel client aborted: request body size limit exceeded";
+
+        if (outcome !== "no-image")
+          await postDaemonEvents(world, [
+            {
+              threadId,
+              event: {
+                ...base,
+                type: "item/completed",
+                item: {
+                  type: "imageView",
+                  path: "/tmp/preview.png",
+                  id: "preview",
+                },
+              },
+            },
+          ]);
+
+        if (outcome === "stale-image")
+          await postDaemonEvents(world, [
+            { threadId, event: { ...base, type: "thread/compacted" } },
+          ]);
+
+        await postDaemonEvents(world, [
+          {
+            threadId,
+            event: {
+              ...base,
+              type: "provider/error",
+              message: "Provider error",
+              detail:
+                outcome === "unrelated"
+                  ? "omnyo relay: tunnel client aborted: tunnel buffer limit exceeded"
+                  : detail,
+              willRetry: legacy,
+              errorInfo: {
+                category: "connection-failed",
+                providerCode: "httpConnectionFailed",
+                httpStatusCode: legacy ? 502 : 413,
+              },
+            },
+          },
+        ]);
+
+        if (legacy)
+          await postDaemonEvents(world, [
+            {
+              threadId,
+              event: {
+                ...base,
+                type: "provider/error",
+                message: "Provider error",
+                detail:
+                  "stream disconnected before completion: error sending request",
+                willRetry: false,
+                errorInfo: {
+                  category: "unknown",
+                  providerCode: "other",
+                  httpStatusCode: null,
+                },
+              },
+            },
+          ]);
+        await endTurn(world, turn, "failed");
+        const original = lastTurnRequest(harness, threadId);
+
+        if (
+          outcome === "no-image" ||
+          outcome === "stale-image" ||
+          outcome === "unrelated"
+        ) {
+          expect(
+            buildTurnFailedEvent(harness.db, threadId)?.errorInfo?.providerCode,
+          ).toBe(
+            outcome === "unrelated" ? "other" : "codex_relay_request_too_large",
+          );
+
+          return;
+        }
+
+        expect(
+          buildTurnFailedEvent(harness.db, threadId)?.errorInfo,
+        ).toMatchObject({
+          providerCode: "codex_relay_image_overflow",
+          httpStatusCode: legacy ? 502 : 413,
+        });
+        const scheduled = outcome === "scheduled" || outcome === "early";
+
+        const result = await retryFailedTurn(harness.deps, {
+          actor: OWNER_ACTOR,
+          thread: requireThread(harness, threadId),
+          request: {
+            turnRequestId: original.requestId,
+            reason: "Compacting image history",
+            sendAt: scheduled ? Date.now() + 60_000 : null,
+          },
+        });
+
+        expect(result.delivery).toBe("queued");
+
+        if (scheduled) {
+          expect(lastTurnRequest(harness, threadId)).toEqual(original);
+
+          if (outcome === "early") {
+            expect(
+              await continueThread(harness.deps, threadId, { now: true }),
+            ).toMatchObject({ outcome: "queued" });
+          } else await sweepPastResume(harness);
+        }
+
+        expect(lastTurnRequest(harness, threadId)).toMatchObject({
+          initiator: "system",
+          maintenance: "auto-compaction",
+          input: createStandaloneBuiltinCompactCommandInput(),
+        });
+        const pending = onlyQueuedRow(harness, threadId);
+        expect(pending.payload).toMatchObject({
+          kind: "retry",
+          attempt: 2,
+          retryOfTurnRequestId: original.requestId,
+        });
+        const compact = await startSubmittedTurn(world, threadId);
+
+        if (outcome === "early")
+          expect(
+            getThreadContinueState(
+              harness.deps,
+              requireThread(harness, threadId),
+            ),
+          ).toMatchObject({ pending: true, canRetryNow: false });
+
+        if (outcome !== "unconfirmed")
+          await postDaemonEvents(world, [
+            {
+              threadId,
+              event: {
+                ...base,
+                scope: turnScope(compact.turnId),
+                type: "thread/compacted",
+              },
+            },
+          ]);
+        expect(onlyQueuedRow(harness, threadId).id).toBe(pending.id);
+        await endTurn(
+          world,
+          compact,
+          outcome === "failed"
+            ? "failed"
+            : outcome === "stopped"
+              ? "interrupted"
+              : "completed",
+        );
+        await runQueuedMessageDispatch(harness.deps, {
+          kind: "idle-recovery",
+          now: Date.now(),
+        });
+
+        if (
+          outcome === "failed" ||
+          outcome === "unconfirmed" ||
+          outcome === "stopped"
+        ) {
+          expect(listQueuedThreadMessages(harness.db, threadId)).toMatchObject([
+            {
+              id: pending.id,
+              failureReason: expect.stringContaining("compaction"),
+              nextAttemptAt: null,
+            },
+          ]);
+          expect(lastTurnRequest(harness, threadId).input).toEqual(
+            createStandaloneBuiltinCompactCommandInput(),
+          );
+
+          if (outcome !== "failed") return;
+          expect(
+            await continueThread(harness.deps, threadId, { now: true }),
+          ).toMatchObject({ outcome: "queued", queuedMessageId: pending.id });
+          const second = await startSubmittedTurn(world, threadId);
+          expect(lastTurnRequest(harness, threadId)).toMatchObject({
+            maintenance: "auto-compaction",
+          });
+          await postDaemonEvents(world, [
+            {
+              threadId,
+              event: {
+                ...base,
+                scope: turnScope(second.turnId),
+                type: "item/completed",
+                item: { type: "contextCompaction", id: "compacted" },
+              },
+            },
+          ]);
+          await endTurn(world, second, "completed");
+          await runQueuedMessageDispatch(harness.deps, {
+            kind: "idle-recovery",
+            now: Date.now(),
+          });
+        }
+
+        const continuation = await startSubmittedTurn(world, threadId);
+        expect(lastTurnRequest(harness, threadId)).toMatchObject({
+          retryOfRequestId: original.requestId,
+          retryAttempt: 2,
+          execution: original.execution,
+          input: [{ text: "Please continue.", visibility: "agent-only" }],
+        });
+        expect(listQueuedThreadMessages(harness.db, threadId)).toHaveLength(0);
+        await endTurn(world, continuation, "completed");
+      });
+    },
+  );
 });
 
 describe("retrying a failed turn", () => {

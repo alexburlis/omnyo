@@ -10,6 +10,8 @@ import {
 } from "@omnyo/tunnel-client/contract";
 import {
   TunnelSession,
+  WS_SEND_BUFFER_HIGH_WATER_BYTES,
+  httpBodyLimit,
   sanitizeWsCloseCode,
   truncateWsCloseReason,
 } from "../src/session.js";
@@ -130,6 +132,80 @@ describe("ws close sanitization", () => {
 });
 
 describe("TunnelSession resource and protocol hardening", () => {
+  const responses = "/api/v1/plugins/account-pool/http/v1/responses";
+
+  it.each([
+    [responses, "POST", undefined, 32],
+    [responses + "/compact", "POST", undefined, 64],
+    [responses + "/other", "POST", undefined, 16],
+    [responses, "PUT", undefined, 16],
+    [responses, "POST", "8080", 16],
+    ["/upload", "POST", undefined, 16],
+  ] as const)(
+    "limits %s %s (target %s) to %i MiB",
+    (path, method, target, mib) => {
+      expect(
+        httpBodyLimit({
+          type: "open-http",
+          path,
+          method,
+          ...(target ? { target } : {}),
+          headers: [],
+          hasBody: true,
+          streamId: 1,
+        }),
+      ).toBe(mib * 1024 * 1024);
+    },
+  );
+
+  it("forwards the image-heavy request and reserves extra room for compaction", async () => {
+    const origin = await startHttpServer();
+    const tunnel = new FakeTunnel();
+
+    const session = new TunnelSession({
+      tunnel: tunnel as unknown as NodeWebSocket,
+      log: { warn: () => {} },
+      resolveOrigin: () => ({
+        kind: "ok",
+        resolved: {
+          origin: `http://127.0.0.1:${origin.port}`,
+          publicOrigin: "https://handle.example.test",
+        },
+      }),
+    });
+
+    cleanups.push(() => session.dispose());
+    session.start();
+
+    const chunk = new Uint8Array(1024 * 1024);
+
+    for (const [streamId, path, size] of [
+      [1, responses, 18_235_535],
+      [2, responses + "/compact?model=test", 32 * chunk.length + 1],
+    ] as const) {
+      tunnel.emitFrame({
+        type: "open-http",
+        streamId,
+        method: "POST",
+        path,
+        headers: [],
+        hasBody: true,
+      });
+
+      for (let offset = 0; offset < size; offset += chunk.length) {
+        tunnel.emitFrame({
+          type: "body-chunk",
+          streamId,
+          data: chunk.subarray(0, size - offset),
+        });
+      }
+
+      tunnel.emitFrame({ type: "body-end", streamId });
+      await vi.waitFor(() => expect(origin.requests.at(-1)).toBe(size));
+      expect(session.snapshot(Date.now()).bufferedBytes).toBe(0);
+    }
+  });
+
   it("rejects HTTP request bodies exceeding maxHttpStreamBodyBytes", async () => {
     const origin = await startHttpServer();
     const tunnel = new FakeTunnel();
@@ -154,7 +230,7 @@ describe("TunnelSession resource and protocol hardening", () => {
       type: "open-http",
       streamId: 1,
       method: "POST",
-      path: "/upload",
+      path: responses,
       headers: [],
       hasBody: true,
     });
@@ -173,7 +249,7 @@ describe("TunnelSession resource and protocol hardening", () => {
       type: "close-stream",
       streamId: 1,
       code: 1009,
-      reason: "request body buffer limit exceeded",
+      reason: "request body size limit exceeded",
     });
     expect(session.snapshot(Date.now()).openHttpStreams).toBe(0);
     expect(origin.requests).toEqual([]);
@@ -233,7 +309,7 @@ describe("TunnelSession resource and protocol hardening", () => {
       type: "close-stream",
       streamId: 11,
       code: 1009,
-      reason: "request body buffer limit exceeded",
+      reason: "tunnel buffer limit exceeded",
     });
     expect(session.snapshot(Date.now()).openHttpStreams).toBe(1);
 
@@ -459,7 +535,6 @@ describe("TunnelSession resource and protocol hardening", () => {
           publicOrigin: "https://handle.example.test",
         },
       }),
-      limits: { sendBufferHighWaterBytes: 1024 },
     });
 
     cleanups.push(() => session.dispose());
@@ -482,7 +557,11 @@ describe("TunnelSession resource and protocol hardening", () => {
       });
     });
 
-    tunnel.bufferedAmount = 4096;
+    const send = tunnel.send.bind(tunnel);
+    vi.spyOn(tunnel, "send").mockImplementationOnce((data) => {
+      send(data);
+      tunnel.bufferedAmount = WS_SEND_BUFFER_HIGH_WATER_BYTES;
+    });
 
     for (let index = 0; index < 8; index += 1) {
       originSocket?.send(Buffer.alloc(16 * 1024, index));
@@ -500,7 +579,7 @@ describe("TunnelSession resource and protocol hardening", () => {
       (frame) => frame.type === "ws-data",
     ).length;
 
-    expect(heldCount).toBeLessThan(8);
+    expect(heldCount).toBe(1);
 
     tunnel.bufferedAmount = 0;
 

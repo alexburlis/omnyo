@@ -2513,7 +2513,7 @@ export interface SetQueuedThreadMessageFailureReasonArgs {
 }
 
 export function setQueuedThreadMessageFailureReason(
-  db: DbConnection,
+  db: DbQueryConnection,
   notifier: DbNotifier,
   args: SetQueuedThreadMessageFailureReasonArgs,
 ): QueuedThreadMessageRow | null {

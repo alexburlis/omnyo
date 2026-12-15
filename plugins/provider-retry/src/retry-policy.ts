@@ -36,6 +36,7 @@ export type RetryDecision =
         | "Checking account availability"
         | "The account reset time is unknown"
         | "Provider overloaded"
+        | "Compacting image history"
         | "Reconnecting to Antigravity"
         | "Provider connection interrupted"
         | "Provider temporarily unavailable";
@@ -183,6 +184,29 @@ export function decideRetry(input: RetryPolicyInput): RetryDecision {
 
   if (failure.attemptNumber >= MAX_TOTAL_RETRY_ATTEMPTS) {
     return { kind: "decline", reason: "attempts-exhausted" };
+  }
+
+  if (failure.errorInfo?.providerCode === "codex_relay_image_overflow") {
+    if (
+      input.providerId !== "codex" ||
+      !failure.inputAccepted ||
+      failure.turnId === null ||
+      failure.errorInfo.category !== "bad-request"
+    )
+      return { kind: "decline", reason: "not-retryable" };
+
+    if (failure.attemptNumber !== 1)
+      return { kind: "decline", reason: "attempts-exhausted" };
+
+    return {
+      kind: "retry",
+      sendAt: overloadedSendAtMs({
+        attemptNumber: 1,
+        now: input.now,
+        random: input.random,
+      }),
+      reason: "Compacting image history",
+    };
   }
 
   if (failure.errorInfo?.category === "overloaded")

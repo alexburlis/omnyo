@@ -191,6 +191,46 @@ function createHost(
 }
 
 describe("provider retry policy", () => {
+  it("allows one compacting retry for accepted Codex image overflows only", () => {
+    const event = failure({
+      turnId: "turn-1",
+      inputAccepted: true,
+      attemptNumber: 1,
+      errorInfo: {
+        category: "bad-request",
+        providerCode: "codex_relay_image_overflow",
+        httpStatusCode: 413,
+      },
+      rateLimits: null,
+    });
+
+    const retry = (
+      overrides: Partial<PluginTurnFailedEvent> = {},
+      providerId = "codex",
+    ) => decide({ providerId, failure: { ...event, ...overrides } });
+
+    expect(retry()).toMatchObject({
+      kind: "retry",
+      reason: "Compacting image history",
+    });
+    expect(retry({ attemptNumber: 2 })).toEqual({
+      kind: "decline",
+      reason: "attempts-exhausted",
+    });
+    expect(retry({ inputAccepted: false }).kind).toBe("decline");
+    expect(retry({ turnId: null }).kind).toBe("decline");
+    expect(retry({}, "claude-code").kind).toBe("decline");
+    expect(
+      retry({
+        errorInfo: {
+          category: "bad-request",
+          providerCode: "other",
+          httpStatusCode: 413,
+        },
+      }).kind,
+    ).toBe("decline");
+  });
+
   it.each(["stream-disconnected", "connection-failed"] as const)(
     "resumes a transient %s with bounded backoff",
     (category) => {

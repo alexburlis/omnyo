@@ -171,7 +171,9 @@ interface SendThreadMessageQueueRequestResult {
 }
 
 export interface SendThreadMessageTransactionPreflight {
-  (args: SendThreadMessageTransactionPreflightArgs): void;
+  (
+    args: SendThreadMessageTransactionPreflightArgs,
+  ): void | { retryQueuedMessageId: string };
 }
 
 interface SendThreadMessageQueueRequest {
@@ -468,7 +470,8 @@ function appendAndQueueSendThreadMessageInTransaction({
   const request = db.transaction(
     (tx) => {
       assertThreadHostAcceptsWork(tx, thread, undefined, hub);
-      beforeAppendInTransaction?.({
+
+      const preflight = beforeAppendInTransaction?.({
         kind: "turn",
         requestId,
         tx,
@@ -514,6 +517,7 @@ function appendAndQueueSendThreadMessageInTransaction({
           threadId: thread.id,
           requestSequence: appended.sequence,
           conversation: maintenanceBasis,
+          ...preflight,
         });
       }
 
@@ -640,7 +644,7 @@ async function sendThreadMessageWithoutContextClear(
     acceptance,
   ) => {
     const { tx } = acceptance;
-    args.beforeAppendInTransaction?.(acceptance);
+    const preflight = args.beforeAppendInTransaction?.(acceptance);
 
     if (deferredFirstTurnContext) {
       requireDeferredFirstTurnContextCurrent(tx, {
@@ -648,6 +652,8 @@ async function sendThreadMessageWithoutContextClear(
         threadId: thread.id,
       });
     }
+
+    return preflight;
   };
 
   const preparedAttachmentInputs = args.preparation?.attachmentInputs;
@@ -870,8 +876,10 @@ async function sendThreadMessageWithoutContextClear(
     const queuedRequest = appendAndQueueSendThreadMessageInTransaction({
       ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),
       beforeAppendInTransaction: (acceptance) => {
-        beforeAppendInTransaction(acceptance);
+        const preflight = beforeAppendInTransaction(acceptance);
         ensureThreadCanStartRequest(thread);
+
+        return preflight;
       },
       db: deps.db,
       hub: deps.hub,

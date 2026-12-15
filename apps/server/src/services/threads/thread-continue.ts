@@ -28,6 +28,7 @@ import {
 } from "./dispatch-attempt.js";
 import {
   buildTurnFailedEvent,
+  CODEX_RELAY_IMAGE_OVERFLOW,
   loadFailedTurn,
   loadFailedTurnErrorMessage,
   retryChain,
@@ -42,6 +43,7 @@ import {
   acquireThreadContinuationAdmission,
   isThreadContinuationInFlight,
 } from "./thread-continuation-admission.js";
+import { readAutoCompactionMetadata } from "./maintenance-run.js";
 import { hasLiveThreadStartInFlight } from "./thread-lifecycle.js";
 import { readThreadProvisionContext } from "./thread-startup-store.js";
 import { resolveThreadEnvironmentRestore } from "./thread-environment-restore.js";
@@ -118,10 +120,13 @@ export function getThreadContinueState(
   deps: Pick<ContinueDeps, "db">,
   thread: Thread,
 ): ThreadContinueState {
-  const category =
+  const info =
     thread.status === "error"
-      ? buildTurnFailedEvent(deps.db, thread.id)?.errorInfo?.category
+      ? buildTurnFailedEvent(deps.db, thread.id)?.errorInfo
       : undefined;
+
+  const category = info?.category;
+  const compactRetry = info?.providerCode === CODEX_RELAY_IMAGE_OVERFLOW;
 
   const failed =
     thread.status === "error" ? loadFailedTurn(deps.db, thread.id) : null;
@@ -129,8 +134,9 @@ export function getThreadContinueState(
   const failedExecution =
     failed === null ? null : failedTurnRetryExecution(failed);
 
-  const failureLabel =
-    category === "rate-limit"
+  const failureLabel = compactRetry
+    ? "Image history too large"
+    : category === "rate-limit"
       ? "Rate limited"
       : category === "overloaded"
         ? "Model at capacity"
@@ -164,8 +170,9 @@ export function getThreadContinueState(
   if (thread.archivedAt !== null || thread.deletedAt !== null) return base;
   const queued = getQueuedThreadContinuation(deps.db, thread.id);
 
-  const cause =
-    thread.status === "error"
+  const cause = compactRetry
+    ? "The Codex request exceeded the relay’s size limit."
+    : thread.status === "error"
       ? loadFailedTurnErrorMessage(deps.db, thread.id)
       : null;
 
@@ -179,7 +186,32 @@ export function getThreadContinueState(
       message: "Recovery is starting.",
     };
 
+  const compaction =
+    queued?.payloadKind === "retry" && thread.providerId === "codex"
+      ? readAutoCompactionMetadata(deps.db, thread.id)
+      : null;
+
+  const basis = compaction?.basisSnapshot;
+
+  const compactingRetry =
+    basis?.retryQueuedMessageId !== undefined &&
+    basis.retryQueuedMessageId === queued?.id;
+
   if (queued !== null && isQueuedContinuationPending(deps, thread, queued)) {
+    if (
+      compactingRetry &&
+      compaction?.lastOutcome?.requestSequence !== basis.requestSequence
+    )
+      return {
+        ...base,
+        pending: true,
+        action: "retry-queued",
+        retryAttempt: queued.retryAttempt,
+        model: queued.model,
+        permissionMode: queued.permissionMode,
+        message: "Compacting image history before retrying.",
+      };
+
     const canRetryNow = queued.claimedAt === null && queued.claimToken === null;
 
     const wait = canRetryNow
@@ -205,11 +237,16 @@ export function getThreadContinueState(
     };
   }
 
-  if (thread.status !== "error") return base;
+  if (
+    thread.status !== "error" &&
+    !(thread.status === "idle" && queued?.failureReason && compactingRetry)
+  )
+    return base;
 
   /** A step the retry buttons cannot take for the user, or null so the banner shows the failure instead of restating its buttons. */
-  const nextAction =
-    category === "unauthorized"
+  const nextAction = compactRetry
+    ? "Retry compacts the chat before continuing."
+    : category === "unauthorized"
       ? "Sign in to your provider to continue."
       : category === "billing" || category === "budget-exceeded"
         ? "Check provider billing or budget to continue."
@@ -459,6 +496,18 @@ export async function continueThread(
 
         if (updated.kind !== "updated") return outcome(threadId, "pending");
       }
+
+      if (
+        queued.failureReason !== null &&
+        queued.payloadKind === "retry" &&
+        thread.providerId === "codex" &&
+        readAutoCompactionMetadata(deps.db, threadId).basisSnapshot
+          ?.retryQueuedMessageId === queued.id
+      )
+        releaseFailurePauseForQueuedRecovery(deps, {
+          threadId,
+          queuedMessageId: queued.id,
+        });
 
       const result =
         queued.failureReason === null && !state.pending

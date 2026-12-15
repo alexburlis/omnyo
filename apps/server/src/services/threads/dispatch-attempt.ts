@@ -16,6 +16,7 @@ import {
   areQueuedThreadMessageClaimsActive,
   deleteClaimedQueuedThreadMessageBatchInTransaction,
   getEnvironment,
+  getLastStoredTurnRequestEvent,
   getHost,
   type EnvironmentRow,
   getThread,
@@ -53,6 +54,7 @@ import {
   admitDispatch,
   claimRetryForRequest,
   markOwnerFailureOverride,
+  recordRetryDecision,
   overridesOpenFailure,
   resolveFailuresForOverride,
 } from "../inbox/engine.js";
@@ -127,6 +129,13 @@ import {
 import type { TurnRequestRetryMarker } from "./thread-events.js";
 import { restoreInterruptedThreadStartupRequest } from "./thread-provisioning.js";
 import { reportProvisioningNote } from "./thread-environment-placement.js";
+import {
+  buildTurnFailedEvent,
+  CODEX_RELAY_IMAGE_OVERFLOW,
+  loadFailedTurn,
+  retryChain,
+} from "./turn-failed.js";
+import { readAutoCompactionMetadata } from "./maintenance-run.js";
 import { markTurnTraceSpan } from "../system/turn-trace.js";
 
 export const pendingThreadStartContextSchema = z.object({
@@ -300,7 +309,7 @@ export interface DispatchAttemptArgs {
 
 export type DispatchAttemptOutcome =
   | { kind: "dispatched" }
-  | { kind: "queued"; entry: ThreadQueuedMessage };
+  | { kind: "queued"; entry: ThreadQueuedMessage; started?: "compaction" };
 
 export function resolveDispatchAttemptKind(
   thread: Thread,
@@ -867,6 +876,83 @@ async function runDispatchAttempt(
     return { kind: "dispatched" };
   }
 
+  if (
+    args.retryOf &&
+    thread.providerId === "codex" &&
+    (thread.status === "error" || thread.status === "idle")
+  ) {
+    const snapshot = readAutoCompactionMetadata(deps.db, thread.id);
+    const retryId = claimed?.[0]?.id;
+
+    const repeatCompact =
+      retryId !== undefined &&
+      snapshot.basisSnapshot?.retryQueuedMessageId === retryId &&
+      (snapshot.lastOutcome?.requestSequence !==
+        snapshot.basisSnapshot.requestSequence ||
+        snapshot.lastOutcome.state !== "done");
+
+    const failed = loadFailedTurn(deps.db, thread.id);
+
+    if (
+      failed &&
+      ((repeatCompact &&
+        snapshot.basisSnapshot?.requestSequence === failed.requestSequence) ||
+        (thread.status === "error" &&
+          retryChain(failed.request).originalRequestId ===
+            args.retryOf.requestId &&
+          buildTurnFailedEvent(deps.db, thread.id)?.errorInfo?.providerCode ===
+            CODEX_RELAY_IMAGE_OVERFLOW))
+    ) {
+      const pending: { entry?: ThreadQueuedMessage } = {};
+      await compactThreadContext(deps, thread, {
+        maintenance: "auto-compaction",
+        execution,
+        beforeAppendInTransaction: ({ tx, notifications }) => {
+          if (
+            getThread(tx, thread.id)?.status !== thread.status ||
+            getLastStoredTurnRequestEvent(tx, thread.id)?.sequence !==
+              failed.requestSequence ||
+            (claimed && !areQueuedThreadMessageClaimsActive(tx, claimed))
+          ) {
+            throw createQueuedMessageClaimLostError();
+          }
+
+          if (
+            respectManualStopPause &&
+            isThreadQueueAutoSendPaused(tx, thread.id)
+          ) {
+            throw createQueuedMessageAutoSendPausedError();
+          }
+
+          const entry = recordQueuedMessageWait(
+            { db: tx, hub: notifications, hostSessions: deps.hub },
+            {
+              thread,
+              message: queuedMessage,
+              waitingOn: { kind: "thread-busy" },
+              sendAt: null,
+              claimed,
+            },
+          );
+
+          if (!entry) throw createQueuedMessageClaimLostError();
+          recordRetryDecision(tx, {
+            threadId: thread.id,
+            retryQueuedMessageId: entry.id,
+            now: Date.now(),
+          });
+          pending.entry = entry;
+
+          return { retryQueuedMessageId: entry.id };
+        },
+      });
+
+      if (!pending.entry) throw createQueuedMessageClaimLostError();
+
+      return { kind: "queued", entry: pending.entry, started: "compaction" };
+    }
+  }
+
   markTurnTraceSpan("dispatch.checkpoint.done");
   const environment = await requireThreadCommandEnvironment(deps, { thread });
 
@@ -1207,7 +1293,8 @@ export interface MaintenanceCompactionOptions {
   execution: Pick<
     ResolvedThreadExecutionOptions,
     "model" | "reasoningLevel" | "serviceTier"
-  >;
+  > &
+    Partial<Pick<ResolvedThreadExecutionOptions, "permissionMode">>;
   beforeAppendInTransaction?: SendThreadMessageTransactionPreflight;
 }
 
@@ -1242,6 +1329,9 @@ export async function compactThreadContext(
       mode: "start",
       ...(options !== undefined
         ? {
+            ...(options.execution.permissionMode !== undefined
+              ? { permissionMode: options.execution.permissionMode }
+              : {}),
             model: options.execution.model,
             reasoningLevel: options.execution.reasoningLevel,
             serviceTier: options.execution.serviceTier,
