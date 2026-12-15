@@ -251,10 +251,25 @@ describe("BrowsePluginsTab", () => {
       category: `Category ${index}`,
     }));
 
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      frames.push(callback),
+    );
     const { onOpenPlugin } = renderBrowse({ entries, collections: [] });
 
     const first = await screen.findByRole("button", {
       name: "Open Plugin 0 details",
+    });
+
+    await act(async () => {});
+    expect(cardOrder()).toEqual([
+      "Open Plugin 0 details",
+      "Open Plugin 1 details",
+      "Open Plugin 2 details",
+    ]);
+
+    await act(async () => {
+      for (const callback of frames.splice(0)) callback(performance.now());
     });
 
     const last = await screen.findByRole("button", {

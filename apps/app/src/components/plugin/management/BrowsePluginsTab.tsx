@@ -1,6 +1,13 @@
 import type { PluginCatalogSearchEntry } from "@/hooks/queries/plugin-catalog-queries";
 import { usePluginCollectionParams } from "./usePluginCollectionParams";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  startTransition,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -182,12 +189,22 @@ export function BrowsePluginsTab({
     [catalogQuery.data, shelvesMode],
   );
 
-  const shelfCount = useDeferredValue(shelves.length, INITIAL_SHELF_COUNT);
+  const [showAllShelves, setShowAllShelves] = useState(false);
+  const deferShelves = !showAllShelves && shelves.length > INITIAL_SHELF_COUNT;
 
-  const visibleShelves = shelves.slice(
-    0,
-    Math.max(INITIAL_SHELF_COUNT, shelfCount),
-  );
+  useEffect(() => {
+    if (!deferShelves) return;
+
+    const frame = requestAnimationFrame(() => {
+      startTransition(() => setShowAllShelves(true));
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [deferShelves]);
+
+  const visibleShelves = deferShelves
+    ? shelves.slice(0, INITIAL_SHELF_COUNT)
+    : shelves;
 
   const flatEntries = useMemo(
     () =>
@@ -370,7 +387,7 @@ export function BrowsePluginsTab({
   );
 }
 
-function BrowseShelf({
+const BrowseShelf = memo(function BrowseShelf({
   shelf,
   onInstall,
   onUninstall,
@@ -444,4 +461,4 @@ function BrowseShelf({
       </div>
     </ResourceSourceShelf>
   );
-}
+});
