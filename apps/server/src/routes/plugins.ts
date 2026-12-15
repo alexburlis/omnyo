@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { submittedImageResolver } from "../services/projects/submitted-images.js";
 import { humanActionContext } from "../services/system/bot-access.js";
 import { BOOT_COMPACT_HEADER_NAME } from "@omnyo/config/app-surface";
 import { clearPluginHomeThreads } from "@omnyo/db";
@@ -131,7 +132,8 @@ export function compactInstalledPlugin(
 }
 
 interface PluginRoutesDeps {
-  config: Pick<ServerRuntimeConfig, "serverPort" | "appUrl" | "devAppPort">;
+  config: Pick<ServerRuntimeConfig, "serverPort" | "appUrl" | "devAppPort"> &
+    Partial<Pick<ServerRuntimeConfig, "dataDir">>;
   db: import("@omnyo/db").DbConnection;
   hub: Pick<import("@omnyo/db").DbNotifier, "notifyThread">;
   telemetry?: Pick<TelemetryService, "capture">;
@@ -1573,6 +1575,17 @@ export function registerPluginRoutes(
       context.set(
         OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY as never,
         (() => humanActionContext(context)) as never,
+      );
+    }
+
+    if (
+      id === "account-pool" &&
+      subPath === "/v1/responses/history" &&
+      deps.config.dataDir
+    ) {
+      context.set(
+        "omnyoSubmittedImage" as never,
+        submittedImageResolver(deps.db, deps.config.dataDir) as never,
       );
     }
 

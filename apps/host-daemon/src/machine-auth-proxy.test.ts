@@ -12,6 +12,8 @@ import { SHARED_PROVIDER_BASE_PATH } from "@omnyo/host-daemon-contract";
 import { spawnPortableOutputProcess } from "@omnyo/process-utils";
 import {
   decodeHistory,
+  HISTORY_IMAGES,
+  HISTORY_IMAGES_PACKED,
   historyAck,
   historyEntry,
   HISTORY_ENCODING_HEADER,
@@ -204,6 +206,7 @@ async function historyProxyFixture(
 
   return {
     uploads,
+    images: proxy.images!,
     stream(entry: HistoryEntry) {
       return fetch(proxy.serverUrl + responsesPath, {
         method: "POST",
@@ -244,6 +247,47 @@ afterEach(async () => {
 });
 
 describe("startMachineAuthProxy", () => {
+  it("sends a first-request image reference only for the matching credential and falls back once on a pre-dispatch miss", async () => {
+    const fixture = await historyProxyFixture((upload, response) => {
+      if (upload.path === historyPath)
+        response.writeHead(409, { [HISTORY_HEADER]: HISTORY_MISS }).end();
+      else response.writeHead(200).end("done");
+    });
+
+    const bytes = Buffer.alloc(70_000, 9);
+
+    const entry = historyEntry(
+      Buffer.from(
+        JSON.stringify({
+          image_url: "data:image/png;base64," + bytes.toString("base64"),
+        }),
+      ),
+    );
+
+    const image = {
+      bytes,
+      readyAtMs: Date.now(),
+      ticket: "a".repeat(32),
+      path: "photo.png",
+    };
+
+    fixture.images.staged("other-token", image);
+    await fixture.send(entry);
+    fixture.images.staged("fixture-token", image);
+    expect((await fixture.send(entry)).text).toBe("done");
+    await fixture.send(entry);
+    expect(fixture.uploads.map((u) => u.path)).toEqual([
+      responsesPath,
+      historyPath,
+      responsesPath,
+      responsesPath,
+    ]);
+    expect([HISTORY_IMAGES, HISTORY_IMAGES_PACKED]).toContain(
+      fixture.uploads[1]!.headers[HISTORY_HEADER],
+    );
+    expect(fixture.uploads[1]!.body.length).toBeLessThan(512);
+    expect(fixture.uploads[2]!.body.equals(entry.bytes)).toBe(true);
+  });
   it("strips reserved run authority from unscoped requests", async () => {
     let received: http.IncomingHttpHeaders | undefined;
 

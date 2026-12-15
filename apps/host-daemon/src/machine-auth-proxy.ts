@@ -1,3 +1,4 @@
+import { PendingImageIndex, type ImageTiming } from "./image-reuse.js";
 import http, {
   type IncomingHttpHeaders,
   type IncomingMessage,
@@ -13,6 +14,9 @@ import {
   eligibleHistorySize,
   encodeHistory,
   packHistory,
+  packImageHistory,
+  HISTORY_IMAGES,
+  HISTORY_IMAGES_PACKED,
   HISTORY_PACKED,
   type HistoryPatch,
   HistoryCache,
@@ -55,6 +59,13 @@ interface RunAuthorization {
 }
 
 interface StartMachineAuthProxyOptions {
+  onImageTiming?: (timing: ImageTiming) => void;
+  onRelayTiming?: (timing: {
+    mode: "full" | "history" | "images" | "fallback";
+    elapsedMs: number;
+    requestBytes: number;
+    status: number;
+  }) => void;
   serverHeaders: Record<string, string>;
   serverUrl: string;
   port?: number;
@@ -62,6 +73,7 @@ interface StartMachineAuthProxyOptions {
 }
 
 export interface MachineAuthProxy {
+  images?: PendingImageIndex;
   serverUrl: string;
   connectUrl?: string;
   runToken?: string;
@@ -192,6 +204,8 @@ function rejectedProxyStatus(
 const RUN_BODY_LIMIT = 1024 * 1024;
 
 interface ProxyHistory {
+  images: PendingImageIndex;
+  onRelayTiming?: StartMachineAuthProxyOptions["onRelayTiming"];
   cache: HistoryCache;
   uploads: Set<ServerResponse>;
 }
@@ -282,7 +296,9 @@ async function prepareHistory(
   response.once("close", () => state.uploads.delete(response));
   const scope = historyScope(token, encoding);
 
-  if (!state.cache.get(scope))
+  const offers = state.images.take(token, Date.now());
+
+  if (!offers.length && !state.cache.get(scope))
     return { history: { kind: "seed", scope, length } };
 
   const body = await bufferedRequestBody(request, length);
@@ -295,13 +311,17 @@ async function prepareHistory(
   const base = state.cache.get(scope);
   const patch = base ? encodeHistory(base, entry, body.length) : null;
 
+  const images = offers.length
+    ? await packImageHistory(entry, patch, offers, body.length)
+    : null;
+
   return {
     body,
     history: {
       kind: "buffered",
       scope,
       entry,
-      patch: patch ? await packHistory(patch) : null,
+      patch: images ?? (patch ? await packHistory(patch) : null),
     },
   };
 }
@@ -408,9 +428,13 @@ function openUpstreamRequest(
   const patch = history?.patch;
 
   if (history !== undefined)
-    headers[HISTORY_HEADER] = patch?.compressed
-      ? HISTORY_PACKED
-      : HISTORY_OFFER;
+    headers[HISTORY_HEADER] = patch?.images
+      ? patch.compressed
+        ? HISTORY_IMAGES_PACKED
+        : HISTORY_IMAGES
+      : patch?.compressed
+        ? HISTORY_PACKED
+        : HISTORY_OFFER;
 
   if (patch) {
     const encoding = headers["content-encoding"];
@@ -509,6 +533,7 @@ async function proxyRequest(args: {
     }
   }
 
+  const started = performance.now();
   let history: HistoryUpload | undefined;
   const cache = args.history?.cache;
 
@@ -579,6 +604,22 @@ async function proxyRequest(args: {
       }
 
       if (history !== undefined && cache !== undefined) {
+        args.history?.onRelayTiming?.({
+          mode:
+            phase === "fallback"
+              ? phase
+              : patch?.images
+                ? "images"
+                : patch
+                  ? "history"
+                  : "full",
+          elapsedMs: Math.round(performance.now() - started),
+          requestBytes:
+            patch?.body.length ??
+            Number(args.request.headers["content-length"]),
+          status,
+        });
+
         const entry =
           status >= 200 && status < 300 && marker !== undefined
             ? await history.entry
@@ -796,6 +837,8 @@ export async function startMachineAuthProxy(
   const history =
     run === undefined
       ? {
+          images: new PendingImageIndex(options.onImageTiming),
+          onRelayTiming: options.onRelayTiming,
           cache: new HistoryCache("sender"),
           uploads: new Set<ServerResponse>(),
         }
@@ -874,6 +917,7 @@ export async function startMachineAuthProxy(
   let closing: Promise<void> | undefined;
 
   return {
+    images: history?.images,
     serverUrl: `http://${run === undefined ? LOOPBACK_HOST : "localhost"}:${address.port}`,
     ...(run === undefined
       ? {}
@@ -886,6 +930,7 @@ export async function startMachineAuthProxy(
       clearTimeout(expiryTimer);
       closing ??= new Promise<void>((resolve, reject) => {
         server.close((error) => {
+          history?.images.clear();
           history?.cache.clear();
 
           if (error) reject(error);

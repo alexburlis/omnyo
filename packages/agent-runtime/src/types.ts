@@ -94,6 +94,8 @@ export interface AgentRuntimeOptions {
   onProcessExit?: (info: AgentRuntimeProcessExitInfo) => void;
 
   onProviderRecovery?: (hint: AgentRuntimeProviderRecoveryHint) => void;
+
+  onToolImageReady?: (poolToken: string, readyAtMs: number) => void;
 }
 
 export interface AgentRuntimeProviderRecoveryHint {

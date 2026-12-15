@@ -77,6 +77,7 @@ export interface CommandRouterOptions {
   emitEnvironmentHookProgress?: CommandDispatchOptions["emitEnvironmentHookProgress"];
   desktopBrowserBroker?: CommandDispatchOptions["desktopBrowserBroker"];
   dataDir: CommandDispatchOptions["dataDir"];
+  pendingImages?: CommandDispatchOptions["pendingImages"];
   fetchProjectAttachment: CommandDispatchOptions["fetchProjectAttachment"];
   fetchSkillTree?: CommandDispatchOptions["fetchSkillTree"];
   fetchPluginHostArtifact?: CommandDispatchOptions["fetchPluginHostArtifact"];
@@ -437,6 +438,7 @@ export class CommandRouter {
       managedPreviews: this.options.managedPreviews,
       terminals: this.options.terminals,
       previewTransport: this.options.previewTransport,
+      pendingImages: this.options.pendingImages,
       fetchProjectAttachment: this.options.fetchProjectAttachment,
       fetchSkillTree: this.options.fetchSkillTree,
       fetchPluginHostArtifact: this.options.fetchPluginHostArtifact,

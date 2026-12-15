@@ -20,6 +20,7 @@ import {
   experimental_createBridgeRuntime,
   experimental_createMcpUrlElicitationCoordinator as createMcpUrlElicitationCoordinator,
   experimental_createStandardBridgeCommandSchema,
+  experimental_PROVIDER_TOOL_IMAGE_READY_METHOD,
   BRIDGE_INBOUND_REQUEST_METHODS,
   BRIDGE_JSON_RPC_ERRORS,
   BRIDGE_NOTIFICATION_METHODS,
@@ -983,6 +984,14 @@ function announceSessionIdentity(
 const codexThreadStartedNotificationSchema = z
   .object({ thread: z.object({ id: z.string().min(1) }).passthrough() })
   .passthrough();
+
+const codexToolOutputNotificationSchema = z.object({
+  threadId: z.string().min(1),
+  item: z.object({
+    type: z.enum(["function_call_output", "custom_tool_call_output"]),
+    output: z.custom<readonly unknown[]>(Array.isArray),
+  }),
+});
 
 function toProviderRuntimeEvent(
   method: string,
@@ -1978,8 +1987,8 @@ async function constructThreadSession(
 
   let notifications = Promise.resolve();
 
-  let readingSavedProvider =
-    codexPoolProvider(launchEnv) !== null && args.request.kind !== "start";
+  const pooled = codexPoolProvider(launchEnv) !== null;
+  let readingSavedProvider = pooled && args.request.kind !== "start";
 
   const createSessionConnection = (
     legacyAdmission: LegacyPoolProviderAdmissionV1 | null,
@@ -1992,6 +2001,31 @@ async function constructThreadSession(
       recordThreadId: args.threadId,
       onNotification: (method, params) => {
         if (readingSavedProvider) return;
+
+        if (pooled && method === "rawResponseItem/completed") {
+          const readyAtMs = Date.now();
+
+          const toolOutput =
+            codexToolOutputNotificationSchema.safeParse(params);
+
+          if (
+            toolOutput.success &&
+            toolOutput.data.threadId ===
+              currentSession(args.threadId, serial)?.codexThreadId &&
+            toolOutput.data.item.output.some(
+              (part) =>
+                typeof part === "object" &&
+                part !== null &&
+                "type" in part &&
+                part.type === "input_image",
+            )
+          ) {
+            sendNotification(experimental_PROVIDER_TOOL_IMAGE_READY_METHOD, {
+              threadId: args.threadId,
+              readyAtMs,
+            });
+          }
+        }
 
         notifications = notifications
           .then(() =>

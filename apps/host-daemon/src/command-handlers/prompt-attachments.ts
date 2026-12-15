@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rm, rmdir, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   PROMPT_ATTACHMENT_MAX_BYTES,
@@ -12,6 +12,7 @@ import {
   type CommandDispatchOptions,
 } from "../command-dispatch-support.js";
 import { isFsErrorWithCode } from "../fs-errors.js";
+import type { FetchedProjectAttachment } from "../project-attachments.js";
 
 type AttachmentPromptInput = Extract<
   PromptInput,
@@ -20,9 +21,19 @@ type AttachmentPromptInput = Extract<
 
 const STAGED_ATTACHMENT_MODE = 0o600;
 
+const MAX_IN_FLIGHT_ATTACHMENTS = 4;
+
+export interface StagedPromptImage {
+  path: string;
+  bytes: Uint8Array;
+  readyAtMs: number;
+  ticket?: string;
+}
+
 interface StagePromptAttachmentsArgs {
   fetchProjectAttachment: CommandDispatchOptions["fetchProjectAttachment"];
   input: PromptInput[];
+  onImageStaged?: (image: StagedPromptImage) => void;
   projectId: string;
   requestId: ClientTurnRequestId;
   threadStorageRootPath: string;
@@ -36,10 +47,10 @@ interface StagePromptAttachmentGroupsArgs extends Omit<
   inputGroups: PromptInput[][];
 }
 
-interface StageAttachmentArgs extends StagePromptAttachmentsArgs {
+interface StageAttachmentArgs {
   attachment: AttachmentPromptInput;
   createdPaths: string[];
-  stagedPaths: readonly string[];
+  stagedPaths: ReadonlySet<string>;
   stagingDir: string;
 }
 
@@ -53,11 +64,9 @@ interface StagedPromptAttachmentGroups {
   inputGroups: PromptInput[][];
 }
 
-interface StagePromptInputListArgs extends StagePromptAttachmentsArgs {
-  createdPaths: string[];
-  stagedPaths: string[];
-  stagingDir: string;
-}
+type AttachmentDownloadResult =
+  | { status: "fulfilled"; value: FetchedProjectAttachment }
+  | { status: "rejected"; reason: unknown };
 
 function pathLooksRuntimeReadable(rawPath: string): boolean {
   return (
@@ -91,20 +100,6 @@ function expectedAttachmentSizeBytes(
   attachment: AttachmentPromptInput,
 ): number | undefined {
   return attachment.type === "localFile" ? attachment.sizeBytes : undefined;
-}
-
-function validateExpectedAttachmentSize(args: StageAttachmentArgs): void {
-  const expectedSizeBytes = expectedAttachmentSizeBytes(args.attachment);
-
-  if (
-    expectedSizeBytes !== undefined &&
-    expectedSizeBytes > PROMPT_ATTACHMENT_MAX_BYTES
-  ) {
-    throw new CommandDispatchError(
-      "attachment_unavailable",
-      `Attachment ${args.attachment.path} exceeds ${PROMPT_ATTACHMENT_MAX_BYTES} byte limit`,
-    );
-  }
 }
 
 function validateFetchedAttachmentSize(
@@ -148,7 +143,7 @@ export function requireContainedPath(
   return resolved;
 }
 
-function resolveStagingDir(args: StagePromptAttachmentsArgs): string {
+function resolveStagingDir(args: StagePromptAttachmentGroupsArgs): string {
   const threadDir = requireContainedPath(
     args.threadStorageRootPath,
     path.join(args.threadStorageRootPath, args.threadId),
@@ -168,7 +163,7 @@ async function hasContents(
 ): Promise<boolean> {
   if ((await stat(filePath)).size !== bytes.byteLength) return false;
 
-  return Buffer.from(bytes).equals(await readFile(filePath));
+  return (await readFile(filePath)).equals(bytes);
 }
 
 async function writeStagedAttachment(
@@ -183,21 +178,28 @@ async function writeStagedAttachment(
       portableFilename(name, suffix === 1 ? "" : `-${suffix}`),
     );
 
-    if (args.stagedPaths.includes(candidate)) continue;
+    if (args.stagedPaths.has(candidate)) continue;
+
+    let file;
 
     try {
-      await writeFile(candidate, bytes, {
-        flag: "wx",
-        mode: STAGED_ATTACHMENT_MODE,
-      });
-      args.createdPaths.push(candidate);
-
-      return candidate;
+      file = await open(candidate, "wx", STAGED_ATTACHMENT_MODE);
     } catch (error) {
       if (!isFsErrorWithCode(error, "EEXIST")) throw error;
+
+      if (await hasContents(candidate, bytes)) return candidate;
+      continue;
     }
 
-    if (await hasContents(candidate, bytes)) return candidate;
+    args.createdPaths.push(candidate);
+
+    try {
+      await file.writeFile(bytes);
+    } finally {
+      await file.close();
+    }
+
+    return candidate;
   }
 }
 
@@ -213,50 +215,42 @@ async function cleanupStagedAttachments(
   await rmdir(stagingDir).catch(() => undefined);
 }
 
-async function stageAttachment(args: StageAttachmentArgs): Promise<string> {
-  validateExpectedAttachmentSize(args);
+async function fetchAttachment(
+  args: StagePromptAttachmentGroupsArgs,
+  attachment: AttachmentPromptInput,
+): Promise<FetchedProjectAttachment> {
+  const expectedSizeBytes = expectedAttachmentSizeBytes(attachment);
 
-  let bytes: Uint8Array;
-
-  try {
-    const attachment = await args.fetchProjectAttachment({
-      expectedSizeBytes: expectedAttachmentSizeBytes(args.attachment),
-      maxBytes: PROMPT_ATTACHMENT_MAX_BYTES,
-      projectId: args.projectId,
-      threadId: args.threadId,
-      path: args.attachment.path,
-    });
-
-    bytes = attachment.bytes;
-  } catch (error) {
+  if (
+    expectedSizeBytes !== undefined &&
+    expectedSizeBytes > PROMPT_ATTACHMENT_MAX_BYTES
+  ) {
     throw new CommandDispatchError(
       "attachment_unavailable",
-      `Failed to fetch attachment ${args.attachment.path}: ${attachmentFetchErrorMessage(error)}`,
+      `Attachment ${attachment.path} exceeds ${PROMPT_ATTACHMENT_MAX_BYTES} byte limit`,
     );
   }
 
-  validateFetchedAttachmentSize(args.attachment, bytes);
+  let fetched: FetchedProjectAttachment;
 
-  return writeStagedAttachment(args, bytes);
-}
-
-async function stagePromptInputList(
-  args: StagePromptInputListArgs,
-): Promise<PromptInput[]> {
-  const stagedInput: PromptInput[] = [];
-
-  for (const input of args.input) {
-    if (!shouldStageAttachment(input)) {
-      stagedInput.push(input);
-      continue;
-    }
-
-    const stagedPath = await stageAttachment({ ...args, attachment: input });
-    stagedInput.push({ ...input, path: stagedPath });
-    args.stagedPaths.push(stagedPath);
+  try {
+    fetched = await args.fetchProjectAttachment({
+      expectedSizeBytes,
+      maxBytes: PROMPT_ATTACHMENT_MAX_BYTES,
+      projectId: args.projectId,
+      threadId: args.threadId,
+      path: attachment.path,
+    });
+  } catch (error) {
+    throw new CommandDispatchError(
+      "attachment_unavailable",
+      `Failed to fetch attachment ${attachment.path}: ${attachmentFetchErrorMessage(error)}`,
+    );
   }
 
-  return stagedInput;
+  validateFetchedAttachmentSize(attachment, fetched.bytes);
+
+  return fetched;
 }
 
 export async function stagePromptAttachments(
@@ -287,25 +281,82 @@ export async function stagePromptAttachmentGroups(
     };
   }
 
-  const stagingDir = resolveStagingDir({ ...args, input: [] });
+  const stagingDir = resolveStagingDir(args);
   await mkdir(stagingDir, { recursive: true });
 
   const createdPaths: string[] = [];
-  const stagedPaths: string[] = [];
 
   try {
-    const inputGroups: PromptInput[][] = [];
+    const stagedPaths = new Set<string>();
+    const inputGroups = args.inputGroups.map((group) => [...group]);
 
-    for (const input of args.inputGroups) {
-      inputGroups.push(
-        await stagePromptInputList({
-          ...args,
-          createdPaths,
-          input,
-          stagedPaths,
-          stagingDir,
-        }),
+    const attachments = inputGroups
+      .flatMap((group) =>
+        group.flatMap((attachment, index) =>
+          shouldStageAttachment(attachment)
+            ? [{ attachment, group, index }]
+            : [],
+        ),
+      )
+      .values();
+
+    const inFlight: Array<{
+      attachment: AttachmentPromptInput;
+      group: PromptInput[];
+      index: number;
+      fetched: Promise<AttachmentDownloadResult>;
+    }> = [];
+
+    let downloadFailed = false;
+
+    function enqueueDownload(): void {
+      if (downloadFailed) return;
+      const next = attachments.next();
+
+      if (next.done) return;
+      const { attachment } = next.value;
+
+      const fetched = fetchAttachment(args, attachment).then(
+        (value) => ({ status: "fulfilled", value }) as const,
+        (reason: unknown) => {
+          downloadFailed = true;
+
+          return { status: "rejected", reason } as const;
+        },
       );
+
+      inFlight.push({ ...next.value, fetched });
+    }
+
+    for (let index = 0; index < MAX_IN_FLIGHT_ATTACHMENTS; index += 1) {
+      enqueueDownload();
+    }
+
+    for (let pending = inFlight.shift(); pending; pending = inFlight.shift()) {
+      const { attachment, group, index, fetched } = pending;
+      const result = await fetched;
+
+      if (result.status === "rejected") throw result.reason;
+      const { bytes, imageTicket } = result.value;
+
+      const stagedPath = await writeStagedAttachment(
+        { attachment, createdPaths, stagedPaths, stagingDir },
+        bytes,
+      );
+
+      group[index] = { ...attachment, path: stagedPath };
+      stagedPaths.add(stagedPath);
+
+      if (attachment.type === "localImage") {
+        args.onImageStaged?.({
+          path: attachment.path,
+          bytes,
+          readyAtMs: Date.now(),
+          ...(imageTicket === undefined ? {} : { ticket: imageTicket }),
+        });
+      }
+
+      enqueueDownload();
     }
 
     return {

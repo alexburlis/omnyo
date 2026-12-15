@@ -82,6 +82,7 @@ export interface CommandDispatchOptions {
   desktopBrowserBroker?: DesktopBrowserBroker;
   dataDir: string;
   logger: Pick<HostDaemonLogger, "debug" | "warn">;
+  pendingImages?: import("./image-reuse.js").PendingImageIndex;
   fetchProjectAttachment: FetchProjectAttachment;
   fetchSkillTree?: FetchSkillTree;
   fetchPluginHostArtifact?: FetchPluginHostArtifact;

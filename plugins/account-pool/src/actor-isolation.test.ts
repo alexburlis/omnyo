@@ -1,5 +1,9 @@
 import {
   encodeHistory,
+  HISTORY_IMAGES,
+  HISTORY_IMAGES_PACKED,
+  packImageHistory,
+  imageOffer,
   historyAck,
   historyEntry,
   HISTORY_HEADER,
@@ -216,6 +220,89 @@ it("accepts matching daemon stamps and preserves cryptographic owner authenticat
     401,
   );
   expect(f.upstream).toHaveBeenCalledTimes(2);
+});
+
+it("authenticates before resolving a submitted image and dispatches identical content once", async () => {
+  const f = await fixture();
+  await f.add("user-a");
+  const start = await f.request("user-a");
+  const image = Buffer.alloc(80000, 7);
+  const ticket = "a".repeat(32);
+
+  const body = Buffer.from(
+    JSON.stringify({
+      model: "fixture-model",
+      input: [
+        {
+          type: "input_image",
+          image_url: "data:image/jpeg;base64," + image.toString("base64"),
+        },
+      ],
+    }),
+  );
+
+  const current = historyEntry(body);
+
+  const packed = (await packImageHistory(
+    current,
+    null,
+    [imageOffer(ticket, image)],
+    body.length,
+  ))!;
+
+  const request = (token = start.headers.get(HUB_TOKEN_HEADER)!) =>
+    new Request("http://localhost" + HISTORY_ROUTE, {
+      method: "POST",
+      body: new Uint8Array(packed.body),
+      headers: {
+        "content-type": "application/json",
+        [HUB_TOKEN_HEADER]: token,
+        [HISTORY_HEADER]: packed.compressed
+          ? HISTORY_IMAGES_PACKED
+          : HISTORY_IMAGES,
+      },
+    });
+
+  const resolve = vi.fn(async () => image);
+  expect(
+    (await f.hub.handle(request("invalid"), "codex", HISTORY_ROUTE, resolve))
+      .status,
+  ).toBe(401);
+  expect(resolve).not.toHaveBeenCalled();
+
+  for (const read of [
+    undefined,
+    async () => null,
+    async () => Buffer.alloc(image.length),
+  ]) {
+    const miss = await f.hub.handle(request(), "codex", HISTORY_ROUTE, read);
+    expect(miss.headers.get(HISTORY_HEADER)).toBe(HISTORY_MISS);
+  }
+
+  expect(f.upstream).not.toHaveBeenCalled();
+
+  const response = await f.hub.handle(
+    request(),
+    "codex",
+    HISTORY_ROUTE,
+    resolve,
+  );
+
+  await expect(response.json()).resolves.toEqual({ ok: true });
+  expect(response.headers.get(HISTORY_HEADER)).toBe(historyAck(current));
+  expect(resolve).toHaveBeenCalledWith(
+    expect.objectContaining({
+      actorUserId: "user-a",
+      hostId: "host-test",
+      sessionId: "thread-a",
+    }),
+    ticket,
+    image.toString("base64").length,
+  );
+  expect(f.upstream).toHaveBeenCalledTimes(1);
+  const init = f.upstream.mock.calls[0]![1]!;
+  expect(Buffer.from(init.body as ArrayBuffer).equals(body)).toBe(true);
+  expect(new Headers(init.headers).get(HISTORY_HEADER)).toBeNull();
 });
 
 it("scopes Codex history to the exact authenticated credential and direct unstamped requests", async () => {

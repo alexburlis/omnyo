@@ -423,6 +423,7 @@ interface StoredAttachmentContent {
 }
 
 export interface AttachmentMetadata {
+  sizeBytes: number;
   absolutePath: string;
   etag: string;
   mimeType?: string;
@@ -443,6 +444,7 @@ export async function readAttachmentMetadata(
 
   return {
     absolutePath: resolved,
+    sizeBytes: fileStat.size,
     etag: `"${fileStat.size.toString(16)}-${Math.floor(fileStat.mtimeMs).toString(16)}"`,
     mimeType: mimeTypes.lookup(resolved) || undefined,
   };

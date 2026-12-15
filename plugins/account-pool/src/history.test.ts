@@ -4,6 +4,9 @@ import { expect, test, vi } from "vitest";
 
 import {
   decodeHistory,
+  imageOffer,
+  packImageHistory,
+  unpackImageHistory,
   eligibleHistorySize,
   encodeHistory,
   packHistory,
@@ -18,6 +21,92 @@ import {
 } from "./history.js";
 
 const history = randomBytes(1024 * 1024).toString("base64");
+
+test.each([false, true])(
+  "reuses exact submitted image bytes with a base=%s",
+  async (warm) => {
+    const raw = randomBytes(99_001);
+    const other = randomBytes(100_000);
+    const offer = imageOffer("a".repeat(32), raw);
+
+    const base = historyEntry(
+      Buffer.from(JSON.stringify({ input: [history] })),
+    );
+
+    const data = (bytes: Buffer) =>
+      "data:image/png;base64," + bytes.toString("base64");
+
+    const current = historyEntry(
+      Buffer.from(
+        JSON.stringify({ input: [history, data(raw), data(other), data(raw)] }),
+      ),
+    );
+
+    const patch = warm ? encodeHistory(base, current) : null;
+
+    if (warm) expect(patch).not.toBeNull();
+    const mismatch = imageOffer("b".repeat(32), randomBytes(raw.length));
+    expect(
+      await packImageHistory(current, patch, [mismatch], current.bytes.length),
+    ).toBeNull();
+
+    const packed = await packImageHistory(
+      current,
+      patch,
+      [offer],
+      current.bytes.length,
+    );
+
+    expect(packed?.images).toBe(true);
+
+    const decode = (read: () => Promise<Buffer | null>) =>
+      unpackImageHistory(
+        warm ? base : undefined,
+        packed!.body,
+        packed!.compressed,
+        read,
+      );
+
+    const result = await decode(async () => raw);
+    expect(Buffer.from(result!.bytes).equals(current.bytes)).toBe(true);
+    expect(await decode(async () => null)).toBeNull();
+    expect(await decode(async () => randomBytes(raw.length))).toBeNull();
+
+    if (warm)
+      expect(
+        await unpackImageHistory(
+          undefined,
+          packed!.body,
+          packed!.compressed,
+          async () => raw,
+        ),
+      ).toBeNull();
+  },
+);
+
+test("rejects malformed or oversized image references before any reads", async () => {
+  const resolve = vi.fn(async () => Buffer.alloc(1));
+
+  for (const [kind, count, offset, length] of [
+    [0, 0, 0, 4],
+    [2, 1, 0, 4],
+    [0, 17, 0, 4],
+    [0, 1, 1, 70_000],
+    [0, 1, 0, MAX_HISTORY_BYTES + 4],
+    [0, 1, 0, 65537],
+  ] as const) {
+    const data = Buffer.alloc(58);
+    data[0] = kind;
+    data[1] = count;
+    data.writeUInt32LE(offset, 34);
+    data.writeUInt32LE(length, 38);
+    expect(
+      await unpackImageHistory(undefined, data, false, resolve),
+    ).toBeNull();
+  }
+
+  expect(resolve).not.toHaveBeenCalled();
+});
 
 test.each(["identity", "zstd"])(
   "reuses exact %s bytes across shifted metadata and appended input",

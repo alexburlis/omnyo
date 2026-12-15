@@ -28,6 +28,7 @@ import {
   getAuthenticatedDaemon,
 } from "./auth.js";
 import { requireAuthenticatedDaemonSession } from "./session-state.js";
+import { issueImageTicket } from "../services/projects/submitted-images.js";
 import { readAttachment } from "../services/projects/attachments.js";
 import { handleHostSessionOpened } from "./session-owner-side-effects.js";
 import { resolveReportedConnectMachineId } from "./hosts.js";
@@ -318,9 +319,24 @@ export function registerInternalSessionRoutes(
         query.path,
       );
 
+      const ticket =
+        attachment.mimeType?.startsWith("image/") &&
+        attachment.content.length >= 48 * 1024 &&
+        plugins.getHttpRoute("account-pool", "POST", "/v1/responses/history")
+          .outcome === "found"
+          ? issueImageTicket(
+              deps.db,
+              session.hostId,
+              query.threadId,
+              query.projectId,
+              query.path,
+            )
+          : undefined;
+
       return new Response(new Uint8Array(attachment.content), {
         status: 200,
         headers: {
+          ...(ticket ? { "x-omnyo-image-ticket": ticket } : {}),
           "content-type": attachment.mimeType ?? "application/octet-stream",
         },
       });

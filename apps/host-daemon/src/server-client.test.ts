@@ -444,6 +444,7 @@ describe("createServerClient", () => {
 
       return new Response("attachment-body", {
         headers: {
+          "x-omnyo-image-ticket": "a".repeat(32),
           "content-type": "application/octet-stream",
         },
         status: 200,
@@ -469,6 +470,7 @@ describe("createServerClient", () => {
     expect(Buffer.from(attachment.bytes).toString("utf8")).toBe(
       "attachment-body",
     );
+    expect(attachment.imageTicket).toBe("a".repeat(32));
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 

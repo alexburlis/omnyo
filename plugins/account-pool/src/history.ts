@@ -18,6 +18,10 @@ export const HISTORY_OFFER = "offer-v2";
 
 export const HISTORY_PACKED = "patch-zstd-v2";
 
+export const HISTORY_IMAGES = "images-v1";
+
+export const HISTORY_IMAGES_PACKED = "images-zstd-v1";
+
 export const HISTORY_MISS = "miss-v1";
 
 export const MAX_HISTORY_BYTES = 32 * 1024 * 1024;
@@ -276,6 +280,7 @@ export function decodeHistory(
 export interface HistoryPatch {
   body: Buffer;
   compressed: boolean;
+  images?: boolean;
 }
 
 /** Decoded patch literals include base64 even on a Zstd request. */
@@ -293,23 +298,199 @@ export async function packHistory(patch: Buffer): Promise<HistoryPatch> {
   return { body: patch, compressed: false };
 }
 
+async function unpack(
+  body: Uint8Array,
+  compressed: boolean,
+): Promise<Buffer | null> {
+  if (body.byteLength > MAX_HISTORY_PATCH_BYTES) return null;
+
+  if (!compressed) return asBuffer(body);
+
+  try {
+    return await decompress(body, {
+      ...ZSTD_LIMITS,
+      maxOutputLength: MAX_HISTORY_PATCH_BYTES,
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function unpackHistory(
   base: HistoryEntry | undefined,
   body: Uint8Array,
   compressed: boolean,
 ): Promise<HistoryEntry | null> {
-  if (!base || body.byteLength > MAX_HISTORY_PATCH_BYTES) return null;
+  if (!base) return null;
+  const patch = await unpack(body, compressed);
 
-  if (!compressed) return decodeHistory(base, body);
+  return patch ? decodeHistory(base, patch) : null;
+}
 
-  try {
-    const patch = await decompress(body, {
-      ...ZSTD_LIMITS,
-      maxOutputLength: MAX_HISTORY_PATCH_BYTES,
-    });
+/** Kind, count and the final request SHA-256. Only canonical base64 bytes are removed. */
+const IMAGE_HEADER = 34;
 
-    return decodeHistory(base, patch);
-  } catch {
-    return null;
+/** Original byte offset, encoded length and opaque ticket. */
+const IMAGE_RECORD = 24;
+
+const MAX_IMAGES = 16;
+
+export interface ImageOffer {
+  ticket: string;
+  digest: string;
+  encodedLength: number;
+}
+
+export function imageOffer(ticket: string, bytes: Uint8Array): ImageOffer {
+  const encoded = asBuffer(bytes).toString("base64");
+
+  return {
+    ticket,
+    encodedLength: encoded.length,
+    digest: createHash("sha256").update(encoded).digest("hex"),
+  };
+}
+
+export async function packImageHistory(
+  entry: HistoryEntry,
+  patch: Buffer | null,
+  offers: readonly ImageOffer[],
+  wireLength: number,
+): Promise<HistoryPatch | null> {
+  const source = patch ?? asBuffer(entry.bytes);
+  const records: Buffer[] = [];
+  const chunks: Buffer[] = [];
+  let cursor = 0;
+  let scan = patch ? HEADER_BYTES : 0;
+  let removed = 0;
+
+  while (records.length < MAX_IMAGES) {
+    const start = source.indexOf('"data:image/', scan);
+
+    if (start < 0) break;
+    scan = start + 12;
+    const prefix = source.subarray(scan, scan + 64).indexOf(";base64,");
+
+    if (prefix < 0) continue;
+    const offset = scan + prefix + 8;
+    const end = source.indexOf(34, offset);
+
+    if (end < 0) break;
+    scan = end + 1;
+    const length = end - offset;
+
+    if (!offers.some((offer) => offer.encodedLength === length)) continue;
+
+    const digest = createHash("sha256")
+      .update(source.subarray(offset, end))
+      .digest("hex");
+
+    const offer = offers.find((item) => item.digest === digest);
+
+    if (!offer || !/^[a-f0-9]{32}$/u.test(offer.ticket)) continue;
+    const record = Buffer.alloc(IMAGE_RECORD);
+    record.writeUInt32LE(offset);
+    record.writeUInt32LE(length, 4);
+    record.write(offer.ticket, 8, "hex");
+    records.push(record);
+    chunks.push(source.subarray(cursor, offset));
+    cursor = end;
+    removed += length;
   }
+
+  if (
+    !records.length ||
+    source.length - removed + IMAGE_HEADER + records.length * IMAGE_RECORD >
+      MAX_HISTORY_PATCH_BYTES
+  )
+    return null;
+  const header = Buffer.alloc(IMAGE_HEADER);
+  header[0] = patch ? 1 : 0;
+  header[1] = records.length;
+  header.write(entry.digest, 2, "hex");
+
+  const encoded = await packHistory(
+    Buffer.concat([header, ...records, ...chunks, source.subarray(cursor)]),
+  );
+
+  return encoded.body.length < wireLength ? { ...encoded, images: true } : null;
+}
+
+export type ResolveImage = (
+  ticket: string,
+  encodedLength: number,
+) => Promise<Uint8Array | null>;
+
+export async function unpackImageHistory(
+  base: HistoryEntry | undefined,
+  body: Uint8Array,
+  compressed: boolean,
+  resolve: ResolveImage,
+): Promise<HistoryEntry | null> {
+  const data = await unpack(body, compressed);
+
+  if (!data || data.length < IMAGE_HEADER) return null;
+  const kind = data[0]!;
+  const count = data[1]!;
+
+  if (kind > 1 || (kind === 1 && !base) || count === 0 || count > MAX_IMAGES)
+    return null;
+  const headerBytes = IMAGE_HEADER + count * IMAGE_RECORD;
+
+  if (data.length < headerBytes) return null;
+  const literal = data.subarray(headerBytes);
+  const refs = [];
+  let size = literal.length;
+  let previousEnd = kind ? HEADER_BYTES : 0;
+
+  for (let i = 0; i < count; ++i) {
+    const at = IMAGE_HEADER + i * IMAGE_RECORD;
+    const offset = data.readUInt32LE(at);
+    const length = data.readUInt32LE(at + 4);
+
+    if (offset < previousEnd || offset > size || length === 0 || length % 4)
+      return null;
+    size += length;
+
+    if (size > (kind ? MAX_HISTORY_PATCH_BYTES : MAX_HISTORY_BYTES))
+      return null;
+    refs.push({
+      offset,
+      length,
+      ticket: data.toString("hex", at + 8, at + IMAGE_RECORD),
+    });
+    previousEnd = offset + length;
+  }
+
+  if (!kind && !eligibleHistorySize(size)) return null;
+  const restored = Buffer.alloc(size);
+  let read = 0;
+  let written = 0;
+
+  for (let i = 0; i < refs.length; i += 4) {
+    const batch = refs.slice(i, i + 4);
+
+    const images = await Promise.all(
+      batch.map((ref) => resolve(ref.ticket, ref.length)),
+    );
+
+    for (const [j, ref] of batch.entries()) {
+      const bytes = images[j];
+
+      if (!bytes || 4 * Math.ceil(bytes.byteLength / 3) !== ref.length)
+        return null;
+      const n = ref.offset - written;
+      literal.copy(restored, written, read, read + n);
+      read += n;
+      restored.write(asBuffer(bytes).toString("base64"), ref.offset, "ascii");
+      written = ref.offset + ref.length;
+    }
+  }
+
+  literal.copy(restored, written, read);
+  const result = kind ? decodeHistory(base, restored) : historyEntry(restored);
+
+  return result?.digest === data.toString("hex", 2, IMAGE_HEADER)
+    ? result
+    : null;
 }

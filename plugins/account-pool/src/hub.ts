@@ -1,5 +1,8 @@
 import {
   unpackHistory,
+  unpackImageHistory,
+  HISTORY_IMAGES,
+  HISTORY_IMAGES_PACKED,
   HISTORY_PACKED,
   HISTORY_ENCODING_HEADER,
   HISTORY_HEADER,
@@ -522,6 +525,11 @@ export class AccountPoolHub {
     request: Request,
     provider: PoolProvider,
     routePath: string,
+    resolveImage?: (
+      identity: PoolRunIdentity,
+      ticket: string,
+      encodedLength: number,
+    ) => Promise<Uint8Array | null>,
   ): Promise<Response> {
     const adapter = this.adapter(provider);
 
@@ -651,14 +659,21 @@ export class AccountPoolHub {
         AbortSignal.any([request.signal, stopped]),
       );
 
-      entry =
-        patch === null
-          ? null
-          : await unpackHistory(
-              this.history.get(scope),
-              patch,
-              request.headers.get(HISTORY_HEADER) === HISTORY_PACKED,
-            );
+      if (patch === null) return historyMiss();
+      const marker = request.headers.get(HISTORY_HEADER);
+      const base = this.history.get(scope);
+
+      if (marker === HISTORY_IMAGES || marker === HISTORY_IMAGES_PACKED) {
+        if (!resolveImage) return historyMiss();
+        entry = await unpackImageHistory(
+          base,
+          patch,
+          marker === HISTORY_IMAGES_PACKED,
+          (ticket, length) => resolveImage(identity, ticket, length),
+        );
+      } else {
+        entry = await unpackHistory(base, patch, marker === HISTORY_PACKED);
+      }
 
       if (entry === null) return historyMiss();
 
@@ -4333,7 +4348,9 @@ function codexHistoryScope(request: Request, routePath: string): string | null {
     (request.headers.get(HISTORY_HEADER) !== HISTORY_OFFER &&
       !(
         routePath === HISTORY_ROUTE &&
-        request.headers.get(HISTORY_HEADER) === HISTORY_PACKED
+        [HISTORY_PACKED, HISTORY_IMAGES, HISTORY_IMAGES_PACKED].includes(
+          request.headers.get(HISTORY_HEADER) ?? "",
+        )
       )) ||
     request.headers
       .get("content-type")

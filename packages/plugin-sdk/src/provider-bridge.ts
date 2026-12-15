@@ -39,9 +39,7 @@
  * bundles it.
  */
 
-// ---------------------------------------------------------------------------
-// 1. The bridge entry contract
-// ---------------------------------------------------------------------------
+/** 1. The bridge entry contract */
 
 export {
   importLegacyOwnedToolNameV1 as experimental_importLegacyOwnedToolNameV1,
@@ -59,9 +57,7 @@ export type {
   ProviderBridgeEntry,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 
-// ---------------------------------------------------------------------------
-// 2. The Provider Bridge Protocol
-// ---------------------------------------------------------------------------
+/** 2. The Provider Bridge Protocol */
 
 export {
   BRIDGE_INBOUND_REQUEST_METHODS,
@@ -69,6 +65,7 @@ export {
   BRIDGE_NOTIFICATION_METHODS,
   BRIDGE_REQUEST_METHODS,
   PROVIDER_BRIDGE_PROTOCOL_VERSION,
+  PROVIDER_TOOL_IMAGE_READY_METHOD as experimental_PROVIDER_TOOL_IMAGE_READY_METHOD,
   THREAD_DELTA_GRAMMAR_V2,
   THREAD_DELTA_GRAMMAR_V3,
   THREAD_DELTA_NOTIFICATION_METHOD,
@@ -172,9 +169,7 @@ export type {
   ThreadDeltaNotificationParams,
 } from "@omnyo/provider-bridge-protocol";
 
-// ---------------------------------------------------------------------------
-// 3. The bridge kit
-// ---------------------------------------------------------------------------
+/** 3. The bridge kit */
 
 export {
   COMPACTION_PRESENTATION as experimental_COMPACTION_PRESENTATION,
@@ -360,9 +355,7 @@ export type {
   McpUrlElicitationShortCircuitReason,
 } from "./internal/mcp-elicitation-coordinator.js";
 
-// ---------------------------------------------------------------------------
-// 4. The domain vocabulary the protocol's payloads reference
-// ---------------------------------------------------------------------------
+/** 4. The domain vocabulary the protocol's payloads reference */
 
 export {
   HIGH_REASONING_EFFORT,

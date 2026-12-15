@@ -889,7 +889,15 @@ export function createAccountPoolPlugin(
       api.http.route(
         "POST",
         route,
-        (context) => hub.handle(context.req.raw, "codex", route),
+        (context) =>
+          hub.handle(
+            context.req.raw,
+            "codex",
+            route,
+            route === HISTORY_ROUTE
+              ? context.get("omnyoSubmittedImage")
+              : undefined,
+          ),
         { auth: "none" },
       );
     }

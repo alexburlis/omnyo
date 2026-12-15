@@ -41,6 +41,10 @@ import {
 
 const relay = process.argv.includes("--relay");
 
+const submitted = process.argv.includes("--submitted");
+
+const stagedImages = new Map<string, Buffer>();
+
 const mbps = Number(process.argv[2] ?? 0);
 
 assert(mbps === 0 || mbps >= 50);
@@ -155,6 +159,14 @@ const server = createServer(async (req, res) => {
     request,
     "codex",
     route,
+    submitted
+      ? async (identity, ticket) => {
+          assert.equal(identity.hostId, "bench");
+          assert.equal(identity.actorUserId, "local-owner");
+
+          return forceMiss ? null : (stagedImages.get(ticket) ?? null);
+        }
+      : undefined,
   );
 
   res
@@ -238,6 +250,26 @@ const next = image(1152 * 1024);
 
 const input = [{ type: "input_image", image_url: retained }];
 
+if (submitted) {
+  for (const [i, url] of [retained, next].entries())
+    stagedImages.set(
+      String(i + 1).padStart(32, "0"),
+      Buffer.from(url.split(",")[1]!, "base64"),
+    );
+}
+
+function offerImage(token: string, id: number) {
+  const ticket = id.toString(16).padStart(32, "0");
+  const bytes = stagedImages.get(ticket)!;
+  assert(proxy.images);
+  proxy.images.staged(token, {
+    readyAtMs: Date.now(),
+    ticket,
+    path: "fixture.png",
+    bytes,
+  });
+}
+
 const cases = ["cold", "text", "image", "miss"].map((name) => {
   if (name === "image") input.push({ type: "input_image", image_url: next });
 
@@ -265,6 +297,7 @@ console.log(
     load: loadavg(),
     mbps,
     relay,
+    submitted,
   }),
 );
 
@@ -277,6 +310,15 @@ try {
         provider: "codex",
         sessionId: encoding + round,
       });
+
+      const stagedToken = submitted
+        ? await hubTokens.forRun({
+            actorUserId: "local-owner",
+            hostId: "bench",
+            provider: "codex",
+            sessionId: encoding + round + "-staged",
+          })
+        : token;
 
       for (const { name, json, zstd } of cases) {
         expected = json;
@@ -292,11 +334,16 @@ try {
             "content-encoding": encoding,
           });
 
-          if (reuse) headers.set(HUB_TOKEN_HEADER, token);
+          if (submitted) {
+            headers.set(HUB_TOKEN_HEADER, reuse ? stagedToken : token);
+          } else if (reuse) headers.set(HUB_TOKEN_HEADER, token);
           else headers.set("authorization", "Bearer " + token);
 
           const cpu = process.cpuUsage();
           const start = performance.now();
+
+          if (submitted && reuse && (name === "cold" || name === "image"))
+            offerImage(stagedToken, name === "cold" ? 1 : 2);
 
           const response = await fetch(
             proxy.serverUrl + mount + RESPONSES_ROUTE,
@@ -308,9 +355,14 @@ try {
           const ms = performance.now() - start;
           const spent = process.cpuUsage(cpu);
           assert.equal(calls, 1);
-          assert.equal(uploads, reuse && forceMiss ? 2 : 1);
+          assert.equal(uploads, (reuse || submitted) && forceMiss ? 2 : 1);
 
-          if (reuse && (name === "text" || name === "image"))
+          if (submitted && reuse && (name === "cold" || name === "image"))
+            assert(bytes < 4096, "image bytes crossed the relay");
+          else if (
+            (reuse || submitted) &&
+            (name === "text" || name === "image")
+          )
             assert(bytes < body.length / 2);
           else assert(bytes >= body.length);
 
