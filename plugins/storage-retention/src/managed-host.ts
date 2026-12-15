@@ -794,44 +794,92 @@ export function createManagedHost(options: ManagedHostOptions) {
     };
   }
 
-  function sameAfterRename(before: Capture, after: Capture) {
-    return (
-      before.entries.length === after.entries.length &&
-      before.entries.every((value, index) => {
-        const other = after.entries[index];
+  function sameAfterRename(before: Entry[], after: Entry[]) {
+    const root = before[0];
 
-        if (!other) return false;
+    return (
+      root !== undefined &&
+      before.length === after.length &&
+      before.every((entry, index) => {
+        const current = after[index];
+
+        if (!current) return false;
 
         return (
+          JSON.stringify(entry) ===
           JSON.stringify(
-            value.relative === "" ? { ...value, ctimeNs: "rename" } : value,
-          ) ===
-          JSON.stringify(
-            other.relative === "" ? { ...other, ctimeNs: "rename" } : other,
+            index === 0 ? { ...current, ctimeNs: root.ctimeNs } : current,
           )
         );
       })
     );
   }
 
+  function matchesStoredCapture(
+    manifest: Manifest,
+    observed: Capture,
+    renamed = false,
+  ) {
+    const saved = phaseCapture(manifest);
+    const prior = saved?.entries[0];
+    const current = observed.entries[0];
+
+    if (
+      !saved ||
+      !prior ||
+      !current ||
+      saved.snapshot.entryCount !== observed.snapshot.entryCount ||
+      saved.snapshot.logicalBytes !== observed.snapshot.logicalBytes ||
+      digest(saved.entries) !== saved.snapshot.digest
+    )
+      return false;
+
+    if (saved.snapshot.digest === observed.snapshot.digest) return true;
+
+    const remounted = prior.dev !== current.dev;
+
+    if (!renamed && !remounted) return false;
+
+    if (
+      remounted &&
+      (!manifest.payloadIdentity.volumeId ||
+        saved.entries.some((entry) => entry.dev !== prior.dev))
+    )
+      return false;
+
+    const comparable = remounted
+      ? observed.entries.map((entry) => ({ ...entry, dev: prior.dev }))
+      : observed.entries;
+
+    return renamed
+      ? sameAfterRename(saved.entries, comparable)
+      : digest(comparable) === saved.snapshot.digest;
+  }
+
   async function fresh(
     manifest: Manifest,
     installation: Installation,
     signal?: AbortSignal,
+    target = currentPath(manifest, installation),
   ) {
     await validateParents(manifest, installation);
+    const verified = await directoryIdentity(target);
 
-    const target = currentPath(manifest, installation);
-
-    if (
-      !sameIdentity(await directoryIdentity(target), manifest.payloadIdentity)
-    )
+    if (!sameIdentity(verified, manifest.payloadIdentity))
       throw new Held(
         "root-identity",
         "The host-created allocation root identity changed.",
       );
+    const observed = await capture(target, signal);
+    const root = observed.entries[0];
 
-    return capture(target, signal);
+    if (!root || !sameIdentity(verified, root))
+      throw new Held(
+        "root-identity",
+        "The allocation root changed during inspection.",
+      );
+
+    return observed;
   }
 
   function assertDeclaration(manifest: Manifest, observed: Capture) {
@@ -896,7 +944,7 @@ export function createManagedHost(options: ManagedHostOptions) {
       const observed = await fresh(manifest, installation, signal);
       const previous = phaseCapture(manifest);
 
-      if (previous?.snapshot.digest !== observed.snapshot.digest) {
+      if (!matchesStoredCapture(manifest, observed)) {
         manifest.revision++;
 
         if (manifest.phase.kind === "quarantined")
@@ -1249,9 +1297,7 @@ export function createManagedHost(options: ManagedHostOptions) {
           manifest.closeout = decision.closeout;
         }
 
-        if (
-          phaseCapture(manifest)?.snapshot.digest !== observed.snapshot.digest
-        )
+        if (!matchesStoredCapture(manifest, observed))
           throw new Error(
             "The allocation changed; inspect it before granting release.",
           );
@@ -1333,7 +1379,7 @@ export function createManagedHost(options: ManagedHostOptions) {
         observed = await fresh(manifest, installation, signal);
         assertDeclaration(manifest, observed);
 
-        if (observed.snapshot.digest !== manifest.phase.capture.snapshot.digest)
+        if (!matchesStoredCapture(manifest, observed))
           throw new Held(
             "snapshot-changed",
             "The allocation changed; its release must be renewed.",
@@ -1428,9 +1474,8 @@ export function createManagedHost(options: ManagedHostOptions) {
         await validateParents(manifest, installation);
         const current = paths(manifest, installation);
         const observed = await fresh(manifest, installation, signal);
-        const previous = phaseCapture(manifest);
 
-        if (!previous || previous.snapshot.digest !== observed.snapshot.digest)
+        if (!matchesStoredCapture(manifest, observed))
           throw new Held(
             "snapshot-changed",
             "The allocation changed; its cleanup grant must be renewed.",
@@ -1480,7 +1525,7 @@ export function createManagedHost(options: ManagedHostOptions) {
           await options.fault?.("after-rename", manifest.id);
           const restored = await capture(current.payload, signal);
 
-          if (!sameAfterRename(observed, restored))
+          if (!sameAfterRename(observed.entries, restored.entries))
             throw new Held(
               "snapshot-changed",
               "The allocation changed during restore; its bytes remain held.",
@@ -1550,7 +1595,7 @@ export function createManagedHost(options: ManagedHostOptions) {
             await options.fault?.("after-rename", manifest.id);
             const quarantined = await capture(current.quarantine, signal);
 
-            if (!sameAfterRename(observed, quarantined))
+            if (!sameAfterRename(observed.entries, quarantined.entries))
               throw new Held(
                 "snapshot-changed",
                 "The allocation changed during quarantine; its bytes remain held.",
@@ -1733,9 +1778,10 @@ export function createManagedHost(options: ManagedHostOptions) {
             "The interrupted transition has ambiguous physical paths; no effect will be replayed.",
           );
         const target = payload ? current.payload : current.quarantine;
-        const observed = await capture(target, signal);
+        const observed = await fresh(manifest, installation, signal, target);
+        const renamed = target !== currentPath(manifest, installation);
 
-        if (!sameAfterRename(phase.capture, observed))
+        if (!matchesStoredCapture(manifest, observed, renamed))
           throw new Held(
             "snapshot-changed",
             "The interrupted transition no longer matches its recorded exact tree.",
