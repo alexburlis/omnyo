@@ -262,10 +262,13 @@ function actionGroupContentWidth(group: HTMLElement): number {
   );
 }
 
-function useNarrowActionRow(
+const INLINE_THREAD_STATUS_MIN_WIDTH = 560;
+
+function useActionRowLayout(
   rowRef: RefObject<HTMLDivElement | null>,
   enabled: boolean,
-): boolean {
+) {
+  const [stackStatus, setStackStatus] = useState(false);
   const [latchedWidth, setLatchedWidth] = useState<number | null>(null);
   const latchedContentWidthRef = useRef<number | null>(null);
   const awaitingResizeReportRef = useRef(false);
@@ -286,6 +289,7 @@ function useNarrowActionRow(
 
       if (width === 0) return;
 
+      setStackStatus(width < INLINE_THREAD_STATUS_MIN_WIDTH);
       let next = latchedWidth;
 
       if (latchedWidth === null) {
@@ -339,7 +343,7 @@ function useNarrowActionRow(
     return () => observer.disconnect();
   }, [enabled, latchedWidth, rowRef]);
 
-  return enabled && latchedWidth !== null;
+  return { narrowActionRow: enabled && latchedWidth !== null, stackStatus };
 }
 
 const PROMPTBOX_SELECTION_REVEAL_MARGIN = 12;
@@ -1610,7 +1614,7 @@ export function PromptBoxInternal({
 
   const actionRowRef = useRef<HTMLDivElement>(null);
 
-  const narrowActionRow = useNarrowActionRow(
+  const { narrowActionRow, stackStatus } = useActionRowLayout(
     actionRowRef,
     !showCompactLayout && !isCompactViewport,
   );
@@ -4355,7 +4359,7 @@ export function PromptBoxInternal({
 
   const separateStatus =
     showThreadDetails &&
-    (isCompactViewport || showCompactLayout || narrowActionRow);
+    (isCompactViewport || showCompactLayout || narrowActionRow || stackStatus);
 
   const statusActions = suppressPluginComposerCustomizations ? null : (
     <>

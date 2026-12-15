@@ -813,7 +813,6 @@ export function CloseCardButton({ onClose }: { onClose: () => void }) {
       size="xs"
       variant="ghost"
       aria-label="Close chat card"
-      title="Close chat card"
       className="size-7 shrink-0 p-0 text-muted-foreground pointer-coarse:size-10"
       onClick={onClose}
     >

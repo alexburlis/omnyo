@@ -2114,8 +2114,10 @@ try {
       ["inbox", "finished", "run", "waiting"],
       "Sections with chats show in order and the empty Ready to archive and Shelf stay out",
     );
-    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    await toggle.click();
     await waiting.locator('[data-feed-row="callback"]').waitFor();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
     const title = page.locator('[data-feed-row="human"] .ctf-title').first();
     await title.dblclick();
     assert.equal(await page.locator("[data-sidebar-rename-editor]").count(), 0);
@@ -2166,14 +2168,14 @@ try {
     assert.ok(Math.abs(connector.center - connector.start) < 1);
     assert.ok(Math.abs(connector.end - track.x) < 1);
 
-    const tip = page.locator(".ct-tip");
+    const tip = page.locator("[data-peek] .ctf-peek-line").filter({ hasText: "Deploy result" });
     await waiting
       .locator('[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main .ctf-title')
       .hover();
     await tip.waitFor({ timeout: 2000 });
     assert.match(
       await tip.textContent(),
-      /^Deploy result/u,
+      /Deploy result/u,
       "hovering a waiting chat names what it waits for",
     );
     await page.mouse.move(1200, 700);

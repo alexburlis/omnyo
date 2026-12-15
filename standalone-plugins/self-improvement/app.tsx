@@ -90,14 +90,15 @@ function SidebarAction() {
       data-self-improvement=""
       variant="ghost"
       size="icon"
-      title="Customize Omnyo"
       className="self-improvement-action relative size-8 pointer-coarse:size-10"
       aria-label="Customize Omnyo"
       aria-pressed={picker.kind !== "idle"}
       onClick={toggle}
       disabled={picker.kind === "sending"}
     >
-      <Icon name={icon} className="size-4" aria-hidden />
+      <span title="Customize Omnyo" className="grid size-full place-items-center">
+        <Icon name={icon} className="size-4" aria-hidden />
+      </span>
       {picker.notes.length > 0 && (
         <span className="absolute -top-0.5 -right-0.5 rounded-full bg-primary px-1 text-[10px] text-primary-foreground">
           {picker.notes.length}

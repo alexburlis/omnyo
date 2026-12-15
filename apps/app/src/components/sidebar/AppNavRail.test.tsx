@@ -2024,7 +2024,7 @@ describe("space Open beside", () => {
     expect(railMenu.textContent).toContain("Plugins");
   });
 
-  it("shows a horizontal app strip and one Tools launcher in the drawer", () => {
+  it("shows a horizontal app strip and one Tools launcher in the drawer", async () => {
     registerSpacePanels();
     renderRail("/", { isCompactViewport: true });
     expect(
@@ -2035,8 +2035,7 @@ describe("space Open beside", () => {
     const tray = screen.getByTestId("nav-rail-destinations");
     expect(within(tray).getAllByRole("button")).toEqual([railButton("Tools")]);
     fireEvent.click(railButton("Tools"));
-    expect(screen.getByTestId("nav-rail-tools-launcher").textContent).toContain(
-      "Docs",
-    );
+    const tools = await screen.findByRole("grid", { name: "Tools" });
+    expect(within(tools).getByText("Docs")).toBeDefined();
   });
 });
