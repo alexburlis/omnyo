@@ -49,6 +49,8 @@ export const managedStorageSchema = z
       .int()
       .nonnegative()
       .max(Number.MAX_SAFE_INTEGER),
+    consumerThreadIds: z.array(managedThreadIdSchema).max(100).optional(),
+    expectedOutputs: z.array(physicalPath).max(100).optional(),
     restoreInputs: z
       .array(
         z
@@ -128,8 +130,19 @@ export const managedHoldSchema = z
   })
   .strict();
 
+export const managedProducerProofSchema = z
+  .object({
+    revision: z.number().int().positive(),
+    binding: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  .strict();
+
 export const managedGrantSchema = z
-  .object({ kind: z.enum(["native-release", "owner-ended"]), at: z.number() })
+  .object({
+    kind: z.enum(["native-release", "owner-ended"]),
+    at: z.number(),
+    producer: managedProducerProofSchema.optional(),
+  })
   .strict();
 
 export const managedPhaseSchema = z.enum([
@@ -365,6 +378,7 @@ export const managedHostDecisionSchema = z
       z
         .object({
           action: z.literal("release"),
+          producer: managedProducerProofSchema.optional(),
           reason: z.string().min(1).max(1000),
           closeout: managedCloseoutSchema,
         })
@@ -425,7 +439,10 @@ export const managedHostContract = defineRpcContract({
     input: z.object({ id: managedIdSchema }).strict(),
     output: managedAllocationSchema,
   },
-  managedList: { input: z.null(), output: z.array(managedAllocationSchema) },
+  managedList: {
+    input: z.object({ id: managedIdSchema }).strict().nullable(),
+    output: z.array(managedAllocationSchema),
+  },
   managedOwnerDecision: {
     input: managedHostDecisionSchema,
     output: managedAllocationSchema,

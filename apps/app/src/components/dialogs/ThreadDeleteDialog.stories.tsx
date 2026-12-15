@@ -26,7 +26,7 @@ export function Thread() {
       >
         <DialogStage>
           <ThreadDeleteDialogContent
-            target={{ thread: standardThread, childSummaryLoaded: true }}
+            target={{ thread: standardThread, childSummaryState: "ready" }}
             pending={false}
             onOpenChange={noop}
             onDelete={noop}
@@ -36,7 +36,7 @@ export function Thread() {
       <StoryRow label="pending" hint="delete request in flight">
         <DialogStage>
           <ThreadDeleteDialogContent
-            target={{ thread: standardThread, childSummaryLoaded: true }}
+            target={{ thread: standardThread, childSummaryState: "ready" }}
             pending
             onOpenChange={noop}
             onDelete={noop}
@@ -56,7 +56,7 @@ export function Parent() {
       >
         <DialogStage>
           <ThreadDeleteDialogContent
-            target={{ thread: parentThread, childSummaryLoaded: true }}
+            target={{ thread: parentThread, childSummaryState: "ready" }}
             pending={false}
             onOpenChange={noop}
             onDelete={noop}
@@ -71,7 +71,7 @@ export function Parent() {
           <ThreadDeleteDialogContent
             target={{
               thread: parentThread,
-              childSummaryLoaded: true,
+              childSummaryState: "ready",
               childThreadCount: 3,
             }}
             pending={false}
@@ -88,7 +88,7 @@ export function Parent() {
           <ThreadDeleteDialogContent
             target={{
               thread: parentThread,
-              childSummaryLoaded: true,
+              childSummaryState: "ready",
               childThreadCount: 1,
             }}
             pending={false}

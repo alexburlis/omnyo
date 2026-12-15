@@ -643,6 +643,18 @@ export const environmentRepoMembers = sqliteTable(
   ],
 );
 
+type ThreadStorageRetention = {
+  hostId: string;
+  environmentId: string;
+  retryAt: number;
+} & (
+  | { phase: "retry" }
+  | {
+      phase: "held";
+      reason: "host-destroyed" | "environment-detached" | "placement-changed";
+    }
+);
+
 export const threads = sqliteTable(
   "threads",
   {
@@ -710,6 +722,9 @@ export const threads = sqliteTable(
     shelfSortKey: text("shelf_sort_key"),
     deletedAt: integer("deleted_at"),
     storageDeletedAt: integer("storage_deleted_at"),
+    storageRetention: text("storage_retention", {
+      mode: "json",
+    }).$type<ThreadStorageRetention>(),
     lastReadAt: integer("last_read_at"),
     latestAttentionAt: integer("latest_attention_at").notNull(),
     lastMessageAt: integer("last_message_at"),
@@ -1344,6 +1359,46 @@ export const botReservations = sqliteTable(
   ],
 );
 
+export const threadHandoffs = sqliteTable(
+  "thread_handoffs",
+  {
+    targetThreadId: text("target_thread_id")
+      .primaryKey()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    sourceThreadId: text("source_thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+  },
+  (t) => [index("thread_handoffs_source_idx").on(t.sourceThreadId)],
+);
+
+export const nativeCleanupHolds = sqliteTable(
+  "native_cleanup_holds",
+  {
+    threadId: text("thread_id").notNull(),
+    ownerUserId: text("owner_user_id").notNull(),
+    hostId: text("host_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    sessionId: text("session_id").notNull(),
+    profileId: text("profile_id"),
+    reason: text("reason", {
+      enum: [
+        "pending",
+        "unsupported-provider",
+        "host-destroyed",
+        "unverified-location",
+        "not-exclusive",
+        "preserved",
+        "unconfirmed",
+      ],
+    }).notNull(),
+    deletedAt: integer("deleted_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.threadId, t.hostId, t.providerId, t.sessionId] }),
+  ],
+);
+
 export const protectedNativeSessions = sqliteTable(
   "protected_native_sessions",
   {
@@ -1698,7 +1753,10 @@ export const threadMoves = sqliteTable(
     createdAt: integer("created_at").notNull(),
     undoneAt: integer("undone_at"),
   },
-  (table) => [index("thread_moves_created_idx").on(table.createdAt)],
+  (table) => [
+    index("thread_moves_created_idx").on(table.createdAt),
+    index("thread_moves_root_idx").on(table.rootThreadId),
+  ],
 );
 
 export const threadFailures = sqliteTable(

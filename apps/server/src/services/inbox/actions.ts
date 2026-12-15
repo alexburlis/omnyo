@@ -1,5 +1,6 @@
 import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import {
+  advanceThreadUnarchiveRevision,
   queuedThreadMessages,
   shelveThreadFamily,
   threadQuestions,
@@ -520,11 +521,15 @@ function restoreArchiveWriteSet(
   moveId: string,
   now: number,
 ): void {
-  for (const id of set.threadIds)
-    tx.update(threads)
+  for (const id of set.threadIds) {
+    const restored = tx
+      .update(threads)
       .set({ archivedAt: null, updatedAt: now })
       .where(and(eq(threads.id, id), isNotNull(threads.archivedAt)))
       .run();
+
+    if (restored.changes > 0) advanceThreadUnarchiveRevision(tx, id);
+  }
 
   for (const failure of set.failures)
     updateFailure(

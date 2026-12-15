@@ -1248,6 +1248,23 @@ export type ThreadQueuedMessageListResponse = z.infer<
 >;
 
 export const threadChildSummaryResponseSchema = z.object({
+  handoffDeletion: z
+    .object({
+      incomplete: z.boolean(),
+      members: z.array(
+        z.object({
+          id: z.string(),
+          providerId: z.string(),
+          dependent: z.boolean(),
+        }),
+      ),
+      blockedReason: z.string().optional(),
+      token: z.string().optional(),
+      expiryToken: z.string().optional(),
+      memberIds: z.array(z.string()),
+      providers: z.array(z.string()),
+    })
+    .optional(),
   nonDeletedChildCount: z.number().int().nonnegative(),
   unarchivedDescendantCount: z.number().int().nonnegative(),
 });
@@ -1257,6 +1274,7 @@ export type ThreadChildSummaryResponse = z.infer<
 >;
 
 export const deleteThreadRequestSchema = z.object({
+  handoffToken: z.string().min(1).optional(),
   /** Retention sweeps require the entire live tree to still predate this archive cutoff. */
   archivedBefore: z.number().int().positive().optional(),
   childThreadsConfirmed: z.boolean(),

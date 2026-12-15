@@ -3,6 +3,7 @@ import * as domain from "@omnyo/domain";
 import {
   setupCommandOutputTestEnvironment,
   collectLogLines,
+  loggedJson,
   readlineMocks,
   runCommand,
   stubServerApi,
@@ -517,6 +518,67 @@ describe("omnyo thread action command output", () => {
     });
   });
 
+  it("previews linked chats without deleting and forwards only the confirmed handoff token", async () => {
+    const del = vi.fn(async () => ({ ok: true }));
+
+    const summary = vi.fn(async () => ({
+      nonDeletedChildCount: 0,
+      unarchivedDescendantCount: 0,
+      handoffDeletion: {
+        token: "exact",
+        incomplete: true,
+        members: [
+          { id: "first", providerId: "codex", dependent: false },
+          { id: "second", providerId: "codex", dependent: true },
+        ],
+        memberIds: ["first", "second"],
+        providers: ["codex"],
+      },
+    }));
+
+    stubServerApi({
+      "v1.threads.:id.child-summary.$get": summary,
+      "v1.threads.:id.$get": vi.fn(async () =>
+        fixtures.makeThread({
+          id: "first",
+          providerId: "codex",
+          projectId: "proj-1",
+        }),
+      ),
+      "v1.threads.:id.$delete": del,
+    });
+    await runCommand(
+      ["thread", "delete", "first", "--preview", "--json"],
+      register,
+    );
+    expect(summary).toHaveBeenCalledOnce();
+    expect(loggedJson()).toMatchObject({
+      incomplete: true,
+      members: [
+        { id: "first", providerId: "codex", dependent: false },
+        { id: "second", providerId: "codex", dependent: true },
+      ],
+      handoffToken: "exact",
+    });
+    await runCommand(["thread", "delete", "first", "--preview"], register);
+    expect(collectLogLines(vi.mocked(console.log))).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Automatic deletion is paused"),
+        "  codex first",
+        "  codex second (dependent chat)",
+        expect.stringContaining("--confirm-handoffs exact"),
+      ]),
+    );
+    expect(del).not.toHaveBeenCalled();
+    await runCommand(
+      ["thread", "delete", "first", "--yes", "--confirm-handoffs", "exact"],
+      register,
+    );
+    expect(del).toHaveBeenCalledWith({
+      param: { id: "first" },
+      json: { handoffToken: "exact", childThreadsConfirmed: false },
+    });
+  });
   it("omnyo thread delete forwards explicit child-thread confirmation", async () => {
     const thread: domain.Thread = fixtures.makeThread({
       id: "thread-delete-children",

@@ -6,6 +6,7 @@ import {
   environments,
   events,
   nativeThreadImports,
+  nativeCleanupHolds,
   threads,
 } from "../schema.js";
 import type { NativeThreadImportSourceKey } from "./native-thread-imports.js";
@@ -227,6 +228,29 @@ function compareAndSet(
   );
 }
 
+export function nativeDeletionPending(
+  db: DbQueryConnection,
+  key: NativeThreadImportSourceKey,
+) {
+  return (
+    db
+      .select({ id: nativeCleanupHolds.threadId })
+      .from(nativeCleanupHolds)
+      .where(
+        and(
+          eq(nativeCleanupHolds.hostId, key.hostId),
+          eq(nativeCleanupHolds.providerId, key.providerId),
+          eq(
+            nativeCleanupHolds.sessionId,
+            canonicalNativeId(key.sourceProviderThreadId),
+          ),
+          eq(nativeCleanupHolds.reason, "pending"),
+        ),
+      )
+      .get() !== undefined
+  );
+}
+
 export function compareNativeWriter(
   db: DbQueryConnection,
   previous: NativeWriter | null,
@@ -238,7 +262,16 @@ export function compareNativeWriter(
       !sameWriterOperation(previous, next)
     )
       return false;
-  } else if (next.generation !== (previous?.generation ?? 0) + 1) return false;
+  } else if (
+    next.generation !== (previous?.generation ?? 0) + 1 ||
+    nativeDeletionPending(db, next) ||
+    ("sourceNativeId" in next &&
+      nativeDeletionPending(db, {
+        ...next,
+        sourceProviderThreadId: next.sourceNativeId,
+      }))
+  )
+    return false;
 
   return compareAndSet(db, next, previous, next);
 }
@@ -261,7 +294,11 @@ export function consumeNativeForkPreview(
   source: NativeThreadImportSourceKey,
   previous: NativeWriter | null,
 ) {
-  if (previous && previous.phase !== "available") return false;
+  if (
+    (previous && previous.phase !== "available") ||
+    nativeDeletionPending(db, source)
+  )
+    return false;
 
   return compareAndSet(db, source, previous, {
     ...nextWriterOperation(previous),

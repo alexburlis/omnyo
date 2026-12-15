@@ -110,13 +110,20 @@ async function stopThreadRuntime(
   command: RuntimeStopCommand,
   options: CommandDispatchOptions,
 ): Promise<HostDaemonCommandResult<"thread.stop">> {
+  const deferred = command.type === "thread.storage.delete";
+
   const released =
     await options.runtimeManager.releaseThreadFromOtherEnvironments({
-      activeTurn: "interrupt",
+      activeTurn: deferred ? "keep" : "interrupt",
       environmentId: command.environmentId,
       threadId: command.threadId,
     });
 
+  if (deferred && released.activeTurnEnvironmentIds.length)
+    throw new ExpectedCommandDispatchError(
+      "command_failed",
+      "Thread storage has an active turn",
+    );
   const entry = await options.runtimeManager.getOrAwait(command.environmentId);
 
   if (!entry) {
@@ -138,7 +145,16 @@ async function stopThreadRuntime(
       return { providerCheckpointId, activeTurnRetained: true };
     }
 
-    if (command.type !== "thread.stop" || command.intent !== "release") {
+    if (deferred && entry.runtime.getActiveTurnId(command.threadId) !== null)
+      throw new ExpectedCommandDispatchError(
+        "command_failed",
+        "Thread storage has an active turn",
+      );
+
+    if (
+      !deferred &&
+      (command.type !== "thread.stop" || command.intent !== "release")
+    ) {
       await entry.runtime.waitForActiveTurn(command.threadId, {
         timeoutMs: THREAD_STOP_ACTIVE_TURN_WAIT_MS,
       });

@@ -4,7 +4,7 @@ import {
 } from "../services/terminals/native-writer.js";
 import { performance } from "node:perf_hooks";
 import { Buffer } from "node:buffer";
-import { and, desc, eq, gt, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import {
   appendDaemonEventsInTransaction,
   appendRetainedDaemonEventsInTransaction,
@@ -21,6 +21,8 @@ import {
   recordDaemonEventReceipt,
   runImmediateTransactionWithBusyWait,
   events as storedEvents,
+  environments,
+  threads,
 } from "@omnyo/db";
 import type {
   AcceptedDaemonEvent,
@@ -149,6 +151,7 @@ interface EventEffectProgress {
 }
 
 interface AppliedEventBatch {
+  originalIndexes: number[];
   transactionStartedAt: number;
   eventInputs: AppendDaemonEventInput[];
   postableEvents: HostDaemonEventEnvelope[];
@@ -1734,41 +1737,60 @@ export function registerInternalEventRoutes(
                   db: deps.db,
                   sessionId: session.id,
                 });
-
-                const assignments = new Map(
-                  listThreadEnvironmentAssignmentsOnHost(deps.db, {
-                    hostId: session.hostId,
-                    threadIds: [
-                      ...new Set(
-                        validatedEntries.map(
-                          ({ envelope }) => envelope.threadId,
-                        ),
-                      ),
-                    ],
-                  }).map(({ threadId, environmentId }) => [
-                    threadId,
-                    environmentId,
-                  ]),
-                );
-
-                if (
-                  validatedEntries.some(
-                    ({ environmentId, envelope }) =>
-                      assignments.get(envelope.threadId) !== environmentId,
-                  )
-                ) {
-                  throw new ApiError(
-                    503,
-                    "event_batch_not_applied",
-                    "Thread placement changed; retry the same event batch",
-                    true,
-                  );
-                }
               }
+
+              const ids = [
+                ...new Set(
+                  validatedEntries.map(({ envelope }) => envelope.threadId),
+                ),
+              ];
+
+              const assignments = new Map(
+                tx
+                  .select({
+                    id: threads.id,
+                    environmentId: threads.environmentId,
+                    deletedAt: threads.deletedAt,
+                    status: threads.status,
+                  })
+                  .from(threads)
+                  .innerJoin(
+                    environments,
+                    eq(threads.environmentId, environments.id),
+                  )
+                  .where(
+                    and(
+                      inArray(threads.id, ids),
+                      eq(environments.hostId, session.hostId),
+                    ),
+                  )
+                  .all()
+                  .map((row) => [row.id, row]),
+              );
+
+              const writable = validatedEntries.filter(
+                ({ environmentId, envelope }) => {
+                  const row = assignments.get(envelope.threadId);
+
+                  if (!row || row.environmentId !== environmentId) {
+                    throw new ApiError(
+                      503,
+                      "event_batch_not_applied",
+                      "Thread placement changed; retry the same event batch",
+                      true,
+                    );
+                  }
+
+                  return (
+                    row.deletedAt === null ||
+                    (row.status !== "idle" && row.status !== "error")
+                  );
+                },
+              );
 
               admitted = true;
 
-              const labelledEntries = validatedEntries.map((entry) =>
+              const labelledEntries = writable.map((entry) =>
                 preserveTerminalProvisioningStatus(deps, entry),
               );
 
@@ -1810,6 +1832,9 @@ export function registerInternalEventRoutes(
 
               return {
                 transactionStartedAt,
+                originalIndexes: labelledEntries.map(
+                  (entry) => entry.eventIndex,
+                ),
                 eventInputs,
                 postableEvents,
                 subagentCountsBefore,
@@ -1938,14 +1963,14 @@ export function registerInternalEventRoutes(
               );
             }
 
-            const entry = entries[inputIndex];
+            const eventIndex = applied.originalIndexes[inputIndex];
 
-            if (entry === undefined) {
+            if (eventIndex === undefined) {
               throw new Error("Missing daemon event entry for accepted event");
             }
 
             return {
-              eventIndex: entry.eventIndex,
+              eventIndex,
               sequence: acceptedEvent.sequence,
               threadId: acceptedEvent.threadId,
             };

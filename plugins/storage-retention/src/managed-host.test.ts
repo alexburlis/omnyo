@@ -13,6 +13,39 @@ import {
 } from "./managed-test-fixture.js";
 
 describe("managed allocation conservation", () => {
+  it("looks up one allocation without reading unrelated broken records or refreshing snapshots", async () => {
+    const fixture = await managedFixture();
+
+    try {
+      const item = await fixture.allocate();
+      const brokenId = "88c98341-9005-455f-b4f3-7819571354f6";
+      await fs.writeFile(
+        path.join(
+          fixture.options.dataDir,
+          "managed-cleanup",
+          "allocations",
+          brokenId + ".json",
+        ),
+        "{",
+      );
+      await expect(fixture.host.managedList()).rejects.toThrow();
+      expect(await fixture.host.managedList({ id: item.id })).toEqual([item]);
+      expect(
+        await fixture.host.managedList({
+          id: "e968d561-2277-4a75-96bf-48c0f855f751",
+        }),
+      ).toEqual([]);
+      await expect(
+        fixture.host.managedList({ id: brokenId }),
+      ).rejects.toThrow();
+      await expect(
+        fixture.host.managedList({ id: "../installation" }),
+      ).rejects.toThrow();
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   it("refuses real filesystem overcommit before reserving an allocation", async () => {
     const fixture = await managedFixture();
 
@@ -90,6 +123,16 @@ describe("managed allocation conservation", () => {
         reads.mockRestore();
       }
 
+      await fs.writeFile(
+        path.join(directory, `${first.id}.json`),
+        JSON.stringify({ ...manifest, id: ids[0] }),
+      );
+      await expect(fixture.host.managedList({ id: first.id })).rejects.toThrow(
+        "manifest identity changed",
+      );
+      await expect(fixture.host.managedList()).rejects.toThrow(
+        "manifest identity changed",
+      );
       await fs.writeFile(path.join(directory, `${first.id}.json`), "{");
       await expect(fixture.host.managedList()).rejects.toThrow();
     } finally {
@@ -241,6 +284,224 @@ describe("managed allocation conservation", () => {
       await fixture.cleanup();
     }
   });
+  it.each(["review", "quarantine", "purge"] as const)(
+    "holds a changed nested keeper at %s even when its root metadata is unchanged",
+    async (stage) => {
+      let mutate: (() => Promise<void>) | undefined;
+
+      const fixture = await managedFixture({
+        fault: async (event) => {
+          if (
+            (stage === "quarantine" && event === "after-intent") ||
+            (stage === "purge" && event === "before-unlink")
+          )
+            await mutate?.();
+        },
+      });
+
+      try {
+        const allocation = await fixture.allocate();
+        await fs.writeFile(path.join(allocation.path, "original"), "saved");
+        const keeper = path.join(fixture.root, "keeper");
+        const nested = path.join(keeper, "inner", "proof");
+        await fs.mkdir(path.dirname(nested), { recursive: true });
+        await fs.writeFile(nested, "saved");
+        const root = await fs.stat(keeper, { bigint: true });
+
+        const observed = await fixture.host.managedInspect({
+          id: allocation.id,
+        });
+
+        const proposed = await fixture.host.managedOwnerDecision({
+          ...managedExact(observed),
+          actorThreadId: TEST_OWNER,
+          decision: {
+            action: "release",
+            reason: "Saved evidence",
+            closeout: {
+              outcome: "success",
+              retainedOutputs: [
+                {
+                  path: keeper,
+                  reason: "Evidence",
+                  removalCondition: "Review ends",
+                },
+              ],
+            },
+          },
+        });
+
+        const change = () =>
+          stage === "purge" ? fs.unlink(nested) : fs.writeFile(nested, "other");
+
+        if (stage === "review") await change();
+
+        const reviewed = await fixture.host.managedReview(
+          managedExact(proposed),
+        );
+
+        let result = reviewed;
+
+        if (stage !== "review") {
+          expect(reviewed.phase).toBe("approved");
+          mutate = change;
+          result = await fixture.transition(reviewed, "quarantine");
+
+          if (stage === "purge") {
+            expect(result.phase).toBe("quarantined");
+            fixture.advance(MANAGED_HOLDING_MS + 1);
+            result = await fixture.transition(result, "purge");
+          }
+        }
+
+        expect(result.hold?.code).toBe("keeper-changed");
+        expect(result.phase).toBe(
+          stage === "purge"
+            ? "quarantined"
+            : stage === "quarantine"
+              ? "approved"
+              : "proposed",
+        );
+        expect(await fs.stat(keeper, { bigint: true })).toMatchObject({
+          ino: root.ino,
+          ctimeNs: root.ctimeNs,
+          size: root.size,
+        });
+        expect(
+          await fs.readFile(path.join(result.path, "original"), "utf8"),
+        ).toBe("saved");
+      } finally {
+        await fixture.cleanup();
+      }
+    },
+  );
+
+  it("bounds directory keepers as a group and refuses nested symlinks", async () => {
+    const fixture = await managedFixture({ maxEntries: 2 });
+
+    try {
+      const allocation = await fixture.allocate();
+      const observed = await fixture.host.managedInspect({ id: allocation.id });
+      const first = path.join(fixture.root, "first");
+      const second = path.join(fixture.root, "second");
+      await fs.mkdir(first);
+      await fs.mkdir(second);
+      await fs.writeFile(path.join(first, "proof"), "saved");
+
+      const release = (...keepers: string[]) =>
+        fixture.host.managedOwnerDecision({
+          ...managedExact(observed),
+          actorThreadId: TEST_OWNER,
+          decision: {
+            action: "release",
+            reason: "Evidence",
+            closeout: {
+              outcome: "success",
+              retainedOutputs: keepers.map((path) => ({
+                path,
+                reason: "Evidence",
+                removalCondition: "Review ends",
+              })),
+            },
+          },
+        });
+
+      await expect(release(first, second)).rejects.toThrow(
+        "entry or time bound",
+      );
+      await fs.symlink(first, path.join(second, "alias"));
+      await expect(release(second)).rejects.toThrow("symbolic links");
+      expect(
+        (await fixture.host.managedInspect({ id: allocation.id })).grant,
+      ).toBeNull();
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("binds initial consumers and keepers to the retry key and protects a replaced keeper", async () => {
+    const fixture = await managedFixture();
+
+    try {
+      const keeper = path.join(fixture.root, "proof");
+
+      const declaration = {
+        hostId: TEST_HOST,
+        ownerThreadId: TEST_OWNER,
+        projectId: null,
+        requestKey: "with-outputs",
+        purpose: "Bound producer",
+        disposition: "disposable-when-owner-ends" as const,
+        storage: {
+          ...TEST_STORAGE,
+          expectedOutputs: [keeper],
+          consumerThreadIds: ["thr_consumer"],
+        },
+      };
+
+      const first = await fixture.host.managedAllocate(declaration);
+      expect(first.consumers).toEqual([
+        { threadId: "thr_consumer", releasedAt: null },
+      ]);
+      const retry = await fixture.host.managedAllocate(declaration);
+      expect(retry.id).toBe(first.id);
+      await expect(
+        fixture.host.managedAllocate({
+          ...declaration,
+          storage: { ...declaration.storage, expectedOutputs: [] },
+        }),
+      ).rejects.toThrow("declaration changed");
+      const inspected = await fixture.host.managedInspect({ id: first.id });
+      const base = { ...managedExact(inspected), actorThreadId: TEST_OWNER };
+      await expect(
+        fixture.host.managedOwnerDecision({
+          ...base,
+          decision: { action: "owner-ended" },
+        }),
+      ).rejects.toThrow("explicit producer closeout");
+      await expect(
+        fixture.host.managedOwnerDecision({
+          ...base,
+          decision: {
+            action: "release",
+            reason: "Done",
+            closeout: TEST_CLOSEOUT,
+          },
+        }),
+      ).rejects.toThrow("declared retained output");
+      await fs.writeFile(keeper, "saved");
+
+      const proposed = await fixture.host.managedOwnerDecision({
+        ...base,
+        decision: {
+          action: "release",
+          reason: "Done",
+          closeout: {
+            outcome: "success",
+            retainedOutputs: [
+              {
+                path: keeper,
+                reason: "Evidence",
+                removalCondition: "Review ends",
+              },
+            ],
+          },
+        },
+      });
+
+      await expect(fixture.host.managedAllocate(declaration)).rejects.toThrow(
+        "closed or changed",
+      );
+      await fs.writeFile(keeper, "different output");
+      expect(
+        (await fixture.host.managedReview(managedExact(proposed))).hold?.code,
+      ).toBe("keeper-changed");
+      expect(await fixture.host.managedList()).toHaveLength(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   it("keeps active allocation intent through repeated inspect and producer-write cycles", async () => {
     const fixture = await managedFixture();
 

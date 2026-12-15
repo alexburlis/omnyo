@@ -110,11 +110,13 @@ export async function removeOrphanedThreadStorage(
 
   if (queue.parked) return;
   const startedAt = performance.now();
+
+  const passLimit = Math.min(args.limits.maxRemovals, queue.threadIds.length);
   let attempted = 0;
   let removed = 0;
 
   while (
-    attempted < args.limits.maxRemovals &&
+    attempted < passLimit &&
     performance.now() - startedAt < args.limits.elapsedBudgetMs &&
     !isServerMoveFrozen(deps.db) &&
     deps.hub.getDaemonSessionIdForHost(hostId) === session.id &&
@@ -125,11 +127,14 @@ export async function removeOrphanedThreadStorage(
     if (threadId === undefined) break;
     attempted += 1;
 
+    if (listExistingThreadIds(deps.db, [threadId]).length > 0) continue;
+
     try {
       await callHostOnlineRpc(deps, {
         command: {
           type: "host.delete_thread_storage",
           threadId,
+          processPolicy: "wait-for-idle",
         },
         hostId,
         expectedSessionId: session.id,
@@ -137,6 +142,19 @@ export async function removeOrphanedThreadStorage(
       });
       removed += 1;
     } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.body.code === "command_failed" &&
+        error.body.message === "Thread storage may still be in use"
+      ) {
+        queue.threadIds.push(threadId);
+        deps.logger.debug(
+          { hostId, threadId },
+          "Orphaned thread storage is busy and will be rechecked",
+        );
+        continue;
+      }
+
       deps.logger.warn(
         { err: error, hostId, threadId },
         "Failed to remove orphaned thread storage",

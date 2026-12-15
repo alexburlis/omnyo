@@ -689,6 +689,7 @@ export function buildThreadStorageDeleteCommand(args: {
 }): Extract<HostDaemonCommand, { type: "thread.storage.delete" }> {
   return {
     type: "thread.storage.delete",
+    processPolicy: "wait-for-idle",
     ...(args.nativeSessions ? { nativeSessions: args.nativeSessions } : {}),
     environmentId: args.environmentId,
     threadId: args.threadId,

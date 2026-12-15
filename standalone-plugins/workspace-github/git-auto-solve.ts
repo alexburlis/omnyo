@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { constants } from "node:fs";
 import { open, lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { experimental_killProcessesWithCwdUnder } from "@omnyo/plugin-sdk/host";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { experimental_inspectDirectoryProcesses } from "@omnyo/plugin-sdk/host";
 import { z } from "zod";
 
 const shaSchema = z.string().regex(/^[a-f0-9]{40}$/u);
@@ -752,88 +752,144 @@ export async function cleanupWorktree(input: {
   sourcePath: string;
   path: string;
   branch: string;
-  forceDiscard: boolean;
+  baseSha: string;
+  protectedPaths: string[];
   signal?: AbortSignal;
-}): Promise<{ removed: true; preservedSha: string | null }> {
-  const exists = await lstat(input.path).then(
-    () => true,
-    () => false,
-  );
+}): Promise<{ removed: true; preservedSha: string }> {
+  const { signal } = input;
+  const source = await realpath(input.sourcePath);
+  const target = join(await realpath(dirname(input.path)), basename(input.path));
+  const baseSha = shaSchema.parse(input.baseSha);
+  const branch = "refs/heads/" + input.branch;
+  const read = (cwd: string, ...args: string[]) => runGit(cwd, args, signal);
 
-  if (!exists) return { removed: true, preservedSha: null };
+  if (source === target || resolve(input.path) !== input.path)
+    throw new Error("Cannot verify the worktree cleanup path");
 
-  const sourceCommon = await realpath(
-    resolve(
-      input.sourcePath,
-      await runGit(input.sourcePath, ["rev-parse", "--git-common-dir"], input.signal),
-    ),
-  );
+  const within = (path: string) => {
+    const suffix = relative(target, path);
 
-  const worktreeCommon = await realpath(
-    resolve(input.path, await runGit(input.path, ["rev-parse", "--git-common-dir"], input.signal)),
-  );
+    return (
+      suffix === "" || (suffix !== ".." && !suffix.startsWith(".." + sep) && !isAbsolute(suffix))
+    );
+  };
 
-  if (
-    sourceCommon !== worktreeCommon ||
-    (await runGit(input.path, ["branch", "--show-current"], input.signal)) !== input.branch
-  ) {
-    throw new Error("Worktree ownership differs");
-  }
+  for (const workspace of input.protectedPaths) {
+    signal?.throwIfAborted();
 
-  let preservedSha: string | null = null;
+    if (!isAbsolute(workspace)) throw new Error("A workspace lease path is not absolute");
 
-  if (!input.forceDiscard) {
-    if (
-      await runGit(
-        input.path,
-        [
-          ...(await disabledFilterArgs(input.path, input.signal)),
-          "status",
-          "--porcelain",
-          "--untracked-files=all",
-        ],
-        input.signal,
-      )
-    ) {
-      throw new Error("Worktree contains uncommitted or untracked content");
+    if (within(workspace)) throw new Error("An Omnyo workspace lease protects this checkout");
+
+    try {
+      if (within(await realpath(workspace)))
+        throw new Error("An Omnyo workspace lease protects this checkout");
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-
-    const head = await runGit(input.path, ["rev-parse", "HEAD"], input.signal);
-
-    const retained = await runGit(
-      input.sourcePath,
-      ["rev-parse", "--verify", `refs/heads/${input.branch}`],
-      input.signal,
-    );
-
-    if (retained !== head) throw new Error("Unique source commit has not been preserved");
-    preservedSha = head;
   }
 
-  await experimental_killProcessesWithCwdUnder({ directories: [input.path] });
-  await runGit(input.sourcePath, ["worktree", "remove", "--force", input.path], input.signal);
-  await execute("git", safeGitArgs(["worktree", "prune"]), input.sourcePath, 30_000, input.signal);
+  const statTarget = async () => {
+    try {
+      return await lstat(target);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+      throw error;
+    }
+  };
 
-  if (input.forceDiscard && input.branch.startsWith("github/auto-")) {
-    await execute(
-      "git",
-      safeGitArgs(["branch", "-D", input.branch]),
-      input.sourcePath,
-      30_000,
-      input.signal,
-    );
+  const branchHead = async () =>
+    shaSchema.parse(await read(source, "rev-parse", "--verify", branch));
+
+  const registration = async () =>
+    (await read(source, "worktree", "list", "--porcelain", "-z"))
+      .split("\0\0")
+      .map((record) => record.split("\0"))
+      .find((record) => record[0] === "worktree " + target);
+
+  const first = await statTarget();
+  const head = await branchHead();
+  await read(source, "merge-base", "--is-ancestor", baseSha, head);
+
+  if (!first) {
+    if (await registration()) throw new Error("The absent checkout still has a Git registration");
+
+    return { removed: true, preservedSha: head };
   }
+
+  if (!first.isDirectory() || (await realpath(target)) !== target)
+    throw new Error("The worktree path is not a canonical directory");
+
+  const commonDirectory = async (cwd: string) =>
+    realpath(resolve(cwd, await read(cwd, "rev-parse", "--git-common-dir")));
+
+  const verify = async () => {
+    const record = await registration();
+
+    if (
+      !record?.includes("branch " + branch) ||
+      !record.includes("HEAD " + head) ||
+      record.some((field) => /^(?:locked|prunable)(?: |$)/u.test(field)) ||
+      (await commonDirectory(source)) !== (await commonDirectory(target)) ||
+      (await read(target, "symbolic-ref", "-q", "HEAD")) !== branch ||
+      (await read(target, "rev-parse", "HEAD")) !== head ||
+      (await realpath(await read(target, "rev-parse", "--show-toplevel"))) !== target ||
+      !(await lstat(join(target, ".git"))).isFile()
+    )
+      throw new Error("The exact unlocked linked checkout could not be verified");
+
+    const filters = await disabledFilterArgs(target, signal);
+
+    if (
+      (await read(
+        target,
+        "--no-optional-locks",
+        ...filters,
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+        "--ignored=matching",
+        "--ignore-submodules=none",
+      )) ||
+      /(?:^|\n)160000 /u.test(await read(target, "ls-files", "--stage"))
+    )
+      throw new Error(
+        "Worktree contains uncommitted, untracked or ignored content, or a submodule",
+      );
+  };
+
+  await verify();
+  const consumers = await experimental_inspectDirectoryProcesses(target, signal);
+
+  if (consumers.kind !== "idle")
+    throw new Error("Could not verify an idle worktree process state: " + consumers.message);
+
+  const current = await statTarget();
 
   if (
-    await lstat(input.path).then(
-      () => true,
-      () => false,
-    )
-  ) {
-    throw new Error("Worktree cleanup was not confirmed");
-  }
+    !current ||
+    current.dev !== first.dev ||
+    current.ino !== first.ino ||
+    (await realpath(dirname(input.path))) !== dirname(target) ||
+    (await branchHead()) !== head
+  )
+    throw new Error("The worktree changed during cleanup inspection");
 
-  return { removed: true, preservedSha };
+  await verify();
+  signal?.throwIfAborted();
+  await read(
+    source,
+    ...(await disabledFilterArgs(target, signal)),
+    "worktree",
+    "remove",
+    "--",
+    target,
+  );
+
+  if ((await statTarget()) !== null || (await registration()) || (await branchHead()) !== head)
+    throw new Error("Worktree cleanup and branch preservation were not confirmed");
+
+  return { removed: true, preservedSha: head };
 }
 
 type PatchSource = {

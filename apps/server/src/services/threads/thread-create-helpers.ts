@@ -1,6 +1,7 @@
 import {
   audienceForThread,
   createThread,
+  threadHandoffs,
   deleteQueuedRetriesForThreadInTransaction,
   InvalidLifecycleOwnerError,
   getThreadSectionById,
@@ -224,8 +225,24 @@ export function completeThreadHandoff(
   const changes = deps.db.transaction((tx) => {
     const source = getThread(tx, sourceThreadId);
 
-    if (source === null)
+    const destination = getThread(tx, thread.id);
+
+    if (
+      !source ||
+      !destination ||
+      source.deletedAt !== null ||
+      destination.deletedAt !== null ||
+      source.id === destination.id ||
+      source.ownerUserId !== destination.ownerUserId ||
+      source.projectId !== destination.projectId ||
+      destination.originKind !== "handoff" ||
+      destination.sourceThreadId !== source.id
+    )
       throw new ApiError(404, "thread_not_found", "Handoff source not found");
+
+    tx.insert(threadHandoffs)
+      .values({ sourceThreadId, targetThreadId: destination.id })
+      .run();
 
     const deletedRetries = deleteQueuedRetriesForThreadInTransaction(
       tx,

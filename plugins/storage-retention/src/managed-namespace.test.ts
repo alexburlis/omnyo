@@ -140,6 +140,180 @@ describe("managed namespace identity", () => {
     }
   });
 
+  it.each(["revocation", "reanchor"] as const)(
+    "revalidates closeout-only keepers after %s and a later owner end",
+    async (stage) => {
+      const fixture = await managedFixture({
+        volumeIdentity: async () => VOLUME,
+      });
+
+      try {
+        const allocation = await fixture.allocate();
+        const keeper = path.join(fixture.root, "proof");
+        await fs.writeFile(keeper, "saved");
+
+        const inspected = await fixture.host.managedInspect({
+          id: allocation.id,
+        });
+
+        const closeout = {
+          outcome: "success" as const,
+          retainedOutputs: [
+            {
+              path: keeper,
+              reason: "Evidence",
+              removalCondition: "Review ends",
+            },
+          ],
+        };
+
+        const proposed = await fixture.host.managedOwnerDecision({
+          ...managedExact(inspected),
+          actorThreadId: TEST_OWNER,
+          decision: { action: "release", reason: "Done", closeout },
+        });
+
+        const reviewed = await fixture.host.managedReview(
+          managedExact(proposed),
+        );
+
+        const revoked = await fixture.host.managedOwnerDecision({
+          ...managedExact(reviewed),
+          actorThreadId: TEST_OWNER,
+          decision: { action: "owner-unarchived" },
+        });
+
+        expect(revoked.grant).toBeNull();
+
+        if (stage === "reanchor")
+          await rewriteIdentities(fixture.options.dataDir, true);
+        const restarted = createManagedHost(fixture.options);
+
+        if (stage === "reanchor") {
+          const preview = await restarted.managedReanchor({
+            previewDigest: null,
+          });
+
+          await restarted.managedReanchor({ previewDigest: preview.digest });
+        }
+
+        const current = await restarted.managedInspect({ id: allocation.id });
+        expect(current.closeout).toEqual(closeout);
+        const base = { ...managedExact(current), actorThreadId: TEST_OWNER };
+        await expect(
+          restarted.managedOwnerDecision({
+            ...base,
+            decision: {
+              action: "release",
+              reason: "Missing keeper",
+              closeout: { outcome: "success", retainedOutputs: [] },
+            },
+          }),
+        ).rejects.toThrow("declared retained output");
+
+        const ended = await restarted.managedOwnerDecision({
+          ...base,
+          decision: { action: "owner-ended" },
+        });
+
+        const approved = await restarted.managedReview(managedExact(ended));
+        expect(approved.phase).toBe("approved");
+        expect(approved.hold).toBeNull();
+        await fs.writeFile(keeper, "changed");
+
+        const held = await restarted.managedTransition({
+          ...managedExact(approved),
+          action: "quarantine",
+          expiryEnabledAt: null,
+          settledConsumerThreadIds: [],
+        });
+
+        expect(held.hold?.code).toBe("keeper-changed");
+      } finally {
+        await fixture.cleanup();
+      }
+    },
+  );
+
+  it("requires the original keeper when a legacy revocation left only its fingerprint", async () => {
+    const fixture = await managedFixture();
+
+    try {
+      const allocation = await fixture.allocate();
+      const keeper = path.join(fixture.root, "proof");
+      await fs.writeFile(keeper, "saved");
+
+      const inspected = await fixture.host.managedInspect({
+        id: allocation.id,
+      });
+
+      const closeout = {
+        outcome: "success" as const,
+        retainedOutputs: [
+          { path: keeper, reason: "Evidence", removalCondition: "Review ends" },
+        ],
+      };
+
+      const proposed = await fixture.host.managedOwnerDecision({
+        ...managedExact(inspected),
+        actorThreadId: TEST_OWNER,
+        decision: { action: "release", reason: "Done", closeout },
+      });
+
+      const revoked = await fixture.host.managedOwnerDecision({
+        ...managedExact(proposed),
+        actorThreadId: TEST_OWNER,
+        decision: { action: "owner-unarchived" },
+      });
+
+      const file = path.join(
+        fixture.options.dataDir,
+        "managed-cleanup",
+        "allocations",
+        `${allocation.id}.json`,
+      );
+
+      const legacy = JSON.parse(await fs.readFile(file, "utf8"));
+      expect(legacy.keeperDigest).toMatch(/^[a-f0-9]{64}$/);
+      legacy.closeout = null;
+      await fs.writeFile(file, JSON.stringify(legacy));
+
+      const restarted = createManagedHost(fixture.options);
+      const base = { ...managedExact(revoked), actorThreadId: TEST_OWNER };
+      await expect(
+        restarted.managedOwnerDecision({
+          ...base,
+          decision: { action: "owner-ended" },
+        }),
+      ).rejects.toThrow("prior keeper receipt is missing");
+      await expect(
+        restarted.managedOwnerDecision({
+          ...base,
+          decision: {
+            action: "release",
+            reason: "Missing keeper",
+            closeout: { outcome: "success", retainedOutputs: [] },
+          },
+        }),
+      ).rejects.toThrow("prior keeper receipt is missing");
+
+      const renewed = await restarted.managedOwnerDecision({
+        ...base,
+        decision: {
+          action: "release",
+          reason: "Restore keeper receipt",
+          closeout,
+        },
+      });
+
+      expect((await restarted.managedReview(managedExact(renewed))).phase).toBe(
+        "approved",
+      );
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   it("requires an exact explicit reanchor for legacy identities and revokes captured authority", async () => {
     const fixture = await managedFixture({
       volumeIdentity: async () => VOLUME,

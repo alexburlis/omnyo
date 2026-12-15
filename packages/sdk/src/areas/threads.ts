@@ -1611,6 +1611,9 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
           param: { id: input.threadId },
           json: {
             childThreadsConfirmed: input.childThreadsConfirmed,
+            ...(input.handoffToken === undefined
+              ? {}
+              : { handoffToken: input.handoffToken }),
             ...(input.archivedBefore === undefined
               ? {}
               : { archivedBefore: input.archivedBefore }),

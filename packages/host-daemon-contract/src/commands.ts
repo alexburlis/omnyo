@@ -469,14 +469,25 @@ export const threadStopCommandSchema = hostDaemonThreadTargetSchema
 
 const threadStorageDeleteCommandSchema = hostDaemonThreadTargetSchema.extend({
   type: z.literal("thread.storage.delete"),
+  processPolicy: z.literal("wait-for-idle").optional(),
 
   nativeSessions: z
-    .object({
-      providerId: z.enum(["codex", "claude-code"]),
-      sessionIds: z.array(z.uuid()).min(1),
-      claudeProfileId: z.uuid().optional(),
-    })
-    .strict()
+    .union([
+      z
+        .object({
+          providerId: z.enum(["codex", "claude-code"]),
+          sessionIds: z.array(z.uuid()).min(1),
+          claudeProfileId: z.uuid().optional(),
+        })
+        .strict(),
+      z
+        .object({
+          providerId: z.literal("acp-antigravity"),
+          sessionIds: z.array(z.uuid()).min(1),
+          requireLaunchReceipt: z.literal(true),
+        })
+        .strict(),
+    ])
     .optional(),
 });
 
@@ -736,6 +747,7 @@ const hostMovePathCommandSchema = z
 const hostDeleteThreadStorageCommandSchema = z
   .object({
     type: z.literal("host.delete_thread_storage"),
+    processPolicy: z.literal("wait-for-idle").optional(),
     threadId: z.string().min(1),
   })
   .strict();
@@ -1940,7 +1952,27 @@ export const hostDaemonCommandRegistry = {
     threadStorageDeleteCommandSchema,
     threadStopResultSchema.extend({
       nativeSessionCleanup: z
-        .object({ preserved: z.number().int().nonnegative() })
+        .object({
+          preserved: z.number().int().nonnegative(),
+          preservedSessionIds: z.array(z.uuid()).optional(),
+          antigravityRemovedSessionIds: z.array(z.uuid()).optional(),
+          antigravityHolds: z
+            .array(
+              z
+                .object({
+                  sessionId: z.uuid(),
+                  reason: z.enum([
+                    "unverified-location",
+                    "unsupported-provider",
+                    "preserved",
+                    "unconfirmed",
+                    "not-exclusive",
+                  ]),
+                })
+                .strict(),
+            )
+            .optional(),
+        })
         .optional(),
     }),
     true,

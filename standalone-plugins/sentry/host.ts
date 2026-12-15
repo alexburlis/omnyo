@@ -1,5 +1,5 @@
-import { mkdir, rmdir } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, realpath, rmdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { experimental_defineHostEntry } from "@omnyo/plugin-sdk/host";
 import { hostContract } from "./contract";
 import { GitHost, type DraftPullRequestPublisher } from "./src/git-host";
@@ -116,9 +116,25 @@ export function createSentryHost(publisher?: DraftPullRequestPublisher) {
           new GitHost(signal).autoSolveMerge(input),
         ),
       autoSolveCleanupWorktree: (input, context) =>
-        new GitHost(
-          AbortSignal.any([context.signal, context.lifecycle.signal]),
-        ).autoSolveCleanupWorktree(input.sourcePath, input.path, input.branch, input.forceDiscard),
+        tracked(input.runId, context.signal, context.lifecycle.signal, async (signal) => {
+          const root = join(await realpath(context.experimental_paths.dataDir), "worktrees");
+
+          if (!(await lstat(root)).isDirectory() || (await realpath(root)) !== root)
+            throw new Error("The owned Sentry worktree root cannot be verified");
+          const canonical = join(root, input.runId);
+          const reported = resolve(context.experimental_paths.dataDir, "worktrees", input.runId);
+
+          if (input.path !== canonical && input.path !== reported)
+            throw new Error("The requested worktree is outside this Sentry attempt");
+
+          return new GitHost(signal).autoSolveCleanupWorktree(
+            input.sourcePath,
+            canonical,
+            input.branch,
+            input.baseSha,
+            input.protectedPaths,
+          );
+        }),
       workflowWorktreePath: (input, context) =>
         new WorkflowHost(
           join(context.experimental_paths.dataDir, "workflows"),
