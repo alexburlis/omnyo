@@ -2,7 +2,9 @@ import { useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
+import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { sdk } from "@/lib/sdk";
 import {
   nativeShellServerSummary,
@@ -60,13 +62,22 @@ function PairedPhoneUpdates({ children }: { children: ReactNode }) {
 
   if (login.data?.signedIn) return children;
 
-  if (login.isPending) return <p role="status">Checking your sign-in…</p>;
+  if (login.isPending)
+    return (
+      <p role="status" className="p-4 text-sm text-muted-foreground">
+        Checking your sign-in…
+      </p>
+    );
 
   if (login.isError)
     return (
-      <div>
-        <p role="alert">{errorText(login.error)}</p>
-        <Button onClick={() => void login.refetch()}>Retry</Button>
+      <div className="space-y-2 p-4">
+        <p role="alert" className="text-sm">
+          {errorText(login.error)}
+        </p>
+        <Button size="sm" onClick={() => void login.refetch()}>
+          Retry
+        </Button>
       </div>
     );
 
@@ -80,28 +91,53 @@ function PairedPhoneUpdates({ children }: { children: ReactNode }) {
     shellOpenExternal(url.href);
   };
 
+  const signInCode = start.data?.code ?? null;
+
   return (
-    <div className="space-y-2">
+    <div className="space-y-3 p-4">
       <p className="text-sm">
-        {start.data
+        {signInCode !== null
           ? "Enter this code in the browser to sign in on this phone."
           : "Sign in as the server owner to manage updates from this phone."}
       </p>
-      {start.data ? (
-        <>
-          <code className="select-all text-sm">{start.data.code}</code>{" "}
-          <Button onClick={openSignIn}>Open sign-in</Button>
-        </>
+      {signInCode === null ? null : (
+        <div className="flex flex-wrap items-center gap-2">
+          <code className="rounded bg-muted px-2 py-1 font-mono text-sm select-all">
+            {signInCode}
+          </code>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void copyToClipboardWithToast(signInCode, {
+                successMessage: "Sign-in code copied",
+                errorMessage: "Couldn't copy sign-in code",
+              })
+            }
+          >
+            <Icon name="Copy" aria-hidden />
+            Copy code
+          </Button>
+          <Button size="sm" onClick={openSignIn}>
+            Open sign-in
+          </Button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant={signInCode !== null ? "outline" : "default"}
+          disabled={start.isPending}
+          onClick={() => start.mutate()}
+        >
+          {signInCode !== null ? "Get a new code" : "Sign in to server updates"}
+        </Button>
+      </div>
+      {start.isError ? (
+        <p role="alert" className="text-sm">
+          {errorText(start.error)}
+        </p>
       ) : null}
-      <Button
-        size="sm"
-        variant={start.data ? "outline" : "default"}
-        disabled={start.isPending}
-        onClick={() => start.mutate()}
-      >
-        {start.data ? "Get a new code" : "Sign in to server updates"}
-      </Button>
-      {start.isError ? <p role="alert">{errorText(start.error)}</p> : null}
     </div>
   );
 }
