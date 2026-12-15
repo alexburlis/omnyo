@@ -704,7 +704,8 @@ test("Administrator Protection gate path, XML, C# source, and registration scrip
   assert.match(registration, /GRGXSD/);
   assert.match(registration, /csc\.exe/);
   assert.match(registration, /SetSecurityDescriptorSddlForm\(\$sddl,\$part\)/);
-  assert.match(registration, /O:BAD:PAI\$aces/);
+  assert.match(registration, /AreAccessRulesProtected/);
+  assert.match(registration, /\$workerSid\|1179817/);
   assert.throws(() =>
     installer.bootRegistrationScript(root, service.hostId, sid, {
       adminProtection: true,
@@ -792,11 +793,14 @@ test(
     $acl=New-Object Security.AccessControl.DirectorySecurity
     $acl.SetSecurityDescriptorSddlForm("D:P$aces",$part)
     [IO.Directory]::SetAccessControl($dir,$acl)
-    $actual=[IO.Directory]::GetAccessControl($dir).GetSecurityDescriptorSddlForm($part)
+    $got=[IO.Directory]::GetAccessControl($dir)
+    $rules=@($got.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+    $expected=@("S-1-5-18|2032127","S-1-5-32-544|2032127","$env:TEST_SID|1179817") | Sort-Object
+    $actual=@($rules | Where-Object { !$_.IsInherited -and $_.AccessControlType -eq 'Allow' -and $_.InheritanceFlags -eq 'ContainerInherit, ObjectInherit' -and $_.PropagationFlags -eq 'None' } | ForEach-Object { "$($_.IdentityReference.Value)|$([int]$_.FileSystemRights)" }) | Sort-Object
     $reset=New-Object Security.AccessControl.DirectorySecurity
     $reset.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;$env:TEST_SID)",$part)
     [IO.Directory]::SetAccessControl($dir,$reset)
-    if($actual -cnotin @("D:P$aces","D:PAI$aces")){throw "Unexpected SDDL: $actual"}
+    if(!$got.AreAccessRulesProtected -or $rules.Count -ne 3 -or ($actual -join ',') -ne ($expected -join ',')){throw "Unexpected ACL: $($actual -join ',')"}
     Write-Output 'ok'`,
       { TEST_ROOT: root, TEST_SID: currentSid },
     );

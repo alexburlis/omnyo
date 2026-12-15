@@ -2810,8 +2810,11 @@ try {
   $acl=New-Object Security.AccessControl.DirectorySecurity
   $acl.SetSecurityDescriptorSddlForm($sddl,$part)
   [IO.Directory]::SetAccessControl($gateDir,$acl)
-  $actualSddl=[IO.Directory]::GetAccessControl($gateDir).GetSecurityDescriptorSddlForm($part)
-  if($actualSddl -cnotin @("O:BAD:P$aces","O:BAD:PAI$aces")){exit 94}
+  $got=[IO.Directory]::GetAccessControl($gateDir)
+  $rules=@($got.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+  $expected=@("S-1-5-18|2032127","S-1-5-32-544|2032127","$workerSid|1179817") | Sort-Object
+  $actual=@($rules | Where-Object { !$_.IsInherited -and $_.AccessControlType -eq 'Allow' -and $_.InheritanceFlags -eq 'ContainerInherit, ObjectInherit' -and $_.PropagationFlags -eq 'None' } | ForEach-Object { "$($_.IdentityReference.Value)|$([int]$_.FileSystemRights)" }) | Sort-Object
+  if($got.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544' -or !$got.AreAccessRulesProtected -or $rules.Count -ne 3 -or ($actual -join ',') -ne ($expected -join ',')){exit 94}
   $cs=Join-Path $gateDir 'OmnyoWorkerGate.cs'
   foreach($f in @($cs,$gateExe)){
     if([IO.File]::Exists($f)){
