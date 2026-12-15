@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { DbQueryConnection } from "../connection.js";
 import {
   threads,
@@ -28,6 +28,7 @@ export function captureNativeCleanupHolds(
       and(
         eq(threads.id, threadId),
         isNotNull(threads.deletedAt),
+        isNull(threads.storageDeletedAt),
         eq(events.type, "thread/identity"),
         isNotNull(events.providerThreadId),
       ),
@@ -125,7 +126,8 @@ export function settleNativeCleanupHolds(
     | { kind: "host-destroyed"; threadId: string; hostId: string }
     | { kind: "unverified-location"; threadId: string },
 ) {
-  captureNativeCleanupHolds(db, args.threadId);
+  if (args.kind !== "acknowledged")
+    captureNativeCleanupHolds(db, args.threadId);
 
   const pending = and(
     eq(nativeCleanupHolds.threadId, args.threadId),
@@ -210,7 +212,11 @@ function settleAcknowledgedSessions(
       db.delete(nativeCleanupHolds).where(target).run();
       db.run(sql`DELETE FROM native_cleanup_holds WHERE reason='not-exclusive' AND host_id=${row.hostId}
         AND session_id=${row.sessionId} AND provider_id=${row.providerId} AND owner_user_id=${row.ownerUserId}
-        AND profile_id IS ${row.profileId} AND NOT EXISTS (SELECT 1 FROM threads WHERE id=native_cleanup_holds.thread_id)`);
+        AND profile_id IS ${row.profileId}
+        AND NOT EXISTS (SELECT 1 FROM threads WHERE id=native_cleanup_holds.thread_id
+          AND (deleted_at IS NULL OR storage_deleted_at IS NULL))
+        AND NOT EXISTS (SELECT 1 FROM events WHERE thread_id=native_cleanup_holds.thread_id
+          AND type='thread/identity' AND lower(provider_thread_id)=native_cleanup_holds.session_id)`);
       continue;
     }
 

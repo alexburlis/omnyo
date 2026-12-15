@@ -241,6 +241,141 @@ describe("managed allocation conservation", () => {
       await fixture.cleanup();
     }
   });
+  it.each(["review", "quarantine", "purge"] as const)(
+    "holds a changed nested keeper at %s even when its root metadata is unchanged",
+    async (stage) => {
+      let mutate: (() => Promise<void>) | undefined;
+
+      const fixture = await managedFixture({
+        fault: async (event) => {
+          if (
+            (stage === "quarantine" && event === "after-intent") ||
+            (stage === "purge" && event === "before-unlink")
+          )
+            await mutate?.();
+        },
+      });
+
+      try {
+        const allocation = await fixture.allocate();
+        await fs.writeFile(path.join(allocation.path, "original"), "saved");
+        const keeper = path.join(fixture.root, "keeper");
+        const nested = path.join(keeper, "inner", "proof");
+        await fs.mkdir(path.dirname(nested), { recursive: true });
+        await fs.writeFile(nested, "saved");
+        const root = await fs.stat(keeper, { bigint: true });
+
+        const observed = await fixture.host.managedInspect({
+          id: allocation.id,
+        });
+
+        const proposed = await fixture.host.managedOwnerDecision({
+          ...managedExact(observed),
+          actorThreadId: TEST_OWNER,
+          decision: {
+            action: "release",
+            reason: "Saved evidence",
+            closeout: {
+              outcome: "success",
+              retainedOutputs: [
+                {
+                  path: keeper,
+                  reason: "Evidence",
+                  removalCondition: "Review ends",
+                },
+              ],
+            },
+          },
+        });
+
+        const change = () =>
+          stage === "purge" ? fs.unlink(nested) : fs.writeFile(nested, "other");
+
+        if (stage === "review") await change();
+
+        const reviewed = await fixture.host.managedReview(
+          managedExact(proposed),
+        );
+
+        let result = reviewed;
+
+        if (stage !== "review") {
+          expect(reviewed.phase).toBe("approved");
+          mutate = change;
+          result = await fixture.transition(reviewed, "quarantine");
+
+          if (stage === "purge") {
+            expect(result.phase).toBe("quarantined");
+            fixture.advance(MANAGED_HOLDING_MS + 1);
+            result = await fixture.transition(result, "purge");
+          }
+        }
+
+        expect(result.hold?.code).toBe("keeper-changed");
+        expect(result.phase).toBe(
+          stage === "purge"
+            ? "quarantined"
+            : stage === "quarantine"
+              ? "approved"
+              : "proposed",
+        );
+        expect(await fs.stat(keeper, { bigint: true })).toMatchObject({
+          ino: root.ino,
+          ctimeNs: root.ctimeNs,
+          size: root.size,
+        });
+        expect(
+          await fs.readFile(path.join(result.path, "original"), "utf8"),
+        ).toBe("saved");
+      } finally {
+        await fixture.cleanup();
+      }
+    },
+  );
+
+  it("bounds directory keepers as a group and refuses nested symlinks", async () => {
+    const fixture = await managedFixture({ maxEntries: 2 });
+
+    try {
+      const allocation = await fixture.allocate();
+      const observed = await fixture.host.managedInspect({ id: allocation.id });
+      const first = path.join(fixture.root, "first");
+      const second = path.join(fixture.root, "second");
+      await fs.mkdir(first);
+      await fs.mkdir(second);
+      await fs.writeFile(path.join(first, "proof"), "saved");
+
+      const release = (...keepers: string[]) =>
+        fixture.host.managedOwnerDecision({
+          ...managedExact(observed),
+          actorThreadId: TEST_OWNER,
+          decision: {
+            action: "release",
+            reason: "Evidence",
+            closeout: {
+              outcome: "success",
+              retainedOutputs: keepers.map((path) => ({
+                path,
+                reason: "Evidence",
+                removalCondition: "Review ends",
+              })),
+            },
+          },
+        });
+
+      await expect(release(first, second)).rejects.toThrow(
+        "entry or time bound",
+      );
+      await fs.symlink(first, path.join(second, "alias"));
+      await expect(release(second)).rejects.toThrow("symbolic links");
+      expect(
+        (await fixture.host.managedInspect({ id: allocation.id })).grant,
+      ).toBeNull();
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   it("binds initial consumers and keepers to the retry key and protects a replaced keeper", async () => {
     const fixture = await managedFixture();
 

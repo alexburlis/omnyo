@@ -216,9 +216,11 @@ describe("retention eligibility", () => {
 });
 
 describe("retention plugin", () => {
-  it.each([false, true])(
-    "rechecks the exact handoff set before expiry (changed %s)",
-    async (changed) => {
+  it.each(["complete", "changed", "incomplete", "lost proof"])(
+    "rechecks the exact handoff set before expiry (%s)",
+    async (state) => {
+      let reads = 0;
+      const sourceId = state === "changed" ? "thr_other" : "thr_source";
       const remove = vi.fn(async () => ({ ok: true as const }));
 
       const host = retentionHost({
@@ -234,16 +236,33 @@ describe("retention plugin", () => {
                 archivedAt: 1,
               }),
             ],
-            childSummary: async () => ({
-              nonDeletedChildCount: 0,
-              unarchivedDescendantCount: 0,
-              handoffDeletion: {
-                token: "manual",
-                expiryToken: "expiry",
-                memberIds: ["thr_next", changed ? "thr_other" : "thr_source"],
-                providers: ["codex", "claude-code"],
-              },
-            }),
+            childSummary: async () => {
+              reads++;
+
+              const incomplete =
+                state === "incomplete" ||
+                (state === "lost proof" && reads === 3);
+
+              return {
+                nonDeletedChildCount: 0,
+                unarchivedDescendantCount: 0,
+                handoffDeletion: {
+                  incomplete,
+                  token: "manual",
+                  ...(!incomplete && { expiryToken: "expiry" }),
+                  members: [
+                    {
+                      id: "thr_next",
+                      providerId: "claude-code",
+                      dependent: false,
+                    },
+                    { id: sourceId, providerId: "codex", dependent: false },
+                  ],
+                  memberIds: ["thr_next", sourceId],
+                  providers: ["codex", "claude-code"],
+                },
+              };
+            },
             delete: remove,
           },
         },
@@ -255,9 +274,17 @@ describe("retention plugin", () => {
           archiveAfterDays: null,
           deleteAfterDays: 2,
         });
+        expect(
+          await host.harness.callRpc("preview", {
+            archiveAfterDays: null,
+            deleteAfterDays: 2,
+          }),
+        ).toMatchObject({
+          deleteCount: state === "changed" || state === "incomplete" ? 0 : 2,
+        });
         await host.harness.runSchedule("retention");
 
-        if (changed) expect(remove).not.toHaveBeenCalled();
+        if (state !== "complete") expect(remove).not.toHaveBeenCalled();
         else
           expect(remove).toHaveBeenCalledWith(
             expect.objectContaining({

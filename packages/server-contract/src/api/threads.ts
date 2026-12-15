@@ -1250,8 +1250,17 @@ export type ThreadQueuedMessageListResponse = z.infer<
 export const threadChildSummaryResponseSchema = z.object({
   handoffDeletion: z
     .object({
-      token: z.string(),
-      expiryToken: z.string(),
+      incomplete: z.boolean(),
+      members: z.array(
+        z.object({
+          id: z.string(),
+          providerId: z.string(),
+          dependent: z.boolean(),
+        }),
+      ),
+      blockedReason: z.string().optional(),
+      token: z.string().optional(),
+      expiryToken: z.string().optional(),
       memberIds: z.array(z.string()),
       providers: z.array(z.string()),
     })

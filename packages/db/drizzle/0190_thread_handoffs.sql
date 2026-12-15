@@ -6,5 +6,5 @@ CREATE TABLE `thread_handoffs` (
 );
 --> statement-breakpoint
 CREATE INDEX `thread_handoffs_source_idx` ON `thread_handoffs` (`source_thread_id`);--> statement-breakpoint
-ALTER TABLE `threads` ADD `storage_retention_retry_at` integer;--> statement-breakpoint
+ALTER TABLE `threads` ADD `storage_retention` text;--> statement-breakpoint
 CREATE INDEX `thread_moves_root_idx` ON `thread_moves` (`root_thread_id`);

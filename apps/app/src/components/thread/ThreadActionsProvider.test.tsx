@@ -917,8 +917,12 @@ describe("ThreadActionsProvider delete and rename dialogs", () => {
     const { parent } = seedArchiveFamily();
 
     const handoffDeletion = {
+      incomplete: true,
       token: "manual",
-      expiryToken: "expiry",
+      members: [
+        { id: parent.id, providerId: "codex", dependent: false },
+        { id: "other", providerId: "claude-code", dependent: false },
+      ],
       memberIds: [parent.id, "other"],
       providers: ["codex", "claude-code"],
     };
@@ -945,6 +949,39 @@ describe("ThreadActionsProvider delete and rename dialogs", () => {
       expect.objectContaining({ handoffToken: "manual" }),
     );
   });
+  it("keeps a failed preview blocked and supports a fresh single chat review", async () => {
+    const { parent } = seedArchiveFamily();
+    vi.mocked(sdk.threads.childSummary)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({
+        nonDeletedChildCount: 0,
+        unarchivedDescendantCount: 0,
+      });
+    renderProvider(<DeleteButton thread={parent} />);
+    const open = screen.getByRole("button", { name: "Delete" });
+    fireEvent.click(open);
+    await vi.waitFor(() =>
+      expect(mocks.deleteDialog?.target?.childSummaryState).toBe("failed"),
+    );
+    const failed = mocks.deleteDialog;
+
+    if (!failed?.target) throw new Error("Missing failed preview");
+    act(() => failed.onDelete(failed.target!));
+    expect(mocks.mutation).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    await vi.waitFor(() =>
+      expect(mocks.deleteDialog?.target?.childSummaryState).toBe("ready"),
+    );
+    const ready = mocks.deleteDialog;
+
+    if (!ready?.target) throw new Error("Missing review");
+    mocks.mutation.mockResolvedValueOnce({ ok: true });
+    await act(async () => ready.onDelete(ready.target!));
+    expect(mocks.mutation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: parent.id, childThreadsConfirmed: false }),
+    );
+  });
+
   it("opens the delete dialog from the cache, refines it and leaves the chat on confirm", async () => {
     const { parent } = seedArchiveFamily();
     const originalRoute = `/projects/${parent.projectId}/threads/${parent.id}`;
@@ -964,7 +1001,7 @@ describe("ThreadActionsProvider delete and rename dialogs", () => {
     expect(mocks.deleteDialog?.target).toEqual({
       thread: parent,
       childThreadCount: 1,
-      childSummaryLoaded: false,
+      childSummaryState: "loading",
     });
 
     await act(async () => resolveSummary());
@@ -972,7 +1009,7 @@ describe("ThreadActionsProvider delete and rename dialogs", () => {
     expect(target).toEqual({
       thread: parent,
       childThreadCount: 3,
-      childSummaryLoaded: true,
+      childSummaryState: "ready",
     });
 
     if (!target) throw new Error("Expected a delete target");

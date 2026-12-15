@@ -273,6 +273,23 @@ export function createService(api: PluginApi) {
     return false;
   }
 
+  async function handoffExpiryToken(rootId: string, ids: Set<string>) {
+    const { handoffDeletion } = await api.sdk.threads.childSummary({
+      threadId: rootId,
+    });
+
+    if (
+      !handoffDeletion ||
+      handoffDeletion.incomplete !== false ||
+      handoffDeletion.blockedReason ||
+      handoffDeletion.memberIds.length !== ids.size ||
+      !handoffDeletion.memberIds.every((id) => ids.has(id))
+    )
+      return undefined;
+
+    return handoffDeletion.expiryToken;
+  }
+
   async function candidates(policy: Policy, sweepCache?: SweepInspectionCache) {
     const now = Date.now();
     const threads = await readThreads(api);
@@ -317,6 +334,12 @@ export function createService(api: PluginApi) {
       }
 
       try {
+        if (
+          group.handoff &&
+          !(await handoffExpiryToken(group.rootId, new Set(group.memberIds)))
+        )
+          continue;
+
         if (!(await retainsStorage(group.memberIds, cache))) {
           uninspectableRoots.delete(group.rootId);
           deletions.push(group);
@@ -420,23 +443,16 @@ export function createService(api: PluginApi) {
               const ids = new Set(fresh.memberIds);
 
               if (
+                candidate.handoff !== fresh.handoff ||
                 candidate.memberIds.length !== ids.size ||
                 !candidate.memberIds.every((id) => ids.has(id))
               )
                 continue;
 
               if (fresh.handoff) {
-                const { handoffDeletion } = await api.sdk.threads.childSummary({
-                  threadId: fresh.rootId,
-                });
+                handoffToken = await handoffExpiryToken(fresh.rootId, ids);
 
-                if (
-                  !handoffDeletion ||
-                  handoffDeletion.memberIds.length !== ids.size ||
-                  !handoffDeletion.memberIds.every((id) => ids.has(id))
-                )
-                  continue;
-                handoffToken = handoffDeletion.expiryToken;
+                if (!handoffToken) continue;
               }
             }
 

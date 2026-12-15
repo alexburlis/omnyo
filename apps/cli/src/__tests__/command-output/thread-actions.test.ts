@@ -3,6 +3,7 @@ import * as domain from "@omnyo/domain";
 import {
   setupCommandOutputTestEnvironment,
   collectLogLines,
+  loggedJson,
   readlineMocks,
   runCommand,
   stubServerApi,
@@ -525,9 +526,13 @@ describe("omnyo thread action command output", () => {
       unarchivedDescendantCount: 0,
       handoffDeletion: {
         token: "exact",
-        expiryToken: "expiry",
+        incomplete: true,
+        members: [
+          { id: "first", providerId: "codex", dependent: false },
+          { id: "second", providerId: "codex", dependent: true },
+        ],
         memberIds: ["first", "second"],
-        providers: ["codex", "claude-code"],
+        providers: ["codex"],
       },
     }));
 
@@ -547,6 +552,23 @@ describe("omnyo thread action command output", () => {
       register,
     );
     expect(summary).toHaveBeenCalledOnce();
+    expect(loggedJson()).toMatchObject({
+      incomplete: true,
+      members: [
+        { id: "first", providerId: "codex", dependent: false },
+        { id: "second", providerId: "codex", dependent: true },
+      ],
+      handoffToken: "exact",
+    });
+    await runCommand(["thread", "delete", "first", "--preview"], register);
+    expect(collectLogLines(vi.mocked(console.log))).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Automatic deletion is paused"),
+        "  codex first",
+        "  codex second (dependent chat)",
+        expect.stringContaining("--confirm-handoffs exact"),
+      ]),
+    );
     expect(del).not.toHaveBeenCalled();
     await runCommand(
       ["thread", "delete", "first", "--yes", "--confirm-handoffs", "exact"],

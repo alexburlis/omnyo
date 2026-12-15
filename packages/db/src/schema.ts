@@ -643,6 +643,18 @@ export const environmentRepoMembers = sqliteTable(
   ],
 );
 
+type ThreadStorageRetention = {
+  hostId: string;
+  environmentId: string;
+  retryAt: number;
+} & (
+  | { phase: "retry" }
+  | {
+      phase: "held";
+      reason: "host-destroyed" | "environment-detached" | "placement-changed";
+    }
+);
+
 export const threads = sqliteTable(
   "threads",
   {
@@ -710,7 +722,9 @@ export const threads = sqliteTable(
     shelfSortKey: text("shelf_sort_key"),
     deletedAt: integer("deleted_at"),
     storageDeletedAt: integer("storage_deleted_at"),
-    storageRetentionRetryAt: integer("storage_retention_retry_at"),
+    storageRetention: text("storage_retention", {
+      mode: "json",
+    }).$type<ThreadStorageRetention>(),
     lastReadAt: integer("last_read_at"),
     latestAttentionAt: integer("latest_attention_at").notNull(),
     lastMessageAt: integer("last_message_at"),

@@ -6,9 +6,11 @@ import {
   environments,
   nativeThreadImports,
   nativeWriter,
+  nativeWriterHeld,
   isPrivateBotThread,
   type DbQueryConnection,
 } from "@omnyo/db";
+import type { ThreadChildSummaryResponse } from "@omnyo/server-contract";
 import { ApiError } from "../../errors.js";
 
 const previewKey = randomBytes(32);
@@ -25,7 +27,10 @@ export function deletionGroup(
   db: DbQueryConnection,
   rootId: string,
   userId: string,
-) {
+): {
+  members: (typeof threads.$inferSelect)[];
+  preview: ThreadChildSummaryResponse["handoffDeletion"];
+} {
   const members = db
     .select()
     .from(threads)
@@ -61,11 +66,8 @@ export function deletionGroup(
       AND NOT EXISTS (SELECT 1 FROM thread_handoffs h WHERE h.target_thread_id=t.id AND h.source_thread_id=t.source_thread_id)
     ORDER BY target`);
 
-  if (!links.length) return { members, preview: undefined, incomplete: false };
+  if (!links.length) return { members, preview: undefined };
   const incomplete = links.some((link) => !link.completed);
-
-  if (!links.some((link) => link.completed))
-    return { members, preview: undefined, incomplete };
 
   const byId = new Map(members.map((t) => [t.id, t]));
 
@@ -94,6 +96,38 @@ export function deletionGroup(
     )
   )
     changed();
+
+  const listed = {
+    incomplete,
+    members: members.map((t) => ({
+      id: t.id,
+      providerId: t.providerId,
+      dependent:
+        t.lifecycleOwnerThreadId !== null && byId.has(t.lifecycleOwnerThreadId),
+    })),
+    memberIds: ids,
+    providers: [...new Set(members.map((t) => t.providerId))],
+  };
+
+  const protectedMember = members.some(
+    (t) => t.pinnedAt !== null || t.shelvedAt !== null || t.pluginHome,
+  );
+
+  if (
+    protectedMember ||
+    members.some((t) => t.status !== "idle" && t.status !== "error") ||
+    nativeWriterHeld(db, ids)
+  ) {
+    return {
+      members,
+      preview: {
+        ...listed,
+        blockedReason: protectedMember
+          ? "A listed chat is pinned, on the shelf or reserved by a plugin. Review that chat before deleting."
+          : "A listed chat is in use. Try again when it’s idle.",
+      },
+    };
+  }
 
   const identities = db
     .select({
@@ -168,12 +202,14 @@ export function deletionGroup(
 
   return {
     members,
-    incomplete,
     preview: {
-      memberIds: ids,
-      providers: [...new Set(members.map((t) => t.providerId))],
-      token: sign("delete"),
-      expiryToken: sign("expire"),
+      ...listed,
+
+      token: sign(incomplete ? "delete-listed" : "delete"),
+      ...(!incomplete &&
+        members.every((t) => t.archivedAt !== null) && {
+          expiryToken: sign("expire"),
+        }),
     },
   };
 }
@@ -187,26 +223,14 @@ export function confirmDeletionGroup(
     handoffToken?: string | undefined;
   },
 ) {
-  const { members, preview, incomplete } = deletionGroup(db, rootId, userId);
-  const expiry = request.archivedBefore !== undefined;
+  const { members, preview } = deletionGroup(db, rootId, userId);
 
-  if (
-    (incomplete && (expiry || preview)) ||
-    request.handoffToken !== (expiry ? preview?.expiryToken : preview?.token)
-  )
-    changed();
+  const expected =
+    request.archivedBefore === undefined
+      ? preview?.token
+      : preview?.expiryToken;
 
-  if (
-    preview &&
-    members.some(
-      (t) =>
-        t.pinnedAt !== null ||
-        t.shelvedAt !== null ||
-        t.pluginHome ||
-        (t.status !== "idle" && t.status !== "error"),
-    )
-  )
-    changed();
+  if ((preview && !expected) || request.handoffToken !== expected) changed();
 
   return members;
 }

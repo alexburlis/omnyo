@@ -30,6 +30,7 @@ import {
   createQueuedThreadMessageInTransaction,
   deleteThread,
   deletedThreadNativeSessions,
+  captureNativeCleanupHolds,
   settleNativeCleanupHolds,
   purgeThreadHistoryChunk,
   environments,
@@ -1606,6 +1607,16 @@ function storageDeletionHeld(db: DbQueryConnection, threadId: string) {
     ) ||
     Boolean(
       db.get(sql`
+      SELECT 1 FROM native_cleanup_holds h
+      JOIN events e ON e.type='thread/identity' AND e.provider_thread_id=h.session_id AND e.thread_id!=h.thread_id
+      JOIN threads previous ON previous.id=e.thread_id AND previous.provider_id=h.provider_id
+      JOIN environments env ON env.id=e.environment_id AND env.host_id=h.host_id
+      WHERE h.thread_id=${threadId} AND h.reason='pending'
+        AND previous.deleted_at IS NOT NULL AND previous.storage_deleted_at IS NOT NULL
+      LIMIT 1`),
+    ) ||
+    Boolean(
+      db.get(sql`
       SELECT 1 FROM queued_thread_messages
       WHERE thread_id = ${threadId}
         AND (claimed_at IS NOT NULL OR claim_token IS NOT NULL)
@@ -1618,11 +1629,56 @@ function storageDeletionHeld(db: DbQueryConnection, threadId: string) {
 export function settleThreadStorageDeleteCommandResult(
   args: SettleThreadStorageDeleteCommandResultArgs,
 ): CommandResultSideEffectsResult {
+  const row = getThread(args.deps.db, args.command.threadId);
+
+  if (!row || row.deletedAt === null || row.storageDeletedAt !== null)
+    return emptyCommandResultSideEffects();
+
+  const target = {
+    hostId: args.execution.hostId,
+    environmentId: args.command.environmentId,
+    at: args.execution.createdAt,
+  };
+
   if (!args.report.ok) {
+    if (
+      row.storageRetention ||
+      isThreadStorageRetentionRefusal(
+        args.report.errorCode,
+        args.report.errorMessage,
+      )
+    ) {
+      const { hostId, environmentId } = row.storageRetention ?? target;
+
+      const receipt = {
+        hostId,
+        environmentId,
+        retryAt: Date.now() + THREAD_STORAGE_RETENTION_RETRY_MS,
+      };
+
+      args.deps.db
+        .update(threads)
+        .set({
+          storageRetention: classifyStorageRetention(
+            args.deps.db,
+            row.environmentId,
+            receipt,
+          ),
+        })
+        .where(eq(threads.id, row.id))
+        .run();
+    }
+
     return emptyCommandResultSideEffects();
   }
 
-  if (storageDeletionHeld(args.deps.db, args.command.threadId))
+  if (storageRetentionBlocks(args.deps.db, row, target)) {
+    return emptyCommandResultSideEffects();
+  }
+
+  captureNativeCleanupHolds(args.deps.db, row.id);
+
+  if (storageDeletionHeld(args.deps.db, row.id))
     return emptyCommandResultSideEffects();
   settleDanglingBackgroundTasksForStoppedThreadInTransaction(args.deps, {
     threadId: args.command.threadId,
@@ -1697,11 +1753,74 @@ interface ThreadStorageDeletionWait {
 
 const threadStorageDeletionWaits = new Map<string, ThreadStorageDeletionWait>();
 
-function isThreadStorageRetentionRefusal(error: unknown): boolean {
+function isThreadStorageRetentionRefusal(
+  code: string | null | undefined,
+  message: string | null | undefined,
+): boolean {
   return (
-    error instanceof ApiError &&
-    error.body.code === "command_failed" &&
-    error.body.message === THREAD_STORAGE_RETENTION_RECEIPT_MESSAGE
+    code === "command_failed" &&
+    message === THREAD_STORAGE_RETENTION_RECEIPT_MESSAGE
+  );
+}
+
+type StorageRetention = NonNullable<
+  (typeof threads.$inferSelect)["storageRetention"]
+>;
+
+function classifyStorageRetention(
+  db: DbQueryConnection,
+  currentEnvironmentId: string | null,
+  receipt: Pick<StorageRetention, "hostId" | "environmentId" | "retryAt">,
+): StorageRetention {
+  const { hostId, environmentId, retryAt } = receipt;
+  const placement = { hostId, environmentId, retryAt };
+
+  if (currentEnvironmentId === null)
+    return { ...placement, phase: "held", reason: "environment-detached" };
+
+  if (
+    currentEnvironmentId !== environmentId ||
+    getEnvironment(db, environmentId)?.hostId !== hostId
+  )
+    return { ...placement, phase: "held", reason: "placement-changed" };
+
+  if (getHost(db, hostId)?.destroyedAt !== null)
+    return { ...placement, phase: "held", reason: "host-destroyed" };
+
+  return { ...placement, phase: "retry" };
+}
+
+function storageRetentionBlocks(
+  db: DbQueryConnection,
+  row: typeof threads.$inferSelect | null,
+  target?: { hostId: string; environmentId: string; at: number },
+): boolean {
+  if (!row || row.deletedAt === null || row.storageDeletedAt !== null)
+    return true;
+  const receipt = row.storageRetention;
+
+  if (!receipt) return false;
+
+  const state = classifyStorageRetention(db, row.environmentId, receipt);
+
+  if (state.phase === "held") {
+    if (receipt.phase !== "held" || receipt.reason !== state.reason) {
+      db.update(threads)
+        .set({ storageRetention: state })
+        .where(
+          and(eq(threads.id, row.id), eq(threads.storageRetention, receipt)),
+        )
+        .run();
+    }
+
+    return true;
+  }
+
+  return (
+    !target ||
+    target.hostId !== receipt.hostId ||
+    target.environmentId !== receipt.environmentId ||
+    target.at < receipt.retryAt
   );
 }
 
@@ -1720,7 +1839,7 @@ export async function prunePendingDeletedContent(
       !row ||
       row.deletedAt === null ||
       row.storageDeletedAt !== null ||
-      row.storageRetentionRetryAt !== null ||
+      row.storageRetention !== null ||
       row.environmentId === null ||
       getEnvironment(tx, row.environmentId)?.hostId !== wait.hostId ||
       (row.status !== "idle" && row.status !== "error") ||
@@ -1749,10 +1868,23 @@ export function requestThreadStorageDeletion(
   environment: { hostId: string; id: string } | null,
 ): void {
   if (storageDeletionHeld(deps.db, thread.id)) return;
-  const retryAt = getThread(deps.db, thread.id)?.storageRetentionRetryAt;
-  const heldByRetention = retryAt != null;
+  const row = getThread(deps.db, thread.id);
+  const heldByRetention = row?.storageRetention != null;
 
-  if (heldByRetention && Date.now() < retryAt) return;
+  if (
+    storageRetentionBlocks(
+      deps.db,
+      row,
+      environment
+        ? {
+            hostId: environment.hostId,
+            environmentId: environment.id,
+            at: Date.now(),
+          }
+        : undefined,
+    )
+  )
+    return;
 
   deps.pendingInteractions.interruptPendingInteractionsForThreadIds({
     threadIds: [thread.id],
@@ -1808,23 +1940,47 @@ export function requestThreadStorageDeletion(
   }
 
   void withThreadStorageDeleteSlot(environment.hostId, () => {
-    if (storageDeletionHeld(deps.db, thread.id)) return Promise.resolve();
+    const command = deps.db.transaction((tx) => {
+      const current = getThread(tx, thread.id);
 
-    return runLiveHostCommand(deps, {
-      command: buildThreadStorageDeleteCommand({
+      if (
+        storageRetentionBlocks(tx, current, {
+          hostId: environment.hostId,
+          environmentId: environment.id,
+          at: Date.now(),
+        }) ||
+        current?.environmentId !== environment.id ||
+        getEnvironment(tx, environment.id)?.hostId !== environment.hostId
+      )
+        return;
+
+      captureNativeCleanupHolds(tx, thread.id);
+
+      if (storageDeletionHeld(tx, thread.id)) return;
+
+      return buildThreadStorageDeleteCommand({
         nativeSessions: deletedThreadNativeSessions(
-          deps.db,
+          tx,
           thread.id,
           environment.hostId,
         ),
         environmentId: environment.id,
         threadId: thread.id,
-      }),
+      });
+    });
+
+    if (!command) return Promise.resolve();
+
+    return runLiveHostCommand(deps, {
+      command,
       hostId: environment.hostId,
       timeoutMs: LIVE_DAEMON_COMMAND_TIMEOUT_MS,
     })
       .then(() => {
-        if (heldByRetention) {
+        if (
+          heldByRetention &&
+          getThread(deps.db, thread.id)?.storageRetention == null
+        ) {
           deps.logger.info(
             hostLogFields,
             "Thread storage deletion finished after its retention receipt was removed",
@@ -1832,24 +1988,9 @@ export function requestThreadStorageDeletion(
         }
       })
       .catch((error) => {
-        const refused = isThreadStorageRetentionRefusal(error);
-
-        if (refused || heldByRetention) {
-          deps.db
-            .update(threads)
-            .set({
-              storageRetentionRetryAt:
-                Date.now() + THREAD_STORAGE_RETENTION_RETRY_MS,
-            })
-            .where(
-              and(
-                eq(threads.id, thread.id),
-                isNotNull(threads.deletedAt),
-                isNull(threads.storageDeletedAt),
-              ),
-            )
-            .run();
-        }
+        const refused =
+          error instanceof ApiError &&
+          isThreadStorageRetentionRefusal(error.body.code, error.body.message);
 
         if (
           isHostUnavailableApiError(error) &&
@@ -1868,6 +2009,15 @@ export function requestThreadStorageDeletion(
         }
 
         if (refused) {
+          if (!getThread(deps.db, thread.id)?.storageRetention) {
+            deps.logger.error(
+              hostLogFields,
+              "Thread storage refusal could not be verified in the database",
+            );
+
+            return;
+          }
+
           if (!heldByRetention) {
             deps.logger.info(
               {
@@ -3629,8 +3779,11 @@ export function finalizeStoppedThreadInTransaction(
     if (storageDeletionHeld(deps.db, finalizedThread.id)) return;
 
     if (finalizedThread.storageDeletedAt === null) {
-      if (finalizedThread.storageRetentionRetryAt !== null) return;
+      if (storageRetentionBlocks(deps.db, finalizedThread)) return;
       const { id: threadId, environmentId } = finalizedThread;
+
+      if (inFlightThreadRpcGuard.isHeld(threadId, "thread.storage.delete"))
+        return;
 
       if (environmentId === null) {
         settleNativeCleanupHolds(deps.db, {

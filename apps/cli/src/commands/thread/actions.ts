@@ -629,6 +629,9 @@ export function registerActionsCommands(
               nonDeletedChildCount,
               memberIds: handoffDeletion?.memberIds ?? [id],
               providers: handoffDeletion?.providers,
+              members: handoffDeletion?.members,
+              incomplete: handoffDeletion?.incomplete,
+              blockedReason: handoffDeletion?.blockedReason,
               handoffToken: handoffDeletion?.token,
             };
 
@@ -637,10 +640,24 @@ export function registerActionsCommands(
                 `Thread ${id} has ${nonDeletedChildCount} child threads.`,
               );
 
-              if (handoffDeletion)
-                console.log(
-                  `Linked chats (${handoffDeletion.providers.join(", ")}) include ${handoffDeletion.memberIds.join(", ")}. Confirm with --confirm-handoffs ${handoffDeletion.token}`,
-                );
+              if (handoffDeletion) {
+                if (handoffDeletion.incomplete) {
+                  console.log(
+                    "Omnyo couldn’t verify a handoff. Automatic deletion is paused. Chats outside this list will stay.",
+                  );
+                }
+
+                for (const member of handoffDeletion.members)
+                  console.log(
+                    `  ${member.providerId} ${member.id}${member.dependent ? " (dependent chat)" : ""}`,
+                  );
+
+                if (handoffDeletion.token)
+                  console.log(
+                    `Confirm only the listed chats with --confirm-handoffs ${handoffDeletion.token}${nonDeletedChildCount > 0 ? " --confirm-child-threads" : ""}`,
+                  );
+                else console.log(handoffDeletion.blockedReason);
+              }
             }
 
             return;

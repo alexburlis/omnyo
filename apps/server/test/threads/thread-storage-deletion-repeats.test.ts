@@ -1,4 +1,6 @@
 import {
+  insertEvents,
+  noopNotifier,
   archiveThread,
   protectedNativeSessions,
   compareNativeWriter,
@@ -38,12 +40,17 @@ import {
 } from "../helpers/commands.js";
 import {
   seedEnvironment,
+  seedSession,
   seedHostSession,
   seedProjectWithSource,
   seedThread,
   seedThreadIdentity,
   seedThreadRuntimeState,
 } from "../helpers/seed.js";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { withStorageDatabase } from "../helpers/storage-database.js";
 import { type TestAppHarness, withTestHarness } from "../helpers/test-app.js";
 
 function seedHostProject(harness: TestAppHarness) {
@@ -478,6 +485,158 @@ describe("repeated thread storage deletion", () => {
       });
     },
   );
+  it.each([false, true])(
+    "serializes pre-0189 owners across restart until final cleanup (first already acknowledged: %s)",
+    async (acknowledged) => {
+      const directory = await mkdtemp(join(tmpdir(), "omnyo-native-upgrade-"));
+      const databaseSource = join(directory, "app.db");
+      const id = "550e8400-e29b-41d4-a716-446655440000";
+
+      try {
+        const { hostId, owners } = await withStorageDatabase(
+          databaseSource,
+          async (h) => {
+            const { project, environment, host } = seedHostProject(h);
+
+            const owners: string[] = [];
+
+            for (const deletedAt of [1, 2]) {
+              const { id: threadId } = seedThread(h.deps, {
+                projectId: project.id,
+                environmentId: environment.id,
+                lifecycleOwnerThreadId: owners[0] ?? null,
+              });
+
+              seedThreadIdentity(h.deps, {
+                threadId,
+                environmentId: environment.id,
+                providerThreadId: id,
+                sequence: 1,
+              });
+              insertEvents(
+                h.db,
+                noopNotifier,
+                Array.from(
+                  { length: acknowledged && deletedAt === 1 ? 202 : 102 },
+                  (_, index) => ({
+                    threadId,
+                    sequence: index + 2,
+                    scope: { kind: "turn", turnId: "turn" },
+                    type: "turn/diff/updated",
+                    itemId: null,
+                    itemKind: null,
+                    parentToolCallId: null,
+                    data: '{"diff":"unused"}',
+                    createdAt: 1,
+                  }),
+                ),
+              );
+              owners.push(threadId);
+            }
+
+            for (const [index, threadId] of owners.entries()) {
+              h.db
+                .update(threads)
+                .set({
+                  deletedAt: index + 1,
+                  storageDeletedAt: acknowledged && index === 0 ? 3 : null,
+                })
+                .where(eq(threads.id, threadId))
+                .run();
+            }
+
+            h.db.$client.exec("DROP TABLE native_cleanup_holds");
+            h.db.$client.exec(
+              await readFile(
+                new URL(
+                  "../../../../packages/db/drizzle/0189_native_cleanup_holds.sql",
+                  import.meta.url,
+                ),
+                "utf8",
+              ),
+            );
+
+            return { hostId: host.id, owners };
+          },
+        );
+
+        const remaining = await withStorageDatabase(
+          databaseSource,
+          async (h) => {
+            seedSession(h.deps, hostId);
+            expect(h.db.select().from(nativeCleanupHolds).all()).toEqual([]);
+            await runThreadLifecycleSweep(h.deps);
+
+            if (acknowledged) {
+              expect(storageDeleteThreadIds(h)).toEqual([]);
+              const last = owners[1];
+
+              if (!last) throw new Error("Missing final owner");
+              expect(getThread(h.db, last)?.storageDeletedAt).toBeNull();
+
+              return last;
+            }
+
+            const initial = await waitForQueuedCommand(
+              h,
+              ({ command }) => command.type === "thread.storage.delete",
+            );
+
+            if (initial.command.type !== "thread.storage.delete")
+              throw new Error("Missing storage command");
+            const first = initial.command.threadId;
+            expect(initial.command).not.toHaveProperty("nativeSessions");
+            expect(storageDeleteThreadIds(h)).toEqual([first]);
+            await reportQueuedCommandSuccess(h, initial, {
+              providerCheckpointId: null,
+            });
+            expect(getThread(h.db, first)?.storageDeletedAt).toEqual(
+              expect.any(Number),
+            );
+            expect(
+              h.db
+                .select()
+                .from(events)
+                .where(eq(events.threadId, first))
+                .all()
+                .some((e) => e.sequence === 1),
+            ).toBe(true);
+            const other = owners.find((t) => t !== first);
+
+            if (!other) throw new Error("Missing other owner");
+            expect(getThread(h.db, other)?.storageDeletedAt).toBeNull();
+
+            return other;
+          },
+        );
+
+        await withStorageDatabase(databaseSource, async (h) => {
+          seedSession(h.deps, hostId);
+
+          for (let i = 0; i < 4 && !storageDeleteThreadIds(h).length; i++)
+            await runThreadLifecycleSweep(h.deps);
+          const final = await waitForStorageDelete(h, remaining);
+          expect(storageDeleteThreadIds(h)).toEqual([remaining]);
+          expect(final.command).toMatchObject({
+            nativeSessions: { providerId: "codex", sessionIds: [id] },
+          });
+          await reportQueuedCommandSuccess(h, final, {
+            providerCheckpointId: null,
+            nativeSessionCleanup: { preserved: 0 },
+          });
+
+          for (let i = 0; i < 4; i++) await runThreadLifecycleSweep(h.deps);
+          expect(storageDeleteThreadIds(h)).toEqual([]);
+          expect(owners.map((t) => getThread(h.db, t))).toEqual([null, null]);
+          expect(h.db.select().from(nativeCleanupHolds).all()).toEqual([]);
+        });
+      } finally {
+        await rm(directory, { recursive: true });
+      }
+    },
+    60_000,
+  );
+
   it("serializes concurrent deletion of a shared session and lets only the final owner request erasure", async () => {
     await withTestHarness(async (h) => {
       const { project, environment, host } = seedHostProject(h);

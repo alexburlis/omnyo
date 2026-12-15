@@ -3425,7 +3425,7 @@ export function markThreadStorageDeleted(
   return (
     db
       .update(threads)
-      .set({ storageDeletedAt: Date.now(), storageRetentionRetryAt: null })
+      .set({ storageDeletedAt: Date.now(), storageRetention: null })
       .where(eq(threads.id, args.threadId))
       .returning()
       .get() ?? null

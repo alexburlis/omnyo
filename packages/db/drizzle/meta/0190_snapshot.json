@@ -8352,9 +8352,9 @@
           "notNull": false,
           "autoincrement": false
         },
-        "storage_retention_retry_at": {
-          "name": "storage_retention_retry_at",
-          "type": "integer",
+        "storage_retention": {
+          "name": "storage_retention",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
