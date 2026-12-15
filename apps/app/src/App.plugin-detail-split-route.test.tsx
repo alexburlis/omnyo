@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { AppRoutes } from "./App";
 import { appQueryClient } from "./lib/app-query-client";
+import { preloadInitialPluginCatalog } from "./lib/route-intent-preload";
 import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "./lib/team";
 import { pluginCatalogSearchQueryKey } from "./hooks/queries/query-keys";
 import { splitLayoutAtom } from "./lib/split-layout/atoms";
@@ -106,6 +107,40 @@ describe("Plugins route data", () => {
   const catalog = expect.objectContaining({
     queryKey: pluginCatalogSearchQueryKey(""),
   });
+
+  it.each(["owner", "member", "unresolved", "left"] as const)(
+    "checks the initial identity and route before loading the catalog (%s)",
+    async (scenario) => {
+      history.replaceState(null, "", "/plugins");
+
+      try {
+        const prefetch = vi
+          .spyOn(appQueryClient, "prefetchQuery")
+          .mockResolvedValue();
+
+        const pending = preloadInitialPluginCatalog();
+        expect(prefetch).toHaveBeenCalledWith(
+          expect.objectContaining({ queryKey: teamMeQueryKey() }),
+        );
+
+        if (scenario !== "unresolved") {
+          appQueryClient.setQueryData(teamMeQueryKey(), {
+            ...DEFAULT_SOLO_TEAM_ME,
+            role: scenario === "member" ? "member" : "owner",
+          });
+        }
+
+        if (scenario === "left") history.replaceState(null, "", "/");
+        await pending;
+
+        if (scenario === "owner")
+          expect(prefetch).toHaveBeenCalledWith(catalog);
+        else expect(prefetch).not.toHaveBeenCalledWith(catalog);
+      } finally {
+        history.replaceState(null, "", "/");
+      }
+    },
+  );
 
   it("warms the catalog on owner entry without waiting for the view to fetch it", () => {
     appQueryClient.setQueryData(teamMeQueryKey(), DEFAULT_SOLO_TEAM_ME);

@@ -138,6 +138,7 @@ import { ThreadTimelineLoadingSkeleton } from "./components/thread/timeline/Thre
 import { trackCriticalLoad, whenCriticalLoadsSettled } from "./lib/split-load";
 import { useTeamMe } from "./lib/team";
 import {
+  preloadInitialPluginCatalog,
   preloadPluginsRouteIntent,
   preloadPluginsRouteModules,
 } from "./lib/route-intent-preload";
@@ -180,6 +181,7 @@ if (typeof window !== "undefined") {
 
   if (matchPath(PLUGINS_ROUTE_PATH, window.location.pathname) !== null) {
     void trackCriticalLoad(preloadPluginsRouteModules());
+    void preloadInitialPluginCatalog();
   }
 
   const settingsLoad = preloadSettingsRoute(window.location);

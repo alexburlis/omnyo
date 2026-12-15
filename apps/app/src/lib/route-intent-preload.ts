@@ -2,6 +2,7 @@ import { LazyPluginsOverview } from "@/components/plugin/PluginsOverviewSplit";
 import { LazyPluginPanelRightPanelHost } from "@/components/plugin/PluginPanelRightPanelHostSplit";
 import { pluginCatalogSearchQueryOptions } from "@/hooks/queries/plugin-catalog-queries";
 import { pluginListQueryOptions } from "@/hooks/queries/plugin-settings-queries";
+import { teamMeQueryOptions } from "@/lib/team";
 import { appQueryClient } from "@/lib/app-query-client";
 import { warmPluginCss } from "@/lib/plugin-css";
 import { SplitWorkspaceRoute } from "@/views/SplitWorkspaceRouteSplit";
@@ -41,6 +42,21 @@ export function preloadPluginsRouteModules() {
     LazyPluginsView.preload(),
     LazyPluginsOverview.preload(),
   ]);
+}
+
+export async function preloadInitialPluginCatalog() {
+  const path = window.location.pathname;
+  const team = teamMeQueryOptions();
+  await appQueryClient.prefetchQuery(team);
+  const state = appQueryClient.getQueryState(team.queryKey);
+
+  if (
+    window.location.pathname === path &&
+    state?.status === "success" &&
+    state.data?.role === "owner"
+  ) {
+    await appQueryClient.prefetchQuery(pluginCatalogSearchQueryOptions(""));
+  }
 }
 
 export function preloadPluginsRouteIntent(pluginId?: string): void {
