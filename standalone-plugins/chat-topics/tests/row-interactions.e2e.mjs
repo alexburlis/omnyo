@@ -99,6 +99,15 @@ try {
 
   page.setDefaultTimeout(3000);
 
+  const showInDeck = async (locator) => {
+    const next = page.locator("[data-deck-next]");
+
+    for (let step = 0; step < 4; step += 1) {
+      if ((await locator.count()) > 0 || (await next.count()) === 0) return;
+      await next.click();
+    }
+  };
+
   const expandRunning = async () => {
     const toggle = page.locator('[data-feed-running][aria-expanded="false"]');
 
@@ -1901,7 +1910,7 @@ try {
     await link("human").press("Meta+a");
     assert.deepEqual(
       await fixtureState(() => globalThis.__rowInteractions.selectionWrites.at(-1)),
-      ["human", "active", "callback", "error", "pinned"],
+      ["error", "human", "active", "callback", "pinned"],
     );
     await page.evaluate(() => globalThis.__rowInteractions.unmount());
     await page.waitForFunction(
@@ -2338,11 +2347,11 @@ try {
     );
     assert.equal(
       await page.locator('[data-feed-row="human"] > .ctf-row-surface > .ctf-row-detail').count(),
-      0,
-      "a chat that needs you shows only its title",
+      1,
+      "the Needs you card shows what the chat asks",
     );
     checks.push(
-      "Running and Needs you rows show only the chat title while Waiting rows keep what they wait for",
+      "The Needs you card shows the ask, running rows their step and Waiting rows what they wait for",
     );
 
     if (process.env.OMNYO_TEST_SCREENSHOT)
@@ -2389,6 +2398,7 @@ try {
 
     const assertStill = async (view, rows) => {
       for (const [id, locator] of rows) {
+        await showInDeck(locator);
         await page.mouse.move(700, 760);
         await page.locator("#row-fixture-outside").focus();
         await frame();
@@ -2398,6 +2408,7 @@ try {
           rest.mark === null,
           `${view} ${id}: the row ends in its age or its state mark`,
         );
+
         if (rest.age !== null)
           assert.equal(rest.age.shown, true, `${view} ${id}: age shows at rest`);
         assert.equal(rest.menu?.shown, false, `${view} ${id}: actions stay hidden at rest`);
@@ -2417,6 +2428,7 @@ try {
             rest[part] === null ? null : { left: rest[part].left, right: rest[part].right },
             `${view} ${id}: hover leaves the ${part} in place`,
           );
+
         if (hot.age !== null)
           assert.equal(hot.age.shown, true, `${view} ${id}: age stays visible on hover`);
         assert.equal(hot.menu.shown, true, `${view} ${id}: actions appear on hover`);
@@ -2435,6 +2447,7 @@ try {
           `${view} ${id}: actions clear the continuation mark`,
         );
         assert.ok(apart(hot.kids, hot.menu), `${view} ${id}: actions clear the sub-chat toggle`);
+
         if (hot.age !== null)
           assert.ok(hot.age.left >= hot.link.left, `${view} ${id}: age stays inside its row link`);
       }
@@ -2460,7 +2473,13 @@ try {
     const projectRows = ["active", "human", "pinned", "error"].map((id) => [id, row(id)]);
     await assertStill("projects", projectRows);
 
-    const measured = await Promise.all(projectRows.map(([, locator]) => geometry(locator)));
+    const measured = [];
+
+    for (const [, locator] of projectRows) {
+      await showInDeck(locator);
+      measured.push(await geometry(locator));
+    }
+
     assert.ok(
       measured.every((sample) => sample.continuation === null) &&
         measured.some((sample) => sample.kids !== null) &&
@@ -2495,25 +2514,20 @@ try {
 
     await kid.waitFor();
 
-    const question = mother.locator(":scope > .ctf-row-surface");
-    const questionHeader = question.locator(".ctf-row-main");
+    const card = page.locator(".ct-deck-card");
+    const cardTint = () => card.evaluate((element) => getComputedStyle(element).backgroundColor);
+    const questionHeader = mother.locator(":scope > .ctf-row-surface > .ctf-row-main");
     await page.mouse.move(1200, 700);
-    const tint = await question.evaluate((row) => getComputedStyle(row).backgroundColor);
-    assert.notEqual(tint, "rgba(0, 0, 0, 0)", "the parent keeps its question tint");
-    await questionHeader.hover();
-    assert.notEqual(await question.evaluate((row) => getComputedStyle(row).backgroundColor), tint);
+    const tint = await cardTint();
+    assert.notEqual(tint, "rgba(0, 0, 0, 0)", "the card carries the question tint");
     await kid.hover();
-    assert.equal(
-      await question.evaluate((row) => getComputedStyle(row).backgroundColor),
-      tint,
-      "hovering a child leaves the parent's question tint at rest",
-    );
+    assert.equal(await cardTint(), tint, "hovering a child leaves the card's tint at rest");
     assert.equal(
       await mother.evaluate((row) => getComputedStyle(row).backgroundColor),
       "rgba(0, 0, 0, 0)",
-      "the question tint never fills the parent branch",
+      "the parent branch adds no second tint inside the card",
     );
-    checks.push("An expanded question highlights only its own row when a child is hovered");
+    checks.push("The card keeps one tint while a child inside it is hovered");
 
     await assertStill("inbox", [
       ["human", questionHeader],
@@ -2848,6 +2862,7 @@ try {
       b.bottom <= a.top + 0.5;
 
     const assertAgeRowHoverGeometry = async (label, locator, options = {}) => {
+      await showInDeck(locator);
       await page.mouse.move(1000, 700);
       await frame();
       await locator.hover({ position: { x: 40, y: 12 } });
@@ -3176,11 +3191,10 @@ try {
       page.locator('[data-feed-row="extra-1"] > .ctf-row-surface > .ctf-row-main'),
       { plain: true },
     );
-    await assertAgeRowHoverGeometry(
-      "inbox-failed",
-      page.locator('[data-feed-row="error"] > .ctf-row-surface > .ctf-row-main'),
-      { retry: true },
-    );
+    await showInDeck(page.locator('[data-feed-row="error"]'));
+    const failedCard = page.locator("[data-attention-deck][data-failed]");
+    await failedCard.locator('[data-feed-row="error"]').waitFor();
+    await failedCard.getByRole("button", { name: /^Retry / }).waitFor();
 
     const runningDetail = page.locator(
       '[data-feed-row="active"] > .ctf-row-surface > .ctf-row-detail',
@@ -3796,8 +3810,8 @@ try {
     );
     assert.ok(
       Math.abs(archived.early - archived.final) < 1 &&
-        Math.abs(archived.final - archived.before) > 8,
-      "The next row takes the archived row's place on the next frame",
+        Math.abs(archived.final - archived.before) < 1,
+      "The next card takes the archived card's place and the row below holds still",
     );
     checks.push("archiving removes the row at once and the next row takes its place");
 
@@ -3863,6 +3877,7 @@ try {
     checks.push("held pointer keeps placement direct");
 
     await patchThread("active", idle);
+    await setScope(null);
     await page.waitForTimeout(280);
 
     const stroke = await page.evaluate(async () => {
@@ -4031,7 +4046,6 @@ try {
     }, failed);
 
     assert.ok(anchored.rows > 5, "Rows are visible below the scrolled-away top of the list");
-    assert.ok(anchored.scrolled > 30, "The list scrolls by the height of the new Blocked section");
     assert.ok(
       anchored.drift <= 1,
       `Visible rows hold still when a section opens above them: ${anchored.drift}px`,
@@ -4062,7 +4076,7 @@ try {
       globalThis.__rowInteractions.patch("extra-5", failed);
 
       const frames = await globalThis.__rowInteractions.sampleFrames(600, () => {
-        const header = space.querySelector('[data-chat-motion-key$=":blk"]');
+        const header = space.querySelector('[data-chat-motion-key$=":need"]');
 
         if (header === null) return undefined;
         const box = header.getBoundingClientRect();
@@ -4106,15 +4120,15 @@ try {
       };
     }, failed);
 
-    assert.ok(revealed.frames > 0, "A new Blocked section appears at the top of the list");
+    assert.ok(revealed.frames > 0, "A new Needs you section appears at the top of the list");
     assert.ok(
-      revealed.first?.endsWith(":blk"),
-      `The new Blocked section takes the first slot: ${revealed.first}`,
+      revealed.first?.endsWith(":need"),
+      `The new Needs you section takes the first slot: ${revealed.first}`,
     );
-    assert.equal(revealed.partial, false, "The new Blocked header appears whole at once");
+    assert.equal(revealed.partial, false, "The new Needs you header appears whole at once");
     assert.ok(
       revealed.overlap <= 0.5,
-      `The new Blocked header never covers the row below it: ${revealed.overlap}px`,
+      `The new Needs you header never covers the row below it: ${revealed.overlap}px`,
     );
     assert.ok(
       revealed.backtrack <= 1,

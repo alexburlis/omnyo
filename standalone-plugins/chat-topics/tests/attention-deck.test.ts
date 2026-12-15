@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { deckIndex, deckRootKey, nextDeckPlace, windowedNav } from "../lib/attention-deck.ts";
+import {
+  deckIndex,
+  deckRootKey,
+  estimateDeckHeight,
+  nextDeckPlace,
+  windowedNav,
+} from "../lib/attention-deck.ts";
 
 describe("attention deck", () => {
   it("starts on the first chat and has nothing to show when none wait", () => {
@@ -31,6 +37,18 @@ describe("attention deck", () => {
     assert.equal(deckRootKey(items, "b"), "b");
     assert.equal(deckRootKey(items, "gone"), null);
     assert.equal(deckRootKey(items, null), null);
+  });
+
+  it("estimates the card from its content so rows below hold still when it appears", () => {
+    assert.equal(estimateDeckHeight({ title: "Short title", detail: "One line" }), 139);
+    assert.equal(
+      estimateDeckHeight({
+        title: "Approve the prediction fork migration",
+        detail: "Asks which of two approaches to take",
+      }),
+      174,
+    );
+    assert.equal(estimateDeckHeight({ title: "Short title", detail: null }), 122);
   });
 
   it("lists the chats behind the card for keyboard navigation", () => {

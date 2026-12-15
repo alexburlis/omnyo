@@ -402,7 +402,9 @@ function RingValueText({
     <span className="flex items-center gap-1">
       <span className={FOOTER_VALUE_TONE[tone]}>
         {value.percent}
-        <span className="text-subtle-foreground">%</span>
+        <span className="text-subtle-foreground @max-[17rem]/app-footer:hidden">
+          %
+        </span>
       </span>
       {value.fiveHour === null ? null : (
         <span
@@ -1267,7 +1269,7 @@ export function FooterUsage({
           onClick={details.onTriggerClick}
           onPointerEnter={details.enter}
           onPointerLeave={details.leave}
-          className={`flex min-w-0 cursor-pointer items-center rounded-md border-0 bg-transparent text-left text-xs leading-none font-medium tabular-nums hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring data-[state=open]:bg-state-active ${rail ? "w-16 flex-col gap-1 px-1 py-1.5" : "h-6 gap-3 overflow-hidden px-2"} ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`}
+          className={`flex min-w-0 cursor-pointer items-center rounded-md border-0 bg-transparent text-left text-xs leading-none font-medium tabular-nums hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring data-[state=open]:bg-state-active ${rail ? "w-16 flex-col gap-1 px-1 py-1.5" : "h-6 gap-3 overflow-hidden px-2 @max-[17rem]/app-footer:px-1"} ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`}
         >
           {status === "Loading" && !rail ? (
             <span role="status" className="sr-only">
@@ -1296,7 +1298,10 @@ export function FooterUsage({
               />
             ))
           ) : shown.length > 0 ? (
-            <span data-usage-layout="rings" className="flex items-center gap-3">
+            <span
+              data-usage-layout="rings"
+              className="flex items-center gap-3 @max-[17rem]/app-footer:gap-2"
+            >
               {shown.map((group) => (
                 <ProviderRing
                   key={group.providerId}

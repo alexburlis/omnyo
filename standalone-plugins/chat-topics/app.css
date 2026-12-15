@@ -285,7 +285,8 @@
   }
 }
 @media (pointer: coarse) {
-  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has([data-ct-trailing]) > .ct-rail {
+  :is(.ct-row, .ctf-row-main, .ctf-kid-row):has([data-ct-trailing])
+    > :is(.ct-rail, .ct-rail[data-action="true"]) {
     padding-inline-end: 0;
   }
   .ct-rail-end {
@@ -2838,13 +2839,10 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
 .ct-deck {
   --ct-deck-tone: var(--attention, var(--foreground));
   position: relative;
-  margin: 4px 2px 8px;
+  margin: 4px 2px 14px;
 }
 .ct-deck[data-failed] {
   --ct-deck-tone: var(--destructive, var(--foreground));
-}
-.ct-deck[data-stacked] {
-  margin-block-end: 16px;
 }
 .ct-deck[data-stacked]::after {
   content: "";
@@ -2968,7 +2966,8 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   min-height: 0;
   padding: 7px 0 3px;
 }
-.ct-deck :is(.ctf-row-project, .ctf-row-mark, .ct-age-slot),
+.ct-deck :is(.ctf-row-project, .ctf-row-mark),
+.ct-deck :is(.ctf-row-link, .ct-row-link) > .ct-age-slot,
 .ct-deck .ct-rail .ct-retry-button,
 .ct-deck :is(.ctf-row-link, .ct-row-link) > .ct-unread-dot {
   display: none;

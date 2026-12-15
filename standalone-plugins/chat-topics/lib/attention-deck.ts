@@ -37,3 +37,26 @@ export function windowedNav(
     ? undefined
     : threads.map((thread) => `${thread.threadId}:${thread.projectId}`).join(" ");
 }
+
+interface DeckContent {
+  title: string;
+  detail: string | null;
+}
+
+const DECK_FRAME_HEIGHT = 104;
+
+const TITLE_LINE = { height: 18, characters: 29, limit: 2 };
+
+const DETAIL_LINE = { height: 17, characters: 33, limit: 3 };
+
+function linesHeight(text: string, line: typeof TITLE_LINE): number {
+  return line.height * Math.min(line.limit, Math.max(1, Math.ceil(text.length / line.characters)));
+}
+
+export function estimateDeckHeight({ title, detail }: DeckContent): number {
+  return (
+    DECK_FRAME_HEIGHT +
+    linesHeight(title, TITLE_LINE) +
+    (detail === null ? 0 : linesHeight(detail, DETAIL_LINE))
+  );
+}

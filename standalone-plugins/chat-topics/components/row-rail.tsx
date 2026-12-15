@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { age, createdLabel } from "../lib/feed.ts";
-import type { RowMark } from "../lib/inbox.ts";
+import { replacesAge, type RowMark } from "../lib/inbox.ts";
 import { subchatAriaLabel, subchatHint } from "../lib/subchat-label.ts";
 import { useHint } from "./hint.tsx";
 import type { DotKind } from "./state-dot.tsx";
@@ -177,17 +177,8 @@ function RowMarkGlyph({ mark }: { mark: RowMark | DotKind }) {
   }
 }
 
-const TRAILING_MARKS: ReadonlySet<RowMark | DotKind> = new Set([
-  "need",
-  "failed",
-  "blk",
-  "run",
-  "stop",
-]);
-
 export function RowTrailing({ mark, at }: { mark: RowMark | DotKind | null; at: number }) {
-  if (mark === null || !TRAILING_MARKS.has(mark))
-    return <RowAgeSlot at={at} verb="Last activity" />;
+  if (!replacesAge(mark)) return <RowAgeSlot at={at} verb="Last activity" />;
 
   return (
     <span className="ctf-row-mark" data-dot={mark} aria-hidden>

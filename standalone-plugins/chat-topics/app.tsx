@@ -30,7 +30,12 @@ import { useShelfDrag, type ShelfRowDrag } from "./components/shelf-drag.ts";
 import { ContinuationMark } from "./components/continuation-mark.tsx";
 import { AttentionDeck, DeckAction } from "./components/attention-deck.tsx";
 import { FocusComposer, InboxFeed, openFromClick, ShelfMore } from "./components/feed.tsx";
-import { deckIndex, nextDeckPlace, type DeckPlace } from "./lib/attention-deck.ts";
+import {
+  deckIndex,
+  estimateDeckHeight,
+  nextDeckPlace,
+  type DeckPlace,
+} from "./lib/attention-deck.ts";
 import { ListMotion } from "./components/list-motion.tsx";
 import { placeHint, type HintPlacement } from "./lib/hint-placement.ts";
 import { RowRail, RowTrailing, SubChatToggle } from "./components/row-rail.tsx";
@@ -1046,7 +1051,12 @@ function ChatList(props: PluginThreadListProps) {
 
       if (item.kind === "more") return 24;
 
-      if (item.kind === "chat" && item.deck !== null) return 150;
+      if (item.kind === "chat" && item.deck !== null)
+        return estimateDeckHeight({
+          title: item.thread.displayTitle,
+          detail:
+            rowSummary(item.node, item.thread.experimental_subtitle) ?? rowLine(item.node).reason,
+        });
 
       return item.kind === "chat" &&
         rowSummary(item.node, item.thread.experimental_subtitle) !== null
