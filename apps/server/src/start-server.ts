@@ -59,6 +59,10 @@ import { SkillTreeRegistry } from "./services/skills/injected-skills.js";
 import { PluginHostArtifactRegistry } from "./services/plugins/plugin-host-artifact-registry.js";
 import { createProviderNativeRootsCache } from "./services/providers/native-roots.js";
 import { createAiServiceRegistry } from "./services/ai/ai-service-registry.js";
+import {
+  resumeMacosLaunchAgentRepair,
+  stopMacosLaunchAgentRepairs,
+} from "./services/hosts/macos-permission-catcher.js";
 import { createAppUpdateService } from "./services/system/app-update.js";
 import { countRunningThreadsForAppUpdate } from "./services/threads/thread-runtime-display.js";
 import {
@@ -802,6 +806,7 @@ async function runServerWithDataDirLock(
       includePluginUpdateChecks: boolean;
     }): void {
       backgroundStopped = false;
+      resumeMacosLaunchAgentRepair(appDeps);
 
       if (options.includePluginUpdateChecks) {
         startHotUpdates();
@@ -824,6 +829,7 @@ async function runServerWithDataDirLock(
     },
     async stopAll(): Promise<void> {
       backgroundStopped = true;
+      stopMacosLaunchAgentRepairs(db);
       await stopHotUpdates?.();
       stopHotUpdates = undefined;
       providerModelCatalogPrewarm?.stop();

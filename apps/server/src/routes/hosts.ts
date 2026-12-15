@@ -19,7 +19,7 @@ import {
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
-import type { AppDeps } from "../types.js";
+import type { AppDeps, ServerAppDeps } from "../types.js";
 import {
   getProviderInstallations,
   serializeProviderInstallation,
@@ -76,7 +76,7 @@ import {
   dismissCaughtMacosPermission,
   isMacosLaunchAgentRepairPending,
   reconcileCaughtMacosPermissions,
-  scheduleMacosLaunchAgentRepairWhenIdle,
+  requestMacosLaunchAgentRepair,
 } from "../services/hosts/macos-permission-catcher.js";
 import {
   handleHostRemoved,
@@ -188,7 +188,7 @@ async function revokeConnectMachineCredential(
 
 export function registerHostRoutes(
   app: Hono,
-  deps: AppDeps,
+  deps: ServerAppDeps,
   plugins: PluginService,
 ): void {
   const { del, get, patch, post } = typedRoutes<PublicApiSchema>(app, {
@@ -731,76 +731,21 @@ export function registerHostRoutes(
     const hostId = context.req.param("id");
     assertUsableHostId(deps, { hostId, ownerUserId });
 
-    const activeThreadCount = countBlockingActiveThreadsForMacosRepair(
+    const result = await requestMacosLaunchAgentRepair(
       deps,
       hostId,
+      payload.mode,
     );
 
-    if (payload.mode === "auto" && activeThreadCount > 0) {
-      const result = await callHostOnlineRpcForWork(deps, {
-        hostId,
-        timeoutMs: COMMAND_TIMEOUT_MS,
-        command: {
-          type: "host.macos_permissions.repair_launch_agent",
-          restart: false,
-        },
-      });
-
-      if (result.status === "already_configured") {
-        clearPendingMacosLaunchAgentRepair(deps.db, hostId);
-        deps.hub.notifyHost(
-          hostId,
-          ["macos-permissions-changed"],
-          audienceForHost(deps.db, hostId),
-        );
-
-        return context.json({
-          status: "already_configured" as const,
-          activeThreadCount,
-          plistPath: result.plistPath,
-          label: result.label,
-          appBundlePath: result.appBundlePath,
-        });
-      }
-
-      scheduleMacosLaunchAgentRepairWhenIdle(deps, hostId);
-
-      return context.json({
-        status: "scheduled_when_idle" as const,
-        activeThreadCount,
-        plistPath: result.plistPath,
-        label: result.label,
-        appBundlePath: result.appBundlePath,
-      });
+    if (result === null) {
+      throw new ApiError(
+        409,
+        "app_update_in_progress",
+        "The server is updating or restarting. Try the repair when it reconnects.",
+      );
     }
 
-    clearPendingMacosLaunchAgentRepair(deps.db, hostId);
-
-    const result = await callHostOnlineRpcForWork(deps, {
-      hostId,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-      command: {
-        type: "host.macos_permissions.repair_launch_agent",
-        restart: true,
-      },
-    });
-
-    deps.hub.notifyHost(
-      hostId,
-      ["macos-permissions-changed"],
-      audienceForHost(deps.db, hostId),
-    );
-
-    return context.json({
-      status:
-        result.status === "already_configured"
-          ? ("already_configured" as const)
-          : ("restarting" as const),
-      activeThreadCount,
-      plistPath: result.plistPath,
-      label: result.label,
-      appBundlePath: result.appBundlePath,
-    });
+    return context.json(result);
   });
 
   post(routes.openMacosPrivacySettings, async (context, payload) => {
