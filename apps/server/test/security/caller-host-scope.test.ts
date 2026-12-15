@@ -59,7 +59,6 @@ function setupTwoHosts(harness: TestAppHarness) {
     thread: { status: "idle" },
   });
 
-  // Make Host B the primary server machine so omitting hostId resolves to Host B.
   seedPrimaryHost(harness.deps, hostB.host.id);
 
   harness.db
@@ -161,7 +160,6 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
       ];
 
       for (const { label, headers } of machineHeadersVariants) {
-        // Same-host read succeeds.
         const sameHostRead = await harness.rawApp.request(
           ...jsonPost(
             "/api/v1/files/read",
@@ -178,7 +176,6 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
             { hostId: hostB.host.id, path: "/notes/secret.txt" },
             headers,
           ),
-          // Omitting hostId defaults to primary Host B and must also be blocked.
           jsonPost(
             "/api/v1/files/read",
             { path: "/notes/secret.txt" },
@@ -314,7 +311,6 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
         [TUNNEL_PROOF_HEADER]: harness.tunnelProofToken,
       };
 
-      // Enrolled worker can read its own host.
       const ownRead = await harness.rawApp.request(
         ...jsonPost(
           "/api/v1/files/read",
@@ -325,7 +321,6 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
 
       expect(ownRead.status).toBe(200);
 
-      // Enrolled worker cannot read Host B (explicitly or by omitting hostId).
       for (const body of [
         { hostId: hostB.host.id, path: "/notes/secret.txt" },
         { path: "/notes/secret.txt" },
@@ -340,7 +335,6 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
         });
       }
 
-      // A paired mobile/desktop client (connectMachineId not in hosts table) can access any host.
       const phoneHeaders = {
         "x-omnyo-gate-auth": "machine",
         "x-omnyo-gate-machine-id": "phone_client_1",
@@ -358,7 +352,6 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
 
       expect(phoneReadB.status).toBe(200);
 
-      // Once a worker host is destroyed, its stale connectMachineId fails closed on all hosts.
       harness.db
         .update(hosts)
         .set({ destroyedAt: Date.now(), phase: "destroyed" })
@@ -391,7 +384,6 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
         [INBOX_CALLER_THREAD_HEADER]: hostA.thread.id,
       };
 
-      // Same-host read succeeds for a local-owner thread caller.
       const sameHost = await harness.app.request(
         ...jsonPost(
           "/api/v1/files/read",
@@ -402,7 +394,6 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
 
       expect(sameHost.status).toBe(200);
 
-      // Cross-host read is denied for a local-owner thread caller by default.
       const crossHost = await harness.app.request(
         ...jsonPost(
           "/api/v1/files/read",
@@ -416,7 +407,6 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
         code: "cross_host_access_forbidden",
       });
 
-      // Local owner without a caller thread header (desktop UI / interactive CLI) can read both.
       const ownerReadB = await harness.app.request(
         ...jsonPost("/api/v1/files/read", {
           hostId: hostB.host.id,
@@ -460,7 +450,6 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
         const hostKeyA = createTestDaemonHostKey({ hostId: hostA.host.id });
         const hostKeyB = createTestDaemonHostKey({ hostId: hostB.host.id });
 
-        // Host A is explicitly opted in and can read Host B.
         const optedIn = await harness.rawApp.request(
           ...jsonPost(
             "/api/v1/files/read",
@@ -471,7 +460,6 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
 
         expect(optedIn.status).toBe(200);
 
-        // Host B is NOT opted in and remains blocked from reading Host A.
         const notOptedIn = await harness.rawApp.request(
           ...jsonPost(
             "/api/v1/files/read",

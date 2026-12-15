@@ -1238,7 +1238,8 @@ export function createApp(
             );
           }
 
-          const allowedHostIds = new Set([host.id]);
+          const allowedHostIds =
+            host.destroyedAt === null ? new Set([host.id]) : new Set<string>();
 
           if (
             !isCrossHostCallerOptedIn(
@@ -1410,7 +1411,10 @@ export function createApp(
                 );
               }
             }
-            const allowedHostIds = new Set([host.id]);
+            const allowedHostIds =
+              host.destroyedAt === null
+                ? new Set([host.id])
+                : new Set<string>();
 
             if (
               !isCrossHostCallerOptedIn(

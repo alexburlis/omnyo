@@ -727,7 +727,6 @@ describe("Windows machine installer", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "omnyo-win-prepare-"));
 
     try {
-      // Case 1: signed headers directly on /install/omnyo-app.tgz (no /install/version call).
       const headerFetch = vi.fn(
         async () =>
           new Response(new Uint8Array(artifact.bytes), {
@@ -767,7 +766,6 @@ describe("Windows machine installer", () => {
         }
       }
 
-      // Case 2: signature headers without protocol-version header fall back to /install/version.
       const fallbackFetch = vi.fn(async (url: string) =>
         url.endsWith("/install/version")
           ? Response.json({
@@ -928,7 +926,6 @@ describe("Windows machine installer", () => {
         ).rejects.toThrow(/release (key|signature)/u);
       }
 
-      // Explicit allowUnsigned opt-in permits an unsigned local dev package when no signature headers exist.
       vi.stubGlobal(
         "fetch",
         vi.fn(
