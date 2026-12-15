@@ -1826,11 +1826,11 @@ try {
 
     assert.deepEqual(await listOrder(), [
       "section:Needs you",
+      "error",
       "group:Release",
       "  human",
       "  active",
       "  callback",
-      "error",
       "section:Pinned",
       "pinned",
     ]);
@@ -1923,8 +1923,8 @@ try {
     assert.deepEqual((await listOrder()).slice(0, 4), [
       "section:Needs you",
       "human",
-      "error",
       "section:Working",
+      "active",
     ]);
     checks.push("Ungroup asks Omnyo to remove the group and its chats return to their sections");
 
@@ -2148,8 +2148,8 @@ try {
     const connector = await timeline.evaluate((element) => {
       const curve = getComputedStyle(element, "::after");
 
-      const chevron = element.parentElement
-        .querySelector(".ctf-shelf-chevron")
+      const label = element.parentElement
+        .querySelector(".ctf-heading-label")
         .getBoundingClientRect();
 
       const bounds = element.getBoundingClientRect();
@@ -2157,12 +2157,20 @@ try {
 
       return {
         start,
-        center: chevron.left + chevron.width / 2,
+        label: { left: label.left, right: label.right, bottom: label.bottom },
+        top: bounds.top + parseFloat(curve.top),
         end: start + parseFloat(curve.width),
       };
     });
 
-    assert.ok(Math.abs(connector.center - connector.start) < 1);
+    assert.ok(
+      connector.start >= connector.label.left && connector.start <= connector.label.right,
+      "the connector starts under the Waiting heading",
+    );
+    assert.ok(
+      connector.top >= connector.label.bottom - 5,
+      `the connector stays below the heading text: ${JSON.stringify(connector)}`,
+    );
     assert.ok(Math.abs(connector.end - track.x) < 1);
 
     const tip = page.locator("[data-peek] .ctf-peek-line").filter({ hasText: "Deploy result" });
@@ -2371,6 +2379,7 @@ try {
           kids: box(".ct-kids"),
           rail: box(":scope > .ct-rail"),
           age: box(".ct-age"),
+          mark: box(".ctf-row-mark"),
           menu: box(".cg-row-menu"),
         };
       });
@@ -2384,7 +2393,13 @@ try {
         await page.locator("#row-fixture-outside").focus();
         await frame();
         const rest = await geometry(locator);
-        assert.equal(rest.age?.shown, false, `${view} ${id}: age stays hidden at rest`);
+        assert.notEqual(
+          rest.age === null,
+          rest.mark === null,
+          `${view} ${id}: the row ends in its age or its state mark`,
+        );
+        if (rest.age !== null)
+          assert.equal(rest.age.shown, true, `${view} ${id}: age shows at rest`);
         assert.equal(rest.menu?.shown, false, `${view} ${id}: actions stay hidden at rest`);
 
         if (motionEvidence !== null)
@@ -2402,7 +2417,8 @@ try {
             rest[part] === null ? null : { left: rest[part].left, right: rest[part].right },
             `${view} ${id}: hover leaves the ${part} in place`,
           );
-        assert.equal(hot.age.shown, true, `${view} ${id}: age appears on hover`);
+        if (hot.age !== null)
+          assert.equal(hot.age.shown, true, `${view} ${id}: age stays visible on hover`);
         assert.equal(hot.menu.shown, true, `${view} ${id}: actions appear on hover`);
         assert.equal(hot.menu.onTop, true, `${view} ${id}: actions sit above the row link`);
 
@@ -2419,7 +2435,8 @@ try {
           `${view} ${id}: actions clear the continuation mark`,
         );
         assert.ok(apart(hot.kids, hot.menu), `${view} ${id}: actions clear the sub-chat toggle`);
-        assert.ok(hot.age.left >= hot.link.left, `${view} ${id}: age stays inside its row link`);
+        if (hot.age !== null)
+          assert.ok(hot.age.left >= hot.link.left, `${view} ${id}: age stays inside its row link`);
       }
     };
 

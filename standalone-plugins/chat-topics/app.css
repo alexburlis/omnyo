@@ -227,11 +227,7 @@
       #000 calc(100% - 46px),
       transparent calc(100% - 30px)
     );
-    mask-image: linear-gradient(
-      to right,
-      #000 calc(100% - 46px),
-      transparent calc(100% - 30px)
-    );
+    mask-image: linear-gradient(to right, #000 calc(100% - 46px), transparent calc(100% - 30px));
   }
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):hover .ct-age-slot > .ct-age,
   :is(.ct-row, .ctf-row-main, .ctf-kid-row):has(:focus-visible) .ct-age-slot > .ct-age,
@@ -1883,10 +1879,10 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
 .ctf-timeline::after {
   content: "";
   position: absolute;
-  inset-block-start: -8px;
+  inset-block-start: 0;
   inset-inline-start: 18px;
   width: calc(var(--ctf-track) - 18px);
-  height: calc(var(--lane-start) + 8px);
+  height: var(--lane-start);
   border-inline-start: 1px solid var(--lane-line);
   border-block-end: 1px solid var(--lane-line);
   border-end-start-radius: 12px;
@@ -1923,7 +1919,7 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   padding-inline-start: 6px;
 }
 .ctf-row[data-wait-in] > .ctf-row-surface > .ctf-row-detail {
-  padding-inline-start: 30px;
+  padding-inline-start: 32px;
 }
 .ctf-row[data-wait-in]::before {
   content: attr(data-wait-in);
