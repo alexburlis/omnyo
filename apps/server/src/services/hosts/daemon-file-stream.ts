@@ -8,6 +8,7 @@ import { ApiError } from "../../errors.js";
 import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import type { LoggedWorkSessionDeps, ServerLogger } from "../../types.js";
 import { callHostRetryableOnlineRpc } from "./online-rpc.js";
+import { assertHostAllowedForActiveCaller } from "./caller-host-scope.js";
 import {
   remapDaemonFileRouteError,
   requestMatchesEntityTag,
@@ -361,6 +362,8 @@ export async function serveDaemonFileStream(
   prepareHeaders: (metadata: FileChunk) => Headers,
   thumbnail: ThumbnailRequest | null,
 ): Promise<Response> {
+  assertHostAllowedForActiveCaller(target.hostId, "read files");
+
   if (canReadLocalServerHostDirectly(deps, target.hostId)) {
     return await serveLocalHostFileStream(
       deps,

@@ -32,6 +32,7 @@ import {
 import { workspaceContentSearch } from "../services/environments/content-search.js";
 import { ApiError } from "../errors.js";
 import {
+  assertHostAllowedForCaller,
   getRequestPrincipal,
   requireOwnerRole,
   assertNotMachineOrAnonymousGate,
@@ -334,6 +335,12 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
     );
 
+    assertHostAllowedForCaller(
+      context,
+      environment.hostId,
+      "clean up environments",
+    );
+
     assertNotCoordinated(deps.db, environment.id);
 
     if (
@@ -394,6 +401,12 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       deps.db,
       context.req.param("id"),
       getRequestPrincipal(context).userId,
+    );
+
+    assertHostAllowedForCaller(
+      context,
+      environment.hostId,
+      "delete environments",
     );
 
     assertNotCoordinated(deps.db, environment.id);
@@ -483,6 +496,12 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
     );
 
+    assertHostAllowedForCaller(
+      context,
+      environment.hostId,
+      "read environment status",
+    );
+
     if (!environment.isGitRepo) {
       return context.json({
         outcome: "not_applicable",
@@ -525,6 +544,12 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       deps.db,
       context.req.param("id"),
       getRequestPrincipal(context).userId,
+    );
+
+    assertHostAllowedForCaller(
+      context,
+      environment.hostId,
+      "read pull request status",
     );
 
     if (!environment.isGitRepo) {
@@ -574,6 +599,12 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       return context.json(NON_GIT_DIFF_NOT_APPLICABLE);
     }
 
+    assertHostAllowedForCaller(
+      context,
+      target.hostId,
+      "read environment diffs",
+    );
+
     const result = await callHostRetryableOnlineRpc(deps, {
       hostId: target.hostId,
       timeoutMs: COMMAND_TIMEOUT_MS,
@@ -611,6 +642,12 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
     if (target === null) {
       return context.json(NON_GIT_DIFF_NOT_APPLICABLE);
     }
+
+    assertHostAllowedForCaller(
+      context,
+      target.hostId,
+      "read environment diff files",
+    );
 
     const result = await callHostRetryableOnlineRpc(deps, {
       hostId: target.hostId,
@@ -675,6 +712,12 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       return context.json(NON_GIT_DIFF_NOT_APPLICABLE);
     }
 
+    assertHostAllowedForCaller(
+      context,
+      target.hostId,
+      "read environment diff patches",
+    );
+
     const result = await callHostRetryableOnlineRpc(deps, {
       hostId: target.hostId,
       timeoutMs: COMMAND_TIMEOUT_MS,
@@ -706,6 +749,12 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       deps.db,
       context.req.param("id"),
       getRequestPrincipal(context).userId,
+    );
+
+    assertHostAllowedForCaller(
+      context,
+      environment.hostId,
+      "read environment diff files",
     );
 
     const repoRelativePath = query.path.replace(/^\/+/u, "");
@@ -753,6 +802,12 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
     );
 
+    assertHostAllowedForCaller(
+      context,
+      environment.hostId,
+      "list environment branches",
+    );
+
     const branchQuery = normalizeBranchQuery(query.query);
     const selectedBranch = normalizeBranchQuery(query.selectedBranch);
 
@@ -788,7 +843,21 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
         userId,
         request: payload,
         signal: context.req.raw.signal,
-        resolve: () => requireReadyEnvironment(deps.db, environmentId, userId),
+        resolve: () => {
+          const environment = requireReadyEnvironment(
+            deps.db,
+            environmentId,
+            userId,
+          );
+
+          assertHostAllowedForCaller(
+            context,
+            environment.hostId,
+            "search environment files",
+          );
+
+          return environment;
+        },
       }),
     );
   });
@@ -798,6 +867,12 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       deps.db,
       context.req.param("id"),
       getRequestPrincipal(context).userId,
+    );
+
+    assertHostAllowedForCaller(
+      context,
+      environment.hostId,
+      "list environment paths",
     );
 
     const limit = parseFileListLimit(query.limit);
@@ -842,6 +917,12 @@ export function registerEnvironmentRoutes(app: Hono, deps: AppDeps): void {
       deps.db,
       context.req.param("id"),
       getRequestPrincipal(context).userId,
+    );
+
+    assertHostAllowedForCaller(
+      context,
+      environment.hostId,
+      "run environment actions",
     );
 
     try {

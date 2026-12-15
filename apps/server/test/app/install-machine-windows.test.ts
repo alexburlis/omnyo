@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -69,6 +71,22 @@ interface WindowsInstallerModule {
     headers: Record<string, string>,
     signingKeys?: readonly string[],
   ): Promise<unknown>;
+  preparePackage(args: {
+    allowUnsigned?: boolean;
+    bootstrap: {
+      headers: Record<string, string>;
+      serverUrl: string;
+    };
+    dataDir: string;
+    npmPrefix: string;
+    signingKeys?: readonly string[];
+    tarCommand?: string;
+  }): Promise<{
+    expectedDigest: string;
+    helperPath: string;
+    packageDir: string | null;
+    packageFile: string | null;
+  }>;
   readMachineHeaders(dataDir: string): Record<string, string>;
   installerTreeSurvivors(
     processes: WindowsProcessEntry[],
@@ -655,5 +673,291 @@ describe("Windows machine installer", () => {
         /^throw 'This enrollment command has already been used/u,
       );
     });
+  });
+
+  function createPackageTarball(
+    manifest: Record<string, unknown> = {
+      name: "omnyo-app",
+      version: "1.2.3",
+    },
+  ): { bytes: Buffer; digest: string } {
+    const dir = mkdtempSync(join(tmpdir(), "omnyo-win-pkg-fixture-"));
+
+    try {
+      mkdirSync(join(dir, "package", "dist"), { recursive: true });
+      writeFileSync(
+        join(dir, "package", "package.json"),
+        JSON.stringify(manifest),
+      );
+      writeFileSync(
+        join(dir, "package", "dist", "state-admission.mjs"),
+        "export async function assertInstallationState() {}\n",
+      );
+
+      const archive = join(dir, "omnyo-app.tgz");
+      const tarBin = process.platform === "win32" ? "tar.exe" : "tar";
+      execFileSync(tarBin, ["-czf", archive, "-C", dir, "package"]);
+      const bytes = readFileSync(archive);
+
+      return {
+        bytes,
+        digest: createHash("sha256").update(bytes).digest("hex"),
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("verifies the Ed25519 release signature during initial Windows installation via response headers or /install/version fallback", async () => {
+    const { preparePackage } = await loadInstaller();
+    const key = releaseKey();
+    const artifact = createPackageTarball({
+      name: "omnyo-app",
+      version: "1.2.3",
+    });
+
+    const subject = {
+      version: "1.2.3",
+      protocolVersion: 5,
+      artifactDigest: artifact.digest,
+    };
+
+    const signature = key.signTarget(subject);
+    const tarCommand = process.platform === "win32" ? "tar.exe" : "tar";
+    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-win-prepare-"));
+
+    try {
+      // Case 1: signed headers directly on /install/omnyo-app.tgz (no /install/version call).
+      const headerFetch = vi.fn(
+        async () =>
+          new Response(new Uint8Array(artifact.bytes), {
+            status: 200,
+            headers: {
+              "x-omnyo-artifact-sha256": artifact.digest,
+              "x-omnyo-artifact-protocol-version": String(
+                subject.protocolVersion,
+              ),
+              "x-omnyo-artifact-signature": signature,
+              "x-omnyo-artifact-signature-key-id": key.keyId,
+            },
+          }),
+      );
+
+      vi.stubGlobal("fetch", headerFetch);
+
+      const direct = await preparePackage({
+        bootstrap: {
+          serverUrl: "https://coordinator.example",
+          headers: { "x-omnyo-connect-machine": "machine-cred" },
+        },
+        dataDir,
+        npmPrefix: join(dataDir, "npm"),
+        signingKeys: [key.line],
+        tarCommand,
+      });
+
+      try {
+        expect(direct.expectedDigest).toBe(artifact.digest);
+        expect(direct.packageFile).not.toBeNull();
+        expect(existsSync(direct.helperPath)).toBe(true);
+        expect(headerFetch).toHaveBeenCalledTimes(1);
+      } finally {
+        if (direct.packageDir) {
+          rmSync(direct.packageDir, { recursive: true, force: true });
+        }
+      }
+
+      // Case 2: signature headers without protocol-version header fall back to /install/version.
+      const fallbackFetch = vi.fn(async (url: string) =>
+        url.endsWith("/install/version")
+          ? Response.json({
+              ...subject,
+              artifactSignature: signature,
+              artifactSignatureKeyId: key.keyId,
+            })
+          : new Response(new Uint8Array(artifact.bytes), {
+              status: 200,
+              headers: {
+                "x-omnyo-artifact-sha256": artifact.digest,
+                "x-omnyo-artifact-signature": signature,
+                "x-omnyo-artifact-signature-key-id": key.keyId,
+              },
+            }),
+      );
+
+      vi.stubGlobal("fetch", fallbackFetch);
+
+      const fallback = await preparePackage({
+        bootstrap: {
+          serverUrl: "https://coordinator.example",
+          headers: { "x-omnyo-connect-machine": "machine-cred" },
+        },
+        dataDir,
+        npmPrefix: join(dataDir, "npm"),
+        signingKeys: [key.line],
+        tarCommand,
+      });
+
+      try {
+        expect(fallback.expectedDigest).toBe(artifact.digest);
+        expect(fallbackFetch.mock.calls.map(([url]) => url)).toEqual([
+          "https://coordinator.example/install/omnyo-app.tgz",
+          "https://coordinator.example/install/version",
+        ]);
+      } finally {
+        if (fallback.packageDir) {
+          rmSync(fallback.packageDir, { recursive: true, force: true });
+        }
+      }
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed on unsigned, partial, untrusted, or mismatched artifacts during initial Windows installation", async () => {
+    const { preparePackage } = await loadInstaller();
+    const trusted = releaseKey();
+    const attacker = releaseKey();
+    const artifact = createPackageTarball({
+      name: "omnyo-app",
+      version: "1.2.3",
+    });
+
+    const subject = {
+      version: "1.2.3",
+      protocolVersion: 5,
+      artifactDigest: artifact.digest,
+    };
+
+    const tarCommand = process.platform === "win32" ? "tar.exe" : "tar";
+    const dataDir = mkdtempSync(join(tmpdir(), "omnyo-win-prepare-reject-"));
+
+    try {
+      const scenarios: Array<{
+        allowUnsigned?: boolean;
+        headers: Record<string, string>;
+        name: string;
+        versionBody?: Record<string, unknown>;
+      }> = [
+        {
+          name: "unsigned artifact by default",
+          headers: {
+            "x-omnyo-artifact-sha256": artifact.digest,
+          },
+          versionBody: {
+            ...subject,
+            artifactSignature: null,
+            artifactSignatureKeyId: null,
+          },
+        },
+        {
+          name: "untrusted signing key",
+          headers: {
+            "x-omnyo-artifact-sha256": artifact.digest,
+            "x-omnyo-artifact-protocol-version": "5",
+            "x-omnyo-artifact-signature": attacker.signTarget(subject),
+            "x-omnyo-artifact-signature-key-id": attacker.keyId,
+          },
+        },
+        {
+          name: "tampered signature",
+          headers: {
+            "x-omnyo-artifact-sha256": artifact.digest,
+            "x-omnyo-artifact-protocol-version": "5",
+            "x-omnyo-artifact-signature": Buffer.alloc(64, 1).toString(
+              "base64",
+            ),
+            "x-omnyo-artifact-signature-key-id": trusted.keyId,
+          },
+        },
+        {
+          name: "mismatched protocolVersion",
+          headers: {
+            "x-omnyo-artifact-sha256": artifact.digest,
+            "x-omnyo-artifact-protocol-version": "6",
+            "x-omnyo-artifact-signature": trusted.signTarget(subject),
+            "x-omnyo-artifact-signature-key-id": trusted.keyId,
+          },
+        },
+        {
+          name: "partial signature header even when allowUnsigned is set",
+          allowUnsigned: true,
+          headers: {
+            "x-omnyo-artifact-sha256": artifact.digest,
+            "x-omnyo-artifact-signature": trusted.signTarget(subject),
+          },
+        },
+        {
+          name: "invalid signature even when allowUnsigned is set",
+          allowUnsigned: true,
+          headers: {
+            "x-omnyo-artifact-sha256": artifact.digest,
+            "x-omnyo-artifact-protocol-version": "5",
+            "x-omnyo-artifact-signature": attacker.signTarget(subject),
+            "x-omnyo-artifact-signature-key-id": attacker.keyId,
+          },
+        },
+      ];
+
+      for (const scenario of scenarios) {
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async (url: string) =>
+            url.endsWith("/install/version")
+              ? Response.json(scenario.versionBody ?? {})
+              : new Response(new Uint8Array(artifact.bytes), {
+                  status: 200,
+                  headers: scenario.headers,
+                }),
+          ),
+        );
+
+        await expect(
+          preparePackage({
+            allowUnsigned: scenario.allowUnsigned ?? false,
+            bootstrap: {
+              serverUrl: "https://coordinator.example",
+              headers: {},
+            },
+            dataDir,
+            npmPrefix: join(dataDir, "npm"),
+            signingKeys: [trusted.line],
+            tarCommand,
+          }),
+          scenario.name,
+        ).rejects.toThrow(/release (key|signature)/u);
+      }
+
+      // Explicit allowUnsigned opt-in permits an unsigned local dev package when no signature headers exist.
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          async () =>
+            new Response(new Uint8Array(artifact.bytes), {
+              status: 200,
+              headers: { "x-omnyo-artifact-sha256": artifact.digest },
+            }),
+        ),
+      );
+
+      const unsigned = await preparePackage({
+        allowUnsigned: true,
+        bootstrap: { serverUrl: "https://coordinator.example", headers: {} },
+        dataDir,
+        npmPrefix: join(dataDir, "npm"),
+        signingKeys: [trusted.line],
+        tarCommand,
+      });
+
+      try {
+        expect(unsigned.expectedDigest).toBe(artifact.digest);
+      } finally {
+        if (unsigned.packageDir) {
+          rmSync(unsigned.packageDir, { recursive: true, force: true });
+        }
+      }
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });

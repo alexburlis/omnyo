@@ -1,3 +1,4 @@
+import { getEnvironment, getThread } from "@omnyo/db";
 import {
   publicApiRoutes,
   typedRoutes,
@@ -6,6 +7,7 @@ import {
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
 import {
+  assertHostAllowedForCaller,
   getRequestPrincipal,
   getVerifiedCallerThreadId,
 } from "../request-context.js";
@@ -27,12 +29,26 @@ export function registerPreviewRoutes(app: Hono, deps: AppDeps): void {
   });
 
   const routes = publicApiRoutes.previews;
-  post(routes.register, (context, payload) =>
-    context.json(
+  post(routes.register, (context, payload) => {
+    const thread = getThread(deps.db, payload.threadId);
+
+    const environment = thread?.environmentId
+      ? getEnvironment(deps.db, thread.environmentId)
+      : undefined;
+
+    if (environment?.hostId !== undefined) {
+      assertHostAllowedForCaller(
+        context,
+        environment.hostId,
+        "register previews",
+      );
+    }
+
+    return context.json(
       registerPreview(deps, payload, getRequestPrincipal(context).userId),
       201,
-    ),
-  );
+    );
+  });
   get(routes.list, (context, query) =>
     context.json(
       listPreviews(deps, query.threadId, getRequestPrincipal(context).userId),
@@ -41,23 +57,36 @@ export function registerPreviewRoutes(app: Hono, deps: AppDeps): void {
   get(routes.get, (context) => {
     const ownerUserId = getRequestPrincipal(context).userId;
 
-    return context.json(
-      publicPreview(
-        deps,
-        requirePreview(deps, context.req.param("previewId"), ownerUserId),
-      ),
+    const preview = requirePreview(
+      deps,
+      context.req.param("previewId"),
+      ownerUserId,
     );
+
+    return context.json(publicPreview(deps, preview));
   });
-  get(routes.status, async (context) =>
-    context.json(
-      await previewStatus(
-        deps,
-        context.req.param("previewId"),
-        getRequestPrincipal(context).userId,
-      ),
-    ),
-  );
+  get(routes.status, async (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const previewId = context.req.param("previewId");
+
+    assertHostAllowedForCaller(
+      context,
+      requirePreview(deps, previewId, ownerUserId).hostId,
+      "inspect previews",
+    );
+
+    return context.json(await previewStatus(deps, previewId, ownerUserId));
+  });
   post(routes.restart, async (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const previewId = context.req.param("previewId");
+
+    assertHostAllowedForCaller(
+      context,
+      requirePreview(deps, previewId, ownerUserId).hostId,
+      "restart previews",
+    );
+
     const actingThreadId =
       getVerifiedCallerThreadId(context)?.trim() ||
       payload.threadId?.trim() ||
@@ -66,21 +95,24 @@ export function registerPreviewRoutes(app: Hono, deps: AppDeps): void {
     return context.json(
       await restartPreview(
         deps,
-        context.req.param("previewId"),
+        previewId,
         payload.requestId,
         actingThreadId,
-        getRequestPrincipal(context).userId,
+        ownerUserId,
         { force: payload.force === true },
       ),
     );
   });
-  del(routes.remove, async (context) =>
-    context.json(
-      await removePreview(
-        deps,
-        context.req.param("previewId"),
-        getRequestPrincipal(context).userId,
-      ),
-    ),
-  );
+  del(routes.remove, async (context) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const previewId = context.req.param("previewId");
+
+    assertHostAllowedForCaller(
+      context,
+      requirePreview(deps, previewId, ownerUserId).hostId,
+      "remove previews",
+    );
+
+    return context.json(await removePreview(deps, previewId, ownerUserId));
+  });
 }

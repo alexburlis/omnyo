@@ -543,7 +543,195 @@ export function packageRoot(npmPrefix) {
   return join(npmPrefix, "node_modules", "omnyo-app");
 }
 
-async function preparePackage({ bootstrap, dataDir, npmPrefix }) {
+async function readArchiveTextEntry(
+  packageFile,
+  entryPath,
+  { maxBuffer = 1024 * 1024, tarCommand = "tar.exe" } = {},
+) {
+  const { stdout } = await execFileAsync(
+    tarCommand,
+    ["-xOf", packageFile, entryPath],
+    { timeout: 15_000, maxBuffer, windowsHide: true },
+  );
+
+  return stdout;
+}
+
+async function fetchServerArtifactVersionMetadata(bootstrap) {
+  let versionResponse;
+
+  try {
+    versionResponse = await fetch(`${bootstrap.serverUrl}/install/version`, {
+      headers: bootstrap.headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    return null;
+  }
+
+  if (!versionResponse.ok) {
+    await versionResponse.body?.cancel();
+
+    return null;
+  }
+
+  try {
+    return await versionResponse.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyPreparedPackageSignature({
+  allowUnsigned = process.env.OMNYO_ALLOW_UNSIGNED_HOST_ARTIFACT === "1",
+  bootstrap,
+  expectedDigest,
+  packageFile,
+  response,
+  signingKeys = HOST_ARTIFACT_SIGNING_PUBLIC_KEYS,
+  tarCommand = "tar.exe",
+}) {
+  let pkg;
+
+  try {
+    const rawManifest = await readArchiveTextEntry(
+      packageFile,
+      "package/package.json",
+      { maxBuffer: 64 * 1024, tarCommand },
+    );
+
+    pkg = JSON.parse(rawManifest);
+  } catch {
+    throw new InstallError(
+      "The downloaded Omnyo host artifact failed release signature verification.",
+    );
+  }
+
+  if (
+    pkg === null ||
+    typeof pkg !== "object" ||
+    pkg.name !== "omnyo-app" ||
+    typeof pkg.version !== "string" ||
+    pkg.version.length === 0 ||
+    /[\r\n]/u.test(pkg.version)
+  ) {
+    throw new InstallError(
+      "The downloaded Omnyo host artifact failed release signature verification.",
+    );
+  }
+
+  const headerSignature =
+    response.headers.get("x-omnyo-artifact-signature")?.trim() ?? "";
+
+  const headerKeyId =
+    response.headers.get("x-omnyo-artifact-signature-key-id")?.trim() ?? "";
+
+  const headerProtocolVersion =
+    response.headers.get("x-omnyo-artifact-protocol-version")?.trim() ?? "";
+
+  if ((headerSignature === "") !== (headerKeyId === "")) {
+    throw new InstallError(
+      "The downloaded Omnyo host artifact failed release signature verification.",
+    );
+  }
+
+  let signature = headerSignature;
+  let keyId = headerKeyId;
+  let protocolVersion;
+
+  if (signature === "" && keyId === "") {
+    if (allowUnsigned) {
+      warn(
+        "Skipping release signature verification because OMNYO_ALLOW_UNSIGNED_HOST_ARTIFACT=1 is set.",
+      );
+
+      return;
+    }
+
+    const meta = await fetchServerArtifactVersionMetadata(bootstrap);
+
+    if (
+      meta === null ||
+      typeof meta !== "object" ||
+      meta.version !== pkg.version ||
+      meta.artifactDigest !== expectedDigest ||
+      !Number.isSafeInteger(meta.protocolVersion) ||
+      meta.protocolVersion <= 0 ||
+      (headerProtocolVersion !== "" &&
+        (!/^[1-9][0-9]*$/u.test(headerProtocolVersion) ||
+          Number(headerProtocolVersion) !== meta.protocolVersion)) ||
+      typeof meta.artifactSignature !== "string" ||
+      typeof meta.artifactSignatureKeyId !== "string"
+    ) {
+      throw new InstallError(
+        "The downloaded Omnyo host artifact is not signed by the Omnyo release key.",
+      );
+    }
+
+    signature = meta.artifactSignature;
+    keyId = meta.artifactSignatureKeyId;
+    protocolVersion = meta.protocolVersion;
+  } else if (headerProtocolVersion !== "") {
+    if (
+      !/^[1-9][0-9]*$/u.test(headerProtocolVersion) ||
+      !Number.isSafeInteger(Number(headerProtocolVersion))
+    ) {
+      throw new InstallError(
+        "The downloaded Omnyo host artifact failed release signature verification.",
+      );
+    }
+
+    protocolVersion = Number(headerProtocolVersion);
+  } else {
+    const meta = await fetchServerArtifactVersionMetadata(bootstrap);
+
+    if (
+      meta === null ||
+      typeof meta !== "object" ||
+      meta.version !== pkg.version ||
+      meta.artifactDigest !== expectedDigest ||
+      !Number.isSafeInteger(meta.protocolVersion) ||
+      meta.protocolVersion <= 0 ||
+      (meta.artifactSignature != null &&
+        meta.artifactSignature !== signature) ||
+      (meta.artifactSignatureKeyId != null &&
+        meta.artifactSignatureKeyId !== keyId)
+    ) {
+      throw new InstallError(
+        "The downloaded Omnyo host artifact failed release signature verification.",
+      );
+    }
+
+    protocolVersion = meta.protocolVersion;
+  }
+
+  if (
+    !verifyServerArtifactSignature(
+      {
+        version: pkg.version,
+        protocolVersion,
+        artifactDigest: expectedDigest,
+        artifactSignature: signature,
+        artifactSignatureKeyId: keyId,
+      },
+      signingKeys,
+    )
+  ) {
+    throw new InstallError(
+      "The downloaded Omnyo host artifact is not signed by the Omnyo release key.",
+    );
+  }
+}
+
+export async function preparePackage({
+  allowUnsigned = process.env.OMNYO_ALLOW_UNSIGNED_HOST_ARTIFACT === "1",
+  bootstrap,
+  dataDir,
+  npmPrefix,
+  signingKeys = HOST_ARTIFACT_SIGNING_PUBLIC_KEYS,
+  tarCommand = "tar.exe",
+}) {
   const root = packageRoot(npmPrefix);
   const digestFile = join(dataDir, "host-artifact.sha256");
 
@@ -636,18 +824,28 @@ async function preparePackage({ bootstrap, dataDir, npmPrefix }) {
   try {
     writeFileSync(packageFile, tarball);
 
-    const helper = await execFileAsync(
-      "tar.exe",
-      ["-xOf", packageFile, "package/dist/state-admission.mjs"],
-      { timeout: 15_000, maxBuffer: 1024 * 1024, windowsHide: true },
+    await verifyPreparedPackageSignature({
+      allowUnsigned,
+      bootstrap,
+      expectedDigest: downloadedDigest,
+      packageFile,
+      response,
+      signingKeys,
+      tarCommand,
+    });
+
+    const helperStdout = await readArchiveTextEntry(
+      packageFile,
+      "package/dist/state-admission.mjs",
+      { maxBuffer: 1024 * 1024, tarCommand },
     );
 
-    if (helper.stdout.length === 0)
+    if (helperStdout.length === 0)
       throw new InstallError(
         "The verified runtime archive has no installation admission owner.",
       );
     const helperPath = join(packageDir, "state-admission.mjs");
-    writeFileSync(helperPath, helper.stdout, { mode: 0o600 });
+    writeFileSync(helperPath, helperStdout, { mode: 0o600 });
 
     return { packageFile, packageDir, helperPath, expectedDigest };
   } catch (error) {

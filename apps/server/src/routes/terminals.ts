@@ -1,3 +1,4 @@
+import { getEnvironment, getThread } from "@omnyo/db";
 import {
   publicApiRoutes,
   typedRoutes,
@@ -6,7 +7,10 @@ import {
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
 import { browserRequestProblem } from "../browser-request-guard.js";
-import { getRequestPrincipal } from "../request-context.js";
+import {
+  assertHostAllowedForCaller,
+  getRequestPrincipal,
+} from "../request-context.js";
 import { callHostOnlineRpc } from "../services/hosts/online-rpc.js";
 import type { AppDeps } from "../types.js";
 
@@ -19,7 +23,43 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
 
   const routes = publicApiRoutes.terminals;
 
+  const resolveHostIdForThread = (threadId: string): string | null => {
+    const thread = getThread(deps.db, threadId);
+
+    if (!thread?.environmentId) return null;
+
+    return getEnvironment(deps.db, thread.environmentId)?.hostId ?? null;
+  };
+
+  const assertTerminalHostAllowed = (
+    context: Parameters<typeof assertHostAllowedForCaller>[0],
+    ownerUserId: string,
+    terminalId: string,
+    action: string,
+  ) => {
+    const session = deps.terminalSessions.getTerminal({
+      ownerUserId,
+      terminalId,
+    });
+
+    assertHostAllowedForCaller(context, session.hostId, action);
+
+    return session;
+  };
+
   get(routes.list, (context, query) => {
+    const targetHostId =
+      query.hostId ??
+      (query.environmentId !== undefined
+        ? (getEnvironment(deps.db, query.environmentId)?.hostId ?? null)
+        : query.threadId !== undefined
+          ? resolveHostIdForThread(query.threadId)
+          : null);
+
+    if (targetHostId !== null) {
+      assertHostAllowedForCaller(context, targetHostId, "list terminals");
+    }
+
     const sessions = deps.terminalSessions.listTerminals({
       ownerUserId: getRequestPrincipal(context).userId,
       query,
@@ -37,6 +77,18 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       throw new ApiError(problem.status, "forbidden_origin", problem.error);
     }
 
+    const targetHostId =
+      payload.target.kind === "host_path"
+        ? payload.target.hostId
+        : payload.target.kind === "environment"
+          ? (getEnvironment(deps.db, payload.target.environmentId)?.hostId ??
+            null)
+          : resolveHostIdForThread(payload.target.threadId);
+
+    if (targetHostId !== null) {
+      assertHostAllowedForCaller(context, targetHostId, "create terminals");
+    }
+
     const session = await deps.terminalSessions.createTerminal({
       ownerUserId: getRequestPrincipal(context).userId,
       payload,
@@ -46,10 +98,12 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
   });
 
   get(routes.get, (context) => {
-    const session = deps.terminalSessions.getTerminal({
-      ownerUserId: getRequestPrincipal(context).userId,
-      terminalId: context.req.param("terminalId"),
-    });
+    const session = assertTerminalHostAllowed(
+      context,
+      getRequestPrincipal(context).userId,
+      context.req.param("terminalId"),
+      "read terminals",
+    );
 
     return context.json(session);
   });
@@ -63,10 +117,19 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       throw new ApiError(problem.status, "forbidden_origin", problem.error);
     }
 
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const terminalId = context.req.param("terminalId");
+    assertTerminalHostAllowed(
+      context,
+      ownerUserId,
+      terminalId,
+      "update terminals",
+    );
+
     const session = deps.terminalSessions.renameTerminal({
-      ownerUserId: getRequestPrincipal(context).userId,
+      ownerUserId,
       payload,
-      terminalId: context.req.param("terminalId"),
+      terminalId,
     });
 
     return context.json(session);
@@ -81,9 +144,18 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       throw new ApiError(problem.status, "forbidden_origin", problem.error);
     }
 
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const terminalId = context.req.param("terminalId");
+    assertTerminalHostAllowed(
+      context,
+      ownerUserId,
+      terminalId,
+      "restart terminals",
+    );
+
     const session = await deps.terminalSessions.restartTerminal({
-      ownerUserId: getRequestPrincipal(context).userId,
-      terminalId: context.req.param("terminalId"),
+      ownerUserId,
+      terminalId,
     });
 
     return context.json(session, 201);
@@ -98,10 +170,19 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       throw new ApiError(problem.status, "forbidden_origin", problem.error);
     }
 
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const terminalId = context.req.param("terminalId");
+    assertTerminalHostAllowed(
+      context,
+      ownerUserId,
+      terminalId,
+      "close terminals",
+    );
+
     const session = await deps.terminalSessions.closeTerminal({
-      ownerUserId: getRequestPrincipal(context).userId,
+      ownerUserId,
       payload,
-      terminalId: context.req.param("terminalId"),
+      terminalId,
     });
 
     return context.json(session);
@@ -116,10 +197,19 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       throw new ApiError(problem.status, "forbidden_origin", problem.error);
     }
 
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const terminalId = context.req.param("terminalId");
+    assertTerminalHostAllowed(
+      context,
+      ownerUserId,
+      terminalId,
+      "send terminal input",
+    );
+
     const session = deps.terminalSessions.sendTerminalInput({
-      ownerUserId: getRequestPrincipal(context).userId,
+      ownerUserId,
       payload,
-      terminalId: context.req.param("terminalId"),
+      terminalId,
     });
 
     return context.json(session);
@@ -134,20 +224,31 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       throw new ApiError(problem.status, "forbidden_origin", problem.error);
     }
 
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const terminalId = context.req.param("terminalId");
+    assertTerminalHostAllowed(
+      context,
+      ownerUserId,
+      terminalId,
+      "resize terminals",
+    );
+
     const session = deps.terminalSessions.resizeTerminal({
-      ownerUserId: getRequestPrincipal(context).userId,
+      ownerUserId,
       payload,
-      terminalId: context.req.param("terminalId"),
+      terminalId,
     });
 
     return context.json(session);
   });
 
   get(routes.foreground, async (context) => {
-    const session = deps.terminalSessions.getTerminal({
-      ownerUserId: getRequestPrincipal(context).userId,
-      terminalId: context.req.param("terminalId"),
-    });
+    const session = assertTerminalHostAllowed(
+      context,
+      getRequestPrincipal(context).userId,
+      context.req.param("terminalId"),
+      "inspect terminals",
+    );
 
     if (session.status !== "running") return context.json({ state: "idle" });
 
@@ -161,10 +262,19 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
   });
 
   get(routes.output, async (context, query) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const terminalId = context.req.param("terminalId");
+    assertTerminalHostAllowed(
+      context,
+      ownerUserId,
+      terminalId,
+      "read terminal output",
+    );
+
     const output = await deps.terminalSessions.readTerminalOutput({
-      ownerUserId: getRequestPrincipal(context).userId,
+      ownerUserId,
       query,
-      terminalId: context.req.param("terminalId"),
+      terminalId,
     });
 
     return context.json(output);
