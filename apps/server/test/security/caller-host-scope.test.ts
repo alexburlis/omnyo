@@ -232,7 +232,11 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
             { headers },
           ],
           [
-            `/api/v1/threads/${hostB.thread.id}/files/notes/secret.txt`,
+            `/api/v1/threads/${hostB.thread.id}/thread-storage/files/notes/secret.txt`,
+            { headers },
+          ],
+          [
+            `/api/v1/threads/${hostB.thread.id}/host-files/notes/secret.txt`,
             { headers },
           ],
           [
@@ -442,6 +446,10 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
           `/api/v1/threads/${hostB.thread.id}/queued-messages`,
           {
             input: [{ type: "text", text: "Smoke test complete" }],
+            model: "gpt-5",
+            reasoningLevel: "medium",
+            permissionMode: "full",
+            serviceTier: "default",
           },
           {
             authorization: `Bearer ${hostKeyA}`,
