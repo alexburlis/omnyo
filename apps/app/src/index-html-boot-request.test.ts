@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { searchPluginCatalog } from "./hooks/queries/plugin-catalog-queries";
+import { createBootReads } from "./lib/boot-reads";
 import { readInlinePageBoot } from "./lib/app-boot";
 
 const indexHtml = readFileSync(
@@ -134,6 +135,27 @@ describe("index.html startup read", () => {
       expect(window.__omnyoTakeRouteRead?.(url)).toBeNull();
     },
   );
+
+  it("lets the sidebar load on demand even while the Plugins boot response is pending", () => {
+    history.replaceState(null, "", "/plugins");
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => {}));
+    new Function(bootScript())();
+    const page = readInlinePageBoot(Reflect.get(window, "__omnyoBootV1"));
+
+    const reads = createBootReads({
+      origin: location.origin,
+      page,
+      requestBoot: vi.fn(),
+    });
+
+    const network = vi.fn();
+    expect(
+      reads.serve("/api/v1/sidebar-bootstrap", undefined, network),
+    ).toBeNull();
+    expect(
+      reads.serve("/api/v1/system/config", undefined, network),
+    ).toBeInstanceOf(Promise);
+  });
 
   it("hands an owner catalog read to the real SDK once and keeps team data readable", async () => {
     history.replaceState(null, "", "/plugins");

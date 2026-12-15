@@ -52,6 +52,7 @@
           ];
         } else if (pluginsRoute) {
           parts = parts.replace(",sidebarBootstrap,", ",");
+          boot.requestedParts = parts;
           routePaths = [teamPath];
         }
         if (routePaths.length > 0) {

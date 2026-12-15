@@ -108,7 +108,7 @@ describe("Plugins route data", () => {
     queryKey: pluginCatalogSearchQueryKey(""),
   });
 
-  it.each(["owner", "member", "unresolved", "left"] as const)(
+  it.each(["owner", "member", "unresolved", "left", "hidden"] as const)(
     "checks the initial identity and route before loading the catalog (%s)",
     async (scenario) => {
       history.replaceState(null, "", "/plugins");
@@ -131,6 +131,8 @@ describe("Plugins route data", () => {
         }
 
         if (scenario === "left") history.replaceState(null, "", "/");
+
+        if (scenario === "hidden") window.dispatchEvent(new Event("pagehide"));
         await pending;
 
         if (scenario === "owner")

@@ -47,10 +47,24 @@ export function preloadPluginsRouteModules() {
 export async function preloadInitialPluginCatalog() {
   const path = window.location.pathname;
   const team = teamMeQueryOptions();
-  await appQueryClient.prefetchQuery(team);
+  let departed = false;
+
+  const onPageHide = () => {
+    departed = true;
+  };
+
+  window.addEventListener("pagehide", onPageHide, { once: true });
+
+  try {
+    await appQueryClient.prefetchQuery(team);
+  } finally {
+    window.removeEventListener("pagehide", onPageHide);
+  }
+
   const state = appQueryClient.getQueryState(team.queryKey);
 
   if (
+    !departed &&
     window.location.pathname === path &&
     state?.status === "success" &&
     state.data?.role === "owner"
