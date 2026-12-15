@@ -6,11 +6,23 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   formatPrivateServerUpdateManifestPath,
+  mutateAppUpdateState,
   type AppUpdateLauncherRequest,
   type LauncherAppUpdateStatus,
   type ServerToLauncherMessage,
   type SourceUpdateCheck,
 } from "@omnyo/config/app-update";
+import { registerHostRpcResponder } from "../helpers/host-rpc.js";
+import { seedHostSession, seedPrimaryHost } from "../helpers/seed.js";
+import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+import {
+  clearPendingMacosLaunchAgentRepair,
+  isMacosLaunchAgentRepairPending,
+  maybeRunPendingMacosLaunchAgentRepair,
+  resumeMacosLaunchAgentRepair,
+  scheduleMacosLaunchAgentRepairWhenIdle,
+  stopMacosLaunchAgentRepairs,
+} from "../../src/services/hosts/macos-permission-catcher.js";
 import { ApiError } from "../../src/errors.js";
 import { createAppUpdateService } from "../../src/services/system/app-update.js";
 import type { PrivateDeliveryGuard } from "../../src/services/system/private-delivery-guard.js";
@@ -99,6 +111,7 @@ function createService(args: {
     closePluginLeases: readonly string[],
   ) => Promise<void>;
   appSurface?: "desktop" | "web";
+  dataDir?: string;
   isDevelopment?: boolean;
   launcher?: FakeLauncher | null;
   mode?: "private" | "public" | "source" | null;
@@ -120,7 +133,7 @@ function createService(args: {
     appSurface: args.appSurface ?? "web",
     config: { appVersion: "1.0.0", isDevelopment: args.isDevelopment ?? false },
     countRunningThreads: () => args.runningThreads ?? 0,
-    dataDir: "/unused-data-dir",
+    dataDir: args.dataDir ?? "/unused-data-dir",
     launcher,
     logger: testLogger,
     mode: args.mode === undefined ? "private" : args.mode,
@@ -2242,6 +2255,249 @@ describe("public coordinator updates", () => {
     url: publicTarget.url,
     version: publicTarget.version,
   };
+
+  function setupRepair(harness: TestAppHarness, primary = true) {
+    const { host, session } = seedHostSession(harness.deps, {
+      platform: "darwin",
+    });
+
+    if (primary) seedPrimaryHost(harness.deps, host.id);
+
+    const restarts: boolean[] = [];
+    const replies: Array<"held" | "configured"> = [];
+    registerHostRpcResponder(harness, {
+      hostId: host.id,
+      sessionId: session.id,
+      handle: ({ command }) => {
+        if (command.type !== "host.macos_permissions.repair_launch_agent")
+          throw new Error(command.type);
+        restarts.push(command.restart);
+        const reply = replies.shift();
+
+        if (reply === "held") {
+          return {
+            ok: false,
+            errorCode: "runtime_update_held",
+            errorMessage: "Worker is updating",
+          };
+        }
+
+        return {
+          ok: true,
+          result: {
+            status:
+              reply === "configured"
+                ? "already_configured"
+                : command.restart
+                  ? "restarting"
+                  : "plist_updated",
+            plistPath: "/agent.plist",
+            label: "omnyo",
+            appBundlePath: "/Omnyo.app",
+            supervisorPath: "/supervisor",
+            backupPath: null,
+          },
+        };
+      },
+    });
+
+    return {
+      hostId: host.id,
+      restarts,
+      replies,
+      request: (mode: "auto" | "now") =>
+        harness.app.request(
+          `/api/v1/hosts/${host.id}/macos-permissions/repair-launch-agent`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ mode }),
+          },
+        ),
+    };
+  }
+
+  function setupPublicUpdate(dataDir = "/unused-data-dir", runningThreads = 1) {
+    const launcher = new FakeLauncher();
+    launcher.respond = async (request) =>
+      request.type === "check-public"
+        ? { blocked: null, currentVersion: "1.0.0", incoming: publicIncoming }
+        : null;
+
+    const { service } = createService({
+      launcher,
+      mode: "public",
+      acquireRestartHold: async () => undefined,
+      runningThreads,
+      dataDir,
+    });
+
+    return { launcher, service };
+  }
+
+  it("keeps a queued Mac repair from restarting the coordinator while a public update waits for idle", async () => {
+    const { launcher, service } = setupPublicUpdate();
+    await withTestHarness({ appUpdateService: service }, async (harness) => {
+      const { deps } = harness;
+      const local = setupRepair(harness);
+      const remote = setupRepair(harness, false);
+
+      try {
+        scheduleMacosLaunchAgentRepairWhenIdle(deps, local.hostId);
+
+        const status = await service.apply({
+          confirmInterruptingThreads: false,
+        });
+
+        expect(status.newTurnsPausedForUpdate).toBe(false);
+        launcher.push({
+          mode: "public",
+          activity: {
+            phase: "ready",
+            startedAt: "2026-12-12T10:01:00.000Z",
+            target: publicTarget,
+            targetVersion: publicTarget.version,
+          },
+        });
+
+        await maybeRunPendingMacosLaunchAgentRepair(deps, local.hostId);
+        expect(local.restarts).toEqual([]);
+        expect(isMacosLaunchAgentRepairPending(deps.db, local.hostId)).toBe(
+          true,
+        );
+        expect((await local.request("now")).status).toBe(409);
+        expect((await remote.request("now")).status).toBe(200);
+        expect(remote.restarts).toEqual([true]);
+
+        await service.cancel();
+        launcher.push({ mode: "public" });
+        await maybeRunPendingMacosLaunchAgentRepair(deps, local.hostId);
+        expect(local.restarts).toEqual([true]);
+        expect(isMacosLaunchAgentRepairPending(deps.db, local.hostId)).toBe(
+          false,
+        );
+      } finally {
+        clearPendingMacosLaunchAgentRepair(deps.db, local.hostId);
+        service.dispose();
+      }
+    });
+  });
+
+  it("rejects even a forced update after the Mac has accepted a detached service restart", async () => {
+    const { launcher, service } = setupPublicUpdate();
+    await withTestHarness({ appUpdateService: service }, async (harness) => {
+      const local = setupRepair(harness);
+
+      try {
+        expect((await local.request("now")).status).toBe(200);
+        expect(local.restarts).toEqual([true]);
+        await expectApiError(
+          service.apply({ confirmInterruptingThreads: true }),
+          "app_update_in_progress",
+        );
+        expect(launcher.requests).toEqual([]);
+      } finally {
+        service.dispose();
+      }
+    });
+  });
+
+  it("keeps the repair pending while the worker holds admission and releases ownership on a no-op", async () => {
+    const { service } = setupPublicUpdate();
+
+    await withTestHarness({ appUpdateService: service }, async (harness) => {
+      const { deps } = harness;
+      const local = setupRepair(harness);
+      local.replies.push("held", "configured");
+
+      try {
+        scheduleMacosLaunchAgentRepairWhenIdle(deps, local.hostId);
+        await maybeRunPendingMacosLaunchAgentRepair(deps, local.hostId);
+        expect(isMacosLaunchAgentRepairPending(deps.db, local.hostId)).toBe(
+          true,
+        );
+        await maybeRunPendingMacosLaunchAgentRepair(deps, local.hostId);
+        expect(local.restarts).toEqual([true, true]);
+        expect(isMacosLaunchAgentRepairPending(deps.db, local.hostId)).toBe(
+          false,
+        );
+        await service.apply({ confirmInterruptingThreads: false });
+      } finally {
+        stopMacosLaunchAgentRepairs(deps.db);
+        service.dispose();
+      }
+    });
+  });
+
+  it("restores a deferred repair once and waits for startup confirmation in the replacement server", async () => {
+    await withTestHarness(async (harness) => {
+      const { deps, config } = harness;
+      const local = setupRepair(harness);
+      const old = setupPublicUpdate(config.dataDir, 0);
+      const next = setupPublicUpdate(config.dataDir);
+
+      try {
+        deps.appUpdate = old.service;
+        await old.service.apply({ confirmInterruptingThreads: false });
+        const response = await local.request("auto");
+        expect(await response.json()).toMatchObject({
+          status: "scheduled_when_idle",
+        });
+        expect(local.restarts).toEqual([false]);
+        old.launcher.push({
+          mode: "public",
+          activity: {
+            phase: "ready",
+            startedAt: "2026-12-12T10:01:00.000Z",
+            target: publicTarget,
+            targetVersion: publicTarget.version,
+          },
+        });
+        await vi.waitFor(() =>
+          expect(old.launcher.requests.at(-1)).toEqual({ type: "restart" }),
+        );
+
+        stopMacosLaunchAgentRepairs(deps.db);
+        expect(isMacosLaunchAgentRepairPending(deps.db, local.hostId)).toBe(
+          false,
+        );
+        await mutateAppUpdateState(config.dataDir, (state) => ({
+          ...state,
+          pending: {
+            id: "update",
+            requestedAt: "2026-12-12T10:01:00.000Z",
+            from: { kind: "npm", packageRoot: "/previous", version: "1.0.0" },
+            to: { kind: "npm", packageRoot: "/current", version: "1.0.1" },
+          },
+        }));
+        deps.appUpdate = next.service;
+        resumeMacosLaunchAgentRepair(deps);
+        await maybeRunPendingMacosLaunchAgentRepair(deps, local.hostId);
+        expect(local.restarts).toEqual([false]);
+        expect(isMacosLaunchAgentRepairPending(deps.db, local.hostId)).toBe(
+          true,
+        );
+
+        await mutateAppUpdateState(config.dataDir, (state) => ({
+          ...state,
+          pending: null,
+        }));
+        await Promise.all([
+          maybeRunPendingMacosLaunchAgentRepair(deps, local.hostId),
+          maybeRunPendingMacosLaunchAgentRepair(deps, local.hostId),
+        ]);
+        expect(local.restarts).toEqual([false, true]);
+        resumeMacosLaunchAgentRepair(deps);
+        expect(isMacosLaunchAgentRepairPending(deps.db, local.hostId)).toBe(
+          false,
+        );
+      } finally {
+        stopMacosLaunchAgentRepairs(deps.db);
+        old.service.dispose();
+        next.service.dispose();
+      }
+    });
+  });
 
   it("checks the public feed, applies with drain, and restarts when idle without private delivery approval", async () => {
     const launcher = new FakeLauncher();

@@ -50,6 +50,7 @@ import { ApiError } from "../errors.js";
 import { audienceForThread } from "../ws/audience.js";
 import type {
   AppDeps,
+  ServerAppDeps,
   LoggedPendingInteractionWorkSessionDeps,
 } from "../types.js";
 import {
@@ -1568,7 +1569,10 @@ function runAfterEventBatchCommit(
   }
 }
 
-export function registerInternalEventRoutes(app: Hono, deps: AppDeps): void {
+export function registerInternalEventRoutes(
+  app: Hono,
+  deps: ServerAppDeps,
+): void {
   const { post } = typedRoutes<HostDaemonInternalSchema>(app, {
     onValidationError: (msg) => new ApiError(400, "invalid_request", msg),
   });
