@@ -180,7 +180,31 @@ export const housekeepingAdapterAdoptSchema = hostInput
   .extend({ revision: z.number().int().nonnegative(), previewDigest: digest })
   .strict();
 
+export const housekeepingHealthSchema = z
+  .object({
+    hostId: z.string(),
+    runId: z.string(),
+    checkedAt: z.number(),
+    lastRemovalAt: z.number().nullable(),
+    reportedBytes: z.number().nonnegative(),
+    unmeasured: z.boolean(),
+    issues: z.array(
+      z.object({
+        name: z.string(),
+        reason: z.string(),
+        runs: z.number().positive(),
+      }),
+    ),
+  })
+  .strict();
+
+export type HousekeepingHealth = z.infer<typeof housekeepingHealthSchema>;
+
 export const housekeepingRpc = defineRpcContract({
+  housekeepingHealth: {
+    input: z.null(),
+    output: z.array(housekeepingHealthSchema),
+  },
   housekeepingStatus: { input: z.null(), output: housekeepingStatusSchema },
   housekeepingRun: {
     input: housekeepingRunInputSchema,

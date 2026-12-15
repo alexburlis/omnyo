@@ -1,4 +1,5 @@
-import { cliCommand, type PluginCliResult } from "@omnyo/plugin-sdk";
+import { output } from "./cli-output.js";
+import { cliCommand } from "@omnyo/plugin-sdk";
 import {
   defaultHousekeepingBudget,
   housekeepingAdapterAdoptSchema,
@@ -6,22 +7,6 @@ import {
   housekeepingSourceSchema,
 } from "./housekeeping-contract.js";
 import type { HousekeepingService } from "./housekeeping-service.js";
-
-async function output(work: () => Promise<unknown>): Promise<PluginCliResult> {
-  try {
-    return {
-      exitCode: 0,
-      stdout: JSON.stringify(await work(), null, 2) + "\n",
-    };
-  } catch (error) {
-    return {
-      exitCode: 1,
-      stderr:
-        (error instanceof Error ? error.message : "Housekeeping failed.") +
-        "\n",
-    };
-  }
-}
 
 export function housekeepingCliCommands(service: HousekeepingService) {
   return {
@@ -32,7 +17,7 @@ export function housekeepingCliCommands(service: HousekeepingService) {
         {
           name: "action",
           description:
-            "status, preview, run, adapter-preview, adapter-adopt or adapter-remove",
+            "status, health, preview, run, adapter-preview, adapter-adopt or adapter-remove",
         },
       ],
       options: {
@@ -122,6 +107,8 @@ export function housekeepingCliCommands(service: HousekeepingService) {
               throw new Error(
                 `--${name} does not apply to housekeeping ${action}.`,
               );
+
+          if (action === "health") return service.health();
 
           if (action === "status") return service.status();
 

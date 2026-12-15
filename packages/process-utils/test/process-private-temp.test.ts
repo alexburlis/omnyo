@@ -14,7 +14,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import * as processes from "../src/directory-process-inspection.js";
 import {
   createPluginProcessTempAllocation,
   inspectProcessPrivateTemps,
@@ -203,6 +204,72 @@ it("holds the live generation and recovers a real crashed producer once", async 
     reason: "stopped-generation-recovery",
   });
 });
+
+it.skipIf(process.platform === "win32")(
+  "reserves time to recheck a stopped generation when inventory would exhaust the whole pass",
+  async () => {
+    const options = await fixture();
+
+    const producers = await Promise.all([
+      realProducer(options),
+      realProducer(options),
+    ]);
+
+    await Promise.all(producers.map((p) => stop(p.child)));
+
+    const [first, second] = producers.sort((a, b) =>
+      a.allocationId < b.allocationId ? -1 : 1,
+    );
+
+    let elapsed = 0;
+    const now = Date.now;
+    const inspect = processes.inspectDirectoryProcesses;
+    const visited = new Set<string>();
+
+    const clock = vi
+      .spyOn(Date, "now")
+      .mockImplementation(() => now() + elapsed);
+
+    const probe = vi
+      .spyOn(processes, "inspectDirectoryProcesses")
+      .mockImplementation(async (directory, signal) => {
+        const result = await inspect(directory, signal);
+
+        if (!visited.has(directory)) {
+          visited.add(directory);
+          elapsed += 16000;
+        }
+
+        return result;
+      });
+
+    try {
+      const results = await recoverProcessPrivateTemps({
+        ...options,
+        budgetSeconds: 30,
+      });
+
+      expect(results).toMatchObject([
+        { allocationId: first!.allocationId, status: "removed" },
+        {
+          allocationId: second!.allocationId,
+          status: "held",
+          reason: "process-temporary-time-budget-exhausted",
+        },
+      ]);
+      expect(probe).toHaveBeenCalledTimes(2);
+      expect(existsSync(first!.tempDir)).toBe(false);
+      expect(existsSync(second!.tempDir)).toBe(true);
+    } finally {
+      probe.mockRestore();
+      clock.mockRestore();
+    }
+
+    expect(await recoverProcessPrivateTemps(options)).toMatchObject([
+      { allocationId: second!.allocationId, status: "removed" },
+    ]);
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "holds a surviving descendant with an open file and working directory after its owner crashes",

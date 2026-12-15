@@ -767,7 +767,12 @@ export async function recoverProcessPrivateTemps(
   )
     throw new Error("Invalid process temporary recovery budget");
   const deadline = Date.now() + budgetSeconds * 1_000;
-  const results = await inspectProcessPrivateTemps(options);
+
+  const results = await inspectProcessPrivateTemps({
+    ...options,
+    budgetSeconds: limit === 0 ? budgetSeconds : budgetSeconds / 2,
+  });
+
   let recovered = 0;
   let removedBytes = 0;
 

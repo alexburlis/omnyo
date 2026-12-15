@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import {
   defaultHousekeepingBudget,
+  type HousekeepingHealth,
   type HousekeepingRun,
   type HousekeepingStatus,
   type housekeepingRpc,
@@ -14,6 +15,16 @@ function bytes(value: number) {
   const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), 4);
 
   return `${Number((value / 1024 ** index).toFixed(1))} ${["B", "KiB", "MiB", "GiB", "TiB"][index]}`;
+}
+
+function sizeSummary(
+  amount: number,
+  unmeasured: boolean,
+  mode: HousekeepingRun["mode"],
+) {
+  return unmeasured
+    ? `${bytes(amount)} known; other sizes not measured`
+    : `${bytes(amount)} ${mode === "preview" ? "eligible" : "reported removed"}`;
 }
 
 function stageName(name: string) {
@@ -90,7 +101,35 @@ export function HousekeepingPanel({
     };
   }, [hostId, refresh]);
 
-  useRealtime("housekeeping-changed", refresh);
+  const [health, setHealth] = useState<HousekeepingHealth[]>([]);
+  const [summaryError, setSummaryError] = useState(false);
+  const healthSequence = useRef(0);
+
+  const refreshHealth = useCallback(async () => {
+    const current = ++healthSequence.current;
+
+    try {
+      const result = await rpc.call("housekeepingHealth", null);
+
+      if (current === healthSequence.current) {
+        setHealth(result);
+        setSummaryError(false);
+      }
+    } catch {
+      if (current === healthSequence.current) setSummaryError(true);
+    }
+  }, [rpc]);
+
+  useEffect(() => {
+    void refreshHealth();
+
+    return () => {
+      healthSequence.current += 1;
+    };
+  }, [refreshHealth]);
+  useRealtime("housekeeping-changed", async () => {
+    await Promise.all([refreshHealth(), refresh()]);
+  });
 
   async function start(target: string, mode: "preview" | "apply") {
     if (busyRef.current.has(target)) return;
@@ -140,6 +179,44 @@ export function HousekeepingPanel({
           {open ? "Close housekeeping" : "Open housekeeping"}
         </Button>
       </div>
+      {summaryError && (
+        <p role="status" className="text-xs text-destructive-text">
+          Cleanup history is unavailable.
+        </p>
+      )}
+      {health
+        .filter((h) => hostId === null || h.hostId === hostId)
+        .map((h) => {
+          const repeated = h.issues.filter((i) => i.runs >= 2);
+
+          return (
+            <div
+              key={h.hostId}
+              className="break-words text-xs text-subtle-foreground"
+            >
+              <p>
+                {machineName(h.hostId)} · Last cleanup ·{" "}
+                {new Date(h.checkedAt).toLocaleString()} ·{" "}
+                {sizeSummary(h.reportedBytes, h.unmeasured, "apply")}
+              </p>
+              <p>
+                {h.lastRemovalAt === null
+                  ? "No removals recorded yet"
+                  : `Last reported removal · ${new Date(h.lastRemovalAt).toLocaleString()}`}
+              </p>
+              {repeated.length > 0 && (
+                <div role="status" className="text-destructive-text">
+                  {repeated.map((i) => (
+                    <p key={i.name}>
+                      {stageName(i.name)} · {i.runs} consecutive runs ·{" "}
+                      {i.reason}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
       {open && (
         <div className="space-y-3">
           {error !== null && (
@@ -191,9 +268,11 @@ export function HousekeepingPanel({
             const unknownSizes =
               run?.stages.some((stage) => stage.bytes === null) ?? false;
 
-            const sizeLabel = unknownSizes
-              ? `${bytes(reportedBytes)} known; other sizes not measured`
-              : `${bytes(reportedBytes)} ${run?.mode === "preview" ? "eligible" : "reported removed"}`;
+            const sizeLabel = sizeSummary(
+              reportedBytes,
+              unknownSizes,
+              run?.mode ?? "apply",
+            );
 
             return (
               <article

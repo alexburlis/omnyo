@@ -254,7 +254,9 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
   const policyChanged =
     state !== null &&
     draft !== null &&
-    (draft.mode !== state.policy.mode ||
+    ((draft.budgetScope ?? "shared") !==
+      (state.policy.budgetScope ?? "shared") ||
+      draft.mode !== state.policy.mode ||
       draft.automaticExpiry !== state.policy.automaticExpiry ||
       budgetBytes !== state.policy.quarantineBudgetBytes);
 
@@ -410,6 +412,30 @@ export function ManagedCleanupPanel({ hostId }: { hostId: string | null }) {
                     onCheckedChange={(checked) => {
                       editingPolicy.current = true;
                       setDraft({ ...draft, automaticExpiry: checked });
+                      setConfirmation(null);
+                    }}
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-3 px-4 py-3">
+                  <span>
+                    <span className="block text-sm font-medium">
+                      Separate quarantine budget per machine
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      Each machine can quarantine files even when another is
+                      offline. The full limit applies to each machine.
+                    </span>
+                  </span>
+                  <Switch
+                    aria-label="Separate quarantine budget per machine"
+                    checked={draft.budgetScope === "machine"}
+                    disabled={busy}
+                    onCheckedChange={(checked) => {
+                      editingPolicy.current = true;
+                      setDraft({
+                        ...draft,
+                        budgetScope: checked ? "machine" : "shared",
+                      });
                       setConfirmation(null);
                     }}
                   />

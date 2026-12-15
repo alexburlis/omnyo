@@ -32,6 +32,15 @@ const PARTICIPANTS_KEY = "managed-cleanup.participants.v1";
 
 const CONSUMED_END_KEY = "managed-cleanup.consumed-owner-end.v1:";
 
+const OPEN_DISPOSABLE_KEY = "managed-cleanup.open-disposable.v1:";
+
+const openDisposableSchema = z
+  .object({
+    binding: z.string(),
+    observedAt: z.number().nonnegative(),
+  })
+  .strict();
+
 const LIMIT = 100;
 
 const RECONCILE_MS = 20_000;
@@ -105,6 +114,10 @@ function exact(item: ManagedAllocation): Exact {
 
 function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function openBinding(item: ManagedAllocation) {
+  return digest([item.hostId, item.projectId, item.ownerThreadId, exact(item)]);
 }
 
 function unarchiveSequence(proof: EndProof | undefined) {
@@ -610,6 +623,15 @@ export function createManagedService(
     const stored = await api.storage.kv.get(CONSUMED_END_KEY + item.id);
     const consumed = stored == null ? null : endTokenSchema.parse(stored);
 
+    const sameOwner =
+      owner.thread !== null &&
+      owner.thread.id === item.ownerThreadId &&
+      owner.thread.projectId === item.projectId &&
+      "host" in owner.thread &&
+      owner.thread.host?.id === item.hostId;
+
+    let unproven = false;
+
     if (item.grant !== null) {
       const acknowledged = z
         .record(z.string(), z.number())
@@ -642,7 +664,7 @@ export function createManagedService(
     ) {
       freshNativeGrants.delete(item.id);
 
-      const revoked = await worker.call(
+      item = await worker.call(
         "managedOwnerDecision",
         {
           ...exact(item),
@@ -652,11 +674,36 @@ export function createManagedService(
         { hostId: item.hostId, signal },
       );
 
-      return held(
-        revoked,
-        "The owner's lifecycle history is unavailable after reload. A fresh native release is required before cleanup.",
-      );
+      unproven = true;
     }
+
+    if (
+      consumed === null &&
+      sameOwner &&
+      token === null &&
+      item.grant === null &&
+      item.hold === null &&
+      item.storage !== null &&
+      item.snapshot !== null &&
+      item.disposition === "disposable-when-owner-ends" &&
+      (item.phase === "kept" || item.phase === "quarantined")
+    ) {
+      const key = OPEN_DISPOSABLE_KEY + item.id;
+      const prior = await api.storage.kv.get(key);
+      const binding = openBinding(item);
+
+      if (
+        prior == null ||
+        openDisposableSchema.parse(prior).binding !== binding
+      )
+        await api.storage.kv.set(key, { binding, observedAt: now() });
+    }
+
+    if (unproven)
+      return held(
+        item,
+        "The owner's lifecycle history is unavailable after reload. A fresh native release or a later verified disposable owner end is required before cleanup.",
+      );
 
     if (token === null) {
       if (
@@ -692,13 +739,29 @@ export function createManagedService(
           "This owner end has already consumed its advance cleanup permission. A fresh native release or a new authoritative owner end is required.",
         );
 
-      if (consumed === null && item.phase !== "allocated") {
-        await api.storage.kv.set(CONSUMED_END_KEY + item.id, token);
+      const firstEndAfterRevocation =
+        consumed === null && item.phase !== "allocated";
 
-        return held(
-          item,
-          "This allocation's prior cleanup authority is no longer present. A fresh native release or a new authoritative owner end is required.",
-        );
+      if (firstEndAfterRevocation) {
+        const open = openDisposableSchema
+          .nullish()
+          .parse(await api.storage.kv.get(OPEN_DISPOSABLE_KEY + item.id));
+
+        if (
+          !sameOwner ||
+          !open ||
+          open.binding !== openBinding(item) ||
+          open.observedAt >= token.at
+        ) {
+          await api.storage.kv.set(CONSUMED_END_KEY + item.id, token);
+
+          if (open) await api.storage.kv.delete(OPEN_DISPOSABLE_KEY + item.id);
+
+          return held(
+            item,
+            "This allocation's prior cleanup authority is no longer present. A fresh native release or a new authoritative owner end is required.",
+          );
+        }
       }
 
       const message = await admission(item, signal);
@@ -710,6 +773,19 @@ export function createManagedService(
 
       active(signal);
       await api.storage.kv.set(CONSUMED_END_KEY + item.id, token);
+
+      if (firstEndAfterRevocation)
+        await api.storage.kv.delete(OPEN_DISPOSABLE_KEY + item.id);
+
+      if (
+        firstEndAfterRevocation &&
+        openBinding(observed) !== openBinding(item)
+      )
+        return held(
+          observed,
+          "The allocation changed since its owner was open. A fresh native release or a new authoritative owner end is required.",
+        );
+
       active(signal);
 
       const granted = await worker.call(
@@ -1317,24 +1393,40 @@ export function createManagedService(
       ...candidates.slice(0, start),
     ];
 
+    const passAt = now();
+
+    const dueForExpiry = (item: ManagedAllocation) =>
+      item.phase === "quarantined" &&
+      item.grant !== null &&
+      state.policy.automaticExpiry &&
+      state.policy.expiryEnabledAt !== null &&
+      item.quarantinedAt !== null &&
+      Math.max(item.quarantinedAt, state.policy.expiryEnabledAt) +
+        MANAGED_HOLDING_MS <=
+        passAt;
+
+    const released = rotation.slice(1).filter((item) => item.grant !== null);
+
     const priority = new Set(
-      rotation
-        .slice(1)
-        .filter(
-          (item) =>
+      [
+        ...released.filter((item) => item.hold === null && dueForExpiry(item)),
+        ...released.filter((item) => {
+          if (
+            item.phase === "approved" &&
+            state.policy.budgetScope === "machine"
+          )
+            return item.hold === null || item.hold.code === "coordinator-hold";
+
+          return (
+            item.hold === null &&
             item.disposition === "disposable-when-owner-ends" &&
             item.storage?.role === "build" &&
-            item.grant !== null &&
-            item.hold === null &&
             ((item.phase === "proposed" &&
               state.policy.mode === "owner-approved") ||
-              item.phase === "approved" ||
-              (item.phase === "quarantined" &&
-                state.policy.automaticExpiry &&
-                item.purgeEligibleAt !== null &&
-                item.purgeEligibleAt <= now())),
-        )
-        .slice(0, 8),
+              item.phase === "approved")
+          );
+        }),
+      ].slice(0, 8),
     );
 
     const selected = rotation.filter((item) => !priority.has(item));
@@ -1413,6 +1505,15 @@ export function createManagedService(
           }
         }
 
+        if (item.phase === "approved" && item.hold?.code === "path-missing") {
+          item = await read(item.hostId, item.id, boundedSignal);
+
+          if (item.hold !== null) {
+            results.set(item.id, item);
+            continue;
+          }
+        }
+
         if (item.phase === "approved")
           item =
             state.policy.budgetScope !== "machine" &&
@@ -1420,16 +1521,7 @@ export function createManagedService(
               ? inventoryHold(item, inventoryFailures)
               : await perform(item, "quarantine", state.policy, boundedSignal);
 
-        if (
-          item.phase === "quarantined" &&
-          item.grant !== null &&
-          state.policy.automaticExpiry &&
-          state.policy.expiryEnabledAt !== null &&
-          item.quarantinedAt !== null &&
-          Math.max(item.quarantinedAt, state.policy.expiryEnabledAt) +
-            MANAGED_HOLDING_MS <=
-            now()
-        )
+        if (dueForExpiry(item))
           item = await perform(item, "purge", state.policy, boundedSignal);
         results.set(item.id, item);
       } catch {
