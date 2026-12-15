@@ -1,6 +1,7 @@
 import type { Plugin, Rollup } from "vite";
 import {
   isWorkspaceRoutePath,
+  PLUGINS_ROUTE_PATH,
   PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
   ROUTE_PATTERNS,
   THREAD_DETAIL_ROUTE_PATH,
@@ -78,30 +79,38 @@ export function routeModulePreload(
           ),
         );
 
-        const routeFiles = new Set(
-          routes.flatMap((route) => [...staticClosure(bundle, route.fileName)]),
+        const routeFiles = (entries: readonly Rollup.OutputChunk[]) =>
+          new Set(
+            entries.flatMap((route) => [
+              ...staticClosure(bundle, route.fileName),
+            ]),
+          );
+
+        const preloadUrls = (files: Set<string>, alreadyLoaded?: Set<string>) =>
+          [...files]
+            .filter(
+              (file) =>
+                !boot.has(file) &&
+                !staticPreloadFiles.has(file) &&
+                !alreadyLoaded?.has(file),
+            )
+            .map((file) => `${base}${file}`);
+
+        const workspace = routeFiles(routes);
+
+        const threadUrls = preloadUrls(
+          routeFiles([
+            routeChunk("src/views/thread-detail/ThreadDetailView.tsx"),
+          ]),
+          workspace,
         );
 
-        const preloadUrls = [...routeFiles].reduce<string[]>((urls, file) => {
-          if (!boot.has(file) && !staticPreloadFiles.has(file))
-            urls.push(`${base}${file}`);
-
-          return urls;
-        }, []);
-
-        const threadUrls = [
-          ...staticClosure(
-            bundle,
-            routeChunk("src/views/thread-detail/ThreadDetailView.tsx").fileName,
-          ),
-        ]
-          .filter(
-            (file) =>
-              !boot.has(file) &&
-              !staticPreloadFiles.has(file) &&
-              !routeFiles.has(file),
-          )
-          .map((file) => `${base}${file}`);
+        const catalogUrls = preloadUrls(
+          routeFiles([
+            routeChunk("src/views/ToolsView.tsx"),
+            routeChunk("src/components/plugin/PluginsOverview.tsx"),
+          ]),
+        );
 
         const threadPaths = [
           PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
@@ -115,9 +124,11 @@ export function routeModulePreload(
         const source = [
           "(() => {",
           `  const isWorkspaceRoutePath = (${isWorkspaceRoutePath.toString()});`,
-          `  if (!isWorkspaceRoutePath(window.location.pathname, ${JSON.stringify(ROUTE_PATTERNS)})) return;`,
-          `  const urls = ${JSON.stringify(preloadUrls)};`,
-          `  if (new RegExp(${JSON.stringify(threadPattern)}, "i").test(window.location.pathname)) urls.push(...${JSON.stringify(threadUrls)});`,
+          "  const path = window.location.pathname;",
+          `  const catalog = new RegExp(${JSON.stringify(`^${PLUGINS_ROUTE_PATH}/?$`)}, "i").test(path);`,
+          `  if (!catalog && !isWorkspaceRoutePath(path, ${JSON.stringify(ROUTE_PATTERNS)})) return;`,
+          `  const urls = catalog ? ${JSON.stringify(catalogUrls)} : ${JSON.stringify(preloadUrls(workspace))};`,
+          `  if (new RegExp(${JSON.stringify(threadPattern)}, "i").test(path)) urls.push(...${JSON.stringify(threadUrls)});`,
           "  for (const href of urls) {",
           '    const link = document.createElement("link");',
           '    link.rel = "modulepreload";',

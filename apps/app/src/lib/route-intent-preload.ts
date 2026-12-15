@@ -36,9 +36,15 @@ export function preloadPluginPanelIntent(pluginId: string): void {
   warmPluginCss(pluginId);
 }
 
+export function preloadPluginsRouteModules() {
+  return Promise.all([
+    LazyPluginsView.preload(),
+    LazyPluginsOverview.preload(),
+  ]);
+}
+
 export function preloadPluginsRouteIntent(pluginId?: string): void {
-  void LazyPluginsView.preload();
-  void LazyPluginsOverview.preload();
+  void preloadPluginsRouteModules();
   void appQueryClient
     .prefetchQuery(pluginListQueryOptions({ enabled: true }))
     .catch(() => {});
