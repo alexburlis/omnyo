@@ -15,6 +15,7 @@ import { routeModulePreload } from "../vite-route-modulepreload";
 
 type PreloadLink = {
   rel?: string;
+  as?: string;
   href?: string;
   crossOrigin?: string | boolean;
   setAttribute: (name: string, value: string) => void;
@@ -24,6 +25,14 @@ function runRoutePreloadGate(source: string, pathname: string): string[] {
   const urls: string[] = [];
 
   const add = (node: PreloadLink) => {
+    if (node.href?.endsWith(".css")) {
+      expect(node.rel).toBe("preload");
+      expect(node.as).toBe("style");
+      expect(node.crossOrigin).toBe("");
+    } else {
+      expect(node.rel).toBe("modulepreload");
+    }
+
     urls.push(node.href ?? "");
   };
 
@@ -71,9 +80,12 @@ it("preloads only the modules for the initial workspace, thread or Plugins route
         "runtime-dep.js": "export const runtime = Math.random();",
         "src/views/thread-detail/ThreadDetailView.tsx":
           'import { value } from "../../../shared.js"; import { extra } from "../../../thread-only.js"; window.threadLazy = () => import("../../../route-lazy.js"); window.threadValue = value + extra;',
-        "thread-only.js": "export const extra = Math.random();",
+        "thread-only.js":
+          'import "./thread.css"; export const extra = Math.random();',
+        "thread.css": ".thread { display: flex; }",
+        "catalog.css": ".catalog { display: grid; }",
         "src/views/ToolsView.tsx":
-          'import { extra } from "../../route-dep.js"; window.toolsValue = extra;',
+          'import "../../catalog.css"; import { extra } from "../../route-dep.js"; window.toolsValue = extra;',
         "src/components/plugin/PluginsOverview.tsx":
           'import { extra } from "../../../route-dep.js"; window.overviewValue = extra; window.lazy = () => import("../../../route-lazy.js");',
       }).map(async ([name, source]) => {
@@ -190,6 +202,10 @@ it("preloads only the modules for the initial workspace, thread or Plugins route
         expect.stringContaining("route-dep"),
       ]),
     );
+    expect(catalog.filter((url) => url.endsWith(".css"))).toEqual([
+      expect.stringMatching(/^\/app\/assets\/.+\.css$/),
+    ]);
+    expect(threadPreloads.some((url) => url.endsWith(".css"))).toBe(false);
     expect(new Set(catalog).size).toBe(catalog.length);
     expect(
       catalog.some((href) =>

@@ -220,10 +220,15 @@ describe("ThreadInitialLoad", () => {
   });
 
   it("gives ready conversation content a frame before mounting the editor", async () => {
+    const preload = vi.fn();
+
     const content = (pending: boolean) => (
       <ThreadInitialLoad threadId="thr_editor" fallback={<p>Loading chat</p>}>
         <Conversation pending={pending} />
-        <AfterThreadReadPaint fallback={<p>Loading editor</p>}>
+        <AfterThreadReadPaint
+          preload={preload}
+          fallback={<p>Loading editor</p>}
+        >
           <p>Mounted editor</p>
         </AfterThreadReadPaint>
       </ThreadInitialLoad>
@@ -231,6 +236,7 @@ describe("ThreadInitialLoad", () => {
 
     const view = render(content(true));
     await frames();
+    expect(preload).not.toHaveBeenCalled();
     expect(screen.queryByText("Mounted editor")).toBeNull();
     view.rerender(content(false));
     expect(screen.queryByText("Loading chat")).toBeNull();
@@ -239,6 +245,7 @@ describe("ThreadInitialLoad", () => {
       await vi.advanceTimersByTimeAsync(16);
     });
     expect(screen.queryByText("Mounted editor")).toBeNull();
+    expect(preload).toHaveBeenCalledOnce();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(16);
     });
