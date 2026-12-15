@@ -490,6 +490,7 @@ export function createManagedService(
   async function collect(
     signal: AbortSignal = disposal.signal,
     includePreviousFailures = true,
+    lookup: { id: string } | null = null,
   ): Promise<ManagedState> {
     active(signal);
 
@@ -520,10 +521,18 @@ export function createManagedService(
             return { hostId, items: [], error: "offline" };
 
           try {
-            const items = await worker.call("managedList", null, {
+            const items = await worker.call("managedList", lookup, {
               hostId,
               signal,
             });
+
+            if (
+              items.some((item) => item.hostId !== hostId) ||
+              (lookup !== null &&
+                (items.length > 1 ||
+                  items.some((item) => item.id !== lookup.id)))
+            )
+              throw new Error("The allocation inventory identity changed.");
 
             return { hostId, items, error: null };
           } catch {
@@ -551,7 +560,12 @@ export function createManagedService(
 
     const mergedFailures = [
       ...failures,
-      ...(includePreviousFailures ? previous.failures : []),
+      ...(includePreviousFailures
+        ? previous.failures.filter(
+            ({ message }) =>
+              message !== "offline" && message !== "inventory-unavailable",
+          )
+        : []),
     ];
 
     return {
@@ -580,7 +594,16 @@ export function createManagedService(
   async function read(hostId: string, id: string, signal?: AbortSignal) {
     active(signal);
 
-    return worker.call("managedInspect", { id }, { hostId, signal });
+    const item = await worker.call(
+      "managedInspect",
+      { id },
+      { hostId, signal },
+    );
+
+    if (item.hostId !== hostId || item.id !== id)
+      throw new Error("The inspected allocation identity changed.");
+
+    return item;
   }
 
   function requireExact(item: ManagedAllocation, input: Exact) {
@@ -1190,18 +1213,20 @@ export function createManagedService(
       if (thread.id !== ctx.threadId || thread.projectId !== ctx.projectId)
         throw new Error("The native owner context does not match the chat.");
       await observeOwner(thread, workHold(thread, thread.work) === null);
-      const state = await collect(signal);
+
+      const state =
+        "id" in parsed
+          ? await collect(signal, false, { id: parsed.id })
+          : await collect(signal);
+
+      const participates = (item: ManagedAllocation) =>
+        item.ownerThreadId === ctx.threadId ||
+        item.consumers.some((consumer) => consumer.threadId === ctx.threadId);
 
       if (parsed.action === "list")
         return {
           ...state,
-          allocations: state.allocations.filter(
-            (item) =>
-              item.ownerThreadId === ctx.threadId ||
-              item.consumers.some(
-                (consumer) => consumer.threadId === ctx.threadId,
-              ),
-          ),
+          allocations: state.allocations.filter(participates),
         };
 
       if (parsed.action === "allocate") {
@@ -1233,31 +1258,23 @@ export function createManagedService(
         return { ...state, allocations: [item] };
       }
 
-      const found = state.allocations.find(
-        (item) =>
-          item.id === parsed.id &&
-          (item.ownerThreadId === ctx.threadId ||
-            item.consumers.some(
-              (consumer) => consumer.threadId === ctx.threadId,
-            )),
-      );
+      const [found] = state.allocations;
 
-      if (
-        found === undefined &&
-        !state.allocations.some((entry) => entry.id === parsed.id) &&
-        state.failures.some(
-          (failure) =>
-            failure.message === "offline" ||
-            failure.message === "inventory-unavailable",
-        )
-      )
+      if (state.allocations.length > 1)
+        throw new Error("Multiple machines reported the same allocation ID.");
+
+      if (found === undefined && state.failures.length > 0)
         throw new Error(
-          "Host inventory is incomplete. Ownership cannot be verified for this allocation.",
+          "Allocation inventory is unavailable on one or more machines. Ownership could not be verified.",
         );
 
-      if (found === undefined)
+      if (found === undefined || !participates(found))
         throw new Error("This chat does not own or consume the allocation.");
+
       const item = await read(found.hostId, found.id, signal);
+
+      if (!participates(item))
+        throw new Error("This chat does not own or consume the allocation.");
 
       if (parsed.action === "inspect") return { ...state, allocations: [item] };
 
