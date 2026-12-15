@@ -3,6 +3,7 @@ import {
   applyThreadLifecycleEventInTransaction,
   getThread,
   installedPlugins,
+  setQueuedThreadMessageFailureReason,
   type ApplyThreadLifecycleEventArgs,
   type ApplyThreadLifecycleEventOutcome,
   type DbConnection,
@@ -23,10 +24,15 @@ import type { ProviderRegistryService } from "../providers/provider-registry.js"
 import { buildThreadStatusChangeMetadata } from "./thread-runtime-display.js";
 import { eq } from "drizzle-orm";
 import type { ClientTurnRequestId, ThreadStatus } from "@omnyo/domain";
-import { applyInboxRunEnd, type InboxRunOutcome } from "../inbox/engine.js";
+import {
+  applyInboxRunEnd,
+  recordRetryDecision,
+  type InboxRunOutcome,
+} from "../inbox/engine.js";
 import { inboxRootOf } from "../inbox/family.js";
 import {
   getOpenMaintenanceRequest,
+  readAutoCompactionMetadata,
   type AutoCompactionOutcomeState,
   type MaintenanceRequest,
 } from "./maintenance-run.js";
@@ -160,6 +166,38 @@ function applyClassifiedLifecycleEventInTransaction(
     maintenance === null && options.inbox === "record"
       ? applyInboxLifecycle(db, { before, event: args, outcome, hint })
       : [];
+
+  if (
+    maintenance &&
+    (maintenanceState === "failed" || maintenanceState === "stopped")
+  ) {
+    const basis = readAutoCompactionMetadata(db, args.threadId).basisSnapshot;
+
+    if (
+      basis?.requestSequence === maintenance.sequence &&
+      basis.retryQueuedMessageId
+    ) {
+      const now = Date.now();
+
+      const row = setQueuedThreadMessageFailureReason(db, notifier, {
+        id: basis.retryQueuedMessageId,
+        threadId: args.threadId,
+        now,
+        retryDelaysMs: [],
+        failureReason:
+          "Codex compaction did not finish. Retry to compact again.",
+      });
+
+      if (row) {
+        recordRetryDecision(db, {
+          threadId: args.threadId,
+          retryQueuedMessageId: null,
+          now,
+        });
+        inboxChanged.push(args.threadId);
+      }
+    }
+  }
 
   if (outcome.applied && inboxChanged.length > 0) {
     const thread = getThread(db, args.threadId);

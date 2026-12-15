@@ -5,6 +5,7 @@ import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import registerTeamChatPlugin from "../server.js";
 import { GENERAL_CHANNEL_ID } from "../contract.js";
+import { readLunaRoom, lunaRoomIdentity } from "../server/membership.js";
 import { sweepExpiredUploads } from "../server/attachments.js";
 
 const VALID_1X1_PNG = Buffer.from(
@@ -65,6 +66,92 @@ describe("plugins/team-chat server", () => {
 
     return { host, pushNotifications };
   }
+
+  it("checks current owner, project and channel membership on each read and never returns DMs or body text", async () => {
+    const { host, pushNotifications } = setupHost();
+    const db = host.api.storage.database();
+
+    const member = {
+      ...OWNER,
+      displayName: "Sam",
+      handle: "sam",
+      membershipGeneration: 4,
+      avatarUrl: null,
+      githubLogin: null,
+    };
+
+    const api = {
+      ...host.api,
+      experimental_team: {
+        listMembers: () => [member],
+        getThreadOwnerUserId: () => null,
+      },
+    };
+
+    const context = {
+      experimental_caller: { kind: "client" },
+      callerSurface: "app",
+      experimental_callerUser: OWNER,
+      experimental_signal: new AbortController().signal,
+      experimental_humanActionContext: {
+        ownerKey: "workspace",
+        sessionId: "session",
+        expiresAt: Date.now() + 10000,
+        ownerInteractive: true,
+        ownerAdminInteractive: false,
+      },
+    } as const;
+
+    const input = { projectId: "one", channelId: GENERAL_CHANNEL_ID };
+    const read = () => readLunaRoom(api, db, input, context);
+    db.prepare(
+      "UPDATE team_profiles SET membership_generation=4 WHERE user_id=?",
+    ).run(OWNER.userId);
+    db.prepare("UPDATE channels SET project_id='one' WHERE id=?").run(
+      input.channelId,
+    );
+    db.prepare(
+      "INSERT INTO messages(id,channel_id,seq,author_user_id,body,created_at) VALUES('msg',?,1,?,'Sensitive discussion @thread:thr_target',120)",
+    ).run(input.channelId, OWNER.userId);
+    const before = db.serialize();
+    expect(read().references).toEqual([
+      { messageId: "msg", threadId: "thr_target", observedAt: 120 },
+    ]);
+    expect(JSON.stringify(read())).not.toContain("Sensitive discussion");
+    expect(() =>
+      readLunaRoom(api, db, { ...input, projectId: "two" }, context),
+    ).toThrow();
+    expect(() =>
+      readLunaRoom(api, db, input, {
+        ...context,
+        experimental_humanActionContext: null,
+      }),
+    ).toThrow();
+    expect(db.serialize()).toEqual(before);
+    const { identity } = lunaRoomIdentity(api, db, input, context);
+    db.prepare(
+      "UPDATE channel_members SET bot_epoch=lower(hex(randomblob(16))) WHERE channel_id=?",
+    ).run(input.channelId);
+    expect(() => readLunaRoom(api, db, input, context, identity)).toThrow(
+      "Room membership changed.",
+    );
+    expect(lunaRoomIdentity(api, db, input, context).identity).not.toBe(
+      identity,
+    );
+    member.membershipGeneration++;
+    expect(read).toThrow();
+    member.membershipGeneration--;
+    db.prepare("UPDATE channels SET kind='dm' WHERE id=?").run(input.channelId);
+    expect(read).toThrow();
+    db.prepare("UPDATE channels SET kind='private' WHERE id=?").run(
+      input.channelId,
+    );
+    db.prepare("UPDATE team_profiles SET revoked_at=150 WHERE user_id=?").run(
+      OWNER.userId,
+    );
+    expect(read).toThrow();
+    expect(pushNotifications).toHaveLength(0);
+  });
 
   it("enforces PRAGMA foreign_keys = ON, seeds #general, and auto-joins team profiles", async () => {
     const { host } = setupHost();

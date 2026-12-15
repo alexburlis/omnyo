@@ -27,6 +27,8 @@ import type {
   ImportNativeThreadRequest,
   ImportNativeThreadResponse,
   NativeSessionClaimsQuery,
+  TerminalContinuationRequest,
+  TerminalContinuationResponse,
   NativeSessionClaimsResponse,
   CommandProofLookupRequest,
   CommandProofLookupResponse,
@@ -744,6 +746,11 @@ export interface ThreadQueueArea {
 }
 
 export interface ThreadsArea {
+  terminalContinuation(input: {
+    threadId: string;
+    request: TerminalContinuationRequest;
+    signal?: AbortSignal;
+  }): Promise<TerminalContinuationResponse>;
   archive(args: ThreadActionArgs): Promise<ThreadArchiveResult>;
   archiveAll(args: ThreadActionArgs): Promise<ThreadArchiveAllResult>;
   childSummary(args: ThreadStatusArgs): Promise<ThreadChildSummaryResult>;
@@ -1922,6 +1929,14 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
         transport.api.v1.threads.import.$post(
           { json: { ...json, origin: origin ?? "sdk" } },
           ...signalRequestArgs(signal),
+        ),
+      );
+    },
+    async terminalContinuation(input) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"]["terminal-continuation"].$post(
+          { param: { id: input.threadId }, json: input.request },
+          ...signalRequestArgs(input.signal),
         ),
       );
     },

@@ -173,6 +173,7 @@ describe("team membership removal", () => {
         handle: "test-member",
         membershipGeneration: generation,
       });
+      const fence = vi.spyOn(harness.pluginService, "fenceTeamBotMembership");
       const socket = { close: vi.fn(), send: vi.fn() };
       harness.hub.registerClient(socket, { userId: memberId, role: "member" });
       vi.spyOn(harness.pluginService, "list").mockReturnValue(
@@ -242,6 +243,7 @@ describe("team membership removal", () => {
       );
 
       expect(pending.status).toBe(200);
+      expect(fence).toHaveBeenCalledWith(memberId, generation);
       expect(getTeamMember(harness.db, memberId)).toBeUndefined();
       expect(socket.close).toHaveBeenCalledWith(4003, "membership_revoked");
       expect(await pending.json()).toEqual({

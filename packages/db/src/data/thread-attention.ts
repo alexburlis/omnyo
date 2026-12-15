@@ -82,6 +82,8 @@ export function listThreadQuestions(
 
 type CallbackRow = Omit<ThreadCallback, "sourceState">;
 
+import { mayReceiveThreadCallback } from "./bot-thread-access.js";
+
 function selectCallbackRows(
   db: DbConnection,
   scope: SQL | undefined,
@@ -120,7 +122,12 @@ function selectCallbackRows(
     .orderBy(asc(threadWaits.createdAt), asc(threadWaits.id))
     .all()
     .flatMap((row) => {
-      if (seen.has(row.id)) return [];
+      if (
+        seen.has(row.id) ||
+        (row.kind === "chat" &&
+          !mayReceiveThreadCallback(db, row.target, row.threadId))
+      )
+        return [];
       seen.add(row.id);
 
       return [

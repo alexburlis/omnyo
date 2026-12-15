@@ -12,6 +12,7 @@ import {
   identifyPluginError,
   PLUGIN_READ_DEADLINE_MS,
 } from "./plugin-request-error";
+import { appSurfaceRequestInit } from "./app-surface";
 import { subscribeComposerSubmitted } from "./composer-submissions";
 import {
   useCallback,
@@ -276,12 +277,12 @@ async function sendPluginRpc(
 
   const response = await fetchImpl(
     `/api/v1/plugins/${encodeURIComponent(pluginId)}/rpc/${encodeURIComponent(method)}`,
-    {
+    appSurfaceRequestInit({
       method: "POST",
       headers: { "content-type": "application/json" },
       body: serializedInput,
       signal,
-    },
+    }),
   ).catch((cause) => {
     const error =
       cause instanceof Error

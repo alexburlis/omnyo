@@ -1,3 +1,6 @@
+import type { createPrWatches } from "./bot-watch.js";
+import { LaunchCoordinator } from "./launch-coordinator.js";
+import { fingerprint } from "./launch-claims.js";
 import { randomUUID } from "node:crypto";
 import type { ExperimentalHostClient, PluginApi } from "@omnyo/plugin-sdk";
 import type Database from "better-sqlite3";
@@ -284,6 +287,7 @@ const smEventEntry = z.object({
 });
 
 const smDraftDocument = z.object({
+  contextSchema: z.object({ properties: z.record(z.string(), z.json()) }).optional(),
   initialContext: z.record(z.string(), z.json()).default({}),
   states: z
     .array(
@@ -489,6 +493,7 @@ type CandidateEvent = {
 type RpcInput = Parameters<PluginApi["sdk"]["plugins"]["callRpc"]>[0]["input"];
 
 export interface GithubAutoSolveDeps {
+  verifyAttempts: ReturnType<typeof createPrWatches>["verifyAttempts"];
   api: PluginApi;
   githubApp?: GitHubAppAccess;
   connectionMode?(): Promise<"app" | "personal">;
@@ -501,9 +506,21 @@ export interface GithubAutoSolveDeps {
 }
 
 export class GithubAutoSolve {
-  constructor(private readonly deps: GithubAutoSolveDeps) {}
+  readonly launches: LaunchCoordinator;
+  constructor(private readonly deps: GithubAutoSolveDeps) {
+    this.launches = new LaunchCoordinator(
+      deps.db,
+      deps.api,
+      deps.verifyAttempts,
+      async (context, path) =>
+        JSON.parse(await this.gh({ context, instanceId: "github-launch" }, ["api", path], 15000)),
+      (method, input, schema) => this.callSm(method, input, schema),
+    );
+  }
 
-  private async connection(invocation: GithubAutoSolveInvocation): Promise<"app" | "personal"> {
+  private async connection(
+    invocation: Pick<GithubAutoSolveInvocation, "context">,
+  ): Promise<"app" | "personal"> {
     if (!this.deps.githubApp) throw new Error("The trusted GitHub App provider is unavailable");
     const status = await this.deps.githubApp.status();
     const connection = invocation.context.githubConnection ?? (await this.deps.connectionMode?.());
@@ -525,7 +542,7 @@ export class GithubAutoSolve {
   }
 
   private async gh(
-    invocation: GithubAutoSolveInvocation,
+    invocation: Pick<GithubAutoSolveInvocation, "context" | "instanceId">,
     args: string[],
     timeoutMs?: number,
   ): Promise<string> {
@@ -654,9 +671,9 @@ export class GithubAutoSolve {
     observation: GithubObservation,
     log: string,
   ): GithubObservation {
-    this.deps.db
+    const saved = this.deps.db
       .prepare(
-        "INSERT INTO github_auto_steps (attempt_id, instance_id, operation, status, payload, log, updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(attempt_id) DO UPDATE SET status=excluded.status, payload=excluded.payload, log=excluded.log, updated_at=excluded.updated_at",
+        "INSERT INTO github_auto_steps (attempt_id, instance_id, operation, status, payload, log, updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(attempt_id) DO UPDATE SET status=excluded.status, payload=excluded.payload, log=excluded.log, updated_at=excluded.updated_at WHERE github_auto_steps.instance_id=excluded.instance_id AND github_auto_steps.operation=excluded.operation",
       )
       .run(
         invocation.attemptId,
@@ -668,17 +685,31 @@ export class GithubAutoSolve {
         new Date().toISOString(),
       );
 
+    if (!saved.changes) throw new Error("Auto Solve attempt belongs to another step.");
+
     return observation;
   }
 
   private savedStep(invocation: GithubAutoSolveInvocation) {
     const row = this.deps.db
-      .prepare("SELECT payload, log FROM github_auto_steps WHERE attempt_id=?")
+      .prepare(
+        "SELECT instance_id, operation, payload, log FROM github_auto_steps WHERE attempt_id=?",
+      )
       .get(invocation.attemptId);
 
     if (!row) return null;
 
-    const parsed = z.object({ payload: z.string(), log: z.string() }).parse(row);
+    const parsed = z
+      .object({
+        instance_id: z.string(),
+        operation: z.string(),
+        payload: z.string(),
+        log: z.string(),
+      })
+      .parse(row);
+
+    if (parsed.instance_id !== invocation.instanceId || parsed.operation !== invocation.operation)
+      throw new Error("Auto Solve attempt belongs to another step.");
 
     return {
       observation: githubWorkflowObservationSchema.parse(JSON.parse(parsed.payload)),
@@ -689,7 +720,10 @@ export class GithubAutoSolve {
   async start(invocation: GithubAutoSolveInvocation): Promise<GithubObservation> {
     const existing = this.savedStep(invocation);
 
-    if (existing) return existing.observation;
+    if (existing)
+      return existing.observation.status === "uncertain"
+        ? this.inspect(invocation)
+        : existing.observation;
 
     const logs: string[] = [];
 
@@ -724,7 +758,13 @@ export class GithubAutoSolve {
       logs.push(`Error: ${reason}`);
 
       if (invocation.operation === "dispatch-project") {
-        this.updateAttempt(stringField.parse(invocation.context.runId), "failed", {
+        const watcherRun = stringField.parse(invocation.context.runId);
+
+        const recovered = await this.recoverDispatch(invocation);
+
+        if (recovered) return recovered.status === "uncertain" ? recovered : finish(recovered);
+
+        this.updateAttempt(watcherRun, "failed", {
           lastOutcome: "dispatch-failed",
         });
       }
@@ -733,15 +773,107 @@ export class GithubAutoSolve {
     }
   }
 
-  inspect(invocation: GithubAutoSolveInvocation): GithubObservation {
+  private async recoverDispatch(
+    invocation: GithubAutoSolveInvocation,
+  ): Promise<GithubObservation | null> {
+    const run = stringField.parse(invocation.context.runId);
+    const prior = this.launches.claims.watcher(run);
+
+    if (!prior) return null;
+
+    if (
+      prior.event_key !== invocation.context.eventKey ||
+      prior.repo !== invocation.context.githubRepository ||
+      (invocation.context.targetProjectId &&
+        prior.project_id !== invocation.context.targetProjectId) ||
+      prior.purpose !==
+        (readConfig(invocation.context).reactionMode === "investigate-only" ? "diagnose" : "fix")
+    )
+      return stepFailed("Auto Solve event changed.");
+
+    if (prior.state === "declined") return stepResult("already-active");
+    await this.launches.reconcile();
+    const claim = this.launches.claims.watcher(run);
+
+    if (claim?.instance_id && (claim.state === "active" || claim.state === "settled"))
+      return stepResult("dispatched", {
+        dispatchedInstanceId: claim.instance_id,
+        dispatchedHomeThreadId: claim.home_id ?? "",
+      });
+
+    return {
+      status: "uncertain",
+      confirmedLive: false,
+      reason: "Launch unconfirmed. Check the original Auto Solve run.",
+    };
+  }
+
+  async inspect(invocation: GithubAutoSolveInvocation): Promise<GithubObservation> {
     const existing = this.savedStep(invocation);
 
-    if (existing) return existing.observation;
+    if (existing && existing.observation.status !== "uncertain") return existing.observation;
+
+    if (invocation.operation === "dispatch-project") {
+      const recovered = await this.recoverDispatch(invocation);
+
+      if (recovered)
+        return recovered.status === "uncertain"
+          ? recovered
+          : this.saveStep(invocation, recovered, "Recovered the original dispatch.");
+    }
 
     return {
       status: "uncertain",
       confirmedLive: false,
       reason: "GitHub auto-solve step receipt not found",
+    };
+  }
+
+  async requestStop(
+    invocation: GithubAutoSolveInvocation,
+    requireOwner: () => void,
+  ): Promise<GithubObservation> {
+    const runId = idSchema.parse(invocation.context.runId);
+    const claim = this.launches.claims.worker(runId);
+
+    if (
+      !claim ||
+      claim.instance_id !== invocation.instanceId ||
+      claim.project_id !== invocation.projectId ||
+      (claim.state !== "active" && claim.state !== "stopping")
+    )
+      throw new Error("Auto Solve run is not active.");
+    const instanceId = invocation.instanceId;
+
+    const instance = await this.callSm(
+      "sm_instance_inspect",
+      { instanceId },
+      smInstanceDetail.extend({ controlRevision: z.int().nonnegative() }),
+    );
+
+    if (readInspectContextString(instance, "runId") !== runId)
+      throw new Error("Auto Solve run changed.");
+    requireOwner();
+    this.launches.claims.stop(claim);
+    await this.callSm(
+      "sm_instance_control",
+      {
+        instanceId,
+        expectedControlRevision: instance.controlRevision,
+        operation: { kind: "stop" },
+        requestId: "gh-stop-" + fingerprint([runId, instance.controlRevision]),
+      },
+      smInstanceLifecycleSchema,
+    );
+    await this.launches.reconcile();
+
+    if (this.launches.claims.worker(runId)?.state === "settled")
+      return { status: "quiescent", confirmedLive: false, result: { type: "cancelled" } };
+
+    return {
+      status: "uncertain",
+      confirmedLive: false,
+      reason: "Stop requested. Waiting for Auto Solve to finish.",
     };
   }
 
@@ -759,7 +891,21 @@ export class GithubAutoSolve {
         )
         .get(runId, invocation.instanceId);
 
-      if (owned) this.updateAttempt(runId, "cancelled", { lastOutcome: "cancelled" });
+      if (owned) {
+        const claim = this.launches.claims.worker(runId) ?? this.launches.claims.watcher(runId);
+
+        if (claim) {
+          this.launches.claims.stop(claim);
+
+          return {
+            status: "uncertain",
+            confirmedLive: false,
+            reason: "Stop requested. Waiting for Auto Solve to finish.",
+          };
+        }
+
+        this.updateAttempt(runId, "cancelled", { lastOutcome: "cancelled" });
+      }
     }
 
     return this.saveStep(
@@ -916,6 +1062,8 @@ export class GithubAutoSolve {
     currentInstanceId: string,
     logs: string[],
   ): Promise<void> {
+    await this.launches.reconcile();
+
     const activeRows = z
       .array(
         z.object({
@@ -931,7 +1079,12 @@ export class GithubAutoSolve {
       );
 
     for (const row of activeRows) {
-      if (row.instance_id === currentInstanceId) continue;
+      if (
+        row.instance_id === currentInstanceId ||
+        this.launches.claims.worker(row.id) ||
+        this.launches.claims.watcher(row.id)
+      )
+        continue;
 
       try {
         const inspected = await this.callSm(
@@ -957,13 +1110,8 @@ export class GithubAutoSolve {
             `Reconciled stale active attempt ${row.id} (${row.instance_id} is ${inspected.lifecycle}).`,
           );
         }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-
-        if (message.startsWith("NOT_FOUND:")) {
-          this.updateAttempt(row.id, "cancelled", { lastOutcome: "instance-missing" });
-          logs.push(`Reconciled stale active attempt ${row.id} (${row.instance_id} not found).`);
-        }
+      } catch {
+        logs.push("Could not verify an earlier Auto Solve run. Its work remains reserved.");
       }
     }
   }
@@ -1483,28 +1631,48 @@ export class GithubAutoSolve {
     const runId = `ghrun_${randomUUID().replaceAll("-", "")}`;
     const now = new Date().toISOString();
 
-    this.deps.db
-      .prepare(
-        "INSERT INTO github_auto_attempts (id, instance_id, project_id, repo, event_key, day, state, payload, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-      )
-      .run(
-        runId,
-        invocation.instanceId,
-        invocation.projectId,
-        selected.repo,
-        selected.eventKey,
-        day,
-        "active",
-        JSON.stringify({
-          eventKey: selected.eventKey,
-          eventKind: selected.eventKind,
-          eventTitle: selected.eventTitle,
-          eventUrl: selected.eventUrl,
-          lastOutcome: "event-found",
-        }),
-        now,
-        now,
-      );
+    const inserted = this.deps.db
+      .transaction(() => {
+        if (
+          this.deps.db
+            .prepare(`SELECT 1 FROM github_auto_attempts WHERE event_key=? AND
+        (state IN ('active','completed','skipped') OR updated_at>?)`)
+            .get(selected.eventKey, cutoffIso) ||
+          this.deps.db
+            .prepare(
+              "SELECT 1 FROM github_auto_attempts WHERE instance_id=? AND day=? LIMIT 1 OFFSET ?",
+            )
+            .get(invocation.instanceId, day, config.dailyLimit - 1)
+        )
+          return false;
+        this.deps.db
+          .prepare(
+            "INSERT INTO github_auto_attempts (id, instance_id, project_id, repo, event_key, day, state, payload, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+          )
+          .run(
+            runId,
+            invocation.instanceId,
+            invocation.projectId,
+            selected.repo,
+            selected.eventKey,
+            day,
+            "active",
+            JSON.stringify({
+              eventKey: selected.eventKey,
+              eventKind: selected.eventKind,
+              eventTitle: selected.eventTitle,
+              eventUrl: selected.eventUrl,
+              lastOutcome: "event-found",
+            }),
+            now,
+            now,
+          );
+
+        return true;
+      })
+      .immediate();
+
+    if (!inserted) return stepResult("no-events");
 
     logs.push(`Selected ${selected.repo} (${selected.eventKind}): ${selected.eventTitle}`);
 
@@ -1569,6 +1737,11 @@ export class GithubAutoSolve {
       return stepResult("unroutable");
     }
 
+    if (!watcherRunId || !eventKey) return stepFailed("An Auto Solve event is required.");
+    const previous = await this.recoverDispatch(invocation);
+
+    if (previous) return previous;
+
     const running = await this.callSm(
       "sm_instance_list",
       { projectId: targetProjectId, status: "running", limit: 50 },
@@ -1594,7 +1767,7 @@ export class GithubAutoSolve {
           (streamPrefix !== null && ciStreamKey(activeKey) === streamPrefix)
         ) {
           this.updateAttempt(watcherRunId, "skipped", { lastOutcome: "already-active" });
-          logs.push(`Instance ${inst.instanceId} is already investigating ${eventKey}.`);
+          logs.push("Work is already in progress. No second worker started.");
 
           return stepResult("already-active");
         }
@@ -1703,7 +1876,11 @@ export class GithubAutoSolve {
           smVersionView,
         );
 
-        if (!hasAutoSolveWorkerCommand(version.definition)) continue;
+        if (
+          !hasAutoSolveWorkerCommand(version.definition) ||
+          !version.definition.contextSchema?.properties.githubConnection
+        )
+          continue;
 
         const actionEnvs = new Set(
           version.definition.states.flatMap((state) =>
@@ -1778,7 +1955,7 @@ export class GithubAutoSolve {
       baseContext = draft.document.initialContext;
     }
 
-    const childRunId = `ghas_${randomUUID().replaceAll("-", "")}`;
+    const childRunId = `ghas_${fingerprint(watcherRunId).slice(0, 32)}`;
 
     const childContext = {
       ...baseContext,
@@ -1822,21 +1999,35 @@ export class GithubAutoSolve {
     };
 
     const shortTitle =
-      `${eventKind === "ci-failure" ? "CI Fix" : "GitHub"} · ${githubRepository} · ${workflowName || eventTitle}`.slice(
+      `${config.reactionMode === "investigate-only" ? "Investigation" : eventKind === "ci-failure" ? "CI Fix" : "GitHub"} · ${githubRepository} · ${workflowName || eventTitle}`.slice(
         0,
         120,
       );
 
+    const start = {
+      machineId: chosenMachineId,
+      versionId: chosenVersionId,
+      environmentId: chosenEnvId,
+      context: childContext,
+      home: { kind: "new" as const, title: shortTitle.trim() },
+      requestId: `gh-as-start-${fingerprint(watcherRunId)}`,
+    };
+
+    const claim = await this.launches.dispatch(
+      { ...start, projectId: targetProjectId },
+      watcherRunId,
+    );
+
+    if (claim.state === "declined") {
+      this.updateAttempt(watcherRunId, "skipped", { lastOutcome: "already-active" });
+      logs.push("Work is already in progress. No second worker started.");
+
+      return stepResult("already-active");
+    }
+
     const started = await this.callSm(
       "sm_instance_start",
-      {
-        machineId: chosenMachineId,
-        versionId: chosenVersionId,
-        environmentId: chosenEnvId,
-        context: childContext,
-        home: { kind: "new", title: shortTitle },
-        requestId: `gh-as-start-${randomUUID()}`,
-      },
+      start,
       z.object({ instanceId: idSchema }),
     );
 
@@ -1854,37 +2045,7 @@ export class GithubAutoSolve {
       // Optional homeThreadId lookup
     }
 
-    const now = new Date().toISOString();
-    const day = now.slice(0, 10);
-
-    this.deps.db
-      .prepare(
-        "INSERT INTO github_auto_attempts (id, instance_id, project_id, repo, event_key, day, state, payload, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-      )
-      .run(
-        childRunId,
-        started.instanceId,
-        targetProjectId,
-        githubRepository,
-        eventKey,
-        day,
-        "active",
-        JSON.stringify({
-          eventKey,
-          eventKind,
-          eventTitle,
-          eventUrl,
-          lastOutcome: "investigating",
-        }),
-        now,
-        now,
-      );
-
-    this.updateAttempt(watcherRunId, "completed", {
-      lastOutcome: "dispatched",
-      dispatchedInstanceId: started.instanceId,
-      dispatchedHomeThreadId,
-    });
+    this.launches.attach(claim, started.instanceId, dispatchedHomeThreadId || null);
 
     logs.push(
       `Dispatched ${started.instanceId} in project ${targetProjectId} (homeThread=${dispatchedHomeThreadId || "none"})`,
@@ -1902,8 +2063,7 @@ export class GithubAutoSolve {
   ): Promise<GithubObservation> {
     const config = readConfig(invocation.context);
 
-    const runId =
-      stringField.parse(invocation.context.runId) || `ghas_${randomUUID().replaceAll("-", "")}`;
+    const runId = stringField.parse(invocation.context.runId);
 
     const eventKind = stringField.parse(invocation.context.eventKind);
     const githubRepository = stringField.parse(invocation.context.githubRepository);
@@ -1914,6 +2074,19 @@ export class GithubAutoSolve {
     const baseBranch = stringField.parse(invocation.context.baseBranch);
 
     if (!githubRepository) return stepFailed("githubRepository is required to prepare worktree");
+
+    if (
+      !(await this.launches.prepare(
+        invocation.context,
+        invocation.projectId,
+        invocation.instanceId,
+      ))
+    ) {
+      this.updateAttempt(runId, "skipped", { lastOutcome: "already-active" });
+      logs.push("Work is already in progress. No second worker started.");
+
+      return stepResult("skipped");
+    }
 
     if (!targetHostId || !targetRepoPath) {
       const resolved = await this.resolveRepoLocation(githubRepository);
@@ -2004,6 +2177,33 @@ export class GithubAutoSolve {
       { hostId, timeoutMs: 30_000 },
     );
 
+    // A reviewed retry checks the live PR above, then continues in the same isolated
+    // checkout. The host rejects a second preparation at an existing path.
+    const prior = this.deps.db
+      .prepare(
+        `SELECT payload FROM github_auto_attempts WHERE id=? AND instance_id=?
+       AND project_id=? AND event_key=? AND state='active'`,
+      )
+      .get(runId, invocation.instanceId, invocation.projectId, invocation.context.eventKey);
+
+    if (!prior) return stepFailed("Auto Solve attempt is no longer active.");
+
+    const receipt = attemptPayloadSchema.parse(
+      JSON.parse(z.object({ payload: z.string() }).parse(prior).payload),
+    );
+
+    if (receipt.worktreePath) {
+      if (receipt.worktreePath !== wtPath.path || receipt.branch !== branch || !receipt.baseSha)
+        return stepFailed("The original Auto Solve checkout changed. Review the run.");
+
+      return stepResult("ready", {
+        worktreePath: receipt.worktreePath,
+        branch,
+        baseBranch: receipt.baseBranch,
+        baseSha: receipt.baseSha,
+      });
+    }
+
     let resolvedBaseBranch = config.targetBranch.trim() || baseBranch;
     let expectedBaseSha: string | undefined;
 
@@ -2035,18 +2235,20 @@ export class GithubAutoSolve {
       expectedBaseSha = branchRef.object.sha;
     }
 
-    const prepared = await this.deps.discoveryHost.call(
-      "autoSolvePrepareWorktree",
-      {
-        sourcePath: targetRepoPath,
-        worktreePath: wtPath.path,
-        branch,
-        baseBranch: resolvedBaseBranch,
-        expectedRepository: githubRepository,
-        expectedBaseSha,
-      },
-      { hostId, timeoutMs: 120_000 },
-    );
+    const request: z.input<typeof discoveryContract.autoSolvePrepareWorktree.input> = {
+      sourcePath: targetRepoPath,
+      worktreePath: wtPath.path,
+      branch,
+      baseBranch: resolvedBaseBranch,
+      expectedRepository: githubRepository,
+    };
+
+    if (expectedBaseSha) request.expectedBaseSha = expectedBaseSha;
+
+    const prepared = await this.deps.discoveryHost.call("autoSolvePrepareWorktree", request, {
+      hostId,
+      timeoutMs: 120_000,
+    });
 
     this.updateAttempt(runId, "active", {
       worktreePath: prepared.path,
@@ -2406,7 +2608,10 @@ export class GithubAutoSolve {
     return stepResult("cleaned");
   }
 
-  async checkNow(instanceId: string): Promise<{ signaled: boolean; reason: string | null }> {
+  async checkNow(
+    instanceId: string,
+    requireOwner: () => void,
+  ): Promise<{ signaled: boolean; reason: string | null }> {
     const detail = await this.callSm("sm_instance_inspect", { instanceId }, smInstanceDetail);
 
     const catalog = await this.callSm("sm_events_catalog", { instanceId }, z.array(smEventEntry));
@@ -2425,6 +2630,7 @@ export class GithubAutoSolve {
       };
     }
 
+    requireOwner();
     await this.callSm(
       "sm_instance_signal",
       {

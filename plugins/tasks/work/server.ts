@@ -1,14 +1,20 @@
-import type { PluginApi } from "@omnyo/plugin-sdk";
+import type { PluginApi, InvestigationOwner } from "@omnyo/plugin-sdk";
 import { systemActor, type GuardedHandlers, type WorkActor } from "../access";
-import { publishTasksSignal } from "../access/audience";
+import { publishTasksSignal, tasksAudience } from "../access/audience";
 import {
   publishCommentsChanged,
   publishTasksChanged,
   writeSystemComments,
   type TasksApiStore,
 } from "../api";
+import type { ReviewClosure } from "../db";
+import type { WorkItemDetail } from "../shared/work-contract";
 import type { workRpcMethods } from "../shared/contract";
 import {
+  checkPrivateDeployment,
+  privateDeployment,
+  priorPrivateDeployments,
+  type ResolveDeploymentWatch,
   checkDeploymentSource,
   checkDeploys,
   deployFailureMessage,
@@ -46,6 +52,14 @@ const REFRESH_INTERVAL_MS = 30_000;
 export interface WorkDeps {
   gh: GhRunner;
   now: () => Date;
+  watchedPrIds?: () => readonly string[];
+  reviewClosure?: ReviewClosure;
+  reviewDetails?: (
+    taskId: string,
+    reviewIds: readonly string[],
+    actor: WorkActor,
+  ) => NonNullable<WorkItemDetail["outstandingReviews"]>;
+  reviewProjects?: (actor: WorkActor) => ReadonlySet<string>;
 }
 
 export function defaultWorkDeps(): WorkDeps {
@@ -58,6 +72,20 @@ export function createWorkServer(
   deps: WorkDeps = defaultWorkDeps(),
 ) {
   const gh = createWorkGitHubRunner(api, deps.gh);
+
+  const watchedPrIds =
+    deps.watchedPrIds ??
+    (() =>
+      store.database
+        .prepare<[], { id: string }>(
+          `SELECT DISTINCT l.pr_id AS id FROM shared_work_prs l
+       JOIN work_bot_review_links r ON r.task_id=l.task_id
+       JOIN tasks t ON t.id=l.task_id WHERE t.status<>'canceled'
+       ORDER BY l.linked_at DESC LIMIT 200`,
+        )
+        .all()
+        .map((row) => row.id));
+
   const loadedAt = deps.now().toISOString();
   let inFlight = false;
   let deploysInFlight = false;
@@ -99,6 +127,7 @@ export function createWorkServer(
       for (const [id, cause] of await refreshPullRequests(store, gh, {
         now: clock,
         onlyTaskId: taskId,
+        watchedPrIds: watchedPrIds(),
         signal,
       })) {
         if (cause !== null || !changes.has(id)) changes.set(id, cause);
@@ -155,6 +184,27 @@ export function createWorkServer(
     lastRequestAt = now;
     await runEvidence(taskId, false, signal);
 
+    if (taskId && !deploysInFlight) {
+      const linked = store.work
+        .listPullRequestsForTasks([taskId])
+        .filter(({ pr }) => pr.state === "merged");
+
+      if (linked.length) {
+        deploysInFlight = true;
+
+        try {
+          await checkDeploys(api, store, gh, {
+            now: deps.now,
+            signal,
+            watchedPrIds: linked.map(({ pr }) => pr.id),
+            onlyTaskId: taskId,
+          });
+        } finally {
+          deploysInFlight = false;
+        }
+      }
+    }
+
     return { refreshed: true, reason: null, nextAllowedAt: null };
   }
 
@@ -174,7 +224,13 @@ export function createWorkServer(
 
   const handlers = {
     listWorkReviewAttention(_input, actor) {
-      return { items: listWorkReviewAttention(store.database, actor) };
+      return {
+        items: listWorkReviewAttention(
+          store.database,
+          actor,
+          deps.reviewProjects?.(actor),
+        ),
+      };
     },
     dismissNeedsYou({ key, requestedAt }, actor) {
       const token = dismissWorkReviewAttention(
@@ -183,6 +239,7 @@ export function createWorkServer(
         key,
         requestedAt,
         deps.now().toISOString(),
+        deps.reviewProjects?.(actor),
       );
 
       if (token !== null) notifyAttention(actor.userId);
@@ -340,13 +397,41 @@ export function createWorkServer(
 
       return { repository };
     },
-    setDeploySource({ projectId, source }, actor) {
+    async setDeploySource({ projectId, source }, actor, ctx) {
       if (!store.tasks.getProject(projectId))
         throw new Error("Work project not found.");
 
+      const previous = store.work.getDeploySource(projectId);
+
+      const verified = source
+        ? await checkDeploymentSource(
+            gh,
+            source.repo,
+            source.environment,
+            ctx?.experimental_signal,
+          )
+        : null;
+
+      if (verified && !verified.ok)
+        throw new Error(
+          "Check the GitHub repository and environment before saving.",
+        );
+      ctx?.experimental_signal.throwIfAborted();
+      const current = store.work.getDeploySource(projectId);
+
+      if (
+        current?.sourceId !== previous?.sourceId ||
+        current?.revision !== previous?.revision
+      )
+        throw new Error(
+          "The deployment source changed. Refresh and try again.",
+        );
+
       const saved = store.work.setDeploySource(
         projectId,
-        source,
+        source && verified
+          ? { ...source, repositoryId: verified.repositoryId }
+          : null,
         actor.userId,
         deps.now().toISOString(),
       );
@@ -410,12 +495,140 @@ export function createWorkServer(
 
       if (!item) throw new Error("Work item not found.");
 
+      const ids = store.work.reviewIds(item.id);
+
+      if (ids.length)
+        item.outstandingReviews = deps.reviewDetails?.(item.id, ids, actor) ?? [
+          {
+            id: "unavailable",
+            label: "Review details unavailable. Check GitHub access.",
+            threadId: null,
+          },
+        ];
+
       return { item };
     },
   } satisfies GuardedHandlers<typeof workRpcMethods>;
 
+  const lifetime = new AbortController();
+  api.onDispose(() => lifetime.abort());
+
+  const reviewDeployment: NonNullable<
+    Extract<InvestigationOwner, { kind: "tasks" }>["reviewDeployment"]
+  > = (request, watch, callerSignal) => {
+    const signal = AbortSignal.any([callerSignal, lifetime.signal]);
+    const { scope, target } = watch;
+    const { watchId } = request;
+
+    const select = () => {
+      if (
+        signal.aborted ||
+        !request.current() ||
+        scope.audience !== "private" ||
+        !tasksAudience(api).includes(scope.principalId)
+      )
+        return null;
+
+      if (
+        store.database
+          .prepare(
+            "SELECT 1 FROM work_bot_review_links l JOIN work_reviews r ON r.request=l.review_id WHERE json_extract(r.intent,'$.intent.action.source.watchId')=? LIMIT 1",
+          )
+          .get(watchId)
+      )
+        return null;
+
+      const matches = store.work
+        .listDeploySources()
+        .filter(
+          (source) =>
+            source.repo.toLowerCase() === target.repo.toLowerCase() &&
+            source.repositoryId === target.repositoryId &&
+            store.tasks.getProject(source.projectId)?.linkedAppProjectId ===
+              scope.projectId,
+        );
+
+      return matches.length === 1 ? matches[0]! : null;
+    };
+
+    const source = select();
+
+    if (!source) return null;
+    const project = store.tasks.getProject(source.projectId);
+
+    if (!project) return null;
+
+    const resolve: ResolveDeploymentWatch = (id) => {
+      const live = select();
+
+      if (
+        id !== watchId ||
+        !live ||
+        source.sourceId !== live.sourceId ||
+        source.revision !== live.revision ||
+        source.environment !== live.environment ||
+        source.projectId !== live.projectId
+      )
+        return null;
+
+      return {
+        ...target,
+        repo: source.repo,
+        watchId,
+        workspaceId: scope.workspaceId,
+        principalId: scope.principalId,
+        assignmentId: scope.assignmentId,
+        assignmentRevision: scope.assignmentRevision,
+        epoch: watch.epoch,
+        generation: scope.generation,
+        audience: "private",
+        issuerRevision: request.issuerRevision,
+        grantId: request.grantId,
+        projectId: source.projectId,
+        sourceId: source.sourceId,
+        revision: source.revision,
+        environment: source.environment,
+        prNodeId: request.prNodeId,
+        mergeCommitSha: request.mergeCommitSha,
+        mergedAt: request.mergedAt,
+      };
+    };
+
+    const bound = resolve(watchId);
+
+    if (!bound) return null;
+    const value = privateDeployment(store, resolve, watchId);
+
+    if (value.kind === "unavailable") return null;
+
+    return {
+      deploymentSource: {
+        id: source.sourceId,
+        projectId: project.id,
+        project: project.name,
+        environment: source.environment,
+        revision: source.revision,
+      },
+      deployment: value.kind === "verified" ? value.proof : null,
+      history: priorPrivateDeployments(store, bound),
+      async refreshDeployment() {
+        const result = await checkPrivateDeployment(
+          store,
+          gh,
+          resolve,
+          watchId,
+          { now: deps.now, signal },
+        );
+
+        if (result.kind === "unavailable")
+          throw new Error("Review the current deployment source.");
+      },
+    };
+  };
+
   return {
     handlers,
+    reviewDeployment,
     register() {
       api.background.schedule("work-evidence", "*/5 * * * *", async () => {
         if (!inFlight) await runEvidence(null, true);
@@ -425,7 +638,10 @@ export function createWorkServer(
         deploysInFlight = true;
 
         try {
-          await checkDeploys(api, store, gh, { now: deps.now });
+          await checkDeploys(api, store, gh, {
+            now: deps.now,
+            watchedPrIds: watchedPrIds(),
+          });
         } finally {
           deploysInFlight = false;
         }

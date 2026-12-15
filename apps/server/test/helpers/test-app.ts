@@ -111,8 +111,10 @@ export async function installTestBuiltinPlugin(
 
 export type TestAppHarnessConfigOverrides = Partial<ServerRuntimeConfig> & {
   databaseSource?: string;
+  workerQuestions?: ServerAppDeps["workerQuestions"];
   staticDir?: string;
   botOwnerDialog?: import("@omnyo/config/bot-owner-dialog").BotOwnerDialog;
+  teamBotExecution?: import("../../src/services/threads/team-bot-coordinator.js").TeamBotExecution;
   appUpdateService?: AppUpdateService;
   appVersionService?: AppVersionService;
   terminalAttachTimeoutMs?: number;
@@ -319,7 +321,9 @@ async function createInternalTestAppHarness(
 ): Promise<InternalTestAppHarnessResult> {
   const {
     databaseSource,
+    workerQuestions,
     botOwnerDialog,
+    teamBotExecution,
     staticDir,
     appUpdateService,
     appVersionService,
@@ -523,7 +527,7 @@ async function createInternalTestAppHarness(
   };
 
   const commandCatalogs = new ProjectCommandCatalogs(baseDeps);
-  const deps: ServerAppDeps = { ...baseDeps, commandCatalogs };
+  const deps: ServerAppDeps = { ...baseDeps, commandCatalogs, workerQuestions };
 
   const {
     app: rawApp,
@@ -536,6 +540,7 @@ async function createInternalTestAppHarness(
     tunnelProofToken,
   } = createApp(deps, {
     botOwnerDialog: botOwnerDialog ?? null,
+    ...(teamBotExecution && { teamBotExecution }),
     ...(staticDir ? { staticDir } : {}),
   });
 

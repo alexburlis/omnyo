@@ -99,7 +99,8 @@ Slot props contracts (versioned, additive-only):
   `subPath: "work/ideas.md"`. Navigate within the panel via
   `experimental_useAppNavigate().toPluginPanel(path, { subPath, replace? })` — browser
   back/forward then walks panel-internal history (prefer this over hash
-  routing).
+  routing). The Automations panel can receive an optional
+  `experimental_LunaReviews` component to open authorized reviews alongside Luna.
   Registration:
   `{ id, title, icon, path, component, experimental_railPlacement?, experimental_useBadge?, experimental_sidebar?, fixedTabs?, experimental_sidebarAccessory?, headerContent? }`.
   `experimental_useBadge` returns `{ count?, dot?, tone?, running?, stale?, label? }` or

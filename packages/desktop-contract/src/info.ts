@@ -34,6 +34,7 @@ export const omnyoDesktopInfoSchema = z.object({
   platform: omnyoDesktopVersionFeedPlatformSchema,
   windowVibrancy: z.boolean().optional(),
   serverDaemonLogsAvailable: z.boolean().optional(),
+  updateImpact: z.enum(["desktop-only", "server-restart"]).optional(),
   updateAvailable: z.boolean(),
   updateDownloaded: z.boolean(),
   version: z.string().min(1),
@@ -202,6 +203,9 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   /** Legacy Settings window only: hands an app route back to the main window. */
   openApplicationRoute?(path: string): void;
   browser: OmnyoDesktopBrowserApi;
+  readOrcaRole?(
+    selectionId?: string,
+  ): Promise<{ selectionId: string; text: string } | null>;
   takeWorkflowImport?(): Promise<WorkflowImportReference | null>;
   onWorkflowImport?(listener: () => void): () => void;
   getServerChoices?(): Promise<OmnyoDesktopServerChoice[]>;

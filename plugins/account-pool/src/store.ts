@@ -75,6 +75,7 @@ export const poolRunIdentitySchema = z
     hostId: z.string().min(1),
     provider: providerSchema,
     sessionId: z.string().min(1),
+    botRequestId: z.string().min(1).optional(),
     purpose: z.enum(["thread", "model-list"]).optional(),
     expiresAt: z.number().int().positive(),
   })

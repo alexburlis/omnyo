@@ -1,3 +1,4 @@
+import { TerminalHandoff } from "@/components/thread/terminal/TerminalHandoff";
 import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
@@ -3351,6 +3352,21 @@ function ThreadDetailViewContent(
 
   const composerFooter = (
     <AfterThreadReadPaint fallback={loadingComposer}>
+      {(thread.providerId === "codex" || thread.providerId === "claude-code") &&
+      thread.archivedAt === null &&
+      thread.environmentId ? (
+        <TerminalHandoff
+          key={thread.id}
+          threadId={thread.id}
+          online={canCreateTerminal}
+          active={terminalSessions.some(
+            (s) =>
+              s.threadId === thread.id &&
+              s.title.startsWith("Native session · "),
+          )}
+          onOpen={terminals.open}
+        />
+      ) : null}
       <ComposerThreadDetailsContext.Provider
         value={hasComposer ? chatDetails : null}
       >

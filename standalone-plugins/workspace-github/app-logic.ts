@@ -7,10 +7,26 @@ export type Route =
   | { view: "list" }
   | { view: "new" }
   | { view: "issue"; repo: string; number: number }
-  | { view: "pull"; repo: string; number: number };
+  | { view: "pull"; repo: string; number: number; taskId?: string };
 
 export function parseSubPath(subPath: string): Route {
   const parts = subPath.split("/").filter((part) => part.length > 0);
+
+  if (
+    parts[0] === "pulls" &&
+    parts.length === 6 &&
+    parts[4] === "work" &&
+    /^[\w-]{1,256}$/.test(parts[5]) &&
+    /^[1-9]\d*$/.test(parts[3]) &&
+    Number.isSafeInteger(Number(parts[3]))
+  ) {
+    return {
+      view: "pull",
+      repo: parts[1] + "/" + parts[2],
+      number: Number(parts[3]),
+      taskId: parts[5],
+    };
+  }
 
   if ((parts[0] === "pulls" || parts[0] === "issues") && parts.length === 4) {
     const number = Number(parts[3]);
@@ -38,7 +54,7 @@ export function routeToSubPath(route: Route): string {
     case "issue":
       return `issues/${route.repo}/${route.number}`;
     case "pull":
-      return `pulls/${route.repo}/${route.number}`;
+      return `pulls/${route.repo}/${route.number}` + (route.taskId ? "/work/" + route.taskId : "");
   }
 }
 

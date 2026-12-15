@@ -1,3 +1,4 @@
+import { mayReceiveThreadCallback } from "@omnyo/db";
 import { randomUUID } from "node:crypto";
 import {
   and,
@@ -603,7 +604,10 @@ export function listPendingChatConditionsForSources(
         ne(threadWaits.status, "closed"),
       ),
     )
-    .all();
+    .all()
+    .filter(({ condition, wait }) =>
+      mayReceiveThreadCallback(db, condition.target, wait.threadId),
+    );
 }
 
 export function insertWaitResult(

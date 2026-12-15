@@ -123,7 +123,7 @@ describe("AutomationsPanel optimistic actions", () => {
 
     renderSlot(
       { component: AutomationPanelWithProviders },
-      { subPath: "" },
+      { subPath: "installed" },
       {
         rpc: {
           automations_overview: () => ({
@@ -169,7 +169,7 @@ describe("AutomationsPanel optimistic actions", () => {
 
     renderSlot(
       { component: AutomationPanelWithProviders },
-      { subPath: "" },
+      { subPath: "installed" },
       {
         rpc: {
           automations_overview: () => ({
@@ -211,7 +211,7 @@ describe("AutomationsPanel optimistic actions", () => {
 
     renderSlot(
       { component: AutomationPanelWithProviders },
-      { subPath: "" },
+      { subPath: "installed" },
       {
         rpc: {
           automations_overview: () => ({

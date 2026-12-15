@@ -1,4 +1,7 @@
-import { validatePooledWorkflowAllowance } from "./workflow-allowance.js";
+import {
+  maintenanceAccountRevision,
+  validatePooledWorkflowAllowance,
+} from "./workflow-allowance.js";
 import {
   workflowRequest,
   inspectWorkflowResponse,
@@ -19,7 +22,7 @@ import {
   HUB_TOKEN_HEADER,
   readHubHeaderV1,
 } from "./parent-pool.js";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { codexRejectionRequestDiagnostic } from "./request-body.js";
 import {
   isHostUnreachableTransportError,
@@ -42,6 +45,7 @@ import {
   fetchCodexUsageAfterReset,
 } from "./codex-resets.js";
 import {
+  DEFAULT_ACCOUNT_POOL_CONFIG,
   CLAUDE_POOL_LOGIN_RETIRED,
   CLAUDE_POOL_THREAD_RETIRED,
   isLegacyClaudeAccount,
@@ -193,7 +197,12 @@ const DROPPED_RESPONSE_HEADERS = new Set([
   "upgrade",
 ]);
 
+type BotRoute = import("@omnyo/plugin-sdk").ProtectedPoolRoute;
+
+type IncludedRoute = Extract<BotRoute, { kind: "included" }>;
+
 interface HubOptions {
+  resolveBotRoute?: ((sessionId: string) => BotRoute | null) | undefined;
   codexUsageUrl: string;
   telemetry?: PoolTelemetry;
   accounts: AccountStore;
@@ -231,7 +240,22 @@ interface SelectedAccount {
   accept: () => void;
 }
 
+type Maintenance = NonNullable<PoolWorkflowInput["maintenance"]>;
+
+type SourceCheck = (phase: "prepare" | "handoff" | "result") => Promise<void>;
+
+function selectedAccount(account: Account, pin?: Maintenance) {
+  return (
+    !pin ||
+    (pin.route === "pool" &&
+      account.id === pin.accountId &&
+      maintenanceAccountRevision(account) === pin.accountRevision)
+  );
+}
+
 interface WorkflowLease {
+  check?: SourceCheck;
+  verifiedText?: string;
   input: PoolWorkflowInput;
   actorUserId: string;
   account: Account;
@@ -522,6 +546,31 @@ export class AccountPoolHub {
         "This Account Pooler capability is for another provider.",
       );
 
+    const bot =
+      identity.purpose === "model-list"
+        ? null
+        : this.options.resolveBotRoute?.(identity.sessionId);
+
+    if (bot?.kind === "held") return adapter.errorResponse(403, bot.reason);
+
+    if (identity.botRequestId !== bot?.requestId)
+      return adapter.errorResponse(
+        403,
+        "The protected run is no longer authorized.",
+      );
+
+    if (
+      bot &&
+      (identity.actorUserId !== bot.actorUserId ||
+        identity.sessionId !== bot.sessionId ||
+        identity.hostId !== bot.hostId ||
+        provider !== bot.provider ||
+        request.method !== "POST" ||
+        routePath !== MODEL_ROUTED_PATH ||
+        this.options.getParentRoute() !== null)
+    )
+      return adapter.errorResponse(403, "Protected request route changed.");
+
     const isModelListRoute =
       request.method === "GET" &&
       ((provider === "codex" && routePath === CODEX_MODELS_PATH) ||
@@ -568,6 +617,7 @@ export class AccountPoolHub {
       identity.actorUserId,
       identity.sessionId,
       identity.purpose === "model-list",
+      bot ?? undefined,
     );
   }
 
@@ -971,6 +1021,7 @@ export class AccountPoolHub {
     account: Account,
     signal: AbortSignal,
     secret?: AccountSecret,
+    requireIdentity = false,
   ): Promise<void> {
     const adapter = this.adapter(account.provider);
 
@@ -1003,6 +1054,7 @@ export class AccountPoolHub {
       await response.json(),
       account,
       this.options.now(),
+      requireIdentity,
     );
   }
 
@@ -1018,14 +1070,53 @@ export class AccountPoolHub {
     );
   }
 
+  async privateAccount(id: string, owner: string, signal: AbortSignal) {
+    const account = await this.options.accounts.get(id);
+
+    if (
+      !this.accepting ||
+      this.options.getParentRoute() !== null ||
+      !account?.enabled ||
+      account.kind !== "oauth" ||
+      account.provider !== "codex" ||
+      !account.codexAccountId ||
+      !canUseAccount(account, owner)
+    )
+      throw new Error("Review your included Codex account.");
+    await this.verifyWorkflowAllowance(account, signal);
+
+    return {
+      accountIdentity: account.codexAccountId,
+      revision: account.createdAt,
+      label: account.label,
+      upstream: this.options.getSettings().codexUpstreamBaseUrl,
+      validUntil: this.options.now() + 60000,
+    };
+  }
+
+  private maintenanceRouteAvailable() {
+    return (
+      this.accepting &&
+      this.options.getParentRoute() === null &&
+      this.options.getSettings().codexUpstreamBaseUrl ===
+        DEFAULT_ACCOUNT_POOL_CONFIG.codexUpstreamBaseUrl &&
+      this.options.codexUsageUrl === DEFAULT_CODEX_USAGE_URL
+    );
+  }
+
   async workflowAccount(
     provider: PoolProvider,
     signal: AbortSignal,
     actorUserId = "local-owner",
+    pin?: Maintenance,
   ): Promise<Account> {
     if (provider === "claude") throw new Error(CLAUDE_WORKFLOW_UNAVAILABLE);
 
-    if (!this.accepting || this.options.getParentRoute() !== null)
+    if (
+      !this.accepting ||
+      this.options.getParentRoute() !== null ||
+      (pin && !this.maintenanceRouteAvailable())
+    )
       throw new Error(
         "Workflow inference requires the local Account Pooler owner.",
       );
@@ -1035,6 +1126,7 @@ export class AccountPoolHub {
         canUseAccount(account, actorUserId) &&
         account.provider === provider &&
         account.kind === "oauth" &&
+        selectedAccount(account, pin) &&
         account.enabled,
     );
 
@@ -1049,6 +1141,7 @@ export class AccountPoolHub {
         (account) =>
           canUseAccount(account, actorUserId) &&
           account.provider === provider &&
+          selectedAccount(account, pin) &&
           this.includedWorkflowQuota(account),
       )
       .sort((a, b) => a.priority - b.priority)[0];
@@ -1058,7 +1151,7 @@ export class AccountPoolHub {
         "Workflow inference needs fresh included subscription allowance with extra usage disabled.",
       );
 
-    await this.verifyWorkflowAllowance(account, signal);
+    await this.verifyWorkflowAllowance(account, signal, undefined, !!pin);
 
     return account;
   }
@@ -1067,9 +1160,36 @@ export class AccountPoolHub {
     input: PoolWorkflowInput,
     signal: AbortSignal,
     actorUserId = "local-owner",
-  ): Promise<{ capability: string; revoke: () => void }> {
+    check?: SourceCheck,
+  ) {
+    input = structuredClone(input);
+    const pin = input.maintenance;
+
+    if (
+      pin &&
+      (!check ||
+        input.attemptId !== pin.attemptId ||
+        input.prompt.length > 8000 ||
+        createHash("sha256").update(input.prompt).digest("hex") !==
+          pin.promptDigest)
+    )
+      throw new Error("Missing or mismatched maintenance authorization.");
     const provider = input.providerId === "codex" ? "codex" : "claude";
-    const account = await this.workflowAccount(provider, signal, actorUserId);
+
+    const account = await this.workflowAccount(
+      provider,
+      signal,
+      actorUserId,
+      pin,
+    );
+
+    if (pin) {
+      await check?.("prepare");
+
+      if (!this.maintenanceRouteAvailable())
+        throw new Error("The included route changed.");
+    }
+
     signal.throwIfAborted();
 
     if (this.workflowLeases.size >= 16)
@@ -1086,19 +1206,27 @@ export class AccountPoolHub {
 
     const timer = setTimeout(revoke, input.timeoutMs);
     timer.unref();
-    this.workflowLeases.set(capability, {
+
+    const lease: WorkflowLease = {
+      check,
       input,
       account,
       actorUserId,
       controller,
       used: false,
       revoke,
-    });
+    };
+
+    this.workflowLeases.set(capability, lease);
     signal.addEventListener("abort", revoke, { once: true });
 
     if (signal.aborted) revoke();
 
-    return { capability, revoke };
+    return {
+      capability,
+      revoke,
+      verified: (text: string) => lease.verifiedText === text,
+    };
   }
 
   async completePrediction(
@@ -1219,6 +1347,7 @@ export class AccountPoolHub {
 
       if (
         account === undefined ||
+        !selectedAccount(account, lease.input.maintenance) ||
         !canUseAccount(account, lease.actorUserId) ||
         !this.includedWorkflowQuota(account)
       )
@@ -1240,6 +1369,7 @@ export class AccountPoolHub {
 
       if (
         currentAccount === undefined ||
+        !selectedAccount(currentAccount, lease.input.maintenance) ||
         !canUseAccount(currentAccount, lease.actorUserId) ||
         secret.kind !== "oauth" ||
         !this.includedWorkflowQuota(currentAccount)
@@ -1250,7 +1380,12 @@ export class AccountPoolHub {
         );
 
       try {
-        await this.verifyWorkflowAllowance(currentAccount, signal, secret);
+        await this.verifyWorkflowAllowance(
+          currentAccount,
+          signal,
+          secret,
+          !!lease.input.maintenance,
+        );
       } catch (error) {
         if (validateSource === undefined || signal.aborted) throw error;
 
@@ -1262,6 +1397,30 @@ export class AccountPoolHub {
 
       const raw = await workflowRequest(request, lease.input);
       await validateSource?.();
+
+      if (lease.input.maintenance) {
+        const latest = (await this.options.accounts.listRoutable()).find(
+          (entry) => entry.id === account.id,
+        );
+
+        if (
+          !lease.check ||
+          !latest ||
+          !selectedAccount(latest, lease.input.maintenance) ||
+          !canUseAccount(latest, lease.actorUserId) ||
+          !this.includedWorkflowQuota(latest) ||
+          !this.maintenanceRouteAvailable()
+        )
+          return adapter.errorResponse(429, "Reviewed account unavailable.");
+        await lease.check("handoff");
+
+        if (
+          !this.maintenanceRouteAvailable() ||
+          !this.includedWorkflowQuota(latest)
+        )
+          return adapter.errorResponse(429, "Included route changed.");
+      }
+
       signal.throwIfAborted();
       const headers = new Headers(request.headers);
       headers.delete("content-encoding");
@@ -1309,6 +1468,14 @@ export class AccountPoolHub {
         );
 
         upstream.response = result.response;
+
+        if (lease.input.maintenance) {
+          if (!lease.check)
+            throw new Error("Missing maintenance authorization.");
+          await lease.check("result");
+          signal.throwIfAborted();
+          lease.verifiedText = result.text;
+        }
 
         const changed = await this.options.accounts.recordUsed(
           account.id,
@@ -1902,6 +2069,7 @@ export class AccountPoolHub {
     actorUserId: string,
     sessionId: string,
     isModelList = false,
+    bot?: IncludedRoute,
   ): Promise<Response> {
     const signal = AbortSignal.any([request.signal, this.stopped.signal]);
 
@@ -1927,6 +2095,10 @@ export class AccountPoolHub {
       (account) =>
         canUseAccount(account, actorUserId) &&
         account.provider === adapter.provider &&
+        (!bot ||
+          (account.id === bot.accountId &&
+            account.kind === "oauth" &&
+            account.codexAccountId === bot.accountIdentity)) &&
         (routePath !== "/v1/alpha/search" || account.kind === "oauth"),
     );
 
@@ -1947,6 +2119,15 @@ export class AccountPoolHub {
 
     const serviceTier =
       model === null ? null : requestedCodexServiceTier(parsed.serviceTier);
+
+    if (
+      bot &&
+      (model !== bot.model || serviceTier !== null || candidateIds.size !== 1)
+    )
+      return adapter.errorResponse(
+        403,
+        "The included account or model is unavailable.",
+      );
 
     const affinityKey =
       parsed.affinityId === null
@@ -2070,6 +2251,18 @@ export class AccountPoolHub {
 
           if (refreshed) continue;
         }
+
+        if (
+          bot &&
+          (!selected ||
+            !isSubscriptionRank(selected.rank) ||
+            selected.markedIncompatible ||
+            selected.account.id !== bot.accountId)
+        )
+          return adapter.errorResponse(
+            403,
+            "No verified included allowance remains.",
+          );
 
         if (selected === null) break;
         let pacing: PacingFlight | null = null;
@@ -2208,6 +2401,45 @@ export class AccountPoolHub {
               return adapter.errorResponse(
                 403,
                 "Account Pooler authorization changed.",
+              );
+
+            if (
+              bot &&
+              (bot.routeId.startsWith("private-ask/") ||
+                bot.routeId.startsWith("team/"))
+            ) {
+              if (current.createdAt !== bot.accountRevision)
+                return adapter.errorResponse(403, "Account changed.");
+
+              try {
+                await this.verifyWorkflowAllowance(current, signal, secret);
+              } catch {
+                return adapter.errorResponse(
+                  403,
+                  "Verify included allowance before asking again.",
+                );
+              }
+            }
+
+            const live = this.options.resolveBotRoute?.(sessionId);
+
+            if (
+              !isModelList &&
+              (live || bot) &&
+              (!bot ||
+                live?.kind !== "included" ||
+                JSON.stringify(live) !== JSON.stringify(bot) ||
+                current.id !== bot.accountId ||
+                current.codexAccountId !== bot.accountIdentity ||
+                current.kind !== "oauth" ||
+                secret.kind !== "oauth" ||
+                this.options.getParentRoute() !== null ||
+                this.options.getSettings().codexUpstreamBaseUrl !==
+                  bot.upstream)
+            )
+              return adapter.errorResponse(
+                403,
+                "Protected account, grant or allowance changed.",
               );
             upstream = await this.fetchUpstream(
               request,
@@ -2449,12 +2681,13 @@ export class AccountPoolHub {
 
             if (
               modelRejected &&
-              this.anotherAccountMayServe(
-                accounts,
-                selected.account,
-                model,
-                serviceTier,
-              )
+              (bot ||
+                this.anotherAccountMayServe(
+                  accounts,
+                  selected.account,
+                  model,
+                  serviceTier,
+                ))
             ) {
               if (pacing !== null) {
                 this.releasePacing(selected.account.id, pacing);
@@ -2464,6 +2697,12 @@ export class AccountPoolHub {
               await this.discardUpstream(upstream, false);
               signal.throwIfAborted();
               this.recordModelRejection(selected.account, model);
+
+              if (bot)
+                return adapter.errorResponse(
+                  403,
+                  "The approved account rejected the selected model.",
+                );
               break;
             }
           }
@@ -3857,6 +4096,7 @@ export function createHub(options: {
   maxAffinityBindings?: number;
   getParentRoute?: () => ParentPool | null;
   isActorAuthorized?: HubOptions["isActorAuthorized"];
+  resolveBotRoute?: HubOptions["resolveBotRoute"];
   onAccountsChanged?: () => void;
   onUpstreamError?: (provider: PoolProvider, error: unknown) => void;
   onUpstreamDiagnostic?: HubOptions["onUpstreamDiagnostic"];
@@ -3875,6 +4115,7 @@ export function createHub(options: {
   ]);
 
   return new AccountPoolHub({
+    resolveBotRoute: options.resolveBotRoute,
     codexUsageUrl: options.codexUsageUrl ?? DEFAULT_CODEX_USAGE_URL,
     telemetry: options.telemetry,
     accounts: options.accounts,

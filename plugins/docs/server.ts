@@ -1,4 +1,5 @@
 import { proposalSchema, type Proposal } from "./proposals.js";
+import { createHash } from "node:crypto";
 import { watch } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -305,6 +306,10 @@ type SyncFile = z.infer<typeof syncSnapshotEntrySchema>;
 type OpenerSource = z.infer<typeof openerSourceSchema>;
 
 export const docsRpcContract = defineRpcContract({
+  proposalDestination: {
+    input: z.strictObject({ vaultId: z.string().min(1) }),
+    output: z.strictObject({ audience: z.string(), revision: z.string() }),
+  },
   readProposal: {
     input: z.object({ vaultId: vaultIdSchema, path: vaultPathSchema }).strict(),
     output: proposalSchema.nullable(),
@@ -317,6 +322,10 @@ export const docsRpcContract = defineRpcContract({
         content: z.string(),
         expectedSha256: z.string().min(1),
         expectedVersion: z.number().int().positive().nullable(),
+        expectedDestination: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/u)
+          .optional(),
       })
       .strict(),
     output: proposalSchema,
@@ -1856,7 +1865,41 @@ export default async function plugin(
     };
   }
 
+  function proposalDestination(vaultId: string) {
+    const vault = getVault(vaultId);
+
+    const members = api.experimental_team
+      ?.listMembers()
+      .map(({ userId, membershipGeneration, handle, role }) => ({
+        userId,
+        membershipGeneration,
+        handle,
+        role,
+      }))
+      .sort((a, b) => a.userId.localeCompare(b.userId));
+
+    if (
+      !members?.length ||
+      !members.some((m) => m.role === "owner") ||
+      members.some((m) => !m.handle.trim())
+    )
+      throw new Error("Cannot verify the Docs audience.");
+
+    return {
+      audience:
+        vault.name +
+        " · Workspace members " +
+        members.map((m) => "@" + m.handle).join(", "),
+      revision: createHash("sha256")
+        .update(JSON.stringify([vault, members]))
+        .digest("hex"),
+    };
+  }
+
   const handlers: PluginRpcHandlers<typeof docsRpcContract> = {
+    async proposalDestination(input) {
+      return proposalDestination(input.vaultId);
+    },
     async readProposal(input) {
       return readProposal(getVault(input.vaultId).id, input.path);
     },
@@ -1882,6 +1925,14 @@ export default async function plugin(
             "The document changed. Read it again before proposing changes.",
           );
         }
+
+        if (
+          input.expectedDestination !== undefined &&
+          proposalDestination(vaultId).revision !== input.expectedDestination
+        )
+          throw new Error(
+            "The Docs audience or vault changed. Review the proposal again.",
+          );
 
         return saveProposal({
           vaultId,

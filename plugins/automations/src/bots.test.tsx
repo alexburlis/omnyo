@@ -360,6 +360,82 @@ describe("Bots navPanel and BotsSidebar", () => {
     expect(typeof panel?.experimental_sidebar).toBe("function");
   });
 
+  it("refreshes the held run in place while the host confirms a stop", async () => {
+    const Sidebar = loadedApp.navPanels.find(
+      (entry) => entry.id === "automations",
+    )!.experimental_sidebar!;
+
+    const run: NonNullable<BotsListResponse["protectedRuns"]>[number] = {
+      requestId: "operation",
+      assignmentId: "Review",
+      projectId: "proj_1",
+      mode: "unattended",
+      lastContact: 1000,
+      state: { phase: "running" },
+      route: {
+        hostId: "Mac",
+        environment: "/work",
+        providerId: "codex",
+        model: "review",
+        reasoningLevel: "high",
+        tools: ["read"],
+        permissionMode: "accept-edits",
+      },
+      usage: {
+        assignment: { used: 1, limit: 2 },
+        workspace: { used: 2, limit: 6 },
+        zone: "Europe/Berlin",
+        resetAt: 10000,
+        elapsedMs: 500,
+        paused: false,
+        reads: 1,
+        children: 0,
+        turns: 1,
+        upkeep: 0,
+      },
+    };
+
+    const pause = vi.fn(async () => {
+      run.state = { phase: "stopping" };
+      run.usage.paused = true;
+
+      return null;
+    });
+
+    renderSlot(
+      { component: Sidebar },
+      { subPath: "", onNavigate: vi.fn() },
+      {
+        projectScope: { projectId: "proj_1" },
+        sidebarThreads: { projects: [], threads: [], sections: [] },
+        rpc: {
+          bots_list: async () =>
+            botsListResponseSchema.parse({
+              sources: [],
+              bots: [],
+              protectedRuns: [run],
+            }),
+          bots_pause: pause,
+        },
+      },
+    );
+
+    const button = await screen.findByRole("button", {
+      name: /Pause and request stop for Review/,
+    });
+
+    expect(screen.queryByText(/No bots in/)).toBeNull();
+    fireEvent.click(button);
+    await screen.findByText(/Waiting for stop confirmation/);
+    expect(pause).toHaveBeenCalledOnce();
+    expect(screen.getAllByRole("meter")).toHaveLength(2);
+    run.state = { phase: "terminal", outcome: "stopped" };
+    window.dispatchEvent(new Event("focus"));
+    await screen.findByText(/Stop confirmed/);
+    expect(screen.getAllByRole("meter")).toHaveLength(2);
+    expect(screen.queryByText(/Waiting for stop confirmation/)).toBeNull();
+  });
+
   it("renders sections, red source errors, empty state, and click modifiers", async () => {
     const panel = loadedApp.navPanels.find(
       (entry) => entry.id === "automations",

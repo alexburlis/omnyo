@@ -1,3 +1,13 @@
+import {
+  createTeamHandoffPort,
+  teamHandoffPolicy,
+} from "../interactions/team-handoff-port.js";
+import { BUNDLED_MARKETPLACE_NAME } from "../plugin-catalog/bundled-marketplace-paths.js";
+import { builtinPluginSource } from "./builtin-registry.js";
+import { BotLedger } from "../threads/bot-ledger.js";
+import { ApiError } from "../../errors.js";
+import { closedBotSubmissions } from "../threads/bot-guard.js";
+import { workAssignmentCore } from "../threads/work-assignments.js";
 import { diagnosticRunningReadFetch } from "../system/running-read-diagnostics.js";
 import { isPerformanceDiagnosticsEnabled } from "../system/performance-diagnostics.js";
 import {
@@ -34,8 +44,12 @@ import Database from "better-sqlite3";
 import { CronExpressionParser } from "cron-parser";
 import {
   deletePluginKvValue,
+  getInstalledPlugin,
+  getPluginArtifact,
+  nativeSessionExclusions,
   getPluginKvValue,
   getHost,
+  isPrivateBotThread,
   getThread,
   getTeamMember,
   listPluginKvKeys,
@@ -329,6 +343,7 @@ type PluginSettingsListener = (
 ) => void;
 
 export interface PluginApiHandle {
+  handoffPolicy?: import("../threads/bot-ledger.js").ResolveBotPolicy;
   api: PluginApi;
   disposeHooks: Array<() => void | Promise<void>>;
 
@@ -784,6 +799,28 @@ function createStagedRegistrations<
 const PLUGIN_HOST_CALL_MAX_TIMEOUT_MS = 30 * 60_000;
 
 export function createPluginApi(options: {
+  teamPoolRoute?: import("../threads/team-bot-coordinator.js").TeamBotExecution["poolRoute"];
+  teamHandoffs?:
+    | import("../interactions/team-handoff-port.js").TeamHandoffExecution
+    | undefined;
+  teamBots?:
+    | ReturnType<
+        typeof import("../threads/team-bot-coordinator.js").createTeamBotCoordinator
+      >
+    | undefined;
+  botSources?: PluginApi["experimental_botSources"];
+  investigations?:
+    | ReturnType<
+        typeof import("../threads/pr-investigation-service.js").createInvestigationService
+      >
+    | undefined;
+  privateAsk?:
+    | ReturnType<
+        typeof import("../threads/private-ask.js").createPrivateAskRuntime
+      >
+    | undefined;
+  verifiedBuild?: () => string | null;
+  connectorReady?: () => boolean;
   githubApp?: import("../github-app/provider.js").GitHubAppTokenProvider;
   pluginId: string;
   logger: ServerLogger;
@@ -1551,6 +1588,17 @@ export function createPluginApi(options: {
   const server: PluginServerApi = {
     ...(githubApp && {
       experimental_githubApp: {
+        ...(githubApp.events && {
+          events: async (
+            cursor: import("@omnyo/server-contract").GitHubWakeCursor | null,
+          ) => {
+            assertLive();
+            const page = await githubApp.events!(cursor);
+            assertLive();
+
+            return page;
+          },
+        }),
         status: () => {
           assertLive();
 
@@ -1981,8 +2029,420 @@ export function createPluginApi(options: {
     register: aiServiceRegistrations.register,
   };
 
+  function verifiedRegistration(expected: string) {
+    assertLive();
+    const current = getInstalledPlugin(db, pluginId);
+    const build = options.verifiedBuild?.();
+
+    if (
+      !isActive() ||
+      !build ||
+      !current?.enabled ||
+      pluginId !== expected ||
+      current.sourceKind !== "builtin" ||
+      !current.sourceBuiltinName ||
+      current.source !== builtinPluginSource(current.sourceBuiltinName) ||
+      (current.provenance !== "builtin" &&
+        !(
+          current.provenance === "catalog" &&
+          current.catalogMarketplaceName === BUNDLED_MARKETPLACE_NAME &&
+          current.catalogEntryId === current.sourceBuiltinName
+        ))
+    )
+      throw new ApiError(
+        403,
+        "bot_policy_hold",
+        "Verified plugin and caller required",
+      );
+
+    if (current.activeArtifactId !== null) {
+      const artifact = getPluginArtifact(db, current.activeArtifactId);
+
+      if (
+        artifact?.pluginId !== pluginId ||
+        artifact.sourceKind !== "builtin" ||
+        artifact.validationResult !== "valid" ||
+        !artifact.contentHash
+      )
+        throw new ApiError(
+          403,
+          "bot_policy_hold",
+          "Plugin build could not be verified",
+        );
+    }
+
+    return { current, build };
+  }
+
+  let botOwnerBound = false;
+
+  function verifiedTeamBuild() {
+    return isActive() && options.verifiedBuild?.()
+      ? verifiedRegistration(pluginId).build
+      : null;
+  }
+
+  function verifiedCaller(expected: string) {
+    const { current, build } = verifiedRegistration(expected);
+    const caller = checkedCaller();
+
+    if (!caller?.user)
+      throw new ApiError(403, "bot_policy_hold", "Verified caller required");
+
+    return {
+      userId: caller.user.userId,
+      actor: JSON.stringify([
+        pluginId,
+        caller.user.userId,
+        current.activeArtifactId,
+        current.installedAt,
+        build,
+        caller.membershipGeneration,
+      ]),
+    };
+  }
+
+  const botLedger = new BotLedger(db, () => ({
+    kind: "held",
+    reason: "Protected execution unavailable",
+  }));
+
+  const { botSources } = options;
+  let activateInvestigation: (() => void) | undefined;
+  let activateWork: (() => void) | undefined;
+
   const api: PluginApi = {
+    ...(options.investigations &&
+      ["automations", "tasks", "workspace-github"].includes(pluginId) && {
+        experimental_investigations: options.investigations.bind(
+          pluginId,
+          () => api,
+          () => verifiedRegistration(pluginId),
+          () => verifiedCaller(pluginId),
+          (activate) => {
+            assertLive();
+
+            if (isActive() || activateInvestigation)
+              throw new Error(
+                "Register investigations once during initialization.",
+              );
+            activateInvestigation = activate;
+          },
+        ),
+      }),
+    ...(botSources && {
+      experimental_botSources: {
+        ...(botSources.registerLunaSource && {
+          registerLunaSource(read) {
+            assertLive();
+
+            if (isActive())
+              throw new Error("Register Luna sources during setup.");
+            botSources.registerLunaSource!(read);
+          },
+        }),
+        ...(botSources.luna && {
+          luna: {
+            workspace: botSources.luna.workspace,
+            inspect(project, source, ctx) {
+              const caller = checkedCaller();
+
+              if (
+                caller?.surface !== "app" ||
+                caller.user?.role !== "owner" ||
+                caller.signal !== ctx.experimental_signal ||
+                caller.user.userId !== ctx.experimental_callerUser?.userId ||
+                !options.verifiedBuild?.()
+              )
+                return null;
+
+              return botSources.luna!.inspect(project, source, ctx);
+            },
+          },
+        }),
+        ...(botSources.maintenanceMemory && {
+          maintenanceMemory: botSources.maintenanceMemory,
+        }),
+        ...(botSources.workers && { workers: botSources.workers }),
+        ...(botSources.suggestions && { suggestions: botSources.suggestions }),
+        ...(botSources.evidence && { evidence: botSources.evidence }),
+        ...(botSources.registerWorkProfiles && {
+          registerWorkProfiles(read) {
+            assertLive();
+
+            if (isActive())
+              throw new Error("Work profiles must register during setup.");
+            botSources.registerWorkProfiles!(read);
+          },
+        }),
+        ...(botSources.registerWorkFindings && {
+          registerWorkFindings(issuer) {
+            assertLive();
+
+            if (isActive())
+              throw new Error("Work findings must register during setup.");
+            botSources.registerWorkFindings!(issuer);
+          },
+        }),
+        ...(botSources.workPublication && {
+          workPublication: botSources.workPublication,
+        }),
+        registerPrivatePool(pool) {
+          assertLive();
+
+          if (isActive() || !botSources.registerPrivatePool)
+            throw new Error(
+              "Register the private account owner during initialization.",
+            );
+          botSources.registerPrivatePool(pool);
+        },
+        registerGrantVerifier(verify) {
+          assertLive();
+
+          if (isActive() || !botSources.registerGrantVerifier)
+            throw new Error(
+              "Register the bot grant owner during initialization.",
+            );
+          botSources.registerGrantVerifier(verify);
+        },
+        ...(botSources.githubWatch && {
+          githubWatch: {
+            grants(principal, repo, number, operation) {
+              assertLive();
+
+              return isActive()
+                ? botSources.githubWatch!.grants(
+                    principal,
+                    repo,
+                    number,
+                    operation,
+                  )
+                : [];
+            },
+            current(grant) {
+              assertLive();
+
+              return isActive() && botSources.githubWatch!.current(grant);
+            },
+          },
+        }),
+        ...(botSources.learningRegistration && {
+          learningRegistration() {
+            verifiedRegistration("automations");
+
+            return botSources.learningRegistration!();
+          },
+        }),
+        ...(botSources.knowledge && {
+          knowledge: {
+            ready: () => isActive() && botSources.knowledge!.ready(),
+            assignments(workspaceId, principalId, assignmentId) {
+              verifiedRegistration("memory");
+
+              return botSources.knowledge!.assignments(
+                workspaceId,
+                principalId,
+                assignmentId,
+              );
+            },
+            protectedThread(id) {
+              verifiedRegistration("memory");
+
+              return botSources.knowledge!.protectedThread(id);
+            },
+            request(id) {
+              verifiedRegistration("memory");
+
+              return botSources.knowledge!.request(id);
+            },
+            privateCheck(key) {
+              verifiedRegistration("memory");
+
+              return botSources.knowledge!.privateCheck?.(key) ?? null;
+            },
+            registerReflection(owner) {
+              assertLive();
+
+              if (
+                isActive() ||
+                pluginId !== "memory" ||
+                !botSources.knowledge!.registerReflection
+              )
+                throw new Error("Register Memory during initialization.");
+              botSources.knowledge!.registerReflection(owner);
+            },
+            registerPrivateRecall(...handlers) {
+              assertLive();
+
+              if (isActive() || pluginId !== "memory")
+                throw new Error("Register Memory during initialization.");
+              botSources.knowledge!.registerPrivateRecall(...handlers);
+            },
+            readerOwner(call) {
+              verifiedRegistration("memory");
+
+              return botSources.knowledge!.readerOwner(call);
+            },
+            selection(owner, projectId, span) {
+              verifiedRegistration("memory");
+
+              return (
+                botSources.knowledge!.selection?.(owner, projectId, span) ??
+                null
+              );
+            },
+          },
+        }),
+        registerReader(reader, watch, knowledge) {
+          assertLive();
+
+          if (isActive())
+            throw new Error(
+              "Register the bot read owner during initialization.",
+            );
+          botSources.registerReader(reader, watch, knowledge);
+        },
+        read(request) {
+          assertLive();
+
+          if (!isActive())
+            throw new Error("Bot reads require an active plugin.");
+
+          return botSources.read(request);
+        },
+        checkScope(scope) {
+          assertLive();
+
+          return isActive() ? botSources.checkScope(scope) : "host-unavailable";
+        },
+        activeGrantSession(principalId, sessionId) {
+          assertLive();
+
+          return (
+            isActive() && botSources.activeGrantSession(principalId, sessionId)
+          );
+        },
+        register(adapter) {
+          assertLive();
+
+          if (isActive())
+            throw new Error("Register bot sources during initialization.");
+          botSources.register(adapter);
+        },
+        inspect(id, minimumVersion) {
+          assertLive();
+
+          if (!isActive())
+            throw new Error("Bot sources require an active plugin.");
+
+          return botSources.inspect(id, minimumVersion);
+        },
+      },
+    }),
+    ...(pluginId === "account-pool"
+      ? {
+          experimental_botRoute(sessionId: string) {
+            assertLive();
+
+            const route =
+              options.teamPoolRoute?.(sessionId) ??
+              options.privateAsk?.route(sessionId) ??
+              botLedger.poolRoute(sessionId);
+
+            if (route) verifiedRegistration("account-pool");
+
+            return route;
+          },
+        }
+      : {}),
+    ...(pluginId === "automations"
+      ? {
+          experimental_botRuns: {
+            list(projectId: string | null) {
+              if (checkedCaller()?.user?.role !== "owner") return [];
+
+              return botLedger.status(
+                verifiedCaller("automations").actor,
+                projectId,
+              );
+            },
+            pause(requestId: string) {
+              if (checkedCaller()?.user?.role !== "owner")
+                throw new ApiError(
+                  403,
+                  "bot_policy_hold",
+                  "Open Bots to pause a run",
+                );
+              botLedger.pause(
+                requestId,
+                (id) => {
+                  if (options.privateAsk?.stop(id)) return;
+                  throw new ApiError(
+                    409,
+                    "bot_policy_hold",
+                    "Stop requested. The host has not confirmed it.",
+                  );
+                },
+                verifiedCaller("automations").actor,
+              );
+            },
+          },
+          experimental_botSubmissions:
+            options.privateAsk?.bind(
+              () => {
+                const active = checkedCaller();
+
+                if (active?.surface !== "app" || active.user?.role !== "owner")
+                  throw new Error("Open private Ask from the owner app.");
+
+                return verifiedCaller("automations");
+              },
+              undefined,
+              (userId, sessionId) => {
+                const { current, build } = verifiedRegistration("automations");
+
+                if (!botSources?.activeGrantSession(userId, sessionId))
+                  throw new Error("Review the original schedule grant.");
+
+                return {
+                  userId,
+                  actor: JSON.stringify([
+                    pluginId,
+                    userId,
+                    current.activeArtifactId,
+                    current.installedAt,
+                    build,
+                    "schedule",
+                    sessionId,
+                  ]),
+                };
+              },
+            ) ??
+            closedBotSubmissions(
+              botLedger,
+              () => verifiedCaller("automations").actor,
+            ),
+        }
+      : {}),
+    ...(pluginId === "omnyo--chat-importer"
+      ? {
+          experimental_nativeExclusions(hostId: string) {
+            const { userId } = verifiedCaller("omnyo--chat-importer");
+
+            if (getHost(db, hostId)?.ownerUserId !== userId)
+              throw new ApiError(
+                403,
+                "host_execution_forbidden",
+                "Host owner required",
+              );
+
+            return [...nativeSessionExclusions(db, hostId, userId)];
+          },
+        }
+      : {}),
     pluginId,
+    experimental_connectorReady: () =>
+      isActive() && options.connectorReady?.() === true,
     log,
     experimental_reportError(error, report) {
       assertLive();
@@ -2028,6 +2488,71 @@ export function createPluginApi(options: {
     server,
     hosts,
     experimental_team: {
+      ...(options.teamBots &&
+        pluginId === "memory" && {
+          registerBotMemory(facts: import("@omnyo/plugin-sdk").TeamFacts) {
+            assertLive();
+
+            if (isActive() || botOwnerBound)
+              throw new Error("Invalid Team memory owner.");
+            botOwnerBound = true;
+
+            return options.teamBots!.registerMemory(verifiedTeamBuild, facts);
+          },
+        }),
+      ...(options.teamBots &&
+        pluginId === "team-chat" && {
+          bots: options.teamBots.forChat(verifiedTeamBuild),
+        }),
+      ...(options.teamBots &&
+        pluginId === "automations" && {
+          ...(options.teamHandoffs && {
+            protectedHandoffs: createTeamHandoffPort(
+              db,
+              options.teamHandoffs,
+              options.teamBots.handoffPeer,
+              verifiedTeamBuild,
+            ),
+          }),
+          registerBotOwner(owner: import("@omnyo/plugin-sdk").TeamBotOwner) {
+            assertLive();
+
+            if (isActive() || botOwnerBound)
+              throw new Error("Invalid Team Chat grant owner.");
+            botOwnerBound = true;
+
+            return options.teamBots!.register(verifiedTeamBuild, owner);
+          },
+        }),
+      ...(botSources?.workPublication && pluginId === "tasks"
+        ? {
+            workAssignments: workAssignmentCore(
+              options.db,
+              () => {
+                assertLive();
+
+                if (isActive()) verifiedRegistration("tasks");
+              },
+              (run) => {
+                assertLive();
+
+                if (isActive() || activateWork)
+                  throw new Error("Register Work during setup.");
+                activateWork = run;
+              },
+            ),
+          }
+        : {}),
+      threadKind(threadId) {
+        assertLive();
+        const thread = getThread(options.db, threadId);
+
+        if (!thread || thread.deletedAt !== null) return null;
+
+        return isPrivateBotThread(options.db, threadId)
+          ? "protected"
+          : "ordinary";
+      },
       listMembers() {
         assertLive();
 
@@ -2044,7 +2569,18 @@ export function createPluginApi(options: {
       getThreadOwnerUserId(threadId) {
         assertLive();
 
-        return getThread(options.db, threadId)?.ownerUserId ?? null;
+        const thread = getThread(options.db, threadId);
+
+        if (thread?.protectionDigest || thread?.protectionScopeJson) {
+          if (
+            pluginId !== "account-pool" ||
+            options.privateAsk?.route(threadId)?.kind !== "included"
+          )
+            return null;
+          verifiedRegistration("account-pool");
+        }
+
+        return thread?.ownerUserId ?? null;
       },
     },
     experimental_aiServices,
@@ -2074,6 +2610,15 @@ export function createPluginApi(options: {
 
   return {
     api,
+    ...(options.teamBots &&
+      pluginId === "automations" &&
+      options.teamHandoffs && {
+        handoffPolicy: teamHandoffPolicy(
+          options.teamHandoffs,
+          options.teamBots.handoffPeer,
+          verifiedTeamBuild,
+        ),
+      }),
     disposeHooks,
     installHandlers,
     settings: settingsRecord,
@@ -2116,6 +2661,8 @@ export function createPluginApi(options: {
       providerRegistrations.flush();
       aiServiceRegistrations.flush();
       lifecyclePhase = "active";
+      activateWork?.();
+      activateInvestigation?.();
 
       const cliWarning = cliRecord.registration
         ? pluginCliCollisionWarning(pluginId, cliRecord.registration.name)

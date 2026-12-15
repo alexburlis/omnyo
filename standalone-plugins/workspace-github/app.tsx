@@ -46,6 +46,8 @@ import {
 import { assertNever } from "./assert-never.js";
 import type { githubRpcContract } from "./server.js";
 import { useGithubNeedsYouItems } from "./needs-you.js";
+import { MentionInspector } from "./components/mention-card.js";
+import { BotDraftInspector } from "./components/bot-draft.js";
 import { EmptyState } from "./components/empty-state.js";
 import {
   GitHubAppDisconnectedBanner,
@@ -722,7 +724,10 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
 
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
 
-      if (target instanceof HTMLElement && target.closest("[role='dialog'],[role='menu']") !== null)
+      if (
+        target instanceof HTMLElement &&
+        target.closest("[role='dialog'],[role='menu'],[data-private-checks]") !== null
+      )
         return;
 
       if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -891,7 +896,8 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   if (route.view === "pull") {
     inspector = (
       <PullInspector
-        key={activeKey}
+        key={activeKey + ":" + (route.taskId ?? "")}
+        taskId={route.taskId}
         repo={route.repo}
         number={route.number}
         navigation={navigation}
@@ -1123,6 +1129,20 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
           ref={inspectorRef}
           tabIndex={-1}
         >
+          {status?.mentionDraftsEnabled && (route.view === "pull" || route.view === "issue") && (
+            <MentionInspector
+              key={activeKey}
+              target={{
+                repo: route.repo,
+                kind: route.view === "pull" ? "pr" : "issue",
+                number: route.number,
+              }}
+              refresh={refresh}
+            />
+          )}
+          {status?.botDraftsEnabled && route.view === "pull" && (
+            <BotDraftInspector key={activeKey} repo={route.repo} number={route.number} />
+          )}
           {inspector}
         </div>
       </div>

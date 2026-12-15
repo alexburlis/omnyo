@@ -10,10 +10,12 @@ import {
   WorkflowImportQueue,
   parseWorkflowImportLink,
   readWorkflowImportFile,
+  readOrcaRole,
   workflowImportDestination,
 } from "./workflow-import.js";
 import {
   TAKE_WORKFLOW_IMPORT_CHANNEL,
+  READ_ORCA_ROLE_CHANNEL,
   WORKFLOW_IMPORT_READY_CHANNEL,
 } from "./workflow-import-ipc.js";
 import type { WorkflowImportReference } from "@omnyo/desktop-contract";
@@ -922,6 +924,21 @@ async function showAboutDialog(): Promise<void> {
   }
 }
 
+function desktopUpdateRuntime(): PrivateDesktopUpdateRuntime {
+  return resolvePrivateDesktopUpdateRuntime({
+    targetKind: serverTargetStore?.getTarget().kind,
+    currentRuntime:
+      currentRuntime === null
+        ? null
+        : {
+            ownership: currentRuntime.ownership,
+            child: currentRuntime.appProcess?.childProcess ?? null,
+            serverUrl: currentRuntime.serverUrl,
+          },
+    builtinDataDir,
+  });
+}
+
 function getCurrentDesktopInfo(): OmnyoDesktopInfo | null {
   const info = desktopAutoUpdateService?.getInfo() ?? null;
 
@@ -929,8 +946,16 @@ function getCurrentDesktopInfo(): OmnyoDesktopInfo | null {
     return null;
   }
 
+  const runtime = desktopUpdateRuntime();
+
   return {
     ...info,
+    updateImpact:
+      runtime.kind === "owned"
+        ? "server-restart"
+        : runtime.kind === "remote-only" && serverTargetStore !== null
+          ? "desktop-only"
+          : undefined,
     serverDaemonLogsAvailable: shouldEnableServerDaemonLogsMenu(),
   };
 }
@@ -3954,18 +3979,68 @@ async function runDesktopApp(): Promise<void> {
   });
 
   for (const argument of process.argv.slice(1)) acceptImportArgument(argument);
-  ipcMain.handle(TAKE_WORKFLOW_IMPORT_CHANNEL, (event) => {
-    if (
-      !omnyoAppLoaded ||
-      workflowImportServerUrl === null ||
-      !isTrustedApplicationIpcSender(event, applicationIpcSenderOptions) ||
-      event.sender.getURL() !==
-        workflowImportDestination(workflowImportServerUrl)
-    )
-      return null;
 
-    return workflowImports.take();
-  });
+  const atWorkflowImport = (event: IpcMainInvokeEvent) =>
+    omnyoAppLoaded &&
+    workflowImportServerUrl !== null &&
+    isTrustedApplicationIpcSender(event, applicationIpcSenderOptions) &&
+    event.sender.getURL() ===
+      workflowImportDestination(workflowImportServerUrl);
+
+  ipcMain.handle(TAKE_WORKFLOW_IMPORT_CHANNEL, (event) =>
+    atWorkflowImport(event) ? workflowImports.take() : null,
+  );
+
+  const selectedRoots = new WeakMap<
+    IpcMainInvokeEvent["sender"],
+    { id: string; path: string; expires: number }
+  >();
+
+  ipcMain.handle(
+    READ_ORCA_ROLE_CHANNEL,
+    async (event, selectionId: unknown) => {
+      if (!atWorkflowImport(event)) return null;
+      let selected = selectedRoots.get(event.sender);
+
+      if (selectionId === undefined) {
+        const parent = BrowserWindow.fromWebContents(event.sender);
+
+        if (!parent) return null;
+
+        const result = await dialog.showOpenDialog(parent, {
+          title: "Choose an Orca folder to read SOUL.md",
+          properties: ["openDirectory", "dontAddToRecent"],
+        });
+
+        if (result.canceled || !result.filePaths[0] || !atWorkflowImport(event))
+          return null;
+        selected = {
+          id: randomUUID(),
+          path: result.filePaths[0],
+          expires: Date.now() + 600000,
+        };
+        selectedRoots.set(event.sender, selected);
+      } else if (
+        !selected ||
+        selectionId !== selected.id ||
+        Date.now() >= selected.expires
+      ) {
+        throw new Error("Select the Orca folder again.");
+      }
+
+      try {
+        const text = await readOrcaRole(selected.path);
+
+        return atWorkflowImport(event)
+          ? { selectionId: selected.id, text }
+          : null;
+      } catch {
+        throw new Error(
+          "Choose a folder with a plain UTF-8 SOUL.md up to 256 KiB.",
+        );
+      }
+    },
+  );
   app.on("second-instance", (_event, argv) => {
     for (const argument of argv.slice(1)) acceptImportArgument(argument);
 
@@ -4368,20 +4443,7 @@ async function runDesktopApp(): Promise<void> {
       journalPath: join(userDataPath, "private-update-handoff.json"),
       currentVersion: () => updaterCurrentVersion,
       protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-      runtime(): PrivateDesktopUpdateRuntime {
-        return resolvePrivateDesktopUpdateRuntime({
-          targetKind: serverTargetStore?.getTarget().kind,
-          currentRuntime:
-            currentRuntime === null
-              ? null
-              : {
-                  ownership: currentRuntime.ownership,
-                  child: currentRuntime.appProcess?.childProcess ?? null,
-                  serverUrl: currentRuntime.serverUrl,
-                },
-          builtinDataDir,
-        });
-      },
+      runtime: desktopUpdateRuntime,
       async inspectArtifact() {
         if (desktopAutoUpdateService === null)
           throw new Error("Private update is unavailable");

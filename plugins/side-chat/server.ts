@@ -1,4 +1,10 @@
 import { defineRpcContract, type PluginApi } from "@omnyo/plugin-sdk";
+import {
+  selections,
+  selectionMigration,
+  selectionSchema,
+  type SelectionCore,
+} from "./selection.js";
 import { z } from "zod";
 
 export const REPLY_SEED_PREFIX =
@@ -75,19 +81,41 @@ export const sideChatRpcContract = defineRpcContract({
         sourceThreadId: z.string().trim().min(1),
         sourceSeqEnd: z.number().int().nonnegative().optional(),
         anchorText: z.string(),
+        protectedReply: z.literal(true).optional(),
       })
       .strict(),
-    output: z.object({ threadId: z.string() }).strict(),
+    output: z.union([
+      z.strictObject({ threadId: z.string() }),
+      z.strictObject({ selectionKey: z.string() }),
+    ]),
+  },
+  privateSelection: {
+    input: z.strictObject({
+      operationKey: z.uuid(),
+      question: z.string().min(1).max(4000).optional(),
+    }),
+    output: selectionSchema,
   },
 });
 
-export default async function plugin(api: PluginApi) {
+export default async function plugin(
+  api: PluginApi,
+  services: { selection?: SelectionCore } = {},
+) {
   const db = api.storage.database();
   api.storage.migrate(db, [
     `CREATE TABLE cleanup_candidates (thread_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, due_at INTEGER NOT NULL);
      CREATE INDEX cleanup_candidates_due_idx ON cleanup_candidates(due_at);
      CREATE TABLE cleanup_discovery (id INTEGER PRIMARY KEY);`,
+    selectionMigration,
   ]);
+  const directory = api.experimental_botSources?.workers;
+
+  const selection = selections(
+    db,
+    services.selection ??
+      (directory?.issuer === "side-chat" ? directory.selection : undefined),
+  );
 
   const enqueue = (threadId: string, createdAt: number) => {
     db.prepare(
@@ -110,7 +138,31 @@ export default async function plugin(api: PluginApi) {
   });
 
   api.rpc.register(sideChatRpcContract, {
-    async createSideChat({ sourceThreadId, sourceSeqEnd, anchorText }) {
+    privateSelection({ operationKey, question }, ctx) {
+      return selection.resolve(ctx, operationKey, question);
+    },
+    async createSideChat(
+      { sourceThreadId, sourceSeqEnd, anchorText, protectedReply },
+      ctx,
+    ) {
+      const kind = api.experimental_team?.threadKind?.(sourceThreadId);
+
+      if (kind === "protected") {
+        if (sourceSeqEnd === undefined || !anchorText.trim())
+          throw new Error("Select the text to ask about in the private chat.");
+
+        return {
+          selectionKey: await selection.review(
+            ctx,
+            sourceThreadId,
+            sourceSeqEnd,
+            anchorText,
+          ),
+        };
+      }
+
+      if (protectedReply || kind !== "ordinary")
+        throw new Error("Source chat unavailable.");
       const seedText = resolveReplySeedText(anchorText);
 
       const forkArgs = {
@@ -145,6 +197,8 @@ export default async function plugin(api: PluginApi) {
           throw error;
         }
 
+        if (api.experimental_team?.threadKind?.(sourceThreadId) !== "ordinary")
+          throw new Error("Source chat changed.");
         const fork = await api.sdk.threads.fork(forkArgs);
         enqueue(fork.id, fork.createdAt);
 

@@ -21,6 +21,10 @@ export function presentWorkPullRequest(
     headRef: approved ? pr.headRef : null,
     baseRef: approved ? pr.baseRef : null,
     mergedAt: approved ? pr.mergedAt : null,
+    mergeCommitSha:
+      approved && pr.state === "merged" ? pr.mergeCommitSha : null,
+    reviewSummary:
+      approved && pr.reviewSummary ? JSON.parse(pr.reviewSummary) : null,
     reviewDecision: approved ? pr.reviewDecision : null,
     fetchedAt: approved ? pr.fetchedAt : null,
     fetchError: approved ? pr.fetchError : null,

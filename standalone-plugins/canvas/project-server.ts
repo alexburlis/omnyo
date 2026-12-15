@@ -44,6 +44,26 @@ const mutationOptions = {
   input: { type: "string", required: true, stdin: true, description: "Operation JSON" },
 } as const;
 
+export function readLunaSection(current: ReturnType<ProjectService["get"]>, sectionId: string) {
+  if (
+    current.archivedAt !== null ||
+    !current.sections.some((section) => section.id === sectionId && section.archivedAt === null)
+  )
+    throw new CanvasError("Canvas not found");
+
+  const links = current.chats
+    .filter((chat) => chat.regionId === sectionId)
+    .map(({ threadId, state }) => ({ threadId, state }));
+
+  return {
+    projectId: current.projectId,
+    sectionId,
+    revision: current.revision,
+    observedAt: Date.now(),
+    links,
+  };
+}
+
 export function projectIntegration(
   api: PluginApi,
   service: CanvasService,
@@ -52,6 +72,34 @@ export function projectIntegration(
   access: CanvasAccess,
 ) {
   const projects = new ProjectService(api, service, sources, audience);
+  api.experimental_botSources?.registerLunaSource?.(({ projectId, kind, id }, context) =>
+    access.withCall(() => {
+      if (
+        kind !== "canvas" ||
+        !id ||
+        context.experimental_callerUser?.role !== "owner" ||
+        !context.experimental_humanActionContext?.ownerInteractive ||
+        context.callerSurface !== "app" ||
+        context.experimental_caller.kind !== "client" ||
+        context.experimental_signal.aborted
+      )
+        return null;
+      const actor = access.resolveActor({ kind: "rpc", context, allowPluginRead: false });
+      access.requireRead(actor, { projectId });
+      const current = projects.get(projectId);
+
+      if (
+        current.archivedAt !== null ||
+        !current.sections.some((s) => s.id === id && s.archivedAt === null)
+      )
+        return null;
+
+      return {
+        identity: JSON.stringify([projectId, id]),
+        project: () => readLunaSection(current, id),
+      };
+    }),
+  );
 
   function rpcBoard(input: BoardAddress): string {
     return projects.resolveBoard(
@@ -160,6 +208,11 @@ export function projectIntegration(
 
   const rpc: PluginRpcHandlers<typeof projectRpc> = {
     "project.get": (input) => projects.get(input.projectId),
+    "project.lunaSection": ({ projectId, sectionId }) => {
+      const current = projects.get(projectId);
+
+      return readLunaSection(current, sectionId);
+    },
     "project.section.create": (input) => {
       projects.createSection(human(input));
 

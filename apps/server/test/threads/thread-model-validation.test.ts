@@ -1,11 +1,14 @@
 import {
   getThreadExecutionOverride,
+  threads,
   listEvents,
   listThreadsWithPendingInteractionState,
   replaceStoredProviderModelCatalog,
 } from "@omnyo/db";
+import { eq } from "drizzle-orm";
 import { threadSchema, turnScope } from "@omnyo/domain";
 import { describe, expect, it } from "vitest";
+import { assertOrdinaryThread } from "../../src/services/threads/bot-guard.js";
 import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
 import { assertModelAllowedForProvider } from "../../src/services/threads/thread-execution-override.js";
 import { sendThreadMessage } from "../../src/services/threads/thread-send.js";
@@ -130,6 +133,39 @@ function workspace(harness: TestAppHarness) {
 }
 
 describe("thread model validation", () => {
+  it("rejects ordinary overrides before a protected continuation", () =>
+    withTestHarness(async (harness) => {
+      const { catalog, idleThread, post } = workspace(harness);
+      catalog(providerId, [listed]);
+      catalog(otherProvider, [foreign]);
+      const thread = idleThread();
+      harness.db
+        .update(threads)
+        .set({ protectionDigest: "protected" })
+        .where(eq(threads.id, thread.id))
+        .run();
+      const before = getThreadExecutionOverride(harness.db, thread.id);
+
+      const response = await post("/" + thread.id + "/send", {
+        model: foreign,
+        input: textInput("resume"),
+        mode: "auto",
+      });
+
+      expect(response.status).toBe(404);
+      expect(await response.text()).not.toContain(thread.id);
+      expect(() => assertOrdinaryThread(harness.db, thread.id)).toThrow(
+        expect.objectContaining({
+          status: 409,
+          body: expect.objectContaining({ code: "bot_policy_hold" }),
+        }),
+      );
+      expect(getThreadExecutionOverride(harness.db, thread.id)).toEqual(before);
+      expect(
+        listQueuedThreadCommands(harness, "turn.submit", thread.id),
+      ).toEqual([]);
+    }));
+
   const rejection = {
     code: "invalid_request",
     message: expect.stringContaining(

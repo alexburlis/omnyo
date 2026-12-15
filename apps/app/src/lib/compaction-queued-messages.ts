@@ -79,6 +79,7 @@ function waitsOnlyForCompaction(waitingOn: QueuedMessageWaitingOn | null) {
     case "host-offline":
     case "host-away":
     case "interaction":
+    case "bot-policy":
     case "server-update":
     case "superseded":
       return false;

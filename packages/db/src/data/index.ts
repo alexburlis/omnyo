@@ -1,4 +1,10 @@
 export {
+  isPrivateBotThread,
+  ordinaryThread,
+  mayReceiveThreadCallback,
+} from "./bot-thread-access.js";
+
+export {
   ALL_USERS_AUDIENCE,
   OWNER_AUDIENCE,
   audienceForEnvironment,
@@ -324,6 +330,9 @@ export {
 
 export {
   getPreparingEnvironment,
+  privateEnvironmentPrefix,
+  isPrivateEnvironment,
+  privateEnvironmentFilter,
   reserveEnvironment,
   updatePreparingEnvironment,
   listProviderLifecycleEnvironments,
@@ -686,6 +695,8 @@ export * from "./daemon-event-receipts.js";
 export * from "./submission-receipts.js";
 
 export * from "./native-thread-imports.js";
+
+export * from "./native-thread-writers.js";
 
 export * from "./thread-work.js";
 

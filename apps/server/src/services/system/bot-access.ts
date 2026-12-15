@@ -109,13 +109,43 @@ function setCookie(c: Context, value: string) {
   );
 }
 
+type ActionRequest = { get(key: string): unknown };
+
 const actions = new WeakMap<
-  Context,
+  ActionRequest,
   () => ExperimentalHumanActionContext | null
 >();
 
-export function humanActionContext(c: Context) {
+export function humanActionContext(c: ActionRequest) {
   return actions.get(c)?.() ?? null;
+}
+
+function storedSession(db: ServerAppDeps["db"], id: string) {
+  const row = db
+    .select()
+    .from(appSettingsValues)
+    .where(eq(appSettingsValues.key, PREFIX + id))
+    .get();
+
+  return row && sessionSchema.parse(JSON.parse(row.value));
+}
+
+export function activeBotGrantSession(
+  db: ServerAppDeps["db"],
+  principalId: string,
+  sessionId: string,
+) {
+  if (principalId !== LOCAL_OWNER_USER_ID) return false;
+  const entry = storedSession(db, sessionId);
+
+  return (
+    entry?.id === sessionId &&
+    entry.tier === "admin" &&
+    entry.expiresAt > Date.now() &&
+    entry.account ===
+      (getTeamMember(db, LOCAL_OWNER_USER_ID)?.relayUserId ??
+        LOCAL_OWNER_USER_ID)
+  );
 }
 
 export function createBotAccess(
@@ -128,6 +158,14 @@ export function createBotAccess(
   const installationKey = digest(
     JSON.stringify(["bot-access", deps.config.dataDir, localSession]),
   );
+
+  function ownerKey() {
+    const account =
+      getTeamMember(db, LOCAL_OWNER_USER_ID)?.relayUserId ??
+      LOCAL_OWNER_USER_ID;
+
+    return digest(JSON.stringify(["profile", installationKey, account]));
+  }
 
   const installation =
     (deps.config.appUrl ?? "Local Omnyo") + " · " + installationKey.slice(0, 8);
@@ -210,16 +248,6 @@ export function createBotAccess(
     };
   }
 
-  function stored(id: string) {
-    const row = db
-      .select()
-      .from(appSettingsValues)
-      .where(eq(appSettingsValues.key, PREFIX + id))
-      .get();
-
-    return row && sessionSchema.parse(JSON.parse(row.value));
-  }
-
   function finish(
     entry: Session,
     status: "declined" | "cancelled" | "revoked",
@@ -237,7 +265,7 @@ export function createBotAccess(
 
   function lookup(id: string): RecordState | undefined {
     const pending = transient.get(id);
-    const entry = pending?.entry ?? stored(id);
+    const entry = pending?.entry ?? storedSession(db, id);
 
     if (!entry) return undefined;
 
@@ -336,6 +364,7 @@ export function createBotAccess(
         return {
           sessionId: id,
           expiresAt,
+          ownerKey: ownerKey(),
           ownerInteractive: true,
           ownerAdminInteractive: tier === "admin",
         };
@@ -523,5 +552,5 @@ export function createBotAccess(
     } satisfies BotAccessState);
   }
 
-  return { handle, plugins, logout };
+  return { handle, plugins, logout, ownerKey };
 }

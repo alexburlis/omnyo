@@ -1,3 +1,5 @@
+export { runDiscovery, deliverDigest } from "./discovery/runtime.js";
+
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
@@ -7,6 +9,7 @@ import {
   type IdleTurnOutcome,
 } from "./agent-retry.js";
 import {
+  reviewedAction,
   closeAutomationRun,
   disableAutomationsForTargetThread,
   getAutomation,
@@ -599,7 +602,8 @@ export async function reconcileRunningAutomationRuns(
   const changedProjects = new Set<string>();
 
   for (const run of listRunningAutomationRuns(db)) {
-    if (run.runMode === "workflow") continue;
+    if (run.runMode === "workflow" || reviewedAction(db, run.id, true) !== null)
+      continue;
     const outcome = await reconcileOutcome(api, run);
 
     if (outcome === null) continue;

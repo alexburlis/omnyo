@@ -327,6 +327,19 @@ function answerMallory(socket: WebSocket, frame: Frame): void {
       return;
     }
 
+    if (frame.path === "/oversized") {
+      socket.send(
+        encodeFrame({
+          type: "close-stream",
+          streamId: frame.streamId,
+          code: 1009,
+          reason: "request body size limit exceeded",
+        }),
+      );
+
+      return;
+    }
+
     if (frame.path === "/bad-close") {
       socket.send(
         rawControlFrame(
@@ -419,6 +432,13 @@ describe("a tunnel client's invalid frames end only its own stream", () => {
     expect(await visit(shared, "mallory", "/override-type")).toEqual({
       status: 200,
       body: "",
+    });
+  });
+
+  it("distinguishes a request that cannot fit from a transient tunnel failure", async () => {
+    expect(await visit(shared, "mallory", "/oversized")).toMatchObject({
+      status: 413,
+      body: expect.stringContaining("request body size limit exceeded"),
     });
   });
 

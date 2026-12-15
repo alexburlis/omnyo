@@ -223,6 +223,7 @@ function downloadAsset(
   url: string,
   priority: RequestPriority,
   traceRequestFailure: boolean,
+  bypassCache: boolean,
 ) {
   if (downloaded.has(url)) return Promise.resolve<AssetDownload>("downloaded");
   let pending = downloading.get(url);
@@ -237,7 +238,7 @@ function downloadAsset(
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(), 10_000);
     pending = fetch(url, {
-      cache: "force-cache",
+      cache: bypassCache ? "reload" : "force-cache",
       priority,
       signal: controller.signal,
       ...(assetAttemptId === undefined
@@ -282,6 +283,7 @@ export async function downloadSplit(
   id: string,
   priority: RequestPriority = "low",
   traceRequestFailure = false,
+  bypassCache = false,
 ): Promise<SplitDownload> {
   const urls = splitAssetUrls(id);
 
@@ -289,7 +291,12 @@ export async function downloadSplit(
 
   const results = await Promise.all(
     urls.map(async (url) => {
-      const result = await downloadAsset(url, priority, traceRequestFailure);
+      const result = await downloadAsset(
+        url,
+        priority,
+        traceRequestFailure,
+        bypassCache,
+      );
 
       if (typeof result === "string") return result;
       const assetName = manifestAssetName(url);

@@ -16,6 +16,7 @@ import {
   type ThreadWorkSummary,
 } from "@omnyo/domain";
 import type { PluginThreadEventPayloads } from "@omnyo/plugin-sdk";
+import { setThreadWorkContributorStates } from "../../../src/services/threads/thread-work.js";
 import { insertOwnerInput } from "../../../src/services/inbox/store.js";
 import { setPluginThreadEventEmitter } from "../../../src/services/plugins/plugin-thread-events.js";
 import { compactThreadContext } from "../../../src/services/threads/dispatch-attempt.js";
@@ -176,6 +177,9 @@ async function publishTidyWork(
   threadId: string,
   kind: "external" | "postponed",
 ): Promise<void> {
+  const contributors = new Map([["tidy", true]]);
+  setThreadWorkContributorStates(world.harness.db, () => contributors);
+
   if (kind === "postponed") {
     const signals = await ownerRequest(world, `/threads/${threadId}/work`, {
       pluginId: "tidy",

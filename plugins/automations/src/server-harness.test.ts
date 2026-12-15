@@ -14,7 +14,14 @@ import {
   type FakePluginHost,
 } from "@omnyo/plugin-sdk/testing";
 import plugin from "./server.js";
+import { conditionRpc, eventRpc, sourceRpc } from "./bot-event-contract.js";
+import { suggestionContract } from "./bot-suggestion-contract.js";
+import { botAccessContract } from "./bot-access-contract.js";
+import { profileContract } from "./bot-profile-contract.js";
+import { botHomeContract } from "./bot-home-contract.js";
 import { openSeoRpcContract } from "./openseo-contract.js";
+import { profileRpcContract } from "./profile-contract.js";
+import { recipeContract } from "./recipe-rpc.js";
 import { workflowRpcContract } from "./workflow-contract.js";
 import { AutomationEnvStore } from "./env-secrets.js";
 import { createAutomationService } from "./service.js";
@@ -90,6 +97,16 @@ const THREAD_ID = "thr_target";
 const SECTION_ID = "sec_reviews";
 
 const rpcMethods = [
+  "bot_maintenance_check",
+  "botDiscovery",
+  "botUpkeep",
+  ...Object.keys(suggestionContract),
+  "bot_schedule_list",
+  "bot_schedule_preview",
+  "bot_schedule_confirm",
+  "bot_schedule_control",
+  "bot_workflow_verify",
+  "bot_workflow_text",
   "automations_overview",
   "automations_list",
   "automations_threadSchedules",
@@ -102,7 +119,15 @@ const rpcMethods = [
   "automations_run",
   "automations_runs",
   "bots_list",
-  ...Object.keys(workflowRpcContract),
+  "bots_pause",
+  ...Object.keys(botAccessContract),
+  ...Object.keys(conditionRpc),
+  ...Object.keys(eventRpc),
+  ...Object.keys(sourceRpc),
+  ...Object.keys(profileContract),
+  ...Object.keys(botHomeContract),
+  ...Object.keys({ ...workflowRpcContract, ...profileRpcContract }),
+  ...Object.keys(recipeContract),
   ...Object.keys(openSeoRpcContract),
 ].sort();
 
@@ -279,6 +304,63 @@ function signalKinds(host: FakePluginHost) {
 }
 
 describe("automations server plugin harness", () => {
+  it("keeps ordinary CLI workflow installs independent of owner-only profiles", async () => {
+    const host = await bootAutomationsPlugin();
+
+    try {
+      const payload = {
+        schemaVersion: 1,
+        revision: 1,
+        title: "CLI test",
+        description: "Plain workflow",
+        skills: [],
+        inputs: [],
+        trigger: { kind: "manual" },
+        flow: { kind: "script-requirement", description: "Supply locally" },
+      };
+
+      const review = await host.harness.runCli([
+        "workflow",
+        "inspect",
+        "--text",
+        JSON.stringify(payload),
+        "--json",
+      ]);
+
+      expect(review.exitCode).toBe(0);
+      const { reviewId, packageDigest } = JSON.parse(review.stdout ?? "");
+
+      const saved = await host.harness.runCli([
+        "workflow",
+        "import",
+        "--project",
+        PROJECT_ID,
+        "--review",
+        reviewId,
+        "--digest",
+        packageDigest,
+        "--request",
+        "plain",
+        "--json",
+      ]);
+
+      expect(saved.exitCode).toBe(0);
+      expect(JSON.parse(saved.stdout ?? "")).toMatchObject({
+        projectId: PROJECT_ID,
+        automationId: null,
+        package: payload,
+      });
+      expect(
+        host.api.storage
+          .database()
+          .prepare("SELECT * FROM profile_import_revisions")
+          .all(),
+      ).toEqual([]);
+    } finally {
+      await host.harness.dispose();
+    }
+  });
+
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -290,7 +372,7 @@ describe("automations server plugin harness", () => {
     expect(harness.registrations.cli?.name).toBe("automation");
     expect(
       harness.registrations.services.map((service) => service.name),
-    ).toEqual(["automation-sweep"]);
+    ).toEqual(["bot-event-sweep", "automation-sweep"]);
     expect(harness.registrations.threadEventHandlers).toMatchObject({
       "thread.idle": 1,
       "thread.failed": 1,
@@ -2552,23 +2634,26 @@ describe("automations server plugin harness", () => {
       );
       primaryHostId = "host_fake";
       await vi.advanceTimersByTimeAsync(60_000);
-      await vi.waitFor(async () => {
-        const { runs } = await harness.callRpcParsed(
-          "automations_runs",
-          {
-            projectId: PROJECT_ID,
-            automationId: automation.id,
-          },
-          { schema: automationRunListResponseSchema },
-        );
+      await vi.waitFor(
+        async () => {
+          const { runs } = await harness.callRpcParsed(
+            "automations_runs",
+            {
+              projectId: PROJECT_ID,
+              automationId: automation.id,
+            },
+            { schema: automationRunListResponseSchema },
+          );
 
-        expect(runs[0]).toMatchObject({
-          status: "succeeded",
-          output: expect.stringMatching(/(?:^|\n)late enrollment OK$/),
-          exitCode: 0,
-          error: null,
-        });
-      });
+          expect(runs[0]).toMatchObject({
+            status: "succeeded",
+            output: expect.stringMatching(/(?:^|\n)late enrollment OK$/),
+            exitCode: 0,
+            error: null,
+          });
+        },
+        { timeout: 5000 },
+      );
       const calls = harness.sdk.callsTo("system.config").length;
       await vi.advanceTimersByTimeAsync(20_000);
       expect(harness.sdk.callsTo("system.config")).toHaveLength(calls);

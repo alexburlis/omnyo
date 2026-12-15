@@ -37,6 +37,7 @@ import {
   getThread,
   findProjectEnvironmentByHostPath,
   getPreparingEnvironment,
+  isPrivateEnvironment,
   claimEnvironmentPath,
   bindEnvironmentPath,
   listEnvironments,
@@ -796,7 +797,7 @@ export function requestEnvironmentRemoval(
 ): boolean {
   const row = getEnvironment(deps.db, environmentId);
 
-  if (row === null) return false;
+  if (row === null || isPrivateEnvironment(environmentId)) return false;
   const removingMachine = getHost(deps.db, row.hostId)?.phase === "removing";
 
   if (!removingMachine && environmentHasLiveThreads(deps.db, environmentId))
@@ -1038,6 +1039,7 @@ async function sweepProviderEnvironmentInSlot(
   let row = getEnvironment(deps.db, environmentId);
 
   if (
+    isPrivateEnvironment(environmentId) ||
     row === null ||
     row.environmentProviderId === null ||
     row.teardownStatus === "removed"
@@ -2103,7 +2105,7 @@ export async function advanceEnvironmentProvisioning(
   deps: CommandResultSideEffectsDeps,
   args: AdvanceEnvironmentProvisioningArgs,
 ): Promise<void> {
-  if (!args.environmentId) return;
+  if (!args.environmentId || isPrivateEnvironment(args.environmentId)) return;
   let environment = getEnvironment(deps.db, args.environmentId);
 
   if (environment === null) return;

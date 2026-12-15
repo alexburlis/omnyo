@@ -81,7 +81,15 @@ export const importRecordSchema = importInputSchema.extend({
   status: z.literal("disabled"),
 });
 
+const botMarker = z.strictObject({
+  automationId: id,
+  runId: id,
+  revision: id,
+  grantRevision: z.int().positive(),
+});
+
 export const admitInputSchema = z.strictObject({
+  bot: botMarker.optional(),
   projectId: id,
   importId: id,
   graphId: id,
@@ -146,6 +154,7 @@ export const runSchema = admitInputSchema.extend({
 export type ImportedRun = z.infer<typeof runSchema>;
 
 export const lookupInputSchema = z.strictObject({
+  bot: botMarker.optional(),
   projectId: id,
   importId: id,
   occurrenceKey: id.optional(),

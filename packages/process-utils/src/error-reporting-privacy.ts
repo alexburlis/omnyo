@@ -243,6 +243,7 @@ const providerCategories = [
   "timeout",
   "server",
   "invalid_request",
+  "not_found",
   "cancelled",
   "unknown",
 ] as const;
@@ -283,6 +284,7 @@ const failureCodes = [
   "provider_timeout",
   "provider_server_error",
   "provider_invalid_request",
+  "provider_not_found",
   "provider_cancelled",
   "provider_session_not_found",
   "provider_cli_missing",

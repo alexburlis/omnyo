@@ -32,7 +32,7 @@ describe("app update presentation", () => {
 
     expect(omnyoUpdateNowState(status)).toBe("offer");
     expect(updateNowDescription(status)).toBe(
-      "2 running chats pause now and resume automatically after Omnyo updates.",
+      "2 chats pause now and resume automatically after restart.",
     );
 
     const pending: SystemAppUpdateStatus = {

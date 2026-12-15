@@ -80,6 +80,8 @@ function mapDomainProviderCategory(
       return "network";
     case "internal":
       return "server";
+    case "not-found":
+      return "not_found";
     case "bad-request":
     case "policy":
     case "active-turn-not-steerable":
@@ -110,6 +112,8 @@ function mapProviderFailureCode(
       return "provider_network_error";
     case "internal":
       return "provider_server_error";
+    case "not-found":
+      return "provider_not_found";
     case "bad-request":
     case "policy":
     case "active-turn-not-steerable":
@@ -150,6 +154,7 @@ function failureClass(
       return "connection";
     case "bad-request":
     case "context-window-exceeded":
+    case "not-found":
     case "policy":
       return "upstream-rejected";
     case "overloaded":
@@ -333,13 +338,21 @@ export function captureActionableProviderFailures(
       continue;
     }
 
-    const mappedProviderCategory = mapDomainProviderCategory(category);
+    const diagnosticCategory =
+      commandCode === undefined &&
+      status === 404 &&
+      (category === undefined || category === "unknown")
+        ? "not-found"
+        : category;
+
+    const mappedProviderCategory =
+      mapDomainProviderCategory(diagnosticCategory);
 
     const resolvedFailureCode =
       modelConfirmation !== undefined
         ? modelConfirmation.failureCode
         : commandCode === undefined
-          ? mapProviderFailureCode(category)
+          ? mapProviderFailureCode(diagnosticCategory)
           : mapStartupFailureCode(commandCode);
 
     const error = new Error(
@@ -362,7 +375,7 @@ export function captureActionableProviderFailures(
         stage: "complete",
         failureClass:
           modelConfirmation?.failureClass ??
-          commandFailureClass(commandCode, category),
+          commandFailureClass(commandCode, diagnosticCategory),
         outcome: "terminal",
         retryable: false,
         dependency:

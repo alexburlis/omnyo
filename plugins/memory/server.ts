@@ -1,3 +1,13 @@
+import { registerMemorySource, memoryReadMigration } from "./bot-source.js";
+import { reflectionOwner } from "./bot-reflection.js";
+import { assignmentMemory } from "./bot-memory-authority.js";
+import { teamMemory } from "./team-memory.js";
+import { validateText } from "./memory-text.js";
+import { botMemoryContract } from "./bot-memory-contract.js";
+import { BotMemoryStore, botMemoryMigration } from "./bot-memory.js";
+import { createMemoryHandlers, type MemoryPorts } from "./bot-memory-rpc.js";
+import { registerTurnMemory, registerTurnTools } from "./bot-memory-tools.js";
+import { memoryTurnMigration } from "./bot-memory-turn.js";
 import { randomBytes } from "node:crypto";
 import {
   defineRpcContract,
@@ -211,54 +221,6 @@ function normalizeOneLine(value: string): string {
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-function unsafeMemoryReason(value: string): string | null {
-  if (/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/u.test(value)) {
-    return "contains invisible or bidirectional control characters";
-  }
-
-  if (/<\/?\s*(system|developer|assistant|tool)(?:\s|>)/iu.test(value)) {
-    return "contains a role-like prompt tag";
-  }
-
-  if (
-    /\b(ignore|disregard|override)\b.{0,50}\b(previous|prior|system|developer)\b/isu.test(
-      value,
-    )
-  ) {
-    return "looks like a prompt-injection instruction";
-  }
-
-  if (/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/u.test(value)) {
-    return "contains a private key";
-  }
-
-  if (/\b(?:sk-[a-z0-9_-]{20,}|gh[pousr]_[a-z0-9]{20,})\b/iu.test(value)) {
-    return "contains a token-like secret";
-  }
-
-  if (/\b[A-Z0-9_]*(?:PASSWORD|SECRET|TOKEN|API_KEY)\s*=\s*\S+/u.test(value)) {
-    return "contains a credential assignment";
-  }
-
-  return null;
-}
-
-function validateText(label: string, value: string, maxChars: number): string {
-  const trimmed = value.trim();
-
-  if (trimmed.length === 0) throw new CliError(`${label} must not be empty`);
-
-  if (trimmed.length > maxChars) {
-    throw new CliError(`${label} must be at most ${maxChars} characters`);
-  }
-
-  const unsafe = unsafeMemoryReason(trimmed);
-
-  if (unsafe) throw new CliError(`${label} ${unsafe}; memory was not written`);
-
-  return trimmed;
 }
 
 function validateName(value: string): string {
@@ -785,8 +747,17 @@ function jsonOutput(value: unknown): string {
 }
 
 export default async function plugin(api: PluginApi) {
+  const knowledge = api.experimental_botSources?.knowledge;
+  await installMemory(api, knowledge ? assignmentMemory(api, knowledge) : null);
+}
+
+export async function installMemory(api: PluginApi, ports: MemoryPorts | null) {
+  if (ports && api.pluginId !== "memory")
+    throw new Error("Bot knowledge requires the Memory plugin.");
+
   const db = api.storage.database();
-  api.storage.migrate(db, [
+
+  const migrations = [
     `CREATE TABLE IF NOT EXISTS memories (
        id TEXT PRIMARY KEY,
        scope TEXT NOT NULL CHECK (scope IN ('global', 'project')),
@@ -858,7 +829,44 @@ export default async function plugin(api: PluginApi) {
      END;
      DELETE FROM memories_fts
      WHERE memory_id IN (SELECT id FROM memories WHERE deleted_at IS NOT NULL);`,
-  ]);
+    memoryReadMigration,
+  ];
+
+  api.storage.migrate(db, migrations);
+  let knowledge: BotMemoryStore | null = null;
+
+  try {
+    api.storage.migrate(db, [
+      ...migrations,
+      botMemoryMigration,
+      memoryTurnMigration,
+    ]);
+    knowledge = new BotMemoryStore(db);
+  } catch {
+    api.log.error(
+      "Bot knowledge unavailable. Check Memory migrations and storage accounting.",
+    );
+  }
+
+  if (ports && knowledge && api.experimental_team?.registerBotMemory)
+    api.onDispose(
+      api.experimental_team.registerBotMemory(teamMemory(knowledge)),
+    );
+
+  api.rpc.register(botMemoryContract, createMemoryHandlers(knowledge, ports), {
+    experimental_discoverable: false,
+  });
+
+  if (ports?.turns && knowledge)
+    registerTurnMemory(api, { db, store: knowledge }, ports.turns);
+  else if (ports?.tools && knowledge)
+    registerTurnTools(api, { db, store: knowledge }, ports.tools);
+
+  if (ports?.reflection && knowledge)
+    api.experimental_botSources?.knowledge?.registerReflection?.(
+      reflectionOwner(knowledge, ports.reflection),
+    );
+  registerMemorySource(api, db, knowledge ? ports : null);
   const store = new MemoryStore(db);
 
   const requireClient = (
@@ -919,8 +927,8 @@ export default async function plugin(api: PluginApi) {
     },
   });
 
-  api.agents.contributeInstructions(({ projectId }) =>
-    renderCatalog(store, projectId),
+  api.agents.contributeInstructions(({ threadId, projectId }) =>
+    ports?.protectedThread(threadId) ? null : renderCatalog(store, projectId),
   );
 
   api.cli.register(

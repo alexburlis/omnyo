@@ -120,7 +120,7 @@ describe("Work stage", () => {
   it("shows manual done as live only with a real live signal", () => {
     expect(
       workStage({ status: "done", statusSource: "manual" }, evidence()),
-    ).toBe("merged");
+    ).toBe("done");
     expect(
       workStage(
         { status: "done", statusSource: "manual" },

@@ -3,6 +3,8 @@ import {
   getEnvironment,
   getHost,
   getProject,
+  isPrivateBotThread,
+  isPrivateEnvironment,
   getTeamMember,
   getThread,
   LOCAL_OWNER_USER_ID,
@@ -64,6 +66,7 @@ export function resolveResource(
     }
 
     case "thread": {
+      if (isPrivateBotThread(db, input.id)) return null;
       const row = getThread(db, input.id);
 
       return row
@@ -80,6 +83,7 @@ export function resolveResource(
     }
 
     case "environment": {
+      if (isPrivateEnvironment(input.id)) return null;
       const row = getEnvironment(db, input.id);
 
       if (!row) return null;
@@ -189,18 +193,23 @@ export function listGrantedResourceIds(
   return [
     ...new Set(
       grants
-        .filter((grant) =>
-          canAccessResource({
-            principal: input.principal,
-            action: input.action,
-            resource: {
-              kind: input.kind,
-              id: grant.resourceId,
-              ownerUserId: null,
-            },
-            grants: [grant],
-            membershipGeneration,
-          }),
+        .filter(
+          (grant) =>
+            (input.kind !== "thread" ||
+              !isPrivateBotThread(db, grant.resourceId)) &&
+            (input.kind !== "environment" ||
+              !isPrivateEnvironment(grant.resourceId)) &&
+            canAccessResource({
+              principal: input.principal,
+              action: input.action,
+              resource: {
+                kind: input.kind,
+                id: grant.resourceId,
+                ownerUserId: null,
+              },
+              grants: [grant],
+              membershipGeneration,
+            }),
         )
         .map((grant) => grant.resourceId),
     ),

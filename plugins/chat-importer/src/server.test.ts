@@ -4,6 +4,7 @@ import {
   type ExperimentalFakeHostRpcCall,
 } from "@omnyo/plugin-sdk/testing";
 import { afterEach, describe, expect, it } from "vitest";
+import { sessionHash } from "./exclusions.js";
 import { runImport } from "./cli.js";
 import type { ChatImporter, PreviewOutput, TargetProject } from "./contract.js";
 import type {
@@ -27,7 +28,7 @@ function summary(
   return {
     providerId: "claude-code",
     sourceProviderThreadId: "s-1",
-    sourcePath: `${HOME}/.claude/projects/x/s-1.jsonl`,
+    sourcePath: `${HOME}/.claude/projects/x/${overrides.sourceProviderThreadId ?? "s-1"}.jsonl`,
     cwd,
     realCwd: cwd,
     cwdExists: true,
@@ -90,6 +91,7 @@ type ClaimStub = {
 };
 
 function setup(options: {
+  exclusions?: string[];
   chats: NativeChatSummary[];
   projects?: ProjectStub[];
   claims?: Partial<Record<"codex" | "claude-code", ClaimStub[]>>;
@@ -188,13 +190,80 @@ afterEach(async () => {
 
 async function start(options: Parameters<typeof setup>[0]) {
   const context = setup(options);
-  await plugin(context.host.api);
+  await plugin({
+    ...context.host.api,
+    experimental_nativeExclusions: () => options.exclusions ?? [],
+  });
   dispose = () => context.host.harness.dispose();
 
   return context;
 }
 
 type Host = Awaited<ReturnType<typeof start>>["host"];
+
+it("filters denied sessions before projection or direct reads and rechecks changes", async () => {
+  const secret = summary();
+
+  const ordinary = summary({
+    sourceProviderThreadId: "public",
+    sourcePath: HOME + "/.claude/projects/x/public.jsonl",
+  });
+
+  const exclusions = [
+    sessionHash(secret.providerId, secret.sourceProviderThreadId),
+  ];
+
+  const { host, projects } = await start({
+    chats: [
+      secret,
+      ordinary,
+      {
+        ...ordinary,
+        sourceProviderThreadId: "renamed",
+        title: "Unresolved identity",
+      },
+    ],
+    exclusions,
+  });
+
+  const preview = await previewOf(host);
+  expect(preview.chats.map((c) => c.sourceProviderThreadId)).toEqual([
+    "public",
+  ]);
+  expect(JSON.stringify(preview)).not.toContain("s-1.jsonl");
+
+  const moved = {
+    ...ordinary,
+    sourcePath: HOME + "/.claude/projects/changed/public.jsonl",
+  };
+
+  await expect(
+    host.harness.callRpc("importChat", importInput(moved, EXISTING_APP)),
+  ).resolves.toMatchObject({ status: "failed" });
+  exclusions.push(
+    sessionHash(ordinary.providerId, ordinary.sourceProviderThreadId),
+  );
+
+  for (const item of [
+    secret,
+    ordinary,
+    { ...ordinary, sourcePath: secret.sourcePath },
+  ]) {
+    await expect(
+      host.harness.callRpc("importChat", importInput(item, EXISTING_APP)),
+    ).resolves.toMatchObject({ status: "failed" });
+  }
+
+  expect(
+    host.harness.experimental_hostRpcCalls.filter(
+      (c) => c.method === "readChat",
+    ),
+  ).toHaveLength(0);
+  expect(projects).toEqual([]);
+  expect(
+    host.harness.inspection.sdk.callsTo("threads.experimental_importNative"),
+  ).toEqual([]);
+});
 
 async function previewOf(host: Host): Promise<PreviewOutput> {
   return (await host.harness.callRpc("preview", {})) as PreviewOutput;
@@ -247,7 +316,7 @@ describe("chat importer server", () => {
         summary({
           providerId: "codex",
           sourceProviderThreadId: "imported",
-          sourcePath: `${HOME}/.codex/sessions/a.jsonl`,
+          sourcePath: `${HOME}/.codex/sessions/rollout-imported.jsonl`,
         }),
       ],
       claims: {

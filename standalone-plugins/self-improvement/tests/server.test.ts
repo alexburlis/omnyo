@@ -233,3 +233,23 @@ test("snapshot storage prunes older entries beyond the retention cap", async () 
     await harness.dispose();
   }
 });
+
+test("retrying a full batch keeps every original snapshot reference readable", async () => {
+  const { harness } = startPlugin();
+
+  try {
+    const snapshots = Array.from({ length: 50 }, (_, index) =>
+      makeSnapshot({ capturedAtMs: 1796896800000 + index }),
+    );
+
+    const save = async (item: SnapshotPayload) =>
+      savedSnapshotRefSchema.parse(await harness.callRpc("saveSnapshot", item)).id;
+
+    const ids = await Promise.all(snapshots.map(save));
+    assert.deepEqual(await Promise.all(snapshots.map(save)), ids);
+
+    for (const id of ids) assert(await harness.callRpc("snapshot", { id }));
+  } finally {
+    await harness.dispose();
+  }
+});

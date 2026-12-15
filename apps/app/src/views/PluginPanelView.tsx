@@ -9,6 +9,8 @@ import {
   usePluginFrontendError,
 } from "@/lib/plugin-frontend-boot-state";
 import { retryPluginFrontends } from "@/lib/plugin-frontend-lazy";
+import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
+import { lunaReviewLinks, type LunaReviewProps } from "@/lib/needs-you-model";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
 import { EmptyStateBlock } from "@omnyo/shared-ui/empty-state";
@@ -27,6 +29,27 @@ import {
   getMergedGraphSubPath,
   STATE_MACHINES_PANEL,
 } from "@/lib/workflow-panel-routes";
+
+function LunaReviews({ links }: LunaReviewProps) {
+  const { rows, loading, unavailable, enabled } = useNeedsYou();
+
+  if (!enabled || loading || unavailable) return null;
+
+  return (
+    <>
+      {lunaReviewLinks(rows, links).map((link) => (
+        <Button
+          className="min-h-7 whitespace-normal pointer-coarse:min-h-11"
+          variant="link"
+          key={link.key}
+          onClick={link.open}
+        >
+          Review {link.repository} #{link.number}
+        </Button>
+      ))}
+    </>
+  );
+}
 
 interface PluginPanelViewProps {
   pluginId: string;
@@ -219,7 +242,16 @@ export function PluginPanelView({
             slotKind="navPanel"
             slotId={panel.id}
           >
-            <panel.component subPath={graphSubPath ?? subPath} />
+            <panel.component
+              subPath={graphSubPath ?? subPath}
+              experimental_LunaReviews={
+                panel.pluginId === "automations" &&
+                panel.id === "automations" &&
+                subPath === "luna"
+                  ? LunaReviews
+                  : undefined
+              }
+            />
           </PluginSlotMount>
         </PluginPageLoad>
       )}

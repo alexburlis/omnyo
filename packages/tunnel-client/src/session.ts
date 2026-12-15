@@ -9,6 +9,7 @@ import { WebSocket as NodeWebSocket } from "ws";
 import {
   HEARTBEAT_REQUEST,
   HEARTBEAT_RESPONSE,
+  HTTP_REQUEST_TOO_LARGE,
   InvalidFrameError,
   MAX_WS_DATA_BYTES,
   decodeFrame,
@@ -224,9 +225,23 @@ export function isBareOmnyoRealtimeWs(
   return path === "/ws" || path.startsWith("/ws?") || path.startsWith("/ws/");
 }
 
+export function httpBodyLimit(frame: OpenHttpFrame): number {
+  if (frame.target === undefined && frame.method === "POST") {
+    switch (frame.path.split("?", 1)[0]) {
+      case "/api/v1/plugins/account-pool/http/v1/responses":
+        return 32 * 1024 * 1024;
+      case "/api/v1/plugins/account-pool/http/v1/responses/compact":
+        return MAX_TOTAL_BUFFERED_BYTES;
+    }
+  }
+
+  return MAX_HTTP_STREAM_BODY_BYTES;
+}
+
 type HttpStreamPhase =
   | {
       kind: "buffering-request";
+      maxBytes: number;
       chunks: Buffer[];
       bufferedBytes: number;
     }
@@ -303,7 +318,6 @@ interface TunnelSessionOptions {
 export class TunnelSession {
   private readonly httpStreams = new Map<number, HttpStream>();
   private readonly wsStreams = new Map<number, WsStream>();
-  private readonly maxHttpStreamBodyBytes: number;
   private readonly maxWsStreamBufferedBytes: number;
   private readonly maxTotalBufferedBytes: number;
   private readonly maxConcurrentStreams: number;
@@ -361,8 +375,6 @@ export class TunnelSession {
   private readonly onClose = (): void => this.dispose();
 
   constructor(private readonly options: TunnelSessionOptions) {
-    this.maxHttpStreamBodyBytes =
-      options.limits?.maxHttpStreamBodyBytes ?? MAX_HTTP_STREAM_BODY_BYTES;
     this.maxWsStreamBufferedBytes =
       options.limits?.maxWsStreamBufferedBytes ?? MAX_WS_STREAM_BUFFERED_BYTES;
     this.maxTotalBufferedBytes =
@@ -1012,6 +1024,9 @@ export class TunnelSession {
           meta: frame,
           phase: {
             kind: "buffering-request",
+            maxBytes:
+              this.options.limits?.maxHttpStreamBodyBytes ??
+              httpBodyLimit(frame),
             chunks: [],
             bufferedBytes: 0,
           },
@@ -1032,13 +1047,15 @@ export class TunnelSession {
 
         const size = frame.data.byteLength;
 
+        const oversized = s.phase.bufferedBytes + size > s.phase.maxBytes;
+
         if (
-          s.phase.bufferedBytes + size > this.maxHttpStreamBodyBytes ||
+          oversized ||
           this.totalBufferedBytes + size > this.maxTotalBufferedBytes
         ) {
           this.closeStream(
             frame.streamId,
-            "request body buffer limit exceeded",
+            oversized ? HTTP_REQUEST_TOO_LARGE : "tunnel buffer limit exceeded",
             MESSAGE_TOO_BIG_CODE,
           );
 

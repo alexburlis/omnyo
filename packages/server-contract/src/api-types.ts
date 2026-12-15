@@ -12,6 +12,8 @@ export * from "./api/content-search.js";
 
 export * from "./api/files.js";
 
+export * from "./api/repositories.js";
+
 export * from "./api/hosts.js";
 
 export * from "./api/plugins.js";

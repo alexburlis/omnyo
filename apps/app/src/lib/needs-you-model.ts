@@ -7,6 +7,7 @@ import type {
   ExperimentalNeedsYouItem,
   ExperimentalNeedsYouKind,
   ExperimentalNeedsYouSpace,
+  PluginNavPanelProps,
 } from "@omnyo/plugin-sdk";
 
 export const NEEDS_YOU_ROUTE_PATH = "/needs-you";
@@ -42,16 +43,18 @@ export interface NeedsYouRow extends ExperimentalNeedsYouItem {
   details?: readonly string[];
 }
 
+function reviewKey(review: NonNullable<NeedsYouRow["experimental_review"]>) {
+  return JSON.stringify([
+    review.repository.trim().toLowerCase(),
+    review.number,
+    review.reviewer.trim().toLowerCase(),
+  ]);
+}
+
 function reviewIdentity(row: NeedsYouRow): string | null {
   const review = row.experimental_review;
 
-  return row.kind === "review" && review
-    ? JSON.stringify([
-        review.repository.trim().toLowerCase(),
-        review.number,
-        review.reviewer.trim().toLowerCase(),
-      ])
-    : null;
+  return row.kind === "review" && review ? reviewKey(review) : null;
 }
 
 function reviewPriority(row: NeedsYouRow): number {
@@ -111,6 +114,43 @@ export function reconcileNeedsYouReviews(
       !Number.isFinite(row.since) ||
       row.since > archivedVersion
     );
+  });
+}
+
+export type LunaReviewProps = React.ComponentProps<
+  NonNullable<PluginNavPanelProps["experimental_LunaReviews"]>
+>;
+
+export function lunaReviewLinks(
+  rows: readonly NeedsYouRow[],
+  links: LunaReviewProps["links"],
+) {
+  const visible = new Map(
+    links.map((link) => [
+      JSON.stringify([link.projectId, link.source, reviewKey(link)]),
+      link,
+    ]),
+  );
+
+  return rows.flatMap((row) => {
+    const review = row.experimental_review;
+
+    if (!row.projectId || !review || review.archived || row.kind !== "review")
+      return [];
+
+    const key = JSON.stringify([
+      row.projectId,
+      review.source,
+      reviewKey(review),
+    ]);
+
+    const link = visible.get(key);
+
+    if (!link) return [];
+
+    return [
+      { key, repository: link.repository, number: link.number, open: row.open },
+    ];
   });
 }
 

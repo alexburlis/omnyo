@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import {
   bootOwner,
   bootRegistrationScript,
+  readBootTaskStatus,
 } from "../apps/server/src/assets/install-machine-windows.mjs";
 
 const exec = promisify(execFile);
@@ -174,6 +175,27 @@ async function exerciseBootTask(expected) {
         result.trim(),
         "77",
         "Expected the unsafe Windows session exit code",
+      );
+
+      const diagnostic = await readBootTaskStatus(root, {
+        hostId,
+        startupOwner,
+      });
+
+      assert.match(
+        diagnostic,
+        /^Windows task state at timeout was (Ready|Running|Queued)\./,
+      );
+
+      if (diagnostic.includes("Ready"))
+        assert.match(diagnostic, /Last recorded result 77 .*Session 0/);
+      else assert.doesNotMatch(diagnostic, /Last recorded result/);
+      assert.equal(
+        await readBootTaskStatus(root, {
+          hostId: "host_unrelated",
+          startupOwner,
+        }),
+        null,
       );
       await assert.rejects(readFile(join(root, "admission-called")), {
         code: "ENOENT",

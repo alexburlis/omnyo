@@ -1,4 +1,4 @@
-import type { PluginApi } from "@omnyo/plugin-sdk";
+import { investigationMigration, type PluginApi } from "@omnyo/plugin-sdk";
 
 type PluginDatabase = ReturnType<PluginApi["storage"]["database"]>;
 
@@ -375,6 +375,145 @@ export const MIGRATIONS = [
       PRIMARY KEY (user_id, item_key)
     );
     CREATE INDEX idx_work_needs_you_dismissals_pr ON work_needs_you_dismissals(pr_id);
+  `,
+  `
+    CREATE TABLE task_bot_assignments (
+      task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+      generation INTEGER NOT NULL DEFAULT 0,
+      profile_id TEXT, profile_name TEXT, profile_revision TEXT, profile_workspace TEXT,
+      proposal TEXT, proposal_id TEXT,
+      responsible_user_id TEXT, responsible_name TEXT,
+      reference TEXT NOT NULL, app_project TEXT NOT NULL,
+      pending TEXT UNIQUE, phase TEXT CHECK(phase IN ('reserved','committed')),
+      CHECK((pending IS NULL) = (phase IS NULL))
+    );
+    CREATE TABLE task_bot_attempts (
+      attempt_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, generation INTEGER NOT NULL,
+      thread_id TEXT UNIQUE NOT NULL, intent TEXT NOT NULL, submission TEXT UNIQUE NOT NULL,
+      destination TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('binding','active','settled','held'))
+    );
+    CREATE INDEX task_bot_attempt_task ON task_bot_attempts(task_id,generation);
+    CREATE TABLE work_reviews (
+      request TEXT PRIMARY KEY, owner TEXT NOT NULL, intent TEXT NOT NULL,
+      digest TEXT NOT NULL, expires INTEGER NOT NULL, task_id TEXT, result TEXT
+    );
+    CREATE TABLE work_publications (
+      request TEXT PRIMARY KEY REFERENCES work_reviews(request),
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      actor TEXT NOT NULL, action TEXT NOT NULL, fields TEXT NOT NULL, at TEXT NOT NULL
+    );
+    CREATE INDEX work_publication_item ON work_publications(task_id,at);
+    CREATE TABLE work_target_revisions (id TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+    CREATE TRIGGER work_attachment_revision AFTER INSERT ON attachments BEGIN
+      INSERT INTO work_target_revisions VALUES(coalesce(NEW.task_id,(SELECT task_id FROM comments WHERE id=NEW.comment_id)),1)
+        ON CONFLICT DO UPDATE SET revision=revision+1;
+    END;
+    CREATE TRIGGER work_attachment_delete_revision AFTER DELETE ON attachments
+      WHEN OLD.task_id IS NOT NULL OR EXISTS (SELECT 1 FROM comments WHERE id=OLD.comment_id)
+    BEGIN
+      INSERT INTO work_target_revisions VALUES(coalesce(OLD.task_id,(SELECT task_id FROM comments WHERE id=OLD.comment_id)),1)
+        ON CONFLICT DO UPDATE SET revision=revision+1;
+    END;
+    CREATE TRIGGER work_publication_revision AFTER INSERT ON work_publications BEGIN
+      INSERT INTO work_target_revisions VALUES(NEW.task_id,1) ON CONFLICT DO UPDATE SET revision=revision+1;
+    END;
+    CREATE TRIGGER work_item_revision AFTER UPDATE ON tasks BEGIN
+      INSERT INTO work_target_revisions VALUES(NEW.id,1) ON CONFLICT DO UPDATE SET revision=revision+1;
+    END;
+    CREATE TRIGGER work_project_revision AFTER UPDATE OF linked_app_project_id, name, prefix ON projects BEGIN
+      INSERT INTO work_target_revisions VALUES(NEW.id,1) ON CONFLICT DO UPDATE SET revision=revision+1;
+    END;
+    CREATE TRIGGER work_comment_revision AFTER INSERT ON comments BEGIN
+      INSERT INTO work_target_revisions VALUES(NEW.task_id,1) ON CONFLICT DO UPDATE SET revision=revision+1;
+    END;
+    CREATE TRIGGER work_delete_hold BEFORE DELETE ON tasks
+      WHEN EXISTS (SELECT 1 FROM task_bot_assignments WHERE task_id=OLD.id AND (pending IS NOT NULL OR profile_id IS NOT NULL))
+      BEGIN SELECT RAISE(ABORT,'Take over this item before deleting it.'); END;
+    CREATE TRIGGER work_move_hold BEFORE UPDATE OF project_id ON tasks
+      WHEN OLD.project_id<>NEW.project_id AND EXISTS (SELECT 1 FROM task_bot_assignments WHERE task_id=OLD.id AND (pending IS NOT NULL OR profile_id IS NOT NULL))
+      BEGIN SELECT RAISE(ABORT,'Take over this item before moving it.'); END;
+    CREATE TRIGGER work_relink_hold BEFORE UPDATE OF linked_app_project_id ON projects
+      WHEN OLD.linked_app_project_id IS NOT NEW.linked_app_project_id AND EXISTS
+        (SELECT 1 FROM task_bot_assignments a JOIN tasks t ON t.id=a.task_id WHERE t.project_id=OLD.id AND (a.pending IS NOT NULL OR a.profile_id IS NOT NULL))
+      BEGIN SELECT RAISE(ABORT,'Take over assigned items before changing the project link.'); END;
+  `,
+  investigationMigration("tasks"),
+  `
+    CREATE TABLE work_suggestion_acceptances (
+      key TEXT PRIMARY KEY, request TEXT UNIQUE NOT NULL REFERENCES work_reviews(request)
+    );
+    CREATE TABLE work_pr_review_proof (
+      pr_id TEXT PRIMARY KEY REFERENCES work_pull_requests(id) ON DELETE CASCADE,
+      observed TEXT NOT NULL, head TEXT, reviewed INTEGER, complete INTEGER NOT NULL
+    );
+  `,
+  `
+    ALTER TABLE work_pull_requests ADD COLUMN repository_id INTEGER;
+    ALTER TABLE work_pull_requests ADD COLUMN pr_node_id TEXT;
+    ALTER TABLE work_pull_requests ADD COLUMN review_summary TEXT;
+    ALTER TABLE work_deploy_sources ADD COLUMN source_id TEXT;
+    ALTER TABLE work_deploy_sources ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE work_deploy_sources ADD COLUMN repository_id INTEGER;
+    UPDATE work_deploy_sources SET source_id = lower(hex(randomblob(16)));
+    CREATE UNIQUE INDEX work_deploy_source_id ON work_deploy_sources(source_id);
+
+    CREATE TABLE work_bot_review_links (
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      review_id TEXT NOT NULL,
+      PRIMARY KEY(task_id, review_id)
+    );
+    INSERT INTO work_bot_review_links(task_id, review_id)
+      SELECT r.task_id,r.request FROM work_reviews r
+      JOIN work_publications p ON p.task_id=r.task_id AND p.request=r.request
+      WHERE r.result IS NOT NULL AND json_extract(r.intent,'$.intent.action.source.kind')='finding';
+    CREATE TABLE work_bot_deploy_proofs (
+      project_id TEXT NOT NULL, source_id TEXT NOT NULL, revision INTEGER NOT NULL,
+      repo TEXT NOT NULL COLLATE NOCASE, repository_id INTEGER NOT NULL,
+      number INTEGER NOT NULL, pr_node_id TEXT NOT NULL,
+      pr_id TEXT, watch_scope TEXT,
+      merge_sha TEXT NOT NULL, merged_at TEXT NOT NULL, environment TEXT NOT NULL,
+      deployment_id INTEGER, deploy_sha TEXT, environment_url TEXT, live_at TEXT,
+      ancestry TEXT CHECK (ancestry IN ('exact', 'descendant')),
+      checked_at TEXT NOT NULL, error TEXT,
+      CHECK ((pr_id IS NULL) <> (watch_scope IS NULL)),
+      CHECK ((deployment_id IS NULL AND live_at IS NULL AND ancestry IS NULL) OR
+        (deployment_id > 0 AND deploy_sha IS NOT NULL AND live_at IS NOT NULL AND
+         julianday(live_at) > julianday(merged_at) AND ancestry IS NOT NULL AND
+         (ancestry = 'exact') = (merge_sha = deploy_sha)))
+    );
+    CREATE UNIQUE INDEX work_proof_identity ON work_bot_deploy_proofs (
+      project_id, source_id, revision, repository_id, number, pr_node_id,
+      merge_sha, merged_at, environment, ifnull(pr_id,''), ifnull(watch_scope,''), ifnull(deployment_id,0)
+    );
+    CREATE INDEX work_proof_task ON work_bot_deploy_proofs(pr_id, project_id);
+    CREATE INDEX work_proof_watch ON work_bot_deploy_proofs(watch_scope);
+    CREATE VIEW work_current_deploys AS
+    SELECT d.rowid AS proof_id,d.*, CASE WHEN deployment_id IS NULL THEN 'pending' ELSE 'live' END AS state
+    FROM work_bot_deploy_proofs d
+    JOIN work_deploy_sources s ON s.project_id = d.project_id AND s.source_id = d.source_id
+      AND s.revision = d.revision AND s.environment = d.environment AND s.repo = d.repo
+      AND s.repository_id = d.repository_id
+    JOIN work_pull_requests p ON p.id = d.pr_id AND p.state = 'merged'
+      AND p.repository_id = d.repository_id AND p.pr_node_id = d.pr_node_id
+      AND p.repo = d.repo AND p.number = d.number AND p.merge_commit_sha = d.merge_sha
+      AND p.merged_at = d.merged_at AND p.fetch_error IS NULL
+    WHERE d.watch_scope IS NULL AND EXISTS (
+      SELECT 1 FROM task_pull_requests l JOIN tasks t ON t.id = l.task_id
+      WHERE l.pr_id = p.id AND t.project_id = d.project_id
+    ) AND d.rowid = (
+      SELECT x.rowid FROM work_bot_deploy_proofs x
+      WHERE x.pr_id = d.pr_id AND x.project_id = d.project_id AND x.source_id = d.source_id
+        AND x.revision = d.revision AND x.repository_id = d.repository_id
+        AND x.pr_node_id = d.pr_node_id AND x.number = d.number AND x.repo = d.repo
+        AND x.environment = d.environment AND x.merge_sha = d.merge_sha AND x.merged_at = d.merged_at
+      ORDER BY x.live_at IS NULL, x.live_at, x.rowid LIMIT 1
+    );
+  `,
+  `
+    ALTER TABLE projects ADD COLUMN discovery_epoch INTEGER NOT NULL DEFAULT 1;
+    CREATE TRIGGER work_discovery_relink AFTER UPDATE OF linked_app_project_id ON projects
+      WHEN OLD.linked_app_project_id IS NOT NEW.linked_app_project_id
+      BEGIN UPDATE projects SET discovery_epoch=OLD.discovery_epoch+1 WHERE id=NEW.id; END;
   `,
 ] as const;
 

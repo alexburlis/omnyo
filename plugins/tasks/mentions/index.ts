@@ -80,8 +80,8 @@ function attachmentManifest(
     .prepare<[string, string], AttachmentManifestRow>(
       `
         SELECT a.id, a.file_name
-        FROM attachments a
-        LEFT JOIN comments c ON c.id = a.comment_id
+        FROM shared_work_files a
+        LEFT JOIN shared_work_comments c ON c.id = a.comment_id
         WHERE a.task_id = ? OR c.task_id = ?
         ORDER BY a.created_at, a.id
       `,

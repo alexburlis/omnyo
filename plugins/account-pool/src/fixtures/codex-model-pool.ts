@@ -46,6 +46,7 @@ export interface PoolAccount {
   unsupported: readonly string[];
   exhaustedFor?: number;
   credits?: boolean;
+  includedAllowance?: boolean;
   catalog?: readonly string[];
   serviceTiers?: Readonly<Record<string, readonly string[]>>;
   legacySpeedTiers?: Readonly<Record<string, readonly string[]>>;
@@ -130,6 +131,7 @@ export async function createPool(
   shape: RejectionShape,
   definitions: readonly PoolAccount[],
   respond: Responder = () => undefined,
+  resolveBotRoute?: Parameters<typeof createHub>[0]["resolveBotRoute"],
 ) {
   const dataDir = await fs.mkdtemp(
     path.join(tmpdir(), "omnyo-account-pool-models-"),
@@ -209,6 +211,23 @@ export async function createPool(
     ids.set(definition.name, account.id);
   }
 
+  if (resolveBotRoute) {
+    await initial.accounts.add(
+      {
+        provider: "codex",
+        kind: "api-key",
+        label: "Metered",
+        email: null,
+        accountUuid: null,
+        subscriptionType: null,
+        rateLimitTier: null,
+        enabled: true,
+        priority: 1,
+      },
+      { kind: "api-key", apiKey: "synthetic-metered" },
+    );
+  }
+
   const attempts: string[] = [];
 
   const transport: typeof fetch = async (input, init) => {
@@ -221,7 +240,21 @@ export async function createPool(
       return Response.json({
         plan_type: plans.get(account),
         ...(until === undefined || until <= time
-          ? {}
+          ? accountsByName.get(account)?.includedAllowance
+            ? {
+                account_id: account,
+                credits: { has_credits: false, unlimited: false, balance: 0 },
+                rate_limit: {
+                  allowed: true,
+                  limit_reached: false,
+                  primary_window: {
+                    used_percent: 15,
+                    reset_at: (time + WEEK) / 1000,
+                    limit_window_seconds: 604800,
+                  },
+                },
+              }
+            : {}
           : {
               rate_limit: {
                 allowed: false,
@@ -335,6 +368,7 @@ export async function createPool(
     current: ReturnType<typeof stores>,
   ): Promise<{ hub: AccountPoolHub; stop: () => Promise<void> }> => {
     const hub = createHub({
+      resolveBotRoute,
       telemetry,
       ...current,
       now,
@@ -373,6 +407,7 @@ export async function createPool(
     actorUserId: "local-owner",
     provider: "codex",
     sessionId: "synthetic-thread",
+    ...(resolveBotRoute && { botRequestId: "request" }),
   });
 
   const id = (name: string) => {
@@ -384,6 +419,7 @@ export async function createPool(
   };
 
   return {
+    upstream: UPSTREAM_URL,
     telemetry: () => telemetry.report(null),
     attempts,
     id,

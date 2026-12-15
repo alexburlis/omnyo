@@ -18,9 +18,19 @@ import {
   updateAutomationInputSchema,
 } from "./rpc-types.js";
 import { z } from "zod";
-import { defineRpcContract } from "@omnyo/plugin-sdk";
+import {
+  defineRpcContract,
+  type ExperimentalPluginRpcHandlerContext,
+  type PluginApi,
+} from "@omnyo/plugin-sdk";
+import { verifiedBotOwner } from "./bot-profile.js";
+import { handoffCommand, handoffView } from "./bot-handoff-contract.js";
 import type { BotsReader } from "./bots.js";
 import type { AutomationService } from "./service.js";
+
+export const handoffRpcContract = defineRpcContract({
+  bot_handoff: { input: handoffCommand, output: handoffView },
+});
 
 export const automationRpcContract = defineRpcContract({
   automations_overview: {
@@ -67,6 +77,10 @@ export const automationRpcContract = defineRpcContract({
     input: automationRunsInputSchema,
     output: automationRunListResponseSchema,
   },
+  bots_pause: {
+    input: z.strictObject({ requestId: z.string().min(1) }),
+    output: z.null(),
+  },
   bots_list: {
     input: botsListInputSchema,
     output: botsListResponseSchema,
@@ -76,6 +90,7 @@ export const automationRpcContract = defineRpcContract({
 export function createRpcHandlers(
   service: AutomationService,
   bots: BotsReader,
+  runs?: PluginApi["experimental_botRuns"],
 ) {
   return {
     automations_overview() {
@@ -113,8 +128,29 @@ export function createRpcHandlers(
     automations_runs(input: z.output<typeof automationRunsInputSchema>) {
       return service.runs(input);
     },
-    bots_list(input: z.output<typeof botsListInputSchema>) {
-      return bots.list(input);
+    bots_pause(
+      input: { requestId: string },
+      ctx: ExperimentalPluginRpcHandlerContext,
+    ) {
+      verifiedBotOwner(ctx);
+
+      if (!runs) throw new Error("Update Omnyo to pause this assignment.");
+      runs.pause(input.requestId);
+
+      return null;
+    },
+    async bots_list(
+      input: z.output<typeof botsListInputSchema>,
+      ctx?: ExperimentalPluginRpcHandlerContext,
+    ) {
+      const current = await bots.list(input);
+
+      if (!runs || !ctx?.experimental_humanActionContext?.ownerInteractive)
+        return current;
+      verifiedBotOwner(ctx);
+      const protectedRuns = runs.list(input.projectId);
+
+      return protectedRuns.length ? { ...current, protectedRuns } : current;
     },
   };
 }

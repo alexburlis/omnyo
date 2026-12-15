@@ -11,6 +11,8 @@ export const HEARTBEAT_RESPONSE = "bbt:hb-ack";
 export const TUNNEL_REPLACED_CLOSE_REASON =
   "replaced by a new tunnel connection";
 
+export const HTTP_REQUEST_TOO_LARGE = "request body size limit exceeded";
+
 export const MAX_CHUNK_BYTES = 1024 * 1024;
 
 export const MAX_WS_DATA_BYTES = 8 * 1024 * 1024;

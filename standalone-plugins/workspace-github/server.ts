@@ -1,4 +1,26 @@
+import { withReviewWorkers } from "./review-workers.js";
+import { bindReviewWatch } from "./review-watch.js";
+import {
+  createReviewFollowUp,
+  followContract,
+  followMigration,
+  reviewPrincipal,
+} from "./review-follow-up.js";
+import {
+  GitHubMentions,
+  mentionGroupSchema,
+  mentionMigrations,
+  type MentionAuthority,
+} from "./mentions.js";
+import { personalResponse } from "./mention-source.js";
 import { GitHubAppAccess, githubAppProvider, RepositoryNotAuthorized } from "./github-app.js";
+import {
+  launchMigrations,
+  protectedCommand,
+  protectedResult,
+  launchViewSchema,
+} from "./launch-claims.js";
+import { machineStart } from "./launch-coordinator.js";
 import {
   gitRetentionEvidence,
   gitRetentionResult,
@@ -7,6 +29,10 @@ import {
   verifyBranchList,
 } from "./git-retention.js";
 import { triage } from "./launchpad.js";
+import { watchContract } from "./bot-watch-contract.js";
+import { createPrWatches, watchAccess } from "./bot-watch.js";
+import { githubWatchConnection } from "./bot-watch-github.js";
+import { watchMigration } from "./bot-watch-store.js";
 import { assertNever } from "./assert-never.js";
 import {
   GithubAutoSolve,
@@ -16,7 +42,11 @@ import {
   githubWorkflowObservationSchema,
   type GithubRepoLocation,
 } from "./auto-solve.js";
-import { discoveryContract } from "./host-contract.js";
+import { discoveryContract, draftSignals } from "./host-contract.js";
+import { draftContract } from "./bot-draft-contract.js";
+import { draftMigrations } from "./bot-draft-publication.js";
+import { privateDraftAuthority } from "./bot-draft-authority.js";
+import { createDraftHandlers } from "./bot-draft-rpc.js";
 import {
   CLOSED_ISSUE_PAGE,
   CLOSED_PR_PAGE,
@@ -196,6 +226,7 @@ const pullSchema = z
     updatedAt: z.string(),
     baseRefName: z.string(),
     headRefName: z.string(),
+    headRefOid: z.string().optional(),
     additions: z.number().nonnegative(),
     deletions: z.number().nonnegative(),
     changedFiles: z.number().int().nonnegative(),
@@ -255,11 +286,28 @@ const retentionContract = defineRpcContract({
   },
 });
 
+const mentionTarget = z.strictObject({
+  repo: repoNameSchema,
+  number: itemNumberSchema,
+  kind: z.enum(["issue", "pr"]),
+});
+
 export const githubRpcContract = defineRpcContract({
+  mentionDrafts: { input: mentionTarget, output: z.array(mentionGroupSchema) },
+  saveMention: {
+    input: mentionTarget.extend({
+      draftId: z.string().min(1).max(256),
+      version: z.number().int().nonnegative(),
+      body: z.string().min(1).max(65536),
+    }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  ...draftContract,
   status: {
     input: z.null(),
     output: z
       .object({
+        mentionDraftsEnabled: z.boolean().optional(),
         ghOk: z.boolean(),
         ghState: z.enum(["ready", "needs_configuration", "unavailable"]),
         ghError: z.string().nullable(),
@@ -267,6 +315,7 @@ export const githubRpcContract = defineRpcContract({
         projects: z.array(z.object({ id: z.string(), name: z.string() }).strict()),
         lastSyncedAt: z.string().nullable(),
         warnings: z.array(z.string()),
+        botDraftsEnabled: z.boolean().optional(),
         notices: z.array(z.string()),
       })
       .strict(),
@@ -426,6 +475,15 @@ export const githubRpcContract = defineRpcContract({
     input: z.null(),
     output: z.object({ links: z.record(z.string(), z.array(threadLinkSchema)) }).strict(),
   },
+  autoSolveClaimStart: {
+    input: machineStart,
+    output: z.strictObject({ runId: z.string().min(1) }),
+  },
+  githubLaunch: { input: protectedCommand, output: protectedResult },
+  githubLaunchStatus: {
+    input: itemInputSchema.extend({ head: z.string().regex(/^[a-f0-9]{40}$/) }),
+    output: launchViewSchema.nullable(),
+  },
   autoSolveAuthorize: {
     input: githubAutoSolveInvocationSchema,
     output: githubWorkflowAuthorizationSchema,
@@ -504,6 +562,7 @@ const ghPullSchema = ghIssueSchema.extend({
   createdAt: z.string(),
   baseRefName: z.string(),
   headRefName: z.string(),
+  headRefOid: z.string().optional(),
   additions: z.number(),
   deletions: z.number(),
   changedFiles: z.number().optional(),
@@ -1161,7 +1220,10 @@ export default async function plugin(api: PluginApi) {
     });
   }
 
-  const discovery = api.hosts.experimental_client({ contract: discoveryContract });
+  const discovery = api.hosts.experimental_client({
+    contract: discoveryContract,
+    experimental_signals: draftSignals,
+  });
 
   type GhAuthState =
     | { kind: "checking" }
@@ -1331,6 +1393,7 @@ export default async function plugin(api: PluginApi) {
     repos: RepoInfo[];
     repoLocations: GithubRepoLocation[];
     projectRepos: Map<string, string[]>;
+    verifiedRepos: Set<string>;
     projects: { id: string; name: string }[];
     warnings: string[];
     notices: string[];
@@ -1341,6 +1404,7 @@ export default async function plugin(api: PluginApi) {
     repos: [],
     repoLocations: [],
     projectRepos: new Map(),
+    verifiedRepos: new Set(),
     projects: [],
     warnings: [],
     notices: [],
@@ -1479,6 +1543,7 @@ export default async function plugin(api: PluginApi) {
     const byRepo = new Map<string, RepoInfo>();
     const locationsByRepo = new Map<string, GithubRepoLocation>();
     const projectRepos = new Map<string, string[]>();
+    const verifiedRepos = new Set<string>();
     const warnings: string[] = [];
     const notices: string[] = [];
 
@@ -1605,6 +1670,13 @@ export default async function plugin(api: PluginApi) {
 
           for (const source of roots) {
             if (source.path !== owner.path) continue;
+
+            if (
+              result.notice === undefined &&
+              result.warnings.length === 0 &&
+              hostStatus !== "disconnected"
+            )
+              verifiedRepos.add(JSON.stringify([source.projectId, hostId, repo.toLowerCase()]));
             const ownRepos = projectRepos.get(source.projectId) ?? [];
 
             if (!ownRepos.includes(repo)) {
@@ -1653,6 +1725,7 @@ export default async function plugin(api: PluginApi) {
       repos,
       repoLocations: [...locationsByRepo.values()],
       projectRepos,
+      verifiedRepos,
       projects: projectList,
       warnings,
       notices,
@@ -1837,13 +1910,78 @@ export default async function plugin(api: PluginApi) {
      )`,
     `CREATE INDEX IF NOT EXISTS github_auto_attempts_instance_day ON github_auto_attempts (instance_id, day)`,
     `CREATE INDEX IF NOT EXISTS github_auto_attempts_event_key_state ON github_auto_attempts (event_key, state)`,
+    watchMigration,
+    ...launchMigrations,
+    followMigration,
+    ...mentionMigrations,
+    ...draftMigrations,
   ]);
+
+  const directory = api.experimental_botSources;
+
+  const watches = createPrWatches({
+    db,
+    access: watchAccess(directory),
+    signal: lifetime.signal,
+    changed: (principal) =>
+      api.realtime.publish("private-checks-changed", {}, { userIds: [principal] }),
+    connect: githubWatchConnection({
+      app: githubApp,
+      mode: selectedConnection,
+      primary: async () => (await api.sdk.system.config()).primaryHostId,
+      personal: async (hostId, args, signal) =>
+        (
+          await discovery.call(
+            "gh",
+            { args, timeoutMs: 30_000 },
+            { hostId, signal, timeoutMs: 40_000 },
+          )
+        ).stdout,
+      async attached(projectId, repo, hostId, signal) {
+        if (!isRepoName(repo) || isExcludedRepo(repo)) return false;
+        const catalog = await discoverCatalogSnapshot(false, signal);
+
+        return catalog.verifiedRepos.has(JSON.stringify([projectId, hostId, repo.toLowerCase()]));
+      },
+      retryAt: (repo) => repoFailureBackoff.get(canonicalRepo(repo).toLowerCase())?.retryAfter,
+    }),
+  });
+
+  // Core supplies the in-process issuer only to the trusted builtin.
+  if (directory?.githubWatch) {
+    directory.register(watches.adapter);
+    directory.registerWorkFindings?.(watches.publication);
+    api.experimental_investigations?.registerIssuer(watches.investigations);
+  }
+
+  api.rpc.register(
+    watchContract,
+    {
+      async privateInvestigation(input, context) {
+        if (!api.experimental_investigations)
+          return {
+            kind: "held" as const,
+            reason: "Private investigations are unavailable.",
+            recovery: "Check Automations and the installed GitHub plugin.",
+          };
+
+        return api.experimental_investigations.review(input, context);
+      },
+      privateChecks(input, context) {
+        repoNameSchema.parse(input.repo);
+
+        return watches.privateChecks(input, context);
+      },
+    },
+    { experimental_discoverable: false },
+  );
 
   const createAutoSolve = (scopedApi: PluginApi) =>
     new GithubAutoSolve({
       githubApp,
       connectionMode: selectedConnection,
       api: scopedApi,
+      verifyAttempts: watches.verifyAttempts,
       db,
       gh: personalGh,
       discoveryHost: discovery,
@@ -1856,31 +1994,197 @@ export default async function plugin(api: PluginApi) {
     });
 
   const autoSolve = createAutoSolve(api);
+  api.rpc.register(
+    followContract,
+    {
+      async reviewFollowUp(input, context) {
+        repoNameSchema.parse(input.repo);
+        const { user, workspaceId } = reviewPrincipal(context, Date.now());
 
-  function autoSolveForCaller(context: ExperimentalPluginRpcHandlerContext): GithubAutoSolve {
+        const prepared = await watches.prepareReview(
+          user,
+          workspaceId,
+          input.repo,
+          input.number,
+          context.experimental_signal,
+        );
+
+        const investigation = api.experimental_investigations;
+
+        const owner = withReviewWorkers(
+          prepared,
+          watches,
+          investigation,
+          autoSolve.launches,
+          context,
+          [user, input.repo, input.number, workspaceId],
+        );
+
+        const follow = bindReviewWatch(
+          {
+            ...owner,
+            current(...args) {
+              return owner.current(...args).map((snapshot) => {
+                const { watchId, head, merge, grantId } = snapshot;
+                const linked = investigation?.reviewWork?.(watchId, head, context);
+
+                if (linked) {
+                  const { blockers, ...work } = linked;
+
+                  return {
+                    ...snapshot,
+                    work,
+                    obligations: blockers.map((blocker, i) => ({
+                      id: "work-" + i,
+                      revision: work.at,
+                      ...blocker,
+                    })),
+                  };
+                }
+
+                if (!merge || !grantId || snapshot.state !== "merged") return snapshot;
+
+                const deployment = investigation?.reviewDeployment?.(
+                  {
+                    watchId,
+                    epoch: snapshot.watchEpoch,
+                    head,
+                    prNodeId: snapshot.prNodeId,
+                    mergeCommitSha: merge.sha,
+                    mergedAt: merge.at,
+                    issuerRevision: snapshot.issuerRevision,
+                    grantId,
+                    current: () => prepared.current(...args).includes(snapshot),
+                  },
+                  context,
+                );
+
+                return deployment ? { ...snapshot, ...deployment } : snapshot;
+              });
+            },
+          },
+          watches,
+        );
+
+        return createReviewFollowUp(db, follow)(input, context);
+      },
+    },
+    { experimental_discoverable: false },
+  );
+
+  const issuer = directory?.githubWatch?.mentions;
+
+  const authority: MentionAuthority | undefined = issuer && {
+    async resolve() {
+      const bindings = await issuer.resolve();
+
+      if (!bindings.length) return [];
+      const mode = await selectedConnection();
+
+      return bindings.filter(
+        (binding) => binding.identity.mode === mode && !isExcludedRepo(binding.repository),
+      );
+    },
+    receive: (input) => issuer.receive(input),
+    reconcileCheck: (binding) => watches.wake(binding),
+  };
+
+  const mentions =
+    authority &&
+    new GitHubMentions(db, authority, {
+      ready: () => !lifetime.signal.aborted && api.experimental_connectorReady?.() === true,
+      events: provider.events,
+      app: async (binding, query) => {
+        if (binding.identity.mode !== "app" || isExcludedRepo(binding.repository))
+          throw new Error("GitHub App unavailable");
+
+        return githubApp.readMentionQuery(
+          binding.repository,
+          binding.identity.appId,
+          query,
+          lifetime.signal,
+          { installationId: binding.identity.installationId, repositoryId: binding.repositoryId },
+        );
+      },
+      personal: async (binding, query) => {
+        if (binding.identity.mode !== "personal" || isExcludedRepo(binding.repository))
+          throw new Error("Personal GitHub unavailable");
+
+        return personalResponse(
+          await personalGh(
+            ["api", "graphql", "--include", "-f", "query=" + query],
+            30000,
+            lifetime.signal,
+          ),
+        );
+      },
+    });
+
+  async function visibleBindings(
+    input: z.infer<typeof mentionTarget>,
+    context: ExperimentalPluginRpcHandlerContext,
+  ) {
+    if (
+      !mentions ||
+      !context?.experimental_humanActionContext?.ownerInteractive ||
+      context.callerSurface !== "app" ||
+      isExcludedRepo(input.repo)
+    )
+      return [];
+    const bindings = await mentions.bindings(context);
+
+    if (
+      !context.experimental_humanActionContext?.ownerInteractive ||
+      context.experimental_signal.aborted
+    )
+      return [];
+
+    return bindings.filter(
+      (binding) =>
+        binding.repository.toLowerCase() === input.repo.toLowerCase() &&
+        binding.number === input.number &&
+        binding.kind === input.kind,
+    );
+  }
+
+  const draftHandlers = createDraftHandlers({
+    api,
+    authority: privateDraftAuthority(api, db, autoSolve.launches.claims, watches.connection),
+    db,
+    discovery,
+    githubApp,
+    selectedConnection,
+    isExcludedRepo,
+  });
+
+  function launchReader(context: ExperimentalPluginRpcHandlerContext) {
     const caller = context.experimental_callerUser;
 
-    if (!caller) {
-      if (
-        context.experimental_caller.kind === "plugin" &&
-        context.experimental_caller.pluginId !== "state-machines"
-      )
-        throw new Error("Only State Machines may invoke unattended GitHub workflows");
+    return caller ? api.sdk.forCaller(caller) : null;
+  }
 
+  function autoSolveForCaller(context: ExperimentalPluginRpcHandlerContext, manual = false) {
+    const caller = context.experimental_caller;
+    const user = context.experimental_callerUser;
+    const owner = user?.role === "owner" && user.userId === "local-owner";
+
+    if (caller.kind === "plugin" && caller.pluginId === "state-machines" && (!user || owner))
       return autoSolve;
-    }
 
-    const sdk: typeof api.sdk & {
-      forCaller?: (user: NonNullable<typeof caller>) => typeof api.sdk;
-    } = api.sdk;
+    const session = context.experimental_humanActionContext;
 
-    if (!sdk.forCaller) {
-      if (caller.role !== "owner") throw new Error("Caller-scoped GitHub execution is unavailable");
-
+    if (
+      manual &&
+      caller.kind === "client" &&
+      context.callerSurface === "app" &&
+      owner &&
+      session?.ownerInteractive &&
+      session.ownerKey &&
+      session.expiresAt > Date.now() &&
+      !context.experimental_signal.aborted
+    )
       return autoSolve;
-    }
-
-    return createAutoSolve({ ...api, sdk: sdk.forCaller(caller) });
+    throw new Error("Only State Machines or the workflow owner can control Auto Solve.");
   }
 
   function parseStringArray(raw: string): string[] {
@@ -2296,11 +2600,13 @@ export default async function plugin(api: PluginApi) {
         waiters: 0,
         settled: false,
         manual,
-        promise: runSync(combineSignals(controller.signal), { manual }).finally(() => {
-          active.settled = true;
+        promise: runSync(combineSignals(controller.signal), { manual })
+          .finally(() => watches.sync(combineSignals(controller.signal)))
+          .finally(() => {
+            active.settled = true;
 
-          if (syncing === active) syncing = null;
-        }),
+            if (syncing === active) syncing = null;
+          }),
       };
 
       syncing = active;
@@ -2339,6 +2645,12 @@ export default async function plugin(api: PluginApi) {
     const runSignal = combineSignals(signal);
     runSignal.throwIfAborted();
     cancelMergeRecheck();
+
+    if (mentions) {
+      await mentions.sync(manual ? "refresh" : "poll");
+      runSignal.throwIfAborted();
+      api.realtime.publish("data-changed", {});
+    }
 
     try {
       await checkAuth(runSignal);
@@ -3044,6 +3356,38 @@ export default async function plugin(api: PluginApi) {
   );
 
   api.rpc.register(githubRpcContract, {
+    async mentionDrafts(input, context) {
+      if (!mentions) return [];
+      const bindings = await visibleBindings(input, context);
+
+      return bindings.map((binding) => {
+        const { state, observed, retryAt, expires } = mentions.status(binding);
+
+        return {
+          handle: binding.handle,
+          mode: binding.identity.mode,
+          state,
+          observed,
+          retryAt,
+          expires,
+          drafts: mentions.views(binding),
+        };
+      });
+    },
+    async saveMention(input, context) {
+      if (!mentions) throw new Error("GitHub mentions unavailable");
+      const bindings = await visibleBindings(input, context);
+
+      const binding = bindings.find((value) =>
+        mentions.views(value).some((draft) => draft.draftId === input.draftId),
+      );
+
+      if (!binding) throw new Error("Refresh the GitHub comment");
+      await mentions.save(binding, input.draftId, input.version, input.body, context);
+
+      return { ok: true as const };
+    },
+    ...draftHandlers.rpc,
     async itemActions({ kind, repo, number }) {
       return await getItemActions(kind, repo, number);
     },
@@ -3112,11 +3456,13 @@ export default async function plugin(api: PluginApi) {
 
       return {
         ...auth,
+        ...(mentions && { mentionDraftsEnabled: true }),
         repos,
         projects: catalog.projects,
         lastSyncedAt: cursor?.lastSyncedAt ?? null,
         warnings: [...catalog.warnings, ...syncWarnings],
         notices: catalog.notices,
+        ...(draftHandlers.enabled && { botDraftsEnabled: true }),
       };
     },
 
@@ -3273,7 +3619,7 @@ export default async function plugin(api: PluginApi) {
     async getPull({ repo, number }) {
       const prFields =
         "number,title,body,state,isDraft,author,createdAt,updatedAt,labels," +
-        "assignees,url,baseRefName,headRefName,additions,deletions," +
+        "assignees,url,baseRefName,headRefName,headRefOid,additions,deletions," +
         "changedFiles,reviewDecision,mergeStateStatus,statusCheckRollup," +
         "comments,reviews,reviewRequests";
 
@@ -3393,6 +3739,7 @@ export default async function plugin(api: PluginApi) {
           updatedAt: String(view.updatedAt ?? ""),
           baseRefName: String(view.baseRefName ?? ""),
           headRefName: String(view.headRefName ?? ""),
+          headRefOid: view.headRefOid ?? "",
           additions: Number(view.additions ?? 0),
           deletions: Number(view.deletions ?? 0),
           changedFiles: Number(view.changedFiles ?? files.length),
@@ -3532,6 +3879,29 @@ export default async function plugin(api: PluginApi) {
       return { links: await listAllLinks() };
     },
 
+    async autoSolveClaimStart(input, context) {
+      return autoSolveForCaller(context).launches.beforeHome(input);
+    },
+    async githubLaunch(input, context) {
+      const caller = context.experimental_caller;
+
+      if (
+        caller.kind !== "plugin" ||
+        (caller.pluginId !== "automations" && caller.pluginId !== "tasks")
+      )
+        throw new Error("A protected investigation is required.");
+
+      return autoSolve.launches.protectedLaunch(caller.pluginId, input, launchReader(context));
+    },
+    async githubLaunchStatus({ repo, number, head }, context) {
+      const launches = autoSolve.launches;
+
+      if (!launches.claims.current(repo, number, head)) return null;
+      await launches.reconcile();
+      const claim = launches.claims.current(repo, number, head);
+
+      return claim ? launches.view(claim, launchReader(context)) : null;
+    },
     async autoSolveAuthorize(input, context) {
       return await autoSolveForCaller(context).authorize(input);
     },
@@ -3540,20 +3910,26 @@ export default async function plugin(api: PluginApi) {
       return await autoSolveForCaller(context).start(input);
     },
 
-    autoSolveInspect(input) {
-      return autoSolve.inspect(input);
+    autoSolveInspect(input, context) {
+      return autoSolveForCaller(context).inspect(input);
     },
 
-    autoSolveCancel(input) {
-      return autoSolve.cancel(input);
+    autoSolveCancel(input, context) {
+      const workflow = autoSolveForCaller(context, true);
+
+      return context.experimental_caller.kind === "client"
+        ? workflow.requestStop(input, () => autoSolveForCaller(context, true))
+        : workflow.cancel(input);
     },
 
-    autoSolveLog(input) {
-      return autoSolve.log(input, input.cursor, input.limit);
+    autoSolveLog(input, context) {
+      return autoSolveForCaller(context).log(input, input.cursor, input.limit);
     },
 
-    async autoSolveCheckNow({ instanceId }) {
-      return await autoSolve.checkNow(instanceId);
+    async autoSolveCheckNow({ instanceId }, context) {
+      return await autoSolveForCaller(context, true).checkNow(instanceId, () =>
+        autoSolveForCaller(context, true),
+      );
     },
   });
 

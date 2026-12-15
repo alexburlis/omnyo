@@ -48,6 +48,26 @@ it("discovers published methods with filters and calls using a copied response s
       outputSchema: z.object({ percent: z.number() }),
     }),
   ).resolves.toEqual({ percent: 42 });
+
+  const percent: number = await sdk.plugins.callRpc({
+    pluginId: "pool",
+    method: "usage.v1.get",
+    outputSchema: {
+      parse(value) {
+        if (
+          !value ||
+          typeof value !== "object" ||
+          !("percent" in value) ||
+          typeof value.percent !== "number"
+        )
+          throw new Error("Missing percentage");
+
+        return value.percent;
+      },
+    },
+  });
+
+  expect(percent).toBe(42);
   await expect(
     sdk.plugins.callRpc({
       pluginId: "pool",

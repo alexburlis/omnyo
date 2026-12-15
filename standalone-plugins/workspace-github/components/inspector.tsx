@@ -41,7 +41,10 @@ import {
   SectionLabel,
   StateGlyph,
 } from "./glyphs.js";
+import { LaunchStatus } from "./launch-status.js";
+import { PrivateFollowUp } from "./review-follow-up.js";
 import { ItemActions } from "./item-actions.js";
+import { PrivateChecks } from "./private-checks.js";
 import { Button } from "@omnyo/shared-ui/button";
 import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import {
@@ -780,11 +783,13 @@ function AgentButton({
 }
 
 export function PullInspector({
+  taskId,
   repo,
   number,
   navigation,
   workspaceEnvironmentId = null,
 }: {
+  taskId?: string | undefined;
   repo: string;
   number: number;
   navigation: InspectorNavigation;
@@ -902,6 +907,16 @@ export function PullInspector({
         >
           <ChecksList checks={pull.checks} />
         </Verdict>
+        <PrivateChecks taskId={taskId} key={pull.url} repo={repo} number={number} />
+        {open && !refreshing && !error && pull.headRefOid ? (
+          <LaunchStatus
+            key={`${repo}#${number}@${pull.headRefOid}`}
+            repo={repo}
+            number={number}
+            head={pull.headRefOid}
+          />
+        ) : null}
+        <PrivateFollowUp key={`${repo}#${number}@${pull.headRefOid}`} repo={repo} number={number} />
         {open ? <AgentButton kind="pr" repo={repo} number={number} open={open} /> : null}
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
           <ItemActions

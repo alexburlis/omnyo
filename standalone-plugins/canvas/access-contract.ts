@@ -106,6 +106,7 @@ export const rpcAccess = {
   "item.access.set": { kind: "itemSharing" },
   "members.prune": { kind: "coreTeam" },
   "project.get": { kind: "read", target: "project" },
+  "project.lunaSection": { kind: "read", target: "project" },
   "project.journal": { kind: "read", target: "project" },
   "project.info": { kind: "read", target: "project" },
   "access.get": { kind: "read", target: "project" },

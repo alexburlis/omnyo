@@ -1,6 +1,8 @@
+import { experimental_investigationHostContract } from "@omnyo/plugin-sdk/host";
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { branchListArgs } from "./git-retention.js";
+import { draftJob, draftReply, patchSchema } from "./bot-draft-contract.js";
 
 function allowedGhArgs(args: string[]): boolean {
   const branches =
@@ -30,6 +32,15 @@ function allowedGhArgs(args: string[]): boolean {
     );
   }
 
+  if (args[0] === "api" && args[1] === "graphql" && args[2] === "--include") {
+    return (
+      args.length === 5 &&
+      args[3] === "-f" &&
+      args[4].startsWith("query=query GitHubMentions {") &&
+      !/\bmutation\b/iu.test(args[4])
+    );
+  }
+
   if (args[0] === "api") {
     let endpoint: string | undefined;
 
@@ -55,7 +66,15 @@ function allowedGhArgs(args: string[]): boolean {
     return (
       endpoint === "user" ||
       endpoint === "graphql" ||
+      (args.length === 2 &&
+        /^repos\/[\w.-]+\/[\w.-]+\/check-runs\/[1-9]\d*\/annotations\?per_page=100$/.test(
+          endpoint ?? "",
+        )) ||
       /^notifications(?:\?[^\s]*)?$/.test(endpoint ?? "") ||
+      (args.length === 2 &&
+        /^repos\/[\w.-]+\/[\w.-]+\/commits\/[a-f0-9]{40}\/(?:check-runs\?filter=latest&per_page=100|statuses\?per_page=100)$/.test(
+          endpoint ?? "",
+        )) ||
       /^repos\/[\w.-]+\/[\w.-]+(?:\?[^\s]*)?$/.test(endpoint ?? "") ||
       /^repos\/[\w.-]+\/[\w.-]+\/(?:assignees|labels|actions\/runs(?:\/\d+(?:\/jobs)?)?|issues\/\d+(?:\/comments)?|issues\/comments\/\d+|pulls(?:\/\d+(?:\/(?:comments|files))?)?)(?:\?[^\s]*)?$/.test(
         endpoint ?? "",
@@ -98,7 +117,18 @@ function allowedGhArgs(args: string[]): boolean {
   return repository && (args[1] === "create" ? !number : number);
 }
 
+export const draftSignals = { draftReady: { payload: z.strictObject({ nonce: z.uuid() }) } };
+
 export const discoveryContract = defineRpcContract({
+  ...experimental_investigationHostContract,
+  personalBotDraft: {
+    input: z.strictObject({ nonce: z.uuid(), job: draftJob }),
+    output: draftReply,
+  },
+  confirmBotHandoff: {
+    input: z.strictObject({ nonce: z.uuid(), allow: z.boolean() }),
+    output: z.null(),
+  },
   authStatus: {
     input: z.null(),
     output: z
@@ -129,6 +159,23 @@ export const discoveryContract = defineRpcContract({
   autoSolveWorktreePath: {
     input: z.object({ pathKey: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }).strict(),
     output: z.object({ path: z.string() }).strict(),
+  },
+  prepareInvestigationHead: {
+    input: z.strictObject({
+      sourcePath: z.string().min(1),
+      path: z.string().min(1),
+      identity: z.string().min(1),
+      placementId: z.string().min(1),
+      repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+      head: z.string().regex(/^[a-f0-9]{40}$/),
+      setup: z.array(z.never()).max(0),
+    }),
+    output: z.strictObject({
+      path: z.string(),
+      head: z.string(),
+      identity: z.string(),
+      placementId: z.string(),
+    }),
   },
   autoSolvePrepareWorktree: {
     input: z
@@ -191,14 +238,7 @@ export const discoveryContract = defineRpcContract({
         allowWorkflowEdits: z.boolean(),
       })
       .strict(),
-    output: z
-      .object({
-        patch: z.string().max(4 * 1024 * 1024),
-        subject: z.string().max(4096),
-        timestamp: z.iso.datetime({ offset: true }),
-        commitObject: z.string().max(128 * 1024),
-      })
-      .strict(),
+    output: patchSchema,
   },
   autoSolveMergePr: {
     input: z

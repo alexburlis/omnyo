@@ -113,7 +113,10 @@ import {
   withApexSecurityHeaders,
 } from "../gate/same-origin.js";
 import { listAccountServers } from "./servers.js";
-import { createGitHubAppRoutes } from "../github-app/routes.js";
+import {
+  createGitHubAppRoutes,
+  GITHUB_WEBHOOK_PATH,
+} from "../github-app/routes.js";
 
 export const CONNECT_CODE_HEADER = "x-omnyo-connect-code";
 
@@ -377,12 +380,15 @@ export function createAccountApp(input: AccountAppDeps): Hono {
     );
   }
 
-  app.use(
-    "*",
-    bodyLimit({
-      maxSize: 64 * 1024,
-      onError: () => jsonError("payload-too-large", 413),
-    }),
+  const accountLimit = bodyLimit({
+    maxSize: 64 * 1024,
+    onError: () => jsonError("payload-too-large", 413),
+  });
+
+  app.use("*", (c, next) =>
+    c.req.method === "POST" && c.req.path === GITHUB_WEBHOOK_PATH
+      ? next()
+      : accountLimit(c, next),
   );
 
   app.onError((error, c) => {

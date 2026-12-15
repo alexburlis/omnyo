@@ -33,6 +33,7 @@ import {
   PluginSidebarFooterItems,
 } from "@/components/plugin/PluginSidebarFooterItems";
 import { SidebarPluginAttentionGlyph } from "./SidebarPluginAttentionGlyph";
+import { SidebarDesktopUpdate } from "@/components/app-update/DesktopUpdatePromptHost";
 import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
 import { MobileBottomRail } from "./MobileBottomRail";
 import { SidebarResizeHandle } from "./SidebarChrome";
@@ -369,6 +370,7 @@ export function AppSidebar({
           </SidebarContent>
         )}
       </div>
+      {!isCompactViewport && <SidebarDesktopUpdate />}
       {isChatOnlyMember ? null : (
         <PluginSidebarFooterCards placement="sidebar" />
       )}

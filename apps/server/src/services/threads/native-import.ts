@@ -8,6 +8,8 @@ import {
   LOCAL_OWNER_USER_ID,
   markThreadDeleted,
   NativeThreadImportConflictError,
+  NativeSessionUnavailableError,
+  nativeWriter,
   type NativeSessionClaim,
 } from "@omnyo/db";
 import { canonicalizeHostPath, type Thread } from "@omnyo/domain";
@@ -94,6 +96,7 @@ async function seedImportedThread(
   deps: AppDeps,
   args: {
     cwd: string;
+    ownerUserId: string;
     environmentIntent: ThreadProvisionEnvironmentIntent;
     executionDefaults: Awaited<
       ReturnType<typeof resolveCatalogExecutionDefaults>
@@ -122,6 +125,23 @@ async function seedImportedThread(
 
   const started = deps.db.transaction(
     (tx) => {
+      const source = sourceKey(args.request);
+
+      const claim = findNativeSessionClaim(
+        tx,
+        source,
+        args.ownerUserId,
+        args.request.sourcePath,
+      );
+
+      const writer = nativeWriter(tx, source);
+
+      if (
+        claim?.via !== "import" ||
+        claim.threadId !== args.thread.id ||
+        (writer && writer.phase !== "available")
+      )
+        throw new NativeSessionUnavailableError();
       insertConstructedThreadEventsInTransaction(tx, {
         rows,
         targetEnvironmentId: args.thread.environmentId,
@@ -189,7 +209,27 @@ export async function importNativeThread(
   request: ImportNativeThreadRequest,
   ownerUserId: string = LOCAL_OWNER_USER_ID,
 ): Promise<ImportNativeThreadResponse> {
-  const existing = findNativeSessionClaim(deps.db, sourceKey(request));
+  function findClaim() {
+    try {
+      return findNativeSessionClaim(
+        deps.db,
+        sourceKey(request),
+        ownerUserId,
+        request.sourcePath,
+      );
+    } catch (error) {
+      if (error instanceof NativeSessionUnavailableError)
+        throw new ApiError(403, "native_session_unavailable", error.message);
+      throw error;
+    }
+  }
+
+  assertHostAllowsExecutionForUser(deps, {
+    hostId: request.hostId,
+    ownerUserId,
+    ownerOnly: true,
+  });
+  const existing = findClaim();
 
   if (existing !== null) {
     return alreadyClaimed(existing);
@@ -227,11 +267,6 @@ export async function importNativeThread(
     );
   }
 
-  assertHostAllowsExecutionForUser(deps, {
-    hostId: request.hostId,
-    ownerUserId,
-    ownerOnly: true,
-  });
   requireEnvironmentPlacementHost(deps, request.hostId, ownerUserId);
   await ensureHostSessionReadyForWork(deps, { hostId: request.hostId });
 
@@ -323,8 +358,11 @@ export async function importNativeThread(
       },
     });
   } catch (error) {
+    if (error instanceof NativeSessionUnavailableError)
+      throw new ApiError(403, "native_session_unavailable", error.message);
+
     if (error instanceof NativeThreadImportConflictError) {
-      const claim = findNativeSessionClaim(deps.db, sourceKey(request));
+      const claim = findClaim();
 
       if (claim !== null) {
         return alreadyClaimed(claim);
@@ -337,6 +375,7 @@ export async function importNativeThread(
   try {
     await seedImportedThread(deps, {
       cwd,
+      ownerUserId,
       environmentIntent,
       executionDefaults: resolvedExecutionDefaults,
       request,
@@ -344,6 +383,9 @@ export async function importNativeThread(
     });
   } catch (error) {
     discardFailedImport(deps, getThread(deps.db, thread.id) ?? thread);
+
+    if (error instanceof NativeSessionUnavailableError)
+      throw new ApiError(403, "native_session_unavailable", error.message);
     throw error;
   }
 

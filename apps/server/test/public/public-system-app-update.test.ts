@@ -127,6 +127,7 @@ describe("/api/v1/system/app-update", () => {
     await withTestHarness(
       {
         appUpdateService: {
+          tryReserveServiceRestart: async () => ({ kind: "updating" }),
           getStatus: async () => draining,
           apply,
           cancel,
@@ -227,6 +228,7 @@ describe("/api/v1/system/app-update", () => {
     await withTestHarness(
       {
         appUpdateService: {
+          tryReserveServiceRestart: async () => ({ kind: "updating" }),
           acknowledgeResult: async () => status,
           apply: async () => status,
           cancel: async () => status,

@@ -1,3 +1,4 @@
+import type { ReviewedCheck } from "./script-host-contract.js";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
@@ -445,4 +446,79 @@ export async function executeScriptFile(
   });
 
   return { ...result, output: `${warning}${result.output}` };
+}
+
+export function reviewedArguments(script: string): ReviewedCheck["args"] {
+  const match =
+    /^(?:#!\/bin\/sh\r?\n)?\/usr\/bin\/grep -Fq -- '([^'\r\n\0]{1,512})'\r?\n?$/u.exec(
+      script,
+    );
+
+  if (!match)
+    throw new Error(
+      "Use a single fixed-string check against the selected input.",
+    );
+
+  return ["-Fq", "--", match[1]];
+}
+
+export function checkOutcome(result: ScriptRunResult) {
+  if (result.timedOut || result.stderr !== "" || result.output !== "")
+    return "failed";
+
+  switch (result.exitCode) {
+    case 0:
+      return "met";
+    case 1:
+      return "unmet";
+    default:
+      return "failed";
+  }
+}
+
+export function executeReviewedCheck(
+  pin: ReviewedCheck,
+  input: Uint8Array,
+): Promise<"met" | "unmet" | "failed"> {
+  if (input.byteLength > 1024 * 1024)
+    throw new Error("Selected input exceeds 1 MiB.");
+
+  return new Promise((resolve) => {
+    const child = execFile(
+      pin.executable,
+      pin.args,
+      {
+        cwd: pin.cwd,
+        timeout: pin.timeoutMs,
+        maxBuffer: pin.maxOutputBytes,
+        killSignal: "SIGKILL",
+        env: { LC_ALL: "C" },
+        shell: false,
+        encoding: "utf8",
+      },
+      (error, stdout, stderr) => {
+        resolve(
+          checkOutcome({
+            timedOut: !!error?.killed,
+            exitCode:
+              error === null
+                ? 0
+                : typeof error.code === "number"
+                  ? error.code
+                  : null,
+            output: stdout,
+            stderr,
+          }),
+        );
+      },
+    );
+
+    child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE") {
+        child.kill("SIGKILL");
+        resolve("failed");
+      }
+    });
+    child.stdin?.end(input);
+  });
 }

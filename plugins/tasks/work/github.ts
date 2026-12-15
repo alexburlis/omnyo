@@ -23,6 +23,7 @@ export interface GhRunner {
 }
 
 export type GitHubPullRequestSnapshot = PullRequestSnapshot & {
+  reviewProof: { head: string; reviewed: boolean } | null;
   reviewRequestsComplete: boolean;
   reviewRequests: Array<{
     kind: "user" | "team";
@@ -171,13 +172,13 @@ export interface GitHubAppTokenProvider {
   }>;
 }
 
-export const deploymentFields = `deployments(environments: [$env], last: 30, orderBy: { field: CREATED_AT, direction: ASC }) {
-  nodes { databaseId commitOid createdAt statuses(first: 10) { nodes { state createdAt environmentUrl } } }
+export const deploymentFields = `databaseId deployments(environments: [$env], last: 30, orderBy: { field: CREATED_AT, direction: ASC }) {
+  nodes { databaseId environment commitOid createdAt statuses(first: 10) { nodes { state createdAt environmentUrl } } }
 }`;
 
 export const environmentFields = "environments(first: 50) { nodes { name } }";
 
-export const deploymentSourceFields = `${environmentFields}
+export const deploymentSourceFields = `databaseId ${environmentFields}
     deployments(environments: [$env], last: 1) {
       nodes { createdAt statuses(first: 10) { nodes { state } } }
     }`;
@@ -395,7 +396,11 @@ export function buildPullRequestQuery(numbers: number[]): string {
     }
   }
   fragment WorkPr on PullRequest {
+    id repository { databaseId }
+    reviewThreads(first: 20) { pageInfo { hasNextPage } nodes { id isResolved } }
     number url title state isDraft mergedAt updatedAt headRefName baseRefName reviewDecision
+    headRefOid
+    reviews(last: 50) { pageInfo { hasPreviousPage } nodes { id url state submittedAt commit { oid } } }
     mergeCommit { oid }
     reviewRequests(first: 20) { pageInfo { hasNextPage } nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
     timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) {
@@ -419,7 +424,33 @@ const countSchema = z.object({
 });
 
 const nodeSchema = z.object({
+  id: z.string().min(1).optional(),
+  repository: z.object({ databaseId: z.int().positive() }).optional(),
+  reviewThreads: z
+    .object({
+      pageInfo: z.object({ hasNextPage: z.boolean() }),
+      nodes: z.array(z.object({ id: z.string(), isResolved: z.boolean() })),
+    })
+    .optional(),
   number: z.number().int().positive(),
+  url: z.string().optional(),
+  headRefOid: z.string().optional(),
+  reviews: z
+    .object({
+      pageInfo: z.object({ hasPreviousPage: z.boolean() }).optional(),
+      nodes: z.array(
+        z
+          .object({
+            id: z.string().optional(),
+            url: z.string().optional(),
+            state: z.string(),
+            submittedAt: z.string().nullable(),
+            commit: z.object({ oid: z.string() }).nullish(),
+          })
+          .nullable(),
+      ),
+    })
+    .nullish(),
   title: z.string(),
   state: z.enum(["OPEN", "MERGED", "CLOSED"]),
   isDraft: z.boolean(),
@@ -483,8 +514,59 @@ const failedContexts = new Set(["FAILURE", "ERROR"]);
 
 export function parsePullRequestNode(
   value: unknown,
+  expected?: { repo: string; number: number },
 ): GitHubPullRequestSnapshot {
   const node = nodeSchema.parse(value);
+  const identity = node.url && parseGitHubPullRequestUrl(node.url);
+
+  if (
+    expected &&
+    (node.number !== expected.number ||
+      (node.url &&
+        (!identity ||
+          identity.number !== expected.number ||
+          identity.repo.toLowerCase() !== expected.repo.toLowerCase())))
+  )
+    throw new Error("Unexpected pull request identity");
+  const reviews = node.reviews;
+  const head = node.headRefOid;
+
+  const verified =
+    expected &&
+    identity &&
+    node.number === expected.number &&
+    identity.number === expected.number &&
+    identity.repo.toLowerCase() === expected.repo.toLowerCase() &&
+    head &&
+    /^[0-9a-f]{40}$/u.test(head) &&
+    reviews &&
+    reviews.pageInfo?.hasPreviousPage === false &&
+    reviews.nodes.every(
+      (review) =>
+        review &&
+        (review.state === "PENDING" ||
+          (review.commit &&
+            /^[a-f0-9]{40}$/u.test(review.commit.oid) &&
+            review.submittedAt &&
+            Number.isFinite(Date.parse(review.submittedAt)) &&
+            [
+              "APPROVED",
+              "COMMENTED",
+              "CHANGES_REQUESTED",
+              "DISMISSED",
+            ].includes(review.state))),
+    );
+
+  const reviewProof =
+    verified && head && reviews
+      ? {
+          head,
+          reviewed: reviews.nodes.some(
+            (r) => r?.state !== "PENDING" && r?.commit?.oid === head,
+          ),
+        }
+      : null;
+
   const rollup = node.commits.nodes[0]?.commit.statusCheckRollup;
   const reviewRequests: GitHubPullRequestSnapshot["reviewRequests"] = [];
 
@@ -501,6 +583,7 @@ export function parsePullRequestNode(
           event.requestedReviewer.login?.toLowerCase() ===
             reviewer.login.toLowerCase() &&
           event.createdAt &&
+          Number.isFinite(Date.parse(event.createdAt)) &&
           (requestedAt === null || event.createdAt > requestedAt)
         )
           requestedAt = event.createdAt;
@@ -514,7 +597,34 @@ export function parsePullRequestNode(
     });
   }
 
+  const reviewRequestsComplete =
+    node.reviewRequests.pageInfo?.hasNextPage === false &&
+    node.reviewRequests.nodes.every((request) => !!request?.requestedReviewer);
+
   return {
+    repositoryId: node.repository?.databaseId ?? null,
+    prNodeId: node.id ?? null,
+    reviewSummary: JSON.stringify({
+      submitted:
+        reviews?.nodes.flatMap((review) => {
+          if (
+            !review?.submittedAt ||
+            !review.id ||
+            !review.url ||
+            review.state === "PENDING"
+          )
+            return [];
+          const { id, url, submittedAt, state } = review;
+
+          return [{ id, url, submittedAt, state }];
+        }) ?? null,
+      unresolved:
+        node.reviewThreads?.nodes
+          .filter((thread) => !thread.isResolved)
+          .map((thread) => thread.id) ?? null,
+      threadsComplete: node.reviewThreads?.pageInfo.hasNextPage === false,
+      requestsComplete: reviewRequestsComplete,
+    }),
     title: node.title,
     state:
       node.state === "MERGED"
@@ -547,7 +657,8 @@ export function parsePullRequestNode(
     reviewDecision: node.reviewDecision,
     ghUpdatedAt: node.updatedAt,
     reviewRequests,
-    reviewRequestsComplete: node.reviewRequests.pageInfo?.hasNextPage === false,
+    reviewProof,
+    reviewRequestsComplete,
   };
 }
 
@@ -618,7 +729,7 @@ export async function fetchPullRequests(
       }
 
       try {
-        results.set(number, parsePullRequestNode(node));
+        results.set(number, parsePullRequestNode(node, { repo, number }));
       } catch {
         results.set(number, failure("http"));
       }
