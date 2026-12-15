@@ -125,13 +125,16 @@ function projectHost(
   clock: PolicyClock,
   filter: ListFilter,
 ): HostGroup {
-  const base = {
+  const base: Omit<HostGroup, "status" | "detail" | "memoryBytes" | "processCount" | "threads"> = {
     hostId: snapshot.hostId,
     name: snapshot.hostName,
+
     scannedAt: snapshot.scannedAt,
     lastSuccessfulAt: snapshot.lastSuccessfulAt ?? null,
     failures: snapshot.failures,
   };
+
+  if (filter.threadId === null && snapshot.inventory) base.inventory = snapshot.inventory;
 
   if (snapshot.status !== "ok")
     return {

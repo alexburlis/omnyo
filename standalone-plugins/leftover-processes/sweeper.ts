@@ -198,7 +198,17 @@ export function createSweeper(
     if (scan.memoryFailure !== null) failures.push(`Memory: ${scan.memoryFailure}`);
     failures.push(...(scan.scanFailures ?? []));
 
+    const inventory = scan.inventory ?? { devices: [], failures: ["unavailable"] };
+
+    for (const failure of inventory.failures) failures.push("Device inspection: " + failure);
     const now = Date.now();
+
+    const lastSuccess = (backend: "android" | "apple") =>
+      inventory.failures.includes(backend) || inventory.failures.includes("unavailable")
+        ? (previous?.inventory?.lastSuccess?.[backend] ?? null)
+        : now;
+
+    inventory.lastSuccess = { android: lastSuccess("android"), apple: lastSuccess("apple") };
     const baseline = store.readSamples(host.id);
 
     const previousTitles = new Map(
@@ -240,6 +250,7 @@ export function createSweeper(
       lastSuccessfulAt: failures.length === 0 ? now : lastSuccessfulAt,
       status: "ok",
       processes: scan.processes,
+      inventory,
       threads,
     };
   }

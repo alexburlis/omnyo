@@ -167,3 +167,26 @@ The existing sweep waits five minutes after the last consumer leaves. Another sa
 After the normal Cua owner resumes a stopped sandbox, its original owner can use `cua acquire` with the same resource ID. The adapter verifies the original container identity and a new idle VM binding before accepting the job. A replaced sandbox cannot inherit the old ownership record.
 
 The panel and `cua list` show the owner, retention reason and cleanup deadline. Memory is labelled as the last observation, not a continuously live measurement. The plugin RPC contract exposes the same registration, observation, consumer, keep and reconciliation operations.
+
+## Direct mobile devices on macOS
+
+Use RunShelf for managed sessions. For an authorized native test outside RunShelf, use the device CLI from the owning Mac chat. Select an existing, dedicated, powered-off AVD named `Omnyo_…` or an unpaired simulator named `Omnyo-…` by UDID. Never rename or adopt a personal device. Preserve existing project locks and test requirements. Inspection needs no test boot.
+
+```sh
+omnyo leftover-processes device list --json
+omnyo leftover-processes device start android <dedicated-avd> [--keep]
+omnyo leftover-processes device start apple <dedicated-udid> [--keep]
+omnyo leftover-processes device acquire <lease-id>
+omnyo leftover-processes device release <lease-id> <claim-id>
+omnyo leftover-processes device keep <lease-id>
+omnyo leftover-processes device unkeep <lease-id>
+omnyo leftover-processes device reconcile <lease-id>
+```
+
+- Start returns the lease `id` and first claim `consumers[0].id`. Each additional job must acquire before using the device. Acquire returns its own claim `id`. Release only your claim in a finally block on success, error or cancellation. Use keep for handoff. Verify the device list after release. Report any hold explicitly.
+- The regular five-minute sweep requires a verified boot, no remaining consumers, settled chats and 30 continuous minutes of confirmed idle observations. A viewer, guest work, paired device, keep, lost coverage, replacement boot or interrupted dispatch holds the device. An uncertain stop requires a read-only reconciliation. Never retry by PID.
+- Inspect unregistered boots with `omnyo leftover-processes list --all --json`. They stay visible and protected even if an old chat is archived. Never use global shutdown, erase, delete, process signals or a shared ADB server restart to clear a hold.
+
+The device settings default off. After verifying each backend, turn on `deviceAndroid` or `deviceApple`, then `deviceAutoStop`. The process setting `autoStop` must also be on. Set `deviceIdleMinutes` to an integer from 30 to 1440. Switch off `deviceAutoStop` to return to observation without affecting ordinary cleanup. A shutdown already sent must be verified before reuse.
+
+Device memory appears separately from process memory. The inventory labels footprint, RSS fallback, mixed or unknown readings. Each host reports its device inspection failures and last successful times. Supported host backends can be observed independently from the per-boot authority to stop.

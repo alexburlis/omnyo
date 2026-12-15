@@ -387,6 +387,7 @@ function isEmpty(list: ListResult): boolean {
   return (
     inspectionStatus(list.hosts) === "complete" &&
     list.processCount === 0 &&
+    !list.hosts.some((h) => h.inventory?.devices.length) &&
     list.cuaResources.length === 0
   );
 }
@@ -651,6 +652,17 @@ export function LeftRunningPage({ subPath }: PluginNavPanelProps) {
           />
         )}
 
+        {list?.hosts.flatMap(
+          (h) =>
+            h.inventory?.devices.map((d) => (
+              <p className="text-sm" key={h.hostId + ":" + d.pid}>
+                {h.name} · {d.backend === "android" ? "Android emulator" : "Apple simulator"} · PID{" "}
+                {d.pid} · {d.memoryBytes === null ? "Unknown memory" : formatBytes(d.memoryBytes)} (
+                {d.source}) · {d.owner ?? "Unowned"} · {d.reason ?? "Observed only"}{" "}
+                {d.nextStopAt ? new Date(d.nextStopAt).toLocaleTimeString() : ""}
+              </p>
+            )) ?? [],
+        )}
         {list?.hosts.map((host) => (
           <MachineSection key={host.hostId} host={host} actions={actions} />
         ))}

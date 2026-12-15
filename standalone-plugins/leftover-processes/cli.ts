@@ -137,6 +137,8 @@ function hostHeading(host: HostGroup): string {
 
   if (host.status === "failed") return `${label}: Could not scan. ${host.detail ?? ""}`.trimEnd();
 
+  if (host.inventory?.devices.length || host.inventory?.failures.length) return label;
+
   if (host.processCount === 0) return `${label}: Nothing left running`;
 
   return `${label}: ${formatBytes(host.memoryBytes)} in ${formatProcessCount(host.processCount)}`;
@@ -167,6 +169,21 @@ function renderList(list: ListResult, now: number): string {
       );
 
     for (const text of host.failures) lines.push(`  Problem: ${text}`);
+
+    for (const d of host.inventory?.devices ?? [])
+      lines.push(
+        "  " +
+          [
+            d.backend,
+            d.deviceId ?? "unknown",
+            d.pid,
+            d.memoryBytes === null ? "unknown" : formatBytes(d.memoryBytes),
+            d.source,
+            d.owner ?? "unowned",
+            d.reason ?? "observed only",
+            d.nextStopAt ? new Date(d.nextStopAt).toISOString() : "",
+          ].join(" "),
+      );
 
     for (const thread of host.threads) {
       lines.push(`  ${thread.title} (${thread.threadId}): ${formatBytes(thread.memoryBytes)}`);

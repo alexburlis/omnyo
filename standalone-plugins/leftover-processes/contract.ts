@@ -1,3 +1,4 @@
+import { deviceInventory, deviceHostContract } from "./device-contract";
 import { cuaHostContract, cuaRpcContract, cuaResourceView } from "./cua-contract";
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -53,6 +54,7 @@ export const scanResult = z.discriminatedUnion("supported", [
   z.object({ supported: z.literal(false), reason: z.string() }),
   z.object({
     supported: z.literal(true),
+    inventory: deviceInventory.optional(),
     processes: z.array(observedProcess),
     memoryFailure: z.string().nullable(),
     scanFailures: z.array(z.string()).optional(),
@@ -114,6 +116,7 @@ export const DEFAULT_GRACE_MS = 10_000;
 
 export const hostContract = {
   ...cuaHostContract,
+  ...deviceHostContract,
   usage: { input: z.object({}), output: hostUsage },
   scan: {
     input: z.object({}),
@@ -139,6 +142,7 @@ export const threadFacts = z.object({
 export type ThreadFacts = z.infer<typeof threadFacts>;
 
 const snapshotBase = z.object({
+  inventory: deviceInventory.optional(),
   hostId: z.string(),
   hostName: z.string(),
   scannedAt: z.number(),
@@ -200,6 +204,7 @@ export const threadGroup = z.object({
 export type ThreadGroup = z.infer<typeof threadGroup>;
 
 export const hostGroup = z.object({
+  inventory: deviceInventory.optional(),
   hostId: z.string(),
   name: z.string(),
   status: z.enum(["ok", "unsupported", "failed"]),
