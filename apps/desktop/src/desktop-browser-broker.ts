@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
+  OmnyoDesktopBrowserCookieSyncStatus,
   OmnyoDesktopBrowserControlState,
   OmnyoDesktopBrowserTarget,
 } from "@omnyo/desktop-contract";
@@ -7,6 +8,7 @@ import { isRawThreadId } from "@omnyo/domain";
 import type {
   DesktopBrowserBrokerCommand,
   DesktopBrowserBrokerResult,
+  DesktopBrowserCookieSyncStatus,
   DesktopBrowserChanged,
   DesktopBrowserInstance,
   DesktopBrowserLease,
@@ -34,6 +36,27 @@ import {
   electronBrowserCookieSyncHost,
   type BrowserCookieSyncHost,
 } from "./browser-cookie-sync-ipc.js";
+
+function remoteSyncStatus(
+  status: OmnyoDesktopBrowserCookieSyncStatus,
+): DesktopBrowserCookieSyncStatus {
+  const { lastRun } = status;
+
+  if (lastRun?.ok === false && lastRun.reason === "storageFailed")
+    throw new Error(
+      "Login sync is configured, but Omnyo could not save the sync result.",
+    );
+
+  if (status.paused)
+    throw new Error("Login sync is paused. Review the browser settings.");
+
+  return {
+    source: status.source,
+    running: status.running,
+    nextRunAt: status.nextRunAt,
+    lastRun,
+  };
+}
 
 interface InstanceEntry {
   webContentsId: number;
@@ -221,6 +244,7 @@ export function createDesktopBrowserBroker(args: {
         browserImport: args.browserImport,
         session: () => args.manager.session(),
         statePath: cookieSyncHost.statePath(),
+        ...(cookieSyncHost.vault ? { vault: cookieSyncHost.vault } : {}),
         ...(cookieSyncHost.log ? { log: cookieSyncHost.log } : {}),
       })
     : null;
@@ -538,13 +562,15 @@ export function createDesktopBrowserBroker(args: {
       }
 
       if (command.type === "desktop.browser.cookie_sync_status")
-        return requireCookieSync().status();
+        return remoteSyncStatus(await requireCookieSync().status());
 
       if (command.type === "desktop.browser.cookie_sync_configure")
-        return requireCookieSync().configure(command.source);
+        return remoteSyncStatus(
+          await requireCookieSync().configure(command.source),
+        );
 
       if (command.type === "desktop.browser.cookie_sync_run")
-        return requireCookieSync().run();
+        return remoteSyncStatus(await requireCookieSync().run());
 
       const scope = {
         hostWebContentsId: instance.webContentsId,
