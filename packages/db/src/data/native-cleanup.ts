@@ -11,6 +11,7 @@ import { canonicalNativeId, isNativeUuid } from "./native-thread-writers.js";
 export function captureNativeCleanupHolds(
   db: DbQueryConnection,
   threadId: string,
+  phase: "pending" | "draining" = "pending",
 ) {
   const identities = db
     .selectDistinct({
@@ -28,7 +29,9 @@ export function captureNativeCleanupHolds(
       and(
         eq(threads.id, threadId),
         isNotNull(threads.deletedAt),
-        isNull(threads.storageDeletedAt),
+        phase === "draining"
+          ? isNotNull(threads.storageDeletedAt)
+          : isNull(threads.storageDeletedAt),
         eq(events.type, "thread/identity"),
         isNotNull(events.providerThreadId),
       ),
@@ -63,7 +66,10 @@ export function captureNativeCleanupHolds(
     const shared =
       db.get(sql`SELECT 1 FROM events e JOIN threads t ON t.id=e.thread_id
       WHERE e.type='thread/identity' AND lower(e.provider_thread_id)=${id}
-        AND t.deleted_at IS NULL LIMIT 1`);
+        AND e.thread_id!=${threadId}
+        AND ${phase === "draining" ? sql`t.storage_deleted_at IS NULL` : sql`t.deleted_at IS NULL`} LIMIT 1`);
+
+    if (phase === "draining" && !shared) continue;
 
     db.insert(nativeCleanupHolds)
       .values({

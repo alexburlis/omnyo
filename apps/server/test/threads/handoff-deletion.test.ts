@@ -3,6 +3,10 @@ import { threadChildSummaryResponseSchema } from "@omnyo/server-contract";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { completeThreadHandoff } from "../../src/services/threads/thread-create-helpers.js";
+import {
+  reportQueuedCommandSuccess,
+  waitForQueuedCommand,
+} from "../helpers/commands.js";
 import { seedThread, seedThreadFixture } from "../helpers/seed.js";
 import { type TestAppHarness, withTestHarness } from "../helpers/test-app.js";
 
@@ -37,6 +41,53 @@ function deletion(h: TestAppHarness, id: string) {
 }
 
 describe("linked chat deletion", () => {
+  it("keeps a legacy target under manual review after its source is purged", async () => {
+    await withTestHarness(async (h) => {
+      const { thread: source, project, environment } = seedThreadFixture(h);
+
+      const target = seedThread(h.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+        originKind: "handoff",
+        sourceThreadId: source.id,
+      });
+
+      h.db
+        .update(threads)
+        .set({ archivedAt: 1 })
+        .where(eq(threads.id, target.id))
+        .run();
+
+      const survivor = deletion(h, target.id);
+      const stale = await survivor.preview();
+      const predecessor = deletion(h, source.id);
+      const review = await predecessor.preview();
+      expect((await predecessor.remove(review.token)).status).toBe(200);
+
+      const command = await waitForQueuedCommand(
+        h,
+        ({ command }) =>
+          command.type === "thread.storage.delete" &&
+          command.threadId === source.id,
+      );
+
+      await reportQueuedCommandSuccess(h, command, {
+        providerCheckpointId: null,
+      });
+      expect(getThread(h.db, source.id)).toBeNull();
+      expect(getThread(h.db, target.id)?.sourceThreadId).toBeNull();
+
+      const fresh = await survivor.preview();
+      expect(fresh.incomplete).toBe(true);
+      expect(fresh.expiryToken).toBeUndefined();
+      expect(fresh.token).toBeTruthy();
+      expect((await survivor.remove(undefined, 100)).status).toBe(409);
+      expect((await survivor.remove()).status).toBe(409);
+      expect((await survivor.remove(stale.token)).status).toBe(409);
+      expect((await survivor.remove(fresh.token)).status).toBe(200);
+    });
+  });
+
   it("allows explicit review of only the verified group across a legacy boundary", async () => {
     await withTestHarness(async (h) => {
       const { thread: legacy, project, environment } = seedThreadFixture(h);

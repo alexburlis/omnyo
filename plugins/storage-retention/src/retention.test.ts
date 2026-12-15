@@ -84,6 +84,26 @@ function thread(
 }
 
 describe("retention eligibility", () => {
+  it.each([null, "missing"])(
+    "keeps a handoff without a live source (%s) and its lifecycle owner out of expiry",
+    (sourceThreadId) => {
+      const owner = thread("owner", { archivedAt: DAY });
+
+      const target = thread("target", {
+        archivedAt: DAY,
+        originKind: "handoff",
+        sourceThreadId,
+        lifecycleOwnerThreadId: owner.id,
+      });
+
+      const policy = { archiveAfterDays: null, deleteAfterDays: 2 };
+
+      expect(selectCandidates([owner, target], policy, NOW).delete).toEqual([]);
+      target.lifecycleOwnerThreadId = null;
+      expect(selectCandidates([target], policy, NOW).delete).toEqual([]);
+    },
+  );
+
   it("expires completed handoffs together only when every segment is eligible, independent of forks", () => {
     const source = thread("source", { archivedAt: DAY });
 

@@ -172,6 +172,20 @@ function producerBinding(
   ]);
 }
 
+function producerReleaseApplied(
+  item: ManagedAllocation,
+  intent: ProducerIntent,
+) {
+  return (
+    item.revision > intent.producer.revision &&
+    item.grant?.kind === "native-release" &&
+    item.grant.producer?.binding === intent.producer.binding &&
+    item.grant.producer.revision === intent.producer.revision &&
+    item.reason === intent.reason &&
+    digest(item.closeout) === digest(intent.closeout)
+  );
+}
+
 function sameEnd(left: EndToken, right: EndToken) {
   return (
     left.kind === right.kind &&
@@ -847,11 +861,7 @@ export function createManagedService(
     if (
       ownerBinding(updated) !== ownerBinding(item) ||
       updated.revision !== intent.producer.revision + 1 ||
-      updated.grant?.kind !== "native-release" ||
-      updated.grant.producer?.binding !== intent.producer.binding ||
-      updated.grant.producer.revision !== intent.producer.revision ||
-      updated.reason !== intent.reason ||
-      digest(updated.closeout) !== digest(intent.closeout)
+      !producerReleaseApplied(updated, intent)
     )
       throw new Error("The host did not confirm the exact producer closeout.");
 
@@ -926,6 +936,15 @@ export function createManagedService(
       .parse(await api.storage.kv.get(PRODUCER_INTENT_KEY + item.id));
 
     const epoch = owner.producerEpoch;
+
+    if (
+      pendingRelease?.closeout.retainedOutputs.length &&
+      !producerReleaseApplied(item, pendingRelease)
+    )
+      return held(
+        item,
+        "The host did not confirm the retained outputs. Verify them and submit a fresh release.",
+      );
 
     if (pendingRelease || item.grant?.producer) {
       if (
@@ -1038,12 +1057,7 @@ export function createManagedService(
             item = await submitProducerRelease(item, pendingRelease, signal);
         }
 
-        if (
-          matches &&
-          item.revision > producer.revision &&
-          item.grant?.producer?.binding === producer.binding &&
-          item.grant.producer.revision === producer.revision
-        )
+        if (matches && producerReleaseApplied(item, pendingRelease))
           await settleProducerRelease(item, sequence);
         else {
           await api.storage.kv.delete(PRODUCER_INTENT_KEY + item.id);

@@ -557,7 +557,7 @@ export function deletedThreadNativeSessions(
       .get();
 
     const held = db.get(sql`SELECT 1 FROM native_cleanup_holds
-      WHERE session_id=${id} AND provider_id=${providerId} AND host_id=${hostId}
+      WHERE session_id=${id} AND provider_id=${providerId} AND (host_id=${hostId} OR host_id='')
         AND (owner_user_id!=${thread.ownerUserId} OR profile_id IS NOT ${profile?.profileId ?? null}
           OR (thread_id=${threadId} AND reason!='pending')
           OR (thread_id!=${threadId} AND reason!='not-exclusive')) LIMIT 1`);

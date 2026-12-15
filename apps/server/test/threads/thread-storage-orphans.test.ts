@@ -489,7 +489,7 @@ describe("thread storage orphan cleanup", () => {
                 directory: rootPath,
                 parent: session.dataDir,
                 entries: [busy, kept, removable].map((name) => ({
-                  kind: "directory",
+                  kind: "directory" as const,
                   name,
                   path: path.join(rootPath, name),
                 })),
@@ -570,7 +570,7 @@ describe("thread storage orphan cleanup", () => {
               directory: rootPath,
               parent: session.dataDir,
               entries: [first, restored, remaining].map((name) => ({
-                kind: "directory",
+                kind: "directory" as const,
                 name,
                 path: path.join(rootPath, name),
               })),

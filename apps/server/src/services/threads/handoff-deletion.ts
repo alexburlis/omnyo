@@ -53,7 +53,7 @@ export function deletionGroup(
   const ids = members.map((t) => t.id);
 
   const links = db.all<{
-    source: string;
+    source: string | null;
     target: string;
     completed: number;
   }>(sql`
@@ -61,7 +61,7 @@ export function deletionGroup(
     FROM thread_handoffs WHERE target_thread_id IN ${ids}
     UNION ALL
     SELECT t.source_thread_id, t.id, 0 FROM threads t
-    WHERE t.origin_kind='handoff' AND t.deleted_at IS NULL AND t.source_thread_id IS NOT NULL
+    WHERE t.origin_kind='handoff' AND t.deleted_at IS NULL
       AND (t.id IN ${ids} OR t.source_thread_id IN ${ids})
       AND NOT EXISTS (SELECT 1 FROM thread_handoffs h WHERE h.target_thread_id=t.id AND h.source_thread_id=t.source_thread_id)
     ORDER BY target`);
@@ -76,6 +76,7 @@ export function deletionGroup(
     const target = byId.get(link.target);
 
     if (
+      link.source === null ||
       target?.originKind !== "handoff" ||
       target.sourceThreadId !== link.source ||
       !byId.has(link.source)

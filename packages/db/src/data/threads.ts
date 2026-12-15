@@ -3150,6 +3150,9 @@ export function purgeThreadHistoryChunk(
   )
     return !deleting;
 
+  if (deleting && row.storageDeletedAt !== null)
+    captureNativeCleanupHolds(db, args.threadId, "draining");
+
   const deletedSegments = db.run(sql`
     DELETE FROM thread_search_segments
     WHERE rowid IN (

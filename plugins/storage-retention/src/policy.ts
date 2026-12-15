@@ -146,6 +146,9 @@ export function selectCandidates(
           (thread) =>
             thread.archivedAt !== null &&
             thread.archivedAt < cutoff &&
+            (thread.originKind !== "handoff" ||
+              (thread.sourceThreadId !== null &&
+                byId.has(thread.sourceThreadId))) &&
             (thread.status === "idle" || thread.status === "error") &&
             thread.pinnedAt === null &&
             !thread.pluginHome &&
@@ -153,9 +156,9 @@ export function selectCandidates(
         )
       ) {
         deletion.push({
-          ...(group.some(
-            (row) => row.originKind === "handoff" && row.sourceThreadId,
-          ) && { handoff: true }),
+          ...(group.some((row) => row.originKind === "handoff") && {
+            handoff: true,
+          }),
           rootId: root.id,
           memberIds: group.map((thread) => thread.id),
           oldestAt: group.reduce(

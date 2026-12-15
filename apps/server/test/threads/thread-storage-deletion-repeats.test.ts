@@ -485,6 +485,88 @@ describe("repeated thread storage deletion", () => {
       });
     },
   );
+  it.each(["owner", "profile", "import", "location"] as const)(
+    "preserves pre-0189 %s evidence after a storage-acknowledged owner is purged",
+    async (difference) => {
+      await withTestHarness(async (h) => {
+        const { project, environment, host } = seedHostProject(h);
+        const providerId = difference === "profile" ? "claude-code" : "codex";
+
+        const args = {
+          projectId: project.id,
+          environmentId: environment.id,
+          providerId,
+        } as const;
+
+        const prior = seedThread(h.deps, args);
+        const last = seedThread(h.deps, args);
+        const id = "550e8400-e29b-41d4-a716-446655440000";
+
+        for (const t of [prior, last])
+          seedThreadIdentity(h.deps, {
+            threadId: t.id,
+            environmentId:
+              difference === "location" && t === prior ? null : environment.id,
+            providerThreadId: id,
+          });
+
+        if (difference === "import")
+          h.db
+            .insert(nativeThreadImports)
+            .values({
+              threadId: prior.id,
+              hostId: host.id,
+              sourceProviderThreadId: id,
+              providerId: "codex",
+              sourcePath: "import.jsonl",
+              importedAt: 1,
+            })
+            .run();
+        h.db
+          .update(threads)
+          .set({
+            deletedAt: 2,
+            storageDeletedAt: 3,
+            ...(difference === "owner" && { ownerUserId: "prior-owner" }),
+            ...(difference === "profile" && {
+              claudeProfileBinding: {
+                hostId: host.id,
+                profileId: "550e8400-e29b-41d4-a716-446655440001",
+              },
+            }),
+          })
+          .where(eq(threads.id, prior.id))
+          .run();
+        h.db
+          .update(threads)
+          .set({ deletedAt: 4 })
+          .where(eq(threads.id, last.id))
+          .run();
+        expect(h.db.select().from(nativeCleanupHolds).all()).toEqual([]);
+        finalizeStoppedThread(h.deps, { threadId: prior.id });
+        expect(getThread(h.db, prior.id)).toBeNull();
+        await runThreadLifecycleSweep(h.deps);
+        const queued = await waitForStorageDelete(h, last.id);
+        expect(queued.command).not.toHaveProperty("nativeSessions");
+        await reportQueuedCommandSuccess(h, queued, {
+          providerCheckpointId: null,
+        });
+        expect(h.db.select().from(nativeCleanupHolds).all()).toContainEqual(
+          expect.objectContaining({
+            threadId: prior.id,
+            sessionId: id,
+            reason:
+              difference === "location"
+                ? "unverified-location"
+                : difference === "import"
+                  ? "preserved"
+                  : "not-exclusive",
+          }),
+        );
+      });
+    },
+  );
+
   it.each([false, true])(
     "serializes pre-0189 owners across restart until final cleanup (first already acknowledged: %s)",
     async (acknowledged) => {

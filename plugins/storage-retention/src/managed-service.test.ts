@@ -363,7 +363,12 @@ async function fixture(
     return observed;
   }
 
-  async function release(item: ManagedAllocation) {
+  async function release(
+    item: ManagedAllocation,
+    retainedOutputs: NonNullable<
+      ManagedAllocation["closeout"]
+    >["retainedOutputs"] = [],
+  ) {
     const observed = await inspect(item);
 
     return (
@@ -371,7 +376,7 @@ async function fixture(
         {
           request: {
             action: "release",
-            closeout: { outcome: "success", retainedOutputs: [] },
+            closeout: { outcome: "success", retainedOutputs },
             ...exact(observed),
             reason: "The fixture is no longer needed.",
           },
@@ -397,6 +402,7 @@ async function fixture(
   return {
     host,
     native,
+    directory,
     threads,
     calls,
     unavailable,
@@ -797,6 +803,75 @@ it.each([
     expect(
       expired.allocations.find(({ id }) => id === unrelated.id)?.phase,
     ).toBe("allocated");
+  },
+);
+
+it.each(["missing", "before", "after"] as const)(
+  "requires host evidence for a keeper after a failed producer release (%s)",
+  async (stage) => {
+    const f = await fixture();
+    f.threads.set(OWNER, {
+      ...f.threads.get(OWNER)!,
+      work: settledWork({ producerEpoch: "a".repeat(64) }),
+    });
+    await f.configure({
+      mode: "owner-approved",
+      automaticExpiry: true,
+      quarantineBudgetBytes: 10000,
+    });
+    const allocation = await f.allocate("disposable-when-owner-ends");
+    const original = path.join(allocation.path, "original");
+    const keeper = path.join(f.directory, "proof");
+
+    const outputs = [
+      { path: keeper, reason: "Evidence", removalCondition: "Review ends" },
+    ];
+
+    await fs.writeFile(original, "saved");
+
+    if (stage !== "missing") {
+      await fs.copyFile(original, keeper);
+      f.failNativeRelease(stage);
+    }
+
+    await expect(f.release(allocation, outputs)).rejects.toThrow(
+      stage === "missing" ? "ENOENT" : "unknown",
+    );
+
+    if (stage !== "after") await fs.writeFile(keeper, "unrelated");
+    f.failNativeRelease(null);
+    f.restart();
+    const state = await f.service.reconcile();
+    expect(state.failures).toEqual([]);
+    expect(
+      f.calls.filter((call) => call === "managedOwnerDecision"),
+    ).toHaveLength(1);
+
+    if (stage === "after") {
+      expect(state.allocations[0]).toMatchObject({
+        phase: "quarantined",
+        closeout: { retainedOutputs: outputs },
+      });
+
+      return;
+    }
+
+    expect(state.allocations[0]).toMatchObject({
+      phase: "allocated",
+      grant: null,
+      hold: { message: expect.stringContaining("fresh release") },
+    });
+    f.restart();
+    expect((await f.service.reconcile()).allocations[0]?.grant).toBeNull();
+    expect(f.calls).not.toContain("managedTransition");
+    expect(await fs.readFile(original, "utf8")).toBe("saved");
+
+    await fs.copyFile(original, keeper);
+    const renewed = await f.release(allocation, outputs);
+    expect(renewed.grant?.producer).toBeDefined();
+    expect((await f.service.reconcile()).allocations[0]?.phase).toBe(
+      "quarantined",
+    );
   },
 );
 
