@@ -1,20 +1,10 @@
-import { cliCommand, type PluginCliResult } from "@omnyo/plugin-sdk";
+import { output } from "./cli-output.js";
+import { cliCommand } from "@omnyo/plugin-sdk";
 import {
   budgetScopeFields,
   managedAdminRequestSchema,
 } from "./managed-contract.js";
 import type { ManagedService } from "./managed-service.js";
-
-async function output(run: () => Promise<unknown>): Promise<PluginCliResult> {
-  try {
-    return { exitCode: 0, stdout: JSON.stringify(await run(), null, 2) + "\n" };
-  } catch (error) {
-    return {
-      exitCode: 1,
-      stderr: (error instanceof Error ? error.message : String(error)) + "\n",
-    };
-  }
-}
 
 const yes = {
   type: "boolean",

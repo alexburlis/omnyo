@@ -114,15 +114,20 @@ async function downloadBeforeImport(
 > {
   const assetName = splitImportAssetName(id);
   let traceRequestFailure = false;
+  let bypassCache = false;
 
   for (let attempt = 0; ; attempt += 1) {
-    const result = await downloadSplit(id, priority, traceRequestFailure);
+    const result = await downloadSplit(
+      id,
+      priority,
+      traceRequestFailure,
+      bypassCache,
+    );
 
     if (typeof result === "string") return { assetName, preflight: result };
 
     if (
-      (result.kind === "http" &&
-        (result.status === 404 || result.status === 410)) ||
+      (result.kind === "http" && result.status === 410) ||
       (result.kind === "network" && result.online === false)
     ) {
       throw new SplitDownloadError(id, result, attempt + 1);
@@ -147,6 +152,8 @@ async function downloadBeforeImport(
       attempt === DOWNLOAD_RETRY_DELAYS.length - 1 &&
       result.kind !== "http" &&
       result.downloadPhase === "request";
+
+    bypassCache ||= result.kind === "http" && result.status === 404;
     await new Promise<void>((resolve) => setTimeout(resolve, delay));
   }
 }

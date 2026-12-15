@@ -6,8 +6,10 @@ import {
   canDeleteTask,
   requireDeleteTask,
   resolveHttpActor,
+  systemActor,
   type WorkActor,
 } from "../access";
+import { workActors } from "../db/work-access";
 import { publishTasksSignal } from "../access/audience";
 import {
   attachmentDownloadUrl,
@@ -505,6 +507,7 @@ export async function deleteAttachmentById(
     requireDeleteTask(options.actor, ownerTask);
   }
 
+  if (ownerTask) store.requireAttachmentEdit(ownerTask.id);
   let nextDescription: string | undefined;
 
   if (ownerTask?.description.includes(attachmentDownloadUrl(attachment.id))) {
@@ -595,13 +598,20 @@ export function registerAttachments(
         const parameters = attachmentParameters(context);
         const body = await readRequestBody(context.req.raw);
 
-        const attachment = await persistAttachment(
-          store,
-          parameters.owner,
-          parameters.fileName,
-          parameters.mime,
-          body.byteLength,
-          (destinationPath) => writeFile(destinationPath, body),
+        const actor = resolveHttpActor(api, context) ?? {
+          ...systemActor(),
+          via: "cli" as const,
+        };
+
+        const attachment = await workActors.run(actor, () =>
+          persistAttachment(
+            store,
+            parameters.owner,
+            parameters.fileName,
+            parameters.mime,
+            body.byteLength,
+            (destinationPath) => writeFile(destinationPath, body),
+          ),
         );
 
         publishAttachmentChanged(api, store, attachment);
@@ -683,12 +693,14 @@ export function registerAttachments(
 
     try {
       const attachment = attachmentId
-        ? await deleteAttachmentById(api, store, attachmentId, {
-            actor,
-            removeBlobs: options.removeBlobs,
-            removeDescriptionReferences:
-              context.req.query("removeDescriptionReferences") === "true",
-          })
+        ? await workActors.run(actor, () =>
+            deleteAttachmentById(api, store, attachmentId, {
+              actor,
+              removeBlobs: options.removeBlobs,
+              removeDescriptionReferences:
+                context.req.query("removeDescriptionReferences") === "true",
+            }),
+          )
         : null;
 
       if (!attachment)

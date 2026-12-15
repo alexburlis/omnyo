@@ -1,3 +1,4 @@
+import { isPrivateBotThread } from "./bot-thread-access.js";
 import { eq, placeholder } from "drizzle-orm";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import { prepareCachedQuery, type DbQueryConnection } from "../connection.js";
@@ -83,6 +84,9 @@ export function audienceForThread(
   const row = prepareCachedQuery(db, prepareThreadAudience).get({
     id: threadId,
   });
+
+  if (row && isPrivateBotThread(db, threadId))
+    return { kind: "users", userIds: [] };
 
   return row
     ? { kind: "resource", resourceKind: "thread", resourceId: threadId }

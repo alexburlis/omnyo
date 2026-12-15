@@ -5,18 +5,64 @@ import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { z } from "zod";
 import type { PluginApi } from "@omnyo/plugin-sdk";
+import type { WakeReader } from "./mentions.js";
+import { checkRateLimit } from "./mention-source.js";
+import {
+  draftJob,
+  draftReply,
+  type DraftJob,
+  type DraftReply,
+  type DraftSeed,
+  type TestedPatch,
+} from "./bot-draft-contract.js";
+import { inspectDraft } from "./bot-draft-readback.js";
 import { discoveryContract } from "./host-contract.js";
 import { branchListArgs, gitRetentionArgs } from "./git-retention.js";
+import { WatchHold } from "./bot-checks.js";
 import {
-  applyLargeDiffGuard,
+  publicationPayload,
   assertSafeDiffContent,
   childEnvironment,
   execute,
   hasPositiveCheckRollup,
   hasRunMarker,
-  resolvePrTitle,
+  runMarker,
   safeGitArgs,
 } from "./git-auto-solve.js";
+
+function reviewedChangeTree(input: AppPublishInput, change: TestedPatch, review?: DraftSeed) {
+  if ("retained" in change) {
+    if (!review || input.head !== input.baseSha || review.baseSha !== input.baseSha)
+      throw new Error("Retained publication requires the exact reviewed base.");
+
+    return change.retained.tree;
+  }
+
+  const commitId = createHash("sha1")
+    .update(`commit ${Buffer.byteLength(change.commitObject)}\0`)
+    .update(change.commitObject)
+    .digest("hex");
+
+  const reviewedTree = /^tree ([a-f0-9]{40})\n/u.exec(change.commitObject)?.[1];
+
+  if (commitId !== input.head || !reviewedTree)
+    throw new Error("Exported commit does not match the reviewed head");
+
+  const committedAt = /^committer [^\n]+ (-?\d+) ([+-]\d{4})$/mu.exec(change.commitObject);
+
+  const offset = change.timestamp.endsWith("Z")
+    ? "+0000"
+    : change.timestamp.slice(-6).replace(":", "");
+
+  if (
+    !committedAt ||
+    Date.parse(change.timestamp) !== Number(committedAt[1]) * 1000 ||
+    offset !== committedAt[2]
+  )
+    throw new Error("Exported timestamp does not match the reviewed commit");
+
+  return reviewedTree;
+}
 
 export type GitHubAppOperation =
   | "git-retention-read"
@@ -24,21 +70,27 @@ export type GitHubAppOperation =
   | "deployments-read"
   | "discovery"
   | "publish"
+  | "bot-branch"
+  | "bot-draft"
   | "merge"
   | "clone";
 
 export interface GitHubAppTokenProvider {
+  events?: WakeReader;
   status(): Promise<{
     connected: boolean;
     repositories: string[];
     appSlug: string | null;
     personalFallbackAllowed: boolean;
   }>;
-  issue(input: {
-    repository: string;
-    operation: GitHubAppOperation;
-    runId: string;
-  }): Promise<{ token: string; expiresAt: string; appId: string; appSlug: string }>;
+  issue(input: { repository: string; operation: GitHubAppOperation; runId: string }): Promise<{
+    token: string;
+    expiresAt: string;
+    appId: string;
+    appSlug: string;
+    installationId?: number;
+    repositoryId?: number;
+  }>;
 }
 
 const repositorySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]+$/u);
@@ -52,6 +104,8 @@ const tokenSchema = z.object({
   expiresAt: z.string(),
   appId: z.string().regex(/^\d+$/u),
   appSlug: z.string().regex(/^[A-Za-z0-9-]+$/u),
+  installationId: z.int().positive().optional(),
+  repositoryId: z.int().positive().optional(),
 });
 
 const pullSchema = z.object({
@@ -84,7 +138,20 @@ export type AppPublishInput = {
 type GitHubPayload = z.infer<ReturnType<typeof z.json>>;
 
 export abstract class GitHubPublisher {
-  constructor(private readonly runCommand: typeof execute = execute) {}
+  protected readonly mode: "personal" | "app" = "app";
+  constructor(protected readonly runCommand: typeof execute = execute) {}
+  private verifyIdentity(intent: DraftSeed, credential: z.infer<typeof tokenSchema>) {
+    if (
+      this.mode !== intent.identity.mode ||
+      credential.appId !== intent.identity.accountId ||
+      (intent.identity.mode === "app" &&
+        (credential.installationId !== intent.identity.installationId ||
+          credential.repositoryId !== intent.repositoryId)) ||
+      this.author(credential).name !== intent.identity.login ||
+      (this.mode === "personal" && String(intent.identity.actorId) !== credential.appId)
+    )
+      throw new Error("The publisher identity changed.");
+  }
   abstract status(): ReturnType<GitHubAppTokenProvider["status"]>;
   protected abstract issue(
     repository: string,
@@ -105,6 +172,22 @@ export abstract class GitHubPublisher {
     body?: GitHubPayload,
     signal?: AbortSignal,
   ): Promise<GitHubPayload> {
+    if (operation === "bot-draft" || operation === "bot-branch")
+      throw new Error("Use the reviewed publication route.");
+
+    return this.requestScoped(repository, operation, runId, endpoint, method, body, signal);
+  }
+
+  private async requestScoped(
+    repository: string,
+    operation: GitHubAppOperation,
+    runId: string,
+    endpoint: string,
+    method = "GET",
+    body?: GitHubPayload,
+    signal?: AbortSignal,
+    review?: { intent: DraftSeed; beforePost?: () => Promise<void> },
+  ): Promise<GitHubPayload> {
     repositorySchema.parse(repository);
     runIdSchema.parse(runId);
     const pathname = endpoint.split("?", 1)[0] ?? "";
@@ -124,12 +207,79 @@ export abstract class GitHubPublisher {
 
     if (
       method !== "GET" &&
+      !(
+        operation === "bot-draft" &&
+        review?.beforePost &&
+        method === "POST" &&
+        suffix === "/pulls"
+      ) &&
       !(operation === "publish" && method === "POST" && suffix === "/pulls") &&
       !(operation === "merge" && method === "PUT" && /^\/pulls\/\d+\/merge$/u.test(suffix))
     )
       throw new Error("Unsupported GitHub App operation");
     const credential = await this.issue(repository, operation, runId);
 
+    if (review) this.verifyIdentity(review.intent, credential);
+
+    return this.send(
+      credential,
+      endpoint,
+      method,
+      body,
+      signal,
+      false,
+      operation === "bot-draft" ? review?.beforePost : undefined,
+    );
+  }
+  async checkReader(repository: string, signal: AbortSignal) {
+    const credential = await this.issue(repository, "discovery", "private-checks");
+
+    return {
+      accountId: `app:${credential.appId}`,
+      installationId: credential.installationId,
+      publisher: async () => {
+        const login = this.author(credential).name;
+
+        const actor = z
+          .object({ id: z.int().positive(), login: z.literal(login), type: z.literal("Bot") })
+          .parse(
+            await this.send(
+              credential,
+              "users/" + encodeURIComponent(login),
+              "GET",
+              undefined,
+              signal,
+              true,
+            ),
+          );
+
+        return {
+          actorId: actor.id,
+          login,
+          installationId: z.int().positive().parse(credential.installationId),
+        };
+      },
+      accountLabel: credential.appSlug,
+      get: (path: string) => {
+        const endpoint = path ? `repos/${repository}/${path}` : `repos/${repository}`;
+        discoveryContract.gh.input.parse({ args: ["api", endpoint], timeoutMs: 30_000 });
+
+        if (path.split("/").some((part) => part === "." || part === ".."))
+          throw new Error("Invalid GitHub read path");
+
+        return this.send(credential, endpoint, "GET", undefined, signal, true);
+      },
+    };
+  }
+  private async send(
+    credential: z.infer<typeof tokenSchema>,
+    endpoint: string,
+    method: string,
+    body?: GitHubPayload,
+    signal?: AbortSignal,
+    watch = false,
+    beforePost?: () => Promise<void>,
+  ) {
     const options: RequestInit = {
       method,
       headers: {
@@ -146,7 +296,29 @@ export abstract class GitHubPublisher {
 
     if (body !== undefined) options.body = JSON.stringify(body);
 
+    if (beforePost) await beforePost();
     const response = await fetch(`https://api.github.com/${endpoint}`, options);
+
+    if (
+      watch &&
+      (response.status === 429 ||
+        (response.status === 403 &&
+          (response.headers.get("x-ratelimit-remaining") === "0" ||
+            response.headers.has("retry-after"))))
+    ) {
+      const delay = Number(response.headers.get("retry-after")) * 1000;
+      const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+      throw new WatchHold(
+        "GitHub rate limit reached.",
+        Math.max(
+          Number.isSafeInteger(reset) ? reset : 0,
+          Date.now() + (Number.isSafeInteger(delay) && delay > 0 ? delay : 60_000),
+        ),
+      );
+    }
+
+    if (watch && [401, 403, 404].includes(response.status))
+      throw new WatchHold("Check the GitHub App connection and repository permissions.");
 
     if (!response.ok) throw new Error("GitHub App request failed");
 
@@ -161,7 +333,12 @@ export abstract class GitHubPublisher {
 
     return JSON.stringify(await this.request(match[1], "discovery", runId, endpoint));
   }
-  async readGh(args: string[], runId: string, signal?: AbortSignal): Promise<string> {
+  async readGh(
+    args: string[],
+    runId: string,
+    signal?: AbortSignal,
+    expectedAccount?: string,
+  ): Promise<string> {
     discoveryContract.gh.input.parse({ args, timeoutMs: 30_000 });
 
     if ((args[0] !== "api" && args[1] !== "view") || args.includes("--method"))
@@ -191,11 +368,14 @@ export abstract class GitHubPublisher {
       isDeepStrictEqual(args, gitRetentionArgs(repository)) ||
       isDeepStrictEqual(args, branchListArgs(repository))
         ? "git-retention-read"
-        : args[0] === "pr" || /\/pulls(?:[/?]|$)/u.test(args[1] ?? "")
+        : expectedAccount || args[0] === "pr" || /\/pulls(?:[/?]|$)/u.test(args[1] ?? "")
           ? "pr-read"
           : "discovery";
 
     const credential = await this.issue(repository, operation, runId);
+
+    if (expectedAccount && "app:" + credential.appId !== expectedAccount)
+      throw new Error("Review the selected GitHub App.");
     const directory = await mkdtemp(join(tmpdir(), "omnyo-github-read-"));
 
     try {
@@ -213,36 +393,128 @@ export abstract class GitHubPublisher {
     }
   }
 
-  async publish(
+  async publish(input: AppPublishInput, change: TestedPatch) {
+    return this.withPublication(
+      input,
+      change,
+      undefined,
+      async ({ git, head, files, repository, authenticated }) => {
+        const pulls = z
+          .array(pullSchema)
+          .parse(
+            await this.request(
+              input.repository,
+              "pr-read",
+              input.runId,
+              `repos/${input.repository}/pulls?state=all&head=${encodeURIComponent(input.repository.split("/")[0] + ":" + input.branch)}`,
+            ),
+          );
+
+        if (
+          pulls.some((pull) => !hasRunMarker(pull.body ?? "", input.runId) || pull.state !== "open")
+        )
+          throw new Error("Publication branch is owned by another or closed pull request");
+        // The transport token is freshly scoped for publication, never persisted in .git/config.
+        const publishCredential = await this.issue(input.repository, "publish", input.runId);
+
+        const publishEnv = {
+          ...authenticated,
+          GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${publishCredential.token}`).toString("base64")}`,
+        };
+
+        if (pulls.length && pulls[0]?.head.sha !== head)
+          throw new Error("Published branch differs from this verified patch");
+
+        const remoteRef =
+          (
+            await git(
+              repository,
+              [
+                "ls-remote",
+                "--heads",
+                `https://github.com/${input.repository}.git`,
+                `refs/heads/${input.branch}`,
+              ],
+              publishEnv,
+            )
+          ).split(/\s/u)[0] ?? "";
+
+        if (remoteRef && remoteRef !== head)
+          throw new Error("Publication branch changed or belongs to another run");
+        await git(
+          repository,
+          [
+            "push",
+            `--force-with-lease=refs/heads/${input.branch}:${remoteRef}`,
+            "--",
+            `https://github.com/${input.repository}.git`,
+            `${head}:refs/heads/${input.branch}`,
+          ],
+          publishEnv,
+        );
+        const payload = publicationPayload(input, files, change.subject);
+
+        if (!pulls.length)
+          await this.request(
+            input.repository,
+            "publish",
+            input.runId,
+            `repos/${input.repository}/pulls`,
+            "POST",
+            payload,
+            input.signal,
+          );
+
+        const current = z
+          .array(pullSchema)
+          .parse(
+            await this.request(
+              input.repository,
+              "pr-read",
+              input.runId,
+              `repos/${input.repository}/pulls?state=open&head=${encodeURIComponent(input.repository.split("/")[0] + ":" + input.branch)}`,
+            ),
+          )
+          .find((pull) => hasRunMarker(pull.body ?? "", input.runId));
+
+        if (
+          !current ||
+          current.head.sha !== head ||
+          current.base.ref !== input.baseBranch ||
+          current.draft !== payload.draft
+        )
+          throw new Error("Publication readback differs from the verified patch");
+
+        return {
+          url: current.html_url,
+          number: current.number,
+          head,
+          branch: input.branch,
+          baseBranch: input.baseBranch,
+          draft: current.draft,
+        };
+      },
+    );
+  }
+
+  private async withPublication<Result>(
     input: AppPublishInput,
-    change: { patch: string; subject: string; timestamp: string; commitObject: string },
-  ) {
+    change: TestedPatch,
+    review: DraftSeed | undefined,
+    prepared: (args: {
+      git: (cwd: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<string>;
+      head: string;
+      files: string[];
+      repository: string;
+      authenticated: NodeJS.ProcessEnv;
+      tree: string;
+    }) => Promise<Result>,
+  ): Promise<Result> {
     shaSchema.parse(input.head);
     shaSchema.parse(input.baseSha);
     z.iso.datetime({ offset: true }).parse(change.timestamp);
 
-    const commitId = createHash("sha1")
-      .update(`commit ${Buffer.byteLength(change.commitObject)}\0`)
-      .update(change.commitObject)
-      .digest("hex");
-
-    const reviewedTree = /^tree ([a-f0-9]{40})\n/u.exec(change.commitObject)?.[1];
-
-    if (commitId !== input.head || !reviewedTree)
-      throw new Error("Exported commit does not match the reviewed head");
-
-    const committedAt = /^committer [^\n]+ (-?\d+) ([+-]\d{4})$/mu.exec(change.commitObject);
-
-    const offset = change.timestamp.endsWith("Z")
-      ? "+0000"
-      : change.timestamp.slice(-6).replace(":", "");
-
-    if (
-      !committedAt ||
-      Date.parse(change.timestamp) !== Number(committedAt[1]) * 1000 ||
-      offset !== committedAt[2]
-    )
-      throw new Error("Exported timestamp does not match the reviewed commit");
+    const reviewedTree = reviewedChangeTree(input, change, review);
 
     if (
       !/^github\/auto-[A-Za-z0-9_-]+$/u.test(input.branch) ||
@@ -261,31 +533,42 @@ export abstract class GitHubPublisher {
     const branch = z
       .object({ object: z.object({ sha: shaSchema }) })
       .parse(
-        await this.request(
+        await this.requestScoped(
           input.repository,
           "clone",
           input.runId,
           `repos/${input.repository}/git/ref/heads/${input.baseBranch}`,
+          "GET",
+          undefined,
+          input.signal,
+          review ? { intent: review } : undefined,
         ),
       );
 
-    const ancestry = z
-      .object({ status: z.string(), merge_base_commit: z.object({ sha: shaSchema }) })
-      .parse(
-        await this.request(
-          input.repository,
-          "clone",
-          input.runId,
-          `repos/${input.repository}/compare/${input.baseSha}...${branch.object.sha}`,
-        ),
-      );
+    if (review) {
+      if (branch.object.sha !== input.baseSha) throw new Error("The approved base changed.");
+    } else {
+      const ancestry = z
+        .object({ status: z.string(), merge_base_commit: z.object({ sha: shaSchema }) })
+        .parse(
+          await this.request(
+            input.repository,
+            "clone",
+            input.runId,
+            `repos/${input.repository}/compare/${input.baseSha}...${branch.object.sha}`,
+          ),
+        );
 
-    if (
-      !["ahead", "identical"].includes(ancestry.status) ||
-      ancestry.merge_base_commit.sha !== input.baseSha
-    )
-      throw new Error("Reviewed base is not in the target branch history");
+      if (
+        !["ahead", "identical"].includes(ancestry.status) ||
+        ancestry.merge_base_commit.sha !== input.baseSha
+      )
+        throw new Error("Reviewed base is not in the target branch history");
+    }
+
     const credential = await this.issue(input.repository, "clone", input.runId);
+
+    if (review) this.verifyIdentity(review, credential);
     const directory = await mkdtemp(join(tmpdir(), "omnyo-publisher-"));
     const repository = join(directory, "repository");
     const env = childEnvironment();
@@ -309,7 +592,7 @@ export abstract class GitHubPublisher {
 
       if (result.exitCode !== 0) throw new Error("Trusted publication Git operation failed");
 
-      return result.output.trim();
+      return args.includes("-z") ? result.output : result.output.trim();
     };
 
     try {
@@ -329,18 +612,30 @@ export abstract class GitHubPublisher {
       );
       await git(repository, ["checkout", "--detach", input.baseSha]);
       const patchPath = join(directory, "change.patch");
-      await writeFile(patchPath, change.patch + "\n", { mode: 0o600 });
+      await writeFile(patchPath, "retained" in change ? change.patch : change.patch + "\n", {
+        mode: 0o600,
+      });
       await git(repository, ["apply", "--index", "--", patchPath]);
 
-      const files = (await git(repository, ["diff", "--cached", "--name-only"]))
-        .split("\n")
+      const files = (
+        await git(repository, [
+          "diff",
+          "--cached",
+          "--name-only",
+          ...(review ? ["--no-renames", "-z"] : []),
+        ])
+      )
+        .split(review ? "\0" : "\n")
         .filter(Boolean);
 
       const { assertSafeChangedFiles, assertWorkflowPolicy } = await import("./git-auto-solve.js");
       assertSafeChangedFiles(files);
       assertWorkflowPolicy(files, input.allowWorkflowEdits);
 
-      if ((await git(repository, ["write-tree"])) !== reviewedTree)
+      if (
+        ("retained" in change && JSON.stringify(change.retained.files) !== JSON.stringify(files)) ||
+        (await git(repository, ["write-tree"])) !== reviewedTree
+      )
         throw new Error("Published patch differs from the reviewed tree");
       const author = this.author(credential);
 
@@ -356,115 +651,162 @@ export abstract class GitHubPublisher {
 
       await git(
         repository,
-        ["commit", "--no-verify", "-m", change.subject || input.title],
+        ["commit", ...(review ? [] : ["--no-verify"]), "-m", change.subject || input.title],
         commitEnv,
       );
       const head = shaSchema.parse(await git(repository, ["rev-parse", "HEAD"]));
 
-      const pulls = z
-        .array(pullSchema)
-        .parse(
-          await this.request(
-            input.repository,
-            "pr-read",
-            input.runId,
-            `repos/${input.repository}/pulls?state=all&head=${encodeURIComponent(input.repository.split("/")[0] + ":" + input.branch)}`,
-          ),
-        );
-
-      if (
-        pulls.some((pull) => !hasRunMarker(pull.body ?? "", input.runId) || pull.state !== "open")
-      )
-        throw new Error("Publication branch is owned by another or closed pull request");
-      // The transport token is freshly scoped for publication, never persisted in .git/config.
-      const publishCredential = await this.issue(input.repository, "publish", input.runId);
-
-      const publishEnv = {
-        ...authenticated,
-        GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${publishCredential.token}`).toString("base64")}`,
-      };
-
-      if (pulls.length && pulls[0]?.head.sha !== head)
-        throw new Error("Published branch differs from this verified patch");
-
-      const remoteRef =
-        (
-          await git(
-            repository,
-            [
-              "ls-remote",
-              "--heads",
-              `https://github.com/${input.repository}.git`,
-              `refs/heads/${input.branch}`,
-            ],
-            publishEnv,
-          )
-        ).split(/\s/u)[0] ?? "";
-
-      if (remoteRef && remoteRef !== head)
-        throw new Error("Publication branch changed or belongs to another run");
-      await git(
-        repository,
-        [
-          "push",
-          `--force-with-lease=refs/heads/${input.branch}:${remoteRef}`,
-          "--",
-          `https://github.com/${input.repository}.git`,
-          `${head}:refs/heads/${input.branch}`,
-        ],
-        publishEnv,
-      );
-      const guarded = applyLargeDiffGuard(files, input.draft, input.body);
-
-      if (!pulls.length)
-        await this.request(
-          input.repository,
-          "publish",
-          input.runId,
-          `repos/${input.repository}/pulls`,
-          "POST",
-          {
-            head: input.branch,
-            base: input.baseBranch,
-            title: resolvePrTitle(input.title, change.subject, input.allowWorkflowEdits),
-            body: guarded.body,
-            draft: guarded.draft,
-          },
-          input.signal,
-        );
-
-      const current = z
-        .array(pullSchema)
-        .parse(
-          await this.request(
-            input.repository,
-            "pr-read",
-            input.runId,
-            `repos/${input.repository}/pulls?state=open&head=${encodeURIComponent(input.repository.split("/")[0] + ":" + input.branch)}`,
-          ),
-        )
-        .find((pull) => hasRunMarker(pull.body ?? "", input.runId));
-
-      if (
-        !current ||
-        current.head.sha !== head ||
-        current.base.ref !== input.baseBranch ||
-        current.draft !== guarded.draft
-      )
-        throw new Error("Publication readback differs from the verified patch");
-
-      return {
-        url: current.html_url,
-        number: current.number,
-        head,
-        branch: input.branch,
-        baseBranch: input.baseBranch,
-        draft: current.draft,
-      };
+      return await prepared({ git, head, files, repository, authenticated, tree: reviewedTree });
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
   }
+  async botDraft(
+    raw: DraftJob,
+    gate: () => Promise<void>,
+    signal: AbortSignal,
+  ): Promise<DraftReply> {
+    const job = draftJob.parse(raw);
+    const intent = job.kind === "preview" ? job.seed : job.intent;
+    const { repo, runId, branch, baseBranch, baseSha } = intent;
+
+    if (
+      this.mode !== intent.identity.mode ||
+      branch !== "github/auto-" + runId ||
+      branch === baseBranch
+    )
+      throw new Error("Invalid publication destination.");
+
+    const inspect = (check: DraftJob = job) =>
+      inspectDraft(check, (path, operation) =>
+        this.requestScoped(
+          repo,
+          operation,
+          runId,
+          "repos/" + repo + path,
+          "GET",
+          undefined,
+          signal,
+          { intent },
+        ),
+      );
+
+    if (job.kind === "read") return inspect();
+
+    if (job.kind === "draft") {
+      const { title, body } = intent;
+      await this.requestScoped(
+        repo,
+        "bot-draft",
+        runId,
+        "repos/" + repo + "/pulls",
+        "POST",
+        { head: branch, base: baseBranch, title, body, draft: true },
+        signal,
+        {
+          intent,
+          beforePost: async () => {
+            if ((await inspect()).kind !== "push")
+              throw new Error("The verified branch or draft changed.");
+            await gate();
+          },
+        },
+      );
+
+      return inspect({ kind: "read", intent: job.intent, effect: "draft" });
+    }
+
+    const { change } = job;
+
+    if (
+      job.kind === "preview" &&
+      (intent.body.includes("omnyo-github-auto-") || intent.body.includes("Large Diff Notice:"))
+    )
+      throw new Error("Publication markers must come from the publisher.");
+
+    if (
+      !change.subject.trim() ||
+      createHash("sha256").update(change.patch).digest("hex") !== intent.patchDigest ||
+      createHash("sha256").update(JSON.stringify(change)).digest("hex") !== intent.changeDigest
+    )
+      throw new Error("The tested change differs.");
+
+    const body =
+      job.kind === "preview"
+        ? [intent.body, runMarker(runId)].filter(Boolean).join("\n\n")
+        : intent.body;
+
+    const input = {
+      repository: repo,
+      branch,
+      baseBranch,
+      baseSha,
+      head: intent.head,
+      runId,
+      title: intent.title,
+      body,
+      draft: true,
+      allowWorkflowEdits: false,
+      signal,
+    };
+
+    return this.withPublication<DraftReply>(
+      input,
+      change,
+      intent,
+      async ({ git, head, files, repository, authenticated, tree }) => {
+        if (job.kind === "preview") {
+          if ((await inspect()).kind !== "missing") return { kind: "conflict" };
+          const payload = publicationPayload(input, files, change.subject);
+          assertSafeDiffContent(payload.title);
+
+          return draftReply.parse({
+            kind: "preview",
+            intent: {
+              ...intent,
+              files,
+              publishedHead: head,
+              tree,
+              title: payload.title,
+              body: payload.body,
+            },
+          });
+        }
+
+        if (
+          head !== job.intent.publishedHead ||
+          tree !== job.intent.tree ||
+          JSON.stringify(files) !== JSON.stringify(job.intent.files)
+        )
+          return { kind: "conflict" };
+        const credential = await this.issue(repo, "bot-branch", runId);
+        this.verifyIdentity(intent, credential);
+
+        if ((await inspect()).kind !== "missing") return { kind: "conflict" };
+        signal.throwIfAborted();
+        await gate();
+        await git(
+          repository,
+          [
+            "push",
+            "--force-with-lease=refs/heads/" + branch + ":",
+            "--",
+            "https://github.com/" + repo + ".git",
+            head + ":refs/heads/" + branch,
+          ],
+          {
+            ...authenticated,
+            GIT_CONFIG_VALUE_0:
+              "Authorization: Basic " +
+              Buffer.from("x-access-token:" + credential.token).toString("base64"),
+          },
+        );
+
+        return inspect({ kind: "read", intent: job.intent, effect: "push" });
+      },
+    );
+  }
+
   async merge(input: {
     repository: string;
     runId: string;
@@ -630,6 +972,38 @@ export class GitHubAppAccess extends GitHubPublisher {
   }
   status() {
     return this.provider.status();
+  }
+  async readMentionQuery(
+    repository: string,
+    appId: string,
+    query: string,
+    signal: AbortSignal,
+    scope: { installationId: number; repositoryId: number },
+  ) {
+    if (!query.startsWith("query GitHubMentions {") || /\bmutation\b/iu.test(query))
+      throw new Error("Expected GitHub mention query");
+    const grant = await this.issue(repository, "discovery", "github-mentions");
+
+    if (
+      grant.appId !== appId ||
+      grant.installationId !== scope.installationId ||
+      grant.repositoryId !== scope.repositoryId
+    )
+      throw new Error("GitHub App changed");
+
+    const response = await fetch("https://api.github.com/graphql", {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+      headers: { Authorization: `Bearer ${grant.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ query }),
+    });
+
+    checkRateLimit(response.status, response.headers);
+
+    if (!response.ok) throw new Error("GitHub mention read failed");
+
+    return z.json().parse(await response.json());
   }
   protected async issue(repository: string, operation: GitHubAppOperation, runId: string) {
     repositorySchema.parse(repository);

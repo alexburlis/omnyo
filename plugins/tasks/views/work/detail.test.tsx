@@ -91,6 +91,47 @@ describe("Work detail", () => {
     },
   );
 
+  it("keeps dated historical proof separate from an unknown deployment and an intact merge", () => {
+    const pr = WORK_DETAIL.pullRequests[0]!;
+
+    const detail: WorkItemDetail = {
+      ...WORK_DETAIL,
+      deploySource: null,
+      pullRequests: [
+        {
+          ...pr,
+          access: "approved",
+          state: "merged",
+          mergedAt: "2026-03-10T12:00:00Z",
+          mergeCommitSha: "a".repeat(40),
+        },
+      ],
+      deploymentHistory: [
+        {
+          repo: pr.repo,
+          number: pr.number,
+          status: "historical",
+          environment: "production",
+          deploymentId: 9,
+          mergeSha: "a".repeat(40),
+          deploySha: "b".repeat(40),
+          ancestry: "descendant",
+          deployedAt: "2026-03-11T12:00:00Z",
+        },
+      ],
+    };
+
+    const fixture = props({ detail });
+    render(<WorkDetail {...fixture} />);
+    expect(screen.getByText(/Deployment unknown · No matching/)).toBeDefined();
+    expect(
+      screen.getByText(/Previous deployment · production · 2026-03-11/),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /Open merge commit/ }));
+    expect(fixture.onReviewPr).toHaveBeenCalledWith(
+      `https://github.com/${pr.repo}/commit/${"a".repeat(40)}`,
+    );
+  });
   it("shows the dated review banner and opens the requested PR", () => {
     const fixture = props();
     render(<WorkDetail {...fixture} />);
@@ -148,6 +189,58 @@ describe("Work detail", () => {
     expect(fixture.onOpenChat).toHaveBeenCalledWith(
       WORK_DETAIL.chats[0]?.threadId,
     );
+  });
+
+  it("opens only the assigned item’s verified check in Workspace GitHub", async () => {
+    const detail = {
+      ...WORK_DETAIL,
+      responsibility: {
+        bot: "Reviewer",
+        human: null,
+        proposal: null,
+        pending: false,
+        resume: null,
+        history: [],
+      },
+    };
+
+    const head = "a".repeat(40);
+
+    const slot = renderSlot(
+      { component: ActionHarness },
+      { detail },
+      {
+        rpc: {
+          workChoices: () => ({
+            profiles: [],
+            unavailable: [],
+            findings: [
+              {
+                watchId: "watch",
+                head,
+                epoch: 1,
+                pull: { repo: "acme/web", number: 84 },
+                checks: [{ revision: "check", label: "Lint" }],
+              },
+            ],
+          }),
+        },
+      },
+    );
+
+    fireEvent.click(screen.getByText("Investigate privately"));
+    fireEvent.click(await screen.findByText(/Review acme\/web #84/));
+    expect(
+      slot.inspection.rpcCalls.find((c) => c.method === "workChoices")?.input,
+    ).toEqual({
+      taskId: detail.id,
+      projectId: detail.projectId,
+      appProjectId: detail.appProjectId,
+    });
+    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({
+      method: "toPluginPanel",
+      options: { subPath: "pulls/acme/web/84/work/" + detail.id },
+    });
   });
 
   it("changes owner through updateTask and clears the owner explicitly", async () => {

@@ -1,3 +1,7 @@
+import {
+  acceptChatWriter,
+  completeChatWriter,
+} from "../services/terminals/native-writer.js";
 import { performance } from "node:perf_hooks";
 import { Buffer } from "node:buffer";
 import { and, desc, eq, gt, lt, sql } from "drizzle-orm";
@@ -50,6 +54,7 @@ import { ApiError } from "../errors.js";
 import { audienceForThread } from "../ws/audience.js";
 import type {
   AppDeps,
+  ServerAppDeps,
   LoggedPendingInteractionWorkSessionDeps,
 } from "../types.js";
 import {
@@ -670,7 +675,13 @@ function applyEventEffects(
     if (event.type === "turn/input/accepted") {
       const turnId = getThreadEventScopeTurnId(event.scope);
 
-      if (turnId !== undefined)
+      if (turnId !== undefined) {
+        acceptChatWriter(
+          deps.db,
+          entry.threadId,
+          event.clientRequestId,
+          turnId,
+        );
         deps.db.transaction(
           (tx) =>
             onTurnInputAccepted(tx, {
@@ -681,6 +692,7 @@ function applyEventEffects(
             }),
           { behavior: "immediate" },
         );
+      }
 
       continue;
     }
@@ -754,6 +766,8 @@ function applyEventEffects(
       if (!thread || !isRootTurnCompletion) {
         continue;
       }
+
+      completeChatWriter(deps.db, entry.threadId, turnId);
 
       const idleFollowUp: QueuedMessageDispatchFollowUp | null =
         event.status === "completed"
@@ -1568,7 +1582,10 @@ function runAfterEventBatchCommit(
   }
 }
 
-export function registerInternalEventRoutes(app: Hono, deps: AppDeps): void {
+export function registerInternalEventRoutes(
+  app: Hono,
+  deps: ServerAppDeps,
+): void {
   const { post } = typedRoutes<HostDaemonInternalSchema>(app, {
     onValidationError: (msg) => new ApiError(400, "invalid_request", msg),
   });

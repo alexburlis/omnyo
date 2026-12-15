@@ -1173,6 +1173,16 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   font-weight: 650;
   color: var(--ctf-label2);
 }
+.ctf-section + .ctf-section {
+  margin-block-start: 6px;
+  border-block-start: 1px solid var(--ctf-line);
+}
+.ctf-section + .ctf-section > .ctf-heading {
+  padding-block-start: 6px;
+}
+.ctf-heading-label {
+  letter-spacing: 0.01em;
+}
 .ctf-section:first-of-type > .ctf-heading {
   padding-top: 4px;
 }
@@ -1687,6 +1697,9 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
   background: var(--ctf-fill);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ctf-select) 30%, transparent);
 }
+[data-feed-section="inbox"] .ctf-card .ctf-title {
+  user-select: none;
+}
 .ctf-card {
   margin: 1px 0;
   content-visibility: visible;
@@ -1885,18 +1898,53 @@ html[data-window-vibrancy] .ctf-row-mark-spin {
 }
 .ctf-timeline {
   position: relative;
+  --lane-start: 14px;
+  --lane-line: color-mix(in oklab, var(--foreground) 18%, transparent);
 }
 .ctf-timeline::before {
   content: "";
   position: absolute;
-  inset-block: 0;
+  inset-block: var(--lane-start) 0;
   inset-inline-start: var(--ctf-track);
   width: 1px;
-  background: var(--ctf-line);
+  background: linear-gradient(var(--lane-line) calc(100% - 16px), transparent);
+  pointer-events: none;
+}
+.ctf-timeline::after {
+  content: "";
+  position: absolute;
+  inset-block-start: -8px;
+  inset-inline-start: 18px;
+  width: calc(var(--ctf-track) - 18px);
+  height: calc(var(--lane-start) + 8px);
+  border-inline-start: 1px solid var(--lane-line);
+  border-block-end: 1px solid var(--lane-line);
+  border-end-start-radius: 12px;
   pointer-events: none;
 }
 .ctf-timeline > .ctf-group {
-  padding-inline-start: calc(var(--ctf-content) + 6px);
+  position: relative;
+  height: 28px;
+  padding-block: 0;
+  padding-inline-start: calc(var(--ctf-content) + 4px);
+  color: var(--ctf-label2);
+}
+.ctf-timeline > .ctf-group::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--ctf-track) - 3.5px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+}
+.ctf-timeline > .ctf-group::after {
+  display: none;
+}
+.ctf-timeline .ctf-group-label {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--ctf-fill);
 }
 .ctf-row[data-wait-in] {
   padding-inline-start: var(--ctf-content);

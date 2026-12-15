@@ -5,13 +5,14 @@ export const WORK_STAGES = [
   "todo",
   "in_progress",
   "in_review",
+  "done",
   "merged",
   "live",
 ] as const;
 
 export type WorkStage = (typeof WORK_STAGES)[number];
 
-export type EvidenceStage = Exclude<WorkStage, "backlog" | "todo">;
+export type EvidenceStage = Exclude<WorkStage, "backlog" | "todo" | "done">;
 
 export interface StageEvidence {
   pullRequests: Array<{
@@ -65,7 +66,8 @@ export function workStage(
 
   if (task.statusSource === "derived" && derived !== null) return derived;
 
-  if (task.status === "done") return derived === "live" ? "live" : "merged";
+  if (task.status === "done" && (derived === "merged" || derived === "live"))
+    return derived;
 
   return task.status;
 }

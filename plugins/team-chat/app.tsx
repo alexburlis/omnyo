@@ -934,6 +934,16 @@ export function TeamChatPanel({ subPath }: PluginNavPanelProps) {
                 </div>
               ) : (
                 <MessageComposer
+                  key={activeChannelId + "-" + currentUserId}
+                  botUserId={
+                    bootstrap?.botsAvailable &&
+                    activeChannel &&
+                    activeChannel.kind !== "dm" &&
+                    activeChannel.isMember
+                      ? currentUserId
+                      : undefined
+                  }
+                  roomMessages={channelState.messages}
                   channelId={activeChannelId}
                   placeholder={
                     activeChannel

@@ -10,7 +10,11 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
-import type { QueuedMessageDeliveryMode } from "@omnyo/domain";
+import type {
+  BotIntent,
+  BotState,
+  QueuedMessageDeliveryMode,
+} from "@omnyo/domain";
 import { threadStatusValues } from "@omnyo/domain/thread-status";
 import { startedOnBehalfOfInitiatorValues } from "@omnyo/domain/started-on-behalf-of";
 import { threadCreateOriginValues } from "@omnyo/domain/thread-create-origin";
@@ -583,10 +587,68 @@ export const environments = sqliteTable(
   ],
 );
 
+export const projectRepoMembers = sqliteTable(
+  "project_repo_members",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    hostId: text("host_id").notNull(),
+    id: text("id").notNull(),
+    label: text("label").notNull(),
+    source: text("source").notNull(),
+    remote: text("remote").notNull(),
+    base: text("base").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.hostId, t.id] })],
+);
+
+export const environmentRepoMembers = sqliteTable(
+  "environment_repo_members",
+  {
+    environmentId: text("environment_id").notNull(),
+    id: text("id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    hostId: text("host_id").notNull(),
+    checkoutId: text("checkout_id"),
+    path: text("path").notNull(),
+    branch: text("branch").notNull(),
+    pin: text("pin").notNull(),
+    sourceIdentity: text("source_identity").notNull(),
+    ownership: text("ownership").$type<"adopt" | "create">().notNull(),
+    state: text("state")
+      .$type<
+        | "planned"
+        | "creating"
+        | "ready"
+        | "failed"
+        | "uncertain"
+        | "retiring"
+        | "retired"
+      >()
+      .notNull(),
+    receipt: text("receipt"),
+    error: text("error"),
+    revision: integer("revision").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.environmentId, t.id] }),
+    uniqueIndex("repo_member_checkout_idx").on(t.checkoutId),
+    uniqueIndex("repo_member_path_idx")
+      .on(t.hostId, t.path)
+      .where(sql`${t.state} <> 'retired'`),
+  ],
+);
+
 export const threads = sqliteTable(
   "threads",
   {
     id: text("id").primaryKey(),
+    protectionScopeJson: text("protection_scope_json"),
+    protectionDigest: text("protection_digest"),
     projectId: text("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
@@ -1079,6 +1141,8 @@ export const queuedThreadMessages = sqliteTable(
   "queued_thread_messages",
   {
     id: text("id").primaryKey(),
+    protectionScopeJson: text("protection_scope_json"),
+    protectionDigest: text("protection_digest"),
 
     systemNotice: text("system_notice"),
     threadId: text("thread_id")
@@ -1235,6 +1299,60 @@ export const coordinatorStore = sqliteTable("coordinator_store", {
   createdAt: integer("created_at").notNull(),
 });
 
+export const botWindows = sqliteTable("bot_windows", {
+  workspaceId: text("workspace_id").primaryKey(),
+  zone: text("zone").notNull(),
+  openedAt: integer("opened_at").notNull(),
+  resetAt: integer("reset_at").notNull(),
+});
+
+export const botPauses = sqliteTable("bot_pauses", {
+  assignmentKey: text("assignment_key").primaryKey(),
+  pausedAt: integer("paused_at").notNull(),
+});
+
+export const botReservations = sqliteTable(
+  "bot_reservations",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    operationKey: text("operation_key").notNull().unique(),
+    digest: text("digest").notNull(),
+    actor: text("actor").notNull(),
+    intent: text("intent", { mode: "json" }).$type<BotIntent>().notNull(),
+    budget: text("budget", { mode: "json" })
+      .$type<{
+        zone: string;
+        limits: Record<string, number>;
+        routeDigest: string;
+      }>()
+      .notNull(),
+    threadId: text("thread_id"),
+    queuedMessageId: text("queued_message_id").unique(),
+    queueDigest: text("queue_digest"),
+    reservedAt: integer("reserved_at").notNull(),
+    handedAt: integer("handed_at"),
+    startedAt: integer("started_at"),
+    deadline: integer("deadline"),
+    lastContact: integer("last_contact"),
+    state: text("state", { mode: "json" }).$type<BotState>().notNull(),
+    settledAt: integer("settled_at"),
+  },
+  (table) => [
+    index("bot_usage_idx").on(table.workspaceId, table.settledAt),
+    index("bot_thread_idx").on(table.threadId),
+  ],
+);
+
+export const protectedNativeSessions = sqliteTable(
+  "protected_native_sessions",
+  {
+    providerId: text("provider_id").notNull(),
+    sessionId: text("session_id").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.providerId, table.sessionId] })],
+);
+
 export const submissionReceipts = sqliteTable(
   "submission_receipts",
   {
@@ -1247,6 +1365,45 @@ export const submissionReceipts = sqliteTable(
     acceptedAt: integer("accepted_at").notNull(),
   },
   (table) => [primaryKey({ columns: [table.actorKey, table.submissionId] })],
+);
+
+export const botInvestigationCompletions = sqliteTable(
+  "bot_investigation_completions",
+  {
+    operationId: text("operation_id").primaryKey(),
+    binding: text("binding").notNull(),
+    worker: text("worker").notNull(),
+    hostIdentity: text("host_identity").notNull(),
+    issued: integer("issued").notNull().default(0),
+    result: text("result"),
+    settlementId: text("settlement_id"),
+  },
+  (table) => [
+    uniqueIndex("bot_investigation_worker_unique").on(table.worker),
+    uniqueIndex("bot_investigation_settlement_unique").on(table.settlementId),
+    check(
+      "bot_investigation_settlement_check",
+      sql`(${table.settlementId} IS NULL) = (${table.result} IS NULL)`,
+    ),
+  ],
+);
+
+export const botInvestigationEffects = sqliteTable(
+  "bot_investigation_effects",
+  {
+    effectId: text("effect_id").primaryKey(),
+    operationId: text("operation_id")
+      .notNull()
+      .references(() => botInvestigationCompletions.operationId),
+    outcome: text("outcome").$type<"completed" | "failed" | "stopped">(),
+  },
+  (table) => [
+    index("bot_investigation_pending").on(table.operationId, table.outcome),
+    check(
+      "bot_investigation_outcome_check",
+      sql`${table.outcome} IN ('completed', 'failed', 'stopped')`,
+    ),
+  ],
 );
 
 export const providerModelCatalogs = sqliteTable(
@@ -1316,6 +1473,36 @@ export const terminalSessions = sqliteTable(
   ],
 );
 
+export const botAssignmentFences = sqliteTable("bot_assignment_fences", {
+  assignment: text("assignment").primaryKey(),
+  generation: integer("generation").notNull(),
+  fencedThrough: integer("fenced_through").notNull(),
+  transfer: text("transfer"),
+  activatedTransfer: text("activated_transfer"),
+  revision: integer("revision").notNull(),
+});
+
+export const workAttemptThreads = sqliteTable(
+  "work_attempt_threads",
+  {
+    threadId: text("thread_id").primaryKey(),
+    taskId: text("task_id").notNull(),
+    generation: integer("generation").notNull(),
+    attemptId: text("attempt_id").notNull(),
+  },
+  (t) => [index("work_attempt_task").on(t.taskId, t.generation)],
+);
+
+export const workHandoffs = sqliteTable(
+  "work_handoffs",
+  {
+    requestId: text("request_id").primaryKey(),
+    threadId: text("thread_id").notNull(),
+    state: text("state").$type<"submitted" | "unknown" | "settled">().notNull(),
+  },
+  (t) => [index("work_handoff_thread").on(t.threadId, t.state)],
+);
+
 export const threadQuestions = sqliteTable(
   "thread_questions",
   {
@@ -1324,6 +1511,7 @@ export const threadQuestions = sqliteTable(
       .notNull()
       .references(() => threads.id, { onDelete: "cascade" }),
     revision: integer("revision").notNull(),
+    workBinding: text("work_binding"),
     question: text("question").notNull(),
     mode: text("mode").$type<"required" | "optional">().notNull(),
     key: text("key"),

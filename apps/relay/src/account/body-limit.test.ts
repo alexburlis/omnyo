@@ -1,5 +1,5 @@
-import { randomBytes } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRelayAuth } from "../auth/index.js";
 import { parseRelayConfig } from "../config.js";
 import type { RelayLogger } from "../contracts.js";
@@ -114,6 +114,47 @@ describe("apex body limit", () => {
     const response = await account.fetch(request);
 
     expect(response.status).toBe(413);
+  });
+
+  it("limits the signed GitHub webhook separately through the account router", async () => {
+    const secret = randomBytes(32).toString("hex");
+    vi.stubEnv("GITHUB_APP_ID", "7");
+    vi.stubEnv("GITHUB_APP_SLUG", "sample-app");
+    vi.stubEnv(
+      "GITHUB_APP_PRIVATE_KEY",
+      generateKeyPairSync("rsa", { modulusLength: 2048 })
+        .privateKey.export({ type: "pkcs8", format: "pem" })
+        .toString(),
+    );
+    vi.stubEnv("GITHUB_APP_WEBHOOK_SECRET", secret);
+
+    try {
+      for (const size of [512 * 1024, 512 * 1024 + 1]) {
+        const body = JSON.stringify({
+          installation: { id: 501 },
+          repository: { full_name: "sample-org/project" },
+          workflow_run: { id: 99 },
+        }).padEnd(size);
+
+        const response = await account.fetch(
+          new Request(APP_URL + "/api/v1/github-app/webhook", {
+            method: "POST",
+            headers: {
+              "x-github-event": "workflow_run",
+              "x-github-delivery": "abc",
+              "x-hub-signature-256":
+                "sha256=" +
+                createHmac("sha256", secret).update(body).digest("hex"),
+            },
+            body,
+          }),
+        );
+
+        expect(response.status).toBe(size === 512 * 1024 ? 202 : 413);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("passes a small link poll body to the route", async () => {

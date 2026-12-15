@@ -21,7 +21,7 @@ import {
   HISTORY_ROUTE,
   RESPONSES_ROUTE,
   type HistoryEntry,
-} from "@omnyo/tunnel-client/history";
+} from "omnyo-plugin-account-pool/history";
 import { createDarwinAgentSandbox } from "./agent-process-containment.js";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
@@ -166,6 +166,7 @@ function codexHistory(turn: string): HistoryEntry {
 }
 
 interface PoolUpload {
+  socket: net.Socket;
   path: string | undefined;
   headers: http.IncomingHttpHeaders;
   body: Buffer;
@@ -182,6 +183,7 @@ async function historyProxyFixture(
       request.on("data", (chunk: Buffer) => chunks.push(chunk));
       request.on("end", () => {
         const upload = {
+          socket: request.socket,
           path: request.url,
           headers: request.headers,
           body: Buffer.concat(chunks),
@@ -202,8 +204,8 @@ async function historyProxyFixture(
 
   return {
     uploads,
-    async send(entry: HistoryEntry) {
-      const response = await fetch(proxy.serverUrl + responsesPath, {
+    stream(entry: HistoryEntry) {
+      return fetch(proxy.serverUrl + responsesPath, {
         method: "POST",
         body: Buffer.from(entry.bytes),
         headers: {
@@ -214,6 +216,9 @@ async function historyProxyFixture(
           [HISTORY_ENCODING_HEADER]: "caller-encoding",
         },
       });
+    },
+    async send(entry: HistoryEntry) {
+      const response = await this.stream(entry);
 
       return {
         status: response.status,
@@ -970,7 +975,8 @@ describe("startMachineAuthProxy", () => {
       [first, second, third].map(({ bytes }) => Buffer.from(bytes)),
     );
 
-    const [full, delta, , retry] = proxy.uploads;
+    const [full, delta, miss, retry] = proxy.uploads;
+    expect(retry?.socket === miss?.socket).toBe(true);
     expect(full?.headers[HISTORY_HEADER]).toBe(HISTORY_OFFER);
     expect(full?.headers[HISTORY_ENCODING_HEADER]).toBeUndefined();
     expect(full?.headers["content-encoding"]).toBe("identity");
@@ -985,6 +991,32 @@ describe("startMachineAuthProxy", () => {
     expect(delta?.body.length).toBeLessThan(second.bytes.length / 2);
     expect(retry?.headers["content-encoding"]).toBe("identity");
     expect(retry?.body).toEqual(Buffer.from(third.bytes));
+  });
+
+  it("keeps negotiating after four acknowledged uploads with open response streams", async () => {
+    const streams: http.ServerResponse[] = [];
+    const responses: Response[] = [];
+    const entry = codexHistory("stream");
+
+    const proxy = await historyProxyFixture((_, response) => {
+      streams.push(response);
+      response.writeHead(200, {
+        "content-type": "text/event-stream",
+        [HISTORY_HEADER]: historyAck(entry),
+      });
+      response.write(": ready\n\n");
+    });
+
+    try {
+      for (let i = 0; i < 5; i++) responses.push(await proxy.stream(entry));
+      expect(proxy.uploads.map(({ path }) => path)).toEqual([
+        responsesPath,
+        ...Array<string>(4).fill(historyPath),
+      ]);
+    } finally {
+      for (const stream of streams) stream.end();
+      await Promise.all(responses.map((response) => response.text()));
+    }
   });
 
   it("stops after one fallback even when the full request also returns a miss", async () => {

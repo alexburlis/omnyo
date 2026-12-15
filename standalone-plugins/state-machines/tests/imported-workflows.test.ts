@@ -745,3 +745,83 @@ test.each(["research", "notes"])(
     }
   },
 );
+
+test("reviewed graph replays one admission, checks each model step and fences export after revocation", async () => {
+  let active = true;
+  const calls: string[] = [];
+
+  const runner: WorkflowTextRunner = {
+    async verify(admission) {
+      if (!active || admission.bot?.grantRevision !== 2) throw new Error("review held");
+    },
+    async run(request) {
+      expect(request.protectedGraph?.marker.revision).toBe("review");
+      calls.push(request.requestId);
+
+      if (calls.length === 1) active = false;
+
+      return "checked";
+    },
+  };
+
+  const { db, service } = setup(runner);
+
+  const graph = service.import({
+    ...input,
+    assets: { skills: [], inputs: {} },
+    flow: {
+      kind: "graph",
+      engine: "restricted",
+      startStepId: "one",
+      steps: [
+        { id: "one", kind: "model", prompt: "check", nextStepId: "two" },
+        { id: "two", kind: "model", prompt: "review", nextStepId: "end" },
+        { id: "end", kind: "export" },
+      ],
+    },
+  });
+
+  const bot = { automationId: "job", runId: "slot", revision: "review", grantRevision: 2 };
+
+  const target = {
+    projectId: graph.projectId,
+    importId: graph.importId,
+    occurrenceKey: "at:100",
+    bot,
+  };
+
+  const admission = {
+    ...target,
+    graphId: graph.graphId,
+    graphVersion: 1,
+    executionDigest: graph.executionDigest,
+    bindingRevision: 1,
+    binding: { hostId: "host", providerId: "codex", model: "fixture" },
+    assets: graph.assets,
+  };
+
+  const context = {
+    callerSurface: "plugin" as const,
+    experimental_caller: { kind: "plugin" as const, pluginId: "automations" },
+    experimental_signal: new AbortController().signal,
+  };
+
+  const handlers = importedWorkflowHandlers(service);
+  const initial = await handlers.sm_workflow_admit(admission, context);
+  const retry = await handlers.sm_workflow_admit(admission, context);
+  expect(retry.runId).toBe(initial.runId);
+  await expect(handlers.sm_workflow_execute(target, context)).rejects.toThrow("held");
+  expect(calls).toHaveLength(1);
+  expect(() => service.lookup({ ...target, bot: undefined })).toThrow("marker");
+  const resumed = importedWorkflowHandlers(new ImportedWorkflowService(db, runner));
+  await expect(resumed.sm_workflow_lookup(target, context)).rejects.toThrow("held");
+  active = true;
+  const done = await resumed.sm_workflow_execute(target, context);
+  expect(done.status).toBe("complete");
+  expect(new Set(calls).size).toBe(2);
+  expect(calls).toHaveLength(2);
+  expect((await resumed.sm_workflow_export(target, context)).runId).toBe(initial.runId);
+  active = false;
+  await expect(resumed.sm_workflow_export(target, context)).rejects.toThrow("held");
+  expect(db.prepare("SELECT count(*) n FROM sm_imported_runs").get()).toEqual({ n: 1 });
+});

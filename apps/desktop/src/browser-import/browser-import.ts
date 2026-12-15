@@ -44,6 +44,7 @@ export type CookieReadOutcome =
   | { ok: false; reason: DesktopBrowserImportFailureReason };
 
 export interface CookieStoreReport {
+  flushFailed: boolean;
   written: ImportedCookie[];
   expired: number;
   rejected: Array<{ cookie: ImportedCookie; error: string }>;
@@ -129,8 +130,15 @@ export async function storeCookies(
   session: CookieWriteSession,
   cookies: readonly ImportedCookie[],
   log?: CreateBrowserImportServiceArgs["log"],
+  allowWrite?: (cookie: ImportedCookie) => Promise<boolean>,
 ): Promise<CookieStoreReport> {
-  const report: CookieStoreReport = { written: [], expired: 0, rejected: [] };
+  const report: CookieStoreReport = {
+    flushFailed: false,
+    written: [],
+    expired: 0,
+    rejected: [],
+  };
+
   const nowSeconds = Date.now() / 1000;
 
   for (const cookie of cookies) {
@@ -138,6 +146,8 @@ export async function storeCookies(
       report.expired += 1;
       continue;
     }
+
+    if (allowWrite && !(await allowWrite(cookie))) continue;
 
     try {
       await session.cookies.set({
@@ -165,10 +175,9 @@ export async function storeCookies(
   if (report.written.length > 0) {
     try {
       await session.cookies.flushStore();
-    } catch (error) {
-      log?.("Imported cookies could not be flushed to disk", {
-        error: error instanceof Error ? error.message : String(error),
-      });
+    } catch {
+      report.flushFailed = true;
+      log?.("Imported cookies could not be flushed to disk");
     }
   }
 

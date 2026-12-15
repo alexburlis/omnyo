@@ -26,17 +26,20 @@ export type PullRequestSnapshot = Pick<
   | "checksTotal"
   | "reviewDecision"
   | "ghUpdatedAt"
->;
+> &
+  Partial<
+    Pick<WorkPullRequestRecord, "repositoryId" | "prNodeId" | "reviewSummary">
+  >;
 
 export type PullRequestChange = {
-  [K in keyof PullRequestSnapshot]: {
+  [K in keyof PullRequestSnapshot]-?: {
     field: K;
     before: PullRequestSnapshot[K];
     after: PullRequestSnapshot[K];
   };
 }[keyof PullRequestSnapshot];
 
-const prColumns = `id, repo, number, url, title, state, head_ref AS headRef,
+const prColumns = `id, repository_id AS repositoryId, pr_node_id AS prNodeId, review_summary AS reviewSummary, repo, number, url, title, state, head_ref AS headRef,
 base_ref AS baseRef, merge_commit_sha AS mergeCommitSha, merged_at AS mergedAt,
 checks_state AS checksState, checks_failed AS checksFailed, checks_total AS checksTotal,
 review_decision AS reviewDecision, gh_updated_at AS ghUpdatedAt,
@@ -47,7 +50,7 @@ linked_by_user_id AS linkedByUserId, linked_at AS linkedAt`;
 
 const reviewColumns = `pr_id AS prId, kind, login, requested_at AS requestedAt, first_seen_at AS firstSeenAt`;
 
-const sourceColumns = `project_id AS projectId, provider, repo, environment,
+const sourceColumns = `project_id AS projectId, source_id AS sourceId, revision, repository_id AS repositoryId, provider, repo, environment,
 set_by_user_id AS setByUserId, set_at AS setAt, last_checked_at AS lastCheckedAt, last_error AS lastError`;
 
 const deployColumns = `pr_id AS prId, environment, state, deployment_id AS deploymentId,
@@ -58,6 +61,15 @@ const repositoryColumns = `repo, reason, approved_by_user_id AS approvedByUserId
 
 const placeholders = (values: readonly unknown[]) =>
   values.map(() => "?").join(", ");
+
+export function reviewIds(db: Database, taskId: string) {
+  return db
+    .prepare<[string], { id: string }>(
+      "SELECT review_id AS id FROM work_bot_review_links WHERE task_id=?",
+    )
+    .all(taskId)
+    .map((row) => row.id);
+}
 
 export function createWorkStore(db: Database) {
   function getPullRequest(repo: string, number: number) {
@@ -116,7 +128,7 @@ export function createWorkStore(db: Database) {
 
     const link = db
       .prepare<[string, string], TaskPullRequestLink>(
-        `SELECT ${linkColumns} FROM task_pull_requests WHERE task_id = ? AND pr_id = ?`,
+        `SELECT ${linkColumns} FROM shared_work_prs WHERE task_id = ? AND pr_id = ?`,
       )
       .get(input.taskId, input.prId);
 
@@ -142,7 +154,7 @@ export function createWorkStore(db: Database) {
 
     const links = db
       .prepare<[string], TaskPullRequestLink>(
-        `SELECT ${linkColumns} FROM task_pull_requests
+        `SELECT ${linkColumns} FROM shared_work_prs
        WHERE task_id IN (SELECT value FROM json_each(?))
        ORDER BY linked_at, task_id, pr_id`,
       )
@@ -151,7 +163,7 @@ export function createWorkStore(db: Database) {
     const prs = db
       .prepare<[string], WorkPullRequestRecord>(
         `SELECT ${prColumns} FROM work_pull_requests WHERE id IN (
-         SELECT pr_id FROM task_pull_requests
+         SELECT pr_id FROM shared_work_prs
          WHERE task_id IN (SELECT value FROM json_each(?))
        )`,
       )
@@ -171,7 +183,9 @@ export function createWorkStore(db: Database) {
     freshForMs: number;
     limit: number;
     onlyTaskId?: string | null;
+    watchedPrIds?: readonly string[];
   }) {
+    const watched = JSON.stringify(input.watchedPrIds ?? []);
     const onlyTaskId = input.onlyTaskId ?? null;
 
     const staleBefore = new Date(
@@ -180,25 +194,36 @@ export function createWorkStore(db: Database) {
 
     return db
       .prepare<
-        [string | null, string | null, string, number],
+        [string | null, string | null, string, string, string, number],
         WorkPullRequestRecord
       >(
         `SELECT ${prColumns} FROM work_pull_requests
        WHERE repo IN (SELECT repo FROM work_repositories)
-         AND EXISTS (SELECT 1 FROM task_pull_requests
+         AND EXISTS (SELECT 1 FROM shared_work_prs
            WHERE pr_id = work_pull_requests.id AND (? IS NULL OR task_id = ?))
          AND (state IS NULL
-           OR (state IN ('open', 'draft') AND (fetched_at IS NULL OR fetched_at <= ?))
-           OR (state = 'merged' AND merge_commit_sha IS NULL))
-       ORDER BY fetched_at IS NOT NULL, fetched_at, id LIMIT ?`,
+           OR ((state IN ('open', 'draft') OR id IN (SELECT value FROM json_each(?))) AND (fetched_at IS NULL OR fetched_at <= ?))
+           OR (state = 'merged' AND (merge_commit_sha IS NULL OR pr_node_id IS NULL OR repository_id IS NULL)))
+       ORDER BY id IN (SELECT value FROM json_each(?)) DESC, fetched_at IS NOT NULL, fetched_at, id LIMIT ?`,
       )
-      .all(onlyTaskId, onlyTaskId, staleBefore, input.limit);
+      .all(onlyTaskId, onlyTaskId, watched, staleBefore, watched, input.limit);
   }
 
   const applyPullRequestSnapshot = db.transaction(
     (prId: string, snapshot: PullRequestSnapshot, fetchedAt: string) => {
       const before = requirePullRequest(prId);
       const changed: PullRequestChange[] = [];
+
+      if (
+        (before.repositoryId &&
+          snapshot.repositoryId &&
+          before.repositoryId !== snapshot.repositoryId) ||
+        (before.prNodeId &&
+          snapshot.prNodeId &&
+          before.prNodeId !== snapshot.prNodeId)
+      ) {
+        throw new Error("The linked GitHub pull request changed identity.");
+      }
 
       function change<K extends keyof PullRequestSnapshot>(field: K) {
         if (before[field] !== snapshot[field]) {
@@ -243,9 +268,12 @@ export function createWorkStore(db: Database) {
       if (ghUpdatedAt) changed.push(ghUpdatedAt);
       db.prepare<
         Parameter[]
-      >(`UPDATE work_pull_requests SET title = ?, state = ?, head_ref = ?, base_ref = ?,
+      >(`UPDATE work_pull_requests SET repository_id = ?, pr_node_id = ?, review_summary = ?, title = ?, state = ?, head_ref = ?, base_ref = ?,
       merge_commit_sha = ?, merged_at = ?, checks_state = ?, checks_failed = ?, checks_total = ?,
       review_decision = ?, gh_updated_at = ?, fetched_at = ?, fetch_error = NULL WHERE id = ?`).run(
+        snapshot.repositoryId ?? before.repositoryId ?? null,
+        snapshot.prNodeId ?? before.prNodeId ?? null,
+        snapshot.reviewSummary ?? null,
         snapshot.title,
         snapshot.state,
         snapshot.headRef,
@@ -291,12 +319,27 @@ export function createWorkStore(db: Database) {
       ).run(prId);
 
       for (const request of requests) {
-        const firstSeenAt =
-          previous.find(
-            (row) =>
-              row.kind === request.kind &&
-              row.login.toLowerCase() === request.login.toLowerCase(),
-          )?.firstSeenAt ?? at;
+        const prior = previous.find(
+          (row) =>
+            row.kind === request.kind &&
+            row.login.toLowerCase() === request.login.toLowerCase(),
+        );
+
+        const firstSeenAt = prior?.firstSeenAt ?? at;
+
+        const requestedAt =
+          request.requestedAt &&
+          Number.isFinite(Date.parse(request.requestedAt)) &&
+          (!prior?.requestedAt ||
+            Date.parse(request.requestedAt) >= Date.parse(prior.requestedAt))
+            ? request.requestedAt
+            : (prior?.requestedAt ?? null);
+
+        if (prior?.requestedAt && requestedAt !== prior.requestedAt) {
+          db.prepare<[string, string]>(
+            "DELETE FROM work_needs_you_dismissals WHERE pr_id=? AND reviewer_login=? COLLATE NOCASE",
+          ).run(prId, request.login);
+        }
 
         db.prepare<
           Parameter[]
@@ -305,7 +348,7 @@ export function createWorkStore(db: Database) {
           prId,
           request.kind,
           request.login,
-          request.requestedAt,
+          requestedAt,
           firstSeenAt,
         );
       }
@@ -359,13 +402,13 @@ export function createWorkStore(db: Database) {
       `DELETE FROM work_pr_deploys AS deploy
        WHERE EXISTS (
          SELECT 1 FROM tasks
-         JOIN task_pull_requests link ON link.task_id = tasks.id AND link.pr_id = deploy.pr_id
+         JOIN shared_work_prs link ON link.task_id = tasks.id AND link.pr_id = deploy.pr_id
          WHERE tasks.project_id = ?
        )
        AND NOT EXISTS (
          SELECT 1 FROM work_deploy_sources source
          JOIN tasks ON tasks.project_id = source.project_id
-         JOIN task_pull_requests link ON link.task_id = tasks.id AND link.pr_id = deploy.pr_id
+         JOIN shared_work_prs link ON link.task_id = tasks.id AND link.pr_id = deploy.pr_id
          JOIN work_pull_requests pr ON pr.id = deploy.pr_id AND pr.repo = source.repo
          WHERE source.project_id <> ? AND source.environment = deploy.environment
        )`,
@@ -375,7 +418,11 @@ export function createWorkStore(db: Database) {
   const setDeploySource = db.transaction(
     (
       projectId: string,
-      source: { repo: string; environment: string } | null,
+      source: {
+        repo: string;
+        environment: string;
+        repositoryId?: number;
+      } | null,
       userId: string,
       at: string,
     ) => {
@@ -398,14 +445,16 @@ export function createWorkStore(db: Database) {
       }
 
       db.prepare<Parameter[]>(`INSERT INTO work_deploy_sources
-      (project_id, repo, environment, set_by_user_id, set_at) VALUES (?, ?, ?, ?, ?)
+      (project_id, repo, environment, set_by_user_id, set_at, source_id, repository_id) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(project_id) DO UPDATE SET repo = excluded.repo, environment = excluded.environment,
-      set_by_user_id = excluded.set_by_user_id, set_at = excluded.set_at, last_checked_at = NULL, last_error = NULL`).run(
+      revision = revision + 1, repository_id = excluded.repository_id, set_by_user_id = excluded.set_by_user_id, set_at = excluded.set_at, last_checked_at = NULL, last_error = NULL`).run(
         projectId,
         source.repo,
         source.environment,
         userId,
         at,
+        randomUUID(),
+        source.repositoryId ?? null,
       );
       approveRepository(source.repo, "deploy_source", userId, at);
 
@@ -426,16 +475,23 @@ export function createWorkStore(db: Database) {
     projectId: string,
     repo: string,
     mergedAfter: string,
+    watched: readonly string[] = [],
   ) {
     return db
       .prepare<
-        [string, string, string],
+        [string, string, string, string, string],
         WorkPullRequestRecord
       >(`SELECT ${prColumns} FROM work_pull_requests
-      WHERE repo = ? AND state = 'merged' AND merge_commit_sha IS NOT NULL AND merged_at >= ?
-      AND id IN (SELECT pr_id FROM task_pull_requests JOIN tasks ON tasks.id = task_id WHERE project_id = ?)
-      ORDER BY merged_at, id`)
-      .all(repo, mergedAfter, projectId);
+      WHERE repo = ? AND state = 'merged' AND merge_commit_sha IS NOT NULL AND (merged_at >= ? OR id IN (SELECT value FROM json_each(?)))
+      AND id IN (SELECT pr_id FROM shared_work_prs JOIN tasks ON tasks.id = task_id WHERE project_id = ?)
+      ORDER BY id IN (SELECT value FROM json_each(?)) DESC, merged_at DESC, id LIMIT 200`)
+      .all(
+        repo,
+        mergedAfter,
+        JSON.stringify(watched),
+        projectId,
+        JSON.stringify(watched),
+      );
   }
 
   function upsertPrDeploy(record: WorkPrDeployRecord) {
@@ -469,10 +525,24 @@ export function createWorkStore(db: Database) {
       .all(...prIds);
   }
 
+  function listCurrentDeploys(projectId: string, prIds: string[]) {
+    return db
+      .prepare<[string, string], WorkPrDeployRecord>(`SELECT ${deployColumns}
+      FROM work_current_deploys WHERE project_id=? AND pr_id IN (SELECT value FROM json_each(?))`)
+      .all(projectId, JSON.stringify(prIds));
+  }
+
+  function bindReview(taskId: string, reviewId: string) {
+    if (!reviewId.trim()) throw new Error("A review reference is required.");
+    db.prepare<[string, string]>(
+      "INSERT INTO work_bot_review_links(task_id,review_id) VALUES(?,?) ON CONFLICT DO NOTHING",
+    ).run(taskId, reviewId);
+  }
+
   function linkedTaskIds(prId: string) {
     return db
       .prepare<[string], { taskId: string }>(
-        "SELECT task_id AS taskId FROM task_pull_requests WHERE pr_id = ? ORDER BY task_id",
+        "SELECT task_id AS taskId FROM shared_work_prs WHERE pr_id = ? ORDER BY task_id",
       )
       .all(prId)
       .map((row) => row.taskId);
@@ -541,7 +611,10 @@ export function createWorkStore(db: Database) {
     listMergedPullRequestsForSource,
     upsertPrDeploy,
     listPrDeploys,
+    listCurrentDeploys,
     deletePrDeploysForProject,
+    bindReview,
+    reviewIds: (taskId: string) => reviewIds(db, taskId),
     linkedTaskIds,
     approveRepository,
     isRepositoryApproved,

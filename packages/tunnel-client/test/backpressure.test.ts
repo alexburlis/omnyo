@@ -7,7 +7,11 @@ import {
   encodeFrame,
   type Frame,
 } from "@omnyo/tunnel-client/contract";
-import { TunnelSession } from "../src/session.js";
+import {
+  SEND_BUFFER_HIGH_WATER_BYTES,
+  SMALL_RESPONSE_PRIORITY_BYTES,
+  TunnelSession,
+} from "../src/session.js";
 
 const CHUNK_BYTES = 64 * 1024;
 
@@ -116,7 +120,7 @@ describe("tunnel response backpressure", () => {
   it("stops reading the origin while the tunnel send buffer is backed up, then finishes", async () => {
     const port = await startOrigin();
     const tunnel = new FakeTunnel();
-    tunnel.bufferedAmount = 8 * 1024 * 1024;
+    tunnel.bufferedAmount = SEND_BUFFER_HIGH_WATER_BYTES;
     const session = openDownload(tunnel, port);
 
     await vi.waitFor(() => {
@@ -124,6 +128,7 @@ describe("tunnel response backpressure", () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 150));
     const heldAt = tunnel.bodyBytes();
+    expect(heldAt).toBeGreaterThanOrEqual(SMALL_RESPONSE_PRIORITY_BYTES);
     expect(heldAt).toBeLessThan(CHUNK_BYTES * CHUNK_COUNT);
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(tunnel.bodyBytes()).toBe(heldAt);
@@ -142,7 +147,7 @@ describe("tunnel response backpressure", () => {
   it("stops waiting when the stream is canceled", async () => {
     const port = await startOrigin();
     const tunnel = new FakeTunnel();
-    tunnel.bufferedAmount = 8 * 1024 * 1024;
+    tunnel.bufferedAmount = SEND_BUFFER_HIGH_WATER_BYTES;
     const session = openDownload(tunnel, port);
     await vi.waitFor(() => {
       expect(tunnel.bodyBytes()).toBeGreaterThan(0);

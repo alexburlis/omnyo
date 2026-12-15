@@ -13,7 +13,7 @@ import {
   HISTORY_OFFER,
   HISTORY_ROUTE,
   RESPONSES_ROUTE,
-} from "@omnyo/tunnel-client/history";
+} from "./history.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";

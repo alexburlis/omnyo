@@ -211,7 +211,49 @@ export function dropNativeThreadImportsTable(db: DbConnection): void {
   dropTables(db, ["native_thread_imports"]);
 }
 
+function rewindProtectedSubmissions(db: DbConnection): void {
+  db.$client.exec(`
+    DROP TRIGGER IF EXISTS bot_identity_exclusion;
+    DROP TRIGGER IF EXISTS bot_import_exclusion;
+    DROP TRIGGER IF EXISTS bot_marked_exclusions;
+    DROP TRIGGER IF EXISTS bot_keep_protection;
+  `);
+  dropTables(db, [
+    "bot_reservations",
+    "bot_windows",
+    "bot_pauses",
+    "protected_native_sessions",
+  ]);
+
+  for (const table of ["queued_thread_messages", "threads"]) {
+    dropColumnsIfPresent(db, table, [
+      "protection_digest",
+      "protection_scope_json",
+    ]);
+  }
+}
+
+export function rewindRepositoryMembers(db: DbConnection): void {
+  dropTables(db, ["environment_repo_members", "project_repo_members"]);
+}
+
+export function dropBotInvestigationReceipts(db: DbConnection): void {
+  rewindRepositoryMembers(db);
+  dropTables(db, [
+    "bot_investigation_effects",
+    "bot_investigation_completions",
+  ]);
+}
+
 export function dropThreadFailureErrorCodeColumn(db: DbConnection): void {
+  dropBotInvestigationReceipts(db);
+  rewindProtectedSubmissions(db);
+  dropTables(db, [
+    "work_handoffs",
+    "work_attempt_threads",
+    "bot_assignment_fences",
+  ]);
+  dropColumnIfPresent(db, "thread_questions", "work_binding");
   dropColumnIfPresent(db, "thread_failures", "error_code");
 }
 

@@ -57,11 +57,13 @@ const ThreadCompanionPaneSlotsContext =
 
 export function ThreadCompanionHost({
   children,
+  secondaryPanelOpen = false,
   focused,
   projectId,
   threadId,
 }: {
   children: ReactNode;
+  secondaryPanelOpen?: boolean;
   focused: boolean;
   projectId: string;
   threadId: string;
@@ -111,7 +113,7 @@ export function ThreadCompanionHost({
           projectId={projectId}
           compact={compact}
           focused={focused}
-          asideFits={asideFits}
+          asideFits={asideFits && !secondaryPanelOpen}
           targets={targets}
         />
       ))}

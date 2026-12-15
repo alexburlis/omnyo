@@ -23,7 +23,7 @@ import {
   HISTORY_ROUTE,
   RESPONSES_ROUTE,
   type HistoryEntry,
-} from "@omnyo/tunnel-client/history";
+} from "omnyo-plugin-account-pool/history";
 
 const LOOPBACK_HOST = "127.0.0.1";
 
@@ -190,7 +190,7 @@ const RUN_BODY_LIMIT = 1024 * 1024;
 
 interface ProxyHistory {
   cache: HistoryCache;
-  active: number;
+  uploads: Set<ServerResponse>;
 }
 
 async function bufferedRequestBody(
@@ -240,15 +240,13 @@ async function prepareHistory(
     (normalizedEncoding !== undefined &&
       normalizedEncoding !== "identity" &&
       normalizedEncoding !== "zstd") ||
-    state.active >= 4 ||
+    state.uploads.size >= 4 ||
     !eligibleHistorySize(length)
   )
     return;
 
-  state.active++;
-  response.once("close", () => {
-    state.active--;
-  });
+  state.uploads.add(response);
+  response.once("close", () => state.uploads.delete(response));
   const body = await bufferedRequestBody(request, length);
 
   if (body.length !== length) throw new Error("Incomplete request body");
@@ -257,14 +255,13 @@ async function prepareHistory(
 
   if (!entry) return { body };
   const base = state.cache.get(scope);
-  const patch = base ? encodeHistory(base, entry) : null;
 
   return {
     body,
     history: {
       scope,
       entry,
-      patch: patch && patch.length < body.length ? patch : null,
+      patch: base ? encodeHistory(base, entry, body.length) : null,
     },
   };
 }
@@ -547,13 +544,16 @@ async function proxyRequest(args: {
         else cache.delete(history.scope);
 
         if (patch !== null && status === 409 && marker === HISTORY_MISS) {
-          forward(1, "fallback");
           upstreamResponse.resume();
+          setImmediate(() => forward(1, "fallback"));
 
           return;
         }
       }
 
+      args.history?.uploads.delete(args.response);
+      history = undefined;
+      bufferedBody = undefined;
       args.response.writeHead(status, upstreamResponse.statusMessage, headers);
       upstreamResponse.on("close", () => {
         if (!upstreamResponse.complete) args.response.destroy();
@@ -740,7 +740,9 @@ export async function startMachineAuthProxy(
         };
 
   const history =
-    run === undefined ? { cache: new HistoryCache(), active: 0 } : undefined;
+    run === undefined
+      ? { cache: new HistoryCache(), uploads: new Set<ServerResponse>() }
+      : undefined;
 
   const server = http.createServer(
     (request, response) =>

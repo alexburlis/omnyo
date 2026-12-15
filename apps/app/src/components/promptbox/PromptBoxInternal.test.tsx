@@ -35,6 +35,7 @@ import type { PromptTextMention } from "@omnyo/domain";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
+import { ComposerThreadDetailsContext } from "./ComposerThreadDetailsContext";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Dialog, DialogContent, DialogTitle } from "@omnyo/shared-ui/dialog";
 import { EditorView } from "@tiptap/pm/view";
@@ -1733,28 +1734,37 @@ describe("PromptBoxInternal controlled value sync", () => {
       expect(document.activeElement).not.toBe(getPromptEditorElement());
     }));
 
-  it("preserves an active sidebar rename when composer autofocus starts", () =>
-    withPointerCoarse(false, async () => {
-      const rename = document.createElement("span");
-      rename.setAttribute("data-sidebar-rename-editor", "");
-      const input = document.createElement("input");
-      rename.append(input);
-      document.body.append(rename);
+  it.each(["rename", "answer", "comment"])(
+    "preserves a focused %s field when composer autofocus starts",
+    (kind) =>
+      withPointerCoarse(false, async () => {
+        const rename = document.createElement("span");
 
-      try {
-        const props = createPromptBoxProps({ autoFocus: false });
-        const view = render(<PromptBoxInternal {...props} />);
-        await waitFor(() =>
-          expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
+        if (kind === "rename")
+          rename.setAttribute("data-sidebar-rename-editor", "");
+
+        const input = document.createElement(
+          kind === "comment" ? "textarea" : "input",
         );
-        input.focus();
-        view.rerender(<PromptBoxInternal {...props} autoFocus />);
-        await nextAnimationFrame();
-        expect(document.activeElement).toBe(input);
-      } finally {
-        rename.remove();
-      }
-    }));
+
+        rename.append(input);
+        document.body.append(rename);
+
+        try {
+          const props = createPromptBoxProps({ autoFocus: false });
+          const view = render(<PromptBoxInternal {...props} />);
+          await waitFor(() =>
+            expect(getPromptEditorElement()).toBeInstanceOf(HTMLElement),
+          );
+          input.focus();
+          view.rerender(<PromptBoxInternal {...props} autoFocus />);
+          await nextAnimationFrame();
+          expect(document.activeElement).toBe(input);
+        } finally {
+          rename.remove();
+        }
+      }),
+  );
 
   it.each([
     { elsewhereFocused: true, takesFocus: false },
@@ -2906,6 +2916,55 @@ describe("PromptBoxInternal plugin composer actions", () => {
     errorSpy.mockRestore();
     warnSpy.mockRestore();
   });
+
+  it.each([false, true])(
+    "keeps one details control beside thread status (compact=%s)",
+    (compact) => {
+      setPluginSlotRegistrations(
+        "changes",
+        pluginRegistrationSet([
+          {
+            id: "changes",
+            scopes: ["thread"],
+            actions: [
+              {
+                id: "files",
+                experimental_placement: "status",
+                component: () => <button type="button">3 files</button>,
+              },
+            ],
+          },
+        ]),
+      );
+
+      const host = createComposerHostMock(
+        { kind: "thread", threadId: "thread-1" },
+        { textEffectKey: "promptbox-status" },
+      );
+
+      render(
+        <CompactViewportOverrideProvider isCompactViewport={compact}>
+          <PluginComposerHostProvider value={host}>
+            <ComposerThreadDetailsContext.Provider
+              value={<button type="button">Chat details</button>}
+            >
+              <PromptBoxInternal
+                {...createPromptBoxProps({ compact: { isCompact: compact } })}
+              />
+            </ComposerThreadDetailsContext.Provider>
+          </PluginComposerHostProvider>
+        </CompactViewportOverrideProvider>,
+        { router: true },
+      );
+      const details = screen.getByRole("button", { name: "Chat details" });
+      const changes = screen.getByRole("button", { name: "3 files" });
+      expect(details.parentElement?.contains(changes)).toBe(true);
+      expect(details.closest("[data-promptbox]")).not.toBeNull();
+
+      if (compact)
+        expect(details.closest("[data-composer-thread-status]")).not.toBeNull();
+    },
+  );
 
   it("makes the editor read-only while locked and restores it on unlock", async () => {
     function LockAction() {

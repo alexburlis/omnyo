@@ -2244,6 +2244,16 @@ describe("Glance user journeys", () => {
     );
   });
 
+  it("collapses a side card and lets the user reopen it", async () => {
+    const { rpc } = fixtures();
+    renderPlacement("aside", rpc, { sidebarThreads: { threads: [thread("thr_one")] } });
+    const card = await screen.findByRole("region", { name: "Chat card" });
+    fireEvent.click(within(card).getByRole("button", { name: "Close chat card" }));
+    expect(screen.queryByRole("region", { name: "Chat card" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Chat card" }));
+    expect(screen.getByRole("region", { name: "Chat card" })).toBeTruthy();
+  });
+
   it("shows a finished chat's completed view in the side card and leaves archive to the composer", async () => {
     const { rpc } = completedFixture();
 
@@ -2340,7 +2350,11 @@ describe("Glance user journeys", () => {
       { threadId: "thr_one", revision: 2, conversationSeq: 55 },
     );
 
-    fireEvent.keyDown(popover, { key: "Escape" });
+    fireEvent.click(within(popover).getByRole("button", { name: "Close chat card" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(pill);
+    fireEvent.click(pill);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(pill);
     fireEvent.click(pill);

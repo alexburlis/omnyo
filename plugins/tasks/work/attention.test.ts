@@ -185,6 +185,50 @@ describe("Work review attention", () => {
     });
   });
 
+  it("filters authorized Work links before choosing a title or a destination", () => {
+    const seed = setup();
+    const pr = seed.add(1);
+
+    const other = seed.store.tasks.createProject({
+      name: "Allowed",
+      prefix: "ZZ",
+      color: "blue",
+      linkedAppProjectId: "proj_two",
+    });
+
+    const task = seed.store.tasks.createTask({
+      projectId: other.id,
+      title: "Visible title",
+    });
+
+    seed.store.work.linkPullRequest({
+      prId: pr.id,
+      taskId: task.id,
+      source: "manual",
+      threadId: null,
+      linkedByUserId: OWNER.userId,
+    });
+
+    const rows = listWorkReviewAttention(
+      seed.store.database,
+      actor,
+      new Set([other.id]),
+    );
+
+    expect(rows).toEqual([
+      expect.objectContaining({
+        title: "Visible title",
+        taskKey: task.key,
+        appProjectIds: ["proj_two"],
+        observedOnly: true,
+      }),
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(seed.task.title);
+    expect(
+      listWorkReviewAttention(seed.store.database, actor, new Set()),
+    ).toEqual([]);
+  });
+
   it("does not apply the ledger's 500-task cap or omit another PR on one task", () => {
     const seed = setup();
     seed.store.transaction(() => {

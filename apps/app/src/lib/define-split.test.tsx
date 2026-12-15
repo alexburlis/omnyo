@@ -773,35 +773,80 @@ it("renders synchronously without calling load or fallback after seed", () => {
   expect(screen.getByText("Seeded composer")).toBeTruthy();
 });
 
-it("fails immediately on HTTP 404 without retrying and offers Reload Omnyo", async () => {
+it("renders when a chunk becomes available after an initial HTTP 404", async () => {
   vi.useFakeTimers();
   vi.spyOn(console, "error").mockImplementation(() => {});
 
   const manifest = installSplitManifest({
-    "missing-chunk": ["/assets/missing-chunk.js"],
+    "recovering-chunk": ["/assets/recovering-chunk.js"],
   });
 
-  const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+  const fetch = vi.fn(
+    async (_url: string, options: RequestInit) =>
+      new Response(null, { status: options.cache === "reload" ? 200 : 404 }),
+  );
+
   vi.stubGlobal("fetch", fetch);
-  const load = vi.fn(async () => () => <p>Never loaded</p>);
+  const load = vi.fn(async () => () => <p>Recovered composer</p>);
 
   const Split = defineSplit({
-    id: "missing-chunk",
+    id: "recovering-chunk",
     load,
-    loading: () => <p>Loading chunk</p>,
+    loading: () => null,
   });
 
   try {
     render(<Split />);
     await act(async () => {});
-    expect(fetch).toHaveBeenCalledTimes(1);
     expect(load).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Reload Omnyo" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+    await act(async () => vi.runAllTimersAsync());
+    expect(screen.getByText("Recovered composer")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(fetch.mock.calls.map(([, options]) => options.cache)).toEqual([
+      "force-cache",
+      "reload",
+    ]);
+    expect(load).toHaveBeenCalledOnce();
   } finally {
     manifest.remove();
   }
 });
+
+it.each([
+  { status: 404, attempts: 3 },
+  { status: 410, attempts: 1 },
+])(
+  "offers Reload Omnyo after HTTP $status ($attempts attempts)",
+  async ({ status, attempts }) => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const id = `missing-chunk-${status}`;
+    const manifest = installSplitManifest({ [id]: [`/assets/${id}.js`] });
+
+    const fetch = vi.fn(async () => new Response(null, { status }));
+    vi.stubGlobal("fetch", fetch);
+    const load = vi.fn(async () => () => <p>Never loaded</p>);
+
+    const Split = defineSplit({
+      id,
+      load,
+      loading: () => <p>Loading chunk</p>,
+    });
+
+    try {
+      render(<Split />);
+      await act(async () => vi.runAllTimersAsync());
+      expect(fetch).toHaveBeenCalledTimes(attempts);
+      expect(load).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Reload Omnyo" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    } finally {
+      manifest.remove();
+    }
+  },
+);
 
 it("fails immediately without retrying when offline network download fails", async () => {
   vi.useFakeTimers();

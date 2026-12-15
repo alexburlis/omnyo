@@ -14,9 +14,7 @@ import {
 } from "@omnyo/shared-ui/tooltip";
 import { UpdateOmnyoNowDialog } from "@/components/app-update/UpdateOmnyoNowDialog";
 import { AccountContextMenu } from "@/components/layout/AccountContextMenu";
-import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { authorInitials } from "@/lib/initials";
-import { usePluginSlots } from "@/lib/plugin-slots";
 import { SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
 import { AccountCard } from "./AccountCard";
 import { useAccountAttention } from "./accountAttention";
@@ -34,12 +32,6 @@ export function RailAccountButton({
 
   const { account, appUpdate, hasConnectionLoss, hasAmberAttention } =
     useAccountAttention();
-
-  const { sidebarFooterCards } = usePluginSlots();
-
-  const hasAvatarRingCard = sidebarFooterCards.some(
-    (card) => card.pluginId === "omnyo--account-usage" && card.id === "usage",
-  );
 
   const dotTone = hasConnectionLoss
     ? "connection-lost"
@@ -82,13 +74,7 @@ export function RailAccountButton({
                     {statusNote ? (
                       <span className="sr-only">{statusNote}</span>
                     ) : null}
-                    <span
-                      className={cn(
-                        "relative inline-flex size-[30px] items-center justify-center rounded-full",
-                        !hasAvatarRingCard &&
-                          "ring-1 ring-[color-mix(in_oklab,var(--ink)_15%,transparent)]",
-                      )}
-                    >
+                    <span className="relative inline-flex size-[30px] items-center justify-center rounded-full ring-1 ring-[color-mix(in_oklab,var(--ink)_15%,transparent)]">
                       <Avatar
                         className={cn(
                           "size-[26px]",
@@ -103,12 +89,6 @@ export function RailAccountButton({
                           {authorInitials(account.data.displayName)}
                         </AvatarFallback>
                       </Avatar>
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 flex items-center justify-center"
-                      >
-                        <PluginSidebarFooterCards placement="avatar" />
-                      </span>
                       {dotTone !== null ? (
                         <span
                           aria-hidden="true"

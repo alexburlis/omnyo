@@ -5,7 +5,7 @@ import {
   experimental_useThreadInspector as useThreadInspector,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
-import { useIsCompactViewport } from "@/components/ui/hooks/use-compact-viewport";
+
 import { Icon } from "@/components/ui/icon";
 import { MetaChip } from "@/components/ui/meta-chip";
 import {
@@ -218,7 +218,7 @@ function ReadyGitChip({ git }: { git: ReadyThreadGit }) {
           variant="ghost"
           size="sm"
           data-git-changes-chip=""
-          className="h-7 min-w-0 gap-1.5 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+          className="h-7 max-w-full min-w-0 gap-1.5 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
         >
           {workingTree.fileCount > 0 ? (
             <>
@@ -226,6 +226,7 @@ function ReadyGitChip({ git }: { git: ReadyThreadGit }) {
                 {pluralize(workingTree.fileCount, "file", "files")}
               </span>
               <DiffTally
+                className="shrink truncate"
                 tally={{
                   insertions: workingTree.insertions,
                   deletions: workingTree.deletions,
@@ -257,7 +258,6 @@ function useVisibleGit(): ReadyThreadGit | null {
 
 export function GitChangesChip() {
   const git = useVisibleGit();
-  const compact = useIsCompactViewport();
 
-  return git === null || compact ? null : <ReadyGitChip git={git} />;
+  return git === null ? null : <ReadyGitChip git={git} />;
 }

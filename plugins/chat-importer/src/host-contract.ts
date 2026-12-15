@@ -135,8 +135,11 @@ export const scanDropReasonSchema = z.enum([
 
 export type ScanDropReason = z.infer<typeof scanDropReasonSchema>;
 
+const exclusions = z.array(z.string().regex(/^[0-9a-f]{64}$/u));
+
 export const scanInputSchema = z
   .object({
+    exclusions,
     days: z.number().int().min(1).max(365),
     nowMs: z.number().int().nonnegative(),
     resolvePaths: z.array(z.string().min(1).max(4096)).max(1000),
@@ -179,6 +182,7 @@ export type ScanOutput = z.infer<typeof scanOutputSchema>;
 
 export const readChatInputSchema = z
   .object({
+    exclusions,
     providerId: nativeProviderIdSchema,
     sourcePath: z.string().min(1).max(4096),
     sourceProviderThreadId: z.string().min(1).max(256),

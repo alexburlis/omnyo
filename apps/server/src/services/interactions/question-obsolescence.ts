@@ -1,4 +1,5 @@
 import {
+  getThread,
   listThreadCallbacks,
   listThreadQuestions,
   threadQuestions,
@@ -11,6 +12,7 @@ import semverCoerce from "semver/functions/coerce.js";
 import semverGte from "semver/functions/gte.js";
 import { ApiError } from "../../errors.js";
 import type { AppDeps, WorkSessionDeps } from "../../types.js";
+import { notifyBotSuggestions } from "../plugins/bot-source-registry.js";
 import { audienceForThread } from "../../ws/audience.js";
 import { isCommitContainedInHead } from "../inbox/commit-ancestry.js";
 import {
@@ -39,6 +41,9 @@ export function notifyThreadAttentionChanged(
       },
     },
   );
+
+  if (getThread(deps.db, threadId)?.ownerUserId === "local-owner")
+    notifyBotSuggestions(deps.hub);
 }
 
 export function assertValidObsoleteWhenKeys(

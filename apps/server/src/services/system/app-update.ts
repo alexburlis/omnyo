@@ -2,6 +2,7 @@ import semver from "semver";
 import { randomUUID } from "node:crypto";
 import {
   publicUpdateCheckSchema,
+  readAppUpdateStateFile,
   readPrivateServerUpdateManifest,
   sourceUpdateCheckSchema,
   type AppRevision,
@@ -50,7 +51,13 @@ const PRIVATE_IDLE_WAIT_MS = 10 * 60 * 1000;
 
 const DEFAULT_PRIVATE_SOFT_DRAIN_AFTER_MS = 5 * 60 * 1000;
 
+type ServiceRestartReservation =
+  | { kind: "updating" }
+  | { kind: "restarting" }
+  | { kind: "reserved"; release(): void };
+
 export interface AppUpdateService {
+  tryReserveServiceRestart(): Promise<ServiceRestartReservation>;
   acknowledgeResult(args: { id: string }): Promise<SystemAppUpdateStatus>;
   apply(args: {
     confirmInterruptingThreads: boolean;
@@ -2034,6 +2041,35 @@ export function createAppUpdateService(
     return args.launcher;
   };
 
+  let admission:
+    | { kind: "idle" }
+    | { kind: "applying"; requests: number }
+    | { kind: "service-restart" } = { kind: "idle" };
+
+  const withUpdateAdmission =
+    (apply: AppUpdateService["apply"]): AppUpdateService["apply"] =>
+    async (request) => {
+      if (admission.kind === "service-restart") {
+        throw new ApiError(
+          409,
+          "app_update_in_progress",
+          "The background service is restarting. Try the update when it reconnects.",
+        );
+      }
+
+      if (admission.kind === "idle")
+        admission = { kind: "applying", requests: 0 };
+      admission.requests += 1;
+
+      try {
+        return await apply(request);
+      } finally {
+        admission.requests -= 1;
+
+        if (admission.requests === 0) admission = { kind: "idle" };
+      }
+    };
+
   return {
     async acknowledgeResult({ id }) {
       const launcher = requireLauncher();
@@ -2046,7 +2082,37 @@ export function createAppUpdateService(
 
       return getStatus({ forceRefresh: false });
     },
-    async apply({ confirmInterruptingThreads, drainNewTurns }) {
+    async tryReserveServiceRestart() {
+      if (args.launcher !== null) {
+        const state = await readAppUpdateStateFile(args.dataDir);
+
+        if (state === null || state.pending !== null)
+          return { kind: "updating" };
+      }
+
+      if (admission.kind === "service-restart") return { kind: "restarting" };
+
+      if (
+        admission.kind === "applying" ||
+        pending !== null ||
+        retargetAttempt !== null ||
+        (args.launcher !== null && launcherStatus?.activity.phase !== "idle")
+      ) {
+        return { kind: "updating" };
+      }
+
+      const owner = { kind: "service-restart" } as const;
+      admission = owner;
+
+      return {
+        kind: "reserved",
+        release() {
+          if (admission === owner) admission = { kind: "idle" };
+        },
+      };
+    },
+    apply: withUpdateAdmission(async (request) => {
+      const { confirmInterruptingThreads, drainNewTurns } = request;
       const launcher = requireLauncher();
 
       if (args.mode === "private") {
@@ -2134,7 +2200,7 @@ export function createAppUpdateService(
       );
 
       return getStatus({ forceRefresh: false });
-    },
+    }),
     async cancel() {
       requireLauncher();
 

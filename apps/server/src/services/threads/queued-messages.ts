@@ -1,3 +1,4 @@
+import { assertOrdinaryThread } from "./bot-guard.js";
 import {
   messageSourceNotice,
   messageSourceFromNotice,
@@ -174,6 +175,9 @@ export function createAutomaticQueuedMessageGroupEligibility(
         group.map((member) => member.id),
       ).length === 0) &&
     group.every((member) => {
+      if (member.protectionDigest != null || member.protectionScopeJson != null)
+        return false;
+
       if (member.sendAt !== null && member.sendAt > args.now) return false;
 
       if (paused && failurePauseHoldsPayload(deps.db, member)) return false;
@@ -239,6 +243,7 @@ export function createAutomaticQueuedMessageGroupEligibility(
 
         case "provisioning":
         case "interaction":
+        case "bot-policy":
         case "superseded":
           return false;
       }
@@ -295,9 +300,11 @@ export interface QueuedMessageAcceptance {
 
 export async function prepareQueuedMessageAcceptance(
   deps: LoggedPendingInteractionWorkSessionDeps,
-  args: CreateQueuedMessageForThreadArgs,
+  args: CreateQueuedMessageForThreadArgs & { protectedResume?: boolean },
 ): Promise<QueuedMessageAcceptance> {
   const { payload, thread } = args;
+
+  if (!args.protectedResume) assertOrdinaryThread(deps.db, thread.id);
 
   assertInteractiveOnlyProviderAllowed(deps, {
     providerId: thread.providerId,
@@ -669,6 +676,7 @@ async function sendClaimedQueuedMessageForThread(
     args.sendNow &&
     args.mode !== "steer" &&
     outcome.kind === "queued" &&
+    outcome.started !== "compaction" &&
     outcome.entry.waitingOn?.kind !== "stopping"
   ) {
     throw new ApiError(
@@ -695,6 +703,8 @@ function describeCoreWait(waitingOn: QueuedMessageWaitingOn | null): string {
       return "the current turn is still starting";
     case "stopping":
       return "the thread is still stopping";
+    case "bot-policy":
+      return waitingOn.reason;
     case "plugin":
       return `it is waiting on the "${waitingOn.pluginId}" plugin`;
     case "superseded":
@@ -712,6 +722,7 @@ export async function sendQueuedMessage(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: SendQueuedMessageArgs,
 ): Promise<ThreadQueuedMessage> {
+  assertOrdinaryThread(deps.db, args.threadId);
   const queuedMessages = claimQueuedThreadMessageForSend(deps, args);
 
   if (queuedMessages.length === 0) {
@@ -796,6 +807,7 @@ export async function sendQueuedMessageNow(
   | { delivery: "already-sent" }
   | { delivery: "queued"; queuedMessage: ThreadQueuedMessage }
 > {
+  assertOrdinaryThread(deps.db, args.threadId);
   const row = getQueuedThreadMessage(deps.db, args.queuedMessageId);
 
   if (
@@ -915,6 +927,8 @@ export async function sendQueuedMessageHeldByFailurePause(
   | { delivery: "queued"; queuedMessage: ThreadQueuedMessage }
   | null
 > {
+  assertOrdinaryThread(deps.db, args.threadId);
+
   if (!releaseFailurePauseForQueuedRecovery(deps, args)) return null;
   const thread = getThread(deps.db, args.threadId);
 
@@ -954,7 +968,11 @@ export async function sendNextQueuedMessageIfPresent(
 ): Promise<boolean> {
   const initialThread = getThread(deps.db, args.threadId);
 
-  if (!isQueuedMessageAutoSendCandidate(initialThread)) {
+  if (
+    initialThread?.protectionDigest != null ||
+    initialThread?.protectionScopeJson != null ||
+    !isQueuedMessageAutoSendCandidate(initialThread)
+  ) {
     return false;
   }
 

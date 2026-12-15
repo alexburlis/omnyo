@@ -2,11 +2,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { GitHubPublisher } from "./github-app.js";
-import { childEnvironment, execute } from "./git-auto-solve.js";
+import { childEnvironment } from "./git-auto-solve.js";
 
 // Instantiated only by the explicitly selected personal host path. The coding
 // checkout never receives the personal credential or executes a credential helper.
 export class PersonalGitHubPublisher extends GitHubPublisher {
+  protected override readonly mode = "personal" as const;
   async status() {
     return { connected: true, repositories: [], appSlug: null, personalFallbackAllowed: true };
   }
@@ -27,7 +28,7 @@ export class PersonalGitHubPublisher extends GitHubPublisher {
 
     const env = { ...childEnvironment(), GH_CONFIG_DIR: configPath };
 
-    const result = await execute(
+    const result = await this.runCommand(
       "gh",
       ["auth", "token", "--hostname", "github.com"],
       homedir(),
@@ -40,7 +41,7 @@ export class PersonalGitHubPublisher extends GitHubPublisher {
       throw new Error("Personal GitHub authentication is unavailable");
     const token = result.output.trim();
 
-    const identity = await execute("gh", ["api", "user"], homedir(), 15_000, undefined, {
+    const identity = await this.runCommand("gh", ["api", "user"], homedir(), 15_000, undefined, {
       ...env,
       GH_TOKEN: token,
     });

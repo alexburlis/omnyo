@@ -128,7 +128,7 @@ describe("slip state dot", () => {
         "active",
         "Chat running",
       ],
-      [makeWorkItem("ATL-8", "Released", "live"), "success", "Live"],
+      [makeWorkItem("ATL-8", "Released", "live"), "success", "Deployed"],
       [
         item("ATL-9", {
           chats: quiet,
@@ -191,7 +191,7 @@ describe("rail signals", () => {
     const merged = makeWorkItem("ATL-6", "Merged", "merged");
 
     expect(merged.deploy.state).toBe("not_released");
-    expect(laneSummary([merged]).top?.label).toBe("1 not released");
+    expect(laneSummary([merged]).top?.label).toBe("1 unverified");
     expect(laneSummary([makeWorkItem("ATL-7", "Live", "live")]).top).toBeNull();
     expect(laneSummary([]).signals).toEqual([]);
   });
@@ -213,11 +213,12 @@ describe("rail signals", () => {
 
 describe("lane stages", () => {
   it("lists the stages Display hides, in board order", () => {
-    expect(hiddenStages(ACTIVE_STAGES)).toEqual(["backlog", "todo"]);
+    expect(hiddenStages(ACTIVE_STAGES)).toEqual(["backlog", "todo", "done"]);
     expect(hiddenStages(["live", "backlog"])).toEqual([
       "todo",
       "in_progress",
       "in_review",
+      "done",
       "merged",
     ]);
     expect(
@@ -226,6 +227,7 @@ describe("lane stages", () => {
         "todo",
         "in_progress",
         "in_review",
+        "done",
         "merged",
         "live",
       ]),
@@ -385,7 +387,8 @@ describe("move rules", () => {
       kind: "move",
       status: "in_review",
     });
-    expect(moveDecision(entry, "merged")).toEqual({
+    expect(moveDecision(entry, "merged")).toEqual({ kind: "rejected" });
+    expect(moveDecision(entry, "done")).toEqual({
       kind: "move",
       status: "done",
     });
@@ -399,7 +402,7 @@ describe("move rules", () => {
 
     const live = makeWorkItem("ATL-3", "Released", "live");
     expect(live.status).toBe("done");
-    expect(moveDecision(live, "merged")).toEqual({ kind: "noop" });
+    expect(moveDecision(live, "done")).toEqual({ kind: "noop" });
   });
 
   it("marks a moved item as set by hand", () => {
@@ -670,7 +673,7 @@ describe("slip evidence as running text", () => {
 
   it.each([
     ["no_source", "no deploy signal"],
-    ["not_released", "not released yet"],
+    ["not_released", "deployment unknown"],
     ["unavailable", "deploy status unavailable"],
   ] as const)("leads Merged with the %s release state", (state, text) => {
     const merged = makeWorkItem("ATL-1", "Merged", "merged", {
@@ -687,10 +690,10 @@ describe("slip evidence as running text", () => {
     expect(evidence(merged)).toEqual([text, "main · 4h"]);
   });
 
-  it("marks Merged work done by hand without a merged PR", () => {
-    const done = makeWorkItem("ATL-1", "Done", "merged", { pullRequest: null });
+  it("shows Done without asserting a merge or release", () => {
+    const done = makeWorkItem("ATL-1", "Done", "done", { pullRequest: null });
 
-    expect(evidence(done)).toEqual(["not released yet", "marked done"]);
+    expect(evidence(done)).toEqual(["marked done"]);
     expect(
       evidence({
         ...done,

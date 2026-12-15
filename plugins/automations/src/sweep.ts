@@ -1,3 +1,8 @@
+import type { DiscoveryRuntime, Occurrence } from "./discovery/runtime.js";
+import type { Rule } from "./discovery/store.js";
+import type { BotMaintenance } from "./bot-maintenance.js";
+import type { BotSchedules } from "./bot-schedules.js";
+import { reviewedAction } from "./data.js";
 import type { createWorkflowDispatch } from "./workflow-dispatch.js";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
@@ -19,6 +24,8 @@ import { computeNextScheduledTime } from "./schedule-helpers.js";
 import {
   errorMessage,
   executeAgentRun,
+  runDiscovery,
+  deliverDigest,
   executeScriptRun,
   type AgentRunApi,
   type ScriptRunApi,
@@ -67,11 +74,35 @@ async function processDueAutomation(
     now: number;
     agentHostsAvailable: boolean;
     resolveWorkingDirectory: ScriptWorkingDirectoryResolver;
+    botSchedules?: BotSchedules;
     workflows?: ReturnType<typeof createWorkflowDispatch>;
+    maintenance?: { service: BotMaintenance; signal: AbortSignal };
     scriptHostRouting?: ScriptHostRouting;
   },
 ): Promise<void> {
   if (args.automation.nextRunAt === null) return;
+
+  const reviewed = reviewedAction(db, args.automation.id);
+
+  if (
+    reviewed?.startsWith("upkeep:") &&
+    !args.maintenance?.service.scheduled(args.automation.id)
+  )
+    throw new Error("Background upkeep is unavailable.");
+
+  if (reviewed !== null && !reviewed.startsWith("upkeep:")) {
+    if (!args.botSchedules)
+      throw new Error("Protected schedule owner unavailable.");
+
+    void args.botSchedules
+      .due(args.automation.id, args.now)
+      .catch(() =>
+        api.log.error("A protected schedule is held. Check its receipt."),
+      );
+
+    return;
+  }
+
   const expectedNextRunAt = args.automation.nextRunAt;
   let newNextRunAt: number | null;
   let execution;
@@ -95,21 +126,25 @@ async function processDueAutomation(
     return;
   }
 
-  if (execution.mode === "agent" && !args.agentHostsAvailable) {
+  const upkeep = args.maintenance?.service.scheduled(args.automation.id)
+    ? args.maintenance
+    : undefined;
+
+  if (!upkeep && execution.mode === "agent" && !args.agentHostsAvailable) {
     return;
   }
 
   const retryRun =
-    execution.mode === "agent"
+    !upkeep && execution.mode === "agent"
       ? getScheduledAutomationRetryRun(db, args.automation)
       : null;
 
   const prepared =
-    execution.mode === "workflow"
+    !upkeep && execution.mode === "workflow"
       ? await args.workflows?.prepare(args.automation)
       : undefined;
 
-  if (execution.mode === "workflow" && !prepared)
+  if (!upkeep && execution.mode === "workflow" && !prepared)
     throw new Error("Workflow dispatch is unavailable.");
 
   const claim = claimAutomationScheduledRun(db, {
@@ -117,7 +152,16 @@ async function processDueAutomation(
     expectedNextRunAt,
     newNextRunAt,
     now: args.now,
-    persistClaim: prepared?.persist,
+    ...(upkeep && reviewed
+      ? {
+          reviewedRevision: reviewed,
+          persistClaim(run) {
+            db.prepare(
+              "UPDATE automation_runs SET bot_action=? WHERE id=?",
+            ).run(reviewed, run.id);
+          },
+        }
+      : { persistClaim: prepared?.persist }),
     skipReason: prepared?.skip(expectedNextRunAt, args.now),
   });
 
@@ -132,6 +176,28 @@ async function processDueAutomation(
   const onFailure = buildScheduleFailureHandler(db, {
     run: claim.run,
   });
+
+  if (upkeep) {
+    try {
+      await upkeep.service.claimed(claim.run, upkeep.signal);
+    } catch (error) {
+      closeAutomationRun(db, {
+        runId: claim.run.id,
+        reviewedRevision: reviewed ?? undefined,
+        status: "skipped",
+        skipReason: "unavailable",
+        now: Date.now(),
+      });
+      throw error;
+    } finally {
+      publishAutomationChange(api, args.automation.projectId, [
+        "automations-changed",
+        "automation-runs-changed",
+      ]);
+    }
+
+    return;
+  }
 
   if (execution.mode === "agent") {
     const runArgs: Parameters<typeof executeAgentRun>[2] = {
@@ -189,10 +255,46 @@ export async function sweepDueAutomations(
     serverHostId: string | null;
     scriptHostRouting?: ScriptHostRouting;
     now?: number;
+    discovery?: {
+      runtime: DiscoveryRuntime;
+      due(now: number, limit: number): Occurrence[];
+      pending(now: number, limit: number): Rule[];
+    };
+
+    botSchedules?: BotSchedules;
     workflows?: ReturnType<typeof createWorkflowDispatch>;
+    maintenance?: { service: BotMaintenance; signal: AbortSignal };
   },
 ): Promise<void> {
   const now = args.now ?? Date.now();
+
+  if (args.discovery) {
+    const { runtime } = args.discovery;
+
+    for (const slot of args.discovery.due(now, DUE_AUTOMATION_BATCH_SIZE)) {
+      try {
+        await runDiscovery(db, runtime, slot);
+      } catch {
+        api.log.error("Discovery check held. Review the run receipt.");
+      }
+    }
+
+    for (const rule of args.discovery.pending(now, DUE_AUTOMATION_BATCH_SIZE)) {
+      try {
+        await deliverDigest(db, runtime, rule);
+      } catch {
+        api.log.error("Discovery delivery held. Review the delivery receipt.");
+      }
+    }
+  }
+
+  if (args.botSchedules) {
+    void args.botSchedules
+      .recover(now)
+      .catch(() =>
+        api.log.error("Check the original protected schedule receipts."),
+      );
+  }
 
   const due = listDueAutomations(db, args.env, {
     now,
@@ -218,7 +320,9 @@ export async function sweepDueAutomations(
         now,
         agentHostsAvailable,
         resolveWorkingDirectory,
+        botSchedules: args.botSchedules,
         workflows: args.workflows,
+        maintenance: args.maintenance,
         scriptHostRouting: args.scriptHostRouting,
       });
     } catch (error) {

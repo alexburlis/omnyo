@@ -1,3 +1,4 @@
+import { workActors } from "../db/work-access";
 import {
   experimental_getHttpCallerUser,
   experimental_getHttpCallerSurface,
@@ -13,7 +14,32 @@ import {
 import type { Task, TaskThread } from "../db";
 import { OWNER_ACTIONS } from "./rules";
 
-export type AccessRule = "open" | "member" | "owner";
+export type AccessRule = "open" | "member" | "owner" | "interactive";
+
+export function requireInteractiveOwner(
+  actor: WorkActor,
+  ctx?: ExperimentalPluginRpcHandlerContext,
+) {
+  const live = ctx?.experimental_humanActionContext;
+
+  if (
+    actor.role !== "owner" ||
+    actor.userId !== LOCAL_OWNER_USER_ID ||
+    actor.via !== "app" ||
+    ctx?.experimental_caller.kind !== "client" ||
+    ctx.callerSurface !== "app" ||
+    ctx.experimental_callerUser?.userId !== actor.userId ||
+    ctx.experimental_callerUser.role !== "owner" ||
+    ctx.experimental_signal.aborted ||
+    !live?.ownerInteractive ||
+    !(live.expiresAt > Date.now())
+  )
+    throw new WorkAccessError(
+      "Confirm your owner session to review this change.",
+    );
+
+  return live;
+}
 
 export interface WorkActor {
   readonly userId: string;
@@ -247,9 +273,11 @@ export function registerGuardedRpc<Contract extends PluginRpcContract>(
       const rule = rules[method];
       const actor = rule === "open" ? systemActor() : resolveRpcActor(api, ctx);
 
+      if (rule === "interactive") requireInteractiveOwner(actor, ctx);
+
       if (rule === "owner") requireAdmin(actor, OWNER_ACTIONS[String(method)]);
 
-      return handlers[method](input, actor, ctx);
+      return workActors.run(actor, () => handlers[method](input, actor, ctx));
     };
   }
 

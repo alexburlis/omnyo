@@ -698,6 +698,7 @@ function weeklyBar(
     status: remainingPercent === 0 ? "exhausted" : "ready",
     serving,
     fiveHourWarning: null,
+    credits: null,
   };
 }
 

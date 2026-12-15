@@ -5,6 +5,7 @@ import {
   ControlFrameTooLargeError,
   HEARTBEAT_REQUEST,
   HEARTBEAT_RESPONSE,
+  HTTP_REQUEST_TOO_LARGE,
   InvalidFrameError,
   MAX_CHUNK_BYTES,
   TUNNEL_REPLACED_CLOSE_REASON,
@@ -1130,7 +1131,10 @@ export function createTunnelRegistry(
         if (stream.kind === "http") {
           endStream(stream, {
             message: `tunnel client aborted: ${frame.reason}`,
-            status: 502,
+            status:
+              frame.code === 1009 && frame.reason === HTTP_REQUEST_TOO_LARGE
+                ? 413
+                : 502,
             wsCode: INTERNAL_ERROR_CLOSE_CODE,
             tellTunnel: false,
           });

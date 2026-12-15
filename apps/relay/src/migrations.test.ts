@@ -49,6 +49,7 @@ const RELAY_LOCAL_TAGS = [
   "0009_relay_admin_role",
   "0010_relay_membership_identity",
   "0011_relay_github_app",
+  "0012_relay_github_stream",
 ];
 
 const RELAY_TABLES = [
@@ -56,6 +57,7 @@ const RELAY_TABLES = [
   "github_app_delivery",
   "github_app_installation",
   "github_app_setup",
+  "github_app_stream",
   "github_app_token_issuance",
   "mailwerk_contact",
   "mailwerk_delivery",
@@ -147,7 +149,7 @@ describe("relay migration runner", () => {
       expect(names(first.sqlite, "table")).toEqual(
         [...CONNECT_DB_TABLES, ...RELAY_TABLES, ...LEDGER_TABLES].sort(),
       );
-      expect(names(first.sqlite, "trigger")).toHaveLength(12);
+      expect(names(first.sqlite, "trigger")).toHaveLength(13);
       expect(first.sqlite.pragma("journal_mode", { simple: true })).toBe("wal");
       expect(first.sqlite.pragma("foreign_keys", { simple: true })).toBe(1);
       expect(first.sqlite.pragma("synchronous", { simple: true })).toBe(1);
@@ -216,6 +218,40 @@ describe("relay migration runner", () => {
     expect(() => openRelayDatabase(path, restored)).toThrow(
       /0000_relay_egress_month changed after it was applied/,
     );
+  });
+
+  it("seeds an independent stream from retained installation positions", () => {
+    const path = join(workDir, "existing.sqlite");
+    const directories = copiedDirectories();
+    rmSync(join(directories.relayLocal, "0012_relay_github_stream.sql"));
+    const early = openRelayDatabase(path, directories);
+
+    try {
+      early.sqlite
+        .exec(`INSERT INTO github_app_installation(installation_id,app_id,account_id,account_login) VALUES (9,'7',88,'org');
+        INSERT INTO github_app_delivery(scope_sequence,delivery_id,body_hash,installation_id,event,action,signal,received_at) VALUES (42,'one','digest',9,'issues','created','{}',1);`);
+    } finally {
+      early.close();
+    }
+
+    const migrated = openRelayDatabase(path, source);
+
+    try {
+      const current = migrated.sqlite.prepare(
+        "SELECT * FROM github_app_stream WHERE installation_id=9 AND app_id='7'",
+      );
+
+      const row = current.get();
+      expect(row).toMatchObject({
+        high_water: 42,
+        discarded: 0,
+        generation: expect.stringMatching(/^[a-f0-9]{32}$/u),
+      });
+      migrated.sqlite.exec("DELETE FROM github_app_delivery");
+      expect(current.get()).toEqual({ ...Object(row), discarded: 42 });
+    } finally {
+      migrated.close();
+    }
   });
 
   it("keeps child rows when a table-rebuild migration runs on a populated database", () => {

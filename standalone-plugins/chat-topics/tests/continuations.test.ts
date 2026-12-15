@@ -46,7 +46,7 @@ describe("continued chats", () => {
       return continuationLabel(node);
     };
 
-    assert.equal(label("third"), "Continues 2 earlier chats");
+    assert.equal(label("third"), null);
     assert.equal(label("first"), "Earlier chat");
     assert.equal(label("first-agent"), null);
   });
@@ -275,7 +275,7 @@ describe("multi-hop continuations, child ordering, owned forks, and subchat labe
       head.family.map((thread) => thread.id),
       ["third", "helper"],
     );
-    assert.equal(continuationLabel(head), "Continues 2 earlier chats");
+    assert.equal(continuationLabel(head), null);
   });
 
   it("sorts live subchats ahead of earlier chats even when the live subchat is older", () => {

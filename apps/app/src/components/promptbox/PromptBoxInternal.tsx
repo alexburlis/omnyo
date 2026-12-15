@@ -90,6 +90,7 @@ import {
   ComposerActionsSlot,
   ComposerStatusActionsSlot,
 } from "@/components/plugin/PluginComposerActions";
+import { ComposerThreadDetailsContext } from "./ComposerThreadDetailsContext";
 import { ComposerRailExtras } from "./ComposerRailExtras";
 import { useResolvedComposerEditor } from "@/components/plugin/composer-slot-hooks";
 import { PluginComposerPopup } from "@/components/plugin/PluginComposerPopup";
@@ -261,10 +262,13 @@ function actionGroupContentWidth(group: HTMLElement): number {
   );
 }
 
-function useNarrowActionRow(
+const INLINE_THREAD_STATUS_MIN_WIDTH = 560;
+
+function useActionRowLayout(
   rowRef: RefObject<HTMLDivElement | null>,
   enabled: boolean,
-): boolean {
+) {
+  const [stackStatus, setStackStatus] = useState(false);
   const [latchedWidth, setLatchedWidth] = useState<number | null>(null);
   const latchedContentWidthRef = useRef<number | null>(null);
   const awaitingResizeReportRef = useRef(false);
@@ -285,6 +289,7 @@ function useNarrowActionRow(
 
       if (width === 0) return;
 
+      setStackStatus(width < INLINE_THREAD_STATUS_MIN_WIDTH);
       let next = latchedWidth;
 
       if (latchedWidth === null) {
@@ -338,7 +343,7 @@ function useNarrowActionRow(
     return () => observer.disconnect();
   }, [enabled, latchedWidth, rowRef]);
 
-  return enabled && latchedWidth !== null;
+  return { narrowActionRow: enabled && latchedWidth !== null, stackStatus };
 }
 
 const PROMPTBOX_SELECTION_REVEAL_MARGIN = 12;
@@ -1609,7 +1614,7 @@ export function PromptBoxInternal({
 
   const actionRowRef = useRef<HTMLDivElement>(null);
 
-  const narrowActionRow = useNarrowActionRow(
+  const { narrowActionRow, stackStatus } = useActionRowLayout(
     actionRowRef,
     !showCompactLayout && !isCompactViewport,
   );
@@ -2597,7 +2602,10 @@ export function PromptBoxInternal({
 
       if (yieldsFocus && active !== null && active !== document.body) return;
 
-      if (active?.closest("[data-sidebar-rename-editor]")) return;
+      if (
+        active?.closest("input, textarea, select, [data-sidebar-rename-editor]")
+      )
+        return;
 
       if (active?.matches("[data-sidebar-thread-id]:focus-visible")) return;
       focusEditorAtEnd(editor);
@@ -4342,6 +4350,24 @@ export function PromptBoxInternal({
     typeaheadListboxId,
   ]);
 
+  const threadDetails = useContext(ComposerThreadDetailsContext);
+
+  const showThreadDetails =
+    threadDetails != null &&
+    composerView.scope.kind === "thread" &&
+    !suppressPluginComposerCustomizations;
+
+  const separateStatus =
+    showThreadDetails &&
+    (isCompactViewport || showCompactLayout || narrowActionRow || stackStatus);
+
+  const statusActions = suppressPluginComposerCustomizations ? null : (
+    <>
+      {showThreadDetails && threadDetails}
+      <ComposerStatusActionsSlot />
+    </>
+  );
+
   const suggestionCard =
     suggestionCardMode && suggestionVisible && suggestion !== null ? (
       <ComposerSuggestionCard
@@ -4450,6 +4476,16 @@ export function PromptBoxInternal({
           </div>
         ) : null}
         {suggestionCard}
+        {separateStatus && !showVoiceActionGroup ? (
+          <PluginComposerViewProvider value={composerView}>
+            <div
+              className="flex min-w-0 items-center gap-x-1 overflow-x-auto px-2 pt-1 [scrollbar-width:none] [&>[data-plugin-composer-status]]:max-w-[72%]"
+              data-composer-thread-status=""
+            >
+              {statusActions}
+            </div>
+          </PluginComposerViewProvider>
+        ) : null}
         <div
           data-promptbox-layout=""
           className={cn("grid", showCompactLayout && "relative")}
@@ -4732,11 +4768,7 @@ export function PromptBoxInternal({
                   ) : (
                     <ComposerRailExtras
                       fillsRow={narrowActionRow}
-                      pinned={
-                        !suppressPluginComposerCustomizations ? (
-                          <ComposerStatusActionsSlot />
-                        ) : null
-                      }
+                      pinned={separateStatus ? null : statusActions}
                     >
                       <ComposerActionsSlot
                         includePluginContributions={

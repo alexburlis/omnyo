@@ -135,6 +135,31 @@ describe("live usage in the navigation rail", () => {
     expect(mounted.inspection.navigateCalls).toEqual([]);
   });
 
+  it.each(["hover", "keyboard", "tap"])(
+    "opens the rail details by %s",
+    async (input) => {
+      const mounted = mount(() => snapshot());
+
+      const trigger = await mounted.findByRole("button", {
+        name: /Account usage.*75%/i,
+      });
+
+      if (input === "hover")
+        fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+
+      if (input === "keyboard") act(() => trigger.focus());
+
+      if (input === "tap") fireEvent.click(trigger);
+
+      const dialog = await mounted.findByRole("dialog", {
+        name: /account usage details/i,
+      });
+
+      expect(dialog.textContent).toMatch(/claude work/i);
+      expect(dialog.textContent).toMatch(/codex work/i);
+    },
+  );
+
   it("replaces readings on live updates and refreshes after reconnecting", async () => {
     let current = snapshot();
     const mounted = mount(() => current);

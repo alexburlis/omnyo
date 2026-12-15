@@ -1,3 +1,4 @@
+import { desktopBrowserCookieSyncStatusSchema } from "@omnyo/host-daemon-contract";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -166,6 +167,7 @@ describe("desktop browser broker cookie import commands", () => {
     const directory = await mkdtemp(join(tmpdir(), "omnyo-broker-sync-"));
 
     const cookies = {
+      get: vi.fn(async () => []),
       set: vi.fn(async () => undefined),
       remove: vi.fn(async () => undefined),
       flushStore: vi.fn(async () => undefined),
@@ -239,6 +241,36 @@ describe("desktop browser broker cookie import commands", () => {
       });
       expect(JSON.stringify(status)).not.toContain("example.test");
       expect(cookies.set).toHaveBeenCalledTimes(1);
+      expect(desktopBrowserCookieSyncStatusSchema.parse(status)).toEqual(
+        status,
+      );
+
+      for (const type of [
+        "desktop.browser.cookie_sync_run",
+        "desktop.browser.cookie_sync_status",
+      ] as const) {
+        const observed = await broker.execute({ ...target, type });
+        expect(desktopBrowserCookieSyncStatusSchema.parse(observed)).toEqual(
+          observed,
+        );
+        expect(observed).toMatchObject({
+          lastRun: { skipped: 1, imported: 0 },
+        });
+      }
+
+      cookies.get.mockRejectedValueOnce(new Error("private fixture"));
+      await expect(
+        broker.execute({ type: "desktop.browser.cookie_sync_run", ...target }),
+      ).rejects.toThrow(
+        "Login sync is configured, but Omnyo could not save the sync result.",
+      );
+      await expect(
+        broker.execute({
+          type: "desktop.browser.cookie_sync_configure",
+          ...target,
+          source: null,
+        }),
+      ).resolves.toMatchObject({ source: null, lastRun: null });
     } finally {
       broker.dispose();
       await rm(directory, { recursive: true, force: true });

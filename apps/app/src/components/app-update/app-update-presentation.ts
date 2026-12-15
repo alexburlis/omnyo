@@ -170,8 +170,8 @@ export function updateNowDescription(status: SystemAppUpdateStatus): string {
     (status.support.mode === "private" || status.support.mode === "public")
   )
     return count === 0
-      ? "Omnyo pauses any background chat work, updates, then resumes it automatically."
-      : `${String(count)} running chat${count === 1 ? " pauses" : "s pause"} now and ${count === 1 ? "resumes" : "resume"} automatically after Omnyo updates.`;
+      ? "Chats resume automatically after the server restarts."
+      : `${String(count)} chat${count === 1 ? " pauses" : "s pause"} now and ${count === 1 ? "resumes" : "resume"} automatically after restart.`;
 
   if (count === 0) return "Omnyo restarts and reconnects on its own.";
 

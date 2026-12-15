@@ -1,4 +1,7 @@
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useState, useEffect, useRef } from "react";
+import type { sideChatRpcContract } from "./server.js";
+import type { z } from "zod";
+import type { selectionSchema } from "./selection.js";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { EmptyStateBlock } from "@/components/ui/empty-state";
@@ -8,6 +11,7 @@ import {
   Markdown,
   ThreadChat,
   useSdk,
+  useRpc,
   type PluginMessageActionContext,
   type PluginThreadPanelActionContext,
   type PluginThreadPanelProps,
@@ -110,7 +114,10 @@ interface OpenSideChatArgs {
   sourceThreadId: string;
   anchorText: string;
   sourceSeqEnd: number | null;
-  openPanel(options: { title: string; params: SideChatPanelParams }): boolean;
+  openPanel(options: {
+    title: string;
+    params: SideChatPanelParams | { selectionKey: string };
+  }): boolean;
 }
 
 const inFlightOpens = new Map<string, Promise<void>>();
@@ -153,13 +160,27 @@ async function createAndOpenSideChat({
   let threadId: string;
 
   try {
-    threadId = createdThreadId(
-      await callBackendRpc("createSideChat", {
-        sourceThreadId,
-        ...(sourceSeqEnd !== null ? { sourceSeqEnd } : {}),
-        anchorText,
-      }),
-    );
+    const result = await callBackendRpc("createSideChat", {
+      sourceThreadId,
+      ...(sourceSeqEnd !== null ? { sourceSeqEnd } : {}),
+      anchorText,
+    });
+
+    if (
+      result &&
+      typeof result === "object" &&
+      "selectionKey" in result &&
+      typeof result.selectionKey === "string"
+    ) {
+      openPanel({
+        title: "Ask about selection",
+        params: { selectionKey: result.selectionKey },
+      });
+
+      return;
+    }
+
+    threadId = createdThreadId(result);
   } catch (error) {
     toast.error(
       `Failed to start side chat: ${
@@ -248,6 +269,145 @@ function ReplyingTo({ anchorText }: { anchorText: string }) {
   );
 }
 
+function SelectionPanel({ operationKey }: { operationKey: string }) {
+  const rpc = useRpc<typeof sideChatRpcContract>();
+
+  const [data, setData] = useState<z.infer<typeof selectionSchema> | null>(
+    null,
+  );
+
+  const [question, setQuestion] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [minimized, setMinimized] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const version = useRef(0);
+
+  const request = useCallback(
+    async (value?: string) => {
+      const key = ++version.current;
+      setBusy(true);
+
+      try {
+        const next = await rpc.call("privateSelection", {
+          operationKey,
+          ...(value === undefined ? {} : { question: value }),
+        });
+
+        if (key === version.current) {
+          setData(next);
+          setNote("");
+        }
+      } catch {
+        if (key === version.current) {
+          setData(null);
+          setNote(
+            "Could not verify this selection. Check access and the original request.",
+          );
+        }
+      } finally {
+        if (key === version.current) setBusy(false);
+      }
+    },
+    [operationKey, rpc],
+  );
+
+  useEffect(() => {
+    void request();
+  }, [request]);
+  useEffect(() => {
+    if (minimized) button.current?.focus();
+    else title.current?.focus();
+  }, [minimized]);
+
+  if (minimized)
+    return (
+      <Button
+        ref={button}
+        className="min-h-11"
+        onClick={() => setMinimized(false)}
+      >
+        Resume private question
+      </Button>
+    );
+
+  return (
+    <section
+      className="min-w-0 overflow-auto p-3 text-sm [overflow-wrap:anywhere]"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+
+          if (!(e.target instanceof HTMLTextAreaElement)) setMinimized(true);
+        }
+      }}
+    >
+      <h2 tabIndex={-1} ref={title} className="font-semibold">
+        Ask about selection
+      </h2>
+      <p role="status">
+        {note ||
+          (data?.status === "pending" ? "Waiting for a verified reply." : "")}
+      </p>
+      {data && (
+        <>
+          <p>
+            {data.recipient} · {data.destination}
+          </p>
+          <blockquote className="my-3 whitespace-pre-wrap border-l-2 border-border px-3">
+            {data.excerpt}
+          </blockquote>
+          {data.status === "preview" && (
+            <>
+              <label>
+                Private question
+                <textarea
+                  className="block min-h-20 w-full rounded-md border border-border bg-background p-2"
+                  maxLength={4000}
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                />
+              </label>
+              <p>
+                Only this excerpt and question go to {data.recipient} in a new
+                private chat.
+              </p>
+              <Button
+                className="min-h-11"
+                disabled={busy || !question.trim()}
+                onClick={() => void request(question)}
+              >
+                Send private question
+              </Button>
+            </>
+          )}
+          {data.status === "complete" && (
+            <p className="whitespace-pre-wrap">{data.result}</p>
+          )}
+        </>
+      )}
+      {(!data || data.status !== "preview") && (
+        <Button
+          className="min-h-11"
+          disabled={busy}
+          onClick={() => void request()}
+        >
+          Check request
+        </Button>
+      )}
+      <Button
+        className="min-h-11"
+        variant="ghost"
+        onClick={() => setMinimized(true)}
+      >
+        Minimize
+      </Button>
+    </section>
+  );
+}
+
 function SideChatPanel({ params }: PluginThreadPanelProps) {
   const sdk = useSdk();
   const parsed = parsePanelParams(params);
@@ -279,6 +439,19 @@ function SideChatPanel({ params }: PluginThreadPanelProps) {
     },
     [sdk, sideChatThreadId, sourceThreadId],
   );
+
+  if (
+    params &&
+    typeof params === "object" &&
+    "selectionKey" in params &&
+    typeof params.selectionKey === "string"
+  )
+    return (
+      <SelectionPanel
+        key={params.selectionKey}
+        operationKey={params.selectionKey}
+      />
+    );
 
   if (parsed === null) {
     return (

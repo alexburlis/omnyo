@@ -234,6 +234,8 @@ function createThreadListEntry(
 ): ThreadWithPendingInteractionState {
   return {
     ownerUserId: "local-owner",
+    protectionDigest: null,
+    protectionScopeJson: null,
     ...args.thread,
     launchedByThreadId: null,
     modelOverride: null,

@@ -1,3 +1,4 @@
+import { BotProfiles } from "./bot-profiles.js";
 import {
   useCallback,
   useEffect,
@@ -58,6 +59,7 @@ import {
   AutomationActionsMenu,
   buildAutomationActionItems,
 } from "./actions-menu.js";
+import { StarterCatalog } from "./src/recipe-chooser.js";
 import { WorkflowCopies, WorkflowGraphs } from "./workflow-panel";
 
 const AUTOMATION_STATUS_FILTER_OPTIONS = [
@@ -120,7 +122,7 @@ const WORKFLOW_DISCOVERY = [
     label: "Import a workflow",
     icon: "PackageReceive",
     description:
-      "Review an .omnyoworkflow file or pasted JSON before installing it.",
+      "Review a workflow file or pasted JSON, or import and export bot profiles.",
     byline: "File or paste",
     subPath: "import",
   },
@@ -187,6 +189,7 @@ type AutomationSortMode = "project" | "alpha";
 type AutomationSortDirection = "asc" | "desc";
 
 export type AutomationCollectionMode =
+  | "profiles"
   | "installed"
   | "graphs"
   | "copies"
@@ -875,6 +878,7 @@ export function AutomationOverviewView({
       bandClassName="[&_[role=tablist]]:flex-wrap"
       description="Manage scheduled automations, state machines and installed workflows."
       modes={[
+        { id: "profiles", label: "My bots" },
         {
           id: "installed",
           label: "Automations",
@@ -896,7 +900,11 @@ export function AutomationOverviewView({
         )
       }
     >
-      {activeMode === "graphs" ? (
+      {activeMode === "profiles" ? (
+        <ResourceCollectionViewport>
+          <BotProfiles />
+        </ResourceCollectionViewport>
+      ) : activeMode === "graphs" ? (
         <ResourceCollectionViewport>
           <WorkflowGraphs />
         </ResourceCollectionViewport>
@@ -906,6 +914,7 @@ export function AutomationOverviewView({
         </ResourceCollectionViewport>
       ) : activeMode === "browse" ? (
         <ResourceCollectionViewport contentClassName="space-y-6">
+          <StarterCatalog />
           <WorkflowDiscovery />
           <section
             aria-labelledby="automations-template-discovery"

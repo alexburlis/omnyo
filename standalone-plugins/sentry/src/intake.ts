@@ -547,6 +547,24 @@ export class SentryClient {
     if (!(await this.hasNote(url, token))) throw failure ?? new SentryFailure("note-not-confirmed");
   }
 
+  async botIssues(organization: string, projectId: string, authorize: () => void) {
+    if (!/^[a-z0-9-]+$/u.test(organization) || !/^\d+$/u.test(projectId))
+      throw new SentryFailure("invalid-organization");
+    const url = new URL("/api/0/organizations/" + organization + "/issues/", this.origin);
+    url.searchParams.set("project", projectId);
+    url.searchParams.set("query", "is:unresolved");
+    const summaries = [];
+
+    for await (const issues of this.pages(url, issuesSchema, 10, "catalog-too-large", authorize)) {
+      for (const { id, project, level, lastSeen, status, substatus } of issues) {
+        if (project.id !== projectId) throw new SentryFailure("invalid-response");
+        summaries.push({ id, organization, projectId, level, lastSeen, status, substatus });
+      }
+    }
+
+    return summaries;
+  }
+
   async projects(organization: string) {
     if (!/^[a-z0-9-]+$/u.test(organization)) throw new SentryFailure("invalid-organization");
     const url = new URL("/api/0/organizations/" + organization + "/projects/", this.origin);
@@ -563,11 +581,13 @@ export class SentryClient {
     schema: Schema,
     limit: number,
     limitError: string,
+    authorize?: () => void,
   ) {
     url.searchParams.set("per_page", "100");
     const cursors = new Set<string>();
 
     for (let page = 0; page < limit; page++) {
+      authorize?.();
       const response = await this.request(url);
       const parsed = schema.safeParse(await response.json().catch(() => null));
 

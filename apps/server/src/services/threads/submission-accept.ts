@@ -1,3 +1,7 @@
+import { eq } from "drizzle-orm";
+import { threads, getEnvironment, privateEnvironmentPrefix } from "@omnyo/db";
+import type { BotIntent } from "@omnyo/domain";
+import { botDigest, type BotLedger } from "./bot-ledger.js";
 import { createHash } from "node:crypto";
 import {
   findSubmissionReceipt,
@@ -44,7 +48,15 @@ import { createThreadFromRequest } from "./thread-create.js";
 
 const SUBMISSION_WRITE_BUSY_WAIT_MS = 125;
 
+interface ProtectedAcceptance {
+  onAccept?: ((threadId: string) => void) | undefined;
+  ledger: BotLedger;
+  actor: string;
+  intent: BotIntent;
+}
+
 interface AcceptSubmissionArgs {
+  protection?: ProtectedAcceptance;
   actor: InboxActor;
   launchedByThreadId: string | null;
   relayUserId?: string | null;
@@ -283,6 +295,7 @@ function toSubmissionReceipt(
 async function commitSubmission(
   deps: Pick<AppDeps, "db" | "logger">,
   args: {
+    protection?: ProtectedAcceptance | undefined;
     action: SubmissionReceiptRow["action"];
     review?: AcceptSubmissionArgs;
     create: (tx: DbTransaction) => AcceptedSubmissionEffect;
@@ -320,6 +333,12 @@ async function commitSubmission(
           }
 
           const accepted = args.create(tx);
+          const bot = args.protection;
+
+          if (bot) {
+            bot.ledger.bind(tx, bot.actor, bot.intent, accepted);
+            bot.onAccept?.(accepted.threadId);
+          }
 
           const row: SubmissionReceiptRow = {
             ...args.key,
@@ -466,13 +485,18 @@ export async function acceptSubmission(
   const ownerUserId = args.ownerUserId ?? LOCAL_OWNER_USER_ID;
 
   const key: SubmissionReceiptKey = {
-    actorKey: submissionActorKey(args.actor, ownerUserId),
+    actorKey: args.protection
+      ? "bot:" + args.protection.actor
+      : submissionActorKey(args.actor, ownerUserId),
     submissionId: request.submissionId,
   };
 
   const reviewedThread = assertReviewTarget(deps.db, args);
 
-  const digest = submissionIntentDigest(request);
+  const digest = args.protection
+    ? botDigest([args.protection.intent, submissionIntentDigest(request)])
+    : submissionIntentDigest(request);
+
   const existing = findSubmissionReceipt(deps.db, key);
 
   if (existing !== null) {
@@ -480,6 +504,24 @@ export async function acceptSubmission(
 
     return toSubmissionReceipt(existing, { replayed: true, storeId });
   }
+
+  const intent = args.protection?.intent;
+
+  const placed =
+    intent &&
+    getEnvironment(deps.db, privateEnvironmentPrefix + intent.operationKey);
+
+  const privateId = placed?.id;
+
+  if (
+    placed &&
+    (!intent ||
+      placed.path !== intent.route.environment ||
+      placed.hostId !== intent.route.hostId ||
+      placed.projectId !== intent.projectId ||
+      placed.status !== "ready")
+  )
+    throw new ApiError(409, "bot_policy_hold", "Private workspace changed.");
 
   if (request.receiptOnly) {
     throw new ApiError(
@@ -492,7 +534,19 @@ export async function acceptSubmission(
   if (request.action.kind === "thread-message") {
     const thread =
       reviewedThread ??
-      requirePublicThread(deps.db, request.action.threadId, ownerUserId);
+      requirePublicThread(
+        deps.db,
+        request.action.threadId,
+        args.protection ? undefined : ownerUserId,
+      );
+
+    if (
+      args.protection &&
+      (thread.ownerUserId !== ownerUserId ||
+        !thread.protectionDigest ||
+        thread.projectId !== args.protection.intent.projectId)
+    )
+      throw new ApiError(404, "thread_not_found", "Thread not found");
 
     await verifyDeclaredAttachments(deps, {
       projectId: thread.projectId,
@@ -501,18 +555,35 @@ export async function acceptSubmission(
 
     const acceptance = await prepareQueuedMessageAcceptance(deps, {
       actor: args.actor,
+      protectedResume: !!args.protection,
       payload: request.action.message,
-      thread,
+      thread: privateId ? { ...thread, environmentId: privateId } : thread,
     });
 
     const committed = await commitSubmission(deps, {
+      protection: args.protection,
       action: "thread-message",
       review: args,
-      create: (tx) => ({
-        queuedMessageId: acceptance.insert(tx, { collapseDuplicates: false })
-          .row.id,
-        threadId: thread.id,
-      }),
+      create: (tx) => {
+        if (privateId) {
+          if (placed?.ownerThreadId !== thread.id)
+            throw new ApiError(
+              409,
+              "bot_policy_hold",
+              "Private workspace changed.",
+            );
+          tx.update(threads)
+            .set({ environmentId: privateId })
+            .where(eq(threads.id, thread.id))
+            .run();
+        }
+
+        return {
+          queuedMessageId: acceptance.insert(tx, { collapseDuplicates: false })
+            .row.id,
+          threadId: thread.id,
+        };
+      },
       digest,
       key,
     });
@@ -561,8 +632,10 @@ export async function acceptSubmission(
         : { launchedByThreadId: args.launchedByThreadId }),
     },
     {
+      ...(privateId && { privateId }),
       acceptQueuedFirstPrompt: async (create) => {
         const outcome = await commitSubmission(deps, {
+          protection: args.protection,
           action: "new-thread",
           create,
           digest,

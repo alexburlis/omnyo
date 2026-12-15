@@ -9,7 +9,6 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useStore } from "jotai";
 import { matchPath, useLocation, useNavigate } from "react-router-dom";
-import { installTestPluginRuntime } from "@omnyo/plugin-sdk/testing/app";
 import { useAppSettingsRouteMemory } from "@/hooks/useAppSettingsRouteMemory";
 import { AppShellFrame } from "@/components/layout/AppShellFrame";
 import type { AppLayoutSidebarMode } from "@/components/layout/AppLayoutSidebar";
@@ -61,8 +60,6 @@ import {
   useSidebarScope,
   type SidebarScope,
 } from "./sidebarScope";
-
-installTestPluginRuntime();
 
 const [threadListApp, accountUsageApp] = await Promise.all([
   loadPluginAppDefinition(

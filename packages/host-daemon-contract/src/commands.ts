@@ -1,4 +1,8 @@
 import {
+  nativeBoundarySchema,
+  nativeTranscriptResultSchema,
+} from "./native-transcript.js";
+import {
   inventoryProvider,
   inventoryResultSchema,
 } from "./capability-inventory.js";
@@ -2163,6 +2167,22 @@ export const hostDaemonCommandRegistry = {
       .object({ type: z.literal("host.macos_spotlight.open_settings") })
       .strict(),
     macosOpenSpotlightSettingsResultSchema,
+    false,
+  ),
+  "host.native_transcript_v1": onlineRpc(
+    "host.native_transcript_v1",
+    z
+      .object({
+        type: z.literal("host.native_transcript_v1"),
+        workspaceContext: workspaceContextSchema,
+        provider: inventoryProvider,
+        bridgeLaunch: hostDaemonBridgeLaunchSchema,
+        nativeId: z.uuid(),
+        sourceId: z.uuid(),
+        from: nativeBoundarySchema.nullable(),
+      })
+      .strict(),
+    nativeTranscriptResultSchema,
     false,
   ),
   "host.capabilities_v1": onlineRpc(

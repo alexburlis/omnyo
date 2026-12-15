@@ -258,6 +258,28 @@ export const migrations = [
    CREATE INDEX workflow_calls_replayed_from_idx ON workflow_calls(replayed_from_call_id)
      WHERE replayed_from_call_id IS NOT NULL;
    CREATE INDEX workflow_workers_run_idx ON workflow_workers(run_id);`,
+
+  `CREATE TABLE workflow_bot_runs (
+     id TEXT PRIMARY KEY,
+     lineage TEXT NOT NULL,
+     project_id TEXT NOT NULL,
+     origin_thread_id TEXT NOT NULL,
+     resumed_from_run_id TEXT UNIQUE REFERENCES workflow_bot_runs(id),
+     status TEXT NOT NULL,
+     revision INTEGER NOT NULL,
+     state_json TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+   CREATE UNIQUE INDEX workflow_bot_head ON workflow_bot_runs(lineage) WHERE status <> 'superseded';
+   CREATE INDEX workflow_bot_active ON workflow_bot_runs(status, created_at);
+   CREATE INDEX workflow_bot_origin ON workflow_bot_runs(origin_thread_id, created_at);
+   CREATE TABLE workflow_bot_children (
+     thread_id TEXT PRIMARY KEY, lineage TEXT NOT NULL, position INTEGER NOT NULL
+   );
+   CREATE TABLE workflow_bot_reminders (
+     invocation TEXT NOT NULL, episode TEXT NOT NULL, due_at INTEGER NOT NULL,
+     state TEXT NOT NULL, PRIMARY KEY(invocation, episode)
+   );`,
 ];
 
 export function createRun(

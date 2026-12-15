@@ -1,3 +1,4 @@
+import { TerminalHandoff } from "@/components/thread/terminal/TerminalHandoff";
 import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
 import { useDesktopMenuTitle } from "@/components/commands/AppCommandProvider";
 import { usePublishVisiblePanel } from "@/lib/visible-app-context";
@@ -205,7 +206,11 @@ import {
   createThreadInfoFixedTabDestination,
   THREAD_INFO_FIXED_TAB_REFERENCE,
 } from "@/components/secondary-panel/thread-info-fixed-tab-navigation";
-import { ThreadDetailHeader } from "./ThreadDetailHeader";
+import { ComposerThreadDetailsContext } from "@/components/promptbox/ComposerThreadDetailsContext";
+import {
+  ThreadComposerDetails,
+  ThreadDetailHeader,
+} from "./ThreadDetailHeader";
 import {
   buildThreadGit,
   ThreadGitProvider,
@@ -3167,6 +3172,19 @@ function ThreadDetailViewContent(
       />
     ) : undefined;
 
+  const hasComposer =
+    thread.archivedAt === null &&
+    threadEnvironmentGoneStatus === null &&
+    !isReadOnlyDisplay;
+
+  const chatDetails = (
+    <ThreadComposerDetails
+      threadId={thread.id}
+      checkout={threadCheckoutDisplay}
+      environmentLabel={threadEnvironmentLabel}
+    />
+  );
+
   const timelineHeader = (
     <>
       <ThreadDetailHeader
@@ -3239,8 +3257,7 @@ function ThreadDetailViewContent(
             onCloseAutoFocus={onCloseAutoFocus}
           />
         )}
-        checkout={threadCheckoutDisplay}
-        environmentLabel={threadEnvironmentLabel}
+        details={hasComposer ? null : chatDetails}
         isSecondaryPanelOpen={isSecondaryPanelOpen}
         onClosePane={onRequestClose ?? undefined}
         onToggleSecondaryPanel={toggleSecondaryPanel}
@@ -3335,38 +3352,57 @@ function ThreadDetailViewContent(
 
   const composerFooter = (
     <AfterThreadReadPaint fallback={loadingComposer}>
-      <ThreadDetailPromptArea
-        activeBackgroundAgentCount={thread.activeBackgroundAgentCount}
-        contextWindowUsage={contextWindowUsage}
-        canRestoreEnvironment={thread.canRestoreEnvironment}
-        environmentGoneStatus={threadEnvironmentGoneStatus}
-        environmentHostId={environment?.hostId}
-        projectId={projectId}
-        resolveMentionLink={resolveMentionLink}
-        composerFocusRequestNonce={composerFocusRequestNonce}
-        onReplyWithComment={handleReplyWithComment}
-        sendMessage={sendMessage}
-        sentMessageEdit={sentMessageEdit}
-        steerActiveThreadOnEnter={
-          systemConfigQuery.data?.generalSettings.steerActiveThreadOnEnter ??
-          defaultAppSettings.steerActiveThreadOnEnter
-        }
-        pendingInteractions={pendingInteractions}
-        queuedMessageCount={thread.queuedMessageCount}
-        pendingTodos={pendingTodos}
-        activePromptMode={activePromptMode}
-        providerCommands={providerCommands}
-        sessionOptions={sessionOptions}
-        modelFallback={modelFallback}
-        activeWorkflows={activeWorkflows}
-        activeBackgroundCommands={activeBackgroundCommands}
-        ownerRecovery={ownerRecovery}
-        parentThreadSection={parentThreadSection}
-        childPendingInteractions={childPendingInteractions}
-        childThreadsSection={childThreadsSection}
-        thread={thread}
-        working={composerWorking}
-      />
+      {(thread.providerId === "codex" || thread.providerId === "claude-code") &&
+      thread.archivedAt === null &&
+      thread.environmentId ? (
+        <TerminalHandoff
+          key={thread.id}
+          threadId={thread.id}
+          online={canCreateTerminal}
+          active={terminalSessions.some(
+            (s) =>
+              s.threadId === thread.id &&
+              s.title.startsWith("Native session · "),
+          )}
+          onOpen={terminals.open}
+        />
+      ) : null}
+      <ComposerThreadDetailsContext.Provider
+        value={hasComposer ? chatDetails : null}
+      >
+        <ThreadDetailPromptArea
+          activeBackgroundAgentCount={thread.activeBackgroundAgentCount}
+          contextWindowUsage={contextWindowUsage}
+          canRestoreEnvironment={thread.canRestoreEnvironment}
+          environmentGoneStatus={threadEnvironmentGoneStatus}
+          environmentHostId={environment?.hostId}
+          projectId={projectId}
+          resolveMentionLink={resolveMentionLink}
+          composerFocusRequestNonce={composerFocusRequestNonce}
+          onReplyWithComment={handleReplyWithComment}
+          sendMessage={sendMessage}
+          sentMessageEdit={sentMessageEdit}
+          steerActiveThreadOnEnter={
+            systemConfigQuery.data?.generalSettings.steerActiveThreadOnEnter ??
+            defaultAppSettings.steerActiveThreadOnEnter
+          }
+          pendingInteractions={pendingInteractions}
+          queuedMessageCount={thread.queuedMessageCount}
+          pendingTodos={pendingTodos}
+          activePromptMode={activePromptMode}
+          providerCommands={providerCommands}
+          sessionOptions={sessionOptions}
+          modelFallback={modelFallback}
+          activeWorkflows={activeWorkflows}
+          activeBackgroundCommands={activeBackgroundCommands}
+          ownerRecovery={ownerRecovery}
+          parentThreadSection={parentThreadSection}
+          childPendingInteractions={childPendingInteractions}
+          childThreadsSection={childThreadsSection}
+          thread={thread}
+          working={composerWorking}
+        />
+      </ComposerThreadDetailsContext.Provider>
     </AfterThreadReadPaint>
   );
 
@@ -3713,6 +3749,7 @@ function ThreadDetailViewContent(
             >
               <AttachmentOpenerContext.Provider value={openAttachment}>
                 <ThreadCompanionHost
+                  secondaryPanelOpen={isSecondaryPanelOpen}
                   threadId={thread.id}
                   projectId={thread.projectId}
                   focused={isFocused}

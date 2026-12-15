@@ -58,13 +58,22 @@ function givePaneWidth(width: number) {
   );
 }
 
-function Pane({ compact, focused }: { compact: boolean; focused: boolean }) {
+function Pane({
+  compact,
+  focused,
+  secondaryPanelOpen,
+}: {
+  compact: boolean;
+  focused: boolean;
+  secondaryPanelOpen?: boolean;
+}) {
   return (
     <CompactViewportOverrideProvider isCompactViewport={compact}>
       <ThreadCompanionHost
         threadId="thr_1"
         projectId="proj_1"
         focused={focused}
+        secondaryPanelOpen={secondaryPanelOpen}
       >
         <header>
           <ThreadCompanionToolbarSlot />
@@ -82,7 +91,11 @@ function renderPane({
 }: { compact?: boolean; focused?: boolean } = {}) {
   const store = createStore();
 
-  const wrap = (pane: { compact: boolean; focused: boolean }) => (
+  const wrap = (pane: {
+    compact: boolean;
+    focused: boolean;
+    secondaryPanelOpen?: boolean;
+  }) => (
     <JotaiProvider store={store}>
       <>
         <Pane {...pane} />
@@ -105,8 +118,11 @@ function renderPane({
     inline: () =>
       document.querySelector<HTMLElement>("[data-thread-companion-inline]")!,
     toolbar,
-    rerender: (pane: { compact: boolean; focused: boolean }) =>
-      rerender(wrap(pane)),
+    rerender: (pane: {
+      compact: boolean;
+      focused: boolean;
+      secondaryPanelOpen?: boolean;
+    }) => rerender(wrap(pane)),
   };
 }
 
@@ -149,6 +165,11 @@ describe("thread companions", () => {
     );
     expect(toolbar.childElementCount).toBe(0);
 
+    rerender({ compact: false, focused: true, secondaryPanelOpen: true });
+    expect(aside().childElementCount).toBe(0);
+    expect(within(toolbar).getByRole("button").textContent).toBe(
+      "thr_1 toolbar 1",
+    );
     rerender({ compact: true, focused: true });
     expect(aside().childElementCount).toBe(0);
     expect(within(inline()).getByRole("button").textContent).toBe(

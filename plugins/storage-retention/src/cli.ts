@@ -1,11 +1,7 @@
+import { output } from "./cli-output.js";
 import type { Storage } from "./storage.js";
 import { z } from "zod";
-import {
-  cliCommand,
-  defineCli,
-  type PluginApi,
-  type PluginCliResult,
-} from "@omnyo/plugin-sdk";
+import { cliCommand, defineCli, type PluginApi } from "@omnyo/plugin-sdk";
 import { policySchema } from "./contract.js";
 import type { Service } from "./service.js";
 import type { ManagedService } from "./managed-service.js";
@@ -50,20 +46,6 @@ function days(value: string | undefined, fallback: number | null) {
     throw new Error("Use a number of days (1–3650) or never.");
 
   return Number(value);
-}
-
-async function output(work: () => Promise<unknown>): Promise<PluginCliResult> {
-  try {
-    return {
-      exitCode: 0,
-      stdout: JSON.stringify(await work(), null, 2) + "\n",
-    };
-  } catch (error) {
-    return {
-      exitCode: 1,
-      stderr: (error instanceof Error ? error.message : String(error)) + "\n",
-    };
-  }
 }
 
 export function registerCli(

@@ -20,6 +20,7 @@ import type {
   WorkSummary,
   WorkWindowDays,
 } from "../shared/work-contract";
+import { workHistory } from "../shared/work-contract";
 import { workStage } from "./stage";
 import { presentWorkPullRequest } from "./pull-request-view";
 
@@ -37,11 +38,19 @@ type TaskRow = Omit<Task, "milestone"> & {
   milestoneId: string | null;
   milestoneName: string | null;
   inWindow: number;
+  history?: string | null;
+  pending?: string | null;
+  bot?: string | null;
+  proposal?: string | null;
+  human?: string | null;
 };
 
 type PrRow = WorkPullRequestRecord & { taskId: string; approved: number };
 
 interface ProjectRow {
+  sourceId: string | null;
+  revision: number | null;
+  repositoryId: number | null;
   projectId: string;
   name: string;
   prefix: string;
@@ -71,9 +80,10 @@ interface Rows {
   threads: TaskThread[];
   prs: PrRow[];
   reviews: WorkReviewRequestRecord[];
-  deploys: WorkPrDeployRecord[];
+  deploys: (WorkPrDeployRecord & { projectId: string })[];
   projects: ProjectRow[];
   truncated: boolean;
+  history: NonNullable<WorkItemDetail["deploymentHistory"]>;
 }
 
 const LOADED_AT = new Date().toISOString();
@@ -93,7 +103,7 @@ t.status_changed_at AS statusChangedAt, p.name AS projectName, p.color AS projec
 p.prefix AS projectPrefix, p.linked_app_project_id AS appProjectId,
 t.milestone_id AS milestoneId, m.name AS milestoneName`;
 
-const prColumns = `p.id, p.repo, p.number, p.url, p.title, p.state, p.head_ref AS headRef,
+const prColumns = `p.id,p.repository_id AS repositoryId,p.pr_node_id AS prNodeId,p.review_summary AS reviewSummary, p.repo, p.number, p.url, p.title, p.state, p.head_ref AS headRef,
 p.base_ref AS baseRef, p.merge_commit_sha AS mergeCommitSha, p.merged_at AS mergedAt,
 p.checks_state AS checksState, p.checks_failed AS checksFailed, p.checks_total AS checksTotal,
 p.review_decision AS reviewDecision, p.gh_updated_at AS ghUpdatedAt,
@@ -145,14 +155,13 @@ function readRows(
           ? `AND (
       t.status IN ('backlog', 'todo', 'in_progress', 'in_review') OR t.status_changed_at >= ?
       OR EXISTS (
-        SELECT 1 FROM task_pull_requests l JOIN work_pull_requests pr ON pr.id = l.pr_id
+        SELECT 1 FROM shared_work_prs l JOIN work_pull_requests pr ON pr.id = l.pr_id
         JOIN work_repositories approved ON approved.repo = pr.repo
         WHERE l.task_id = t.id AND (
           pr.state IN ('open', 'draft') OR (pr.state = 'merged' AND pr.merged_at >= ?)
-          OR EXISTS (SELECT 1 FROM work_pr_deploys d
-            JOIN work_deploy_sources s ON s.project_id = t.project_id
+          OR EXISTS (SELECT 1 FROM work_current_deploys d
             WHERE d.pr_id = pr.id AND d.state = 'live' AND d.live_at >= ?
-              AND d.environment = s.environment AND s.repo = pr.repo)
+              AND d.project_id = t.project_id)
         )
       )
     )`
@@ -171,7 +180,18 @@ function readRows(
 
     if (taskKey !== undefined) params.push(taskKey.trim(), taskKey.trim());
 
-    const windowed = `SELECT ${taskColumns}, 1 AS inWindow ${taskSource}
+    const detail =
+      taskKey === undefined
+        ? ""
+        : `, a.profile_name AS bot, a.responsible_name AS human,
+      a.proposal, a.pending, CASE WHEN a.task_id IS NOT NULL THEN (
+        SELECT json_group_array(json_object('actor', actor, 'action', action, 'at', at, 'fields', json(fields))
+          ORDER BY at DESC, rowid DESC)
+        FROM work_publications WHERE task_id = t.id
+      ) END AS history`;
+
+    const windowed = `SELECT ${taskColumns}, 1 AS inWindow ${detail} ${taskSource}
+      ${taskKey === undefined ? "" : "LEFT JOIN task_bot_assignments a ON a.task_id=t.id"}
       WHERE ${taskScope} AND (? IS NULL OR t.milestone_id = ?)
       ${keyFilter} ORDER BY ${rank}t.updated_at DESC, t.id LIMIT 501`;
 
@@ -208,13 +228,13 @@ function readRows(
       preset_name AS presetName, title, live_status AS liveStatus, owner_user_id AS ownerUserId,
       provider_id AS providerId, branch_name AS branchName, branch_seen_at AS branchSeenAt,
       status_reported_at AS statusReportedAt, attached_at AS attachedAt, updated_at AS updatedAt
-      FROM task_threads WHERE task_id IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC, id`)
+      FROM shared_work_threads WHERE task_id IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC, id`)
       .all(ids);
 
     const prs = db
       .prepare<[string], PrRow>(`SELECT ${prColumns}, l.task_id AS taskId,
       CASE WHEN approved.repo IS NULL THEN 0 ELSE 1 END AS approved
-      FROM task_pull_requests l JOIN work_pull_requests p ON p.id = l.pr_id
+      FROM shared_work_prs l JOIN work_pull_requests p ON p.id = l.pr_id
       LEFT JOIN work_repositories approved ON approved.repo = p.repo
       WHERE l.task_id IN (SELECT value FROM json_each(?))
       ORDER BY COALESCE(p.gh_updated_at, p.first_seen_at) DESC, p.id`)
@@ -226,18 +246,52 @@ function readRows(
         WorkReviewRequestRecord
       >(`SELECT pr_id AS prId, kind, login,
       requested_at AS requestedAt, first_seen_at AS firstSeenAt FROM work_pr_review_requests
-      WHERE pr_id IN (SELECT pr_id FROM task_pull_requests WHERE task_id IN (SELECT value FROM json_each(?)))`)
+      WHERE pr_id IN (SELECT pr_id FROM shared_work_prs WHERE task_id IN (SELECT value FROM json_each(?)))`)
       .all(ids);
 
-    const deploys = db
+    const proofs = db
       .prepare<
-        [string],
-        WorkPrDeployRecord
-      >(`SELECT pr_id AS prId, environment, state,
-      deployment_id AS deploymentId, deploy_sha AS deploySha, environment_url AS environmentUrl,
-      live_at AS liveAt, checked_at AS checkedAt, error FROM work_pr_deploys
-      WHERE pr_id IN (SELECT pr_id FROM task_pull_requests WHERE task_id IN (SELECT value FROM json_each(?)))`)
-      .all(ids);
+        [string, number],
+        WorkPrDeployRecord & {
+          projectId: string;
+          repo: string;
+          number: number;
+          mergeSha: string;
+          ancestry: "exact" | "descendant" | null;
+          status: "verified" | "historical";
+        }
+      >(`SELECT d.project_id AS projectId,d.pr_id AS prId,d.repo,d.number,d.environment,
+      d.deployment_id AS deploymentId,d.merge_sha AS mergeSha,d.deploy_sha AS deploySha,
+      d.ancestry,d.live_at AS liveAt,d.environment_url AS environmentUrl,d.checked_at AS checkedAt,d.error,
+      CASE WHEN d.deployment_id IS NULL THEN 'pending' ELSE 'live' END AS state,
+      CASE WHEN d.rowid=c.proof_id THEN 'verified' ELSE 'historical' END AS status
+      FROM work_bot_deploy_proofs d
+      JOIN work_repositories a ON a.repo=d.repo
+      LEFT JOIN work_current_deploys c ON c.project_id=d.project_id AND c.pr_id=d.pr_id
+      WHERE (d.project_id,d.pr_id) IN (SELECT t.project_id,l.pr_id FROM shared_work_prs l
+        JOIN tasks t ON t.id=l.task_id WHERE t.id IN (SELECT value FROM json_each(?)))
+      AND (c.proof_id=d.rowid OR (? AND d.live_at IS NOT NULL)) ORDER BY d.live_at DESC`)
+      .all(ids, Number(taskKey !== undefined));
+
+    const deploys = proofs.filter((d) => d.status === "verified");
+
+    const history = proofs.flatMap((d) =>
+      d.deploySha && d.liveAt && d.deploymentId && d.ancestry
+        ? [
+            {
+              status: d.status,
+              repo: d.repo,
+              number: d.number,
+              environment: d.environment,
+              deploymentId: d.deploymentId,
+              mergeSha: d.mergeSha,
+              deploySha: d.deploySha,
+              ancestry: d.ancestry,
+              deployedAt: d.liveAt,
+            },
+          ]
+        : [],
+    );
 
     // INVARIANT: every non-canceled task has a stage, so All items counts tasks without reading their evidence.
     const taskCount = summary
@@ -250,7 +304,7 @@ function readRows(
         Parameter[],
         ProjectRow
       >(`SELECT p.id AS projectId, p.name, p.prefix, p.color, ${taskCount} AS taskCount,
-      p.linked_app_project_id AS appProjectId, s.repo AS sourceRepo, s.environment,
+      p.linked_app_project_id AS appProjectId, s.repo AS sourceRepo,s.source_id AS sourceId,s.repository_id AS repositoryId,s.revision,s.environment,
       s.set_by_user_id AS setByUserId, s.set_at AS setAt, s.last_checked_at AS lastCheckedAt,
       s.last_error AS lastError, (SELECT json_group_array(json_object('id', ms.id,
       'name', ms.name, 'targetDate', ms.target_date, 'position', ms.position))
@@ -262,6 +316,7 @@ function readRows(
     return {
       tasks,
       milestoneTasks,
+      history,
       threads,
       prs,
       reviews,
@@ -299,6 +354,8 @@ function sourceFor(
 ): WorkDeploySourceRecord | null {
   if (
     !project ||
+    !project.sourceId ||
+    !project.revision ||
     project.sourceRepo === null ||
     project.environment === null ||
     project.setByUserId === null ||
@@ -309,6 +366,9 @@ function sourceFor(
   return {
     projectId: project.projectId,
     provider: "github-deployments",
+    sourceId: project.sourceId,
+    revision: project.revision,
+    repositoryId: project.repositoryId,
     repo: project.sourceRepo,
     environment: project.environment,
     setByUserId: project.setByUserId,
@@ -350,7 +410,7 @@ interface Assembled {
   threads: TaskThread[];
   prs: PrRow[];
   pullRequests: WorkPullRequest[];
-  deploys: WorkPrDeployRecord[];
+  deploys: (WorkPrDeployRecord & { projectId: string })[];
   source: WorkDeploySourceRecord | null;
 }
 
@@ -384,7 +444,9 @@ function assemble(
     const deploys = approved.flatMap((pr) =>
       source?.repo.toLowerCase() === pr.repo.toLowerCase()
         ? (deploysByPr.get(pr.id) ?? []).filter(
-            (deploy) => deploy.environment === source.environment,
+            (deploy) =>
+              deploy.projectId === task.projectId &&
+              deploy.environment === source.environment,
           )
         : [],
     );
@@ -426,8 +488,10 @@ function assemble(
       stage === "live"
         ? liveAt
         : stage === "merged"
-          ? (mergedAt ?? task.statusChangedAt)
-          : null;
+          ? mergedAt
+          : stage === "done"
+            ? task.statusChangedAt
+            : null;
 
     let needsReview: WorkItem["needsReview"] = null;
 
@@ -471,11 +535,14 @@ function assemble(
 
     const deploy: WorkItem["deploy"] = {
       state:
-        stage !== "merged" && stage !== "live"
+        mergedAt === null
           ? "not_applicable"
           : source === null
             ? "no_source"
-            : stage === "live"
+            : live &&
+                approved
+                  .filter((pr) => pr.state === "merged")
+                  .every((pr) => deployByPr.get(pr.id)?.state === "live")
               ? "live"
               : source.lastError || deploys.some((deploy) => deploy.error)
                 ? "unavailable"
@@ -566,7 +633,9 @@ function recent(
 ) {
   return (
     windowDays === null ||
-    (item.stage !== "merged" && item.stage !== "live") ||
+    (item.stage !== "merged" &&
+      item.stage !== "live" &&
+      item.stage !== "done") ||
     (item.stageAt !== null &&
       Date.parse(item.stageAt) >= now.getTime() - windowDays * DAY_MS)
   );
@@ -703,7 +772,7 @@ export function buildWorkLedger(
 }
 
 /**
- * An item is done once Work derives its stage as merged or live; canceled
+ * A completed task counts even without a verified merge; canceled
  * tasks never reach the stage rules, so they count in neither number.
  */
 function milestoneProgress(
@@ -724,7 +793,12 @@ function milestoneProgress(
     const entry = progress.get(item.milestone.id) ?? { total: 0, done: 0 };
     entry.total += 1;
 
-    if (item.stage === "merged" || item.stage === "live") entry.done += 1;
+    if (
+      item.stage === "done" ||
+      item.stage === "merged" ||
+      item.stage === "live"
+    )
+      entry.done += 1;
     progress.set(item.milestone.id, entry);
   }
 
@@ -838,10 +912,27 @@ export function buildWorkItemDetail(
 
   if (pullRequests.some((pr) => pr.state === "merged")) lifecycleIndex = 6;
 
-  if (item.stage === "live") lifecycleIndex = 7;
+  if (item.deploy.state === "live") lifecycleIndex = 7;
 
   return {
     ...item,
+    ...(task.history
+      ? {
+          responsibility: {
+            bot: task.bot ?? null,
+            human: task.human ?? null,
+            proposal: task.proposal ?? null,
+            pending: task.pending != null,
+            resume:
+              actor.role === "owner" && actor.via === "app"
+                ? (task.pending ?? null)
+                : null,
+            history: workHistory.parse(JSON.parse(task.history)),
+          },
+        }
+      : {}),
+    statusChangedAt: task.statusChangedAt,
+    deploymentHistory: rows.history,
     description: task.description,
     chats: threads.map((thread) => ({
       threadId: thread.threadId,
@@ -879,6 +970,10 @@ export function buildWorkItemDetail(
           ]
         : [];
     }),
+    deploySourceIssue:
+      source && !source.repositoryId
+        ? "Verify and save the deployment source again."
+        : (source?.lastError ?? null),
     deploySource: source
       ? { repo: source.repo, environment: source.environment }
       : null,

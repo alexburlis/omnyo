@@ -7,10 +7,8 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { Snapshot, rpcContract } from "../contract.ts";
 import { PANEL_POLL_MS, USAGE_CHANGED_CHANNEL } from "../contract.ts";
-import { formatAgo } from "../lib/format.ts";
 import { FooterUsage } from "./usage-footer.tsx";
 import { UsageAvatarRing } from "./usage-avatar-ring.tsx";
-import { ProviderGauges } from "./usage-rail.tsx";
 import { invalidateResetCredits } from "./reset-credits-cache.ts";
 import { useAccountSignIn } from "./account-repair.tsx";
 
@@ -284,52 +282,19 @@ export function UsagePanel({
     );
   }
 
-  if (layout === "footer") {
-    return (
-      <FooterUsage
-        snapshot={snapshot}
-        status={status}
-        failure={failure?.message ?? null}
-        now={now}
-        providerFor={providerFor}
-        refreshing={refreshing}
-        onRefresh={() => void refresh()}
-        onUsageChanged={load}
-        resetCreditsRevision={resetCreditsRevision}
-        signIn={signIn}
-      />
-    );
-  }
-
   return (
-    <section
-      aria-label="Account usage"
-      className="flex w-full min-w-0 flex-col gap-2.5 pt-1"
-    >
-      {status !== null ? (
-        <span
-          role="status"
-          aria-label={status}
-          title={
-            failure?.message ??
-            snapshot?.claudeError ??
-            (snapshot === null
-              ? undefined
-              : `Last reading ${formatAgo(snapshot.fetchedAt, now) ?? "just now"}`)
-          }
-          className="text-center text-2xs leading-tight whitespace-nowrap text-subtle-foreground"
-        >
-          {status === "Unavailable" ? "No data" : status}
-        </span>
-      ) : null}
-      {snapshot?.groups.map((group) => (
-        <ProviderGauges
-          key={group.providerId}
-          group={group}
-          now={now}
-          provider={providerFor(group.providerId)}
-        />
-      ))}
-    </section>
+    <FooterUsage
+      rail={layout === "rail"}
+      snapshot={snapshot}
+      status={status}
+      failure={failure?.message ?? null}
+      now={now}
+      providerFor={providerFor}
+      refreshing={refreshing}
+      onRefresh={() => void refresh()}
+      onUsageChanged={load}
+      resetCreditsRevision={resetCreditsRevision}
+      signIn={signIn}
+    />
   );
 }

@@ -423,10 +423,12 @@ export const MessageRow = memo(function MessageRow({
         {grouped ? null : (
           <div className="flex flex-wrap items-baseline gap-2">
             <span className="text-sm font-semibold text-foreground">
-              {author?.displayName ?? message.authorUserId}
+              {message.botHandle
+                ? "Bot"
+                : author?.displayName ?? message.authorUserId}
             </span>
             <span className="text-xs text-muted-foreground">
-              @{author?.handle ?? message.authorUserId}
+              @{message.botHandle ?? author?.handle ?? message.authorUserId}
             </span>
             {author?.statusEmoji ? (
               <span title={author.statusText ?? undefined} className="text-xs">

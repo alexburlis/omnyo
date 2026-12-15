@@ -2,6 +2,7 @@ import { useRef, useState, type ReactElement } from "react";
 import { z } from "zod";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ThreadWithRuntime, ThreadWorkSummary } from "@omnyo/domain";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { Button } from "@omnyo/shared-ui/button";
 import { useThreadActions } from "@/lib/thread-actions/thread-actions-context";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
@@ -142,29 +143,31 @@ export function MobileArchiveReadinessRow({
     <div
       role="group"
       aria-label="Ready to archive"
-      className="flex h-10 min-w-0 items-center gap-1 border-t border-border-seam px-1"
+      className="flex min-h-10 min-w-0 flex-wrap items-center justify-center gap-1 rounded-xl bg-surface-recessed px-1"
     >
-      <span className="min-w-0 flex-1 truncate text-xs font-medium">
+      <span className="min-w-0 truncate px-1 text-xs font-medium">
         Ready to archive
       </span>
       <Button
         type="button"
         variant="ghost"
         size="xs"
-        className="pointer-coarse:px-2"
+        className="min-h-9 gap-1 px-2"
         disabled={busy}
         onClick={onNotReady}
       >
+        <Icon name="Clock" aria-hidden="true" className="size-3.5" />
         Not ready
       </Button>
       <Button
         type="button"
-        variant="soft"
+        variant="default"
         size="xs"
-        className="pointer-coarse:px-2"
+        className="min-h-9 gap-1 px-2"
         disabled={busy}
         onClick={onArchive}
       >
+        <Icon name="Archive" aria-hidden="true" className="size-3.5" />
         Archive
       </Button>
     </div>

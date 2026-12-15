@@ -548,3 +548,41 @@ test("the supervisor replaces a failed child once and retires after a clean exit
   assert.deepEqual(starts, [23, 0]);
   assert.deepEqual(retries, [{ attempt: 1, code: 23, delayMs: 60000 }]);
 });
+
+test("startup timeout distinguishes a recorded session rejection from an active task", () => {
+  const time = "2026-01-02T03:04:05Z";
+  const report = installer.describeTaskTimeout;
+  assert.match(report(`Ready|77|${time}`), /Ready.*77.*03:04:05Z.*Session 0/);
+  assert.match(report(`Disabled|0|${time}`), /Disabled.*0 for the run/);
+
+  for (const state of ["Running", "Queued"]) {
+    assert.equal(
+      report(`${state}|77|${time}`),
+      `Windows task state at timeout was ${state}.`,
+    );
+  }
+
+  for (const value of [
+    "false",
+    "unknown",
+    `Unknown|1|${time}`,
+    `Ready|9999999999|${time}`,
+    `Ready|1|${time}\nprivate`,
+    "Ready|1|2026-88-88T00:00:00Z",
+    "Ready|1|2026-02-30T00:00:00Z",
+  ]) {
+    assert.equal(report(value), null);
+  }
+});
+
+test("timeout diagnostics decline missing and mismatched task ownership", async () => {
+  assert.equal(await installer.readBootTaskStatus("unused", service), null);
+  const owner = installer.bootOwner("other");
+  assert.equal(
+    await installer.readBootTaskStatus("unused", {
+      ...service,
+      startupOwner: owner,
+    }),
+    null,
+  );
+});

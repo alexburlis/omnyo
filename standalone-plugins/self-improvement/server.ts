@@ -117,6 +117,21 @@ export default function plugin(api: PluginApi) {
     }
 
     const db = openSnapshotsDb();
+
+    // Retrying the same click must not consume another slot in the bounded history.
+    const existing = db
+      .prepare(
+        "SELECT id FROM click_snapshots WHERE captured_at_ms = ? AND payload_json = ? LIMIT 1",
+      )
+      .get(payload.capturedAtMs, serialized);
+
+    if (existing !== undefined) {
+      return {
+        id: snapshotRowSchema.pick({ id: true }).parse(existing).id,
+        capturedAt: payload.capturedAt,
+      };
+    }
+
     const id = `snap_${crypto.randomBytes(6).toString("hex")}`;
     const summary = selectionName(payload.selection);
 

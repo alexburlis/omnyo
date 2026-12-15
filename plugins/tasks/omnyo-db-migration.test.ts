@@ -138,7 +138,7 @@ test("upgrades populated task links once without rewriting applied statements or
     ]);
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 13 });
+    ).toEqual({ count: MIGRATIONS.length });
     expect(
       db
         .prepare(
@@ -241,7 +241,12 @@ test("v13 adds per-user review dismissals once and preserves existing milestones
     ]);
     expect(
       db.prepare("SELECT * FROM schema_version ORDER BY version").all(),
-    ).toEqual([...previous, expect.objectContaining({ version: 13 })]);
+    ).toEqual([
+      ...previous,
+      ...MIGRATIONS.slice(12).map((_, index) =>
+        expect.objectContaining({ version: index + 13 }),
+      ),
+    ]);
     expect(db.prepare("SELECT id, name FROM milestones").all()).toEqual([
       { id: "prior-milestone", name: "Beta" },
     ]);
@@ -250,17 +255,34 @@ test("v13 adds per-user review dismissals once and preserves existing milestones
   }
 });
 
-test("the previous build tolerates schema version 13", async () => {
+test("the previous build preserves the discovery trigger and complete migration history", async () => {
   const { db, harness } = legacyFixture();
 
   try {
     initializeTasksSchema(db);
+
+    const history = () =>
+      db.prepare("SELECT * FROM schema_version ORDER BY version").all();
+
+    const before = history();
     expect(() =>
-      initializeTasksSchema(db, MIGRATIONS.slice(0, 12)),
+      initializeTasksSchema(db, MIGRATIONS.slice(0, -1)),
     ).not.toThrow();
+    expect(history()).toEqual(before);
+
+    const epoch = () =>
+      db
+        .prepare("SELECT discovery_epoch FROM projects WHERE id = ?")
+        .get("stable-project");
+
+    expect(epoch()).toEqual({ discovery_epoch: 1 });
+    db.prepare(
+      "UPDATE projects SET linked_app_project_id = ? WHERE id = ?",
+    ).run("proj_different", "stable-project");
+    expect(epoch()).toEqual({ discovery_epoch: 2 });
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 13 });
+    ).toEqual({ count: MIGRATIONS.length });
     db.prepare(`
       INSERT INTO tasks (
         id, project_id, number, title, description, status, priority, due_date,
@@ -451,7 +473,7 @@ test("v12 adds milestones to a fresh database", async () => {
     });
     expect(
       db.prepare("SELECT count(*) AS count FROM schema_version").get(),
-    ).toEqual({ count: 13 });
+    ).toEqual({ count: MIGRATIONS.length });
   } finally {
     await harness.dispose();
   }
@@ -483,7 +505,7 @@ test("v12 upgrades a populated v11 database without touching its rows", async ()
     });
     expect(
       db.prepare("SELECT version FROM schema_version ORDER BY version").all(),
-    ).toHaveLength(13);
+    ).toHaveLength(MIGRATIONS.length);
     expect(
       db
         .prepare(

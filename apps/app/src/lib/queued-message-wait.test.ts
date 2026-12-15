@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { PromptInput, QueuedMessageWaitingOn } from "@omnyo/domain";
+import {
+  queuedMessageWork,
+  type PromptInput,
+  type QueuedMessageWaitingOn,
+} from "@omnyo/domain";
 import { makeThreadQueuedMessage } from "@omnyo/test-helpers/domain-fixtures";
 import {
   describeQueuedMessageWait,
@@ -46,6 +50,26 @@ function describeWait(
 }
 
 describe("describeQueuedMessageWait", () => {
+  it("keeps a policy hold visible and disables Send Now", () => {
+    const waitingOn = { kind: "bot-policy", reason: "Grant revoked" } as const;
+    expect(describeWait(waitingOn)).toBe("Grant revoked");
+    expect(
+      queuedMessageWork(
+        { id: "message", sendAt: null, waitingOn },
+        {
+          threadId: "thread",
+          threadStatus: "pending",
+          waitingForHost: false,
+          hasRequiredInput: false,
+          pluginAvailable: () => false,
+          now: 0,
+        },
+      ),
+    ).toMatchObject({ kind: "wait", wait: { reason: "Grant revoked" } });
+    expect(
+      isQueuedMessageSendNowAllowed({ waitingOn, failureReason: "Retry" }),
+    ).toBe(false);
+  });
   it("leaves an ordinary queued message unexplained", () => {
     expect(describeWait({ kind: "thread-busy" })).toBeNull();
     expect(describeWait(null)).toBeNull();

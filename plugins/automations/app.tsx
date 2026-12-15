@@ -1,9 +1,12 @@
+import { ChatBot, messageBot, ProposalBanner } from "./bot-chat.js";
+import { BotProfiles } from "./bot-profiles.js";
 import {
   AutomationAuthoring,
   WorkflowCopies,
   WorkflowIntake,
   WorkflowSetupReturn,
 } from "./workflow-panel";
+import { starterComposer, ReportPanel } from "./src/recipe-chooser.js";
 import { composerCustomization, CREATE_AUTOMATION_PROMPT } from "./composer";
 import { ThreadAutomationSchedule } from "./thread-automation-schedule";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,7 +29,26 @@ import type {
   AutomationRunResponse,
   AutomationsOverviewResponse,
 } from "./src/rpc-types";
+import { LunaPanel } from "./src/luna-brief";
+import { BotAccessPanel } from "./src/bot-access-review";
+import {
+  PrivateAskPanel,
+  PrivateStatusBanner,
+  privateAskPanel,
+  openPrivateAsk,
+  openReport,
+  reportPanel,
+} from "./bot-home-picker";
+import { BotHome } from "./bot-home";
+import { BotSchedulePanel } from "./src/bot-schedule-panel.js";
+import { SuggestionsPanel } from "./src/bot-suggestion-inbox.js";
+import {
+  BotHandoffInteraction,
+  BotHandoffPanel,
+} from "./src/bot-handoff-panel";
 import { BotsSidebar } from "./bots-sidebar";
+import { WebhookPanel } from "./src/bot-webhook-panel.js";
+import { ConnectorReply } from "./src/bot-connector-reply.js";
 import { AutomationDetailView } from "./detail-view";
 import {
   AutomationOverviewView,
@@ -1184,6 +1206,11 @@ function DetailView({
       footer={
         <>
           {deleteDialog}
+          <BotSchedulePanel
+            key={automation.id}
+            projectId={automation.projectId}
+            job={readableAutomation}
+          />
           {automation.execution.mode !== "workflow" && (
             <AutomationAuthoring
               key={automation.updatedAt}
@@ -1217,7 +1244,10 @@ function AutomationsPageFrame({
   );
 }
 
-function AutomationsPanel({ subPath }: PluginNavPanelProps) {
+function AutomationsPanel({
+  subPath,
+  experimental_LunaReviews,
+}: PluginNavPanelProps) {
   const navigate = experimental_useAppNavigate();
   const parsedRoute = useMemo(() => parseSubPath(subPath), [subPath]);
 
@@ -1226,7 +1256,9 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
   const collectionMode: AutomationCollectionMode =
     route === "browse" || route === "graphs" || route === "copies"
       ? route
-      : "installed";
+      : route === "installed"
+        ? "installed"
+        : "profiles";
 
   const openDetail = useCallback(
     (next: DetailRoute, options?: { editing?: boolean }) => {
@@ -1246,13 +1278,88 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
   const changeCollectionMode = useCallback(
     (mode: AutomationCollectionMode) => {
       navigate.toPluginPanel(PANEL_PATH, {
-        subPath: mode === "installed" ? "" : mode,
+        subPath: mode === "profiles" ? "" : mode,
       });
     },
     [navigate],
   );
 
-  if (route === "import" || (route === "copies" && second)) {
+  if (route === "handoff" && first && !second) {
+    return (
+      <AutomationsPageFrame fill={false}>
+        <Button variant="ghost" onClick={backToList}>
+          Back to Bots
+        </Button>
+        <BotHandoffPanel key={first} id={first} />
+      </AutomationsPageFrame>
+    );
+  }
+
+  if (
+    route === "access" &&
+    first &&
+    second &&
+    subPath.split("/").length === 4
+  ) {
+    return (
+      <AutomationsPageFrame fill={false}>
+        <BotAccessPanel
+          key={subPath}
+          draft={{
+            projectId: first,
+            operationId: second,
+            revision: Number(subPath.split("/")[3]),
+          }}
+          close={backToList}
+        />
+      </AutomationsPageFrame>
+    );
+  }
+
+  if (route === "home") {
+    const generation = Number(subPath.split("/")[3]);
+
+    if (
+      !first ||
+      !second ||
+      !Number.isSafeInteger(generation) ||
+      generation < 1
+    )
+      return <p>Assignment unavailable.</p>;
+
+    return (
+      <AutomationsPageFrame fill={false}>
+        <BotHome
+          key={subPath}
+          target={{ projectId: first, assignmentId: second, generation }}
+        />
+      </AutomationsPageFrame>
+    );
+  }
+
+  if (route === "suggestions" && !second)
+    return (
+      <AutomationsPageFrame fill={false}>
+        <SuggestionsPanel selectedProject={first} />
+      </AutomationsPageFrame>
+    );
+
+  if (subPath === "luna")
+    return (
+      <AutomationsPageFrame fill={false}>
+        <LunaPanel experimental_LunaReviews={experimental_LunaReviews} />
+      </AutomationsPageFrame>
+    );
+
+  const hookId = route === "webhooks" && first && !second ? first : null;
+  const replyId = route === "replies" && first && !second ? first : null;
+
+  if (
+    hookId ||
+    replyId ||
+    route === "import" ||
+    (route === "copies" && second)
+  ) {
     return (
       <AutomationsPageFrame fill={false}>
         <Button
@@ -1264,7 +1371,11 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
           <Icon name="ChevronLeft" aria-hidden />
           Bots
         </Button>
-        {route === "import" ? (
+        {hookId ? (
+          <WebhookPanel key={hookId} hookId={hookId} />
+        ) : replyId ? (
+          <ConnectorReply key={replyId} replyId={replyId} />
+        ) : route === "import" ? (
           <WorkflowIntake shareId={first} />
         ) : (
           <WorkflowCopies key={subPath} projectId={first} importId={second} />
@@ -1273,7 +1384,14 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
     );
   }
 
-  if (parsedRoute !== null && collectionMode === "installed") {
+  if (route === "profile" || route === "new-bot")
+    return (
+      <AutomationsPageFrame fill={false}>
+        <BotProfiles path={subPath} />
+      </AutomationsPageFrame>
+    );
+
+  if (parsedRoute !== null && collectionMode === "profiles") {
     return (
       <AutomationsPageFrame fill={false}>
         <DetailView
@@ -1298,7 +1416,63 @@ function AutomationsPanel({ subPath }: PluginNavPanelProps) {
 }
 
 export default definePluginApp((app) => {
-  app.composer.customize(composerCustomization);
+  app.composer.customize(starterComposer);
+  app.composer.customize({
+    ...composerCustomization,
+    experimental_popups: [
+      { id: "review-bot", label: "Create a bot", component: ChatBot },
+    ],
+    banners: [
+      { id: "bot-proposal", chrome: "bare", component: ProposalBanner },
+      {
+        id: "private-ask-status",
+        chrome: "bare",
+        component: PrivateStatusBanner,
+      },
+    ],
+  });
+  app.slots.messageAction({
+    id: "create-bot",
+    title: "Create a bot",
+    icon: "Bot",
+    run: messageBot,
+  });
+  app.slots.threadPanelAction({
+    id: privateAskPanel,
+    title: "Ask a bot privately",
+    icon: "Bot",
+    component: PrivateAskPanel,
+  });
+  app.slots.messageAction({
+    id: privateAskPanel,
+    title: "Ask a bot privately",
+    icon: "Bot",
+    async run(context) {
+      if (!(await openPrivateAsk(context)))
+        toast.error("Select a unique excerpt or open Private Ask without it.");
+    },
+  });
+  app.slots.threadPanelAction({
+    id: reportPanel,
+    title: "Draft a bug report",
+    icon: "Bot",
+    component: ReportPanel,
+  });
+  app.slots.messageAction({
+    id: reportPanel,
+    title: "Draft a bug report",
+    icon: "Bot",
+    async run(context) {
+      if (!(await openReport(context)))
+        toast.error(
+          "Select a unique excerpt of up to 2,048 characters in this message.",
+        );
+    },
+  });
+  app.slots.pendingInteraction({
+    id: "bot-handoff",
+    component: BotHandoffInteraction,
+  });
   app.slots.experimental_threadInfoSection({
     id: "schedule",
     component: ThreadAutomationSchedule,

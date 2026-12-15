@@ -641,7 +641,7 @@ describe("Work evidence through the fake host and injected GitHub runner", () =>
     );
   });
 
-  it("requires a matching source repository and environment for stored Live evidence", () => {
+  it("never treats unbound legacy Live evidence as verified", () => {
     const seed = setup();
     const pr = seed.link();
     seed.store.work.applyPullRequestSnapshot(
@@ -677,7 +677,7 @@ describe("Work evidence through the fake host and injected GitHub runner", () =>
     for (const source of [
       { repo: "example/other", environment: "production", expected: false },
       { repo: REPO, environment: "staging", expected: false },
-      { repo: REPO, environment: "production", expected: true },
+      { repo: REPO, environment: "production", expected: false },
     ]) {
       seed.store.work.setDeploySource(
         seed.project.id,

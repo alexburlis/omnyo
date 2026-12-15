@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
-import { basename, isAbsolute } from "node:path";
+import { lstat, open, realpath } from "node:fs/promises";
+import { basename, isAbsolute, join } from "node:path";
 import {
   workflowImportReferenceSchema,
   type WorkflowImportReference,
@@ -23,6 +23,31 @@ export async function readWorkflowImportFile(
 ): Promise<WorkflowImportReference> {
   if (!isAbsolute(path) || !/\.omnyoworkflow$/i.test(path))
     throw new Error("Expected a workflow file.");
+
+  return workflowImportReferenceSchema.parse({
+    kind: "file",
+    filename: basename(path),
+    text: await readPlainData(path),
+  });
+}
+
+export async function readOrcaRole(directory: string): Promise<string> {
+  if (!isAbsolute(directory) || !(await lstat(directory)).isDirectory())
+    throw new Error("Choose a local Orca folder.");
+  const root = await realpath(directory);
+  const role = join(root, "SOUL.md");
+
+  if ((await realpath(role)) !== role)
+    throw new Error("Choose a folder with a regular SOUL.md.");
+  const text = await readPlainData(role);
+
+  if ((await realpath(directory)) !== root || (await realpath(role)) !== role)
+    throw new Error("Folder changed.");
+
+  return text;
+}
+
+async function readPlainData(path: string) {
   const source = await lstat(path);
 
   if (!source.isFile() || source.isSymbolicLink())
@@ -64,13 +89,10 @@ export async function readWorkflowImportFile(
     if (length > 256 * 1024)
       throw new Error("Workflow file exceeds the supported size.");
 
-    return workflowImportReferenceSchema.parse({
-      kind: "file",
-      filename: basename(path),
-      text: new TextDecoder("utf-8", { fatal: true }).decode(
-        bytes.subarray(0, length),
-      ),
-    });
+    return new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: basename(path) === "SOUL.md",
+    }).decode(bytes.subarray(0, length));
   } finally {
     await handle.close();
   }

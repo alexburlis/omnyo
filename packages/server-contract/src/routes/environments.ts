@@ -19,6 +19,8 @@ import {
   type PreviewStatus,
 } from "../api/previews.js";
 import {
+  repositoryActionSchema,
+  type RepositoryReport,
   cleanupEnvironmentQuerySchema,
   closeTerminalRequestSchema,
   createTerminalRequestSchema,
@@ -159,6 +161,11 @@ export const environmentsRoutes = {
     "/environments/:id",
     jsonRequest(updateEnvironmentRequestSchema),
     jsonResponse<Environment>(),
+  ),
+  repositories: postRoute(
+    "/environments/:id/repositories",
+    jsonRequest(repositoryActionSchema),
+    jsonResponse<RepositoryReport>(),
   ),
   status: getRoute(
     "/environments/:id/status",

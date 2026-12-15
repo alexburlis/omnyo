@@ -26,6 +26,7 @@ const autoCompactionBasisSnapshotSchema = z.object({
   lastInput: sequenceSchema,
   lastStarted: sequenceSchema,
   lastCompleted: sequenceSchema,
+  retryQueuedMessageId: z.string().optional(),
 });
 
 export type AutoCompactionBasisSnapshot = z.infer<
@@ -78,6 +79,22 @@ export interface MaintenanceRequest {
   sequence: number;
   kind: ThreadMaintenanceKind;
   turnId: string | null;
+}
+
+export function latestContextCompactionSequence(
+  db: DbQueryConnection,
+  args: { threadId: string; afterSequence: number; turnId?: string },
+): number | null {
+  return (
+    db.get<{ sequence: number }>(sql`
+    SELECT sequence FROM events
+    WHERE thread_id = ${args.threadId} AND sequence > ${args.afterSequence}
+      ${args.turnId === undefined ? sql`` : sql`AND turn_id = ${args.turnId}`}
+      AND parent_tool_call_id IS NULL
+      AND (type = 'thread/compacted' OR (type = 'item/completed' AND item_kind = 'contextCompaction'))
+    ORDER BY sequence DESC LIMIT 1
+  `)?.sequence ?? null
+  );
 }
 
 export function getLatestMaintenanceRequest(
@@ -268,9 +285,13 @@ export function recordAutoCompactionBasisSnapshot(
     threadId: string;
     requestSequence: number;
     conversation: ThreadConversationSequences;
+    retryQueuedMessageId?: string;
   },
 ): AutoCompactionBasisSnapshot {
   const basisSnapshot: AutoCompactionBasisSnapshot = {
+    ...(args.retryQueuedMessageId
+      ? { retryQueuedMessageId: args.retryQueuedMessageId }
+      : {}),
     requestSequence: args.requestSequence,
     lastInput: args.conversation.lastInput,
     lastStarted: args.conversation.lastStarted,

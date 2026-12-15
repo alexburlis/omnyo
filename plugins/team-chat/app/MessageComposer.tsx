@@ -17,16 +17,20 @@ import { Notice } from "@/components/ui/notice";
 import type { teamChatRpcContract } from "../contract";
 import type {
   AttachmentSummary,
+  MessageSummary,
   ChannelSummary,
   TeamProfile,
   UserGroupSummary,
 } from "../contract-shared";
+import { BotPanel, botName, useRoomBots } from "./BotPanel";
 import { COMMON_PICKER_EMOJIS } from "./picker-emojis";
 import { formatBytes } from "./types";
 import { teamChatImageThumbUrl } from "./image-urls";
 import { uploadAttachmentChunked, type UploadProgress } from "./upload";
 
 interface MessageComposerProps {
+  botUserId?: string;
+  roomMessages?: readonly MessageSummary[];
   channelId: string;
   rootMessageId?: string | null;
   placeholder: string;
@@ -77,6 +81,8 @@ function writeDraft(key: string, value: string): void {
 
 export const MessageComposer = memo(function MessageComposer({
   channelId,
+  botUserId,
+  roomMessages = [],
   rootMessageId = null,
   placeholder,
   profiles,
@@ -87,6 +93,7 @@ export const MessageComposer = memo(function MessageComposer({
   onSendWithAttachments,
 }: MessageComposerProps) {
   const rpc = useRpc<typeof teamChatRpcContract>();
+  const bots = useRoomBots(channelId, botUserId);
   const storageKey = draftStorageKey(channelId, rootMessageId);
   const [body, setBody] = useState(() => readDraft(storageKey));
   const [uploads, setUploads] = useState<UploadProgress[]>([]);
@@ -391,6 +398,20 @@ export const MessageComposer = memo(function MessageComposer({
       const q = mentionMatch[1]!.toLowerCase();
 
       const items = [
+        ...(body.startsWith("@") && mentionMatch.index === 0
+          ? bots.mine
+              .filter(
+                (g) =>
+                  g.operations.includes("ask") &&
+                  g.profile.handle.toLowerCase().includes(q),
+              )
+              .map((g) => ({
+                kind: "bot" as const,
+                token: g.grantId,
+                label: "Bot · " + botName(g, bots.view!.roomName),
+                hint: "Private answer",
+              }))
+          : []),
         ...(q === "" || "channel".startsWith(q)
           ? [
               {
@@ -463,9 +484,23 @@ export const MessageComposer = memo(function MessageComposer({
     }
 
     return null;
-  }, [body, indexedChannels, indexedProfiles, indexedUserGroups]);
+  }, [
+    body,
+    indexedChannels,
+    indexedProfiles,
+    indexedUserGroups,
+    bots.mine,
+    bots.view,
+  ]);
 
-  const applyAutocomplete = (token: string, prefix: string) => {
+  const applyAutocomplete = (token: string, prefix: string, kind: string) => {
+    if (kind === "bot") {
+      updateBody("");
+      bots.setScreen({ kind: "conversation", id: token });
+
+      return;
+    }
+
     const pattern =
       prefix === "@" ? /(@[a-zA-Z0-9._-]*)$/u : /(#[a-zA-Z0-9._-]*)$/u;
 
@@ -693,7 +728,10 @@ export const MessageComposer = memo(function MessageComposer({
     failedSendRef.current = null;
     const trimmed = body;
     const uploadsSnapshot = uploads;
-    const hasPendingUploads = uploadsSnapshot.some((u) => u.attachment === null);
+
+    const hasPendingUploads = uploadsSnapshot.some(
+      (u) => u.attachment === null,
+    );
 
     const provisionalAttachments: AttachmentSummary[] = uploadsSnapshot.map(
       (up) => {
@@ -785,6 +823,19 @@ export const MessageComposer = memo(function MessageComposer({
       ? selectedMentionIndex % visibleAutocomplete.items.length
       : 0;
 
+  if (bots.screen)
+    return (
+      <BotPanel
+        bots={bots}
+        profiles={profiles}
+        messages={roomMessages}
+        close={() => {
+          bots.setScreen(null);
+          requestAnimationFrame(() => textareaRef.current?.focus());
+        }}
+      />
+    );
+
   return (
     <div
       data-testid="team-chat-composer"
@@ -823,6 +874,25 @@ export const MessageComposer = memo(function MessageComposer({
         draggingOver ? "border-foreground/50 bg-state-hover" : "border-border"
       }`}
     >
+      {bots.view?.available &&
+      (bots.view.admin ||
+        bots.mine.length > 0 ||
+        bots.view.reviews.length > 0) ? (
+        <Button
+          variant="ghost"
+          className="pointer-coarse:min-h-11"
+          onClick={() => bots.setScreen({ kind: "list" })}
+        >
+          Bot access
+          {bots.view.reviews.length
+            ? " · " + bots.view.reviews.length + " to review"
+            : ""}
+        </Button>
+      ) : bots.view === null ? (
+        <Button variant="ghost" onClick={bots.reload}>
+          Retry bot access
+        </Button>
+      ) : null}
       {draggingOver ? (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-foreground/40 bg-surface-scrim text-xs font-medium text-foreground">
           Drop files to attach
@@ -841,9 +911,13 @@ export const MessageComposer = memo(function MessageComposer({
               role="option"
               aria-selected={idx === activeMentionIndex}
               onClick={() =>
-                applyAutocomplete(item.token, visibleAutocomplete.prefix)
+                applyAutocomplete(
+                  item.token,
+                  visibleAutocomplete.prefix,
+                  item.kind,
+                )
               }
-              className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs ${
+              className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs ${item.kind === "bot" ? "min-h-7 [overflow-wrap:anywhere] pointer-coarse:min-h-11" : ""} ${
                 idx === activeMentionIndex
                   ? "bg-state-active text-foreground"
                   : "hover:bg-state-hover"
@@ -1133,7 +1207,11 @@ export const MessageComposer = memo(function MessageComposer({
               const chosen = visibleAutocomplete.items[activeMentionIndex];
 
               if (chosen) {
-                applyAutocomplete(chosen.token, visibleAutocomplete.prefix);
+                applyAutocomplete(
+                  chosen.token,
+                  visibleAutocomplete.prefix,
+                  chosen.kind,
+                );
               }
 
               return;

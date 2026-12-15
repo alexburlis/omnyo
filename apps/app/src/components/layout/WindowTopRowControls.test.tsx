@@ -20,6 +20,7 @@ import {
   SidebarInset,
   SidebarProvider,
 } from "@/components/ui/sidebar";
+import { NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH } from "@/components/sidebar/navRailWidth";
 import { AppPageHeader } from "./AppPageHeader";
 import {
   WindowLeftColumnTopRow,
@@ -52,7 +53,7 @@ function TopRowHarness({
                 <SidebarProvider
                   open={open}
                   onOpenChange={setOpen}
-                  collapsedRailWidth="5.25rem"
+                  collapsedRailWidth={NAV_RAIL_COLLAPSED_SIDEBAR_WIDTH}
                   framed
                 >
                   <Sidebar>

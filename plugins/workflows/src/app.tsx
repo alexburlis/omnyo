@@ -8,6 +8,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { WorkerHistoryPanel } from "./worker-history.js";
+import type { WorkerView } from "./ui-contract.js";
 import { useDocumentVisibility } from "@/components/ui/hooks/use-document-visibility";
 import {
   activityIconClass,
@@ -458,7 +460,16 @@ function useWorkflowResource<State extends { status: string }>({
 
     try {
       const next = await fetchState();
-      writeCachedWorkflowState(rpc, cacheKey, next);
+
+      const resource = next as {
+        run?: WorkflowRunView;
+        runs?: WorkflowRunView[];
+      };
+
+      if (resource.run?.worker || resource.runs?.some((run) => run.worker))
+        workflowResourceCache.get(rpc)?.delete(cacheKey);
+      else if (sequence === requestSequence.current)
+        writeCachedWorkflowState(rpc, cacheKey, next);
 
       if (sequence === requestSequence.current) setState(next);
 
@@ -528,7 +539,9 @@ function useWorkflowRun(
     (current: RunLoadState, error: unknown): RunLoadState => {
       const message = error instanceof Error ? error.message : String(error);
 
-      return current.status === "ready" && current.run !== null
+      return current.status === "ready" &&
+        current.run !== null &&
+        !current.run.worker
         ? { ...current, refreshError: message }
         : { status: "error", message };
     },
@@ -545,7 +558,9 @@ function useWorkflowRun(
     isFailing: (s) =>
       s.status === "error" || (s.status === "ready" && s.refreshError !== null),
     isActive: (s) =>
-      s.status === "ready" && s.run !== null && isRunActive(s.run),
+      s.status === "ready" &&
+      s.run !== null &&
+      (!!s.run.worker || isRunActive(s.run)),
   });
 
   const refresh = useCallback(async () => {
@@ -993,7 +1008,7 @@ function WorkflowPreviewLoaded({
   source: string;
 }) {
   const navigate = experimental_useAppNavigate();
-  const { state } = useWorkflowRun(threadId, runId);
+  const { state, refresh } = useWorkflowRun(threadId, runId);
   const [expanded, setExpanded] = useState(true);
   const bodyId = useId();
   const toggleId = useId();
@@ -1011,6 +1026,9 @@ function WorkflowPreviewLoaded({
   const run = state.run;
   const shared = buildSharedWorkflowView(run);
   const activityState = runActivityState(run);
+
+  if (run.worker)
+    return <WorkerPanel key={run.id} run={run.worker} refresh={refresh} />;
   const pillState = runPillState(run.status);
   const duration = formatDuration(run.startedAt, run.finishedAt);
   const settledAgents = countSettledWorkflowAgents(shared.progress.agents);
@@ -1171,6 +1189,71 @@ function WorkflowRunPanel({ threadId, params }: PluginThreadPanelProps) {
   );
 }
 
+function WorkerPanel({
+  run,
+  refresh,
+}: {
+  run: WorkerView;
+  refresh: () => Promise<void>;
+}) {
+  const navigate = experimental_useAppNavigate();
+  const rpc = useRpc<typeof workflowUiRpcContract>();
+  const [runs, setRuns] = useState<WorkerView[]>([]);
+  useEffect(() => {
+    let active = true;
+    void rpc
+      .call("workflowWorkers", {
+        threadId: run.originThreadId,
+        machineId: run.machineId,
+        runId: null,
+      })
+      .then(
+        (items) => {
+          if (active) setRuns(items);
+        },
+        () => {
+          if (active) setRuns([]);
+        },
+      );
+
+    return () => {
+      active = false;
+    };
+  }, [rpc, run]);
+
+  return (
+    <WorkerHistoryPanel
+      run={run}
+      runs={runs}
+      openWork={
+        navigate.experimental_navigateToPath
+          ? (key) =>
+              navigate.experimental_navigateToPath?.(
+                "/plugins/tasks/tasks/task/" + encodeURIComponent(key),
+              )
+          : undefined
+      }
+      select={(runId) =>
+        navigate.openThreadPanel({
+          actionId: WORKFLOW_PANEL_ACTION_ID,
+          title: "Worker history",
+          params: { runId },
+        })
+      }
+      open={(threadId) =>
+        navigate.toThread(threadId, { experimental_userInitiated: true })
+      }
+      act={async (command) => {
+        try {
+          return await rpc.call("workflowWorkerAction", command);
+        } finally {
+          await refresh();
+        }
+      }}
+    />
+  );
+}
+
 function WorkflowRunPanelLoaded({
   threadId,
   runId,
@@ -1221,6 +1304,9 @@ function WorkflowRunPanelLoaded({
   const pillState = runPillState(run.status);
   const duration = formatDuration(run.startedAt, run.finishedAt);
   const settledAgents = countSettledWorkflowAgents(shared.progress.agents);
+
+  if (run.worker)
+    return <WorkerPanel key={run.id} run={run.worker} refresh={refresh} />;
 
   const completedCalls = shared.progress.agents.filter(
     (agent) => agent.state === "done",

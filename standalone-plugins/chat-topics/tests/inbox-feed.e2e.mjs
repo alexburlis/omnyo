@@ -433,6 +433,8 @@ try {
   assert.equal(await card(finished).getAttribute("data-menu-open"), "false");
   result.checks.push("Hover and the chat menu leave every card in place");
 
+  const readyHeading = feed.locator('[data-feed-section="ready"] .ctf-heading');
+  assert.equal(await readyHeading.locator(".ctf-heading-count, .ctf-heading-action").count(), 0);
   await card(need).locator(".ctf-title").click();
   await page.waitForURL((url) => threadIdOf(url) === need.id);
   await card(finished).locator(".ctf-row-detail-text").click();

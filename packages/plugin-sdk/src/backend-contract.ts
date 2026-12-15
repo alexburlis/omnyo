@@ -1,5 +1,11 @@
 import type { PluginErrorDiagnostic } from "./error-report-diagnostic.js";
-import type { EnvironmentRemoval, ThreadMaintenanceKind } from "@omnyo/domain";
+import type {
+  BotIntent,
+  BotReceipt,
+  BotRunStatus,
+  EnvironmentRemoval,
+  ThreadMaintenanceKind,
+} from "@omnyo/domain";
 import type { MachineBootstrapApi } from "./machine-bootstrap.js";
 import type Database from "better-sqlite3";
 import type { Context } from "hono";
@@ -86,10 +92,6 @@ export interface ExperimentalPluginErrorReport {
   /** A fixed failure code, such as a provider error code. */
   code: string;
 }
-
-// ---------------------------------------------------------------------------
-// Settings (design §4.2).
-// ---------------------------------------------------------------------------
 
 /**
  * A titled group on the settings page. Fields naming the same `title` render
@@ -209,10 +211,6 @@ export interface PluginSettings {
   ): PluginSettingsHandle<Ds>;
 }
 
-// ---------------------------------------------------------------------------
-// Storage (design §4.3).
-// ---------------------------------------------------------------------------
-
 export interface PluginKvStorage {
   get<T>(key: string): Promise<T | undefined>;
   set(key: string, value: unknown): Promise<void>;
@@ -258,10 +256,6 @@ export interface PluginStorage {
    */
   migrate(db: Database.Database, statements: string[]): void;
 }
-
-// ---------------------------------------------------------------------------
-// Thread lifecycle events (design §4.5).
-// ---------------------------------------------------------------------------
 
 /**
  * Why a turn failed, assembled by core from the failed turn's own records so a
@@ -481,10 +475,6 @@ export type PluginThreadEventName = keyof PluginThreadEventPayloads;
 export type PluginThreadEventHandler<E extends PluginThreadEventName> = (
   payload: PluginThreadEventPayloads[E],
 ) => void | Promise<void>;
-
-// ---------------------------------------------------------------------------
-// Environment providers: places a thread can run that a plugin provisions.
-// ---------------------------------------------------------------------------
 
 /**
  * The facts this provider consumes, in one declaration. Every member is
@@ -722,10 +712,6 @@ export type PluginDispatchEnvironmentIntent =
           };
       inputs: JsonValue | null;
     };
-
-// ---------------------------------------------------------------------------
-// Hooks: the questions core asks (plans/dispatch-queue-rework.md).
-// ---------------------------------------------------------------------------
 
 /**
  * What a `message.dispatch` hook answers.
@@ -987,10 +973,6 @@ export interface PluginHooks {
   recheck(hook: PluginHookName): Promise<void>;
 }
 
-// ---------------------------------------------------------------------------
-// Wire surfaces: HTTP, rpc, realtime (design §4.6/§4.7).
-// ---------------------------------------------------------------------------
-
 export type PluginHttpRouteAuthMode =
   | "local"
   | "local-binary"
@@ -1115,10 +1097,6 @@ export interface PluginRealtime {
   ): void;
 }
 
-// ---------------------------------------------------------------------------
-// Background services and schedules (design §4.8).
-// ---------------------------------------------------------------------------
-
 export interface PluginBackground {
   /**
    * Register a long-lived background service. `start` runs after the
@@ -1147,10 +1125,6 @@ export interface PluginBackground {
    */
   schedule(name: string, cron: string, fn: () => void | Promise<void>): void;
 }
-
-// ---------------------------------------------------------------------------
-// Agent-facing CLI subcommands (design §4.4).
-// ---------------------------------------------------------------------------
 
 export interface PluginCliCommandInfo {
   name: string;
@@ -1289,10 +1263,6 @@ export interface PluginCli {
   register(registration: PluginCliRegistration): void;
 }
 
-// ---------------------------------------------------------------------------
-// Agent surfaces: per-turn context and native tools (design §4.4).
-// ---------------------------------------------------------------------------
-
 /** Per-turn context handed to api.agents context providers (design §4.4). */
 /** MCP-style content parts a native tool may return (design §4.4). */
 export type PluginAgentToolContentPart =
@@ -1303,8 +1273,150 @@ export type PluginAgentToolResult =
   | string
   | { content: PluginAgentToolContentPart[]; isError?: boolean };
 
+/** Only the authenticated run's verified, included account may send requests. */
+export type ProtectedPoolRoute =
+  | { kind: "held"; reason: string }
+  | {
+      kind: "included";
+      requestId: string;
+      actorUserId: string;
+      hostId: string;
+      sessionId: string;
+      provider: "codex";
+      accountId: string;
+      accountIdentity: string;
+      accountRevision: number;
+      model: string;
+      upstream: string;
+      grantRevision: number;
+      allowanceId: string;
+      routeId: string;
+    };
+
+export interface BotSubmissionApi {
+  scheduled?(
+    ownerId: string,
+    sessionId: string,
+  ): BotSubmissionApi & {
+    upkeep?(input: {
+      ownerId: string;
+      sessionId: string;
+      attemptId: string;
+      intent: BotIntent;
+      zone: string;
+      cap: number;
+      current(): boolean;
+    }): Promise<{
+      current(): boolean;
+      admit(): boolean;
+      settle(outcome: "unused" | "consumed" | "unresolved"): void;
+    }>;
+    host(
+      hostId: string,
+      model?: string,
+    ): {
+      storeId: string;
+      hostIdentity: string;
+      launcherRevision: string | null;
+    };
+    reviewModel(
+      hostId: string,
+      accountId: string,
+      model: string,
+    ): Promise<{ accountRevision: number; allowanceId: string }>;
+    readInput(
+      request: Omit<BotIntent, "storeId" | "route">,
+      hostId: string,
+      inputId: string,
+      current: () => boolean,
+      modelRoute?: Pick<
+        BotIntent["route"],
+        "providerId" | "model" | "reasoningLevel"
+      >,
+    ): string;
+  };
+  readonly privateAsk?: {
+    policy: 3;
+    project(projectId: string): string | null;
+    source(projectId: string, id: string, revision: string): boolean;
+    /** Receipt-only inspection for the registered private worker history owner. */
+    workerReceipt?(
+      ownerId: string,
+      intent: BotIntent,
+      sources: readonly { id: string; revision: string }[],
+    ): BotReceipt | null;
+    openWaits?(projectId: string): readonly {
+      threadId: string;
+      id: string;
+      generation: number;
+      kind: string;
+      changedAt: number;
+    }[];
+    questions?(
+      projectId: string,
+      home: string | null,
+    ): {
+      id: string;
+      threadId: string;
+      revision: number;
+      title: string;
+      required: boolean;
+      updatedAt: number;
+    }[];
+    obligations(threadId: string): string[];
+    account(scope: BotSourceScope): Promise<BotSourceEvidence>;
+    available(hostId: string): boolean;
+    prepare(
+      request: Omit<BotIntent, "storeId" | "route">,
+      selection: {
+        threadId: string | null;
+        hostId: string;
+        model: string;
+        reasoningLevel: string;
+        recordHost(hostIdentity: string): void;
+      },
+      current: () => boolean,
+      save: (receipt: BotReceipt, result: string, placement: string) => void,
+    ): Promise<BotIntent>;
+    release(
+      intent:
+        | BotIntent
+        | (Pick<
+            BotIntent,
+            | "operationKey"
+            | "workspaceId"
+            | "projectId"
+            | "assignmentId"
+            | "generation"
+            | "audience"
+            | "contextDigest"
+          > & {
+            route: Pick<BotIntent["route"], "hostId" | "hostIdentity">;
+          }),
+    ): Promise<"unused" | "removed">;
+  };
+  submit(input: {
+    intent: BotIntent;
+    text: string;
+    threadId: string | null;
+  }): Promise<BotReceipt>;
+  reserve(intent: BotIntent): Promise<BotReceipt>;
+  lookupReceipt(intent: BotIntent): Promise<BotReceipt | null>;
+}
+
 /** Per-call context handed to a native tool's execute (design §4.4). */
 export interface PluginAgentToolContext {
+  readonly protectionScope?: Readonly<
+    Pick<
+      BotIntent,
+      | "workspaceId"
+      | "assignmentId"
+      | "generation"
+      | "purpose"
+      | "audience"
+      | "botId"
+    >
+  > | null;
   threadId: string;
   projectId: string;
   /**
@@ -1467,10 +1579,6 @@ export interface PluginAgentConfiguration {
   /** Optional dynamic instructions. Output is truncated to 32768 characters. */
   instructions?: string;
 }
-
-// ---------------------------------------------------------------------------
-// Agent provider declarations.
-// ---------------------------------------------------------------------------
 
 /**
  * Permission modes a provider can run a session in — Omnyo's own permission
@@ -1757,12 +1865,7 @@ export interface PluginProviderDeclaration {
    * `omnyo settings completed-turns`, and that choice wins.
    */
   completedTurnDisplay?: PluginProviderCompletedTurnDisplay;
-  // -------------------------------------------------------------------------
-  // Target-state declaration fields (docs/provider-plugin-api.md §1). Each is
-  // validated and carried on the normalized declaration; WS2a projects them
-  // onto `ProviderInfo` and the surfaces that read per-provider tables today.
-  // See docs/api_to_audit.md for what to audit before stabilizing.
-  // -------------------------------------------------------------------------
+
   /** Provider copy for core surfaces ({@link PluginProviderStrings}). */
   strings?: PluginProviderStrings;
   /** Service tiers this provider accepts, as picker options. Non-empty when
@@ -2041,10 +2144,6 @@ export interface ExperimentalPluginProviderEnvHealth {
   statusMessage: string;
 }
 
-// ---------------------------------------------------------------------------
-// Host-rendered UI contributions (design §4.9).
-// ---------------------------------------------------------------------------
-
 export type PluginMentionTrigger = "@" | "#" | "$" | "!" | "~";
 
 /** Search context handed to a mention provider (design §4.9). `projectId`/
@@ -2159,10 +2258,6 @@ export interface PluginEvents {
   ): void;
 }
 
-// ---------------------------------------------------------------------------
-// Server info.
-// ---------------------------------------------------------------------------
-
 export interface PluginServerApi {
   /**
    * The operator-configured public app URL from `OMNYO_APP_URL`, or `null` when
@@ -2191,10 +2286,6 @@ export interface PluginServerApi {
    */
   readonly experimental_dataDir: string;
 }
-
-// ---------------------------------------------------------------------------
-// AI services.
-// ---------------------------------------------------------------------------
 
 /** Options for one `complete` call. */
 export interface PluginAiCompleteOptions {
@@ -2298,10 +2389,6 @@ export interface PluginAiServices {
   register(declaration: PluginAiServiceDeclaration): { dispose(): void };
 }
 
-// ---------------------------------------------------------------------------
-// Host control plane.
-// ---------------------------------------------------------------------------
-
 export interface PluginSharedPortTunnelIdentity {
   /** Gate routing label assigned to this machine. */
   label: string;
@@ -2340,10 +2427,6 @@ export interface PluginHosts {
   declareSharedPorts(hostId: string, ports: readonly number[]): void;
 }
 
-// ---------------------------------------------------------------------------
-// Status + the API root.
-// ---------------------------------------------------------------------------
-
 export interface ExperimentalPluginTeamMember {
   readonly userId: string;
   readonly membershipGeneration?: number;
@@ -2354,9 +2437,682 @@ export interface ExperimentalPluginTeamMember {
   readonly githubLogin: string | null;
 }
 
+export interface WorkAttemptBinding {
+  taskId: string;
+  generation: number;
+  threadId: string;
+  attemptId: string;
+}
+
+export interface WorkTransfer {
+  taskId: string;
+  generation: number;
+  transferId: string;
+}
+
+/** Available only to the active bundled Tasks owner. No RPC forwards this authority. */
+export interface WorkAssignmentCore {
+  register(
+    check: (binding: WorkAttemptBinding, phase: "bind" | "effect") => boolean,
+  ): () => void;
+  assertAttempt(binding: WorkAttemptBinding): void;
+  canShareThread(threadId: string): boolean;
+  reviewHolds?(
+    taskId: string,
+  ): { kind: "wait" | "approval" | "question"; threadId: string }[];
+  bindAttempt(binding: WorkAttemptBinding): void;
+  inspect(
+    taskId: string,
+    generation: number,
+  ): {
+    questions: number;
+    running: number;
+    uncertain: boolean;
+    attempts: string[];
+  };
+  reserve(transfer: WorkTransfer, save: () => void): void;
+  fenceGeneration(transfer: WorkTransfer): void;
+  activateGeneration(transfer: WorkTransfer): void;
+}
+
 export interface ExperimentalPluginTeamApi {
+  registerBotMemory?(facts: import("./team-bots.js").TeamFacts): () => void;
+  readonly bots?: import("./team-bots.js").TeamBotRuntime;
+  registerBotOwner?(owner: import("./team-bots.js").TeamBotOwner): () => void;
+  /** Classification only. A protected thread always needs a separate scope check. */
+  threadKind?(threadId: string): "ordinary" | "protected" | null;
+  readonly workAssignments?: WorkAssignmentCore;
   listMembers(): readonly ExperimentalPluginTeamMember[];
   getThreadOwnerUserId(threadId: string): string | null;
+}
+
+/** Metadata and receipts only. Secrets and read results stay with the issuer. */
+export interface BotSourceScope {
+  /** Reviewed installation metadata. The issuer retains the named credential. */
+  connector?:
+    | {
+        installationId: string;
+        connectionId: string;
+        credentialKey: string;
+        actors: readonly string[];
+        events: readonly string[];
+        details: Readonly<Record<string, string>>;
+      }
+    | undefined;
+  profileId: string;
+  assignmentRevision: number;
+  principalId: string;
+  workspaceId: string;
+  projectId: string;
+  assignmentId: string;
+  generation: number;
+  audience: string;
+  hostId: string;
+  operation: string;
+  resourceId: string;
+  accountId: string;
+  organizationId: string;
+  purpose: string;
+  unattended: boolean;
+  rule: { id: string; revision: number } | null;
+}
+
+export type BotSourceEvidence =
+  | { kind: "disconnected" | "expired" | "denied" | "unavailable" }
+  | {
+      kind: "connected";
+      accountId: string;
+      organizationId: string;
+      accountLabel: string;
+      connectionRevision: string;
+      resourceId: string;
+      resourceLabel: string;
+      operations: readonly string[];
+      validatedAt: number;
+      validUntil: number;
+    };
+
+export interface BotSourceCall {
+  scope: BotSourceScope;
+  connectionRevision: string;
+  operationKey: string;
+  grantId: string;
+  grantRevision: number;
+}
+
+/** Recheck the caller, account and resource, then invoke authorize synchronously
+ * at the read boundary. Deduplicate by operationKey, including after restart. */
+export interface BotSourceAdapter {
+  readonly contract: "scoped-read-v1";
+  /** Only for an explicitly selected attempt on a watched PR. Never return file contents. */
+  reviewChanges?(
+    scope: BotSourceScope,
+    connectionRevision: string,
+    selected: {
+      watchId: string;
+      epoch: number;
+      head: string;
+      revision: string;
+    },
+    recheck: () => void,
+  ): Promise<{
+    revision: string;
+    files: { file: string; line: number | null }[];
+  }>;
+  /** Only on explicit owner selection. Return stable IDs and display names, never content. */
+  resources?(projectId: string): readonly { id: string; name: string }[];
+  describe(scope: BotSourceScope): Promise<BotSourceEvidence>;
+  test(
+    scope: BotSourceScope,
+    connectionRevision: string,
+    authorize: () => void,
+  ): Promise<void>;
+  read(
+    call: BotSourceCall,
+    authorize: () => void,
+    recheck?: () => void,
+  ): Promise<{ receiptId: string }>;
+  cancel(call: BotSourceCall): Promise<void>;
+  reconcile(
+    call: BotSourceCall,
+  ): Promise<{ receiptId: string } | "cancelled" | "unknown">;
+}
+
+export type BotSourceRegistration =
+  | {
+      kind:
+        | "unsupported"
+        | "catalog-offline"
+        | "untrusted"
+        | "host-unavailable";
+    }
+  | {
+      kind:
+        | "missing"
+        | "disabled"
+        | "incompatible"
+        | "disconnected"
+        | "unavailable";
+      publisher: string;
+    }
+  | {
+      kind: "active";
+      publisher: string;
+      pluginId: string;
+      version: string;
+      artifact: string;
+      registrationId: string;
+      adapter: BotSourceAdapter | null;
+    };
+
+export type BotSourceReader = (
+  issuer: string,
+  request: Omit<BotSourceCall, "connectionRevision">,
+) => Promise<{ state: "held" } | { state: "completed"; receiptId: string }>;
+
+type GitHubWatchGrant = Omit<BotSourceCall, "operationKey"> & {
+  expiresAt?: number;
+  bot: string;
+  project: string;
+  account: string;
+  duration: "project" | "rule";
+};
+
+export interface WorkPublicationTarget {
+  workspaceId: string;
+  owner: string;
+  appProjectId: string;
+  projectId: string;
+  audience: string[];
+}
+
+export interface WorkPublicationSources {
+  profiles(
+    workspaceId: string,
+    appProjectId: string,
+  ):
+    | {
+        id: string;
+        name: string;
+        revision: string;
+        appProjectId: string;
+      }[]
+    | null;
+  findings(target: WorkPublicationTarget):
+    | (WorkPublicationTarget & {
+        issuer: "workspace-github";
+        consumer: "tasks";
+        pull?: { repo: string; number: number };
+        watchId: string;
+        head: string;
+        epoch: number;
+        assignmentId: string;
+        generation: number;
+        expires: number;
+        checks: { revision: string; label: string; url: string }[];
+      })[]
+    | null;
+  verifyAttempts(
+    target: WorkPublicationTarget,
+    watchId: string,
+    head: string,
+    epoch: number,
+    revisions: readonly string[],
+  ): Promise<void>;
+}
+
+type EvidenceContext =
+  import("./rpc-contract.js").ExperimentalPluginRpcHandlerContext;
+
+interface ReflectionFact {
+  id: string;
+  version: number;
+  deletionGeneration: number;
+  key: string;
+  value: string;
+  conditions: string;
+  fix: string;
+  sources: { issuer: string; object: string; revision: string }[];
+  dependencies: string[];
+  pinned: boolean;
+  superseded: boolean;
+  expiresAt: number | null;
+}
+
+interface ReflectionEdit {
+  applyId: string;
+  operation:
+    | "consolidate"
+    | "split"
+    | "correct"
+    | "link"
+    | "contradiction"
+    | "stale";
+  members: {
+    id: string;
+    version: number;
+    deletionGeneration: number;
+    before: string;
+  }[];
+  after: string[];
+  reason: string;
+  citations: { issuer: string; object: string; revision: string }[];
+}
+
+interface PrivateReflection {
+  read(
+    scope: EvidenceScope,
+    cursor: string | null,
+  ): {
+    policy: number;
+    groups: { sequence: number; changed: string[]; facts: ReflectionFact[] }[];
+  } | null;
+  stage(
+    scope: EvidenceScope,
+    policy: number,
+    items: ReflectionEdit[],
+    current: () => boolean,
+  ): "staged" | "suppressed" | "conflict";
+}
+
+type EvidenceTarget = Pick<
+  BotSourceScope,
+  "projectId" | "profileId" | "assignmentId" | "generation"
+>;
+
+type EvidenceScope = EvidenceTarget & {
+  workspaceId: string;
+  ownerId: string;
+  assignmentRevision: number;
+  roleRevision: number;
+  audienceId: string;
+  audienceEpoch: number;
+};
+
+type WorkProof = { reference: string; expiresAt: number };
+
+type PullFact = { repo: string; number: number; head: string };
+
+type WorkFact = { title: string; observedAt: number; changedAt: number } & (
+  | { kind: "stale"; taskId: string; taskKey: string; status: string }
+  | (PullFact &
+      (
+        | { kind: "request"; reviewer: string }
+        | { kind: "unreviewed" }
+        | { kind: "deployment"; environment: string }
+      ))
+);
+
+export interface BotEvidenceOwner {
+  resolve(
+    target: EvidenceTarget,
+    ctx: EvidenceContext,
+  ): {
+    scope: EvidenceScope;
+    issuerRevision: string;
+    expiresAt: number;
+    pulls: { repo: string; number: number }[];
+  } | null;
+  verify(
+    input: {
+      target: EvidenceTarget;
+      pin: { key: string; revision: number; binding: string };
+      watchId: string;
+      head: string;
+      epoch: number;
+      revision: string;
+    },
+    ctx: EvidenceContext,
+  ): string;
+}
+
+export interface WorkEvidenceOwner {
+  readonly background?: {
+    inspect(scope: EvidenceScope): string | null;
+    read(
+      scope: EvidenceScope,
+      connection: string,
+    ): ReturnType<WorkEvidenceOwner["verify"]>;
+  };
+  verify(
+    scope: EvidenceScope,
+    proof: WorkProof,
+    ctx: EvidenceContext,
+    purpose?: "recipe" | "briefing",
+  ):
+    | (WorkProof & {
+        items?: {
+          taskId: string;
+          taskKey: string;
+          title: string;
+          status: string;
+          updated: string;
+          merge?: {
+            id: string;
+            sha: string;
+            at: string;
+            repo: string;
+            number: number;
+            deployment?: {
+              environment: string;
+              proof: "exact" | "descendant";
+              sha: string;
+              at: string;
+              identity: string;
+            };
+          };
+        }[];
+
+        facts: WorkFact[];
+        problems: ("links" | "reviews" | "deployments")[];
+        destinations: { id: string; name: string }[];
+      })
+    | null;
+  accepted(key: string): boolean;
+}
+
+type KnowledgeAssignment = Pick<
+  BotSourceScope,
+  | "projectId"
+  | "assignmentId"
+  | "generation"
+  | "assignmentRevision"
+  | "profileId"
+> & {
+  name: string;
+  profileRevision: number;
+  active: boolean;
+  automaticLearning?: boolean;
+};
+
+type PrivateRequest = Pick<
+  BotIntent,
+  | "operationKey"
+  | "workspaceId"
+  | "botId"
+  | "projectId"
+  | "assignmentId"
+  | "generation"
+  | "assignmentRevision"
+  | "contextDigest"
+> & {
+  requestId: string;
+  ownerUserId: string;
+  threadId: string;
+  settled: boolean;
+};
+
+type CheckKey = Omit<
+  PrivateRequest,
+  "operationKey" | "contextDigest" | "threadId" | "settled"
+>;
+
+interface RecallSession {
+  current(batch?: string): boolean;
+  recorded(): boolean;
+  prepare(
+    input: { kind: "start" | "symptom" },
+    space: {
+      remaining: number;
+      instructionSpace: number;
+      observations: number;
+      reply: number;
+    },
+  ): { text: string; batch?: string };
+  provided(batch: string): void;
+  close(): void;
+}
+
+export type {
+  Reader as WorkerReader,
+  Assignment as WorkerAssignment,
+  WorkerScope,
+  ReviewedStep as ReviewedWorkerStep,
+  WorkerReview,
+  WorkerWait,
+  WorkerRequest,
+  WorkerReceipt,
+  WorkerLookup,
+  WorkerCore,
+  SelectionCore as PrivateSelectionCore,
+  PrivateWorkers,
+} from "./private-workers.js";
+
+interface GitHubMentionBinding {
+  workspaceId: string;
+  principal: string;
+  audience: string;
+  connectionId: string;
+  bindingRevision: string;
+  accountRevision: string;
+  profileId: string;
+  roleRevision: string;
+  handle: string;
+  projectId: string;
+  assignmentId: string;
+  generation: number;
+  repository: string;
+  repositoryId: number;
+  objectId: string;
+  kind: "pr" | "issue";
+  number: number;
+  authorIds: string[];
+  identity:
+    | { mode: "app"; appId: string; installationId: number }
+    | { mode: "personal"; viewerId: string };
+}
+
+interface GitHubMentionReader {
+  resolve(): Promise<GitHubMentionBinding[]>;
+  receive(input: {
+    binding: GitHubMentionBinding;
+    source: {
+      sourceId: string;
+      kind: "comment" | "review" | "inline";
+      anchor: string;
+      authorId: string;
+      author: string;
+      revision: string;
+      text: string;
+      url: string;
+    };
+    eventId: string;
+    digest: string;
+    conversation: string;
+  }): Promise<{ privateResponse: string }>;
+}
+
+export interface BotSourceDirectory {
+  readonly workers?: import("./private-workers.js").WorkerDirectory;
+  /** Live private assignments and evidence for the bundled Memory issuer only. */
+  readonly knowledge?: {
+    ready(): boolean;
+    assignments(
+      workspaceId: string,
+      principalId: string,
+      assignmentId?: string,
+    ): readonly (KnowledgeAssignment & {
+      project: string;
+      registration: string;
+    })[];
+    protectedThread(id: string): boolean;
+    request(id: string): PrivateRequest | null;
+    registerReflection?(owner: PrivateReflection): void;
+    registerPrivateRecall(
+      open: (
+        requestId: string,
+        question: string,
+        recall: boolean,
+        interrupt: () => void,
+      ) => RecallSession | null,
+      prepareCheck?: (key: CheckKey) => (() => void) | null,
+    ): void;
+    privateCheck?(key: CheckKey): {
+      resource: string;
+      revision: string;
+      anchor: string;
+      check: string;
+      step: string;
+      inputDigest: string;
+      worker: string;
+      receipt: string;
+      digest: string;
+    } | null;
+    readerOwner(
+      call: Pick<
+        PluginAgentToolContext,
+        "threadId" | "projectId" | "protectionScope"
+      >,
+    ): string | null;
+    selection?(
+      ownerUserId: string,
+      projectId: string,
+      span: {
+        threadId: string;
+        messageId: string;
+        revision: string;
+        start: number;
+        end: number;
+        digest: string;
+      },
+    ): { literal: string; observedAt: number } | null;
+  };
+  /** Only Automations can review the current Memory registration for new assignments. */
+  learningRegistration?(): string | null;
+  readonly suggestions?: {
+    register(owner: BotEvidenceOwner): void;
+    work(): WorkEvidenceOwner | undefined;
+  };
+  readonly evidence?: {
+    register(owner: WorkEvidenceOwner): void;
+    suggestions(): BotEvidenceOwner | undefined;
+  };
+  /** A verified Team, Work or Canvas owner can project only its selected source for this app caller. */
+  registerLunaSource?(
+    resolve: (
+      input: { projectId: string; kind: string; id?: string },
+      ctx: import("./rpc-contract.js").ExperimentalPluginRpcHandlerContext,
+    ) => { identity: string; project(): unknown } | null,
+  ): void;
+  /** Only the verified Automations instance receives this owner-only capability. */
+  readonly luna?: {
+    workspace(): string;
+    inspect(
+      projectId: string,
+      source: {
+        kind:
+          | "jobs"
+          | "questions"
+          | "work"
+          | "github"
+          | "excerpt"
+          | "canvas"
+          | "room";
+        id?: string;
+        sequence?: number;
+      },
+      ctx: import("./rpc-contract.js").ExperimentalPluginRpcHandlerContext,
+    ): {
+      projectName: string;
+      connectionRevision: string;
+      project(): unknown;
+      link(
+        threadId: string,
+      ): { path: string; status: string; pending: boolean } | null;
+    } | null;
+  };
+  readonly maintenanceMemory?: PrivateReflection;
+  readonly workPublication?: WorkPublicationSources;
+  registerWorkProfiles?(profiles: WorkPublicationSources["profiles"]): void;
+  registerWorkFindings?(
+    issuer: Pick<WorkPublicationSources, "findings" | "verifyAttempts">,
+  ): void;
+  /** Only the active Workspace GitHub issuer can inspect its scoped read grants. */
+  readonly githubWatch?: {
+    readonly mentions?: GitHubMentionReader;
+    grants(
+      principalId: string,
+      repo: string,
+      number: number,
+      operation?:
+        | "github.checks.read"
+        | "github.reviews.read"
+        | "github.branch.push"
+        | "github.draft.open",
+    ): readonly GitHubWatchGrant[];
+    current(grant: GitHubWatchGrant): boolean;
+  };
+  registerPrivatePool?(pool: {
+    /** Select only an included Codex account accessible to this team member. */
+    reviewMember?(
+      memberId: string,
+      signal: AbortSignal,
+    ): Promise<{
+      accountId: string;
+      accountIdentity: string;
+      revision: number;
+      upstream: string;
+      validUntil: number;
+    }>;
+    review(
+      accountId: string,
+      owner: string,
+      signal: AbortSignal,
+    ): Promise<{
+      accountIdentity: string;
+      revision: number;
+      label: string;
+      upstream: string;
+      validUntil: number;
+    }>;
+    send(
+      route: Extract<ProtectedPoolRoute, { kind: "included" }>,
+      instructions: string,
+      input: string,
+      reasoning: string,
+      signal: AbortSignal,
+    ): Promise<Response>;
+  }): void;
+  /** Automations verifies the stored grant and assignment again at each protected boundary. */
+  registerGrantVerifier?(
+    verify: (
+      grantId: string,
+      grantRevision: number,
+      scope: BotSourceScope,
+      operationKey: string,
+      roleRevision: number,
+      route: Pick<
+        BotIntent["route"],
+        "providerId" | "model" | "reasoningLevel"
+      >,
+    ) => Pick<
+      BotSourceCall,
+      "grantId" | "grantRevision" | "operationKey" | "connectionRevision"
+    > & {
+      issuer: string;
+      artifact: string;
+      duration: "once" | "rule" | "project";
+    },
+  ): void;
+  /** Automations owns admission. Only the active issuer can request its own scoped read. */
+  registerReader(
+    reader: BotSourceReader,
+    githubWatch?: BotSourceDirectory["githubWatch"],
+    knowledge?: (
+      workspaceId: string,
+      assignmentId?: string,
+    ) => readonly KnowledgeAssignment[],
+  ): void;
+  read(request: Parameters<BotSourceReader>[1]): ReturnType<BotSourceReader>;
+  checkScope(
+    scope: Pick<
+      BotSourceScope,
+      "principalId" | "projectId" | "hostId" | "operation"
+    >,
+  ): "allowed" | "workspace-policy" | "host-policy" | "host-unavailable";
+  activeGrantSession(principalId: string, sessionId: string): boolean;
+  register(adapter: BotSourceAdapter): void;
+  inspect(pluginId: string, minimumVersion: string): BotSourceRegistration;
 }
 
 export interface PluginStatusApi {
@@ -2412,6 +3168,22 @@ export type PluginSdk = Omit<OmnyoSdk, "threads"> & {
  * against.
  */
 export interface PluginApi {
+  /** Optional on older coordinators. Only the active bundled Automations can resolve sources. */
+  readonly experimental_investigations?: import("./investigations.js").InvestigationApi;
+  readonly experimental_botSources?: BotSourceDirectory;
+  readonly experimental_botRuns?: {
+    list(projectId: string | null): BotRunStatus[];
+    pause(requestId: string): void;
+  };
+  readonly experimental_botRoute?: (
+    sessionId: string,
+  ) => ProtectedPoolRoute | null;
+  readonly experimental_botSubmissions?: BotSubmissionApi;
+  readonly experimental_nativeExclusions?: (
+    hostId: string,
+  ) => readonly string[];
+  /** Live only after activation and stabilization, until replacement starts. */
+  readonly experimental_connectorReady?: () => boolean;
   /** The plugin's own id (namespaces storage, routes, commands). */
   readonly pluginId: string;
   /** Leveled, plugin-scoped logger. */

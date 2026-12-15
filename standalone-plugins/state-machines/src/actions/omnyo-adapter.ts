@@ -625,6 +625,14 @@ export function createOmnyoStateMachineAdapter(api: PluginApi): StateMachineAdap
   }
 
   return {
+    async claimGithubStart(input) {
+      return api.sdk.plugins.callRpc({
+        pluginId: "workspace-github",
+        method: "autoSolveClaimStart",
+        input,
+        outputSchema: z.strictObject({ runId: z.string().min(1) }),
+      });
+    },
     async validateEnvironment(input) {
       await environment(input);
 

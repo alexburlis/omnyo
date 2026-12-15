@@ -16,6 +16,8 @@ export const gitHubAppOperationSchema = z.enum([
   "deployments-read",
   "discovery",
   "publish",
+  "bot-branch",
+  "bot-draft",
   "merge",
   "clone",
 ]);
@@ -44,6 +46,8 @@ export const gitHubAppTokenSchema = z.object({
   expiresAt: z.iso.datetime({ offset: true }),
   appId: gitHubAppIdSchema,
   appSlug: gitHubAppSlugSchema,
+  installationId: z.int().positive().optional(),
+  repositoryId: z.int().positive().optional(),
 });
 
 export const gitHubAppRelayStatusSchema = z.object({
@@ -76,3 +80,87 @@ export type GitHubAppToken = z.infer<typeof gitHubAppTokenSchema>;
 export type GitHubAppStatus = z.infer<typeof gitHubAppStatusSchema>;
 
 export type GitHubCustomApp = z.infer<typeof gitHubCustomAppSchema>;
+
+const position = z.number().int().nonnegative().safe();
+
+const id = position.positive();
+
+export const gitHubWakeCursorSchema = z
+  .strictObject({
+    streamId: z
+      .string()
+      .regex(/^[0-9]+:[0-9]+:[0-9a-f]{32}$/u)
+      .max(80),
+    scopeId: z.string().regex(/^[0-9a-f]{64}$/u),
+    after: position,
+    highWater: position,
+  })
+  .refine((value) => value.after <= value.highWater);
+
+export const gitHubWakeSignalSchema = z.object({
+  repositoryId: id.optional(),
+  number: id.optional(),
+  headSha: z
+    .string()
+    .regex(/^[a-f0-9]{40,64}$/u)
+    .optional(),
+  deploymentId: id.optional(),
+  commentId: id.optional(),
+  reviewId: id.optional(),
+  workflowRunId: id.optional(),
+  runAttempt: id.optional(),
+});
+
+export const gitHubWakePageSchema = z
+  .strictObject({
+    streamId: gitHubWakeCursorSchema.shape.streamId,
+    scopeId: gitHubWakeCursorSchema.shape.scopeId,
+    nextCursor: position,
+    highWater: position,
+    verifiedUntil: id,
+    reconcileRequired: z.boolean(),
+    events: z
+      .array(
+        gitHubWakeSignalSchema
+          .extend({
+            sequence: id,
+            event: z.enum([
+              "installation",
+              "installation_repositories",
+              "pull_request",
+              "pull_request_review",
+              "pull_request_review_comment",
+              "issues",
+              "issue_comment",
+              "push",
+              "check_run",
+              "check_suite",
+              "status",
+              "deployment",
+              "deployment_status",
+              "repository",
+              "workflow_run",
+            ]),
+            action: z
+              .string()
+              .max(100)
+              .regex(/^[a-z0-9_]+$/u),
+            repository: gitHubAppRepositorySchema.nullable(),
+          })
+          .strict(),
+      )
+      .max(100),
+  })
+  .refine(
+    (page) =>
+      page.nextCursor <= page.highWater &&
+      page.events.every(
+        (event, index) =>
+          event.sequence <= page.nextCursor &&
+          event.sequence > (page.events[index - 1]?.sequence ?? 0),
+      ),
+  );
+
+export type GitHubWakeCursor = z.infer<typeof gitHubWakeCursorSchema>;
+
+export type GitHubWakePage = z.infer<typeof gitHubWakePageSchema>;

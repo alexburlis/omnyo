@@ -352,9 +352,20 @@ export function registerWorkflowCli(
       commands: {
         run: cliCommand({
           summary: "Start a workflow and return immediately",
-          constraints: [SOURCE_CONSTRAINT],
+          constraints: [
+            {
+              kind: "exactly-one",
+              options: [...SOURCE_CONSTRAINT.options, "reviewed"],
+            },
+          ],
           options: {
             ...SOURCE_OPTIONS,
+            reviewed: {
+              type: "string",
+              placeholder: "reference",
+              description:
+                "Resume the original reviewed action with --resume, preserving verified results",
+            },
             args: {
               type: "string",
               placeholder: "json",
@@ -372,6 +383,28 @@ export function registerWorkflowCli(
           run(input, ctx) {
             return guarded(async () => {
               const context = requireContext(ctx);
+
+              if (input.options.reviewed !== undefined) {
+                const { reviewed, resume, args } = input.options;
+
+                if (
+                  !reviewed ||
+                  !resume ||
+                  args !== undefined ||
+                  !service.workers.views(ctx, { ...context, runId: resume })
+                    .length
+                )
+                  throw new Error(
+                    "Resume the original reviewed run without replacing its inputs.",
+                  );
+
+                return success({
+                  runId: service.workers.open(reviewed, ctx, resume),
+                });
+              }
+
+              if (!service.ordinary(context.threadId))
+                throw new Error("Open this action in Bots.");
 
               const prepared = await prepareWorkflowSource(
                 api,
@@ -429,6 +462,13 @@ export function registerWorkflowCli(
             return guarded(async () => {
               const context = requireContext(ctx);
               const runId = input.positionals["run-id"];
+
+              const worker = service.workers.views(ctx, {
+                projectId: context.projectId,
+                runId,
+              })[0];
+
+              if (worker) return success(worker);
               const page = service.inspectPage(runId, -1, 1);
 
               if (page === null || page.run.projectId !== context.projectId) {
@@ -466,6 +506,29 @@ export function registerWorkflowCli(
               const runId = input.positionals["run-id"];
               const { cursor, limit } = input.options;
               const context = requireContext(ctx);
+
+              const worker = service.workers.views(ctx, {
+                projectId: context.projectId,
+                runId,
+              })[0];
+
+              if (worker) {
+                const { calls, ...summary } = worker;
+
+                return jsonLines([
+                  { type: "run", ...summary },
+                  ...calls
+                    .slice(cursor, cursor + limit)
+                    .map((c) => ({ type: "call", ...c })),
+                  {
+                    type: "page",
+                    totalCalls: calls.length,
+                    nextCursor:
+                      cursor + limit < calls.length ? cursor + limit : null,
+                  },
+                ]);
+              }
+
               const page = service.inspectPage(runId, cursor - 1, limit + 1);
 
               if (page === null || page.run.projectId !== context.projectId) {
@@ -514,10 +577,24 @@ export function registerWorkflowCli(
             return guarded(async () => {
               const context = requireContext(ctx);
 
+              const workers = service.workers
+                .views(ctx, { projectId: context.projectId })
+                .map(({ id, title: name, status, createdAt }) => ({
+                  id,
+                  name,
+                  status,
+                  createdAt,
+                }));
+
               return success(
-                service
-                  .list(context.projectId, input.options.limit)
-                  .map(listRunSummary),
+                [
+                  ...workers,
+                  ...service
+                    .list(context.projectId, input.options.limit)
+                    .map(listRunSummary),
+                ]
+                  .sort((a, b) => b.createdAt - a.createdAt)
+                  .slice(0, input.options.limit),
               );
             });
           },
@@ -532,6 +609,21 @@ export function registerWorkflowCli(
             return guarded(async () => {
               const context = requireContext(ctx);
               const runId = input.positionals["run-id"];
+
+              const worker = service.workers.views(ctx, {
+                projectId: context.projectId,
+                runId,
+              })[0];
+
+              if (worker)
+                return success({
+                  runId,
+                  stopped: await service.workers.control(ctx, {
+                    id: runId,
+                    action: "stop",
+                    revision: worker.revision,
+                  }),
+                });
               const run = service.get(runId);
 
               if (run === null || run.projectId !== context.projectId) {

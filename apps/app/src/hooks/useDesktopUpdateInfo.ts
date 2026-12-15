@@ -25,34 +25,33 @@ export function useDesktopUpdateInfo(): DesktopUpdateInfo {
   );
 
   useEffect(() => {
-    const api = getOmnyoDesktopInfo();
+    const api = desktopApi;
 
     if (api === null) {
       return;
     }
 
-    let mounted = true;
+    let awaitingSnapshot = true;
     void api
       .getInfo()
       .then((info) => {
+        if (!awaitingSnapshot) return;
         cachedDesktopInfoByApi.set(api, info);
-
-        if (mounted) {
-          setDesktopInfo(info);
-        }
+        setDesktopInfo(info);
       })
       .catch(() => undefined);
 
     const unsubscribe = api.onChange((info) => {
+      awaitingSnapshot = false;
       cachedDesktopInfoByApi.set(api, info);
       setDesktopInfo(info);
     });
 
     return () => {
-      mounted = false;
+      awaitingSnapshot = false;
       unsubscribe();
     };
-  }, []);
+  }, [desktopApi]);
 
   return { desktopApi, desktopInfo, isDesktop: desktopApi !== null };
 }

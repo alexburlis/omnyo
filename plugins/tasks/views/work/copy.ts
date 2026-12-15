@@ -10,21 +10,23 @@ export const WORK_STAGE_NAMES: Record<WorkStage, string> = {
   todo: "To do",
   in_progress: "In progress",
   in_review: "In review",
+  done: "Done",
   merged: "Merged",
-  live: "Live",
+  live: "Deployed",
 };
 
 export const WORK_STAGE_WINDOWED: ReadonlySet<WorkStage> = new Set([
+  "done",
   "merged",
   "live",
 ]);
 
-/** The Merged and Live window as a short note: "7 days", or nothing for All time. */
+/** The Merged and Deployed window as a short note: "7 days", or nothing for All time. */
 export function windowNote(windowDays: WorkWindowDays): string | null {
   return windowDays === null ? null : `${windowDays} days`;
 }
 
-/** A stage's name, with the window for Merged and Live: "Merged · 7 days". */
+/** A stage's name, with the window for Merged and Deployed: "Merged · 7 days". */
 export function stageLabel(
   stage: WorkStage,
   windowDays: WorkWindowDays,
@@ -41,6 +43,7 @@ const EMPTY_LANE: Record<Exclude<WorkStage, "merged" | "live">, string> = {
   todo: "Nothing queued.",
   in_progress: "No chats or branches under way.",
   in_review: "No pull requests waiting.",
+  done: "No completed tasks.",
 };
 
 export function emptyLaneLabel(
@@ -61,7 +64,7 @@ export const WORK_VIEW_LABELS: Record<WorkView, string> = {
   in_progress: "In progress",
   in_review: "In review",
   merged: "Merged",
-  live: "Live",
+  live: "Deployed",
   backlog: "Backlog",
   everything: "All items",
 };
@@ -103,7 +106,7 @@ export const WORK_DETAIL_COPY = {
 export const DEPLOY_SOURCE_COPY = {
   title: "Connect a deploy source",
   description:
-    "Work marks an item Live when a successful GitHub deployment includes its merge commit.",
+    "Work shows when a successful GitHub deployment included the merge commit.",
   repository: "Repository",
   repositoryPlaceholder: "owner/repo",
   environment: "Environment",
@@ -150,7 +153,7 @@ export const WORK_COPY = {
   groupNone: "None",
   milestone: "Milestone",
   project: "Project",
-  mergedAndLive: "Merged and Live",
+  mergedAndLive: "Merged and Deployed",
   sevenDays: "7 days",
   thirtyDays: "30 days",
   allTime: "All time",
@@ -202,7 +205,7 @@ export const WORK_COPY = {
   ghostLive: "Connect a deploy source to see what reached production",
   connect: "Connect",
   noDeploySource: "No deploy source",
-  notReleased: "Not released yet",
+  notReleased: "Deployment unknown",
   repositoryNotConnected: "Repository not connected",
   repositoryNotConnectedBody: "This repository isn't connected to Work.",
   memberRepositoryNotConnectedBody:
@@ -225,9 +228,9 @@ export const WORK_EVIDENCE_COPY = {
   merged: "merged",
   markedDone: "marked done",
   noDeploySignal: "no deploy signal",
-  notReleased: "not released yet",
+  notReleased: "deployment unknown",
   deployUnavailable: "deploy status unavailable",
-  live: "live",
+  live: "deployed",
   setByHand: "set by hand",
 };
 
@@ -270,7 +273,7 @@ export const movedLabel = (key: string, stage: WorkStage) =>
 
 export const moveMenuLabel = (key: string) => `Move ${key}`;
 
-/** A rail cell's or tab's name keeps the Merged and Live window even where the note is not shown. */
+/** A rail cell's or tab's name keeps the Merged and Deployed window even where the note is not shown. */
 export const railCellLabel = (
   stage: WorkStage,
   count: number,
@@ -291,7 +294,7 @@ export function laneSignalLabel(
     case "running":
       return `${count} running`;
     case "not_released":
-      return `${count} not released`;
+      return `${count} unverified`;
   }
 }
 

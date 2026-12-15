@@ -1,3 +1,4 @@
+import { createKnowledgeCore } from "../threads/knowledge-selection.js";
 import { deriveLocalCliAuthToken } from "@omnyo/config/local-auth";
 import { verifyBuiltinPluginArtifact } from "./builtin-plugin-artifacts.js";
 import {
@@ -55,6 +56,9 @@ import { createNodeOmnyoSdk, type OmnyoSdk } from "@omnyo/sdk";
 import {
   deletePluginHostGeneration,
   getInstalledPlugin,
+  getHost,
+  listProjectSourcesByProjectIds,
+  LOCAL_OWNER_USER_ID,
   getPluginArtifact,
   type PluginArtifactRow,
   getPluginHostGeneration,
@@ -87,6 +91,16 @@ import { readPluginManifest, type PluginManifest } from "./manifest.js";
 import { buildPluginProviderRegistration } from "../providers/plugin-provider-registration.js";
 import type { ProviderInstallRank } from "../providers/provider-registry.js";
 import { BUNDLED_PLUGINS } from "./builtin-registry.js";
+import { resourceAccessAllowed } from "../authz/index.js";
+import { activeBotGrantSession } from "../system/bot-access.js";
+import { createInvestigationService } from "../threads/pr-investigation-service.js";
+import { privateWorkerQuestions } from "../interactions/bot-worker-questions.js";
+import { createTeamBotCoordinator } from "../threads/team-bot-coordinator.js";
+import { createPrivateAskRuntime } from "../threads/private-ask.js";
+import {
+  createBotSourceRegistry,
+  notifyBotSuggestions,
+} from "./bot-source-registry.js";
 import { readPluginSettingsValuesSync } from "./plugin-settings.js";
 import type { PluginSecretStores } from "./plugin-secrets.js";
 import {
@@ -130,7 +144,10 @@ import type {
 } from "./plugin-service-internal.js";
 import { createKeyedLock } from "../lib/async-deduper.js";
 import { runEventLoopWork } from "../system/event-loop-work.js";
-import { abortPluginToolCallsForPlugin } from "./plugin-tool-calls.js";
+import {
+  nativeQuestionOrigin,
+  abortPluginToolCallsForPlugin,
+} from "./plugin-tool-calls.js";
 import { buildCachedPluginServer } from "./plugin-server-cache.js";
 import {
   createPluginRpcCallerRegistry,
@@ -518,6 +535,101 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     { status: PluginRuntimeStatus; detail: string | null }
   >();
 
+  const checkScope: import("@omnyo/plugin-sdk").BotSourceDirectory["checkScope"] =
+    ({ principalId, projectId, hostId, operation }) => {
+      const principal = { userId: principalId, role: "owner" as const };
+
+      if (
+        principalId !== LOCAL_OWNER_USER_ID ||
+        !resourceAccessAllowed(deps.db, {
+          principal,
+          kind: "project",
+          id: projectId,
+          action: "view",
+        })
+      )
+        return "workspace-policy";
+
+      if (
+        hostId === "coordinator" &&
+        (operation === "memory.read" || operation === "bot_access_list")
+      )
+        return "allowed";
+
+      if (
+        getHost(deps.db, hostId)?.ownerUserId !== principalId ||
+        !listProjectSourcesByProjectIds(deps.db, [projectId]).some(
+          (source) => source.hostId === hostId,
+        )
+      )
+        return "host-policy";
+
+      return deps.hub.getDaemonSessionIdForHost(hostId)
+        ? "allowed"
+        : "host-unavailable";
+    };
+
+  const botSources = createBotSourceRegistry({
+    ...(deps.botWorkspace && {
+      luna: { db: deps.db, workspace: deps.botWorkspace },
+    }),
+    knowledgeCore: {
+      ...createKnowledgeCore(deps.db),
+      privateCheck: (key) => investigations?.privateCheck(key) ?? null,
+    },
+    checkScope,
+    activeGrantSession: (principalId, sessionId) =>
+      activeBotGrantSession(deps.db, principalId, sessionId),
+    catalog: deps.bundledPlugins ?? BUNDLED_PLUGINS,
+    installed: (id) => getInstalledPlugin(deps.db, id),
+    active: (id) => {
+      const current = loaded.get(id);
+
+      return {
+        handle:
+          current &&
+          !current.stopping.signal.aborted &&
+          !stabilizingPluginIds.has(id)
+            ? current.handle
+            : undefined,
+        status: statuses.get(id)?.status,
+      };
+    },
+  });
+
+  const privateAsk = deps.privateAskDeps
+    ? createPrivateAskRuntime(deps.privateAskDeps, botSources)
+    : undefined;
+
+  if (privateAsk && deps.privateAskDeps)
+    deps.privateAskDeps.workerQuestions ??= privateWorkerQuestions(
+      deps.db,
+      botSources,
+      privateAsk.workerAnswers,
+    );
+
+  const teamBots =
+    deps.privateAskDeps && deps.botWorkspace
+      ? createTeamBotCoordinator(
+          deps.privateAskDeps,
+          deps.botWorkspace,
+          checkScope,
+          deps.teamBotExecution,
+          botSources,
+        )
+      : undefined;
+
+  const investigations:
+    | ReturnType<typeof createInvestigationService>
+    | undefined =
+    privateAsk && deps.privateAskDeps
+      ? createInvestigationService(
+          deps.privateAskDeps,
+          privateAsk,
+          botSources.prepareCheck,
+        )
+      : undefined;
+
   const devBuildProblems = new Map<
     string,
     Partial<Record<PluginDevBuildKind, string>>
@@ -666,6 +778,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     {
       user: ExperimentalPluginRpcCallerUser;
       membershipGeneration: number | null;
+      invokingThreadId?: string | undefined;
     }
   >();
 
@@ -697,7 +810,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     if (result.ok && user) resolvedDelegations.set(result.caller, user);
 
-    return result;
+    return result.ok && delegation?.invokingThreadId
+      ? { ...result, invokingThreadId: delegation.invokingThreadId }
+      : result;
   }
 
   function resolveRpcCallerUser(
@@ -2953,7 +3068,22 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     const githubApp = deps.githubApp?.forPlugin(row.id, row.source);
 
+    const registration = botSources.candidate(row, manifest);
+
     const handle = createPluginApi({
+      ...(registration.trusted && {
+        teamBots,
+        teamHandoffs: teamBots?.execution?.handoffs,
+        teamPoolRoute: teamBots?.execution?.poolRoute,
+        botSources: registration.directory,
+        privateAsk,
+        investigations,
+      }),
+      verifiedBuild: registration.verifiedBuild,
+      connectorReady: () =>
+        !stopping.signal.aborted &&
+        !stabilizingPluginIds.has(row.id) &&
+        statuses.get(row.id)?.status === "running",
       ...(githubApp && { githubApp }),
       pluginId: row.id,
       logger: deps.logger,
@@ -2975,7 +3105,13 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       rpcCaller: rpcCallers.issue(row.id),
       issueSdkCaller: (user, membershipGeneration) => {
         const credential = rpcCallers.issue(row.id);
-        delegatedCallers.set(credential.token, { user, membershipGeneration });
+        delegatedCallers.set(credential.token, {
+          user,
+          membershipGeneration,
+          invokingThreadId: registration.verifiedBuild()
+            ? nativeQuestionOrigin(row.id)
+            : undefined,
+        });
 
         return {
           token: credential.token,
@@ -2994,8 +3130,24 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
             ? { kind: "users", userIds: options.userIds }
             : { kind: "owner" },
         );
+
+        if (
+          registration.trusted &&
+          isEvidenceSource(row.id) &&
+          (!options?.userIds || options.userIds.includes("local-owner")) &&
+          [
+            "private-checks-changed",
+            "data-changed",
+            "work:changed",
+            "projects:changed",
+            "tasks:changed",
+          ].includes(channel)
+        )
+          notifyBotSuggestions(deps.hub);
       },
       settingsChanged: () => {
+        if (registration.trusted && isEvidenceSource(row.id))
+          notifyBotSuggestions(deps.hub);
         deps.onSettingsChanged?.(row.id);
         settingsChanged();
       },
@@ -3248,6 +3400,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       await pluginCodeContext.run(row.id, () =>
         runFactoryTimeBoxed(factory as (api: PluginApi) => unknown, handle.api),
       );
+      registration.bind(handle, serverEntry.digest);
     } catch (error) {
       for (const rollback of rollbackGenerations.reverse()) rollback();
       await discardCandidate(plugin);
@@ -3369,6 +3522,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     needsConfiguration.delete(row.id);
     agentToolProblems.delete(row.id);
     handle.activate();
+
+    if (registration.trusted && isEvidenceSource(row.id))
+      notifyBotSuggestions(deps.hub);
     const now = Date.now();
     const previousSchedules = listPluginSchedules(deps.db, row.id);
     prunePluginSchedules(
@@ -3493,6 +3649,10 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     } else disposalFailures.delete(id);
   }
 
+  function isEvidenceSource(id: string) {
+    return id === "tasks" || id === "workspace-github";
+  }
+
   async function disposeOne(id: string, strict = false): Promise<void> {
     await disposeLoaded(id, "stop", strict);
   }
@@ -3517,6 +3677,8 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     }
 
     loaded.delete(id);
+
+    if (!shuttingDown && isEvidenceSource(id)) notifyBotSuggestions(deps.hub);
     clearPluginThreadEventsSlots(plugin);
 
     try {
@@ -3663,6 +3825,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     wireLookup,
     withArtifactLock,
     withLifecycleLock,
+    teamBots,
     withPluginOperationLock,
   };
 }

@@ -50,10 +50,12 @@ describe("callPluginRpc", () => {
       "/api/v1/plugins/my%20plugin/rpc/listIssues",
       expect.objectContaining({
         method: "POST",
-        headers: { "content-type": "application/json" },
         body: JSON.stringify({ q: "open" }),
       }),
     );
+    const headers = new Headers(fetchImpl.mock.calls[0]?.[1]?.headers);
+    expect(headers.get("content-type")).toBe("application/json");
+    expect(headers.get("x-omnyo-app-surface")).toBe("web");
   });
 
   it.each(["headers", "body"])(

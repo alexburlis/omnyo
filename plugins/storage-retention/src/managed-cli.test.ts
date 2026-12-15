@@ -1,4 +1,8 @@
-import { cliCommand, defineCli } from "@omnyo/plugin-sdk";
+import {
+  cliCommand,
+  defineCli,
+  PLUGIN_CLI_OUTPUT_MAX_BYTES,
+} from "@omnyo/plugin-sdk";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
 import { expect, it } from "vitest";
 import { managedCliCommands } from "./managed-cli.js";
@@ -43,7 +47,7 @@ function fixture() {
     }),
   );
 
-  return { host, requests };
+  return { host, requests, state };
 }
 
 it("uses account administrative exact references while ignoring forwarded CLI thread identity for owner decisions", async () => {
@@ -262,5 +266,29 @@ it("requires policy preview compare-and-set and accepts only exact bounded purge
     ).toBe(1);
   } finally {
     await f.host.harness.dispose();
+  }
+});
+
+it("keeps every inventory row when indentation exceeds the CLI byte limit", async () => {
+  const { host, state } = fixture();
+
+  try {
+    state.failures = Array.from({ length: 1000 }, (_, i) => ({
+      hostId: "host_" + i,
+      message: "é".repeat(500),
+    }));
+    expect(Buffer.byteLength(JSON.stringify(state, null, 2))).toBeGreaterThan(
+      PLUGIN_CLI_OUTPUT_MAX_BYTES,
+    );
+
+    const result = await host.harness.runCli(["managed", "list"]);
+    expect(result.exitCode).toBe(0);
+    const stdout = result.stdout ?? "";
+    expect(Buffer.byteLength(stdout)).toBeLessThanOrEqual(
+      PLUGIN_CLI_OUTPUT_MAX_BYTES,
+    );
+    expect(JSON.parse(stdout)).toEqual(state);
+  } finally {
+    await host.harness.dispose();
   }
 });

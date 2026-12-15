@@ -7,7 +7,7 @@ import {
   HISTORY_OFFER,
   HISTORY_ROUTE,
   RESPONSES_ROUTE,
-} from "@omnyo/tunnel-client/history";
+} from "./history.js";
 import { createHmac } from "node:crypto";
 import Database from "better-sqlite3";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";

@@ -30,6 +30,7 @@ export default function plugin(api: PluginApi) {
   });
 
   api.providers.register({
+    experimental_bridgeOptions: { terminalContinuations: [] },
     id: "codex",
     displayName: "Codex",
     icon: "./icons/codex.svg",

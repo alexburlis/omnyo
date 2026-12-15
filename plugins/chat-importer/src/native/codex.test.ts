@@ -36,6 +36,7 @@ const RECENT = NOW_MS - 3 * HOUR_MS;
 
 function scan(days = 2) {
   return scanNativeChats(home.environment(), {
+    exclusions: [],
     days,
     nowMs: NOW_MS,
     resolvePaths: [],
@@ -43,7 +44,26 @@ function scan(days = 2) {
 }
 
 describe("Codex scan", () => {
-  it("keeps interactive CLI and IDE chats and counts every excluded kind", async () => {
+  it("omits a renamed transcript even when its metadata would identify a managed chat", async () => {
+    const original = await writeSimpleCodexChat(home.codexHome, {
+      id: "hidden",
+      cwd: home.workDir,
+      startAt: RECENT,
+      lastAt: RECENT,
+      prompt: "protected",
+      meta: { originator: "omnyo" },
+    });
+
+    await fs.rename(
+      original,
+      original.replace("hidden.jsonl", "renamed.jsonl"),
+    );
+    const result = await scan();
+    expect(result.chats).toEqual([]);
+    expect(result.dropped).toEqual([]);
+  });
+
+  it("keeps interactive CLI and IDE chats and counts only readable identities", async () => {
     const chat = (
       id: string,
       meta: Parameters<typeof writeSimpleCodexChat>[1]["meta"] = {},
@@ -101,7 +121,6 @@ describe("Codex scan", () => {
       { providerId: "codex", reason: "omnyo-session", count: 4 },
       { providerId: "codex", reason: "scripted-session", count: 2 },
       { providerId: "codex", reason: "subagent-session", count: 2 },
-      { providerId: "codex", reason: "unreadable", count: 1 },
     ]);
     expect(result.chats[0]).toMatchObject({
       providerId: "codex",
@@ -301,6 +320,7 @@ describe("Codex scan", () => {
     });
 
     const read = await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "codex",
       sourcePath: result.chats[0]?.sourcePath ?? "",
       sourceProviderThreadId: id,
@@ -348,6 +368,7 @@ describe("Codex scan", () => {
     );
 
     const read = await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "codex",
       sourcePath: forkedPath,
       sourceProviderThreadId: "forked",
@@ -454,6 +475,7 @@ describe("Codex readChat", () => {
     const sourcePath = await writeTranscript();
 
     const read = await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "codex",
       sourcePath,
       sourceProviderThreadId: id,
@@ -552,6 +574,7 @@ describe("Codex readChat", () => {
 
     await expect(
       readNativeChat(home.environment(), {
+        exclusions: [],
         providerId: "codex",
         sourcePath,
         sourceProviderThreadId: "someone-else",
@@ -559,6 +582,7 @@ describe("Codex readChat", () => {
     ).rejects.toThrow(/does not belong/);
     await expect(
       readNativeChat(home.environment(), {
+        exclusions: [],
         providerId: "codex",
         sourcePath: outside,
         sourceProviderThreadId: id,
@@ -566,6 +590,7 @@ describe("Codex readChat", () => {
     ).rejects.toThrow(/not inside/);
     await expect(
       readNativeChat(home.environment(), {
+        exclusions: [],
         providerId: "codex",
         sourcePath: path.join(
           home.codexHome,
@@ -578,6 +603,7 @@ describe("Codex readChat", () => {
       }),
     ).rejects.toThrow(/not inside/);
     await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "codex",
       sourcePath,
       sourceProviderThreadId: id,
@@ -626,6 +652,7 @@ describe("Codex readChat", () => {
     );
 
     const read = await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "codex",
       sourcePath,
       sourceProviderThreadId: mixedId,
@@ -680,6 +707,7 @@ describe("Codex readChat", () => {
     );
 
     const read = await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "codex",
       sourcePath,
       sourceProviderThreadId: "failed",
@@ -727,6 +755,7 @@ describe("Codex readChat", () => {
     );
 
     const read = await readNativeChat(home.environment(), {
+      exclusions: [],
       providerId: "codex",
       sourcePath,
       sourceProviderThreadId: "huge",

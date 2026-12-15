@@ -161,6 +161,27 @@ async function reconcileTrackedThreads(
   api: PluginApi,
   store: TasksApiStore,
 ): Promise<void> {
+  const team = api.experimental_team;
+
+  if (team) {
+    const missing = store.database
+      .prepare<[], { id: string }>(`
+      SELECT DISTINCT t.thread_id AS id FROM task_threads t
+      WHERE t.live_status <> 'completed'
+      AND NOT EXISTS (SELECT 1 FROM task_bot_attempts a WHERE a.thread_id=t.thread_id)
+      AND NOT work_thread_visible(t.thread_id)`)
+      .all()
+      .filter(({ id }) => team.getThreadOwnerUserId(id) === null)
+      .map(({ id }) => id);
+
+    if (missing.length) {
+      store.database
+        .prepare(`UPDATE task_threads SET live_status='completed', updated_at=?
+        WHERE live_status <> 'completed' AND thread_id IN (SELECT value FROM json_each(?))`)
+        .run(new Date().toISOString(), JSON.stringify(missing));
+    }
+  }
+
   const nonTerminalThreads = trackedThreads(store).filter(
     (thread) => !TERMINAL_LIVE_STATUSES.has(thread.liveStatus),
   );

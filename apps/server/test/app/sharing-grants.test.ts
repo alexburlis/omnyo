@@ -1,3 +1,9 @@
+import {
+  resourceAccessAllowed,
+  listGrantedResourceIds,
+} from "../../src/services/authz/index.js";
+import { assertRetirableThreads } from "../../src/services/threads/thread-read-access.js";
+import { mayReceiveThreadCallback } from "@omnyo/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import {
@@ -9,6 +15,9 @@ import {
   createProject,
   createThread,
   getResourceGrant,
+  countThreads,
+  listThreadMentionRowsByIds,
+  listThreadsWithPendingInteractionState,
   getTeamMember,
   listAuditEvents,
   listTeamMembers,
@@ -44,6 +53,7 @@ describe("resource sharing HTTP", () => {
   beforeEach(() => {
     db = createConnection(":memory:");
     migrate(db);
+
     const host = upsertHost(db, noopNotifier, { name: "Fixture" });
 
     const { project } = createProject(db, noopNotifier, {
@@ -115,6 +125,50 @@ describe("resource sharing HTTP", () => {
     permission: "comment",
   });
 
+  it("suppresses existing grants, expansion, callbacks and whole-tree cleanup for private homes", async () => {
+    const address = "/grants/thread/" + threadId;
+    expect(
+      (await request(app, address, "POST", userGrant(memberGeneration))).status,
+    ).toBe(200);
+    const reader = { userId: "member", role: "member" as const };
+
+    const input = {
+      principal: reader,
+      kind: "thread" as const,
+      id: threadId,
+      action: "view" as const,
+    };
+
+    expect(resourceAccessAllowed(db, input)).toBe(true);
+    db.$client
+      .prepare(
+        "UPDATE threads SET protection_scope_json=?,protection_digest=? WHERE id=?",
+      )
+      .run('{"audience":"private"}', "scope", threadId);
+    expect(resourceAccessAllowed(db, input)).toBe(false);
+    expect(listGrantedResourceIds(db, input)).toEqual([]);
+    expect(
+      listThreadMentionRowsByIds(db, [threadId, otherThreadId], "creator").map(
+        (r) => r.id,
+      ),
+    ).toEqual([otherThreadId]);
+    expect(countThreads(db, { ownerUserId: "creator" }).total).toBe(1);
+    expect(
+      listThreadsWithPendingInteractionState(db, {
+        ownerUserId: "creator",
+      }).map((row) => row.id),
+    ).toEqual([otherThreadId]);
+    expect(
+      (await request(app, address, "POST", userGrant(memberGeneration))).status,
+    ).toBe(403);
+    expect(mayReceiveThreadCallback(db, threadId, otherThreadId)).toBe(false);
+    expect(() =>
+      assertRetirableThreads(db, [{ id: otherThreadId }, { id: threadId }]),
+    ).toThrow();
+    expect(() =>
+      assertRetirableThreads(db, [{ id: otherThreadId }]),
+    ).not.toThrow();
+  });
   it("restricts management and audit to the resource owner, including against workspace admins", async () => {
     for (const actor of [
       { userId: "admin", role: "admin" },

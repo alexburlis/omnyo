@@ -1,6 +1,11 @@
 import type { JsonObject, JsonValue, StateDefinition } from "../contracts/definition.js";
 import type { ExecutionPrincipal } from "./principal.js";
 
+export type StartHome =
+  | { kind: "new"; title: string | null }
+  | { kind: "thread"; threadId: string }
+  | { kind: "none" };
+
 export type ActionState = Extract<StateDefinition, { kind: "agent" | "command" }>;
 
 export interface ActionInvocation {
@@ -68,6 +73,16 @@ export interface StateMachineAdapter {
     projectId: string;
     environmentId: string;
   }): Promise<{ persistent: boolean }>;
+  claimGithubStart?(input: {
+    machineId: string;
+    versionId: string;
+    environmentId: string;
+    projectId: string;
+    instanceId: string;
+    requestId: string;
+    home: StartHome;
+    context: JsonObject;
+  }): Promise<{ runId: string }>;
   createHomeThread(input: HomeThreadRequest): Promise<{ threadId: string }>;
   homeThreadProblem(input: {
     projectId: string;

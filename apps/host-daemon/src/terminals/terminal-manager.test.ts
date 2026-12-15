@@ -1999,3 +1999,69 @@ it("workspace identity admission excludes terminal opens and refuses live termin
     harness.manager.dispose();
   }
 });
+
+it.each([true, false])(
+  "retains a writer receipt only for observed PTY exit (observed %s)",
+  async (observed) => {
+    const h = createHarnessWithShell({
+      resolveShell: async () => {
+        throw new Error("Cannot start a shell");
+      },
+    });
+
+    const writer = {
+      operationId: "021fb028-6d10-4d42-a144-497a907826ab",
+      generation: 1,
+    };
+
+    const terminalId = "native-terminal";
+    await h.manager.handleMessage({
+      type: "terminal.open",
+      contributedEnv: [],
+      writer,
+      requestId: "start",
+      terminalId,
+      threadId: "thr-1",
+      target: {
+        kind: "workspace",
+        environmentId: "env-1",
+        workspaceContext: { workspacePath: "/tmp/terminal-workspace" },
+      },
+      cols: 100,
+      rows: 30,
+      start: {
+        mode: "argv",
+        argv: ["disposable-cli", "resume", "private-marker"],
+      },
+    });
+    const launched = h.adapter.spawned[0]!;
+    expect(launched.args).toMatchObject({
+      file: "disposable-cli",
+      args: ["resume", "private-marker"],
+    });
+    expect(JSON.stringify(h.messages)).not.toContain("private-marker");
+    expect(await h.manager.foreground(terminalId)).toEqual({
+      state: "busy",
+      command: null,
+    });
+    await attachTerminal(h, { terminalId, requestId: "attach" });
+    expect(h.messages.at(-1)).toMatchObject({
+      type: "terminal.replay",
+      liveWriter: writer,
+    });
+
+    if (observed) launched.pty.emitExit(0);
+    else await h.manager.shutdownAll();
+    await vi.waitFor(() =>
+      expect(h.messages.some((m) => m.type === "terminal.exited")).toBe(true),
+    );
+    const exit = h.messages.find((m) => m.type === "terminal.exited");
+    expect(exit?.observedExit).toEqual(observed ? writer : undefined);
+    await attachTerminal(h, { terminalId, requestId: "history" });
+    const last = h.messages.at(-1);
+    expect(
+      last?.type === "terminal.replay" ? last.observedExit : undefined,
+    ).toEqual(observed ? writer : undefined);
+    expect(h.adapter.spawned).toHaveLength(1);
+  },
+);

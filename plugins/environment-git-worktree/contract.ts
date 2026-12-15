@@ -65,7 +65,18 @@ const missingRegistrationProof = z.object({
   registration: z.string(),
 });
 
+import {
+  repositoryRequestSchema,
+  repositoryResultSchema,
+} from "@omnyo/plugin-sdk/environment-provider";
+
+export { repositoryRequestSchema };
+
 export const worktreeHostContract = defineRpcContract({
+  repository: {
+    input: repositoryRequestSchema,
+    output: repositoryResultSchema,
+  },
   reclaimWorktreeStorage: {
     input: z
       .object({

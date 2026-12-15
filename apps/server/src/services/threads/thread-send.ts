@@ -1,4 +1,8 @@
+import { assertOrdinaryThread } from "./bot-guard.js";
+import { checkWorkAttempt } from "./work-assignments.js";
+import { writerBusy } from "../terminals/native-writer.js";
 import {
+  nativeWriterHeld,
   getEnvironment,
   getThread,
   requireThreadLifecycleEventApplied,
@@ -171,7 +175,9 @@ interface SendThreadMessageQueueRequestResult {
 }
 
 export interface SendThreadMessageTransactionPreflight {
-  (args: SendThreadMessageTransactionPreflightArgs): void;
+  (
+    args: SendThreadMessageTransactionPreflightArgs,
+  ): void | { retryQueuedMessageId: string };
 }
 
 interface SendThreadMessageQueueRequest {
@@ -467,8 +473,12 @@ function appendAndQueueSendThreadMessageInTransaction({
 
   const request = db.transaction(
     (tx) => {
+      assertOrdinaryThread(tx, thread.id);
+
+      if (nativeWriterHeld(tx, [thread.id], true)) writerBusy();
       assertThreadHostAcceptsWork(tx, thread, undefined, hub);
-      beforeAppendInTransaction?.({
+
+      const preflight = beforeAppendInTransaction?.({
         kind: "turn",
         requestId,
         tx,
@@ -514,6 +524,7 @@ function appendAndQueueSendThreadMessageInTransaction({
           threadId: thread.id,
           requestSequence: appended.sequence,
           conversation: maintenanceBasis,
+          ...preflight,
         });
       }
 
@@ -553,6 +564,10 @@ export async function sendThreadMessage(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: SendThreadMessageArgs,
 ): Promise<void> {
+  assertOrdinaryThread(deps.db, args.thread.id);
+
+  if (nativeWriterHeld(deps.db, [args.thread.id], true)) writerBusy();
+
   if (isStandaloneBuiltinClearCommand(args.payload.input)) {
     const beforeAppendInTransaction = args.beforeAppendInTransaction;
     await clearThreadContext(deps, {
@@ -640,7 +655,7 @@ async function sendThreadMessageWithoutContextClear(
     acceptance,
   ) => {
     const { tx } = acceptance;
-    args.beforeAppendInTransaction?.(acceptance);
+    const preflight = args.beforeAppendInTransaction?.(acceptance);
 
     if (deferredFirstTurnContext) {
       requireDeferredFirstTurnContextCurrent(tx, {
@@ -648,6 +663,8 @@ async function sendThreadMessageWithoutContextClear(
         threadId: thread.id,
       });
     }
+
+    return preflight;
   };
 
   const preparedAttachmentInputs = args.preparation?.attachmentInputs;
@@ -867,11 +884,15 @@ async function sendThreadMessageWithoutContextClear(
         }
       : await prepareReadyThreadTurnCommand(deps, commandArgs);
 
+    checkWorkAttempt(deps.db, thread.id);
+
     const queuedRequest = appendAndQueueSendThreadMessageInTransaction({
       ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),
       beforeAppendInTransaction: (acceptance) => {
-        beforeAppendInTransaction(acceptance);
+        const preflight = beforeAppendInTransaction(acceptance);
         ensureThreadCanStartRequest(thread);
+
+        return preflight;
       },
       db: deps.db,
       hub: deps.hub,
@@ -986,6 +1007,8 @@ async function sendThreadMessageWithoutContextClear(
     preparedCommand,
     requestId,
   });
+
+  checkWorkAttempt(deps.db, thread.id);
 
   const queuedRequest = appendAndQueueSendThreadMessageInTransaction({
     ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),

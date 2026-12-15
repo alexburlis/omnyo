@@ -5,6 +5,7 @@ import {
   OMNYO_DESKTOP_SHOW_CONTEXT_MENU_CHANNEL,
   omnyoDesktopInstallUpdateOptionsSchema,
   type OmnyoDesktopInstallUpdateOptions,
+  omnyoDesktopBrowserCookieSyncStatusSchema,
   omnyoDesktopBrowserEvaluateResultSchema,
   omnyoDesktopBrowserFindResultSchema,
   omnyoDesktopBrowserOpenTabRequestSchema,
@@ -44,10 +45,10 @@ import { DESKTOP_NOTIFICATION_DELIVER_CHANNEL } from "./desktop-notifications-ip
 import { OMNYO_DESKTOP_SET_ATTENTION_CHANNEL } from "./desktop-attention-ipc.js";
 import {
   TAKE_WORKFLOW_IMPORT_CHANNEL,
+  READ_ORCA_ROLE_CHANNEL,
   WORKFLOW_IMPORT_READY_CHANNEL,
 } from "./workflow-import-ipc.js";
 import {
-  desktopBrowserCookieSyncStatusSchema,
   desktopBrowserImportOutcomeSchema,
   desktopBrowserImportSelectionSchema,
   desktopBrowserImportSourceSchema,
@@ -231,7 +232,11 @@ function applyDesktopWindowStatePayload(
 
 async function invokeDesktopInfo(channel: string): Promise<OmnyoDesktopInfo> {
   try {
+    const before = currentInfo;
     const payload: unknown = await ipcRenderer.invoke(channel);
+
+    if (channel === OMNYO_DESKTOP_GET_INFO_CHANNEL && currentInfo !== before)
+      return currentInfo;
 
     return applyDesktopInfoPayload(payload) ?? currentInfo;
   } catch {
@@ -492,18 +497,18 @@ const omnyoBrowserApi: OmnyoDesktopBrowserApi = {
   cookieSyncStatus: () =>
     invokeParsed(
       OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_STATUS_CHANNEL,
-      desktopBrowserCookieSyncStatusSchema,
+      omnyoDesktopBrowserCookieSyncStatusSchema,
     ),
   configureCookieSync: (source) =>
     invokeParsed(
       OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_CONFIGURE_CHANNEL,
-      desktopBrowserCookieSyncStatusSchema,
+      omnyoDesktopBrowserCookieSyncStatusSchema,
       source,
     ),
   runCookieSync: () =>
     invokeParsed(
       OMNYO_DESKTOP_BROWSER_COOKIE_SYNC_RUN_CHANNEL,
-      desktopBrowserCookieSyncStatusSchema,
+      omnyoDesktopBrowserCookieSyncStatusSchema,
     ),
   openFullDiskAccessSettings: sendChannel(
     OMNYO_DESKTOP_BROWSER_OPEN_FULL_DISK_ACCESS_SETTINGS_CHANNEL,
@@ -532,6 +537,17 @@ const omnyoBrowserApi: OmnyoDesktopBrowserApi = {
 
 const omnyoDesktopApi: OmnyoDesktopApi = {
   browser: omnyoBrowserApi,
+  readOrcaRole: (selectionId) =>
+    invokeParsed(
+      READ_ORCA_ROLE_CHANNEL,
+      z
+        .strictObject({
+          selectionId: z.uuid(),
+          text: z.string().max(256 * 1024),
+        })
+        .nullable(),
+      selectionId,
+    ),
   takeWorkflowImport: () =>
     invokeParsed(
       TAKE_WORKFLOW_IMPORT_CHANNEL,

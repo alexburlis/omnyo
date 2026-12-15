@@ -1,3 +1,4 @@
+import { isPrivateBotThread } from "@omnyo/db";
 import {
   createBotOwnerDialog,
   type BotOwnerDialog,
@@ -94,6 +95,7 @@ import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import type { ServerAppDeps } from "./types.js";
 import { ApiError, createServerErrorHandler } from "./errors.js";
+import { registerRepositoryMemberRoutes } from "./routes/repository-members.js";
 import { registerEnvironmentRoutes } from "./routes/environments.js";
 import { registerGrantRoutes } from "./routes/grants.js";
 import { registerFileRoutes } from "./routes/files.js";
@@ -326,6 +328,7 @@ export interface ServerMoveAppOptions {
 }
 
 interface CreateAppOptions {
+  teamBotExecution?: import("./services/threads/team-bot-coordinator.js").TeamBotExecution;
   botOwnerDialog?: BotOwnerDialog | null;
   appArtifactService?: OmnyoAppArtifactService;
   localAuthToken?: string;
@@ -992,6 +995,7 @@ export function createApp(
 
   registerThreadWorkRevisions(deps.db, deps.hub);
 
+  deps.hub.setPrivateThreadResolver((id) => isPrivateBotThread(deps.db, id));
   deps.hub.setResourceAccessResolver(
     (principal, kind, id) =>
       resourceAccessAllowed(deps.db, { principal, kind, id, action: "view" }),
@@ -2081,6 +2085,11 @@ export function createApp(
   registerMachineGitProvider(deps.db, githubApp);
 
   const pluginService = createPluginService({
+    privateAskDeps: deps,
+    botWorkspace: botAccess.ownerKey,
+    ...(options?.teamBotExecution && {
+      teamBotExecution: options.teamBotExecution,
+    }),
     githubApp,
     machineEnrollments: getMachineEnrollmentService(deps),
     db: deps.db,
@@ -2345,6 +2354,8 @@ export function createApp(
 
   publicApi.post("/system/bot-access", botAccess.handle);
   publicApi.use("/plugins/*", botAccess.plugins);
+  publicApi.use("/threads/:id/attention", botAccess.plugins);
+  publicApi.use("/thread-attention", botAccess.plugins);
   registerProjectRoutes(publicApi, deps);
   registerPromptHistoryRoutes(publicApi, deps);
   registerThreadSectionRoutes(publicApi, deps);
@@ -2356,6 +2367,7 @@ export function createApp(
   registerTerminalRoutes(publicApi, deps);
   registerPreviewRoutes(publicApi, deps);
   registerEnvironmentRoutes(publicApi, deps);
+  registerRepositoryMemberRoutes(publicApi, deps);
 
   let routeDepsRef: ServerAppDeps | null = null;
 

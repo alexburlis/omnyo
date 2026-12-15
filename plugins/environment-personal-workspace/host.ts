@@ -11,6 +11,7 @@ import {
   PersonalWorkspacePathError,
   resolveWorkspacePath,
 } from "./host/paths.js";
+import { provisionEmpty, retireEmpty } from "./host/protected-empty.js";
 import { removeTree } from "./host/remove-tree.js";
 
 async function inspectTarget(
@@ -56,6 +57,16 @@ export function createPersonalWorkspaceHostEntry() {
   return experimental_defineHostEntry({
     contract: personalWorkspaceHostContract,
     handlers: {
+      protectedEmpty({ key, previous }, context) {
+        return provisionEmpty(
+          context.experimental_paths.dataDir,
+          key,
+          previous,
+        );
+      },
+      retireProtectedEmpty({ key, previous }, context) {
+        return retireEmpty(context.experimental_paths.dataDir, key, previous);
+      },
       async createWorkspace(input, context) {
         const target = resolveWorkspacePath({
           dataDir: context.experimental_paths.dataDir,

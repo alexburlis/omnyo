@@ -128,6 +128,44 @@ describe("workflow native wire guard", () => {
   ])("refuses foreign model or instructions before inference", async (body) => {
     await expect(workflowRequest(request(body), input)).rejects.toThrow();
   });
+  it("rejects tool requests and nested calls during maintenance", async () => {
+    const job: PoolWorkflowInput = {
+      ...input,
+      maintenance: {
+        purpose: "ranking",
+        route: "pool",
+        accountId: crypto.randomUUID(),
+        accountRevision: "a".repeat(64),
+        attemptId: input.attemptId,
+        slotId: "slot",
+        manifestDigest: "b".repeat(64),
+        promptDigest: "c".repeat(64),
+      },
+    };
+
+    await expect(
+      workflowRequest(request({ ...codexBody, tool_choice: "required" }), job),
+    ).rejects.toThrow();
+
+    for (const item of [
+      { type: "web_search_call" },
+      { type: "mcp_call" },
+      { tool_calls: [{ name: "shell" }] },
+    ]) {
+      const prefix =
+        "data: " +
+        JSON.stringify({ type: "response.output_item.added", item }) +
+        "\n\n";
+
+      await expect(
+        workflowResponse(
+          stream(prefix + syntheticStream("codex")),
+          job,
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow("tool_call");
+    }
+  });
   it("accepts a complete Codex text stream", async () => {
     const wire = syntheticStream("codex");
     expect(
