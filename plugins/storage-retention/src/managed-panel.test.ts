@@ -537,3 +537,24 @@ it("offers renewed review for a quarantined native grant without allowing purge 
     expect(request).toHaveBeenCalledWith({ action: "review", ...exact(item) }),
   );
 });
+
+it("previews changing only the quarantine scope without applying it", async () => {
+  const { page, open, request } = fixture();
+  await open();
+  fireEvent.click(
+    page.getByRole("switch", {
+      name: "Separate quarantine budget per machine",
+    }),
+  );
+  fireEvent.click(page.getByRole("button", { name: "Preview policy change" }));
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith({
+      action: "policy-preview",
+      policy: expect.objectContaining({
+        budgetScope: "machine",
+        automaticExpiry: false,
+      }),
+    }),
+  );
+  expect(request).toHaveBeenCalledTimes(1);
+});

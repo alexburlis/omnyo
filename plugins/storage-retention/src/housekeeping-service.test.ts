@@ -1,3 +1,5 @@
+import { cliCommand, defineCli } from "@omnyo/plugin-sdk";
+import { housekeepingCliCommands } from "./housekeeping-cli.js";
 import fs from "node:fs/promises";
 import { scratchDirectory } from "./managed-test-fixture.js";
 import { afterEach, expect, it } from "vitest";
@@ -5,7 +7,11 @@ import {
   createFakePluginHost,
   makeHostResponse,
 } from "@omnyo/plugin-sdk/testing";
-import { createHousekeepingService } from "./housekeeping-service.js";
+import {
+  createHousekeepingService,
+  describeBlockedScratch,
+  summarizeCleanup,
+} from "./housekeeping-service.js";
 import { createHousekeepingHost } from "./housekeeping-host.js";
 import {
   defaultHousekeepingBudget,
@@ -37,6 +43,7 @@ async function fixture(
     loseTempReceipt?: boolean;
     slowCachePreview?: boolean;
     slowManaged?: boolean;
+    machine?: boolean;
     managedFailures?: { hostId: string; message: string }[];
     lostStartResponse?: boolean;
     gated?: boolean;
@@ -233,7 +240,21 @@ async function fixture(
 
     if (options.slowManaged) clock += 20_000;
 
-    return { failures: options.managedFailures ?? [] };
+    return {
+      failures: options.managedFailures ?? [],
+      ...(options.machine
+        ? {
+            policy: {
+              revision: 1,
+              mode: "owner-approved" as const,
+              automaticExpiry: true,
+              expiryEnabledAt: 1,
+              quarantineBudgetBytes: 4096,
+              budgetScope: "machine" as const,
+            },
+          }
+        : {}),
+    };
   };
 
   let service = createHousekeepingService(host.api, {
@@ -655,4 +676,118 @@ it("admits cache cleanup before independent scratch reconciliation can consume a
     }),
   );
   expect(f.counts().managed).toBe(1);
+});
+
+it("isolates offline peers and counts each terminal apply once", async () => {
+  const f = await fixture({
+    machine: true,
+    managedFailures: [{ hostId: "host_offline", message: "offline" }],
+  });
+
+  await f.service.run({
+    hostId: "host_test",
+    budget: { ...defaultHousekeepingBudget },
+  });
+  await f.closed;
+  const run = (await f.service.status()).hosts[0]!.lastRun!;
+  expect(run.stages.find((s) => s.name === "managed-scratch")?.state).toBe(
+    "complete",
+  );
+  const first = (await f.service.health())[0]!;
+  expect(first.runId).toBe(run.id);
+  expect(first.issues).toEqual([]);
+
+  const deferred = summarizeCleanup("host_test", {
+    ...run,
+    id: "adapter-deferred",
+    registrationRevision: 1,
+    stages: [
+      {
+        name: "local-policy",
+        state: "deferred",
+        reason: "Time limit",
+        items: 0,
+        bytes: 0,
+      },
+    ],
+  });
+
+  expect(deferred?.issues).toEqual([
+    { name: "local-policy", reason: "Time limit", runs: 1 },
+  ]);
+
+  const blocked = {
+    ...run,
+    id: "second",
+    stages: [
+      {
+        name: "worktrees",
+        state: "held" as const,
+        reason: "busy",
+        items: 0,
+        bytes: null,
+      },
+    ],
+  };
+
+  const second = summarizeCleanup("host_test", blocked, first)!;
+  expect(second.issues[0]?.runs).toBe(1);
+  expect(summarizeCleanup("host_test", blocked, second)).toBe(second);
+  expect(
+    summarizeCleanup(
+      "host_test",
+      { ...blocked, id: "preview", mode: "preview" },
+      second,
+    ),
+  ).toBe(second);
+
+  const third = summarizeCleanup(
+    "host_test",
+    { ...blocked, id: "third" },
+    second,
+  )!;
+
+  expect(third.issues[0]?.runs).toBe(2);
+  expect(third.unmeasured).toBe(true);
+  expect(third.lastRemovalAt).toBe(first.lastRemovalAt);
+  expect(
+    summarizeCleanup("host_test", { ...run, id: "recovered" }, third)?.issues,
+  ).toEqual([]);
+});
+
+it("excludes vanished payloads from the recorded size of blocked scratch", () => {
+  const message = describeBlockedScratch([
+    { hold: { code: "path-missing" }, snapshot: { logicalBytes: 100000 } },
+    { hold: { code: "path-missing" }, snapshot: { logicalBytes: 200000 } },
+    { hold: { code: "coordinator-hold" }, snapshot: { logicalBytes: 180 } },
+  ]);
+
+  expect(message).toContain("3 approved allocations held");
+  expect(message).toContain(
+    "2 missing paths excluded from 180 recorded logical bytes",
+  );
+  expect(describeBlockedScratch([])).toBe("");
+});
+
+it("reads saved cleanup health via the CLI without probing any machine or starting cleanup", async () => {
+  const f = await fixture();
+  f.host.api.cli.register(
+    defineCli({
+      name: "storage",
+      summary: "Storage",
+      root: cliCommand({
+        summary: "Help",
+        run: ({ help }) => ({ exitCode: 0, stdout: help }),
+      }),
+      commands: housekeepingCliCommands(f.service),
+    }),
+  );
+
+  const args = ["housekeeping", "health"];
+  const result = await f.host.harness.runCli(args);
+  expect(result.exitCode).toBe(0);
+  expect(JSON.parse(result.stdout ?? "")).toEqual([]);
+  expect((await f.host.harness.runCli([...args, "--yes"])).exitCode).toBe(1);
+  expect(f.calls).toEqual([]);
+  expect(f.counts()).toEqual({ recoveries: 0, inspections: 0, managed: 0 });
 });

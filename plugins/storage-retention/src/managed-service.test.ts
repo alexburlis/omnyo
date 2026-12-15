@@ -1889,6 +1889,51 @@ it("reports incomplete inventory instead of denying the native owner identity", 
   await expect(f.inspect(item)).rejects.toThrow("inventory");
 });
 
+it.each([0, 1])(
+  "rechecks an old shared hold beyond a full batch under machine scope with %i queued messages",
+  async (queuedMessageCount) => {
+    const f = await fixture();
+    const released = await f.release(await f.allocate());
+    await f.peer(false);
+    await f.service.request({ action: "review", ...adminExact(released) });
+    const approved = (await f.native.managedList())[0]!;
+    expect(approved.phase).toBe("approved");
+    expect((await f.service.state()).allocations[0]?.hold?.message).toContain(
+      "host_peer (offline)",
+    );
+    await f.configure({
+      mode: "owner-approved",
+      automaticExpiry: false,
+      quarantineBudgetBytes: 100000,
+      budgetScope: "machine",
+    });
+
+    const busy = Array.from({ length: 105 }, (_, i): ManagedAllocation => ({
+      ...approved,
+      id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      ownerThreadId: OTHER,
+      phase: "kept",
+      grant: null,
+    }));
+
+    f.overrideList([...busy, approved]);
+    f.threads.set(OWNER, { ...f.threads.get(OWNER)!, queuedMessageCount });
+    f.calls.length = 0;
+
+    const next = (await f.service.reconcile()).allocations.find(
+      (x) => x.id === approved.id,
+    )!;
+
+    if (queuedMessageCount) {
+      expect(next.hold?.message).toContain("queued messages");
+      expect(f.calls).not.toContain("managedTransition");
+    } else {
+      expect(next.phase).toBe("quarantined");
+      expect(next.hold).toBeNull();
+    }
+  },
+);
+
 it("enforces the full local budget independently of offline peers only after explicit selection", async () => {
   const f = await fixture();
   await f.configure({
@@ -1912,5 +1957,148 @@ it("enforces the full local budget independently of offline peers only after exp
     expect(result.phase).toBe(key === "one" ? "quarantined" : "approved");
 
     if (key === "two") expect(result.hold?.message).toContain("budget is full");
+  }
+});
+
+it("grants a fresh first end after a revoked disposable release was observed open across restarts", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 100000,
+  });
+  const item = await f.release(await f.allocate("disposable-when-owner-ends"));
+  f.restart();
+  const revoked = (await f.service.reconcile()).allocations[0]!;
+  expect(revoked.phase).toBe("kept");
+  expect(revoked.grant).toBeNull();
+  f.restart();
+  f.setClock(2000);
+  const archived = { ...f.threads.get(OWNER)!, archivedAt: 2000 };
+  f.threads.set(OWNER, archived);
+
+  const next = (await f.service.lifecycle("thread.archived", archived))
+    .allocations[0]!;
+
+  expect(next.id).toBe(item.id);
+  expect(next.phase).toBe("quarantined");
+  expect(next.grant).toEqual({ kind: "owner-ended", at: 2000 });
+  expect(next.quarantinedAt).toBe(2000);
+  expect(next.purgeEligibleAt).toBe(2000 + MANAGED_HOLDING_MS);
+});
+
+it.each([
+  "changed",
+  "keep",
+  "stale-end",
+  "missing-owner",
+  "changed-project",
+] as const)(
+  "does not renew a revoked disposable grant with %s",
+  async (scenario) => {
+    const f = await fixture();
+    await f.configure({
+      mode: "owner-approved",
+      automaticExpiry: true,
+      quarantineBudgetBytes: 100000,
+    });
+    await f.release(await f.allocate("disposable-when-owner-ends"));
+    f.restart();
+    const item = (await f.service.reconcile()).allocations[0]!;
+
+    if (scenario === "changed")
+      await fs.writeFile(path.join(item.path, "new"), "keep");
+
+    if (scenario === "keep")
+      await f.service.owner(
+        {
+          request: {
+            action: "keep",
+            ...exact(item),
+            reason: "Preserve the result.",
+          },
+        },
+        f.context(),
+      );
+
+    if (scenario === "changed-project")
+      f.threads.set(OWNER, {
+        ...f.threads.get(OWNER)!,
+        projectId: "proj_other",
+      });
+
+    if (scenario === "missing-owner") f.unavailable.add(OWNER);
+    f.restart();
+    f.setClock(2000);
+    f.threads.set(OWNER, {
+      ...f.threads.get(OWNER)!,
+      archivedAt: scenario === "stale-end" ? 500 : 2000,
+    });
+
+    for (let pass = 0; pass < 2; pass++) {
+      const next = (await f.service.reconcile()).allocations[0]!;
+      expect(next.phase).toBe("kept");
+      expect(next.grant).toBeNull();
+    }
+
+    expect(f.calls).not.toContain("managedTransition");
+  },
+);
+
+it("rechecks missing approved payloads without replaying transitions or rereading the entire inventory", async () => {
+  const f = await fixture();
+  const released = await f.release(await f.allocate());
+  await f.peer(false);
+  await f.service.request({ action: "review", ...adminExact(released) });
+  const moved = released.path + "-moved";
+  await fs.rename(released.path, moved);
+  await f.peer(true);
+  const missing = (await f.service.reconcile()).allocations[0]!;
+  expect(missing.phase).toBe("approved");
+  expect(missing.hold?.code).toBe("path-missing");
+  f.calls.length = 0;
+  const same = (await f.service.reconcile()).allocations[0]!;
+  expect(same.hold?.code).toBe("path-missing");
+  expect(same.snapshot).toEqual(released.snapshot);
+  expect(f.calls.filter((x) => x === "managedList")).toHaveLength(2);
+  expect(f.calls).not.toContain("managedTransition");
+  await fs.mkdir(released.path);
+  const replaced = (await f.service.reconcile()).allocations[0]!;
+  expect(replaced.hold?.code).toBe("root-identity");
+  expect(f.calls).not.toContain("managedTransition");
+});
+
+it("makes room with expired verification payloads beyond a full rotation while preserving the restore floor", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 100000,
+  });
+  await f.release(await f.allocate());
+  const quarantined = (await f.service.reconcile()).allocations[0]!;
+  expect(quarantined.phase).toBe("quarantined");
+
+  const busy = Array.from({ length: 105 }, (_, index): ManagedAllocation => ({
+    ...quarantined,
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    ownerThreadId: OTHER,
+    phase: "kept",
+    grant: null,
+  }));
+
+  f.threads.set(OTHER, { ...f.threads.get(OTHER)!, queuedMessageCount: 1 });
+  f.overrideList([...busy, quarantined]);
+
+  for (const offset of [-1, 0]) {
+    f.setClock(1000 + MANAGED_HOLDING_MS + offset);
+    await f.host.api.storage.kv.set(
+      "managed-cleanup.reconcile-cursor.v1",
+      null,
+    );
+    await f.service.reconcile();
+    expect((await f.native.managedList())[0]?.phase).toBe(
+      offset === 0 ? "removed" : "quarantined",
+    );
   }
 });

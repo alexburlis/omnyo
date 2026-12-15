@@ -1208,7 +1208,7 @@ export function createManagedHost(options: ManagedHostOptions) {
         manifest.reason =
           "reason" in decision
             ? decision.reason
-            : "The owner resumed; its prior cleanup grant is revoked.";
+            : "The owner resumed or its lifecycle could not be verified. The prior cleanup grant is revoked.";
       } else {
         if (
           decision.action === "owner-ended" &&

@@ -67,6 +67,7 @@ export default function plugin(api: PluginApi) {
   });
 
   api.rpc.register(housekeepingRpc, {
+    housekeepingHealth: () => housekeeping.health(),
     housekeepingStatus: () => housekeeping.status(),
     housekeepingRun: (input) => housekeeping.run(input),
     housekeepingPreview: (input) => housekeeping.preview(input),

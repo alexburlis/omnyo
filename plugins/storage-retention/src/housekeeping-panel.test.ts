@@ -77,6 +77,17 @@ function fixture(selectedRun: HousekeepingRun | null = run()) {
     { hostId: "host_test", machineName: () => "Test Mac" },
     {
       rpc: {
+        housekeepingHealth: async () => [
+          {
+            hostId: "host_test",
+            runId: "1",
+            checkedAt: 2,
+            lastRemovalAt: null,
+            reportedBytes: 0,
+            unmeasured: true,
+            issues: [{ name: "worktrees", reason: "Missing path", runs: 3 }],
+          },
+        ],
         housekeepingStatus: read,
         housekeepingRun: start,
         housekeepingPreview: preview,
@@ -107,6 +118,8 @@ function fixture(selectedRun: HousekeepingRun | null = run()) {
 
 it("loads only when opened and shows held producers without claiming removal", async () => {
   const { slot, page, open, read, setState, host } = fixture();
+  await page.findByText("Worktrees · 3 consecutive runs · Missing path");
+  expect(page.getByText("No removals recorded yet")).toBeTruthy();
   expect(read).not.toHaveBeenCalled();
   await open();
   expect(page.getByText("Built-in maintenance")).toBeTruthy();

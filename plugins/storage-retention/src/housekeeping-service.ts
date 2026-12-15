@@ -8,6 +8,8 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
   defaultHousekeepingBudget,
+  housekeepingHealthSchema,
+  type HousekeepingHealth,
   housekeepingHostContract,
   housekeepingHostSignals,
   housekeepingHostStateSchema,
@@ -22,6 +24,79 @@ import {
 const KEY = "housekeeping.hosts.v1";
 
 const FAILURES_KEY = "housekeeping.failures.v1";
+
+const HEALTH_KEY = "housekeeping.health.v1";
+
+export function describeBlockedScratch(
+  blocked: ReadonlyArray<{
+    hold: { code: string } | null;
+    snapshot: { logicalBytes: number } | null;
+  }>,
+) {
+  if (!blocked.length) return "";
+
+  const recorded = blocked.filter((item) => item.hold?.code !== "path-missing");
+  const missing = blocked.length - recorded.length;
+
+  const logical = recorded.reduce(
+    (sum, item) => sum + (item.snapshot?.logicalBytes ?? 0),
+    0,
+  );
+
+  return `${blocked.length} approved allocations held. ${missing} missing paths excluded from ${logical} recorded logical bytes. Check managed cleanup.`;
+}
+
+export function summarizeCleanup(
+  hostId: string,
+  run: HousekeepingRun,
+  previous?: HousekeepingHealth,
+): HousekeepingHealth | undefined {
+  if (
+    run.mode !== "apply" ||
+    run.finishedAt === null ||
+    previous?.runId === run.id
+  )
+    return previous;
+
+  const issues = run.stages
+    .filter(
+      (s) =>
+        s.state === "held" ||
+        s.state === "failed" ||
+        (s.state === "deferred" &&
+          (s.name !== "local-policy" || run.registrationRevision !== null)),
+    )
+    .map((s) => ({
+      name: s.name,
+      reason: s.reason ?? s.state,
+      runs:
+        1 + (previous?.issues.find((old) => old.name === s.name)?.runs ?? 0),
+    }));
+
+  if (!issues.length && (run.state === "held" || run.state === "failed"))
+    issues.push({
+      name: "housekeeping",
+      reason: run.reason ?? run.state,
+      runs:
+        1 +
+        (previous?.issues.find((old) => old.name === "housekeeping")?.runs ??
+          0),
+    });
+  const reportedBytes = run.stages.reduce((sum, s) => sum + (s.bytes ?? 0), 0);
+
+  return {
+    hostId,
+    runId: run.id,
+    checkedAt: run.finishedAt,
+    issues,
+    reportedBytes,
+    unmeasured: run.stages.some((s) => s.bytes === null),
+    lastRemovalAt:
+      reportedBytes > 0 || run.stages.some((s) => (s.items ?? 0) > 0)
+        ? run.finishedAt
+        : (previous?.lastRemovalAt ?? null),
+  };
+}
 
 const INTERVAL = 60 * 60_000;
 
@@ -44,7 +119,10 @@ function stage(
 export function createHousekeepingService(
   api: PluginApi,
   options: {
-    reconcileManaged: () => Promise<Pick<ManagedState, "failures">>;
+    reconcileManaged: () => Promise<
+      Pick<ManagedState, "failures"> &
+        Partial<Pick<ManagedState, "policy" | "allocations">>
+    >;
     now?: () => number;
   },
 ) {
@@ -76,6 +154,12 @@ export function createHousekeepingService(
 
   async function records() {
     return recordsSchema.parse((await api.storage.kv.get(KEY)) ?? []);
+  }
+
+  async function health() {
+    return z
+      .array(housekeepingHealthSchema)
+      .parse((await api.storage.kv.get(HEALTH_KEY)) ?? []);
   }
 
   async function failures() {
@@ -216,17 +300,33 @@ export function createHousekeepingService(
               "Managed scratch is inspected through its existing managed status. Preview does not reconcile or remove it.",
             );
           else {
-            const { failures } = await options.reconcileManaged();
-            outcome =
-              failures.length === 0
-                ? stage(name, "complete")
-                : stage(
-                    name,
-                    "held",
-                    `Managed reconciliation reported ${failures.length} ${failures.length === 1 ? "failure" : "failures"}. Check managed inventory and host availability.`,
-                    null,
-                    null,
-                  );
+            const managed = await options.reconcileManaged();
+
+            const failures =
+              managed.policy?.budgetScope === "machine"
+                ? managed.failures.filter((f) => f.hostId === item.hostId)
+                : managed.failures;
+
+            const blocked =
+              managed.allocations?.filter(
+                (a) =>
+                  a.hostId === item.hostId &&
+                  a.phase === "approved" &&
+                  a.hold !== null,
+              ) ?? [];
+
+            const details = [
+              failures.length
+                ? `Managed reconciliation reported ${failures.length} ${failures.length === 1 ? "failure" : "failures"}. Check managed inventory and host availability.`
+                : "",
+              describeBlockedScratch(blocked),
+            ]
+              .filter(Boolean)
+              .join(" ");
+
+            outcome = details
+              ? stage(name, "held", details, null, null)
+              : stage(name, "complete", null, null, null);
           }
         } else {
           const otherOwner = (await records()).some(
@@ -364,6 +464,23 @@ export function createHousekeepingService(
         reason: run.reason ?? "One or more maintenance stages remain held.",
       };
     run = { ...run, finishedAt: now() };
+
+    if (run.mode === "apply") {
+      const all = await health();
+
+      const next = summarizeCleanup(
+        item.hostId,
+        run,
+        all.find((h) => h.hostId === item.hostId),
+      );
+
+      if (next)
+        await api.storage.kv.set(HEALTH_KEY, [
+          ...all.filter((h) => h.hostId !== item.hostId),
+          next,
+        ]);
+    }
+
     item.lastRun = run;
     item.currentRun = null;
 
@@ -478,6 +595,7 @@ export function createHousekeepingService(
   }
 
   return {
+    health,
     status: () =>
       serial(async () => {
         const stored = await records();

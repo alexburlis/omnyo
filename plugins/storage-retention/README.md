@@ -98,6 +98,14 @@ run in the same run and later runs. This process-private class is separate
 from thread-owned ManagedScratch and does not change its seven-day floor or
 review and expiry settings.
 
+Use `omnyo storage housekeeping health` to check the last finished cleanup
+on each machine. The summary shows reported removals, the time of the last
+reported removal and how many consecutive runs left a stage blocked or
+deferred. Previews leave these counts unchanged. A partial total means some
+stages could not report bytes. The managed scratch summary excludes missing
+paths from held bytes. The remaining sizes come from recorded snapshots
+and can differ from the space you could recover.
+
 Use `omnyo storage housekeeping status`, `preview --machine HOST_ID`, or
 `run --machine HOST_ID --yes`. Runs report current ownership, reservations,
 completed stages and holds. `--max-items` and `--max-bytes` bound tracked
@@ -193,10 +201,25 @@ and configured data directories apply, including the legacy admission policy.
 The queue reserves before requesting cancellation and checks again at launch.
 Avoid disabling the policy during active jobs.
 
-Scheduled reconciliation gives released disposable builds up to eight early
-slots after the first regular item. The normal cursor still advances. Existing
-review settings, idle checks, quarantine limits and seven-day restore period
-apply. Only approved automatic expiry can purge files without a manual action.
+## Managed scratch recovery
+
+A shared quarantine budget requires an inventory from every participating
+machine. When a machine is offline, review **Separate quarantine budget per
+machine** in managed cleanup. Preview and confirm the policy change. Each
+machine then has the full configured limit and checks its own inventory.
+Total quarantine across machines can exceed the previous shared limit.
+
+Each pass checks the next regular allocation first, then gives up to eight
+early slots to expired quarantines, released disposable builds and, with
+per-machine budgets, previously approved work. Every retry checks current
+ownership, consumers and capacity before moving files. Files stay recoverable
+for at least seven days. Automatic expiry requires explicit approval.
+
+A restart can invalidate a release when Omnyo cannot verify the owner's
+history. For disposable scratch, Omnyo can record that the owning chat is
+open and verify a later archive against the same machine, project, allocation
+revision and file snapshot. A missing owner, a changed snapshot or an explicit
+keep blocks this recovery. The usual review policy still applies.
 
 ## Worktrees & Branches
 
