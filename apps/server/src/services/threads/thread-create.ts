@@ -35,6 +35,10 @@ import { OWNER_ACTOR } from "../inbox/actor.js";
 import { ensureHostSessionReadyForWork } from "../hosts/host-lifecycle.js";
 import { assertHostAllowsExecutionForUser } from "./thread-host-admission.js";
 import {
+  assertHostAllowedForActiveCaller,
+  getActiveCallerHostScope,
+} from "../hosts/caller-host-scope.js";
+import {
   assertInteractiveOnlyProviderAllowed,
   interactiveOnlyProviderError,
   isInteractiveOnlyProviderRestrictedContext,
@@ -1210,6 +1214,24 @@ export async function createThreadFromRequest(
     sourceThread,
   });
 
+  if (
+    request.environment.type === "provider" &&
+    request.environment.machine?.type === "new" &&
+    getActiveCallerHostScope()?.source === "machine"
+  ) {
+    throw new ApiError(
+      403,
+      "cross_host_access_forbidden",
+      "Machine credentials cannot provision new machines for threads",
+    );
+  }
+
+  if (childHostId !== null) {
+    assertHostAllowedForActiveCaller(childHostId, "start threads", {
+      sources: ["machine"],
+    });
+  }
+
   const sharedHost =
     childHostId !== null
       ? assertHostAllowsExecutionForUser(deps, {
@@ -1382,6 +1404,9 @@ export async function createThreadFromRequest(
   }
 
   if (placedHostId !== null) {
+    assertHostAllowedForActiveCaller(placedHostId, "start threads", {
+      sources: ["machine"],
+    });
     assertHostAllowsExecutionForUser(deps, {
       hostId: placedHostId,
       ownerUserId,

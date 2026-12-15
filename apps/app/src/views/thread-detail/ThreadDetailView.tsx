@@ -3351,7 +3351,10 @@ function ThreadDetailViewContent(
     : null;
 
   const composerFooter = (
-    <AfterThreadReadPaint fallback={loadingComposer}>
+    <AfterThreadReadPaint
+      fallback={loadingComposer}
+      preload={ThreadDetailPromptArea.preload}
+    >
       {(thread.providerId === "codex" || thread.providerId === "claude-code") &&
       thread.archivedAt === null &&
       thread.environmentId ? (

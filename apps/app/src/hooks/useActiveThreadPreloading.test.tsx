@@ -5,6 +5,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { ResolvedThreadExecutionOptions } from "@omnyo/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ThreadTimelineResponse } from "@omnyo/server-contract";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
 import { POINTER_COARSE_QUERY } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { COMPACT_VIEWPORT_QUERY } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -453,6 +454,8 @@ describe("active chat message preloading", () => {
       wrapper,
     });
     await waitFor(() => expect(requests).toHaveLength(1));
+    window.dispatchEvent(new Event("pointerdown"));
+    expect(requests[0]?.aborted).toBe(false);
     const demand = renderHook(() => useThreadTimeline("thread-0"), { wrapper });
     await waitFor(() => expect(requests).toHaveLength(2));
     expect(requests[0]?.priority).toBe("background");
@@ -851,6 +854,117 @@ describe("active chat message preloading", () => {
     },
   );
 
+  it.each(["keydown", "input", "pointerdown", "wheel", "touchmove", "scroll"])(
+    "holds queued reads through repeated %s events and resumes once idle",
+    async (event) => {
+      vi.useFakeTimers();
+
+      try {
+        const { wrapper } = harness();
+        const threads = activeThreads.slice(0, 3);
+        renderHook(() => useActiveThreadPreloading(threads), { wrapper });
+        const interact = () => document.body.dispatchEvent(new Event(event));
+
+        interact();
+        await act(async () => vi.advanceTimersByTimeAsync(300));
+        interact();
+        await act(async () => vi.advanceTimersByTimeAsync(349));
+        expect(sdk.threads.get).not.toHaveBeenCalled();
+        expect(sdk.threads.timeline).not.toHaveBeenCalled();
+
+        await act(async () => vi.advanceTimersByTimeAsync(20));
+        expect(sdk.threads.get).toHaveBeenCalledTimes(3);
+        expect(sdk.threads.timeline).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("yields between detail and timeline without delaying demand or repeating the detail", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const { wrapper } = harness();
+      const threads = activeThreads.slice(0, 1);
+
+      const detail =
+        createDeferredPromise<Awaited<ReturnType<typeof sdk.threads.get>>>();
+
+      vi.mocked(sdk.threads.get).mockReturnValueOnce(detail.promise);
+      renderHook(() => useActiveThreadPreloading(threads), { wrapper });
+      await act(async () => vi.advanceTimersByTimeAsync(10));
+      expect(sdk.threads.get).toHaveBeenCalledTimes(1);
+
+      window.dispatchEvent(new Event("wheel"));
+      detail.resolve({
+        ...makeThreadResponse({ id: "thread-0" }),
+        environment: null,
+        host: null,
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(100));
+      expect(sdk.threads.timeline).not.toHaveBeenCalled();
+
+      const visible = renderHook(() => useThreadTimeline("thread-demand"), {
+        wrapper,
+      });
+
+      await act(async () => vi.advanceTimersByTimeAsync(100));
+      expect(visible.result.current.isSuccess).toBe(true);
+      expect(
+        vi
+          .mocked(sdk.threads.timeline)
+          .mock.calls.map(([args]) => args.threadId),
+      ).toEqual(["thread-demand"]);
+
+      await act(async () => vi.advanceTimersByTimeAsync(200));
+      expect(
+        vi
+          .mocked(sdk.threads.timeline)
+          .mock.calls.map(([args]) => args.threadId),
+      ).toEqual(["thread-demand", "thread-0"]);
+      expect(sdk.threads.get).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("protects new-chat navigation against startup and fresh queue events, then drops removed targets", async () => {
+    vi.useFakeTimers();
+
+    try {
+      startup.settled = false;
+      const { wrapper } = harness();
+
+      const view = renderHook(
+        ({ key, count }) =>
+          useActiveThreadPreloading(activeThreads.slice(0, count), key),
+        { wrapper, initialProps: { key: "thread", count: 2 } },
+      );
+
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      view.rerender({ key: "new-chat", count: 3 });
+      startup.settled = true;
+
+      for (const listener of [...startup.listeners]) listener();
+      await act(async () => vi.advanceTimersByTimeAsync(200));
+      view.rerender({ key: "new-chat", count: 1 });
+      await act(async () => vi.advanceTimersByTimeAsync(149));
+      expect(sdk.threads.get).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTimeAsync(20));
+      expect(sdk.threads.get).toHaveBeenCalledTimes(1);
+      expect(sdk.threads.timeline).toHaveBeenCalledTimes(1);
+
+      window.dispatchEvent(new Event("pointerdown"));
+      view.rerender({ key: "new-chat", count: 2 });
+      view.unmount();
+      await act(async () => vi.advanceTimersByTimeAsync(1_000));
+      expect(sdk.threads.get).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reads other chats only after the focused chat has settled", async () => {
     vi.useFakeTimers();
 
@@ -1178,7 +1292,7 @@ describe("active chat message preloading", () => {
     ).toHaveLength(4);
   });
 
-  it.each(["removed", "hidden", "runtime", "epoch"] as const)(
+  it.each(["removed", "hidden", "runtime", "epoch", "interaction"] as const)(
     "cancels an older prewarm on %s",
     async (change) => {
       const { queryClient, wrapper } = harness();
@@ -1221,6 +1335,9 @@ describe("active chat message preloading", () => {
 
       await waitFor(() => expect(olderSignal).toBeDefined());
       act(() => {
+        if (change === "interaction")
+          window.dispatchEvent(new Event("keydown"));
+
         if (change === "removed") view.rerender({ threads: [] });
 
         if (change === "hidden") {
@@ -1249,6 +1366,12 @@ describe("active chat message preloading", () => {
           });
       });
       await waitFor(() => expect(olderSignal?.aborted).toBe(true));
+
+      if (change === "interaction") {
+        await waitFor(() => expect(olderSignal?.aborted).toBe(false));
+        expect(sdk.threads.timeline).toHaveBeenCalledTimes(3);
+        expect(sdk.threads.get).toHaveBeenCalledTimes(1);
+      }
     },
   );
 

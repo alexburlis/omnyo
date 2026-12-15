@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { memo, useMemo, useRef, type ReactNode } from "react";
 import {
   RESOURCE_GRID_PAGE_SIZE,
   ResourceInfiniteScrollSentinel,
@@ -16,7 +16,9 @@ import {
 } from "@/hooks/queries/plugin-settings-queries";
 import {
   useCancelPluginInstallJob,
-  useCatalogEntryInstallJob,
+  usePluginInstallJobs,
+  catalogEntryInstallJob,
+  type ActivePluginInstallJob,
 } from "@/hooks/queries/plugin-install-job-queries";
 import type { AddPluginInitial } from "./AddPluginDialog";
 import { PluginCard, PluginCardGrid, PluginCardAuthor } from "./PluginCard";
@@ -28,6 +30,30 @@ import {
   CatalogEntryIconChip,
   pluginInstallCountPresentation,
 } from "./plugin-ui";
+
+interface CardData {
+  installedPlugin: PluginListItem | undefined;
+  installJob: ActivePluginInstallJob | null;
+  cancelInstall: (jobId: string) => void;
+}
+
+export function useCatalogCardData(hasInstalled: boolean) {
+  const { data: list } = usePluginList({ enabled: hasInstalled, full: true });
+  const { data: jobs } = usePluginInstallJobs();
+  const { mutate: cancelInstall } = useCancelPluginInstallJob();
+
+  return useMemo(() => {
+    const plugins = new Map(list?.plugins.map((plugin) => [plugin.id, plugin]));
+
+    return (entry: PluginCatalogSearchEntry): CardData => ({
+      installedPlugin: entry.installed
+        ? plugins.get(entry.pluginId)
+        : undefined,
+      installJob: catalogEntryInstallJob(jobs, entry),
+      cancelInstall,
+    });
+  }, [list, jobs, cancelInstall]);
+}
 
 export function PluginCatalogGrid({
   entries,
@@ -47,11 +73,16 @@ export function PluginCatalogGrid({
     resetKey,
   });
 
+  const cardData = useCatalogCardData(
+    list.items.some((entry) => entry.installed),
+  );
+
   return (
     <>
       <PluginCardGrid>
         {list.items.map((entry) => (
           <PluginCatalogCard
+            {...cardData(entry)}
             key={`${entry.marketplace}/${entry.entryId}`}
             entry={entry}
             onInstall={onInstall}
@@ -66,24 +97,6 @@ export function PluginCatalogGrid({
         onLoadMore={list.loadMore}
       />
     </>
-  );
-}
-
-function PluginCatalogEnabledSwitch({
-  plugin,
-  displayName,
-}: {
-  plugin: PluginListItem;
-  displayName: string;
-}) {
-  const { toggle, enabled } = usePluginEnabledMutation(plugin);
-
-  return (
-    <Switch
-      checked={enabled}
-      onCheckedChange={(next) => toggle.mutate(next)}
-      aria-label={`${enabled ? "Disable" : "Enable"} ${displayName}`}
-    />
   );
 }
 
@@ -197,9 +210,10 @@ function InstalledCatalogPluginCard({
               onUninstall === undefined ? undefined : () => onUninstall(entry)
             }
           />
-          <PluginCatalogEnabledSwitch
-            plugin={plugin}
-            displayName={entry.displayName}
+          <Switch
+            checked={enabled}
+            onCheckedChange={(next) => toggle.mutate(next)}
+            aria-label={`${enabled ? "Disable" : "Enable"} ${entry.displayName}`}
           />
         </span>
       }
@@ -207,12 +221,15 @@ function InstalledCatalogPluginCard({
   );
 }
 
-export function PluginCatalogCard({
+export const PluginCatalogCard = memo(function PluginCatalogCard({
+  installedPlugin,
+  installJob,
+  cancelInstall,
   entry,
   onInstall,
   onUninstall,
   onOpenPlugin,
-}: {
+}: CardData & {
   entry: PluginCatalogSearchEntry;
   onInstall: (initial: AddPluginInitial) => void;
   onUninstall?: (entry: PluginCatalogSearchEntry) => void;
@@ -221,13 +238,6 @@ export function PluginCatalogCard({
   const cardRef = useRef<HTMLDivElement>(null);
   const count = pluginInstallCountPresentation(entry);
   const installBlocker = catalogEntryInstallBlocker(entry);
-  const installJob = useCatalogEntryInstallJob(entry);
-  const { mutate: cancelInstall } = useCancelPluginInstallJob();
-
-  const installedPlugin = usePluginList({
-    enabled: entry.installed,
-    full: true,
-  }).data?.plugins.find((plugin) => plugin.id === entry.pluginId);
 
   const openDetailFromMenu = () => {
     const button = cardRef.current?.querySelector("button");
@@ -339,4 +349,4 @@ export function PluginCatalogCard({
       }
     />
   );
-}
+});

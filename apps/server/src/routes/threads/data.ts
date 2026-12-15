@@ -47,7 +47,10 @@ import type { ServerMaintenance } from "../../services/maintenance/server-mainte
 import type { AppDeps } from "../../types.js";
 import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import { ApiError } from "../../errors.js";
-import { getRequestPrincipal } from "../../request-context.js";
+import {
+  assertHostAllowedForCaller,
+  getRequestPrincipal,
+} from "../../request-context.js";
 import { PLUGIN_RPC_CALLER_HEADER } from "../../services/plugins/plugin-rpc-caller.js";
 import { requestInboxActor } from "../inbox.js";
 import { releasePluginThreadWorkspace } from "../../services/threads/plugin-workspace-release.js";
@@ -1107,6 +1110,12 @@ export function registerThreadDataRoutes(
       getRequestPrincipal(context).userId,
     );
 
+    assertHostAllowedForCaller(
+      context,
+      target.hostId,
+      "list thread storage files",
+    );
+
     const limit = parseFileListLimit(query.limit);
 
     try {
@@ -1161,6 +1170,12 @@ export function registerThreadDataRoutes(
       deps,
       context.req.param("id"),
       getRequestPrincipal(context).userId,
+    );
+
+    assertHostAllowedForCaller(
+      context,
+      target.hostId,
+      "list thread storage paths",
     );
 
     const limit = parseFileListLimit(query.limit);

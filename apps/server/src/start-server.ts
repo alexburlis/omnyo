@@ -358,6 +358,8 @@ async function runServerWithDataDirLock(
     appCommit: runningSourceCommit,
     appVersion: runtimeVersion,
     builtinSkillsRootPath: resolveBuiltinSkillsRootPath(),
+    crossHostAllowedCallerHosts:
+      serverConfig.OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS,
     customModels: [],
     dataDir: serverConfig.OMNYO_DATA_DIR,
     featureFlags: serverConfig.featureFlags,

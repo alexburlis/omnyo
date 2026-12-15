@@ -6,6 +6,10 @@ import { createStore, Provider as JotaiProvider } from "jotai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { AppRoutes } from "./App";
+import { appQueryClient } from "./lib/app-query-client";
+import { preloadInitialPluginCatalog } from "./lib/route-intent-preload";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "./lib/team";
+import { pluginCatalogSearchQueryKey } from "./hooks/queries/query-keys";
 import { splitLayoutAtom } from "./lib/split-layout/atoms";
 import { createPaneNode, type SplitLayout } from "./lib/split-layout";
 
@@ -91,10 +95,87 @@ function renderRoutes(initialPath: string, layout: SplitLayout | null) {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  appQueryClient.clear();
   mounts.workspace = 0;
   mounts.plugins = 0;
   window.sessionStorage.clear();
   window.localStorage.clear();
+});
+
+describe("Plugins route data", () => {
+  const catalog = expect.objectContaining({
+    queryKey: pluginCatalogSearchQueryKey(""),
+  });
+
+  it.each(["owner", "member", "unresolved", "left", "hidden"] as const)(
+    "checks the initial identity and route before loading the catalog (%s)",
+    async (scenario) => {
+      history.replaceState(null, "", "/plugins");
+
+      try {
+        const prefetch = vi
+          .spyOn(appQueryClient, "prefetchQuery")
+          .mockResolvedValue();
+
+        const pending = preloadInitialPluginCatalog();
+        expect(prefetch).toHaveBeenCalledWith(
+          expect.objectContaining({ queryKey: teamMeQueryKey() }),
+        );
+
+        if (scenario !== "unresolved") {
+          appQueryClient.setQueryData(teamMeQueryKey(), {
+            ...DEFAULT_SOLO_TEAM_ME,
+            role: scenario === "member" ? "member" : "owner",
+          });
+        }
+
+        if (scenario === "left") history.replaceState(null, "", "/");
+
+        if (scenario === "hidden") window.dispatchEvent(new Event("pagehide"));
+        await pending;
+
+        if (scenario === "owner")
+          expect(prefetch).toHaveBeenCalledWith(catalog);
+        else expect(prefetch).not.toHaveBeenCalledWith(catalog);
+      } finally {
+        history.replaceState(null, "", "/");
+      }
+    },
+  );
+
+  it("warms the catalog on owner entry without waiting for the view to fetch it", () => {
+    appQueryClient.setQueryData(teamMeQueryKey(), DEFAULT_SOLO_TEAM_ME);
+
+    const prefetch = vi
+      .spyOn(appQueryClient, "prefetchQuery")
+      .mockResolvedValue();
+
+    renderRoutes("/plugins", null);
+
+    expect(prefetch).toHaveBeenCalledWith(catalog);
+  });
+
+  it.each([
+    ["/plugins", undefined],
+    ["/plugins", "member"],
+    ["/plugins/github", "owner"],
+  ] as const)("skips catalog prefetch at %s with role %s", (path, role) => {
+    if (role !== undefined) {
+      appQueryClient.setQueryData(teamMeQueryKey(), {
+        ...DEFAULT_SOLO_TEAM_ME,
+        role,
+      });
+    }
+
+    const prefetch = vi
+      .spyOn(appQueryClient, "prefetchQuery")
+      .mockResolvedValue();
+
+    renderRoutes(path, null);
+
+    expect(prefetch).not.toHaveBeenCalledWith(catalog);
+  });
 });
 
 describe("plugin detail route with a split layout", () => {

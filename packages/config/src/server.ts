@@ -24,6 +24,7 @@ import {
   OMNYO_APP_VERSION_ENV,
   OMNYO_EXTERNAL_URL_ENV,
   OMNYO_INHERITED_SKILLS_ROOTS_ENV,
+  OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS_ENV,
   OMNYO_USAGE_COLLECTOR_URL_ENV,
   OMNYO_USAGE_COUNT_REGION_ENV,
   OMNYO_LOCAL_AUTH_TOKEN_ENV,
@@ -68,6 +69,7 @@ export interface ServerConfig
   OMNYO_EXTERNAL_URL: string;
   OMNYO_HOST_DAEMON_PORT: number;
   OMNYO_INHERITED_SKILLS_ROOTS: string[];
+  OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS: string[];
   OMNYO_USAGE_COLLECTOR_URL?: string;
   OMNYO_USAGE_COUNT_REGION?: string;
   OMNYO_SENTRY_DSN: string;
@@ -165,6 +167,12 @@ export function loadServerConfig(
       context: loader.context,
       defaultValue: [],
       definition: OMNYO_INHERITED_SKILLS_ROOTS_ENV,
+      env: loader.env,
+    }),
+    OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS: readEnvVarWithDefault({
+      context: loader.context,
+      defaultValue: [],
+      definition: OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS_ENV,
       env: loader.env,
     }),
     OMNYO_SENTRY_DSN: PUBLIC_BETA_COLLECTION_DISABLED
