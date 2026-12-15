@@ -76,21 +76,29 @@ export function useCancelPluginInstallJob() {
   });
 }
 
-export function useCatalogEntryInstallJob(entry: {
-  marketplace: string;
-  entryId: string;
-}): ActivePluginInstallJob | null {
+type CatalogTarget = { marketplace: string; entryId: string };
+
+export function catalogEntryInstallJob(
+  jobs: readonly PluginInstallJob[] | undefined,
+  entry: CatalogTarget,
+): ActivePluginInstallJob | null {
+  return (
+    jobs?.find(
+      (job): job is ActivePluginInstallJob =>
+        isActivePluginInstallJob(job) &&
+        job.target.kind === "catalog" &&
+        job.target.marketplace === entry.marketplace &&
+        job.target.entryId === entry.entryId,
+    ) ?? null
+  );
+}
+
+export function useCatalogEntryInstallJob(
+  entry: CatalogTarget,
+): ActivePluginInstallJob | null {
   const { data } = useQuery({
     ...pluginInstallJobsQueryOptions,
-    select: (jobs) =>
-      jobs
-        .filter(isActivePluginInstallJob)
-        .find(
-          (job) =>
-            job.target.kind === "catalog" &&
-            job.target.marketplace === entry.marketplace &&
-            job.target.entryId === entry.entryId,
-        ) ?? null,
+    select: (jobs) => catalogEntryInstallJob(jobs, entry),
   });
 
   return data ?? null;

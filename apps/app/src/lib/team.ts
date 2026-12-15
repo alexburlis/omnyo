@@ -1,6 +1,7 @@
 import { useContext } from "react";
 import {
   QueryClientContext,
+  queryOptions,
   useMutation,
   useQuery,
   type QueryClient,
@@ -256,18 +257,24 @@ function useOptionalQueryClient(): {
   };
 }
 
+export function teamMeQueryOptions() {
+  return queryOptions({
+    queryKey: teamMeQueryKey(),
+    queryFn: fetchTeamMe,
+    staleTime: 5 * 60_000,
+  });
+}
+
 export function useTeamMe(options?: { enabled?: boolean }) {
   const { client, hasProvider } = useOptionalQueryClient();
   const enabled = hasProvider && (options?.enabled ?? true);
   useSystemRealtimeSubscription({ enabled });
   useHostListRealtimeSubscription({ enabled });
 
-  return useQuery<TeamMeResponse>(
+  return useQuery(
     {
-      queryKey: teamMeQueryKey(),
-      queryFn: fetchTeamMe,
+      ...teamMeQueryOptions(),
       enabled,
-      staleTime: 5 * 60_000,
     },
     client,
   );

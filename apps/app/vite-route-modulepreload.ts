@@ -1,29 +1,12 @@
 import type { Plugin, Rollup } from "vite";
+import { staticClosure } from "./vite-split-prefetch.js";
 import {
   isWorkspaceRoutePath,
+  PLUGINS_ROUTE_PATH,
   PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
   ROUTE_PATTERNS,
   THREAD_DETAIL_ROUTE_PATH,
 } from "@omnyo/client-core/route-paths";
-
-function staticClosure(
-  bundle: Rollup.OutputBundle,
-  fileName: string,
-): Set<string> {
-  const files = new Set<string>();
-
-  const visit = (name: string) => {
-    if (files.has(name)) return;
-    files.add(name);
-    const chunk = bundle[name];
-
-    if (chunk?.type === "chunk") chunk.imports.forEach(visit);
-  };
-
-  visit(fileName);
-
-  return files;
-}
 
 export function routeModulePreload(
   modulePath: string,
@@ -78,30 +61,39 @@ export function routeModulePreload(
           ),
         );
 
-        const routeFiles = new Set(
-          routes.flatMap((route) => [...staticClosure(bundle, route.fileName)]),
+        const routeFiles = (entries: readonly Rollup.OutputChunk[]) =>
+          new Set(
+            entries.flatMap((route) => [
+              ...staticClosure(bundle, route.fileName),
+            ]),
+          );
+
+        const preloadUrls = (files: Set<string>, alreadyLoaded?: Set<string>) =>
+          [...files]
+            .filter(
+              (file) =>
+                !boot.has(file) &&
+                !staticPreloadFiles.has(file) &&
+                !alreadyLoaded?.has(file),
+            )
+            .map((file) => `${base}${file}`);
+
+        const isModule = (file: string) => !file.endsWith(".css");
+        const workspace = routeFiles(routes);
+
+        const threadUrls = preloadUrls(
+          routeFiles([
+            routeChunk("src/views/thread-detail/ThreadDetailView.tsx"),
+          ]),
+          workspace,
+        ).filter(isModule);
+
+        const catalogUrls = preloadUrls(
+          routeFiles([
+            routeChunk("src/views/ToolsView.tsx"),
+            routeChunk("src/components/plugin/PluginsOverview.tsx"),
+          ]),
         );
-
-        const preloadUrls = [...routeFiles].reduce<string[]>((urls, file) => {
-          if (!boot.has(file) && !staticPreloadFiles.has(file))
-            urls.push(`${base}${file}`);
-
-          return urls;
-        }, []);
-
-        const threadUrls = [
-          ...staticClosure(
-            bundle,
-            routeChunk("src/views/thread-detail/ThreadDetailView.tsx").fileName,
-          ),
-        ]
-          .filter(
-            (file) =>
-              !boot.has(file) &&
-              !staticPreloadFiles.has(file) &&
-              !routeFiles.has(file),
-          )
-          .map((file) => `${base}${file}`);
 
         const threadPaths = [
           PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
@@ -115,12 +107,17 @@ export function routeModulePreload(
         const source = [
           "(() => {",
           `  const isWorkspaceRoutePath = (${isWorkspaceRoutePath.toString()});`,
-          `  if (!isWorkspaceRoutePath(window.location.pathname, ${JSON.stringify(ROUTE_PATTERNS)})) return;`,
-          `  const urls = ${JSON.stringify(preloadUrls)};`,
-          `  if (new RegExp(${JSON.stringify(threadPattern)}, "i").test(window.location.pathname)) urls.push(...${JSON.stringify(threadUrls)});`,
+          "  const path = window.location.pathname;",
+          `  const catalog = new RegExp(${JSON.stringify(`^${PLUGINS_ROUTE_PATH}/?$`)}, "i").test(path);`,
+          `  if (!catalog && !isWorkspaceRoutePath(path, ${JSON.stringify(ROUTE_PATTERNS)})) return;`,
+          `  const urls = catalog ? ${JSON.stringify(catalogUrls)} : ${JSON.stringify(preloadUrls(workspace).filter(isModule))};`,
+          `  if (new RegExp(${JSON.stringify(threadPattern)}, "i").test(path)) urls.push(...${JSON.stringify(threadUrls)});`,
           "  for (const href of urls) {",
           '    const link = document.createElement("link");',
-          '    link.rel = "modulepreload";',
+          '    if (href.endsWith(".css")) {',
+          '      link.rel = "preload";',
+          '      link.as = "style";',
+          '    } else link.rel = "modulepreload";',
           '    link.crossOrigin = "";',
           "    link.href = href;",
           "    document.head.appendChild(link);",
@@ -128,15 +125,17 @@ export function routeModulePreload(
           "})();",
         ].join("\n");
 
-        const staticTags = [...staticPreloadFiles].map((file) => ({
-          tag: "link",
-          attrs: {
-            rel: "modulepreload",
-            crossorigin: true,
-            href: `${base}${file}`,
-          },
-          injectTo: "head" as const,
-        }));
+        const staticTags = [...staticPreloadFiles]
+          .filter(isModule)
+          .map((file) => ({
+            tag: "link",
+            attrs: {
+              rel: "modulepreload",
+              crossorigin: true,
+              href: `${base}${file}`,
+            },
+            injectTo: "head" as const,
+          }));
 
         return [
           ...staticTags,

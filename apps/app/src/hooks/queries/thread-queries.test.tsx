@@ -1104,14 +1104,10 @@ describe("useThreadDetailBootstrap", () => {
     );
     const controller = new AbortController();
 
-    const pending = prefetchThreadOpen(
-      queryClient,
-      "thread-cancel",
-      false,
-      "background",
-      false,
-      controller.signal,
-    );
+    const pending = prefetchThreadOpen(queryClient, "thread-cancel", false, {
+      priority: "background",
+      signal: controller.signal,
+    });
 
     const rejected = expect(pending).rejects.toMatchObject({
       name: "AbortError",
@@ -1148,7 +1144,9 @@ describe("useThreadDetailBootstrap", () => {
 
     vi.mocked(sdk.threads.get).mockClear();
 
-    await prefetchThreadOpen(queryClient, "thread-bg", false, "background");
+    await prefetchThreadOpen(queryClient, "thread-bg", false, {
+      priority: "background",
+    });
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
 
     expect(sdk.threads.get).not.toHaveBeenCalledWith(
@@ -1203,12 +1201,9 @@ describe("useThreadDetailBootstrap", () => {
       const scan = vi.spyOn(queryClient.getQueryCache(), "find");
 
       try {
-        const read = prefetchThreadOpen(
-          queryClient,
-          "thread-1",
-          false,
-          "background",
-        );
+        const read = prefetchThreadOpen(queryClient, "thread-1", false, {
+          priority: "background",
+        });
 
         await waitFor(() =>
           expect(sdk.threads.timeline).toHaveBeenCalledOnce(),

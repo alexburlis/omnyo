@@ -15,6 +15,7 @@ import { routeModulePreload } from "../vite-route-modulepreload";
 
 type PreloadLink = {
   rel?: string;
+  as?: string;
   href?: string;
   crossOrigin?: string | boolean;
   setAttribute: (name: string, value: string) => void;
@@ -24,6 +25,14 @@ function runRoutePreloadGate(source: string, pathname: string): string[] {
   const urls: string[] = [];
 
   const add = (node: PreloadLink) => {
+    if (node.href?.endsWith(".css")) {
+      expect(node.rel).toBe("preload");
+      expect(node.as).toBe("style");
+      expect(node.crossOrigin).toBe("");
+    } else {
+      expect(node.rel).toBe("modulepreload");
+    }
+
     urls.push(node.href ?? "");
   };
 
@@ -49,7 +58,7 @@ function runRoutePreloadGate(source: string, pathname: string): string[] {
   return urls;
 }
 
-it("preloads the workspace closure only when the shared route decision accepts the path", async () => {
+it("preloads only the modules for the initial workspace, thread or Plugins route", async () => {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "omnyo-route-preload-")),
   );
@@ -59,7 +68,7 @@ it("preloads the workspace closure only when the shared route decision accepts t
       Object.entries({
         "index.html": '<script type="module" src="/main.js"></script>',
         "main.js":
-          'import { value } from "./shared.js"; window.value = value; window.route = import("./route.js"); window.thread = () => import("./src/views/thread-detail/ThreadDetailView.tsx"); window.other = () => import("./other.js"); window.plugin = () => import("./plugin-runtime.js");',
+          'import { value } from "./shared.js"; window.value = value; window.route = import("./route.js"); window.thread = () => import("./src/views/thread-detail/ThreadDetailView.tsx"); window.other = () => import("./other.js"); window.plugin = () => import("./plugin-runtime.js"); window.tools = () => import("./src/views/ToolsView.tsx"); window.overview = () => import("./src/components/plugin/PluginsOverview.tsx");',
         "shared.js": "export const value = Math.random();",
         "route.js":
           'import { value } from "./shared.js"; import { extra } from "./route-dep.js"; window.routeLazy = () => import("./route-lazy.js"); export default value + extra;',
@@ -71,7 +80,14 @@ it("preloads the workspace closure only when the shared route decision accepts t
         "runtime-dep.js": "export const runtime = Math.random();",
         "src/views/thread-detail/ThreadDetailView.tsx":
           'import { value } from "../../../shared.js"; import { extra } from "../../../thread-only.js"; window.threadLazy = () => import("../../../route-lazy.js"); window.threadValue = value + extra;',
-        "thread-only.js": "export const extra = Math.random();",
+        "thread-only.js":
+          'import "./thread.css"; export const extra = Math.random();',
+        "thread.css": ".thread { display: flex; }",
+        "catalog.css": ".catalog { display: grid; }",
+        "src/views/ToolsView.tsx":
+          'import "../../catalog.css"; import { extra } from "../../route-dep.js"; window.toolsValue = extra;',
+        "src/components/plugin/PluginsOverview.tsx":
+          'import { extra } from "../../../route-dep.js"; window.overviewValue = extra; window.lazy = () => import("../../../route-lazy.js");',
       }).map(async ([name, source]) => {
         await mkdir(dirname(join(root, name)), { recursive: true });
         await writeFile(join(root, name), source);
@@ -178,6 +194,29 @@ it("preloads the workspace closure only when the shared route decision accepts t
     );
     expect(new Set(threadPreloads).size).toBe(threadPreloads.length);
 
+    const catalog = runRoutePreloadGate(gateSource ?? "", "/plugins");
+    expect(catalog).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/\/ToolsView-[\w-]+\.js$/),
+        expect.stringMatching(/\/PluginsOverview-[\w-]+\.js$/),
+        expect.stringContaining("route-dep"),
+      ]),
+    );
+    expect(catalog.filter((url) => url.endsWith(".css"))).toEqual([
+      expect.stringMatching(/^\/app\/assets\/.+\.css$/),
+    ]);
+    expect(threadPreloads.some((url) => url.endsWith(".css"))).toBe(false);
+    expect(new Set(catalog).size).toBe(catalog.length);
+    expect(
+      catalog.some((href) =>
+        /route-lazy|plugin-runtime|ThreadDetailView/.test(href),
+      ),
+    ).toBe(false);
+    expect(runRoutePreloadGate(gateSource ?? "", "/Plugins/")).toEqual(catalog);
+    expect(
+      threadPreloads.some((href) => /PluginsOverview|ToolsView/.test(href)),
+    ).toBe(false);
+
     for (const href of routePreloads) {
       expect(href.startsWith("/app/assets/")).toBe(true);
     }
@@ -219,11 +258,14 @@ it("emits static modulepreload tags for explicit bootstrap modules without gatin
       Object.entries({
         "index.html": '<script type="module" src="/main.js"></script>',
         "main.js":
-          'window.appEntry = import("./src/app-entry.tsx"); window.route = () => import("./src/views/SplitWorkspaceRoute.tsx"); window.thread = () => import("./src/views/thread-detail/ThreadDetailView.tsx");',
+          'window.appEntry = import("./src/app-entry.tsx"); window.tools = () => import("./src/views/ToolsView.tsx"); window.overview = () => import("./src/components/plugin/PluginsOverview.tsx"); window.route = () => import("./src/views/SplitWorkspaceRoute.tsx"); window.thread = () => import("./src/views/thread-detail/ThreadDetailView.tsx");',
         "src/app-entry.tsx":
           'import { shared } from "./entry-dep.js"; window.appEntryValue = shared;',
         "src/entry-dep.js": "export const shared = Math.random();",
         "src/views/SplitWorkspaceRoute.tsx": 'export default "route";',
+        "src/views/ToolsView.tsx": 'export default "tools";',
+        "src/components/plugin/PluginsOverview.tsx":
+          'export default "overview";',
         "src/views/thread-detail/ThreadDetailView.tsx":
           'export default "thread";',
       }).map(async ([name, source]) => {

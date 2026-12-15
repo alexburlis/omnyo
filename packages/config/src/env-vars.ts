@@ -469,6 +469,22 @@ export const OMNYO_LOCAL_AUTH_TOKEN_ENV = defineEnvVar<string | undefined>({
   parse: parseOptionalTrimmedStringEnvValue,
 });
 
+export const OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS_ENV = defineEnvVar<string[]>(
+  {
+    description:
+      "Comma-separated host IDs whose machine credentials and threads are explicitly allowed to target other hosts via file, terminal, workspace, or host RPC routes. Defaults to empty (same-host only).",
+    name: "OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS",
+    parse: ({ value }) => [
+      ...new Set(
+        value
+          .split(",")
+          .map((entry) => entry.trim())
+          .filter((entry) => entry.length > 0),
+      ),
+    ],
+  },
+);
+
 export const DEFAULT_OMNYO_APP_VERSION = DEFAULTS.appVersion;
 
 export const DEFAULT_OMNYO_APP_SURFACE = APP_SURFACE_WEB;

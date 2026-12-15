@@ -8,6 +8,10 @@ import {
 import { assertDirectAccessAdmission } from "../machines/direct-access-state.js";
 import { hostCommandMayWake } from "./wake-policy.js";
 import { isHostCleanupAllowed } from "./cleanup-context.js";
+import {
+  assertHostAllowedForActiveCaller,
+  isHostScopedOnlineRpcCommand,
+} from "./caller-host-scope.js";
 import { assertMachineLifecycleAdmission } from "../machines/lifecycle.js";
 import {
   getHost,
@@ -118,6 +122,10 @@ async function executeHostOnlineRpc(
     });
   }
 
+  if (isHostScopedOnlineRpcCommand(args.command.type)) {
+    assertHostAllowedForActiveCaller(args.hostId, `run ${args.command.type}`);
+  }
+
   if (!args.command.type.startsWith("server_access."))
     assertDirectAccessAdmission(deps, args.hostId);
 
@@ -143,6 +151,10 @@ export function assertHostOnlineReadAdmission(
   hostId: string,
   command: HostDaemonRpcCommand,
 ): void {
+  if (isHostScopedOnlineRpcCommand(command.type)) {
+    assertHostAllowedForActiveCaller(hostId, `run ${command.type}`);
+  }
+
   if (!command.type.startsWith("server_access."))
     assertDirectAccessAdmission(deps, hostId);
 
@@ -451,6 +463,10 @@ function requestHostOnlineRpcResponse(
   args: CallHostOnlineRpcArgs<HostDaemonRpcCommand>,
 ): Promise<HostDaemonOnlineRpcResponseMessage> {
   args.signal?.throwIfAborted();
+
+  if (isHostScopedOnlineRpcCommand(args.command.type)) {
+    assertHostAllowedForActiveCaller(args.hostId, `run ${args.command.type}`);
+  }
 
   if (!args.command.type.startsWith("server_access."))
     assertDirectAccessAdmission(deps, args.hostId);

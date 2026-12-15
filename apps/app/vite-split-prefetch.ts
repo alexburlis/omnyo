@@ -1,6 +1,26 @@
 import { extname } from "node:path";
 import { parseAst, type Plugin, type Rollup } from "vite";
 
+export function staticClosure(
+  bundle: Rollup.OutputBundle,
+  fileName: string,
+  files = new Set<string>(),
+): Set<string> {
+  const visit = (name: string) => {
+    if (files.has(name)) return;
+    files.add(name);
+    const chunk = bundle[name];
+
+    if (chunk?.type !== "chunk") return;
+    chunk.viteMetadata?.importedCss.forEach((css) => files.add(css));
+    chunk.imports.forEach(visit);
+  };
+
+  visit(fileName);
+
+  return files;
+}
+
 type AstNode = { type: string; [key: string]: unknown };
 
 interface SplitDeclaration {
@@ -170,19 +190,10 @@ export function splitPrefetch(): Plugin {
             chunkByModule.set(moduleId, output);
         }
 
-        const closure = (fileName: string, files: Set<string>) => {
-          if (files.has(fileName)) return;
-          files.add(fileName);
-          const output = bundle[fileName];
-
-          if (output?.type !== "chunk") return;
-          output.viteMetadata?.importedCss.forEach((css) => files.add(css));
-          output.imports.forEach((imported) => closure(imported, files));
-        };
-
-        const loadedAtBoot = new Set<string>();
-
-        if (entry !== undefined) closure(entry.fileName, loadedAtBoot);
+        const loadedAtBoot =
+          entry === undefined
+            ? new Set<string>()
+            : staticClosure(bundle, entry.fileName);
 
         const files: string[] = [];
         const indexOf = new Map<string, number>();
@@ -198,7 +209,7 @@ export function splitPrefetch(): Plugin {
 
             if (output === undefined)
               throw new Error(`Missing prefetch split: ${id}`);
-            closure(output.fileName, needed);
+            staticClosure(bundle, output.fileName, needed);
           }
 
           manifestSplits[id] = [...needed]

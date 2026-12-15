@@ -1468,9 +1468,12 @@ export function prefetchThreadOpen(
   queryClient: QueryClient,
   threadId: string,
   refreshDetail = false,
-  priority?: "background",
-  refreshTimeline = false,
-  backgroundSignal?: AbortSignal,
+  options?: {
+    priority: "background";
+    signal?: AbortSignal;
+    refreshTimeline?: boolean;
+    admit?: (stage: "detail" | "timeline") => boolean;
+  },
 ): Promise<void> {
   if (!threadId || isPendingChatId(threadId)) return Promise.resolve();
 
@@ -1483,7 +1486,9 @@ export function prefetchThreadOpen(
 
   if (refreshDetail) detailOptions.staleTime = 0;
 
-  if (priority === "background") {
+  if (options?.priority === "background") {
+    const { signal: backgroundSignal, admit, refreshTimeline } = options;
+
     const assertCurrent = () => {
       if (backgroundSignal?.aborted)
         throw new DOMException("Cancelled background read", "AbortError");
@@ -1505,34 +1510,33 @@ export function prefetchThreadOpen(
 
     backgroundSignal?.addEventListener("abort", cancel, { once: true });
 
-    return whenForegroundThreadIdle()
-      .then(() => {
-        assertCurrent();
-        touchThreadOpenCache(queryClient, threadId);
+    async function warm() {
+      await whenForegroundThreadIdle();
+      assertCurrent();
 
-        return queryClient.prefetchQuery(detailOptions);
-      })
-      .then(() => {
-        assertCurrent();
+      if (admit?.("detail") === false) return;
+      touchThreadOpenCache(queryClient, threadId);
+      await queryClient.prefetchQuery(detailOptions);
+      assertCurrent();
 
-        return whenForegroundThreadIdle();
-      })
-      .then(() => {
-        assertCurrent();
+      await whenForegroundThreadIdle();
+      assertCurrent();
 
-        return queryClient.prefetchQuery(
-          threadTimelineQueryOptions(
-            queryClient,
-            threadId,
-            priority,
-            refreshTimeline,
-          ),
-        );
-      })
-      .then(() => {
-        assertCurrent();
-      })
-      .finally(() => backgroundSignal?.removeEventListener("abort", cancel));
+      if (admit?.("timeline") === false) return;
+      await queryClient.prefetchQuery(
+        threadTimelineQueryOptions(
+          queryClient,
+          threadId,
+          "background",
+          refreshTimeline,
+        ),
+      );
+      assertCurrent();
+    }
+
+    return warm().finally(() =>
+      backgroundSignal?.removeEventListener("abort", cancel),
+    );
   }
 
   activateThreadOpenCache(queryClient, threadId);
@@ -1556,12 +1560,7 @@ export function prefetchThreadOpen(
   });
 
   const timelineRequest = queryClient.prefetchQuery(
-    threadTimelineQueryOptions(
-      queryClient,
-      threadId,
-      priority,
-      refreshTimeline,
-    ),
+    threadTimelineQueryOptions(queryClient, threadId),
   );
 
   const pendingInteractionsRequest = queryClient.prefetchQuery(

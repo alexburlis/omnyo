@@ -12,6 +12,8 @@ import type {
 } from "@omnyo/server-contract";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invalidatePluginList } from "../cache-owners/plugin-cache-owner";
+import { createBrowserOmnyoSdk } from "@omnyo/sdk/browser";
+import { fetchWithAppSurface } from "@/lib/app-surface";
 import { createPluginsClient } from "./plugin-client";
 import { toEpochMs } from "./plugin-settings-queries";
 import {
@@ -305,9 +307,12 @@ export async function searchPluginCatalog(
   fetchImpl: FetchLike,
   query: string,
 ): Promise<PluginCatalogSearchData> {
-  const { results, collections, categories } = await createPluginsClient(
-    fetchImpl,
-  ).catalog.search({
+  const client =
+    query === "" && fetchImpl === fetch
+      ? createBrowserOmnyoSdk({ fetch: fetchWithAppSurface }).plugins
+      : createPluginsClient(fetchImpl);
+
+  const { results, collections, categories } = await client.catalog.search({
     query,
   });
 
