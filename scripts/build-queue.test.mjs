@@ -18,7 +18,17 @@ const scriptDir = dirname(fileURLToPath(import.meta.url));
 const queueScript = join(scriptDir, "build-queue.mjs");
 
 function cleanQueueEnv(queueDir, extra = {}) {
-  const env = { ...process.env, OMNYO_BUILD_QUEUE_DIR: queueDir, ...extra };
+  const home = dirname(queueDir);
+
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    OMNYO_DATA_DIR: join(home, ".omnyo"),
+    OMNYO_BUILD_QUEUE_DIR: queueDir,
+    ...extra,
+  };
+
   delete env.OMNYO_BUILD_QUEUE_HELD;
   delete env.OMNYO_BUILD_QUEUE_BYPASS;
 
@@ -602,6 +612,32 @@ test("dead owner lock and dead queued tickets are automatically reaped", async (
   const finalStatus = await runStatusJson(queueDir);
   assert.equal(finalStatus.owner, null);
   assert.deepEqual(finalStatus.waiting, []);
+});
+
+test("a fixture's home storage policy still blocks jobs with a separate data directory", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-policy-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, ".omnyo"));
+  await writeFile(
+    join(root, ".omnyo", "storage-pressure.json"),
+    JSON.stringify({
+      minimumFreeBytes: Number.MAX_SAFE_INTEGER - 1024,
+      buildExpectedBytes: 1024,
+      vmInstallationBytes: 1024,
+      swapHeadroomBytes: 0,
+    }),
+  );
+
+  const result = await runQueued(
+    join(root, "queue"),
+    [],
+    [process.execPath, "-e", "console.log('ran')"],
+    { OMNYO_DATA_DIR: join(root, "data") },
+  );
+
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /Storage pressure:.*floor exceed/u);
+  assert.equal(result.stdout, "");
 });
 
 test("a local reserve blocks builds before launch and leaves checks available", async (t) => {

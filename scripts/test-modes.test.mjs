@@ -112,6 +112,9 @@ process.exit(status === "failed" ? 1 : 0);
           env: (() => {
             const nextEnv = {
               ...process.env,
+              HOME: root,
+              USERPROFILE: root,
+              OMNYO_DATA_DIR: join(root, ".omnyo"),
               PATH: join(root, "bin") + ":" + process.env.PATH,
             };
 
