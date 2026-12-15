@@ -209,17 +209,28 @@ machine** in managed cleanup. Preview and confirm the policy change. Each
 machine then has the full configured limit and checks its own inventory.
 Total quarantine across machines can exceed the previous shared limit.
 
-Each pass checks the next regular allocation first, then gives up to eight
-early slots to expired quarantines, released disposable builds and, with
-per-machine budgets, previously approved work. Every retry checks current
-ownership, consumers and capacity before moving files. Files stay recoverable
-for at least seven days. Automatic expiry requires explicit approval.
+Each pass gives up to eight early slots to due expiries and admissions that
+fit the remaining capacity. A rotating cursor keeps the regular backlog moving.
+Each move still requires fresh inventory, owner, consumer and filesystem checks.
+If the budget is full, the hold reports the bytes needed and available.
+Quarantine moves existing files and reserves their logical size. It frees no
+disk space. Only an eligible purge after at least seven days removes files.
+Automatic expiry requires explicit approval.
+
+Use `omnyo storage managed list` to check failures by machine and allocation.
+Reconciliation logs the operation, phase, revision and a safe error category.
+A pass that skips a failed allocation keeps its diagnostic for the next retry.
+The 256 KiB receipt prioritizes failures over ordinary holds and logs the count
+of any omitted records. Stored diagnostics never grant permission to delete.
+If a participant resumes during a transition, cleanup pauses for a fresh check.
 
 A restart can invalidate a release when Omnyo cannot verify the owner's
 history. For disposable scratch, Omnyo can record that the owning chat is
 open and verify a later archive against the same machine, project, allocation
 revision and file snapshot. A missing owner, a changed snapshot or an explicit
-keep blocks this recovery. The usual review policy still applies.
+keep blocks this recovery. A settled deletion in the same archive generation
+preserves an existing reviewed owner-end grant in quarantine. It cannot
+reinstate a revoked grant or shorten recovery. The usual review policy still applies.
 
 ## Worktrees & Branches
 
