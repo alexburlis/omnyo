@@ -6,6 +6,7 @@ import {
   HEARTBEAT_RESPONSE,
   MAX_CONTROL_FRAME_PAYLOAD_BYTES,
   TUNNEL_REPLACED_CLOSE_REASON,
+  decodeFrame,
 } from "@omnyo/tunnel-client/contract";
 import type {
   LogFieldValue,
@@ -35,6 +36,8 @@ interface StalledTunnel {
   client: WebSocket;
   framesSent: () => number;
   bytesSent: () => number;
+  sent: Uint8Array[];
+  completeNext: (error?: Error) => void;
   completeWrites: () => void;
 }
 
@@ -98,13 +101,13 @@ async function attachStalledTunnel(
   routingKey: string,
   options: { pauseClient: boolean } = { pauseClient: false },
 ): Promise<StalledTunnel> {
-  let frames = 0;
+  const sent: Uint8Array[] = [];
   let bytes = 0;
   const pending: ((error?: Error) => void)[] = [];
 
   fixture.server.once("connection", (socket) => {
     socket.send = (data: unknown, done?: unknown) => {
-      frames += 1;
+      sent.push(data as Uint8Array);
       bytes += (data as Uint8Array).byteLength;
 
       if (typeof done === "function") {
@@ -129,7 +132,14 @@ async function attachStalledTunnel(
 
   return {
     client,
-    framesSent: () => frames,
+    sent,
+    framesSent: () => sent.length,
+    completeNext: (error) => {
+      const done = pending.shift();
+
+      if (!done) throw new Error("expected a pending write");
+      done(error);
+    },
     bytesSent: () => bytes,
     completeWrites: () => {
       for (const done of pending.splice(0)) done();
@@ -141,13 +151,12 @@ function openUpload(
   fixture: Fixture,
   routingKey: string,
   ownerUserId: string,
-): Promise<Response> {
-  const body = new ReadableStream<Uint8Array>({
+  body = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(new Uint8Array(UPLOAD));
     },
-  });
-
+  }),
+): Promise<Response> {
   return fixture.registry.openHttpStream({
     routingKey,
     ownerUserId,
@@ -224,6 +233,129 @@ afterEach(async () => {
     fixture.server.close();
     fixture.database.close();
   }
+});
+
+describe("HTTP upload flow control", () => {
+  it.each([
+    { chunkKiB: 1, window: 16, budgetKiB: 2048 },
+    { chunkKiB: 64, window: 4, budgetKiB: 2048 },
+    { chunkKiB: 32, window: 2, budgetKiB: 96 },
+  ])(
+    "overlaps ordered $chunkKiB KiB writes in a bounded window",
+    async ({ chunkKiB, window, budgetKiB }) => {
+      const fixture = await createFixture({
+        maxBufferedBytes: budgetKiB * KIB,
+      });
+
+      const tunnel = await attachStalledTunnel(fixture, "upload");
+
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i <= window; i++)
+            controller.enqueue(new Uint8Array(chunkKiB * KIB).fill(i));
+          controller.close();
+        },
+      });
+
+      void openUpload(fixture, "upload", "user", body);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(tunnel.framesSent()).toBe(1 + window);
+      expect(fixture.registry.stats().tunnelBacklogBytes).toBe(
+        tunnel.bytesSent(),
+      );
+      tunnel.completeNext();
+      tunnel.completeNext();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const chunks = tunnel.sent.slice(1).map(decodeFrame);
+      expect(chunks).toHaveLength(window + 1);
+
+      for (const [index, frame] of chunks.entries()) {
+        if (frame.type !== "body-chunk") throw new Error("expected body chunk");
+        expect(
+          Buffer.from(frame.data).equals(Buffer.alloc(chunkKiB * KIB, index)),
+        ).toBe(true);
+      }
+
+      tunnel.completeWrites();
+      await waitFor(() => tunnel.framesSent() > 2 + window);
+      expect(decodeFrame(tunnel.sent[2 + window]!)).toMatchObject({
+        type: "body-end",
+      });
+      tunnel.completeWrites();
+      expect(fixture.registry.stats().tunnelBacklogBytes).toBe(0);
+      expect(body.locked).toBe(false);
+    },
+  );
+
+  it("does not commit a request when its last write fails after EOF", async () => {
+    const fixture = await createFixture();
+    const tunnel = await attachStalledTunnel(fixture, "upload");
+
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(KIB));
+        controller.enqueue(new Uint8Array(KIB));
+        controller.close();
+      },
+    });
+
+    const response = openUpload(fixture, "upload", "user", body);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    tunnel.completeNext();
+    tunnel.completeNext();
+    tunnel.completeNext(new Error("last write failed"));
+    expect((await response).status).toBe(502);
+    expect(tunnel.sent.map((data) => decodeFrame(data).type)).toEqual([
+      "open-http",
+      "body-chunk",
+      "body-chunk",
+      "close-stream",
+    ]);
+    tunnel.completeWrites();
+    expect(fixture.registry.stats().tunnelBacklogBytes).toBe(0);
+  });
+
+  it.each(["cancel", "error"])(
+    "stops reading on %s while writes are pending",
+    async (reason) => {
+      const fixture = await createFixture();
+      const tunnel = await attachStalledTunnel(fixture, "upload");
+      let canceled = false;
+
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const count = reason === "cancel" ? 24 : 2;
+
+          for (let i = 0; i < count; i++)
+            controller.enqueue(new Uint8Array(KIB));
+        },
+        cancel() {
+          canceled = true;
+        },
+      });
+
+      const response = openUpload(fixture, "upload", "user", body);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(tunnel.framesSent()).toBe(reason === "cancel" ? 17 : 3);
+      tunnel.completeNext();
+
+      if (reason === "cancel") fixture.hold.abort();
+      else tunnel.completeNext(new Error("write failed"));
+      expect((await response).status).toBe(reason === "cancel" ? 499 : 502);
+      expect(canceled).toBe(true);
+      tunnel.completeWrites();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(tunnel.sent.map((data) => decodeFrame(data).type)).not.toContain(
+        "body-end",
+      );
+      expect(tunnel.framesSent()).toBe(reason === "cancel" ? 18 : 4);
+      expect(fixture.registry.stats()).toMatchObject({
+        visitorStreams: 0,
+        tunnelBacklogBytes: 0,
+      });
+      expect(body.locked).toBe(false);
+    },
+  );
 });
 
 describe("a retired tunnel's write backlog", () => {

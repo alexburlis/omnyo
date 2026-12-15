@@ -8,6 +8,7 @@ import {
   type ClientTurnRequestId,
 } from "@omnyo/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PendingImageIndex } from "../../src/image-reuse.js";
 import { dispatchCommand } from "../../src/command-dispatch.js";
 import { CommandDispatchError } from "../../src/command-dispatch-support.js";
 import type { FetchProjectAttachment } from "../../src/project-attachments.js";
@@ -139,13 +140,25 @@ describe("thread command dispatch", () => {
     const harness = createHarness();
     const requestId = nextClientRequestId();
     const uploadedNotesContent = "content:notes-uploaded.txt";
+    const pendingImages = new PendingImageIndex();
 
     const fetchProjectAttachment = vi.fn<FetchProjectAttachment>(
-      async (args) => ({ bytes: Buffer.from(`content:${args.path}`) }),
+      async (args) => ({
+        bytes: Buffer.from(`content:${args.path}`),
+        imageTicket: "a".repeat(32),
+      }),
     );
 
     await dispatchCommand(
       createThreadStartCommand({
+        contributedEnv: [
+          {
+            name: "CODEX_POOL_AUTH_TOKEN",
+            value: "fixture",
+            source: { plugin: "account-pool" },
+            reason: "test",
+          },
+        ],
         environmentId: "env-attachments",
         threadId: "thread-attachments",
         workspaceContext: { workspacePath: "/tmp/env-attachments" },
@@ -166,9 +179,14 @@ describe("thread command dispatch", () => {
       {
         ...harness.dispatchOptions({ threadStorageRootPath }),
         fetchProjectAttachment,
+        pendingImages,
       },
     );
 
+    expect(pendingImages.take("unrelated", Date.now())).toHaveLength(0);
+    expect(pendingImages.take("fixture", Date.now())).toMatchObject([
+      { ticket: "a".repeat(32) },
+    ]);
     expect(fetchProjectAttachment).toHaveBeenCalledTimes(2);
     expect(fetchProjectAttachment).toHaveBeenNthCalledWith(
       1,

@@ -1,3 +1,4 @@
+import { PendingImageIndex, type ImageTiming } from "./image-reuse.js";
 import http, {
   type IncomingHttpHeaders,
   type IncomingMessage,
@@ -9,6 +10,27 @@ import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 
 import { SHARED_PROVIDER_BASE_PATH } from "@omnyo/host-daemon-contract";
+import {
+  eligibleHistorySize,
+  encodeHistory,
+  packHistory,
+  packImageHistory,
+  HISTORY_IMAGES,
+  HISTORY_IMAGES_PACKED,
+  HISTORY_PACKED,
+  type HistoryPatch,
+  HistoryCache,
+  historyAck,
+  historyFromWire,
+  historyScope,
+  HISTORY_ENCODING_HEADER,
+  HISTORY_HEADER,
+  HISTORY_MISS,
+  HISTORY_OFFER,
+  HISTORY_ROUTE,
+  RESPONSES_ROUTE,
+  type HistoryEntry,
+} from "omnyo-plugin-account-pool/history";
 
 const LOOPBACK_HOST = "127.0.0.1";
 
@@ -37,6 +59,13 @@ interface RunAuthorization {
 }
 
 interface StartMachineAuthProxyOptions {
+  onImageTiming?: (timing: ImageTiming) => void;
+  onRelayTiming?: (timing: {
+    mode: "full" | "history" | "images" | "fallback";
+    elapsedMs: number;
+    requestBytes: number;
+    status: number;
+  }) => void;
   serverHeaders: Record<string, string>;
   serverUrl: string;
   port?: number;
@@ -44,6 +73,7 @@ interface StartMachineAuthProxyOptions {
 }
 
 export interface MachineAuthProxy {
+  images?: PendingImageIndex;
   serverUrl: string;
   connectUrl?: string;
   runToken?: string;
@@ -173,23 +203,134 @@ function rejectedProxyStatus(
 
 const RUN_BODY_LIMIT = 1024 * 1024;
 
-async function authorizeRunRequest(
+interface ProxyHistory {
+  images: PendingImageIndex;
+  onRelayTiming?: StartMachineAuthProxyOptions["onRelayTiming"];
+  cache: HistoryCache;
+  uploads: Set<ServerResponse>;
+}
+
+async function bufferedRequestBody(
   request: IncomingMessage,
-  run: RunAuthorization,
-): Promise<Buffer | null> {
+  limit: number,
+): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
 
   for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += buffer.length;
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += bytes.length;
 
-    if (size > RUN_BODY_LIMIT)
-      throw new Error("Run proxy request body exceeds limit");
-    chunks.push(buffer);
+    if (size > limit) throw new Error("Proxy request body exceeds limit");
+    chunks.push(bytes);
   }
 
-  const body = Buffer.concat(chunks);
+  if (!request.complete) throw new Error("Incomplete request body");
+
+  return Buffer.concat(chunks, size);
+}
+
+type HistoryUpload =
+  | {
+      kind: "seed";
+      scope: string;
+      length: number;
+      entry?: Promise<HistoryEntry | null>;
+    }
+  | {
+      kind: "buffered";
+      scope: string;
+      entry: HistoryEntry;
+      patch: HistoryPatch | null;
+    };
+
+/** Observe the first upload under pipe() backpressure and seed only a complete body. */
+function captureSeed(
+  request: IncomingMessage,
+  seed: Extract<HistoryUpload, { kind: "seed" }>,
+): void {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  request.on("data", (chunk: Buffer) => {
+    size += chunk.length;
+
+    if (size <= seed.length) chunks.push(chunk);
+  });
+  request.once("end", () => {
+    if (request.complete && size === seed.length)
+      seed.entry = historyFromWire(
+        Buffer.concat(chunks, size),
+        request.headers["content-encoding"],
+      );
+    chunks.length = 0;
+  });
+}
+
+async function prepareHistory(
+  request: IncomingMessage,
+  state: ProxyHistory,
+  response: ServerResponse,
+): Promise<{ body?: Buffer; history?: HistoryUpload } | undefined> {
+  const token = request.headers["x-omnyo-account-pool-token"];
+  const encoding = request.headers["content-encoding"];
+  const normalizedEncoding = encoding?.trim().toLowerCase();
+  const length = Number(request.headers["content-length"]);
+
+  if (
+    request.method !== "POST" ||
+    request.headers["x-omnyo-workflow-token"] !== undefined ||
+    request.url !== `${SHARED_PROVIDER_BASE_PATH}${RESPONSES_ROUTE}` ||
+    typeof token !== "string" ||
+    token.length === 0 ||
+    request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !==
+      "application/json" ||
+    (normalizedEncoding !== undefined &&
+      normalizedEncoding !== "identity" &&
+      normalizedEncoding !== "zstd") ||
+    state.uploads.size >= 4 ||
+    !eligibleHistorySize(length)
+  )
+    return;
+
+  state.uploads.add(response);
+  response.once("close", () => state.uploads.delete(response));
+  const scope = historyScope(token, encoding);
+
+  const offers = state.images.take(token, Date.now());
+
+  if (!offers.length && !state.cache.get(scope))
+    return { history: { kind: "seed", scope, length } };
+
+  const body = await bufferedRequestBody(request, length);
+
+  if (body.length !== length) throw new Error("Incomplete request body");
+  const entry = await historyFromWire(body, encoding);
+
+  if (!entry) return { body };
+
+  const base = state.cache.get(scope);
+  const patch = base ? encodeHistory(base, entry, body.length) : null;
+
+  const images = offers.length
+    ? await packImageHistory(entry, patch, offers, body.length)
+    : null;
+
+  return {
+    body,
+    history: {
+      kind: "buffered",
+      scope,
+      entry,
+      patch: images ?? (patch ? await packHistory(patch) : null),
+    },
+  };
+}
+
+async function authorizeRunRequest(
+  request: IncomingMessage,
+  run: RunAuthorization,
+): Promise<Buffer | null> {
+  const body = await bufferedRequestBody(request, RUN_BODY_LIMIT);
 
   const allowed = await run.scope.authorizeRequest({
     method: request.method ?? "GET",
@@ -264,6 +405,7 @@ function openUpstreamRequest(
   target: URL,
   serverHeaders: Record<string, string>,
   run?: RunAuthorization,
+  history?: { patch: HistoryPatch | null },
 ): http.ClientRequest {
   const requestFn = target.protocol === "https:" ? https.request : http.request;
 
@@ -273,6 +415,8 @@ function openUpstreamRequest(
       : allowedRunRequestHeaders(request.headers, request.url);
 
   delete headers[OMNYO_RUN_TOKEN_HEADER];
+  delete headers[HISTORY_HEADER];
+  delete headers[HISTORY_ENCODING_HEADER];
 
   for (const name of Object.keys(headers))
     if (name.startsWith("x-omnyo-run-")) delete headers[name];
@@ -281,12 +425,31 @@ function openUpstreamRequest(
     headers.connection = "close";
   }
 
+  const patch = history?.patch;
+
+  if (history !== undefined)
+    headers[HISTORY_HEADER] = patch?.images
+      ? patch.compressed
+        ? HISTORY_IMAGES_PACKED
+        : HISTORY_IMAGES
+      : patch?.compressed
+        ? HISTORY_PACKED
+        : HISTORY_OFFER;
+
+  if (patch) {
+    const encoding = headers["content-encoding"];
+    delete headers["content-encoding"];
+
+    if (encoding !== undefined) headers[HISTORY_ENCODING_HEADER] = encoding;
+    headers["content-length"] = String(patch.body.length);
+  }
+
   return requestFn({
     protocol: target.protocol,
     hostname: target.hostname,
     port: target.port,
     method: request.method,
-    path: request.url,
+    path: patch ? `${SHARED_PROVIDER_BASE_PATH}${HISTORY_ROUTE}` : request.url,
     headers: {
       ...headers,
       host: target.host,
@@ -336,6 +499,7 @@ async function proxyRequest(args: {
   response: ServerResponse;
   target: URL;
   run?: RunAuthorization;
+  history?: ProxyHistory;
 }): Promise<void> {
   const rejectedStatus = rejectedProxyStatus(
     args.request,
@@ -349,7 +513,7 @@ async function proxyRequest(args: {
     return;
   }
 
-  let authorizedBody: Buffer | undefined;
+  let bufferedBody: Buffer | undefined;
 
   if (args.run !== undefined) {
     try {
@@ -361,9 +525,30 @@ async function proxyRequest(args: {
         return;
       }
 
-      authorizedBody = body;
+      bufferedBody = body;
     } catch {
       if (!args.response.destroyed) args.response.writeHead(403).end();
+
+      return;
+    }
+  }
+
+  const started = performance.now();
+  let history: HistoryUpload | undefined;
+  const cache = args.history?.cache;
+
+  if (args.history !== undefined && args.run === undefined) {
+    try {
+      const prepared = await prepareHistory(
+        args.request,
+        args.history,
+        args.response,
+      );
+
+      history = prepared?.history;
+      bufferedBody = prepared?.body;
+    } catch {
+      if (!args.response.destroyed) args.response.writeHead(400).end();
 
       return;
     }
@@ -375,7 +560,13 @@ async function proxyRequest(args: {
     if (!args.response.writableFinished) upstream?.destroy();
   });
 
-  const forward = (attempt: number): void => {
+  const forward = (
+    attempt: number,
+    phase: "full" | "patch" | "fallback",
+  ): void => {
+    const patch =
+      phase === "patch" && history?.kind === "buffered" ? history.patch : null;
+
     if (args.response.destroyed) return;
 
     if (
@@ -392,29 +583,85 @@ async function proxyRequest(args: {
       args.target,
       args.serverHeaders,
       args.run,
+      history === undefined ? undefined : { patch },
     );
 
     upstream = current;
-    current.once("response", (upstreamResponse) => {
-      args.response.writeHead(
-        upstreamResponse.statusCode ?? 502,
-        upstreamResponse.statusMessage,
-        upstreamResponse.headers,
-      );
-      upstreamResponse.on("error", () => args.response.destroy());
+    current.once("response", async (upstreamResponse) => {
+      const status = upstreamResponse.statusCode ?? 502;
+      const headers = upstreamResponse.headers;
+      const marker = headers[HISTORY_HEADER];
+      delete headers[HISTORY_HEADER];
+      delete headers[HISTORY_ENCODING_HEADER];
+      upstreamResponse.on("error", () => {
+        if (upstream === current) args.response.destroy();
+      });
+
+      if (args.response.destroyed) {
+        upstreamResponse.destroy();
+
+        return;
+      }
+
+      if (history !== undefined && cache !== undefined) {
+        args.history?.onRelayTiming?.({
+          mode:
+            phase === "fallback"
+              ? phase
+              : patch?.images
+                ? "images"
+                : patch
+                  ? "history"
+                  : "full",
+          elapsedMs: Math.round(performance.now() - started),
+          requestBytes:
+            patch?.body.length ??
+            Number(args.request.headers["content-length"]),
+          status,
+        });
+
+        const entry =
+          status >= 200 && status < 300 && marker !== undefined
+            ? await history.entry
+            : null;
+
+        if (args.response.destroyed || upstream !== current) {
+          upstreamResponse.destroy();
+
+          return;
+        }
+
+        if (entry && marker === historyAck(entry))
+          cache.set(history.scope, entry);
+        else cache.delete(history.scope);
+
+        if (patch !== null && status === 409 && marker === HISTORY_MISS) {
+          upstreamResponse.resume();
+          setImmediate(() => forward(1, "fallback"));
+
+          return;
+        }
+      }
+
+      args.history?.uploads.delete(args.response);
+      history = undefined;
+      bufferedBody = undefined;
+      args.response.writeHead(status, upstreamResponse.statusMessage, headers);
       upstreamResponse.on("close", () => {
         if (!upstreamResponse.complete) args.response.destroy();
       });
       upstreamResponse.pipe(args.response);
     });
     current.on("error", (error) => {
-      if (args.response.destroyed) return;
+      if (args.response.destroyed || upstream !== current) return;
 
-      if (shouldRetryUpstream(error, attempt)) {
-        forward(attempt + 1);
+      if (phase === "full" && shouldRetryUpstream(error, attempt)) {
+        forward(attempt + 1, "full");
 
         return;
       }
+
+      if (history !== undefined) cache?.delete(history.scope);
 
       if (args.response.headersSent) {
         args.response.destroy();
@@ -427,18 +674,24 @@ async function proxyRequest(args: {
         .end();
     });
     whenUpstreamReady(current, args.target, () => {
+      if (args.response.destroyed || upstream !== current) return;
+
       if (
         args.run !== undefined &&
         (args.run.revoked || Date.now() >= args.run.scope.expiresAt)
       ) {
         current.destroy();
         args.response.writeHead(403).end();
-      } else if (authorizedBody !== undefined) current.end(authorizedBody);
-      else args.request.pipe(current);
+      } else if (patch !== null) current.end(patch.body);
+      else if (bufferedBody !== undefined) current.end(bufferedBody);
+      else {
+        if (history?.kind === "seed") captureSeed(args.request, history);
+        args.request.pipe(current);
+      }
     });
   };
 
-  forward(1);
+  forward(1, history?.kind === "buffered" && history.patch ? "patch" : "full");
 }
 
 function proxyUpgrade(args: {
@@ -581,6 +834,16 @@ export async function startMachineAuthProxy(
           })(),
         };
 
+  const history =
+    run === undefined
+      ? {
+          images: new PendingImageIndex(options.onImageTiming),
+          onRelayTiming: options.onRelayTiming,
+          cache: new HistoryCache("sender"),
+          uploads: new Set<ServerResponse>(),
+        }
+      : undefined;
+
   const server = http.createServer(
     (request, response) =>
       void proxyRequest({
@@ -589,6 +852,7 @@ export async function startMachineAuthProxy(
         request,
         response,
         target,
+        ...(history === undefined ? {} : { history }),
         ...(run === undefined ? {} : { run }),
       }),
   );
@@ -653,6 +917,7 @@ export async function startMachineAuthProxy(
   let closing: Promise<void> | undefined;
 
   return {
+    images: history?.images,
     serverUrl: `http://${run === undefined ? LOOPBACK_HOST : "localhost"}:${address.port}`,
     ...(run === undefined
       ? {}
@@ -664,7 +929,13 @@ export async function startMachineAuthProxy(
       if (run !== undefined) run.revoked = true;
       clearTimeout(expiryTimer);
       closing ??= new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
+        server.close((error) => {
+          history?.images.clear();
+          history?.cache.clear();
+
+          if (error) reject(error);
+          else resolve();
+        });
 
         for (const socket of sockets) socket.destroy();
       });

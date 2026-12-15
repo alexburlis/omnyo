@@ -216,6 +216,7 @@ interface CreateHostDaemonAppOptions {
   hostWatcher?: HostWatcher;
   fetchFn?: FetchFn;
   createWebSocket?: CreateReconnectingWebSocket;
+  pendingImages?: import("./image-reuse.js").PendingImageIndex;
   closeMachineAuthProxy?: () => Promise<void>;
   exitProcess?: (code: number) => void;
 }
@@ -813,6 +814,8 @@ export async function createHostDaemonApp(
     bridgeBundleDir: options.bridgeBundleDir,
     containProviderProcess: agentProcessContainment?.contain,
     createRuntime: options.createRuntime,
+    onToolImageReady: (token, readyAtMs) =>
+      options.pendingImages?.toolReady(token, readyAtMs),
     dataDir: options.dataDir,
     dataDirSkillsRootPath,
     fetchSkillTree: (treeHash) =>
@@ -1205,6 +1208,7 @@ export async function createHostDaemonApp(
     emitEnvironmentHookProgress: (message) => sendServerMessage(message),
     desktopBrowserBroker,
     dataDir: options.dataDir,
+    pendingImages: options.pendingImages,
     fetchProjectAttachment: (args) =>
       runSessionRequest({
         source: "fetchProjectAttachment",

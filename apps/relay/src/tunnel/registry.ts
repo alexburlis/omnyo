@@ -86,6 +86,10 @@ const OVERFLOW_TERMINATE_AFTER_MS = 5_000;
 
 const MAX_STREAM_ID = 0xffffffff;
 
+const HTTP_UPLOAD_WINDOW_FRAMES = 16;
+
+const HTTP_UPLOAD_WINDOW_BYTES = 256 * 1024;
+
 const REQUEST_HEADERS_TOO_LARGE_STATUS = 431;
 
 const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
@@ -160,6 +164,7 @@ interface HttpStream extends StreamBase {
   kind: "http";
   headTimeoutMs: number;
   phase: HttpStreamPhase;
+  cancelUpload?: () => void;
 }
 
 interface PendingWsMessage {
@@ -532,12 +537,6 @@ export function createTunnelRegistry(
     );
   }
 
-  function sendAndWait(stream: Stream, data: Uint8Array): Promise<boolean> {
-    return new Promise((resolve) => {
-      if (!sendUpload(stream, data, resolve)) resolve(false);
-    });
-  }
-
   function isStreamClosed(stream: Stream): boolean {
     return stream.phase.kind === "closed";
   }
@@ -565,6 +564,8 @@ export function createTunnelRegistry(
 
     if (stream.kind === "ws") {
       stream.entry.pausedUploads.delete(stream);
+    } else {
+      stream.cancelUpload?.();
     }
   }
 
@@ -1328,50 +1329,9 @@ export function createTunnelRegistry(
     stream: HttpStream,
     body: ReadableStream<Uint8Array>,
   ): Promise<void> {
-    try {
-      const reader = body.getReader();
+    function fail(error: unknown): void {
+      if (isStreamClosed(stream)) return;
 
-      for (;;) {
-        const { done, value } = await reader.read();
-
-        if (done) break;
-
-        for (
-          let offset = 0;
-          offset < value.byteLength;
-          offset += MAX_CHUNK_BYTES
-        ) {
-          if (stream.phase.kind === "closed") {
-            await reader.cancel();
-
-            return;
-          }
-
-          const written = await sendAndWait(
-            stream,
-            encodeFrame({
-              type: "body-chunk",
-              streamId: stream.id,
-              data: value.subarray(offset, offset + MAX_CHUNK_BYTES),
-            }),
-          );
-
-          if (!written) {
-            await reader.cancel();
-
-            return;
-          }
-        }
-      }
-
-      if (stream.phase.kind !== "closed") {
-        sendControl(
-          stream,
-          encodeFrame({ type: "body-end", streamId: stream.id }),
-        );
-        armHeadTimer(stream);
-      }
-    } catch (error) {
       log.warn("tunnel.request_body_failed", {
         routingKey: stream.entry.routingKey,
         error: error instanceof Error ? error.name : "unknown",
@@ -1383,6 +1343,99 @@ export function createTunnelRegistry(
         tellTunnel: true,
         tunnelCode: INTERNAL_ERROR_CLOSE_CODE,
       });
+    }
+
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let pending = 0;
+    let pendingBytes = 0;
+    let wake: (() => void) | undefined;
+
+    const waitForWrite = () =>
+      new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+
+    try {
+      reader = body.getReader();
+      stream.cancelUpload = () => {
+        wake?.();
+        void reader?.cancel().catch(() => {
+          log.warn("tunnel.request_cancel_failed", {
+            routingKey: stream.entry.routingKey,
+          });
+        });
+      };
+
+      while (!isStreamClosed(stream)) {
+        const { done, value } = await reader.read();
+
+        if (done) break;
+
+        for (
+          let offset = 0;
+          offset < value.byteLength;
+          offset += MAX_CHUNK_BYTES
+        ) {
+          const data = value.subarray(offset, offset + MAX_CHUNK_BYTES);
+          const size = data.byteLength;
+
+          const frame = encodeFrame({
+            type: "body-chunk",
+            streamId: stream.id,
+            data,
+          });
+
+          // INVARIANT: Allow one frame to progress even when larger than the pipeline window.
+          while (
+            !isStreamClosed(stream) &&
+            pending > 0 &&
+            (pending >= HTTP_UPLOAD_WINDOW_FRAMES ||
+              pendingBytes + size > HTTP_UPLOAD_WINDOW_BYTES ||
+              stream.entry.backlogBytes + frame.byteLength >
+                Math.min(streamLimit, tunnelBacklogLimit) ||
+              ownerLoad(stream.ownerUserId) + frame.byteLength >
+                userBufferLimit ||
+              bufferedTotal + backlogTotal + frame.byteLength >
+                maxBufferedBytes)
+          )
+            await waitForWrite();
+
+          if (isStreamClosed(stream)) return;
+
+          pending++;
+          pendingBytes += size;
+
+          const sent = sendUpload(stream, frame, (written) => {
+            pending--;
+            pendingBytes -= size;
+
+            if (!written) fail(new Error("tunnel write failed"));
+            wake?.();
+          });
+
+          if (!sent) return fail(new Error("tunnel closed"));
+        }
+      }
+
+      while (pending > 0 && !isStreamClosed(stream)) await waitForWrite();
+
+      if (isStreamClosed(stream)) return;
+
+      const sent = sendUpload(
+        stream,
+        encodeFrame({ type: "body-end", streamId: stream.id }),
+        (written) => {
+          if (!written) fail(new Error("tunnel write failed"));
+        },
+      );
+
+      if (!sent) return fail(new Error("tunnel closed"));
+      armHeadTimer(stream);
+    } catch (error) {
+      fail(error);
+    } finally {
+      delete stream.cancelUpload;
+      reader?.releaseLock();
     }
   }
 

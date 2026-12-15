@@ -422,7 +422,12 @@ describe("tunnel outbound priority scheduler", () => {
       session.start();
       tunnel.bufferedAmount = WS_SEND_BUFFER_HIGH_WATER_BYTES;
 
-      for (let streamId = 100; streamId < 280; streamId += 1) {
+      const batchSize = 90;
+
+      for (let i = 0; i < 2 * batchSize; i += 1) {
+        if (i === batchSize)
+          await vi.waitFor(() => expect(originRequestsHandled).toBe(batchSize));
+        const streamId = 100 + i;
         tunnel.emit(
           "message",
           Buffer.from(

@@ -650,9 +650,13 @@ export function createServerClient(
       }
 
       const bytes = await readProjectAttachmentBytes(response, args);
+      const ticket = response.headers.get("x-omnyo-image-ticket");
 
       return {
         bytes,
+        ...(ticket && /^[a-f0-9]{32}$/u.test(ticket)
+          ? { imageTicket: ticket }
+          : {}),
       };
     },
 

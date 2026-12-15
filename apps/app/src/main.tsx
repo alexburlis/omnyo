@@ -1,5 +1,6 @@
 import { assertBrowserStorageMigrationV1 } from "./lib/legacy-browser-storage-v1";
 import { importLegacyBrowserPreferences } from "./lib/legacy-browser-preferences";
+import { installSlowOperationDiagnostics } from "./lib/slow-operation-diagnostics";
 
 function showStartupError(headingText: string, detailText: string): void {
   const root = document.getElementById("root");
@@ -39,5 +40,7 @@ async function startApp(): Promise<void> {
     showStartupError("Could not start the app", "Reload to try again.");
   }
 }
+
+installSlowOperationDiagnostics();
 
 void startApp();

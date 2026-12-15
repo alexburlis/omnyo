@@ -1,5 +1,6 @@
 import { readdir, readFile, readlink } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 import { execPortableFile } from "@omnyo/process-utils";
 import { z } from "zod";
 
@@ -133,6 +134,7 @@ export class PreviewInspectionError extends Error {
 }
 
 async function runDarwinInspector(
+  execute: typeof execPortableFile,
   phase: "netstat" | "parents",
   executable: string,
   args: string[],
@@ -142,7 +144,7 @@ async function runDarwinInspector(
   const startedAt = performance.now();
 
   try {
-    return await execPortableFile(executable, args, {
+    return await execute(executable, args, {
       cwd: "/",
       env: {},
       timeout,
@@ -187,9 +189,10 @@ async function runDarwinInspector(
   }
 }
 
-async function inspectDarwinListeners(port: number): Promise<PreviewListeners> {
+async function inspectDarwinSnapshot(execute: typeof execPortableFile) {
   const [connections, parents] = await Promise.all([
     runDarwinInspector(
+      execute,
       "netstat",
       "/usr/sbin/netstat",
       ["-anv", "-p", "tcp"],
@@ -197,6 +200,7 @@ async function inspectDarwinListeners(port: number): Promise<PreviewListeners> {
       4 * 1024 * 1024,
     ),
     runDarwinInspector(
+      execute,
       "parents",
       "/bin/ps",
       ["-axo", "pid=,ppid="],
@@ -223,17 +227,43 @@ async function inspectDarwinListeners(port: number): Promise<PreviewListeners> {
 
   if (addressIndex < 0 || stateIndex < 0 || (processIndex < 0 && pidIndex < 0))
     throw new PreviewInspectionError("parse", 0, "parse");
-  const listenerPids: number[] = [];
+
+  const listenerRows: string[][] = [];
 
   for (const line of lines) {
     const fields = line.trim().split(/\s+/u);
 
-    if (
-      !fields[0]?.startsWith("tcp") ||
-      fields[stateIndex] !== "LISTEN" ||
-      !fields[addressIndex]?.endsWith(`.${port}`)
-    )
-      continue;
+    if (fields[0]?.startsWith("tcp") && fields[stateIndex] === "LISTEN") {
+      listenerRows.push(fields);
+    }
+  }
+
+  const processes = parents.stdout
+    .trim()
+    .split("\n")
+    .flatMap((line) => {
+      const match = /^\s*(\d+)\s+(\d+)\s*$/u.exec(line);
+
+      return match === null
+        ? []
+        : [{ pid: Number(match[1]), parentPid: Number(match[2]) }];
+    });
+
+  return { addressIndex, processIndex, pidIndex, listenerRows, processes };
+}
+
+function listenersForDarwinPort(
+  port: number,
+  snapshot: Awaited<ReturnType<typeof inspectDarwinSnapshot>>,
+): PreviewListeners {
+  const { addressIndex, processIndex, pidIndex, listenerRows, processes } =
+    snapshot;
+
+  const listenerPids: number[] = [];
+  const portSuffix = `.${port}`;
+
+  for (const fields of listenerRows) {
+    if (!fields[addressIndex]?.endsWith(portSuffix)) continue;
 
     const rawPid =
       processIndex >= 0
@@ -249,19 +279,29 @@ async function inspectDarwinListeners(port: number): Promise<PreviewListeners> {
     listenerPids.push(pid);
   }
 
-  const processes = parents.stdout
-    .trim()
-    .split("\n")
-    .flatMap((line) => {
-      const match = /^\s*(\d+)\s+(\d+)\s*$/u.exec(line);
+  return {
+    processes: processes.map((process) => ({ ...process })),
+    listenerPids,
+  };
+}
 
-      return match === null
-        ? []
-        : [{ pid: Number(match[1]), parentPid: Number(match[2]) }];
+export function createDarwinListenerInspector(
+  execute: typeof execPortableFile,
+) {
+  let scheduledSnapshot: ReturnType<typeof inspectDarwinSnapshot> | undefined;
+
+  return async (port: number): Promise<PreviewListeners> => {
+    scheduledSnapshot ??= nextEventLoopTurn().then(() => {
+      scheduledSnapshot = undefined;
+
+      return inspectDarwinSnapshot(execute);
     });
 
-  return { processes, listenerPids };
+    return listenersForDarwinPort(port, await scheduledSnapshot);
+  };
 }
+
+const inspectDarwinListeners = createDarwinListenerInspector(execPortableFile);
 
 export async function inspectPreviewListeners(
   port: number,

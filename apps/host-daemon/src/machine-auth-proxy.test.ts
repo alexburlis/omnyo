@@ -8,7 +8,22 @@ import { join } from "node:path";
 import net, { type AddressInfo } from "node:net";
 import tls from "node:tls";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { SHARED_PROVIDER_BASE_PATH } from "@omnyo/host-daemon-contract";
 import { spawnPortableOutputProcess } from "@omnyo/process-utils";
+import {
+  decodeHistory,
+  HISTORY_IMAGES,
+  HISTORY_IMAGES_PACKED,
+  historyAck,
+  historyEntry,
+  HISTORY_ENCODING_HEADER,
+  HISTORY_HEADER,
+  HISTORY_MISS,
+  HISTORY_OFFER,
+  HISTORY_ROUTE,
+  RESPONSES_ROUTE,
+  type HistoryEntry,
+} from "omnyo-plugin-account-pool/history";
 import { createDarwinAgentSandbox } from "./agent-process-containment.js";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
@@ -133,6 +148,90 @@ function postThroughProxy(
   });
 }
 
+const responsesPath = SHARED_PROVIDER_BASE_PATH + RESPONSES_ROUTE;
+
+const historyPath = SHARED_PROVIDER_BASE_PATH + HISTORY_ROUTE;
+
+function codexHistory(turn: string): HistoryEntry {
+  return historyEntry(
+    Buffer.from(
+      JSON.stringify({
+        model: "codex",
+        input: [
+          { type: "message", content: "previous history ".repeat(5_000) },
+          { type: "message", content: turn },
+        ],
+        stream: true,
+      }),
+    ),
+  );
+}
+
+interface PoolUpload {
+  socket: net.Socket;
+  path: string | undefined;
+  headers: http.IncomingHttpHeaders;
+  body: Buffer;
+}
+
+async function historyProxyFixture(
+  respond: (upload: PoolUpload, response: http.ServerResponse) => void,
+) {
+  const uploads: PoolUpload[] = [];
+
+  const port = await listen(
+    http.createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        const upload = {
+          socket: request.socket,
+          path: request.url,
+          headers: request.headers,
+          body: Buffer.concat(chunks),
+        };
+
+        uploads.push(upload);
+        respond(upload, response);
+      });
+    }),
+  );
+
+  const proxy = await startMachineAuthProxy({
+    serverHeaders: { "x-omnyo-connect-machine": "bbcm_machine" },
+    serverUrl: `http://127.0.0.1:${port}`,
+  });
+
+  proxies.push(proxy);
+
+  return {
+    uploads,
+    images: proxy.images!,
+    stream(entry: HistoryEntry) {
+      return fetch(proxy.serverUrl + responsesPath, {
+        method: "POST",
+        body: Buffer.from(entry.bytes),
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "content-encoding": "identity",
+          "x-omnyo-account-pool-token": "fixture-token",
+          [HISTORY_HEADER]: "caller-marker",
+          [HISTORY_ENCODING_HEADER]: "caller-encoding",
+        },
+      });
+    },
+    async send(entry: HistoryEntry) {
+      const response = await this.stream(entry);
+
+      return {
+        status: response.status,
+        marker: response.headers.get(HISTORY_HEADER),
+        text: await response.text(),
+      };
+    },
+  };
+}
+
 afterEach(async () => {
   vi.useRealTimers();
 
@@ -148,6 +247,47 @@ afterEach(async () => {
 });
 
 describe("startMachineAuthProxy", () => {
+  it("sends a first-request image reference only for the matching credential and falls back once on a pre-dispatch miss", async () => {
+    const fixture = await historyProxyFixture((upload, response) => {
+      if (upload.path === historyPath)
+        response.writeHead(409, { [HISTORY_HEADER]: HISTORY_MISS }).end();
+      else response.writeHead(200).end("done");
+    });
+
+    const bytes = Buffer.alloc(70_000, 9);
+
+    const entry = historyEntry(
+      Buffer.from(
+        JSON.stringify({
+          image_url: "data:image/png;base64," + bytes.toString("base64"),
+        }),
+      ),
+    );
+
+    const image = {
+      bytes,
+      readyAtMs: Date.now(),
+      ticket: "a".repeat(32),
+      path: "photo.png",
+    };
+
+    fixture.images.staged("other-token", image);
+    await fixture.send(entry);
+    fixture.images.staged("fixture-token", image);
+    expect((await fixture.send(entry)).text).toBe("done");
+    await fixture.send(entry);
+    expect(fixture.uploads.map((u) => u.path)).toEqual([
+      responsesPath,
+      historyPath,
+      responsesPath,
+      responsesPath,
+    ]);
+    expect([HISTORY_IMAGES, HISTORY_IMAGES_PACKED]).toContain(
+      fixture.uploads[1]!.headers[HISTORY_HEADER],
+    );
+    expect(fixture.uploads[1]!.body.length).toBeLessThan(512);
+    expect(fixture.uploads[2]!.body.equals(entry.bytes)).toBe(true);
+  });
   it("strips reserved run authority from unscoped requests", async () => {
     let received: http.IncomingHttpHeaders | undefined;
 
@@ -829,6 +969,246 @@ describe("startMachineAuthProxy", () => {
     expect(response.headers.get("x-upstream")).toBe("yes");
     await expect(response.text()).resolves.toBe("created");
   });
+
+  it("forwards the first cold chunk before the caller finishes uploading", async () => {
+    const first = codexHistory("session");
+    const body = Buffer.from(first.bytes);
+    let start!: () => void;
+
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+
+    const port = await listen(
+      http.createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk: Buffer) => {
+          chunks.push(chunk);
+          start();
+        });
+        request.on("end", () => {
+          response
+            .writeHead(Buffer.concat(chunks).equals(body) ? 200 : 400, {
+              [HISTORY_HEADER]: historyAck(first),
+            })
+            .end();
+        });
+      }),
+    );
+
+    const proxy = await startMachineAuthProxy({
+      serverHeaders: {},
+      serverUrl: "http://127.0.0.1:" + port,
+    });
+
+    proxies.push(proxy);
+
+    const req = http.request(proxy.serverUrl + responsesPath, {
+      method: "POST",
+      headers: {
+        "x-omnyo-account-pool-token": "test-session",
+        "content-type": "application/json",
+        "content-length": body.length,
+      },
+    });
+
+    const completed = once(req, "response");
+    req.write(body.subarray(0, 4096));
+
+    const timer = setTimeout(
+      () => req.destroy(new Error("first chunk stalled")),
+      1500,
+    );
+
+    try {
+      const [[response]] = await Promise.all([
+        completed,
+        started.then(() => req.end(body.subarray(4096))),
+      ]);
+
+      response.resume();
+      expect(response.statusCode).toBe(200);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  it("reuses acknowledged Codex history and sends the original body once after a cache miss", async () => {
+    let cached: HistoryEntry | undefined;
+    const received: HistoryEntry[] = [];
+
+    const proxy = await historyProxyFixture((upload, response) => {
+      const entry =
+        upload.path === historyPath
+          ? decodeHistory(cached, upload.body)
+          : historyEntry(upload.body);
+
+      if (entry === null) {
+        response.writeHead(409, { [HISTORY_HEADER]: HISTORY_MISS }).end();
+
+        return;
+      }
+
+      cached = entry;
+      received.push(entry);
+      response
+        .writeHead(200, {
+          "content-type": "text/event-stream",
+          [HISTORY_HEADER]: historyAck(entry),
+        })
+        .end("data: accepted\n\n");
+    });
+
+    const first = codexHistory("first");
+    const second = codexHistory("different current turn");
+    const third = codexHistory("after restart");
+
+    for (const entry of [first, second])
+      await expect(proxy.send(entry)).resolves.toEqual({
+        status: 200,
+        marker: null,
+        text: "data: accepted\n\n",
+      });
+
+    cached = undefined;
+    expect((await proxy.send(third)).status).toBe(200);
+    expect(proxy.uploads.map(({ path }) => path)).toEqual([
+      responsesPath,
+      historyPath,
+      historyPath,
+      responsesPath,
+    ]);
+    expect(received.map(({ bytes }) => Buffer.from(bytes))).toEqual(
+      [first, second, third].map(({ bytes }) => Buffer.from(bytes)),
+    );
+
+    const [full, delta, miss, retry] = proxy.uploads;
+    expect(retry?.socket === miss?.socket).toBe(true);
+    expect(full?.headers[HISTORY_HEADER]).toBe(HISTORY_OFFER);
+    expect(full?.headers[HISTORY_ENCODING_HEADER]).toBeUndefined();
+    expect(full?.headers["content-encoding"]).toBe("identity");
+    expect(delta?.headers).toMatchObject({
+      [HISTORY_HEADER]: HISTORY_OFFER,
+      [HISTORY_ENCODING_HEADER]: "identity",
+      "content-length": String(delta?.body.length),
+      "content-type": "application/json; charset=utf-8",
+      "x-omnyo-connect-machine": "bbcm_machine",
+    });
+    expect(delta?.headers["content-encoding"]).toBeUndefined();
+    expect(delta?.body.length).toBeLessThan(256);
+    expect(retry?.headers["content-encoding"]).toBe("identity");
+    expect(retry?.body).toEqual(Buffer.from(third.bytes));
+  });
+
+  it("keeps negotiating after four acknowledged uploads with open response streams", async () => {
+    const streams: http.ServerResponse[] = [];
+    const responses: Response[] = [];
+    const entry = codexHistory("stream");
+
+    const proxy = await historyProxyFixture((_, response) => {
+      streams.push(response);
+      response.writeHead(200, {
+        "content-type": "text/event-stream",
+        [HISTORY_HEADER]: historyAck(entry),
+      });
+      response.write(": ready\n\n");
+    });
+
+    try {
+      for (let i = 0; i < 5; i++) responses.push(await proxy.stream(entry));
+      expect(proxy.uploads.map(({ path }) => path)).toEqual([
+        responsesPath,
+        ...Array<string>(4).fill(historyPath),
+      ]);
+    } finally {
+      for (const stream of streams) stream.end();
+      await Promise.all(responses.map((response) => response.text()));
+    }
+  });
+
+  it("stops after one fallback even when the full request also returns a miss", async () => {
+    let count = 0;
+
+    const proxy = await historyProxyFixture((upload, response) => {
+      if (++count === 1)
+        response
+          .writeHead(200, {
+            [HISTORY_HEADER]: historyAck(historyEntry(upload.body)),
+          })
+          .end();
+      else response.writeHead(409, { [HISTORY_HEADER]: HISTORY_MISS }).end();
+    });
+
+    await proxy.send(codexHistory("seed"));
+    expect((await proxy.send(codexHistory("next"))).status).toBe(409);
+    expect(proxy.uploads.map(({ path }) => path)).toEqual([
+      responsesPath,
+      historyPath,
+      responsesPath,
+    ]);
+  });
+
+  it("keeps full Codex bodies for an old hub without a history acknowledgment", async () => {
+    const proxy = await historyProxyFixture((_upload, response) => {
+      response.writeHead(200).end("accepted");
+    });
+
+    const first = codexHistory("first");
+    const second = codexHistory("second");
+    await proxy.send(first);
+    await proxy.send(second);
+    expect(proxy.uploads.map(({ path, body }) => [path, body])).toEqual([
+      [responsesPath, Buffer.from(first.bytes)],
+      [responsesPath, Buffer.from(second.bytes)],
+    ]);
+  });
+
+  it.each([
+    { status: 401, marker: HISTORY_MISS, expected: 401 },
+    { status: 404, marker: HISTORY_MISS, expected: 404 },
+    { status: 429, marker: HISTORY_MISS, expected: 429 },
+    { status: 409, marker: "conflict", expected: 409 },
+    { status: 503, marker: HISTORY_MISS, expected: 503 },
+    { status: 0, marker: "", expected: 502 },
+  ])(
+    "does not resend a delta receiving status $status and marker $marker",
+    async ({ status, marker, expected }) => {
+      const proxy = await historyProxyFixture((upload, response) => {
+        if (upload.path === historyPath) {
+          if (status === 0) response.destroy();
+          else response.writeHead(status, { [HISTORY_HEADER]: marker }).end();
+
+          return;
+        }
+
+        response
+          .writeHead(200, {
+            [HISTORY_HEADER]: historyAck(historyEntry(upload.body)),
+          })
+          .end();
+      });
+
+      await proxy.send(codexHistory("establish baseline"));
+      await expect(
+        proxy.send(codexHistory("ambiguous request")),
+      ).resolves.toEqual({
+        status: expected,
+        marker: null,
+        text: "",
+      });
+      expect(proxy.uploads.map(({ path }) => path)).toEqual([
+        responsesPath,
+        historyPath,
+      ]);
+
+      await proxy.send(codexHistory("next independent request"));
+      expect(proxy.uploads.map(({ path }) => path)).toEqual([
+        responsesPath,
+        historyPath,
+        responsesPath,
+      ]);
+    },
+  );
 
   it("streams multipart attachment bytes while adding the machine credential", async () => {
     const binary = new Uint8Array([0, 255, 1, 128, 42]);

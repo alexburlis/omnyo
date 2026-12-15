@@ -210,6 +210,7 @@ export interface RuntimeManagerOptions {
     request: PendingInteractionCreate,
   ) => Promise<PendingInteractionResolution>;
   onToolCall?: AgentRuntimeOptions["onToolCall"];
+  onToolImageReady?: AgentRuntimeOptions["onToolImageReady"];
   onStderr?: AgentRuntimeOptions["onStderr"];
   onProcessExit?: AgentRuntimeOptions["onProcessExit"];
   onThreadDetached?: AgentRuntimeOptions["onThreadDetached"];
@@ -1812,6 +1813,7 @@ export class RuntimeManager {
           success: true,
         })),
       onInteractiveRequest: this.options.onInteractiveRequest,
+      onToolImageReady: this.options.onToolImageReady,
       onThreadDetached: this.options.onThreadDetached,
       onStderr: this.options.onStderr,
       onProviderRecovery: (hint) => {

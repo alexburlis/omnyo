@@ -1,3 +1,17 @@
+import {
+  encodeHistory,
+  HISTORY_IMAGES,
+  HISTORY_IMAGES_PACKED,
+  packImageHistory,
+  imageOffer,
+  historyAck,
+  historyEntry,
+  HISTORY_HEADER,
+  HISTORY_MISS,
+  HISTORY_OFFER,
+  HISTORY_ROUTE,
+  RESPONSES_ROUTE,
+} from "./history.js";
 import { createHmac } from "node:crypto";
 import Database from "better-sqlite3";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
@@ -206,6 +220,187 @@ it("accepts matching daemon stamps and preserves cryptographic owner authenticat
     401,
   );
   expect(f.upstream).toHaveBeenCalledTimes(2);
+});
+
+it("authenticates before resolving a submitted image and dispatches identical content once", async () => {
+  const f = await fixture();
+  await f.add("user-a");
+  const start = await f.request("user-a");
+  const image = Buffer.alloc(80000, 7);
+  const ticket = "a".repeat(32);
+
+  const body = Buffer.from(
+    JSON.stringify({
+      model: "fixture-model",
+      input: [
+        {
+          type: "input_image",
+          image_url: "data:image/jpeg;base64," + image.toString("base64"),
+        },
+      ],
+    }),
+  );
+
+  const current = historyEntry(body);
+
+  const packed = (await packImageHistory(
+    current,
+    null,
+    [imageOffer(ticket, image)],
+    body.length,
+  ))!;
+
+  const request = (token = start.headers.get(HUB_TOKEN_HEADER)!) =>
+    new Request("http://localhost" + HISTORY_ROUTE, {
+      method: "POST",
+      body: new Uint8Array(packed.body),
+      headers: {
+        "content-type": "application/json",
+        [HUB_TOKEN_HEADER]: token,
+        [HISTORY_HEADER]: packed.compressed
+          ? HISTORY_IMAGES_PACKED
+          : HISTORY_IMAGES,
+      },
+    });
+
+  const resolve = vi.fn(async () => image);
+  expect(
+    (await f.hub.handle(request("invalid"), "codex", HISTORY_ROUTE, resolve))
+      .status,
+  ).toBe(401);
+  expect(resolve).not.toHaveBeenCalled();
+
+  for (const read of [
+    undefined,
+    async () => null,
+    async () => Buffer.alloc(image.length),
+  ]) {
+    const miss = await f.hub.handle(request(), "codex", HISTORY_ROUTE, read);
+    expect(miss.headers.get(HISTORY_HEADER)).toBe(HISTORY_MISS);
+  }
+
+  expect(f.upstream).not.toHaveBeenCalled();
+
+  const response = await f.hub.handle(
+    request(),
+    "codex",
+    HISTORY_ROUTE,
+    resolve,
+  );
+
+  await expect(response.json()).resolves.toEqual({ ok: true });
+  expect(response.headers.get(HISTORY_HEADER)).toBe(historyAck(current));
+  expect(resolve).toHaveBeenCalledWith(
+    expect.objectContaining({
+      actorUserId: "user-a",
+      hostId: "host-test",
+      sessionId: "thread-a",
+    }),
+    ticket,
+    image.toString("base64").length,
+  );
+  expect(f.upstream).toHaveBeenCalledTimes(1);
+  const init = f.upstream.mock.calls[0]![1]!;
+  expect(Buffer.from(init.body as ArrayBuffer).equals(body)).toBe(true);
+  expect(new Headers(init.headers).get(HISTORY_HEADER)).toBeNull();
+});
+
+it("scopes Codex history to the exact authenticated credential and direct unstamped requests", async () => {
+  const f = await fixture();
+  await f.add("user-a");
+  const initial = await f.request("user-a");
+  const token = initial.headers.get(HUB_TOKEN_HEADER);
+
+  if (token === null) throw new Error("Missing fixture token.");
+
+  const entry = (tail: string) =>
+    historyEntry(
+      Buffer.from(
+        JSON.stringify({
+          model: "fixture-model",
+          input: "a".repeat(66_000) + tail,
+        }),
+      ),
+    );
+
+  const base = entry("first");
+  const patch = encodeHistory(base, entry("next"));
+
+  if (patch === null) throw new Error("Expected a fixture history patch.");
+
+  const request = (
+    route: string,
+    bytes: Uint8Array,
+    signedToken: string,
+    overrides: Record<string, string> = {},
+  ) =>
+    new Request("http://localhost" + route, {
+      method: "POST",
+      headers: {
+        [HUB_TOKEN_HEADER]: signedToken,
+        [HISTORY_HEADER]: HISTORY_OFFER,
+        "content-type": "application/json; charset=utf-8",
+        session_id: "same-provider-session",
+        ...overrides,
+      },
+      body: new Uint8Array(bytes),
+    });
+
+  const seeded = await f.hub.handle(
+    request(RESPONSES_ROUTE, base.bytes, token),
+    "codex",
+    RESPONSES_ROUTE,
+  );
+
+  expect(seeded.status).toBe(200);
+  expect(seeded.headers.get(HISTORY_HEADER)).toBe(historyAck(base));
+  await seeded.text();
+
+  const other = await f.request("user-a", "thread-b");
+  const otherToken = other.headers.get(HUB_TOKEN_HEADER);
+  await f.tokens.rotate("host-test");
+  const rotated = await f.request("user-a");
+  const rotatedToken = rotated.headers.get(HUB_TOKEN_HEADER);
+
+  if (otherToken === null || rotatedToken === null || rotatedToken === token)
+    throw new Error("Missing a distinct fixture token.");
+
+  const requests = [
+    request(HISTORY_ROUTE, patch, otherToken),
+    request(HISTORY_ROUTE, patch, rotatedToken),
+    request(HISTORY_ROUTE, patch, token, {
+      "x-omnyo-run-principal-id": "user-a",
+      "x-omnyo-caller-thread-id": "thread-a",
+    }),
+    request(HISTORY_ROUTE + "?test", patch, token),
+  ];
+
+  for (const delta of requests) {
+    const response = await f.hub.handle(delta, "codex", HISTORY_ROUTE);
+    expect(response.status).toBe(409);
+    expect(response.headers.get(HISTORY_HEADER)).toBe(HISTORY_MISS);
+  }
+
+  const forged = await f.hub.handle(
+    request(HISTORY_ROUTE, patch, "invalid"),
+    "codex",
+    HISTORY_ROUTE,
+  );
+
+  expect(forged.status).toBe(401);
+  expect(forged.headers.get(HISTORY_HEADER)).toBeNull();
+
+  f.setParent(rotatedToken);
+
+  const nested = await f.hub.handle(
+    request(HISTORY_ROUTE, patch, token),
+    "codex",
+    HISTORY_ROUTE,
+  );
+
+  expect(nested.status).toBe(409);
+  expect(nested.headers.get(HISTORY_HEADER)).toBe(HISTORY_MISS);
+  expect(f.upstream).toHaveBeenCalledTimes(1);
 });
 
 it("cannot bypass stamped binding or reuse another thread's parent capability", async () => {

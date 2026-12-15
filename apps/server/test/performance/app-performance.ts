@@ -15,6 +15,7 @@ import {
   hostDaemonServerWsMessageSchema,
 } from "@omnyo/host-daemon-contract";
 import type { HostDaemonOnlineRpcRequestMessage } from "@omnyo/host-daemon-contract";
+import { currentWorkspaceIdentity } from "../helpers/host-rpc.js";
 import { availableModelFixture } from "../helpers/available-models.js";
 import {
   seedEvent,
@@ -78,6 +79,25 @@ export function installPerformanceHost(
 
   const handle = ({ command }: HostDaemonOnlineRpcRequestMessage) => {
     switch (command.type) {
+      case "host.prepare_workspace_identity_v1":
+        return currentWorkspaceIdentity(command.rootPath);
+      case "host.macos_permissions":
+        return {
+          platform: "darwin",
+          checkedAt: new Date().toISOString(),
+          overall: "ready",
+          fullDiskAccess: { status: "granted" },
+          launchAgentAttribution: {
+            status: "directProcess",
+            plistPath: null,
+            label: null,
+            currentProgram: null,
+            appBundlePath: null,
+            appBundleInstalled: false,
+            plistUpdatedPendingRestart: false,
+            canRepairInApp: false,
+          },
+        };
       case "plugin.host.call":
         if (command.method !== "resolveNativeRoots")
           throw new Error(`Unsupported inert plugin method: ${command.method}`);
@@ -327,6 +347,7 @@ export function installPerformanceHost(
 export async function runAppPerformance(
   args: Fixture & {
     browser: any;
+    localAuthToken: string;
     harness: TestAppHarness;
     origin: string;
     heavy: Fixture;
@@ -398,6 +419,20 @@ export async function runAppPerformance(
     });
   pinThread(harness.db, harness.hub, { threadId: thread.id });
 
+  if (new URL(origin).hostname !== "127.0.0.1")
+    throw new Error("The performance fixture must run on loopback");
+
+  const signIn = async (target: typeof context) => {
+    const response = await target.request.post(origin + "/_omnyo/auth/local", {
+      data: { token: args.localAuthToken },
+      headers: { origin },
+      maxRedirects: 0,
+    });
+
+    if (!response.ok())
+      throw new Error(`Fixture sign-in returned HTTP ${response.status()}`);
+  };
+
   const context = await browser.newContext({
     viewport: { width: 1440, height: 1000 },
     serviceWorkers: "block",
@@ -407,6 +442,7 @@ export async function runAppPerformance(
     (url: URL) => url.origin !== origin,
     (route: any) => route.abort(),
   );
+  await signIn(context);
   const page = await context.newPage();
   page.setDefaultTimeout(30000);
   page.setDefaultNavigationTimeout(30000);
@@ -503,8 +539,13 @@ export async function runAppPerformance(
 
   const editor = () => page.locator('[contenteditable="true"]').first();
 
+  const latestAnswer = (tab: typeof page) =>
+    tab
+      .getByTestId("app-layout-content-shell")
+      .getByText(answer, { exact: true });
+
   const ready = async () => {
-    await page.getByText(answer, { exact: true }).waitFor({ state: "visible" });
+    await latestAnswer(page).waitFor({ state: "visible" });
     await editor().waitFor({ state: "visible" });
   };
 
@@ -522,7 +563,11 @@ export async function runAppPerformance(
 
     const response = await fetch(origin + "/api/v1" + path, {
       method,
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        "x-omnyo-local-token": args.localAuthToken,
+      },
+      redirect: "error",
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(8000),
     });
@@ -822,7 +867,11 @@ export async function runAppPerformance(
             (url: URL) => url.origin !== origin,
             (route: any) => route.abort(),
           );
+          await signIn(cold);
           const tab = await cold.newPage();
+          await tab.addInitScript(() =>
+            performance.setResourceTimingBufferSize(2048),
+          );
           observe(tab);
           tab.setDefaultTimeout(30000);
           tab.setDefaultNavigationTimeout(30000);
@@ -830,9 +879,7 @@ export async function runAppPerformance(
           await tab.goto(origin + threadPath, {
             waitUntil: "domcontentloaded",
           });
-          await tab
-            .getByText(answer, { exact: true })
-            .waitFor({ state: "visible" });
+          await latestAnswer(tab).waitFor({ state: "visible" });
           await tab
             .locator('[contenteditable="true"]')
             .first()
@@ -847,6 +894,55 @@ export async function runAppPerformance(
             domNodes: await tab.locator("*").count(),
           };
 
+          const phases = await tab.evaluate(() => {
+            const resources = performance.getEntriesByType(
+              "resource",
+            ) as PerformanceResourceTiming[];
+
+            const scripts = resources.filter(
+              (entry) => entry.initiatorType === "script",
+            );
+
+            return {
+              resources: resources.length,
+              api: resources.filter((entry) =>
+                new URL(entry.name).pathname.startsWith("/api/v1/"),
+              ).length,
+              scripts: scripts.length,
+              lastScripts: scripts
+                .slice()
+                .sort((a, b) => b.responseEnd - a.responseEnd)
+                .slice(0, 4)
+                .map((item) => [
+                  new URL(item.name).pathname.match(
+                    /^\/assets\/([\w.-]+\.js)$/u,
+                  )?.[1] ?? "other",
+                  Math.round(item.startTime),
+                  Math.round(item.responseEnd),
+                ]),
+              scriptBytes: scripts.reduce(
+                (sum, item) => sum + item.encodedBodySize,
+                0,
+              ),
+              lastScriptMs: Math.round(
+                Math.max(0, ...scripts.map((item) => item.responseEnd)),
+              ),
+              firstContentMs: Math.round(
+                performance.getEntriesByName("first-contentful-paint")[0]
+                  ?.startTime ?? 0,
+              ),
+              longTasks: (
+                window as Window & {
+                  __omnyoSlowOperations?: () => { samples: { kind: string }[] };
+                }
+              )
+                .__omnyoSlowOperations?.()
+                .samples.filter((sample) => sample.kind === "main-thread")
+                .length,
+            };
+          });
+
+          process.stdout.write(`Startup phases ${JSON.stringify(phases)}\n`);
           await settleReads();
 
           return result;
@@ -866,15 +962,12 @@ export async function runAppPerformance(
         "Scroll a populated history and return to the exact latest answer",
       ),
       async () => {
-        const target = page.getByText(answer, { exact: true });
+        const target = latestAnswer(page);
 
-        const scroller = await target.evaluateHandle((element: Element) => {
-          const viewport = element.closest("[data-page-scroll-viewport]");
-
-          if (!viewport) throw new Error("History has no scrolling viewport");
-
-          return viewport;
-        });
+        const scroller = page
+          .getByTestId("app-layout-content-shell")
+          .locator("[data-page-scroll-viewport].thread-scrollbar:visible")
+          .last();
 
         const bounds = await scroller.evaluate((element: Element) => {
           const rect = element.getBoundingClientRect();
@@ -892,16 +985,23 @@ export async function runAppPerformance(
           bounds.y + bounds.height / 2,
         );
 
-        const scrollPosition = () =>
-          scroller.evaluate((element: Element) => element.scrollTop);
+        const tailPosition = () =>
+          scroller.evaluate((element: Element) => ({
+            top: element.scrollTop,
+            gap:
+              element.scrollHeight - element.clientHeight - element.scrollTop,
+          }));
 
-        const before = await scrollPosition();
-        ensure(before > 0, "History viewport did not begin below its top");
+        const before = await tailPosition();
+        ensure(
+          before.top > 0 && before.gap <= 4,
+          "History did not begin at the latest message",
+        );
 
         await page.mouse.wheel(0, -1200);
         const upwardDeadline = performance.now() + 8000;
 
-        while ((await scrollPosition()) >= before) {
+        while ((await tailPosition()).gap < 100) {
           if (performance.now() >= upwardDeadline)
             throw new Error("History wheel did not move the timeline upward");
           await page.waitForTimeout(16);
@@ -950,11 +1050,40 @@ export async function runAppPerformance(
           }),
           "Latest answer is outside the history viewport",
         );
-        await scroller.dispose();
       },
       async () => {
         await navigate(threadPath);
         await ready();
+
+        await page.waitForFunction(
+          async (text: string) => {
+            const root = document.querySelector(
+              '[data-testid="app-layout-content-shell"]',
+            );
+
+            const viewport = Array.from(
+              root?.querySelectorAll("[data-page-scroll-viewport]") ?? [],
+            ).find((element) => element.textContent?.includes(text));
+
+            if (!viewport || viewport.scrollTop <= 0) return false;
+            const top = viewport.scrollTop;
+
+            for (let frame = 0; frame < 4; frame++) {
+              await new Promise(requestAnimationFrame);
+
+              if (
+                !viewport.isConnected ||
+                viewport.scrollTop !== top ||
+                viewport.scrollHeight - viewport.clientHeight - top > 4
+              )
+                return false;
+            }
+
+            return true;
+          },
+          answer,
+          { timeout: 8000 },
+        );
       },
     );
     await measure(
@@ -1184,6 +1313,8 @@ export async function runAppPerformance(
       },
     );
     await clearEditor();
+    await navigate("/");
+    await editor().waitFor({ state: "visible" });
     await measure(
       browserMetric(
         "model-picker",
@@ -1192,13 +1323,16 @@ export async function runAppPerformance(
       ),
       async () => {
         await page
-          .getByRole("button", { name: /^Provider, model and reasoning/u })
+          .getByRole("button", {
+            name: /^(Provider, model and reasoning|All models)/u,
+          })
           .first()
-          .click();
+          .click({ timeout: 8000 });
         await page
-          .getByRole("button", { name: "Test-Default", exact: true })
-          .last()
-          .waitFor({ state: "visible" });
+          .locator("[data-model-matrix-row]:visible")
+          .filter({ hasText: "Test-Default" })
+          .first()
+          .waitFor({ state: "visible", timeout: 8000 });
       },
       async () => {
         await page.keyboard.press("Escape");
@@ -1597,8 +1731,12 @@ export async function runAppPerformance(
     );
   } finally {
     await context.close();
-    await settleReads();
+  }
 
+  await settleReads();
+  await writeReport();
+
+  async function writeReport() {
     await writeFile(
       output.replace(/\.json$/u, ".runner.json"),
       JSON.stringify(
@@ -1621,7 +1759,7 @@ export async function runAppPerformance(
       buildHash: source.buildHash,
       contract: {
         suiteHash: source.suiteHash,
-        fixture: "1000-sidebar-40-turns-135KB-answer-525-commands-actions-v2",
+        fixture: "1000-sidebar-40-turns-135KB-answer-525-commands-actions-v3",
         machine: hostname(),
         platform: `${platform()} ${release()} ${process.arch}`,
         cpu: cpus()[0]?.model ?? "unknown",

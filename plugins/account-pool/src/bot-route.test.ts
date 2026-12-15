@@ -1,4 +1,5 @@
 import type { ProtectedPoolRoute } from "@omnyo/plugin-sdk";
+import { HISTORY_ROUTE } from "./history.js";
 import { it, afterEach, expect } from "vitest";
 import {
   createPool,
@@ -67,6 +68,8 @@ it("pins the included account before selection and never spends another account 
   expect((await pool.request(SOL)).status).toBe(403);
   expect(pool.attempts).toEqual([]);
   route = included(pool);
+  expect((await pool.request(SOL, HISTORY_ROUTE)).status).toBe(403);
+  expect(pool.attempts).toEqual([]);
   expect((await pool.request(SOL)).status).toBe(200);
   expect(pool.attempts).toEqual(["A:" + SOL]);
   expect((await pool.request(LUNA)).status).toBe(403);

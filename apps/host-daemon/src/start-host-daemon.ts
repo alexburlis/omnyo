@@ -177,15 +177,25 @@ export async function startHostDaemon(
         : "Sentry error reporting disabled",
     );
 
-    if (options.serverHeaders !== undefined) {
+    if (
+      options.serverHeaders !== undefined ||
+      !isLoopbackServerUrl(serverUrl)
+    ) {
       machineAuthProxy = await startMachineAuthProxy({
-        serverHeaders: options.serverHeaders,
+        serverHeaders: options.serverHeaders ?? {
+          authorization: `Bearer ${hostKey}`,
+        },
         serverUrl,
-      });
-    } else if (!isLoopbackServerUrl(serverUrl)) {
-      machineAuthProxy = await startMachineAuthProxy({
-        serverHeaders: { authorization: `Bearer ${hostKey}` },
-        serverUrl,
+        onImageTiming: (timing) =>
+          logger.info({ ...timing }, "Image ready to relay request"),
+        onRelayTiming: (timing) => {
+          if (
+            timing.elapsedMs > 300 ||
+            timing.mode === "images" ||
+            timing.mode === "fallback"
+          )
+            logger.info(timing, "Relay request to response headers");
+        },
       });
     }
 
@@ -231,6 +241,7 @@ export async function startHostDaemon(
       runtimeShellEnv,
       runtimeShellEnvResolvedAtMs,
       resolveRuntimeShellEnv,
+      pendingImages: machineAuthProxy?.images,
       closeMachineAuthProxy: machineAuthProxy?.close,
       exitProcess: (code) => process.exit(code),
     });

@@ -9,6 +9,9 @@ export const BRIDGE_NOTIFICATION_METHODS = {
   error: "error",
 } as const;
 
+/** Optional local timing signal outside the thread-event stream. */
+export const PROVIDER_TOOL_IMAGE_READY_METHOD = "diagnostics/toolImageReady";
+
 export const threadIdentityNotificationSchema = z
   .object({
     threadId: z.string().min(1),

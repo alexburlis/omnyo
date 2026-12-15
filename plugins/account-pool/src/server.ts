@@ -1,3 +1,4 @@
+import { HISTORY_ROUTE, RESPONSES_ROUTE } from "./history.js";
 import { requirePoolOwner } from "./access.js";
 import {
   registerWorkflowService,
@@ -878,7 +879,8 @@ export function createAccountPoolPlugin(
     }
 
     for (const route of [
-      "/v1/responses",
+      RESPONSES_ROUTE,
+      HISTORY_ROUTE,
       CODEX_COMPACT_PATH,
       "/v1/images/generations",
       "/v1/images/edits",
@@ -887,7 +889,15 @@ export function createAccountPoolPlugin(
       api.http.route(
         "POST",
         route,
-        (context) => hub.handle(context.req.raw, "codex", route),
+        (context) =>
+          hub.handle(
+            context.req.raw,
+            "codex",
+            route,
+            route === HISTORY_ROUTE
+              ? context.get("omnyoSubmittedImage")
+              : undefined,
+          ),
         { auth: "none" },
       );
     }

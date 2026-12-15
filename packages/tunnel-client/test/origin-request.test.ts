@@ -35,7 +35,9 @@ beforeAll(async () => {
         method: request.method ?? "",
       });
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ ok: true }));
+
+      if (request.url === "/ongoing") response.write("part");
+      else response.end(JSON.stringify({ ok: true }));
     });
   });
   server.on("clientError", (_error, socket) => {
@@ -79,6 +81,59 @@ describe("requestOriginHttp", () => {
       expect(last?.contentLength).toBe(String(body.byteLength));
     },
   );
+
+  it("rejects a canceled request before opening an origin connection", async () => {
+    const reason = new Error("stream closed");
+    await expect(
+      requestOriginHttp({
+        body: undefined,
+        headers: {},
+        method: "GET",
+        signal: AbortSignal.abort(reason),
+        url: new URL(origin),
+      }),
+    ).rejects.toBe(reason);
+  });
+
+  it("still closes an incomplete origin response on cancellation", async () => {
+    const controller = new AbortController();
+
+    const response = await requestOriginHttp({
+      body: undefined,
+      headers: {},
+      method: "GET",
+      signal: controller.signal,
+      url: new URL("/ongoing", origin),
+    });
+
+    expect(response.complete).toBe(false);
+    controller.abort();
+    expect(response.destroyed).toBe(true);
+  });
+
+  it("can cancel while consuming the last chunk without aborting a completed socket", async () => {
+    const controller = new AbortController();
+
+    const response = await requestOriginHttp({
+      body: undefined,
+      headers: {},
+      method: "GET",
+      signal: controller.signal,
+      url: new URL(origin),
+    });
+
+    let body = "";
+
+    for await (const chunk of response) {
+      body += chunk.toString();
+
+      if (response.complete) controller.abort();
+    }
+
+    expect(body).toBe('{"ok":true}');
+    expect(response.complete).toBe(true);
+    expect(controller.signal.aborted).toBe(true);
+  });
 
   it("sends no Content-Length when there is no body", async () => {
     const response = await requestOriginHttp({

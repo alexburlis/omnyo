@@ -14,6 +14,7 @@ import type {
 } from "@omnyo/domain";
 import {
   BRIDGE_JSON_RPC_ERRORS,
+  PROVIDER_TOOL_IMAGE_READY_METHOD,
   providerHealthResultSchema,
   providerInstallationRunResultSchema,
   providerInstallationStatusSchema,
@@ -250,6 +251,13 @@ function threadReleaseSettlesBackgroundTasks(
 const threadGoalClearResultSchema = z.object({ cleared: z.boolean() }).strict();
 
 const THREAD_GOAL_CLEAR_EVENT_TIMEOUT_MS = 5_000;
+
+const TOOL_IMAGE_READY_MAX_AGE_MS = 30_000;
+
+const toolImageReadyNotificationSchema = z.strictObject({
+  threadId: z.string().min(1),
+  readyAtMs: z.number().int().positive(),
+});
 
 interface ThreadRuntimeConfig {
   bridgeLaunch: AgentRuntimeBridgeLaunch;
@@ -1492,6 +1500,51 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       sourceThreadId !== undefined &&
       suppressedThreadEventIds.has(sourceThreadId)
     ) {
+      return;
+    }
+
+    if (args.parsed.method === PROVIDER_TOOL_IMAGE_READY_METHOD) {
+      if (
+        options.onToolImageReady === undefined ||
+        args.proc.providerId !== "codex" ||
+        sourceThreadId === undefined ||
+        !args.proc.identity.threadIds.has(sourceThreadId)
+      ) {
+        return;
+      }
+
+      const timing = toolImageReadyNotificationSchema.safeParse(
+        args.parsed.params,
+      );
+
+      if (!timing.success) return;
+
+      const ageMs = Date.now() - timing.data.readyAtMs;
+
+      if (ageMs < 0 || ageMs > TOOL_IMAGE_READY_MAX_AGE_MS) return;
+
+      const config = threadRuntimeConfigs.get(sourceThreadId);
+
+      if (config?.processKey !== args.proc.processKey) return;
+
+      const tokenName = "CODEX_POOL_AUTH_TOKEN";
+
+      const token = config.contributedEnv
+        .slice()
+        .reverse()
+        .find((entry) => entry.name === tokenName);
+
+      if (
+        token !== undefined &&
+        "plugin" in token.source &&
+        token.source.plugin === "account-pool" &&
+        typeof token.value === "string" &&
+        token.value.length > 0 &&
+        token.value === config.envVars[tokenName]
+      ) {
+        options.onToolImageReady(token.value, timing.data.readyAtMs);
+      }
+
       return;
     }
 

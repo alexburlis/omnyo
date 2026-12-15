@@ -8,6 +8,7 @@ export interface FetchProjectAttachmentArgs {
 
 export interface FetchedProjectAttachment {
   bytes: Uint8Array;
+  imageTicket?: string;
 }
 
 export type FetchProjectAttachment = (

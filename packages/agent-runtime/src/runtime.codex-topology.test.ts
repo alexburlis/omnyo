@@ -17,7 +17,11 @@ import {
   type LaunchBoundAgentRuntime,
 } from "./test/runtime-test-harness.js";
 import { promptTextInput } from "./test/prompt-input.js";
-import type { AgentRuntime, AgentRuntimeBridgeLaunch } from "./types.js";
+import type {
+  AgentRuntime,
+  AgentRuntimeBridgeLaunch,
+  AgentRuntimeOptions,
+} from "./types.js";
 
 const codexBridgeModulePath = fileURLToPath(
   new URL(
@@ -66,6 +70,7 @@ describe("codex process topology", () => {
   function createCodexTopologyRuntime(
     args: {
       fakeScript?: Record<string, unknown>;
+      onToolImageReady?: AgentRuntimeOptions["onToolImageReady"];
       threadCreationTimeoutMs?: number;
     } = {},
   ): CodexTopologyRuntime {
@@ -105,6 +110,7 @@ describe("codex process topology", () => {
         onEvent: (event) => events.push(event),
         onProcessExit: (info) => bridgeExits.push({ expected: info.expected }),
         onToolCall: async () => ({ contentItems: [], success: true }),
+        onToolImageReady: args.onToolImageReady,
         ...(args.threadCreationTimeoutMs === undefined
           ? {}
           : {
@@ -170,6 +176,105 @@ describe("codex process topology", () => {
 
     return providerThreadId;
   }
+
+  it.each(["account-pool", "other-plugin"] as const)(
+    "routes native tool-image readiness only through the account pool callback (%s)",
+    async (plugin) => {
+      const onToolImageReady =
+        vi.fn<(poolToken: string, readyAtMs: number) => void>();
+
+      const turnId = "turn-tool-image";
+
+      const toolOutput = (type: string, output: unknown) => ({
+        method: "rawResponseItem/completed",
+        params: {
+          threadId: "native-id-placeholder",
+          turnId,
+          item: { type, call_id: "fixture-call", output },
+        },
+      });
+
+      const image = {
+        type: "input_image",
+        image_url: "data:image/png;base64,AA==",
+      };
+
+      const { runtime, events } = createCodexTopologyRuntime({
+        onToolImageReady,
+        fakeScript: {
+          turns: [
+            [
+              {
+                method: "turn/started",
+                params: {
+                  threadId: "native-id-placeholder",
+                  turn: { id: turnId, status: "inProgress" },
+                },
+              },
+              toolOutput("function_call_output", "text-only result"),
+              toolOutput("custom_tool_call_output", [
+                { type: "input_text", text: "text" },
+              ]),
+              toolOutput("function_call_output", [image]),
+              toolOutput("custom_tool_call_output", [image]),
+              {
+                method: "turn/completed",
+                params: {
+                  threadId: "native-id-placeholder",
+                  turn: { id: turnId, status: "completed" },
+                },
+              },
+            ],
+          ],
+        },
+      });
+
+      await runtime.startThread({
+        environmentId: "env-1",
+        projectId: "p1",
+        providerId: "codex",
+        threadId: "t1",
+        options: fullRuntimeOptions,
+        contributedEnv: [
+          {
+            name: "CODEX_OPENAI_BASE_URL",
+            value: "http://127.0.0.1:1/v1",
+            source: { plugin },
+            reason: "fixture",
+          },
+          {
+            name: "CODEX_POOL_AUTH_TOKEN",
+            value: "fixture",
+            source: { plugin },
+            reason: "fixture",
+          },
+        ],
+      });
+      const startedAtMs = Date.now();
+      await runtime.runTurn({
+        clientRequestId: "creq_cdxtpgy325",
+        threadId: "t1",
+        input: [promptTextInput({ text: "run fixture" })],
+        options: fullRuntimeOptions,
+      });
+      await waitForThreadTurnCompleted({
+        events,
+        providerId: "codex",
+        runtime,
+        threadId: "t1",
+      });
+
+      expect(onToolImageReady).toHaveBeenCalledTimes(
+        plugin === "account-pool" ? 2 : 0,
+      );
+
+      for (const [poolToken, readyAtMs] of onToolImageReady.mock.calls) {
+        expect(poolToken).toBe("fixture");
+        expect(readyAtMs).toBeGreaterThanOrEqual(startedAtMs);
+        expect(readyAtMs).toBeLessThanOrEqual(Date.now());
+      }
+    },
+  );
 
   it("keeps a fork checkpoint paired with its session after another thread starts", async () => {
     const { runtime, events } = createCodexTopologyRuntime();

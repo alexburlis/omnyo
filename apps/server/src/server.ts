@@ -92,6 +92,7 @@ import {
 } from "./routes/team.js";
 import { trackTeamMemberSocket } from "./services/team/member-sockets.js";
 import { compress } from "hono/compress";
+import { matchedRoutes } from "hono/route";
 import { cors } from "hono/cors";
 import type { ServerAppDeps } from "./types.js";
 import { ApiError, createServerErrorHandler } from "./errors.js";
@@ -362,7 +363,7 @@ const WEB_SOCKET_SHUTDOWN_FORCE_CLOSE_MS = 1_000;
 
 const WEB_SOCKET_SHUTDOWN_REASON = "server-shutdown";
 
-const SLOW_API_REQUEST_LOG_THRESHOLD_MS = 1_000;
+const SLOW_API_REQUEST_LOG_THRESHOLD_MS = 300;
 
 const THREAD_EVENT_WAIT_PATH_PATTERN =
   /^\/api\/v1\/threads\/[^/]+\/events\/wait$/u;
@@ -2005,15 +2006,23 @@ export function createApp(
         thresholdMs: diagnosticsEnabled ? 100 : slowApiRequestLogThresholdMs,
       })
     ) {
-      const log = diagnosticsEnabled
-        ? deps.logger.info.bind(deps.logger)
-        : deps.logger.debug.bind(deps.logger);
+      const log =
+        diagnosticsEnabled || durationMs > SLOW_API_REQUEST_LOG_THRESHOLD_MS
+          ? deps.logger.info.bind(deps.logger)
+          : deps.logger.debug.bind(deps.logger);
 
       log(
         {
           durationMs: roundDurationMs(durationMs),
           method: context.req.method,
-          path,
+          path:
+            matchedRoutes(context)
+              .reverse()
+              .find(
+                (route) =>
+                  route.method === context.req.method &&
+                  !route.path.endsWith("/*"),
+              )?.path ?? "unmatched",
           status: context.res.status,
         },
         "Slow API request",

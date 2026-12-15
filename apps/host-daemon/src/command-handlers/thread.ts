@@ -19,6 +19,7 @@ import {
 } from "../command-dispatch-support.js";
 import {
   requireContainedPath,
+  type StagedPromptImage,
   stagePromptAttachmentGroups,
   stagePromptAttachments,
 } from "./prompt-attachments.js";
@@ -50,6 +51,7 @@ interface StageThreadCommandInputArgs {
     TurnSubmitCommand,
     "input" | "inputGroups" | "requestId" | "threadId"
   >;
+  onImageStaged?: (image: StagedPromptImage) => void;
   fetchProjectAttachment: CommandDispatchOptions["fetchProjectAttachment"];
   projectId: string;
   threadStorageRootPath: string;
@@ -161,12 +163,39 @@ async function requireSupportedProviderCliForThreadStart({
   );
 }
 
+function imageObserver(
+  options: CommandDispatchOptions,
+  env: TurnSubmitCommand["resumeContext"]["contributedEnv"],
+) {
+  const pending = options.pendingImages;
+
+  if (!pending || options.sharedRun) return undefined;
+
+  const entry = env
+    .slice()
+    .reverse()
+    .find((e) => e.name === "CODEX_POOL_AUTH_TOKEN");
+
+  if (
+    !entry ||
+    !("plugin" in entry.source) ||
+    entry.source.plugin !== "account-pool"
+  )
+    return undefined;
+  const token = entry.value;
+
+  return typeof token === "string" && token
+    ? (image: StagedPromptImage) => pending.staged(token, image)
+    : undefined;
+}
+
 async function stageThreadCommandInput(
   args: StageThreadCommandInputArgs,
 ): Promise<StagedThreadCommandInput> {
   if (args.command.inputGroups !== undefined) {
     const stagedGroups = await stagePromptAttachmentGroups({
       fetchProjectAttachment: args.fetchProjectAttachment,
+      onImageStaged: args.onImageStaged,
       inputGroups: args.command.inputGroups,
       projectId: args.projectId,
       requestId: args.command.requestId,
@@ -182,6 +211,7 @@ async function stageThreadCommandInput(
 
   return stagePromptAttachments({
     fetchProjectAttachment: args.fetchProjectAttachment,
+    onImageStaged: args.onImageStaged,
     input: args.command.input,
     projectId: args.projectId,
     requestId: args.command.requestId,
@@ -267,6 +297,7 @@ export async function startThread(
   const staged = await stageThreadCommandInput({
     command,
     fetchProjectAttachment: options.fetchProjectAttachment,
+    onImageStaged: imageObserver(options, command.contributedEnv),
     projectId: command.projectId,
     threadStorageRootPath: options.threadStorageRootPath,
   });
@@ -543,6 +574,7 @@ export async function submitTurn(
   const staged = await stageThreadCommandInput({
     command,
     fetchProjectAttachment: options.fetchProjectAttachment,
+    onImageStaged: imageObserver(options, command.resumeContext.contributedEnv),
     projectId: command.resumeContext.projectId,
     threadStorageRootPath: options.threadStorageRootPath,
   });
